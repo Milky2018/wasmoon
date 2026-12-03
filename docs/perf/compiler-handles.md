@@ -18,6 +18,8 @@ inputs; private value representations were flat or slower. Those experiments
 are removed. The dense vector avoids that record indirection. Generated C for
 the query reads and retains the existing handle without constructing a wrapper.
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 Fifteen alternating serial cold pairs on macOS ARM64 use the existing public
 `testsuite/compiler_memory` fixture, with no allocation instrumentation or JIT
 cache. Every compared artifact is byte-identical. Parent is `7173217`, binary

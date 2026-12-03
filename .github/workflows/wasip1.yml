@@ -33,9 +33,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Install toolchains
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s latest
@@ -45,7 +42,7 @@ jobs:
         run: ./install.sh
       - name: Check the runner
         run: |
-          python3 -m unittest discover -s scripts/tests -p 'test_was*.py'
+          moonx scripts/run_wasmtime_p1.mbtx --check
           moon test --target native modules/wasmoon/wasi \
             modules/wasmoon/testsuite/wasi_poll_wbtest.mbt \
             modules/wasmoon/testsuite/wasi_path_regression_wbtest.mbt \
@@ -58,7 +55,7 @@ jobs:
           P1_MODE: ${{ inputs.mode }}
           P1_PROFILE: ${{ inputs.profile }}
         run: |
-          python3 scripts/run_wasmtime_p1.py \
+          moonx scripts/run_wasmtime_p1.mbtx \
             --filter "$P1_FILTER" --mode "$P1_MODE" --profile "$P1_PROFILE" \
             --output target/wasmtime-p1-ci
       - uses: actions/upload-artifact@v4

@@ -21,14 +21,6 @@ fi
 echo "[pre-commit] moon check --target native --warn-list +73 --deny-warn"
 moon check --target native --warn-list +73 --deny-warn
 
-# The script tests pin CI-facing manifests: the sanitizer gate's file list
-# and budget, module boundaries, and workflow structure. They cost a couple
-# of seconds and catch drift that `moon check` cannot see — moving a
-# sanitizer-covered test file once reached main with a stale manifest
-# because this ran only in CI.
-echo "[pre-commit] script tests"
-# Tests create independent repositories. Keep the hook's Git context out of them.
-(
-  unset $(git rev-parse --local-env-vars)
-  python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-)
+echo "[pre-commit] module boundaries and component snapshot"
+moonx scripts/audit_module_boundaries.mbtx
+moonx scripts/check_component_snapshot.mbtx

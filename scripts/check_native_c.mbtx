@@ -1,0 +1,82 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  let include_dir = match @env.get_env_var("MOON_HOME") {
+    Some(home) => home + "/include"
+    None => {
+      let key = if @async.platform is Windows { "USERPROFILE" } else { "HOME" }
+      guard @env.get_env_var(key) is Some(home) else {
+        fail("could not locate MoonBit include directory")
+      }
+      home + "/.moon/include"
+    }
+  }
+  let (cc, flags) = if @async.platform is Windows {
+    let flags = [
+      "/nologo",
+      "/std:c11",
+      "/D_CRT_SECURE_NO_WARNINGS",
+      "/W3",
+      "/WX",
+      "/Zs",
+      "/I" + include_dir,
+    ]
+    match @env.get_env_var("WASMOON_MSVC_CL") {
+      Some(cl) => {
+        flags.push("/experimental:c11atomics")
+        (cl, flags)
+      }
+      None => ("clang-cl", flags)
+    }
+  } else {
+    (
+      "clang",
+      ["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", include_dir],
+    )
+  }
+  let sources = []
+  @fs.walk(
+    "modules",
+    (dir, names) => {
+      if !names.contains("moon.pkg") {
+        return
+      }
+      let manifest = @fs.read_text(dir + "/moon.pkg")
+      guard manifest.split_once("\"native-stub\"") is Some((_, tail)) &&
+        tail.trim_start().strip_prefix(":") is Some(arr) &&
+        arr.trim_start().strip_prefix("[") is Some(rest) &&
+        rest.split_once("]") is Some((files, _)) else {
+        return
+      }
+      for field in files.split(",") {
+        guard field.trim().strip_prefix("\"") is Some(s) &&
+          s.strip_suffix("\"") is Some(name) &&
+          name.has_suffix(".c") else {
+          continue
+        }
+        sources.push(dir + "/" + name.to_owned())
+      }
+    },
+    exclude=dir => dir.split("/").any(p => p == ".mooncakes"),
+  )
+  sources.sort_by(String::lexical_compare)
+  let failed = []
+  for file in sources {
+    let result = @process.Cmd(cc, flags + [file], accepted_exit_code=_ => true).run()
+    if result.exit_code != 0 {
+      failed.push(file)
+    }
+  }
+  if !failed.is_empty() {
+    fail("Native C compilation failed: " + failed.join(", "))
+  }
+  println("Compiled \{sources.length()} native C stubs with warnings denied.")
+}

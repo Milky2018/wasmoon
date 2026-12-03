@@ -23,7 +23,10 @@ Useful maintained entry points:
 - [Compiler metrics](compile-metrics.md)
 - [Historical baseline summaries](baselines/README.md)
 
-For algorithm comparisons use `scripts/benchmark_algorithms_parity.py` with
+The commands in dated reports refer to the scripts at their recorded revisions.
+The [pre-migration scripts](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts) include the retired benchmarks.
+
+For algorithm comparisons use `scripts/benchmark_algorithms_parity.mbtx` with
 fresh independent caches and `-C parallel-compilation=n` for Wasmtime. Record
 invocation, compilation, whole-process time and RSS separately, including each
 timer's boundary. Preserve workload assertions and disclose toolchain, source

@@ -26,9 +26,8 @@ See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/m
 
 - Required:
   - `moon`
-  - `python3`
 - Optional:
-  - `wasmtime` (useful for differential/performance comparison workflows)
+  - `wasmtime` (useful for the algorithm corpus benchmark)
 
 ## Installation
 
@@ -146,6 +145,13 @@ wasmoon run examples/hello_wasi.wat \
   -S inherit-env
 ```
 
+For MoonBit modules built with `--target wasm` (linear memory), try
+`wasmoon run --formbt program.wasm`. At JIT optimization levels 2 and 3,
+this doubles the per-caller inlining budget for small range checks in loops.
+Bounds checks and traps remain in place. The default and tuned modes use
+separate JIT cache entries. Use `wasmoon explore --formbt` to inspect the
+tuned code.
+
 Use `--dir-ro HOST_DIR::GUEST_DIR` for a read-only WASIp1 preopen; it can be
 repeated and combined with `--dir`. Descendant descriptors cannot acquire
 filesystem mutation rights. See [the rights contract](https://github.com/Milky2018/wasmoon/blob/main/docs/wasip1-rights.md)
@@ -193,12 +199,6 @@ wasmoon component-test --help
 wasmoon disasm examples/stream.wasm
 wasmoon disasm examples/add.wat
 wasmoon disasm --help
-```
-
-Quick differential testing vs Wasmtime (wasm-smith):
-
-```bash
-python3 scripts/smith_diff/run.py run --count 1000
 ```
 
 ## JIT Trap Debugging
@@ -271,14 +271,14 @@ moon check --target native
 moon test --target native
 ./install.sh
 cargo install wasm-tools --version 1.254.0 --locked
-python3 scripts/run_all_wast.py --dir tests/upstream/core-spec --rec
-python3 scripts/check_component_snapshot.py
-python3 scripts/run_component_wast.py --suite stable-0.2
-python3 scripts/run_component_wast.py --suite stable-0.2 --no-jit
-python3 scripts/run_component_wast.py --suite async-0.3
-python3 scripts/run_component_wast.py --suite async-0.3 --no-jit
-python3 scripts/run_component_wast.py --suite future-gated
-python3 scripts/run_component_wast.py --suite future-gated --no-jit
+moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec
+moonx scripts/check_component_snapshot.mbtx
+moonx scripts/run_component_wast.mbtx --suite stable-0.2
+moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
+moonx scripts/run_component_wast.mbtx --suite async-0.3
+moonx scripts/run_component_wast.mbtx --suite async-0.3 --no-jit
+moonx scripts/run_component_wast.mbtx --suite future-gated
+moonx scripts/run_component_wast.mbtx --suite future-gated --no-jit
 ```
 
 For additional runtime testing, the
@@ -287,7 +287,7 @@ Wasmtime P1 programs in interpreter and JIT modes:
 
 ```bash
 rustup target add wasm32-wasip1
-python3 scripts/run_wasmtime_p1.py
+moonx scripts/run_wasmtime_p1.mbtx
 ```
 
 The unchanged upstream profile reports rights/capability contract differences.
@@ -298,8 +298,8 @@ The pinned [Wasmtime misc_testsuite](https://github.com/Milky2018/wasmoon/blob/m
 adds core Wasm and Component Model regression scripts:
 
 ```bash
-python3 scripts/run_wasmtime_misc.py --check
-python3 scripts/run_wasmtime_misc.py
+moonx scripts/run_wasmtime_misc.mbtx --check
+moonx scripts/run_wasmtime_misc.mbtx
 ```
 
 Regular CI runs the full misc suite, including high-memory cases. Assertion-bearing

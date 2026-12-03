@@ -49,10 +49,10 @@ by any of its valid component forms.
 Run the suites independently:
 
 ```bash
-python3 scripts/check_component_snapshot.py
-python3 scripts/run_component_wast.py --suite stable-0.2 --dump-failures
-python3 scripts/run_component_wast.py --suite async-0.3 --dump-failures
-python3 scripts/run_component_wast.py --suite future-gated --dump-failures
+moonx scripts/check_component_snapshot.mbtx
+moonx scripts/run_component_wast.mbtx --suite stable-0.2 --dump-failures
+moonx scripts/run_component_wast.mbtx --suite async-0.3 --dump-failures
+moonx scripts/run_component_wast.mbtx --suite future-gated --dump-failures
 ```
 
 To update the snapshot, review the upstream changes and suite classifications,

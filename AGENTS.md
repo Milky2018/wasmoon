@@ -67,11 +67,11 @@ are preserved in Git history. Cite the legacy ID when filing a follow-up.
 
 ```bash
 ./install.sh
-python3 scripts/run_all_wast.py --rec
-python3 scripts/run_component_wast.py --suite stable-0.2
-python3 scripts/run_component_wast.py --suite async-0.3
-python3 scripts/run_component_wast.py --suite future-gated
-python3 scripts/benchmark_algorithms_parity.py  # Cold caches; one serial compile per engine and workload
+moonx scripts/run_all_wast.mbtx --rec
+moonx scripts/run_component_wast.mbtx --suite stable-0.2
+moonx scripts/run_component_wast.mbtx --suite async-0.3
+moonx scripts/run_component_wast.mbtx --suite future-gated
+moonx scripts/benchmark_algorithms_parity.mbtx  # Cold caches; one serial compile per engine and workload
 ```
 
 Algorithm corpus sweeps must disable Wasmtime parallel compilation with
@@ -87,7 +87,7 @@ and code objects are packages under `vcode`; generic and Wasm-specific
 producers live under `milkir/native` and `wasm_milkir/native`.
 
 - These modules and packages must not import Wasmoon-owned packages; run
-  `scripts/audit_module_boundaries.py` when changing package dependencies.
+  `scripts/audit_module_boundaries.mbtx` when changing package dependencies.
 - Generic compiler code should use product-neutral names and emit symbolic
   relocations; Wasmoon runtime address resolution belongs in `wasmoon_jit`.
 - Document and track any unavoidable product-specific dependency instead of

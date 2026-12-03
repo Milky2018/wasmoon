@@ -3,7 +3,7 @@
 Run the local cross-instance corpus in both engines:
 
 ```sh
-python3 scripts/run_all_wast.py --dir tests/core --rec
+moonx scripts/run_all_wast.mbtx --dir tests/core --rec
 ```
 
 The bulk-memory inputs formerly under `myspec/` retain their table initialization,

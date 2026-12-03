@@ -161,7 +161,7 @@ moon check modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
   --target wasm --warn-list +73 --deny-warn
 moon test modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
   modules/wasmoon_runtime/wast --target wasm --warn-list +73 --deny-warn
-python3 scripts/run_portable_core_wast.py
+moonx scripts/run_portable_core_wast.mbtx
 ```
 
 The corpus runner builds two actual executables from the same interpreter,

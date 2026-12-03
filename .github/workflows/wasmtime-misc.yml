@@ -32,9 +32,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Install toolchains
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s latest
@@ -44,15 +41,14 @@ jobs:
         run: ./install.sh
       - name: Check the corpus and runner
         run: |
-          python3 scripts/run_wasmtime_misc.py --check
-          python3 -m unittest discover -s scripts/tests -p 'test_wasmtime*.py'
+          moonx scripts/run_wasmtime_misc.mbtx --check
       - name: Run misc testsuite
         env:
           MISC_FILTER: ${{ inputs.filter }}
           MISC_LANE: ${{ inputs.lane }}
           MISC_MODE: ${{ inputs.mode }}
         run: |
-          python3 scripts/run_wasmtime_misc.py \
+          moonx scripts/run_wasmtime_misc.mbtx \
             --filter "$MISC_FILTER" --lane "$MISC_LANE" --mode "$MISC_MODE" \
             --output target/wasmtime-misc-ci
       - uses: actions/upload-artifact@v4

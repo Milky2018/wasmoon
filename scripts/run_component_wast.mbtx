@@ -1,0 +1,406 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+fn value(v : Json) -> Json raise {
+  guard v is { "type": String(kind), "value": data, .. } else {
+    fail("invalid component value: " + v.stringify())
+  }
+  match kind {
+    "f32" | "f64" => {
+      guard data is String(bits) else { fail("invalid floating-point value") }
+      let number = if kind == "f32" {
+        Float::reinterpret_from_uint(@string.parse_uint(bits)).to_double()
+      } else {
+        @string.parse_uint64(bits).reinterpret_as_double()
+      }
+      { "type": kind, "value": number.to_string() }
+    }
+    "bool" => { "type": kind, "value": data.stringify() }
+    "list" | "tuple" => {
+      guard data is Array(items) else { fail("invalid \{kind} value") }
+      { "type": kind, "items": items.map(value) }
+    }
+    "record" => {
+      guard data is Array(fields) else { fail("invalid record") }
+      let fields = fields.map(f => {
+        guard f is [String(label), src] && value(src) is Object(obj) else {
+          fail("invalid record field")
+        }
+        obj["label"] = Json(label)
+        Json::object(obj)
+      })
+      { "type": kind, "items": fields }
+    }
+    "flags" => { "type": kind, "labels": data }
+    "option" =>
+      if data is Null {
+        { "type": kind, "value": "none", "items": [] }
+      } else {
+        { "type": kind, "value": "some", "items": [value(data)] }
+      }
+    "result" => {
+      guard data is Object(o) && o.iter().head() is Some((case_name, payload)) else {
+        fail("invalid result")
+      }
+      {
+        "type": kind,
+        "value": case_name.to_lower(),
+        "items": if payload is Null {
+          []
+        } else {
+          [value(payload)]
+        },
+      }
+    }
+    "variant" => {
+      guard data is Object(o) && o.get("case") is Some(String(name)) else {
+        fail("invalid variant")
+      }
+      {
+        "type": kind,
+        "value": name,
+        "items": match o.get("payload") {
+          None | Some(Null) => []
+          Some(p) => [value(p)]
+        },
+      }
+    }
+    _ => v
+  }
+}
+
+///|
+struct Runner {
+  wasm_tools : String
+  binary : String
+  interp : Bool
+  implements_ : Bool
+  tool_ms : Int32
+  validate_ms : Int32
+  script_ms : Int32
+}
+
+///|
+async fn run(
+  binary : String,
+  args : Array[String],
+  timeout : Int32,
+) -> (Int32, String) {
+  let r = @async.with_timeout(timeout, () => {
+    @process.run(
+      binary,
+      args,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+      cancel_handler=@process.hard_cancel(),
+    )
+  })
+  (r.exit_code, r.stdout_text() + r.stderr_text())
+}
+
+///|
+async fn Runner::validate(self : Runner, path : String) -> (Bool, String) {
+  let args = ["component", "--error-format", "json", "--validate", path]
+  if !self.implements_ {
+    args.push("--no-component-implements")
+  }
+  let (rc, out) = run(self.binary, args, self.validate_ms)
+  for line in out.split("\n") {
+    let obj = @json.parse(line) catch { _ => continue }
+    match obj {
+      { "ok": true, .. } if rc == 0 => return (true, "")
+      { "ok": false, "code": String(code), .. } if rc != 0 =>
+        return (false, code)
+      _ => ()
+    }
+  }
+  fail("missing validation result for \{path}: \{out}")
+}
+
+///|
+async fn Runner::file(self : Runner, path : String, tmp : String) -> Int32 {
+  let (rc, log) = run(
+    self.wasm_tools,
+    ["json-from-wast", path, "--wasm-dir", tmp],
+    self.tool_ms,
+  )
+  guard rc == 0 else { fail(log) }
+  guard @json.parse(log) is { "commands": Array(commands), .. } else {
+    fail("missing WAST commands")
+  }
+  let actions = []
+  let mut passed = 0
+  for index, cmd in commands {
+    guard cmd is Object(obj) && obj.get("type") is Some(String(kind)) else {
+      fail("invalid command \{index}")
+    }
+    let action : Map[String, Json] = Map([])
+    if cmd
+      is {
+        "action": {
+          "type": "invoke",
+          "field": String(field),
+          "args": Array(args),
+          ..
+        } as invoked,
+        ..
+      } &&
+      invoked is Object(o) {
+      action["type"] = Json(if kind == "action" { "invoke" } else { kind })
+      action["field"] = Json(field)
+      action["args"] = Json(args.map(value))
+      if o.get("module") is Some(String(name)) {
+        action["instance"] = Json("$" + name)
+      }
+      if obj.get("expected") is Some(Array(expected)) {
+        action["expected"] = Json(expected.map(value))
+      }
+    } else if kind == "module_instance" {
+      action["type"] = Json("component_instance")
+      guard cmd is { "instance": String(instance), "module": String(name), .. } else {
+        fail("invalid component instance")
+      }
+      action["name"] = Json("$" + instance)
+      action["component"] = Json("$" + name)
+    } else {
+      guard cmd
+        is { "filename": String(file), "module_type": String(format), .. } else {
+        fail("unsupported command \{kind}")
+      }
+      let mut binary = tmp + "/" + file
+      if format == "text" ||
+        kind == "assert_malformed" ||
+        kind == "assert_invalid" {
+        let output = binary + ".wasm"
+        let (rc, msg) = run(
+          self.wasm_tools,
+          ["parse", binary, "-o", output],
+          self.tool_ms,
+        )
+        if rc != 0 {
+          guard !msg.to_lower().contains("unsupported") &&
+            (
+              kind == "assert_malformed" ||
+              (
+                kind == "assert_invalid" &&
+                cmd is { "text": String(expected), .. } &&
+                msg.to_lower().contains(expected.to_lower())
+              )
+            ) else {
+            fail(msg)
+          }
+          passed += 1
+          continue
+        }
+        binary = output
+      }
+      if kind == "assert_malformed" &&
+        @fs.read_binary(binary).has_prefix(b"\x00asm\x01\x00\x00\x00") {
+        let (rc, _) = run(self.binary, ["run", binary], self.script_ms)
+        guard rc != 0 else { fail("malformed Core module was accepted") }
+        passed += 1
+        continue
+      }
+      let (ok, code) = self.validate(binary)
+      if kind == "assert_invalid" || kind == "assert_malformed" {
+        guard !ok &&
+          code != "COMP_UNSUPPORTED" &&
+          (kind == "assert_invalid" || code == "COMP_PARSE_ERROR") else {
+          fail("unexpected validation for \{path}:\{index} (\{kind}, \{code})")
+        }
+        passed += 1
+        continue
+      }
+      guard ok else { fail("validation failed at \{path}:\{index}: \{code}") }
+      action["type"] = Json(
+        match kind {
+          "module" => "component"
+          "module_definition" => "component_definition"
+          "assert_unlinkable" | "assert_uninstantiable" => "assert_unlinkable"
+          _ => fail("unsupported command: \{kind}")
+        },
+      )
+      action["path"] = Json(binary)
+      if kind == "module" {
+        action["instantiate"] = Json(true)
+      }
+      if obj.get("name") is Some(String(name)) {
+        action["name"] = Json("$" + name)
+      } else if kind == "module_definition" {
+        action["name"] = Json("$anon_def_\{index}")
+      }
+    }
+    if obj.get("text") is Some(t) {
+      action["text"] = t
+    }
+    actions.push(Json::object(action))
+  }
+  if !actions.is_empty() {
+    let script = tmp + "/script.json"
+    let input : Json = { "commands": actions }
+    @fs.write_text(script, input.stringify())
+    let args = ["component-test", script]
+    if self.interp {
+      args.push("--no-jit")
+    }
+    if !self.implements_ {
+      args.push("--no-component-implements")
+    }
+    let (rc, out) = run(self.binary, args, self.script_ms)
+    guard rc == 0 else { fail(out) }
+    for line in out.split("\n") {
+      if line.trim().split(" ").collect()
+        is ["RESULT", p, "failed=0", "skipped=0"] &&
+        p.strip_prefix("passed=") is Some(n) {
+        return passed + @string.parse_int(n)
+      }
+    }
+    fail("missing successful component-test result: \{out}")
+  }
+  passed
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "run_component_wast",
+    flags=[
+      @argparse.FlagArg("rec", long="rec"),
+      @argparse.FlagArg("interp", long="no-jit"),
+      @argparse.FlagArg("dump", long="dump-failures"),
+      @argparse.FlagArg("keep", long="keep-tmp-on-failure"),
+      @argparse.FlagArg("no-implements", long="no-component-implements"),
+    ],
+    options=[
+      @argparse.OptionArg("suite", long="suite", conflicts_with=[
+        "dir", "rec", "file",
+      ]),
+      @argparse.OptionArg("dir", long="dir"),
+      @argparse.OptionArg("file", long="file"),
+      @argparse.OptionArg("binary", long="wasmoon", default_values=[
+        if @async.platform is Windows {
+          "./wasmoon.exe"
+        } else {
+          "./wasmoon"
+        },
+      ]),
+      @argparse.OptionArg("wasm-tools", long="wasm-tools", default_values=[
+        "wasm-tools",
+      ]),
+    ],
+  ).parse()
+  let files : Array[(String, String)] = []
+  let mut version = "1.254.0"
+  if args.values.get("suite") is Some([name]) {
+    let output = @process.run(
+      "moonx",
+      ["scripts/check_component_snapshot.mbtx", "--list", name],
+      stdout=Collect,
+    )
+    guard @json.parse(output.stdout_text())
+      is { "wasm_tools_version": String(v), "entries": Array(entries), .. } else {
+      fail("invalid suite inventory")
+    }
+    version = v
+    for entry in entries {
+      guard entry is { "name": String(name), "path": String(path), .. } else {
+        fail("invalid suite entry")
+      }
+      files.push((name, path))
+    }
+  } else if args.values.get("file") is Some([path]) {
+    files.push((path, path))
+  } else {
+    let dir = args.values
+      .get("dir")
+      .unwrap_or(["tests/upstream/component-model/upstream"])[0]
+    fn visit(dir : String, names : Array[String]) {
+      for name in names {
+        if name.has_suffix(".wast") {
+          files.push((name, dir + "/" + name))
+        }
+      }
+    }
+    if args.flags.get("rec") == Some(true) {
+      @fs.walk(dir, (dir, names) => visit(dir, names))
+    } else {
+      visit(dir, @fs.readdir(dir))
+    }
+    files.sort_by((a, b) => a.1.lexical_compare(b.1))
+  }
+  guard !files.is_empty() else { fail("no WAST files selected") }
+  let wasm_tools = args.values["wasm-tools"][0]
+  let actual = @process.run(wasm_tools, ["--version"], stdout=Collect)
+    .stdout_text()
+    .trim()
+  guard actual == "wasm-tools " + version ||
+    actual.has_prefix("wasm-tools " + version + " ") else {
+    fail("expected wasm-tools \{version}, got \{actual}")
+  }
+  let ci = @env.get_env_var("CI").unwrap_or("").trim().to_owned().to_lower()
+  let mut scale = 1.0
+  if !["1", "true", "yes"].contains(ci) && @fs.can_read("/proc/cpuinfo") {
+    let cpu = @fs.read_text("/proc/cpuinfo").to_lower()
+    if cpu.contains("qemu tcg") || cpu.contains("qemu virtual cpu") {
+      scale = @string.parse_double(
+        @env.get_env_var("WASMOON_COMPONENT_QEMU_TIMEOUT_MULTIPLIER").unwrap_or(
+          "3",
+        ),
+      ).max(1.0)
+    }
+  }
+  fn timeout(key : String, seconds : String) -> Int32 raise {
+    (@string.parse_int(@env.get_env_var(key).unwrap_or(seconds)).to_double() *
+    scale)
+    .round()
+    .to_int()
+    .max(1) *
+    1000
+  }
+  let runner : Runner = {
+    wasm_tools,
+    binary: @fs.realpath(args.values["binary"][0]),
+    interp: args.flags.get("interp") == Some(true),
+    implements_: args.flags.get("no-implements") != Some(true),
+    tool_ms: timeout("WASMOON_COMPONENT_TOOLS_TIMEOUT", "30"),
+    validate_ms: timeout("WASMOON_COMPONENT_VALIDATE_TIMEOUT", "20"),
+    script_ms: timeout("WASMOON_COMPONENT_SCRIPT_TIMEOUT", "30"),
+  }
+  let mut passed = 0
+  let mut failures = 0
+  for (name, path) in files {
+    let tmp = @fs.tmpdir(prefix="wasmoon-component-")
+    try runner.file(path, tmp) catch {
+      err => {
+        println("[FAIL] \{name}: \{err}")
+        failures += 1
+        if args.flags.get("keep") == Some(true) {
+          println("kept \{tmp}")
+        } else {
+          @fs.remove(tmp, recursive=true)
+        }
+      }
+    } noraise {
+      n => {
+        passed += n
+        println("[PASS] \{name}: \{n}")
+        @fs.remove(tmp, recursive=true)
+      }
+    }
+  }
+  println("RESULT passed=\{passed} failed=\{failures} skipped=0")
+  if passed == 0 || failures != 0 {
+    @env.exit(1)
+  }
+}

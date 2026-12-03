@@ -15,13 +15,13 @@ From the repository root, using Python 3.11+ and a freshly built Wasmoon:
 ./install.sh
 # Required when running the component lane:
 cargo install wasm-tools --version 1.254.0 --locked
-python3 scripts/run_wasmtime_misc.py --check
-python3 scripts/run_wasmtime_misc.py --list
-python3 scripts/run_wasmtime_misc.py
-python3 scripts/run_wasmtime_misc.py --lane core --mode jit
-python3 scripts/run_wasmtime_misc.py --filter 'gc/*' --mode interp
-python3 scripts/run_wasmtime_misc.py --filter add.wast --filter div-rem.wast
-python3 scripts/run_wasmtime_misc.py --output tmp/misc-results --timeout 60
+moonx scripts/run_wasmtime_misc.mbtx --check
+moonx scripts/run_wasmtime_misc.mbtx --list
+moonx scripts/run_wasmtime_misc.mbtx
+moonx scripts/run_wasmtime_misc.mbtx --lane core --mode jit
+moonx scripts/run_wasmtime_misc.mbtx --filter 'gc/*' --mode interp
+moonx scripts/run_wasmtime_misc.mbtx --filter add.wast --filter div-rem.wast
+moonx scripts/run_wasmtime_misc.mbtx --output tmp/misc-results --timeout 60
 ```
 
 The default selects every WAST script and both execution modes. Filters match

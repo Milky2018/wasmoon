@@ -1,0 +1,81 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+}
+----
+
+///|
+async fn main {
+  let args = @argparse.Command("build_fixtures", options=[
+    @argparse.OptionArg("output", long="output", default_values=[
+      "target/http-fixtures",
+    ]),
+  ]).parse()
+  let dir = args.values["output"][0]
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let fixtures = "tests/wasi/http/"
+  for
+    name in [
+      "echo", "trap", "uri", "proxy", "inspect", "middleware", "outer", "inner",
+    ] {
+    let generated = match name {
+      "trap" =>
+        Some(
+          @fs.read_text(fixtures + "echo.wat").replace_all(
+            old="(local $pair i64)",
+            new="(local $pair i64)\n    unreachable",
+          ),
+        )
+      "middleware" =>
+        Some(
+          @fs.read_text(fixtures + "proxy.wat")
+          .replace_all(old="wasi:http/client", new="wasi:http/handler")
+          .replace_all(old="[async-lower]send", new="[async-lower]handle"),
+        )
+      "inner" | "outer" =>
+        Some(
+          @fs.read_text(fixtures + "marker.wat").replace_all(
+            old="\"/layer\"",
+            new="\"/\{name}\"",
+          ),
+        )
+      _ => None
+    }
+    let source = match generated {
+      Some(wat) => {
+        let path = dir + "/" + name + ".wat"
+        @fs.write_text(path, wat)
+        path
+      }
+      None => fixtures + name + ".wat"
+    }
+    let world = if ["inner", "outer", "middleware"].contains(name) {
+      "middleware"
+    } else {
+      "service"
+    }
+    let core = dir + "/" + name + ".core.wasm"
+    let wasm = dir + "/" + name + ".wasm"
+    ignore(
+      @process.run("wasm-tools", [
+        "component",
+        "embed",
+        "modules/wasmoon/wasi_http/wit",
+        source,
+        "--world",
+        "wasi:http/" + world,
+        "-o",
+        core,
+      ]),
+    )
+    ignore(@process.run("wasm-tools", ["component", "new", core, "-o", wasm]))
+    ignore(@process.run("wasm-tools", ["validate", "--features", "all", wasm]))
+  }
+  let empty = dir + "/empty.wat"
+  @fs.write_text(empty, "(component)")
+  ignore(
+    @process.run("wasm-tools", ["parse", empty, "-o", dir + "/empty.wasm"]),
+  )
+}

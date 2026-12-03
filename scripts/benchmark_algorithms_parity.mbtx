@@ -1,0 +1,366 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+struct Measurement {
+  command : Array[String]
+  exit_code : Int32
+  timeout : Bool
+  duration_sec : Double
+  parsed_value : Double?
+  stdout : String
+  stderr : String
+  freshly_compiled : Bool?
+  cache_hit : Bool?
+  cache_write_succeeded : Bool?
+  cache_files_changed : Bool
+  compilation_evidence : String
+  evidence_error : String?
+  cache_files_before : Array[String]
+  cache_files_after : Array[String]
+}
+
+///|
+fn[T : ToJson] nullable(value : T?) -> Json {
+  match value {
+    None => Json::null()
+    Some(x) => Json(x)
+  }
+}
+
+///|
+fn Measurement::payload(r : Measurement) -> Json {
+  {
+    "command": r.command,
+    "exit_code": r.exit_code,
+    "timeout": r.timeout,
+    "duration_sec": r.duration_sec,
+    "parsed_value": nullable(r.parsed_value),
+    "stdout": r.stdout,
+    "stderr": r.stderr,
+    "freshly_compiled": nullable(r.freshly_compiled),
+    "cache_hit": nullable(r.cache_hit),
+    "cache_write_succeeded": nullable(r.cache_write_succeeded),
+    "cache_files_changed": r.cache_files_changed,
+    "compilation_evidence": r.compilation_evidence,
+    "evidence_error": nullable(r.evidence_error),
+    "cache_files_before": r.cache_files_before,
+    "cache_files_after": r.cache_files_after,
+  }
+}
+
+///|
+async fn measure(
+  engine : String,
+  binary : String,
+  workload : String,
+  root : String,
+  timeout : Int32,
+) -> Measurement {
+  let cache = root + "/" + engine
+  @fs.mkdir(cache)
+  let args = ["run"]
+  let env : Map[String, String] = Map([])
+  let report = root + "/wasmoon-jit-report.json"
+  if engine == "wasmoon" {
+    env["WASMOON_JIT_CACHE_DIR"] = cache
+    env["WASMOON_JIT_CACHE_REPORT"] = report
+  } else {
+    let config = root + "/wasmtime-cache.toml"
+    @fs.write_text(
+      config,
+      "[cache]\ndirectory = " + Json(cache).stringify() + "\n",
+    )
+    args.append([
+      "-C",
+      "cache=y",
+      "-C",
+      "cache-config=" + config,
+      "-C",
+      "parallel-compilation=n",
+    ])
+  }
+  args.push(workload)
+  let start = @bench.monotonic_clock_start()
+  let result = @async.with_timeout_opt(timeout, () => {
+    @process.run(
+      binary,
+      args,
+      stdout=Collect,
+      stderr=Collect,
+      extra_env=env,
+      accepted_exit_code=_ => true,
+      cancel_handler=@process.hard_cancel(),
+    )
+  })
+  let seconds = @bench.monotonic_clock_end(start) / 1000000
+  let (rc, out, err) = match result {
+    Some(r) =>
+      (
+        r.exit_code,
+        r.stdout_text().trim().to_owned(),
+        r.stderr_text().trim().to_owned(),
+      )
+    None => (124, "", "")
+  }
+  let parsed = @string.Regex("[+\\-]?[0-9]+(\\.[0-9]+)?")
+    .execute(out)
+    .map(m => @string.parse_double(m.content()))
+  let mut fresh = None
+  let mut hit = None
+  let mut written = None
+  let mut error = None
+  if engine == "wasmoon" {
+    try {
+      guard @json.parse(@fs.read_text(report))
+        is {
+          "schema_version": 1,
+          "freshly_compiled": f,
+          "cache_hit": h,
+          "cache_write_succeeded": w,
+          ..
+        } else {
+        fail("missing JIT report fields")
+      }
+      let f : Bool = @json.from_json(f)
+      let h : Bool = @json.from_json(h)
+      let w : Bool? = if w is Null { None } else { Some(@json.from_json(w)) }
+      guard f != h && (!h || w is None) else {
+        fail("invalid JIT report outcomes")
+      }
+      fresh = Some(f)
+      hit = Some(h)
+      written = w
+    } catch {
+      err => error = Some(err.to_string())
+    }
+  }
+  let files = []
+  @fs.walk(cache, (dir, names) => {
+    for name in names {
+      let file = dir + "/" + name
+      if @fs.kind(file) is Regular {
+        files.push(file[cache.length() + 1:].to_owned())
+      }
+    }
+  })
+  files.sort_by(String::lexical_compare)
+  {
+    command: [binary, ..args],
+    exit_code: rc,
+    timeout: result is None,
+    duration_sec: seconds,
+    parsed_value: parsed,
+    stdout: out,
+    stderr: err,
+    freshly_compiled: fresh,
+    cache_hit: hit,
+    cache_write_succeeded: written,
+    cache_files_changed: !files.is_empty(),
+    compilation_evidence: if fresh is Some(_) {
+      "runtime-report"
+    } else {
+      "unavailable"
+    },
+    evidence_error: error,
+    cache_files_before: [],
+    cache_files_after: files,
+  }
+}
+
+///|
+fn ratio(a : Double?, b : Double?) -> Double? {
+  match (a, b) {
+    (Some(0), Some(0)) => Some(1)
+    (Some(x), Some(y)) => Some(x / y)
+    _ => None
+  }
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "benchmark_algorithms_parity",
+    flags=[@argparse.FlagArg("strict", long="strict")],
+    options=[
+      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+        "./wasmoon",
+      ]),
+      @argparse.OptionArg("wasmtime", long="wasmtime", default_values=[
+        "wasmtime",
+      ]),
+      @argparse.OptionArg("dir", long="workloads-dir", default_values=[
+        "examples/algorithms",
+      ]),
+      @argparse.OptionArg("summary", long="summary-file", default_values=[
+        "target/perf-benchmarks/algorithms/wasmoon-vs-wasmtime-summary.json",
+      ]),
+      @argparse.OptionArg("md", long="markdown-file"),
+      @argparse.OptionArg("seconds", long="timeout-sec", default_values=["300"]),
+      @argparse.OptionArg("value", long="value-ratio-threshold", default_values=[
+        "1.05",
+      ]),
+      @argparse.OptionArg("wall", long="wall-ratio-threshold", default_values=[
+        "2.0",
+      ]),
+    ],
+  ).parse()
+  let dir = args.values["dir"][0]
+  let names = @fs.readdir(dir).filter(n => n.has_suffix(".wasm"))
+  guard !names.is_empty() else { fail("no wasm workloads in " + dir) }
+  names.sort_by(String::lexical_compare)
+  let summary = args.values["summary"][0]
+  let parent = @path.Path(summary).dirname().to_string()
+  let cache = parent + "/jit-cache"
+  @fs.mkdir(cache, recursive=true, allow_existing=true)
+  let seconds = @string.parse_int(args.values["seconds"][0])
+  let value_limit = @string.parse_double(args.values["value"][0])
+  let wall_limit = @string.parse_double(args.values["wall"][0])
+  let rows : Array[Json] = []
+  let failures = []
+  let gaps = []
+  let md = [
+    "# Algorithms Benchmark: Wasmoon vs Wasmtime", "", "One run per engine and workload with cold, isolated caches. Wasmtime parallel compilation is disabled.",
+    "", "| Workload | Status | Value ratio | Wall ratio | Wasmoon freshly compiled | Wasmoon cache hit | Wasmoon cache write | Wasmoon cache files changed | Wasmtime cache files changed |",
+    "|---|---|---:|---:|---|---|---|---|---|",
+  ]
+  let mut ok = 0
+  for i, name in names {
+    let path = dir + "/" + name
+    let stem = name.strip_suffix(".wasm").unwrap()
+    let slot = @string.Regex("[^a-zA-Z0-9_.\\-]+")
+      .replace_by(stem, _ => "_")
+      .to_owned()
+    guard !slot.is_empty() && slot != "." && slot != ".." else {
+      fail("invalid workload name: " + name)
+    }
+    let root = @fs.realpath(cache) + "/" + slot
+    @fs.remove(root, recursive=true, allow_missing=true)
+    @fs.mkdir(root)
+    let order = if i % 2 == 0 {
+      ["wasmoon", "wasmtime"]
+    } else {
+      ["wasmtime", "wasmoon"]
+    }
+    let measured : Map[String, Measurement] = Map([])
+    for engine in order {
+      measured[engine] = measure(
+        engine,
+        args.values[engine][0],
+        path,
+        root,
+        seconds * 1000,
+      )
+    }
+    let a = measured["wasmoon"]
+    let b = measured["wasmtime"]
+    let (value, wall) = if a.exit_code == 0 && b.exit_code == 0 {
+      (
+        ratio(a.parsed_value, b.parsed_value),
+        ratio(Some(a.duration_sec), Some(b.duration_sec)),
+      )
+    } else {
+      (None, None)
+    }
+    let status = match (value, wall) {
+      (Some(v), Some(w)) if a.freshly_compiled == Some(true) =>
+        if v > value_limit || w > wall_limit {
+          gaps.push("\{path}: value ratio \{v}, wall ratio \{w}")
+          "perf_gap"
+        } else {
+          ok += 1
+          "ok"
+        }
+      (Some(_), Some(_)) => {
+        failures.push(path + ": missing fresh compilation evidence")
+        "measurement_error"
+      }
+      _ => {
+        failures.push(path + ": paired run failed")
+        "runtime_error"
+      }
+    }
+    rows.push({
+      "workload": path,
+      "status": status,
+      "cache": {
+        "directory": root,
+        "isolated": true,
+        "cold": true,
+        "wasmoon_directory": root + "/wasmoon",
+        "wasmtime_directory": root + "/wasmtime",
+      },
+      "pair": {
+        "order": order,
+        "wasmoon": a.payload(),
+        "wasmtime": b.payload(),
+        "value_ratio": nullable(value),
+        "wall_ratio": nullable(wall),
+      },
+    })
+    md.push(
+      "| \{path} | \{status} | \{nullable(value).stringify()} | \{nullable(wall).stringify()} | \{nullable(a.freshly_compiled).stringify()} | \{nullable(a.cache_hit).stringify()} | \{nullable(a.cache_write_succeeded).stringify()} | \{a.cache_files_changed} | \{b.cache_files_changed} |",
+    )
+    println("\{path}: \{status}")
+  }
+  let payload : Json = {
+    "schema_version": 4,
+    "generated_at_unix_sec": (@env.now() / 1000UL).to_double(),
+    "config": {
+      "wasmoon": args.values["wasmoon"][0],
+      "wasmtime": args.values["wasmtime"][0],
+      "timeout_sec": seconds,
+      "runs_per_engine": 1,
+      "cache_policy": "cold-isolated-per-workload",
+      "wasmtime_parallel_compilation": false,
+      "value_ratio_threshold": value_limit,
+      "wall_ratio_threshold": wall_limit,
+      "cache_root": cache,
+    },
+    "stats": {
+      "total": rows.length(),
+      "failures": failures.length(),
+      "perf_gaps": gaps.length(),
+      "ok": ok,
+    },
+    "failures": failures,
+    "perf_gaps": gaps,
+    "rows": rows,
+  }
+  @fs.write_text(summary, payload.stringify(indent=2) + "\n")
+  let markdown = match args.values.get("md") {
+    Some([path]) => path
+    _ =>
+      summary[:summary.length() - @path.Path(summary).extname().length()].to_owned() +
+      ".md"
+  }
+  @fs.mkdir(
+    @path.Path(markdown).dirname().to_string(),
+    recursive=true,
+    allow_existing=true,
+  )
+  for (title, items) in [("Failures", failures), ("Performance gaps", gaps)] {
+    if !items.is_empty() {
+      md.append(["", "## " + title, ""])
+      for item in items {
+        md.push("- " + item)
+      }
+    }
+  }
+  @fs.write_text(markdown, md.join("\n") + "\n")
+  if args.flags.get("strict") == Some(true) &&
+    (!failures.is_empty() || !gaps.is_empty()) {
+    @env.exit(1)
+  }
+}

@@ -23,7 +23,7 @@ Notes:
 Reproduce this snapshot from an existing upstream checkout:
 
 ```bash
-python3 scripts/sync_component_model_tests.py \
+moonx scripts/sync_component_model_tests.mbtx \
   --source /path/to/component-model \
   --commit d346e5a335b772909ac4c8072f56d7ed7ea49927 \
   --wasm-tools-version 1.254.0

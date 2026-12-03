@@ -91,6 +91,8 @@ SHA-256 is `16bcf1f9c694573d1fb5f80ed0d44686a130f9f91d501eeeb2697544eca79dc4`.
 The retained runner isolates the existing seed-37, 20,000-case asserted property
 and requires every engine to return `1`; it does not replace it with a microbenchmark.
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 ```sh
 python3 scripts/benchmark_parse_double_gc.py \
   --artifact /path/to/strconv.blackbox_test.wasm \

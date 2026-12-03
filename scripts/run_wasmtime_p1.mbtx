@@ -1,0 +1,498 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+let corpus = "tests/upstream/wasmtime/wasi-p1"
+
+///|
+let readonly_guests : Array[String] = [
+  "p1_file_truncation_readonly", "p1_file_hardlink_across_perms", "p1_file_rename_across_perms",
+]
+
+///|
+let contents = b"read only test file\n"
+
+///|
+async fn hash(path : String) -> String {
+  @crypto.bytes_to_hex_string(@crypto.sha256(@fs.read_binary(path)))
+}
+
+///|
+async fn inventory() -> (String, Array[String]) {
+  ignore(
+    @process.run(
+      "moonx",
+      ["scripts/check_wasmtime_snapshot.mbtx", "--root", corpus],
+      stdout=Collect,
+    ),
+  )
+  guard @json.parse(@fs.read_text(corpus + "/SNAPSHOT.json"))
+    is { "files": Array(files), "commit": String(rev), .. } else {
+    fail("invalid P1 snapshot")
+  }
+  let root = @fs.realpath(corpus).replace_all(old="\\", new="/")
+  let names = []
+  let expected = Set([])
+  for f in files {
+    if f is { "path": String(path), .. } &&
+      path.strip_prefix("crates/test-programs/src/bin/") is Some(file) &&
+      file.has_prefix("p1_") &&
+      file.strip_suffix(".rs") is Some(name) {
+      expected.insert(root + "/upstream/" + path)
+      names.push(name.to_owned())
+    }
+  }
+  let manifest = @process.run(
+    "cargo",
+    [
+      "metadata",
+      "--no-deps",
+      "--format-version",
+      "1",
+      "--manifest-path",
+      corpus + "/Cargo.toml",
+    ],
+    stdout=Collect,
+  )
+  guard @json.parse(manifest.stdout_text())
+    is { "packages": [{ "targets": Array(targets), .. }], .. } else {
+    fail("invalid Cargo metadata")
+  }
+  let actual = Set([])
+  for t in targets {
+    if t
+      is { "kind": ["bin"], "name": String(name), "src_path": String(path), .. } {
+      let normalized = path.replace_all(old="\\", new="/")
+      guard expected.contains(normalized) &&
+        normalized.has_suffix("/" + name + ".rs") &&
+        !actual.contains(normalized) else {
+        fail("unexpected P1 target: " + path)
+      }
+      actual.insert(normalized)
+    }
+  }
+  guard actual.length() == expected.length() &&
+    names.contains("p1_cli_hostcall_fuel") &&
+    readonly_guests.iter().all(s => names.contains(s)) else {
+    fail("incomplete P1 inventory")
+  }
+  names.sort_by(String::lexical_compare)
+  (rev, names)
+}
+
+///|
+async fn prepare(profile : String, tmp : String) -> (String, Array[String]) {
+  let source = if profile == "upstream" {
+    @fs.realpath(corpus)
+  } else {
+    @fs.walk(
+      corpus,
+      (dir, names) => {
+        let dest = tmp + dir[corpus.length():].to_owned()
+        @fs.mkdir(dest, recursive=true, allow_existing=true)
+        for name in names {
+          if @fs.kind(dir + "/" + name) is Regular {
+            @fs.write_binary(
+              dest + "/" + name,
+              @fs.read_binary(dir + "/" + name),
+            )
+          }
+        }
+      },
+      exclude=dir => dir.has_suffix("/target"),
+    )
+    for patch in ["explicit-rights", "implemented-capabilities"] {
+      ignore(
+        @process.run(
+          "git",
+          ["apply", @fs.realpath(corpus + "/" + patch + ".patch")],
+          cwd=tmp,
+        ),
+      )
+      if profile == "explicit-rights" {
+        break
+      }
+    }
+    tmp
+  }
+  let build = @fs.realpath(".") +
+    "/target/wasmtime-p1" +
+    (if profile == "upstream" { "" } else { "-" + profile }) +
+    "-build"
+  let args = [
+    "build",
+    "--locked",
+    "--manifest-path",
+    source + "/Cargo.toml",
+    "--target",
+    "wasm32-wasip1",
+    "--release",
+    "--target-dir",
+    build,
+  ]
+  ignore(@process.run("cargo", args))
+  (build + "/wasm32-wasip1/release", ["cargo", ..args])
+}
+
+///|
+fn guest_env() -> Map[String, String] {
+  if @async.platform is Windows {
+    {
+      "ERRNO_MODE_WINDOWS": "1",
+      "NO_DANGLING_FILESYSTEM": "1",
+      "NO_RENAME_DIR_TO_EMPTY_DIR": "1",
+      "RENAME_DIR_ONTO_FILE": "1",
+    }
+  } else if @async.platform is MacOS {
+    { "ERRNO_MODE_MACOS": "1" }
+  } else {
+    { "ERRNO_MODE_UNIX": "1" }
+  }
+}
+
+///|
+async fn execute(
+  binary : String,
+  args : Array[String],
+  dir : String,
+  timeout : Int32,
+  terminal : Bool,
+  pending : Bool,
+) -> Int32 {
+  let env : Map[String, String] = {
+    "WASMOON_JIT_CACHE_DIR": dir + "/jit-cache",
+  }
+  let command = if !terminal {
+    [binary, ..args]
+  } else if @async.platform is Windows {
+    env["P1_BINARY"] = binary
+    env["P1_ARGS"] = Json(args).stringify()
+    // Start-Process allocates a console for the terminal guest on Windows.
+    [
+      "pwsh",
+      "-NoProfile",
+      "-Command",
+      "$a = (ConvertFrom-Json $env:P1_ARGS | ForEach-Object { '\"' + $_ + '\"' }) -join ' '; $p = Start-Process -FilePath $env:P1_BINARY -ArgumentList $a -PassThru; if (!$p.WaitForExit(\{timeout})) { taskkill /F /T /PID $p.Id; exit 124 }; exit $p.ExitCode",
+    ]
+  } else if @async.platform is MacOS {
+    ["script", "-q", "/dev/null", binary, ..args]
+  } else {
+    let quoted = [binary, ..args]
+      .map(s => "'" + s.replace_all(old="'", new="'\\''") + "'")
+      .join(" ")
+    ["script", "-qec", quoted, "/dev/null"]
+  }
+  let (input, writer) = @process.pipe_between_process()
+  defer input.close()
+  defer writer.close()
+  let result = @async.with_timeout_opt(timeout, () => {
+    @process.run(
+      command[0],
+      command[1:],
+      cwd=dir,
+      extra_env=env,
+      stdin=if pending { Shared(input) } else { Empty },
+      stdout=ToFile(dir + "/stdout.txt"),
+      stderr=ToFile(dir + "/stderr.txt"),
+      accepted_exit_code=_ => true,
+      cancel_handler=@process.hard_cancel(),
+    )
+  })
+  match result {
+    None => 124
+    Some(r) => r.exit_code
+  }
+}
+
+///|
+async fn run_case(
+  name : String,
+  mode : String,
+  binary : String,
+  wasm : String,
+  output : String,
+  timeout : Int32,
+  pending : Bool,
+) -> (String, Json) {
+  let id = name + (if pending { "__pending_stdin" } else { "" })
+  let row : Map[String, Json] = {
+    "name": Json(name),
+    "case": Json(id),
+    "mode": Json(mode),
+    "wasm_sha256": Json(hash(wasm)),
+  }
+  fn done(status : String, detail : String) -> (String, Json) {
+    row["status"] = Json(status)
+    row["detail"] = Json(detail)
+    (status, Json::object(row))
+  }
+  if name == "p1_cli_hostcall_fuel" {
+    return done("not_applicable", "Wasmtime-specific hostcall fuel policy")
+  }
+  let read_only = readonly_guests.contains(name)
+  if mode == "wasmtime" && read_only {
+    return done(
+      "unsupported", "The reference CLI does not expose per-preopen read-only permissions",
+    )
+  }
+  let dir = output + "/" + mode + "/" + id
+  let scratch = dir + "/scratch"
+  @fs.mkdir(scratch, recursive=true)
+  defer @fs.remove(scratch, recursive=true)
+  let ro = dir + "/readonly"
+  if read_only {
+    @fs.mkdir(ro)
+    @fs.write_binary(ro + "/test.txt", contents)
+  }
+  defer (if read_only { @fs.remove(ro, recursive=true) })
+  if name == "p1_stat_extreme_host_mtime" {
+    let file = scratch + "/extreme.dat"
+    @fs.write_binary(file, b"hello")
+    if @async.platform is Windows {
+      ignore(
+        @process.run(
+          "pwsh",
+          [
+            "-NoProfile", "-Command", "(Get-Item -LiteralPath $env:P1_FILE).LastWriteTimeUtc = [DateTime]::FromFileTimeUtc(0)",
+          ],
+          extra_env={ "P1_FILE": file },
+          accepted_exit_code=_ => true,
+        ),
+      )
+    } else {
+      // Filesystems may clamp or reject old dates. The guest must still read the file.
+      ignore(
+        @process.run("touch", ["-t", "190101010000", file], accepted_exit_code=_ => {
+          true
+        }),
+      )
+    }
+  }
+  let args = ["run"]
+  if mode != "wasmtime" {
+    args.push(wasm)
+  }
+  args.append(["--dir", scratch + "::."])
+  if mode != "wasmtime" {
+    args.append(["-S", "common"])
+  }
+  for key, val in guest_env() {
+    args.append(["--env", key + "=" + val])
+  }
+  if read_only {
+    args.append(["--dir-ro", ro + "::readonly"])
+  }
+  if mode == "wasmtime" {
+    args.push(wasm)
+  } else {
+    if mode == "interp" {
+      args.push("--no-jit")
+    }
+    args.push("--")
+  }
+  if name == "p1_cli_much_stdout" {
+    args.append(["hello, world!", "10000"])
+  } else {
+    args.push(".")
+  }
+  let terminal = name == "p1_stdio_isatty"
+  row["command"] = Json([binary, ..args])
+  row["terminal"] = Json(terminal)
+  row["pending_stdin"] = Json(pending)
+  row["stdout"] = Json(dir + "/stdout.txt")
+  row["stderr"] = Json(dir + "/stderr.txt")
+  let start = @async.now()
+  let rc = execute(binary, args, dir, timeout, terminal, pending) catch {
+    e => return done("harness_error", e.to_string())
+  }
+  row["seconds"] = Json((@async.now() - start).to_double() / 1000)
+  row["returncode"] = Json(rc)
+  if rc == 124 {
+    return done("timeout", "guest exceeded timeout")
+  }
+  if rc != 0 {
+    return done("fail", "exit=\{rc}")
+  }
+  if name == "p1_cli_much_stdout" &&
+    @fs.read_binary(dir + "/stdout.txt") != b"hello, world!".repeat(10000) {
+    return done("fail", "incomplete guest stdout")
+  }
+  if read_only &&
+    (
+      @fs.readdir(ro) != ["test.txt"] ||
+      @fs.read_binary(ro + "/test.txt") != contents ||
+      !@fs.readdir(scratch).is_empty()
+    ) {
+    return done("fail", "read-only operation changed fixtures")
+  }
+  done("pass", "")
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "run_wasmtime_p1",
+    flags=["check", "list"].map(k => @argparse.FlagArg(k, long=k)),
+    options=[
+      @argparse.OptionArg("profile", long="profile", default_values=["upstream"]),
+      @argparse.OptionArg("mode", long="mode", default_values=["both"]),
+      @argparse.OptionArg("filter", long="filter", default_values=["*"]),
+      @argparse.OptionArg("timeout", long="timeout", default_values=["30"]),
+      @argparse.OptionArg("output", long="output"),
+      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+        if @async.platform is Windows {
+          "./wasmoon.exe"
+        } else {
+          "./wasmoon"
+        },
+      ]),
+      @argparse.OptionArg("wasmtime", long="wasmtime", default_values=[
+        "wasmtime",
+      ]),
+    ],
+  ).parse()
+  let (rev, all) = inventory()
+  if args.flags.get("check") == Some(true) {
+    println("Verified \{all.length()} P1 programs at \{rev}")
+    return
+  }
+  let profile = args.values["profile"][0]
+  guard ["upstream", "explicit-rights", "capabilities"].contains(profile) else {
+    fail("invalid profile")
+  }
+  let mode = args.values["mode"][0]
+  guard ["both", "interp", "jit", "wasmtime"].contains(mode) else {
+    fail("invalid mode")
+  }
+  let filter = args.values["filter"][0]
+  let base = corpus + "/upstream/crates/test-programs/src/bin/"
+  let selected = @process.run(
+      "git",
+      ["ls-files", "-z", "--", base + filter + ".rs"],
+      stdout=Collect,
+    )
+    .stdout_text()
+    .split("\u0000")
+    .map(s => s.to_owned())
+    .collect()
+  let names = all.filter(s => selected.contains(base + s + ".rs"))
+  guard !names.is_empty() else { fail("filter matched no P1 guests") }
+  if args.flags.get("list") == Some(true) {
+    for name in names {
+      println(name)
+    }
+    return
+  }
+  let engine = if mode == "wasmtime" {
+    args.values["wasmtime"][0]
+  } else {
+    args.values["wasmoon"][0]
+  }
+  let binary = if engine.contains("/") || engine.contains("\\") {
+    @fs.realpath(engine)
+  } else {
+    let found = if @async.platform is Windows {
+      @process.run("where.exe", [engine], stdout=Collect)
+    } else {
+      @process.run(
+        "sh",
+        ["-c", "command -v \"$1\"", "sh", engine],
+        stdout=Collect,
+      )
+    }
+    @fs.realpath(found.stdout_text().split("\n").head().unwrap().trim())
+  }
+  let output = match args.values.get("output") {
+    Some([dir]) => {
+      @fs.mkdir(dir, recursive=true, allow_existing=true)
+      guard @fs.readdir(dir, include_hidden=true).is_empty() else {
+        fail("output directory must be empty")
+      }
+      @fs.realpath(dir)
+    }
+    _ => @fs.tmpdir(prefix="wasmoon-p1-results-")
+  }
+  let tmp = @fs.tmpdir(prefix="wasmoon-p1-source-")
+  defer @fs.remove(tmp, recursive=true)
+  let seconds = @string.parse_double(args.values["timeout"][0])
+  guard seconds > 0 else { fail("timeout must be positive") }
+  let (build, cmd) = prepare(profile, tmp)
+  let report : Map[String, Json] = {
+    "profile": Json(profile),
+    "upstream_commit": Json(rev),
+    "snapshot_sha256": Json(hash(corpus + "/SNAPSHOT.json")),
+    "engine": Json(binary),
+    "engine_sha256": Json(hash(binary)),
+    "engine_version": Json(
+      @process.run(binary, ["--version"], stdout=Collect)
+      .stdout_text()
+      .trim()
+      .to_owned(),
+    ),
+    "rustc": Json(
+      @process.run("rustc", ["--version", "--verbose"], stdout=Collect)
+      .stdout_text()
+      .trim()
+      .to_owned(),
+    ),
+    "cargo_lock_sha256": Json(hash(corpus + "/Cargo.lock")),
+    "build_command": Json(cmd),
+    "guest_environment": Json(guest_env()),
+    "filter": Json(filter),
+    "timeout": Json(seconds),
+  }
+  let counts : Map[String, Int32] = Map([])
+  for
+    s in [
+      "pass", "fail", "timeout", "unsupported", "not_applicable", "harness_error",
+    ] {
+    counts[s] = 0
+  }
+  let results : Array[Json] = []
+  println("Results: " + output)
+  for name in names {
+    for m in (if mode == "both" { ["interp", "jit"] } else { [mode] }) {
+      for
+        pending in (if name == "p1_poll_oneoff_stdio" {
+          [false, true]
+        } else {
+          [false]
+        }) {
+        let (status, result) = run_case(
+          name,
+          m,
+          binary,
+          build + "/" + name + ".wasm",
+          output,
+          (seconds * 1000).to_int(),
+          pending,
+        )
+        results.push(result)
+        counts[status] = counts[status] + 1
+        report["counts"] = Json(counts)
+        report["results"] = Json(results)
+        @fs.write_text(
+          output + "/summary.json",
+          Json::object(report).stringify(indent=2) + "\n",
+        )
+        println("\{m} \{status} \{name}")
+      }
+    }
+  }
+  if counts["harness_error"] > 0 {
+    @env.exit(2)
+  }
+  if counts["fail"] + counts["timeout"] > 0 || counts["pass"] == 0 {
+    @env.exit(1)
+  }
+}

@@ -1,0 +1,74 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/json",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+#derive(FromJson)
+struct Entry {
+  path : String
+  sha256 : String
+}
+
+///|
+#derive(FromJson)
+struct Manifest {
+  commit : String
+  files : Array[Entry]
+}
+
+///|
+async fn main {
+  let args = @argparse.Command("check_wasmtime_snapshot", options=[
+    @argparse.OptionArg("root", long="root", required=true),
+  ]).parse()
+  let root = args.values["root"][0]
+  let snapshot : Manifest = @json.from_json(
+    @json.parse(@fs.read_text(root + "/SNAPSHOT.json")),
+  )
+  guard snapshot.commit.length() == 40 &&
+    snapshot.commit
+    .iter()
+    .all(c => c.is_ascii_digit() || (c >= 'a' && c <= 'f')) else {
+    fail("invalid upstream revision")
+  }
+  let expected : Map[String, String] = Map([])
+  for entry in snapshot.files {
+    guard !expected.contains(entry.path) else {
+      fail("duplicate snapshot entry: " + entry.path)
+    }
+    expected[entry.path] = entry.sha256
+  }
+  let base = root + "/upstream"
+  let seen = Set([])
+  @fs.walk(base, (dir, names) => {
+    for name in names {
+      let path = dir + "/" + name
+      match @fs.kind(path, follow_symlink=false) {
+        Directory => ()
+        Regular => {
+          let relative = path[base.length() + 1:].to_owned()
+          guard expected.get(relative) is Some(hash) else {
+            fail("unexpected upstream file: " + path)
+          }
+          guard @crypto.bytes_to_hex_string(
+              @crypto.sha256(@fs.read_binary(path)),
+            ) ==
+            hash else {
+            fail("upstream hash mismatch: " + path)
+          }
+          seen.insert(relative)
+        }
+        _ => fail("unexpected upstream file type: " + path)
+      }
+    }
+  })
+  guard seen.length() == expected.length() && !seen.is_empty() else {
+    fail("missing upstream files")
+  }
+  println("Verified \{seen.length()} upstream files at \{snapshot.commit}")
+}

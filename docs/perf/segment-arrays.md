@@ -54,6 +54,8 @@ For65536 elements, median invocation milliseconds are:
 | i64 |25.274 /4.350 |179.837 /6.660 |
 | v128 |15.214 /4.115 |99.970 /6.558 |
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 These are repeated operation workloads, not whole-application speedups. New-array
 traffic is bounded to64MiB and initialization to512MiB; construction retains its
 single non-collecting attempt. All seven numeric kinds improve at this size.

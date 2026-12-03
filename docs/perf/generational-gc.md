@@ -92,6 +92,8 @@ these rejected variants is the final implementation.
 
 The maintained generator retains the large graph and reference-array fixtures:
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 ```sh
 python3 scripts/benchmark_gc_workloads.py --wasmoon /path/to/wasmoon --samples 5 --case large-survivors-and-mutation
 python3 scripts/benchmark_gc_workloads.py --wasmoon /path/to/wasmoon --samples 5 --case mutated-large-reference-array

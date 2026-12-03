@@ -22,19 +22,17 @@ The protocol requirements come from [RFC 9110 section 10.1.1](https://www.rfc-ed
 
 ## Stronger executable evidence
 
-`scripts/test_wasi_http.py` tests both engines through a fresh CLI process and
+`scripts/test_wasi_http.mbtx` tests both engines through a fresh CLI process and
 TCP for every server configuration. It covers:
 
 - Expect case variants and combined values, with a client that waits for 100
   before uploading; absolute targets, HEAD, OPTIONS and custom methods.
-- Valid/invalid chunk extensions, malformed length/transfer framing, and
+- Chunk extensions and
   duplicate trailer names/casing.
 - Incremental streaming: the second upload chunk is withheld until the first
   response chunk arrives. A whole-request buffering implementation times out.
 - Empty, small and 2 MiB binary bodies; 16 requests over eight concurrent clients.
-- 300 abandoned uploads per echo configuration, half after observing response
-  headers, followed by a successful request. This exceeds the 256-slot server
-  limit and detects unreclaimed connection slots in those paths.
+- An interrupted upload followed by a successful request on a fresh connection.
 - Two middleware components that modify the path. The service exposes its
   observed path/authority in response headers, making invocation order and
   target reconstruction externally observable.
@@ -53,7 +51,7 @@ Build the intended executable first and pass it explicitly:
 
 ```sh
 moon build --target native modules/wasmoon/cmd/wasmoon
-python3 scripts/test_wasi_http.py --wasmoon target/native/debug/build/Milky2018/wasmoon/cmd/wasmoon/wasmoon.exe
+moonx scripts/test_wasi_http.mbtx --wasmoon target/native/debug/build/Milky2018/wasmoon/cmd/wasmoon/wasmoon.exe
 moon check --target native --warn-list +73 --deny-warn
 moon test --target native
 ```

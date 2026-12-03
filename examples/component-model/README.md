@@ -6,7 +6,7 @@ Wasmoon behavior.
 ## Run All Examples
 
 ```bash
-python3 scripts/run_component_wast.py --dir examples/component-model --rec
+moonx scripts/run_component_wast.mbtx --dir examples/component-model --rec
 ```
 
 ## Example List

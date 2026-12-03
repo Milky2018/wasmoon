@@ -97,7 +97,7 @@ fn run_wast(
   // A test runner reports its verdict through its exit status. Printing the
   // tally and exiting 0 makes every failure invisible to `set -e`, to `&&`
   // chains, and to any harness that does not parse this text — which is why
-  // `scripts/run_all_wast.py` had to infer the verdict from stdout.
+  // `scripts/run_all_wast.mbtx` had to infer the verdict from stdout.
   if result.failed > 0 {
     return 1
   }

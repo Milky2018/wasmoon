@@ -1,0 +1,188 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+async fn run_suite(
+  files : Array[String],
+  binary : String,
+  jit~ : Bool,
+  seconds~ : Int32,
+  dump~ : Bool,
+) -> Set[String] {
+  let accepted = Set([])
+  let errors = []
+  let failed = []
+  let mut passed_count = 0
+  let mut failed_count = 0
+  let mode = if jit { "JIT" } else { "Interpreter" }
+  println(
+    "Running \{files.length()} files in \{mode} mode (timeout \{seconds}s)",
+  )
+  for path in files {
+    try {
+      let args = ["test", path]
+      if !jit {
+        args.push("--no-jit")
+      }
+      let result = @async.with_timeout(seconds * 1000, () => {
+        @process.run(
+          binary,
+          args,
+          stdout=Collect,
+          stderr=Collect,
+          accepted_exit_code=_ => true,
+          cancel_handler=@process.hard_cancel(),
+        )
+      })
+      let output = result.stdout_text() + result.stderr_text()
+      let mut passed = None
+      let mut failures = None
+      for line in output.split("\n") {
+        if line.trim().strip_prefix("Passed:") is Some(s) {
+          passed = Some(@string.parse_int(s.trim()))
+        }
+        if line.trim().strip_prefix("Failed:") is Some(s) {
+          failures = Some(@string.parse_int(s.trim()))
+        }
+      }
+      guard passed is Some(p) && failures is Some(f) else {
+        fail("missing Results block (exit \{result.exit_code}): \{output}")
+      }
+      guard result.exit_code == 0 || f != 0 else {
+        fail("exited \{result.exit_code} with no failed assertion")
+      }
+      passed_count += p
+      failed_count += f
+      if f == 0 {
+        accepted.insert(path)
+        println("[PASS] \{path} (\{p} tests)")
+      } else {
+        failed.push(path)
+        println("[FAIL] \{path}\n\{output}")
+      }
+    } catch {
+      error => {
+        errors.push(path)
+        println("[ERROR] \{path}: \{error}")
+      }
+    }
+  }
+  println(
+    "\{mode}: \{accepted.length()}/\{files.length()} files passed, \{failed.length()} with failures, \{errors.length()} with errors. Assertions: \{passed_count} passed, \{failed_count} failed.",
+  )
+  if dump {
+    for path in failed {
+      println("[FAIL] \{path}")
+    }
+    for path in errors {
+      println("[ERROR] \{path}")
+    }
+  }
+  accepted
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "run_all_wast",
+    flags=[
+      @argparse.FlagArg("rec", long="rec"),
+      @argparse.FlagArg("jit", long="only-jit", conflicts_with=["interp"]),
+      @argparse.FlagArg("interp", long="only-interp"),
+      @argparse.FlagArg("dump", long="dump-failures"),
+      @argparse.FlagArg("no-qemu", long="no-qemu-relax"),
+    ],
+    options=[
+      @argparse.OptionArg("dir", long="dir", default_values=[
+        "tests/upstream/core-spec",
+      ]),
+      @argparse.OptionArg(
+        "timeout",
+        long="timeout-sec",
+        env="WASMOON_WAST_TIMEOUT",
+        default_values=["20"],
+      ),
+      @argparse.OptionArg("interp-scale", long="qemu-timeout-multiplier", default_values=[
+        "4",
+      ]),
+      @argparse.OptionArg("jit-scale", long="qemu-jit-timeout-multiplier", default_values=[
+        "24",
+      ]),
+    ],
+  ).parse(env=@env.get_env_vars())
+  let dir = args.values["dir"][0]
+  let files = []
+  fn add(dir : String, names : Array[String]) {
+    for name in names {
+      if name.has_suffix(".wast") {
+        files.push(dir + "/" + name)
+      }
+    }
+  }
+  if args.flags.get("rec") == Some(true) {
+    @fs.walk(dir, (dir, names) => add(dir, names))
+  } else {
+    add(dir, @fs.readdir(dir))
+  }
+  guard !files.is_empty() else { fail("no .wast files selected in \{dir}") }
+  files.sort_by(String::lexical_compare)
+  let base = @string.parse_int(args.values["timeout"][0])
+  let interp_scale = @string.parse_double(args.values["interp-scale"][0])
+  let jit_scale = @string.parse_double(args.values["jit-scale"][0])
+  let ci = @env.get_env_var("CI").unwrap_or("").trim().to_owned().to_lower()
+  let relax = if !["1", "true", "yes"].contains(ci) &&
+    args.flags.get("no-qemu") != Some(true) &&
+    interp_scale > 1 &&
+    @fs.can_read("/proc/cpuinfo") {
+    let cpu = @fs.read_text("/proc/cpuinfo").to_lower()
+    cpu.contains("qemu tcg") || cpu.contains("qemu virtual cpu")
+  } else {
+    false
+  }
+  let binary = if @async.platform is Windows {
+    "./wasmoon.exe"
+  } else {
+    "./wasmoon"
+  }
+  let dump = args.flags.get("dump") == Some(true)
+  let mut failed = false
+  let mut interp_passed = None
+  for jit in [false, true] {
+    if (jit && args.flags.get("interp") == Some(true)) ||
+      (!jit && args.flags.get("jit") == Some(true)) {
+      continue
+    }
+    let scale = if !relax {
+      1.0
+    } else if jit {
+      jit_scale
+    } else {
+      interp_scale
+    }
+    let seconds = (base.to_double() * scale).round().to_int().max(1)
+    let passed = run_suite(files, binary, jit~, seconds~, dump~)
+    if !jit {
+      interp_passed = Some(passed)
+    } else if interp_passed is Some(previous) {
+      for path in files {
+        if previous.contains(path) && !passed.contains(path) {
+          println("JIT regression: \{path}")
+        }
+      }
+    }
+    if passed.length() != files.length() {
+      failed = true
+    }
+  }
+  if failed {
+    @env.exit(1)
+  }
+}

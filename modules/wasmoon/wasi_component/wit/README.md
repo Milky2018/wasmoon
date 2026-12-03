@@ -13,7 +13,7 @@ tables in `wit_contracts_generated.mbt`.
 The Moon development build runs:
 
 ```text
-python3 wasi_component/tools/generate_wasi_contracts.py \
+moonx wasi_component/tools/generate_contracts.mbtx wasi \
   wasi_component/wit \
   wasi_component/wit_contracts_generated.mbt
 ```
@@ -28,7 +28,7 @@ files at build time.
 To verify a clean checkout without modifying generated source:
 
 ```text
-python3 modules/wasmoon/wasi_component/tools/generate_wasi_contracts.py \
+moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
   modules/wasmoon/wasi_component/wit \
   modules/wasmoon/wasi_component/wit_contracts_generated.mbt \
   --check

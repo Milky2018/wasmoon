@@ -110,8 +110,8 @@ The component test harness also enables JIT execution by default. Pass
 suites expose the same switch:
 
 ```bash
-python3 scripts/run_component_wast.py --suite stable-0.2
-python3 scripts/run_component_wast.py --suite stable-0.2 --no-jit
+moonx scripts/run_component_wast.mbtx --suite stable-0.2
+moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
 ```
 
 ### Explore Compilation
@@ -179,7 +179,7 @@ Disassemble a binary WebAssembly file to text format.
 ./wasmoon test tests/upstream/core-spec/i32.wast
 
 # Run all tests
-python3 scripts/run_all_wast.py
+moonx scripts/run_all_wast.mbtx
 
 # Run without JIT (interpreter only)
 ./wasmoon test --no-jit tests/upstream/core-spec/i32.wast
