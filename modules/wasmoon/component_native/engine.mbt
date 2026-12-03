@@ -108,6 +108,7 @@ fn component_native_outcome(
 fn native_component_session_with_contexts(
   opt_level : Int32,
   on_execution : (NativeComponentExecutionEvent) -> Unit,
+  formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@runtime_impl.CoreExecutionEngine, Map[Int32, ComponentJITContext]) {
@@ -167,6 +168,7 @@ fn native_component_session_with_contexts(
             None => false
           }
         },
+        formbt~,
         prepared_code~,
         on_compile~,
       )
@@ -258,19 +260,9 @@ fn native_component_session_with_contexts(
 }
 
 ///|
-fn native_component_session(
-  opt_level : Int32,
-  on_execution : (NativeComponentExecutionEvent) -> Unit,
-) -> @runtime_impl.CoreExecutionEngine {
-  let (engine, _) = native_component_session_with_contexts(
-    opt_level, on_execution,
-  )
-  engine
-}
-
-///|
 pub fn open_native_component_session(
   opt_level~ : Int32 = 2,
+  formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> @runtime_impl.CoreExecutionEngine {
   let normalized_level = if opt_level < 0 {
@@ -280,5 +272,10 @@ pub fn open_native_component_session(
   } else {
     opt_level
   }
-  native_component_session(normalized_level, on_execution)
+  let (engine, _) = native_component_session_with_contexts(
+    normalized_level,
+    on_execution,
+    formbt~,
+  )
+  engine
 }

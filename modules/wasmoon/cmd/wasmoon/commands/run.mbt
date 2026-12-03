@@ -168,6 +168,7 @@ pub fn run_wasm(
   opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
+  formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
   defer finish_run_metrics(run_metrics)
@@ -358,6 +359,7 @@ pub fn run_wasm(
               opt_level,
               fn(_count) { () },
               fn(_error) { false },
+              formbt~,
             ) {
             Ok(context) => preload_contexts.push(context)
             Err(message) => {
@@ -442,8 +444,19 @@ pub fn run_wasm(
 
       // JIT execution path
       let jit_results = run_with_jit(
-        mod_, instance, store, func_name, args, debug, dump_on_trap, wasm_binary,
-        opt_level, enable_dwarf, run_metrics, instruction_sources,
+        mod_,
+        instance,
+        store,
+        func_name,
+        args,
+        debug,
+        dump_on_trap,
+        wasm_binary,
+        opt_level,
+        enable_dwarf,
+        run_metrics,
+        instruction_sources,
+        formbt~,
       ) catch {
         CommandFailure(status) => return status
       }
@@ -676,6 +689,7 @@ fn jit_semantic_feature_bytes(
   actual_memory_max : Int32?,
   use_subtype_indirect_check : Bool,
   local_compile_mask : Array[Bool]?,
+  formbt~ : Bool = false,
 ) -> Bytes {
   let bytes : Array[Byte] = [1]
   match actual_memory_max {
@@ -696,6 +710,10 @@ fn jit_semantic_feature_bytes(
     }
     None => bytes.push(0)
   }
+  // Keep the default cache identity byte-for-byte compatible.
+  if formbt {
+    bytes.push(1)
+  }
   Bytes::from_array(bytes)
 }
 
@@ -709,6 +727,7 @@ fn build_jit_artifact_manifest(
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> @artifact.CompatibilityManifest raise @wasmoon_jit.JitPipelineError {
   let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or(
     module_indirect_subtype_check_reason(mod_) is Some(_),
@@ -718,7 +737,10 @@ fn build_jit_artifact_manifest(
     "wasm-module",
     source,
     jit_semantic_feature_bytes(
-      actual_memory_max, use_subtype_indirect_check, local_compile_mask,
+      actual_memory_max,
+      use_subtype_indirect_check,
+      local_compile_mask,
+      formbt~,
     ),
   )
   @wasmoon_jit.build_host_artifact_manifest(
@@ -987,6 +1009,7 @@ fn run_with_jit(
   enable_dwarf : Bool,
   run_metrics : RunMetrics?,
   instruction_sources : Array[Array[@types.InstructionSource]],
+  formbt~ : Bool = false,
 ) -> Array[@types.Value] raise CommandFailure {
   @logger.debug("JIT: Compiling module...")
   // Get actual memory max from the store (for imported memories)
@@ -1010,6 +1033,7 @@ fn run_with_jit(
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
+    formbt~,
     actual_memory_max~,
     opt_level,
     local_compile_mask~,
@@ -1058,6 +1082,7 @@ fn run_with_jit(
         enable_dwarf,
         local_compile_mask~,
         source_module=wasm_binary,
+        formbt~,
         instruction_sources~,
         on_progress=fn(event) {
           if event.stage is Failed && event.message is Some(message) {
@@ -1404,6 +1429,7 @@ pub fn compile_module(
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> @artifact.Artifact? {
   let compile_start = @perf.tick_now()
   emit_compile_progress(on_progress, Parse, compile_start, 0, 0)
@@ -1457,6 +1483,7 @@ pub fn compile_module(
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
+    formbt~,
   )
 }
 
@@ -1471,6 +1498,7 @@ fn compile_validated_binary_to_jit(
   on_progress~ : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool,
   nan_canonicalization~ : Bool,
+  formbt~ : Bool = false,
 ) -> @artifact.Artifact? {
   let compiled = compile_validated_module_to_jit(
     wasm_module,
@@ -1485,6 +1513,7 @@ fn compile_validated_binary_to_jit(
     compile_start=Some(compile_start),
     enable_cancellation~,
     nan_canonicalization~,
+    formbt~,
   )
   match compiled {
     Some((artifact, _debug_db)) => Some(artifact)
@@ -1533,6 +1562,7 @@ pub fn compile_module_to_jit(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   stack_switching~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)? {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   @validator.validate_module(mod_, stack_switching~) catch {
@@ -1565,6 +1595,7 @@ pub fn compile_module_to_jit(
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
+    formbt~,
   )
 }
 
@@ -1585,6 +1616,7 @@ fn compile_validated_module_to_jit(
   nan_canonicalization~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+  formbt~ : Bool = false,
 ) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)? {
   // Progress callbacks may mutate caller-owned section arrays. Effect proofs,
   // source templates and every compiled body must describe one owned module.
@@ -1680,7 +1712,7 @@ fn compile_validated_module_to_jit(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_ctx,
   )
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 {
+  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
   } else {
     Map([])
@@ -1695,6 +1727,7 @@ fn compile_validated_module_to_jit(
     force_subtype_indirect_check=Some(use_subtype_indirect_check),
     enable_cancellation~,
     nan_canonicalization~,
+    formbt~,
   ) catch {
     err => {
       emit_compile_progress(
@@ -1820,6 +1853,7 @@ fn compile_validated_module_to_jit(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalized_opt_level),
       scalar_callees~,
+      expand_checked_leaves=formbt,
     ) catch {
       err => {
         if perf_on {

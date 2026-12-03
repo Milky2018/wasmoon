@@ -4,6 +4,7 @@ pub fn run_component_script(
   path : String,
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> Int32 {
   @component_conformance.run_component_script(
@@ -13,6 +14,7 @@ pub fn run_component_script(
       Json => Json
     },
     use_jit~,
+    formbt~,
     component_implements~,
   )
 }
@@ -23,6 +25,7 @@ pub fn run_component_script_cli(
   path : String,
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> Int32 {
   @component_conformance.run_component_script_cli(
@@ -32,6 +35,7 @@ pub fn run_component_script_cli(
       Json => Json
     },
     use_jit~,
+    formbt~,
     component_implements~,
   )
 }

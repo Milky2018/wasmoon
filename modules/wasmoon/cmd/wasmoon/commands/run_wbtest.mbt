@@ -488,11 +488,14 @@ test "validated JIT input keeps original bytes and owns its module" {
   let bytes = minimal_i32_const_module_bytes()
   let accepted = ValidatedJITInput::parse(bytes)
   accepted.validated_module().snapshot().codes.clear()
-  guard compile_module(bytes, enable_cancellation=true) is Some(original) &&
-    accepted.compile(enable_cancellation=true) is Some(compiled) else {
-    fail("expected both binary compilation paths to succeed")
+  for formbt in [false, true] {
+    guard compile_module(bytes, enable_cancellation=true, formbt~)
+      is Some(original) &&
+      accepted.compile(enable_cancellation=true, formbt~) is Some(compiled) else {
+      fail("expected both binary compilation paths to succeed")
+    }
+    assert_eq(@artifact.encode(compiled), @artifact.encode(original))
   }
-  assert_eq(@artifact.encode(compiled), @artifact.encode(original))
 }
 
 ///|
@@ -504,5 +507,66 @@ test "validated JIT input rejects a parsed but invalid binary" {
     _ => ()
   } noraise {
     _ => fail("expected semantic validation to reject the binary")
+  }
+}
+
+///|
+test "formbt expands loop checks and preserves the failing call's source" {
+  let wat =
+    #|(module
+    #| (func $guard (param $i i32) (param $lo i32) (param $hi i32)
+    #|   local.get $i local.get $hi i32.le_s if
+    #|     local.get $i local.get $lo i32.ge_s if else unreachable end
+    #|   else unreachable end)
+    #| (func (export "scan") (param $n i32) (param $hi i32) (local $i i32)
+    #|   block $done loop $next local.get $i local.get $n i32.ge_u br_if $done
+    #|     local.get $i i32.const 0 i32.add i32.const 0 local.get $hi call $guard
+    #|     local.get $i i32.const 1 i32.add i32.const 0 local.get $hi call $guard
+    #|     local.get $i i32.const 2 i32.add i32.const 0 local.get $hi call $guard
+    #|     local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
+    #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  for (level, default_calls) in [(0, 4), (2, 2)] {
+    let default = compile_module(bytes, opt_level=level).unwrap()
+    let tuned = compile_module(bytes, opt_level=level, formbt=true).unwrap()
+    assert_not_eq(
+      default.manifest.module_identity,
+      tuned.manifest.module_identity,
+    )
+    let traces = []
+    for (artifact, expected_calls) in [(default, default_calls), (tuned, 0)] {
+      let calls = artifact.functions[1].relocations.filter(r => {
+        r.target is Code(symbol) && symbol.name == "wasm.func.0"
+      })
+      assert_eq(calls.length(), expected_calls)
+      let module_ = @jit.JITModule::load_artifact(
+        verify_compiled_jit_artifact(
+          @artifact.decode(@artifact.encode(artifact)),
+        ),
+        [([I32, I32, I32], []), ([I32, I32], [])],
+      )
+      defer module_.close()
+      let scan = module_.get_func(1).unwrap()
+      assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
+      try module_.call_with_context(scan, [1L, 2L]) catch {
+        JITTrap(_) => ()
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("fourth range check returned")
+      }
+      let frames = module_.get_last_trap_report().unwrap().wasm_frames
+      guard frames
+        is [
+          { func_idx: 0, wasm_offset: Some(leaf), .. },
+          { func_idx: 1, wasm_offset: Some(site), .. },
+          ..,
+        ] else {
+        fail("missing range-check trap frames")
+      }
+      assert_eq(bytes[leaf.to_int()], b'\x00')
+      assert_eq(bytes[site.to_int()], b'\x10')
+      traces.push((leaf, site))
+    }
+    assert_eq(traces[0], traces[1])
   }
 }

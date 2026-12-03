@@ -3,10 +3,11 @@
 /// runner creates a separate Store on every component instantiation.
 fn create_script_host(
   use_jit : Bool,
+  formbt~ : Bool = false,
 ) -> ScriptHost raise @runtime_impl.ComponentRuntimeError {
   let linker = if use_jit {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
-      @component_native.open_native_component_session(opt_level=0),
+      @component_native.open_native_component_session(opt_level=0, formbt~),
     )
   } else {
     ComponentLinker()

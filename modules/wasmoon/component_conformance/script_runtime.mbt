@@ -10,6 +10,7 @@ priv struct ScriptHost {
 ///|
 priv struct ComponentScriptRuntime {
   use_jit : Bool
+  formbt : Bool
   component_implements : Bool
   linkers : Map[Int32, @runtime_impl.ComponentLinker]
   definitions : Map[String, @component_types.Component]
@@ -20,10 +21,12 @@ priv struct ComponentScriptRuntime {
 ///|
 fn ComponentScriptRuntime::new(
   use_jit : Bool,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> ComponentScriptRuntime {
   {
     use_jit,
+    formbt,
     component_implements,
     linkers: Map([]),
     definitions: Map([]),
@@ -110,7 +113,7 @@ fn ComponentScriptRuntime::instantiate(
   name : String,
   component : @component_types.Component,
 ) -> Result[@runtime_impl.ComponentInstance, String] {
-  let host = create_script_host(self.use_jit) catch {
+  let host = create_script_host(self.use_jit, formbt=self.formbt) catch {
     error => return Err(error.to_string())
   }
   let linker = host.linker
