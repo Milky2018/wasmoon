@@ -537,12 +537,23 @@ fn write_source(
   writer.write_string(source.file, field + ".file")
   writer.write_u32(source.line, field + ".line")
   writer.write_u32(source.column, field + ".column")
-  match source.byte_offset {
-    Some(offset) => {
-      writer.write_bool(true)
+  // Bit 0 carries the physical function's source offset. Bit 1 adds a
+  // logical inline frame. Ordinary source sites still need only one tag.
+  let offset_flag = if source.byte_offset is Some(_) { 1 } else { 0 }
+  let inline_flag = if source.inline_origin is Some(_) { 2 } else { 0 }
+  writer.write_u8(offset_flag | inline_flag)
+  if source.byte_offset is Some(offset) {
+    writer.write_i64(offset)
+  }
+  if source.inline_origin is Some(origin) {
+    writer.write_u32(
+      origin.function_index,
+      field + ".inline_origin.function_index",
+    )
+    writer.write_bool(origin.byte_offset is Some(_))
+    if origin.byte_offset is Some(offset) {
       writer.write_i64(offset)
     }
-    None => writer.write_bool(false)
   }
 }
 
@@ -554,12 +565,31 @@ fn read_source(
   let file = reader.read_string(field + ".file")
   let line = reader.read_u32(field + ".line")
   let column = reader.read_u32(field + ".column")
-  let byte_offset = if reader.read_bool(field + ".byte_offset.present") {
+  let flags = reader.read_u8(field + ".flags")
+  if flags > 3 {
+    raise InvalidTag(field=field + ".flags", tag=flags)
+  }
+  let byte_offset = if (flags & 1) != 0 {
     Some(reader.read_i64(field + ".byte_offset"))
   } else {
     None
   }
-  @native.SourceLocation::new(file, line, column, byte_offset~)
+  let inline_origin = if (flags & 2) != 0 {
+    let function_index = reader.read_u32(
+      field + ".inline_origin.function_index",
+    )
+    let byte_offset = if reader.read_bool(
+        field + ".inline_origin.byte_offset.present",
+      ) {
+      Some(reader.read_i64(field + ".inline_origin.byte_offset"))
+    } else {
+      None
+    }
+    Some(@native.InlineOrigin::{ function_index, byte_offset, })
+  } else {
+    None
+  }
+  @native.SourceLocation::new(file, line, column, byte_offset~, inline_origin~)
 }
 
 ///|
@@ -1229,7 +1259,7 @@ fn read_function(
 }
 
 ///|
-/// Encode one v12 Cwasm artifact without resolving symbolic relocations.
+/// Encode one v13 Cwasm artifact without resolving symbolic relocations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   let writer = ByteWriter::new()
   writer.write_byte_array([b'c', b'w', b'a', b's'])
@@ -1246,7 +1276,7 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
 }
 
 ///|
-/// Decode untrusted v12 Cwasm bytes into ordinary artifact data.
+/// Decode untrusted v13 Cwasm bytes into ordinary artifact data.
 ///
 /// This function performs bounded structural decoding only. The native
 /// `wasmoon_jit` facade performs compatibility and code-object verification

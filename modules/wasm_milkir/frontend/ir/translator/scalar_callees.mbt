@@ -39,6 +39,7 @@ fn count_leaf_body(
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,
+  instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> Map[Int32, @milkir.Function] {
   let result : Map[Int32, @milkir.Function] = Map([])
   for index, code in module_.codes {
@@ -67,6 +68,7 @@ pub fn TranslationContext::scalar_callees(
       ty,
       code.locals,
       code.body,
+      instruction_sources=instruction_sources.get(index).unwrap_or([]),
     )
   }
   result

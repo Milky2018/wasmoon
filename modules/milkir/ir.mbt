@@ -530,6 +530,7 @@ pub impl Hash for ExtOp with fn hash_combine(self, hasher) {
 pub(all) enum Metadata {
   SourceLoc(String)
   SourceByteOffset(Int64)
+  InlinedFunction(Int32, Int64?) // Logical callee and original instruction offset.
   Comment(String)
 }
 

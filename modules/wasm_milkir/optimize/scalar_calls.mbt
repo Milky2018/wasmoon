@@ -78,12 +78,36 @@ fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
 }
 
 ///|
+/// Called after leaf_cost has admitted exactly one checked linear-memory load.
+/// Keep the existing single-site budget for larger or polling leaves.
+fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
+  let block = callee.blocks[0]
+  block.terminator is Some(Return([result])) &&
+  callee.defining_inst(result) is Some(read) &&
+  read.opcode is Memory(Load(_) | LoadNarrow(_, _, _)) &&
+  callee
+  .block_instruction_ids(block)
+  .all(id => {
+    match callee.instruction_by_id(id).unwrap().opcode {
+      Scalar(
+        IntConst(_)
+        | IntBinary(Add | Sub)
+        | Convert(Bitcast | UnsignedExtend),
+      )
+      | GlobalValue(_)
+      | Memory(Load(_) | LoadNarrow(_, _, _)) => true
+      _ => false
+    }
+  })
+}
+
+///|
 fn inline_leaf_calls(
   function : @milkir.Function,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
 ) -> Bool raise @milkir.VerifyError {
-  let templates : Map[Int32, (@milkir.Function, Int32, Bool)] = Map([])
+  let templates : Map[Int32, (@milkir.Function, Int32, Bool, Bool)] = Map([])
   let mut has_memory_leaf = false
   // Inspect only callees used by this function, rather than scanning every
   // module template once per caller. Validate them before mutating the caller.
@@ -106,7 +130,8 @@ fn inline_leaf_calls(
               )
             ) {
             @wasm_milkir.verify_function_with_context(callee, context)
-            templates[index] = (callee, cost, reads_memory)
+            let simple_read = reads_memory && is_single_load_accessor(callee)
+            templates[index] = (callee, cost, reads_memory, simple_read)
             has_memory_leaf = has_memory_leaf || reads_memory
           }
         }
@@ -134,8 +159,8 @@ fn inline_leaf_calls(
       let inst = function.instruction_by_id(id).unwrap()
       if expanded < 256 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
-        templates.get(index) is Some((callee, cost, reads_memory)) &&
-        (!reads_memory || (in_loop && !inlined_load)) &&
+        templates.get(index) is Some((callee, cost, reads_memory, simple_read)) &&
+        (!reads_memory || (in_loop && (!inlined_load || simple_read))) &&
         expanded + cost <= 256 &&
         inst.results is [result] &&
         result.ty == callee.results[0] &&
@@ -179,6 +204,15 @@ fn inline_leaf_calls(
               if metadata is (SourceLoc(_) | SourceByteOffset(_)) {
                 cloned.add_metadata(metadata)
               }
+            }
+            if simple_read && original.opcode is Memory(_) {
+              let mut offset = None
+              for entry in original.metadata {
+                if entry is SourceByteOffset(value) {
+                  offset = Some(value)
+                }
+              }
+              cloned.add_metadata(InlinedFunction(index, offset))
             }
             instructions.push(cloned)
             if original.results is [result] {

@@ -80,7 +80,7 @@ test "artifact preserves the complete unlinked function contract" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 12,
+      #|    format_version: 13,
       #|    target: {
       #|      architecture: AArch64,
       #|      operating_system_abi: MacOS,
@@ -136,14 +136,28 @@ test "artifact preserves the complete unlinked function contract" {
       #|        {
       #|          offset: 0,
       #|          length: 0,
-      #|          source: { file: "answer.wasm", line: 12, column: 4, byte_offset: None },
+      #|          source: {
+      #|            file: "answer.wasm",
+      #|            line: 12,
+      #|            column: 4,
+      #|            byte_offset: None,
+      #|            inline_origin: None,
+      #|          },
       #|        },
       #|      ],
       #|      traps: [
       #|        {
       #|          offset: 0,
       #|          reason: User(7),
-      #|          source: Some({ file: "answer.wasm", line: 12, column: 4, byte_offset: None }),
+      #|          source: Some(
+      #|            {
+      #|              file: "answer.wasm",
+      #|              line: 12,
+      #|              column: 4,
+      #|              byte_offset: None,
+      #|              inline_origin: None,
+      #|            },
+      #|          ),
       #|        },
       #|      ],
       #|      safepoints: [
@@ -151,7 +165,15 @@ test "artifact preserves the complete unlinked function contract" {
       #|          offset: 0,
       #|          kind: GcAndCancellation,
       #|          roots: [Stack(offset=8, ty=GcRef64)],
-      #|          source: Some({ file: "answer.wasm", line: 12, column: 4, byte_offset: None }),
+      #|          source: Some(
+      #|            {
+      #|              file: "answer.wasm",
+      #|              line: 12,
+      #|              column: 4,
+      #|              byte_offset: None,
+      #|              inline_origin: None,
+      #|            },
+      #|          ),
       #|          stack_map: Some({ id: 0, argument_root_count: 1 }),
       #|        },
       #|      ],

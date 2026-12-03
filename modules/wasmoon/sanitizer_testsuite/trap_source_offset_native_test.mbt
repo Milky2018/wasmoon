@@ -232,3 +232,57 @@ test "explicit return source covers RET without claiming the synthetic epilogue"
     assert_eq(module_.call_with_context(module_.get_func(0).unwrap(), []), [42L])
   }
 }
+
+///|
+test "loop accessor inlines both reads and reports the faulting leaf and call site" {
+  // get(p) loads i32 at p+12. Every scan iteration calls get(0) then get(p).
+  // Only the second read can cross the end of the one-page memory.
+  let binary = b"\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x0c\x02\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7f\x03\x03\x02\x00\x01\x05\x03\x01\x00\x01\x07\x08\x01\x04\x73\x63\x61\x6e\x00\x01\x0a\x32\x02\x07\x00\x20\x00\x28\x02\x0c\x0b\x28\x01\x01\x7f\x02\x40\x03\x40\x20\x01\x45\x0d\x01\x20\x02\x41\x00\x10\x00\x6a\x20\x00\x10\x00\x6a\x21\x02\x20\x01\x41\x01\x6b\x21\x01\x0c\x00\x0b\x0b\x20\x02\x0b"
+  assert_eq(binary[0x31], b'\x28') // i32.load
+  assert_eq(binary[0x4b], b'\x10') // second call
+  for level in [0, 2] {
+    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let caller = artifact.functions[1]
+    let sites = caller.sources.filter(site => {
+      site.source.inline_origin is Some(_)
+    })
+    if level == 2 {
+      for offset in [0x46L, 0x4bL] {
+        assert_true(
+          sites.any(site => {
+            site.source.byte_offset == Some(offset) &&
+            site.source.inline_origin
+            is Some({ function_index: 0, byte_offset: Some(0x31L), })
+          }),
+        )
+      }
+    } else {
+      assert_true(sites.is_empty())
+    }
+    let module_ = @jit.JITModule::load_artifact(
+      @commands.verify_compiled_jit_artifact(
+        @artifact.decode(@artifact.encode(artifact)),
+      ),
+      [([I32], [I32]), ([I32, I32], [I32])],
+    )
+    defer module_.close()
+    let memory = module_.alloc_guarded_memory(1, Some(1))
+    assert_false(memory.is_null())
+    let scan = module_.get_func(1).unwrap()
+    assert_eq(module_.call_with_context(scan, [65521L, 0L]), [0L])
+    assert_eq(module_.call_with_context(scan, [65520L, 1L]), [0L])
+    try module_.call_with_context(scan, [65521L, 1L]) catch {
+      JITTrap(msg) => assert_true(msg.contains("out of bounds memory access"))
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("out-of-bounds read returned")
+    }
+    let report = module_.get_last_trap_report().unwrap()
+    assert_eq(report.wasm_func_idx, Some(0))
+    assert_eq(report.wasm_offset, Some(0x31L))
+    assert_eq(report.wasm_frames.map(f => (f.func_idx, f.wasm_offset)), [
+      (0, Some(0x31L)),
+      (1, Some(0x4bL)),
+    ])
+  }
+}

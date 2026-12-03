@@ -11,7 +11,7 @@ import {
 }
 
 // Values
-pub fn scalar_callees(@translator.TranslationContext, @types.Module) -> Map[Int32, @milkir.Function]
+pub fn scalar_callees(@translator.TranslationContext, @types.Module, instruction_sources? : Array[Array[@types.InstructionSource]]) -> Map[Int32, @milkir.Function]
 
 pub fn translate_function(@embedding.EmbeddingEnvironment, @types.Module, Int32, name? : String, memory_max_override? : Int32?) -> @milkir.Function raise LowerError
 

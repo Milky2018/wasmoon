@@ -1,6 +1,6 @@
 ///|
-/// Cwasm format with an explicit arithmetic NaN compilation policy.
-pub const FORMAT_VERSION : Int32 = 12
+/// Cwasm format including logical inline origins on native source ranges.
+pub const FORMAT_VERSION : Int32 = 13
 
 ///|
 /// Operating-system ABI assumed by generated code and unwind metadata.

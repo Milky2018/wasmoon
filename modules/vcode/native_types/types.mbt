@@ -350,11 +350,19 @@ pub(all) enum TrapReason {
 
 ///|
 #derive(Debug, Eq, Hash)
+pub(all) struct InlineOrigin {
+  function_index : Int32
+  byte_offset : Int64?
+}
+
+///|
+#derive(Debug, Eq, Hash)
 pub(all) struct SourceLocation {
   file : String
   line : Int32
   column : Int32
   byte_offset : Int64?
+  inline_origin : InlineOrigin?
 }
 
 ///|
@@ -363,12 +371,18 @@ pub fn SourceLocation::new(
   line : Int32,
   column : Int32,
   byte_offset~ : Int64? = None,
+  inline_origin~ : InlineOrigin? = None,
 ) -> SourceLocation {
-  { file, line, column, byte_offset, }
+  { file, line, column, byte_offset, inline_origin, }
 }
 
 ///|
 pub fn SourceLocation::is_valid(self : SourceLocation) -> Bool {
+  (match self.inline_origin {
+    Some(origin) =>
+      origin.function_index >= 0 && origin.byte_offset.unwrap_or(0L) >= 0L
+    None => true
+  }) &&
   !self.file.is_empty() &&
   self.line >= 0 &&
   self.column >= 0 &&
