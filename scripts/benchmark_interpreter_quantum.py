@@ -88,7 +88,7 @@ async fn main {
         members = [str((ROOT / member).resolve()) for member in members] + ['.']
         (root / 'moon.work').write_text('members = ' + json.dumps(members))
         (root / 'moon.mod').write_text('''name = "wasmoon/quantum_benchmark"
-import { "Milky2018/wasmoon_runtime@0.19.0", "Milky2018/wasm_core@0.19.0",
+import { "Milky2018/wasmoon_runtime@0.20.0", "Milky2018/wasm_core@0.20.0",
          "moonbitlang/x@0.5.9" }
 ''')
         imports = ['Milky2018/wasmoon_runtime/executor',
