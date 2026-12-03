@@ -146,6 +146,13 @@ wasmoon run examples/hello_wasi.wat \
   -S inherit-env
 ```
 
+For MoonBit modules built with `--target wasm` (linear memory), try
+`wasmoon run --formbt program.wasm`. At JIT optimization levels 2 and 3,
+this doubles the per-caller inlining budget for small range checks in loops.
+Bounds checks and traps remain in place. The default and tuned modes use
+separate JIT cache entries. Use `wasmoon explore --formbt` to inspect the
+tuned code.
+
 Use `--dir-ro HOST_DIR::GUEST_DIR` for a read-only WASIp1 preopen; it can be
 repeated and combined with `--dir`. Descendant descriptors cannot acquire
 filesystem mutation rights. See [the rights contract](https://github.com/Milky2018/wasmoon/blob/main/docs/wasip1-rights.md)

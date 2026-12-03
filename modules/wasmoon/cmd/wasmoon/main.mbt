@@ -147,6 +147,10 @@ fn build_command() -> @argparse.Command {
         flags=[
           FlagArg("debug", short='D', about="Enable debug output"),
           FlagArg(
+            "formbt",
+            about="Tune JIT inlining for MoonBit linear-memory Wasm",
+          ),
+          FlagArg(
             "dump-on-trap",
             about="On JIT trap, dump MilkIR/VCode/MC for the failing function",
           ),
@@ -315,6 +319,10 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
+          FlagArg(
+            "formbt",
+            about="Tune JIT inlining for MoonBit linear-memory Wasm",
+          ),
           FlagArg("html", about="Output HTML report"),
           FlagArg("debug", short='D', about="Enable debug output"),
         ],
@@ -396,6 +404,7 @@ async fn main {
         !(sub.flags.get("no-jit") is Some(true)),
         2,
         sub.flags.get("dwarf") is Some(true),
+        formbt=sub.flags.get("formbt") is Some(true),
         readonly_dirs=sub.values.get("dir-ro").unwrap_or([]),
       )
     Some(("test", sub)) =>
@@ -518,6 +527,7 @@ async fn main {
         stages,
         sub.flags.get("html") is Some(true),
         sub.flags.get("debug") is Some(true),
+        formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
       )
     }

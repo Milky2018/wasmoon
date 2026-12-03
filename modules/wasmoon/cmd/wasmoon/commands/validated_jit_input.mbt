@@ -32,6 +32,7 @@ pub fn ValidatedJITInput::compile(
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> @artifact.Artifact? {
   compile_validated_binary_to_jit(
     self.validated.snapshot(),
@@ -43,5 +44,6 @@ pub fn ValidatedJITInput::compile(
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
+    formbt~,
   )
 }

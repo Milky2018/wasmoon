@@ -21,6 +21,7 @@ pub fn run_explore(
   stages : Array[String],
   html_output : Bool,
   debug : Bool,
+  formbt~ : Bool = false,
   target_name~ : String = "host",
 ) -> Int32 {
   run_explore_with_compiler(
@@ -32,6 +33,7 @@ pub fn run_explore(
     debug,
     target_name,
     fn(compile) raise { compile() },
+    formbt~,
   )
 }
 
@@ -44,6 +46,7 @@ fn run_explore_with_compiler(
   html_output : Bool,
   debug : Bool,
   target_name : String,
+  formbt~ : Bool = false,
   compile : (() -> @wasmoon_jit.JitPipelineDiagnostics raise) -> @wasmoon_jit.JitPipelineDiagnostics raise,
 ) -> Int32 {
   debug |> ignore
@@ -199,6 +202,7 @@ fn run_explore_with_compiler(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalize_opt_level(opt_level)),
       scalar_callees~,
+      expand_checked_leaves=formbt,
     ) catch {
       error => {
         @logger.error("optimizing Wasm function: \{error}")

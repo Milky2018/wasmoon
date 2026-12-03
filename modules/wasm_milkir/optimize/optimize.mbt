@@ -6,6 +6,7 @@ pub fn optimize_with_level(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   level : @generic.OptLevel,
+  expand_checked_leaves~ : Bool = false,
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
 ) -> Bool raise @milkir.VerifyError {
   @wasm_milkir.verify_function_with_context(function, context)
@@ -15,7 +16,7 @@ pub fn optimize_with_level(
     )
     let scalar_changed = inline_leaf_calls(function, scalar_callees, context)
     let checked_changed = inline_checked_leaf_calls(
-      function, scalar_callees, context,
+      function, scalar_callees, context, expand_checked_leaves,
     )
     if checked_changed || guarded_changed {
       @wasm_milkir.verify_function_with_context(function, context)
