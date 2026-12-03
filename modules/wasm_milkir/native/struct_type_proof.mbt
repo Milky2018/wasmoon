@@ -19,7 +19,7 @@ fn checked_struct_projection_sites(
       if inst.opcode is Ext(extension, _) &&
         decode_projection(extension) is Some(projection) {
         if inst.results is [result] && result.ty == Ptr {
-          borrowed.add(result.id)
+          borrowed.insert(result.id)
         }
         if projection is StructData(type_) && inst.args is [object] {
           let key = (object.id, type_)
@@ -55,7 +55,7 @@ fn checked_struct_projection_sites(
           inst.results is [result] &&
           borrowed.contains(source.id) &&
           !borrowed.contains(result.id) {
-          borrowed.add(result.id)
+          borrowed.insert(result.id)
           changed = true
         }
       }

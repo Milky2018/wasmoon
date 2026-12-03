@@ -147,11 +147,11 @@ fn verify_artifact_identities(
     if import_.function_index < 0 || import_.function_index == 2147483647 {
       raise InvalidFunctionIndex(index=import_.function_index)
     }
-    if !function_indices.add_and_check(import_.function_index) {
+    if !function_indices.insert_and_check(import_.function_index) {
       raise DuplicateFunctionIndex(index=import_.function_index)
     }
     if import_.symbol.name.is_empty() ||
-      !import_symbols.add_and_check(import_.symbol.name) {
+      !import_symbols.insert_and_check(import_.symbol.name) {
       raise DuplicateSymbol(name=import_.symbol.name)
     }
   }
@@ -172,11 +172,11 @@ fn verify_artifact_identities(
       function.identity.function_index == 2147483647 {
       raise InvalidFunctionIndex(index=function.identity.function_index)
     }
-    if !function_indices.add_and_check(function.identity.function_index) {
+    if !function_indices.insert_and_check(function.identity.function_index) {
       raise DuplicateFunctionIndex(index=function.identity.function_index)
     }
     if function.identity.symbol.name.is_empty() ||
-      !symbols.add_and_check(function.identity.symbol.name) {
+      !symbols.insert_and_check(function.identity.symbol.name) {
       raise DuplicateSymbol(name=function.identity.symbol.name)
     }
     for relocation in function.relocations {

@@ -399,7 +399,7 @@ fn compute_block_input_last_store_states(
   block_input.set(0, LastStoreState())
   let queue : Array[Int32] = [0]
   let queue_set : @hashset.HashSet[Int32] = HashSet([])
-  queue_set.add(0)
+  queue_set.insert(0)
   while queue.length() > 0 {
     let block_id = queue.pop().unwrap()
     queue_set.remove(block_id)
@@ -433,7 +433,7 @@ fn compute_block_input_last_store_states(
       }
       if updated && !queue_set.contains(succ) {
         queue.push(succ)
-        queue_set.add(succ)
+        queue_set.insert(succ)
       }
     }
   }

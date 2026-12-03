@@ -69,7 +69,7 @@ pub fn localize_loop_materializations(function : @milkir.Function) -> OptResult 
         resident.clear()
       }
       for value in inst.results {
-        resident.add(value.id)
+        resident.insert(value.id)
       }
     }
     let plan : Array[@milkir.Inst] = []
@@ -99,7 +99,7 @@ pub fn localize_loop_materializations(function : @milkir.Function) -> OptResult 
       if plan.length() >= 16 {
         return false
       }
-      planned.add(value.id)
+      planned.insert(value.id)
       plan.push(inst)
       true
     }

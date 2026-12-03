@@ -153,7 +153,7 @@ fn find_poll_cache_loop(
             }
             layout = Some(poll)
             if before_barrier {
-              prefix.add(id)
+              prefix.insert(id)
             }
             reused = reused || after_poll
             after_poll = true
@@ -172,9 +172,9 @@ fn find_poll_cache_loop(
         }
       }
       if after_poll {
-        suffix.add(id)
+        suffix.insert(id)
       } else if before_barrier && !prefix.contains(id) {
-        transparent.add(id)
+        transparent.insert(id)
       }
     }
     if !eligible || !barriers || size > 80 || layout is None {
@@ -190,7 +190,7 @@ fn find_poll_cache_loop(
         if prefix.contains(next) {
           reused = true
         } else if transparent.contains(next) && !visited.contains(next) {
-          visited.add(next)
+          visited.insert(next)
           pending.push(next)
         }
       }
