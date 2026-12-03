@@ -116,7 +116,6 @@ jobs:
           moonx scripts/audit_module_boundaries.mbtx
           moonx scripts/run_wasmtime_p1.mbtx --check
           moonx scripts/run_wasmtime_misc.mbtx --check
-          moonx scripts/check_host_io.mbtx
           moonx scripts/check_component_snapshot.mbtx
           moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
             modules/wasmoon/wasi_component/wit \
@@ -187,9 +186,6 @@ jobs:
       - name: verify JIT cache lifecycle
         run: moonx scripts/run_jit_cache.mbtx
 
-      - name: verify WASIp1 physical allocation
-        run: moonx scripts/run_wasi_allocation.mbtx
-
       - name: run upstream WASIp1 polling regressions
         run: |
           rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
@@ -207,7 +203,6 @@ jobs:
         with:
           name: wasip1-${{ matrix.os }}
           path: |
-            target/wasi-allocation.json
             target/wasmtime-p1-smoke
             target/wasmtime-p1-rights
           if-no-files-found: ignore
@@ -404,9 +399,6 @@ jobs:
       - name: verify Windows JIT cache lifecycle
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: moonx scripts/run_jit_cache.mbtx
-      - name: verify Windows WASIp1 physical allocation
-        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        run: moonx scripts/run_wasi_allocation.mbtx
       - name: run Windows readiness guests
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: moonx scripts/run_windows_readiness.mbtx
@@ -446,7 +438,6 @@ jobs:
           path: |
             target/windows-native-probes.log
             target/windows-symlinks-*.json
-            target/wasi-allocation.json
             target/windows-readiness.json
             target/windows-components
             target/windows-misc
@@ -472,7 +463,6 @@ jobs:
             target/windows-native-tests.log
             target/windows-native-probes.log
             target/windows-symlinks-*.json
-            target/wasi-allocation.json
             target/windows-readiness.json
             target/windows-components
             target/windows-misc

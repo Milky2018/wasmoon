@@ -95,13 +95,20 @@ async fn main {
       )
     }
   }
-  for (src, dest) in [("bounds", "native_bounds"), ("resolver", "resolver")] {
+  for
+    (src, dest) in [
+      ("bounds", "native_bounds"),
+      ("resolver", "resolver"),
+      ("files", "files"),
+    ] {
     let text = @fs.read_text(
       "modules/wasmoon_runtime/native/host_io/wasi/" + src + "_test.mbt",
     )
     @fs.write_text(
       pkg + "/" + dest + "_test.mbt",
-      text.replace_all(old="@wasi.", new="@native_host."),
+      text
+      .replace_all(old="@wasi.", new="@native_host.")
+      .replace_all(old="@fs.", new="@async_fs."),
     )
   }
   @fs.mkdir(pkg + "/testsuite/fixtures", recursive=true)

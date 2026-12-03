@@ -198,3 +198,79 @@ async test "absolute source and destination paths for links" {
     assert_eq(Bytes::from_array(buf[:expected.length()]), expected)
   })
 }
+
+///|
+async test "repeated directory reads return exactly the serialized entries" {
+  with_directory((path, root) => {
+    assert_eq(@wasi.c_readdir_fd(root), Some(b"\x00\x00\x00\x00"))
+    @fs.write_binary(path + "/file", b"")
+    for _ in 0..<2 {
+      assert_eq(
+        @wasi.c_readdir_fd(root),
+        Some(b"\x01\x00\x00\x00\x04\x04\x00\x00\x00file"),
+      )
+    }
+  })
+}
+
+///|
+async test "zero-size readlink still checks whether the link exists" {
+  guard !@wasi.is_windows() else { return }
+  with_directory((_, root) => {
+    let link = c_path("link")
+    assert_eq(@wasi.c_symlinkat(c_path("missing"), root, link), 0)
+    assert_eq(@wasi.c_readlinkat(root, link, [], 0), 0)
+    let buf = FixedArray::make(7, b'\x00')
+    assert_eq(@wasi.c_readlinkat(root, link, buf, 7), 7)
+    assert_eq(Bytes::from_array(buf), b"missing")
+    assert_eq(@wasi.c_unlinkat(root, link, 0), 0)
+    let rc = @wasi.c_readlinkat(root, link, [], 0)
+    let errno = @wasi.c_errno_to_wasi(@wasi.c_get_errno())
+    assert_eq(rc, -1)
+    assert_eq(errno, 44)
+  })
+}
+
+///|
+async test "allocation validates ranges and preserves the file cursor and contents" {
+  with_directory((path, root) => {
+    let fd = open_at(root, "ranges", @wasi.c_o_rdwr() | @wasi.c_o_creat())
+    assert_true(fd >= 0)
+    defer @wasi.c_close(fd) |> ignore
+    assert_eq(@wasi.c_write(fd, b"keep".to_fixedarray(), 4), 4)
+    for
+      (offset, length, expected) in [
+        (0L, 0L, 28),
+        (-1L, 1L, 61),
+        (0L, -1L, 61),
+        (0x7fffffffffffffffL, 1L, 61),
+      ] {
+      assert_eq(
+        @wasi.c_errno_to_wasi(@wasi.c_allocate(fd, offset, length)),
+        expected,
+      )
+    }
+    assert_eq(@wasi.c_allocate(fd, 4096, 4096), 0)
+    assert_eq(@wasi.c_lseek(fd, 0, 1), 4)
+    assert_eq(@wasi.c_lseek(fd, 0, 2), 8192)
+    assert_eq(@wasi.c_allocate(fd, 0, 1), 0)
+    assert_eq(@wasi.c_lseek(fd, 0, 1), 8192)
+    let read_fd = open_at(root, "ranges", @wasi.c_o_rdonly())
+    assert_true(read_fd >= 0)
+    defer @wasi.c_close(read_fd) |> ignore
+    assert_eq(@wasi.c_errno_to_wasi(@wasi.c_allocate(read_fd, 0, 16384)), 8)
+    assert_eq(@fs.read_binary(path + "/ranges"), b"keep" + b"\x00".repeat(8188))
+  })
+}
+
+///|
+async test "poll reports read and write readiness for a regular file" {
+  with_directory((_, root) => {
+    let fd = open_at(root, "file", @wasi.c_o_rdwr() | @wasi.c_o_creat())
+    assert_true(fd >= 0)
+    defer @wasi.c_close(fd) |> ignore
+    let ready : FixedArray[Int32] = [0, 0, 0, 0]
+    assert_eq(@wasi.c_poll([fd, fd, -1, 1234567], [1, 4, 1, 1], ready, 4, 0), 3)
+    assert_eq(ready.iter().collect(), [1, 4, 0, 32])
+  })
+}

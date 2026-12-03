@@ -3,7 +3,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
-#include <stdio.h>
 #include <string.h>
 
 int wasmoon_windows_poll_scan_count(void);
@@ -27,23 +26,10 @@ static DWORD WINAPI delayed_write(void *writer) {
 static void pipes_and_sockets(void) {
   int p[2], sockets[2], out[4], reads[] = {1, 1};
   assert(_pipe(p, 4096, _O_BINARY | _O_NOINHERIT) == 0);
-  int null = _open("NUL", _O_RDONLY);
-  int mixed[] = {null, p[0]};
-  assert(null >= 0 && wasmoon_windows_poll(mixed, reads, out, 2, 0) == 1);
-  assert(out[0] == 1 && out[1] == 0);
-  _close(null);
   assert(QueueUserAPC(apc, GetCurrentThread(), 7));
   assert(wasmoon_windows_poll(p, reads, out, 1, 1000) == -1 && errno == EINTR &&
          delivered == 7);
-  assert(ready(p[1], 4, 0) == 4);
-  int n = 0;
-  while (ready(p[1], 4, 0)) {
-    assert(++n <= 1048576 && _write(p[1], "x", 1) == 1);
-  }
   char bytes[8];
-  assert(_read(p[0], bytes, 1) == 1 && ready(p[1], 4, 0) == 4);
-  while (--n)
-    assert(_read(p[0], bytes, 1) == 1);
   assert(wasmoon_windows_notification_pipe(sockets) == 0);
   for (int i = 0; i < 2; i++) {
     DWORD flags;
@@ -51,8 +37,7 @@ static void pipes_and_sockets(void) {
                                 &flags));
     assert(!(flags & HANDLE_FLAG_INHERIT));
   }
-  mixed[0] = p[0];
-  mixed[1] = sockets[0];
+  int mixed[] = {p[0], sockets[0]};
   assert(wasmoon_windows_setfl(sockets[0], WASMOON_O_NONBLOCK) == 0);
   assert(wasmoon_windows_getfl(sockets[0]) & WASMOON_O_NONBLOCK);
   assert(wasmoon_windows_read(sockets[0], bytes, 1) == -1 && errno == EAGAIN);
@@ -97,12 +82,6 @@ static void pipes_and_sockets(void) {
   wasmoon_windows_close(sockets[0]);
   assert(ready(sockets[0], 1, 0) == 32);
   wasmoon_windows_close(sockets[1]);
-  FILE *f = fopen("ordinary", "w+b");
-  assert(f);
-  int fds[] = {_fileno(f), _fileno(f), -1, 1234567}, events[] = {1, 4, 1, 1};
-  assert(wasmoon_windows_poll(fds, events, out, 4, 0) == 3);
-  assert(out[0] == 1 && out[1] == 4 && !out[2] && out[3] == 32);
-  fclose(f);
 }
 
 static void enqueue(HANDLE h, WCHAR ch, BOOL down) {

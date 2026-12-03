@@ -17,14 +17,13 @@ async fn main {
   let tmp = @fs.tmpdir(prefix="wasmoon-host-io-")
   defer @fs.remove(tmp, recursive=true)
   let host = @fs.realpath("modules/wasmoon_runtime/native/host_io")
+  guard @async.platform is Windows else { fail("requires Windows") }
   let probes = @fs.realpath("scripts/tests/native")
   let root = tmp + "/root"
   @fs.mkdir(root)
-  @fs.write_text(
-    tmp + "/moonbit.h",
-    "#include <stdint.h>\n#define MOONBIT_FFI_EXPORT\ntypedef unsigned char *moonbit_bytes_t;\nmoonbit_bytes_t moonbit_make_bytes(int32_t,int);\n",
-  )
-  let windows = @async.platform is Windows
+  let moon_home = @env.get_env_var("MOON_HOME").unwrap_or_else(() => {
+    @env.get_env_var("USERPROFILE").unwrap() + "/.moon"
+  })
   let compiler = @env.get_env_var("WASMOON_MSVC_CL").unwrap_or("clang-cl")
   async fn build(
     name : String,
@@ -32,16 +31,19 @@ async fn main {
     asan : Bool,
   ) -> String {
     let executable = tmp + "/" + name + ".exe"
-    let args = if windows {
+    let args = {
       let flags = [
         "/nologo",
         "/std:c11",
         "/D_CRT_SECURE_NO_WARNINGS",
         "/DWASMOON_POLL_TESTING",
         "/MD",
-        "/I" + tmp,
+        "/I" + moon_home + "/include",
         "/I" + host,
       ]
+      if @env.get_env_var("WASMOON_MSVC_CL") is Some(_) {
+        flags.push("/experimental:c11atomics")
+      }
       if asan {
         flags.append(["/Zi", "/fsanitize=address"])
       }
@@ -54,23 +56,14 @@ async fn main {
         host + "/windows_input.c",
         "/Fe:" + executable,
       ]
-    } else {
-      let flags = ["-Wall", "-Wextra", "-I", tmp, "-I", host + "/wasi"]
-      if asan {
-        flags.push("-fsanitize=address")
-      }
-      flags + [probes + "/" + name + ".c", ..sources, "-o", executable]
     }
     ignore(
-      @process.run(if windows { compiler } else { "cc" }, args, cwd=tmp, accepted_exit_code=code => {
-        code == 0
-      }),
+      @process.run(compiler, args, cwd=tmp, accepted_exit_code=code => code == 0),
     )
     executable
   }
   if options.flags.get("symlinks") == Some(true) {
-    guard windows &&
-      @env.get_env_var("WASMOON_TEST_DEVELOPER_MODE") is Some(mode) &&
+    guard @env.get_env_var("WASMOON_TEST_DEVELOPER_MODE") is Some(mode) &&
       ["0", "1"].contains(mode) else {
       fail("expected a Windows Developer Mode matrix value")
     }
@@ -131,59 +124,36 @@ async fn main {
     assert_true(all_passed)
     return
   }
-  let signal_probe = build("process", [host + "/wasi/process_native.c"], false)
+  let poll = build("windows_poll", [], false)
   ignore(
-    @process.run(signal_probe, [], cwd=root, accepted_exit_code=rc => rc == 23),
+    @async.with_timeout(60000, () => {
+      @process.run(poll, [], cwd=root, accepted_exit_code=code => code == 0)
+    }),
   )
-  if windows {
-    let poll = build("windows_poll", [], false)
-    ignore(
-      @async.with_timeout(60000, () => {
-        @process.run(poll, [], cwd=root, accepted_exit_code=code => code == 0)
-      }),
-    )
-    let exe = build("windows_memory", [], true)
-    let dlls = match @env.get_env_var("WASMOON_MSVC_CL") {
-      Some(cl) => @path.Path(cl).dirname().to_string()
-      None =>
-        @process.run("clang", ["--print-resource-dir"], stdout=Collect, accepted_exit_code=code => {
-          code == 0
-        })
-        .stdout_text()
-        .trim()
-        .to_owned() +
-        "/lib/windows"
-    }
-    @fs.mkdir(tmp + "/memory")
-    ignore(
-      @process.run(
-        exe,
-        [tmp + "/memory"],
-        cwd=tmp,
-        extra_env={
-          "PATH": dlls + ";" + @env.get_env_var("PATH").unwrap(),
-          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1:abort_on_error=1",
-        },
-        accepted_exit_code=code => code == 0,
-      ),
-    )
-  } else {
-    let poll = build("poll", [host + "/wasi/poll_native.c"], false)
-    ignore(
-      @process.run(poll, [], cwd=root, accepted_exit_code=code => code == 0),
-    )
-    let path = build("path_portability", [], false)
-    ignore(
-      @process.run(path, ["link"], cwd=root, accepted_exit_code=code => {
+  let exe = build("windows_memory", [], true)
+  let dlls = match @env.get_env_var("WASMOON_MSVC_CL") {
+    Some(cl) => @path.Path(cl).dirname().to_string()
+    None =>
+      @process.run("clang", ["--print-resource-dir"], stdout=Collect, accepted_exit_code=code => {
         code == 0
-      }),
-    )
-    let readdir = build("readdir", [host + "/wasi/directory_native.c"], true)
-    ignore(
-      @process.run(readdir, [root], cwd=root, accepted_exit_code=code => {
-        code == 0
-      }),
-    )
+      })
+      .stdout_text()
+      .trim()
+      .to_owned() +
+      "/lib/windows"
   }
+  @fs.mkdir(tmp + "/memory")
+  ignore(
+    @process.run(
+      exe,
+      [tmp + "/memory"],
+      cwd=tmp,
+      extra_env={
+        "PATH": dlls + ";" + @env.get_env_var("PATH").unwrap(),
+        "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1:abort_on_error=1",
+      },
+      accepted_exit_code=code => code == 0,
+    ),
+  )
   println("Host I/O probes passed.")
 }

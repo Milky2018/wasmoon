@@ -40,6 +40,13 @@ import {
   "Milky2018/wasmoon_jit/native_test_support/fs" @test_fs,
   "Milky2018/wasmoon_jit/host_io",
   "moonbitlang/core/debug",
+  "Milky2018/wasmoon_runtime/native/host_io/wasi" @native_host,
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs" @async_fs,
 } for "wbtest"
+
+options(
+  "native-stub": [ "host_io_fixture.c" ],
+)
 
 supported_targets = "+native"
