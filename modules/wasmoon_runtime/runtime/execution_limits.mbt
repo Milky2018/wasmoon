@@ -1,8 +1,8 @@
 ///|
 /// A captured execution scope survives suspension. Nested scopes also charge
 /// their parent, so a nested call cannot reset its caller's budget.
-pub struct ExecutionScope {
-  priv controls : FixedArray[@control.InvocationControl]
+struct ExecutionScope {
+  controls : FixedArray[@control.InvocationControl]
 }
 
 ///|

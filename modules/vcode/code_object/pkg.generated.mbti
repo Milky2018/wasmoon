@@ -129,9 +129,7 @@ pub fn TrapSite::not_equal(Self, Self) -> Bool
 pub fn TrapSite::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-pub struct UnlinkedCodeObject {
-  // private fields
-}
+type UnlinkedCodeObject
 pub fn UnlinkedCodeObject::architecture(Self) -> Architecture
 pub fn UnlinkedCodeObject::code(Self) -> Array[Byte]
 pub fn UnlinkedCodeObject::relocations(Self) -> Array[Relocation]

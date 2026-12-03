@@ -76,8 +76,8 @@ pub extend StoreCounts with Debug::{to_repr}
 
 ///|
 /// Opaque Store identity. Holding this token does not keep the Store alive.
-pub struct StoreIdentity {
-  priv closed : Ref[Bool]
+struct StoreIdentity {
+  closed : Ref[Bool]
 }
 
 ///|

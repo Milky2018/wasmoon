@@ -1,7 +1,7 @@
 ///|
 /// Instruction bytes supplied by the enclosing target emitter.
-pub struct CodeBuffer {
-  priv code : Array[Byte]
+struct CodeBuffer {
+  code : Array[Byte]
 }
 
 ///|

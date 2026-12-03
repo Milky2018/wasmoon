@@ -50,10 +50,10 @@ pub fn NativeCallable::release(self : NativeCallable) -> Unit {
 /// One immutable installation of leaf context bindings. Entry addresses are
 /// valid only while this owner is retained and unreleased. The caller must
 /// finish every invocation before release, as with a standalone NativeCallable.
-pub struct NativeCallableBatch {
-  priv context : NativeJITContext
-  priv entry : InstalledTrampoline?
-  priv offsets : FixedArray[Int32]
+struct NativeCallableBatch {
+  context : NativeJITContext
+  entry : InstalledTrampoline?
+  offsets : FixedArray[Int32]
 }
 
 ///|

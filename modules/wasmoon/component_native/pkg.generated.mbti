@@ -15,9 +15,7 @@ pub fn prepare_native_component_code(ArrayView[@validator.ValidatedComponent], o
 // Errors
 
 // Types and methods
-pub struct NativeComponentCode {
-  // private fields
-}
+type NativeComponentCode
 pub fn NativeComponentCode::open_session(Self, on_execution? : (NativeComponentExecutionEvent) -> Unit) -> @core.CoreExecutionEngine
 
 #derive(Eq, @debug.Debug)

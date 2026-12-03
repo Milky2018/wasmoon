@@ -34,9 +34,9 @@ priv struct ContinuationState {
 ///|
 /// Store-owned continuation identities. The bridge retains state, while state
 /// owns physical storage and never retains the bridge or a native context.
-pub struct NativeContinuationArena {
-  priv state : ContinuationState
-  priv bridge : ContinuationBridge
+struct NativeContinuationArena {
+  state : ContinuationState
+  bridge : ContinuationBridge
 }
 
 ///|

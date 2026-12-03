@@ -1,11 +1,11 @@
 ///|
 /// Module definitions, instances, and import names for one script.
-pub struct WastModules {
-  priv mut current : @runtime.ModuleInstance?
-  priv named : Map[String, @runtime.ModuleInstance]
-  priv registered : Map[String, @runtime.ModuleInstance]
-  priv definitions : Map[String, @types.Module]
-  priv mut latest_definition : @types.Module?
+struct WastModules {
+  mut current : @runtime.ModuleInstance?
+  named : Map[String, @runtime.ModuleInstance]
+  registered : Map[String, @runtime.ModuleInstance]
+  definitions : Map[String, @types.Module]
+  mut latest_definition : @types.Module?
 }
 
 ///|

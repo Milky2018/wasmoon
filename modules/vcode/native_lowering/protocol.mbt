@@ -135,16 +135,16 @@ pub(all) enum TargetTerminator {
 /// Target-owned callbacks. Integer ids refer to target VCode values, blocks,
 /// and stack-object requests; `DirectBuilder` is the only component that
 /// exposes typed transient handles to legalization code.
-pub struct TargetSink {
-  priv supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
-  priv supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
-  priv folds_unsigned_index_into_memory : Bool
-  priv parameters : () -> Array[Int32]
-  priv entry_block : () -> Int32
-  priv create_block : (Array[@native.ValueType]) -> (Int32, Array[Int32])
-  priv create_stack_object : (Int32, Int32) -> Int32
-  priv switch_to_block : (Int32) -> Unit
-  priv emit : (
+struct TargetSink {
+  supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
+  supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
+  folds_unsigned_index_into_memory : Bool
+  parameters : () -> Array[Int32]
+  entry_block : () -> Int32
+  create_block : (Array[@native.ValueType]) -> (Int32, Array[Int32])
+  create_stack_object : (Int32, Int32) -> Int32
+  switch_to_block : (Int32) -> Unit
+  emit : (
     Int32,
     Operation,
     Array[Int32],
@@ -153,8 +153,8 @@ pub struct TargetSink {
     Array[Int32],
     @native.StackMapMetadata?,
   ) -> Array[Int32]
-  priv terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit
-  priv finish : () -> Unit
+  terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit
+  finish : () -> Unit
 }
 
 ///|
@@ -226,31 +226,31 @@ pub fn TargetSink::supports_int_compare_immediate(
 /// Streaming construction state. It tracks handle types and one pending
 /// terminator, but never stores instructions, uses, CFG edges, or SSA
 /// definitions.
-pub struct DirectBuilder {
-  priv sink : TargetSink
-  priv parameter_values : Array[Value]
-  priv value_types : Array[@native.ValueType]
-  priv integer_constants : Array[Int64?]
-  priv target_values : Array[Int32]
-  priv block_parameters : Array[Array[Value]]
-  priv target_blocks : Array[Int32]
-  priv stack_objects : Array[@native.StackObject]
-  priv call_abi : CallAbiElaboration?
-  priv root_scope_capacity : Int32
-  priv mut root_scope_object : @native.StackObject?
-  priv mut scoped_frame_objects : (
+struct DirectBuilder {
+  sink : TargetSink
+  parameter_values : Array[Value]
+  value_types : Array[@native.ValueType]
+  integer_constants : Array[Int64?]
+  target_values : Array[Int32]
+  block_parameters : Array[Array[Value]]
+  target_blocks : Array[Int32]
+  stack_objects : Array[@native.StackObject]
+  call_abi : CallAbiElaboration?
+  root_scope_capacity : Int32
+  mut root_scope_object : @native.StackObject?
+  mut scoped_frame_objects : (
     @native.StackObject,
     @native.StackObject,
     @native.StackObject,
   )?
-  priv mut function_body_entry : Block
-  priv mut function_root_frame : (Value, Value, Value, Value, Int32)?
-  priv function_root_slots : Map[Int32, Int32]
-  priv mut function_root_masks : Array[UInt64]?
-  priv mut next_stack_map_id : Int32
-  priv error : Ref[String?]
-  priv mut current_block : Block
-  priv mut pending_terminator : (Terminator, TerminatorMetadata)?
+  mut function_body_entry : Block
+  mut function_root_frame : (Value, Value, Value, Value, Int32)?
+  function_root_slots : Map[Int32, Int32]
+  mut function_root_masks : Array[UInt64]?
+  mut next_stack_map_id : Int32
+  error : Ref[String?]
+  mut current_block : Block
+  mut pending_terminator : (Terminator, TerminatorMetadata)?
 }
 
 ///|

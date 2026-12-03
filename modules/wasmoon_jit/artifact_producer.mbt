@@ -274,9 +274,9 @@ fn artifact_function_from_code_object(
 ///|
 /// Compile one verified Wasm MilkIR body directly into the final unlinked
 /// artifact representation. Symbolic relocations are retained unchanged.
-pub struct NativeCompiler {
-  priv backend : NativeBackend
-  priv context_layout : VMContextLayout
+struct NativeCompiler {
+  backend : NativeBackend
+  context_layout : VMContextLayout
 }
 
 ///|

@@ -10,9 +10,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct NativeCallableRegistry {
-  // private fields
-}
+type NativeCallableRegistry
 pub fn NativeCallableRegistry::clear(Self) -> Unit
 pub fn NativeCallableRegistry::native_view(Self) -> NativeCallableView
 pub fn NativeCallableRegistry::new() -> Self

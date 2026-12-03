@@ -189,9 +189,9 @@ pub fn[Inst] require_tail_call_plan(
 /// Operand and metadata checks for one instruction in an already verified
 /// function. The target selects the rule from its original opcode.
 #valtype
-pub struct TargetInstructionVerifier[Inst] {
-  priv function : Function[Inst]
-  priv instruction : Instruction
+struct TargetInstructionVerifier[Inst] {
+  function : Function[Inst]
+  instruction : Instruction
 }
 
 ///|

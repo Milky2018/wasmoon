@@ -64,16 +64,12 @@ pub fn Block::hash_combine(Self, Hasher) -> Unit
 pub fn Block::not_equal(Self, Self) -> Bool
 pub fn Block::to_repr(Self) -> @debug.Repr
 
-pub struct CallAbiElaboration {
-  // private fields
-}
+type CallAbiElaboration
 pub fn CallAbiElaboration::for_root_capacity(Self, Int32) -> Self
 pub fn CallAbiElaboration::has_function_frame(Self) -> Bool
 pub fn CallAbiElaboration::new(root_scope? : CallerRootScopeAbi, function_frame? : FunctionRootFrameAbi, hidden_safepoints? : Array[HiddenSafepointAbi], scoped_root_limit? : Int32) -> Self
 
-pub struct CallerRootScopeAbi {
-  // private fields
-}
+type CallerRootScopeAbi
 pub fn CallerRootScopeAbi::new(@native_types.ExternalSymbol, @native_types.ExternalSymbol) -> Self
 
 #derive(Eq, Hash, @debug.Debug)
@@ -93,9 +89,7 @@ pub fn ConversionOp::hash_combine(Self, Hasher) -> Unit
 pub fn ConversionOp::not_equal(Self, Self) -> Bool
 pub fn ConversionOp::to_repr(Self) -> @debug.Repr
 
-pub struct DirectBuilder {
-  // private fields
-}
+type DirectBuilder
 pub fn DirectBuilder::begin_function_roots(Self, Int32) -> Unit
 pub fn DirectBuilder::block_parameters(Self, Block) -> Array[Value]
 pub fn DirectBuilder::branch(Self, Value, Block, Array[Value], Block, Array[Value]) -> Unit
@@ -181,14 +175,10 @@ pub fn FloatUnaryOp::hash_combine(Self, Hasher) -> Unit
 pub fn FloatUnaryOp::not_equal(Self, Self) -> Bool
 pub fn FloatUnaryOp::to_repr(Self) -> @debug.Repr
 
-pub struct FunctionRootFrameAbi {
-  // private fields
-}
+type FunctionRootFrameAbi
 pub fn FunctionRootFrameAbi::new(@native_types.ExternalSymbol, @native_types.ExternalSymbol, environment_parameter? : Int32, preserves_mask? : Bool, inline_layout? : InlineFunctionRootFrameLayout?) -> Self
 
-pub struct HiddenSafepointAbi {
-  // private fields
-}
+type HiddenSafepointAbi
 pub fn HiddenSafepointAbi::new(@native_types.ExternalSymbol, StackMapArgumentRoots, owner? : Int32) -> Self
 
 pub(all) struct InlineFunctionRootFrameLayout {
@@ -401,9 +391,7 @@ pub fn SwitchCase::equal(Self, Self) -> Bool
 pub fn SwitchCase::not_equal(Self, Self) -> Bool
 pub fn SwitchCase::to_repr(Self) -> @debug.Repr
 
-pub struct TargetSink {
-  // private fields
-}
+type TargetSink
 pub fn TargetSink::folds_unsigned_index_into_memory(Self) -> Bool
 pub fn TargetSink::new(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
 pub fn TargetSink::supports_int_binary_immediate(Self, IntBinaryOp, @native_types.ValueType, UInt64) -> Bool

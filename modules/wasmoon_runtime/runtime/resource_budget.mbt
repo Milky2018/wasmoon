@@ -87,8 +87,8 @@ pub fn ResourceBudget::native_quota(
 
 ///|
 #derive(Debug)
-pub struct ResourceLease {
-  priv reservation : @jit_ffi.Reservation
+struct ResourceLease {
+  reservation : @jit_ffi.Reservation
 }
 
 ///|
@@ -274,12 +274,12 @@ fn MarkSweepHeap::alloc_array_repeated(
 /// Admission before instance initialization. A token belongs to one Store and
 /// can be consumed once. Cancel unused tokens explicitly; native also releases
 /// them through its last-owner finalizer.
-pub struct InstanceAdmission {
-  priv owner : Ref[Bool]
-  priv consumed : Ref[Bool]
-  priv mut lease : ResourceLease?
-  priv mut compilation : ResourceLease?
-  priv mut validated : @validator.ValidatedModule?
+struct InstanceAdmission {
+  owner : Ref[Bool]
+  consumed : Ref[Bool]
+  mut lease : ResourceLease?
+  mut compilation : ResourceLease?
+  mut validated : @validator.ValidatedModule?
 }
 
 ///|

@@ -1,6 +1,6 @@
 ///|
-pub struct Builder[Inst] {
-  priv function : Function[Inst]
+struct Builder[Inst] {
+  function : Function[Inst]
 }
 
 ///|

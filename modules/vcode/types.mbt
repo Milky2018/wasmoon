@@ -47,9 +47,9 @@ fn value_type_text(ty : ValueType) -> String {
 }
 
 ///|
-pub struct Value {
-  priv owner : Ref[Unit]
-  priv id : Int32
+struct Value {
+  owner : Ref[Unit]
+  id : Int32
 }
 
 ///|
@@ -73,9 +73,9 @@ pub impl Show for Value with fn output(self, logger) {
 }
 
 ///|
-pub struct Block {
-  priv owner : Ref[Unit]
-  priv id : Int32
+struct Block {
+  owner : Ref[Unit]
+  id : Int32
 }
 
 ///|
@@ -99,9 +99,9 @@ pub impl Show for Block with fn output(self, logger) {
 }
 
 ///|
-pub struct Instruction {
-  priv owner : Ref[Unit]
-  priv id : Int32
+struct Instruction {
+  owner : Ref[Unit]
+  id : Int32
 }
 
 ///|
@@ -132,10 +132,10 @@ pub(all) enum PointPlacement {
 }
 
 ///|
-pub struct ProgramPoint {
-  priv owner : Ref[Unit]
-  priv instruction : Instruction
-  priv placement : PointPlacement
+struct ProgramPoint {
+  owner : Ref[Unit]
+  instruction : Instruction
+  placement : PointPlacement
 }
 
 ///|
@@ -459,8 +459,8 @@ pub impl Show for VCodeVerifyError with fn output(self, logger) {
 /// A read-only view of source, trap and safepoint annotations.
 /// The view retains its metadata without exposing mutable GC-root storage.
 #valtype
-pub struct InstructionAnnotations {
-  priv metadata : InstructionMetadata
+struct InstructionAnnotations {
+  metadata : InstructionMetadata
 }
 
 ///|

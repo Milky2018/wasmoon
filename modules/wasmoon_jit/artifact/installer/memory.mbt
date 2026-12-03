@@ -10,7 +10,7 @@ using @jit_ffi {
 
 ///|
 /// GC-managed executable code block wrapper.
-struct ExecCode(ExecCodeHandle)
+priv struct ExecCode(ExecCodeHandle)
 
 ///|
 /// Allocate and copy code to executable memory (GC-managed).

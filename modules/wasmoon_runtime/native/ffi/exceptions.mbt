@@ -44,9 +44,9 @@ priv struct ExceptionState {
 
 ///|
 /// Store-owned immutable exception snapshots shared by native instances.
-pub struct NativeExceptionArena {
-  priv bridge : ExceptionBridge
-  priv state : ExceptionState
+struct NativeExceptionArena {
+  bridge : ExceptionBridge
+  state : ExceptionState
 }
 
 ///|

@@ -1,10 +1,10 @@
 ///|
 /// Validation evidence and binary instruction positions from the same input.
 /// The constructor uses the same Wasm feature policy as `compile_module`.
-pub struct ValidatedJITInput {
-  priv validated : @validator.ValidatedModule
-  priv bytes : Bytes
-  priv instruction_sources : Array[Array[@types.InstructionSource]]
+struct ValidatedJITInput {
+  validated : @validator.ValidatedModule
+  bytes : Bytes
+  instruction_sources : Array[Array[@types.InstructionSource]]
 }
 
 ///|

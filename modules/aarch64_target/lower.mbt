@@ -319,8 +319,8 @@ fn validate_constructed(
 
 ///|
 /// Opaque evidence that direct AArch64 selection and VCode validation completed.
-pub struct SelectedFunction {
-  priv constructed : ConstructedFunction
+struct SelectedFunction {
+  constructed : ConstructedFunction
 }
 
 ///|
