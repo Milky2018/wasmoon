@@ -6,10 +6,10 @@ priv enum CallTransferDestination {
 
 ///|
 /// One allocated source and its physical destination in a target call layout.
-pub struct CallTransfer {
-  priv ty : ValueType
-  priv source : Location
-  priv destination : CallTransferDestination
+struct CallTransfer {
+  ty : ValueType
+  source : Location
+  destination : CallTransferDestination
 }
 
 ///|

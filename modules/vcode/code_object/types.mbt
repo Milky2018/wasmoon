@@ -137,14 +137,14 @@ pub fn SafepointSite::new(
 
 ///|
 #derive(Debug)
-pub struct UnlinkedCodeObject {
-  priv architecture : Architecture
-  priv code : Array[Byte]
-  priv relocations : Array[Relocation]
-  priv sources : Array[SourceSite]
-  priv traps : Array[TrapSite]
-  priv safepoints : Array[SafepointSite]
-  priv unwind : Array[UnwindDirective]
+struct UnlinkedCodeObject {
+  architecture : Architecture
+  code : Array[Byte]
+  relocations : Array[Relocation]
+  sources : Array[SourceSite]
+  traps : Array[TrapSite]
+  safepoints : Array[SafepointSite]
+  unwind : Array[UnwindDirective]
 }
 
 ///|

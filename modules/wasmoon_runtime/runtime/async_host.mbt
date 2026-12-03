@@ -36,11 +36,9 @@ priv enum AsyncHostCompletion {
 ///
 /// The driver is intentionally opaque. Executors poll it only at an imported
 /// hostcall and wait on it only after the Wasm continuation has been parked.
-pub struct AsyncHostCallDriver {
-  priv spawn : (async () -> AsyncHostCompletion) -> @async.Task[
-    AsyncHostCompletion,
-  ]
-  priv state : Ref[AsyncHostCallState]
+struct AsyncHostCallDriver {
+  spawn : (async () -> AsyncHostCompletion) -> @async.Task[AsyncHostCompletion]
+  state : Ref[AsyncHostCallState]
 }
 
 ///|

@@ -15,9 +15,7 @@ pub fn[R, E : Error] read_u64(R, (R) -> Int32 raise E, () -> E) -> Int64 raise E
 // Errors
 
 // Types and methods
-pub struct Writer {
-  // private fields
-}
+type Writer
 pub fn Writer::Writer() -> Self
 pub fn Writer::length(Self) -> Int32
 pub fn Writer::to_bytes(Self) -> Bytes

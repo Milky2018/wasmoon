@@ -19,9 +19,9 @@ pub impl Show for X64CompileError with fn output(self, logger) {
 ///
 /// `on_event` is an observation-only seam. It must not mutate `function` or any
 /// compiler object reachable while the callback runs.
-pub struct CompilationSession {
-  priv allocation : @vcode_regalloc.AllocationSession
-  priv allocation_environment : @vcode_regalloc.VCodeAllocationEnvironment
+struct CompilationSession {
+  allocation : @vcode_regalloc.AllocationSession
+  allocation_environment : @vcode_regalloc.VCodeAllocationEnvironment
 }
 
 ///|

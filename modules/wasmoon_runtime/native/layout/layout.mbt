@@ -82,8 +82,8 @@ pub extend ContextShape with Debug::{to_repr}
 
 ///|
 /// Immutable layout retained by a loaded module and shared by its instances.
-pub struct ContextLayout {
-  priv fields : Bytes
+struct ContextLayout {
+  fields : Bytes
 }
 
 ///|

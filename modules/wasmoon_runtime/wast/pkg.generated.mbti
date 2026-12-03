@@ -42,9 +42,7 @@ pub fn CoreWastContext::build_imports(Self) -> @runtime.Imports
 pub fn CoreWastContext::close(Self) -> Unit
 pub fn CoreWastContext::new(stack_switching? : Bool) -> Self raise @runtime.RuntimeError
 
-pub struct WastModules {
-  // private fields
-}
+type WastModules
 pub fn WastModules::build_imports(Self, @runtime.Store) -> @runtime.Imports
 pub fn WastModules::clear(Self) -> Unit
 pub fn WastModules::definition(Self, String?) -> @types.Module?

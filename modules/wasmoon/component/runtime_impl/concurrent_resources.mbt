@@ -2,13 +2,13 @@
 /// Physical concurrent-resource slots shared by otherwise typed owner tables.
 /// Capacity limits growth; slots freed before or after shrinking remain usable.
 #derive(Debug)
-pub struct ConcurrentResources {
-  priv budget : @runtime.ResourceBudget?
-  priv closed : Ref[Bool]
-  priv maximum : Ref[Int64]
-  priv allocated : Ref[Int64]
-  priv free : Array[Int64]
-  priv live : Ref[Int64]
+struct ConcurrentResources {
+  budget : @runtime.ResourceBudget?
+  closed : Ref[Bool]
+  maximum : Ref[Int64]
+  allocated : Ref[Int64]
+  free : Array[Int64]
+  live : Ref[Int64]
 }
 
 ///|
@@ -88,9 +88,9 @@ priv struct ConcurrentEntry[V] {
 
 ///|
 /// Owns typed entries and their shared capacity slots together.
-pub struct ConcurrentMap[K, V] {
-  priv pool : ConcurrentResources
-  priv entries : Map[K, ConcurrentEntry[V]]
+struct ConcurrentMap[K, V] {
+  pool : ConcurrentResources
+  entries : Map[K, ConcurrentEntry[V]]
 }
 
 ///|

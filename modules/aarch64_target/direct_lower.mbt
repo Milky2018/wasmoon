@@ -740,8 +740,8 @@ fn lower_direct_operation(
 }
 
 ///|
-pub struct DirectLoweringSession {
-  priv state : @vcode.DirectLoweringState[AArch64Inst, AArch64LowerError]
+struct DirectLoweringSession {
+  state : @vcode.DirectLoweringState[AArch64Inst, AArch64LowerError]
 }
 
 ///|

@@ -1,14 +1,14 @@
 ///|
 /// Managed callable metadata; native builds publish the same arrays to a C view.
 #derive(Debug)
-pub struct NativeCallableView {
-  priv mut parents : FixedArray[Int32]
-  priv mut addresses : FixedArray[Int64]
-  priv mut identities : FixedArray[Int32]
-  priv mut stores : FixedArray[Int32]
-  priv mut pointers : FixedArray[Int64]
-  priv mut references : FixedArray[Int64]
-  priv mut reference_stores : FixedArray[Int32]
+struct NativeCallableView {
+  mut parents : FixedArray[Int32]
+  mut addresses : FixedArray[Int64]
+  mut identities : FixedArray[Int32]
+  mut stores : FixedArray[Int32]
+  mut pointers : FixedArray[Int64]
+  mut references : FixedArray[Int64]
+  mut reference_stores : FixedArray[Int32]
 }
 
 ///|

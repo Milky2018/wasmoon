@@ -42,21 +42,21 @@ priv struct InstructionData[Inst] {
 }
 
 ///|
-pub struct Function[Inst] {
-  priv owner : Ref[Unit]
-  priv name : String
-  priv protocol : @native.CallProtocol
-  priv parameters : Array[Value]
-  priv result_types : Array[ValueType]
-  priv values : Array[ValueData]
-  priv blocks : Array[BlockData]
-  priv instructions : Array[InstructionData[Inst]]
+struct Function[Inst] {
+  owner : Ref[Unit]
+  name : String
+  protocol : @native.CallProtocol
+  parameters : Array[Value]
+  result_types : Array[ValueType]
+  values : Array[ValueData]
+  blocks : Array[BlockData]
+  instructions : Array[InstructionData[Inst]]
   // Dense immutable handles avoid allocating wrappers for repeated flat scans.
   // Both builder insertion paths append the same handle published to the block.
-  priv instruction_handles : Array[Instruction]
-  priv operands : Array[AllocationOperand]
-  priv clobbers : Array[PhysicalReg]
-  priv mut layout : Array[Block]
+  instruction_handles : Array[Instruction]
+  operands : Array[AllocationOperand]
+  clobbers : Array[PhysicalReg]
+  mut layout : Array[Block]
 }
 
 ///|

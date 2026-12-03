@@ -47,8 +47,8 @@ pub impl Show for VCodeAllocationError with fn output(self, logger) {
 /// The caller must not mutate `function` between validation and this call.
 /// Prefer `allocate_vcode` unless validation is owned by an aggregate compile
 /// pipeline.
-pub struct AllocationSession {
-  priv core : @regalloc.AllocationSession
+struct AllocationSession {
+  core : @regalloc.AllocationSession
 }
 
 ///|

@@ -15,10 +15,10 @@ pub impl Show for X64LinkError with fn output(self, logger) {
 
 ///|
 #derive(Debug)
-pub struct X64LinkPlan {
-  priv code : Array[Byte]
-  priv relocations : Array[@code_object.Relocation]
-  priv veneer_offsets : Array[Int32]
+struct X64LinkPlan {
+  code : Array[Byte]
+  relocations : Array[@code_object.Relocation]
+  veneer_offsets : Array[Int32]
 }
 
 ///|

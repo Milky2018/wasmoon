@@ -28,19 +28,13 @@ pub fn JitInstallError::not_equal(Self, Self) -> Bool
 pub fn JitInstallError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
-type ExecCode
-
-pub struct InstalledCode {
-  // private fields
-}
+type InstalledCode
 pub fn InstalledCode::entry_address(Self, Int32) -> Int64?
 pub fn InstalledCode::functions(Self) -> Array[InstalledFunction]
 pub fn InstalledCode::imports(Self) -> Array[InstalledImport]
 pub fn InstalledCode::release(Self) -> Unit
 
-pub struct InstalledFunction {
-  // private fields
-}
+type InstalledFunction
 pub fn InstalledFunction::code_address(Self) -> Int64
 pub fn InstalledFunction::code_size(Self) -> Int32
 pub fn InstalledFunction::entry_address(Self) -> Int64
@@ -52,21 +46,15 @@ pub fn InstalledFunction::sources(Self) -> Array[@code_object.SourceSite]
 pub fn InstalledFunction::traps(Self) -> Array[@code_object.TrapSite]
 pub fn InstalledFunction::unwind(Self) -> Array[@code_object.UnwindDirective]
 
-pub struct InstalledImport {
-  // private fields
-}
+type InstalledImport
 pub fn InstalledImport::address(Self) -> Int64
 pub fn InstalledImport::identity(Self) -> @artifact.ImportIdentity
 
-pub struct InstalledTrampoline {
-  // private fields
-}
+type InstalledTrampoline
 pub fn InstalledTrampoline::entry_address(Self) -> Int64
 pub fn InstalledTrampoline::release(Self) -> Unit
 
-pub struct JitCodeInstaller {
-  // private fields
-}
+type JitCodeInstaller
 pub fn JitCodeInstaller::current(Self) -> InstalledCode?
 pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact) -> InstalledCode raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline(Self, Array[Int32]) -> InstalledTrampoline raise JitInstallError

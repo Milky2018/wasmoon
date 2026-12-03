@@ -14,15 +14,15 @@ priv struct FrameResultArea {
 ///|
 /// The local frame areas shared by targets. Incoming arguments, tail-call
 /// staging and frame records are planned by the target ABI.
-pub struct FrameStorage {
-  priv local_size : Int32
-  priv result_area : FrameResultArea?
-  priv stack_objects : FrameStackObjects?
-  priv stack_object_offsets : Array[Int32]
-  priv emergency_move_offset : Int32?
-  priv requires_emergency_moves : Bool
-  priv slots : Array[(StackSlot, Int32)]
-  priv saved_registers : Array[(PhysicalReg, Int32)]
+struct FrameStorage {
+  local_size : Int32
+  result_area : FrameResultArea?
+  stack_objects : FrameStackObjects?
+  stack_object_offsets : Array[Int32]
+  emergency_move_offset : Int32?
+  requires_emergency_moves : Bool
+  slots : Array[(StackSlot, Int32)]
+  saved_registers : Array[(PhysicalReg, Int32)]
 }
 
 ///|

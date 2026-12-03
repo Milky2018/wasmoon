@@ -1,8 +1,8 @@
 ///|
 /// Protected validation evidence over an independently owned module snapshot.
 /// Accessors return editable section copies, never the accepted backing arrays.
-pub struct ValidatedModule {
-  priv module_ : @types.Module
+struct ValidatedModule {
+  module_ : @types.Module
 }
 
 ///|

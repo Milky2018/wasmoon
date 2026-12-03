@@ -3,10 +3,10 @@
 /// Preparation executes no guest code and retains no Store, executable memory,
 /// import address or resource lease. The bounded, private artifact snapshot is
 /// retained by this owner and its sessions; session teardown is independent.
-pub struct NativeComponentCode {
-  priv target : @wasmoon_jit.NativeTarget
-  priv opt_level : Int32
-  priv artifacts : Map[(Bytes, Int32?), @artifact.Artifact]
+struct NativeComponentCode {
+  target : @wasmoon_jit.NativeTarget
+  opt_level : Int32
+  artifacts : Map[(Bytes, Int32?), @artifact.Artifact]
 }
 
 ///|
