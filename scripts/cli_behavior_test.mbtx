@@ -156,7 +156,9 @@ async fn main {
   )
   let wasm = tmp + "/references.wasm"
   ignore(
-    @process.run("wasm-tools", ["parse", dir + "references.wat", "-o", wasm]),
+    @process.run("wasm-tools", ["parse", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
+      code == 0
+    }),
   )
   let cache = tmp + "/cache"
   let report = tmp + "/cache.json"
@@ -178,7 +180,11 @@ async fn main {
     let file = tmp + "/exit.wat"
     let wasm = tmp + "/exit.wasm"
     @fs.write_text(file, src)
-    ignore(@process.run("wasm-tools", ["parse", file, "-o", wasm]))
+    ignore(
+      @process.run("wasm-tools", ["parse", file, "-o", wasm], accepted_exit_code=code => {
+        code == 0
+      }),
+    )
     wasm
   }
   for status in [0, 1, 7, 125] {

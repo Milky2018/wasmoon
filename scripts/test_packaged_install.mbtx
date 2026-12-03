@@ -17,6 +17,7 @@ async fn main {
     "moon",
     ["-C", "modules/wasmoon", "tree", "--json"],
     stdout=Collect,
+    accepted_exit_code=code => code == 0,
   )
   guard @json.parse(graph.stdout_text()) is { "modules": Array(modules), .. } else {
     fail("missing workspace module graph")
@@ -40,6 +41,7 @@ async fn main {
         "moon",
         ["package", "--target-dir", stage + "/package-build"],
         cwd=source,
+        accepted_exit_code=code => code == 0,
       ),
     )
     guard @fs.readdir(publish_dir).filter(name => name.has_suffix(".zip"))
@@ -81,6 +83,7 @@ async fn main {
       "moon",
       ["install", product + "/cmd/wasmoon", "--bin", bin, "--target-dir", build],
       cwd=stage,
+      accepted_exit_code=code => code == 0,
     ),
   )
   let binary = bin +
@@ -97,7 +100,9 @@ async fn main {
       "--",
       "argument",
     ]
-    let r = @process.run(binary, args, cwd=stage, stdout=Collect)
+    let r = @process.run(binary, args, cwd=stage, stdout=Collect, accepted_exit_code=code => {
+      code == 0
+    })
     assert_eq(
       r.stdout_text().replace_all(old="\r\n", new="\n"),
       "isolated-install-ok\n",
@@ -112,6 +117,7 @@ async fn main {
       ],
       cwd=stage,
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     assert_eq(
       r.stdout_text().trim(),
@@ -135,6 +141,7 @@ async fn main {
         "--deny-warn",
       ],
       cwd=stage,
+      accepted_exit_code=code => code == 0,
     ),
   )
 }

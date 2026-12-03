@@ -201,6 +201,7 @@ async fn verify(ffi : String, functions : Array[(String, Int32)]) -> Unit {
         @env.get_env_var("WASMOON_MSVC_ML64").unwrap_or("ml64.exe"),
         ["/nologo", "/c", "/Fo" + obj, source],
         cwd=dir,
+        accepted_exit_code=code => code == 0,
       ),
     )
   }
@@ -212,7 +213,12 @@ async fn verify(ffi : String, functions : Array[(String, Int32)]) -> Unit {
         "probe.obj", "/Feprobe.exe",
       ],
       cwd=dir,
+      accepted_exit_code=code => code == 0,
     ),
   )
-  ignore(@process.run(dir + "/probe.exe", [], cwd=dir))
+  ignore(
+    @process.run(dir + "/probe.exe", [], cwd=dir, accepted_exit_code=code => {
+      code == 0
+    }),
+  )
 }

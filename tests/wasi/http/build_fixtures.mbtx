@@ -59,23 +59,37 @@ async fn main {
     let core = dir + "/" + name + ".core.wasm"
     let wasm = dir + "/" + name + ".wasm"
     ignore(
-      @process.run("wasm-tools", [
-        "component",
-        "embed",
-        "modules/wasmoon/wasi_http/wit",
-        source,
-        "--world",
-        "wasi:http/" + world,
-        "-o",
-        core,
-      ]),
+      @process.run(
+        "wasm-tools",
+        [
+          "component",
+          "embed",
+          "modules/wasmoon/wasi_http/wit",
+          source,
+          "--world",
+          "wasi:http/" + world,
+          "-o",
+          core,
+        ],
+        accepted_exit_code=code => code == 0,
+      ),
     )
-    ignore(@process.run("wasm-tools", ["component", "new", core, "-o", wasm]))
-    ignore(@process.run("wasm-tools", ["validate", "--features", "all", wasm]))
+    ignore(
+      @process.run("wasm-tools", ["component", "new", core, "-o", wasm], accepted_exit_code=code => {
+        code == 0
+      }),
+    )
+    ignore(
+      @process.run("wasm-tools", ["validate", "--features", "all", wasm], accepted_exit_code=code => {
+        code == 0
+      }),
+    )
   }
   let empty = dir + "/empty.wat"
   @fs.write_text(empty, "(component)")
   ignore(
-    @process.run("wasm-tools", ["parse", empty, "-o", dir + "/empty.wasm"]),
+    @process.run("wasm-tools", ["parse", empty, "-o", dir + "/empty.wasm"], accepted_exit_code=code => {
+      code == 0
+    }),
   )
 }

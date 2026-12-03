@@ -390,9 +390,11 @@ async fn load(
   refresh~ : Bool,
 ) -> Resolution {
   if verify || refresh {
-    let result = @process.Cmd(tool, [
-      "component", "wit", root, "--json", "--generate-nominal-type-ids", world,
-    ]).run(stdout=Collect)
+    let result = @process.Cmd(
+      tool,
+      ["component", "wit", root, "--json", "--generate-nominal-type-ids", world],
+      accepted_exit_code=code => code == 0,
+    ).run(stdout=Collect)
     let normalized = @json.parse(result.stdout_text()).stringify(
         indent=2,
         escape_slash=false,

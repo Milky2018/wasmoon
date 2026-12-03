@@ -111,6 +111,7 @@ async fn inventory(root : String) -> (String, Array[Case]) {
       "moonx",
       ["scripts/check_wasmtime_snapshot.mbtx", "--root", root],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     ),
   )
   guard @json.parse(@fs.read_text(root + "/SNAPSHOT.json"))
@@ -357,6 +358,7 @@ async fn main {
       "git",
       ["ls-files", "-z", "--", ..filters.map(s => base + s)],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     .stdout_text()
     .split("\u0000")
@@ -388,7 +390,9 @@ async fn main {
   let tool = args.values["wasm-tools"][0]
   let tools : Map[String, Json] = Map([])
   if cases.iter().any(c => c.component && c.host_contract is None) {
-    let version = @process.run(tool, ["--version"], stdout=Collect)
+    let version = @process.run(tool, ["--version"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
       .stdout_text()
       .trim()
       .to_owned()
@@ -429,7 +433,9 @@ async fn main {
     "engine": Json(binary),
     "engine_sha256": Json(digest(binary)),
     "engine_version": Json(
-      @process.run(binary, ["--version"], stdout=Collect)
+      @process.run(binary, ["--version"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
       .stdout_text()
       .trim()
       .to_owned(),

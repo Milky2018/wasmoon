@@ -130,6 +130,7 @@ async fn main {
     "moon",
     ["-C", "modules/wasmoon", "tree", "--json"],
     stdout=Collect,
+    accepted_exit_code=code => code == 0,
   )
   guard @json.parse(graph.stdout_text()) is { "modules": Array(modules), .. } else {
     fail("missing workspace graph")
@@ -263,6 +264,7 @@ async fn main {
       "git",
       ["rev-parse", "HEAD"],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     .stdout_text()
     .trim()
@@ -271,6 +273,7 @@ async fn main {
       "git",
       ["status", "--porcelain"],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     .stdout_text()
     .is_empty(),

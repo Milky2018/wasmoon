@@ -36,17 +36,25 @@ async fn main {
   let (source, ref_) = match args.values.get("source") {
     Some([src]) => (src, rev)
     _ => {
-      ignore(@process.run("git", ["init", "-q", scratch]))
       ignore(
-        @process.run("git", [
-          "-C", scratch, "fetch", "--depth=1", repository, rev,
-        ]),
+        @process.run("git", ["init", "-q", scratch], accepted_exit_code=code => {
+          code == 0
+        }),
+      )
+      ignore(
+        @process.run(
+          "git",
+          ["-C", scratch, "fetch", "--depth=1", repository, rev],
+          accepted_exit_code=code => code == 0,
+        ),
       )
       (scratch, "FETCH_HEAD")
     }
   }
   async fn git(args : Array[String]) -> @process.ProcessResult {
-    @process.run("git", ["-C", source, ..args], stdout=Collect)
+    @process.run("git", ["-C", source, ..args], stdout=Collect, accepted_exit_code=code => {
+      code == 0
+    })
   }
   let commit = git([
       "rev-parse",
@@ -143,9 +151,11 @@ async fn main {
     )
   }
   ignore(
-    @process.run("moonx", [
-      "scripts/check_component_snapshot.mbtx", "--root", stage,
-    ]),
+    @process.run(
+      "moonx",
+      ["scripts/check_component_snapshot.mbtx", "--root", stage],
+      accepted_exit_code=code => code == 0,
+    ),
   )
   @fs.rename(folder, stage + "/previous")
   old_moved = true

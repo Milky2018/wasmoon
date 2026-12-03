@@ -47,6 +47,7 @@ async fn main {
         },
         stdout=Collect,
         stderr=Collect,
+        accepted_exit_code=code => code == 0,
       )
     })
     assert_eq(result.stdout_text().trim(), "42")

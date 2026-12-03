@@ -61,7 +61,11 @@ async fn main {
       }
       flags + [probes + "/" + name + ".c", ..sources, "-o", executable]
     }
-    ignore(@process.run(if windows { compiler } else { "cc" }, args, cwd=tmp))
+    ignore(
+      @process.run(if windows { compiler } else { "cc" }, args, cwd=tmp, accepted_exit_code=code => {
+        code == 0
+      }),
+    )
     executable
   }
   if options.flags.get("symlinks") == Some(true) {
@@ -80,7 +84,11 @@ async fn main {
     @fs.mkdir(checkout)
     defer @fs.remove(checkout, recursive=true)
     for dir in [root, checkout] {
-      ignore(@process.run(helper, [mode], cwd=dir))
+      ignore(
+        @process.run(helper, [mode], cwd=dir, accepted_exit_code=code => {
+          code == 0
+        }),
+      )
     }
     let binary = @fs.realpath("./wasmoon.exe")
     let guest = @fs.read_text("scripts/tests/symlink.wat").replace_all(
@@ -93,6 +101,7 @@ async fn main {
         "wasm-tools",
         ["parse", "symlink.wat", "-o", "symlink.wasm"],
         cwd=tmp,
+        accepted_exit_code=code => code == 0,
       ),
     )
     let mut all_passed = true
@@ -129,22 +138,27 @@ async fn main {
   if windows {
     @fs.mkdir(root + "/sensitive")
     ignore(
-      @process.run("fsutil.exe", [
-        "file",
-        "setCaseSensitiveInfo",
-        root + "/sensitive",
-        "enable",
-      ]),
+      @process.run(
+        "fsutil.exe",
+        ["file", "setCaseSensitiveInfo", root + "/sensitive", "enable"],
+        accepted_exit_code=code => code == 0,
+      ),
     )
     for name in ["windows_files", "windows_poll"] {
       let exe = build(name, [], false)
-      ignore(@async.with_timeout(60000, () => @process.run(exe, [], cwd=root)))
+      ignore(
+        @async.with_timeout(60000, () => {
+          @process.run(exe, [], cwd=root, accepted_exit_code=code => code == 0)
+        }),
+      )
     }
     let exe = build("windows_memory", [], true)
     let dlls = match @env.get_env_var("WASMOON_MSVC_CL") {
       Some(cl) => @path.Path(cl).dirname().to_string()
       None =>
-        @process.run("clang", ["--print-resource-dir"], stdout=Collect)
+        @process.run("clang", ["--print-resource-dir"], stdout=Collect, accepted_exit_code=code => {
+          code == 0
+        })
         .stdout_text()
         .trim()
         .to_owned() +
@@ -152,18 +166,34 @@ async fn main {
     }
     @fs.mkdir(tmp + "/memory")
     ignore(
-      @process.run(exe, [tmp + "/memory"], cwd=tmp, extra_env={
-        "PATH": dlls + ";" + @env.get_env_var("PATH").unwrap(),
-        "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1:abort_on_error=1",
-      }),
+      @process.run(
+        exe,
+        [tmp + "/memory"],
+        cwd=tmp,
+        extra_env={
+          "PATH": dlls + ";" + @env.get_env_var("PATH").unwrap(),
+          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1:abort_on_error=1",
+        },
+        accepted_exit_code=code => code == 0,
+      ),
     )
   } else {
     let poll = build("poll", [host + "/wasi/poll_native.c"], false)
-    ignore(@process.run(poll, [], cwd=root))
+    ignore(
+      @process.run(poll, [], cwd=root, accepted_exit_code=code => code == 0),
+    )
     let path = build("path_portability", [], false)
-    ignore(@process.run(path, ["link"], cwd=root))
+    ignore(
+      @process.run(path, ["link"], cwd=root, accepted_exit_code=code => {
+        code == 0
+      }),
+    )
     let readdir = build("readdir", [host + "/wasi/directory_native.c"], true)
-    ignore(@process.run(readdir, [root], cwd=root))
+    ignore(
+      @process.run(readdir, [root], cwd=root, accepted_exit_code=code => {
+        code == 0
+      }),
+    )
   }
   println("Host I/O probes passed.")
 }

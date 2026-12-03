@@ -307,6 +307,7 @@ async fn main {
       "moonx",
       ["scripts/check_component_snapshot.mbtx", "--list", name],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     guard @json.parse(output.stdout_text())
       is { "wasm_tools_version": String(v), "entries": Array(entries), .. } else {
@@ -341,7 +342,9 @@ async fn main {
   }
   guard !files.is_empty() else { fail("no WAST files selected") }
   let wasm_tools = args.values["wasm-tools"][0]
-  let actual = @process.run(wasm_tools, ["--version"], stdout=Collect)
+  let actual = @process.run(wasm_tools, ["--version"], stdout=Collect, accepted_exit_code=code => {
+      code == 0
+    })
     .stdout_text()
     .trim()
   guard actual == "wasm-tools " + version ||

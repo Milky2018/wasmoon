@@ -98,7 +98,9 @@ async fn main {
     let file = tmp + "/guest.wasm"
     @fs.write_text(tmp + "/guest.wat", wat)
     ignore(
-      @process.run("wasm-tools", ["parse", tmp + "/guest.wat", "-o", file]),
+      @process.run("wasm-tools", ["parse", tmp + "/guest.wat", "-o", file], accepted_exit_code=code => {
+        code == 0
+      }),
     )
     for mode in ["jit", "interp"] {
       let args = ["run", file]

@@ -241,7 +241,9 @@ async fn Suite::mixed(s : Suite) -> Unit {
       ["component", "new", core, "-o", wasm],
       ["validate", "--features", "all", wasm],
     ] {
-    ignore(@process.run("wasm-tools", args))
+    ignore(
+      @process.run("wasm-tools", args, accepted_exit_code=code => code == 0),
+    )
   }
   let args = [
     "component",
@@ -483,9 +485,11 @@ async fn main {
   ]).parse()
   let fixtures = args.values["fixtures"][0]
   ignore(
-    @process.run("moonx", [
-      "tests/wasi/http/build_fixtures.mbtx", "--output", fixtures,
-    ]),
+    @process.run(
+      "moonx",
+      ["tests/wasi/http/build_fixtures.mbtx", "--output", fixtures],
+      accepted_exit_code=code => code == 0,
+    ),
   )
   for mode in [["--no-jit"], []] {
     let suite : Suite = {

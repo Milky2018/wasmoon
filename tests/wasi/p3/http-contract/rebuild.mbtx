@@ -29,7 +29,9 @@ async fn main {
     fail("invalid guest manifest")
   }
   async fn git(args : Array[String]) -> @process.ProcessResult {
-    @process.run("git", ["-C", repo, ..args], stdout=Collect)
+    @process.run("git", ["-C", repo, ..args], stdout=Collect, accepted_exit_code=code => {
+      code == 0
+    })
   }
   guard git(["rev-parse", "HEAD"]).stdout_text().trim() == revision else {
     fail("upstream checkout differs from the pinned revision")
@@ -63,12 +65,17 @@ async fn main {
   for name in ["Cargo.toml", "Cargo.lock"] {
     @fs.write_binary(work + "/" + name, @fs.read_binary(root + "/" + name))
   }
-  ignore(@process.run("git", ["apply", root + "/expectations.patch"], cwd=work))
+  ignore(
+    @process.run("git", ["apply", root + "/expectations.patch"], cwd=work, accepted_exit_code=code => {
+      code == 0
+    }),
+  )
   ignore(
     @process.run(
       "cargo",
       ["+" + version, "build", "--locked", "--release", "--target", target],
       cwd=work,
+      accepted_exit_code=code => code == 0,
     ),
   )
   @fs.mkdir(output, recursive=true, allow_existing=true)

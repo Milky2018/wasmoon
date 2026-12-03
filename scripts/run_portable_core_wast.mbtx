@@ -18,7 +18,12 @@ async fn sha256(path : String) -> String {
 
 ///|
 async fn text(program : String, args : Array[String]) -> String {
-  @process.run(program, args, stdout=Collect).stdout_text().trim().to_owned()
+  @process.run(program, args, stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  .stdout_text()
+  .trim()
+  .to_owned()
 }
 
 ///|
@@ -67,10 +72,14 @@ async fn main {
   for target in targets {
     let build = "target/portable-interpreter"
     ignore(
-      @process.run("moon", [
-        "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
-        target, "--target-dir", build, "--warn-list", "+73", "--deny-warn",
-      ]),
+      @process.run(
+        "moon",
+        [
+          "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
+          target, "--target-dir", build, "--warn-list", "+73", "--deny-warn",
+        ],
+        accepted_exit_code=code => code == 0,
+      ),
     )
     let artifact = build +
       "/" +

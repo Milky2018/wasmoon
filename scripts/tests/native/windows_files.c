@@ -113,7 +113,11 @@ static void directories(int root) {
   put("to/keep", "retained");
   assert(wasmoon_windows_renameat(root, "from", root, "to") == -1);
   expect("to/keep", "retained");
-  assert(wasmoon_windows_renameat(root, "from", root, "data") == -1);
+  put("replace", "replace");
+  assert(wasmoon_windows_renameat(root, "from", root, "replace") == 0);
+  put("from", "retain");
+  assert(wasmoon_windows_renameat(root, "from", root, "replace") == -1);
+  expect("from", "retain");
   assert(wasmoon_windows_renameat(root, "absent", root, "dest") == -1);
   put("now-exists", "yes");
   assert(wasmoon_windows_renameat(root, "now-exists", root, "dest") == 0);

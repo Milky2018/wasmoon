@@ -34,6 +34,7 @@ async fn inventory() -> (String, Array[String]) {
       "moonx",
       ["scripts/check_wasmtime_snapshot.mbtx", "--root", corpus],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     ),
   )
   guard @json.parse(@fs.read_text(corpus + "/SNAPSHOT.json"))
@@ -63,6 +64,7 @@ async fn inventory() -> (String, Array[String]) {
       corpus + "/Cargo.toml",
     ],
     stdout=Collect,
+    accepted_exit_code=code => code == 0,
   )
   guard @json.parse(manifest.stdout_text())
     is { "packages": [{ "targets": Array(targets), .. }], .. } else {
@@ -117,6 +119,7 @@ async fn prepare(profile : String, tmp : String) -> (String, Array[String]) {
           "git",
           ["apply", @fs.realpath(corpus + "/" + patch + ".patch")],
           cwd=tmp,
+          accepted_exit_code=code => code == 0,
         ),
       )
       if profile == "explicit-rights" {
@@ -140,7 +143,7 @@ async fn prepare(profile : String, tmp : String) -> (String, Array[String]) {
     "--target-dir",
     build,
   ]
-  ignore(@process.run("cargo", args))
+  ignore(@process.run("cargo", args, accepted_exit_code=code => code == 0))
   (build + "/wasm32-wasip1/release", ["cargo", ..args])
 }
 
@@ -380,6 +383,7 @@ async fn main {
       "git",
       ["ls-files", "-z", "--", base + filter + ".rs"],
       stdout=Collect,
+      accepted_exit_code=code => code == 0,
     )
     .stdout_text()
     .split("\u0000")
@@ -402,12 +406,15 @@ async fn main {
     @fs.realpath(engine)
   } else {
     let found = if @async.platform is Windows {
-      @process.run("where.exe", [engine], stdout=Collect)
+      @process.run("where.exe", [engine], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
     } else {
       @process.run(
         "sh",
         ["-c", "command -v \"$1\"", "sh", engine],
         stdout=Collect,
+        accepted_exit_code=code => code == 0,
       )
     }
     @fs.realpath(found.stdout_text().split("\n").head().unwrap().trim())
@@ -434,13 +441,17 @@ async fn main {
     "engine": Json(binary),
     "engine_sha256": Json(hash(binary)),
     "engine_version": Json(
-      @process.run(binary, ["--version"], stdout=Collect)
+      @process.run(binary, ["--version"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
       .stdout_text()
       .trim()
       .to_owned(),
     ),
     "rustc": Json(
-      @process.run("rustc", ["--version", "--verbose"], stdout=Collect)
+      @process.run("rustc", ["--version", "--verbose"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
       .stdout_text()
       .trim()
       .to_owned(),
