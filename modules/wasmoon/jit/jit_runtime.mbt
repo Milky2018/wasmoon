@@ -9,7 +9,7 @@ pub struct JITFunction {
   name : String
   priv func_ptr : Int64
   priv code_size : Int32
-  priv source_ranges : Array[(Int32, Int32, Int64)]
+  priv source_ranges : Array[@code_object.SourceSite]
   param_types : ReadOnlyArray[@types.ValueType] // Parameter types for proper register allocation
   result_types : ReadOnlyArray[@types.ValueType] // Return types (empty = void, 1 = single, 2+ = multi-value)
 }
@@ -56,7 +56,7 @@ fn JITFunction::JITFunction(
   code_size : Int32,
   param_types : ReadOnlyArray[@types.ValueType],
   result_types : ReadOnlyArray[@types.ValueType],
-  source_ranges : Array[(Int32, Int32, Int64)],
+  source_ranges : Array[@code_object.SourceSite],
 ) -> JITFunction {
   {
     func_idx,
@@ -77,11 +77,19 @@ pub fn JITFunction::wasm_offset(
   self : JITFunction,
   native_offset : Int32,
 ) -> Int64? {
+  self.source_site(native_offset).bind(site => site.source.byte_offset)
+}
+
+///|
+fn JITFunction::source_site(
+  self : JITFunction,
+  native_offset : Int32,
+) -> @code_object.SourceSite? {
   let mut lo = 0
   let mut hi = self.source_ranges.length()
   while lo < hi {
     let mid = (lo + hi) / 2
-    if self.source_ranges[mid].0 <= native_offset {
+    if self.source_ranges[mid].offset <= native_offset {
       lo = mid + 1
     } else {
       hi = mid
@@ -90,9 +98,9 @@ pub fn JITFunction::wasm_offset(
   if lo == 0 {
     return None
   }
-  let (_, end, offset) = self.source_ranges[lo - 1]
-  if native_offset < end {
-    Some(offset)
+  let site = self.source_ranges[lo - 1]
+  if native_offset < site.offset + site.length {
+    Some(site)
   } else {
     None
   }
@@ -376,12 +384,12 @@ fn load_artifact_with_imports_using_registrar(
         ReadOnlyArray::from_array(result_types),
         function
         .sources()
-        .filter_map(site => {
-          if site.length > 0 && site.source.byte_offset is Some(offset) {
-            Some((site.offset, site.offset + site.length, offset))
-          } else {
-            None
-          }
+        .filter(site => {
+          site.length > 0 &&
+          (
+            site.source.byte_offset is Some(_) ||
+            site.source.inline_origin is Some(_)
+          )
         }),
       ),
     )
@@ -883,6 +891,7 @@ fn JITModule::build_trap_report(
   let mut wasm_func_name : String? = None
   let mut wasm_offset : Int64? = None
   let mut native_offset : Int64? = None
+  let mut inline_frame : @wasmoon_jit.WasmTrapFrame? = None
   let wasm_frames : Array[@wasmoon_jit.WasmTrapFrame] = []
   let signal_name = if details.signal != 0 {
     @wasmoon_jit.format_signal_name(details.signal)
@@ -908,8 +917,24 @@ fn JITModule::build_trap_report(
     Some((func_idx, f, offset)) => {
       wasm_func_idx = Some(func_idx)
       wasm_func_name = Some(f.name)
-      wasm_offset = f.wasm_offset(offset)
+      let site = f.source_site(offset)
+      wasm_offset = site.bind(s => s.source.byte_offset)
       native_offset = Some(offset.to_int64())
+      if site is Some(site) && site.source.inline_origin is Some(origin) {
+        let name = match self.functions.get(origin.function_index) {
+          Some(callee) => callee.name
+          None => "func_\{origin.function_index}"
+        }
+        let frame : @wasmoon_jit.WasmTrapFrame = {
+          pc: details.pc,
+          func_idx: origin.function_index,
+          func_name: name,
+          wasm_offset: origin.byte_offset,
+          native_offset: None,
+        }
+        inline_frame = Some(frame)
+        wasm_frames.push(frame)
+      }
       add_unique_frame(wasm_frames, {
         pc: details.pc,
         func_idx,
@@ -939,6 +964,7 @@ fn JITModule::build_trap_report(
       }
   }
 
+  let caller_frame = wasm_frames.length()
   let captured = @wasmoon_jit.get_last_trap_pcs()
   for i in 1..<captured.length() {
     // A return PC may equal a range's end. The preceding byte belongs to the
@@ -954,8 +980,8 @@ fn JITModule::build_trap_report(
       })
     }
   }
-  let caller_func_idx = if wasm_frames.length() > 1 {
-    Some(wasm_frames[1].func_idx)
+  let caller_func_idx = if wasm_frames.length() > caller_frame {
+    Some(wasm_frames[caller_frame].func_idx)
   } else {
     None
   }
@@ -1052,6 +1078,14 @@ fn JITModule::build_trap_report(
     dump_path = Some(path)
   }
 
+  // Dumps use physical code ownership. The public report starts at the
+  // logical trapping instruction, including an inlined leaf when present.
+  if inline_frame is Some(top) {
+    wasm_func_idx = Some(top.func_idx)
+    wasm_func_name = Some(top.func_name)
+    wasm_offset = top.wasm_offset
+    native_offset = top.native_offset
+  }
   {
     trap_kind: msg,
     message: msg,

@@ -629,6 +629,7 @@ pub fn MemoryOp::to_repr(Self) -> @debug.Repr
 pub(all) enum Metadata {
   SourceLoc(String)
   SourceByteOffset(Int64)
+  InlinedFunction(Int32, Int64?)
   Comment(String)
 }
 pub fn Metadata::equal(Self, Self) -> Bool

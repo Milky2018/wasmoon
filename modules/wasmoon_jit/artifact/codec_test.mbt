@@ -351,6 +351,7 @@ test "artifact roundtrip keeps bounded native ranges and original byte provenanc
     0,
     0,
     byte_offset=Some(0x1234L),
+    inline_origin=Some({ function_index: 0, byte_offset: Some(17L), }),
   )
   let updated = {
     ..original,

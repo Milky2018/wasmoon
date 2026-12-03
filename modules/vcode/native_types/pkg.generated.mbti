@@ -162,6 +162,12 @@ pub fn FloatType::not_equal(Self, Self) -> Bool
 pub fn FloatType::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, Hash, @debug.Debug)
+pub(all) struct InlineOrigin {
+  function_index : Int32
+  byte_offset : Int64?
+}
+
+#derive(Eq, Hash, @debug.Debug)
 pub(all) enum IntegerType {
   I32
   I64
@@ -270,12 +276,13 @@ pub(all) struct SourceLocation {
   line : Int32
   column : Int32
   byte_offset : Int64?
+  inline_origin : InlineOrigin?
 }
 pub fn SourceLocation::equal(Self, Self) -> Bool
 pub fn SourceLocation::hash(Self) -> Int32
 pub fn SourceLocation::hash_combine(Self, Hasher) -> Unit
 pub fn SourceLocation::is_valid(Self) -> Bool
-pub fn SourceLocation::new(String, Int32, Int32, byte_offset? : Int64?) -> Self
+pub fn SourceLocation::new(String, Int32, Int32, byte_offset? : Int64?, inline_origin? : InlineOrigin?) -> Self
 pub fn SourceLocation::not_equal(Self, Self) -> Bool
 pub fn SourceLocation::to_repr(Self) -> @debug.Repr
 

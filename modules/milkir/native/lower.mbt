@@ -248,11 +248,16 @@ fn mapped_block(
 fn metadata_source(
   metadata : Array[@milkir.Metadata],
 ) -> @native_types.SourceLocation? {
+  let mut inline_origin : @native_types.InlineOrigin? = None
   let mut label = "<binary>"
   let mut offset : Int64? = None
   let mut known = false
   for entry in metadata {
     match entry {
+      InlinedFunction(index, byte_offset) => {
+        inline_origin = Some({ function_index: index, byte_offset, })
+        known = true
+      }
       SourceLoc(source) => {
         label = source
         known = true
@@ -265,7 +270,15 @@ fn metadata_source(
     }
   }
   if known {
-    Some(@native_types.SourceLocation::new(label, 0, 0, byte_offset=offset))
+    Some(
+      @native_types.SourceLocation::new(
+        label,
+        0,
+        0,
+        byte_offset=offset,
+        inline_origin~,
+      ),
+    )
   } else {
     None
   }

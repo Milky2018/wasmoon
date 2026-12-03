@@ -1,0 +1,24 @@
+///|
+test "repeated direct accessor calls observe intervening aliasing stores" {
+  let source =
+    #|(module
+    #|  (memory 1)
+    #|  (func $field (param i32) (result i32)
+    #|    local.get 0 i32.load offset=12)
+    #|  (func (export "sum") (param $count i32) (result i32)
+    #|    (local $sum i32)
+    #|    (block $done (loop $next
+    #|      local.get $count i32.eqz br_if $done
+    #|      local.get $sum
+    #|      i32.const 0 call $field i32.add
+    #|      i32.const 12 local.get $count i32.store
+    #|      i32.const 0 call $field i32.add local.set $sum
+    #|      local.get $count i32.const 1 i32.sub local.set $count
+    #|      br $next))
+    #|    local.get $sum))
+  let result = @testsuite.compare_jit_interp(source, "sum", [I32(3)])
+  inspect(
+    result.to_string(),
+    content="JIT: I32(11)\nInterpreter: I32(11)\nResult: MATCH",
+  )
+}

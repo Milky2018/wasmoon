@@ -45,7 +45,13 @@ test "verified code object snapshots complete typed metadata" {
       #|    {
       #|      offset: 0,
       #|      length: 0,
-      #|      source: { file: "fixture.wat", line: 8, column: 3, byte_offset: None },
+      #|      source: {
+      #|        file: "fixture.wat",
+      #|        line: 8,
+      #|        column: 3,
+      #|        byte_offset: None,
+      #|        inline_origin: None,
+      #|      },
       #|    },
       #|  ],
       #|  traps: [{ offset: 0, reason: MemoryOutOfBounds, source: None }],

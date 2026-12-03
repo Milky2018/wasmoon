@@ -636,7 +636,7 @@ fn run_jit_cache_location() -> RunJitCacheLocation? {
 }
 
 ///|
-let run_jit_cache_version = "v12"
+let run_jit_cache_version = "v\{@artifact.FORMAT_VERSION}"
 
 ///|
 fn artifact_optimization_level(level : Int32) -> @artifact.OptimizationLevel {
@@ -750,7 +750,7 @@ fn jit_artifact_compatibility(
 }
 
 ///|
-/// Verify a freshly compiled v12 artifact before executable installation.
+/// Verify a freshly compiled v13 artifact before executable installation.
 pub fn verify_compiled_jit_artifact(
   artifact : @artifact.Artifact,
 ) -> @wasmoon_jit.LoadedArtifact raise @wasmoon_jit.ArtifactLoadError {
@@ -1040,7 +1040,7 @@ fn run_with_jit(
     }
   }
   record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-  // Compile and verify the same v12 artifact shape used by persisted cache hits.
+  // Compile and verify the same v13 artifact shape used by persisted cache hits.
   let compiled = match cached_artifact {
     Some(loaded) => Some((loaded, None, None))
     None => {
@@ -1396,7 +1396,7 @@ fn module_indirect_subtype_check_reason(mod_ : @types.Module) -> String? {
 }
 
 ///|
-/// Compile module bytes into a v12 JIT artifact and emit structured progress.
+/// Compile module bytes into a v13 JIT artifact and emit structured progress.
 pub fn compile_module(
   module_bytes : Bytes,
   opt_level~ : Int32 = 2,
@@ -1514,7 +1514,7 @@ fn normalize_opt_level(opt_level : Int32) -> Int32 {
 }
 
 ///|
-/// Compile a WASM module to a v12 JIT artifact in memory.
+/// Compile a WASM module to a v13 JIT artifact in memory.
 ///
 /// Decoded modules are untrusted at this public seam and are fully validated
 /// before frontend translation. `actual_memory_max` overrides the memory limit
@@ -1681,7 +1681,7 @@ fn compile_validated_module_to_jit(
     translation_ctx,
   )
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 {
-    @wasm_frontend.scalar_callees(translation_ctx, mod_)
+    @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
   } else {
     Map([])
   }

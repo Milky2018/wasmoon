@@ -3,7 +3,7 @@
 JIT integration and native runtime support for Wasmoon.
 
 `wasmoon_jit` connects the compiler pipeline to Wasmoon's runtime. It provides
-VMContext layouts, native runtime helpers, v12 artifacts, trampolines, WASI
+VMContext layouts, native runtime helpers, v13 artifacts, trampolines, WASI
 bridge glue, and integration planning for loading generated code.
 
 ## Packages
@@ -17,7 +17,7 @@ bridge glue, and integration planning for loading generated code.
 ## When to use it
 
 Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
-including VMContext layout, runtime helper symbols, trampolines, v12
+including VMContext layout, runtime helper symbols, trampolines, v13
 artifacts, and installed-code lifecycle management.
 
 ### Migration from legacy planning APIs
@@ -83,11 +83,13 @@ physical register placement belongs to the internal call planner.
 
 ## Persisted artifacts
 
-`Milky2018/wasmoon_jit/artifact` defines the v12 ordinary-data format. The live
+`Milky2018/wasmoon_jit/artifact` defines the v13 ordinary-data format. The live
 compiler produces symbolic, unlinked function code; `load_artifact` performs
 bounded decoding and exact compatibility verification; and `JitCodeInstaller`
 owns relocation, executable-memory mutation, and publication. There is no
 compatibility decoder for older artifact formats; recompile the original Wasm.
+Source ranges for inlined loads retain the logical callee and the physical
+caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
 for original source-byte positions, cache compatibility and exception delivery.
 

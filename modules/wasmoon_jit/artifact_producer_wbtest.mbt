@@ -90,14 +90,28 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|    {
       #|      offset: 0,
       #|      length: 0,
-      #|      source: { file: "calls.wat", line: 9, column: 4, byte_offset: None },
+      #|      source: {
+      #|        file: "calls.wat",
+      #|        line: 9,
+      #|        column: 4,
+      #|        byte_offset: None,
+      #|        inline_origin: None,
+      #|      },
       #|    },
       #|  ],
       #|  traps: [
       #|    {
       #|      offset: 5,
       #|      reason: User(7),
-      #|      source: Some({ file: "calls.wat", line: 9, column: 4, byte_offset: None }),
+      #|      source: Some(
+      #|        {
+      #|          file: "calls.wat",
+      #|          line: 9,
+      #|          column: 4,
+      #|          byte_offset: None,
+      #|          inline_origin: None,
+      #|        },
+      #|      ),
       #|    },
       #|  ],
       #|  safepoints: [
@@ -105,7 +119,15 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|      offset: 5,
       #|      kind: GcAndCancellation,
       #|      roots: [Stack(offset=8, ty=GcRef64)],
-      #|      source: Some({ file: "calls.wat", line: 9, column: 4, byte_offset: None }),
+      #|      source: Some(
+      #|        {
+      #|          file: "calls.wat",
+      #|          line: 9,
+      #|          column: 4,
+      #|          byte_offset: None,
+      #|          inline_origin: None,
+      #|        },
+      #|      ),
       #|      stack_map: Some({ id: 0, argument_root_count: 1 }),
       #|    },
       #|  ],
@@ -141,7 +163,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 12,
+      #|    format_version: 13,
       #|    target: {
       #|      architecture: X64,
       #|      operating_system_abi: MacOS,
@@ -150,7 +172,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|    },
       #|    required_cpu_features: [],
       #|    jit_abi_version: 8,
-      #|    codegen_revision: "direct-vcode-55",
+      #|    codegen_revision: "direct-vcode-56",
       #|    module_identity: {
       #|      name: "artifact-producer",
       #|      source_digest: sha256:211dcf04280f2ac1d686baab63a361ea45dd13543dac493b14e3af963860a86c,
@@ -203,14 +225,28 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|        {
       #|          offset: 0,
       #|          length: 0,
-      #|          source: { file: "calls.wat", line: 9, column: 4, byte_offset: None },
+      #|          source: {
+      #|            file: "calls.wat",
+      #|            line: 9,
+      #|            column: 4,
+      #|            byte_offset: None,
+      #|            inline_origin: None,
+      #|          },
       #|        },
       #|      ],
       #|      traps: [
       #|        {
       #|          offset: 5,
       #|          reason: User(7),
-      #|          source: Some({ file: "calls.wat", line: 9, column: 4, byte_offset: None }),
+      #|          source: Some(
+      #|            {
+      #|              file: "calls.wat",
+      #|              line: 9,
+      #|              column: 4,
+      #|              byte_offset: None,
+      #|              inline_origin: None,
+      #|            },
+      #|          ),
       #|        },
       #|      ],
       #|      safepoints: [
@@ -218,7 +254,15 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|          offset: 5,
       #|          kind: GcAndCancellation,
       #|          roots: [Stack(offset=8, ty=GcRef64)],
-      #|          source: Some({ file: "calls.wat", line: 9, column: 4, byte_offset: None }),
+      #|          source: Some(
+      #|            {
+      #|              file: "calls.wat",
+      #|              line: 9,
+      #|              column: 4,
+      #|              byte_offset: None,
+      #|              inline_origin: None,
+      #|            },
+      #|          ),
       #|          stack_map: Some({ id: 0, argument_root_count: 1 }),
       #|        },
       #|      ],
