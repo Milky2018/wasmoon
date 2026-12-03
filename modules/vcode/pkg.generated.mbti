@@ -279,9 +279,7 @@ pub(all) enum AbiMaterialization {
   Return
 }
 
-pub struct Allocation {
-  // private fields
-}
+type Allocation
 pub fn Allocation::add_edit(Self, Edit) -> Bool
 pub fn Allocation::add_safepoint_root(Self, Instruction, Value, Location) -> Bool
 pub fn Allocation::allocated_operand_location_at(Self, Int32, Int32) -> @allocation_types.AllocationLocation?
@@ -307,9 +305,7 @@ pub fn Allocation::statistics(Self) -> AllocationStatistics
 pub fn Allocation::summary(Self) -> String
 pub fn Allocation::value_location(Self, Value) -> Location?
 
-pub struct AllocationBuilder[Inst] {
-  // private fields
-}
+type AllocationBuilder[Inst]
 pub fn[Inst] AllocationBuilder::add_edge_transfer(Self[Inst], Int32, Int32, Int32, @allocation_types.AllocationLocation, @allocation_types.AllocationLocation) -> Bool
 pub fn[Inst] AllocationBuilder::add_function_safepoint_roots(Self[Inst]) -> Bool
 pub fn[Inst] AllocationBuilder::add_safepoint_root(Self[Inst], Int32, Int32) -> Bool
@@ -335,9 +331,7 @@ pub fn AllocationStatistics::equal(Self, Self) -> Bool
 pub fn AllocationStatistics::not_equal(Self, Self) -> Bool
 pub fn AllocationStatistics::to_repr(Self) -> @debug.Repr
 
-pub struct Block {
-  // private fields
-}
+type Block
 pub fn Block::equal(Self, Self) -> Bool
 pub fn Block::not_equal(Self, Self) -> Bool
 pub fn Block::output(Self, &Logger) -> Unit
@@ -347,9 +341,7 @@ pub impl Eq for Block
 pub impl Show for Block
 pub impl @debug.Debug for Block
 
-pub struct Builder[Inst] {
-  // private fields
-}
+type Builder[Inst]
 pub fn[Inst] Builder::append_body(Self[Inst], Block, Inst, Array[Input], Array[Output], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] Builder::block_parameter(Self[Inst], Block, Int32) -> Value raise VCodeBuildError
 pub fn[Inst] Builder::create_block(Self[Inst], Array[@native_types.ValueType]) -> Block
@@ -388,15 +380,11 @@ pub fn CallResultLocation::equal(Self, Self) -> Bool
 pub fn CallResultLocation::not_equal(Self, Self) -> Bool
 pub fn CallResultLocation::to_repr(Self) -> @debug.Repr
 
-pub struct CallTransfer {
-  // private fields
-}
+type CallTransfer
 pub fn CallTransfer::to_register(@native_types.ValueType, Location, @allocation_types.PhysicalReg) -> Self
 pub fn CallTransfer::to_stack(@native_types.ValueType, Location, Int32) -> Self
 
-pub struct CheckedBuilder[Inst] {
-  // private fields
-}
+type CheckedBuilder[Inst]
 pub fn[Inst] CheckedBuilder::append_body(Self[Inst], Block, Inst, Array[Input], Array[Output], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_body_unconstrained(Self[Inst], Block, Inst, Array[Value], Array[@native_types.ValueType], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_float_to_int_checks(Self[Inst], Block, Value, @native_types.FloatType, @native_types.IntegerType, @native_types.Signedness, DirectOperationSource, (@native_types.ValueType, UInt64) -> Inst, (@native_types.ValueType) -> Inst, (@native_types.ValueType, Bool) -> Inst, (@native_types.ValueType) -> Inst) -> Unit raise VCodeBuildError
@@ -413,9 +401,7 @@ pub fn[Inst] CheckedBuilder::parameter(Self[Inst], Int32) -> Value raise VCodeBu
 pub fn[Inst] CheckedBuilder::set_terminator(Self[Inst], Block, Inst, Array[Input], Array[Edge], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> Instruction raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::value_type(Self[Inst], Value) -> @native_types.ValueType?
 
-pub struct CodeSites {
-  // private fields
-}
+type CodeSites
 pub fn CodeSites::build(Self, @code_object.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
 pub fn CodeSites::new() -> Self
 pub fn[Inst] CodeSites::record(Self, Function[Inst], Allocation, FrameLayout, Instruction, InstructionAnnotations, Int32, Int32) -> Unit
@@ -463,9 +449,7 @@ pub fn[Inst, Failure] DirectLoweringState::target_values(Self[Inst, Failure], Ar
 pub fn[Inst, Failure] DirectLoweringState::terminator_metadata(Self[Inst, Failure], @native_types.SourceLocation?, Array[Int32]) -> InstructionMetadata
 pub fn[Inst, Failure] DirectLoweringState::value_type(Self[Inst, Failure], Int32) -> @native_types.ValueType
 
-pub struct DirectOperationSource {
-  // private fields
-}
+type DirectOperationSource
 pub fn DirectOperationSource::metadata(Self, trap? : @native_types.TrapReason) -> InstructionMetadata
 pub fn DirectOperationSource::new(@native_types.SourceLocation?, @native_types.StackMapMetadata?, Array[Value], @native_types.OperationSemantics) -> Self
 pub fn DirectOperationSource::selected_metadata(Self, @native_lowering.Operation) -> InstructionMetadata
@@ -507,9 +491,7 @@ pub fn FloatTrapCondition::equal(Self, Self) -> Bool
 pub fn FloatTrapCondition::not_equal(Self, Self) -> Bool
 pub fn FloatTrapCondition::to_repr(Self) -> @debug.Repr
 
-pub struct FrameLayout {
-  // private fields
-}
+type FrameLayout
 pub fn FrameLayout::alignment(Self) -> Int32
 pub fn FrameLayout::frame_size(Self) -> Int32
 pub fn[Inst] FrameLayout::new(Function[Inst], Allocation, Int32, Int32) -> Self
@@ -525,9 +507,7 @@ pub(all) struct FrameRequirements {
   stack_objects : StackObjectRequirements?
 }
 
-pub struct FrameStorage {
-  // private fields
-}
+type FrameStorage
 pub fn FrameStorage::emergency_move_offset(Self) -> Int32?
 pub fn FrameStorage::local_size(Self) -> Int32
 pub fn FrameStorage::place_slots(Self, FrameLayout) -> Unit
@@ -545,9 +525,7 @@ pub(all) enum FrameUse {
   LocalObject(Int32, Int32, Int32)
 }
 
-pub struct Function[Inst] {
-  // private fields
-}
+type Function[Inst]
 pub fn[Inst] Function::after(Self[Inst], Instruction) -> ProgramPoint?
 pub fn[Inst] Function::allocation_block_instruction_at(Self[Inst], Int32, Int32) -> Int32
 pub fn[Inst] Function::allocation_block_instruction_count(Self[Inst], Int32) -> Int32
@@ -620,9 +598,7 @@ pub fn Input::fixed(Value, @allocation_types.PhysicalReg) -> Self
 pub fn Input::with_preference(Self, @allocation_types.PhysicalReg) -> Self
 pub fn Input::with_timing(Self, @allocation_types.OperandTiming) -> Self
 
-pub struct Instruction {
-  // private fields
-}
+type Instruction
 pub fn Instruction::equal(Self, Self) -> Bool
 pub fn Instruction::not_equal(Self, Self) -> Bool
 pub fn Instruction::output(Self, &Logger) -> Unit
@@ -632,9 +608,7 @@ pub impl Eq for Instruction
 pub impl Show for Instruction
 pub impl @debug.Debug for Instruction
 
-pub struct InstructionAnnotations {
-  // private fields
-}
+type InstructionAnnotations
 pub fn InstructionAnnotations::safepoint(Self) -> @native_types.SafepointKind?
 pub fn InstructionAnnotations::source(Self) -> @native_types.SourceLocation?
 pub fn InstructionAnnotations::stack_map(Self) -> @native_types.StackMapMetadata?
@@ -766,9 +740,7 @@ pub fn PointPlacement::equal(Self, Self) -> Bool
 pub fn PointPlacement::not_equal(Self, Self) -> Bool
 pub fn PointPlacement::to_repr(Self) -> @debug.Repr
 
-pub struct ProgramPoint {
-  // private fields
-}
+type ProgramPoint
 pub fn ProgramPoint::equal(Self, Self) -> Bool
 pub fn ProgramPoint::instruction(Self) -> Instruction
 pub fn ProgramPoint::not_equal(Self, Self) -> Bool
@@ -870,9 +842,7 @@ pub(all) struct StackObjectRequirements {
   offsets : Array[Int32]
 }
 
-pub struct StackSlot {
-  // private fields
-}
+type StackSlot
 pub fn StackSlot::equal(Self, Self) -> Bool
 pub fn StackSlot::not_equal(Self, Self) -> Bool
 pub fn StackSlot::to_repr(Self) -> @debug.Repr
@@ -922,9 +892,7 @@ pub fn TargetCompileEvent::equal(Self, Self) -> Bool
 pub fn TargetCompileEvent::not_equal(Self, Self) -> Bool
 pub fn TargetCompileEvent::to_repr(Self) -> @debug.Repr
 
-pub struct TargetInstructionVerifier[Inst] {
-  // private fields
-}
+type TargetInstructionVerifier[Inst]
 pub fn[Inst] TargetInstructionVerifier::atomic_compare_exchange(Self[Inst], @native_types.AccessWidth, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::atomic_early_def(Self[Inst], String) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::atomic_load(Self[Inst], @native_types.AccessWidth, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError
@@ -981,9 +949,7 @@ pub fn[Inst] TargetInstructionVerifier::vector_replace_lane(Self[Inst], @native_
 pub fn[Inst] TargetInstructionVerifier::vector_shuffle(Self[Inst], FixedArray[Int32]) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::vector_store_lane(Self[Inst], @native_lowering.VectorLane, Int32) -> Unit raise TargetVCodeVerifyError
 
-pub struct Value {
-  // private fields
-}
+type Value
 pub fn Value::equal(Self, Self) -> Bool
 pub fn Value::not_equal(Self, Self) -> Bool
 pub fn Value::output(Self, &Logger) -> Unit

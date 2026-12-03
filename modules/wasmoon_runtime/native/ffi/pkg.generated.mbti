@@ -96,9 +96,7 @@ pub fn MemoryDescriptor::to_repr(Self) -> @debug.Repr
 pub impl Eq for MemoryDescriptor
 pub impl @debug.Debug for MemoryDescriptor
 
-pub struct NativeContinuationArena {
-  // private fields
-}
+type NativeContinuationArena
 pub fn NativeContinuationArena::bind_quota(Self, @native.Quota) -> Bool
 pub fn NativeContinuationArena::clear(Self) -> Unit
 pub fn NativeContinuationArena::gc_roots(Self, Int64) -> FixedArray[Int64]
@@ -107,9 +105,7 @@ pub fn NativeContinuationArena::is_live(Self, Int64) -> Bool
 pub fn NativeContinuationArena::new() -> Self raise NativeAllocationError
 pub fn NativeContinuationArena::reclaim_retired(Self) -> Unit
 
-pub struct NativeExceptionArena {
-  // private fields
-}
+type NativeExceptionArena
 pub fn NativeExceptionArena::bind_quotas(Self, @native.Quota, @native.Quota) -> Bool
 pub fn NativeExceptionArena::clear(Self) -> Unit
 pub fn NativeExceptionArena::define_tag(Self, Int32, ArrayView[@types.ValueType]) -> Bool

@@ -1,8 +1,8 @@
 ///|
 /// Logical accounting for one wasm-hosted interpreter. No native allocation is retained.
-pub struct Quota {
-  priv limit : Int64
-  priv mut charged : Int64
+struct Quota {
+  limit : Int64
+  mut charged : Int64
 }
 
 ///|
@@ -16,10 +16,10 @@ pub fn Quota::used(self : Quota) -> Int64 {
 }
 
 ///|
-pub struct Reservation {
-  priv quota : Quota
-  priv mut amount : Int64
-  priv mut active : Bool
+struct Reservation {
+  quota : Quota
+  mut amount : Int64
+  mut active : Bool
 }
 
 ///|
@@ -65,8 +65,8 @@ pub fn Reservation::matches(self : Reservation, quota : Quota) -> Bool {
 }
 
 ///|
-pub struct CleanupOwner {
-  priv mut action : (() -> Unit)?
+struct CleanupOwner {
+  mut action : (() -> Unit)?
 }
 
 ///|

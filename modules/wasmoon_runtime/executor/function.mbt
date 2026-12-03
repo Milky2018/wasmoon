@@ -2,8 +2,8 @@
 /// A checked embedding function bound to its owning Store and instance.
 /// Use RootedValue for reference arguments/results; raw Value APIs below this
 /// boundary are Store-local interpreter/native integration seams.
-pub struct Function {
-  priv mut bound : BoundFunction?
+struct Function {
+  mut bound : BoundFunction?
 }
 
 ///|

@@ -14,9 +14,9 @@ pub(all) suberror JitInstallError {
 
 ///|
 /// A resolved import retained by a committed installation.
-pub struct InstalledImport {
-  priv identity : @artifact.ImportIdentity
-  priv address : Int64
+struct InstalledImport {
+  identity : @artifact.ImportIdentity
+  address : Int64
 }
 
 ///|
@@ -36,17 +36,17 @@ pub fn InstalledImport::address(self : InstalledImport) -> Int64 {
 ///
 /// Returned metadata arrays are copies. The addresses remain valid only while
 /// the owning `InstalledCode` is retained.
-pub struct InstalledFunction {
-  priv identity : @artifact.FunctionIdentity
-  priv code_address : Int64
-  priv entry_address : Int64
-  priv code_size : Int32
-  priv entry_offset : Int32
-  priv frame_size : Int32
-  priv sources : Array[@code_object.SourceSite]
-  priv traps : Array[@code_object.TrapSite]
-  priv safepoints : Array[@code_object.SafepointSite]
-  priv unwind : Array[@code_object.UnwindDirective]
+struct InstalledFunction {
+  identity : @artifact.FunctionIdentity
+  code_address : Int64
+  entry_address : Int64
+  code_size : Int32
+  entry_offset : Int32
+  frame_size : Int32
+  sources : Array[@code_object.SourceSite]
+  traps : Array[@code_object.TrapSite]
+  safepoints : Array[@code_object.SafepointSite]
+  unwind : Array[@code_object.UnwindDirective]
 }
 
 ///|
@@ -115,10 +115,10 @@ pub fn InstalledFunction::unwind(
 /// Construction is the publication boundary: no staged address is returned
 /// before every mapping, relocation, metadata record, permission transition,
 /// and instruction-cache flush has succeeded.
-pub struct InstalledCode {
-  priv executable_code : Array[ExecCode]
-  priv imports : Array[InstalledImport]
-  priv functions : Array[InstalledFunction]
+struct InstalledCode {
+  executable_code : Array[ExecCode]
+  imports : Array[InstalledImport]
+  functions : Array[InstalledFunction]
 }
 
 ///|
@@ -167,8 +167,8 @@ pub fn InstalledCode::release(self : InstalledCode) -> Unit {
 
 ///|
 /// Opaque ownership of process-local executable trampoline code.
-pub struct InstalledTrampoline {
-  priv executable_code : ExecCode
+struct InstalledTrampoline {
+  executable_code : ExecCode
 }
 
 ///|
@@ -184,10 +184,10 @@ pub fn InstalledTrampoline::release(self : InstalledTrampoline) -> Unit {
 
 ///|
 /// Installer policy plus the embedding-provided external/data symbol resolver.
-pub struct JitCodeInstaller {
-  priv resolver : (@code_object.RelocationTarget) -> Int64?
-  priv current : Ref[InstalledCode?]
-  priv code_quota : @jit_ffi.Quota?
+struct JitCodeInstaller {
+  resolver : (@code_object.RelocationTarget) -> Int64?
+  current : Ref[InstalledCode?]
+  code_quota : @jit_ffi.Quota?
 }
 
 ///|

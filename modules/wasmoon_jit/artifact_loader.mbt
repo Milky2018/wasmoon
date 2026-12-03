@@ -8,9 +8,9 @@ pub using @artifact_loader {
 ///|
 /// Native preparation of a verified portable artifact. Instances retain the
 /// immutable safepoint owner independently of this wrapper.
-pub struct LoadedArtifact {
-  priv verified : @artifact_loader.LoadedArtifact
-  priv safepoints : @jit_ffi.PreparedSafepoints?
+struct LoadedArtifact {
+  verified : @artifact_loader.LoadedArtifact
+  safepoints : @jit_ffi.PreparedSafepoints?
 }
 
 ///|

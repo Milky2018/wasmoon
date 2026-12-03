@@ -36,11 +36,11 @@ pub fn SpillSlotSpec::new(size : Int32, alignment : Int32) -> SpillSlotSpec {
 }
 
 ///|
-pub struct AllocationPlan {
-  priv value_locations : Array[Location?]
-  priv operand_locations : Array[Array[Location?]]
-  priv edits : Array[AllocationEdit]
-  priv spill_slots : Array[SpillSlotSpec]
+struct AllocationPlan {
+  value_locations : Array[Location?]
+  operand_locations : Array[Array[Location?]]
+  edits : Array[AllocationEdit]
+  spill_slots : Array[SpillSlotSpec]
 }
 
 ///|

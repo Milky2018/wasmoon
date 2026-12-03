@@ -27,12 +27,12 @@ fn validate_gc_setup(
 /// Preparation snapshots type mappings and native function addresses. Code must
 /// outlive this environment; prepare again after changing the function table.
 /// Heap/root/execution state is deliberately not captured here.
-pub struct PreparedGCEnvironment {
-  priv context : JITContext
-  priv types : FixedArray[Int32]
-  priv canonical : FixedArray[Int32]
-  priv functions : FixedArray[Int32]
-  priv addresses : FixedArray[Int64]
+struct PreparedGCEnvironment {
+  context : JITContext
+  types : FixedArray[Int32]
+  canonical : FixedArray[Int32]
+  functions : FixedArray[Int32]
+  addresses : FixedArray[Int64]
 }
 
 ///|

@@ -8,10 +8,10 @@ pub(all) enum StackMapArgumentRoots {
 }
 
 ///|
-pub struct HiddenSafepointAbi {
-  priv symbol : @native.ExternalSymbol
-  priv argument_roots : StackMapArgumentRoots
-  priv owner : Int32?
+struct HiddenSafepointAbi {
+  symbol : @native.ExternalSymbol
+  argument_roots : StackMapArgumentRoots
+  owner : Int32?
 }
 
 ///|
@@ -24,9 +24,9 @@ pub fn HiddenSafepointAbi::new(
 }
 
 ///|
-pub struct CallerRootScopeAbi {
-  priv push_symbol : @native.ExternalSymbol
-  priv pop_symbol : @native.ExternalSymbol
+struct CallerRootScopeAbi {
+  push_symbol : @native.ExternalSymbol
+  pop_symbol : @native.ExternalSymbol
 }
 
 ///|
@@ -50,12 +50,12 @@ pub(all) struct InlineFunctionRootFrameLayout {
 }
 
 ///|
-pub struct FunctionRootFrameAbi {
-  priv enter_symbol : @native.ExternalSymbol
-  priv leave_symbol : @native.ExternalSymbol
-  priv environment_parameter : Int32
-  priv preserves_mask : Bool
-  priv inline_layout : InlineFunctionRootFrameLayout?
+struct FunctionRootFrameAbi {
+  enter_symbol : @native.ExternalSymbol
+  leave_symbol : @native.ExternalSymbol
+  environment_parameter : Int32
+  preserves_mask : Bool
+  inline_layout : InlineFunctionRootFrameLayout?
 }
 
 ///|
@@ -81,12 +81,12 @@ pub fn FunctionRootFrameAbi::new(
 }
 
 ///|
-pub struct CallAbiElaboration {
-  priv scoped_function_frame : FunctionRootFrameAbi?
-  priv scoped_root_limit : Int32
-  priv root_scope : CallerRootScopeAbi?
-  priv function_frame : FunctionRootFrameAbi?
-  priv hidden_safepoints : Array[HiddenSafepointAbi]
+struct CallAbiElaboration {
+  scoped_function_frame : FunctionRootFrameAbi?
+  scoped_root_limit : Int32
+  root_scope : CallerRootScopeAbi?
+  function_frame : FunctionRootFrameAbi?
+  hidden_safepoints : Array[HiddenSafepointAbi]
 }
 
 ///|

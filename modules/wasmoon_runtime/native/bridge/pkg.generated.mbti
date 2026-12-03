@@ -111,9 +111,7 @@ pub(all) suberror CHeapError {
 
 // Types and methods
 #derive(@debug.Debug)
-pub struct CHeap {
-  // private fields
-}
+type CHeap
 pub fn CHeap::CHeap(capacity? : Int32) -> Self raise CHeapError
 pub fn CHeap::alloc_array(Self, Int32, Int32, @types.Value, runtime_type? : Int32) -> Int32 raise CHeapError
 pub fn CHeap::alloc_array_from_values(Self, Int32, Array[@types.Value], runtime_type? : Int32) -> Int32 raise CHeapError

@@ -1,7 +1,7 @@
 ///|
 /// One allocation lifetime, independent of a reused function address or code.
-pub struct FunctionIdentity {
-  priv active : Ref[Bool]
+struct FunctionIdentity {
+  active : Ref[Bool]
 }
 
 ///|

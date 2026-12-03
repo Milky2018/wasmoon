@@ -330,10 +330,10 @@ fn Store::ensure_open(self : Store) -> Unit raise RuntimeError {
 ///
 /// Executors use this while an invocation is parked outside an active Wasm
 /// stack. Releasing a lease is idempotent.
-pub struct GcRootLease {
-  priv mut store : Store?
-  priv id : Int64
-  priv active : Ref[Bool]
+struct GcRootLease {
+  mut store : Store?
+  id : Int64
+  active : Ref[Bool]
 }
 
 ///|

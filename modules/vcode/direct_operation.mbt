@@ -2,11 +2,11 @@
 /// Source and liveness information for one operation, including any checks
 /// emitted before its selected instruction.
 #valtype
-pub struct DirectOperationSource {
-  priv source : @native.SourceLocation?
-  priv stack_map : @native.StackMapMetadata?
-  priv roots : Array[Value]
-  priv semantics : @native.OperationSemantics
+struct DirectOperationSource {
+  source : @native.SourceLocation?
+  stack_map : @native.StackMapMetadata?
+  roots : Array[Value]
+  semantics : @native.OperationSemantics
 }
 
 ///|

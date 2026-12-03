@@ -146,9 +146,7 @@ pub fn AArch64Conversion::equal(Self, Self) -> Bool
 pub fn AArch64Conversion::not_equal(Self, Self) -> Bool
 pub fn AArch64Conversion::to_repr(Self) -> @debug.Repr
 
-pub struct AArch64Frame {
-  // private fields
-}
+type AArch64Frame
 pub fn AArch64Frame::alignment(Self) -> Int32
 pub fn AArch64Frame::emergency_move_offset(Self) -> Int32?
 pub fn AArch64Frame::frame_size(Self) -> Int32
@@ -280,9 +278,7 @@ pub fn AArch64IntBinary::not_equal(Self, Self) -> Bool
 pub fn AArch64IntBinary::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-pub struct AArch64LinkPlan {
-  // private fields
-}
+type AArch64LinkPlan
 pub fn AArch64LinkPlan::code(Self) -> Array[Byte]
 pub fn AArch64LinkPlan::link(Self, Int64, (@code_object.RelocationTarget) -> Int64?) -> Array[Byte] raise AArch64LinkError
 pub fn AArch64LinkPlan::to_repr(Self) -> @debug.Repr
@@ -305,22 +301,16 @@ pub(all) struct CompilationDiagnostics {
   object : @code_object.UnlinkedCodeObject
 }
 
-pub struct CompilationSession {
-  // private fields
-}
+type CompilationSession
 pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
 pub fn CompilationSession::new(lse_atomic_add? : Bool) -> Self
 
-pub struct DirectLoweringSession {
-  // private fields
-}
+type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise AArch64LowerError
 pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise AArch64LowerError
 pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 
-pub struct SelectedFunction {
-  // private fields
-}
+type SelectedFunction
 
 // Type aliases
 pub using @vcode {type SymbolicAddress as AArch64Address}

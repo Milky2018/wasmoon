@@ -1,8 +1,8 @@
 ///|
 /// The values definitely present in each physical location at a CFG point.
 /// The allocator and VCode verifiers use the same transfer and join rules.
-pub struct AllocationContents[V] {
-  priv values : Map[(Int32, Int32), Array[V]]
+struct AllocationContents[V] {
+  values : Map[(Int32, Int32), Array[V]]
 }
 
 ///|

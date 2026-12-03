@@ -137,22 +137,16 @@ pub(all) struct CompilationDiagnostics {
   object : @code_object.UnlinkedCodeObject
 }
 
-pub struct CompilationSession {
-  // private fields
-}
+type CompilationSession
 pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
 pub fn CompilationSession::new() -> Self
 
-pub struct DirectLoweringSession {
-  // private fields
-}
+type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise X64LowerError
 pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
 pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 
-pub struct SelectedFunction {
-  // private fields
-}
+type SelectedFunction
 
 #derive(Eq, @debug.Debug)
 pub(all) enum X64Conversion {
@@ -170,9 +164,7 @@ pub fn X64Conversion::equal(Self, Self) -> Bool
 pub fn X64Conversion::not_equal(Self, Self) -> Bool
 pub fn X64Conversion::to_repr(Self) -> @debug.Repr
 
-pub struct X64Frame {
-  // private fields
-}
+type X64Frame
 pub fn X64Frame::alignment(Self) -> Int32
 pub fn X64Frame::emergency_move_offset(Self) -> Int32?
 pub fn X64Frame::frame_size(Self) -> Int32
@@ -293,9 +285,7 @@ pub fn X64IntBinary::not_equal(Self, Self) -> Bool
 pub fn X64IntBinary::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-pub struct X64LinkPlan {
-  // private fields
-}
+type X64LinkPlan
 pub fn X64LinkPlan::code(Self) -> Array[Byte]
 pub fn X64LinkPlan::link(Self, Int64, (@code_object.RelocationTarget) -> Int64?) -> Array[Byte] raise X64LinkError
 pub fn X64LinkPlan::to_repr(Self) -> @debug.Repr

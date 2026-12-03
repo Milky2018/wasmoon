@@ -15,10 +15,10 @@ pub impl Show for AArch64LinkError with fn output(self, logger) {
 
 ///|
 #derive(Debug)
-pub struct AArch64LinkPlan {
-  priv code : Array[Byte]
-  priv relocations : Array[@code_object.Relocation]
-  priv veneer_offsets : Array[Int32]
+struct AArch64LinkPlan {
+  code : Array[Byte]
+  relocations : Array[@code_object.Relocation]
+  veneer_offsets : Array[Int32]
 }
 
 ///|
