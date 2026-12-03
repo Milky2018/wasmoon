@@ -102,3 +102,20 @@ test "aliased core module types retain their known export signatures" {
     _ => fail("the aliased module type allowed a missing export")
   }
 }
+
+///|
+test "component dependency ranges and digest lists consume the whole name" {
+  assert_true(
+    is_unlocked_dep_name(b"unlocked-dep=<a:b@{ >=0.1.2  <1.3.0-rc.1 }>"),
+  )
+  assert_false(is_unlocked_dep_name(b"unlocked-dep=<a:b@{<1.3.0 >=0.1.2}>"))
+  assert_false(is_unlocked_dep_name(b"unlocked-dep=<a:b@{>=0.1.2<1.3.0}>"))
+  assert_false(is_unlocked_dep_name(b"unlocked-dep=<a:b@{ }>"))
+  assert_true(is_url_name(b"url=<\xff>,integrity=< sha512-a?==  sha384-b= >"))
+  assert_true(
+    is_locked_dep_name(b"locked-dep=<a:b@01.2.0+build>,integrity=<sha256-ab>"),
+  )
+  assert_false(is_locked_dep_name(b"locked-dep=<a:b@1>"))
+  assert_false(is_integrity_name(b"integrity=<sha256-a=== >"))
+  assert_false(is_integrity_name(b"integrity=<sha256-ab=sha512-c>"))
+}

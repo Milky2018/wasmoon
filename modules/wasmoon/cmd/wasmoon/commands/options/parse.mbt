@@ -1,6 +1,6 @@
 ///|
-/// Parse environment variable in NAME=VALUE format
-pub fn parse_env_var(s : String) -> (String, String)? {
+/// Split a NAME=VALUE argument at its first equals sign.
+pub fn split_assignment(s : String) -> (String, String)? {
   guard s.split_once("=") is Some((name, value)) && !name.is_empty() else {
     return None
   }

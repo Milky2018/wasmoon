@@ -4,7 +4,7 @@ package "Milky2018/wasmoon/cmd/wasmoon/commands/options"
 // Values
 pub fn parse_dir_mapping(String) -> (String, String)?
 
-pub fn parse_env_var(String) -> (String, String)?
+pub fn split_assignment(String) -> (String, String)?
 
 // Errors
 

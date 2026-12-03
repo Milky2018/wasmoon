@@ -11,7 +11,7 @@ pub async fn serve_http(
 ) -> Int32 {
   try {
     let parsed_envs = envs.map(entry => {
-      guard parse_env_var(entry) is Some(pair) else {
+      guard split_assignment(entry) is Some(pair) else {
         raise @runtime_impl.ComponentRuntimeError::HostCallError(
           "invalid environment entry '\{entry}'",
         )

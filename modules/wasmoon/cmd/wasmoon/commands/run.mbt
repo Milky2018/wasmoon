@@ -252,7 +252,7 @@ pub fn run_wasm(
     wasi_builder.preopen_dir_readonly(host, guest) |> ignore
   }
   for env_var in envs {
-    let parsed = parse_env_var(env_var)
+    let parsed = split_assignment(env_var)
     match parsed {
       Some((key, value)) => {
         @logger.debug("Environment: \{key}=\{value}")
@@ -321,7 +321,7 @@ pub fn run_wasm(
   // Load preloaded modules
   for preload in preloads {
     // Parse NAME=PATH format
-    let parts = split_preload(preload)
+    let parts = split_assignment(preload)
     match parts {
       Some((name, path)) => {
         let preload_mod = load_module_from_path(path) catch {
@@ -494,57 +494,10 @@ pub fn run_wasm(
 }
 
 ///|
-/// Split preload string in NAME=PATH format
-fn split_preload(s : String) -> (String, String)? {
-  let mut eq_idx = -1
-  for i in 0..<s.length() {
-    if s.code_unit_at(i) == '=' {
-      eq_idx = i
-      break
-    }
-  }
-  if eq_idx <= 0 {
-    return None
-  }
-  // Build name and path strings manually
-  let name_builder = StringBuilder::StringBuilder()
-  for i in 0..<eq_idx {
-    name_builder.write_char(s.code_unit_at(i).unsafe_to_char())
-  }
-  let path_builder = StringBuilder::StringBuilder()
-  let path_start = eq_idx + 1
-  for i in path_start..<s.length() {
-    path_builder.write_char(s.code_unit_at(i).unsafe_to_char())
-  }
-  Some((name_builder.to_string(), path_builder.to_string()))
-}
-
-///|
 /// Parse WASI option in KEY or KEY=VALUE format
 /// Returns (key, value) where value is "true" if not specified
 fn parse_wasi_option(s : String) -> (String, String) {
-  let mut eq_idx = -1
-  for i in 0..<s.length() {
-    if s.code_unit_at(i) == '=' {
-      eq_idx = i
-      break
-    }
-  }
-  if eq_idx <= 0 {
-    // No '=' found, treat as bare flag with value "true"
-    return (s, "true")
-  }
-  // Build key and value strings
-  let key_builder = StringBuilder::StringBuilder()
-  for i in 0..<eq_idx {
-    key_builder.write_char(s.code_unit_at(i).unsafe_to_char())
-  }
-  let value_builder = StringBuilder::StringBuilder()
-  let value_start = eq_idx + 1
-  for i in value_start..<s.length() {
-    value_builder.write_char(s.code_unit_at(i).unsafe_to_char())
-  }
-  (key_builder.to_string(), value_builder.to_string())
+  split_assignment(s).unwrap_or((s, "true"))
 }
 
 ///|

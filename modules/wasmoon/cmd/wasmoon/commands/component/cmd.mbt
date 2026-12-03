@@ -455,7 +455,7 @@ fn component_command_context(
   let parsed_envs = []
   let parsed_dirs = []
   for entry in envs {
-    match parse_env_var(entry) {
+    match split_assignment(entry) {
       Some(pair) => parsed_envs.push(pair)
       None => raise HostCallError("invalid environment entry '\{entry}'")
     }

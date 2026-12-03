@@ -1,32 +1,8 @@
 ///|
-// Validate separators before conversion; never normalize an invalid token.
-fn literal_digits(
-  s : String,
-  start : Int32,
-  radix : Int32,
-) -> Int32 raise WatError {
-  let mut i = start
-  let mut digit = false
-  while i < s.length() {
-    let c = s.code_unit_at(i).unsafe_to_char()
-    if c == '_' {
-      if !digit || i + 1 >= s.length() {
-        raise InvalidNumber(s, default_loc())
-      }
-      digit = false
-    } else {
-      match hex_digit_value(c) {
-        Some(v) if v < radix => digit = true
-        _ => break
-      }
-    }
-    i += 1
-  }
-  if !digit {
-    raise InvalidNumber(s, default_loc())
-  }
-  i
-}
+const DECIMAL_DIGITS = re"[0-9](_?[0-9])*"
+
+///|
+const HEX_DIGITS = re"[0-9a-fA-F](_?[0-9a-fA-F])*"
 
 ///|
 fn integer_literal(
@@ -45,9 +21,13 @@ fn integer_literal(
   } else {
     10
   }
-  if literal_digits(s, start, radix) != s.length() {
-    raise InvalidNumber(s, default_loc())
+  let digits = s[start:]
+  let valid = if radix == 16 {
+    digits =~ (re"^" + HEX_DIGITS + re"$")
+  } else {
+    digits =~ (re"^" + DECIMAL_DIGITS + re"$")
   }
+  guard valid else { raise InvalidNumber(s, default_loc()) }
   let limit = if negative && signed {
     1UL << (width - 1)
   } else if width == 64 {
@@ -56,8 +36,7 @@ fn integer_literal(
     (1UL << width) - 1UL
   }
   let mut value = 0UL
-  for i in start..<s.length() {
-    let c = s.code_unit_at(i).unsafe_to_char()
+  for c in digits {
     if c == '_' {
       continue
     }
@@ -96,45 +75,18 @@ fn parse_int64(s : String) -> Int64 raise WatError {
 
 ///|
 fn float_literal(s : String) -> String raise WatError {
-  let mut i = if s.has_prefix("-") || s.has_prefix("+") { 1 } else { 0 }
-  let hexadecimal = s[i:].has_prefix("0x")
-  let radix = if hexadecimal {
-    i += 2
-    16
-  } else {
-    10
-  }
-  i = literal_digits(s, i, radix)
-  if i < s.length() && s.code_unit_at(i) == 46 {
-    i += 1
-    if i < s.length() {
-      match hex_digit_value(s.code_unit_at(i).unsafe_to_char()) {
-        Some(v) if v < radix => i = literal_digits(s, i, radix)
-        _ => ()
-      }
-    }
-  }
-  if i < s.length() {
-    let c = s.code_unit_at(i)
-    if (hexadecimal && (c == 112 || c == 80)) ||
-      (!hexadecimal && (c == 101 || c == 69)) {
-      i += 1
-      if i < s.length() && (s.code_unit_at(i) == 43 || s.code_unit_at(i) == 45) {
-        i += 1
-      }
-      i = literal_digits(s, i, 10)
-    }
-  }
-  if i != s.length() {
-    raise InvalidNumber(s, default_loc())
-  }
-  let clean = StringBuilder::StringBuilder()
-  for c in s.iter() {
-    if c != '_' {
-      clean.write_char(c)
-    }
-  }
-  clean.to_string()
+  let valid = s =~ (
+      re"^[+\-]?0x" +
+      HEX_DIGITS +
+      re"(\.([0-9a-fA-F](_?[0-9a-fA-F])*)?)?([pP][+\-]?[0-9](_?[0-9])*)?$"
+    ) ||
+    s =~ (
+      re"^[+\-]?" +
+      DECIMAL_DIGITS +
+      re"(\.([0-9](_?[0-9])*)?)?([eE][+\-]?[0-9](_?[0-9])*)?$"
+    )
+  guard valid else { raise InvalidNumber(s, default_loc()) }
+  s.replace_all(old="_", new="")
 }
 
 ///|
