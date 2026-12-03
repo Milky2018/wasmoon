@@ -139,8 +139,7 @@ pub fn Imports::resolve(
   mod_name : String,
   name : String,
 ) -> ExternVal? {
-  for entry in self.entries {
-    let (m, n, v) = entry
+  for (m, n, v) in self.entries {
     if m == mod_name && n == name {
       return Some(v)
     }

@@ -180,8 +180,7 @@ fn drive_core_to_completion(
 ///|
 fn runnable_subtask_count(async_state : AsyncState) -> Int32 {
   let mut count = 0
-  for entry in async_state.tasks.entries_subtasks() {
-    let (_task_id, subtask) = entry
+  for (_task_id, subtask) in async_state.tasks.entries_subtasks() {
     if subtask.phase[0] == Started {
       count = count + 1
     }
@@ -755,8 +754,7 @@ pub fn progress_one_subtask_nonblocking(
   let mut admitted_task : Int64? = None
   let candidates : Array[(Int32, Int64)] = []
   let pending_keys : Array[Int32] = []
-  for kv in async_state.pending_by_instance.iter() {
-    let (key, _queue) = kv
+  for (key, _queue) in async_state.pending_by_instance.iter() {
     pending_keys.push(key)
   }
   // Stable key scan: deterministic candidates list.
@@ -855,8 +853,7 @@ pub fn progress_one_subtask_nonblocking(
 
   // Advance one runnable STARTED subtask/background task.
   let started_ids : Array[Int64] = []
-  for kv in async_state.tasks.entries_subtasks().iter() {
-    let (task_id, st0) = kv
+  for (task_id, st0) in async_state.tasks.entries_subtasks().iter() {
     if st0.phase[0] == Started && !task_on_stack(task_id) {
       started_ids.push(task_id)
     }

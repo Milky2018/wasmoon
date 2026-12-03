@@ -28,8 +28,7 @@ fn build_component(sections : Array[(Int32, Array[Byte])]) -> Bytes {
   let bytes : Array[Byte] = [
     b'\x00', b'\x61', b'\x73', b'\x6d', b'\x0d', b'\x00', b'\x01', b'\x00',
   ]
-  for entry in sections {
-    let (id, payload) = entry
+  for (id, payload) in sections {
     bytes.push(id.to_byte())
     append_bytes(bytes, leb_u32(payload.length()))
     append_bytes(bytes, payload)

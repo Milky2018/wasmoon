@@ -351,8 +351,7 @@ pub fn ComponentLinker::close(self : ComponentLinker) -> Unit {
   }
   self.closed.val = true
   self.core_execution_lifecycle.begin_close()
-  for entry in self.components {
-    let (_, component) = entry
+  for (_, component) in self.components {
     cancel_async_state_continuations(component.async_state)
   }
   match self.host_runtime.val {
@@ -399,8 +398,7 @@ fn ComponentLinker::finish_close(self : ComponentLinker) -> Unit {
     return
   }
   self.close_complete.val = true
-  for entry in self.components {
-    let (_, instance) = entry
+  for (_, instance) in self.components {
     release_owned_instance(instance)
   }
   // Imports are not owned: dropping the table's references is the linker's
@@ -434,8 +432,7 @@ fn ComponentLinker::finish_close(self : ComponentLinker) -> Unit {
 fn rollback_staged_registrations(
   staged : Array[(String, ComponentInstance)],
 ) -> Unit {
-  for entry in staged {
-    let (_, instance) = entry
+  for (_, instance) in staged {
     release_owned_instance(instance)
     instance.async_state.resource_tables.remove(instance.resource_table.id)
     |> ignore
@@ -449,8 +446,7 @@ pub fn ComponentLinker::get_component(
   self : ComponentLinker,
   name : String,
 ) -> ComponentInstance? {
-  for entry in self.components {
-    let (component_name, instance) = entry
+  for (component_name, instance) in self.components {
     if component_name == name {
       return Some(instance)
     }

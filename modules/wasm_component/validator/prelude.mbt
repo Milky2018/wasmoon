@@ -225,8 +225,7 @@ fn typeidx_of_typesig_prefer_named(
   preferred_named_types : Map[Int32, Int32]?,
 ) -> Int32? {
   if preferred_named_types is Some(named_types) {
-    for entry in named_types.iter() {
-      let (idx, _marker) = entry
+    for (idx, _marker) in named_types.iter() {
       if idx >= 0 &&
         idx < type_table.length() &&
         type_sig_of_typeidx(idx, type_table, resource_ids) == sig {
@@ -739,8 +738,7 @@ fn check_core_module_import_subtype(
   expected : Map[String, CoreExternType],
 ) -> Unit raise ComponentValidationError {
   if actual is Some(map) {
-    for kv in map.iter() {
-      let (key, actual_ty) = kv
+    for (key, actual_ty) in map.iter() {
       match expected.get(key) {
         None => raise ComponentImportTypeMismatch("import \{key}")
         Some(expected_ty) =>
@@ -771,741 +769,116 @@ fn Counts::Counts() -> Counts {
 }
 
 ///|
-fn is_ascii_letter(b : Byte) -> Bool {
-  let n = b.to_int()
-  (n >= 0x41 && n <= 0x5A) || (n >= 0x61 && n <= 0x7A)
-}
+const LOWER_KEBAB = reb"[a-z][a-z0-9]*(-[a-z0-9]+)*"
 
 ///|
-fn is_ascii_lower(b : Byte) -> Bool {
-  let n = b.to_int()
-  n >= 0x61 && n <= 0x7A
-}
+/// Each segment uses a single letter case. Only the first must start with a letter.
+const KEBAB = reb"([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(-([a-z0-9]+|[A-Z0-9]+))*"
 
 ///|
-fn is_ascii_digit(b : Byte) -> Bool {
-  let n = b.to_int()
-  n >= 0x30 && n <= 0x39
-}
+const CANON_VERSION = reb"[1-9][0-9]*|0\.[1-9][0-9]*|0\.0\.(0|[1-9][0-9]*)"
 
 ///|
-fn is_semver_ident_char(b : Byte) -> Bool {
-  is_ascii_letter(b) || is_ascii_digit(b) || b.to_int() == 0x2D // '-'
-}
+const SEMVER = reb"[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?(\+[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?"
 
 ///|
-fn is_lower_kebab_case_range(name : Bytes, start : Int32, end_ : Int32) -> Bool {
-  if start < 0 || end_ < 0 || start >= end_ || end_ > name.length() {
-    return false
-  }
-  let mut first = true
-  let mut prev_dash = false
-  for i in start..<end_ {
-    let b = name[i]
-    if first {
-      if !is_ascii_lower(b) {
-        return false
-      }
-      first = false
-      continue
-    }
-    if b.to_int() == 0x2D {
-      if prev_dash {
-        return false
-      }
-      prev_dash = true
-    } else if is_ascii_lower(b) || is_ascii_digit(b) {
-      prev_dash = false
-    } else {
-      return false
-    }
-  }
-  !prev_dash
-}
+const DIGEST = reb"sha(256|384|512)-[a-zA-Z0-9+/?]+={0,2}"
 
 ///|
-fn is_kebab_case_range(name : Bytes, start : Int32, end_ : Int32) -> Bool {
-  // wasm-tools' "kebab case" rules are stricter than "any string" but looser
-  // than "all lowercase": each dash-separated segment must not mix upper/lower
-  // case letters, and the first overall character must be a letter.
-  if start < 0 || end_ < 0 || start >= end_ || end_ > name.length() {
-    return false
-  }
-  // 0=unset, 1=lower, 2=upper
-  let mut seg_case = 0
-  let mut prev_dash = false
-  for i in start..<end_ {
-    let b = name[i]
-    if i == start {
-      if !is_ascii_letter(b) {
-        return false
-      }
-      seg_case = if is_ascii_lower(b) { 1 } else { 2 }
-      continue
-    }
-    if b.to_int() == 0x2D {
-      if prev_dash {
-        return false
-      }
-      prev_dash = true
-      seg_case = 0
-      continue
-    }
-    prev_dash = false
-    if is_ascii_digit(b) {
-      continue
-    }
-    if is_ascii_letter(b) {
-      if seg_case == 0 {
-        seg_case = if is_ascii_lower(b) { 1 } else { 2 }
-      } else if seg_case == 1 {
-        if !is_ascii_lower(b) {
-          return false
-        }
-        // seg_case == 2
-      } else if is_ascii_lower(b) {
-        return false
-      }
-      continue
-    }
-    return false
-  }
-  !prev_dash
-}
-
-///|
-fn is_canonversion_range(name : Bytes, start : Int32, end_ : Int32) -> Bool {
-  if start < 0 || end_ <= start || end_ > name.length() {
-    return false
-  }
-  let mut i = start
-  if name[i].to_int() >= 0x31 && name[i].to_int() <= 0x39 {
-    i += 1
-    while i < end_ && is_ascii_digit(name[i]) {
-      i += 1
-    }
-    return i == end_
-  }
-  if name[i].to_int() != 0x30 || i + 1 >= end_ {
-    return false
-  }
-  i += 1
-  if name[i].to_int() != 0x2E || i + 1 >= end_ {
-    return false
-  }
-  i += 1
-  if name[i].to_int() >= 0x31 && name[i].to_int() <= 0x39 {
-    i += 1
-    while i < end_ && is_ascii_digit(name[i]) {
-      i += 1
-    }
-    return i == end_
-  }
-  if name[i].to_int() != 0x30 || i + 1 >= end_ {
-    return false
-  }
-  i += 1
-  if name[i].to_int() != 0x2E || i + 1 >= end_ {
-    return false
-  }
-  i += 1
-  if name[i].to_int() == 0x30 {
-    return i + 1 == end_
-  }
-  if name[i].to_int() < 0x31 || name[i].to_int() > 0x39 {
-    return false
-  }
-  i += 1
-  while i < end_ && is_ascii_digit(name[i]) {
-    i += 1
-  }
-  i == end_
-}
-
-///|
-fn is_semver_range(name : Bytes, start : Int32, end_ : Int32) -> Bool {
-  // Minimal SemVer parser (enough to match wasm-tools component-spec tests).
-  // Accepts: MAJOR.MINOR.PATCH[-prerelease][+build]
-  if start < 0 || end_ < 0 || start >= end_ || end_ > name.length() {
-    return false
-  }
-  let mut i = start
-  let mut saw = false
-  while i < end_ && is_ascii_digit(name[i]) {
-    saw = true
-    i += 1
-  }
-  if !saw {
-    return false
-  }
-  if i >= end_ || name[i].to_int() != 0x2E {
-    return false
-  } // '.'
-  i += 1
-  saw = false
-  while i < end_ && is_ascii_digit(name[i]) {
-    saw = true
-    i += 1
-  }
-  if !saw {
-    return false
-  }
-  if i >= end_ || name[i].to_int() != 0x2E {
-    return false
-  } // '.'
-  i += 1
-  saw = false
-  while i < end_ && is_ascii_digit(name[i]) {
-    saw = true
-    i += 1
-  }
-  if !saw {
-    return false
-  }
-
-  // Optional prerelease
-  if i < end_ && name[i].to_int() == 0x2D { // '-'
-    i += 1
-    if i >= end_ {
-      return false
-    }
-    let mut need_id = true
-    while i < end_ && name[i].to_int() != 0x2B { // '+'
-      let b = name[i]
-      if need_id {
-        if b.to_int() == 0x2E || !is_semver_ident_char(b) { // '.' or invalid
-          return false
-        }
-        need_id = false
-        i += 1
-        continue
-      }
-      if b.to_int() == 0x2E {
-        need_id = true
-        i += 1
-        continue
-      }
-      if is_semver_ident_char(b) {
-        i += 1
-        continue
-      }
-      return false
-    }
-    if need_id {
-      return false
-    }
-  }
-
-  // Optional build metadata
-  if i < end_ && name[i].to_int() == 0x2B { // '+'
-    i += 1
-    if i >= end_ {
-      return false
-    }
-    let mut need_id = true
-    while i < end_ {
-      let b = name[i]
-      if need_id {
-        if b.to_int() == 0x2E || !is_semver_ident_char(b) { // '.' or invalid
-          return false
-        }
-        need_id = false
-        i += 1
-        continue
-      }
-      if b.to_int() == 0x2E {
-        need_id = true
-        i += 1
-        continue
-      }
-      if is_semver_ident_char(b) {
-        i += 1
-        continue
-      }
-      return false
-    }
-    if need_id {
-      return false
-    }
-  }
-  i == end_
+fn is_kebab_case(name : Bytes) -> Bool {
+  name =~ (reb"^" + KEBAB + reb"$")
 }
 
 ///|
 fn is_package_name(name : Bytes) -> Bool {
-  if name.length() == 0 {
-    return false
+  lexmatch name with longest {
+    (reb"^" + LOWER_KEBAB + reb":" + LOWER_KEBAB + reb"/" + KEBAB, after=tail) =>
+      tail.is_empty() || tail =~ (reb"^@" + (SEMVER | CANON_VERSION) + reb"$")
+    _ => false
   }
-  // Allow WIT-style interface names like `wasi:http/types`.
-  let mut colon = -1
-  let mut at = -1
-  for i in 0..<name.length() {
-    if name[i].to_int() == 0x3A { // ':'
-      if colon != -1 {
-        return false
-      }
-      colon = i
-    }
-    if name[i].to_int() == 0x40 { // '@'
-      if at != -1 {
-        return false
-      }
-      at = i
-    }
-  }
-  if colon <= 0 || colon >= name.length() - 1 {
-    return false
-  }
-  if at != -1 && at <= colon + 1 {
-    return false
-  }
-  if at != -1 {
-    if at >= name.length() - 1 {
-      return false
-    }
-    if !is_semver_range(name, at + 1, name.length()) &&
-      !is_canonversion_range(name, at + 1, name.length()) {
-      return false
-    }
-  }
-  let base_end = if at == -1 { name.length() } else { at }
-  if !is_lower_kebab_case_range(name, 0, colon) {
-    return false
-  }
-  // wasm-tools WIT encoding uses exactly one '/' segment after the ':'.
-  let mut slash = -1
-  for i in (colon + 1)..<base_end {
-    if name[i].to_int() == 0x2F { // '/'
-      if slash != -1 {
-        return false
-      }
-      slash = i
-    }
-  }
-  if slash == -1 || slash == colon + 1 || slash == base_end - 1 {
-    return false
-  }
-  if !is_lower_kebab_case_range(name, colon + 1, slash) {
-    return false
-  }
-  is_kebab_case_range(name, slash + 1, base_end)
-}
-
-///|
-fn is_unlocked_dep_name(name : Bytes) -> Bool {
-  // wasm-tools supports "unlocked" dependency names:
-  //   unlocked-dep=<namespace:pkg[@*|@{range}]>
-  let prefix = "unlocked-dep=<"
-  if name.length() <= prefix.length() {
-    return false
-  }
-  // Prefix match
-  for i in 0..<prefix.length() {
-    if name[i].to_int() != prefix.code_unit_at(i).to_int() {
-      return false
-    }
-  }
-  if name[name.length() - 1].to_int() != 0x3E { // '>'
-    return false
-  }
-  // Parse inner: namespace:pkg[@...]
-  let start = prefix.length()
-  let end_ = name.length() - 1
-  if start >= end_ {
-    return false
-  }
-  let mut colon = -1
-  let mut at = -1
-  for i in start..<end_ {
-    let n = name[i].to_int()
-    if n == 0x3A { // ':'
-      if colon != -1 {
-        return false
-      }
-      colon = i
-    } else if n == 0x40 { // '@'
-      if at != -1 {
-        return false
-      }
-      at = i
-    } else if n == 0x2F { // '/'
-      // Not allowed in unlocked-dep inner name.
-      return false
-    }
-  }
-  if colon == -1 || colon == start || colon == end_ - 1 {
-    return false
-  }
-  let base_end = if at == -1 { end_ } else { at }
-  if !is_lower_kebab_case_range(name, start, colon) {
-    return false
-  }
-  if !is_lower_kebab_case_range(name, colon + 1, base_end) {
-    return false
-  }
-  if at == -1 {
-    return true
-  }
-  // '@' must be followed by '*' or '{...}'
-  if at + 1 >= end_ {
-    return false
-  }
-  let next = name[at + 1].to_int()
-  if next == 0x2A { // '*'
-    return at + 2 == end_
-  }
-  if next != 0x7B { // '{'
-    return false
-  }
-  if end_ - 1 <= at + 2 {
-    return false
-  }
-  if name[end_ - 1].to_int() != 0x7D { // '}'
-    return false
-  }
-  // Very small range parser: one-or-more constraints separated by spaces.
-  let mut i = at + 2
-  let range_end = end_ - 1
-  let mut saw = false
-  let mut saw_lt = false
-  while i < range_end {
-    // skip spaces
-    while i < range_end && name[i].to_int() == 0x20 {
-      i += 1
-    }
-    if i >= range_end {
-      break
-    }
-    let op = name[i].to_int()
-    if op == 0x3E { // '>'
-      if saw_lt {
-        return false
-      }
-      if i + 1 >= range_end || name[i + 1].to_int() != 0x3D {
-        return false
-      } // '='
-      i += 2
-    } else if op == 0x3C { // '<'
-      saw_lt = true
-      i += 1
-    } else {
-      return false
-    }
-    let ver_start = i
-    while i < range_end && name[i].to_int() != 0x20 {
-      i += 1
-    }
-    if !is_semver_range(name, ver_start, i) {
-      return false
-    }
-    saw = true
-  }
-  saw
-}
-
-///|
-fn is_base64ish_char(b : Byte) -> Bool {
-  let n = b.to_int()
-  // Allow the base64 alphabet plus a small superset used by wasm-tools tests.
-  is_ascii_letter(b) ||
-  is_ascii_digit(b) ||
-  n == 0x2B ||
-  n == 0x2F || // + /
-  n == 0x3D ||
-  n == 0x3F // = ?
-}
-
-///|
-fn is_integrity_value(name : Bytes, start : Int32, end_ : Int32) -> Bool {
-  // Parse `sha256-...` digests, allowing multiple digests separated by spaces.
-  // Content may have leading/trailing whitespace.
-  let mut i = start
-  let mut saw = false
-  while i < end_ {
-    while i < end_ && name[i].to_int() == 0x20 { // ' '
-      i += 1
-    }
-    if i >= end_ {
-      break
-    }
-    // algorithm
-    let alg_start = i
-    while i < end_ && name[i].to_int() != 0x2D && name[i].to_int() != 0x20 {
-      i += 1
-    }
-    if i >= end_ || name[i].to_int() != 0x2D { // '-'
-      return false
-    }
-    if i - alg_start != 6 {
-      return false
-    }
-    if name[alg_start].to_int() != 0x73 || // s
-      name[alg_start + 1].to_int() != 0x68 || // h
-      name[alg_start + 2].to_int() != 0x61 { // a
-      return false
-    }
-    let d1 = name[alg_start + 3].to_int()
-    let d2 = name[alg_start + 4].to_int()
-    let d3 = name[alg_start + 5].to_int()
-    let ok = (d1 == 0x32 && d2 == 0x35 && d3 == 0x36) || // 256
-      (d1 == 0x33 && d2 == 0x38 && d3 == 0x34) || // 384
-      (d1 == 0x35 && d2 == 0x31 && d3 == 0x32) // 512
-    if !ok {
-      return false
-    }
-    i += 1 // skip '-'
-    // hash token
-    let hash_start = i
-    while i < end_ && name[i].to_int() != 0x20 {
-      let b = name[i]
-      if !is_base64ish_char(b) {
-        return false
-      }
-      i += 1
-    }
-    if hash_start == i {
-      return false
-    }
-    // '=' can only appear at the end, and at most twice.
-    let mut eq_count = 0
-    let mut seen_eq = false
-    for j in hash_start..<i {
-      let n = name[j].to_int()
-      if n == 0x3D {
-        eq_count += 1
-        seen_eq = true
-      } else if seen_eq {
-        return false
-      }
-    }
-    if eq_count > 2 {
-      return false
-    }
-    // Reject hashes that are only '=' padding.
-    let mut all_eq = true
-    for j in hash_start..<i {
-      if name[j].to_int() != 0x3D {
-        all_eq = false
-        break
-      }
-    }
-    if all_eq {
-      return false
-    }
-    saw = true
-  }
-  saw
-}
-
-///|
-fn is_integrity_name(name : Bytes) -> Bool {
-  let prefix = "integrity=<"
-  if name.length() <= prefix.length() {
-    return false
-  }
-  for i in 0..<prefix.length() {
-    if name[i].to_int() != prefix.code_unit_at(i).to_int() {
-      return false
-    }
-  }
-  if name[name.length() - 1].to_int() != 0x3E { // '>'
-    return false
-  }
-  is_integrity_value(name, prefix.length(), name.length() - 1)
-}
-
-///|
-fn is_url_name(name : Bytes) -> Bool {
-  let prefix = "url=<"
-  if name.length() <= prefix.length() {
-    return false
-  }
-  for i in 0..<prefix.length() {
-    if name[i].to_int() != prefix.code_unit_at(i).to_int() {
-      return false
-    }
-  }
-  // Find closing '>' of the URL part.
-  let mut close = -1
-  for i in prefix.length()..<name.length() {
-    let n = name[i].to_int()
-    if n == 0x3C { // '<'
-      return false
-    }
-    if n == 0x3E { // '>'
-      close = i
-      break
-    }
-  }
-  if close == -1 {
-    return false
-  }
-  if close == name.length() - 1 {
-    return true
-  }
-  // Optional integrity suffix.
-  let suffix = ",integrity=<"
-  if close + suffix.length() >= name.length() {
-    return false
-  }
-  for j in 0..<suffix.length() {
-    if name[close + 1 + j].to_int() != suffix.code_unit_at(j).to_int() {
-      return false
-    }
-  }
-  if name[name.length() - 1].to_int() != 0x3E { // '>'
-    return false
-  }
-  is_integrity_value(name, close + 1 + suffix.length(), name.length() - 1)
-}
-
-///|
-fn is_locked_dep_name(name : Bytes) -> Bool {
-  let prefix = "locked-dep=<"
-  if name.length() <= prefix.length() {
-    return false
-  }
-  for i in 0..<prefix.length() {
-    if name[i].to_int() != prefix.code_unit_at(i).to_int() {
-      return false
-    }
-  }
-  // Find closing '>' of the dep spec.
-  let mut close = -1
-  for i in prefix.length()..<name.length() {
-    if name[i].to_int() == 0x3E { // '>'
-      close = i
-      break
-    }
-  }
-  if close == -1 {
-    return false
-  }
-  // Parse inner: namespace:pkg[@semver]
-  let start = prefix.length()
-  let end_ = close
-  if start >= end_ {
-    return false
-  }
-  let mut colon = -1
-  let mut at = -1
-  for i in start..<end_ {
-    let n = name[i].to_int()
-    if n == 0x3A { // ':'
-      if colon != -1 {
-        return false
-      }
-      colon = i
-    } else if n == 0x40 { // '@'
-      if at != -1 {
-        return false
-      }
-      at = i
-    } else if n == 0x2F { // '/'
-      return false
-    }
-  }
-  if colon == -1 || colon == start || colon == end_ - 1 {
-    return false
-  }
-  let base_end = if at == -1 { end_ } else { at }
-  if !is_lower_kebab_case_range(name, start, colon) {
-    return false
-  }
-  if !is_lower_kebab_case_range(name, colon + 1, base_end) {
-    return false
-  }
-  if at != -1 {
-    if at + 1 >= end_ {
-      return false
-    }
-    if !is_semver_range(name, at + 1, end_) {
-      return false
-    }
-  }
-  if close == name.length() - 1 {
-    return true
-  }
-  // Optional integrity suffix.
-  let suffix = ",integrity=<"
-  if close + suffix.length() >= name.length() {
-    return false
-  }
-  for j in 0..<suffix.length() {
-    if name[close + 1 + j].to_int() != suffix.code_unit_at(j).to_int() {
-      return false
-    }
-  }
-  if name[name.length() - 1].to_int() != 0x3E { // '>'
-    return false
-  }
-  is_integrity_value(name, close + 1 + suffix.length(), name.length() - 1)
-}
-
-///|
-fn is_kebab_case(name : Bytes) -> Bool {
-  is_kebab_case_range(name, 0, name.length())
 }
 
 ///|
 fn is_bracket_resource_name(name : Bytes) -> Bool {
-  // WIT-encoding uses resource item names like:
-  //   [constructor]resource1
-  //   [static]resource1.assert
-  //   [method]resource1.take-own
-  // These are ASCII and should not be validated as kebab-case.
-  if name.length() < 3 {
-    return false
-  }
-  if name[0].to_int() != 0x5B { // '['
-    return false
-  }
-  let mut close = -1
-  for i in 1..<name.length() {
-    if name[i].to_int() == 0x5D { // ']'
-      close = i
-      break
-    }
-  }
-  if close <= 1 || close >= name.length() - 1 {
-    return false
-  }
-  fn prefix_eq(s : String) -> Bool {
-    if close - 1 != s.length() {
-      return false
-    }
-    for j in 0..<s.length() {
-      if name[1 + j].to_int() != s.code_unit_at(j).to_int() {
-        return false
-      }
-    }
-    true
-  }
+  name =~ (reb"^\[constructor\]" + KEBAB + reb"$") ||
+  name =~ (reb"^\[(method|static)\]" + KEBAB + reb"\." + KEBAB + reb"$")
+}
 
-  let is_constructor = prefix_eq("constructor")
-  let is_method = prefix_eq("method")
-  let is_static = prefix_eq("static")
-  if !is_constructor && !is_method && !is_static {
-    return false
-  }
-  if is_constructor {
-    return is_kebab_case_range(name, close + 1, name.length())
-  }
-  // method/static: require exactly one '.' and kebab-case around it.
-  let mut dot = -1
-  for k in (close + 1)..<name.length() {
-    if name[k].to_int() == 0x2E { // '.'
-      if dot >= 0 {
-        return false
-      }
-      dot = k
+///|
+fn is_dependency_range(range : BytesView) -> Bool {
+  for rest = range, saw_constraint = false, saw_upper = false {
+    lexmatch rest with longest {
+      (reb"^ +", after=tail) => continue tail, saw_constraint, saw_upper
+      (reb"^>=" + SEMVER + reb"( +|$)", after=tail) =>
+        if saw_upper {
+          return false
+        } else {
+          continue tail, true, false
+        }
+      (reb"^<" + SEMVER + reb"( +|$)", after=tail) => continue tail, true, true
+      reb"^$" => return saw_constraint
+      _ => return false
     }
   }
-  if dot < 0 || dot == close + 1 || dot == name.length() - 1 {
+}
+
+///|
+fn is_unlocked_dep_name(name : Bytes) -> Bool {
+  lexmatch name with longest {
+    (reb"^unlocked-dep=<" + LOWER_KEBAB + reb":" + LOWER_KEBAB, after=tail) =>
+      match tail {
+        b">" | b"@*>" => true
+        _ =>
+          tail.strip_prefix(b"@{") is Some(body) &&
+          body.strip_suffix(b"}>") is Some(range) &&
+          is_dependency_range(range)
+      }
+    _ => false
+  }
+}
+
+///|
+fn is_integrity_name(name : BytesView) -> Bool {
+  guard name.strip_prefix(b"integrity=<") is Some(body) &&
+    body.strip_suffix(b">") is Some(value) else {
     return false
   }
-  is_kebab_case_range(name, close + 1, dot) &&
-  is_kebab_case_range(name, dot + 1, name.length())
+  for rest = value, saw_digest = false {
+    lexmatch rest with longest {
+      (reb"^ +", after=tail) => continue tail, saw_digest
+      (reb"^" + DIGEST + reb"( +|$)", after=tail) => continue tail, true
+      reb"^$" => return saw_digest
+      _ => return false
+    }
+  }
+}
+
+///|
+fn has_optional_integrity(suffix : BytesView) -> Bool {
+  suffix.is_empty() ||
+  (suffix.strip_prefix(b",") is Some(name) && is_integrity_name(name))
+}
+
+///|
+fn is_url_name(name : Bytes) -> Bool {
+  lexmatch name {
+    (reb"^url=<[^<>]*>", after=suffix) => has_optional_integrity(suffix)
+    _ => false
+  }
+}
+
+///|
+fn is_locked_dep_name(name : Bytes) -> Bool {
+  lexmatch name {
+    (reb"^locked-dep=<" + LOWER_KEBAB + reb":" + LOWER_KEBAB, after=tail) =>
+      lexmatch tail {
+        (reb"^>", after=suffix) => has_optional_integrity(suffix)
+        (reb"^@" + SEMVER + reb">", after=suffix) =>
+          has_optional_integrity(suffix)
+        _ => false
+      }
+    _ => false
+  }
 }
 
 ///|

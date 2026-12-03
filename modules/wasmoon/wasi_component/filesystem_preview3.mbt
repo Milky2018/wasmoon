@@ -937,8 +937,7 @@ fn add_preview3_read_directory(
             preview3_filesystem_error_index(@wasi.native_last_errno_to_wasi()),
           )
         Some(native_entries) => {
-          for entry in native_entries {
-            let (name, file_type) = entry
+          for (name, file_type) in native_entries {
             entries.push(
               Tuple([preview3_descriptor_type(file_type), String(name)]),
             )

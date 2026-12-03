@@ -55,3 +55,12 @@ test "transport-owned headers cannot be installed through fields" {
     )
   }
 }
+
+///|
+test "field names use the full ASCII token alphabet and consume the entire name" {
+  let fields = @wasi_http.HttpFields::from_list().unwrap()
+  assert_eq(fields.append("Az09!#$%&'*+-.^_`|~", b""), Ok(()))
+  for name in ["", "valid\n", "a:b", "X-名"] {
+    assert_eq(fields.append(name, b""), Err(InvalidSyntax))
+  }
+}

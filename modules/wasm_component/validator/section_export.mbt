@@ -226,8 +226,7 @@ fn validate_component_section_export(
           }
           match entry.exported_types {
             Some(map) =>
-              for kv in map.iter() {
-                let (_name, info) = kv
+              for (_name, info) in map.iter() {
                 match info {
                   Existing(t) =>
                     if seen.get(t) is None {
@@ -241,8 +240,7 @@ fn validate_component_section_export(
           }
           match entry.type_signatures {
             Some(map) =>
-              for kv in map.iter() {
-                let (_name, sig) = kv
+              for (_name, sig) in map.iter() {
                 match typeidx_of_typesig(sig, type_table, resource_ids) {
                   Some(t) =>
                     if seen.get(t) is None {
@@ -255,8 +253,7 @@ fn validate_component_section_export(
             None => ()
           }
           let inst_named : Map[Int32, Int32] = Map([])
-          for kv in named_types.iter() {
-            let (k, v) = kv
+          for (k, v) in named_types.iter() {
             inst_named.set(k, v)
           }
           for t in exported_type_idxs {
@@ -285,8 +282,7 @@ fn validate_component_section_export(
           // Validate exported functions use only named types (either named
           // in the parent interface or exported by this instance).
           let named_sigs : Array[TypeSig] = []
-          for kv in inst_named.iter() {
-            let (k, _v) = kv
+          for (k, _v) in inst_named.iter() {
             let sig = type_sig_of_typeidx(
               k,
               type_table,
@@ -299,8 +295,7 @@ fn validate_component_section_export(
           }
           match entry.type_signatures {
             Some(map) =>
-              for kv in map.iter() {
-                let (_name, sig) = kv
+              for (_name, sig) in map.iter() {
                 if sig != Other && !typesig_contains(sig, named_sigs) {
                   named_sigs.push(sig)
                 }
@@ -334,8 +329,7 @@ fn validate_component_section_export(
             match entry.function_signatures {
               Some(map) => {
                 validated_by_sig = true
-                for kv in map.iter() {
-                  let (_name, sig) = kv
+                for (_name, sig) in map.iter() {
                   if !funcsig_valid_in_interface(sig, named_sigs) {
                     raise SectionParseError(
                       11, "instance not valid to be used as export",
@@ -350,8 +344,7 @@ fn validate_component_section_export(
             let mut needs_funcs = false
             match entry.signature {
               Some(s) =>
-                for kv in s.exports.iter() {
-                  let (_n, sort) = kv
+                for (_n, sort) in s.exports.iter() {
                   if sort is Func {
                     needs_funcs = true
                     break

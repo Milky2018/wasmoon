@@ -385,8 +385,7 @@ pub fn CFG::analyze_loops(self : CFG) -> (Dominance, Array[Loop]) {
   let back_edges = self.back_edges_with_dominance(dominance)
   // Preserve back-edge discovery order in the public loop array.
   let grouped : Map[Int32, Array[(Int32, Int32)]] = Map([])
-  for edge in back_edges {
-    let (_, header) = edge
+  for (_, header) as edge in back_edges {
     match grouped.get(header) {
       Some(edges) => edges.push(edge)
       None => grouped.set(header, [edge])
@@ -412,8 +411,7 @@ fn CFG::find_loop_body(
   let body : Map[Int32, Bool] = Map([])
   body.set(header, true)
   let worklist : Array[Int32] = []
-  for edge in back_edges {
-    let (source, _) = edge
+  for (source, _) in back_edges {
     if source != header {
       worklist.push(source)
       body.set(source, true)

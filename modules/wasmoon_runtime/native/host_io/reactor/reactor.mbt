@@ -201,8 +201,7 @@ pub fn NativeReactor::close(self : NativeReactor) -> Unit {
     return
   }
   self.closed.val = true
-  for entry in self.registrations.to_array() {
-    let (token, record) = entry
+  for (token, record) in self.registrations.to_array() {
     NativeRegistration(self, token, record).cancel()
   }
   c_reactor_close(self.raw)

@@ -28,8 +28,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
   let tasks : Array[Int64] = [root]
   let owned : Map[Int64, Bool] = Map([(root, true)])
   let children : Map[Int64, Array[Int64]] = Map([])
-  for entry in async_state.tasks.entries_task_caller() {
-    let (child, parent) = entry
+  for (child, parent) in async_state.tasks.entries_task_caller() {
     match children.get(parent) {
       Some(ids) => ids.push(child)
       None => children.set(parent, [child])
@@ -100,8 +99,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
   // Another invocation may still own the same admission slot.
   for key, _ in slots {
     let mut occupied = false
-    for entry in async_state.tasks.entries_subtasks() {
-      let (_, subtask) = entry
+    for (_, subtask) in async_state.tasks.entries_subtasks() {
       if !subtask.detached &&
         subtask.bp_key == key &&
         subtask.phase[0] == Started {
@@ -113,8 +111,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
     }
     async_state.inflight_by_instance.set(key, if occupied { 1 } else { 0 })
   }
-  for handle in handles {
-    let (owner, id) = handle
+  for (owner, id) in handles {
     free_shared_handle(async_state, owner, id)
   }
 }

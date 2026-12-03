@@ -179,8 +179,7 @@ fn bundle_test_range(
 ) -> LiveRange {
   let range = LiveRange::LiveRange(id, { id, class, })
   range.add_range(ProgramRange(ProgramPoint(0, start), ProgramPoint(0, end)))
-  for entry in fixed_uses {
-    let (kind, reg) = entry
+  for (kind, reg) in fixed_uses {
     range.add_use(UsePosition(ProgramPoint(0, start), kind, FixedReg(reg)))
   }
   range

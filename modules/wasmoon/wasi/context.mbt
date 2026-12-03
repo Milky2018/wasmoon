@@ -407,11 +407,7 @@ fn WasiContext::get_file_with_base_rights(
 ) -> Result[OpenFile, Errno] {
   match self.open_files.get(fd) {
     None => Err(Badf)
-    Some(file) =>
-      match file.require_base_rights(required) {
-        Ok(_) => Ok(file)
-        Err(errno) => Err(errno)
-      }
+    Some(file) => file.require_base_rights(required).map(_ => file)
   }
 }
 

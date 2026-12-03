@@ -301,22 +301,18 @@ fn try_compile_jit(
   formbt : Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   wast_jit_attempts.val += 1
-  match
-    compile_native_module_context(
-      mod_,
-      instance,
-      store,
-      0, // Keep WAST compilation within the unchanged harness deadlines.
-      fn(compiled_functions) {
-        wast_jit_compiled_modules.val += 1
-        wast_jit_compiled_functions.val += compiled_functions
-      },
-      fn(_error) { false },
-      formbt~,
-    ) {
-    Ok(context) => Ok(context)
-    Err(message) => Err("WAST " + message)
-  }
+  compile_native_module_context(
+    mod_,
+    instance,
+    store,
+    0, // Keep WAST compilation within the unchanged harness deadlines.
+    fn(compiled_functions) {
+      wast_jit_compiled_modules.val += 1
+      wast_jit_compiled_functions.val += compiled_functions
+    },
+    fn(_error) { false },
+    formbt~,
+  ).map_err(message => "WAST " + message)
 }
 
 ///|

@@ -145,8 +145,7 @@ pub fn FrameStorage::place_slots(
   self : FrameStorage,
   layout : FrameLayout,
 ) -> Unit {
-  for placement in self.slots {
-    let (slot, offset) = placement
+  for (slot, offset) in self.slots {
     ignore(layout.place_slot(slot, offset))
   }
 }
@@ -236,8 +235,7 @@ pub fn FrameStorage::verify(
     }
     occupied.push((offset, offset + allocation.stack_slot_size(slot).unwrap()))
   }
-  for saved in self.saved_registers {
-    let (reg, offset) = saved
+  for (reg, offset) in self.saved_registers {
     let size = 8
     if offset < 0 || offset % size != 0 || offset + size > self.local_size {
       raise InvalidSavedRegister(reg~, offset~)
@@ -269,8 +267,7 @@ pub fn FrameStorage::summary(
   if self.emergency_move_offset is Some(offset) {
     output += "  emergency-move 16 bytes at sp+\{offset}\n"
   }
-  for entry in self.slots {
-    let (slot, offset) = entry
+  for (slot, offset) in self.slots {
     output += "  place \{Repr(slot)} at sp+\{offset}\n"
   }
   for saved in self.saved_registers {

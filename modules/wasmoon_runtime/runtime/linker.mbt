@@ -39,8 +39,7 @@ fn Linker::host_module(
   name : String,
 ) -> (ModuleInstance, Int32) raise RuntimeError {
   let modules = self.modules.length()
-  for entry in self.modules {
-    let (module_name, instance) = entry
+  for (module_name, instance) in self.modules {
     if module_name == name {
       return (instance, modules)
     }
@@ -91,8 +90,7 @@ pub fn Linker::register(
 /// This allows a new module to import from any previously registered module
 pub fn Linker::build_imports(self : Linker) -> Imports {
   let imports = Imports::Imports(self.store)
-  for entry in self.modules {
-    let (mod_name, instance) = entry
+  for (mod_name, instance) in self.modules {
     imports.add_instance(mod_name, instance)
   }
   imports
@@ -101,8 +99,7 @@ pub fn Linker::build_imports(self : Linker) -> Imports {
 ///|
 /// Get a registered module instance by name
 pub fn Linker::get_module(self : Linker, name : String) -> ModuleInstance? {
-  for entry in self.modules {
-    let (mod_name, instance) = entry
+  for (mod_name, instance) in self.modules {
     if mod_name == name {
       return Some(instance)
     }

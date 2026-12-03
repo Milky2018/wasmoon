@@ -58,16 +58,6 @@ fn LocatedToken::synthetic(token : Token) -> LocatedToken {
 }
 
 ///|
-/// Extract substring from input without raising errors
-fn extract_substring(s : String, start : Int32, end : Int32) -> String {
-  let buf = StringBuilder::StringBuilder()
-  for i in start..<end {
-    buf.write_char(s.code_unit_at(i).unsafe_to_char())
-  }
-  buf.to_string()
-}
-
-///|
 /// WAT Lexer
 priv struct Lexer {
   input : String
@@ -284,50 +274,43 @@ fn Lexer::skip_annotation(self : Lexer) -> Unit raise WatError {
 
 ///|
 fn is_idchar(c : Char) -> Bool {
-  (c >= 'a' && c <= 'z') ||
-  (c >= 'A' && c <= 'Z') ||
-  (c >= '0' && c <= '9') ||
-  c == '!' ||
-  c == '#' ||
-  c == '$' ||
-  c == '%' ||
-  c == '&' ||
-  c == '\'' ||
-  c == '*' ||
-  c == '+' ||
-  c == '-' ||
-  c == '.' ||
-  c == '/' ||
-  c == ':' ||
-  c == '<' ||
-  c == '=' ||
-  c == '>' ||
-  c == '?' ||
-  c == '@' ||
-  c == '\\' ||
-  c == '^' ||
-  c == '_' ||
-  c == '`' ||
-  c == '|' ||
-  c == '~'
+  c
+  is ('a'..<='z'
+  | 'A'..<='Z'
+  | '0'..<='9'
+  | '!'
+  | '#'
+  | '$'
+  | '%'
+  | '&'
+  | '\''
+  | '*'
+  | '+'
+  | '-'
+  | '.'
+  | '/'
+  | ':'
+  | '<'
+  | '='
+  | '>'
+  | '?'
+  | '@'
+  | '\\'
+  | '^'
+  | '_'
+  | '`'
+  | '|'
+  | '~')
 }
 
 ///|
 fn Lexer::read_id_or_keyword(self : Lexer) -> String {
-  let buf = StringBuilder::StringBuilder()
-  while !self.is_eof() {
-    match self.peek_char() {
-      Some(c) =>
-        if is_idchar(c) {
-          buf.write_char(c)
-          self.advance_pos()
-        } else {
-          break
-        }
-      None => break
-    }
+  let start = self.pos
+  while self.peek_char() is Some(c) && is_idchar(c) {
+    self.pos += 1
   }
-  buf.to_string()
+  self.column += self.pos - start
+  self.input[start:self.pos].to_owned()
 }
 
 ///|
@@ -489,15 +472,9 @@ fn is_hex_digit(c : Char) -> Bool {
 
 ///|
 fn parse_hex_codepoint(s : String) -> Int32? {
-  let valid = try literal_digits(s, 0, 16) == s.length() catch {
-    _ => false
-  }
-  if !valid {
-    return None
-  }
+  guard s =~ (re"^" + HEX_DIGITS + re"$") else { return None }
   let mut value = 0
-  for i in 0..<s.length() {
-    let c = s.code_unit_at(i).unsafe_to_char()
+  for c in s {
     if c == '_' {
       continue
     }
@@ -547,44 +524,6 @@ fn hex_digit_value(c : Char) -> Int32? {
 }
 
 ///|
-/// Check if the next characters are "nan" or "inf" (special float literals)
-fn Lexer::check_nan_or_inf(self : Lexer) -> Bool {
-  if self.pos + 2 >= self.input.length() {
-    return false
-  }
-  let c1 = self.input.code_unit_at(self.pos).unsafe_to_char()
-  let c2 = self.input.code_unit_at(self.pos + 1).unsafe_to_char()
-  let c3 = self.input.code_unit_at(self.pos + 2).unsafe_to_char()
-  // Check for "inf" - always treat as number
-  if c1 == 'i' && c2 == 'n' && c3 == 'f' {
-    return true
-  }
-  // Check for "nan"
-  if c1 == 'n' && c2 == 'a' && c3 == 'n' {
-    // Check if followed by :canonical or :arithmetic - those should be keywords
-    if self.pos + 13 <= self.input.length() {
-      let rest13 = extract_substring(self.input, self.pos, self.pos + 13)
-      if rest13 == "nan:canonical" {
-        return false // Let it be parsed as a keyword
-      }
-    }
-    if self.pos + 14 <= self.input.length() {
-      let rest14 = extract_substring(self.input, self.pos, self.pos + 14)
-      if rest14 == "nan:arithmetic" {
-        return false // Let it be parsed as a keyword
-      }
-    }
-    return true
-  }
-  false
-}
-
-///|
-fn Lexer::read_number(self : Lexer) -> String {
-  self.read_id_or_keyword()
-}
-
-///|
 fn Lexer::next_token(self : Lexer) -> LocatedToken raise WatError {
   self.skip_whitespace()
   // Save token start position
@@ -617,46 +556,29 @@ fn Lexer::next_token(self : Lexer) -> LocatedToken raise WatError {
     }
     Some('$') => {
       self.advance_pos()
-      // Check for string identifier like $"foo"
-      if self.peek_char() == Some('"') {
-        let name = self.read_id_string()
-        if name.is_empty() {
-          raise ParseError("Empty identifier", self.current_loc())
-        }
-        Id(name)
+      let name = if self.peek_char() == Some('"') {
+        self.read_id_string()
       } else {
-        let name = self.read_id_or_keyword()
-        if name.is_empty() {
-          raise ParseError("Empty identifier", self.current_loc())
-        }
-        Id(name)
+        self.read_id_or_keyword()
       }
+      guard !name.is_empty() else {
+        raise ParseError("Empty identifier", self.current_loc())
+      }
+      Id(name)
     }
     Some('"') => {
       let s = self.read_string()
       String_(s)
     }
-    Some(c) =>
-      if (c >= '0' && c <= '9') || c == '-' || c == '+' {
-        let num = self.read_number()
-        Number(num)
-      } else if c == 'n' || c == 'i' {
-        // Check for nan or inf (special float literals)
-        if self.check_nan_or_inf() {
-          let num = self.read_number()
-          Number(num)
-        } else if is_idchar(c) {
-          let kw = self.read_id_or_keyword()
-          Keyword(kw)
-        } else {
-          raise UnexpectedToken(String::make(1, c), self.current_loc())
-        }
-      } else if is_idchar(c) {
-        let kw = self.read_id_or_keyword()
-        Keyword(kw)
-      } else {
-        raise UnexpectedToken(String::make(1, c), self.current_loc())
+    Some(c) if is_idchar(c) => {
+      let atom = self.read_id_or_keyword()
+      lexmatch atom with longest {
+        (re"^nan:(canonical|arithmetic)", after=_) => Keyword(atom)
+        (re"^([0-9+\-]|inf|nan)", after=_) => Number(atom)
+        _ => Keyword(atom)
       }
+    }
+    Some(c) => raise UnexpectedToken(String::make(1, c), self.current_loc())
     None => Eof
   }
   match token {
@@ -668,9 +590,10 @@ fn Lexer::next_token(self : Lexer) -> LocatedToken raise WatError {
         _ => ()
       }
   }
-  // Extract raw text
-  let end_pos = self.pos
-  let raw = extract_substring(self.input, start_pos, end_pos)
+  let raw = match token {
+    Number(text) | Keyword(text) => text
+    _ => self.input[start_pos:self.pos].to_owned()
+  }
   {
     token,
     span: {

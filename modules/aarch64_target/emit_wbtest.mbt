@@ -1344,8 +1344,7 @@ test "AArch64 LSE atomic add encodes each access width and retains its trap offs
     (W32, 0xb8),
     (W64, 0xf8),
   ]
-  for form in forms {
-    let (width, opcode) = form
+  for (width, opcode) in forms {
     let buffer = CodeBuffer::new(lse_atomic_add=true)
     let offset = emit_atomic_rmw(buffer, width, Add, address, value, result)
     inspect(offset, content="0")

@@ -535,8 +535,7 @@ fn check_core_module_against_type(
     }
   }
   // Module type exports must all exist in the actual module.
-  for entry in spec.exports {
-    let (name, expected) = entry
+  for (name, expected) in spec.exports {
     match module_export_type(actual, name) {
       None => raise ImportTypeMismatch("module export `\{name}` not defined")
       Some(actual_ty) =>

@@ -316,8 +316,7 @@ fn cleanup_closed_stream(table : StreamTable, stream_id : Int32) -> Unit {
     state.writable_dropped else {
     return
   }
-  for entry in table.endpoints {
-    let (_, endpoint) = entry
+  for (_, endpoint) in table.endpoints {
     if endpoint.stream_id == stream_id {
       return
     }
@@ -333,8 +332,7 @@ fn cleanup_closed_future(async_state : AsyncState, future_id : Int32) -> Unit {
     state.writable_dropped else {
     return
   }
-  for entry in async_state.future_endpoints {
-    let (_, endpoint) = entry
+  for (_, endpoint) in async_state.future_endpoints {
     if endpoint.future_id == future_id {
       return
     }
@@ -664,8 +662,7 @@ fn find_stream_endpoint_key_by_local(
   local_handle : Int32,
   want_readable : Bool,
 ) -> Int64? {
-  for kv in async_state.stream_table.endpoints.iter() {
-    let (k, ep) = kv
+  for (k, ep) in async_state.stream_table.endpoints.iter() {
     if key_local(k) == local_handle && ep.is_readable == want_readable {
       return Some(k)
     }
@@ -679,8 +676,7 @@ fn find_future_endpoint_key_by_local(
   local_handle : Int32,
   want_readable : Bool,
 ) -> Int64? {
-  for kv in async_state.future_endpoints.iter() {
-    let (k, ep) = kv
+  for (k, ep) in async_state.future_endpoints.iter() {
     if key_local(k) == local_handle && ep.is_readable == want_readable {
       return Some(k)
     }
@@ -1503,8 +1499,7 @@ fn instance_has_sync_wait(
   async_state : AsyncState,
   instance_id : Int32,
 ) -> Bool {
-  for entry in async_state.sync_waitable_users {
-    let (_, task_id) = entry
+  for (_, task_id) in async_state.sync_waitable_users {
     if async_state.tasks.read_task_instance(task_id) == Some(instance_id) {
       return true
     }
@@ -1518,8 +1513,7 @@ fn sync_waitables_for_task(
   task_id : Int64,
 ) -> Array[Int64] {
   let keys : Array[Int64] = []
-  for entry in async_state.sync_waitable_users {
-    let (key, owner) = entry
+  for (key, owner) in async_state.sync_waitable_users {
     if owner == task_id {
       keys.push(key)
     }
@@ -1552,8 +1546,7 @@ fn ensure_task_thread(
 fn drop_task_thread(async_state : AsyncState, task_id : Int64) -> Unit {
   if async_state.tasks.read_task_thread(task_id) is Some(m) {
     async_state.tasks.clear_task_thread(task_id)
-    for entry in m {
-      let (owner_component_id, th) = entry
+    for (owner_component_id, th) in m {
       free_shared_handle(async_state, owner_component_id, th)
     }
   }

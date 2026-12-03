@@ -2750,8 +2750,7 @@ fn emit_function_outputs(
     }
     index += 1
   }
-  for result in area_results {
-    let (output_instruction, ty, offset) = result
+  for (output_instruction, ty, offset) in area_results {
     let value = match value_home(function, allocation, output_instruction, 1) {
       Register(value) => value
       Stack(slot) => {

@@ -148,8 +148,7 @@ fn wake_ready_waiting_threads(
 ) -> Unit {
   let root_task_id = async_state.tasks.resolve(root_task_id)
   let to_wake : Array[Int32] = []
-  for kv in async_state.threads.iter() {
-    let (_k, t) = kv
+  for (_k, t) in async_state.threads.iter() {
     if t.owner_component_id != owner_component_id ||
       t.parent_task_id != root_task_id {
       continue

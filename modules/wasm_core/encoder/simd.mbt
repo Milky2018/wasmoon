@@ -1,8 +1,7 @@
 ///|
 let simd_opcode_by_instruction : Map[@types.Instruction, Int32] = {
   let table : Map[@types.Instruction, Int32] = Map([])
-  for pair in @types.simd_plain_opcodes() {
-    let (opcode, instruction) = pair
+  for (opcode, instruction) in @types.simd_plain_opcodes() {
     table.set(instruction, opcode)
   }
   table

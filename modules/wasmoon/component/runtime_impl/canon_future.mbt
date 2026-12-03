@@ -365,8 +365,7 @@ fn progress_host_future_sources(
   store : @runtime.Store,
 ) -> Bool raise ComponentRuntimeError {
   let mut progressed = false
-  for item in async_state.host_future_values.iter() {
-    let (future_id, source) = item
+  for (future_id, source) in async_state.host_future_values.iter() {
     guard async_state.futures.get(future_id) is Some(state) &&
       state.pending_read is Some(read) else {
       continue

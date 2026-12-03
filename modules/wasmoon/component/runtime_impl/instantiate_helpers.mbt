@@ -242,24 +242,19 @@ fn core_imports_from_args(
       CoreInstance(inst) => {
         // `with "mod" (instance ...)` supplies a whole namespace for core imports.
         let mod_name = arg.name
-        for kv in inst.funcs.iter() {
-          let (field, f) = kv
+        for (field, f) in inst.funcs.iter() {
           imports.add_func(mod_name, field, f.instance.func_addrs[f.func_idx])
         }
-        for kv in inst.tables.iter() {
-          let (field, t) = kv
+        for (field, t) in inst.tables.iter() {
           imports.add_table(mod_name, field, t)
         }
-        for kv in inst.memories.iter() {
-          let (field, m) = kv
+        for (field, m) in inst.memories.iter() {
           imports.add_memory(mod_name, field, m)
         }
-        for kv in inst.globals.iter() {
-          let (field, g) = kv
+        for (field, g) in inst.globals.iter() {
           imports.add_global(mod_name, field, g)
         }
-        for kv in inst.tags.iter() {
-          let (field, t) = kv
+        for (field, t) in inst.tags.iter() {
           imports.add_tag(mod_name, field, t)
         }
       }
@@ -297,8 +292,7 @@ fn core_args_may_suspend(
   for arg in args {
     match resolve_sortidx(arg.sortidx, state) {
       CoreInstance(instance) =>
-        for entry in instance.funcs.iter() {
-          let (_, func) = entry
+        for (_, func) in instance.funcs.iter() {
           if func.may_suspend {
             return true
           }
@@ -319,8 +313,7 @@ fn core_args_native_eligible(
   for arg in args {
     match resolve_sortidx(arg.sortidx, state) {
       CoreInstance(instance) =>
-        for entry in instance.funcs.iter() {
-          let (_, func) = entry
+        for (_, func) in instance.funcs.iter() {
           if !func.native_eligible {
             return false
           }

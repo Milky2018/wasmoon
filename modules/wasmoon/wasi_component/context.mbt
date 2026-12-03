@@ -404,8 +404,7 @@ fn WasiComponentCtx::close_resources(self : WasiComponentCtx) -> Unit {
     Some(reactor) => reactor.close()
     None => ()
   }
-  for entry in self.resources.to_array() {
-    let (rep, _resource) = entry
+  for (rep, _resource) in self.resources.to_array() {
     self.drop_resource(rep)
   }
   for preopen in self.preopens {

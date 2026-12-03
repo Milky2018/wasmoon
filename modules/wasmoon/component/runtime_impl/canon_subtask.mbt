@@ -191,8 +191,7 @@ fn instantiate_canon_subtask_drop(
 
         // Remove from pending queues if it was still STARTING.
         let inst_ids : Array[Int32] = []
-        for kv in async_state.pending_by_instance.iter() {
-          let (inst_id, _q) = kv
+        for (inst_id, _q) in async_state.pending_by_instance.iter() {
           inst_ids.push(inst_id)
         }
         for inst_id in inst_ids {

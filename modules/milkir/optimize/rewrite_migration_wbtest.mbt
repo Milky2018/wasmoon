@@ -426,8 +426,7 @@ test "migration float folds preserve NaN payloads signed zero and ties to even" 
     (Nearest, 0x3ff8000000000000UL, 0x4000000000000000UL),
     (Nearest, 0x4004000000000000UL, 0x4000000000000000UL),
   ]
-  for item in cases {
-    let (op, input, expected) = item
+  for (op, input, expected) in cases {
     let f = @milkir.FunctionBuilder::FunctionBuilder("float_fold")
     let a = f.emit_inst(F64, Scalar(FloatConst64(input)), [])
     let result = f.emit_inst(F64, Scalar(FloatUnary(op)), [a])

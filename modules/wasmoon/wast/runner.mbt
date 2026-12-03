@@ -197,8 +197,7 @@ pub fn run_wast_commands(
     run_threaded_wast(ctx, script, result, show_success)
     return result
   }
-  for item in script.commands {
-    let (cmd, line) = item
+  for (cmd, line) in script.commands {
     run_wast_command(ctx, cmd, line, result, show_success)
   }
   result

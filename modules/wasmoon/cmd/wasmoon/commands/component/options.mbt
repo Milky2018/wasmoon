@@ -1,2 +1,2 @@
 ///|
-using @options {parse_env_var, parse_dir_mapping}
+using @options {split_assignment, parse_dir_mapping}

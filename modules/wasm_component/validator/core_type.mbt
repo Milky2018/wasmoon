@@ -381,25 +381,12 @@ fn validate_name_attributes(
           )
         }
         has_version = true
-        let mut at = -1
-        for i in 0..<name.length() {
-          if name[i].to_int() == 0x40 {
-            at = i
-          }
+        guard name.rev_find(b"@") is Some(at) else {
+          raise SectionParseError(section, "invalid version suffix")
         }
-        let merged : Array[Byte] = []
-        if at >= 0 {
-          for i in (at + 1)..<name.length() {
-            merged.push(name[i])
-          }
-        }
-        for byte in version {
-          merged.push(byte)
-        }
-        let full_version = Bytes::from_array(merged)
-        if at < 0 ||
-          !is_canonversion_range(name, at + 1, name.length()) ||
-          !is_semver_range(full_version, 0, full_version.length()) {
+        let base = name[at + 1:]
+        if !(base =~ (reb"^" + CANON_VERSION + reb"$")) ||
+          !((base.to_owned() + version) =~ (reb"^" + SEMVER + reb"$")) {
           raise SectionParseError(section, "invalid version suffix")
         }
       }
@@ -447,38 +434,10 @@ fn ascii_lower_key(s : String) -> String {
 
 ///|
 fn wit_name_conflict_base(name : String) -> String {
-  fn parse_resource_prefix(name : String, prefix_len : Int32) -> String {
-    let buf = StringBuilder::StringBuilder()
-    let mut i = 0
-    let mut saw_dot = false
-    let mut after_dot = false
-    for c in name {
-      if i < prefix_len {
-        i += 1
-        continue
-      }
-      if c == '.' {
-        saw_dot = true
-        after_dot = true
-        continue
-      }
-      if after_dot {
-        buf.write_char(c)
-      }
-    }
-    if saw_dot {
-      buf.to_string()
-    } else {
-      name
-    }
-  }
-
-  if name.has_prefix("[method]") {
-    parse_resource_prefix(name, 8)
-  } else if name.has_prefix("[static]") {
-    parse_resource_prefix(name, 8)
-  } else {
-    name
+  lexmatch name {
+    (re"^\[(method|static)\][^.]*\.", after=suffix) =>
+      suffix.replace_all(old=".", new="").to_owned()
+    _ => name
   }
 }
 
@@ -533,55 +492,18 @@ priv struct BracketResourceName {
 
 ///|
 fn parse_bracket_resource_name(name : String) -> BracketResourceName? {
-  if !name.has_prefix("[") {
-    return None
+  let (kind, suffix) = lexmatch name {
+    (re"^\[constructor\]", after=resource) =>
+      return Some({ kind: Constructor, resource: resource.to_owned(), })
+    (re"^\[method\]", after=suffix) => (Method, suffix)
+    (re"^\[static\]", after=suffix) => (Static, suffix)
+    _ => return None
   }
-  let prefix = StringBuilder::StringBuilder()
-  let suffix = StringBuilder::StringBuilder()
-  let mut in_prefix = true
-  let mut saw_close = false
-  let mut i = 0
-  for c in name {
-    if i == 0 {
-      i += 1
-      continue
-    }
-    if in_prefix {
-      if c == ']' {
-        in_prefix = false
-        saw_close = true
-      } else {
-        prefix.write_char(c)
-      }
-    } else {
-      suffix.write_char(c)
-    }
-    i += 1
+  let resource = match suffix.split_once(".") {
+    Some((resource, _)) => resource
+    None => suffix
   }
-  if !saw_close {
-    return None
-  }
-  let p = prefix.to_string()
-  let s = suffix.to_string()
-  if p == "constructor" {
-    return Some({ kind: Constructor, resource: s, })
-  }
-  if p == "method" || p == "static" {
-    let res = StringBuilder::StringBuilder()
-    let mut after_dot = false
-    for c in s {
-      if c == '.' && !after_dot {
-        after_dot = true
-        continue
-      }
-      if !after_dot {
-        res.write_char(c)
-      }
-    }
-    let kind = if p == "method" { Method } else { Static }
-    return Some({ kind, resource: res.to_string(), })
-  }
-  None
+  Some({ kind, resource: resource.to_owned(), })
 }
 
 ///|
@@ -1585,8 +1507,7 @@ fn check_instance_subtype(
   expected : InstanceSig,
 ) -> Unit raise ComponentValidationError {
   if actual is Some(sig) {
-    for kv in expected.exports.iter() {
-      let (name, expected_sort) = kv
+    for (name, expected_sort) in expected.exports.iter() {
       match sig.exports.get(name) {
         Some(actual_sort) =>
           if actual_sort != expected_sort {
@@ -1614,8 +1535,7 @@ fn check_core_module_subtype(
   expected : Map[String, Int32],
 ) -> Unit raise ComponentValidationError {
   if actual is Some(map) {
-    for kv in expected.iter() {
-      let (name, expected_kind) = kv
+    for (name, expected_kind) in expected.iter() {
       match map.get(name) {
         Some(actual_kind) =>
           if actual_kind != expected_kind {

@@ -188,8 +188,7 @@ fn format_interface_item(
       sb.write_string("record ")
       sb.write_string(r.name)
       sb.write_string(" {\n")
-      for field in r.fields {
-        let (n, t) = field
+      for (n, t) in r.fields {
         sb.write_string(child_indent)
         sb.write_string(n)
         sb.write_string(": ")

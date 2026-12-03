@@ -35,8 +35,7 @@ fn finish_task_children(
     )
     return Progressed
   }
-  for entry in async_state.threads {
-    let (_, thread) = entry
+  for (_, thread) in async_state.threads {
     if thread.parent_task_id == task_id && thread.phase[0] != Completed {
       return Blocked
     }
@@ -47,8 +46,7 @@ fn finish_task_children(
 ///|
 fn discard_task_children(async_state : AsyncState, task_id : Int64) -> Unit {
   let children : Array[(Int64, Int64)] = []
-  for entry in async_state.threads {
-    let (key, thread) = entry
+  for (key, thread) in async_state.threads {
     if thread.parent_task_id == task_id {
       if thread.continuation[0] is Some(continuation) {
         thread.continuation[0] = None
@@ -59,8 +57,7 @@ fn discard_task_children(async_state : AsyncState, task_id : Int64) -> Unit {
   }
   async_state.tasks.clear_thread_runnable(task_id)
   async_state.tasks.clear_main_thread_scheduled(task_id)
-  for entry in children {
-    let (key, child) = entry
+  for (key, child) in children {
     async_state.threads.remove(key)
     cleanup_thread_task(async_state, child)
   }

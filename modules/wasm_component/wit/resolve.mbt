@@ -76,8 +76,7 @@ pub fn resolve_package(
       key, pkg, pkgs, iface_type_exports, iface_deps, resolved_worlds,
     )
     resolved_pkgs.set(key, pkg_out)
-    for pair in worlds_out {
-      let (wk, wv) = pair
+    for (wk, wv) in worlds_out {
       resolved_worlds.set(wk, wv)
     }
   }
@@ -237,8 +236,7 @@ fn topo_sort_packages(
   pkgs : Map[String, Package],
 ) -> Array[String] raise WitError {
   let keys : Array[String] = []
-  for kv in pkgs {
-    let (k, _) = kv
+  for (k, _) in pkgs {
     keys.push(k)
   }
   keys.sort()
@@ -277,8 +275,7 @@ fn collect_package_deps(pkg_key : String, pkg : Package) -> Array[String] {
     }
   }
   let out : Array[String] = []
-  for kv in set {
-    let (k, _) = kv
+  for (k, _) in set {
     out.push(k)
   }
   out.sort()
@@ -397,8 +394,7 @@ fn resolve_one_package(
 
   // Topo-sort interfaces based on local `use` edges.
   let iface_names : Array[String] = []
-  for kv in ifaces {
-    let (n, _) = kv
+  for (n, _) in ifaces {
     iface_names.push(n)
   }
   iface_names.sort()
@@ -443,8 +439,7 @@ fn resolve_one_package(
 
   // Topo-sort worlds based on local `include` edges.
   let world_names : Array[String] = []
-  for kv in worlds {
-    let (n, _) = kv
+  for (n, _) in worlds {
     world_names.push(n)
   }
   world_names.sort()
@@ -771,8 +766,7 @@ fn check_type_cycles(
     }
   }
   let edges : Map[String, Array[String]] = Map([])
-  for kv in locals {
-    let (n, _) = kv
+  for (n, _) in locals {
     edges.set(n, [])
   }
   for item in items {
@@ -832,8 +826,7 @@ fn type_deps_in_expr(locals : Map[String, Bool], t : TypeExpr) -> Array[String] 
 ///|
 fn map_keys(m : Map[String, Bool]) -> Array[String] {
   let out : Array[String] = []
-  for kv in m {
-    let (k, _) = kv
+  for (k, _) in m {
     out.push(k)
   }
   out.sort()
@@ -888,8 +881,7 @@ fn resolve_world_in_package(
       Use(u) => {
         let r = use_path_to_iface_ref(pkg_key, u.path)
         let exports = get_iface_type_exports(r, pkgs, iface_type_exports)
-        for pair in u.names {
-          let (n, _) = pair
+        for (n, _) in u.names {
           if exports.get(n) is None {
             raise Error("unknown name `" + n + "` in use " + u.path.raw)
           }
@@ -902,8 +894,7 @@ fn resolve_world_in_package(
             Use(u) => {
               let r = use_path_to_iface_ref(pkg_key, u.path)
               let exports = get_iface_type_exports(r, pkgs, iface_type_exports)
-              for pair in u.names {
-                let (n, _) = pair
+              for (n, _) in u.names {
                 if exports.get(n) is None {
                   raise Error("unknown name `" + n + "` in use " + u.path.raw)
                 }
@@ -941,8 +932,7 @@ fn resolve_world_in_package(
     }
   }
   let closure = compute_iface_closure(required, iface_deps)
-  for kv in closure {
-    let (k, r) = kv
+  for (k, r) in closure {
     if existing_imports.get(k) is None && existing_exports.get(k) is None {
       existing_imports.set(k, r)
     }
@@ -1014,13 +1004,11 @@ fn apply_include_renames(
   renames : Array[(String, String)],
 ) -> Array[WorldItem] raise WitError {
   let map : Map[String, String] = Map([])
-  for pair in renames {
-    let (from, to) = pair
+  for (from, to) in renames {
     map.set(from, to)
   }
   // Ensure all renames match a renamable item.
-  for pair in renames {
-    let (from, _) = pair
+  for (from, _) in renames {
     let mut found = false
     for wi in items {
       match wi {
@@ -1152,8 +1140,7 @@ fn compute_iface_closure(
     state.set(k, 2)
   }
 
-  for kv in roots {
-    let (k, r) = kv
+  for (k, r) in roots {
     dfs(k, r)
   }
   out
@@ -1165,8 +1152,7 @@ fn topo_sort_ifaces(
   iface_deps : Map[String, Array[IfaceRef]],
 ) -> Array[IfaceRef] raise WitError {
   let keys : Array[String] = []
-  for kv in ifaces {
-    let (k, _) = kv
+  for (k, _) in ifaces {
     keys.push(k)
   }
   keys.sort()

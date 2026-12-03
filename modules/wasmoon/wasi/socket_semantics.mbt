@@ -106,8 +106,7 @@ fn socket_receive(
     return Err(native_last_errno_to_wasi())
   }
   let mut offset = 0
-  for entry in entries {
-    let (start, size) = entry
+  for (start, size) in entries {
     let copied = @cmp.minimum(size, received - offset)
     for i in 0..<copied {
       mem.write_byte(start + i, buffer[offset + i])

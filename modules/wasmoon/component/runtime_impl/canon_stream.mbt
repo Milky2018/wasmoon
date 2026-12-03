@@ -136,8 +136,7 @@ fn progress_host_stream_sources(
 ) -> Bool raise ComponentRuntimeError {
   let table = async_state.stream_table
   let mut progressed = false
-  for item in table.host_values.iter() {
-    let (stream_id, source) = item
+  for (stream_id, source) in table.host_values.iter() {
     guard table.streams.get(stream_id) is Some(state) &&
       state.pending_read is Some(read) &&
       !read.event_enqueued else {

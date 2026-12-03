@@ -9,8 +9,7 @@ test "native lowering preserves every sequentially consistent atomic operation" 
     (I64, 32),
     (I64, 64),
   ]
-  for pair in shapes {
-    let (ty, bits) = pair
+  for (ty, bits) in shapes {
     let builder = @milkir.FunctionBuilder("atomic_accesses")
     let pointer = builder.add_param(Ptr)
     let value = builder.add_param(ty)

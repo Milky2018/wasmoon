@@ -538,8 +538,7 @@ pub fn fd_prestat_get(
     return Errno::Badf.to_i32()
   }
   // Find preopen for this fd
-  for preopen in ctx.preopens {
-    let (preopen_fd, _, guest_path) = preopen
+  for (preopen_fd, _, guest_path) in ctx.preopens {
     if preopen_fd.to_int() == fd && ctx.open_files.contains(fd) {
       let name = match string_to_cstring(guest_path) {
         Some(name) => name
@@ -575,8 +574,7 @@ pub fn fd_prestat_dir_name(
     return Errno::Badf.to_i32()
   }
   // Find preopen for this fd
-  for preopen in ctx.preopens {
-    let (preopen_fd, _, guest_path) = preopen
+  for (preopen_fd, _, guest_path) in ctx.preopens {
     if preopen_fd.to_int() == fd && ctx.open_files.contains(fd) {
       let name = match string_to_cstring(guest_path) {
         Some(name) => name
@@ -1222,8 +1220,7 @@ pub fn fd_fdstat_get(
     )
   } else {
     // Check preopen directories first: wasmtime reports a special base/inheriting set.
-    for preopen in ctx.preopens {
-      let (preopen_fd, _, _) = preopen
+    for (preopen_fd, _, _) in ctx.preopens {
       if preopen_fd.to_int() == fd && ctx.open_files.contains(fd) {
         let file = ctx.open_files.get(fd).unwrap()
         return {
@@ -1514,8 +1511,7 @@ fn readdir_impl(
     mem.write_i32(bufused_ptr, offset)
     return Errno::Success.to_i32()
   }
-  for entry in dir_entries {
-    let (name, file_type) = entry
+  for (name, file_type) in dir_entries {
     // Skip entries before cookie
     if entry_idx < effective_cookie {
       entry_idx = entry_idx + 1L
@@ -1659,7 +1655,7 @@ fn with_capability_parent(
 ///|
 /// Return the native fd for file-only operations (preview1 `get_file_fd`-like).
 ///
-/// Returns `None` for stdio, directories, sockets, and invalid fds.
+/// Returns `Badf` for stdio, directories, sockets, and invalid fds.
 fn regular_file_native_fd_with_rights(
   ctx : WasiContext,
   fd : Int32,
@@ -1671,10 +1667,7 @@ fn regular_file_native_fd_with_rights(
   match ctx.get_file(fd) {
     Some(file) =>
       if file.file_type is RegularFile {
-        match file.require_base_rights(required) {
-          Ok(_) => Ok(file.native_fd)
-          Err(errno) => Err(errno)
-        }
+        file.require_base_rights(required).map(_ => file.native_fd)
       } else {
         Err(Badf)
       }
@@ -1685,7 +1678,7 @@ fn regular_file_native_fd_with_rights(
 ///|
 /// Return the native fd for non-stdio descriptor operations (preview1 `get_fd`-like).
 ///
-/// Returns `None` for stdio and invalid fds.
+/// Returns `Badf` for stdio and invalid fds.
 fn non_stdio_descriptor_native_fd_with_rights(
   ctx : WasiContext,
   fd : Int32,
@@ -1695,11 +1688,7 @@ fn non_stdio_descriptor_native_fd_with_rights(
     return Err(Badf)
   }
   match ctx.get_file(fd) {
-    Some(file) =>
-      match file.require_base_rights(required) {
-        Ok(_) => Ok(file.native_fd)
-        Err(errno) => Err(errno)
-      }
+    Some(file) => file.require_base_rights(required).map(_ => file.native_fd)
     None => Err(Badf)
   }
 }
@@ -1719,10 +1708,7 @@ fn directory_with_base_rights(
         Directory => ()
         _ => return Err(Badf)
       }
-      match file.require_base_rights(required) {
-        Ok(_) => Ok(file)
-        Err(errno) => Err(errno)
-      }
+      file.require_base_rights(required).map(_ => file)
     }
     None => Err(Badf)
   }
@@ -1746,10 +1732,7 @@ fn socket_with_base_rights(
         SocketStream | SocketDatagram => ()
         _ => return Err(NotSock)
       }
-      match file.require_base_rights(required) {
-        Ok(_) => Ok(file)
-        Err(errno) => Err(errno)
-      }
+      file.require_base_rights(required).map(_ => file)
     }
     None => Err(Badf)
   }
@@ -1937,8 +1920,7 @@ pub fn fd_filestat_get_impl(
     }
     None => {
       // Check if it's a preopen directory
-      for preopen in ctx.preopens {
-        let (preopen_fd, _, _) = preopen
+      for (preopen_fd, _, _) in ctx.preopens {
         if preopen_fd.to_int() == fd {
           // Return directory stat
           mem.write_i64(buf_ptr, 0L) // dev
@@ -2305,8 +2287,7 @@ fn renumber_preopen_entries(
 ) -> Unit {
   let mut moved : (String, String)? = None
   let new_preopens : Array[(Fd, String, String)] = []
-  for preopen in ctx.preopens {
-    let (pfd, host, guest) = preopen
+  for (pfd, host, guest) as preopen in ctx.preopens {
     let fd = pfd.to_int()
     if fd == from {
       moved = Some((host, guest))
@@ -2574,8 +2555,7 @@ pub fn sock_send_impl(
   }
   let buffer = FixedArray::make(length, b'\x00')
   let mut offset = 0
-  for entry in entries {
-    let (start, size) = entry
+  for (start, size) in entries {
     for i in 0..<size {
       buffer[offset + i] = mem.read_byte(start + i)
     }

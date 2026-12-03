@@ -4,8 +4,7 @@ test "JIT floating lane replacement preserves aliased scalar inputs" {
     V128(b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10"),
     V128(b"\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20"),
   ]
-  for lane in [("f32x4", 4), ("f64x2", 2)] {
-    let (lane_type, lane_count) = lane
+  for (lane_type, lane_count) in [("f32x4", 4), ("f64x2", 2)] {
     for destination in 0..<lane_count {
       for source_lane in 0..<lane_count {
         let source = "(module (func (export \"run\") (param v128 v128) (result v128) " +

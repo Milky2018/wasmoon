@@ -455,7 +455,7 @@ fn component_command_context(
   let parsed_envs = []
   let parsed_dirs = []
   for entry in envs {
-    match parse_env_var(entry) {
+    match split_assignment(entry) {
       Some(pair) => parsed_envs.push(pair)
       None => raise HostCallError("invalid environment entry '\{entry}'")
     }
@@ -476,12 +476,10 @@ fn component_command_context(
     .args([file_path] + args)
     .inherit_stdio()
     .network_policy(network_policy)
-  for pair in parsed_envs {
-    let (name, value) = pair
+  for (name, value) in parsed_envs {
     builder = builder.env(name, value)
   }
-  for pair in parsed_dirs {
-    let (host_path, guest_path) = pair
+  for (host_path, guest_path) in parsed_dirs {
     builder = {
       errdefer builder.build().close()
       builder.preopened_directory(host_path, guest_path, false)

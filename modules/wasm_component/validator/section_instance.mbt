@@ -105,8 +105,7 @@ fn validate_component_section_instance(
         }
         match expected_imports {
           Some(map) =>
-            for kv in map.iter() {
-              let (name, _sort) = kv
+            for (name, _sort) in map.iter() {
               if seen_args.get(name) is None {
                 raise MissingComponentImport(name)
               }
@@ -119,12 +118,10 @@ fn validate_component_section_instance(
         let rid_subst : Map[Int32, Int32] = Map([])
         match expected_import_instance_resource_exports {
           Some(inst_map) =>
-            for kv in pending_instance_args {
-              let (name, inst_idx) = kv
+            for (name, inst_idx) in pending_instance_args {
               match inst_map.get(name) {
                 Some(exports) =>
-                  for kv2 in exports.iter() {
-                    let (tname, expected_rid) = kv2
+                  for (tname, expected_rid) in exports.iter() {
                     let tmap = instances
                       .get(inst_idx)
                       .bind(entry => entry.exported_types)
@@ -167,8 +164,7 @@ fn validate_component_section_instance(
         match (expected_import_type_bounds, expected_import_type_sigs) {
           (Some(bounds), Some(sigs)) => {
             // First, map `sub resource` imports to the actual provided resource ids.
-            for kv in pending_type_args {
-              let (name, idx) = kv
+            for (name, idx) in pending_type_args {
               match bounds.get(name) {
                 Some(SubResource) =>
                   match sigs.get(name) {
@@ -194,8 +190,7 @@ fn validate_component_section_instance(
               }
             }
             // Then validate `eq` type imports with resource substitution applied.
-            for kv in pending_type_args {
-              let (name, idx) = kv
+            for (name, idx) in pending_type_args {
               match bounds.get(name) {
                 Some(Eq(_)) =>
                   match sigs.get(name) {
@@ -243,8 +238,7 @@ fn validate_component_section_instance(
         // Finally validate function imports with the same resource substitution.
         match expected_import_func_sigs {
           Some(func_map) =>
-            for kv in pending_func_args {
-              let (name, idx) = kv
+            for (name, idx) in pending_func_args {
               match func_map.get(name) {
                 Some(expected0) => {
                   let expected = funcsig_subst_resources(expected0, rid_subst)
@@ -315,8 +309,7 @@ fn validate_component_section_instance(
               next_resource_id += 1
             }
           }
-          for kv in sig_map.iter() {
-            let (name, sig0) = kv
+          for (name, sig0) in sig_map.iter() {
             sig_out.set(name, type_sig_subst_resources(sig0, rid_subst))
             match sig0 {
               Resource(rid0) => {
@@ -366,19 +359,16 @@ fn validate_component_section_instance(
         }
         if entry.export_func_sigs is Some(sig_map) {
           let out : Map[String, FuncSigShape] = Map([])
-          for kv in sig_map.iter() {
-            let (name, sig0) = kv
+          for (name, sig0) in sig_map.iter() {
             out.set(name, funcsig_subst_resources(sig0, rid_subst))
           }
           inst_func_sig_map = Some(out)
         }
         if entry.export_instance_type_sigs is Some(inst_map0) {
           let out : Map[String, Map[String, TypeSig]] = Map([])
-          for kv in inst_map0.iter() {
-            let (inst_name, types0) = kv
+          for (inst_name, types0) in inst_map0.iter() {
             let types : Map[String, TypeSig] = Map([])
-            for kv2 in types0.iter() {
-              let (name, sig0) = kv2
+            for (name, sig0) in types0.iter() {
               types.set(name, type_sig_subst_resources(sig0, rid_subst))
             }
             out.set(inst_name, types)
@@ -387,11 +377,9 @@ fn validate_component_section_instance(
         }
         if entry.export_instance_func_sigs is Some(inst_map0) {
           let out : Map[String, Map[String, FuncSigShape]] = Map([])
-          for kv in inst_map0.iter() {
-            let (inst_name, funcs0) = kv
+          for (inst_name, funcs0) in inst_map0.iter() {
             let funcs : Map[String, FuncSigShape] = Map([])
-            for kv2 in funcs0.iter() {
-              let (name, sig0) = kv2
+            for (name, sig0) in funcs0.iter() {
               funcs.set(name, funcsig_subst_resources(sig0, rid_subst))
             }
             out.set(inst_name, funcs)

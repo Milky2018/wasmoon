@@ -880,8 +880,7 @@ fn add_directory_stream_methods(
         None => [filesystem_error()]
         Some(native_entries) => {
           let entries : Array[DirectoryEntryState] = []
-          for entry in native_entries {
-            let (name, file_type) = entry
+          for (name, file_type) in native_entries {
             entries.push({ name, file_type, })
           }
           let rep = host.ctx.insert_resource(

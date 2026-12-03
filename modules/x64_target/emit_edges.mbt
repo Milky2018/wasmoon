@@ -192,8 +192,7 @@ fn emit_switch_edges(
     )
     .unwrap(),
   )
-  for entry in case_branches {
-    let (branch, successor_index) = entry
+  for (branch, successor_index) in case_branches {
     patch_relative_branch(buffer, branch, buffer.position(), 32)
     emit_edge_moves(buffer, function, allocation, frame, block, successor_index)
     buffer.x86_emit_jmp_rel32(

@@ -6,8 +6,7 @@ test "atomic verifier rejects noninteger and oversized access contracts" {
     (I64, 128),
     (I32, 7),
   ]
-  for pair in shapes {
-    let (ty, bits) = pair
+  for (ty, bits) in shapes {
     let builder = FunctionBuilder("bad_atomic")
     let pointer = builder.add_param(Ptr)
     let offset = builder.iconst_i64(0L)

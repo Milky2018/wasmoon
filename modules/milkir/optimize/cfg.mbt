@@ -31,15 +31,13 @@ fn build_value_array(
   value_count : Int32,
 ) -> Array[@milkir.Value?] {
   let values : Array[@milkir.Value?] = Array::make(value_count, None)
-  for param in func.params {
-    let (v, _) = param
+  for (v, _) in func.params {
     if v.id >= 0 && v.id < value_count {
       values[v.id] = Some(v)
     }
   }
   for block in func.blocks {
-    for param in block.params {
-      let (v, _) = param
+    for (v, _) in block.params {
       if v.id >= 0 && v.id < value_count {
         values[v.id] = Some(v)
       }
@@ -251,8 +249,7 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
     if block.id == entry_id {
       continue
     }
-    for param in block.params {
-      let (v, _) = param
+    for (v, _) in block.params {
       if v.id >= 0 && v.id < value_count {
         state[v.id] = Some(None)
         has_params = true
@@ -266,8 +263,7 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
   // This mirrors Cranelift's block-summary approach and avoids repeated
   // block/edge lookup work in each solver iteration.
   let propagation_pairs : Array[(Int32, Int32)] = []
-  for pair in collect_block_argument_pairs(func, block_idx) {
-    let (formal_id, actual_id) = pair
+  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
     if formal_id >= 0 && formal_id < value_count && state[formal_id] is Some(_) {
       propagation_pairs.push((formal_id, actual_id))
     }
@@ -501,8 +497,7 @@ fn compute_used_block_params(
   }
   let used = Array::make(value_count, false)
   let propagation_edges : Array[Array[Int32]?] = Array::make(value_count, None)
-  for pair in collect_block_argument_pairs(func, block_idx) {
-    let (formal_id, actual_id) = pair
+  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
     if formal_id >= 0 && formal_id < value_count {
       match propagation_edges[formal_id] {
         Some(edges) => edges.push(actual_id)
@@ -512,8 +507,7 @@ fn compute_used_block_params(
   }
 
   // Initialize: all function parameters are used (they come from caller)
-  for param in func.params {
-    let (v, _) = param
+  for (v, _) in func.params {
     if v.id >= 0 && v.id < value_count {
       used[v.id] = true
     }

@@ -23,8 +23,7 @@ test "canon lift only requires realloc for values written into core memory" {
     ),
   ]
   let results = []
-  for case in cases {
-    let (label, func_type) = case
+  for (label, func_type) in cases {
     results.push((label, functype_needs_realloc_for_lift(func_type, [])))
   }
   debug_inspect(
@@ -56,8 +55,7 @@ test "canon lower only requires realloc for values written into core memory" {
     ),
   ]
   let results = []
-  for case in cases {
-    let (label, func_type) = case
+  for (label, func_type) in cases {
     results.push((label, functype_needs_realloc_for_lower(func_type, [])))
   }
   debug_inspect(

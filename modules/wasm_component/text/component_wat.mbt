@@ -70,22 +70,6 @@ fn TextReader::next_char(self : TextReader) -> Char? {
 }
 
 ///|
-fn is_space(ch : Char) -> Bool {
-  ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
-}
-
-///|
-fn TextReader::skip_line_comment(self : TextReader) -> Unit {
-  while !self.is_eof() {
-    let ch = self.input.code_unit_at(self.pos).unsafe_to_char()
-    self.pos += 1
-    if ch == '\n' {
-      return
-    }
-  }
-}
-
-///|
 fn TextReader::skip_block_comment(
   self : TextReader,
 ) -> Unit raise ComponentTextError {
@@ -115,23 +99,15 @@ fn TextReader::skip_ws_and_comments(
   self : TextReader,
 ) -> Unit raise ComponentTextError {
   while !self.is_eof() {
-    let current = self.peek_char()
-    let next = self.peek_next_char()
-    if current is Some(ch) && is_space(ch) {
-      self.pos += 1
-      continue
+    lexmatch self.input[self.pos:] with longest {
+      (re"^[ \t\r\n]+|^;;[^\n]*" as trivia, after=_) =>
+        self.pos += trivia.length()
+      (re"^\(;", after=_) => {
+        self.pos += 2
+        self.skip_block_comment()
+      }
+      _ => break
     }
-    if current == Some(';') && next == Some(';') {
-      self.pos += 2
-      self.skip_line_comment()
-      continue
-    }
-    if current == Some('(') && next == Some(';') {
-      self.pos += 2
-      self.skip_block_comment()
-      continue
-    }
-    return
   }
 }
 
@@ -155,25 +131,13 @@ fn TextReader::read_string(self : TextReader) -> Bytes raise ComponentTextError 
 
 ///|
 fn TextReader::read_atom(self : TextReader) -> String raise ComponentTextError {
-  let start = self.pos
-  while !self.is_eof() {
-    let ch = match self.peek_char() {
-      Some(ch) => ch
-      None => break
+  lexmatch self.input[self.pos:] with longest {
+    (re"^[^() \t\r\n]+" as atom, after=_) => {
+      self.pos += atom.length()
+      atom.to_owned()
     }
-    if is_space(ch) || ch == '(' || ch == ')' {
-      break
-    }
-    self.pos += 1
+    _ => raise ParseError("expected atom")
   }
-  if self.pos <= start {
-    raise ParseError("expected atom")
-  }
-  let builder = StringBuilder::StringBuilder()
-  for index in start..<self.pos {
-    builder.write_char(self.input.code_unit_at(index).unsafe_to_char())
-  }
-  builder.to_string()
 }
 
 ///|

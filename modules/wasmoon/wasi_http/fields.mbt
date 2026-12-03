@@ -22,33 +22,7 @@ pub extend HeaderError with Debug::{to_repr}
 
 ///|
 fn field_token(text : String) -> Bool {
-  if text.is_empty() {
-    return false
-  }
-  for code in text {
-    if !(code
-      is ('a'..<='z'
-      | 'A'..<='Z'
-      | '0'..<='9'
-      | '!'
-      | '#'
-      | '$'
-      | '%'
-      | '&'
-      | '\''
-      | '*'
-      | '+'
-      | '-'
-      | '.'
-      | '^'
-      | '_'
-      | '`'
-      | '|'
-      | '~')) {
-      return false
-    }
-  }
-  true
+  text[:] =~ re"^[A-Za-z0-9!#$%&'*+.^_`|~\-]+$"
 }
 
 ///|
@@ -74,11 +48,9 @@ pub fn HttpFields::from_list(
   entries~ : Array[(String, Bytes)] = [],
 ) -> Result[HttpFields, HeaderError] {
   let fields = { entries: [], immutable: false, }
-  for entry in entries {
-    let (name, value) = entry
-    match fields.append(name, value) {
-      Ok(_) => ()
-      Err(err) => return Err(err)
+  for (name, value) in entries {
+    if fields.append(name, value) is Err(err) {
+      return Err(err)
     }
   }
   Ok(fields)
@@ -121,8 +93,7 @@ fn fields_validate(
   entries : Array[(String, Bytes)],
 ) -> Result[Unit, HeaderError] {
   let mut size = 0
-  for entry in entries {
-    let (name, value) = entry
+  for (name, value) in entries {
     if !field_token(name) || !field_valid(value) {
       return Err(InvalidSyntax)
     }
@@ -148,9 +119,8 @@ pub fn HttpFields::append(
   }
   let entries = self.entries.copy()
   entries.push((name, value))
-  match fields_validate(entries) {
-    Err(err) => return Err(err)
-    Ok(_) => ()
+  if fields_validate(entries) is Err(err) {
+    return Err(err)
   }
   self.entries.push((name, value))
   Ok(())
@@ -176,9 +146,8 @@ pub fn HttpFields::set(
   for value in values {
     entries.push((name, value))
   }
-  match fields_validate(entries) {
-    Err(err) => return Err(err)
-    Ok(_) => ()
+  if fields_validate(entries) is Err(err) {
+    return Err(err)
   }
   self.entries.clear()
   self.entries.append(entries)

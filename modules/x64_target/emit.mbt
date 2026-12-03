@@ -578,8 +578,7 @@ fn emit_reverse_bits(
       (32, 0x00000000FFFFFFFFUL),
     ]
   }
-  for stage in stages {
-    let (shift, mask) = stage
+  for (shift, mask) in stages {
     emit_move(buffer, integer_type(width), temporary, value)
     if width == W32 {
       buffer.encoder.x86_emit_gpr_shift_imm8(Shr, R32, temporary.id, shift)
@@ -2971,8 +2970,7 @@ fn emit_prologue(
     )
   }
   emit_sp_adjust(buffer, true, frame.allocation_size(), unwind~)
-  for saved in frame.saved_registers() {
-    let (reg, offset) = saved
+  for (reg, offset) in frame.saved_registers() {
     emit_register_save_or_restore(buffer, false, reg, offset)
     let bank : @code_object.RegisterBank = match reg.class {
       Int => Int
@@ -3221,8 +3219,7 @@ fn emit_function_outputs(
     }
     index += 1
   }
-  for result in area_results {
-    let (output_instruction, ty, offset) = result
+  for (output_instruction, ty, offset) in area_results {
     let address = match
       value_home(function, allocation, output_instruction, 0) {
       Register(address) => address

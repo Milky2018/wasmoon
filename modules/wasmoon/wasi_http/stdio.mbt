@@ -43,8 +43,7 @@ fn HttpHost::add_service_stdio(
     [Tuple([U32(contents), U32(result)])]
   })
   self.linker.add_instance("wasi:cli/stdin@0.3.0", stdin.finish())
-  for entry in [("stdout", stdout), ("stderr", stderr)] {
-    let (name, writer) = entry
+  for (name, writer) in [("stdout", stdout), ("stderr", stderr)] {
     let builder = self.prepare_interface("cli", name)
     let signature = wasi_http_func_type(
       "wasi:cli@0.3.0/" + name,

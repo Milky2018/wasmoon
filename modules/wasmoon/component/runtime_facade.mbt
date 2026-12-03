@@ -351,8 +351,7 @@ fn ComponentRuntimeState::finish_close(self : ComponentRuntimeState) -> Unit {
     return
   }
   self.teardown_complete.val = true
-  for entry in self.active_calls.to_array() {
-    let (_, invocation) = entry
+  for (_, invocation) in self.active_calls.to_array() {
     invocation.cancel() catch {
       _ => ()
     }
@@ -400,8 +399,7 @@ pub fn ComponentRuntime::install(
 pub fn ComponentRuntime::close(self : ComponentRuntime) -> Unit {
   if !self.state.closed.val {
     self.state.closed.val = true
-    for entry in self.state.active_calls.to_array() {
-      let (_, invocation) = entry
+    for (_, invocation) in self.state.active_calls.to_array() {
       invocation.cancel() catch {
         _ => ()
       }
