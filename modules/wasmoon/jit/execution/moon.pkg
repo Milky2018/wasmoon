@@ -5,5 +5,5 @@ import {
   "Milky2018/wasmoon/executor",
   "Milky2018/wasmoon/jit" @compiled_jit,
   "Milky2018/wasmoon_jit",
-  "moonbitlang/async",
+  "moonbitlang/core/async",
 }

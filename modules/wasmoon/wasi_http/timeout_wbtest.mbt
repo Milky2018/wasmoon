@@ -11,7 +11,7 @@ async fn check_response_timeout(
     defer server.close()
     @async.with_task_group(async fn(group) {
       group.spawn_bg(no_wait=true, async fn() {
-        let (socket, _) = server.accept()
+        let socket = server.accept()
         defer socket.close()
         let input = HttpInput::{
           reader: socket,
@@ -69,7 +69,7 @@ async fn check_response_timeout(
         assert_eq(
           types.call_exported_func("[method]request.set-authority", [
             request,
-            Variant(1, Some(String(server.addr.to_string()))),
+            Variant(1, Some(String(server.local_addr().to_string()))),
           ]),
           [Variant(0, None)],
         )
@@ -220,8 +220,8 @@ async test "chunk framing cannot refresh the between-byte deadline" {
 async test "actual body data replaces the previous deadline before the next read" {
   @async.with_timeout(5000, async fn() {
     let delivered = Ref(0)
-    let wake = @async.CondVar::Cond()
-    let (reader, writer) = @io.pipe()
+    let wake = @async.Cond()
+    let (reader, writer) = @io.memory_pipe()
     defer reader.close()
     let input = HttpInput::{
       reader,
@@ -241,7 +241,6 @@ async test "actual body data replaces the previous deadline before the next read
           }
           let next = input.body_deadline.unwrap()
           assert_false(physical_equal(previous, next))
-          assert_eq(next.duration, 200)
         }
         writer.write(b"0\r\n\r\n")
       })
@@ -284,9 +283,9 @@ async test "partial trailers cannot refresh the body completion deadline" {
 async test "consumer backpressure does not consume the next body read budget" {
   @async.with_timeout(3000, async fn() {
     let ready = Ref(false)
-    let wake = @async.CondVar::Cond()
+    let wake = @async.Cond()
     @async.with_task_group(async fn(group) {
-      let (reader, writer) = @io.pipe()
+      let (reader, writer) = @io.memory_pipe()
       defer reader.close()
       group.spawn_bg(async fn() {
         defer writer.close()

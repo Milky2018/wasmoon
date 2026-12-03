@@ -18,8 +18,8 @@ fn HttpHost::prepare_interface(
 ///|
 fn HttpHost::add_service_stdio(
   self : HttpHost,
-  stdout : &@io.Writer,
-  stderr : &@io.Writer,
+  stdout : &@io.BinaryWriter,
+  stderr : &@io.BinaryWriter,
 ) -> Unit raise @runtime_impl.ComponentRuntimeError {
   self.linker.add_instance(
     "wasi:cli/types@0.3.0",

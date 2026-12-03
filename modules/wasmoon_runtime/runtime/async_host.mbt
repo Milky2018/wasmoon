@@ -54,14 +54,16 @@ pub impl Debug for AsyncHostCallDriver with fn to_repr(_self) {
 pub async fn[X] with_async_host_call_driver(
   body : async (AsyncHostCallDriver) -> X raise Error,
 ) -> X {
+  let mut result : X? = None
   @async.with_task_group(group => {
     let driver : AsyncHostCallDriver = {
       spawn: fn(task) { group.spawn(task) },
       state: Ref(Idle),
     }
     defer driver.cancel()
-    body(driver)
+    result = Some(body(driver))
   })
+  result.unwrap()
 }
 
 ///|

@@ -21,8 +21,8 @@ fn request_timeout(message : HttpMessage, index : Int32) -> Int32 {
 ///|
 async fn HttpHost::exchange(
   self : HttpHost,
-  reader : &@io.Reader,
-  writer : &@io.Writer,
+  reader : &@io.BinaryReader,
+  writer : &@io.BinaryWriter,
   message : HttpMessage,
   authority : String,
   result : Ref[Array[@runtime_impl.ComponentValue]?],
@@ -41,9 +41,11 @@ async fn HttpHost::exchange(
   }
   // Validate length metadata before emitting headers. Chunking preserves trailers.
   message_framing(message.headers, false, false) |> ignore
-  writer.write(verb + " " + path + " HTTP/1.1\r\nHost: " + authority + "\r\n")
+  writer.write(
+    @utf8.encode(verb + " " + path + " HTTP/1.1\r\nHost: " + authority + "\r\n"),
+  )
   write_fields(writer, outgoing_fields(message.headers))
-  writer.write("Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+  writer.write(b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
   let input = {
     reader,
     buffer: b"",
@@ -140,7 +142,7 @@ pub fn HttpHost::add_network_client(
         let socket = @async.with_timeout(
           request_timeout(message, 0),
           async fn() {
-            let address = @socket.Addr::resolve(host, port~)
+            let address = @socket.Addr::resolve(host, port=port.to_uint16())
             if !allow_address(address) {
               raise HttpTransportError(
                 4, "destination address is not permitted",

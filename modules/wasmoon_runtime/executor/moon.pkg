@@ -11,7 +11,7 @@ import {
 }
 
 import {
-  "moonbitlang/async",
+  "moonbitlang/core/async",
   "Milky2018/wasm_core/wat",
 } for "test"
 

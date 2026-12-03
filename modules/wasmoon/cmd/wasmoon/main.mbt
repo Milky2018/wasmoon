@@ -32,7 +32,7 @@ fn require_choice(
       "invalid value for \{label}: '\{value}' (expected one of: \{allowed.join(", ")})",
     )
     write_usage(build_command().render_help())
-    @sys.exit(2)
+    @env.exit(2)
   }
 }
 
@@ -334,7 +334,7 @@ async fn main {
   let matches = build_command().parse(argv=@env.args()[1:]) catch {
     err => {
       write_usage(err.to_string())
-      @sys.exit(2)
+      @env.exit(2)
       return
     }
   }
@@ -352,7 +352,7 @@ async fn main {
     @async_native.install_event_loop() catch {
       error => {
         @logger.error("Failed to initialize host event loop: \{error}")
-        @sys.exit(1)
+        @env.exit(1)
       }
     }
   }
@@ -498,7 +498,7 @@ async fn main {
               @logger.error(
                 "invalid value for --func: '\{text}' (expected an integer)",
               )
-              @sys.exit(2)
+              @env.exit(2)
               None
             }
           }
@@ -534,6 +534,6 @@ async fn main {
     @host_io.release_exclusive_input(0)
   }
   if status != 0 {
-    @sys.exit(status)
+    @env.exit(status)
   }
 }

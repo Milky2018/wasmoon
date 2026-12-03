@@ -6,7 +6,7 @@ priv suberror HttpTransportError {
 
 ///|
 priv struct HttpInput {
-  reader : &@io.Reader
+  reader : &@io.BinaryReader
   mut buffer : Bytes
   mut offset : Int32
   timeout : Int32?
@@ -16,23 +16,30 @@ priv struct HttpInput {
 ///|
 async fn HttpInput::read(self : HttpInput, maximum : Int32) -> Bytes? {
   if self.offset == self.buffer.length() {
+    async fn read_chunk() -> Bytes? {
+      guard self.reader.peek() is Some(bytes) else { return None }
+      Some(self.reader.read_exactly(Int32::min(bytes.length(), 65536)))
+    }
+
     let result = if self.body_deadline is Some(timer) {
+      let mut chunk = None
       @async.with_task_group(async fn(group) {
         group.spawn_bg(no_wait=true, async fn() {
           timer.wait()
           raise HttpTransportError(9, "HTTP body progress timeout")
         })
-        self.reader.read_some(max_len=65536)
+        chunk = read_chunk()
       })
+      chunk
     } else {
       match self.timeout {
         Some(millis) =>
           @async.with_timeout(
             millis,
-            async fn() { self.reader.read_some(max_len=65536) },
+            read_chunk,
             error=HttpTransportError(9, "HTTP read timeout"),
           )
-        None => self.reader.read_some(max_len=65536)
+        None => read_chunk()
       }
     }
     guard result is Some(bytes) else { return None }
@@ -344,14 +351,14 @@ async fn HttpInput::body(
 }
 
 ///|
-async fn write_fields(writer : &@io.Writer, fields : HttpFields) -> Unit {
+async fn write_fields(writer : &@io.BinaryWriter, fields : HttpFields) -> Unit {
   for entry in fields.entries {
     if !field_token(entry.0) || !field_valid(entry.1) {
       raise HttpTransportError(35, "invalid outgoing HTTP field")
     }
-    writer.write(entry.0)
-    writer.write(": ")
+    writer.write(@utf8.encode(entry.0))
+    writer.write(b": ")
     writer.write(entry.1)
-    writer.write("\r\n")
+    writer.write(b"\r\n")
   }
 }

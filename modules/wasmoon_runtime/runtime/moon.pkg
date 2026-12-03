@@ -7,7 +7,7 @@ import {
   "Milky2018/wasmoon_runtime/native/bridge" @native_bridge,
   "Milky2018/wasmoon_runtime/native/ffi" @jit_ffi,
   "Milky2018/wasmoon_runtime/logger",
-  "moonbitlang/async",
+  "moonbitlang/core/async",
   "moonbitlang/core/env",
 }
 

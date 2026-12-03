@@ -60,7 +60,7 @@ async fn main {
     defer server.close()
     @async.with_task_group(async fn(group) {
       let serving = group.spawn(async fn() {
-        let (socket, _) = server.accept()
+        let socket = server.accept()
         defer socket.close()
         // The async socket task cannot respond until native readiness wakes it.
         let timer = second.register_timer(1000000L)
@@ -69,7 +69,7 @@ async fn main {
         }
         socket.write(b"ready")
       })
-      let socket = @socket.Tcp::connect(server.addr)
+      let socket = @socket.Tcp::connect(server.local_addr())
       defer socket.close()
       assert_eq(socket.read_exactly(5), b"ready")
       serving.wait()

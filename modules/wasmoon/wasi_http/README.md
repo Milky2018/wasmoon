@@ -70,13 +70,13 @@ the host scope remains active. An early completed response or an abandoned
 response cancels any unfinished upload and resolves its transmission receipt
 with an error; an already completed upload retains its successful receipt.
 TLS backend errors currently map to
-`TLS-protocol-error` because moonbitlang/async exposes an unstructured TLS error;
+`TLS-protocol-error` because moonbitlang/core/async exposes an unstructured TLS error;
 certificate verification failures still fail the request.
 
-URI syntax is validated with `marianoguerra/uri` 0.1.2 (RFC 3986). Paths,
+URI syntax is validated with `marianoguerra/uri` 0.1.3 (RFC 3986). Paths,
 queries and authorities retain their original encoded spelling; validation does
 not normalize or decode them. The transport applies its own HTTP host and port
-policy after parsing. Timers and cancellation use `moonbitlang/async`.
+policy after parsing. Timers and cancellation use `moonbitlang/core/async`.
 
 ## Transport scope
 

@@ -163,18 +163,18 @@ async test "component invocation join yields to other MoonBit processes" {
     },
   )
   let invocation = builder.finish().start_exported_func("wait", [])
-  let result = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let joined = group.spawn(no_wait=true, () => invocation.join())
     group.spawn_bg() <| () => {
       progress.push("other process ran")
       ready.val = true
     }
-    joined.wait()
+    let result = joined.wait()
+    debug_inspect(
+      (result, progress),
+      content="([U32(11)], [\"other process ran\"])",
+    )
   })
-  debug_inspect(
-    (result, progress),
-    content="([U32(11)], [\"other process ran\"])",
-  )
 }
 
 ///|
@@ -240,7 +240,7 @@ async test "cancelling join cancels the component host future exactly once" {
   defer linker.close()
   let runtime = @runtime_impl.HostRuntimeState()
   let started = Ref(false)
-  let wake = @async.CondVar::Cond()
+  let wake = @async.Cond()
   let cancellations = Ref(0)
   let builder = linker.host_instance_builder("test:cancel-join", runtime)
   builder.add_async_func(

@@ -5,7 +5,7 @@ async test "network client preserves duplicate fields, bytes and chunked trailer
     defer server.close()
     @async.with_task_group(async fn(group) {
       group.spawn_bg(async fn() {
-        let (socket, _) = server.accept()
+        let socket = server.accept()
         defer socket.close()
         let input = HttpInput::{
           reader: socket,
@@ -52,7 +52,7 @@ async test "network client preserves duplicate fields, bytes and chunked trailer
         }
         message.attributes.set(
           "authority",
-          Variant(1, Some(String(server.addr.to_string()))),
+          Variant(1, Some(String(server.local_addr().to_string()))),
         )
         guard linker.get_import("wasi:http/client@0.3.0")
           is Some(Instance(client)) else {

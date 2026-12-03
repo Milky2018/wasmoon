@@ -109,7 +109,7 @@ async test "JIT async host function parks and resumes its native fiber" {
       #|HostInvocation(AsyncHostRequiresAsyncCall)
     ),
   )
-  let result = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let call = group.spawn(no_wait=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(20)])
     })
@@ -118,14 +118,14 @@ async test "JIT async host function parks and resumes its native fiber" {
       events.push("other task ran")
       host_may_finish.release()
     }
-    call.wait()
+    let result = call.wait()
+    debug_inspect(result, content="[I32(41)]")
   })
-  debug_inspect(result, content="[I32(41)]")
   debug_inspect(
     events,
     content="[\"host started\", \"other task ran\", \"host ready\"]",
   )
-  let isolated = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let outer = group.spawn(no_wait=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(6)])
     })
@@ -137,24 +137,24 @@ async test "JIT async host function parks and resumes its native fiber" {
     } noraise {
       _ => fail("expected synchronous entry to reject the async import")
     }
-    (nested_error, outer.wait())
+    let isolated = (nested_error, outer.wait())
+    debug_inspect(
+      isolated,
+      content=(
+        #|(HostInvocation(AsyncHostRequiresAsyncCall), [I32(13)])
+      ),
+    )
   })
-  debug_inspect(
-    isolated,
-    content=(
-      #|(HostInvocation(AsyncHostRequiresAsyncCall), [I32(13)])
-    ),
-  )
-  let overlapping = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let first = group.spawn(no_wait=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(2)])
     })
     let second = group.spawn(no_wait=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(3)])
     })
-    (first.wait(), second.wait())
+    let overlapping = (first.wait(), second.wait())
+    debug_inspect(overlapping, content="([I32(5)], [I32(7)])")
   })
-  debug_inspect(overlapping, content="([I32(5)], [I32(7)])")
   let host_error = try
     jit_context.call_core_func_async(store, instance, 1, [I32(-1)])
   catch {
@@ -163,20 +163,19 @@ async test "JIT async host function parks and resumes its native fiber" {
     _ => fail("expected the asynchronous host function to fail")
   }
   debug_inspect(host_error, content="HostInvocation(DivisionByZero)")
-  let cancellation = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let call = group.spawn(no_wait=true, allow_failure=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(10)])
     })
     @async.sleep(1)
     call.cancel()
     try call.wait() catch {
-      @async.WaitedTaskAlreadyCancelled => "cancelled"
+      @async.WaitedTaskAlreadyCancelled => ()
       error => raise error
     } noraise {
       _ => fail("expected the asynchronous JIT call to be cancelled")
     }
   })
-  inspect(cancellation, content="cancelled")
   let after_cancellation = jit_context.call_core_func_async(
     store,
     instance,
@@ -262,20 +261,19 @@ async test "JIT propagates async suspension through an imported wasm function" {
     _ => fail("expected the asynchronous host function to fail")
   }
   inspect(host_error, content="HostInvocation(DivisionByZero)")
-  let cancellation = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let call = group.spawn(no_wait=true, allow_failure=true, () => {
       jit_context.call_core_func_async(store, instance, 1, [I32(99)])
     })
     @async.sleep(1)
     call.cancel()
     try call.wait() catch {
-      @async.WaitedTaskAlreadyCancelled => "cancelled"
+      @async.WaitedTaskAlreadyCancelled => ()
       error => raise error
     } noraise {
       _ => fail("expected the cross-module call to be cancelled")
     }
   })
-  inspect(cancellation, content="cancelled")
   let after_cancellation = jit_context.call_core_func_async(
     store,
     instance,

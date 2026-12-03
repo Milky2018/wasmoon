@@ -2,12 +2,12 @@
 async test "dropping a response body interrupts a stalled network read" {
   @async.with_timeout(5000, async fn() {
     let peer_closed = Ref(false)
-    let closed = @async.CondVar::Cond()
+    let closed = @async.Cond()
     let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
     defer server.close()
     @async.with_task_group(async fn(group) {
       group.spawn_bg(async fn() {
-        let (socket, _) = server.accept()
+        let socket = server.accept()
         defer socket.close()
         let input = HttpInput::{
           reader: socket,
@@ -20,7 +20,7 @@ async test "dropping a response body interrupts a stalled network read" {
         let headers = input.fields()
         input.body(message_framing(headers, false, false), fn(_) {  }) |> ignore
         socket.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
-        assert_eq(socket.read_some(max_len=1), None)
+        assert_eq(socket.read(), None)
         peer_closed.val = true
         closed.broadcast()
       })
@@ -55,7 +55,7 @@ async test "dropping a response body interrupts a stalled network read" {
         }
         message.attributes.set(
           "authority",
-          Variant(1, Some(String(server.addr.to_string()))),
+          Variant(1, Some(String(server.local_addr().to_string()))),
         )
         guard linker.get_import("wasi:http/client@0.3.0")
           is Some(Instance(client)) else {
@@ -100,12 +100,12 @@ async fn check_upload_completion(
   @async.with_timeout(5000, async fn() {
     let upload_closed = Ref(false)
     let peer_closed = Ref(false)
-    let closed = @async.CondVar::Cond()
+    let closed = @async.Cond()
     let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
     defer server.close()
     @async.with_task_group(async fn(group) {
       group.spawn_bg(async fn() {
-        let (socket, _) = server.accept()
+        let socket = server.accept()
         defer socket.close()
         let input = HttpInput::{
           reader: socket,
@@ -127,7 +127,7 @@ async fn check_upload_completion(
             b"HTTP/1.1 204 No Content\r\n\r\n"
           },
         )
-        assert_eq(socket.read_some(max_len=1), None)
+        assert_eq(socket.read(), None)
         peer_closed.val = true
         closed.broadcast()
       })
@@ -174,7 +174,7 @@ async fn check_upload_completion(
         }
         message.attributes.set(
           "authority",
-          Variant(1, Some(String(server.addr.to_string()))),
+          Variant(1, Some(String(server.local_addr().to_string()))),
         )
         guard linker.get_import("wasi:http/client@0.3.0")
           is Some(Instance(client)) else {

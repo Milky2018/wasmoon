@@ -120,7 +120,7 @@ fn main {
   let matches = command.parse(argv~) catch {
     err => {
       write_usage(err.to_string())
-      @sys.exit(2)
+      @env.exit(2)
       return
     }
   }
@@ -154,7 +154,7 @@ fn exit_error(msg : String) -> Unit {
   // Diagnostics go to stderr so `wasm2wat` in stdout mode never mixes an
   // error into the WAT it emits (ISS-376).
   @logger.error(msg)
-  @sys.exit(1)
+  @env.exit(1)
 }
 
 ///|

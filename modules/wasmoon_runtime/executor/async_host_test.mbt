@@ -168,7 +168,7 @@ async test "async host function suspends wasm without blocking the host task" {
     "guest",
     async_host_test_module(),
   )
-  let result = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let call = group.spawn(no_wait=true, () => {
       @executor.call_exported_func_async(linker.get_store(), instance, "run", [
         I32(20),
@@ -179,9 +179,9 @@ async test "async host function suspends wasm without blocking the host task" {
       events.push("other task ran")
       host_may_finish.release()
     }
-    call.wait()
+    let result = call.wait()
+    debug_inspect(result, content="[I32(41)]")
   })
-  debug_inspect(result, content="[I32(41)]")
   debug_inspect(
     events,
     content="[\"host started\", \"other task ran\", \"host ready\"]",
