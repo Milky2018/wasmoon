@@ -88,12 +88,12 @@ async fn main {
         members = [str((ROOT / member).resolve()) for member in members] + ['.']
         (root / 'moon.work').write_text('members = ' + json.dumps(members))
         (root / 'moon.mod').write_text('''name = "wasmoon/quantum_benchmark"
-import { "Milky2018/wasmoon_runtime@0.17.1", "Milky2018/wasm_core@0.17.1",
-         "moonbitlang/async@0.22.4", "moonbitlang/x@0.5.5" }
+import { "Milky2018/wasmoon_runtime@0.19.0", "Milky2018/wasm_core@0.19.0",
+         "moonbitlang/x@0.5.9" }
 ''')
         imports = ['Milky2018/wasmoon_runtime/executor',
                    'Milky2018/wasm_core/types', 'Milky2018/wasm_core/wat',
-                   'Milky2018/wasm_core/validator', 'moonbitlang/async']
+                   'Milky2018/wasm_core/validator', 'moonbitlang/core/async']
         if args.wasm:
             imports += ['Milky2018/wasm_core/parser', 'moonbitlang/x/fs']
         (root / 'moon.pkg').write_text('import ' + json.dumps(imports).replace('[', '{').replace(']', '}')

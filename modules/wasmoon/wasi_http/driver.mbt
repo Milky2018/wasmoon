@@ -85,6 +85,7 @@ pub async fn[T] HttpHost::run(self : HttpHost, action : async () -> T) -> T {
     }
     (self.poll() catch { _ => false }) |> ignore
   }
+  let mut result : T? = None
   @async.with_task_group(async fn(group) {
     self.spawn.val = Some(fn(job) { group.spawn(job, no_wait=true) })
     defer {
@@ -100,8 +101,9 @@ pub async fn[T] HttpHost::run(self : HttpHost, action : async () -> T) -> T {
     }
     let driver = group.spawn(async fn() { self.drive() })
     defer driver.cancel()
-    action()
+    result = Some(action())
   })
+  result.unwrap()
 }
 
 ///|
@@ -151,8 +153,8 @@ pub async fn HttpHost::invoke(
 pub fn HttpHost::add_service_base(
   self : HttpHost,
   ctx : @wasi_component.WasiComponentCtx,
-  stdout~ : &@io.Writer = @stdio.stdout,
-  stderr~ : &@io.Writer = @stdio.stderr,
+  stdout~ : &@io.BinaryWriter = @stdio.stdout,
+  stderr~ : &@io.BinaryWriter = @stdio.stderr,
 ) -> Unit raise @runtime_impl.ComponentRuntimeError {
   let base = @wasi_component.WasiComponentHost(self.linker, ctx)
   base.add_preview2_cli_clocks_random()

@@ -195,7 +195,7 @@ pub fn UnlinkedCodeObject::verify(
         message="kind, alignment, or range does not match the code object",
       )
     }
-    if !relocation_offsets.add_and_check(relocation.offset) {
+    if !relocation_offsets.insert_and_check(relocation.offset) {
       raise DuplicateRelocationOffset(offset=relocation.offset)
     }
   }
@@ -240,7 +240,7 @@ pub fn UnlinkedCodeObject::verify(
   let stack_map_ids : @hashset.HashSet[Int32] = HashSet([])
   for index, safepoint in self.safepoints {
     if safepoint.stack_map is Some(stack_map) {
-      if !stack_map_ids.add_and_check(stack_map.id) {
+      if !stack_map_ids.insert_and_check(stack_map.id) {
         raise InvalidStackMap(safepoint=index)
       }
     }

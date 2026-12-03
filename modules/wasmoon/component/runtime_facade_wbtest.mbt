@@ -48,13 +48,14 @@ async test "component async join and runtime close share one call lifecycle" {
     .bind("wait")
   let joined = function.start([])
   let progress = []
-  let result = @async.with_task_group(group => {
+  let mut result = []
+  @async.with_task_group(group => {
     let task = group.spawn(no_wait=true, () => joined.join())
     group.spawn_bg() <| () => {
       progress.push("other process ran")
       ready.val = true
     }
-    task.wait()
+    result = task.wait()
   })
   ready.val = false
   let cancelled = function.start([])

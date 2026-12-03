@@ -52,11 +52,11 @@ async fn HttpHost::serve_exchange(
     if !continue_expected(expectations) {
       started.val = true
       socket.write(
-        "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
       )
       return
     }
-    socket.write("HTTP/1.1 100 Continue\r\n\r\n")
+    socket.write(b"HTTP/1.1 100 Continue\r\n\r\n")
   }
   error_status.val = 500
   let (request, body) = self.incoming(
@@ -84,7 +84,7 @@ async fn HttpHost::serve_exchange(
       self.take(table, response, "response") is Message(message) else {
       started.val = true
       socket.write(
-        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
       )
       return
     }
@@ -100,18 +100,18 @@ async fn HttpHost::serve_exchange(
       status == 304
     let framing = message_framing(message.headers, false, false)
     started.val = true
-    socket.write("HTTP/1.1 \{status} Response\r\n")
+    socket.write(@utf8.encode("HTTP/1.1 \{status} Response\r\n"))
     write_fields(socket, outgoing_fields(message.headers))
     if !no_body {
-      socket.write("Transfer-Encoding: chunked\r\n")
+      socket.write(b"Transfer-Encoding: chunked\r\n")
     } else if status == 205 {
-      socket.write("Content-Length: 0\r\n")
+      socket.write(b"Content-Length: 0\r\n")
     } else if status != 204 &&
       message.headers.has("content-length") &&
       framing is Length(length) {
-      socket.write("Content-Length: \{length}\r\n")
+      socket.write(@utf8.encode("Content-Length: \{length}\r\n"))
     }
-    socket.write("Connection: close\r\n\r\n")
+    socket.write(b"Connection: close\r\n\r\n")
     self.write_body(socket, message, no_body)
   })
 }
@@ -129,7 +129,9 @@ pub async fn HttpHost::serve_connection(
   self.serve_exchange(socket, instance, started, error_status) catch {
     error if !started.val => {
       socket.write(
-        "HTTP/1.1 \{error_status.val} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        @utf8.encode(
+          "HTTP/1.1 \{error_status.val} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ),
       ) catch {
         _ => ()
       }

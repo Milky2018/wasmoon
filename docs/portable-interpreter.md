@@ -44,7 +44,7 @@ package imports the `wasmoon_jit` module or the native product module.
 | Resource budget | Units, admission and failure rollback | RC-owned C quota/reservation | Managed quota/reservation with explicit release |
 | Host roots | Checked `RootedValue`, provenance and root leases | Existing C `CleanupOwner` finalizer | Managed cleanup owner, explicitly closed |
 | Execution policy | Nested limits, safepoints, cancellation and stop precedence | Shared `control` package and native monotonic clock | Same policy and MoonBit host clock |
-| Async calls | Existing explicit execution stack and continuation driver | `moonbitlang/async` native integration | That library's wasm integration under `moonrun` |
+| Async calls | Existing explicit execution stack and continuation driver | `moonbitlang/core/async` native integration | That library's wasm integration under `moonrun` |
 
 `#cfg` declarations and target-selected files implement the physical differences.
 There is no storage vtable on each interpreter memory access. Native integration
@@ -71,11 +71,11 @@ is retained with its validation evidence.
   `instant_elapsed_as_secs_f64` when retained by linking.
 - Example/diagnostic output uses MoonBit's `wasi_snapshot_preview1.fd_write`.
   This does not install WASI imports in the *guest* Store.
-- Async embeddings additionally require the `moonbitlang/async` host imports
-  for event buses, timers, cancellation, signals and worker cleanup. The tests
-  execute these imports through `moonrun`. Debug test artifacts also use its
-  `exception` host imports.
-- The Core WAST command additionally uses `moonbitlang/x/fs` and `x/sys` for
+- Async embeddings additionally require the `moonbitlang/async` Wasm host imports
+  that core/async uses for event buses, timers, cancellation, signals and worker
+  cleanup. The tests execute these imports through `moonrun`. Debug test
+  artifacts also use its `exception` host imports.
+- The Core WAST command additionally uses `moonbitlang/x/fs` and `core/env` for
   reading test files, arguments and exit status. File access belongs to that
   command; the embedding example reads its binary from a constant.
 

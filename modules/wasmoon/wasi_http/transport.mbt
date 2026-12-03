@@ -5,11 +5,11 @@ priv struct NetworkBody {
   eof : Ref[Bool]
   trailers : Ref[@runtime_impl.ComponentValue?]
   cancelled : Ref[Bool]
-  wake : @async.CondVar
+  wake : @async.Cond
 }
 
 ///|
-fn NetworkBody::NetworkBody(wake : @async.CondVar) -> NetworkBody {
+fn NetworkBody::NetworkBody(wake : @async.Cond) -> NetworkBody {
   {
     bytes: Ref(None),
     offset: Ref(0),
@@ -168,14 +168,11 @@ async fn HttpHost::receive_body(
 fn transport_error(error : Error) -> @runtime_impl.ComponentValue {
   match error {
     HttpTransportError(code, _) => http_error(code)
-    @socket.ResolveHostnameError(_) => http_error(1)
-    @os_error.OSError(_, ..) as error =>
-      if error.is_ECONNREFUSED() {
-        http_error(6)
-      } else {
-        http_error(7)
-      }
-    @tls.TlsError(_) => http_error(12)
+    @socket.ResolveHostnameError::_ => http_error(1)
+    @tls.TlsError::_ => http_error(12)
+    @os_error.OsError(ConnectionRefused, ..) => http_error(6)
+    @io.ReaderError::TransportError(cause, ..)
+    | @io.WriterError::TransportError(cause, ..) => transport_error(cause)
     _ => http_error(7)
   }
 }
@@ -223,7 +220,7 @@ async fn HttpHost::read_future(
 ///|
 async fn HttpHost::write_body(
   self : HttpHost,
-  writer : &@io.Writer,
+  writer : &@io.BinaryWriter,
   message : HttpMessage,
   no_body : Bool,
 ) -> Unit {
@@ -269,9 +266,9 @@ async fn HttpHost::write_body(
     while self.read_body(table, stream) is Some(bytes) {
       count += bytes.length().to_int64()
       if !no_body && !bytes.is_empty() {
-        writer.write(bytes.length().to_string(radix=16) + "\r\n")
+        writer.write(@utf8.encode(bytes.length().to_string(radix=16) + "\r\n"))
         writer.write(bytes)
-        writer.write("\r\n")
+        writer.write(b"\r\n")
       }
     }
     let result = self.read_future(table, trailer_future)
@@ -308,9 +305,9 @@ async fn HttpHost::write_body(
           raise HttpTransportError(35, "forbidden trailer")
         }
       }
-      writer.write("0\r\n")
+      writer.write(b"0\r\n")
       write_fields(writer, trailers)
-      writer.write("\r\n")
+      writer.write(b"\r\n")
     }
     outcome.val = Some(Variant(0, None))
     self.poll() |> ignore

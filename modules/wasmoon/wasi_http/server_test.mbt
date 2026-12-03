@@ -12,11 +12,11 @@ async test "HTTP server reports request errors and closes cancelled connections"
       let instance = linker.instantiate("empty-service", component)
       let host = @wasi_http.HttpHost(linker)
       let ready = Ref(false)
-      let wake = @async.CondVar::Cond()
+      let wake = @async.Cond()
       let failure : Ref[String?] = Ref(None)
       @async.with_task_group(async fn(group) {
         let serving = group.spawn(async fn() {
-          let (socket, _) = listener.accept()
+          let socket = listener.accept()
           defer socket.close()
           host.run(async fn() {
             ready.val = true
@@ -26,7 +26,7 @@ async test "HTTP server reports request errors and closes cancelled connections"
             error => failure.val = Some(error.to_string())
           }
         })
-        let client = @socket.Tcp::connect(listener.addr)
+        let client = @socket.Tcp::connect(listener.local_addr())
         defer client.close()
         client.write(if cancel { b"GET / HT" } else { b"INVALID\r\n\r\n" })
         while !ready.val {
@@ -36,7 +36,7 @@ async test "HTTP server reports request errors and closes cancelled connections"
           serving.cancel()
         }
         let response : Array[Byte] = []
-        while client.read_some() is Some(bytes) {
+        while client.read() is Some(bytes) {
           response.append(bytes.to_array())
         }
         if cancel {

@@ -432,7 +432,7 @@ async test "explicit stack: asynchronous host resumes deep guest frames" {
     "deep",
     deep_host_module(),
   )
-  let values = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let task = group.spawn(no_wait=true, () => {
       @executor.call_exported_func_async(
         linker.get_store(),
@@ -443,9 +443,9 @@ async test "explicit stack: asynchronous host resumes deep guest frames" {
     })
     started.acquire()
     finish.release()
-    task.wait()
+    let values = task.wait()
+    assert_true(values[0] is I32(10005))
   })
-  assert_true(values[0] is I32(10005))
 }
 
 ///|

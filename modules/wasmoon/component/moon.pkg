@@ -11,7 +11,7 @@ import {
 
 import {
   "Milky2018/wasm_component/text" @component_text,
-  "moonbitlang/async",
+  "moonbitlang/core/async",
 } for "wbtest"
 
 supported_targets = "+native"

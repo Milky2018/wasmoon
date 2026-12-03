@@ -50,9 +50,9 @@ fn LoopMemoryFacts::effects_in_loop(
         match @analysis.region_write(inst, self.pointers) {
           NoWrite => ()
           AllRegions => effects.writes_all = true
-          ExactRegion(region) => effects.writes.add(region)
+          ExactRegion(region) => effects.writes.insert(region)
           RegionOrUnknownRead(region) => {
-            effects.writes.add(region)
+            effects.writes.insert(region)
             effects.writes_for_unknown_reads = true
           }
         }

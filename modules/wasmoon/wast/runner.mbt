@@ -271,7 +271,7 @@ impl @core_wast.WastEngine for WastContext with fn source_traps(
 ///|
 impl @core_wast.WastEngine for WastContext with fn registered(self, name) {
   if builtin_jit_modules().contains(name) {
-    self.overridden_builtin_modules.add(name)
+    self.overridden_builtin_modules.insert(name)
   }
 }
 

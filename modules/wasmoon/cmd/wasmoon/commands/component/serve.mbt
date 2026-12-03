@@ -34,9 +34,9 @@ pub async fn serve_http(
       reuse_addr=true,
     )
     defer server.close()
-    @logger.plain_error("Serving \{file} on http://\{server.addr}")
+    @logger.plain_error("Serving \{file} on http://\{server.local_addr()}")
     server.run_forever(
-      async fn(socket, _) {
+      async fn(socket) {
         defer socket.close()
         let linker = if prepared_code is Some(code) {
           @runtime_impl.ComponentLinker::with_core_execution_engine(

@@ -4,7 +4,7 @@ version = "0.19.0"
 
 import {
   "Milky2018/wasmoon_runtime@0.19.0",
-  "moonbitlang/x@0.5.5",
+  "moonbitlang/x@0.5.9",
   "Milky2018/wasm_core@0.19.0",
   "Milky2018/wasm_component@0.19.0",
   "Milky2018/wasm_milkir@0.19.0",
@@ -14,8 +14,7 @@ import {
   "Milky2018/x64_target@0.19.0",
   "Milky2018/aarch64_target@0.19.0",
   "Milky2018/wasmoon_jit@0.19.0",
-  "moonbitlang/async@0.22.4",
-  "marianoguerra/uri@0.1.2",
+  "marianoguerra/uri@0.1.3",
 }
 
 readme = "README.mbt.md"

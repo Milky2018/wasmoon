@@ -14,7 +14,7 @@ description = "Wasmoon-specific JIT integration and native runtime glue"
 
 import {
   "Milky2018/wasmoon_runtime@0.19.0",
-  "moonbitlang/x@0.5.5",
+  "moonbitlang/x@0.5.9",
   "Milky2018/wasm_core@0.19.0",
   "Milky2018/wasm_milkir@0.19.0",
   "Milky2018/milkir@0.19.0",

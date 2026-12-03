@@ -746,7 +746,7 @@ fn is_gc_reference_type(ty : @milkir.Type) -> Bool {
 fn clone_int_set(source : @hashset.HashSet[Int32]) -> @hashset.HashSet[Int32] {
   let result : @hashset.HashSet[Int32] = HashSet([])
   for value in source {
-    result.add(value)
+    result.insert(value)
   }
   result
 }
@@ -776,7 +776,7 @@ fn add_gc_use(
   uses : @hashset.HashSet[Int32],
 ) -> Unit {
   if is_gc_reference_type(value.ty) && !definitions.contains(value.id) {
-    uses.add(value.id)
+    uses.insert(value.id)
   }
 }
 
@@ -837,13 +837,13 @@ fn compute_gc_roots(
     if block_index == 0 {
       for parameter in function.params {
         if is_gc_reference_type(parameter.1) {
-          definitions.add(parameter.0.id)
+          definitions.insert(parameter.0.id)
         }
       }
     }
     for parameter in block.params {
       if is_gc_reference_type(parameter.1) {
-        definitions.add(parameter.0.id)
+        definitions.insert(parameter.0.id)
       }
     }
     for instruction_id in function.block_instruction_ids(block) {
@@ -853,7 +853,7 @@ fn compute_gc_roots(
       }
       for result in instruction.results {
         if is_gc_reference_type(result.ty) {
-          definitions.add(result.id)
+          definitions.insert(result.id)
         }
       }
     }
@@ -890,13 +890,13 @@ fn compute_gc_roots(
     let output : @hashset.HashSet[Int32] = HashSet([])
     for successor in cfg.get_successors(block_id) {
       for value in live_in[successor] {
-        output.add(value)
+        output.insert(value)
       }
     }
     let input = clone_int_set(block_uses[block_id])
     for value in output {
       if !block_definitions[block_id].contains(value) {
-        input.add(value)
+        input.insert(value)
       }
     }
     let changed = !int_sets_equal(input, live_in[block_id])
@@ -917,7 +917,7 @@ fn compute_gc_roots(
     if block.terminator is Some(terminator) {
       for value in terminator_values(terminator) {
         if is_gc_reference_type(value.ty) {
-          live.add(value.id)
+          live.insert(value.id)
         }
       }
     }
@@ -934,7 +934,7 @@ fn compute_gc_roots(
       }
       for operand in instruction.args {
         if is_gc_reference_type(operand.ty) {
-          live.add(operand.id)
+          live.insert(operand.id)
         }
       }
       let needs_roots = instruction_needs_gc_roots(

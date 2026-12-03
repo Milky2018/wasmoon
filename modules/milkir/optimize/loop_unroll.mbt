@@ -76,7 +76,7 @@ fn find_integer_constant_outside_loop(
   let visited : @hashset.HashSet[Int32] = HashSet([])
   let mut current = value
   while !visited.contains(current.id) {
-    visited.add(current.id)
+    visited.insert(current.id)
     let block = definitions.get(current.id).unwrap_or(-1)
     guard block >= 0 &&
       !loop_.contains(block) &&
@@ -523,7 +523,7 @@ fn analyze_counted_loop(
   let header_params : Array[@milkir.Value] = []
   for item in header.params {
     let (param, _) = item
-    header_param_ids.add(param.id)
+    header_param_ids.insert(param.id)
     header_params.push(param)
   }
   let clone_available : @hashset.HashSet[Int32] = HashSet([])
@@ -540,7 +540,7 @@ fn analyze_counted_loop(
         }
       }
       for result in inst.results {
-        clone_available.add(result.id)
+        clone_available.insert(result.id)
       }
     }
   }

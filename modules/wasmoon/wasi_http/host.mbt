@@ -19,7 +19,7 @@ pub struct HttpHost {
   runtime : @runtime_impl.HostRuntimeState
   resources : Map[Int32, HttpResource]
   bodies : Array[HttpBody]
-  wake : @async.CondVar
+  wake : @async.Cond
   pending : Array[HttpInvocation]
   spawn : Ref[((async () -> Unit) -> @async.Task[Unit])?]
   next_id : Ref[Int32]

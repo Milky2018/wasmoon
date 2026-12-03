@@ -1,79 +1,52 @@
-// Keep TLS credential setup in the blackbox executable: synchronous backend
-// initialization must not share an event loop with the whitebox HTTP timers.
+// Keep the HTTPS client in the blackbox executable so blocking initialization
+// has its own event loop. A local Python TLS peer serves the test certificate.
 
 ///|
-fn test_key(name : String) -> String raise {
-  for
-    directory in [
-      "modules/wasmoon/wasi_http/test_keys", "wasi_http/test_keys", "test_keys",
-    ] {
+fn test_fixture(name : String) -> String raise {
+  for directory in ["modules/wasmoon/wasi_http", "wasi_http", "."] {
     let path = directory + "/" + name
     if @fs.path_exists(path) {
       return path
     }
   }
-  fail("missing HTTP test credential")
-}
-
-///|
-#cfg(not(platform="windows"))
-// The upstream server helper is intentionally test-only; production uses its client API.
-#warnings("-alert_internal")
-async fn test_tls_server(socket : @socket.Tcp) -> @tls.Tls {
-  @tls.Tls::server_from_pair(
-    socket,
-    socket,
-    private_key_file=test_key("key.pem"),
-    private_key_type=PEM,
-    certificate_file=test_key("cert.pem"),
-    certificate_type=PEM,
-  )
-}
-
-///|
-#cfg(platform="windows")
-// The upstream server helper is intentionally test-only; production uses its client API.
-#warnings("-alert_internal")
-async fn test_tls_server(socket : @socket.Tcp) -> @tls.Tls {
-  @tls.Tls::server_from_pair(socket, socket, pfx_file=test_key("cert.pfx"))
+  fail("missing HTTP test fixture")
 }
 
 ///|
 async test "HTTPS verifies custom trust roots and rejects untrusted certificates" {
   @async.with_timeout(10000, async fn() {
     for trusted in [true, false] {
-      let server = @socket.TcpServer(@socket.Addr::resolve("localhost", port=0))
-      defer server.close()
+      let address = @socket.Addr::resolve("localhost", port=0)
       @async.with_task_group(async fn(group) {
-        group.spawn_bg(async fn() {
-          let (socket, _) = server.accept()
-          defer socket.close()
-          try {
-            if trusted &&
-              @env.get_env_var("WASMOON_TEST_BLOCKING_TLS_SETUP") == Some("1") {
-              // CI proves that blocking credential setup cannot starve the
-              // whitebox HTTP tests. Delay only the first setup, not its budget.
-              let stop = @async.now() + 3200L
-              while @async.now() < stop {
-                ()
-              }
-            }
-            let tls = test_tls_server(socket)
-            defer tls.close()
-            @async.with_timeout(3000, async fn() {
-              guard tls.read_until("\r\n\r\n") is Some(headers) else {
-                return fail("missing HTTPS request headers")
-              }
-              assert_true(headers.has_prefix("GET / HTTP/1.1\r\n"))
-              assert_true(headers.contains("Transfer-Encoding: chunked"))
-              // Consume the complete empty request before closing the peer.
-              assert_eq(tls.read_until("\r\n\r\n"), Some("0"))
-              tls.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-            })
-          } catch {
-            error => if trusted { raise error }
+        let peer = @process.spawn(
+          group,
+          if @async.platform is Windows {
+            "python"
+          } else {
+            "python3"
+          },
+          [
+            test_fixture("tls_test_peer.py"),
+            address.ip.to_string(),
+            if trusted {
+              "trusted"
+            } else {
+              "untrusted"
+            },
+          ],
+          stdout=Collect,
+          stderr=Inherit,
+        )
+        guard peer.stdout.text.read_line() is Some(port) else {
+          return fail("HTTPS test peer did not announce its port")
+        }
+        if trusted &&
+          @env.get_env_var("WASMOON_TEST_BLOCKING_TLS_SETUP") == Some("1") {
+          let stop = @async.now() + 3200L
+          while @async.now() < stop {
+            ()
           }
-        })
+        }
         let linker = @runtime_impl.ComponentLinker()
         defer linker.close()
         let host = @wasi_http.HttpHost(linker)
@@ -81,7 +54,7 @@ async test "HTTPS verifies custom trust roots and rejects untrusted certificates
         host.add_network_client(
           _ => true,
           trust=if trusted {
-            CustomPemFile(test_key("cert.pem"))
+            CustomPemFile(test_fixture("test_keys/cert.pem"))
           } else {
             SystemRoot
           },
@@ -118,7 +91,7 @@ async test "HTTPS verifies custom trust roots and rejects untrusted certificates
           assert_eq(
             types.call_exported_func("[method]request.set-authority", [
               request,
-              Variant(1, Some(String("localhost:\{server.addr.port()}"))),
+              Variant(1, Some(String("localhost:\{port}"))),
             ]),
             [Variant(0, None)],
           )
@@ -144,6 +117,7 @@ async test "HTTPS verifies custom trust roots and rejects untrusted certificates
             }
           }
         })
+        assert_eq(peer.wait(), 0)
       })
     }
   })

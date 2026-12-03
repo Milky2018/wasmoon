@@ -29,7 +29,7 @@ import {
   "moonbitlang/core/double",
   "moonbitlang/core/float",
   "moonbitlang/x/fs",
-  "moonbitlang/async",
+  "moonbitlang/core/async",
   "moonbitlang/core/debug",
 } for "test"
 

@@ -10,7 +10,7 @@ The adapter retains no Wasm Store, component values, or guest continuations.
 An embedding that combines native WASI operations with asynchronous HTTP must
 call `install_event_loop()` before its first asynchronous operation and before
 creating WASI contexts. The Wasmoon CLI performs this initialization for HTTP commands and servers.
-The function uses the public `moonbitlang/async.set_external_event_loop` API;
+The function uses the public `moonbitlang/core/async.set_external_event_loop` API;
 it cannot be installed after async starts, or alongside another independently
 installed external loop.
 

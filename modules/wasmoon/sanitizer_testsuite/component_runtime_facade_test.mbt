@@ -649,7 +649,7 @@ async test "component calls reject overlapping asynchronous joins" {
     )
     .bind("wait-for")
     .start([U64(60_000_000_000UL)])
-  let outcomes = @async.with_task_group(group => {
+  @async.with_task_group(group => {
     let first = group.spawn(no_wait=true, () => {
       try call.join() catch {
         error => Err(error)
@@ -665,9 +665,9 @@ async test "component calls reject overlapping asynchronous joins" {
       }
     })
     group.spawn_bg() <| () => { call.cancel() }
-    (first.wait(), second.wait())
+    let outcomes = (first.wait(), second.wait())
+    debug_inspect(outcomes, content="(Err(Cancelled), Err(CallAlreadyActive))")
   })
-  debug_inspect(outcomes, content="(Err(Cancelled), Err(CallAlreadyActive))")
 }
 
 ///|

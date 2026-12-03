@@ -143,7 +143,7 @@ fn collect_declared_funcs(
 ) -> Unit {
   for instr in instrs {
     if instr is RefFunc(func_idx) {
-      declared.add(func_idx)
+      declared.insert(func_idx)
     }
   }
 }
@@ -170,7 +170,7 @@ fn ValidationContext::ValidationContext(
       guard !groups.contains(group) else {
         raise TypeMismatch("non-contiguous recursive group")
       }
-      groups.add(group)
+      groups.insert(group)
       previous_group = group
     }
   }
@@ -301,7 +301,7 @@ fn ValidationContext::ValidationContext(
   // Exported functions are declared and can be referenced by ref.func.
   for exp in mod.exports {
     if exp.desc is Func(func_idx) {
-      declared_funcs.add(func_idx)
+      declared_funcs.insert(func_idx)
     }
   }
   let canonical = @types.compute_canonical_type_indices(

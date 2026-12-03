@@ -2,7 +2,7 @@
 priv struct HostEventLoop {
   reactor : @reactor.NativeReactor
   wakeup : FuncRef[() -> Unit]
-  ready : @async.CondVar
+  ready : @async.Cond
 }
 
 ///|
