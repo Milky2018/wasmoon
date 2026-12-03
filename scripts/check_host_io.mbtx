@@ -136,22 +136,12 @@ async fn main {
     @process.run(signal_probe, [], cwd=root, accepted_exit_code=rc => rc == 23),
   )
   if windows {
-    @fs.mkdir(root + "/sensitive")
+    let poll = build("windows_poll", [], false)
     ignore(
-      @process.run(
-        "fsutil.exe",
-        ["file", "setCaseSensitiveInfo", root + "/sensitive", "enable"],
-        accepted_exit_code=code => code == 0,
-      ),
+      @async.with_timeout(60000, () => {
+        @process.run(poll, [], cwd=root, accepted_exit_code=code => code == 0)
+      }),
     )
-    for name in ["windows_files", "windows_poll"] {
-      let exe = build(name, [], false)
-      ignore(
-        @async.with_timeout(60000, () => {
-          @process.run(exe, [], cwd=root, accepted_exit_code=code => code == 0)
-        }),
-      )
-    }
     let exe = build("windows_memory", [], true)
     let dlls = match @env.get_env_var("WASMOON_MSVC_CL") {
       Some(cl) => @path.Path(cl).dirname().to_string()

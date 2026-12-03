@@ -4,6 +4,9 @@ import {
 
 import {
   "Milky2018/wasmoon_runtime/native/host_io/reactor",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/utf8",
 } for "test"
 
 options(
