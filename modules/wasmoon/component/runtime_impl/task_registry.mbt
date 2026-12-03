@@ -1,13 +1,13 @@
 ///|
 /// Stable internal task identities are independent of reusable guest handles.
 #derive(Debug)
-pub struct TaskRegistry {
-  priv resources : ConcurrentResources
-  priv records : Map[Int64, TaskRecord]
-  priv aliases : Map[Int64, Int64]
-  priv handles : Map[Int64, Int64]
-  priv next_id : Ref[Int64]
-  priv closed : Ref[Bool]
+struct TaskRegistry {
+  resources : ConcurrentResources
+  records : Map[Int64, TaskRecord]
+  aliases : Map[Int64, Int64]
+  handles : Map[Int64, Int64]
+  next_id : Ref[Int64]
+  closed : Ref[Bool]
 }
 
 ///|

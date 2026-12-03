@@ -47,8 +47,8 @@ pub impl Show for VCodeAllocationError with fn output(self, logger) {
 /// The caller must not mutate `function` between validation and this call.
 /// Prefer `allocate_vcode` unless validation is owned by an aggregate compile
 /// pipeline.
-pub struct AllocationSession {
-  priv core : @regalloc.AllocationSession
+struct AllocationSession {
+  core : @regalloc.AllocationSession
 }
 
 ///|
@@ -84,14 +84,14 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
     Some(notify) =>
       Some(statistics => {
         notify({
-          queue_pops: statistics.queue_pops(),
-          register_probes: statistics.register_probes(),
-          occupied_segments_scanned: statistics.occupied_segments_scanned(),
-          conflicts: statistics.conflicts(),
-          evictions: statistics.evictions(),
-          bundle_splits: statistics.bundle_splits(),
-          second_chance_attempts: statistics.second_chance_attempts(),
-          max_queue_length: statistics.max_queue_length(),
+          queue_pops: statistics.queue_pops,
+          register_probes: statistics.register_probes,
+          occupied_segments_scanned: statistics.occupied_segments_scanned,
+          conflicts: statistics.conflicts,
+          evictions: statistics.evictions,
+          bundle_splits: statistics.bundle_splits,
+          second_chance_attempts: statistics.second_chance_attempts,
+          max_queue_length: statistics.max_queue_length,
         })
       })
     None => None

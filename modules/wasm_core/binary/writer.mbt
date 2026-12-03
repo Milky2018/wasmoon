@@ -1,8 +1,8 @@
 ///|
 /// A buffer for WebAssembly Core and Component binary formats.
 #valtype
-pub struct Writer {
-  priv buffer : @buffer.Buffer
+struct Writer {
+  buffer : @buffer.Buffer
 }
 
 ///|

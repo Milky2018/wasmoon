@@ -22,6 +22,7 @@ fn run_wast(
   stack_switching : Bool,
   nan_canonicalization : Bool,
   wasmtime_validation : Bool,
+  formbt : Bool,
 ) -> Int32 {
   wast_jit_compiled_modules.val = 0
   wast_jit_compiled_functions.val = 0
@@ -52,7 +53,11 @@ fn run_wast(
 
   // Run WAST commands with JIT compiler callback
   let jit_compiler : @core_jit.JITCompiler? = if use_jit {
-    Some(JITCompiler(try_compile_jit))
+    Some(
+      JITCompiler((mod_, instance, store) => {
+        try_compile_jit(mod_, instance, store, formbt)
+      }),
+    )
   } else {
     None
   }
@@ -289,11 +294,11 @@ fn build_export_compile_mask(mod_ : @types.Module) -> Array[Bool]? {
 }
 
 ///|
-fn try_compile_jit_with_suspension(
+fn try_compile_jit(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  classify_suspension : (@runtime.RuntimeError) -> Bool,
+  formbt : Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   wast_jit_attempts.val += 1
   match
@@ -306,20 +311,12 @@ fn try_compile_jit_with_suspension(
         wast_jit_compiled_modules.val += 1
         wast_jit_compiled_functions.val += compiled_functions
       },
-      classify_suspension,
+      fn(_error) { false },
+      formbt~,
     ) {
     Ok(context) => Ok(context)
     Err(message) => Err("WAST " + message)
   }
-}
-
-///|
-fn try_compile_jit(
-  mod_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-) -> Result[@core_jit.JITModuleContext, String] {
-  try_compile_jit_with_suspension(mod_, instance, store, fn(_error) { false })
 }
 
 ///|
@@ -332,9 +329,10 @@ pub fn run_testsuite(
   stack_switching~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   wasmtime_validation~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> Int32 {
   run_wast(
     wast_path, use_jit, show_success, bulk_memory, stack_switching, nan_canonicalization,
-    wasmtime_validation,
+    wasmtime_validation, formbt,
   )
 }

@@ -287,3 +287,35 @@ test "component compilation reentry cannot replace the owned core module" {
   assert_eq(module_.codes[0], replacement.codes[0])
   assert_eq(context.call_core_func(store, instance, 0, []), [I32(42)])
 }
+
+///|
+test "component preparation applies the range-check profile at O0" {
+  let component = prepared_test_component(
+    (
+      #|(component (core module $M
+      #| (func $guard (param $i i32) (param $lo i32) (param $hi i32)
+      #|   local.get $i local.get $hi i32.le_s if
+      #|     local.get $i local.get $lo i32.ge_s if else unreachable end
+      #|   else unreachable end)
+      #| (func (export "scan") (param $n i32) (param $hi i32) (local $i i32)
+      #|   block $done loop $next local.get $i local.get $n i32.ge_u br_if $done
+      #|     local.get $i i32.const 0 local.get $hi call $guard
+      #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
+      #| (core instance $m (instantiate $M)))
+    ),
+  )
+  for formbt in [false, true] {
+    let prepared = prepare_native_component_code(
+      [component],
+      opt_level=0,
+      formbt~,
+    )
+    guard prepared.artifacts.values().to_array() is [artifact] else {
+      fail("expected one core module")
+    }
+    let calls = artifact.functions[1].relocations.filter(r => {
+      r.target is Code(symbol) && symbol.name == "wasm.func.0"
+    })
+    assert_eq(calls.length(), if formbt { 0 } else { 1 })
+  }
+}

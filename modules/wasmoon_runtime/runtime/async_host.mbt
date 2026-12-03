@@ -36,11 +36,9 @@ priv enum AsyncHostCompletion {
 ///
 /// The driver is intentionally opaque. Executors poll it only at an imported
 /// hostcall and wait on it only after the Wasm continuation has been parked.
-pub struct AsyncHostCallDriver {
-  priv spawn : (async () -> AsyncHostCompletion) -> @async.Task[
-    AsyncHostCompletion,
-  ]
-  priv state : Ref[AsyncHostCallState]
+struct AsyncHostCallDriver {
+  spawn : (async () -> AsyncHostCompletion) -> @async.Task[AsyncHostCompletion]
+  state : Ref[AsyncHostCallState]
 }
 
 ///|
@@ -84,7 +82,7 @@ pub fn AsyncHostCallDriver::poll(
       let task = (self.spawn)(async fn() {
         match func(caller, args) {
           Ok(values) => {
-            let root_lease = caller.store().pin_gc_roots(values)
+            let root_lease = caller.store.pin_gc_roots(values)
             if !owned.val {
               root_lease.release()
             }
@@ -92,11 +90,11 @@ pub fn AsyncHostCallDriver::poll(
           }
           Err(error) =>
             if HostGuestException::from_error(error) is Some(exception) {
-              let (tag, values, roots) = caller
-                .store()
-                .take_guest_exception(exception) catch {
-                  error => return Failed(error)
-                }
+              let (tag, values, roots) = caller.store.take_guest_exception(
+                exception,
+              ) catch {
+                error => return Failed(error)
+              }
               if !owned.val {
                 roots.release()
               }

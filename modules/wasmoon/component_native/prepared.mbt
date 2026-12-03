@@ -3,10 +3,11 @@
 /// Preparation executes no guest code and retains no Store, executable memory,
 /// import address or resource lease. The bounded, private artifact snapshot is
 /// retained by this owner and its sessions; session teardown is independent.
-pub struct NativeComponentCode {
-  priv target : @wasmoon_jit.NativeTarget
-  priv opt_level : Int32
-  priv artifacts : Map[(Bytes, Int32?), @artifact.Artifact]
+struct NativeComponentCode {
+  target : @wasmoon_jit.NativeTarget
+  opt_level : Int32
+  formbt : Bool
+  artifacts : Map[(Bytes, Int32?), @artifact.Artifact]
 }
 
 ///|
@@ -42,6 +43,7 @@ fn declared_component_memory_max(module_ : @types.Module) -> Int32? {
 pub fn prepare_native_component_code(
   components : ArrayView[@component_validator.ValidatedComponent],
   opt_level~ : Int32 = 2,
+  formbt~ : Bool = false,
 ) -> NativeComponentCode raise @runtime_impl.ComponentRuntimeError {
   let target = @wasmoon_jit.host_native_target() catch {
     error => raise NativeEngineUnavailable(error.to_string())
@@ -63,6 +65,7 @@ pub fn prepare_native_component_code(
           target,
           memory_max,
           opt_level,
+          formbt~,
           checkpoint=fn() { () },
         )
       }
@@ -77,7 +80,7 @@ pub fn prepare_native_component_code(
     }
     prepare(component)
   }
-  { target, opt_level, artifacts, }
+  { target, opt_level, formbt, artifacts, }
 }
 
 ///|
@@ -92,6 +95,7 @@ pub fn NativeComponentCode::open_session(
   let (engine, _) = native_component_session_with_contexts(
     self.opt_level,
     on_execution,
+    formbt=self.formbt,
     prepared_code=Some(self),
   )
   engine

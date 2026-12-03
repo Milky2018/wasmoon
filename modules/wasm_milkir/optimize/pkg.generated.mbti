@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub fn optimize_with_level(@milkir.Function, @wasm_milkir.WasmValidationContext, @Milky2018/milkir/optimize.OptLevel, scalar_callees? : Map[Int32, @milkir.Function]) -> Bool raise @milkir.VerifyError
+pub fn optimize_with_level(@milkir.Function, @wasm_milkir.WasmValidationContext, @Milky2018/milkir/optimize.OptLevel, expand_checked_leaves? : Bool, scalar_callees? : Map[Int32, @milkir.Function]) -> Bool raise @milkir.VerifyError
 
 // Errors
 

@@ -898,9 +898,9 @@ fn lower_direct_operation(
 }
 
 ///|
-pub struct DirectLoweringSession {
-  priv state : @vcode.DirectLoweringState[X64Inst, X64LowerError]
-  priv scratch : DirectLoweringScratch
+struct DirectLoweringSession {
+  state : @vcode.DirectLoweringState[X64Inst, X64LowerError]
+  scratch : DirectLoweringScratch
 }
 
 ///|

@@ -818,12 +818,6 @@ pub fn Inst::first_result(self : Inst) -> Value? {
 }
 
 ///|
-/// Get all results of this instruction
-pub fn Inst::all_results(self : Inst) -> Array[Value] {
-  self.results
-}
-
-///|
 /// Generic memory semantics over an explicit address and offset operand.
 #derive(Debug, Eq, Hash)
 pub(all) enum MemoryOp {

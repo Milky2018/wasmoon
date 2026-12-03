@@ -11,9 +11,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct ContextLayout {
-  // private fields
-}
+type ContextLayout
 pub fn ContextLayout::field(Self, Int32) -> Int32
 pub fn ContextLayout::new(ContextShape) -> Self?
 pub fn ContextLayout::words(Self) -> Bytes

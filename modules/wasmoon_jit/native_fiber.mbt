@@ -77,8 +77,8 @@ struct NativeJITContinuation {
 /// An invocation-local exception snapshot retained across activation cleanup.
 /// Its native root registration protects the payload until it is rooted in a
 /// Store or discarded. Closing invalidates all aliases; native RC also closes it.
-pub struct NativeUncaughtException {
-  priv call : NativeJITContinuation
+struct NativeUncaughtException {
+  call : NativeJITContinuation
 }
 
 ///|

@@ -6,6 +6,7 @@ pub async fn serve_http(
   address : String,
   network : String,
   use_jit : Bool,
+  formbt~ : Bool = false,
   envs~ : Array[String] = [],
 ) -> Int32 {
   try {
@@ -24,6 +25,7 @@ pub async fn serve_http(
         @component_native.prepare_native_component_code(
           [component, ..layers],
           opt_level=0,
+          formbt~,
         ),
       )
     } else {
@@ -122,6 +124,7 @@ pub async fn run_http_component_command(
   dirs : Array[String],
   network : String,
   use_jit : Bool,
+  formbt~ : Bool = false,
   error_format : ComponentErrorFormat,
   wit_names : Bool,
   component_implements : Bool,
@@ -134,7 +137,7 @@ pub async fn run_http_component_command(
     )
     let linker = if use_jit {
       @runtime_impl.ComponentLinker::with_core_execution_engine(
-        @component_native.open_native_component_session(opt_level=0),
+        @component_native.open_native_component_session(opt_level=0, formbt~),
       )
     } else {
       ComponentLinker()

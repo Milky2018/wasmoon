@@ -75,14 +75,14 @@ test "Store allocates and retrieves memory" {
 test "Store owns an independent native execution registry" {
   let first_store = @runtime.Store::Store()
   let second_store = @runtime.Store::Store()
-  let first = first_store.native_execution_state().begin()
-  let second = second_store.native_execution_state().begin()
+  let first = first_store.native_execution.begin()
+  let second = second_store.native_execution.begin()
   debug_inspect(
     (
       first.id(),
       second.id(),
-      first_store.native_execution_state().active_depth(),
-      second_store.native_execution_state().active_depth(),
+      first_store.native_execution.active_depth(),
+      second_store.native_execution.active_depth(),
     ),
     content="(0, 0, 1, 1)",
   )

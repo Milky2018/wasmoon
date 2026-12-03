@@ -6,6 +6,7 @@ fn compile_native_module_context(
   store : @runtime.Store,
   opt_level : Int32,
   on_loaded : (Int32) -> Unit,
+  formbt~ : Bool = false,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let lowered_mod = rewrite_module_alias_indices_for_jit(mod_, instance)
@@ -42,6 +43,7 @@ fn compile_native_module_context(
     },
     local_compile_mask~,
     force_subtype_indirect_check=Some(true),
+    formbt~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=true,
     stack_switching=true,

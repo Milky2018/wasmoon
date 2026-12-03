@@ -147,7 +147,7 @@ fn check_parked_exception_rollback(
   }
   assert_eq(after_rollback, before + (if nested { 2L } else { 1L }))
   assert_true(yields > 0)
-  assert_eq(store.native_execution_state().live_count(), 0)
+  assert_eq(store.native_execution.live_count(), 0)
   store.collect_garbage() |> ignore
   if box is Some(box) {
     assert_false(store.is_gc_valid(box))

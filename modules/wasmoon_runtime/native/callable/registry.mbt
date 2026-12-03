@@ -1,13 +1,13 @@
 ///|
 /// Store-local callable identities, built and owned by MoonBit.
-pub struct NativeCallableRegistry {
-  priv view : NativeCallableView
-  priv mut parents : FixedArray[Int32]
-  priv mut addresses : FixedArray[Int64]
-  priv mut identities : FixedArray[Int32]
-  priv mut ordinals : FixedArray[Int32]
-  priv mut store_origin : Int32
-  priv mut store_positions : FixedArray[Int32]
+struct NativeCallableRegistry {
+  view : NativeCallableView
+  mut parents : FixedArray[Int32]
+  mut addresses : FixedArray[Int64]
+  mut identities : FixedArray[Int32]
+  mut ordinals : FixedArray[Int32]
+  mut store_origin : Int32
+  mut store_positions : FixedArray[Int32]
 }
 
 ///|

@@ -203,7 +203,7 @@ fn require_legal_edit_register(
   if role.allows_value_home() || role.allows_spill_edit() {
     return
   }
-  if role.allows_fixed_operand() && edit.point() is Some(point) {
+  if role.allows_fixed_operand() && edit.point is Some(point) {
     let required_role = match (point.placement(), source) {
       (Before, false) => Some(@vcode.OperandRole::Use)
       (After, true) => Some(Def)
@@ -211,7 +211,7 @@ fn require_legal_edit_register(
     }
     if required_role is Some(role) {
       let instruction = point.instruction()
-      let edit_value = match edit.kind() {
+      let edit_value = match edit.kind {
         Spill(value~, ..)
         | Reload(value~, ..)
         | Move(value~, ..)

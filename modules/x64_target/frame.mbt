@@ -9,14 +9,14 @@ priv struct TailCallFramePlan {
 }
 
 ///|
-pub struct X64Frame {
-  priv layout : @vcode.FrameLayout
-  priv has_setup_area : Bool
-  priv storage : @vcode.FrameStorage
-  priv incoming_args_size : Int32
-  priv tail_args_size : Int32
-  priv outgoing_args_size : Int32
-  priv allocation_edit_count : Int32
+struct X64Frame {
+  layout : @vcode.FrameLayout
+  has_setup_area : Bool
+  storage : @vcode.FrameStorage
+  incoming_args_size : Int32
+  tail_args_size : Int32
+  outgoing_args_size : Int32
+  allocation_edit_count : Int32
 }
 
 ///|
@@ -92,11 +92,6 @@ pub fn X64Frame::frame_size(self : X64Frame) -> Int32 {
 ///|
 fn X64Frame::allocation_size(self : X64Frame) -> Int32 {
   self.layout.frame_size()
-}
-
-///|
-fn X64Frame::has_setup_area(self : X64Frame) -> Bool {
-  self.has_setup_area
 }
 
 ///|

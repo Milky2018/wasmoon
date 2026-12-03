@@ -33,9 +33,7 @@ pub fn AllocationEdit::equal(Self, Self) -> Bool
 pub fn AllocationEdit::not_equal(Self, Self) -> Bool
 pub fn AllocationEdit::to_repr(Self) -> @debug.Repr
 
-pub struct AllocationPlan {
-  // private fields
-}
+type AllocationPlan
 pub fn AllocationPlan::edit_count(Self) -> Int32
 pub fn AllocationPlan::edits(Self) -> Array[AllocationEdit]
 pub fn AllocationPlan::instruction_operand_count(Self, Int32) -> Int32
@@ -50,9 +48,7 @@ pub fn AllocationPlan::value_location(Self, Int32) -> @allocation_types.Allocati
 pub impl Show for AllocationPlan
 pub impl @debug.Debug for AllocationPlan
 
-pub struct AllocationSession {
-  // private fields
-}
+type AllocationSession
 pub fn[F : FunctionView] AllocationSession::allocate_function(Self, F, MachineEnv, config? : RegallocConfig) -> AllocationPlan raise VerifyError
 pub fn[F : FunctionView, S : AllocationSink] AllocationSession::allocate_into(Self, F, MachineEnv, S, config? : RegallocConfig) -> Unit raise VerifyError
 pub fn AllocationSession::new() -> Self
@@ -68,16 +64,8 @@ pub struct BundleAllocationStatistics {
   mut second_chance_attempts : Int32
   mut max_queue_length : Int32
 }
-pub fn BundleAllocationStatistics::bundle_splits(Self) -> Int32
-pub fn BundleAllocationStatistics::conflicts(Self) -> Int32
 pub fn BundleAllocationStatistics::equal(Self, Self) -> Bool
-pub fn BundleAllocationStatistics::evictions(Self) -> Int32
-pub fn BundleAllocationStatistics::max_queue_length(Self) -> Int32
 pub fn BundleAllocationStatistics::not_equal(Self, Self) -> Bool
-pub fn BundleAllocationStatistics::occupied_segments_scanned(Self) -> Int32
-pub fn BundleAllocationStatistics::queue_pops(Self) -> Int32
-pub fn BundleAllocationStatistics::register_probes(Self) -> Int32
-pub fn BundleAllocationStatistics::second_chance_attempts(Self) -> Int32
 pub fn BundleAllocationStatistics::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, Hash, @debug.Debug)
@@ -123,7 +111,6 @@ pub struct RegallocConfig {
 }
 pub fn RegallocConfig::RegallocConfig(verify? : Bool, observer? : ((RegallocPhase?) -> Unit)?, statistics_observer? : ((BundleAllocationStatistics) -> Unit)?) -> Self
 pub fn RegallocConfig::enter_phase(Self, RegallocPhase?) -> Unit
-pub fn RegallocConfig::verify(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RegallocPhase {

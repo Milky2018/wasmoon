@@ -279,12 +279,14 @@ fn run_component_invoke_eval(
   args : Array[String],
   wit_names : Bool,
   component_implements~ : Bool = true,
+  formbt~ : Bool = false,
 ) -> ComponentInvokeEvalResult {
   let bytes = @fs.read_file_to_bytes(file_path) catch {
     IOError(error) =>
       return { ok: false, phase: "read", detail: error, values: [], }
   }
   let runtime = @component_runtime.ComponentRuntime(
+    engine=@component_runtime.native_component_engine(formbt~),
     wit_names~,
     component_implements~,
   ) catch {
@@ -360,12 +362,14 @@ pub fn run_component_invoke_command(
   wit_names : Bool,
   error_format : ComponentErrorFormat,
   component_implements~ : Bool = true,
+  formbt~ : Bool = false,
 ) -> Int32 {
   let result = run_component_invoke_eval(
     file_path,
     export_path,
     args,
     wit_names,
+    formbt~,
     component_implements~,
   )
   if !result.ok {
@@ -497,6 +501,7 @@ fn run_wasi_component_command_with_evidence(
   error_format : ComponentErrorFormat,
   use_jit : Bool,
   on_execution : ((@component_runtime.NativeComponentExecutionEvent) -> Unit)?,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> Int32 {
   let parsed = run_component_command_eval(
@@ -517,7 +522,7 @@ fn run_wasi_component_command_with_evidence(
       )
   }
   let runtime = @component_runtime.ComponentRuntime(
-    engine=component_execution_engine(use_jit, on_execution),
+    engine=component_execution_engine(use_jit, formbt, on_execution),
     wit_names~,
     component_implements~,
   ) catch {
@@ -572,6 +577,7 @@ pub fn run_wasi_component_command(
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
   component_implements~ : Bool = true,
+  formbt~ : Bool = false,
 ) -> Int32 {
   run_wasi_component_command_with_evidence(
     file_path,
@@ -583,6 +589,7 @@ pub fn run_wasi_component_command(
     error_format,
     use_jit,
     None,
+    formbt~,
     component_implements~,
   )
 }

@@ -147,9 +147,7 @@ pub fn ArrayInstance::to_repr(Self) -> @debug.Repr
 pub fn ArrayInstance::to_string(Self) -> String
 pub impl Show for ArrayInstance
 
-pub struct AsyncHostCallDriver {
-  // private fields
-}
+type AsyncHostCallDriver
 pub fn AsyncHostCallDriver::cancel(Self) -> Unit
 pub fn AsyncHostCallDriver::poll(Self, Int32, async (Caller, Array[@types.Value]) -> Result[Array[@types.Value], Error], Caller, Array[@types.Value]) -> AsyncHostPoll raise RuntimeError
 pub fn AsyncHostCallDriver::to_repr(Self) -> @debug.Repr
@@ -177,13 +175,9 @@ pub struct Caller {
 pub fn Caller::Caller(Store, ModuleInstance) -> Self raise RuntimeError
 pub fn Caller::get_exported_func_addr(Self, String) -> Int32?
 pub fn Caller::get_exported_memory(Self, String) -> Memory? raise RuntimeError
-pub fn Caller::instance(Self) -> ModuleInstance
-pub fn Caller::store(Self) -> Store
 pub fn Caller::to_repr(Self) -> @debug.Repr
 
-pub struct ExecutionScope {
-  // private fields
-}
+type ExecutionScope
 pub fn ExecutionScope::check(Self) -> Unit raise RuntimeError
 pub fn ExecutionScope::failure(Self) -> RuntimeError?
 pub fn ExecutionScope::poll(Self) -> Bool
@@ -238,9 +232,7 @@ pub fn FuncOwner::equal(Self, Self) -> Bool
 pub fn FuncOwner::not_equal(Self, Self) -> Bool
 pub fn FuncOwner::to_repr(Self) -> @debug.Repr
 
-pub struct FunctionIdentity {
-  // private fields
-}
+type FunctionIdentity
 pub fn FunctionIdentity::is_live(Self) -> Bool
 
 #derive(@debug.Debug)
@@ -264,9 +256,7 @@ pub struct GCStats {
 }
 pub fn GCStats::to_repr(Self) -> @debug.Repr
 
-pub struct GcRootLease {
-  // private fields
-}
+type GcRootLease
 pub fn GcRootLease::release(Self) -> Unit
 pub fn GcRootLease::snapshot(Self) -> Array[@types.Value]
 pub fn GcRootLease::to_repr(Self) -> @debug.Repr
@@ -318,9 +308,7 @@ pub(all) enum GuestContinuationInput {
 }
 pub fn GuestContinuationInput::to_repr(Self) -> @debug.Repr
 
-pub struct GuestException {
-  // private fields
-}
+type GuestException
 pub fn GuestException::close(Self) -> Unit
 pub fn[T] GuestException::throw_into_guest(Self) -> T raise HostGuestException
 pub fn GuestException::to_repr(Self) -> @debug.Repr
@@ -345,9 +333,7 @@ pub fn Imports::add_tag(Self, String, String, Int32) -> Unit
 pub fn Imports::check_store(Self, Store) -> Unit raise RuntimeError
 pub fn Imports::resolve(Self, String, String) -> ExternVal?
 
-pub struct InstanceAdmission {
-  // private fields
-}
+type InstanceAdmission
 pub fn InstanceAdmission::cancel(Self) -> Unit
 
 type InstantiationTransaction
@@ -412,7 +398,6 @@ pub fn MarkSweepHeap::force_collect(Self, Array[@types.Value]) -> Unit
 pub fn MarkSweepHeap::get(Self, Int32) -> GCObject raise RuntimeError
 pub fn MarkSweepHeap::get_array(Self, Int32) -> ArrayInstance raise RuntimeError
 pub fn MarkSweepHeap::get_struct(Self, Int32) -> StructInstance raise RuntimeError
-pub fn MarkSweepHeap::get_threshold(Self) -> Int32
 pub fn MarkSweepHeap::get_type_idx(Self, Int32) -> Int32 raise RuntimeError
 pub fn MarkSweepHeap::is_alive(Self, Int32) -> Bool
 pub fn MarkSweepHeap::is_valid(Self, Int32) -> Bool
@@ -567,9 +552,7 @@ pub fn ResourceKind::not_equal(Self, Self) -> Bool
 pub fn ResourceKind::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-pub struct ResourceLease {
-  // private fields
-}
+type ResourceLease
 pub fn ResourceLease::release(Self) -> Unit
 pub fn ResourceLease::resize(Self, Int64) -> Bool
 pub fn ResourceLease::to_repr(Self) -> @debug.Repr
@@ -578,9 +561,7 @@ type RollbackRegistrar
 pub fn RollbackRegistrar::on_finish(Self, () -> Unit) -> Unit
 pub fn RollbackRegistrar::on_rollback(Self, () -> Unit) -> Unit
 
-pub struct RootedValue {
-  // private fields
-}
+type RootedValue
 pub fn RootedValue::close(Self) -> Unit
 pub fn RootedValue::f32(Float) -> Self
 pub fn RootedValue::f64(Double) -> Self
@@ -758,7 +739,6 @@ pub fn Store::lookup_jit_funcref_ptr(Self, Int32) -> Int64?
 pub fn Store::lookup_jit_funcref_store_addr(Self, Int64) -> Int32?
 pub fn Store::maybe_collect(Self, additional_roots? : Array[@types.Value], threshold? : Double) -> Int32
 pub fn Store::native_callable_registry(Self) -> @callable.NativeCallableRegistry?
-pub fn Store::native_execution_state(Self) -> @execution.NativeExecutionState
 pub fn Store::native_heap(Self) -> @bridge.CHeap?
 pub fn Store::native_type_indices(Self, ModuleInstance) -> Array[Int32]
 pub fn Store::native_type_parents(Self) -> Array[Int32]
@@ -828,9 +808,7 @@ pub fn StoreFuncrefEntry::to_repr(Self) -> @debug.Repr
 type StoreFuncrefRegistration
 pub fn StoreFuncrefRegistration::release(Self) -> Unit
 
-pub struct StoreIdentity {
-  // private fields
-}
+type StoreIdentity
 pub fn StoreIdentity::matches(Self, Store) -> Bool
 
 #derive(@debug.Debug)

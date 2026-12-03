@@ -3,10 +3,10 @@
 /// mutation. The permissive `Builder` remains available for external tools and
 /// verifier negative tests; target selectors use this type so sealing does not
 /// need to rediscover local facts by scanning the completed instruction list.
-pub struct CheckedBuilder[Inst] {
-  priv builder : Builder[Inst]
-  priv stack_map_ids : Array[Bool]
-  priv mut stack_map_count : Int32
+struct CheckedBuilder[Inst] {
+  builder : Builder[Inst]
+  stack_map_ids : Array[Bool]
+  mut stack_map_count : Int32
 }
 
 ///|

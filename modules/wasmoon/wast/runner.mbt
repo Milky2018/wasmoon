@@ -113,7 +113,7 @@ pub fn WastContext::close(self : WastContext) -> Unit {
     return
   }
   self.closed = true
-  self.store.native_execution_state().retire_continuations()
+  self.store.native_execution.retire_continuations()
   // Track compilation ownership separately from names: rebinding a name or
   // replacing the current module must not orphan its executable mappings.
   for context in self.compiled_modules {
@@ -130,12 +130,6 @@ pub fn WastContext::close(self : WastContext) -> Unit {
     @wasi.native_close(file.native_fd) |> ignore
   }
   self.wasi_ctx.open_files.clear()
-}
-
-///|
-/// Get the store from the context
-pub fn WastContext::get_store(self : WastContext) -> @runtime.Store {
-  self.store
 }
 
 ///|

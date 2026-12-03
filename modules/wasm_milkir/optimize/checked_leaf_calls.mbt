@@ -68,6 +68,7 @@ fn clone_checked_leaf_call(
   caller : @milkir.Block,
   call : @milkir.Inst,
   callee : @milkir.Function,
+  inline_origin : Int32?,
 ) -> @milkir.Block {
   let continuation = function.new_block0()
   let copies : Map[Int32, @milkir.Block] = Map([])
@@ -124,7 +125,22 @@ fn clone_checked_leaf_call(
       Return(_) => Jump(continuation.id, [])
       _ => abort("checked leaf contains an unadmitted terminator")
     }
-    copy.set_terminator(term, metadata=block.terminator_metadata())
+    let metadata = if term is Trap(_) && inline_origin is Some(index) {
+      let mut offset = None
+      for entry in block.terminator_metadata() {
+        if entry is SourceByteOffset(value) {
+          offset = Some(value)
+        }
+      }
+      let source = call.metadata.filter(entry => {
+        entry is (SourceLoc(_) | SourceByteOffset(_))
+      })
+      source.push(InlinedFunction(index, offset))
+      source
+    } else {
+      block.terminator_metadata()
+    }
+    copy.set_terminator(term, metadata~)
   }
   caller.set_terminator(
     Jump(copies[callee.blocks[0].id].id, []),
@@ -138,6 +154,7 @@ fn inline_checked_leaf_calls(
   function : @milkir.Function,
   templates : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
+  expand_checked_leaves : Bool,
 ) -> Bool raise @milkir.VerifyError {
   if function.params.is_empty() || function.params[0].1 != I64 {
     return false
@@ -164,7 +181,8 @@ fn inline_checked_leaf_calls(
     return false
   }
   let costs : Map[Int32, Int32] = Map([])
-  let mut budget = 24
+  let allowance = if expand_checked_leaves { 48 } else { 24 }
+  let mut budget = allowance
   let blocks = function.blocks.copy()
   for block in blocks {
     if budget <= 0 {
@@ -209,7 +227,17 @@ fn inline_checked_leaf_calls(
         .to_owned()
         .map(id => function.instruction_by_id(id).unwrap())
       current.set_instructions(prefix)
-      current = clone_checked_leaf_call(function, current, call, callee)
+      current = clone_checked_leaf_call(
+        function,
+        current,
+        call,
+        callee,
+        if expand_checked_leaves {
+          Some(index)
+        } else {
+          None
+        },
+      )
       function.discard_inst(call)
       current.set_instructions(suffix)
       current.set_terminator(term, metadata~)
@@ -217,5 +245,5 @@ fn inline_checked_leaf_calls(
       budget -= cost
     }
   }
-  budget < 24
+  budget < allowance
 }

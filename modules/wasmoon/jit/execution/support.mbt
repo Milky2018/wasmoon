@@ -244,15 +244,12 @@ pub fn register_owned_instance_funcrefs_for_jit(
     entries,
     release_owner=jit_module.retain_callable_owner(),
   )
-  jit_module.set_exception_arena(store.native_execution_state().exceptions())
+  jit_module.set_exception_arena(store.native_execution.exceptions())
   for tag in 0..<store.counts().tags {
     guard (Some(store.get_tag_type(tag)) catch { _ => None }) is Some(signature) else {
       continue
     }
-    store
-    .native_execution_state()
-    .exceptions()
-    .define_tag(tag, signature.params)
+    store.native_execution.exceptions().define_tag(tag, signature.params)
     |> ignore
   }
   let local_types = store.native_type_indices(instance)
@@ -546,7 +543,7 @@ pub fn init_bulk_segments(
   store : @runtime.Store,
 ) -> Unit raise @runtime.RuntimeError {
   store.check_instance(instance)
-  jm.prepare_continuations(mod_.types, store.native_execution_state()) catch {
+  jm.prepare_continuations(mod_.types, store.native_execution) catch {
     error =>
       raise LinkErrorDetail("native continuation preparation failed: \{error}")
   }
@@ -1152,8 +1149,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
         }
       }
       AsyncHostFunc(f) => {
-        guard store.native_execution_state().current_invocation()
-          is Some(invocation_id) else {
+        guard store.native_execution.current_invocation() is Some(invocation_id) else {
           raise AsyncHostRequiresAsyncCall
         }
         guard self.async_host_drivers.get(invocation_id) is Some(driver) else {
@@ -1184,7 +1180,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
         if func_idx < 0 {
           raise UndefinedElement
         }
-        match store.native_execution_state().current_invocation() {
+        match store.native_execution.current_invocation() {
           Some(invocation_id) =>
             match self.async_host_drivers.get(invocation_id) {
               Some(driver) => {
@@ -1274,7 +1270,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           after_dispatch()
           if store.get_func_inst_opt(func_addr) is Some(AsyncHostFunc(_)) ||
             e is AsyncHostRequiresAsyncCall {
-            if store.native_execution_state().current_invocation()
+            if store.native_execution.current_invocation()
               is Some(invocation_id) {
               self.async_host_errors.set(invocation_id, e)
             }
@@ -1324,7 +1320,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           if classify_suspension(error) {
             return HostcallSuspended
           }
-          if store.native_execution_state().current_invocation() is Some(id) {
+          if store.native_execution.current_invocation() is Some(id) {
             self.async_host_errors.set(id, error)
           }
           return host_error_outcome(error)
@@ -1352,7 +1348,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
       }
       @executor.validate_call_results(store, instance, ft.results, results) catch {
         error => {
-          if store.native_execution_state().current_invocation() is Some(id) {
+          if store.native_execution.current_invocation() is Some(id) {
             self.async_host_errors.set(id, error)
           }
           return host_error_outcome(error)

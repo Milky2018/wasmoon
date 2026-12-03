@@ -6,9 +6,9 @@
 /// every value, operand, and edit. Indices must come from the matching
 /// function and stay within its published counts. Final allocation invariants
 /// remain the authoritative validation boundary.
-pub struct AllocationBuilder[Inst] {
-  priv function : Function[Inst]
-  priv allocation : Allocation
+struct AllocationBuilder[Inst] {
+  function : Function[Inst]
+  allocation : Allocation
 }
 
 ///|

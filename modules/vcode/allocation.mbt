@@ -1,7 +1,7 @@
 ///|
-pub struct StackSlot {
-  priv owner : Ref[Unit]
-  priv id : Int32
+struct StackSlot {
+  owner : Ref[Unit]
+  id : Int32
 }
 
 ///|
@@ -74,16 +74,6 @@ pub struct Edit {
 }
 
 ///|
-pub fn Edit::point(self : Edit) -> ProgramPoint? {
-  self.point
-}
-
-///|
-pub fn Edit::kind(self : Edit) -> EditKind {
-  self.kind
-}
-
-///|
 pub fn Edit::spill(
   point : ProgramPoint,
   value : Value,
@@ -135,25 +125,25 @@ priv struct SafepointRootLocation {
 }
 
 ///|
-pub struct Allocation {
-  priv source_owner : Ref[Unit]
-  priv owner : Ref[Unit]
-  priv function_name : String
-  priv source_value_count : Int32
-  priv source_block_count : Int32
-  priv source_instruction_count : Int32
-  priv value_types : Array[ValueType]
-  priv operand_counts : Array[Int32]
-  priv operand_values : Array[Array[Int32]]
-  priv value_locations : Array[AllocationLocation?]
-  priv operand_locations : Array[Array[AllocationLocation?]]
-  priv stack_slots : Array[StackSlotData]
-  priv edits : Array[Edit]
-  priv before_edits : Array[Array[Edit]?]
-  priv after_edits : Array[Array[Edit]?]
-  priv edge_edits : Map[(Int32, Int32), Array[Edit]]
-  priv safepoint_roots : Array[SafepointRootLocation]
-  priv safepoint_roots_by_instruction : Map[Int32, Array[Int32]]
+struct Allocation {
+  source_owner : Ref[Unit]
+  owner : Ref[Unit]
+  function_name : String
+  source_value_count : Int32
+  source_block_count : Int32
+  source_instruction_count : Int32
+  value_types : Array[ValueType]
+  operand_counts : Array[Int32]
+  operand_values : Array[Array[Int32]]
+  value_locations : Array[AllocationLocation?]
+  operand_locations : Array[Array[AllocationLocation?]]
+  stack_slots : Array[StackSlotData]
+  edits : Array[Edit]
+  before_edits : Array[Array[Edit]?]
+  after_edits : Array[Array[Edit]?]
+  edge_edits : Map[(Int32, Int32), Array[Edit]]
+  safepoint_roots : Array[SafepointRootLocation]
+  safepoint_roots_by_instruction : Map[Int32, Array[Int32]]
 }
 
 ///|
@@ -703,13 +693,13 @@ pub impl Show for AllocationVerifyError with fn output(self, logger) {
 }
 
 ///|
-pub struct FrameLayout {
-  priv source_owner : Ref[Unit]
-  priv allocation_owner : Ref[Unit]
-  priv source_slot_count : Int32
-  priv frame_size : Int32
-  priv alignment : Int32
-  priv slot_offsets : Array[Int32?]
+struct FrameLayout {
+  source_owner : Ref[Unit]
+  allocation_owner : Ref[Unit]
+  source_slot_count : Int32
+  frame_size : Int32
+  alignment : Int32
+  slot_offsets : Array[Int32?]
 }
 
 ///|

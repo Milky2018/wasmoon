@@ -531,7 +531,6 @@ pub struct Inst {
   // private fields
 }
 pub fn Inst::add_metadata(Self, Metadata) -> Unit
-pub fn Inst::all_results(Self) -> Array[Value]
 pub fn Inst::equal(Self, Self) -> Bool
 pub fn Inst::first_result(Self) -> Value?
 pub fn Inst::hash(Self) -> Int32

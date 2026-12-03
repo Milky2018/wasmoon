@@ -4,9 +4,9 @@
 /// explicitly close it (normally with defer). Close invalidates all aliases;
 /// Store.close also retires outstanding roots.
 /// Primitive values can be passed between Stores.
-pub struct RootedValue {
-  priv mut state : RootedValueState?
-  priv mut declared_type : (ModuleInstance, @types.ValueType)?
+struct RootedValue {
+  mut state : RootedValueState?
+  mut declared_type : (ModuleInstance, @types.ValueType)?
 }
 
 ///|

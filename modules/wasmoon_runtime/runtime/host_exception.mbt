@@ -2,8 +2,8 @@
 /// An explicitly catchable guest exception with owned payload roots.
 /// `throw_into_guest` transfers this one-shot handle to the invocation. Close discarded
 /// handles explicitly on wasm (native RC also retires their root owner).
-pub struct GuestException {
-  priv mut state : HostExceptionState?
+struct GuestException {
+  mut state : HostExceptionState?
 }
 
 ///|
@@ -239,11 +239,11 @@ pub fn FuncInst::invoke_sync_host(
       HostCallReturned(func(caller, args)) catch {
         error =>
           if HostGuestException::from_error(error) is Some(exception) {
-            let (tag, values, roots) = caller
-              .store()
-              .take_guest_exception(exception) catch {
-                error => return HostCallFailed(error)
-              }
+            let (tag, values, roots) = caller.store.take_guest_exception(
+              exception,
+            ) catch {
+              error => return HostCallFailed(error)
+            }
             HostCallThrown(tag, values, roots)
           } else {
             HostCallFailed(normalize_host_error(error))

@@ -14,35 +14,35 @@ import {
 // Values
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
-pub fn compile_module(Bytes, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool) -> @artifact.Artifact?
+pub fn compile_module(Bytes, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact?
 
-pub fn compile_module_to_jit(@types.Module, Bool, Bool, actual_memory_max? : Int32?, Int32, Bool, on_progress? : (CompileProgress) -> Unit?, compile_start? : @clock.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)?
+pub fn compile_module_to_jit(@types.Module, Bool, Bool, actual_memory_max? : Int32?, Int32, Bool, on_progress? : (CompileProgress) -> Unit?, compile_start? : @clock.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, formbt? : Bool) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)?
 
 pub fn run_component_command(String, Bool, Bool, Bool, @component.ComponentErrorFormat, component_implements? : Bool) -> Int32
 
-pub fn run_component_invoke_command(String, String, Array[String], Bool, @component.ComponentErrorFormat, component_implements? : Bool) -> Int32
+pub fn run_component_invoke_command(String, String, Array[String], Bool, @component.ComponentErrorFormat, component_implements? : Bool, formbt? : Bool) -> Int32
 
-pub fn run_component_script(String, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool) -> Int32
+pub fn run_component_script(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
 
-pub fn run_component_script_cli(String, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool) -> Int32
+pub fn run_component_script_cli(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
 
 pub fn run_config(String) -> Int32
 
 pub fn run_disasm(String) -> Int32
 
-pub fn run_explore(String, Int32?, Int32, Array[String], Bool, Bool, target_name? : String) -> Int32
+pub fn run_explore(String, Int32?, Int32, Array[String], Bool, Bool, formbt? : Bool, target_name? : String) -> Int32
 
-pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, Bool, Bool) -> Int32
+pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, @component.ComponentErrorFormat, Bool, Bool) -> Int32
 
 pub fn run_settings() -> Int32
 
-pub fn run_testsuite(String, Bool, Bool, bulk_memory? : Bool, stack_switching? : Bool, nan_canonicalization? : Bool, wasmtime_validation? : Bool) -> Int32
+pub fn run_testsuite(String, Bool, Bool, bulk_memory? : Bool, stack_switching? : Bool, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
 
-pub fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool) -> Int32
+pub fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, formbt? : Bool) -> Int32
 
-pub fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], Bool, Bool, Bool, Int32, Bool, readonly_dirs? : Array[String]) -> Int32
+pub fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], Bool, Bool, Bool, Int32, Bool, readonly_dirs? : Array[String], formbt? : Bool) -> Int32
 
-pub async fn serve_http(String, Array[String], String, String, Bool, envs? : Array[String]) -> Int32
+pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String]) -> Int32
 
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> @wasmoon_jit.LoadedArtifact raise @loader.ArtifactLoadError
 
@@ -76,10 +76,8 @@ pub fn CompileStage::output(Self, &Logger) -> Unit
 pub fn CompileStage::to_string(Self) -> String
 pub impl Show for CompileStage
 
-pub struct ValidatedJITInput {
-  // private fields
-}
-pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool) -> @artifact.Artifact?
+type ValidatedJITInput
+pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact?
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 

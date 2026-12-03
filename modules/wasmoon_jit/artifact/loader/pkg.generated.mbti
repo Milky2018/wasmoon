@@ -68,9 +68,7 @@ pub struct LoadedArtifact {
   context_layout : @layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]
 }
-pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
-pub fn LoadedArtifact::context_layout(Self) -> @layout.ContextLayout?
 
 // Type aliases
 

@@ -1,9 +1,9 @@
 ///|
 #valtype
-pub struct CodeSites {
-  priv sources : Array[@code_object.SourceSite]
-  priv traps : Array[@code_object.TrapSite]
-  priv safepoints : Array[@code_object.SafepointSite]
+struct CodeSites {
+  sources : Array[@code_object.SourceSite]
+  traps : Array[@code_object.TrapSite]
+  safepoints : Array[@code_object.SafepointSite]
 }
 
 ///|

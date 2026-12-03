@@ -146,11 +146,14 @@ wasmoon run examples/hello_wasi.wat \
 ```
 
 For MoonBit modules built with `--target wasm` (linear memory), try
-`wasmoon run --formbt program.wasm`. At JIT optimization levels 2 and 3,
-this doubles the per-caller inlining budget for small range checks in loops.
-Bounds checks and traps remain in place. The default and tuned modes use
-separate JIT cache entries. Use `wasmoon explore --formbt` to inspect the
-tuned code.
+`wasmoon run --formbt program.wasm`. The profile inlines small range checks
+in loops, preserving bounds checks and traps. At O2 and O3 it doubles the
+usual budget for those calls. At lower optimization levels it enables only
+this inlining pass. The default and tuned modes use separate JIT cache entries.
+
+The same flag applies to `test`, `component --run`, `component --invoke`,
+`component-test`, and `serve` (including middleware). Use `explore --formbt`
+to inspect the tuned code. Interpreter execution ignores the profile.
 
 Use `--dir-ro HOST_DIR::GUEST_DIR` for a read-only WASIp1 preopen; it can be
 repeated and combined with `--dir`. Descendant descriptors cannot acquire

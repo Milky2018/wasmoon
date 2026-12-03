@@ -21,9 +21,7 @@ pub fn AllocationConstraint::equal(Self, Self) -> Bool
 pub fn AllocationConstraint::not_equal(Self, Self) -> Bool
 pub fn AllocationConstraint::to_repr(Self) -> @debug.Repr
 
-pub struct AllocationContents[V] {
-  // private fields
-}
+type AllocationContents[V]
 pub fn[V : Eq] AllocationContents::add_alias(Self[V], V, AllocationLocation) -> Unit
 pub fn[V : Eq] AllocationContents::contains(Self[V], V, AllocationLocation) -> Bool
 pub fn[V] AllocationContents::copy(Self[V]) -> Self[V]
