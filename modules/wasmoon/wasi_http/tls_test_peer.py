@@ -21,7 +21,7 @@ def main():
             raw.settimeout(5)
             try:
                 tls = context.wrap_socket(raw, server_side=True)
-            except ssl.SSLError:
+            except (ssl.SSLError, ConnectionResetError):
                 if mode == "untrusted":
                     return
                 raise
