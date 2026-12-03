@@ -19,13 +19,13 @@ test "continuation root leases cannot release an exception arena" {
   )
   let context = prepare_async_jit_context(module_, instance, store)
   defer context.close()
-  let first = store.native_execution_state().exceptions()
+  let first = store.native_execution.exceptions()
   first.enable_reclamation()
   assert_true(first.define_tag(7, []))
   let reference = first.insert(store.get_c_heap_ptr(), 7, [])
   assert_true(reference != 0L)
   context.call_core_func(store, instance, 1, []) |> ignore
-  store.native_execution_state().continuations().clear()
+  store.native_execution.continuations().clear()
   let second = @wasmoon_jit.NativeExceptionArena::new()
   defer second.clear()
   second.enable_reclamation()
@@ -110,7 +110,7 @@ test "native guest continuation cancellation releases occupied child stacks" {
   inspect(store.collect_garbage(), content="0")
   continuation.cancel()
   continuation.cancel()
-  inspect(store.native_execution_state().live_count(), content="0")
+  inspect(store.native_execution.live_count(), content="0")
   inspect(store.collect_garbage(), content="1")
 }
 

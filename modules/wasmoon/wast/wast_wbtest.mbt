@@ -319,7 +319,7 @@ test "WAST assertions reject wrong trap kinds and missing actions" {
 ///|
 test "WAST assertions do not accept host errors as guest failures" {
   let ctx = WastContext(false)
-  let linker = @runtime.Linker::with_store(ctx.get_store())
+  let linker = @runtime.Linker::with_store(ctx.store)
   linker.add_host_func("host", "trap", fn(_args) raise @runtime.RuntimeError {
     raise Unreachable
   })

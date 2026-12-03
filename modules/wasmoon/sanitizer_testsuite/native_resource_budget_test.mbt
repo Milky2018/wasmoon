@@ -79,10 +79,9 @@ test "native exception snapshot quota is classified and reclaimed with its Store
   let native = store.encode_native_exception(first)
   assert_eq(budget.used(GcObjects), 2L)
   assert_eq(budget.used(GcBytes), 64L)
-  assert_eq(
-    store.native_execution_state().exceptions().snapshot(native).unwrap().1,
-    [42L],
-  )
+  assert_eq(store.native_execution.exceptions().snapshot(native).unwrap().1, [
+    42L,
+  ])
   try store.alloc_exn(tag, []) catch {
     ResourceLimitExceeded(GcBytes) => ()
     error => fail(error.to_string())

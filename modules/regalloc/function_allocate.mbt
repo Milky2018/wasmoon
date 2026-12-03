@@ -340,7 +340,7 @@ fn[F : FunctionView, S : AllocationSink] run_allocation_phases(
   let plan = allocate_bundle_plan(function, environment, session, config, sink)
   config.enter_phase(Some(EditResolution))
   resolve_instruction_edits(plan, environment)
-  if config.verify() {
+  if config.verify {
     config.enter_phase(Some(Verification))
     verify_function_allocation(function, environment, sink)
   }

@@ -554,12 +554,6 @@ pub fn MarkSweepHeap::set_threshold(
 }
 
 ///|
-/// Get the current GC threshold
-pub fn MarkSweepHeap::get_threshold(self : MarkSweepHeap) -> Int32 {
-  self.gc_threshold
-}
-
-///|
 /// Check if an object reference is valid and alive
 pub fn MarkSweepHeap::is_valid(self : MarkSweepHeap, idx : Int32) -> Bool {
   self.is_alive(idx)
@@ -722,7 +716,7 @@ pub impl GcRuntime for MarkSweepHeap with fn set_threshold(self, threshold) -> U
 
 ///|
 pub impl GcRuntime for MarkSweepHeap with fn get_threshold(self) -> Int32 {
-  MarkSweepHeap::get_threshold(self)
+  self.gc_threshold
 }
 
 // ============================================================

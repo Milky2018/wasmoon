@@ -325,7 +325,7 @@ fn[F : FunctionView] allocate_segments_with_context(
     function,
     ranges,
     segments,
-    verify=config.verify(),
+    verify=config.verify,
   )
   config.enter_phase(Some(BundleAllocation))
   let (context, segment_owner, spill_sets, segment_spill_set, statistics) = allocate_bundles(
@@ -337,7 +337,7 @@ fn[F : FunctionView] allocate_segments_with_context(
     loop_depths,
     bundle_plan,
     session,
-    verify=config.verify(),
+    verify=config.verify,
   )
   config.report_bundle_statistics(statistics)
   (

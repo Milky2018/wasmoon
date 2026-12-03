@@ -74,16 +74,6 @@ pub struct Edit {
 }
 
 ///|
-pub fn Edit::point(self : Edit) -> ProgramPoint? {
-  self.point
-}
-
-///|
-pub fn Edit::kind(self : Edit) -> EditKind {
-  self.kind
-}
-
-///|
 pub fn Edit::spill(
   point : ProgramPoint,
   value : Value,

@@ -423,11 +423,13 @@ fn JITModuleContext::start_core_func_resumable(
   }) catch {
     error => raise HostInvocation(error)
   }
-  let invocation = store
-    .native_execution_state()
-    .begin(release=fn() { if pending_work is Some(lease) { lease.release() } }) catch {
-      error => raise ExecutionStateFailure(error)
+  let invocation = store.native_execution.begin(release=fn() {
+    if pending_work is Some(lease) {
+      lease.release()
     }
+  }) catch {
+    error => raise ExecutionStateFailure(error)
+  }
   let invocation_id = invocation.id()
   if async_host_driver is Some(driver) {
     self.async_host_drivers.set(invocation_id, driver)
@@ -581,11 +583,13 @@ fn JITModuleContext::call_core_func_impl(
   }) catch {
     error => raise HostInvocation(error)
   }
-  let invocation = store
-    .native_execution_state()
-    .begin(release=fn() { if pending_work is Some(lease) { lease.release() } }) catch {
-      error => raise ExecutionStateFailure(error)
+  let invocation = store.native_execution.begin(release=fn() {
+    if pending_work is Some(lease) {
+      lease.release()
     }
+  }) catch {
+    error => raise ExecutionStateFailure(error)
+  }
   let invocation_id = invocation.id()
   defer self.clear_async_host_state(invocation_id)
   defer invocation.release_if_live()

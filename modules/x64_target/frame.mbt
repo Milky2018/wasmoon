@@ -95,11 +95,6 @@ fn X64Frame::allocation_size(self : X64Frame) -> Int32 {
 }
 
 ///|
-fn X64Frame::has_setup_area(self : X64Frame) -> Bool {
-  self.has_setup_area
-}
-
-///|
 pub fn X64Frame::incoming_args_size(self : X64Frame) -> Int32 {
   self.incoming_args_size
 }

@@ -20,16 +20,6 @@ pub fn Caller::Caller(
 }
 
 ///|
-pub fn Caller::store(self : Caller) -> Store {
-  self.store
-}
-
-///|
-pub fn Caller::instance(self : Caller) -> ModuleInstance {
-  self.instance
-}
-
-///|
 fn Caller::find_export_desc(self : Caller, name : String) -> @types.ExportDesc? {
   for exp in self.instance.exports {
     if exp.name == name {

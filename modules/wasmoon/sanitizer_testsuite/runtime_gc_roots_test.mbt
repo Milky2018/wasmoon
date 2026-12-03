@@ -86,7 +86,7 @@ test "GC reclaims discarded exception snapshots without closing the Store" {
     inspect(store.counts().exns, content="0")
     if native {
       inspect(
-        store.native_execution_state().exceptions().snapshot(reference) is None,
+        store.native_execution.exceptions().snapshot(reference) is None,
         content="true",
       )
     }
@@ -217,7 +217,7 @@ test "native exception translation and tracing do not recurse through deep paylo
   defer target.close()
   let tag = target.alloc_tag({ params: [ExnRef], results: [], })
   let terminal = target.alloc_tag({ params: [I32], results: [], })
-  let arena = target.native_execution_state().exceptions()
+  let arena = target.native_execution.exceptions()
   assert_true(arena.define_tag(tag, [ExnRef]))
   assert_true(arena.define_tag(terminal, [I32]))
   let mut token = arena.insert(target.get_c_heap_ptr(), terminal, [42L])
@@ -231,7 +231,7 @@ test "native exception translation and tracing do not recurse through deep paylo
   inspect(target.counts().exns, content="0")
   inspect(store.collect_garbage(), content="1")
   inspect(
-    store.native_execution_state().exceptions().snapshot(word) is None,
+    store.native_execution.exceptions().snapshot(word) is None,
     content="true",
   )
 }

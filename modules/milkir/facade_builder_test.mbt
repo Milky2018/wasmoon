@@ -143,7 +143,7 @@ test "public low-level construction retains instruction metadata" {
     ),
   )
   debug_inspect(
-    inst.all_results(),
+    inst.results,
     content=(
       #|[{ id: 0, ty: I32 }]
     ),

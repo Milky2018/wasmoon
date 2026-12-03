@@ -16,7 +16,7 @@ test "exception table function payloads cross interpreter and JIT boundaries" {
   guard table.get(0) is ExnRef(index) else { fail("expected exception") }
   assert_eq(store.get_exn(index).values, [FuncRef(instance.func_addrs[0])])
   // Keep decoding snapshots produced by the pre-migration pointer format.
-  let arena = store.native_execution_state().exceptions()
+  let arena = store.native_execution.exceptions()
   let legacy = arena.insert(store.get_c_heap_ptr(), instance.tag_addrs[0], [
     @wasmoon_jit.tag_funcref_ptr(context.jit_module.get_func_ptr(0)),
   ])

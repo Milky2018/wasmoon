@@ -566,10 +566,10 @@ test "production allocation evicts then splits a cheaper long bundle" {
       #|}
     ),
   )
-  inspect(statistics.queue_pops() > 0, content="true")
-  inspect(statistics.register_probes() > 0, content="true")
-  inspect(statistics.occupied_segments_scanned() > 0, content="true")
-  inspect(statistics.bundle_splits() > 0, content="true")
+  inspect(statistics.queue_pops > 0, content="true")
+  inspect(statistics.register_probes > 0, content="true")
+  inspect(statistics.occupied_segments_scanned > 0, content="true")
+  inspect(statistics.bundle_splits > 0, content="true")
 }
 
 ///|

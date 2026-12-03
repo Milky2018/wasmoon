@@ -68,62 +68,6 @@ fn BundleAllocationStatistics::new() -> BundleAllocationStatistics {
 }
 
 ///|
-pub fn BundleAllocationStatistics::queue_pops(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.queue_pops
-}
-
-///|
-pub fn BundleAllocationStatistics::register_probes(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.register_probes
-}
-
-///|
-pub fn BundleAllocationStatistics::occupied_segments_scanned(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.occupied_segments_scanned
-}
-
-///|
-pub fn BundleAllocationStatistics::conflicts(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.conflicts
-}
-
-///|
-pub fn BundleAllocationStatistics::evictions(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.evictions
-}
-
-///|
-pub fn BundleAllocationStatistics::bundle_splits(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.bundle_splits
-}
-
-///|
-pub fn BundleAllocationStatistics::second_chance_attempts(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.second_chance_attempts
-}
-
-///|
-pub fn BundleAllocationStatistics::max_queue_length(
-  self : BundleAllocationStatistics,
-) -> Int32 {
-  self.max_queue_length
-}
-
-///|
 pub struct RegallocConfig {
   verify : Bool
   // Called as each phase begins, and once with None when the last one ends.
@@ -185,11 +129,6 @@ fn RegallocConfig::report_bundle_statistics(
   if self.statistics_observer is Some(notify) {
     notify(statistics)
   }
-}
-
-///|
-pub fn RegallocConfig::verify(self : RegallocConfig) -> Bool {
-  self.verify
 }
 
 ///|

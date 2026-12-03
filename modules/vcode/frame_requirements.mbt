@@ -135,7 +135,7 @@ pub fn[Inst] used_callee_saved_registers(
     }
   }
   for edit in allocation.edits() {
-    match edit.kind() {
+    match edit.kind {
       Spill(reg~, ..) | Reload(reg~, ..) => record(regs, reg)
       Move(from~, to~, ..) => {
         record(regs, from)

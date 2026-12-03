@@ -129,7 +129,7 @@ fn check_transaction_exception_graph(
     }
   }
   let (child, parent) = ids.val.unwrap()
-  let arena = store.native_execution_state().exceptions()
+  let arena = store.native_execution.exceptions()
   assert_true(arena.snapshot(parent_token.val) is Some(_))
   assert_true(arena.snapshot(child_token.val) is Some(_))
   assert_eq(store.get_exn(child).values, [I32(42)])
@@ -169,7 +169,7 @@ fn check_transaction_exception_graph(
     ])
     assert_eq(store.get_exn(child).values, [I32(42)])
   }
-  assert_eq(store.native_execution_state().live_count(), 0)
+  assert_eq(store.native_execution.live_count(), 0)
   store.collect_garbage() |> ignore
   assert_eq(budget.used(GcObjects), 0L)
   assert_eq(budget.used(GcBytes), 0L)

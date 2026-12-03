@@ -383,12 +383,6 @@ pub fn WasiContext::has_exited(self : WasiContext) -> Bool {
 }
 
 ///|
-/// Get the exit code (if process has exited)
-pub fn WasiContext::get_exit_code(self : WasiContext) -> Int32? {
-  self.exit_code
-}
-
-///|
 /// Allocate a new file descriptor and register an open file
 pub fn WasiContext::alloc_fd(self : WasiContext, file : OpenFile) -> Int32 {
   let fd = self.next_fd

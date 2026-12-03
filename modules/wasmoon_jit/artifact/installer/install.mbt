@@ -268,9 +268,9 @@ fn PreparedLink::link(
 fn prepare_links(
   loaded : LoadedArtifact,
 ) -> Array[PreparedLink] raise JitInstallError {
-  let architecture = loaded.artifact().manifest.target.architecture
+  let architecture = loaded.artifact.manifest.target.architecture
   let plans : Array[PreparedLink] = []
-  let functions = loaded.artifact().functions
+  let functions = loaded.artifact.functions
   for index, object in loaded.code_objects() {
     let function_index = functions[index].identity.function_index
     match architecture {
@@ -340,7 +340,7 @@ fn resolve_static_targets(
   loaded : LoadedArtifact,
 ) -> Array[(@code_object.RelocationTarget, Int64)] raise JitInstallError {
   let resolved : Array[(@code_object.RelocationTarget, Int64)] = []
-  let artifact = loaded.artifact()
+  let artifact = loaded.artifact
   for import_ in artifact.imports {
     let external_target = @code_object.RelocationTarget::External(
       import_.symbol,
@@ -425,7 +425,7 @@ fn install_artifact_with_failure(
   loaded : LoadedArtifact,
   failure? : InstallFailurePoint,
 ) -> InstalledCode raise JitInstallError {
-  let artifact = loaded.artifact()
+  let artifact = loaded.artifact
   let function_index = first_function_index(artifact)
   if failure == Some(Resolution) {
     raise ResolutionFailed(kind="injected", name="resolution")

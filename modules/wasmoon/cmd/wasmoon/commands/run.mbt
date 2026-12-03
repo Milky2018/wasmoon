@@ -409,7 +409,7 @@ pub fn run_wasm(
       return 1
     }
   }
-  if wasi_ctx.get_exit_code() is Some(status) {
+  if wasi_ctx.exit_code is Some(status) {
     return status
   }
   record_run_phase(run_metrics, "instantiate_including_start")
@@ -463,7 +463,7 @@ pub fn run_wasm(
           return 1
         }
       }
-      if wasi_ctx.get_exit_code() is Some(status) {
+      if wasi_ctx.exit_code is Some(status) {
         return status
       }
       // Print results
