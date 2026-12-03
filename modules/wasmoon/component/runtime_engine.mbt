@@ -23,11 +23,12 @@ pub fn interpreter_component_engine() -> ComponentEngine {
 ///|
 pub fn native_component_engine(
   opt_level~ : Int32 = 2,
+  formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> ComponentEngine {
   {
     open_session: fn() {
-      @component_native.open_native_component_session(opt_level~, on_execution=fn(
+      @component_native.open_native_component_session(opt_level~, formbt~, on_execution=fn(
         event,
       ) {
         on_execution(

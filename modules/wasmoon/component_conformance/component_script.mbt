@@ -871,6 +871,7 @@ fn run_component_script_impl(
   error_format : ComponentTestOutputFormat,
   print_output : Bool,
   use_jit : Bool,
+  formbt : Bool,
   component_implements : Bool,
 ) -> Int32 {
   let contents = @fs.read_file_to_string(path) catch {
@@ -934,7 +935,11 @@ fn run_component_script_impl(
     }
   }
   let result = ScriptResult::ScriptResult()
-  let runtime = ComponentScriptRuntime::new(use_jit, component_implements~)
+  let runtime = ComponentScriptRuntime::new(
+    use_jit,
+    formbt~,
+    component_implements~,
+  )
   defer runtime.close()
   let components = runtime.definitions
   let instances = runtime.instances
@@ -1265,10 +1270,11 @@ pub fn run_component_script(
   path : String,
   error_format : ComponentTestOutputFormat,
   use_jit~ : Bool = true,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> Int32 {
   run_component_script_impl(
-    path, error_format, false, use_jit, component_implements,
+    path, error_format, false, use_jit, formbt, component_implements,
   )
 }
 
@@ -1277,9 +1283,10 @@ pub fn run_component_script_cli(
   path : String,
   error_format : ComponentTestOutputFormat,
   use_jit~ : Bool = true,
+  formbt~ : Bool = false,
   component_implements~ : Bool = true,
 ) -> Int32 {
   run_component_script_impl(
-    path, error_format, true, use_jit, component_implements,
+    path, error_format, true, use_jit, formbt, component_implements,
   )
 }

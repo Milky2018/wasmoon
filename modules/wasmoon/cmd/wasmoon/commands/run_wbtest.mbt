@@ -526,43 +526,47 @@ test "formbt expands loop checks and preserves the failing call's source" {
     #|     local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
     #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let default = compile_module(bytes).unwrap()
-  let tuned = compile_module(bytes, formbt=true).unwrap()
-  assert_not_eq(
-    default.manifest.module_identity,
-    tuned.manifest.module_identity,
-  )
-  let traces = []
-  for (artifact, expected_calls) in [(default, 2), (tuned, 0)] {
-    let calls = artifact.functions[1].relocations.filter(r => {
-      r.target is Code(symbol) && symbol.name == "wasm.func.0"
-    })
-    assert_eq(calls.length(), expected_calls)
-    let module_ = @jit.JITModule::load_artifact(
-      verify_compiled_jit_artifact(@artifact.decode(@artifact.encode(artifact))),
-      [([I32, I32, I32], []), ([I32, I32], [])],
+  for (level, default_calls) in [(0, 4), (2, 2)] {
+    let default = compile_module(bytes, opt_level=level).unwrap()
+    let tuned = compile_module(bytes, opt_level=level, formbt=true).unwrap()
+    assert_not_eq(
+      default.manifest.module_identity,
+      tuned.manifest.module_identity,
     )
-    defer module_.close()
-    let scan = module_.get_func(1).unwrap()
-    assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
-    try module_.call_with_context(scan, [1L, 2L]) catch {
-      JITTrap(_) => ()
-      error => fail(error.to_string())
-    } noraise {
-      _ => fail("fourth range check returned")
+    let traces = []
+    for (artifact, expected_calls) in [(default, default_calls), (tuned, 0)] {
+      let calls = artifact.functions[1].relocations.filter(r => {
+        r.target is Code(symbol) && symbol.name == "wasm.func.0"
+      })
+      assert_eq(calls.length(), expected_calls)
+      let module_ = @jit.JITModule::load_artifact(
+        verify_compiled_jit_artifact(
+          @artifact.decode(@artifact.encode(artifact)),
+        ),
+        [([I32, I32, I32], []), ([I32, I32], [])],
+      )
+      defer module_.close()
+      let scan = module_.get_func(1).unwrap()
+      assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
+      try module_.call_with_context(scan, [1L, 2L]) catch {
+        JITTrap(_) => ()
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("fourth range check returned")
+      }
+      let frames = module_.get_last_trap_report().unwrap().wasm_frames
+      guard frames
+        is [
+          { func_idx: 0, wasm_offset: Some(leaf), .. },
+          { func_idx: 1, wasm_offset: Some(site), .. },
+          ..,
+        ] else {
+        fail("missing range-check trap frames")
+      }
+      assert_eq(bytes[leaf.to_int()], b'\x00')
+      assert_eq(bytes[site.to_int()], b'\x10')
+      traces.push((leaf, site))
     }
-    let frames = module_.get_last_trap_report().unwrap().wasm_frames
-    guard frames
-      is [
-        { func_idx: 0, wasm_offset: Some(leaf), .. },
-        { func_idx: 1, wasm_offset: Some(site), .. },
-        ..,
-      ] else {
-      fail("missing range-check trap frames")
-    }
-    assert_eq(bytes[leaf.to_int()], b'\x00')
-    assert_eq(bytes[site.to_int()], b'\x10')
-    traces.push((leaf, site))
+    assert_eq(traces[0], traces[1])
   }
-  assert_eq(traces[0], traces[1])
 }

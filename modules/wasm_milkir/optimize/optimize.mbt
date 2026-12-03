@@ -10,20 +10,17 @@ pub fn optimize_with_level(
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
 ) -> Bool raise @milkir.VerifyError {
   @wasm_milkir.verify_function_with_context(function, context)
-  let inline_changed = if level is (O2 | O3) {
-    let guarded_changed = inline_guarded_reference_calls(
-      function, scalar_callees, context,
-    )
-    let scalar_changed = inline_leaf_calls(function, scalar_callees, context)
-    let checked_changed = inline_checked_leaf_calls(
+  let optimize_calls = level is (O2 | O3)
+  let guarded_changed = optimize_calls &&
+    inline_guarded_reference_calls(function, scalar_callees, context)
+  let scalar_changed = optimize_calls &&
+    inline_leaf_calls(function, scalar_callees, context)
+  let checked_changed = (expand_checked_leaves || optimize_calls) &&
+    inline_checked_leaf_calls(
       function, scalar_callees, context, expand_checked_leaves,
     )
-    if checked_changed || guarded_changed {
-      @wasm_milkir.verify_function_with_context(function, context)
-    }
-    guarded_changed || scalar_changed || checked_changed
-  } else {
-    false
+  if guarded_changed || checked_changed {
+    @wasm_milkir.verify_function_with_context(function, context)
   }
   let generic_result = @generic.optimize_with_level(function, level)
   let local_changed = if level is (O2 | O3) {
@@ -64,7 +61,9 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
     @generic.optimize_with_level(function, level) |> ignore
   }
-  inline_changed ||
+  guarded_changed ||
+  scalar_changed ||
+  checked_changed ||
   generic_result.changed ||
   reference_changed ||
   constructor_changed ||

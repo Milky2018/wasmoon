@@ -187,7 +187,10 @@ fn append_component_i64(bytes : Array[Byte], value : Int64) -> Unit {
 }
 
 ///|
-fn component_semantic_features(actual_memory_max : Int32?) -> Bytes {
+fn component_semantic_features(
+  actual_memory_max : Int32?,
+  formbt : Bool,
+) -> Bytes {
   let bytes : Array[Byte] = [1, 1]
   match actual_memory_max {
     Some(max) => {
@@ -195,6 +198,9 @@ fn component_semantic_features(actual_memory_max : Int32?) -> Bytes {
       append_component_i64(bytes, max.to_int64())
     }
     None => bytes.push(0)
+  }
+  if formbt {
+    bytes.push(1)
   }
   Bytes::from_array(bytes)
 }
@@ -205,6 +211,7 @@ fn compile_component_artifact(
   target : @wasmoon_jit.NativeTarget,
   actual_memory_max : Int32?,
   opt_level : Int32,
+  formbt~ : Bool = false,
   checkpoint~ : () -> Unit raise @runtime_impl.ComponentRuntimeError,
 ) -> @artifact.Artifact raise @runtime_impl.ComponentRuntimeError {
   checkpoint()
@@ -223,7 +230,7 @@ fn compile_component_artifact(
   let validation_context = @wasm_frontend.wasm_validation_context(
     translation_context,
   )
-  let scalar_callees = if opt_level >= 2 {
+  let scalar_callees = if opt_level >= 2 || formbt {
     @wasm_frontend.scalar_callees(translation_context, module_)
   } else {
     Map([])
@@ -258,7 +265,7 @@ fn compile_component_artifact(
     module_identity=@wasmoon_jit.artifact_module_identity(
       "component-core-module",
       @encoder.encode_bytes(module_),
-      component_semantic_features(actual_memory_max),
+      component_semantic_features(actual_memory_max, formbt),
     ),
     policy~,
     required_cpu_features=@wasmoon_jit.wasm_host_cpu_requirements(module_),
@@ -285,6 +292,7 @@ fn compile_component_artifact(
       validation_context,
       @optimize.OptLevel::from_int(opt_level),
       scalar_callees~,
+      expand_checked_leaves=formbt,
     ) catch {
       error =>
         raise NativeCompilationFailed(
@@ -316,6 +324,7 @@ fn load_component_jit_context(
   target : @wasmoon_jit.NativeTarget,
   opt_level : Int32,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
+  formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@core_jit.JITModuleContext, @core_jit.FuncrefRegistration) raise @runtime_impl.ComponentRuntimeError {
@@ -346,7 +355,9 @@ fn load_component_jit_context(
   }
   checkpoint()
   let prepared = match prepared_code {
-    Some(code) if code.target == target && code.opt_level == opt_level =>
+    Some(code) if code.target == target &&
+      code.opt_level == opt_level &&
+      code.formbt == formbt =>
       code.artifacts.get(
         (@encoder.encode_bytes(lowered_module), actual_memory_max),
       )
@@ -362,6 +373,7 @@ fn load_component_jit_context(
         actual_memory_max,
         opt_level,
         checkpoint~,
+        formbt~,
       )
     }
   }

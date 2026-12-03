@@ -1712,7 +1712,7 @@ fn compile_validated_module_to_jit(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_ctx,
   )
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 {
+  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
   } else {
     Map([])

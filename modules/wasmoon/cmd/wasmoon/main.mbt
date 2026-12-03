@@ -59,6 +59,10 @@ let error_format_choices : Array[String] = ["text", "json"]
 /// no handling of its own: `@argparse` writes it to stdout and exits 0.
 fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
+  let formbt : @argparse.FlagArg = FlagArg(
+    "formbt",
+    about="Tune JIT inlining for MoonBit linear-memory Wasm",
+  )
   Command(
     "wasmoon",
     about="WebAssembly Runtime in MoonBit",
@@ -91,7 +95,7 @@ fn build_command() -> @argparse.Command {
             default_values=["deny"],
           ),
         ],
-        flags=[FlagArg("no-jit", about="Use the interpreter")],
+        flags=[formbt, FlagArg("no-jit", about="Use the interpreter")],
       ),
       Command(
         "run",
@@ -146,10 +150,7 @@ fn build_command() -> @argparse.Command {
         ],
         flags=[
           FlagArg("debug", short='D', about="Enable debug output"),
-          FlagArg(
-            "formbt",
-            about="Tune JIT inlining for MoonBit linear-memory Wasm",
-          ),
+          formbt,
           FlagArg(
             "dump-on-trap",
             about="On JIT trap, dump MilkIR/VCode/MC for the failing function",
@@ -169,6 +170,7 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
         flags=[
+          formbt,
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
           FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
           FlagArg("stack-switching", about="Enable typed continuations"),
@@ -234,6 +236,7 @@ fn build_command() -> @argparse.Command {
             "no-component-implements",
             about="Disable the component implements proposal",
           ),
+          formbt,
           FlagArg("dump", about="Print the parsed component structure"),
           FlagArg("validate", about="Validate the component after parsing"),
           FlagArg("http", about="Enable WASI HTTP interfaces for the command", requires=[
@@ -257,6 +260,7 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         groups=[
+          ArgGroup("jit-profile", args=["formbt"], requires=["execution"]),
           ArgGroup("execution", multiple=false, args=["run", "invoke"], conflicts_with=[
             "dump", "validate",
           ]),
@@ -280,6 +284,7 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
+          formbt,
           FlagArg(
             "no-jit",
             about="Use the core interpreter for all component test calls",
@@ -319,10 +324,7 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          FlagArg(
-            "formbt",
-            about="Tune JIT inlining for MoonBit linear-memory Wasm",
-          ),
+          formbt,
           FlagArg("html", about="Output HTML report"),
           FlagArg("debug", short='D', about="Enable debug output"),
         ],
@@ -381,6 +383,7 @@ async fn main {
         sub.values["addr"][0],
         network,
         !(sub.flags.get("no-jit") is Some(true)),
+        formbt=sub.flags.get("formbt") is Some(true),
         envs=sub.values.get("env").unwrap_or([]),
       ) catch {
         error => {
@@ -414,6 +417,7 @@ async fn main {
         sub.flags.get("show-success") is Some(true),
         bulk_memory=!(sub.flags.get("no-bulk-memory") is Some(true)),
         stack_switching=sub.flags.get("stack-switching") is Some(true),
+        formbt=sub.flags.get("formbt") is Some(true),
         wasmtime_validation=sub.flags.get("wasmtime-validation") is Some(true),
         nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
       )
@@ -439,6 +443,7 @@ async fn main {
           component_args,
           wit_names,
           error_format,
+          formbt=sub.flags.get("formbt") is Some(true),
           component_implements~,
         )
       } else if sub.flags.get("run") is Some(true) {
@@ -458,6 +463,7 @@ async fn main {
             !(sub.flags.get("no-jit") is Some(true)),
             error_format,
             wit_names,
+            formbt=sub.flags.get("formbt") is Some(true),
             component_implements,
           )
         } else {
@@ -469,6 +475,7 @@ async fn main {
             network,
             wit_names,
             error_format,
+            formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
             use_jit=!(sub.flags.get("no-jit") is Some(true)),
           )
@@ -495,6 +502,7 @@ async fn main {
           Text
         },
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
+        formbt=sub.flags.get("formbt") is Some(true),
         component_implements=!(sub.flags.get("no-component-implements")
           is Some(true)),
       )

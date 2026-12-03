@@ -130,7 +130,7 @@ fn run_explore_with_compiler(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_context,
   )
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 {
+  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(translation_context, mod_)
   } else {
     Map([])
