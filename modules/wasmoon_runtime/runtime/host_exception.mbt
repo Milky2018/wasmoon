@@ -239,11 +239,11 @@ pub fn FuncInst::invoke_sync_host(
       HostCallReturned(func(caller, args)) catch {
         error =>
           if HostGuestException::from_error(error) is Some(exception) {
-            let (tag, values, roots) = caller
-              .store()
-              .take_guest_exception(exception) catch {
-                error => return HostCallFailed(error)
-              }
+            let (tag, values, roots) = caller.store.take_guest_exception(
+              exception,
+            ) catch {
+              error => return HostCallFailed(error)
+            }
             HostCallThrown(tag, values, roots)
           } else {
             HostCallFailed(normalize_host_error(error))

@@ -548,13 +548,13 @@ test "Allocation checker requires indexed reload and spill edits" {
   )
   |> ignore
   debug_inspect(
-    allocation.edits_at(add, Before).map(edit => edit.kind()),
+    allocation.edits_at(add, Before).map(edit => edit.kind),
     content=(
       #|[Reload(value=v0, slot=stack0, reg=p0:int)]
     ),
   )
   debug_inspect(
-    allocation.edits_at(add, After).map(edit => edit.kind()),
+    allocation.edits_at(add, After).map(edit => edit.kind),
     content=(
       #|[Spill(value=v1, reg=p0:int, slot=stack1)]
     ),

@@ -17,7 +17,7 @@ pub struct LoadedArtifact {
 fn prepare_loaded_artifact(
   verified : @artifact_loader.LoadedArtifact,
 ) -> LoadedArtifact raise ArtifactLoadError {
-  let functions = verified.artifact().functions
+  let functions = verified.artifact.functions
   let safepoints = if functions.any(f => !f.safepoints.is_empty()) {
     let mut count = 0
     for function in functions {
@@ -85,7 +85,7 @@ pub fn LoadedArtifact::verified(
 
 ///|
 pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
-  self.verified.artifact()
+  self.verified.artifact
 }
 
 ///|
@@ -97,7 +97,7 @@ pub fn LoadedArtifact::code_objects(
 
 ///|
 pub fn LoadedArtifact::context_layout(self : LoadedArtifact) -> ContextLayout? {
-  self.verified.context_layout()
+  self.verified.context_layout
 }
 
 ///|

@@ -55,24 +55,23 @@ fn FuncEnvironment::FuncEnvironment(
   memory_is_shared~ : Array[Bool] = [],
   memory_page_size_log2~ : Array[Int32] = [],
 ) -> FuncEnvironment {
-  let runtime_layout = match embedding_env.runtime_layout() {
+  let runtime_layout = match embedding_env.runtime_layout {
     Some(layout) => layout
     None => abort("wasm frontend IR translator requires runtime layout")
   }
-  let memory_descriptor_layout = match
-    embedding_env.memory_descriptor_layout() {
+  let memory_descriptor_layout = match embedding_env.memory_descriptor_layout {
     Some(layout) => layout
     None => abort("wasm frontend IR translator requires memory layout")
   }
   {
     runtime_layout,
     memory_descriptor_layout,
-    runtime_symbols: embedding_env.wasm_runtime_symbols(),
-    safepoint_poll_layout: embedding_env.safepoint_poll_layout(),
-    cancellation_symbol: if embedding_env.cancellation_safepoints() {
+    runtime_symbols: embedding_env.wasm_runtime_symbols,
+    safepoint_poll_layout: embedding_env.safepoint_poll_layout,
+    cancellation_symbol: if embedding_env.cancellation_safepoints {
       Some(
         ExternalSymbol(
-          embedding_env.wasm_runtime_symbols().symbol_name(CancelPoll),
+          embedding_env.wasm_runtime_symbols.symbol_name(CancelPoll),
         ),
       )
     } else {

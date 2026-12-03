@@ -146,7 +146,7 @@ test "closing an aliased Store closes the Linker mutation boundary" {
 #cfg(target="native")
 test "Store close seals previously borrowed native execution state" {
   let store = @runtime.Store::Store()
-  let state = store.native_execution_state()
+  let state = store.native_execution
   let releases = [0]
   store.close()
   let result = try {

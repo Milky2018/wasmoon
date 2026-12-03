@@ -2951,7 +2951,7 @@ fn emit_prologue(
   frame : X64Frame,
   unwind : Array[@code_object.UnwindDirective],
 ) -> Unit raise X64EmitError {
-  if frame.has_setup_area() {
+  if frame.has_setup_area {
     buffer.encoder.x86_emit_push_r64(5)
     unwind.push(
       @code_object.UnwindDirective::new(buffer.position(), StackAlloc(size=8)),
@@ -3002,7 +3002,7 @@ fn emit_epilogue(
     emit_register_save_or_restore(buffer, true, reg, offset)
   }
   emit_sp_adjust(buffer, false, frame.allocation_size())
-  if frame.has_setup_area() {
+  if frame.has_setup_area {
     buffer.encoder.x86_emit_pop_r64(5)
   }
 }

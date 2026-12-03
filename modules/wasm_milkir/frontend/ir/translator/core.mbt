@@ -178,7 +178,7 @@ pub fn TranslationContext::from_module(
       }
   }
   {
-    function_effects: if embedding_env.cancellation_safepoints() {
+    function_effects: if embedding_env.cancellation_safepoints {
       Map([])
     } else {
       noncollecting_local_functions(mod_, num_imports, func_base)

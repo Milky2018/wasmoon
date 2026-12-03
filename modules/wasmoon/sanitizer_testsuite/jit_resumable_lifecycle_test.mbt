@@ -62,7 +62,7 @@ test "resumable JIT leaves GC state clear when execution admission is sealed" {
   store.enable_c_heap()
   let instance = @executor.instantiate_with_linker(linker, "test", mod_)
   let context = build_resumable_lifecycle_context(mod_, store, instance)
-  let state = store.native_execution_state()
+  let state = store.native_execution
   state.seal()
   let error = try {
     context.call_core_func_resumable(store, instance, 0, []) |> ignore
@@ -98,7 +98,7 @@ test "resumable JIT rejects inconsistent function metadata before admission" {
     instance,
     valid_func_type_indices=false,
   )
-  let state = store.native_execution_state()
+  let state = store.native_execution
   let error = try {
     context.call_core_func_resumable(store, instance, 0, []) |> ignore
     "accepted"
@@ -148,7 +148,7 @@ test "parked table synchronization retains GC roots and releases cancellation st
     )
     defer context.close()
     assert_true(context.jit_module.set_cooperative_scheduling(true))
-    let state = store.native_execution_state()
+    let state = store.native_execution
     let mut outcome = context.call_core_func_resumable(store, instance, 0, [
       I32(10000),
     ])

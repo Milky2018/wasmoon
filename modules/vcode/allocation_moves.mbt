@@ -7,7 +7,7 @@ pub fn[Inst] allocation_edit_moves(
 ) -> Array[ParallelMove] {
   let moves : Array[ParallelMove] = []
   for edit in allocation.edits_at(instruction, placement) {
-    match edit.kind() {
+    match edit.kind {
       Spill(value~, reg~, slot~) =>
         moves.push(
           ParallelMove::new(
@@ -47,7 +47,7 @@ pub fn[Inst] allocation_edge_moves(
 ) -> Array[ParallelMove] {
   let transfers : Array[ParallelMove] = []
   for edit in allocation.edge_edits_at(block, successor_index) {
-    match edit.kind() {
+    match edit.kind {
       EdgeMove(value~, from~, to~, ..) =>
         transfers.push(
           ParallelMove::new(function.value_type(value).unwrap(), from, to),

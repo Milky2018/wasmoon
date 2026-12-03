@@ -328,7 +328,7 @@ test "uncaught delivery root admission failure preserves quota and leaves entry 
     }
     store.collect_garbage() |> ignore
     assert_eq(budget.used(PendingWork), 0L)
-    assert_eq(store.native_execution_state().live_count(), 0)
+    assert_eq(store.native_execution.live_count(), 0)
   }
   store.close()
   context.close()
@@ -368,7 +368,7 @@ test "native exception delivery allocation failures stay traps and release trans
       _ => fail("allocation failure produced exception delivery")
     }
     runtime_fail_native_allocation(0)
-    assert_eq(store.native_execution_state().live_count(), 0)
+    assert_eq(store.native_execution.live_count(), 0)
   }
   context.install_hostcall_dispatcher(store, instance)
   guard context.call_core_func_with_exception(store, instance, 1, [
@@ -426,7 +426,7 @@ async test "exception-aware async cancellation retires the parked delivery and i
     }
   })
   assert_eq(budget.used(PendingWork), 0L)
-  assert_eq(store.native_execution_state().live_count(), 0)
+  assert_eq(store.native_execution.live_count(), 0)
   guard context.call_core_func_with_exception(store, instance, 2, [])
     is Returned([I32(42)]) else {
     fail("cancel left entry unusable")

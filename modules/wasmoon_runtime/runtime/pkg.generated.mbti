@@ -177,8 +177,6 @@ pub struct Caller {
 pub fn Caller::Caller(Store, ModuleInstance) -> Self raise RuntimeError
 pub fn Caller::get_exported_func_addr(Self, String) -> Int32?
 pub fn Caller::get_exported_memory(Self, String) -> Memory? raise RuntimeError
-pub fn Caller::instance(Self) -> ModuleInstance
-pub fn Caller::store(Self) -> Store
 pub fn Caller::to_repr(Self) -> @debug.Repr
 
 pub struct ExecutionScope {
@@ -412,7 +410,6 @@ pub fn MarkSweepHeap::force_collect(Self, Array[@types.Value]) -> Unit
 pub fn MarkSweepHeap::get(Self, Int32) -> GCObject raise RuntimeError
 pub fn MarkSweepHeap::get_array(Self, Int32) -> ArrayInstance raise RuntimeError
 pub fn MarkSweepHeap::get_struct(Self, Int32) -> StructInstance raise RuntimeError
-pub fn MarkSweepHeap::get_threshold(Self) -> Int32
 pub fn MarkSweepHeap::get_type_idx(Self, Int32) -> Int32 raise RuntimeError
 pub fn MarkSweepHeap::is_alive(Self, Int32) -> Bool
 pub fn MarkSweepHeap::is_valid(Self, Int32) -> Bool
@@ -758,7 +755,6 @@ pub fn Store::lookup_jit_funcref_ptr(Self, Int32) -> Int64?
 pub fn Store::lookup_jit_funcref_store_addr(Self, Int64) -> Int32?
 pub fn Store::maybe_collect(Self, additional_roots? : Array[@types.Value], threshold? : Double) -> Int32
 pub fn Store::native_callable_registry(Self) -> @callable.NativeCallableRegistry?
-pub fn Store::native_execution_state(Self) -> @execution.NativeExecutionState
 pub fn Store::native_heap(Self) -> @bridge.CHeap?
 pub fn Store::native_type_indices(Self, ModuleInstance) -> Array[Int32]
 pub fn Store::native_type_parents(Self) -> Array[Int32]

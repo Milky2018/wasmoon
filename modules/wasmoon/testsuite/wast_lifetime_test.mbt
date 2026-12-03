@@ -54,7 +54,7 @@ test "WAST scripts release stores and every compiled module on success and failu
 test "WAST close is idempotent and rejects subsequent commands" {
   for use_jit in [false, true] {
     let context = @wast.WastContext(use_jit)
-    let store = context.get_store()
+    let store = context.store
     inspect(store.counts().mems > 0, content="true")
     context.close()
     context.close()

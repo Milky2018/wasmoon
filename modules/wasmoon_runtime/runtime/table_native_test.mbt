@@ -126,7 +126,7 @@ test "late CHeap activation decodes native exception array payloads" {
   store.enable_c_heap()
   let tag = store.alloc_tag({ params: [RefNullEq], results: [], })
   let array = store.alloc_array(0, [I32(42)])
-  let arena = store.native_execution_state().exceptions()
+  let arena = store.native_execution.exceptions()
   assert_true(arena.define_tag(tag, [RefNullEq]))
   let token = arena.insert(store.get_c_heap_ptr(), tag, [
     (array.to_int64() + 1L) << 1,

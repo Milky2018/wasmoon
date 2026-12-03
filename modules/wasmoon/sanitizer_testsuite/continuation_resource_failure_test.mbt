@@ -75,7 +75,7 @@ test "typed parked continuation resume preserves resource errors and releases ow
       assert_eq(context.call_core_func(store, instance, 4, []), [I32(42)])
       context.call_core_func(store, instance, 2, []) |> ignore
       assert_eq(context.call_core_func(store, instance, 3, []), [I32(42)])
-      store.native_execution_state().continuations().reclaim_retired()
+      store.native_execution.continuations().reclaim_retired()
       assert_eq(budget.used(PendingWork), 0L)
     }
   }

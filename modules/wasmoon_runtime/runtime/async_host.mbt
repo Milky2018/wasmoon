@@ -84,7 +84,7 @@ pub fn AsyncHostCallDriver::poll(
       let task = (self.spawn)(async fn() {
         match func(caller, args) {
           Ok(values) => {
-            let root_lease = caller.store().pin_gc_roots(values)
+            let root_lease = caller.store.pin_gc_roots(values)
             if !owned.val {
               root_lease.release()
             }
@@ -92,11 +92,11 @@ pub fn AsyncHostCallDriver::poll(
           }
           Err(error) =>
             if HostGuestException::from_error(error) is Some(exception) {
-              let (tag, values, roots) = caller
-                .store()
-                .take_guest_exception(exception) catch {
-                  error => return Failed(error)
-                }
+              let (tag, values, roots) = caller.store.take_guest_exception(
+                exception,
+              ) catch {
+                error => return Failed(error)
+              }
               if !owned.val {
                 roots.release()
               }

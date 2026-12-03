@@ -88,7 +88,6 @@ pub struct WastContext {
 pub fn WastContext::WastContext(Bool, bulk_memory? : Bool, stack_switching? : Bool, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> Self raise @runtime.RuntimeError
 pub fn WastContext::build_imports(Self) -> @runtime.Imports
 pub fn WastContext::close(Self) -> Unit
-pub fn WastContext::get_store(Self) -> @runtime.Store
 
 // Type aliases
 pub using @execution {type FuncrefRegistration}

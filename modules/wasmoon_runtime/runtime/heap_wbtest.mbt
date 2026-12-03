@@ -274,7 +274,7 @@ test "GC: reuse freed slots" {
 ///|
 test "GC: threshold check" {
   let heap = MarkSweepHeap::with_threshold(5)
-  inspect(heap.get_threshold(), content="5")
+  inspect(heap.gc_threshold, content="5")
   inspect(heap.should_collect(), content="false")
 
   // Allocate until threshold

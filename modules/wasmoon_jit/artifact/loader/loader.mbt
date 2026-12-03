@@ -65,11 +65,6 @@ pub struct LoadedArtifact {
 }
 
 ///|
-pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
-  self.artifact
-}
-
-///|
 pub fn LoadedArtifact::code_objects(
   self : LoadedArtifact,
 ) -> Array[@code_object.UnlinkedCodeObject] {
@@ -262,11 +257,4 @@ pub fn load_artifact(
     error => raise DecodeFailed(cause=error)
   }
   verify_artifact(decoded, compatibility)
-}
-
-///|
-pub fn LoadedArtifact::context_layout(
-  self : LoadedArtifact,
-) -> @context_layout.ContextLayout? {
-  self.context_layout
 }

@@ -256,7 +256,7 @@ async test "parked interpreter continuation keeps frame GC roots alive" {
     "collect",
     async fn(caller, _args) {
       @async.sleep(0)
-      caller.store().collect_garbage() |> ignore
+      caller.store.collect_garbage() |> ignore
       []
     },
     func_type={ params: [], results: [], },
@@ -280,9 +280,9 @@ async test "parked async host-call arguments remain GC roots" {
     "read",
     async fn(caller, args) {
       @async.sleep(0)
-      caller.store().collect_garbage() |> ignore
+      caller.store.collect_garbage() |> ignore
       match args[0] {
-        StructRef(reference) => [caller.store().struct_get(reference, 0)]
+        StructRef(reference) => [caller.store.struct_get(reference, 0)]
         _ => raise @runtime.RuntimeError::TypeMismatch
       }
     },

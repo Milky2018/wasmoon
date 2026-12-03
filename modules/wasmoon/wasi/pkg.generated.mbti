@@ -538,7 +538,6 @@ pub(all) struct WasiContext {
 pub fn WasiContext::WasiContext() -> Self
 pub fn WasiContext::alloc_fd(Self, OpenFile) -> Int32
 pub fn WasiContext::close_fd(Self, Int32) -> Bool
-pub fn WasiContext::get_exit_code(Self) -> Int32?
 pub fn WasiContext::get_file(Self, Int32) -> OpenFile?
 pub fn WasiContext::has_exited(Self) -> Bool
 pub fn WasiContext::is_valid_fd(Self, Int32) -> Bool

@@ -326,15 +326,6 @@ fn Store::ensure_open(self : Store) -> Unit raise RuntimeError {
 }
 
 ///|
-/// Return the Store-owned native invocation registry.
-#cfg(target="native")
-pub fn Store::native_execution_state(
-  self : Store,
-) -> @native_bridge.NativeExecutionState {
-  self.native_execution
-}
-
-///|
 /// One Store-owned lease that keeps a snapshot of GC references alive.
 ///
 /// Executors use this while an invocation is parked outside an active Wasm

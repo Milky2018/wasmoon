@@ -16,7 +16,7 @@ test "artifact loader rejects a mismatched or overflowing context shape" {
     @artifact.encode(shaped),
     loader_compatibility(shaped),
   )
-  assert_true(loaded.context_layout() is Some(_))
+  assert_true(loaded.context_layout is Some(_))
   let invalid = {
     ..original,
     manifest: { ..original.manifest, context_shape: Module(2147483647, 0, 0), },
