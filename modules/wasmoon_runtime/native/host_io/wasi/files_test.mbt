@@ -84,10 +84,12 @@ async test "relative link and rename operations use the held directory" {
     let dir = open_at(root, "held", @wasi.c_o_directory())
     assert_true(dir >= 0)
     defer @wasi.c_close(dir) |> ignore
-    let fd = open_at(dir, "file", @wasi.c_o_creat() | @wasi.c_o_wronly())
-    assert_true(fd >= 0)
-    defer @wasi.c_close(fd) |> ignore
-    inspect(@wasi.c_write(fd, b"target".to_fixedarray(), 6), content="6")
+    {
+      let fd = open_at(dir, "file", @wasi.c_o_creat() | @wasi.c_o_wronly())
+      assert_true(fd >= 0)
+      defer @wasi.c_close(fd) |> ignore
+      inspect(@wasi.c_write(fd, b"target".to_fixedarray(), 6), content="6")
+    }
     @fs.rename(path + "/held", path + "/moved")
     @fs.mkdir(path + "/held")
     let file = c_path("file")
