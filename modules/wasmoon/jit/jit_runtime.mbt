@@ -1433,8 +1433,7 @@ pub fn JITModule::init_indirect_table(
   elem_init : Array[(Int32, Int32, Int32)],
 ) -> Unit {
   if self.context is Some(ctx) && ctx.alloc_indirect_table(table_size) {
-    for entry in elem_init {
-      let (table_idx, func_idx, type_idx) = entry
+    for (table_idx, func_idx, type_idx) in elem_init {
       ctx.set_indirect(table_idx, func_idx, type_idx)
     }
   }

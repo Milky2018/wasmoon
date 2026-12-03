@@ -653,8 +653,7 @@ test "counted-loop analysis supports signed and unsigned I32 and I64 relations" 
     (I64, 10L, 2L, 3L, Ugt, Scalar(IntBinary(Sub)), 3, "i64 ugt"),
     (I64, 10L, 2L, 3L, Uge, Scalar(IntBinary(Sub)), 3, "i64 uge"),
   ]
-  for item in cases {
-    let (ty, initial, bound, step, cc, update, expected, label) = item
+  for (ty, initial, bound, step, cc, update, expected, label) in cases {
     let fixture = make_counted_loop(
       ty,
       initial,

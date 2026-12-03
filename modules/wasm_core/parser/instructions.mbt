@@ -745,8 +745,7 @@ let simd_by_opcode : FixedArray[@types.Instruction?] = {
     instructions[instructions.length() - 1].0 + 1,
     None,
   )
-  for pair in instructions {
-    let (opcode, instruction) = pair
+  for (opcode, instruction) in instructions {
     table[opcode] = Some(instruction)
   }
   table

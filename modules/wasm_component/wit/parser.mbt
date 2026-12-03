@@ -54,308 +54,111 @@ priv struct Token {
 
 ///|
 pub fn parse_package(src : String) -> Package raise WitError {
-  let lx = Lexer::Lexer(src)
-  let toks = lx.lex_all()
-  let p = Parser::Parser(toks)
-  p.parse_package()
+  Parser::Parser(lex_tokens(src)).parse_package()
 }
 
 ///|
-priv struct Lexer {
-  src : String
-  mut i : Int32
-  mut line : Int32
-  mut col : Int32
+fn lex_tokens(src : String) -> Array[Token] raise WitError {
+  let scanner = @lexbuf.StringScanner(src[:])
+  let tokens = []
+  let mut line = 1
+  let mut line_start = 0
+  while scanner.cursor < src.length() {
+    let start = scanner.cursor
+    let kind : TokenKind? = lexscan scanner with longest {
+      re"^[ \t\r\n]+" => None
+      re"^//[^\n]*" => None
+      // WIT block comments terminate at the first closing delimiter.
+      re"^/\*([^*]|\*+[^*/])*\*+/" => None
+      re"^/\*" => raise Error("unterminated block comment")
+      re"^[A-Za-z_][A-Za-z_0-9\-]*" as name => Some(keyword_or_ident(name))
+      re"^[0-9]+" as digits => {
+        let mut value = 0
+        for digit in digits {
+          value = value * 10 + (digit.to_int() - '0'.to_int())
+        }
+        Some(IntLit(value))
+      }
+      re"^\"" => Some(StrLit(lex_string(scanner)))
+      re"^[{]" => Some(LBrace)
+      re"^[}]" => Some(RBrace)
+      re"^\(" => Some(LParen)
+      re"^\)" => Some(RParen)
+      re"^<" => Some(LAngle)
+      re"^>" => Some(RAngle)
+      re"^:" => Some(Colon)
+      re"^;" => Some(Semi)
+      re"^," => Some(Comma)
+      re"^\." => Some(Dot)
+      re"^/" => Some(Slash)
+      re"^@" => Some(At)
+      re"^=" => Some(Eq)
+      re"^\+" => Some(Plus)
+      re"^->" => Some(Arrow)
+      re"^-" => Some(Dash)
+      _ => raise Error("unexpected character")
+    }
+    if kind is Some(kind) {
+      tokens.push({ kind, line, col: start - line_start + 1, })
+    }
+    for i in start..<scanner.cursor {
+      if src.code_unit_at(i) == '\n' {
+        line += 1
+        line_start = i + 1
+      }
+    }
+  }
+  tokens
 }
 
 ///|
-fn Lexer::Lexer(src : String) -> Lexer {
-  { src, i: 0, line: 1, col: 1, }
+fn keyword_or_ident(name : StringView) -> TokenKind {
+  match name {
+    "package" => KwPackage
+    "interface" => KwInterface
+    "world" => KwWorld
+    "use" => KwUse
+    "as" => KwAs
+    "with" => KwWith
+    "include" => KwInclude
+    "type" => KwType
+    "resource" => KwResource
+    "enum" => KwEnum
+    "flags" => KwFlags
+    "variant" => KwVariant
+    "func" => KwFunc
+    "import" => KwImport
+    "export" => KwExport
+    "record" => KwRecord
+    "tuple" => KwTuple
+    "list" => KwList
+    "option" => KwOption
+    "result" => KwResult
+    "borrow" => KwBorrow
+    "future" => KwFuture
+    "stream" => KwStream
+    "async" => KwAsync
+    _ => Ident(name.to_owned())
+  }
 }
 
 ///|
-fn Lexer::lex_all(self : Lexer) -> Array[Token] raise WitError {
-  let out : Array[Token] = []
+fn lex_string(scanner : @lexbuf.StringScanner) -> String raise WitError {
+  let text = StringBuilder()
   while true {
-    self.skip_ws_and_comments()
-    if self.i >= self.src.length() {
-      break
-    }
-    let (kind, line, col) = self.lex_one()
-    out.push({ kind, line, col, })
-  }
-  out
-}
-
-///|
-fn Lexer::peek(self : Lexer, off : Int32) -> Int32? {
-  let j = self.i + off
-  if j >= self.src.length() {
-    None
-  } else {
-    Some(self.src.code_unit_at(j).to_int())
-  }
-}
-
-///|
-fn Lexer::bump(self : Lexer) -> Int32? {
-  if self.i >= self.src.length() {
-    return None
-  }
-  let cu = self.src.code_unit_at(self.i).to_int()
-  self.i = self.i + 1
-  if cu == 10 { // \n
-    self.line = self.line + 1
-    self.col = 1
-  } else {
-    self.col = self.col + 1
-  }
-  Some(cu)
-}
-
-///|
-fn Lexer::skip_ws_and_comments(self : Lexer) -> Unit raise WitError {
-  while self.i < self.src.length() {
-    let cu = self.src.code_unit_at(self.i).to_int()
-    // whitespace
-    if cu == 32 || cu == 9 || cu == 10 || cu == 13 {
-      self.bump() |> ignore
-      continue
-    }
-    // line comment: //
-    if cu == 47 {
-      match self.peek(1) {
-        Some(47) => {
-          while self.i < self.src.length() {
-            let b = self.bump().unwrap_or(0)
-            if b == 10 {
-              break
-            }
-          }
-          continue
-        }
-        Some(42) => {
-          // block comment: /* ... */
-          self.bump() |> ignore
-          self.bump() |> ignore
-          while true {
-            if self.i >= self.src.length() {
-              raise Error("unterminated block comment")
-            }
-            let b = self.bump().unwrap_or(0)
-            if b == 42 && self.peek(0) is Some(47) {
-              self.bump() |> ignore
-              break
-            }
-          }
-          continue
-        }
-        _ => ()
-      }
-    }
-    break
-  }
-}
-
-///|
-fn Lexer::lex_one(self : Lexer) -> (TokenKind, Int32, Int32) raise WitError {
-  let line = self.line
-  let col = self.col
-  let cu = self.src.code_unit_at(self.i).to_int()
-  // punctuation / operators
-  match cu {
-    123 => {
-      self.bump() |> ignore
-      (LBrace, line, col)
-    } // {
-    125 => {
-      self.bump() |> ignore
-      (RBrace, line, col)
-    } // }
-    40 => {
-      self.bump() |> ignore
-      (LParen, line, col)
-    } // (
-    41 => {
-      self.bump() |> ignore
-      (RParen, line, col)
-    } // )
-    60 => {
-      self.bump() |> ignore
-      (LAngle, line, col)
-    } // <
-    62 =>
-      match self.peek(1) {
-        Some(_) => {
-          self.bump() |> ignore
-          (RAngle, line, col)
-        }
-        None => {
-          self.bump() |> ignore
-          (RAngle, line, col)
-        }
-      }
-    58 => {
-      self.bump() |> ignore
-      (Colon, line, col)
-    } // :
-    59 => {
-      self.bump() |> ignore
-      (Semi, line, col)
-    } // ;
-    44 => {
-      self.bump() |> ignore
-      (Comma, line, col)
-    } // ,
-    46 => {
-      self.bump() |> ignore
-      (Dot, line, col)
-    } // .
-    47 => {
-      self.bump() |> ignore
-      (Slash, line, col)
-    } // /
-    64 => {
-      self.bump() |> ignore
-      (At, line, col)
-    } // @
-    61 => {
-      self.bump() |> ignore
-      (Eq, line, col)
-    } // =
-    43 => {
-      self.bump() |> ignore
-      (Plus, line, col)
-    } // +
-    45 =>
-      match self.peek(1) {
-        Some(62) => { // ->
-          self.bump() |> ignore
-          self.bump() |> ignore
-          (Arrow, line, col)
-        }
-        _ => {
-          self.bump() |> ignore
-          (Dash, line, col)
-        }
-      }
-    34 => // "
-      (StrLit(self.lex_string()), line, col)
-    _ =>
-      if is_digit(cu) {
-        let n = self.lex_int()
-        (IntLit(n), line, col)
-      } else if is_ident_start(cu) {
-        let s = self.lex_ident()
-        let k = match s {
-          "package" => KwPackage
-          "interface" => KwInterface
-          "world" => KwWorld
-          "use" => KwUse
-          "as" => KwAs
-          "with" => KwWith
-          "include" => KwInclude
-          "type" => KwType
-          "resource" => KwResource
-          "enum" => KwEnum
-          "flags" => KwFlags
-          "variant" => KwVariant
-          "func" => KwFunc
-          "import" => KwImport
-          "export" => KwExport
-          "record" => KwRecord
-          "tuple" => KwTuple
-          "list" => KwList
-          "option" => KwOption
-          "result" => KwResult
-          "borrow" => KwBorrow
-          "future" => KwFuture
-          "stream" => KwStream
-          "async" => KwAsync
-          _ => Ident(s)
-        }
-        (k, line, col)
-      } else {
-        raise Error("unexpected character")
-      }
-  }
-}
-
-///|
-fn Lexer::lex_ident(self : Lexer) -> String {
-  let sb = StringBuilder::StringBuilder()
-  // First char is known to be a valid ident start.
-  let first = self.bump().unwrap_or(0)
-  sb.write_char(first.unsafe_to_char())
-  while self.i < self.src.length() {
-    let cu = self.src.code_unit_at(self.i).to_int()
-    if is_ident_continue(cu) {
-      let b = self.bump().unwrap_or(0)
-      sb.write_char(b.unsafe_to_char())
-    } else {
-      break
+    lexscan scanner {
+      re"^\"" => break
+      re"^[^\"\\]+" as chunk => text.write_view(chunk)
+      re"^\\\"" => text.write_char('"')
+      re"^\\\\" => text.write_char('\\')
+      re"^\\n" => text.write_char('\n')
+      re"^\\r" => text.write_char('\r')
+      re"^\\t" => text.write_char('\t')
+      re"^\\" => raise Error("unsupported string escape")
+      _ => raise Error("unterminated string literal")
     }
   }
-  sb.to_string()
-}
-
-///|
-fn Lexer::lex_int(self : Lexer) -> Int32 {
-  let mut n = 0
-  while self.i < self.src.length() {
-    let cu = self.src.code_unit_at(self.i).to_int()
-    if !is_digit(cu) {
-      break
-    }
-    n = n * 10 + (cu - 48)
-    self.bump() |> ignore
-  }
-  n
-}
-
-///|
-fn Lexer::lex_string(self : Lexer) -> String raise WitError {
-  // Consume opening quote.
-  self.bump() |> ignore
-  let sb = StringBuilder::StringBuilder()
-  while true {
-    if self.i >= self.src.length() {
-      raise Error("unterminated string literal")
-    }
-    let cu = self.bump().unwrap_or(0)
-    if cu == 34 {
-      break
-    }
-    if cu == 92 { // backslash
-      let esc = self.bump().unwrap_or(0)
-      match esc {
-        34 => sb.write_char('"')
-        92 => sb.write_char('\\')
-        110 => sb.write_char('\n')
-        114 => sb.write_char('\r')
-        116 => sb.write_char('\t')
-        _ => raise Error("unsupported string escape")
-      }
-    } else {
-      sb.write_char(cu.unsafe_to_char())
-    }
-  }
-  sb.to_string()
-}
-
-///|
-fn is_digit(cu : Int32) -> Bool {
-  cu >= 48 && cu <= 57
-}
-
-///|
-fn is_ident_start(cu : Int32) -> Bool {
-  (cu >= 65 && cu <= 90) || (cu >= 97 && cu <= 122) || cu == 95 // _
-}
-
-///|
-fn is_ident_continue(cu : Int32) -> Bool {
-  is_ident_start(cu) || is_digit(cu) || cu == 45 // -
+  text.to_string()
 }
 
 ///|

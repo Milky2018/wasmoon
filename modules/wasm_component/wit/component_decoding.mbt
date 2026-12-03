@@ -336,8 +336,7 @@ fn decode_interface_from_componenttype(
 
   // Augment resource_by_idx: treat exported types that are eq to an outer resource as resources.
   let resource_by_idx : Map[Int32, String] = Map([])
-  for kv in resource_by_idx0.iter() {
-    let (i, n) = kv
+  for (i, n) in resource_by_idx0.iter() {
     resource_by_idx.set(i, n)
   }
   fn resolve_outer_export_typedef(
@@ -387,8 +386,7 @@ fn decode_interface_from_componenttype(
 
   // Collect resources (from exported types).
   let resources : Map[String, ResourceDecl] = Map([])
-  for kv in resource_by_idx.iter() {
-    let (_i, rname) = kv
+  for (_i, rname) in resource_by_idx.iter() {
     resources.set(rname, { name: rname, methods: [], })
   }
 
@@ -525,8 +523,7 @@ fn decode_interface_from_componenttype(
 
   // Assemble interface items: types, resources, funcs.
   let items = type_items
-  for kv in resources.iter() {
-    let (_k, r) = kv
+  for (_k, r) in resources.iter() {
     items.push(Resource(r))
   }
   items.append(func_items)

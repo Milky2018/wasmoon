@@ -7,8 +7,7 @@ test "canonical string lowering preserves allocation sequence and encoded bytes"
     (String("Ë┛"), Latin1Utf16, [5, 10, 4]),
     (EncodedString("é", Utf16, 1), Utf8, [1, 3, 2]),
   ]
-  for case in cases {
-    let (value, encoding, sizes) = case
+  for (value, encoding, sizes) in cases {
     let store = @runtime.Store::Store()
     defer store.close()
     let memory = store.get_mem(store.alloc_mem(Memory(1, None)))

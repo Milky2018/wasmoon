@@ -106,8 +106,7 @@ fn add_environment_interface(
   ) => {
     empty_args(args)
     let values : Array[@runtime_impl.ComponentValue] = []
-    for entry in host.ctx.environment() {
-      let (key, value) = entry
+    for (key, value) in host.ctx.environment() {
       values.push(Tuple([String(key), String(value)]))
     }
     [List(values)]

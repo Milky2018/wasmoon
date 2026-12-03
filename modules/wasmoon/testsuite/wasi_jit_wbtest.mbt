@@ -207,12 +207,10 @@ fn run_wasi_interp_quiet(
           _stderr_buf.push(b)
         }
       })
-    for entry in preopens {
-      let (host, guest) = entry
+    for (host, guest) in preopens {
       wasi_builder.preopen_dir(host, guest) |> ignore
     }
-    for entry in readonly_preopens {
-      let (host, guest) = entry
+    for (host, guest) in readonly_preopens {
       wasi_builder.preopen_dir_readonly(host, guest) |> ignore
     }
     match stdin_callback {
@@ -287,12 +285,10 @@ fn run_wasi_jit_quiet(
           stderr_buf.push(b)
         }
       })
-    for entry in preopens {
-      let (host, guest) = entry
+    for (host, guest) in preopens {
       wasi_builder.preopen_dir(host, guest) |> ignore
     }
-    for entry in readonly_preopens {
-      let (host, guest) = entry
+    for (host, guest) in readonly_preopens {
       wasi_builder.preopen_dir_readonly(host, guest) |> ignore
     }
     match stdin_callback {

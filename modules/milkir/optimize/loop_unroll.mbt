@@ -521,8 +521,7 @@ fn analyze_counted_loop(
   }
   let header_param_ids : @hashset.HashSet[Int32] = HashSet([])
   let header_params : Array[@milkir.Value] = []
-  for item in header.params {
-    let (param, _) = item
+  for (param, _) in header.params {
     header_param_ids.insert(param.id)
     header_params.push(param)
   }

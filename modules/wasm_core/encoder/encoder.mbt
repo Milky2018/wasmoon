@@ -1120,8 +1120,7 @@ fn encode_type_section(out : @binary.Writer, mod : @types.Module) -> Unit {
     start = end
   }
   w.write_u32(groups.length())
-  for group in groups {
-    let (start, end) = group
+  for (start, end) in groups {
     // A bare subtype is an implicit singleton group, even with self references.
     if end - start != 1 {
       w.write_byte(0x4E)
@@ -1377,8 +1376,7 @@ fn encode_code_section(out : @binary.Writer, mod : @types.Module) -> Unit {
 
     // Write locals
     body_writer.write_u32(compressed_locals.length())
-    for loc in compressed_locals {
-      let (count, vt) = loc
+    for (count, vt) in compressed_locals {
       body_writer.write_u32(count)
       encode_valtype(body_writer, vt)
     }

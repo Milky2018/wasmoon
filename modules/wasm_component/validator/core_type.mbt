@@ -1585,8 +1585,7 @@ fn check_instance_subtype(
   expected : InstanceSig,
 ) -> Unit raise ComponentValidationError {
   if actual is Some(sig) {
-    for kv in expected.exports.iter() {
-      let (name, expected_sort) = kv
+    for (name, expected_sort) in expected.exports.iter() {
       match sig.exports.get(name) {
         Some(actual_sort) =>
           if actual_sort != expected_sort {
@@ -1614,8 +1613,7 @@ fn check_core_module_subtype(
   expected : Map[String, Int32],
 ) -> Unit raise ComponentValidationError {
   if actual is Some(map) {
-    for kv in expected.iter() {
-      let (name, expected_kind) = kv
+    for (name, expected_kind) in expected.iter() {
       match map.get(name) {
         Some(actual_kind) =>
           if actual_kind != expected_kind {

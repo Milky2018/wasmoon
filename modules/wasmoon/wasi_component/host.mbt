@@ -90,8 +90,7 @@ fn WasiComponentHost::prepare_preview2_interface(
   builder.set_type_space(
     wasi_preview2_type_space(name => self.resolve_resource_type(name)),
   )
-  for exported in wasi_preview2_exported_types(interface) {
-    let (name, index) = exported
+  for (name, index) in wasi_preview2_exported_types(interface) {
     builder.add_type(name, index)
   }
 }
@@ -117,8 +116,7 @@ fn WasiComponentHost::prepare_preview3_interface(
   builder.set_type_space(
     wasi_preview3_type_space(name => self.resolve_resource_type(name)),
   )
-  for exported in wasi_preview3_exported_types(interface) {
-    let (name, index) = exported
+  for (name, index) in wasi_preview3_exported_types(interface) {
     builder.add_type(name, index)
   }
 }

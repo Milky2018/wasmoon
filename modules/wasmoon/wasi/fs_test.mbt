@@ -112,8 +112,7 @@ test "native readdir preserves directory entry file types" {
   let mut file_type = -1
   let mut directory_type = -1
   let mut symlink_type = -1
-  for entry in entries {
-    let (name, native_type) = entry
+  for (name, native_type) in entries {
     match name {
       "file" => file_type = native_type
       "directory" => directory_type = native_type

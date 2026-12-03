@@ -337,8 +337,7 @@ test "WAST assertions do not accept host errors as guest failures" {
     #| (assert_trap (invoke "throw") "uncaught exception")
     #| (assert_exception (invoke "throw"))
   let result = WastResult()
-  for item in parse(source).commands {
-    let (command, line) = item
+  for (command, line) in parse(source).commands {
     run_wast_command(ctx, command, line, result, false)
   }
   inspect(result.passed, content="0")

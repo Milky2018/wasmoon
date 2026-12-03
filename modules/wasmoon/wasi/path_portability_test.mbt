@@ -29,8 +29,7 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
   defer store.close()
   let mem = @runtime.Memory::Memory(1, None)
   store.alloc_mem(mem) |> ignore
-  for case in [("link", 0), ("file", 28), ("missing", 44)] {
-    let (path, expected) = case
+  for (path, expected) in [("link", 0), ("file", 28), ("missing", 44)] {
     for i, byte in @utf8.encode(path) {
       mem.write_byte(i, byte)
     }

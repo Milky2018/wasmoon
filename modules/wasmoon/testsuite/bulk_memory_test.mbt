@@ -188,8 +188,7 @@ test "bulk memory: memory64 addresses and lengths are not truncated" {
 
 ///|
 test "bulk memory: dropped data still checks both zero-length offsets" {
-  for offsets in [(0, 0), (65536, 0), (65537, 0), (0, 1)] {
-    let (dst, src) = offsets
+  for (dst, src) in [(0, 0), (65536, 0), (65537, 0), (0, 1)] {
     let source = "(module (memory 1) (data $d \"x\") (func (export \"test\") data.drop $d i32.const \{dst} i32.const \{src} i32.const 0 memory.init $d))"
     @validator.validate_module(@wat.parse(source))
     let result = @testsuite.compare_jit_interp(source, "test", [])

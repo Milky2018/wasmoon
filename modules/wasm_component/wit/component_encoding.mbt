@@ -646,8 +646,7 @@ fn encode_interface_instancetype_full(
   let env = TypeEnv::TypeEnv()
 
   // Re-export imported types/resources via alias outer + type export.
-  for it in imported_types {
-    let (local_name, outer_ti, is_res) = it
+  for (local_name, outer_ti, is_res) in imported_types {
     let alias_idx = env.alloc_alias_outer(outer_ti)
     env.export_type(local_name, Eq(alias_idx)) |> ignore
     if is_res {
@@ -694,8 +693,7 @@ fn encode_interface_instancetype_full(
             let deps0 : Map[String, Bool] = Map([])
             collect_deps_from_typeexpr(t.ty, deps0)
             let deps : Array[String] = []
-            for kv in deps0.iter() {
-              let (k, _) = kv
+            for (k, _) in deps0.iter() {
               if local_type_names.get(k) is Some(true) {
                 deps.push(k)
               }
@@ -709,8 +707,7 @@ fn encode_interface_instancetype_full(
           collect_deps_from_typeexpr(f.1, deps0)
         }
         let deps : Array[String] = []
-        for kv in deps0.iter() {
-          let (k, _) = kv
+        for (k, _) in deps0.iter() {
           if local_type_names.get(k) is Some(true) {
             deps.push(k)
           }
@@ -725,8 +722,7 @@ fn encode_interface_instancetype_full(
           }
         }
         let deps : Array[String] = []
-        for kv in deps0.iter() {
-          let (k, _) = kv
+        for (k, _) in deps0.iter() {
           if local_type_names.get(k) is Some(true) {
             deps.push(k)
           }
@@ -758,8 +754,7 @@ fn encode_interface_instancetype_full(
     order.push(n)
   }
 
-  for kv in deps_map.iter() {
-    let (k, _) = kv
+  for (k, _) in deps_map.iter() {
     if state.get(k).unwrap_or(0) == 0 {
       dfs(k)
     }
@@ -1047,8 +1042,7 @@ fn encode_componenttype_wrapper_for_interface(
   let imported_types : Array[(String, Int32, Bool)] = []
 
   // Encode dependencies as imported instances and alias their type exports.
-  for kv in deps.iter() {
-    let (iface_key, names) = kv
+  for (iface_key, names) in deps.iter() {
     let dep_iface = iface_map
       .get(iface_key)
       .unwrap_or_else(() => {
@@ -1151,8 +1145,7 @@ fn encode_componenttype_inner_for_world(
     }
   }
   let mut local_typeidx = 0
-  for pair in pairs {
-    let (is_import, _, iface, full) = pair
+  for (is_import, _, iface, full) in pairs {
     // type instancetype
     let inst = encode_interface_instancetype_types_only(iface)
     decls.push(componentdecl_type(inst))

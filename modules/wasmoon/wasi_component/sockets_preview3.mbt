@@ -772,8 +772,7 @@ fn add_preview3_socket_options(
   options : Array[(String, Int32, Preview3SocketOptionValue)],
 ) -> Unit raise @runtime_impl.ComponentRuntimeError {
   let udp = resource == "udp-socket"
-  for entry in options {
-    let (name, option, value_type) = entry
+  for (name, option, value_type) in options {
     let getter = "[method]\{resource}.get-\{name}"
     let setter = "[method]\{resource}.set-\{name}"
     builder.add_func(

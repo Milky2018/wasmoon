@@ -304,8 +304,7 @@ fn instantiate_canon_waitable_set_drop(
             } else {
               async_state.waitable_sets.remove(ws_key)
               // Clean up membership mappings.
-              for kv in set.members.iter() {
-                let (waitable, _v) = kv
+              for (waitable, _v) in set.members.iter() {
                 let wkey = handle_key(owner_component_id, waitable)
                 if async_state.stream_table.endpoints.get(wkey)
                   is Some(endpoint) {

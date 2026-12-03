@@ -15,8 +15,7 @@ fn timeout_module() -> @types.Module raise {
 test "interpreter timeout bounds loops and preserves subsequent calls" {
   let (store, instance) = @executor.instantiate_module(timeout_module())
   defer store.close()
-  for pair in [(0, 0), (2, 1)] {
-    let (timeout, arg) = pair
+  for (timeout, arg) in [(0, 0), (2, 1)] {
     let result = @executor.call_exported_func_with_options(
       store,
       instance,

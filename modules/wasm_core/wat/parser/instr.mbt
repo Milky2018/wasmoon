@@ -651,8 +651,6 @@ fn Parser::parse_atomic_instruction(
 /// Parse memory arg and return tuple (memidx, align, offset)
 fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError {
   let mut memidx = 0
-  let mut offset = 0L
-  let mut align = 0
   // Multi-memory: Parse optional memory index
   match parser.current.token {
     Id(name) => {
@@ -682,36 +680,7 @@ fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError 
       }
     _ => ()
   }
-  while true {
-    match parser.current.token {
-      Keyword(s) =>
-        if s.has_prefix("offset=") {
-          let offset_str = StringBuilder::StringBuilder()
-          for i in 7..<s.length() {
-            offset_str.write_char(s.code_unit_at(i).unsafe_to_char())
-          }
-          offset = parse_u64(offset_str.to_string())
-          parser.advance()
-        } else if s.has_prefix("align=") {
-          let align_str = StringBuilder::StringBuilder()
-          for i in 6..<s.length() {
-            align_str.write_char(s.code_unit_at(i).unsafe_to_char())
-          }
-          let a = parse_u64(align_str.to_string()).reinterpret_as_uint64()
-          if a == 0UL || (a & (a - 1UL)) != 0UL {
-            raise UnexpectedToken(
-              "alignment must be a nonzero power of two",
-              parser.loc(),
-            )
-          }
-          align = log2(a)
-          parser.advance()
-        } else {
-          break
-        }
-      _ => break
-    }
-  }
+  let (align, offset) = parser.parse_mem_attributes(0)
   (memidx, align, offset)
 }
 
@@ -722,8 +691,6 @@ fn parse_mem_arg(
   default_align~ : Int32 = 0,
 ) -> @types.Instruction raise WatError {
   let mut memidx = 0
-  let mut offset = 0L
-  let mut align = default_align
   // Multi-memory: Parse optional memory index (e.g., $mem1 or 0)
   match parser.current.token {
     Id(name) => {
@@ -738,40 +705,35 @@ fn parse_mem_arg(
     }
     _ => ()
   }
-  // Parse optional offset=N and align=N
-  while true {
-    match parser.current.token {
-      Keyword(s) =>
-        if s.has_prefix("offset=") {
-          let offset_str = StringBuilder::StringBuilder()
-          for i in 7..<s.length() {
-            offset_str.write_char(s.code_unit_at(i).unsafe_to_char())
-          }
-          // Use parse_u64 for offset (memory64 supports 64-bit offsets)
-          offset = parse_u64(offset_str.to_string())
-          parser.advance()
-        } else if s.has_prefix("align=") {
-          let align_str = StringBuilder::StringBuilder()
-          for i in 6..<s.length() {
-            align_str.write_char(s.code_unit_at(i).unsafe_to_char())
-          }
-          let a = parse_u64(align_str.to_string()).reinterpret_as_uint64()
-          if a == 0UL || (a & (a - 1UL)) != 0UL {
-            raise UnexpectedToken(
-              "alignment must be a nonzero power of two",
-              parser.loc(),
-            )
-          }
-          // Convert alignment to log2
-          align = log2(a)
-          parser.advance()
-        } else {
-          break
+  let (align, offset) = parser.parse_mem_attributes(default_align)
+  instr(memidx, align, offset)
+}
+
+///|
+fn Parser::parse_mem_attributes(
+  self : Parser,
+  default_align : Int32,
+) -> (Int32, Int64) raise WatError {
+  let mut align = default_align
+  let mut offset = 0L
+  while self.current.token is Keyword(s) {
+    lexmatch s {
+      (re"^offset=", after=value) => offset = parse_u64(value.to_owned())
+      (re"^align=", after=value) => {
+        let bytes = parse_u64(value.to_owned()).reinterpret_as_uint64()
+        if bytes == 0UL || (bytes & (bytes - 1UL)) != 0UL {
+          raise UnexpectedToken(
+            "alignment must be a nonzero power of two",
+            self.loc(),
+          )
         }
+        align = log2(bytes)
+      }
       _ => break
     }
+    self.advance()
   }
-  instr(memidx, align, offset)
+  (align, offset)
 }
 
 ///|

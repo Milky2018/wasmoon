@@ -27,8 +27,7 @@ test "native exception references preserve GC payloads across calls and collecti
     #|        unreachable))))
     #|(assert_return (invoke "save"))
   let result = @wast.WastResult()
-  for entry in @wast.parse(source).commands {
-    let (command, line) = entry
+  for (command, line) in @wast.parse(source).commands {
     @wast.run_wast_command(context, command, line, result, false)
   }
   assert_eq(result.failed, 0, msg=result.failures.join("\n"))

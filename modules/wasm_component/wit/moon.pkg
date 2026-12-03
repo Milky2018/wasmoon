@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/lexbuf",
   "Milky2018/wasm_core/binary",
   "Milky2018/wasm_component" @component,
 }

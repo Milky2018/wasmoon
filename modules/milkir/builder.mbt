@@ -144,8 +144,7 @@ pub fn FunctionBuilder::append_block_params_for_function_params(
   self : FunctionBuilder,
   block : Block,
 ) -> Unit {
-  for item in self.func.params {
-    let (_, ty) = item
+  for (_, ty) in self.func.params {
     self.add_block_param(block, ty) |> ignore
   }
 }

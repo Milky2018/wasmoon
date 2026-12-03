@@ -37,8 +37,7 @@ fn ComponentScriptRuntime::new(
 
 ///|
 fn ComponentScriptRuntime::close(self : ComponentScriptRuntime) -> Unit {
-  for entry in self.linkers {
-    let (_, linker) = entry
+  for (_, linker) in self.linkers {
     linker.close()
   }
   self.linkers.clear()
@@ -56,16 +55,14 @@ fn ComponentScriptRuntime::release_unreferenced(
   current : @runtime_impl.ComponentInstance?,
 ) -> Unit {
   let live : Map[Int32, Bool] = Map([])
-  for entry in self.instances {
-    let (_, instance) = entry
+  for (_, instance) in self.instances {
     live.set(instance.resource_table.id, true)
   }
   if current is Some(instance) {
     live.set(instance.resource_table.id, true)
   }
   let retired : Array[Int32] = []
-  for entry in self.linkers {
-    let (id, linker) = entry
+  for (id, linker) in self.linkers {
     if !live.contains(id) {
       linker.close()
       retired.push(id)
@@ -84,8 +81,7 @@ fn ComponentScriptRuntime::reflect_instance(
   source : @runtime_impl.ComponentInstance,
 ) -> @runtime_impl.ComponentInstance {
   let exports : Map[String, @runtime_impl.ComponentExtern] = Map([])
-  for export_entry in source.exports {
-    let (export_name, value) = export_entry
+  for (export_name, value) in source.exports {
     match value {
       CoreModule(_) => exports.set(export_name, value)
       Type(Some(ResourceType(id, _, _, _))) => {
@@ -117,8 +113,7 @@ fn ComponentScriptRuntime::instantiate(
     error => return Err(error.to_string())
   }
   let linker = host.linker
-  for definition_entry in self.definitions {
-    let (definition_name, definition) = definition_entry
+  for (definition_name, definition) in self.definitions {
     if component_import_evidence(
         definition,
         component_implements=self.component_implements,
@@ -127,8 +122,7 @@ fn ComponentScriptRuntime::instantiate(
       try! linker.add_component(strip_identifier(definition_name), validated)
     }
   }
-  for instance_entry in self.instances {
-    let (instance_name, instance) = instance_entry
+  for (instance_name, instance) in self.instances {
     let import_name = strip_identifier(instance_name)
     let reflected = self.reflect_instance(host, import_name, instance)
     try! linker.add_instance(import_name, reflected)
@@ -142,8 +136,7 @@ fn ComponentScriptRuntime::instantiate(
     ) {
     Ok(instance) => {
       self.linkers.set(instance.resource_table.id, linker)
-      for resource_entry in host.resource_types {
-        let (origin, ty) = resource_entry
+      for (origin, ty) in host.resource_types {
         if ty is Some(ResourceType(id, _, _, _)) {
           self.resource_origins.set((instance.resource_table.id, id), origin)
         }

@@ -268,8 +268,7 @@ fn emit_switch_edges(
         buffer.emit_label_branch(stub, 26, 0x14000000U)
       }
     }
-    for entry in stubs {
-      let (stub, successor_index) = entry
+    for (stub, successor_index) in stubs {
       buffer.bind_label(stub)
       emit_edge_moves(
         buffer, function, allocation, frame, block, successor_index,
@@ -334,8 +333,7 @@ fn emit_switch_edges(
       26,
       0x14000000U,
     )
-    for entry in case_branches {
-      let (stub, successor_index) = entry
+    for (stub, successor_index) in case_branches {
       buffer.bind_label(stub)
       emit_edge_moves(
         buffer, function, allocation, frame, block, successor_index,

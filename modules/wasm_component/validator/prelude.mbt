@@ -225,8 +225,7 @@ fn typeidx_of_typesig_prefer_named(
   preferred_named_types : Map[Int32, Int32]?,
 ) -> Int32? {
   if preferred_named_types is Some(named_types) {
-    for entry in named_types.iter() {
-      let (idx, _marker) = entry
+    for (idx, _marker) in named_types.iter() {
       if idx >= 0 &&
         idx < type_table.length() &&
         type_sig_of_typeidx(idx, type_table, resource_ids) == sig {
@@ -739,8 +738,7 @@ fn check_core_module_import_subtype(
   expected : Map[String, CoreExternType],
 ) -> Unit raise ComponentValidationError {
   if actual is Some(map) {
-    for kv in map.iter() {
-      let (key, actual_ty) = kv
+    for (key, actual_ty) in map.iter() {
       match expected.get(key) {
         None => raise ComponentImportTypeMismatch("import \{key}")
         Some(expected_ty) =>

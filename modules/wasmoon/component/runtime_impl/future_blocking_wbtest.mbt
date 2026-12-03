@@ -56,8 +56,7 @@ test "synchronous future operations reject their first wait but accept a ready p
           error,
           content="cannot block a synchronous task before returning",
         )
-        for entry in instance.async_state.futures {
-          let (_, future) = entry
+        for (_, future) in instance.async_state.futures {
           inspect(
             future.pending_read is None && future.pending_write is None,
             content="true",
