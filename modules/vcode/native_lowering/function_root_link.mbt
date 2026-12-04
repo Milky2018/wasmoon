@@ -26,7 +26,7 @@ fn DirectBuilder::frame_load(
     (base, offset)
   }
   self.frame_emit(
-    Load(LoadSpec::new(W64, None, Ptr64, offset.to_uint64(), Little, None)),
+    Load(LoadSpec(W64, None, Ptr64, offset.to_uint64(), Little, None)),
     [base],
     [Ptr64],
   )[0]
@@ -41,7 +41,7 @@ fn DirectBuilder::frame_store(
   type_ : @native.ValueType,
 ) -> Unit {
   self.frame_emit(
-    Store(StoreSpec::new(W64, type_, offset.to_uint64(), Little, None)),
+    Store(StoreSpec(W64, type_, offset.to_uint64(), Little, None)),
     [base, value],
     [],
   )

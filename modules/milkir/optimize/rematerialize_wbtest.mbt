@@ -1,6 +1,6 @@
 ///|
 test "cheap rematerialization accepts only one-lane integer constants" {
-  let func = @milkir.Function::new_empty("rematerialization_cost")
+  let func = @milkir.Function("rematerialization_cost")
   let make = fn(opcode : @milkir.Opcode, ty : @milkir.Type) {
     func.new_inst(opcode, [], [func.new_value(ty)])
   }

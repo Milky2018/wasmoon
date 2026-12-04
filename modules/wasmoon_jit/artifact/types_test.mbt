@@ -1,7 +1,7 @@
 ///|
 fn sample_artifact() -> @artifact.Artifact {
-  let source = @native.SourceLocation::new("answer.wasm", 12, 4)
-  let function_signature = @native.Signature::new([I64], [I64])
+  let source = @native.SourceLocation("answer.wasm", 12, 4)
+  let function_signature = @native.Signature([I64], [I64])
   {
     manifest: {
       context_shape: Legacy,
@@ -34,39 +34,39 @@ fn sample_artifact() -> @artifact.Artifact {
         function_index: 0,
         module_name: "env",
         function_name: "host_log",
-        symbol: @native.ExternalSymbol::new("wasm.runtime.host_log"),
-        signature: @native.Signature::new([I64], []),
+        symbol: ExternalSymbol("wasm.runtime.host_log"),
+        signature: Signature([I64], []),
       },
     ],
     functions: [
       {
         identity: {
           function_index: 1,
-          symbol: @native.CodeSymbol::new("wasm.function.1"),
+          symbol: CodeSymbol("wasm.function.1"),
           signature: function_signature,
         },
         entry_offset: 0,
         frame_size: 16,
         code: [b'\x00', b'\x00', b'\x00', b'\x94'],
         relocations: [
-          @code_object.Relocation::new(
+          Relocation(
             0,
             AArch64Call26,
-            External(@native.ExternalSymbol::new("wasm.runtime.host_log")),
+            External(ExternalSymbol("wasm.runtime.host_log")),
           ),
         ],
-        sources: [@code_object.SourceSite::new(0, source)],
-        traps: [@code_object.TrapSite::new(0, User(7), source~)],
+        sources: [SourceSite(0, source)],
+        traps: [TrapSite(0, User(7), source~)],
         safepoints: [
-          @code_object.SafepointSite::new(
+          SafepointSite(
             0,
             GcAndCancellation,
             [Stack(offset=8, ty=GcRef64)],
             source~,
-            stack_map=@native.StackMapMetadata::new(0, argument_root_count=1),
+            stack_map=StackMapMetadata(0, argument_root_count=1),
           ),
         ],
-        unwind: [@code_object.UnwindDirective::new(4, StackAlloc(size=16))],
+        unwind: [UnwindDirective(4, StackAlloc(size=16))],
       },
     ],
   }

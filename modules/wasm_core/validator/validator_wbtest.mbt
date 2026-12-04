@@ -1974,7 +1974,7 @@ test "validator: non-SIMD dispatch is rejected, not fatal" {
     func_names: Map([]),
   }
   let ctx = ValidationContext::ValidationContext(mod)
-  let stack = OperandStack::new_with_subtyping(ctx.subtyping_ctx)
+  let stack = OperandStack(ctx.subtyping_ctx)
   try validate_instr_simd(ctx, stack, I32Const(0)) catch {
     err =>
       inspect(

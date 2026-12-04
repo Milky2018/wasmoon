@@ -19,7 +19,7 @@ priv struct ComponentScriptRuntime {
 }
 
 ///|
-fn ComponentScriptRuntime::new(
+fn ComponentScriptRuntime::ComponentScriptRuntime(
   use_jit : Bool,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,

@@ -75,7 +75,7 @@ impl[Inst] @regalloc.AllocationSink for VCodeAllocationSink[Inst] with fn spill_
   allocation
   .stack_slot_at(index)
   .map(slot => {
-    @regalloc.SpillSlotSpec::new(
+    SpillSlotSpec(
       allocation.stack_slot_size(slot).unwrap(),
       allocation.stack_slot_alignment(slot).unwrap(),
     )

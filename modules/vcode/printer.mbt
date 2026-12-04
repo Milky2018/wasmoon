@@ -172,9 +172,7 @@ fn Allocation::dense_location_text(
   match location.register() {
     Some(reg) => Repr(reg).to_string()
     None =>
-      self.slot_text(
-        StackSlot::new(self.owner, location.spill_index().unwrap()),
-      )
+      self.slot_text(StackSlot(self.owner, location.spill_index().unwrap()))
   }
 }
 

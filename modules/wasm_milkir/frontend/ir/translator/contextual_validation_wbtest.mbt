@@ -1,6 +1,6 @@
 ///|
 test "frontend validation context owns linked and module-local contracts" {
-  let mod_ = @types.Module::empty()
+  let mod_ = @types.Module()
   mod_.types.push(@types.SubType::func([I32], [I64]))
   mod_.types.push(
     @types.SubType::simple(

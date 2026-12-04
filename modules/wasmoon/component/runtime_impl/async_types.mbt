@@ -111,7 +111,7 @@ let resource_table_id_counter : Array[Int32] = [0]
 
 ///|
 pub fn ResourceTable::ResourceTable(
-  resources~ : ConcurrentResources = ConcurrentResources::new(),
+  resources~ : ConcurrentResources = ConcurrentResources(),
 ) -> ResourceTable {
   let id = resource_table_id_counter[0]
   resource_table_id_counter[0] = id + 1
@@ -121,7 +121,7 @@ pub fn ResourceTable::ResourceTable(
     next_handle: Ref(1),
     free_handles: Ref([]),
     entries: Ref(Map([])),
-    error_contexts: ConcurrentMap::new(resources),
+    error_contexts: ConcurrentMap(resources),
     next_error_context: Ref(0),
   }
 }
@@ -299,12 +299,12 @@ pub(all) struct StreamTable {
 pub fn StreamTable::StreamTable(
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> StreamTable {
-  let concurrent_resources = ConcurrentResources::new(budget=resource_budget)
+  let concurrent_resources = ConcurrentResources(budget=resource_budget)
   {
     concurrent_resources,
     next_stream_id: [0],
-    endpoints: ConcurrentMap::new(concurrent_resources),
-    streams: ConcurrentMap::new(concurrent_resources),
+    endpoints: ConcurrentMap(concurrent_resources),
+    streams: ConcurrentMap(concurrent_resources),
     host_values: Map([]),
   }
 }
@@ -620,12 +620,12 @@ pub fn AsyncState::AsyncState(
     trapped: Ref(false),
     task_stack: [0L],
     // Use negative ids for internal tasks so they don't collide with the shared handle space.
-    tasks: TaskRegistry::new(concurrent_resources),
-    threads: ConcurrentMap::new(concurrent_resources),
+    tasks: TaskRegistry(concurrent_resources),
+    threads: ConcurrentMap(concurrent_resources),
     task_can_block: [false],
     can_block_stack: [false],
     in_async_callback: [false],
-    waitable_sets: ConcurrentMap::new(concurrent_resources),
+    waitable_sets: ConcurrentMap(concurrent_resources),
     waitable_to_set: Map([]),
     event_revision: Ref(0),
     waitable_events: Map([]),
@@ -634,8 +634,8 @@ pub fn AsyncState::AsyncState(
     pending_by_instance: Map([]),
     scheduler_cursor: [None],
     next_future_id: [0],
-    futures: ConcurrentMap::new(concurrent_resources),
-    future_endpoints: ConcurrentMap::new(concurrent_resources),
+    futures: ConcurrentMap(concurrent_resources),
+    future_endpoints: ConcurrentMap(concurrent_resources),
     host_future_values: Map([]),
     backpressure_by_instance: Map([]),
   }

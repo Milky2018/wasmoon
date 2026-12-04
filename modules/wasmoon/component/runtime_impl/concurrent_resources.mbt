@@ -12,7 +12,7 @@ struct ConcurrentResources {
 }
 
 ///|
-fn ConcurrentResources::new(
+fn ConcurrentResources::ConcurrentResources(
   budget~ : @runtime.ResourceBudget? = None,
 ) -> ConcurrentResources {
   {
@@ -94,7 +94,7 @@ struct ConcurrentMap[K, V] {
 }
 
 ///|
-fn[K : Hash + Eq, V] ConcurrentMap::new(
+fn[K : Hash + Eq, V] ConcurrentMap::ConcurrentMap(
   pool : ConcurrentResources,
 ) -> ConcurrentMap[K, V] {
   { pool, entries: Map([]), }

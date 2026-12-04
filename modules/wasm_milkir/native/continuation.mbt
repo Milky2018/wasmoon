@@ -8,9 +8,9 @@ fn continuation_call(
   results : Array[@native_types.ValueType],
 ) -> Array[@lowering.Value] {
   context.emit_call(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(params, results),
+      Signature(params, results),
       Platform,
       @native_types.CallBehavior::conservative(),
     ),
@@ -89,9 +89,7 @@ fn continuation_result_buffer(
   let zero = context.emit(I64Const(0UL), [], [I64])[0]
   for i in 0..<words {
     context.emit(
-      Store(
-        @lowering.StoreSpec::new(W64, I64, (i * 8).to_uint64(), Little, None),
-      ),
+      Store(StoreSpec(W64, I64, (i * 8).to_uint64(), Little, None)),
       [address, zero],
       [],
     )
@@ -112,16 +110,7 @@ fn continuation_read_results(
     if ty == V128 {
       values.push(
         context.emit(
-          Load(
-            @lowering.LoadSpec::new(
-              W128,
-              None,
-              V128,
-              offset.to_uint64(),
-              Little,
-              None,
-            ),
-          ),
+          Load(LoadSpec(W128, None, V128, offset.to_uint64(), Little, None)),
           [address],
           [V128],
         )[0],
@@ -129,16 +118,7 @@ fn continuation_read_results(
       offset += 16
     } else {
       let word = context.emit(
-          Load(
-            @lowering.LoadSpec::new(
-              W64,
-              None,
-              I64,
-              offset.to_uint64(),
-              Little,
-              None,
-            ),
-          ),
+          Load(LoadSpec(W64, None, I64, offset.to_uint64(), Little, None)),
           [address],
           [I64],
         )[0]

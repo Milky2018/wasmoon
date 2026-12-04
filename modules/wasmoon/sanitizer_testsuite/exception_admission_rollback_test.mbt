@@ -114,7 +114,7 @@ test "outer rollback preserves snapshots in surviving imported tables" {
     GlobalInstance({ value_type: ExnRef, mutable: false, }, ExnRef(exception)),
   )
   linker.add_table("host", "t", table)
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   let module_ = @wat.parse(
     "(module (import \"host\" \"e\" (global exnref)) (import \"host\" \"t\" (table 1 exnref)) (func $start i32.const 0 global.get 0 table.set unreachable) (start $start))",

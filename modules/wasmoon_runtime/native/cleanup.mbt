@@ -11,7 +11,7 @@ extern "c" fn new_cleanup_owner(
 ) -> CleanupOwner = "wasmoon_cleanup_owner_new"
 
 ///|
-pub fn CleanupOwner::new(action : () -> Unit) -> CleanupOwner {
+pub fn CleanupOwner::CleanupOwner(action : () -> Unit) -> CleanupOwner {
   let invoke : FuncRef[(() -> Unit) -> Unit] = fn(action) { action() }
   new_cleanup_owner(invoke, action)
 }

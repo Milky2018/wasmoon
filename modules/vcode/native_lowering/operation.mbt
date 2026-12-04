@@ -133,7 +133,7 @@ pub struct LoadSpec {
 }
 
 ///|
-pub fn LoadSpec::new(
+pub fn LoadSpec::LoadSpec(
   width : @native.AccessWidth,
   extension : @native.LoadExtension,
   result_type : @native.ValueType,
@@ -155,7 +155,7 @@ pub struct StoreSpec {
 }
 
 ///|
-pub fn StoreSpec::new(
+pub fn StoreSpec::StoreSpec(
   width : @native.AccessWidth,
   value_type : @native.ValueType,
   offset : UInt64,
@@ -189,7 +189,7 @@ pub struct AtomicSpec {
 }
 
 ///|
-pub fn AtomicSpec::new(
+pub fn AtomicSpec::AtomicSpec(
   width : @native.AccessWidth,
   value_type : @native.ValueType,
   offset : UInt64,
@@ -388,7 +388,7 @@ pub struct VectorLoadSpec {
 }
 
 ///|
-pub fn VectorLoadSpec::new(
+pub fn VectorLoadSpec::VectorLoadSpec(
   kind : VectorLoadKind,
   offset : UInt64,
   endianness : @native.Endianness,
@@ -408,7 +408,7 @@ pub struct VectorStoreLaneSpec {
 }
 
 ///|
-pub fn VectorStoreLaneSpec::new(
+pub fn VectorStoreLaneSpec::VectorStoreLaneSpec(
   lane : VectorLane,
   lane_index : Int32,
   offset : UInt64,

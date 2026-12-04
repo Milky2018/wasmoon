@@ -186,10 +186,10 @@ fn platform_result_registers(
 fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
   let clobbers : Array[@vcode.PhysicalReg] = []
   for index in [0, 1, 2, 6, 7, 8, 9, 10, 11] {
-    clobbers.push(@vcode.PhysicalReg::new(index, Int))
+    clobbers.push(PhysicalReg(index, Int))
   }
   for index in 0..<16 {
-    clobbers.push(@vcode.PhysicalReg::new(index, FpVector))
+    clobbers.push(PhysicalReg(index, FpVector))
   }
   clobbers
 }
@@ -228,9 +228,9 @@ fn integer_type(width : GprWidth) -> @native.ValueType {
 /// cannot be lost by a special-case lowering path that bypasses the generic
 /// instruction-selection code.
 fn X64Inst::mandatory_clobbers(self : X64Inst) -> Array[@vcode.PhysicalReg] {
-  let rax = @vcode.PhysicalReg::new(0, Int)
-  let rcx = @vcode.PhysicalReg::new(1, Int)
-  let rdx = @vcode.PhysicalReg::new(2, Int)
+  let rax = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let rcx = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let rdx = @vcode.PhysicalReg::PhysicalReg(2, Int)
   match self {
     IntBinary(_, Lsl | Asr | Lsr | Ror) => [rcx]
     IntBinary(_, Sdiv | Udiv) => [rdx]
@@ -319,7 +319,7 @@ fn verify_target_vcode(
   for index in 0..<function.instruction_count() {
     let instruction = function.instruction_at(index).unwrap()
     require_mandatory_clobbers(function, instruction)
-    let check = @vcode.TargetInstructionVerifier::new(function, instruction)
+    let check = @vcode.TargetInstructionVerifier(function, instruction)
     match function.instruction(instruction).unwrap() {
       IncomingReg(ty, reg) => check.incoming_reg(ty, reg)
       IncomingStack(ty, offset) => check.incoming_stack(ty, offset)

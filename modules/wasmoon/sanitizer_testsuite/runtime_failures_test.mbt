@@ -436,7 +436,7 @@ test "failed capacity instantiation rolls back explicit transactions and permits
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
     for _ in 0..<20 {
-      let transaction = @runtime.InstantiationTransaction::new()
+      let transaction = @runtime.InstantiationTransaction()
       linker.register_rollback(transaction.registrar())
       let denied = try {
         @executor.instantiate_with_linker(linker, "failed", invalid) |> ignore

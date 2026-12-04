@@ -31,7 +31,7 @@ fn traced_sink(
     next_value: 1001,
     finished: false,
   }
-  let sink = TargetSink::new(
+  let sink = TargetSink(
     fn() { parameters.copy() },
     fn() { entry_block },
     fn(parameter_types) {
@@ -78,11 +78,11 @@ fn platform_call(
   results : Array[@native.ValueType],
   gc_safepoint~ : Bool = false,
 ) -> @native.NativeCall {
-  @native.NativeCall::new(
-    External(@native.ExternalSymbol::new(symbol)),
-    @native.Signature::new(parameters, results),
+  NativeCall(
+    External(ExternalSymbol(symbol)),
+    Signature(parameters, results),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, gc_safepoint, false),
+    CallBehavior(ReadWrite, true, false, gc_safepoint, false),
   )
 }
 
@@ -114,10 +114,10 @@ test "direct builder elaborates caller roots in the lowering stream" {
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64],
     sink,
-    call_abi=CallAbiElaboration::new(
-      root_scope=CallerRootScopeAbi::new(
-        @native.ExternalSymbol::new("runtime.push_roots"),
-        @native.ExternalSymbol::new("runtime.pop_roots"),
+    call_abi=CallAbiElaboration(
+      root_scope=CallerRootScopeAbi(
+        ExternalSymbol("runtime.push_roots"),
+        ExternalSymbol("runtime.pop_roots"),
       ),
     ),
     root_scope_capacity=1,
@@ -127,7 +127,7 @@ test "direct builder elaborates caller roots in the lowering stream" {
       Call(platform_call("host.call", [Ptr64], [I64])),
       [parameters[0]],
       [I64],
-      InstructionMetadata::new(None, [parameters[1]]),
+      InstructionMetadata(None, [parameters[1]]),
     )[0]
   builder.return_([result])
   builder.finish()
@@ -167,10 +167,10 @@ test "direct builder does not reserve an unused caller-root stack object" {
   let builder = DirectBuilder::new(
     [],
     sink,
-    call_abi=CallAbiElaboration::new(
-      root_scope=CallerRootScopeAbi::new(
-        @native.ExternalSymbol::new("runtime.push_roots"),
-        @native.ExternalSymbol::new("runtime.pop_roots"),
+    call_abi=CallAbiElaboration(
+      root_scope=CallerRootScopeAbi(
+        ExternalSymbol("runtime.push_roots"),
+        ExternalSymbol("runtime.pop_roots"),
       ),
     ),
     root_scope_capacity=4,
@@ -192,12 +192,12 @@ test "direct builder does not reserve an unused caller-root stack object" {
 ///|
 test "direct builder assigns hidden allocation stack maps monotonically" {
   let (sink, trace) = traced_sink([11, 22, 33, 44], 509)
-  let allocation_symbol = @native.ExternalSymbol::new("runtime.allocate")
+  let allocation_symbol = @native.ExternalSymbol("runtime.allocate")
   let builder = DirectBuilder::new(
     [Ptr64, I32, I32, I64],
     sink,
-    call_abi=CallAbiElaboration::new(hidden_safepoints=[
-      HiddenSafepointAbi::new(allocation_symbol, AllocationOperands),
+    call_abi=CallAbiElaboration(hidden_safepoints=[
+      HiddenSafepointAbi(allocation_symbol, AllocationOperands),
     ]),
   )
   let parameters = builder.parameters()
@@ -279,10 +279,10 @@ test "function roots store definitions once and change precise masks at calls" {
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64],
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -294,7 +294,7 @@ test "function roots store definitions once and change precise masks at calls" {
       Call(platform_call("guest", [Ptr64], [], gc_safepoint=true)),
       [parameters[0]],
       [],
-      InstructionMetadata::new(None, live),
+      InstructionMetadata(None, live),
     )
     |> ignore
   }
@@ -337,10 +337,10 @@ test "function root masks cross word boundaries without retaining dead slots" {
   let builder = DirectBuilder::new(
     [Ptr64] + Array::make(65, GcRef64),
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -353,7 +353,7 @@ test "function root masks cross word boundaries without retaining dead slots" {
     Call(platform_call("collect", [Ptr64], [], gc_safepoint=true)),
     [parameters[0]],
     [],
-    InstructionMetadata::new(None, [parameters[1], parameters[65]]),
+    InstructionMetadata(None, [parameters[1], parameters[65]]),
   )
   |> ignore
   builder.emit_with_metadata(
@@ -384,10 +384,10 @@ test "sparse function roots bound mask code growth across safepoints" {
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64],
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -399,7 +399,7 @@ test "sparse function roots bound mask code growth across safepoints" {
       Call(platform_call("collect", [Ptr64], [], gc_safepoint=true)),
       [parameters[0]],
       [],
-      InstructionMetadata::new(
+      InstructionMetadata(
         None,
         if index % 2 == 0 {
           [parameters[1]]
@@ -443,10 +443,10 @@ test "root aliases defined on sibling paths publish their slot on both paths" {
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64, I32],
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -464,7 +464,7 @@ test "root aliases defined on sibling paths publish their slot on both paths" {
       Call(platform_call("collect", [Ptr64], [], gc_safepoint=true)),
       [parameters[0]],
       [],
-      InstructionMetadata::new(None, [parameters[1]]),
+      InstructionMetadata(None, [parameters[1]]),
     )
     |> ignore
     builder.return_([])
@@ -484,10 +484,10 @@ test "registered function frames own roots without duplicate SSA call transport"
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64],
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -498,10 +498,10 @@ test "registered function frames own roots without duplicate SSA call transport"
     Call(platform_call("guest", [Ptr64], [], gc_safepoint=true)),
     [parameters[0]],
     [],
-    InstructionMetadata::new(
+    InstructionMetadata(
       None,
       [parameters[1]],
-      stack_map=@native.StackMapMetadata::new(9, argument_root_count=0),
+      stack_map=StackMapMetadata(9, argument_root_count=0),
     ),
   )
   |> ignore
@@ -561,10 +561,10 @@ fn framed_trace(
   let builder = DirectBuilder::new(
     types,
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
         preserves_mask~,
       ),
     ),
@@ -586,7 +586,7 @@ test "straight-line masks publish changed boundary words without repeated stores
       Call(platform_call("collect", [Ptr64], [], gc_safepoint=true)),
       [parameters[0]],
       [],
-      InstructionMetadata::new(None, live),
+      InstructionMetadata(None, live),
     )
     |> ignore
   }
@@ -618,7 +618,7 @@ test "unknown loop predecessors restore every function mask word" {
     Call(collect),
     [parameters[0]],
     [],
-    InstructionMetadata::new(None, [parameters[1]]),
+    InstructionMetadata(None, [parameters[1]]),
   )
   |> ignore
   let left = builder.create_block([])
@@ -630,7 +630,7 @@ test "unknown loop predecessors restore every function mask word" {
     Call(collect),
     [parameters[0]],
     [],
-    InstructionMetadata::new(None, [parameters[1]]),
+    InstructionMetadata(None, [parameters[1]]),
   )
   |> ignore
   builder.branch(parameters[66], done, [], right, [])
@@ -639,7 +639,7 @@ test "unknown loop predecessors restore every function mask word" {
     Call(collect),
     [parameters[0]],
     [],
-    InstructionMetadata::new(None, [parameters[65]]),
+    InstructionMetadata(None, [parameters[65]]),
   )
   |> ignore
   builder.jump(left, [])
@@ -668,18 +668,11 @@ test "unknown loop predecessors restore every function mask word" {
 ///|
 test "returns-twice calls discard known masks before resuming ordinary code" {
   let (builder, trace) = framed_trace([Ptr64], 65)
-  let checkpoint = @native.NativeCall::new(
-    External(@native.ExternalSymbol::new("checkpoint")),
-    @native.Signature::new([Ptr64], []),
+  let checkpoint = @native.NativeCall(
+    External(ExternalSymbol("checkpoint")),
+    Signature([Ptr64], []),
     Platform,
-    @native.CallBehavior::new(
-      ReadWrite,
-      true,
-      false,
-      false,
-      false,
-      returns_twice=true,
-    ),
+    CallBehavior(ReadWrite, true, false, false, false, returns_twice=true),
   )
   for
     call in [
@@ -779,10 +772,10 @@ test "checked function root links retain helper fallbacks and a call-free body p
   let builder = DirectBuilder::new(
     [Ptr64, GcRef64],
     sink,
-    call_abi=CallAbiElaboration::new(
-      function_frame=FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
         inline_layout=Some({
           execution_offset: -16,
           active_offset: 0,
@@ -828,21 +821,21 @@ test "checked function root links retain helper fallbacks and a call-free body p
 
 ///|
 test "sparse root selection publishes only at collecting calls" {
-  let frame = FunctionRootFrameAbi::new(
-    @native.ExternalSymbol::new("frame.enter"),
-    @native.ExternalSymbol::new("frame.leave"),
+  let frame = FunctionRootFrameAbi(
+    ExternalSymbol("frame.enter"),
+    ExternalSymbol("frame.leave"),
   )
   assert_true(
-    CallAbiElaboration::new(function_frame=frame)
+    CallAbiElaboration(function_frame=frame)
     .for_root_capacity(1)
     .has_function_frame(),
   )
-  let abi = CallAbiElaboration::new(function_frame=frame, scoped_root_limit=4).for_root_capacity(
+  let abi = CallAbiElaboration(function_frame=frame, scoped_root_limit=4).for_root_capacity(
     1,
   )
   assert_false(abi.has_function_frame())
   assert_true(
-    CallAbiElaboration::new(function_frame=frame, scoped_root_limit=4)
+    CallAbiElaboration(function_frame=frame, scoped_root_limit=4)
     .for_root_capacity(5)
     .has_function_frame(),
   )
@@ -861,7 +854,7 @@ test "sparse root selection publishes only at collecting calls" {
     Call(platform_call("guest", [Ptr64], [], gc_safepoint=true)),
     [parameters[0]],
     [],
-    InstructionMetadata::new(None, [parameters[1]]),
+    InstructionMetadata(None, [parameters[1]]),
   )
   |> ignore
   builder.return_([])
@@ -887,11 +880,11 @@ test "sparse root selection publishes only at collecting calls" {
 
 ///|
 test "call frames reuse bounded storage while shrinking the precise live prefix" {
-  let frame = FunctionRootFrameAbi::new(
-    @native.ExternalSymbol::new("frame.enter"),
-    @native.ExternalSymbol::new("frame.leave"),
+  let frame = FunctionRootFrameAbi(
+    ExternalSymbol("frame.enter"),
+    ExternalSymbol("frame.leave"),
   )
-  let abi = CallAbiElaboration::new(function_frame=frame, scoped_root_limit=65).for_root_capacity(
+  let abi = CallAbiElaboration(function_frame=frame, scoped_root_limit=65).for_root_capacity(
     65,
   )
   let types : Array[@native.ValueType] = [Ptr64]
@@ -910,12 +903,12 @@ test "call frames reuse bounded storage while shrinking the precise live prefix"
   let params = builder.parameters()
   for length in [65, 1] {
     let roots = params[1:1 + length].to_owned()
-    let site = @native.StackMapMetadata::new(length, argument_root_count=0)
+    let site = @native.StackMapMetadata(length, argument_root_count=0)
     builder.emit_with_metadata(
       Call(platform_call("collect", [Ptr64], [], gc_safepoint=true)),
       [params[0]],
       [],
-      InstructionMetadata::new(None, roots, stack_map=site),
+      InstructionMetadata(None, roots, stack_map=site),
     )
     |> ignore
   }
@@ -931,7 +924,7 @@ test "call frames reuse bounded storage while shrinking the precise live prefix"
       assert_eq(
         trace.stack_maps[index],
         Some(
-          @native.StackMapMetadata::new(
+          StackMapMetadata(
             if observed == 0 {
               65
             } else {

@@ -307,7 +307,7 @@ fn milkir_metrics_now_us() -> Int64 {
 pub fn install_milkir_metrics_sink() -> Unit {
   if enabled() && detail_enabled() {
     @optimize.install_optimization_metrics_sink(
-      @optimize.OptimizationMetricsSink::new(milkir_metrics_now_us, fn(metric) {
+      OptimizationMetricsSink(milkir_metrics_now_us, fn(metric) {
         record_ir_pass(
           metric.name,
           metric.before_insts,

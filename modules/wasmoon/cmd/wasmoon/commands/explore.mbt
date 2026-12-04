@@ -126,7 +126,7 @@ fn run_explore_with_compiler(
         }
       }
   }
-  let compiler = @wasmoon_jit.NativeCompiler::new(target, context_shape~)
+  let compiler = @wasmoon_jit.NativeCompiler(target, context_shape~)
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_context,
   )

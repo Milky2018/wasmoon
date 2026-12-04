@@ -28,15 +28,15 @@ pub impl Show for VCodeAllocationError
 
 // Types and methods
 type AllocationSession
+pub fn AllocationSession::AllocationSession() -> Self
 pub fn[Inst] AllocationSession::allocate_selected_vcode(Self, @vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool) -> @vcode.Allocation raise VCodeAllocationError
-pub fn AllocationSession::new() -> Self
 
 pub struct VCodeAllocationEnvironment {
   allocatable_regs : Array[@allocation_types.PhysicalReg]
   spill_scratch_regs : Array[@allocation_types.PhysicalReg]
   fixed_operand_regs : Array[@allocation_types.PhysicalReg]
 }
-pub fn VCodeAllocationEnvironment::new(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
+pub fn VCodeAllocationEnvironment::VCodeAllocationEnvironment(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
 pub fn VCodeAllocationEnvironment::with_fixed_operand_regs(Self, Array[@allocation_types.PhysicalReg]) -> Self
 
 // Type aliases

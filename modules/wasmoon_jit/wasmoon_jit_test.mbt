@@ -12,7 +12,7 @@ fn compile_core_test(
   function : @milkir.Function,
   target : @wasmoon_jit.NativeTarget,
 ) -> NativeTestCode raise {
-  let (object, frame_size) = @wasmoon_jit.NativeCompiler::new(target).compile_core(
+  let (object, frame_size) = @wasmoon_jit.NativeCompiler(target).compile_core(
     function,
   )
   let architecture : @code_object.Architecture = match target {
@@ -41,14 +41,11 @@ fn compile_wasm_test(
   let signature = @milkir_native.function_signature(function, environment_parameters=[
     (0, Ptr64),
   ])
-  let object = @wasmoon_jit.NativeCompiler::new(target).compile_wasm_body_artifact_function(
+  let object = @wasmoon_jit.NativeCompiler(target).compile_wasm_body_artifact_function(
     function,
     validation,
     function_index=0,
-    signature=@native.Signature::new(
-      signature.params[1:].to_owned(),
-      signature.results,
-    ),
+    signature=Signature(signature.params[1:].to_owned(), signature.results),
   )
   {
     code: object.code.map(byte => byte.to_int()),
@@ -121,13 +118,13 @@ test "JIT diagnostics return invalid Wasm dialect errors" {
   let function = builder.get_function()
   let context = @wasm_milkir.WasmValidationContext::empty()
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
-    let compiler = @wasmoon_jit.NativeCompiler::new(target)
+    let compiler = @wasmoon_jit.NativeCompiler(target)
     let production_error = try
       compiler.compile_wasm_body_artifact_function(
         function,
         context,
         function_index=0,
-        signature=@native.Signature::new([], []),
+        signature=Signature([], []),
       )
     catch {
       err => err.to_string()
@@ -1261,7 +1258,7 @@ test "emit VCode regalloc through reusable x64 pipeline" {
 
 ///|
 test "plan Wasm body return area through reusable JIT pipeline" {
-  let milk = @milkir.Function::new_empty("wasm_return_area")
+  let milk = @milkir.Function("wasm_return_area")
   milk.add_param(Ptr) |> ignore
   let values : Array[@milkir.Value] = []
   let entry = milk.new_block([])

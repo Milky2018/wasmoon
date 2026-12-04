@@ -60,9 +60,7 @@ pub fn ResourceBudget::new(
     guard limit >= 0L else { raise InvalidResourceLimit }
   }
   {
-    quotas: FixedArray::makei(limits.length(), i => {
-      @jit_ffi.Quota::new(limits[i])
-    }),
+    quotas: FixedArray::makei(limits.length(), i => Quota(limits[i])),
     compilation_depth,
   }
 }

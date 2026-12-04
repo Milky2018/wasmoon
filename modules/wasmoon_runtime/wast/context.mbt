@@ -26,12 +26,7 @@ pub fn CoreWastContext::new(
   })
   let registered = Map([("spectest", spectest)])
   registered.set("wasmtime", linker.get_module("wasmtime").unwrap())
-  {
-    store,
-    closed: false,
-    modules: WastModules::new(registered),
-    stack_switching,
-  }
+  { store, closed: false, modules: WastModules(registered), stack_switching, }
 }
 
 ///|

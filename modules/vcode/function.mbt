@@ -106,7 +106,7 @@ fn[Inst] Function::allocate_value(
   ty : ValueType,
   definition : ValueDefinition,
 ) -> Value {
-  let value = Value::new(self.owner, self.values.length())
+  let value = Value(self.owner, self.values.length())
   self.values.push({ ty, definition, })
   value
 }
@@ -116,7 +116,7 @@ fn[Inst] Function::allocate_block(
   self : Function[Inst],
   parameter_types : Array[ValueType],
 ) -> Block {
-  let block = Block::new(self.owner, self.blocks.length())
+  let block = Block(self.owner, self.blocks.length())
   let parameters : Array[Value] = []
   for ty in parameter_types {
     parameters.push(self.allocate_value(ty, BlockParameter(block)))
@@ -156,7 +156,7 @@ pub fn[Inst] Function::name(self : Function[Inst]) -> String {
 
 ///|
 pub fn[Inst] Function::entry_block(self : Function[Inst]) -> Block {
-  Block::new(self.owner, 0)
+  Block(self.owner, 0)
 }
 
 ///|
@@ -180,7 +180,7 @@ pub fn[Inst] Function::value_count(self : Function[Inst]) -> Int32 {
 ///|
 pub fn[Inst] Function::value_at(self : Function[Inst], index : Int32) -> Value? {
   if index >= 0 && index < self.values.length() {
-    Some(Value::new(self.owner, index))
+    Some(Value(self.owner, index))
   } else {
     None
   }
@@ -218,7 +218,7 @@ pub fn[Inst] Function::block_count(self : Function[Inst]) -> Int32 {
 ///|
 pub fn[Inst] Function::block_at(self : Function[Inst], index : Int32) -> Block? {
   if index >= 0 && index < self.blocks.length() {
-    Some(Block::new(self.owner, index))
+    Some(Block(self.owner, index))
   } else {
     None
   }
@@ -609,7 +609,7 @@ pub fn[Inst] Function::before(
   instruction : Instruction,
 ) -> ProgramPoint? {
   if self.owns_instruction(instruction) {
-    Some(ProgramPoint::new(self.owner, instruction, Before))
+    Some(ProgramPoint(self.owner, instruction, Before))
   } else {
     None
   }
@@ -621,7 +621,7 @@ pub fn[Inst] Function::after(
   instruction : Instruction,
 ) -> ProgramPoint? {
   if self.owns_instruction(instruction) {
-    Some(ProgramPoint::new(self.owner, instruction, After))
+    Some(ProgramPoint(self.owner, instruction, After))
   } else {
     None
   }

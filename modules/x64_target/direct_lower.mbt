@@ -8,7 +8,7 @@ priv struct DirectLoweringScratch {
 }
 
 ///|
-fn DirectLoweringScratch::new() -> DirectLoweringScratch {
+fn DirectLoweringScratch::DirectLoweringScratch() -> DirectLoweringScratch {
   { inputs: [], outputs: [], }
 }
 
@@ -53,7 +53,7 @@ fn lower_direct_operation(
   stack_object : (@native.StackObject) -> X64StackObject,
   scratch : DirectLoweringScratch,
 ) -> Array[@vcode.Value] raise X64LowerError {
-  let site = @vcode.DirectOperationSource::new(
+  let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
     roots,
@@ -348,9 +348,9 @@ fn lower_direct_operation(
       UnsignedRem => IntRemainder(width, Unsigned)
       _ => abort("matched checked integer arithmetic above")
     }
-    let accumulator = @vcode.PhysicalReg::new(0, Int)
-    let high = @vcode.PhysicalReg::new(2, Int)
-    let divisor = @vcode.PhysicalReg::new(11, Int)
+    let accumulator = @vcode.PhysicalReg::PhysicalReg(0, Int)
+    let high = @vcode.PhysicalReg::PhysicalReg(2, Int)
+    let divisor = @vcode.PhysicalReg::PhysicalReg(11, Int)
     let inputs = [
       @vcode.Input::fixed(operands[0], accumulator),
       @vcode.Input::fixed(operands[1], divisor),
@@ -830,9 +830,9 @@ fn lower_direct_operation(
   ) catch {
     error => raise BuildFailure(cause=error)
   }
-  let accumulator = @vcode.PhysicalReg::new(0, Int)
-  let high = @vcode.PhysicalReg::new(2, Int)
-  let temp_reg = @vcode.PhysicalReg::new(11, Int)
+  let accumulator = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let high = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let temp_reg = @vcode.PhysicalReg::PhysicalReg(11, Int)
   let inputs = match selected {
     IntHighMultiply(_, _) =>
       [
@@ -855,18 +855,12 @@ fn lower_direct_operation(
     AtomicRmw(_, _, And | Or | Xor) =>
       [
         @vcode.Input::fixed(selected_operands[0], temp_reg),
-        @vcode.Input::fixed(
-          selected_operands[1],
-          @vcode.PhysicalReg::new(10, Int),
-        ),
+        @vcode.Input::fixed(selected_operands[1], PhysicalReg(10, Int)),
       ]
     AtomicStore(_, _) =>
       [
         @vcode.Input::any(selected_operands[0]),
-        @vcode.Input::fixed(
-          selected_operands[1],
-          @vcode.PhysicalReg::new(10, Int),
-        ),
+        @vcode.Input::fixed(selected_operands[1], PhysicalReg(10, Int)),
       ]
     _ => scratch.any_inputs(selected_operands)
   }
@@ -974,7 +968,7 @@ pub fn DirectLoweringSession::new(
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise X64LowerError {
   on_event(TargetConstructionStarted)
-  let signature = @native.Signature::new(parameter_types, result_types)
+  let signature = @native.Signature(parameter_types, result_types)
   let builder : @vcode.CheckedBuilder[X64Inst] = @vcode.CheckedBuilder::new_with_protocol(
     name,
     protocol,
@@ -985,10 +979,10 @@ pub fn DirectLoweringSession::new(
     builder, context, protocol, signature,
   )
   {
-    state: @vcode.DirectLoweringState::new(
+    state: DirectLoweringState(
       builder, context, protocol, signature, values, result_area, on_event,
     ),
-    scratch: DirectLoweringScratch::new(),
+    scratch: DirectLoweringScratch(),
   }
 }
 
@@ -1030,7 +1024,7 @@ fn DirectLoweringSession::emit(
       stack_map,
       object => {
         let (size, alignment) = self.state.stack_object(object.id)
-        X64StackObject::new(object.id, size, alignment)
+        SizedStackObject(object.id, size, alignment)
       },
       self.scratch,
     ) catch {
@@ -1261,10 +1255,7 @@ fn DirectLoweringSession::terminate(
           Trap(Unreachable),
           [],
           [],
-          @vcode.InstructionMetadata::new(
-            source?=metadata.source,
-            trap=Unreachable,
-          ),
+          InstructionMetadata(source?=metadata.source, trap=Unreachable),
         )
       }
       Trap(reason) =>
@@ -1274,7 +1265,7 @@ fn DirectLoweringSession::terminate(
           Trap(reason),
           [],
           [],
-          @vcode.InstructionMetadata::new(source?=metadata.source, trap=reason),
+          InstructionMetadata(source?=metadata.source, trap=reason),
         )
     }
   }
@@ -1287,10 +1278,7 @@ fn DirectLoweringSession::terminate(
         Trap(Unreachable),
         [],
         [],
-        @vcode.InstructionMetadata::new(
-          source?=metadata.source,
-          trap=Unreachable,
-        ),
+        InstructionMetadata(source?=metadata.source, trap=Unreachable),
       ) catch {
         _ => abort("x64 direct lowering could not seal an error block")
       }
@@ -1302,7 +1290,7 @@ fn DirectLoweringSession::terminate(
 pub fn DirectLoweringSession::sink(
   self : DirectLoweringSession,
 ) -> @lowering.TargetSink {
-  @lowering.TargetSink::new(
+  TargetSink(
     fn() { Array::makei(self.state.signature.params.length(), index => index) },
     fn() { 0 },
     fn(types) { self.state.create_block(types) },

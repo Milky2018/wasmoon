@@ -6,7 +6,7 @@ struct CoreExecutionLifecycle {
 }
 
 ///|
-pub fn CoreExecutionLifecycle::new() -> CoreExecutionLifecycle {
+pub fn CoreExecutionLifecycle::CoreExecutionLifecycle() -> CoreExecutionLifecycle {
   { active_leases: Ref(0), closing: Ref(false), close_when_idle: Ref(None), }
 }
 

@@ -96,10 +96,7 @@ test "explore matches production artifacts with compact context and imported fun
       } else {
         // Cross-compile through the production artifact entry on the other target.
         let shape = @wasmoon_jit.context_shape(mod_)
-        let compiler = @wasmoon_jit.NativeCompiler::new(
-          target,
-          context_shape=shape,
-        )
+        let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
         let context = @wasm_frontend.translation_context_from_module(
           mod_,
           @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),

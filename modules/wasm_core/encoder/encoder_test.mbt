@@ -1,14 +1,14 @@
 ///|
 test "encode empty module" {
   debug_inspect(
-    @encoder.encode(@types.Module::empty()),
+    @encoder.encode(Module()),
     content="[0, 97, 115, 109, 1, 0, 0, 0]",
   )
 }
 
 ///|
 test "encode UTF-8 export name" {
-  let module_ = @types.Module::empty()
+  let module_ = @types.Module()
   module_.exports.push({ name: "é😀", desc: Func(0), })
   debug_inspect(
     @encoder.encode(module_),
@@ -60,7 +60,7 @@ test "SIMD operations round trip through the binary encoder" {
 
 ///|
 test "active funcref elements retain null reference expressions" {
-  let module_ = @types.Module::empty()
+  let module_ = @types.Module()
   module_.tables.push({
     type_: {
       elem_type: FuncRef,

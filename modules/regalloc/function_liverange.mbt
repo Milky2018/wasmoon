@@ -27,12 +27,12 @@ fn[F : FunctionView] collect_function_liveness(
     let definitions = if use_dense {
       SparseVRegSet::dense(function.value_count())
     } else {
-      SparseVRegSet::new()
+      SparseVRegSet()
     }
     let uses = if use_dense {
       SparseVRegSet::dense(function.value_count())
     } else {
-      SparseVRegSet::new()
+      SparseVRegSet()
     }
     let block_start = ProgramPoint(block, -1)
     for parameter in 0..<function.block_parameter_count(block) {

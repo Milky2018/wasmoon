@@ -11,9 +11,9 @@ import {
 
 // Types and methods
 type NativeCallableRegistry
+pub fn NativeCallableRegistry::NativeCallableRegistry() -> Self
 pub fn NativeCallableRegistry::clear(Self) -> Unit
 pub fn NativeCallableRegistry::native_view(Self) -> NativeCallableView
-pub fn NativeCallableRegistry::new() -> Self
 pub fn NativeCallableRegistry::replace(Self, Array[Int32], Array[(Int64, Int32)]) -> Unit
 pub fn NativeCallableRegistry::replace_functions(Self, Array[(Int32, Int64)], Array[(Int64, Int32)]) -> Unit
 #deprecated

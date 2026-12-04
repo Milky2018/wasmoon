@@ -1,6 +1,6 @@
 ///|
 test "GVN derives policy from opcode semantics" {
-  let func = @milkir.Function::new_empty("semantic_policy")
+  let func = @milkir.Function("semantic_policy")
   let cases : Array[(@milkir.Opcode, Array[@milkir.Value])] = [
     (Scalar(IntBinary(Add)), [func.new_value(I32)]),
     (Scalar(FloatBinary(Add)), [func.new_value(F32)]),

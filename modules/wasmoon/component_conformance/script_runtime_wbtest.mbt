@@ -1,6 +1,6 @@
 ///|
 test "component script releases only unreachable instance Stores" {
-  let runtime = ComponentScriptRuntime::new(false)
+  let runtime = ComponentScriptRuntime(false)
   defer runtime.close()
   let component = load_component("testsuite/fixtures/minimal.component.wasm")
   let first = runtime.instantiate("first", component).unwrap()

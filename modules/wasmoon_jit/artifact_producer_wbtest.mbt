@@ -22,7 +22,7 @@ fn artifact_wbtest_manifest(
 
 ///|
 test "artifact producer preserves symbolic imported and internal code targets" {
-  let source = @native.SourceLocation::new("calls.wat", 9, 4)
+  let source = @native.SourceLocation("calls.wat", 9, 4)
   let object = @code_object.build(
     X64,
     [
@@ -30,35 +30,27 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       b'\x00', b'\xc3',
     ],
     relocations=[
-      @code_object.Relocation::new(
-        1,
-        X64PcRelative32,
-        Code(@native.CodeSymbol::new("wasm.func.0")),
-      ),
-      @code_object.Relocation::new(
-        6,
-        X64PcRelative32,
-        Code(@native.CodeSymbol::new("wasm.func.2")),
-      ),
+      Relocation(1, X64PcRelative32, Code(CodeSymbol("wasm.func.0"))),
+      Relocation(6, X64PcRelative32, Code(CodeSymbol("wasm.func.2"))),
     ],
-    sources=[@code_object.SourceSite::new(0, source)],
-    traps=[@code_object.TrapSite::new(5, User(7), source~)],
+    sources=[SourceSite(0, source)],
+    traps=[TrapSite(5, User(7), source~)],
     safepoints=[
-      @code_object.SafepointSite::new(
+      SafepointSite(
         5,
         GcAndCancellation,
         [Stack(offset=8, ty=GcRef64)],
         source~,
-        stack_map=@native.StackMapMetadata::new(0, argument_root_count=1),
+        stack_map=StackMapMetadata(0, argument_root_count=1),
       ),
     ],
-    unwind=[@code_object.UnwindDirective::new(1, StackAlloc(size=16))],
+    unwind=[UnwindDirective(1, StackAlloc(size=16))],
   )
   let function = artifact_function_from_code_object(
     object,
     frame_size=16,
     function_index=2,
-    signature=@native.Signature::new([], []),
+    signature=Signature([], []),
   )
   debug_inspect(
     function,
@@ -272,7 +264,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|}
     ),
   )
-  let installed = JitCodeInstaller::new(fn(target) {
+  let installed = JitCodeInstaller(fn(target) {
     match target {
       External(symbol) if symbol.name == "wasm.func.0" => Some(42L)
       _ => None

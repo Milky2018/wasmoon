@@ -13,7 +13,9 @@ struct ComponentResourceType {
 }
 
 ///|
-pub fn ComponentResourceType::named(name : String) -> ComponentResourceType {
+pub fn ComponentResourceType::ComponentResourceType(
+  name : String,
+) -> ComponentResourceType {
   { identity: name, }
 }
 

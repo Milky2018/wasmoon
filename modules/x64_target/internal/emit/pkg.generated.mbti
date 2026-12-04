@@ -19,7 +19,7 @@ pub fn x86_cond_to_jcc_opcode(RawCondition) -> Int32
 
 // Types and methods
 type CodeBuffer
-pub fn CodeBuffer::new(Array[Byte]) -> Self
+pub fn CodeBuffer::CodeBuffer(Array[Byte]) -> Self
 pub fn CodeBuffer::x86_emit_add_r_imm32(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_add_r_imm8(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_add_rsp_imm32(Self, Int32) -> Unit

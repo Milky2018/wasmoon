@@ -18,7 +18,7 @@ test "frames preserve the callee-saved temporary used by late parallel moves" {
     Internal,
     params,
     results,
-    LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new(params, session.sink())
   let args = builder.parameters()

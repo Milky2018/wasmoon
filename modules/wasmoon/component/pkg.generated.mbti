@@ -173,9 +173,9 @@ pub fn ComponentResource::type_(Self) -> ComponentResourceType
 
 #derive(Eq, @debug.Debug)
 type ComponentResourceType
+pub fn ComponentResourceType::ComponentResourceType(String) -> Self
 pub fn ComponentResourceType::equal(Self, Self) -> Bool
 pub fn ComponentResourceType::name(Self) -> String
-pub fn ComponentResourceType::named(String) -> Self
 pub fn ComponentResourceType::not_equal(Self, Self) -> Bool
 pub fn ComponentResourceType::to_repr(Self) -> @debug.Repr
 

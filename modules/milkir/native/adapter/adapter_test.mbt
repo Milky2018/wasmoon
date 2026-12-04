@@ -4,7 +4,7 @@ fn test_builder(
   call_abi? : @lowering.CallAbiElaboration,
 ) -> @lowering.DirectBuilder {
   let next = Ref(parameter_types.length())
-  let sink = @lowering.TargetSink::new(
+  let sink = @lowering.TargetSink(
     fn() { Array::makei(parameter_types.length(), i => i) },
     fn() { 0 },
     fn(types) {
@@ -36,7 +36,7 @@ fn test_builder(
 test "adapter completion keeps the first result contract and invokes its callback once" {
   let builder = test_builder([])
   let completed = Ref(0)
-  let context = @adapter.InstructionContext::new(
+  let context = @adapter.InstructionContext(
     builder,
     [],
     [],
@@ -62,14 +62,14 @@ test "adapter completion keeps the first result contract and invokes its callbac
 
 ///|
 test "adapter calls preserve deferred hidden-safepoint ABI errors at builder finish" {
-  let symbol = @native.ExternalSymbol::new("runtime.allocate")
+  let symbol = @native.ExternalSymbol("runtime.allocate")
   let builder = test_builder(
     [I32],
-    call_abi=@lowering.CallAbiElaboration::new(hidden_safepoints=[
-      @lowering.HiddenSafepointAbi::new(symbol, I32ConstantOperand(0)),
+    call_abi=CallAbiElaboration(hidden_safepoints=[
+      HiddenSafepointAbi(symbol, I32ConstantOperand(0)),
     ]),
   )
-  let context = @adapter.InstructionContext::new(
+  let context = @adapter.InstructionContext(
     builder,
     [],
     [],
@@ -80,11 +80,11 @@ test "adapter calls preserve deferred hidden-safepoint ABI errors at builder fin
     [],
     fn(_) { () },
   )
-  let call = @native.NativeCall::new(
+  let call = @native.NativeCall(
     External(symbol),
-    @native.Signature::new([I32], []),
+    Signature([I32], []),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, true, false),
+    CallBehavior(ReadWrite, true, false, true, false),
   )
   context.finish_call(call, builder.parameters())
   assert_true(context.status() is None)

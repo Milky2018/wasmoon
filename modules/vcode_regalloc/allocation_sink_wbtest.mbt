@@ -1,8 +1,6 @@
 ///|
 test "allocation sink rejects invalid spill ownership and layout" {
-  let source : @vcode.Builder[Unit] = @vcode.Builder::new("spill_validation", [
-    I64,
-  ])
+  let source : @vcode.Builder[Unit] = Builder("spill_validation", [I64])
   source.set_terminator(
     source.entry_block(),
     (),
@@ -27,7 +25,7 @@ test "allocation sink rejects invalid spill ownership and layout" {
     let output = @vcode.AllocationBuilder::for_selected_function(function)
     let sink : VCodeAllocationSink[Unit] = {
       builder: output,
-      view: VCodeFunctionView::new(function),
+      view: VCodeFunctionView(function),
       validation_edits: None,
       rejected: false,
     }

@@ -43,7 +43,7 @@ pub struct MachineEnv {
 }
 
 ///|
-pub fn MachineEnv::new(
+pub fn MachineEnv::MachineEnv(
   allocatable_regs : Array[PhysicalReg],
   scratch_regs : Array[PhysicalReg],
 ) -> MachineEnv {

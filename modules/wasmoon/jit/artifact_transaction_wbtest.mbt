@@ -26,8 +26,8 @@ fn transaction_test_artifact() -> @artifact.Artifact raise @wasmoon_jit.JitPipel
       {
         identity: {
           function_index: 0,
-          symbol: @native.CodeSymbol::new("wasm.func.0"),
-          signature: @native.Signature::new([], []),
+          symbol: CodeSymbol("wasm.func.0"),
+          signature: Signature([], []),
         },
         entry_offset: 0,
         frame_size: 0,

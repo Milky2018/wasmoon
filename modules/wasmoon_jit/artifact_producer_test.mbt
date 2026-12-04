@@ -39,7 +39,7 @@ fn artifact_test_manifest(
 
 ///|
 test "live compiler produces complete x64 and AArch64 artifact functions" {
-  let signature = @native.Signature::new([I64, I64], [I64])
+  let signature = @native.Signature([I64, I64], [I64])
   let function = artifact_test_function("artifact_add")
   let validation_context = @wasm_milkir.WasmValidationContext::empty()
   let x64 = @wasmoon_jit.compile_wasm_body_artifact_function(
@@ -146,7 +146,7 @@ test "live artifact and encoded artifact share verification" {
     @wasm_milkir.WasmValidationContext::empty(),
     X64,
     function_index=1,
-    signature=@native.Signature::new([I64, I64], [I64]),
+    signature=Signature([I64, I64], [I64]),
   )
   let artifact : @artifact.Artifact = {
     manifest,

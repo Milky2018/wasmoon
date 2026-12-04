@@ -53,7 +53,7 @@ struct Value {
 }
 
 ///|
-fn Value::new(owner : Ref[Unit], id : Int32) -> Value {
+fn Value::Value(owner : Ref[Unit], id : Int32) -> Value {
   { owner, id, }
 }
 
@@ -79,7 +79,7 @@ struct Block {
 }
 
 ///|
-fn Block::new(owner : Ref[Unit], id : Int32) -> Block {
+fn Block::Block(owner : Ref[Unit], id : Int32) -> Block {
   { owner, id, }
 }
 
@@ -105,7 +105,7 @@ struct Instruction {
 }
 
 ///|
-fn Instruction::new(owner : Ref[Unit], id : Int32) -> Instruction {
+fn Instruction::Instruction(owner : Ref[Unit], id : Int32) -> Instruction {
   { owner, id, }
 }
 
@@ -139,7 +139,7 @@ struct ProgramPoint {
 }
 
 ///|
-fn ProgramPoint::new(
+fn ProgramPoint::ProgramPoint(
   owner : Ref[Unit],
   instruction : Instruction,
   placement : PointPlacement,
@@ -284,7 +284,7 @@ fn allocation_operand_snapshot(
   owner : Ref[Unit],
 ) -> Operand {
   {
-    value: Value::new(owner, operand.vreg.id),
+    value: Value(owner, operand.vreg.id),
     role: operand.role,
     constraint: operand.constraint,
     preference: operand.preference,
@@ -300,13 +300,13 @@ pub struct Edge {
 }
 
 ///|
-pub fn Edge::new(target : Block, arguments : Array[Value]) -> Edge {
+pub fn Edge::Edge(target : Block, arguments : Array[Value]) -> Edge {
   { target, arguments: arguments.copy(), }
 }
 
 ///|
 fn Edge::copy(self : Edge) -> Edge {
-  Edge::new(self.target, self.arguments)
+  Edge(self.target, self.arguments)
 }
 
 ///|
@@ -357,7 +357,7 @@ pub fn InstructionMetadata::safepoint(
 }
 
 ///|
-pub fn InstructionMetadata::new(
+pub fn InstructionMetadata::InstructionMetadata(
   source? : @native.SourceLocation,
   trap? : @native.TrapReason,
   safepoint? : SafepointKind,
@@ -391,7 +391,7 @@ pub fn direct_source_metadata(
     (false, true) => Some(Cancellation)
     (false, false) => None
   }
-  InstructionMetadata::new(
+  InstructionMetadata(
     source?,
     trap?,
     safepoint?,

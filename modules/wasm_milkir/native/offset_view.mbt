@@ -93,16 +93,7 @@ fn offset_header_byte(
   offset : Int32,
 ) -> @lowering.Value {
   context.emit(
-    Load(
-      @lowering.LoadSpec::new(
-        W8,
-        Unsigned,
-        I32,
-        offset.to_uint64(),
-        Little,
-        None,
-      ),
-    ),
+    Load(LoadSpec(W8, Unsigned, I32, offset.to_uint64(), Little, None)),
     [header],
     [I32],
   )[0]

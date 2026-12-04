@@ -89,7 +89,7 @@ pub struct SizedStackObject {
 }
 
 ///|
-pub fn SizedStackObject::new(
+pub fn SizedStackObject::SizedStackObject(
   id : Int32,
   size : Int32,
   alignment : Int32,

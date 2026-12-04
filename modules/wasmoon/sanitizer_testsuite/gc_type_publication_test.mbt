@@ -98,12 +98,12 @@ test "GC allocation rejects an instance rolled back during type publication" {
       defer store.close()
       let linker = @runtime.Linker::with_store(store)
       defer linker.close()
-      let transaction = @runtime.InstantiationTransaction::new()
+      let transaction = @runtime.InstantiationTransaction()
       linker.register_rollback(transaction.registrar())
       defer transaction.rollback()
       let instance = store.new_instance(
         @validator.ValidatedModule::new({
-          ..@types.Module::empty(),
+          ..Module(),
           types: publication_gc_types(kind, false),
         }),
         func_addrs=[],

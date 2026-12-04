@@ -47,7 +47,7 @@ pub fn OptResult::equal(Self, Self) -> Bool
 pub fn OptResult::not_equal(Self, Self) -> Bool
 
 type OptimizationMetricsSink
-pub fn OptimizationMetricsSink::new(() -> Int64, (OptimizationPassMetric) -> Unit) -> Self
+pub fn OptimizationMetricsSink::OptimizationMetricsSink(() -> Int64, (OptimizationPassMetric) -> Unit) -> Self
 
 pub struct OptimizationPassMetric {
   name : String

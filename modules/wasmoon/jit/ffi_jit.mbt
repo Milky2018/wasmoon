@@ -222,7 +222,7 @@ fn JITContext::entry_trampoline(
       ) catch {
         err => raise JITTrap("entry trampoline generation failed: \{err}")
       }
-      let installer = @wasmoon_jit.JitCodeInstaller::new(
+      let installer = @wasmoon_jit.JitCodeInstaller(
         fn(_) { None },
         code_quota=self.resource_budget.map(budget => {
           budget.native_quota(CodeBytes)

@@ -26,7 +26,7 @@ test "both target selectors verify shared sibling constants without an environme
       Internal,
       [Ptr64, I32, I32],
       [I32],
-      @x64_target.LoweringContext::new(
+      LoweringContext(
         @x64_target.InternalAbi::new(
           7,
           12,
@@ -44,7 +44,7 @@ test "both target selectors verify shared sibling constants without an environme
       Internal,
       [Ptr64, I32, I32],
       [I32],
-      @aarch64_target.LoweringContext::new(
+      LoweringContext(
         @aarch64_target.InternalAbi::new(
           0,
           8,

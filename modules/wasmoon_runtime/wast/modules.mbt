@@ -9,7 +9,7 @@ struct WastModules {
 }
 
 ///|
-pub fn WastModules::new(
+pub fn WastModules::WastModules(
   registered : Map[String, @runtime.ModuleInstance],
 ) -> WastModules {
   {

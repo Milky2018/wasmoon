@@ -7,11 +7,11 @@ fn emit_checked_ref_cast(
   nullable : Bool,
 ) -> @lowering.Value {
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(GcRefCast)),
-      @native_types.Signature::new([Ptr64, GcRef64, I32, I32], [GcRef64]),
+      Signature([Ptr64, GcRef64, I32, I32], [GcRef64]),
       Platform,
-      @native_types.CallBehavior::new(Read, true, false, false, false),
+      CallBehavior(Read, true, false, false, false),
     ),
     [
       context.environment()[0],

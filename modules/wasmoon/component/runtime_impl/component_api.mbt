@@ -289,7 +289,7 @@ pub fn ComponentLinker::with_core_execution_engine(
   core_engine : CoreExecutionEngine,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> ComponentLinker raise ComponentRuntimeError {
-  let core_execution_lifecycle = CoreExecutionLifecycle::new()
+  let core_execution_lifecycle = CoreExecutionLifecycle()
   let managed_core_engine = core_engine.with_lifecycle(core_execution_lifecycle)
   errdefer managed_core_engine.close()
   let core_linker = @runtime.Linker::with_store(Store(resource_budget~)) catch {
@@ -578,7 +578,7 @@ pub fn ComponentLinker::instantiate(
   // Every participating layer adds its inverse operation to the same rollback
   // stack, so a later start trap withdraws all core allocations and native
   // contexts created by this root.
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   let registrar = transaction.registrar()
   let staged : Array[(String, ComponentInstance)] = []
   let instance = self.core_execution_lifecycle.with_lease(

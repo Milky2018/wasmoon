@@ -36,7 +36,7 @@ pub struct Effects {
 }
 
 ///|
-fn effects(
+fn Effects::Effects(
   read~ : Location? = None,
   write~ : Location? = None,
   may_trap~ : Bool = false,
@@ -64,7 +64,7 @@ fn effects(
 
 ///|
 fn unknown() -> Effects {
-  effects(
+  Effects(
     read=Some(Unknown),
     write=Some(Unknown),
     may_trap=true,
@@ -83,11 +83,11 @@ pub fn analyze(opcode : @milkir.Opcode) -> Effects {
   match opcode {
     Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem))
     | Scalar(Convert(FloatToSignedInt | FloatToUnsignedInt)) =>
-      effects(may_trap=true)
-    Scalar(_) | Vector(_) => effects()
-    GlobalValue(_) => effects(read=Some(Unknown))
+      Effects(may_trap=true)
+    Scalar(_) | Vector(_) => Effects()
+    GlobalValue(_) => Effects(read=Some(Unknown))
     Memory(Load(_) | LoadNarrow(_, _, _)) =>
-      effects(read=Some(Unknown), may_trap=true)
+      Effects(read=Some(Unknown), may_trap=true)
     Memory(_) | Call(_) => unknown()
     Ext(extension, _) =>
       match @wasm_milkir.decode(extension) {
@@ -103,33 +103,33 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
     StructGet(type_, field)
     | StructGetS(type_, field, _)
     | StructGetU(type_, field, _) =>
-      effects(
+      Effects(
         read=Some(StructField(type_, field)),
         may_trap=true,
         checked_reference=Some(0),
       )
     StructSet(type_, field) =>
-      effects(
+      Effects(
         write=Some(StructField(type_, field)),
         may_trap=true,
         checked_reference=Some(0),
       )
     ArrayLen =>
-      effects(read=Some(ArrayLength), may_trap=true, checked_reference=Some(0))
+      Effects(read=Some(ArrayLength), may_trap=true, checked_reference=Some(0))
     ArrayGet(_) | ArrayGetS(_, _) | ArrayGetU(_, _) =>
-      effects(
+      Effects(
         read=Some(ArrayElements),
         may_trap=true,
         checked_reference=Some(0),
       )
     ArraySet(_) =>
-      effects(
+      Effects(
         write=Some(ArrayElements),
         may_trap=true,
         checked_reference=Some(0),
       )
     ArrayFill(_) | ArrayCopy(_, _) =>
-      effects(
+      Effects(
         read=Some(ArrayElements),
         write=Some(ArrayElements),
         may_trap=true,
@@ -137,7 +137,7 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
         checked_reference=Some(0),
       )
     ArrayInitData(_, _) | ArrayInitElem(_, _) =>
-      effects(
+      Effects(
         write=Some(ArrayElements),
         may_trap=true,
         invalidates_address=true,
@@ -149,20 +149,20 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
     | ArrayNewFixed(_, _)
     | ArrayNewData(_, _)
     | ArrayNewElem(_, _) =>
-      effects(
+      Effects(
         may_trap=true,
         may_collect=true,
         invalidates_address=true,
         allocation=true,
       )
-    I31New | RefEq | AnyConvertExtern | ExternConvertAny => effects()
-    I31GetS | I31GetU => effects(may_trap=true)
+    I31New | RefEq | AnyConvertExtern | ExternConvertAny => Effects()
+    I31GetS | I31GetU => Effects(may_trap=true)
     // Native ref tests/casts only inspect retained type metadata and identity
     // tables. They neither allocate nor invoke managed/guest code; a cast's
     // failure trap remains observable and may not be speculated.
-    ExecutableFuncRefEq => effects(read=Some(Unknown), may_trap=true)
-    RefTest(_, _) => effects(read=Some(ReferenceType))
-    RefCast(_, _) => effects(read=Some(ReferenceType), may_trap=true)
+    ExecutableFuncRefEq => Effects(read=Some(Unknown), may_trap=true)
+    RefTest(_, _) => Effects(read=Some(ReferenceType))
+    RefCast(_, _) => Effects(read=Some(ReferenceType), may_trap=true)
     // These operations remain conservative until their embedding contracts
     // describe all root, heap, exception and continuation state transitions.
     WasmCall(_)

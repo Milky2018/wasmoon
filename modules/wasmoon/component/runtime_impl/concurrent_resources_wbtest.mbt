@@ -1,6 +1,6 @@
 ///|
 test "concurrent capacity bounds growth and reuses freed slots after shrinking" {
-  let pool = ConcurrentResources::new()
+  let pool = ConcurrentResources()
   pool.set_capacity(0U)
   let full = try {
     pool.allocate() |> ignore
@@ -61,10 +61,10 @@ test "task reservations roll back and retirement returns both task and thread sl
 
 ///|
 test "typed concurrent maps share capacity and updates do not allocate" {
-  let pool = ConcurrentResources::new()
+  let pool = ConcurrentResources()
   pool.set_capacity(1U)
-  let first : ConcurrentMap[Int32, String] = ConcurrentMap::new(pool)
-  let second : ConcurrentMap[String, Int32] = ConcurrentMap::new(pool)
+  let first : ConcurrentMap[Int32, String] = ConcurrentMap(pool)
+  let second : ConcurrentMap[String, Int32] = ConcurrentMap(pool)
   first.set(0, "first")
   let full = try {
     second.set("second", 2)
@@ -194,7 +194,7 @@ test "embedding pending budget covers replacement task rollback and reuse" {
   }
   assert_eq(budget.used(PendingWork), 0L)
   let pool = state.concurrent_resources
-  let map : ConcurrentMap[Int32, Int32] = ConcurrentMap::new(pool)
+  let map : ConcurrentMap[Int32, Int32] = ConcurrentMap(pool)
   map.set(1, 1)
   map.set(1, 2)
   assert_eq(map.get(1), Some(2))

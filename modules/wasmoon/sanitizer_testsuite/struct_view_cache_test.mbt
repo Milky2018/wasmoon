@@ -164,7 +164,7 @@ test "subtype struct views recheck registry replacement clear and object identit
     let parents = Array::make(count, -1)
     parents[ids[1]] = ids[0]
     parents[ids[2]] = ids[1]
-    let registry = @wasmoon_jit.NativeCallableRegistry::new()
+    let registry = @wasmoon_jit.NativeCallableRegistry()
     registry.replace(parents, [])
     context.jit_module.bind_callable_registry(registry, ids[:].to_owned(), [])
     for object_type in [1, 2] {
@@ -270,7 +270,7 @@ test "adjacent exact cast rechecks the live registry before using a warm view" {
     let ids = instance.canonical_type_indices[:].to_owned()
     let count = ids[0].max(ids[1]) + 1
     let parents = Array::make(count, -1)
-    let registry = @wasmoon_jit.NativeCallableRegistry::new()
+    let registry = @wasmoon_jit.NativeCallableRegistry()
     registry.replace(parents, [])
     context.jit_module.bind_callable_registry(registry, ids, [])
     let object = store.alloc_struct(0, [I64(42L)], instance~)

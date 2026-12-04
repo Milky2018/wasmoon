@@ -5,7 +5,9 @@ pub struct LoweringContext {
 }
 
 ///|
-pub fn LoweringContext::new(internal_abi : InternalAbi) -> LoweringContext {
+pub fn LoweringContext::LoweringContext(
+  internal_abi : InternalAbi,
+) -> LoweringContext {
   { internal_abi, environment_field_resolver: None, }
 }
 

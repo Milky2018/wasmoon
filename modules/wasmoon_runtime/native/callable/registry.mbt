@@ -20,9 +20,9 @@ pub impl Debug for NativeCallableRegistry with fn to_repr(_self) {
 }
 
 ///|
-pub fn NativeCallableRegistry::new() -> NativeCallableRegistry {
+pub fn NativeCallableRegistry::NativeCallableRegistry() -> NativeCallableRegistry {
   {
-    view: new_view(),
+    view: NativeCallableView(),
     parents: [],
     addresses: [],
     identities: [],

@@ -10,7 +10,7 @@ pub fn[Inst] allocation_edit_moves(
     match edit.kind {
       Spill(value~, reg~, slot~) =>
         moves.push(
-          ParallelMove::new(
+          ParallelMove(
             function.value_type(value).unwrap(),
             Register(reg),
             Stack(slot),
@@ -18,7 +18,7 @@ pub fn[Inst] allocation_edit_moves(
         )
       Reload(value~, slot~, reg~) =>
         moves.push(
-          ParallelMove::new(
+          ParallelMove(
             function.value_type(value).unwrap(),
             Stack(slot),
             Register(reg),
@@ -26,7 +26,7 @@ pub fn[Inst] allocation_edit_moves(
         )
       Move(value~, from~, to~) =>
         moves.push(
-          ParallelMove::new(
+          ParallelMove(
             function.value_type(value).unwrap(),
             Register(from),
             Register(to),
@@ -50,7 +50,7 @@ pub fn[Inst] allocation_edge_moves(
     match edit.kind {
       EdgeMove(value~, from~, to~, ..) =>
         transfers.push(
-          ParallelMove::new(function.value_type(value).unwrap(), from, to),
+          ParallelMove(function.value_type(value).unwrap(), from, to),
         )
       _ => ()
     }

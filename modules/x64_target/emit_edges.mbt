@@ -135,7 +135,7 @@ fn emit_switch_compare(
       buffer.encoder.x86_emit_cmp_r_imm32(index.id, bits.to_int())
     }
   } else {
-    let scratch = @vcode.PhysicalReg::new(11, Int)
+    let scratch = @vcode.PhysicalReg::PhysicalReg(11, Int)
     emit_constant(buffer, width, scratch, bits)
     if width == W32 {
       buffer.encoder.x86_emit_gpr(Cmp, R32, index.id, scratch.id)

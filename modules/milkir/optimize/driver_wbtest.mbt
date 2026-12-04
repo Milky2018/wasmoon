@@ -312,7 +312,7 @@ test "GVN metrics count only instructions visited in reachable blocks" {
   let events : Array[OptimizationPassMetric] = []
   let mut now = 0L
   install_optimization_metrics_sink(
-    OptimizationMetricsSink::new(
+    OptimizationMetricsSink(
       fn() {
         now = now + 10L
         now
@@ -338,7 +338,7 @@ test "optimization metrics sink receives pass events and can be cleared" {
   let events : Array[OptimizationPassMetric] = []
   let mut now = 0L
   install_optimization_metrics_sink(
-    OptimizationMetricsSink::new(
+    OptimizationMetricsSink(
       fn() {
         now = now + 10L
         now
@@ -366,7 +366,7 @@ test "O3 runs one acyclic pipeline after structural loop transforms" {
   let events : Array[OptimizationPassMetric] = []
   let mut now = 0L
   install_optimization_metrics_sink(
-    OptimizationMetricsSink::new(
+    OptimizationMetricsSink(
       fn() {
         now = now + 10L
         now

@@ -50,7 +50,7 @@ struct NativeExceptionArena {
 }
 
 ///|
-fn ExceptionState::new() -> ExceptionState {
+fn ExceptionState::ExceptionState() -> ExceptionState {
   {
     entries: [],
     storage: ExceptionStorage::new(),
@@ -410,7 +410,7 @@ extern "c" fn ExceptionBridge::is_available(self : ExceptionBridge) -> Bool = "w
 
 ///|
 pub fn NativeExceptionArena::new() -> NativeExceptionArena raise NativeAllocationError {
-  let state = ExceptionState::new()
+  let state = ExceptionState()
   let bridge = ExceptionBridge::new(state)
   guard bridge.is_available() else { raise OutOfMemory }
   { state, bridge, }
@@ -561,9 +561,7 @@ extern "c" fn set_exception_factory(
 
 ///|
 fn install_exception_factory(context : JITContext) -> JITContext {
-  set_exception_factory(context, fn() {
-    ExceptionBridge::new(ExceptionState::new())
-  })
+  set_exception_factory(context, fn() { ExceptionBridge::new(ExceptionState()) })
   context
 }
 

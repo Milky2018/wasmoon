@@ -28,7 +28,7 @@ fn plan_call_arguments(
     let used_by_result_area = result_area is Some((_, destination)) &&
       destination.id == id
     if !used_by_callee && !used_by_result_area {
-      int_scratch.push(@vcode.PhysicalReg::new(id, Int))
+      int_scratch.push(PhysicalReg(id, Int))
     }
   }
   @vcode.plan_resolved_call_transfers(
@@ -37,10 +37,7 @@ fn plan_call_arguments(
     stack_base,
     stack_size,
     int_scratch,
-    [
-      @vcode.PhysicalReg::new(14, FpVector),
-      @vcode.PhysicalReg::new(15, FpVector),
-    ],
+    [PhysicalReg(14, FpVector), PhysicalReg(15, FpVector)],
     int_transfer_scratch(),
     fp_transfer_scratch(),
     allocation.safepoint_roots(instruction).map(entry => entry.1),

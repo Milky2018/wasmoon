@@ -161,7 +161,7 @@ test "GC loop placement does not oscillate with single-use rematerialization" {
   builder.return_([])
   let runs = Ref(0)
   @generic.install_optimization_metrics_sink(
-    @generic.OptimizationMetricsSink::new(fn() { 0L }, fn(metric) {
+    OptimizationMetricsSink(fn() { 0L }, fn(metric) {
       if metric.name == "acyclic_optimize" {
         runs.val += 1
       }

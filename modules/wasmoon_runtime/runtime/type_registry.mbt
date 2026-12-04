@@ -32,7 +32,7 @@ priv struct StoreTypeRegistry {
 }
 
 ///|
-fn StoreTypeRegistry::new() -> StoreTypeRegistry {
+fn StoreTypeRegistry::StoreTypeRegistry() -> StoreTypeRegistry {
   {
     representatives: [],
     group_buckets: Map([]),
@@ -203,7 +203,7 @@ pub fn Store::native_callable_registry(
     Some(registry) => registry
     None => {
       changed = true
-      let registry = @native_bridge.NativeCallableRegistry::new()
+      let registry = @native_bridge.NativeCallableRegistry()
       self.native_types.native_registry = Some(registry)
       registry
     }

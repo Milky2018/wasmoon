@@ -44,10 +44,10 @@ fn checked_registers(
     if index < 0 || index >= 16 {
       raise InvalidRegister(role~, index~)
     }
-    if registers.contains(PhysicalReg::new(index, class)) {
+    if registers.contains(PhysicalReg(index, class)) {
       raise DuplicateRegister(role~, index~)
     }
-    registers.push(PhysicalReg::new(index, class))
+    registers.push(PhysicalReg(index, class))
   }
   registers
 }
@@ -64,14 +64,14 @@ pub fn InternalAbi::new(
   if context_argument < 0 || context_argument >= 16 {
     raise InvalidRegister(role="context argument", index=context_argument)
   }
-  let context = PhysicalReg::new(context_argument, Int)
+  let context = PhysicalReg::PhysicalReg(context_argument, Int)
   if result_area_argument < 0 || result_area_argument >= 16 {
     raise InvalidRegister(
       role="result area argument",
       index=result_area_argument,
     )
   }
-  let result_area = PhysicalReg::new(result_area_argument, Int)
+  let result_area = PhysicalReg::PhysicalReg(result_area_argument, Int)
   let integer_arguments = checked_registers(
     "integer argument",
     integer_arguments,
@@ -191,7 +191,7 @@ pub fn InternalAbi::result_layout(
       if fp_index < self.fp_results.length() {
         locations.push(
           CallResultRegister(
-            PhysicalReg::new(
+            PhysicalReg(
               self.fp_results[fp_index].id,
               reg_class_for_value_type(ty),
             ),
@@ -334,7 +334,7 @@ pub fn platform_call_layout(
     if index < register_capacity {
       arguments.push(
         CallRegister(
-          PhysicalReg::new(
+          PhysicalReg(
             if class == Int {
               integer_registers[index]
             } else {

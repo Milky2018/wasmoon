@@ -14,7 +14,7 @@ test "x64 trusted direct selection skips redundant VCode validation" {
     Internal,
     [Ptr64],
     [],
-    @x64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
     on_event=fn(event) {
       if event is TargetValidationStarted {
         saw_validation.val = true
@@ -45,7 +45,7 @@ test "x64 direct selection erases raw-word pointer bitcasts" {
     Internal,
     [Ptr64, I64],
     [I64],
-    @x64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new([Ptr64, I64], session.sink())
   let pointer = builder.emit_with_metadata(
@@ -93,7 +93,7 @@ test "x64 explicit immediate comparison retains semantic fallback" {
     Internal,
     [Ptr64, I64],
     [I32],
-    @x64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let sink = session.sink()
   inspect(sink.supports_int_compare_immediate(I64, 42UL), content="false")
@@ -128,28 +128,28 @@ test "x64 tail calls validate hidden result-area clobbers with live roots" {
       Internal,
       [Ptr64, Ptr64, GcRef64],
       results,
-      @x64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let builder = @lowering.DirectBuilder::new(
       [Ptr64, Ptr64, GcRef64],
       session.sink(),
-      call_abi=@lowering.CallAbiElaboration::new(
-        function_frame=@lowering.FunctionRootFrameAbi::new(
-          @native.ExternalSymbol::new("frame.enter"),
-          @native.ExternalSymbol::new("frame.leave"),
+      call_abi=CallAbiElaboration(
+        function_frame=FunctionRootFrameAbi(
+          ExternalSymbol("frame.enter"),
+          ExternalSymbol("frame.leave"),
         ),
       ),
     )
     builder.begin_function_roots(1)
     let params = builder.parameters()
     builder.define_function_root(params[2])
-    let call = @native.NativeCall::new(
+    let call = @native.NativeCall(
       if indirect {
         Indirect
       } else {
-        Internal(@native.CodeSymbol::new("callee"))
+        Internal(CodeSymbol("callee"))
       },
-      @native.Signature::new([Ptr64, GcRef64], results),
+      Signature([Ptr64, GcRef64], results),
       Internal,
       @native.CallBehavior::conservative(),
     )
@@ -161,7 +161,7 @@ test "x64 tail calls validate hidden result-area clobbers with live roots" {
     builder.tail_call_with_metadata(
       call,
       operands,
-      @lowering.TerminatorMetadata::new(None, [params[2]]),
+      TerminatorMetadata(None, [params[2]]),
     )
     builder.finish()
     // Public selection always verifies, independently of the JIT's optional gate.
@@ -185,15 +185,15 @@ test "x64 compact function masks verify and allocate loop block parameters" {
     Internal,
     [Ptr64, GcRef64],
     [],
-    @x64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new(
     [Ptr64, GcRef64],
     session.sink(),
-    call_abi=@lowering.CallAbiElaboration::new(
-      function_frame=@lowering.FunctionRootFrameAbi::new(
-        @native.ExternalSymbol::new("frame.enter"),
-        @native.ExternalSymbol::new("frame.leave"),
+    call_abi=CallAbiElaboration(
+      function_frame=FunctionRootFrameAbi(
+        ExternalSymbol("frame.enter"),
+        ExternalSymbol("frame.leave"),
       ),
     ),
   )
@@ -203,16 +203,16 @@ test "x64 compact function masks verify and allocate loop block parameters" {
   for live in [[params[1]], []] {
     builder.emit_with_metadata(
       Call(
-        @native.NativeCall::new(
-          External(@native.ExternalSymbol::new("collect")),
-          @native.Signature::new([Ptr64], []),
+        NativeCall(
+          External(ExternalSymbol("collect")),
+          Signature([Ptr64], []),
           Platform,
           @native.CallBehavior::conservative(),
         ),
       ),
       [params[0]],
       [],
-      @lowering.InstructionMetadata::new(None, live),
+      InstructionMetadata(None, live),
     )
     |> ignore
   }
@@ -241,7 +241,7 @@ test "x64 pointer carrier aliases keep semantic types on every CFG edge" {
       Internal,
       [Ptr64, I64, I32],
       [I64],
-      @x64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let builder = @lowering.DirectBuilder::new(
       [Ptr64, I64, I32],
@@ -351,7 +351,7 @@ test "x64 emits repeated mixed ABI groups at block-local positions" {
     Internal,
     parameters,
     values,
-    @x64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new(parameters, session.sink())
   let context = builder.parameters()[0]
@@ -364,9 +364,9 @@ test "x64 emits repeated mixed ABI groups at block-local positions" {
     operands.append(arguments)
     arguments = builder.emit_with_metadata(
       Call(
-        @native.NativeCall::new(
-          Internal(@native.CodeSymbol::new("callee")),
-          @native.Signature::new(parameters, values),
+        NativeCall(
+          Internal(CodeSymbol("callee")),
+          Signature(parameters, values),
           Internal,
           @native.CallBehavior::conservative(),
         ),
@@ -406,7 +406,7 @@ test "x64 raw-word ABI arguments retain their type when spilled" {
         Internal,
         params,
         [],
-        @x64_target.LoweringContext::new(abi),
+        LoweringContext(abi),
       )
       let builder = @lowering.DirectBuilder::new(params, session.sink())
       let operands = [builder.parameters()[0]]
@@ -420,25 +420,25 @@ test "x64 raw-word ABI arguments retain their type when spilled" {
           )[0],
         )
       }
-      let call = @native.NativeCall::new(
+      let call = @native.NativeCall(
         if mode == 0 {
-          External(@native.ExternalSymbol::new("callee"))
+          External(ExternalSymbol("callee"))
         } else {
-          Internal(@native.CodeSymbol::new("callee"))
+          Internal(CodeSymbol("callee"))
         },
-        @native.Signature::new(call_params, []),
+        Signature(call_params, []),
         if mode == 0 {
           Platform
         } else {
           Internal
         },
-        @native.CallBehavior::new(ReadWrite, true, false, false, false),
+        CallBehavior(ReadWrite, true, false, false, false),
       )
       if mode == 2 {
         builder.tail_call_with_metadata(
           call,
           operands,
-          @lowering.TerminatorMetadata::new(None, []),
+          TerminatorMetadata(None, []),
         )
       } else {
         builder.emit_with_metadata(

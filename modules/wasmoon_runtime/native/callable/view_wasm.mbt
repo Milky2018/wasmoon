@@ -15,7 +15,7 @@ struct NativeCallableView {
 pub extend NativeCallableView with Debug::{to_repr}
 
 ///|
-fn new_view() -> NativeCallableView {
+fn NativeCallableView::NativeCallableView() -> NativeCallableView {
   {
     parents: [],
     addresses: [],

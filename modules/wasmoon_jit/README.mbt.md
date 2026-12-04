@@ -61,7 +61,7 @@ test "compile a small MilkIR function for x64" {
   let entry = milk.new_block([])
   entry.append_inst(milk.new_inst(Scalar(IntBinary(Add)), [lhs, rhs], [sum]))
   entry.set_terminator(Return([sum]))
-  let compiler = @wasmoon_jit.NativeCompiler::new(X64)
+  let compiler = @wasmoon_jit.NativeCompiler(X64)
   let (object, frame_size) = compiler.compile_core(milk)
   debug_inspect(object.architecture(), content="X64")
   inspect(frame_size, content="0")

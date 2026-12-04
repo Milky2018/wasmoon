@@ -25,7 +25,7 @@ struct OptimizationMetricsSink {
 }
 
 ///|
-pub fn OptimizationMetricsSink::new(
+pub fn OptimizationMetricsSink::OptimizationMetricsSink(
   now_us : () -> Int64,
   record : (OptimizationPassMetric) -> Unit,
 ) -> OptimizationMetricsSink {

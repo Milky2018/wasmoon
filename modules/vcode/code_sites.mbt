@@ -7,7 +7,7 @@ struct CodeSites {
 }
 
 ///|
-pub fn CodeSites::new() -> CodeSites {
+pub fn CodeSites::CodeSites() -> CodeSites {
   { sources: [], traps: [], safepoints: [], }
 }
 
@@ -51,20 +51,18 @@ pub fn[Inst] CodeSites::record(
       if self.sources.last() is Some(previous) &&
         previous.source == source &&
         previous.offset + previous.length == offset {
-        self.sources[self.sources.length() - 1] = @code_object.SourceSite::new(
+        self.sources[self.sources.length() - 1] = SourceSite(
           previous.offset,
           source,
           length=previous.length + length,
         )
       } else {
-        self.sources.push(@code_object.SourceSite::new(offset, source, length~))
+        self.sources.push(SourceSite(offset, source, length~))
       }
     }
   }
   if metadata.trap() is Some(reason) {
-    self.traps.push(
-      @code_object.TrapSite::new(offset, reason, source?=metadata.source()),
-    )
+    self.traps.push(TrapSite(offset, reason, source?=metadata.source()))
   }
   if metadata.safepoint() is Some(kind) {
     let roots = allocation
@@ -74,7 +72,7 @@ pub fn[Inst] CodeSites::record(
         code_object_root(function, frame, value, location)
       })
     self.safepoints.push(
-      @code_object.SafepointSite::new(
+      SafepointSite(
         offset,
         kind,
         roots,

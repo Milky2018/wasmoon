@@ -340,9 +340,7 @@ fn plan_frame_verified(
     incoming_args_size, tail_args_size,
   )
   let allocation_size = local_size + tail_area_size
-  let layout = @vcode.FrameLayout::new(
-    function, allocation, allocation_size, 16,
-  )
+  let layout = @vcode.FrameLayout(function, allocation, allocation_size, 16)
   storage.place_slots(layout)
   let frame = {
     layout,

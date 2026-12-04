@@ -122,11 +122,11 @@ fn lower_fast_struct(
     let ticket = context.create_stack_object(16, 8)
     let address = context.emit(StackAddress(ticket), [], [Ptr64])[0]
     let word = context.emit_call_without_roots(
-        @native_types.NativeCall::new(
+        NativeCall(
           External((environment.runtime_symbol)(GcReserveStructFast)),
-          @native_types.Signature::new([Ptr64, I32, I32, I64, I32, Ptr64], [I64]),
+          Signature([Ptr64, I32, I32, I64, I32, Ptr64], [I64]),
           Platform,
-          @native_types.CallBehavior::new(ReadWrite, false, false, false, false),
+          CallBehavior(ReadWrite, false, false, false, false),
         ),
         [
           environment_value,
@@ -164,15 +164,7 @@ fn lower_fast_struct(
     for offset in 0..<(total / 8) {
       if !initialized[offset * 8:offset * 8 + 8].all(byte => byte) {
         context.emit(
-          Store(
-            @lowering.StoreSpec::new(
-              W64,
-              I64,
-              (offset * 8).to_uint64(),
-              Little,
-              None,
-            ),
-          ),
+          Store(StoreSpec(W64, I64, (offset * 8).to_uint64(), Little, None)),
           [object, zero],
           [],
         )
@@ -196,13 +188,13 @@ fn lower_fast_struct(
       [I64],
     )[0]
   context.emit(
-    Store(@lowering.StoreSpec::new(W64, I64, 0UL, Little, None)),
+    Store(StoreSpec(W64, I64, 0UL, Little, None)),
     [object, header],
     [],
   )
   |> ignore
   context.emit(
-    Store(@lowering.StoreSpec::new(W64, I64, 8UL, Little, None)),
+    Store(StoreSpec(W64, I64, 8UL, Little, None)),
     [object, reserved],
     [],
   )
@@ -217,7 +209,7 @@ fn lower_fast_struct(
       }
       context.emit(
         Store(
-          @lowering.StoreSpec::new(
+          StoreSpec(
             width,
             field_types[index],
             offsets[index].to_uint64(),

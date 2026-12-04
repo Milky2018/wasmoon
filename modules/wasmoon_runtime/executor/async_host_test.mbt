@@ -3,7 +3,7 @@
 fn async_host_test_module() -> @types.Module {
   let func_type : @types.FuncType = { params: [I32], results: [I32], }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::from_func(func_type)],
     type_rec_groups: [0],
     imports: [{ mod_name: "host", name: "double", desc: Func(0), }],
@@ -21,7 +21,7 @@ fn async_host_gc_test_module() -> @types.Module {
     fields: [{ storage_type: Val(I32), mutable: false, }],
   }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [
       @types.SubType::from_func(host_type),
       @types.SubType::simple(Struct(struct_type)),
@@ -51,7 +51,7 @@ fn async_host_gc_test_module() -> @types.Module {
 fn async_host_start_test_module() -> @types.Module {
   let func_type : @types.FuncType = { params: [], results: [], }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::from_func(func_type)],
     type_rec_groups: [0],
     imports: [{ mod_name: "host", name: "start", desc: Func(0), }],
@@ -69,7 +69,7 @@ fn async_host_gc_cancel_test_module() -> @types.Module {
     fields: [{ storage_type: Val(I32), mutable: false, }],
   }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [
       @types.SubType::from_func(host_type),
       @types.SubType::simple(Struct(struct_type)),
@@ -87,7 +87,7 @@ fn async_host_gc_cancel_test_module() -> @types.Module {
 fn async_host_twice_test_module() -> @types.Module {
   let func_type : @types.FuncType = { params: [I32], results: [I32], }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::from_func(func_type)],
     type_rec_groups: [0],
     imports: [{ mod_name: "host", name: "increment", desc: Func(0), }],
@@ -108,7 +108,7 @@ fn async_host_argument_root_test_module() -> @types.Module {
   }
   let run_type : @types.FuncType = { params: [], results: [I32], }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [
       @types.SubType::simple(Struct(struct_type)),
       @types.SubType::from_func(host_type),
@@ -127,7 +127,7 @@ fn async_host_throw_after_wait_test_module() -> @types.Module {
   let func_type : @types.FuncType = { params: [I32], results: [I32], }
   let tag_type : @types.FuncType = { params: [I32], results: [], }
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [
       @types.SubType::from_func(func_type),
       @types.SubType::from_func(tag_type),

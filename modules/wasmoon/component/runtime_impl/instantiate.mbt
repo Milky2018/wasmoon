@@ -40,9 +40,7 @@ fn instantiate_component(
   for _ in 0..<declared_types {
     state.instance.types.push(None)
   }
-  let entry_state = ComponentInstanceEntryState::new(
-    poisoned=async_state.trapped,
-  )
+  let entry_state = ComponentInstanceEntryState(poisoned=async_state.trapped)
   let frame : ComponentInstantiationFrame = {
     linker,
     component,

@@ -337,8 +337,8 @@ type InstanceAdmission
 pub fn InstanceAdmission::cancel(Self) -> Unit
 
 type InstantiationTransaction
+pub fn InstantiationTransaction::InstantiationTransaction() -> Self
 pub fn InstantiationTransaction::commit(Self) -> Unit
-pub fn InstantiationTransaction::new() -> Self
 pub fn InstantiationTransaction::registrar(Self) -> RollbackRegistrar
 pub fn InstantiationTransaction::rollback(Self) -> Unit
 

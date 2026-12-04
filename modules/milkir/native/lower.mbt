@@ -57,7 +57,7 @@ pub fn function_signature(
       parameters[binding.0] = binding.1
     }
   }
-  @native_types.Signature::new(parameters, function.results.map(lower_type))
+  Signature(parameters, function.results.map(lower_type))
 }
 
 ///|
@@ -270,15 +270,7 @@ fn metadata_source(
     }
   }
   if known {
-    Some(
-      @native_types.SourceLocation::new(
-        label,
-        0,
-        0,
-        byte_offset=offset,
-        inline_origin~,
-      ),
-    )
+    Some(SourceLocation(label, 0, 0, byte_offset=offset, inline_origin~))
   } else {
     None
   }
@@ -296,10 +288,7 @@ fn instruction_metadata(
   instruction : @milkir.Inst,
   live_gc_roots : Array[@lowering.Value],
 ) -> @lowering.InstructionMetadata {
-  @lowering.InstructionMetadata::new(
-    instruction_source(instruction),
-    live_gc_roots,
-  )
+  InstructionMetadata(instruction_source(instruction), live_gc_roots)
 }
 
 ///|
@@ -315,7 +304,7 @@ fn emit_one(
     operation,
     operands,
     [result_type],
-    @lowering.InstructionMetadata::new(source, []),
+    InstructionMetadata(source, []),
   )
   if results.length() != 1 {
     raise InvalidTargetLowering(
@@ -589,7 +578,7 @@ fn lower_memory_instruction(
           ),
         )
       }
-      let spec = @lowering.AtomicSpec::new(width, value_type, 0UL, Little, None)
+      let spec = @lowering.AtomicSpec(width, value_type, 0UL, Little, None)
       let operation : @lowering.Operation = match op {
         Load(_, _) => AtomicLoad(spec)
         Store(_, _) => AtomicStore(spec)
@@ -625,7 +614,7 @@ fn lower_memory_instruction(
         instruction.args[0],
         instruction.args[1],
       )
-      let spec = @lowering.LoadSpec::new(
+      let spec = @lowering.LoadSpec(
         access_width_for_type(lowered_type),
         None,
         lowered_type,
@@ -652,7 +641,7 @@ fn lower_memory_instruction(
       address.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )
-      let spec = @lowering.StoreSpec::new(
+      let spec = @lowering.StoreSpec(
         access_width_for_type(lowered_type),
         lowered_type,
         offset,
@@ -682,7 +671,7 @@ fn lower_memory_instruction(
         instruction.args[0],
         instruction.args[1],
       )
-      let spec = @lowering.LoadSpec::new(
+      let spec = @lowering.LoadSpec(
         width,
         if signed {
           Signed
@@ -720,13 +709,7 @@ fn lower_memory_instruction(
       address.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )
-      let spec = @lowering.StoreSpec::new(
-        width,
-        value_type,
-        offset,
-        Little,
-        None,
-      )
+      let spec = @lowering.StoreSpec(width, value_type, offset, Little, None)
       builder.emit_with_metadata(
         match shift {
           Some(shift) => StoreIndexed(spec, shift)
@@ -991,9 +974,9 @@ fn lower_call_instruction(
   let (semantic_call, operands) = match call {
     Direct(symbol, signature) =>
       (
-        @native_types.NativeCall::new(
-          External(@native_types.ExternalSymbol::new(symbol.name)),
-          @native_types.Signature::new(
+        @native_types.NativeCall(
+          External(ExternalSymbol(symbol.name)),
+          Signature(
             instruction.args.map(argument => value_types[argument.id].unwrap()),
             signature.results.map(lower_type),
           ),
@@ -1024,9 +1007,9 @@ fn lower_call_instruction(
         )
       }
       (
-        @native_types.NativeCall::new(
+        NativeCall(
           Indirect,
-          @native_types.Signature::new(parameter_types, result_types),
+          Signature(parameter_types, result_types),
           Internal,
           @native_types.CallBehavior::conservative(),
         ),
@@ -1092,7 +1075,7 @@ fn lower_dialect_instruction(
       values[result.id] = Some(results[index])
     }
   }
-  let context = @adapter.InstructionContext::new(
+  let context = @adapter.InstructionContext(
     builder,
     demand_values(builder, values, value_types, facts, instruction.args),
     instruction.args.map(operand => value_types[operand.id].unwrap()),

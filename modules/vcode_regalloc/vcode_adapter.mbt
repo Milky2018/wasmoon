@@ -6,7 +6,7 @@ pub struct VCodeAllocationEnvironment {
 }
 
 ///|
-pub fn VCodeAllocationEnvironment::new(
+pub fn VCodeAllocationEnvironment::VCodeAllocationEnvironment(
   allocatable_regs : Array[@vcode.PhysicalReg],
   spill_scratch_regs : Array[@vcode.PhysicalReg],
 ) -> VCodeAllocationEnvironment {
@@ -52,8 +52,8 @@ struct AllocationSession {
 }
 
 ///|
-pub fn AllocationSession::new() -> AllocationSession {
-  { core: @regalloc.AllocationSession::new(), }
+pub fn AllocationSession::AllocationSession() -> AllocationSession {
+  { core: AllocationSession(), }
 }
 
 ///|
@@ -99,7 +99,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   if on_phase is Some(notify) {
     notify(Some("function_view"))
   }
-  let function_view = VCodeFunctionView::new(function)
+  let function_view = VCodeFunctionView(function)
   if on_phase is Some(notify) {
     notify(Some("output_storage"))
   }
@@ -116,7 +116,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   }
   self.core.allocate_into(
     function_view,
-    @regalloc.MachineEnv::new(
+    @regalloc.MachineEnv(
       environment.allocatable_regs,
       environment.spill_scratch_regs,
     )
@@ -150,7 +150,7 @@ pub fn[Inst] allocate_selected_vcode(
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify~ : Bool = true,
 ) -> @vcode.Allocation raise VCodeAllocationError {
-  AllocationSession::new().allocate_selected_vcode(
+  AllocationSession().allocate_selected_vcode(
     function,
     environment,
     on_phase~,

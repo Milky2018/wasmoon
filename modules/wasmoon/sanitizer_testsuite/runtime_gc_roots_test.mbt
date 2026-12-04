@@ -295,7 +295,7 @@ test "failed instantiation retires temporary globals functions wrappers and exce
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
     for _ in 0..<30 {
-      let transaction = @runtime.InstantiationTransaction::new()
+      let transaction = @runtime.InstantiationTransaction()
       linker.register_rollback(transaction.registrar())
       try @executor.instantiate_with_linker(linker, "guest", module_) catch {
         error => {

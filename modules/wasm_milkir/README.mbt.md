@@ -70,9 +70,7 @@ test "map Wasm reference spelling to generic MilkIR references" {
 ///|
 test "build a Wasm memory.size extension instruction" {
   let builder = @milkir.FunctionBuilder::FunctionBuilder("memory_size")
-  let symbols = @wasm_milkir.RuntimeSymbols::with_runtime_prefix(
-    "example.runtime",
-  )
+  let symbols = @wasm_milkir.RuntimeSymbols("example.runtime")
   let vmctx = builder.add_param(I64)
   builder.add_result(I32)
   let size = @wasm_milkir.memory_size(builder, symbols, vmctx, 0)

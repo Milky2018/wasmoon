@@ -1,7 +1,7 @@
 ///|
 test "x64 pairwise i16 add uses horizontal lane semantics" {
   let code : Array[Byte] = []
-  let buffer = @emit.CodeBuffer::new(code)
+  let buffer = @emit.CodeBuffer(code)
   buffer.x86_emit_xmm(Phaddw, 2, 1)
   debug_inspect(
     code,

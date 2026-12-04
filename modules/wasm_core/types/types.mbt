@@ -861,6 +861,17 @@ pub(all) struct FuncType {
 }
 
 ///|
+pub fn FuncType::FuncType(
+  params : ArrayView[ValueType],
+  results : ArrayView[ValueType],
+) -> FuncType {
+  {
+    params: ReadOnlyArray::from_array(params),
+    results: ReadOnlyArray::from_array(results),
+  }
+}
+
+///|
 /// Limits for memory and tables
 /// Uses Int64 to support memory64 proposal (limits up to 2^48 pages)
 #derive(Eq, Debug)
@@ -1223,7 +1234,7 @@ pub impl Show for Module with fn output(self, logger) {
 
 ///|
 /// Create an empty module with all fields set to empty arrays/None.
-pub fn Module::empty() -> Module {
+pub fn Module::Module() -> Module {
   {
     types: [],
     type_rec_groups: [],
@@ -1395,12 +1406,6 @@ pub fn Module::is_array_type(self : Module, idx : Int32) -> Bool {
     Array(_) => true
     _ => false
   }
-}
-
-///|
-/// Create an empty module
-pub fn Module::Module() -> Module {
-  Module::empty()
 }
 
 ///|

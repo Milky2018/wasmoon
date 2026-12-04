@@ -397,7 +397,7 @@ fn lower_projection(
     context.branch(available, present, [], missing, [])
     context.switch_to_block(present)
     let length = context.emit(
-        Load(@lowering.LoadSpec::new(W32, None, I32, 0UL, Little, None)),
+        Load(LoadSpec(W32, None, I32, 0UL, Little, None)),
         [pointer],
         [I32],
       )[0]
@@ -529,17 +529,11 @@ fn lower_projection(
     ArrayLength => return Some("unexpected array length projection")
   }
   context.finish_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameters, [Ptr64]),
+      Signature(parameters, [Ptr64]),
       Platform,
-      @native_types.CallBehavior::new(
-        Read,
-        projection is StructData(_),
-        false,
-        false,
-        false,
-      ),
+      CallBehavior(Read, projection is StructData(_), false, false, false),
     ),
     operands,
   )

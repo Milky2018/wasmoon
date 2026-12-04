@@ -231,6 +231,7 @@ pub(all) struct FuncType {
   params : ReadOnlyArray[ValueType]
   results : ReadOnlyArray[ValueType]
 }
+pub fn FuncType::FuncType(ArrayView[ValueType], ArrayView[ValueType]) -> Self
 pub fn FuncType::equal(Self, Self) -> Bool
 pub fn FuncType::not_equal(Self, Self) -> Bool
 pub fn FuncType::output(Self, &Logger) -> Unit
@@ -873,7 +874,6 @@ pub(all) struct Module {
 }
 pub fn Module::Module() -> Self
 pub fn Module::array_type_at(Self, Int32) -> ArrayType?
-pub fn Module::empty() -> Self
 pub fn Module::func_type_at(Self, Int32) -> FuncType?
 pub fn Module::is_array_type(Self, Int32) -> Bool
 pub fn Module::is_func_type(Self, Int32) -> Bool

@@ -1,7 +1,7 @@
 ///|
 test "X64 linker applies relative and absolute relocations" {
-  let call = @code_object.External(@native.ExternalSymbol::new("callee"))
-  let data = @code_object.Data(@native.DataSymbol::new("fixture.data"))
+  let call = @code_object.External(ExternalSymbol("callee"))
+  let data = @code_object.Data(DataSymbol("fixture.data"))
   let object = @code_object.build(
     X64,
     [
@@ -9,8 +9,8 @@ test "X64 linker applies relative and absolute relocations" {
       b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
     ],
     relocations=[
-      @code_object.Relocation::new(1, X64PcRelative32, call),
-      @code_object.Relocation::new(7, Absolute64, data),
+      Relocation(1, X64PcRelative32, call),
+      Relocation(7, Absolute64, data),
     ],
   )
   debug_inspect(
@@ -59,11 +59,11 @@ test "X64 linker applies relative and absolute relocations" {
 
 ///|
 test "X64 linker routes out-of-range relative targets through a veneer" {
-  let target = @code_object.External(@native.ExternalSymbol::new("far"))
+  let target = @code_object.External(ExternalSymbol("far"))
   let object = @code_object.build(
     X64,
     [b'\xe8', b'\x00', b'\x00', b'\x00', b'\x00'],
-    relocations=[@code_object.Relocation::new(1, X64PcRelative32, target)],
+    relocations=[Relocation(1, X64PcRelative32, target)],
   )
   debug_inspect(
     @x64_target.prepare_x64_link(object).link(0L, fn(_) { Some(0x100000000L) }),
@@ -95,7 +95,7 @@ test "X64 linker routes out-of-range relative targets through a veneer" {
 
 ///|
 test "X64 linker deduplicates call veneers by target and addend" {
-  let target = @code_object.External(@native.ExternalSymbol::new("callee"))
+  let target = @code_object.External(ExternalSymbol("callee"))
   let object = @code_object.build(
     X64,
     [
@@ -103,8 +103,8 @@ test "X64 linker deduplicates call veneers by target and addend" {
       b'\x00',
     ],
     relocations=[
-      @code_object.Relocation::new(1, X64PcRelative32, target),
-      @code_object.Relocation::new(6, X64PcRelative32, target),
+      Relocation(1, X64PcRelative32, target),
+      Relocation(6, X64PcRelative32, target),
     ],
   )
   let plan = @x64_target.prepare_x64_link(object)

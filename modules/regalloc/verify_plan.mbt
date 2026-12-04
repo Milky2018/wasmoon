@@ -338,7 +338,7 @@ fn[F : FunctionView, S : AllocationSink] verify_function_allocation(
   let pending = Array::make(block_count, false)
   for block in 0..<block_count {
     if block == 0 || !has_predecessor[block] {
-      let state = PlanState::new()
+      let state = PlanState::AllocationContents()
       if block == 0 {
         for parameter_index in 0..<function.entry_value_count() {
           let parameter = function.entry_value_at(parameter_index)
@@ -401,7 +401,7 @@ fn[F : FunctionView, S : AllocationSink] verify_function_allocation(
     if next_unreachable_root >= block_count {
       break
     }
-    let state = PlanState::new()
+    let state = PlanState::AllocationContents()
     initialize_block_parameters(state, function, plan, next_unreachable_root)
     incoming[next_unreachable_root] = Some(state)
     pending[next_unreachable_root] = true

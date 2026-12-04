@@ -24,7 +24,7 @@ test "AArch64 low-bit shifts independently validate fields and operand widths" {
       } else {
         I64
       }
-      let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+      let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
         "invalid_low_bit_shift",
         [ty],
       )

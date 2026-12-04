@@ -191,7 +191,7 @@ struct JitCodeInstaller {
 }
 
 ///|
-pub fn JitCodeInstaller::new(
+pub fn JitCodeInstaller::JitCodeInstaller(
   resolver : (@code_object.RelocationTarget) -> Int64?,
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> JitCodeInstaller {
@@ -347,7 +347,7 @@ fn resolve_static_targets(
     )
     resolve_target_before_allocation(installer, resolved, external_target)
     let address = lookup_resolved_target(resolved, external_target).unwrap()
-    resolved.push((Code(@native.CodeSymbol::new(import_.symbol.name)), address))
+    resolved.push((Code(CodeSymbol(import_.symbol.name)), address))
   }
   for function in artifact.functions {
     for relocation in function.relocations {

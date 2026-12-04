@@ -40,7 +40,7 @@ priv struct TaskRecord {
 }
 
 ///|
-fn TaskRegistry::new(resources : ConcurrentResources) -> TaskRegistry {
+fn TaskRegistry::TaskRegistry(resources : ConcurrentResources) -> TaskRegistry {
   {
     resources,
     records: Map([]),
@@ -78,7 +78,7 @@ fn TaskRegistry::allocate(
   }
   let id = self.next_id.val
   self.next_id.val = id - 1L
-  self.records.set(id, TaskRecord::new(id, leases))
+  self.records.set(id, TaskRecord(id, leases))
   id
 }
 
@@ -596,7 +596,7 @@ pub fn TaskRegistry::subtask_count(self : TaskRegistry) -> Int32 {
 }
 
 ///|
-fn TaskRecord::new(
+fn TaskRecord::TaskRecord(
   id : Int64,
   leases : Array[ConcurrentResourceLease],
 ) -> TaskRecord {

@@ -28,7 +28,7 @@ pub fn InstructionMetadata::empty() -> InstructionMetadata {
 }
 
 ///|
-pub fn InstructionMetadata::new(
+pub fn InstructionMetadata::InstructionMetadata(
   source : @native.SourceLocation?,
   live_gc_roots : Array[Value],
   stack_map? : @native.StackMapMetadata,
@@ -44,7 +44,7 @@ pub(all) struct TerminatorMetadata {
 }
 
 ///|
-pub fn TerminatorMetadata::new(
+pub fn TerminatorMetadata::TerminatorMetadata(
   source : @native.SourceLocation?,
   live_gc_roots : Array[Value],
 ) -> TerminatorMetadata {
@@ -158,7 +158,7 @@ struct TargetSink {
 }
 
 ///|
-pub fn TargetSink::new(
+pub fn TargetSink::TargetSink(
   parameters : () -> Array[Int32],
   entry_block : () -> Int32,
   create_block : (Array[@native.ValueType]) -> (Int32, Array[Int32]),
@@ -389,7 +389,7 @@ pub fn DirectBuilder::define_function_root(
   }
   self.function_root_slots[value.id] = slot
   self.emit_raw(
-    Store(StoreSpec::new(W64, GcRef64, (slot * 8).to_uint64(), Little, None)),
+    Store(StoreSpec(W64, GcRef64, (slot * 8).to_uint64(), Little, None)),
     [roots, value],
     [],
     InstructionMetadata::empty(),
@@ -461,7 +461,7 @@ fn DirectBuilder::write_root_mask_run(
           InstructionMetadata::empty(),
         )[0]
       self.emit_raw(
-        Store(StoreSpec::new(W64, I64, (index * 8).to_uint64(), Little, None)),
+        Store(StoreSpec(W64, I64, (index * 8).to_uint64(), Little, None)),
         [address, value],
         [],
         InstructionMetadata::empty(),
@@ -714,7 +714,7 @@ fn DirectBuilder::hidden_argument_root_count(
           self.hidden_argument_root_count(
             call,
             operands,
-            HiddenSafepointAbi::new(abi.symbol, I32ConstantOperand(3)),
+            HiddenSafepointAbi(abi.symbol, I32ConstantOperand(3)),
           )
         _ => None
       }
@@ -761,19 +761,16 @@ fn DirectBuilder::emit_call_with_abi(
             lowered_operands.push(owner_value)
             parameters.push(I32)
           }
-          lowered_call = @native.NativeCall::new(
+          lowered_call = NativeCall(
             call.callee,
-            @native.Signature::new(parameters, call.signature.results),
+            Signature(parameters, call.signature.results),
             call.protocol,
             call.behavior,
           )
-          lowered_metadata = InstructionMetadata::new(
+          lowered_metadata = InstructionMetadata(
             metadata.source,
             metadata.live_gc_roots,
-            stack_map=@native.StackMapMetadata::new(
-              stack_map_id,
-              argument_root_count~,
-            ),
+            stack_map=StackMapMetadata(stack_map_id, argument_root_count~),
           )
         }
         None =>
@@ -840,13 +837,7 @@ fn DirectBuilder::emit_call_with_abi(
         for index, root in metadata.live_gc_roots {
           self.emit_raw(
             Store(
-              StoreSpec::new(
-                W64,
-                GcRef64,
-                (index * 8).to_uint64(),
-                Little,
-                None,
-              ),
+              StoreSpec(W64, GcRef64, (index * 8).to_uint64(), Little, None),
             ),
             [address, root],
             [],
@@ -951,7 +942,7 @@ pub fn DirectBuilder::jump(
 ) -> Unit {
   self.set_terminator(
     Jump(target, arguments.copy()),
-    TerminatorMetadata::new(None, []),
+    TerminatorMetadata(None, []),
   )
 }
 
@@ -972,7 +963,7 @@ pub fn DirectBuilder::branch(
       false_target,
       false_arguments.copy(),
     ),
-    TerminatorMetadata::new(None, []),
+    TerminatorMetadata(None, []),
   )
 }
 
@@ -997,7 +988,7 @@ pub fn DirectBuilder::branch_int_compare(
       false_target,
       false_arguments.copy(),
     ),
-    TerminatorMetadata::new(None, []),
+    TerminatorMetadata(None, []),
   )
 }
 
@@ -1022,7 +1013,7 @@ pub fn DirectBuilder::branch_int_compare_immediate(
       false_target,
       false_arguments.copy(),
     ),
-    TerminatorMetadata::new(None, []),
+    TerminatorMetadata(None, []),
   )
 }
 
@@ -1045,7 +1036,7 @@ pub fn DirectBuilder::switch(
       default_target,
       default_arguments.copy(),
     ),
-    TerminatorMetadata::new(None, []),
+    TerminatorMetadata(None, []),
   )
 }
 
@@ -1055,7 +1046,7 @@ pub fn DirectBuilder::return_(
   values : Array[Value],
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(Return(values.copy()), TerminatorMetadata::new(None, []))
+  self.set_terminator(Return(values.copy()), TerminatorMetadata(None, []))
 }
 
 ///|
@@ -1063,7 +1054,7 @@ pub fn DirectBuilder::trap(
   self : DirectBuilder,
   reason : @native.TrapReason,
 ) -> Unit {
-  self.set_terminator(Trap(reason), TerminatorMetadata::new(None, []))
+  self.set_terminator(Trap(reason), TerminatorMetadata(None, []))
 }
 
 ///|
@@ -1161,7 +1152,7 @@ fn DirectBuilder::enter_scoped_function_roots(
     )[0]
   for index, root in live {
     self.emit_raw(
-      Store(StoreSpec::new(W64, GcRef64, (index * 8).to_uint64(), Little, None)),
+      Store(StoreSpec(W64, GcRef64, (index * 8).to_uint64(), Little, None)),
       [roots, root],
       [],
       InstructionMetadata::empty(),
@@ -1192,11 +1183,11 @@ fn DirectBuilder::unlink_root_frame(
   let ready = frame.inline_layout.map(layout => {
     self.prepare_inline_frame_leave(environment, header, layout)
   })
-  let call = @native.NativeCall::new(
+  let call = @native.NativeCall(
     External(frame.leave_symbol),
-    @native.Signature::new([Ptr64, Ptr64], []),
+    Signature([Ptr64, Ptr64], []),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
   self.emit_raw(
     Call(call),
@@ -1232,11 +1223,11 @@ fn DirectBuilder::publish_root_frame(
       environment, header, roots, mask, capacity, layout,
     )
   })
-  let call = @native.NativeCall::new(
+  let call = @native.NativeCall(
     External(frame.enter_symbol),
-    @native.Signature::new([Ptr64, Ptr64, Ptr64, Ptr64, I32], []),
+    Signature([Ptr64, Ptr64, Ptr64, Ptr64, I32], []),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
   self.emit_raw(
     Call(call),

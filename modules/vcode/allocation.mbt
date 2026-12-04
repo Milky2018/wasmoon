@@ -5,7 +5,7 @@ struct StackSlot {
 }
 
 ///|
-fn StackSlot::new(owner : Ref[Unit], id : Int32) -> StackSlot {
+fn StackSlot::StackSlot(owner : Ref[Unit], id : Int32) -> StackSlot {
   { owner, id, }
 }
 
@@ -256,7 +256,7 @@ fn Allocation::export_location(
   } else {
     let index = location.spill_index_unchecked()
     if index >= 0 && index < self.stack_slots.length() {
-      Some(Stack(StackSlot::new(self.owner, index)))
+      Some(Stack(StackSlot(self.owner, index)))
     } else {
       None
     }
@@ -291,7 +291,7 @@ pub fn Allocation::create_stack_slot(
   size : Int32,
   alignment : Int32,
 ) -> StackSlot {
-  let slot = StackSlot::new(self.owner, self.stack_slots.length())
+  let slot = StackSlot(self.owner, self.stack_slots.length())
   self.stack_slots.push({ ty, size, alignment, })
   slot
 }
@@ -307,7 +307,7 @@ pub fn Allocation::stack_slot_at(
   index : Int32,
 ) -> StackSlot? {
   if index >= 0 && index < self.stack_slots.length() {
-    Some(StackSlot::new(self.owner, index))
+    Some(StackSlot(self.owner, index))
   } else {
     None
   }
@@ -703,7 +703,7 @@ struct FrameLayout {
 }
 
 ///|
-pub fn[Inst] FrameLayout::new(
+pub fn[Inst] FrameLayout::FrameLayout(
   function : Function[Inst],
   allocation : Allocation,
   frame_size : Int32,

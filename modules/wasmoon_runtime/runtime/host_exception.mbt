@@ -81,7 +81,7 @@ pub fn Store::guest_exception(
   })
   let roots = self.pin_gc_roots(values)
   let owned = Ref(true)
-  let cleanup = @jit_ffi.CleanupOwner::new(fn() {
+  let cleanup = @jit_ffi.CleanupOwner(fn() {
     if owned.val {
       owned.val = false
       roots.release()

@@ -39,7 +39,7 @@ pub(all) struct Signature {
 }
 
 ///|
-pub fn Signature::new(
+pub fn Signature::Signature(
   params : Array[ValueType],
   results : Array[ValueType],
 ) -> Signature {
@@ -83,7 +83,7 @@ pub(all) struct NativeCall {
 }
 
 ///|
-pub fn NativeCall::new(
+pub fn NativeCall::NativeCall(
   callee : Callee,
   signature : Signature,
   protocol : CallProtocol,
@@ -91,7 +91,7 @@ pub fn NativeCall::new(
 ) -> NativeCall {
   {
     callee,
-    signature: Signature::new(signature.params, signature.results),
+    signature: Signature(signature.params, signature.results),
     protocol,
     behavior,
   }
@@ -99,7 +99,7 @@ pub fn NativeCall::new(
 
 ///|
 pub fn NativeCall::copy(self : NativeCall) -> NativeCall {
-  NativeCall::new(self.callee, self.signature, self.protocol, self.behavior)
+  NativeCall(self.callee, self.signature, self.protocol, self.behavior)
 }
 
 ///|
@@ -109,7 +109,7 @@ pub(all) struct CodeSymbol {
 }
 
 ///|
-pub fn CodeSymbol::new(name : String) -> CodeSymbol {
+pub fn CodeSymbol::CodeSymbol(name : String) -> CodeSymbol {
   { name, }
 }
 
@@ -120,7 +120,7 @@ pub(all) struct ExternalSymbol {
 }
 
 ///|
-pub fn ExternalSymbol::new(name : String) -> ExternalSymbol {
+pub fn ExternalSymbol::ExternalSymbol(name : String) -> ExternalSymbol {
   { name, }
 }
 
@@ -131,7 +131,7 @@ pub(all) struct DataSymbol {
 }
 
 ///|
-pub fn DataSymbol::new(name : String) -> DataSymbol {
+pub fn DataSymbol::DataSymbol(name : String) -> DataSymbol {
   { name, }
 }
 
@@ -147,7 +147,7 @@ pub(all) struct EnvironmentField {
 }
 
 ///|
-pub fn EnvironmentField::new(
+pub fn EnvironmentField::EnvironmentField(
   name : String,
   value_type : ValueType,
 ) -> EnvironmentField {
@@ -290,7 +290,7 @@ pub fn CallBehavior::conservative() -> CallBehavior {
 }
 
 ///|
-pub fn CallBehavior::new(
+pub fn CallBehavior::CallBehavior(
   memory : MemoryEffect,
   may_trap : Bool,
   may_unwind : Bool,
@@ -366,7 +366,7 @@ pub(all) struct SourceLocation {
 }
 
 ///|
-pub fn SourceLocation::new(
+pub fn SourceLocation::SourceLocation(
   file : String,
   line : Int32,
   column : Int32,

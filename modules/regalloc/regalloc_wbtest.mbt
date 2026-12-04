@@ -46,11 +46,11 @@ test "live range lookup uses a direct per-class dense index" {
 
 ///|
 test "sparse vreg set promotes and unions high virtual register ids" {
-  let left = SparseVRegSet::new()
+  let left = SparseVRegSet()
   for id in [0, 64, 128, 192, 256, 320, 384, 448, 512] {
     left.set(id, true)
   }
-  let right = SparseVRegSet::new()
+  let right = SparseVRegSet()
   right.set(1_000_000, true)
   right.set(128, true)
   inspect(left.union_with(right), content="true")
@@ -69,12 +69,8 @@ test "sparse vreg set promotes and unions high virtual register ids" {
 ///|
 test "sparse live sets preserve defs and successor propagation" {
   let cfg : DenseCfgEdges = { preds: [[], [0], [1]], succs: [[1], [2], []], }
-  let defs = [SparseVRegSet::new(), SparseVRegSet::new(), SparseVRegSet::new()]
-  let live_in = [
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-  ]
+  let defs = [SparseVRegSet(), SparseVRegSet(), SparseVRegSet()]
+  let live_in = [SparseVRegSet(), SparseVRegSet(), SparseVRegSet()]
   defs[0].set(1_000_000, true)
   live_in[2].set(1_000_000, true)
   let sets = propagate_live_sets(3, cfg, defs, live_in)
@@ -92,18 +88,18 @@ test "sparse live sets cover diamond loop and unreachable CFG regions" {
     succs: [[1, 2], [3], [3], [1], []],
   }
   let defs = [
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
   ]
   let live_in = [
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
+    SparseVRegSet(),
   ]
   defs[0].set(7, true)
   live_in[3].set(7, true)
@@ -119,12 +115,8 @@ test "sparse live sets cover diamond loop and unreachable CFG regions" {
 ///|
 test "compute sparse live sets over reusable CFG model" {
   let cfg : DenseCfgEdges = { preds: [[], [0], [1]], succs: [[1], [2], []], }
-  let defs = [SparseVRegSet::new(), SparseVRegSet::new(), SparseVRegSet::new()]
-  let live_in = [
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-    SparseVRegSet::new(),
-  ]
+  let defs = [SparseVRegSet(), SparseVRegSet(), SparseVRegSet()]
+  let live_in = [SparseVRegSet(), SparseVRegSet(), SparseVRegSet()]
   defs[0].set(0, true)
   live_in[1].set(1, true)
   live_in[2].set(0, true)
@@ -146,7 +138,7 @@ test "program point ordering is lexicographic across large blocks" {
 
 ///|
 test "instruction edit resolution preserves position order and edge edits" {
-  let plan = AllocationPlan::new(4)
+  let plan = AllocationPlan(4)
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
   let r2 : PhysicalReg = { id: 2, class: Int, }
@@ -185,7 +177,7 @@ test "instruction edit resolution preserves position order and edge edits" {
   })
   let work = { sink: plan, edits: plan.edits.copy(), }
   plan.edits.clear()
-  resolve_instruction_edits(work, MachineEnv::new([r0, r1, r2], [r2]))
+  resolve_instruction_edits(work, MachineEnv([r0, r1, r2], [r2]))
   debug_inspect(
     plan.edits(),
     content=(
@@ -412,7 +404,7 @@ test "operand assignment reuses a tied group's resident register" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(2)
+  let plan = AllocationPlan(2)
   let slot = plan.create_spill_slot(8, 8)
   plan.assign_value(spilled, spill_location(slot))
   plan.assign_value(resident, reg_location(r0))
@@ -429,11 +421,11 @@ test "operand assignment reuses a tied group's resident register" {
   assign_segment_operands(
     { sink: plan, edits: plan.edits, },
     function,
-    MachineEnv::new([r0], []),
+    MachineEnv([r0], []),
     segments,
     segments_by_value,
   )
-  verify_function_allocation(function, MachineEnv::new([r0], []), plan)
+  verify_function_allocation(function, MachineEnv([r0], []), plan)
   debug_inspect(
     (plan.operand_location(0, 0), plan.operand_location(0, 1)),
     content=(
@@ -451,14 +443,14 @@ fn verify_wrong_location(
   let value : VirtualReg = { id: 0, class: Int, }
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(r0))
   if def_instruction is Some(instruction) {
     plan.assign_operand(instruction, 0, reg_location(r0))
   }
   plan.assign_operand(use_instruction, 0, reg_location(r1))
   try {
-    verify_function_allocation(function, MachineEnv::new([r0, r1], []), plan)
+    verify_function_allocation(function, MachineEnv([r0, r1], []), plan)
     None
   } catch {
     error => Some(error)
@@ -479,12 +471,12 @@ test "plan verifier rejects a spilled AnyReg operand" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   let slot = plan.create_spill_slot(8, 8)
   plan.assign_value(value, spill_location(slot))
   plan.assign_operand(0, 0, spill_location(slot))
   let error = try {
-    verify_function_allocation(function, MachineEnv::new([], []), plan)
+    verify_function_allocation(function, MachineEnv([], []), plan)
     None
   } catch {
     error => Some(error)
@@ -512,7 +504,7 @@ test "plan verifier accepts a declared fixed-operand-only register" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(home))
   plan.assign_operand(0, 0, reg_location(fixed_only))
   plan.add_edit({
@@ -523,7 +515,7 @@ test "plan verifier accepts a declared fixed-operand-only register" {
   })
   verify_function_allocation(
     function,
-    MachineEnv::new([home], [edit_scratch])
+    MachineEnv([home], [edit_scratch])
     .with_operand_scratch_regs([])
     .with_fixed_operand_regs([fixed_only]),
     plan,
@@ -546,7 +538,7 @@ test "plan verifier rejects an unconstrained operand in a fixed-only register" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(home))
   plan.assign_operand(0, 0, reg_location(fixed_only))
   plan.add_edit({
@@ -558,7 +550,7 @@ test "plan verifier rejects an unconstrained operand in a fixed-only register" {
   let error = try {
     verify_function_allocation(
       function,
-      MachineEnv::new([home], [])
+      MachineEnv([home], [])
       .with_operand_scratch_regs([])
       .with_fixed_operand_regs([fixed_only]),
       plan,
@@ -639,9 +631,9 @@ test "plan verifier queries each block successor list once" {
     successor_queries,
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(register))
-  verify_function_allocation(function, MachineEnv::new([register], []), plan)
+  verify_function_allocation(function, MachineEnv([register], []), plan)
   inspect(successor_queries.val, content="4")
 }
 
@@ -696,7 +688,7 @@ test "any-location definitions materialize in their stable home" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   let slot = plan.create_spill_slot(8, 8)
   plan.assign_value(value, spill_location(slot))
   let segments : Array[AllocationSegment] = [
@@ -714,7 +706,7 @@ test "any-location definitions materialize in their stable home" {
   assign_segment_operands(
     { sink: plan, edits: plan.edits, },
     function,
-    MachineEnv::new([register], []),
+    MachineEnv([register], []),
     segments,
     [[0]],
   )
@@ -730,7 +722,7 @@ test "physical register index preserves classes and bounded fallback" {
   let int3 : PhysicalReg = { id: 3, class: Int, }
   let float3 : PhysicalReg = { id: 3, class: Float, }
   let dense_registers = [int3, float3]
-  let session = AllocationSession::new()
+  let session = AllocationSession()
   let dense = PhysicalRegisterIndex::for_session(session, dense_registers)
   let dense_int = dense.find(dense_registers, int3)
   let dense_float = dense.find(dense_registers, float3)
@@ -788,7 +780,7 @@ test "production register allocation index orders updates by range end" {
     },
   ]
   let allocations = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     [0, 1, 0, 0],
@@ -844,7 +836,7 @@ test "plan verifier applies same-position edits in plan order" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(r0))
   plan.add_edit({
     value,
@@ -865,7 +857,7 @@ test "plan verifier applies same-position edits in plan order" {
     position: Before(0),
   })
   plan.assign_operand(0, 0, reg_location(r0))
-  verify_function_allocation(function, MachineEnv::new([r0, r1, r2], []), plan)
+  verify_function_allocation(function, MachineEnv([r0, r1, r2], []), plan)
 }
 
 ///|
@@ -893,7 +885,7 @@ test "plan verifier processes a deep diamond join chain once per block" {
     block_count,
     _ => [],
   )
-  let plan = AllocationPlan::new(1)
+  let plan = AllocationPlan(1)
   plan.assign_value(value, reg_location(r0))
   for i in 0..<diamonds {
     let top = 3 * i
@@ -928,7 +920,7 @@ test "plan verifier processes a deep diamond join chain once per block" {
     successor_queries: Ref(0),
     block_visits: Ref(0),
   }
-  verify_function_allocation(function, MachineEnv::new(registers, []), plan)
+  verify_function_allocation(function, MachineEnv(registers, []), plan)
   inspect(function.block_visits.val, content="25")
   inspect(function.successor_queries.val, content="25")
 }
@@ -1010,12 +1002,12 @@ test "parallel phi arguments retain equivalent names in a shared home" {
       successor_queries: Ref(0),
       block_visits: Ref(0),
     }
-    let plan = AllocationPlan::new(3)
+    let plan = AllocationPlan(3)
     for v in [value, left, right] {
       plan.assign_value(v, reg_location(r0))
     }
     plan.assign_operand(0, 0, reg_location(r0))
-    verify_function_allocation(function, MachineEnv::new([r0], []), plan)
+    verify_function_allocation(function, MachineEnv([r0], []), plan)
   }
 }
 
@@ -1043,7 +1035,7 @@ test "parallel phi alias verification rejects different bits and overwritten ali
       successor_queries: Ref(0),
       block_visits: Ref(0),
     }
-    let plan = AllocationPlan::new(4)
+    let plan = AllocationPlan(4)
     for value in [source, left, right] {
       plan.assign_value(value, reg_location(r0))
     }
@@ -1053,7 +1045,7 @@ test "parallel phi alias verification rejects different bits and overwritten ali
       plan.assign_operand(1, 0, reg_location(r0))
     }
     let rejected = try {
-      verify_function_allocation(function, MachineEnv::new([r0, r1], []), plan)
+      verify_function_allocation(function, MachineEnv([r0, r1], []), plan)
       false
     } catch {
       _ => true
@@ -1077,7 +1069,7 @@ test "ordered segment identities retain a shallow allocation index" {
   })
   for reversed in [false, true] {
     let index = RegisterAllocationIndex::for_session(
-      AllocationSession::new(),
+      AllocationSession(),
       1,
       segments,
       Array::makei(count, id => id),

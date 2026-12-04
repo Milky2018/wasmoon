@@ -25,7 +25,7 @@ fn wide_branch_words(
   base : UInt32,
   target : Int32,
 ) -> Array[UInt32] raise AArch64EmitError {
-  let buffer = CodeBuffer::new(long_branches=true)
+  let buffer = CodeBuffer(long_branches=true)
   buffer.emit_word(base)
   buffer.emit_word(AARCH64_NOP) // the reserved slot
   while buffer.position() < target {
@@ -84,7 +84,7 @@ test "long branch: cbz inverts to cbnz" {
 
 ///|
 test "long branch: a backward target beyond imm19 also inverts" {
-  let buffer = CodeBuffer::new(long_branches=true)
+  let buffer = CodeBuffer(long_branches=true)
   let distance = 1 << 21
   while buffer.position() < distance {
     buffer.emit_word(AARCH64_NOP)
@@ -131,7 +131,7 @@ test "long branch: only the conditional forms invert" {
 /// Without the reserved slot nothing changes, which is what keeps ordinary
 /// functions the size they were.
 test "long branch: compact emission still overflows" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   buffer.emit_word(TEST_BEQ)
   let target = 1 << 21
   while buffer.position() < target {

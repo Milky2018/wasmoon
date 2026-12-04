@@ -17,7 +17,7 @@ test "core module import type checks use the complete name pair" {
   )
   let accepted = []
   for result in [@types.ValueType::I32, I64] {
-    let module_ = @types.Module::empty()
+    let module_ = @types.Module()
     module_.types.push(
       @types.func_types_to_subtypes([{ params: [], results: [result], }])[0],
     )
@@ -52,7 +52,7 @@ test "each actual core import is checked even when names repeat" {
       ),
     ),
   )
-  let module_ = @types.Module::empty()
+  let module_ = @types.Module()
   for
     ty in @types.func_types_to_subtypes([
       { params: [], results: [I32], },

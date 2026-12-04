@@ -1254,10 +1254,10 @@ fn instancetype_sig_of_typedef(
   visiting_global : Map[Int32, Int32],
 ) -> InstanceSig {
   match td {
-    InstanceTypeEmpty => InstanceSig::empty()
+    InstanceTypeEmpty => InstanceSig()
     InstanceType(decls) =>
       instancetype_sig_of_decls(decls, type_table, visiting_global)
-    _ => InstanceSig::empty()
+    _ => InstanceSig()
   }
 }
 
@@ -1268,17 +1268,17 @@ fn instancetype_sig_of_global_idx(
   visiting_global : Map[Int32, Int32],
 ) -> InstanceSig {
   if tyidx < 0 || tyidx >= type_table.length() {
-    return InstanceSig::empty()
+    return InstanceSig()
   }
   // Avoid infinite recursion on recursive instance types; wasm-tools accepts
   // such encodings, so we conservatively stop descending.
   if visiting_global.get(tyidx) is Some(_) {
-    return InstanceSig::empty()
+    return InstanceSig()
   }
   visiting_global.set(tyidx, 1)
   match type_table[tyidx] {
     Some(td) => instancetype_sig_of_typedef(td, type_table, visiting_global)
-    None => InstanceSig::empty()
+    None => InstanceSig()
   }
 }
 
@@ -1291,11 +1291,11 @@ fn instancetype_sig_of_local_idx(
   visiting_global : Map[Int32, Int32],
 ) -> InstanceSig {
   if tyidx < 0 {
-    return InstanceSig::empty()
+    return InstanceSig()
   }
   if tyidx < local_types.length() {
     if visiting_local.get(tyidx) is Some(_) {
-      return InstanceSig::empty()
+      return InstanceSig()
     }
     visiting_local.set(tyidx, 1)
     return instancetype_sig_of_typedef(

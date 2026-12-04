@@ -40,11 +40,11 @@ pub(all) struct CallBehavior {
   cancellation_safepoint : Bool
   returns_twice : Bool
 }
+pub fn CallBehavior::CallBehavior(MemoryEffect, Bool, Bool, Bool, Bool, returns_twice? : Bool) -> Self
 pub fn CallBehavior::conservative() -> Self
 pub fn CallBehavior::equal(Self, Self) -> Bool
 pub fn CallBehavior::hash(Self) -> Int32
 pub fn CallBehavior::hash_combine(Self, Hasher) -> Unit
-pub fn CallBehavior::new(MemoryEffect, Bool, Bool, Bool, Bool, returns_twice? : Bool) -> Self
 pub fn CallBehavior::not_equal(Self, Self) -> Bool
 pub fn CallBehavior::semantics(Self) -> OperationSemantics
 pub fn CallBehavior::to_repr(Self) -> @debug.Repr
@@ -76,10 +76,10 @@ pub fn Callee::to_repr(Self) -> @debug.Repr
 pub(all) struct CodeSymbol {
   name : String
 }
+pub fn CodeSymbol::CodeSymbol(String) -> Self
 pub fn CodeSymbol::equal(Self, Self) -> Bool
 pub fn CodeSymbol::hash(Self) -> Int32
 pub fn CodeSymbol::hash_combine(Self, Hasher) -> Unit
-pub fn CodeSymbol::new(String) -> Self
 pub fn CodeSymbol::not_equal(Self, Self) -> Bool
 pub fn CodeSymbol::to_repr(Self) -> @debug.Repr
 
@@ -98,10 +98,10 @@ pub fn ConversionMode::to_repr(Self) -> @debug.Repr
 pub(all) struct DataSymbol {
   name : String
 }
+pub fn DataSymbol::DataSymbol(String) -> Self
 pub fn DataSymbol::equal(Self, Self) -> Bool
 pub fn DataSymbol::hash(Self) -> Int32
 pub fn DataSymbol::hash_combine(Self, Hasher) -> Unit
-pub fn DataSymbol::new(String) -> Self
 pub fn DataSymbol::not_equal(Self, Self) -> Bool
 pub fn DataSymbol::to_repr(Self) -> @debug.Repr
 
@@ -121,10 +121,10 @@ pub(all) struct EnvironmentField {
   name : String
   value_type : ValueType
 }
+pub fn EnvironmentField::EnvironmentField(String, ValueType) -> Self
 pub fn EnvironmentField::equal(Self, Self) -> Bool
 pub fn EnvironmentField::hash(Self) -> Int32
 pub fn EnvironmentField::hash_combine(Self, Hasher) -> Unit
-pub fn EnvironmentField::new(String, ValueType) -> Self
 pub fn EnvironmentField::not_equal(Self, Self) -> Bool
 pub fn EnvironmentField::to_repr(Self) -> @debug.Repr
 
@@ -143,10 +143,10 @@ pub fn EnvironmentFieldStability::to_repr(Self) -> @debug.Repr
 pub(all) struct ExternalSymbol {
   name : String
 }
+pub fn ExternalSymbol::ExternalSymbol(String) -> Self
 pub fn ExternalSymbol::equal(Self, Self) -> Bool
 pub fn ExternalSymbol::hash(Self) -> Int32
 pub fn ExternalSymbol::hash_combine(Self, Hasher) -> Unit
-pub fn ExternalSymbol::new(String) -> Self
 pub fn ExternalSymbol::not_equal(Self, Self) -> Bool
 pub fn ExternalSymbol::to_repr(Self) -> @debug.Repr
 
@@ -210,11 +210,11 @@ pub(all) struct NativeCall {
   protocol : CallProtocol
   behavior : CallBehavior
 }
+pub fn NativeCall::NativeCall(Callee, Signature, CallProtocol, CallBehavior) -> Self
 pub fn NativeCall::copy(Self) -> Self
 pub fn NativeCall::equal(Self, Self) -> Bool
 pub fn NativeCall::hash(Self) -> Int32
 pub fn NativeCall::hash_combine(Self, Hasher) -> Unit
-pub fn NativeCall::new(Callee, Signature, CallProtocol, CallBehavior) -> Self
 pub fn NativeCall::not_equal(Self, Self) -> Bool
 pub fn NativeCall::to_repr(Self) -> @debug.Repr
 
@@ -252,10 +252,10 @@ pub(all) struct Signature {
   params : Array[ValueType]
   results : Array[ValueType]
 }
+pub fn Signature::Signature(Array[ValueType], Array[ValueType]) -> Self
 pub fn Signature::equal(Self, Self) -> Bool
 pub fn Signature::hash(Self) -> Int32
 pub fn Signature::hash_combine(Self, Hasher) -> Unit
-pub fn Signature::new(Array[ValueType], Array[ValueType]) -> Self
 pub fn Signature::not_equal(Self, Self) -> Bool
 pub fn Signature::to_repr(Self) -> @debug.Repr
 
@@ -278,11 +278,11 @@ pub(all) struct SourceLocation {
   byte_offset : Int64?
   inline_origin : InlineOrigin?
 }
+pub fn SourceLocation::SourceLocation(String, Int32, Int32, byte_offset? : Int64?, inline_origin? : InlineOrigin?) -> Self
 pub fn SourceLocation::equal(Self, Self) -> Bool
 pub fn SourceLocation::hash(Self) -> Int32
 pub fn SourceLocation::hash_combine(Self, Hasher) -> Unit
 pub fn SourceLocation::is_valid(Self) -> Bool
-pub fn SourceLocation::new(String, Int32, Int32, byte_offset? : Int64?, inline_origin? : InlineOrigin?) -> Self
 pub fn SourceLocation::not_equal(Self, Self) -> Bool
 pub fn SourceLocation::to_repr(Self) -> @debug.Repr
 
@@ -291,8 +291,8 @@ pub(all) struct StackMapMetadata {
   id : Int32
   argument_root_count : Int32
 }
+pub fn StackMapMetadata::StackMapMetadata(Int32, argument_root_count~ : Int32) -> Self
 pub fn StackMapMetadata::equal(Self, Self) -> Bool
-pub fn StackMapMetadata::new(Int32, argument_root_count~ : Int32) -> Self
 pub fn StackMapMetadata::not_equal(Self, Self) -> Bool
 pub fn StackMapMetadata::to_repr(Self) -> @debug.Repr
 

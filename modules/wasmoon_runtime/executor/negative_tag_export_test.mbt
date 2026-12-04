@@ -118,7 +118,7 @@ async test "async instantiation rejects negative tag exports before Store mutati
 
 ///|
 test "validated imported and defined tag exports remain linkable snapshots" {
-  let module_ = @types.Module::empty()
+  let module_ = @types.Module()
   module_.types.push(@types.SubType::func([I32], []))
   module_.type_rec_groups.push(0)
   module_.imports.push({ mod_name: "host", name: "tag", desc: Tag(0), })

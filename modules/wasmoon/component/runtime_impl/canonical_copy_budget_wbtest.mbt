@@ -17,7 +17,7 @@ test "canonical payload budget is shared across nested list elements" {
       false,
       Utf8,
       ResourceTable(),
-      budget=CanonicalCopyBudget::new(limit=256L),
+      budget=CanonicalCopyBudget(limit=256L),
     )
     |> ignore
     "missing error"
@@ -28,7 +28,7 @@ test "canonical payload budget is shared across nested list elements" {
     error.contains("fuel allocated for hostcalls has been exhausted"),
     content="true",
   )
-  let budget = CanonicalCopyBudget::new(limit=320L)
+  let budget = CanonicalCopyBudget(limit=320L)
   let value = lift_component_value_from_flat(
     TypeIdx(1),
     [I32(0), I32(2)],
@@ -58,7 +58,7 @@ test "canonical budget cannot replace a guest memory bounds error" {
       false,
       Utf8,
       ResourceTable(),
-      budget=CanonicalCopyBudget::new(limit=0L),
+      budget=CanonicalCopyBudget(limit=0L),
     )
     |> ignore
     "missing error"

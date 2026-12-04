@@ -246,7 +246,7 @@ pub fn platform_result_registers(
       fp_index += 1
       current
     }
-    registers.push(PhysicalReg::new(index, class))
+    registers.push(PhysicalReg(index, class))
   }
   registers
 }

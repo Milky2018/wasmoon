@@ -56,7 +56,7 @@ extern "c" fn executable_mapping_count() -> Int32 = "wasmoon_jit_exec_mapping_co
 
 ///|
 fn installer_for_tests() -> JitCodeInstaller {
-  JitCodeInstaller::new(fn(target) {
+  JitCodeInstaller(fn(target) {
     match target {
       External(symbol) if symbol.name == "wasm.runtime.host_log" =>
         Some(0x0000000100000000L)
@@ -115,7 +115,7 @@ test "artifact installer rolls every failed phase back before publication" {
 test "artifact installer reports real resolution and registration failures" {
   let artifact = loader_artifact()
   let compatibility = loader_compatibility(artifact)
-  let unresolved = JitCodeInstaller::new(fn(_) { None })
+  let unresolved = JitCodeInstaller(fn(_) { None })
   let resolution_error = try
     unresolved.install(verify_artifact(artifact, compatibility))
   catch {
@@ -265,7 +265,7 @@ test "executable quota admits before staging and preserves published code on den
   let artifact = loader_artifact()
   let loaded = verify_artifact(artifact, loader_compatibility(artifact))
   fn installer(quota : @jit_ffi.Quota) -> JitCodeInstaller {
-    JitCodeInstaller::new(
+    JitCodeInstaller(
       fn(target) {
         match target {
           External(symbol) if symbol.name == "wasm.runtime.host_log" =>
@@ -276,13 +276,13 @@ test "executable quota admits before staging and preserves published code on den
       code_quota=Some(quota),
     )
   }
-  let probe = @jit_ffi.Quota::new(100000L)
+  let probe = @jit_ffi.Quota(100000L)
   let measured = installer(probe).install(loaded)
   let units = probe.used()
   assert_true(units > 0L)
   measured.release()
   assert_eq(probe.used(), 0L)
-  let insufficient = @jit_ffi.Quota::new(units - 1L)
+  let insufficient = @jit_ffi.Quota(units - 1L)
   let mappings = executable_mapping_count()
   try installer(insufficient).install(loaded) catch {
     CodeQuotaExceeded => ()
@@ -292,7 +292,7 @@ test "executable quota admits before staging and preserves published code on den
   }
   assert_eq(insufficient.used(), 0L)
   assert_eq(executable_mapping_count(), mappings)
-  let exact = @jit_ffi.Quota::new(units)
+  let exact = @jit_ffi.Quota(units)
   let owner = installer(exact)
   let published = owner.install(loaded)
   let entry = published.functions()[0].entry_address()
@@ -323,13 +323,13 @@ test "artifact functions share one compact mapping and retain logical code quota
     identity: {
       ..first.identity,
       function_index: 2,
-      symbol: @native.CodeSymbol::new("wasm.function.2"),
+      symbol: CodeSymbol("wasm.function.2"),
     },
   }
   let artifact = { ..original, functions: [first, second], }
   let loaded = verify_artifact(artifact, loader_compatibility(artifact))
-  let quota = @jit_ffi.Quota::new(40L)
-  let owner = JitCodeInstaller::new(
+  let quota = @jit_ffi.Quota(40L)
+  let owner = JitCodeInstaller(
     fn(_) { Some(0x0000000100000000L) },
     code_quota=Some(quota),
   )

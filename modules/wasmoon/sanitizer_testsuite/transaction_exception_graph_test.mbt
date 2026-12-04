@@ -103,7 +103,7 @@ fn check_transaction_exception_graph(
       },
       func_type={ params: [], results: [], },
     )
-    let transaction = @runtime.InstantiationTransaction::new()
+    let transaction = @runtime.InstantiationTransaction()
     linker.register_rollback(transaction.registrar())
     let failing = @wat.parse(
       "(module (import \"host\" \"park\" (func $park)) (func $start call $park unreachable) (start $start))",

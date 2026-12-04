@@ -7,7 +7,7 @@ pub(all) struct StackMapMetadata {
 }
 
 ///|
-pub fn StackMapMetadata::new(
+pub fn StackMapMetadata::StackMapMetadata(
   id : Int32,
   argument_root_count~ : Int32,
 ) -> StackMapMetadata {

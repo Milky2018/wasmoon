@@ -6,7 +6,7 @@ struct Quota {
 }
 
 ///|
-pub fn Quota::new(limit : Int64) -> Quota {
+pub fn Quota::Quota(limit : Int64) -> Quota {
   { limit, charged: 0L, }
 }
 
@@ -70,7 +70,7 @@ struct CleanupOwner {
 }
 
 ///|
-pub fn CleanupOwner::new(action : () -> Unit) -> CleanupOwner {
+pub fn CleanupOwner::CleanupOwner(action : () -> Unit) -> CleanupOwner {
   { action: Some(action), }
 }
 

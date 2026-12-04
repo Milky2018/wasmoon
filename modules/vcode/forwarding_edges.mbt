@@ -9,7 +9,7 @@ pub fn[Inst] resolve_edge_moves(
   fp_scratch : PhysicalReg,
 ) -> ResolvedMovePlan raise MoveResolveError {
   if allocation.edge_edits_at(block, successor_index).is_empty() {
-    return ResolvedMovePlan::empty()
+    return ResolvedMovePlan()
   }
   plan_parallel_moves(
     allocation_edge_moves(function, allocation, block, successor_index),

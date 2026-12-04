@@ -359,7 +359,7 @@ test "Linker rollback preserves escaped typed objects when root discovery fails"
       Null,
     )
     linker.add_global("host", "escaped", global)
-    let transaction = @runtime.InstantiationTransaction::new()
+    let transaction = @runtime.InstantiationTransaction()
     linker.register_rollback(transaction.registrar())
     let child = store.alloc_struct(0, [Null, I32(42)])
     let escaped = store.alloc_struct(0, [StructRef(child), I32(7)])
@@ -378,7 +378,7 @@ test "Linker rollback preserves escaped typed objects when root discovery fails"
     // Failed discovery must defer reclamation, not treat its partial graph as
     // complete. Successful discovery must still reclaim provisional garbage.
     assert_eq(store.is_gc_valid(unused), deny)
-    let retry = @runtime.InstantiationTransaction::new()
+    let retry = @runtime.InstantiationTransaction()
     linker.register_rollback(retry.registrar())
     let next_unused = store.alloc_struct(0, [Null, I32(1)])
     retry.rollback()

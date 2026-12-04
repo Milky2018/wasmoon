@@ -6,7 +6,7 @@ test "pointer-base inference follows dependencies against block storage order" {
     .get_function()
     .declare_global_value(
       @milkir.GlobalValueData::context_field(
-        @milkir.ContextField::new("test", 0, [0], Ptr),
+        ContextField("test", 0, [0], Ptr),
         Stable,
         Heap(0),
       ),

@@ -81,11 +81,11 @@ fn emit_array_data(
   heap : @lowering.Value,
 ) -> @lowering.Value {
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(GcArrayDataHeap)),
-      @native_types.Signature::new([Ptr64, GcRef64, I32], [Ptr64]),
+      Signature([Ptr64, GcRef64, I32], [Ptr64]),
       Platform,
-      @native_types.CallBehavior::new(Read, false, false, false, false),
+      CallBehavior(Read, false, false, false, false),
     ),
     [heap, context.operands()[0], i32_immediate(context, 0)],
     [Ptr64],

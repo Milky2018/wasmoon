@@ -1023,7 +1023,7 @@ fn assert_start_trap_preserves_escaped_gc_ref(
     ),
   )
   let linker = @runtime.Linker::with_store(store)
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   try @executor.instantiate_module_with_imports(store, module_, imports) catch {
     _ => ()
@@ -1072,7 +1072,7 @@ fn assert_start_trap_preserves_table_escaped_gc_ref(
     ),
   )
   let linker = @runtime.Linker::with_store(store)
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   try @executor.instantiate_module_with_imports(store, module_, imports) catch {
     _ => ()

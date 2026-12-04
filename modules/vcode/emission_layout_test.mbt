@@ -1,6 +1,6 @@
 ///|
 test "emission moves a returning helper diamond without changing allocation order" {
-  let b : @vcode.Builder[TestInst] = @vcode.Builder::new("helper_diamond", [])
+  let b : @vcode.Builder[TestInst] = Builder("helper_diamond", [])
   let entry = b.entry_block()
   let slow = b.create_block([])
   let fast = b.create_block([])
@@ -9,7 +9,7 @@ test "emission moves a returning helper diamond without changing allocation orde
     entry,
     Jump,
     [],
-    [@vcode.Edge::new(fast, []), @vcode.Edge::new(slow, [])],
+    [Edge(fast, []), Edge(slow, [])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -19,7 +19,7 @@ test "emission moves a returning helper diamond without changing allocation orde
     Call,
     [],
     [],
-    [@vcode.PhysicalReg::new(0, Int)],
+    [PhysicalReg(0, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   |> ignore
@@ -27,7 +27,7 @@ test "emission moves a returning helper diamond without changing allocation orde
     slow,
     Jump,
     [],
-    [@vcode.Edge::new(join, [])],
+    [Edge(join, [])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -36,7 +36,7 @@ test "emission moves a returning helper diamond without changing allocation orde
     fast,
     Jump,
     [],
-    [@vcode.Edge::new(join, [])],
+    [Edge(join, [])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -59,7 +59,7 @@ test "emission moves a returning helper diamond without changing allocation orde
 ///|
 test "emission groups a split call-free loop while retaining allocation order" {
   for calls in [false, true] {
-    let b : @vcode.Builder[TestInst] = @vcode.Builder::new("split_loop", [])
+    let b : @vcode.Builder[TestInst] = Builder("split_loop", [])
     let entry = b.entry_block()
     let header = b.create_block([])
     let exit = b.create_block([])
@@ -69,7 +69,7 @@ test "emission groups a split call-free loop while retaining allocation order" {
       entry,
       Jump,
       [],
-      [@vcode.Edge::new(header, [])],
+      [Edge(header, [])],
       [],
       @vcode.InstructionMetadata::empty(),
     )
@@ -78,7 +78,7 @@ test "emission groups a split call-free loop while retaining allocation order" {
       header,
       Jump,
       [],
-      [@vcode.Edge::new(body, []), @vcode.Edge::new(exit, [])],
+      [Edge(body, []), Edge(exit, [])],
       [],
       @vcode.InstructionMetadata::empty(),
     )
@@ -89,7 +89,7 @@ test "emission groups a split call-free loop while retaining allocation order" {
         Call,
         [],
         [],
-        [@vcode.PhysicalReg::new(0, Int)],
+        [PhysicalReg(0, Int)],
         @vcode.InstructionMetadata::empty(),
       )
       |> ignore
@@ -98,7 +98,7 @@ test "emission groups a split call-free loop while retaining allocation order" {
       body,
       Jump,
       [],
-      [@vcode.Edge::new(latch, [])],
+      [Edge(latch, [])],
       [],
       @vcode.InstructionMetadata::empty(),
     )
@@ -107,7 +107,7 @@ test "emission groups a split call-free loop while retaining allocation order" {
       latch,
       Jump,
       [],
-      [@vcode.Edge::new(header, [])],
+      [Edge(header, [])],
       [],
       @vcode.InstructionMetadata::empty(),
     )

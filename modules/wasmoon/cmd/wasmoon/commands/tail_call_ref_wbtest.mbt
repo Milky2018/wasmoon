@@ -20,10 +20,7 @@ test "mixed stack reference tail calls cross compile on both native targets" {
     @validator.validate_module(module_)
     for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
       let shape = @wasmoon_jit.context_shape(module_)
-      let compiler = @wasmoon_jit.NativeCompiler::new(
-        target,
-        context_shape=shape,
-      )
+      let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
       let context = @wasm_frontend.translation_context_from_module(
         module_,
         @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),

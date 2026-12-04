@@ -148,10 +148,10 @@ pub struct ContextField {
   parameters : FixedArray[Int32]
   ty : Type
 }
+pub fn ContextField::ContextField(String, Int32, FixedArray[Int32], Type) -> Self
 pub fn ContextField::equal(Self, Self) -> Bool
 pub fn ContextField::hash(Self) -> Int32
 pub fn ContextField::hash_combine(Self, Hasher) -> Unit
-pub fn ContextField::new(String, Int32, FixedArray[Int32], Type) -> Self
 pub fn ContextField::not_equal(Self, Self) -> Bool
 pub fn ContextField::to_repr(Self) -> @debug.Repr
 pub impl Eq for ContextField
@@ -314,6 +314,7 @@ pub struct Function {
   mut next_global_value_id : Int32
   // private fields
 }
+pub fn Function::Function(String) -> Self
 pub fn Function::add_param(Self, Type) -> Value
 pub fn Function::add_result(Self, Type) -> Unit
 pub fn Function::append_block_param(Self, Block, Type) -> Value
@@ -327,7 +328,6 @@ pub fn Function::global_value_data(Self, GlobalValue) -> GlobalValueData?
 pub fn Function::instruction_by_id(Self, Int32) -> Inst?
 pub fn Function::new_block(Self, Array[Value]) -> Block
 pub fn Function::new_block0(Self) -> Block
-pub fn Function::new_empty(String) -> Self
 pub fn Function::new_inst(Self, Opcode, Array[Value], Array[Value]) -> Inst
 pub fn Function::new_value(Self, Type) -> Value
 pub fn Function::param(Self, Int32) -> Value?

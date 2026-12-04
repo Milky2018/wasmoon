@@ -92,7 +92,7 @@ fn check_parked_exception_rollback(
       },
       func_type={ params: [], results: [], },
     )
-    let transaction = @runtime.InstantiationTransaction::new()
+    let transaction = @runtime.InstantiationTransaction()
     linker.register_rollback(transaction.registrar())
     let failing = @wat.parse(
       "(module (import \"host\" \"park\" (func $park)) (func $start call $park unreachable) (start $start))",
@@ -185,7 +185,7 @@ test "reentrant rollback retains exception snapshots held by active native calls
   defer store.close()
   let tag = store.alloc_tag({ params: [], results: [], })
   let exception = store.alloc_exn(tag, [])
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   let linker = @runtime.Linker::with_store(store)
   defer linker.close()
   linker.add_host_func(

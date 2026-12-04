@@ -25,10 +25,10 @@ struct CompilationSession {
 }
 
 ///|
-pub fn CompilationSession::new() -> CompilationSession {
+pub fn CompilationSession::CompilationSession() -> CompilationSession {
   {
-    allocation: @vcode_regalloc.AllocationSession::new(),
-    allocation_environment: @vcode_regalloc.VCodeAllocationEnvironment::new(
+    allocation: AllocationSession(),
+    allocation_environment: @vcode_regalloc.VCodeAllocationEnvironment(
       allocatable_physical_regs(),
       spill_scratch_regs(),
     ).with_fixed_operand_regs(fixed_operand_only_regs()),
@@ -84,7 +84,7 @@ pub fn compile_selected(
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
-  CompilationSession::new().compile_selected_function(
+  CompilationSession().compile_selected_function(
     selected.constructed.function,
     on_event~,
     verify_allocation~,
@@ -122,7 +122,7 @@ pub fn diagnose_selected(
   selected : SelectedFunction,
 ) -> CompilationDiagnostics raise X64CompileError {
   let renderings : Ref[(String, String)] = { val: ("", ""), }
-  let (object, _) = CompilationSession::new().compile_selected(
+  let (object, _) = CompilationSession().compile_selected(
     selected,
     on_diagnostics=Some(fn(target_vcode, allocated_vcode) {
       renderings.val = (target_vcode, allocated_vcode)
@@ -141,7 +141,7 @@ pub fn compile(
   verify_vcode(function) catch {
     error => raise TargetValidationFailed(cause=error)
   }
-  CompilationSession::new().compile_selected_function(
+  CompilationSession().compile_selected_function(
     function,
     on_event~,
     verify_allocation~,

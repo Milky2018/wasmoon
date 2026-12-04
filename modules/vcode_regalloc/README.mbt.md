@@ -59,7 +59,7 @@ The instruction payload stays opaque to the allocator. In this small example
 ```moonbit check
 ///|
 test "allocate Target VCode" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("copy", [I64])
+  let builder : @vcode.Builder[Unit] = Builder("copy", [I64])
   let entry = builder.entry_block()
   let source = builder.parameter(0)
   let (_, result) = builder.append_body(
@@ -82,10 +82,7 @@ test "allocate Target VCode" {
   let function = builder.finish()
   let allocation = @vcode_regalloc.allocate_vcode(
     function,
-    @vcode_regalloc.VCodeAllocationEnvironment::new(
-      [@vcode.PhysicalReg::new(0, Int)],
-      [@vcode.PhysicalReg::new(1, Int)],
-    ),
+    VCodeAllocationEnvironment([PhysicalReg(0, Int)], [PhysicalReg(1, Int)]),
   )
   inspect(allocation.source_instruction_count(), content="2")
 }

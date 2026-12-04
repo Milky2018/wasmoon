@@ -935,11 +935,7 @@ fn run_component_script_impl(
     }
   }
   let result = ScriptResult::ScriptResult()
-  let runtime = ComponentScriptRuntime::new(
-    use_jit,
-    formbt~,
-    component_implements~,
-  )
+  let runtime = ComponentScriptRuntime(use_jit, formbt~, component_implements~)
   defer runtime.close()
   let components = runtime.definitions
   let instances = runtime.instances

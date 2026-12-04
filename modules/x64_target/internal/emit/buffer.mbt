@@ -5,7 +5,7 @@ struct CodeBuffer {
 }
 
 ///|
-pub fn CodeBuffer::new(code : Array[Byte]) -> CodeBuffer {
+pub fn CodeBuffer::CodeBuffer(code : Array[Byte]) -> CodeBuffer {
   { code, }
 }
 

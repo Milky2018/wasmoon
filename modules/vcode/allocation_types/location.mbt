@@ -53,7 +53,7 @@ pub fn AllocationLocation::register(self : AllocationLocation) -> PhysicalReg? {
 pub fn AllocationLocation::register_unchecked(
   self : AllocationLocation,
 ) -> PhysicalReg {
-  PhysicalReg::new(
+  PhysicalReg(
     (self.encoded >> 3).to_int(),
     reg_class_from_code((self.encoded & 7L).to_int()),
   )

@@ -27,7 +27,7 @@ pub struct DirectLoweringState[Inst, Failure] {
 }
 
 ///|
-pub fn[Inst, Failure] DirectLoweringState::new(
+pub fn[Inst, Failure] DirectLoweringState::DirectLoweringState(
   builder : CheckedBuilder[Inst],
   context : LoweringContext,
   protocol : @native.CallProtocol,
@@ -294,7 +294,7 @@ pub fn[Inst, Failure] DirectLoweringState::edge(
       values.push(value)
     }
   }
-  Edge::new(self.block(target), values)
+  Edge(self.block(target), values)
 }
 
 ///|
@@ -323,8 +323,5 @@ pub fn[Inst, Failure] DirectLoweringState::terminator_metadata(
   source : @native.SourceLocation?,
   live_gc_roots : Array[Int32],
 ) -> InstructionMetadata {
-  InstructionMetadata::new(
-    source?,
-    live_gc_roots=self.target_values(live_gc_roots),
-  )
+  InstructionMetadata(source?, live_gc_roots=self.target_values(live_gc_roots))
 }

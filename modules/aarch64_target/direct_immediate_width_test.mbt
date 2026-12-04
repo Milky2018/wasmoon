@@ -20,7 +20,7 @@ test "aarch64 integer immediates wrap at their operand width" {
       Internal,
       [Ptr64, I32],
       [I32],
-      @aarch64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let builder = @lowering.DirectBuilder::new([Ptr64, I32], session.sink())
     let result = builder.emit_with_metadata(

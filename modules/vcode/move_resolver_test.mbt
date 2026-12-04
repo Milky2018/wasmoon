@@ -3,8 +3,8 @@ test "parallel move planner accepts empty inputs with concrete scratch roles" {
   debug_inspect(
     @vcode.plan_parallel_moves(
       [],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
     ),
     content="{ steps: [], requires_emergency: false }",
   )
@@ -12,22 +12,22 @@ test "parallel move planner accepts empty inputs with concrete scratch roles" {
 
 ///|
 test "parallel move resolver preserves cycles and stack transfers" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let int16 = @vcode.PhysicalReg::new(16, Int)
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new("move_slots", [])
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let int16 = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let function : @vcode.Builder[TestInst] = Builder("move_slots", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   let stack0 = allocation.create_stack_slot(I64, 8, 8)
   let stack1 = allocation.create_stack_slot(I64, 8, 8)
   debug_inspect(
     @vcode.plan_parallel_moves(
       [
-        @vcode.ParallelMove::new(I64, Register(int0), Register(int1)),
-        @vcode.ParallelMove::new(I64, Register(int1), Register(int0)),
-        @vcode.ParallelMove::new(I64, Stack(stack0), Stack(stack1)),
+        ParallelMove(I64, Register(int0), Register(int1)),
+        ParallelMove(I64, Register(int1), Register(int0)),
+        ParallelMove(I64, Stack(stack0), Stack(stack1)),
       ],
       int16,
-      @vcode.PhysicalReg::new(16, FpVector),
+      PhysicalReg(16, FpVector),
     ),
     content=(
       #|{
@@ -46,16 +46,16 @@ test "parallel move resolver preserves cycles and stack transfers" {
 
 ///|
 test "parallel move resolver shares the physical FP and SIMD bank" {
-  let fp0 = @vcode.PhysicalReg::new(0, FpVector)
-  let fp1 = @vcode.PhysicalReg::new(1, FpVector)
-  let fp16 = @vcode.PhysicalReg::new(16, FpVector)
+  let fp0 = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let fp1 = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
+  let fp16 = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
   debug_inspect(
     @vcode.plan_parallel_moves(
       [
-        @vcode.ParallelMove::new(F32, Register(fp0), Register(fp1)),
-        @vcode.ParallelMove::new(V128, Register(fp1), Register(fp0)),
+        ParallelMove(F32, Register(fp0), Register(fp1)),
+        ParallelMove(V128, Register(fp1), Register(fp0)),
       ],
-      @vcode.PhysicalReg::new(16, Int),
+      PhysicalReg(16, Int),
       fp16,
     ),
     content=(
@@ -73,20 +73,20 @@ test "parallel move resolver shares the physical FP and SIMD bank" {
 
 ///|
 test "parallel move resolver never reuses a final destination as scratch" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let int2 = @vcode.PhysicalReg::new(2, Int)
-  let int16 = @vcode.PhysicalReg::new(16, Int)
-  let int17 = @vcode.PhysicalReg::new(17, Int)
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let int2 = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let int16 = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let int17 = @vcode.PhysicalReg::PhysicalReg(17, Int)
   debug_inspect(
     @vcode.plan_parallel_moves(
       [
-        @vcode.ParallelMove::new(I64, Register(int0), Register(int1)),
-        @vcode.ParallelMove::new(I64, Register(int1), Register(int0)),
-        @vcode.ParallelMove::new(I64, Register(int2), Register(int16)),
+        ParallelMove(I64, Register(int0), Register(int1)),
+        ParallelMove(I64, Register(int1), Register(int0)),
+        ParallelMove(I64, Register(int2), Register(int16)),
       ],
       int17,
-      @vcode.PhysicalReg::new(16, FpVector),
+      PhysicalReg(16, FpVector),
     ),
     content=(
       #|{
@@ -105,15 +105,15 @@ test "parallel move resolver never reuses a final destination as scratch" {
 ///|
 test "parallel move planner rejects scratch registers used by transfers" {
   for class in [@vcode.RegClass::Int, FpVector] {
-    let scratch = @vcode.PhysicalReg::new(16, class)
-    let other = @vcode.PhysicalReg::new(0, class)
+    let scratch = @vcode.PhysicalReg::PhysicalReg(16, class)
+    let other = @vcode.PhysicalReg::PhysicalReg(0, class)
     let ty : @vcode.ValueType = if class == Int { I64 } else { F64 }
     for (from, to) in [(scratch, other), (other, scratch)] {
       try
         @vcode.plan_parallel_moves(
-          [@vcode.ParallelMove::new(ty, Register(from), Register(to))],
-          @vcode.PhysicalReg::new(16, Int),
-          @vcode.PhysicalReg::new(16, FpVector),
+          [ParallelMove(ty, Register(from), Register(to))],
+          PhysicalReg(16, Int),
+          PhysicalReg(16, FpVector),
         )
         |> ignore
       catch {
@@ -128,13 +128,10 @@ test "parallel move planner rejects scratch registers used by transfers" {
 
 ///|
 test "call transfer planner snapshots stack arguments before register cycles" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let int16 = @vcode.PhysicalReg::new(16, Int)
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "call_transfer_slots",
-    [],
-  )
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let int16 = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let function : @vcode.Builder[TestInst] = Builder("call_transfer_slots", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   let stack0 = allocation.create_stack_slot(I64, 8, 8)
   debug_inspect(
@@ -149,9 +146,9 @@ test "call transfer planner snapshots stack arguments before register cycles" {
       0,
       16,
       [int16],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [],
     ),
     content=(
@@ -175,12 +172,9 @@ test "call transfer planner snapshots stack arguments before register cycles" {
 
 ///|
 test "call transfer planner protects safepoint root homes" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "protected_call",
-    [],
-  )
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let function : @vcode.Builder[TestInst] = Builder("protected_call", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   try
     @vcode.plan_resolved_call_transfers(
@@ -188,10 +182,10 @@ test "call transfer planner protects safepoint root homes" {
       [@vcode.CallTransfer::to_register(I64, Register(int1), int0)],
       0,
       0,
-      [@vcode.PhysicalReg::new(16, Int)],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, Int)],
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [Register(int0)],
     )
   catch {
@@ -207,12 +201,9 @@ test "call transfer planner protects safepoint root homes" {
 
 ///|
 test "call transfer planner rejects overlapping outgoing slots" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "overlapping_call",
-    [],
-  )
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let function : @vcode.Builder[TestInst] = Builder("overlapping_call", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   try
     @vcode.plan_resolved_call_transfers(
@@ -223,10 +214,10 @@ test "call transfer planner rejects overlapping outgoing slots" {
       ],
       0,
       16,
-      [@vcode.PhysicalReg::new(16, Int)],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, Int)],
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [],
     )
   catch {
@@ -242,13 +233,13 @@ test "call transfer planner rejects overlapping outgoing slots" {
 
 ///|
 test "call transfer planner covers duplicate sources mixed banks and call metadata" {
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let callee = @vcode.PhysicalReg::new(2, Int)
-  let result_area = @vcode.PhysicalReg::new(3, Int)
-  let fp0 = @vcode.PhysicalReg::new(0, FpVector)
-  let fp1 = @vcode.PhysicalReg::new(1, FpVector)
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new("mixed_call", [])
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let callee = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let result_area = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let fp0 = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let fp1 = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
+  let function : @vcode.Builder[TestInst] = Builder("mixed_call", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   let float_slot = allocation.create_stack_slot(F64, 8, 8)
   debug_inspect(
@@ -263,10 +254,10 @@ test "call transfer planner covers duplicate sources mixed banks and call metada
       ],
       0,
       32,
-      [@vcode.PhysicalReg::new(16, Int)],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, Int)],
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [],
     ),
     content=(
@@ -290,15 +281,9 @@ test "call transfer planner covers duplicate sources mixed banks and call metada
 
 ///|
 test "call transfer planner validates source stack ownership type and layout" {
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "source_contract",
-    [],
-  )
+  let function : @vcode.Builder[TestInst] = Builder("source_contract", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
-  let foreign_function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "foreign",
-    [],
-  )
+  let foreign_function : @vcode.Builder[TestInst] = Builder("foreign", [])
   let foreign_allocation = @vcode.Allocation::for_function(
     foreign_function.finish(),
   )
@@ -318,15 +303,15 @@ test "call transfer planner validates source stack ownership type and layout" {
           @vcode.CallTransfer::to_register(
             I64,
             Stack(source),
-            @vcode.PhysicalReg::new(0, Int),
+            PhysicalReg(0, Int),
           ),
         ],
         0,
         0,
-        [@vcode.PhysicalReg::new(16, Int)],
-        [@vcode.PhysicalReg::new(16, FpVector)],
-        @vcode.PhysicalReg::new(16, Int),
-        @vcode.PhysicalReg::new(16, FpVector),
+        [PhysicalReg(16, Int)],
+        [PhysicalReg(16, FpVector)],
+        PhysicalReg(16, Int),
+        PhysicalReg(16, FpVector),
         [],
       )
       |> ignore
@@ -340,27 +325,18 @@ test "call transfer planner validates source stack ownership type and layout" {
 
 ///|
 test "call transfer planner enforces the outgoing stack interval" {
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "outgoing_range",
-    [],
-  )
+  let function : @vcode.Builder[TestInst] = Builder("outgoing_range", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   try
     @vcode.plan_resolved_call_transfers(
       allocation,
-      [
-        @vcode.CallTransfer::to_stack(
-          I64,
-          Register(@vcode.PhysicalReg::new(0, Int)),
-          8,
-        ),
-      ],
+      [@vcode.CallTransfer::to_stack(I64, Register(PhysicalReg(0, Int)), 8)],
       0,
       8,
-      [@vcode.PhysicalReg::new(16, Int)],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, Int)],
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [],
     )
   catch {
@@ -376,15 +352,12 @@ test "call transfer planner enforces the outgoing stack interval" {
 
 ///|
 test "call transfer planner does not destroy protected or pending scratch sources" {
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "scratch_contract",
-    [],
-  )
+  let function : @vcode.Builder[TestInst] = Builder("scratch_contract", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
   let source_slot = allocation.create_stack_slot(I64, 8, 8)
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let int2 = @vcode.PhysicalReg::new(2, Int)
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let int2 = @vcode.PhysicalReg::PhysicalReg(2, Int)
   debug_inspect(
     @vcode.plan_resolved_call_transfers(
       allocation,
@@ -395,9 +368,9 @@ test "call transfer planner does not destroy protected or pending scratch source
       0,
       16,
       [int0, int1, int2],
-      [@vcode.PhysicalReg::new(16, FpVector)],
-      @vcode.PhysicalReg::new(16, Int),
-      @vcode.PhysicalReg::new(16, FpVector),
+      [PhysicalReg(16, FpVector)],
+      PhysicalReg(16, Int),
+      PhysicalReg(16, FpVector),
       [Register(int1)],
     ),
     content=(
@@ -414,16 +387,13 @@ test "call transfer planner does not destroy protected or pending scratch source
 
 ///|
 test "call transfer planner rejects invalid class destination and scratch contracts" {
-  let function : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "invalid_contracts",
-    [],
-  )
+  let function : @vcode.Builder[TestInst] = Builder("invalid_contracts", [])
   let allocation = @vcode.Allocation::for_function(function.finish())
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let fp0 = @vcode.PhysicalReg::new(0, FpVector)
-  let int16 = @vcode.PhysicalReg::new(16, Int)
-  let fp16 = @vcode.PhysicalReg::new(16, FpVector)
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let fp0 = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let int16 = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let fp16 = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
   let source_slot = allocation.create_stack_slot(I64, 8, 8)
   let cases : Array[
     (Array[@vcode.CallTransfer], Int32, Array[@vcode.PhysicalReg], String),

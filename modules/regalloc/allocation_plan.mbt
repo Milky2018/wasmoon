@@ -31,7 +31,10 @@ pub struct SpillSlotSpec {
 }
 
 ///|
-pub fn SpillSlotSpec::new(size : Int32, alignment : Int32) -> SpillSlotSpec {
+pub fn SpillSlotSpec::SpillSlotSpec(
+  size : Int32,
+  alignment : Int32,
+) -> SpillSlotSpec {
   { size, alignment, }
 }
 
@@ -59,7 +62,7 @@ pub impl Show for AllocationPlan with fn output(self, logger) {
 }
 
 ///|
-fn AllocationPlan::new(value_count : Int32) -> AllocationPlan {
+fn AllocationPlan::AllocationPlan(value_count : Int32) -> AllocationPlan {
   {
     value_locations: Array::make(value_count, None),
     operand_locations: [],

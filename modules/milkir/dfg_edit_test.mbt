@@ -1,6 +1,6 @@
 ///|
 test "public layout edits preserve instruction identity and definitions" {
-  let func = @milkir.Function::new_empty("relocate")
+  let func = @milkir.Function("relocate")
   func.add_result(I32)
   let entry = func.new_block0()
   let exit = func.new_block0()
@@ -27,7 +27,7 @@ test "public layout edits preserve instruction identity and definitions" {
 
 ///|
 test "public discard handles unplaced candidates and rejects placed ones" {
-  let func = @milkir.Function::new_empty("discard_candidate")
+  let func = @milkir.Function("discard_candidate")
   let entry = func.new_block0()
   entry.set_terminator(Return([]))
   let candidate = func.new_inst(Scalar(IntConst(1L)), [], [func.new_value(I32)])
@@ -48,8 +48,8 @@ test "public discard handles unplaced candidates and rejects placed ones" {
 
 ///|
 test "public discard rejects a foreign instruction without deleting owned IDs" {
-  let owned = @milkir.Function::new_empty("owned")
-  let foreign = @milkir.Function::new_empty("foreign")
+  let owned = @milkir.Function("owned")
+  let foreign = @milkir.Function("foreign")
   let entry = owned.new_block0()
   entry.set_terminator(Return([]))
   let local_inst = owned.new_inst(Scalar(IntConst(1L)), [], [
@@ -74,11 +74,11 @@ test "public discard rejects a foreign instruction without deleting owned IDs" {
 
 ///|
 test "public opcode replacement rejects foreign global values atomically" {
-  let owned = @milkir.Function::new_empty("owned")
-  let foreign = @milkir.Function::new_empty("foreign")
+  let owned = @milkir.Function("owned")
+  let foreign = @milkir.Function("foreign")
   let global = foreign.declare_global_value(
     @milkir.GlobalValueData::context_field(
-      @milkir.ContextField::new("test", 0, [], I32),
+      ContextField("test", 0, [], I32),
       Stable,
       Context,
     ),
@@ -99,8 +99,8 @@ test "public opcode replacement rejects foreign global values atomically" {
 
 ///|
 test "public layout replacement rejects foreign instructions atomically" {
-  let owned = @milkir.Function::new_empty("owned")
-  let foreign = @milkir.Function::new_empty("foreign")
+  let owned = @milkir.Function("owned")
+  let foreign = @milkir.Function("foreign")
   let entry = owned.new_block0()
   let inst = owned.new_inst(Scalar(IntConst(1L)), [], [owned.new_value(I32)])
   entry.append_inst(inst)
@@ -124,7 +124,7 @@ test "public layout replacement rejects foreign instructions atomically" {
 ///|
 test "public layout replacement never infers deletion from layout length" {
   for replacement_count in [0, 1, 2] {
-    let func = @milkir.Function::new_empty("replace_layout")
+    let func = @milkir.Function("replace_layout")
     let entry = func.new_block0()
     let old = func.new_inst(Scalar(IntConst(1L)), [], [func.new_value(I32)])
     entry.append_inst(old)

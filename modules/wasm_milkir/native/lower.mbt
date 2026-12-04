@@ -53,7 +53,7 @@ struct Environment {
 /// independently budget-verified loop regions; other embeddings keep full polls.
 /// `poll_budget_offset` binds a nullable pointer to the current activation's
 /// callback-free countdown. A null pointer always selects the runtime poll.
-pub fn Environment::new(
+pub fn Environment::Environment(
   function_symbol : (Int32) -> @native_types.CodeSymbol,
   memory_base_field : (Int32) -> @native_types.EnvironmentField,
   _function_table_field : @native_types.EnvironmentField,
@@ -120,12 +120,12 @@ fn direct_call_contract(
     operands.push(argument)
   }
   (
-    @native_types.NativeCall::new(
+    NativeCall(
       Internal((environment.function_symbol)(function_index)),
-      @native_types.Signature::new(parameter_types, result_types),
+      Signature(parameter_types, result_types),
       Internal,
       if noncollecting {
-        @native_types.CallBehavior::new(
+        CallBehavior(
           if read_only {
             Read
           } else {
@@ -187,11 +187,11 @@ fn untag_callable_reference(
   let address = context.emit(GcRefAddress, [reference], [Ptr64])[0]
   let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [address], [I64])[0]
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(FuncRefCallTarget)),
-      @native_types.Signature::new([Ptr64, I64], [Ptr64]),
+      Signature([Ptr64, I64], [Ptr64]),
       Platform,
-      @native_types.CallBehavior::new(Read, true, false, false, false),
+      CallBehavior(Read, true, false, false, false),
     ),
     [context.environment()[0], bits],
     [Ptr64],
@@ -220,9 +220,9 @@ fn indirect_reference_call_contract(
     operands.push(source_operands[index])
   }
   (
-    @native_types.NativeCall::new(
+    NativeCall(
       Indirect,
-      @native_types.Signature::new(parameter_types, result_types),
+      Signature(parameter_types, result_types),
       Internal,
       @native_types.CallBehavior::conservative(),
     ),
@@ -304,11 +304,11 @@ fn lower_get_function_reference(
   environment : Environment,
 ) -> Unit {
   let bits = context.emit_call_without_roots(
-      @native_types.NativeCall::new(
+      NativeCall(
         External((environment.runtime_symbol)(FunctionReference)),
-        @native_types.Signature::new([Ptr64, I32], [I64]),
+        Signature([Ptr64, I32], [I64]),
         Platform,
-        @native_types.CallBehavior::new(Read, false, false, false, false),
+        CallBehavior(Read, false, false, false, false),
       ),
       [context.environment()[0], i32_immediate(context, function_index)],
       [I64],
@@ -331,11 +331,11 @@ fn lower_indirect_call(
     source_index
   }
   let function_pointer = context.emit_call_without_roots(
-      @native_types.NativeCall::new(
+      NativeCall(
         External((environment.runtime_symbol)(TableCallTarget)),
-        @native_types.Signature::new([Ptr64, I32, I64, I32], [Ptr64]),
+        Signature([Ptr64, I32, I64, I32], [Ptr64]),
         Platform,
-        @native_types.CallBehavior::new(Read, true, false, false, false),
+        CallBehavior(Read, true, false, false, false),
       ),
       [
         context.environment()[0],
@@ -361,9 +361,9 @@ fn lower_indirect_call(
   } else {
     context.result_types()
   }
-  let call = @native_types.NativeCall::new(
+  let call = @native_types.NativeCall(
     Indirect,
-    @native_types.Signature::new(parameter_types, result_types),
+    Signature(parameter_types, result_types),
     Internal,
     @native_types.CallBehavior::conservative(),
   )
@@ -387,9 +387,9 @@ fn finish_runtime_call(
     context, environment, helper, operands, parameter_types,
   )
   context.finish_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameter_types, context.result_types()),
+      Signature(parameter_types, context.result_types()),
       Platform,
       behavior,
     ),
@@ -432,7 +432,7 @@ fn lower_ref_test(
     GcRefTest,
     operands,
     [Ptr64, GcRef64, I32, I32],
-    @native_types.CallBehavior::new(Read, false, false, false, false),
+    CallBehavior(Read, false, false, false, false),
   )
 }
 
@@ -456,11 +456,11 @@ fn emit_ref_cast(
   nullable : Bool,
 ) -> @lowering.Value {
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(GcRefCast)),
-      @native_types.Signature::new([Ptr64, GcRef64, I32, I32], [GcRef64]),
+      Signature([Ptr64, GcRef64, I32, I32], [GcRef64]),
       Platform,
-      @native_types.CallBehavior::new(Read, true, false, false, false),
+      CallBehavior(Read, true, false, false, false),
     ),
     [
       context.environment()[0],
@@ -483,7 +483,7 @@ fn lower_array_len(
     GcArrayLen,
     context.operands(),
     [GcRef64],
-    @native_types.CallBehavior::new(Read, true, false, false, false),
+    CallBehavior(Read, true, false, false, false),
   )
 }
 
@@ -548,11 +548,11 @@ fn emit_runtime_void_call(
   memory : @native_types.MemoryEffect,
 ) -> Unit {
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameter_types, []),
+      Signature(parameter_types, []),
       Platform,
-      @native_types.CallBehavior::new(memory, true, false, false, false),
+      CallBehavior(memory, true, false, false, false),
     ),
     operands,
     [],
@@ -573,11 +573,11 @@ fn emit_runtime_word_call(
     context, environment, helper, operands, parameter_types,
   )
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameter_types, [I64]),
+      Signature(parameter_types, [I64]),
       Platform,
-      @native_types.CallBehavior::new(memory, true, false, false, false),
+      CallBehavior(memory, true, false, false, false),
     ),
     operands,
     [I64],
@@ -742,7 +742,7 @@ fn lower_aggregate_set(
     },
     operands,
     parameter_types,
-    @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
   None
 }
@@ -770,7 +770,7 @@ fn lower_array_fill(
     },
     [source_operands[0], source_operands[1], value, source_operands[3]],
     [GcRef64, I32, if is_vector { Ptr64 } else { I64 }, I32],
-    @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
   None
 }
@@ -786,7 +786,7 @@ fn lower_array_copy(
     GcArrayCopy,
     context.operands(),
     [GcRef64, I32, GcRef64, I32, I32],
-    @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
 }
 
@@ -799,11 +799,11 @@ fn emit_gc_allocation(
   parameter_types : Array[@native_types.ValueType],
 ) -> @lowering.Value {
   context.emit_call(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameter_types, [I64]),
+      Signature(parameter_types, [I64]),
       Platform,
-      @native_types.CallBehavior::new(ReadWrite, true, false, true, false),
+      CallBehavior(ReadWrite, true, false, true, false),
     ),
     operands,
     [I64],
@@ -860,7 +860,7 @@ fn lower_array_new(
   let slow = context.create_block([])
   let join = context.create_block([I64])
   let fast = context.emit_call_without_roots(
-      @native_types.NativeCall::new(
+      NativeCall(
         External(
           (environment.runtime_symbol)(
             if is_vector {
@@ -870,9 +870,9 @@ fn lower_array_new(
             },
           ),
         ),
-        @native_types.Signature::new(parameter_types, [I64]),
+        Signature(parameter_types, [I64]),
         Platform,
-        @native_types.CallBehavior::new(ReadWrite, false, false, false, false),
+        CallBehavior(ReadWrite, false, false, false, false),
       ),
       operands,
       [I64],
@@ -967,7 +967,7 @@ fn lower_array_segment_init(
     helper,
     operands,
     [Ptr64, I32, I32, GcRef64, I32, I32, I32],
-    @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
 }
 
@@ -1002,9 +1002,7 @@ fn store_v128(
   value : @lowering.Value,
 ) -> Unit {
   context.emit(
-    Store(
-      @lowering.StoreSpec::new(W128, V128, offset.to_uint64(), Little, None),
-    ),
+    Store(StoreSpec(W128, V128, offset.to_uint64(), Little, None)),
     [address, value],
     [],
   )
@@ -1016,11 +1014,9 @@ fn load_v128(
   context : @adapter.InstructionContext,
   address : @lowering.Value,
 ) -> @lowering.Value {
-  context.emit(
-    Load(@lowering.LoadSpec::new(W128, None, V128, 0UL, Little, None)),
-    [address],
-    [V128],
-  )[0]
+  context.emit(Load(LoadSpec(W128, None, V128, 0UL, Little, None)), [address], [
+    V128,
+  ])[0]
 }
 
 ///|
@@ -1049,24 +1045,14 @@ fn emit_slot_buffer(
       // The high word stays zero, which is what a non-v128 slot must hold.
       let word = encode_runtime_word(context, value, types[index])
       context.emit(
-        Store(
-          @lowering.StoreSpec::new(W64, I64, base.to_uint64(), Little, None),
-        ),
+        Store(StoreSpec(W64, I64, base.to_uint64(), Little, None)),
         [address, word],
         [],
       )
       |> ignore
       let zero = context.emit(I64Const(0UL), [], [I64])[0]
       context.emit(
-        Store(
-          @lowering.StoreSpec::new(
-            W64,
-            I64,
-            (base + 8).to_uint64(),
-            Little,
-            None,
-          ),
-        ),
+        Store(StoreSpec(W64, I64, (base + 8).to_uint64(), Little, None)),
         [address, zero],
         [],
       )
@@ -1099,9 +1085,7 @@ fn emit_payload_word_buffer(
   let address = context.emit(StackAddress(object), [], [Ptr64])[0]
   fn store_word(offset : Int32, word : @lowering.Value) {
     context.emit(
-      Store(
-        @lowering.StoreSpec::new(W64, I64, offset.to_uint64(), Little, None),
-      ),
+      Store(StoreSpec(W64, I64, offset.to_uint64(), Little, None)),
       [address, word],
       [],
     )
@@ -1144,15 +1128,7 @@ fn emit_runtime_word_buffer(
   for index, value in values {
     let word = encode_runtime_word(context, value, types[index])
     context.emit(
-      Store(
-        @lowering.StoreSpec::new(
-          W64,
-          I64,
-          (index * 8).to_uint64(),
-          Little,
-          None,
-        ),
-      ),
+      Store(StoreSpec(W64, I64, (index * 8).to_uint64(), Little, None)),
       [address, word],
       [],
     )
@@ -1269,7 +1245,7 @@ fn lower_spill_locals(
     ExceptionSpillLocals,
     operands,
     [Ptr64, Ptr64, I32],
-    @native_types.CallBehavior::new(ReadWrite, false, false, false, false),
+    CallBehavior(ReadWrite, false, false, false, false),
   )
   None
 }
@@ -1283,11 +1259,11 @@ fn finish_noreturn_runtime_call(
   parameter_types : Array[@native_types.ValueType],
 ) -> Unit {
   context.noreturn_call(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(helper)),
-      @native_types.Signature::new(parameter_types, []),
+      Signature(parameter_types, []),
       Platform,
-      @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+      CallBehavior(ReadWrite, true, false, false, false),
     ),
     operands,
   )
@@ -1383,7 +1359,7 @@ fn lower_exception_query(
     helper,
     operands,
     parameter_types,
-    @native_types.CallBehavior::new(Read, false, false, false, false),
+    CallBehavior(Read, false, false, false, false),
   )
 }
 
@@ -1403,7 +1379,7 @@ fn lower_try_table_end(
     ExceptionTryEnd,
     operands,
     [Ptr64, I32],
-    @native_types.CallBehavior::new(ReadWrite, false, false, false, false),
+    CallBehavior(ReadWrite, false, false, false, false),
   )
 }
 
@@ -1416,11 +1392,11 @@ fn lower_try_table_begin(
   let operands = context.environment()
   operands.push(i32_immediate(context, handler_id))
   let buffer = context.emit_call_without_roots(
-      @native_types.NativeCall::new(
+      NativeCall(
         External((environment.runtime_symbol)(ExceptionTryBegin)),
-        @native_types.Signature::new([Ptr64, I32], [Ptr64]),
+        Signature([Ptr64, I32], [Ptr64]),
         Platform,
-        @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+        CallBehavior(ReadWrite, true, false, false, false),
       ),
       operands,
       [Ptr64],
@@ -1431,14 +1407,7 @@ fn lower_try_table_begin(
     ExceptionSigsetjmp,
     [buffer, i32_immediate(context, 0)],
     [Ptr64, I32],
-    @native_types.CallBehavior::new(
-      ReadWrite,
-      false,
-      false,
-      false,
-      false,
-      returns_twice=true,
-    ),
+    CallBehavior(ReadWrite, false, false, false, false, returns_twice=true),
   )
 }
 
@@ -1762,7 +1731,7 @@ fn lower_extension(
         ExceptionGetRef,
         context.environment(),
         [Ptr64],
-        @native_types.CallBehavior::new(ReadWrite, true, false, false, false),
+        CallBehavior(ReadWrite, true, false, false, false),
       )
       None
     }

@@ -1,13 +1,13 @@
 ///|
 test "AArch64 frame rejects conflicting target stack-object descriptors" {
-  let builder : @vcode.Builder[AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[AArch64Inst] = Builder(
     "overlapping_stack_objects",
     [],
   )
   let block = builder.entry_block()
   builder.append_body(
     block,
-    StackAddress(AArch64StackObject::new(0, 16, 8)),
+    StackAddress(SizedStackObject(0, 16, 8)),
     [],
     [@vcode.Output::any(Ptr64)],
     [],
@@ -16,7 +16,7 @@ test "AArch64 frame rejects conflicting target stack-object descriptors" {
   |> ignore
   builder.append_body(
     block,
-    StackAddress(AArch64StackObject::new(0, 8, 8)),
+    StackAddress(SizedStackObject(0, 8, 8)),
     [],
     [@vcode.Output::any(Ptr64)],
     [],

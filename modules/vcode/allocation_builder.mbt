@@ -12,7 +12,7 @@ struct AllocationBuilder[Inst] {
 }
 
 ///|
-pub fn[Inst] AllocationBuilder::new(
+pub fn[Inst] AllocationBuilder::AllocationBuilder(
   function : Function[Inst],
 ) -> AllocationBuilder[Inst] {
   { function, allocation: Allocation::for_function(function), }
@@ -127,29 +127,19 @@ pub fn[Inst] AllocationBuilder::add_transfer(
     !self.allocation.dense_location_matches(to, self.function.values[value].ty) {
     return false
   }
-  let value = Value::new(self.function.owner, value)
-  let instruction = Instruction::new(self.function.owner, instruction)
-  let point = ProgramPoint::new(self.function.owner, instruction, placement)
+  let value = Value(self.function.owner, value)
+  let instruction = Instruction(self.function.owner, instruction)
+  let point = ProgramPoint(self.function.owner, instruction, placement)
   let edit = match (from.register(), to.register()) {
     (Some(from_reg), Some(to_reg)) =>
       Edit::register_move(point, value, from_reg, to_reg)
     (Some(reg), None) => {
       let slot = to.spill_index().unwrap()
-      Edit::spill(
-        point,
-        value,
-        reg,
-        StackSlot::new(self.allocation.owner, slot),
-      )
+      Edit::spill(point, value, reg, StackSlot(self.allocation.owner, slot))
     }
     (None, Some(reg)) => {
       let slot = from.spill_index().unwrap()
-      Edit::reload(
-        point,
-        value,
-        StackSlot::new(self.allocation.owner, slot),
-        reg,
-      )
+      Edit::reload(point, value, StackSlot(self.allocation.owner, slot), reg)
     }
     (None, None) => return false
   }
@@ -180,9 +170,9 @@ pub fn[Inst] AllocationBuilder::add_edge_transfer(
   }
   self.allocation.append_edit(
     Edit::edge_move(
-      Block::new(self.function.owner, source_block),
+      Block(self.function.owner, source_block),
       successor,
-      Value::new(self.function.owner, value),
+      Value(self.function.owner, value),
       self.allocation.export_location(from).unwrap(),
       self.allocation.export_location(to).unwrap(),
     ),
@@ -204,8 +194,8 @@ pub fn[Inst] AllocationBuilder::add_safepoint_root(
     return false
   }
   self.allocation.record_safepoint_root({
-    instruction: Instruction::new(self.function.owner, instruction),
-    value: Value::new(self.function.owner, value),
+    instruction: Instruction(self.function.owner, instruction),
+    value: Value(self.function.owner, value),
     location: self.allocation.value_locations[value].unwrap(),
   })
   true
@@ -229,7 +219,7 @@ pub fn[Inst] AllocationBuilder::add_function_safepoint_roots(
         return false
       }
       self.allocation.record_safepoint_root({
-        instruction: Instruction::new(self.function.owner, instruction),
+        instruction: Instruction(self.function.owner, instruction),
         value: root,
         location,
       })

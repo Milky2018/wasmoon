@@ -69,7 +69,7 @@ priv struct ByteWriter {
 }
 
 ///|
-fn ByteWriter::new() -> ByteWriter {
+fn ByteWriter::ByteWriter() -> ByteWriter {
   { bytes: [], }
 }
 
@@ -147,7 +147,7 @@ priv struct ByteReader {
 }
 
 ///|
-fn ByteReader::new(data : Bytes, limits : DecodeLimits) -> ByteReader {
+fn ByteReader::ByteReader(data : Bytes, limits : DecodeLimits) -> ByteReader {
   { data, position: 0, limits, }
 }
 
@@ -525,7 +525,7 @@ fn read_signature(
   for _ in 0..<results_count {
     results.push(read_value_type(reader, field + ".results"))
   }
-  @native.Signature::new(params, results)
+  Signature(params, results)
 }
 
 ///|
@@ -589,7 +589,7 @@ fn read_source(
   } else {
     None
   }
-  @native.SourceLocation::new(file, line, column, byte_offset~, inline_origin~)
+  SourceLocation(file, line, column, byte_offset~, inline_origin~)
 }
 
 ///|
@@ -677,24 +677,14 @@ fn read_relocation_target(
   reader : ByteReader,
 ) -> @code_object.RelocationTarget raise ArtifactDecodeError {
   match reader.read_u8("function.relocation.target") {
-    0 =>
-      Code(
-        @native.CodeSymbol::new(
-          reader.read_string("function.relocation.target.code"),
-        ),
-      )
+    0 => Code(CodeSymbol(reader.read_string("function.relocation.target.code")))
     1 =>
       External(
-        @native.ExternalSymbol::new(
+        ExternalSymbol(
           reader.read_string("function.relocation.target.external"),
         ),
       )
-    2 =>
-      Data(
-        @native.DataSymbol::new(
-          reader.read_string("function.relocation.target.data"),
-        ),
-      )
+    2 => Data(DataSymbol(reader.read_string("function.relocation.target.data")))
     tag => raise InvalidTag(field="function.relocation.target", tag~)
   }
 }
@@ -1048,7 +1038,7 @@ fn read_import(reader : ByteReader) -> ImportIdentity raise ArtifactDecodeError 
     function_index: reader.read_u32("import.function_index"),
     module_name: reader.read_string("import.module_name"),
     function_name: reader.read_string("import.function_name"),
-    symbol: @native.ExternalSymbol::new(reader.read_string("import.symbol")),
+    symbol: ExternalSymbol(reader.read_string("import.symbol")),
     signature: read_signature(reader, "import.signature"),
   }
 }
@@ -1127,9 +1117,7 @@ fn read_function(
 ) -> FunctionCode raise ArtifactDecodeError {
   let identity : FunctionIdentity = {
     function_index: reader.read_u32("function.identity.function_index"),
-    symbol: @native.CodeSymbol::new(
-      reader.read_string("function.identity.symbol"),
-    ),
+    symbol: CodeSymbol(reader.read_string("function.identity.symbol")),
     signature: read_signature(reader, "function.identity.signature"),
   }
   let entry_offset = reader.read_u32("function.entry_offset")
@@ -1161,7 +1149,7 @@ fn read_function(
   let relocations : Array[@code_object.Relocation] = []
   for _ in 0..<relocation_count {
     relocations.push(
-      @code_object.Relocation::new(
+      Relocation(
         reader.read_u32("function.relocation.offset"),
         read_relocation_kind(reader),
         read_relocation_target(reader),
@@ -1178,11 +1166,7 @@ fn read_function(
     let offset = reader.read_u32("function.source.offset")
     let length = reader.read_u32("function.source.length")
     sources.push(
-      @code_object.SourceSite::new(
-        offset,
-        read_source(reader, "function.source"),
-        length~,
-      ),
+      SourceSite(offset, read_source(reader, "function.source"), length~),
     )
   }
   let trap_count = reader.read_count(
@@ -1192,7 +1176,7 @@ fn read_function(
   let traps : Array[@code_object.TrapSite] = []
   for _ in 0..<trap_count {
     traps.push(
-      @code_object.TrapSite::new(
+      TrapSite(
         reader.read_u32("function.trap.offset"),
         read_trap_reason(reader),
         source?=read_optional_source(reader, "function.trap.source"),
@@ -1218,7 +1202,7 @@ fn read_function(
     let source = read_optional_source(reader, "function.safepoint.source")
     let stack_map = if reader.read_bool("function.safepoint.stack_map.present") {
       Some(
-        @native.StackMapMetadata::new(
+        @native.StackMapMetadata(
           reader.read_u32("function.safepoint.stack_map.id"),
           argument_root_count=reader.read_u32(
             "function.safepoint.stack_map.argument_root_count",
@@ -1228,9 +1212,7 @@ fn read_function(
     } else {
       None
     }
-    safepoints.push(
-      @code_object.SafepointSite::new(offset, kind, roots, source?, stack_map?),
-    )
+    safepoints.push(SafepointSite(offset, kind, roots, source?, stack_map?))
   }
   let unwind_count = reader.read_count(
     "function.unwind.length",
@@ -1239,7 +1221,7 @@ fn read_function(
   let unwind : Array[@code_object.UnwindDirective] = []
   for _ in 0..<unwind_count {
     unwind.push(
-      @code_object.UnwindDirective::new(
+      UnwindDirective(
         reader.read_u32("function.unwind.offset"),
         read_unwind_operation(reader),
       ),
@@ -1261,7 +1243,7 @@ fn read_function(
 ///|
 /// Encode one v13 Cwasm artifact without resolving symbolic relocations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
-  let writer = ByteWriter::new()
+  let writer = ByteWriter()
   writer.write_byte_array([b'c', b'w', b'a', b's'])
   write_manifest(writer, artifact.manifest)
   writer.write_u32(artifact.imports.length(), "artifact.imports.length")
@@ -1288,7 +1270,7 @@ pub fn decode(
   if data.length() > limits.max_artifact_bytes {
     raise ArtifactTooLarge(size=data.length(), limit=limits.max_artifact_bytes)
   }
-  let reader = ByteReader::new(data, limits)
+  let reader = ByteReader(data, limits)
   let magic = reader.read_raw(4, "magic")
   if magic != Bytes::from_array([b'c', b'w', b'a', b's']) {
     raise BadMagic

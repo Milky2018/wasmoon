@@ -149,7 +149,7 @@ fn test_allocation_context(
   segments : Array[AllocationSegment],
   block_order : Array[Int32],
 ) -> AllocationContext {
-  let context = AllocationContext::for_session([], AllocationSession::new())
+  let context = AllocationContext::for_session([], AllocationSession())
   for spill_set, segment_ids in bundle_segments {
     let ordered = segment_ids.copy()
     ordered.sort_by((left, right) => {
@@ -179,7 +179,7 @@ test "range split isolates the use-free gap and preserves spillset lineage" {
   let owners = [4]
   let spill_sets = [0]
   let occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     owners,
@@ -273,7 +273,7 @@ test "spill bundle is normalized before conflict probes" {
   add_to_spill_bundle(0, 2, context, owners, spill_sets, segments)
   prepare_spill_bundle(1, context, segments, [0, 1])
   let occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     owners,
@@ -282,8 +282,8 @@ test "spill bundle is normalized before conflict probes" {
   )
   occupied.insert(0, 0)
   let probe_conflicts : Array[Int32] = []
-  let probe = BundleRegisterProbe::new(probe_conflicts)
-  let statistics = BundleAllocationStatistics::new()
+  let probe = BundleRegisterProbe(probe_conflicts)
+  let statistics = BundleAllocationStatistics()
   probe_bundle_register(
     1,
     0,
@@ -291,7 +291,7 @@ test "spill bundle is normalized before conflict probes" {
     segments,
     owners,
     occupied,
-    RegisterClobberIndex::new(1),
+    RegisterClobberIndex(1),
     [0, 1],
     Array::make(context.states.length(), 0),
     1,
@@ -324,14 +324,14 @@ test "spillset defers to second chance after two normal splits" {
   let (context, owners, spill_sets, segment_spill_sets) = build_allocation_context(
     plan,
     segments,
-    AllocationSession::new(),
+    AllocationSession(),
   )
   let queue = BundleQueue::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     context.states.length(),
   )
   let occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     owners,
@@ -339,7 +339,7 @@ test "spillset defers to second chance after two normal splits" {
     [0],
   )
   let split_points = [5, 15, 25]
-  let statistics = BundleAllocationStatistics::new()
+  let statistics = BundleAllocationStatistics()
   let mut current_bundle = 0
   for index, instruction in split_points {
     inspect(
@@ -427,9 +427,9 @@ test "production allocation assigns an SSA bundle atomically" {
   }
   let (segments, _, bundles, segment_owner, _, _) = allocate_segments_with_context(
     function,
-    MachineEnv::new([{ id: 0, class: Int, }], []),
+    MachineEnv([{ id: 0, class: Int, }], []),
     ranges,
-    AllocationSession::new(),
+    AllocationSession(),
   )
   debug_inspect(
     snapshot_bundle_allocation(bundles, segments, segment_owner),
@@ -511,13 +511,13 @@ test "production allocation evicts then splits a cheaper long bundle" {
   }
   let (bundles, segment_owner, _, _, statistics) = allocate_bundles(
     function,
-    MachineEnv::new([r0], []),
+    MachineEnv([r0], []),
     ranges,
     segments,
     [[0], [1], [2]],
     [0],
     plan,
-    AllocationSession::new(),
+    AllocationSession(),
   )
   debug_inspect(
     snapshot_bundle_allocation(bundles, segments, segment_owner),
@@ -623,7 +623,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
   let owners = [0, 1, 2, 2]
   let owner_run_count = Array::make(context.states.length(), 0)
   let occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     owners,
@@ -633,8 +633,8 @@ test "production eviction accounts for and removes every conflicting bundle" {
   occupied.insert(0, 0)
   occupied.insert(0, 1)
   let probe_conflicts : Array[Int32] = []
-  let probe = BundleRegisterProbe::new(probe_conflicts)
-  let statistics = BundleAllocationStatistics::new()
+  let probe = BundleRegisterProbe(probe_conflicts)
+  let statistics = BundleAllocationStatistics()
   probe_bundle_register(
     2,
     0,
@@ -642,7 +642,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
     segments,
     owners,
     occupied,
-    RegisterClobberIndex::new(1),
+    RegisterClobberIndex(1),
     [0],
     Array::make(context.states.length(), 0),
     1,
@@ -673,13 +673,13 @@ test "production eviction accounts for and removes every conflicting bundle" {
     ),
   )
   let queue = BundleQueue::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     context.states.length(),
   )
   evict_bundle_conflicts(
     probe.conflicts,
     context,
-    MachineEnv::new([r0], []),
+    MachineEnv([r0], []),
     segments,
     occupied,
     queue,
@@ -745,7 +745,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
     ),
   )
   let cutoff_occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     owners,
@@ -755,7 +755,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
   cutoff_occupied.insert(0, 0)
   cutoff_occupied.insert(0, 1)
   let cutoff_conflicts : Array[Int32] = []
-  let cutoff_probe = BundleRegisterProbe::new(cutoff_conflicts)
+  let cutoff_probe = BundleRegisterProbe(cutoff_conflicts)
   probe_bundle_register(
     2,
     0,
@@ -763,7 +763,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
     segments,
     owners,
     cutoff_occupied,
-    RegisterClobberIndex::new(1),
+    RegisterClobberIndex(1),
     [0],
     Array::make(context.states.length(), 0),
     1,
@@ -819,7 +819,7 @@ test "production bundle queue keeps live extent separate from spill weight" {
   ]
   let context = test_allocation_context([[0], [1], [2]], segments, [0])
   let queue = BundleQueue::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     context.states.length(),
   )
   for bundle in 0..<context.states.length() {
@@ -1062,8 +1062,8 @@ test "clobber index follows custom block order and fixed operands" {
     operands: [[], [Operand::use_reg(value).with_constraint(FixedReg(r1))], []],
     clobbers: [[r0], [], [r0]],
   }
-  let environment = MachineEnv::new([r0, r1, r2], [])
-  let session = AllocationSession::new()
+  let environment = MachineEnv([r0, r1, r2], [])
+  let session = AllocationSession()
   let index = build_register_clobber_index(
     function,
     environment,
@@ -1088,7 +1088,7 @@ test "clobber index follows custom block order and fixed operands" {
 
 ///|
 test "clobber intersection includes starts and excludes ends" {
-  let index = RegisterClobberIndex::new(1)
+  let index = RegisterClobberIndex(1)
   let points = index.by_register[0]
   for instruction in [1, 3, 5, 7, 9] {
     points.points.push(ProgramPoint(0, instruction))
@@ -1119,7 +1119,7 @@ test "clobber intersection includes starts and excludes ends" {
     },
   ]
   let occupied = RegisterAllocationIndex::for_session(
-    AllocationSession::new(),
+    AllocationSession(),
     1,
     segments,
     [0, 0],
@@ -1164,7 +1164,7 @@ test "bundle queue preserves ordering hints and membership through repeated sift
     segments,
     [0],
   )
-  let session = AllocationSession::new()
+  let session = AllocationSession()
   let queue = BundleQueue::for_session(session, count)
   for prioritize_weight in [false, true] {
     queue.reset(count, prioritize_weight)

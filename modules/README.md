@@ -5,7 +5,7 @@ Wasmoon runtime integration packages. The main public packages are:
 
 | Package | Role | Stable entry points |
 | --- | --- | --- |
-| `Milky2018/wasm_core` | Root facade for WebAssembly spec-model construction. | `empty_module`, `simple_module`, `func_type`, `func_subtype`; detailed types remain in `Milky2018/wasm_core/types`. |
+| `Milky2018/wasm_core` | Root facade for WebAssembly spec-model construction. | `empty_module`, `simple_module`, `FuncType`, `func_subtype`; detailed types remain in `Milky2018/wasm_core/types`. |
 | `Milky2018/wasm_core/types` | WebAssembly value, instruction, module, and type-system model. | `ValueType`, `Instruction`, `Module`, `FuncType`, `SubType`, type equality/subtyping helpers. |
 | `Milky2018/wasm_core/validator` | Target-portable core WebAssembly validation. | `validate_module`, `validate_module_with_context`, structured validation errors, and diagnostic formatting. |
 | `Milky2018/wasm_core/wat` | Target-portable WAT/WAST parsing and canonical WAT rendering. | `parse`, `parse_wast`, `render`, `render_function`, and structured text errors. |

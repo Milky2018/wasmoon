@@ -117,7 +117,7 @@ test "Core boundary: rollback cannot retarget retained instances or function han
   let linker = @runtime.Linker::Linker()
   defer linker.close()
   let store = linker.get_store()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   let module_ = @wat.parse(
     "(module (func (export \"f\") (result i32) i32.const 11))",
@@ -337,7 +337,7 @@ test "Core boundary: rolled back resource handles cannot be rebound" {
   let linker = @runtime.Linker::Linker()
   defer linker.close()
   let store = linker.get_store()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   let memory = @runtime.Memory::Memory(0, None)
   let table = @runtime.Table::Table(FuncRef, 1, None)
@@ -428,7 +428,7 @@ test "Core boundary: native contexts freeze metadata and reject foreign or stale
   let linker = @runtime.Linker::Linker()
   defer linker.close()
   let store = linker.get_store()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   let instance = @executor.instantiate_with_linker(linker, "old", module_)
   let original = build_gc_root_context(module_, instance, store)
@@ -582,7 +582,7 @@ test "Core boundary: rollback cannot retarget a host namespace function handle" 
     fn(_) { [I32(11)] },
     func_type=signature,
   )
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   linker.add_host_func(
     "host",

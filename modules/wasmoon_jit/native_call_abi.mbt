@@ -36,10 +36,7 @@ fn wasm_internal_bridge_plan(
   for ty in param_types {
     params.push(wasm_value_type(ty))
   }
-  let signature = @native.Signature::new(
-    params,
-    result_types.map(wasm_value_type),
-  )
+  let signature = @native.Signature(params, result_types.map(wasm_value_type))
   wasm_internal_abi(target).call_plan(signature) catch {
     error =>
       raise UnsupportedHostcallImportTrampoline(message=error.to_string())

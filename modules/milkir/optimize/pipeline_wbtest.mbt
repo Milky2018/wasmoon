@@ -1,6 +1,6 @@
 ///|
 test "optimizer preserves external calls with unused results" {
-  let func = @milkir.Function::new_empty("external_effect")
+  let func = @milkir.Function("external_effect")
   let symbol = func.declare_external_symbol("effect")
   let ignored = func.new_value(I32)
   let entry = func.new_block([])

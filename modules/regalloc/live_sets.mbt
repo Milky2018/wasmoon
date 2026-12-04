@@ -51,7 +51,7 @@ fn propagate_live_sets(
       if dense_word_count > 0 {
         { words: Dense(Array::make(dense_word_count, 0UL)), }
       } else {
-        SparseVRegSet::new()
+        SparseVRegSet()
       },
     )
   }

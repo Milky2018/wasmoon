@@ -106,7 +106,7 @@ extern "c" fn ContinuationRootOutput::write(
 ) -> Unit = "wasmoon_continuation_root_write"
 
 ///|
-fn ContinuationState::new() -> ContinuationState {
+fn ContinuationState::ContinuationState() -> ContinuationState {
   {
     handles: [],
     storage: ContinuationStorage::new(),
@@ -352,7 +352,7 @@ extern "c" fn ContinuationBridge::is_available(
 
 ///|
 pub fn NativeContinuationArena::new() -> NativeContinuationArena raise NativeAllocationError {
-  let state = ContinuationState::new()
+  let state = ContinuationState()
   let bridge = ContinuationBridge::allocate(
     state,
     fn(state, request) { state.create(request) },

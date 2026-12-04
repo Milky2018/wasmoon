@@ -56,7 +56,7 @@ fn prepare_async_jit_context(
 async test "JIT async host function parks and resumes its native fiber" {
   let func_type : @types.FuncType = { params: [I32], results: [I32], }
   let mod_ : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::from_func(func_type)],
     type_rec_groups: [0],
     imports: [{ mod_name: "host", name: "double", desc: Func(0), }],

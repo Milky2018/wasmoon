@@ -2,7 +2,7 @@
 test "wasm_core root exposes construction entrypoints" {
   let empty = @wasm_core.empty_module()
   inspect(empty.codes.length(), content="0")
-  let ty = @wasm_core.func_type([I32], [I64])
+  let ty = @wasm_core.FuncType([I32], [I64])
   inspect(ty.params.length(), content="1")
   inspect(ty.results.length(), content="1")
   let subtype = @wasm_core.func_subtype([I32], [I64])

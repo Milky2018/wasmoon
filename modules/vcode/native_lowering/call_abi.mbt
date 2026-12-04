@@ -15,7 +15,7 @@ struct HiddenSafepointAbi {
 }
 
 ///|
-pub fn HiddenSafepointAbi::new(
+pub fn HiddenSafepointAbi::HiddenSafepointAbi(
   symbol : @native.ExternalSymbol,
   argument_roots : StackMapArgumentRoots,
   owner? : Int32,
@@ -30,7 +30,7 @@ struct CallerRootScopeAbi {
 }
 
 ///|
-pub fn CallerRootScopeAbi::new(
+pub fn CallerRootScopeAbi::CallerRootScopeAbi(
   push_symbol : @native.ExternalSymbol,
   pop_symbol : @native.ExternalSymbol,
 ) -> CallerRootScopeAbi {
@@ -64,7 +64,7 @@ struct FunctionRootFrameAbi {
 /// never modify compiler-owned mask bytes. Parking must preserve those bytes.
 /// Unknown providers keep complete writes. Returns-twice continuations and
 /// unknown CFG entries always discard the builder's previous mask knowledge.
-pub fn FunctionRootFrameAbi::new(
+pub fn FunctionRootFrameAbi::FunctionRootFrameAbi(
   enter_symbol : @native.ExternalSymbol,
   leave_symbol : @native.ExternalSymbol,
   environment_parameter~ : Int32 = 0,
@@ -94,7 +94,7 @@ struct CallAbiElaboration {
 /// stack-owned frame protocol after producer cost admission. The provider must
 /// preserve the complete frame through collection, parking and nonlocal unwind.
 /// Zero keeps the existing whole-function lifetime.
-pub fn CallAbiElaboration::new(
+pub fn CallAbiElaboration::CallAbiElaboration(
   root_scope? : CallerRootScopeAbi,
   function_frame? : FunctionRootFrameAbi,
   hidden_safepoints~ : Array[HiddenSafepointAbi] = [],
@@ -125,21 +125,21 @@ fn CallAbiElaboration::hidden_safepoint(
 
 ///|
 fn root_scope_push_call(symbol : @native.ExternalSymbol) -> @native.NativeCall {
-  @native.NativeCall::new(
+  NativeCall(
     External(symbol),
-    @native.Signature::new([Ptr64, Ptr64, I32], []),
+    Signature([Ptr64, Ptr64, I32], []),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
 }
 
 ///|
 fn root_scope_pop_call(symbol : @native.ExternalSymbol) -> @native.NativeCall {
-  @native.NativeCall::new(
+  NativeCall(
     External(symbol),
-    @native.Signature::new([Ptr64], []),
+    Signature([Ptr64], []),
     Platform,
-    @native.CallBehavior::new(ReadWrite, true, false, false, false),
+    CallBehavior(ReadWrite, true, false, false, false),
   )
 }
 

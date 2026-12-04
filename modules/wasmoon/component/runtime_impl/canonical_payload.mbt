@@ -75,7 +75,7 @@ fn CanonicalPayloadType::load(
     length > memory.byte_len() - offset {
     raise CanonCallError("out of bounds memory access")
   }
-  let budget = CanonicalCopyBudget::new()
+  let budget = CanonicalCopyBudget()
   budget.consume(count, 32)
   for i in 0..<count {
     let flat = load_flat_component_value_from_memory(

@@ -41,7 +41,7 @@ struct StoreFuncrefRegistration {
 }
 
 ///|
-fn StoreFuncrefRegistry::new() -> StoreFuncrefRegistry {
+fn StoreFuncrefRegistry::StoreFuncrefRegistry() -> StoreFuncrefRegistry {
   {
     store_to_ptr: Map([]),
     ptr_to_store: Map([]),

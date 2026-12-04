@@ -270,7 +270,7 @@ pub fn build(
     sources: sources.copy(),
     traps: traps.copy(),
     safepoints: safepoints.map(site => {
-      SafepointSite::new(
+      SafepointSite(
         site.offset,
         site.kind,
         site.roots,

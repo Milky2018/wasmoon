@@ -10,7 +10,7 @@ struct DirectOperationSource {
 }
 
 ///|
-pub fn DirectOperationSource::new(
+pub fn DirectOperationSource::DirectOperationSource(
   source : @native.SourceLocation?,
   stack_map : @native.StackMapMetadata?,
   roots : Array[Value],

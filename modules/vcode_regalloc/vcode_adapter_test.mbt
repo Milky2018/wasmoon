@@ -1,6 +1,6 @@
 ///|
 test "generic adapter allocates Target VCode without reading target instructions" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("adapter", [I64])
+  let builder : @vcode.Builder[Unit] = Builder("adapter", [I64])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   let (_, results) = builder.append_body(
@@ -23,10 +23,7 @@ test "generic adapter allocates Target VCode without reading target instructions
   let function = builder.finish()
   let allocation = @vcode_regalloc.allocate_vcode(
     function,
-    @vcode_regalloc.VCodeAllocationEnvironment::new(
-      [@vcode.PhysicalReg::new(0, Int)],
-      [@vcode.PhysicalReg::new(1, Int)],
-    ),
+    VCodeAllocationEnvironment([PhysicalReg(0, Int)], [PhysicalReg(1, Int)]),
   )
   inspect(
     allocation.summary(),
@@ -44,10 +41,10 @@ test "generic adapter allocates Target VCode without reading target instructions
 
 ///|
 test "location-aware inputs remain in spill slots without scratch reloads" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new(
-    "location_aware_inputs",
-    [I64, I64],
-  )
+  let builder : @vcode.Builder[Unit] = Builder("location_aware_inputs", [
+    I64,
+    I64,
+  ])
   let entry = builder.entry_block()
   builder.set_terminator(
     entry,
@@ -63,10 +60,7 @@ test "location-aware inputs remain in spill slots without scratch reloads" {
   |> ignore
   let allocation = @vcode_regalloc.allocate_vcode(
     builder.finish(),
-    @vcode_regalloc.VCodeAllocationEnvironment::new(
-      [@vcode.PhysicalReg::new(0, Int)],
-      [],
-    ),
+    VCodeAllocationEnvironment([PhysicalReg(0, Int)], []),
   )
   inspect(
     allocation.summary(),
@@ -83,10 +77,7 @@ test "location-aware inputs remain in spill slots without scratch reloads" {
 
 ///|
 test "floating-point and SIMD values share one physical register bank" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("fp_vector_alias", [
-    F64,
-    V128,
-  ])
+  let builder : @vcode.Builder[Unit] = Builder("fp_vector_alias", [F64, V128])
   let entry = builder.entry_block()
   builder.append_body(
     entry,
@@ -111,12 +102,9 @@ test "floating-point and SIMD values share one physical register bank" {
   |> ignore
   let allocation = @vcode_regalloc.allocate_vcode(
     builder.finish(),
-    @vcode_regalloc.VCodeAllocationEnvironment::new(
-      [
-        @vcode.PhysicalReg::new(0, FpVector),
-        @vcode.PhysicalReg::new(1, FpVector),
-      ],
-      [@vcode.PhysicalReg::new(2, FpVector)],
+    VCodeAllocationEnvironment(
+      [PhysicalReg(0, FpVector), PhysicalReg(1, FpVector)],
+      [PhysicalReg(2, FpVector)],
     ),
   )
   inspect(
@@ -134,20 +122,17 @@ test "floating-point and SIMD values share one physical register bank" {
 
 ///|
 test "fixed operands are instruction-point constraints rather than value homes" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("fixed_point", [
-    I64,
-    I64,
-  ])
+  let builder : @vcode.Builder[Unit] = Builder("fixed_point", [I64, I64])
   let entry = builder.entry_block()
   let (_, results) = builder.append_body(
     entry,
     (),
     [
-      @vcode.Input::fixed(builder.parameter(0), @vcode.PhysicalReg::new(0, Int)),
-      @vcode.Input::fixed(builder.parameter(1), @vcode.PhysicalReg::new(2, Int)),
+      @vcode.Input::fixed(builder.parameter(0), PhysicalReg(0, Int)),
+      @vcode.Input::fixed(builder.parameter(1), PhysicalReg(2, Int)),
     ],
-    [@vcode.Output::fixed(I64, @vcode.PhysicalReg::new(0, Int))],
-    [@vcode.PhysicalReg::new(1, Int)],
+    [@vcode.Output::fixed(I64, PhysicalReg(0, Int))],
+    [PhysicalReg(1, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   builder.set_terminator(
@@ -161,10 +146,9 @@ test "fixed operands are instruction-point constraints rather than value homes" 
   |> ignore
   let allocation = @vcode_regalloc.allocate_vcode(
     builder.finish(),
-    @vcode_regalloc.VCodeAllocationEnvironment::new(
-      [@vcode.PhysicalReg::new(0, Int), @vcode.PhysicalReg::new(1, Int)],
-      [@vcode.PhysicalReg::new(2, Int)],
-    ),
+    VCodeAllocationEnvironment([PhysicalReg(0, Int), PhysicalReg(1, Int)], [
+      PhysicalReg(2, Int),
+    ]),
   )
   inspect(
     allocation.summary(),
@@ -186,12 +170,9 @@ test "fixed operands are instruction-point constraints rather than value homes" 
 
 ///|
 test "fixed-only operands do not become allocator scratch registers" {
-  let home = @vcode.PhysicalReg::new(0, Int)
-  let fixed_only = @vcode.PhysicalReg::new(2, Int)
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new(
-    "fixed_only_operand",
-    [I64],
-  )
+  let home = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let fixed_only = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let builder : @vcode.Builder[Unit] = Builder("fixed_only_operand", [I64])
   let entry = builder.entry_block()
   builder.set_terminator(
     entry,
@@ -204,7 +185,7 @@ test "fixed-only operands do not become allocator scratch registers" {
   |> ignore
   let allocation = @vcode_regalloc.allocate_vcode(
     builder.finish(),
-    @vcode_regalloc.VCodeAllocationEnvironment::new([home], []).with_fixed_operand_regs([
+    @vcode_regalloc.VCodeAllocationEnvironment([home], []).with_fixed_operand_regs([
         fixed_only,
       ],
     ),
@@ -223,11 +204,11 @@ test "fixed-only operands do not become allocator scratch registers" {
 
 ///|
 test "generic adapter validates selected VCode before allocation" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("invalid_selected", [])
+  let builder : @vcode.Builder[Unit] = Builder("invalid_selected", [])
   let error = try {
     @vcode_regalloc.allocate_vcode(
       builder.finish(),
-      @vcode_regalloc.VCodeAllocationEnvironment::new([], []),
+      VCodeAllocationEnvironment([], []),
     )
     |> ignore
     "accepted"
@@ -242,7 +223,7 @@ test "generic adapter validates selected VCode before allocation" {
 
 ///|
 test "direct output preserves implicit GC operands and spilled root homes" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new("direct_gc_output", [
+  let builder : @vcode.Builder[Unit] = Builder("direct_gc_output", [
     GcRef64,
     I64,
     I64,
@@ -254,7 +235,7 @@ test "direct output preserves implicit GC operands and spilled root homes" {
     (),
     [],
     [],
-    [@vcode.PhysicalReg::new(0, Int)],
+    [PhysicalReg(0, Int)],
     @vcode.InstructionMetadata::safepoint([root]),
   )
   builder.set_terminator(
@@ -271,11 +252,11 @@ test "direct output preserves implicit GC operands and spilled root homes" {
   )
   |> ignore
   let function = builder.finish()
-  let environment = @vcode_regalloc.VCodeAllocationEnvironment::new(
-    [@vcode.PhysicalReg::new(0, Int)],
-    [@vcode.PhysicalReg::new(1, Int)],
+  let environment = @vcode_regalloc.VCodeAllocationEnvironment(
+    [PhysicalReg(0, Int)],
+    [PhysicalReg(1, Int)],
   )
-  let session = @vcode_regalloc.AllocationSession::new()
+  let session = @vcode_regalloc.AllocationSession()
   let checked = @vcode_regalloc.allocate_vcode(function, environment)
   let unchecked = session.allocate_selected_vcode(
     function,
@@ -294,10 +275,10 @@ test "direct output preserves implicit GC operands and spilled root homes" {
 
 ///|
 test "forced integer and vector spills retain byte sizes and alignments" {
-  let builder : @vcode.Builder[Unit] = @vcode.Builder::new(
-    "mixed_spill_layouts",
-    [I64, V128],
-  )
+  let builder : @vcode.Builder[Unit] = Builder("mixed_spill_layouts", [
+    I64,
+    V128,
+  ])
   let integer = builder.parameter(0)
   let vector = builder.parameter(1)
   builder.set_terminator(
@@ -312,7 +293,7 @@ test "forced integer and vector spills retain byte sizes and alignments" {
   let function = builder.finish()
   let allocation = @vcode_regalloc.allocate_vcode(
     function,
-    @vcode_regalloc.VCodeAllocationEnvironment::new([], []),
+    VCodeAllocationEnvironment([], []),
   )
   guard allocation.value_location(integer) is Some(Stack(integer_slot)) else {
     fail("expected an integer spill")
