@@ -563,40 +563,22 @@ fn lower_valtype_in_typedef(
           let idx = ensure_compound_type(env, key, typedef_stream(payload))
           TypeIdx(idx)
         }
-        "borrow" => {
-          if args.length() != 1 {
-            raise Error("borrow<T> requires exactly one type argument")
-          }
-          match args[0] {
-            Id(n) =>
-              match env.named_typeidx.get(n) {
-                Some(ridx) => {
-                  let key = "borrow:" + ridx.to_string()
-                  let idx = ensure_compound_type(env, key, typedef_borrow(ridx))
-                  TypeIdx(idx)
-                }
-                None => raise Error("unknown type `" + n + "` in borrow<>")
+        "borrow" | "own" =>
+          match args {
+            [Id(resource)] => {
+              guard env.named_typeidx.get(resource) is Some(ridx) else {
+                raise Error("unknown type `\{resource}` in \{name}<>")
               }
-            _ => raise Error("borrow<> expects a type identifier")
-          }
-        }
-        "own" => {
-          if args.length() != 1 {
-            raise Error("own<T> requires exactly one type argument")
-          }
-          match args[0] {
-            Id(n) =>
-              match env.named_typeidx.get(n) {
-                Some(ridx) => {
-                  let key = "own:" + ridx.to_string()
-                  let idx = ensure_compound_type(env, key, typedef_own(ridx))
-                  TypeIdx(idx)
-                }
-                None => raise Error("unknown type `" + n + "` in own<>")
+              let typedef = if name == "borrow" {
+                typedef_borrow(ridx)
+              } else {
+                typedef_own(ridx)
               }
-            _ => raise Error("own<> expects a type identifier")
+              TypeIdx(ensure_compound_type(env, "\{name}:\{ridx}", typedef))
+            }
+            [_] => raise Error("\{name}<> expects a type identifier")
+            _ => raise Error("\{name}<T> requires exactly one type argument")
           }
-        }
         _ =>
           raise Error(
             "unsupported type constructor `" + name + "` in type definition",

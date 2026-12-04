@@ -10,26 +10,14 @@ pub fn format_package(pkg : Package) -> String {
     }
     sb.write_string(";\n\n")
   }
-  let mut first = true
   let mut prev_world = false
-  for it in pkg.items {
-    if !first {
-      // wasm-tools does not insert an extra blank line between consecutive `world` items.
-      let cur_world = match it {
-        World(_) => true
-        _ => false
-      }
-      if !(prev_world && cur_world) {
-        sb.write_char('\n')
-      }
-      prev_world = cur_world
-    } else {
-      prev_world = match it {
-        World(_) => true
-        _ => false
-      }
+  for i, it in pkg.items {
+    let cur_world = it is World(_)
+    // wasm-tools does not insert an extra blank line between consecutive worlds.
+    if i > 0 && !(prev_world && cur_world) {
+      sb.write_char('\n')
     }
-    first = false
+    prev_world = cur_world
     match it {
       Interface(i) => format_interface(sb, i)
       World(w) => format_world(sb, w)
