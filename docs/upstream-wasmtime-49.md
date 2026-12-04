@@ -37,7 +37,7 @@ the per-file hashes are unchanged:
 This is a provenance refresh, not a claim of hundreds of newly added regressions.
 The latest development branch has further changes and proposal tests; those are
 not silently mixed into this stable-release baseline. The separate Component
-Model specification and wasi-testsuite revisions remain independently pinned.
+Model specification has its own revision pin.
 
 ## New release regressions
 
