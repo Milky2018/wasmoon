@@ -267,10 +267,7 @@ Wasmoon is licensed under Apache-2.0. Some test suites, benchmark workloads,
 and generated diagnostic artifacts are imported from third-party projects under
 their own compatible licenses. See `THIRD_PARTY_NOTICES.md`.
 
-## Validation
-
-Run the following commands from the repository root. By default, `moon check`
-and `moon test` use each module's `preferred_target` from its `moon.mod`.
+## Validation / CI-equivalent Checks
 
 ```bash
 moon check
