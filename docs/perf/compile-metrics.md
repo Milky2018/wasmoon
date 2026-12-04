@@ -113,88 +113,9 @@ stack-to-stack is `spill_to_spill`.
     direct rewrites and cheap value numbering still visit the complete
     reachable dominator tree.
 
-## Baseline Capture Script
+## Capturing compile metrics
 
-Use:
-
-```bash
-python3 scripts/collect_perf_baseline.py
-```
-
-Default behavior:
-
-- Runs a curated workload set:
-  - `examples/core3.wasm`
-  - `examples/benchmark.wasm`
-  - `examples/stream.wasm`
-  - `examples/box_easy2.wasm`
-- Executes `./wasmoon run <workload>` with metrics enabled.
-- Writes artifacts under `docs/perf/baselines/latest/` by default.
-
-Key options:
-
-- `--wasmoon <path>`: choose binary path
-- `--out-dir <dir>`: choose output directory
-- `--timeout-sec <n>`: per-workload timeout
-- `--subcommand run|test`: choose workload execution mode
-- `--workload <path>`: repeatable custom workload list
-
-The script exits non-zero when:
-
-- any workload exits non-zero, or
-- metrics file is missing for any workload.
-
-## Repeatable Benchmark Runner (with thresholds)
-
-Use:
-
-```bash
-python3 scripts/run_perf_benchmarks.py
-```
-
-This runner is a manual diagnostic tool:
-
-- Repeats each workload (`--iterations`, default `5`) with warmup runs.
-- Collects medians for:
-  - wall-clock `elapsed_ms`,
-  - `module_compile_us`,
-  - total emitted `code_size`.
-- Optionally compares against a baseline summary (`--baseline`) and fails when
-  regressions exceed configured thresholds:
-  - `--threshold-elapsed-pct` (default `15`)
-  - `--threshold-compile-pct` (default `15`)
-  - `--threshold-code-size-pct` (default `5`)
-
-Example:
-
-```bash
-python3 scripts/run_perf_benchmarks.py \
-  --out-dir target/perf-benchmarks/latest \
-  --iterations 3 \
-  --warmup 1 \
-  --baseline docs/perf/baselines/linux-amd64/perf-summary.json
-```
-
-The repository does not use historical backend comparisons as CI acceptance
-gates. Baseline comparison remains available for local investigations.
-
-## Artifact Layout
-
-For each workload:
-
-- `<sanitized>.metrics.json`
-- `<sanitized>.stdout.log`
-- `<sanitized>.stderr.log`
-
-Aggregate files:
-
-- `summary.json`
-- `summary.md`
-
-## Automation Guidance
-
-- Keep compile metrics opt-in in normal CI to avoid noise.
-- Treat `summary.json` as diagnostic evidence rather than a merge gate.
+Set `WASMOON_PERF_METRICS=1` and `WASMOON_PERF_METRICS_FILE=<path>` on the Wasmoon invocation to capture a workload. For a cold comparison across the algorithm corpus, run `moonx scripts/benchmark_algorithms_parity.mbtx`.
 
 ## Notes
 
@@ -224,6 +145,8 @@ including its host calls and invocation machinery. Thus neither field is a
 claim of pure guest CPU time. A trapped invocation also closes its timing phase.
 
 Use the serial comparison runner on macOS or Linux:
+
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
 
 ```bash
 python3 scripts/benchmark_startup.py \

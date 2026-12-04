@@ -1,5 +1,8 @@
 # GC Diagnostics Report
 
+The commands in this historical report use the [diagnostic scripts from that implementation](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
+
 Date: 2026-03-04
 Branch: `feat/gc-bugfinding-tooling`
 

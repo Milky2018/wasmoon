@@ -1,0 +1,41 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+}
+----
+
+///|
+async fn main {
+  let forbidden = [
+    "Milky2018/wasmoon", "Milky2018/wasmoon_jit", "Milky2018/wasmoon_runtime",
+  ]
+  let failures = []
+  for
+    module_name in [
+      "wasm_component", "wasm_core", "wasm_milkir", "milkir", "vcode", "regalloc",
+      "vcode_regalloc", "aarch64_target", "x64_target",
+    ] {
+    @fs.walk("modules/" + module_name, (dir, files) => {
+      if files.contains("moon.pkg") {
+        let manifest = dir + "/moon.pkg"
+        for index, line in @fs.read_lines(manifest) {
+          guard line.trim().strip_prefix("\"") is Some(rest) &&
+            rest.split_once("\"") is Some((imported, _)) else {
+            continue
+          }
+          if forbidden.any(name => {
+              imported == name || imported.has_prefix(name + "/")
+            }) {
+            failures.push(
+              "\{manifest}:\{index+1}: forbidden import \{imported}",
+            )
+          }
+        }
+      }
+    })
+  }
+  if !failures.is_empty() {
+    fail(failures.join("\n"))
+  }
+  println("module boundary audit passed")
+}

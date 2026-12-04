@@ -18,20 +18,22 @@ import {
 
 rule(
   name: "generate_http_contracts",
-  command: "python3 wasi_http/generate_contracts.py",
+  command: "moonx wasi_component/tools/generate_contracts.mbtx http ./wasi_http/wit \"$output\" --shared ./wasi_component/wit/preview3.contracts.json",
 )
 
 dev_build(
   rule: "generate_http_contracts",
-  input: [ "wit", "../wasi_component/wit/preview3.contracts.json" ],
+  input: [
+    "wit",
+    "wit/contracts.json",
+    "../wasi_component/wit/preview3.contracts.json",
+    "../wasi_component/tools/generate_contracts.mbtx",
+  ],
   output: "contracts_generated.mbt",
 )
 
 import {
   "Milky2018/wasm_component/validator" @component_validator,
-  "moonbitlang/core/async/process",
-  "moonbitlang/x/fs",
-  "moonbitlang/core/env",
 } for "test"
 
 supported_targets = "+native"

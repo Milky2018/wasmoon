@@ -1,0 +1,173 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+async fn main {
+  let args = @argparse.Command("run_windows_readiness", options=[
+    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      if @async.platform is Windows {
+        "./wasmoon.exe"
+      } else {
+        "./wasmoon"
+      },
+    ]),
+    @argparse.OptionArg("output", long="output", default_values=[
+      "target/windows-readiness.json",
+    ]),
+  ]).parse()
+  let binary = @fs.realpath(args.values["wasmoon"][0])
+  let tmp = @fs.tmpdir(prefix="wasmoon-readiness-")
+  defer @fs.remove(tmp, recursive=true)
+  let data = b"x\r\n\x1a"
+  @fs.write_binary(tmp + "/input", data)
+  let template = @fs.read_text("scripts/tests/readiness.wat")
+  let results : Array[Json] = []
+  let mut ok = true
+  for
+    scenario in [
+      "pending-clock", "delayed-pipe", "regular-file", "pipe-eof", "invalid-fd",
+      "duplicate-read",
+    ] {
+    let clock = scenario == "pending-clock"
+    let duplicate = scenario == "duplicate-read"
+    let invalid = scenario == "invalid-fd"
+    let vals : Map[String, String] = {
+      "DUPLICATE": if duplicate {
+        "1"
+      } else {
+        "0"
+      },
+      "READ_DATA": if clock || invalid {
+        "0"
+      } else {
+        "1"
+      },
+      "READ_COUNT": if scenario == "pipe-eof" {
+        "0"
+      } else {
+        "4"
+      },
+      "TIMEOUT": if clock {
+        "20000000"
+      } else {
+        "5000000000"
+      },
+      "FD": if invalid {
+        "123456"
+      } else {
+        "0"
+      },
+      "SUBSCRIPTIONS": if duplicate {
+        "3"
+      } else {
+        "2"
+      },
+      "ERRNO": if invalid {
+        "8"
+      } else {
+        "0"
+      },
+      "EVENTS": if duplicate {
+        "2"
+      } else {
+        "1"
+      },
+      "USERDATA": if clock {
+        "1"
+      } else {
+        "2"
+      },
+      "EVENT_TYPE": if clock {
+        "0"
+      } else {
+        "1"
+      },
+    }
+    let mut wat = template
+    for token, value in vals {
+      wat = wat.replace_all(old=token, new=value)
+    }
+    let file = tmp + "/guest.wasm"
+    @fs.write_text(tmp + "/guest.wat", wat)
+    ignore(
+      @process.run("wasm-tools", ["parse", tmp + "/guest.wat", "-o", file], accepted_exit_code=code => {
+        code == 0
+      }),
+    )
+    for mode in ["jit", "interp"] {
+      let args = ["run", file]
+      if mode == "interp" {
+        args.push("--no-jit")
+      }
+      let (pipe, writer) = @process.write_to_process()
+      defer pipe.close()
+      defer writer.close()
+      let start = @async.now()
+      let mut rc = 124
+      let mut stdout = ""
+      let mut stderr = ""
+      let finished = @async.with_timeout_opt(10000, () => {
+        @async.with_task_group() <| group => {
+          let stdin : @process.ProcessInput = match scenario {
+            "regular-file" => FromFile(tmp + "/input")
+            "pipe-eof" => {
+              writer.close()
+              Shared(pipe)
+            }
+            _ => Shared(pipe)
+          }
+          if duplicate || scenario == "delayed-pipe" {
+            group.spawn_bg(() => {
+              @async.sleep(50)
+              writer.write(data)
+            })
+          }
+          let r = @process.run(
+            binary,
+            args,
+            stdin~,
+            stdout=Collect,
+            stderr=Collect,
+            extra_env={
+              "WASMOON_JIT_CACHE_DIR": tmp + "/cache-" + mode + "-" + scenario,
+            },
+            accepted_exit_code=_ => true,
+          )
+          rc = r.exit_code
+          stdout = r.stdout_text()
+          stderr = r.stderr_text()
+        }
+      })
+      let ms = @async.now() - start
+      let passed = finished is Some(_) && rc == 0 && (!clock || ms >= 15)
+      let row : Json = {
+        "mode": mode,
+        "scenario": scenario,
+        "passed": passed,
+        "returncode": rc,
+        "seconds": ms.to_double() / 1000,
+        "stdout": stdout,
+        "stderr": stderr,
+      }
+      println(row.stringify())
+      results.push(row)
+      ok = ok && passed
+    }
+  }
+  let output = args.values["output"][0]
+  @fs.mkdir(
+    @path.Path(output).dirname().to_string(),
+    recursive=true,
+    allow_existing=true,
+  )
+  @fs.write_text(output, Json(results).stringify(indent=2) + "\n")
+  assert_true(ok)
+}

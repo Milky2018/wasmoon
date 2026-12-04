@@ -88,6 +88,8 @@ completion or cancellation releases parked roots. The embedding chooses when
 to resume and whether to yield to its scheduler. Larger quanta trade scheduler
 overhead for less frequent scheduling opportunities, not more total fuel.
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 `python3 scripts/benchmark_interpreter_quantum.py` measures synchronous calls,
 immediate resumptions and `async.sleep(0)` integration separately, serially,
 with loop-, call- and memory-heavy workloads. Every mode checks its result.

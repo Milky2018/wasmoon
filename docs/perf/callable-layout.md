@@ -39,6 +39,8 @@ The64-target installation falls336 ->144 us and whole-process peak RSS
 239.767 ms, a different boundary from the invocation timer. This is a scoped
 layout gain, not general execution parity.
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 Original randombytes/metamorphic/stream invocation changes by less than0.4%;
 installation medians improve563 ->393 /861 ->626 /723 ->526 us. Compiler-only
 medians remain essentially unchanged. Regenerate controls with

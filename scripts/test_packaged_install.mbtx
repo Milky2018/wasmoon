@@ -1,0 +1,147 @@
+----
+import {
+  "moonbitlang/core/archive/zip",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+async fn main {
+  let root = @fs.realpath(".")
+  let stage = @fs.tmpdir(prefix="wasmoon-packaged-install-")
+  defer @fs.remove(stage, recursive=true)
+  let graph = @process.run(
+    "moon",
+    ["-C", "modules/wasmoon", "tree", "--json"],
+    stdout=Collect,
+    accepted_exit_code=code => code == 0,
+  )
+  guard @json.parse(graph.stdout_text()) is { "modules": Array(modules), .. } else {
+    fail("missing workspace module graph")
+  }
+  let members = []
+  let mut product = ""
+  let mut embedding = ""
+  let publish_dir = stage + "/package-build/publish"
+  for member in modules {
+    guard member
+      is {
+        "workspace_member": true,
+        "source": { "kind": "local", "path": String(source), .. },
+        "name": String(name),
+        ..
+      } else {
+      continue
+    }
+    ignore(
+      @process.run(
+        "moon",
+        ["package", "--target-dir", stage + "/package-build"],
+        cwd=source,
+        accepted_exit_code=code => code == 0,
+      ),
+    )
+    guard @fs.readdir(publish_dir).filter(name => name.has_suffix(".zip"))
+      is [archive_name] else {
+      fail("expected one module archive for " + source)
+    }
+    let archive = publish_dir + "/" + archive_name
+    let slot = "slot-\{members.length()}/source"
+    let dest = stage + "/" + slot
+    members.push(slot)
+    for file in @zip.read_all(@fs.read_binary(archive)).entries() {
+      let path = dest + "/" + file.name()
+      guard path.rev_split_once("/") is Some((parent, _)) else {
+        fail("invalid archive entry")
+      }
+      @fs.mkdir(parent, recursive=true, allow_existing=true)
+      if !path.has_suffix("/") {
+        @fs.write_binary(path, file.data())
+      }
+    }
+    @fs.remove(archive)
+    match name {
+      "Milky2018/wasmoon" => product = dest
+      "Milky2018/wasmoon_runtime" => embedding = dest + "/examples/embedding"
+      _ => ()
+    }
+  }
+  guard product != "" && embedding != "" else {
+    fail("workspace lacks a product or runtime module")
+  }
+  @fs.write_text(
+    stage + "/moon.work",
+    "members = " + Json(members).stringify() + "\n",
+  )
+  let build = stage + "/build"
+  let bin = stage + "/bin"
+  ignore(
+    @process.run(
+      "moon",
+      ["install", product + "/cmd/wasmoon", "--bin", bin, "--target-dir", build],
+      cwd=stage,
+      accepted_exit_code=code => code == 0,
+    ),
+  )
+  let binary = bin +
+    (if @async.platform is Windows { "/wasmoon.exe" } else { "/wasmoon" })
+  for mode in [[], ["--no-jit"]] {
+    let args = [
+      "run",
+      root + "/scripts/tests/packaged_install.wat",
+      ..mode,
+      "--env",
+      "WASMOON_PROBE=shared",
+      "--dir",
+      stage + "::/sandbox",
+      "--",
+      "argument",
+    ]
+    let r = @process.run(binary, args, cwd=stage, stdout=Collect, accepted_exit_code=code => {
+      code == 0
+    })
+    assert_eq(
+      r.stdout_text().replace_all(old="\r\n", new="\n"),
+      "isolated-install-ok\n",
+    )
+  }
+  for target in ["native", "wasm"] {
+    let r = @process.run(
+      "moon",
+      [
+        "run", embedding, "--target", target, "--target-dir", build, "--warn-list",
+        "+73", "--deny-warn",
+      ],
+      cwd=stage,
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    assert_eq(
+      r.stdout_text().trim(),
+      "portable interpreter: result=43, host observed=21, memory=21, budget released",
+    )
+  }
+  ignore(
+    @process.run(
+      "moon",
+      [
+        "test",
+        product + "/sanitizer_testsuite/uncaught_exception_native_test.mbt",
+        product + "/sanitizer_testsuite/trap_source_offset_native_test.mbt",
+        "--target",
+        "native",
+        "--no-parallelize",
+        "--target-dir",
+        build,
+        "--warn-list",
+        "+73",
+        "--deny-warn",
+      ],
+      cwd=stage,
+      accepted_exit_code=code => code == 0,
+    ),
+  )
+}

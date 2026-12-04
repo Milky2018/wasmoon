@@ -263,14 +263,14 @@ Build with `./install.sh`, then run:
 ```sh
 moon check --target native --warn-list +73 --deny-warn
 moon test --target native
-python3 modules/wasmoon/wasi_component/tools/generate_wasi_contracts.py \
+moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
   modules/wasmoon/wasi_component/wit \
   modules/wasmoon/wasi_component/wit_contracts_generated.mbt --verify-wit --check
-python3 modules/wasmoon/wasi_http/generate_contracts.py --verify-wit --check
-python3 scripts/test_wasi_http.py --wasmoon ./wasmoon
+moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --verify-wit --check
+moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon
 ```
 
-Run `scripts/run_component_wast.py --suite NAME --dump-failures` for each of
+Run `scripts/run_component_wast.mbtx --suite NAME --dump-failures` for each of
 `stable-0.2`, `async-0.3` and `future-gated`, both with and without `--no-jit`.
 
 For the external suite, check out the pinned upstream commit including its

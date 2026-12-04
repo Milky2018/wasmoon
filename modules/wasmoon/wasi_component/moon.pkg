@@ -7,12 +7,17 @@ import {
 
 rule(
   name: "generate_wasi_contracts",
-  command: "python3 wasi_component/tools/generate_wasi_contracts.py $input $output",
+  command: "moonx wasi_component/tools/generate_contracts.mbtx wasi ./wasi_component/wit \"$output\"",
 )
 
 dev_build(
   rule: "generate_wasi_contracts",
-  input: "wit",
+  input: [
+    "wit",
+    "wit/preview2.contracts.json",
+    "wit/preview3.contracts.json",
+    "tools/generate_contracts.mbtx",
+  ],
   output: "wit_contracts_generated.mbt",
 )
 

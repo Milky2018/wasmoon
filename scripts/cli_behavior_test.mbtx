@@ -1,0 +1,219 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+async fn check(
+  args : Array[String],
+  rc : Int32,
+  stdout? : String,
+  stderr? : String,
+  out_has~ : Array[String] = [],
+  err_has~ : Array[String] = [],
+  env~ : Map[String, String] = Map([]),
+) -> String {
+  let binary = @env.get_env_var("WASMOON").unwrap_or(
+    if @async.platform is Windows {
+      "./wasmoon.exe"
+    } else {
+      "./wasmoon"
+    },
+  )
+  let result = @async.with_timeout(120000, () => {
+    @process.run(binary, args, stdout=Collect, stderr=Collect, extra_env=env, accepted_exit_code=_ => {
+      true
+    })
+  })
+  let out = result.stdout_text().replace_all(old="\r\n", new="\n")
+  let err = result.stderr_text()
+  // Negative expected status denotes any normal error exit.
+  let status_ok = if rc < 0 {
+    result.exit_code > 0 && result.exit_code < 128
+  } else {
+    result.exit_code == rc
+  }
+  guard status_ok &&
+    (rc >= 0 || stdout != Some("") || !err.is_empty()) &&
+    stdout.map(s => s == out).unwrap_or(true) &&
+    stderr.map(s => s == err).unwrap_or(true) &&
+    out_has.iter().all(s => out.contains(s)) &&
+    err_has.iter().all(s => err.contains(s)) else {
+    fail(
+      "\{args.join(" ")}: exit \{result.exit_code}\nstdout: \{out}\nstderr: \{err}",
+    )
+  }
+  out
+}
+
+///|
+async fn main {
+  let dir = "scripts/tests/cli/"
+  let tmp = @fs.tmpdir(prefix="wasmoon-cli-")
+  defer @fs.remove(tmp, recursive=true)
+  let version = @string.Regex("version[[:space:]]*=[[:space:]]*\"([^\"]+)\"")
+    .execute(@fs.read_text("modules/wasmoon/moon.mod"))
+    .unwrap()
+    .group(1)
+    .unwrap()
+    .to_owned()
+  for flag in ["--version", "-V"] {
+    ignore(check([flag], 0, stdout=version + "\n", stderr=""))
+  }
+  ignore(
+    check([], 2, stdout="", err_has=[
+      "required argument was not provided: 'subcommand'", "Usage: wasmoon <command>",
+    ]),
+  )
+  ignore(
+    check(["help", "run"], 0, stderr="", out_has=[
+      "Usage: wasmoon run [options] <file> [args...]",
+    ]),
+  )
+  for cmd in ["run", "test", "disasm", "component", "component-test", "explore"] {
+    ignore(
+      check([cmd], 2, stdout="", err_has=[
+        "'file' requires at least 1 values",
+        "Usage: wasmoon " + cmd,
+      ]),
+    )
+  }
+  for
+    (args, detail) in [
+      (["--run", "--invoke", "f"], "group conflict execution"),
+      (["--network", "all"], "'run' (required by 'network')"),
+      (["--run", "--dump"], "execution conflicts with dump"),
+    ] {
+    ignore(
+      check(["component", "missing.wasm", ..args], 2, stdout="", err_has=[
+        detail, "Usage: wasmoon component",
+      ]),
+    )
+  }
+  ignore(
+    check(["test", dir + "passing.wast"], 0, out_has=[
+      "Passed:  1", "Failed:  0",
+    ]),
+  )
+  ignore(check(["test", dir + "failing.wast"], -1, out_has=["Failed:  1"]))
+  assert_false(
+    check(["test", dir + "unparseable.wast"], -1).contains("Passed:"),
+  )
+  for mode in [[], ["--no-jit"]] {
+    ignore(check(["run", dir + "wasi_exit.wat", ..mode], 7))
+    ignore(check(["run", dir + "unicode.wat", ..mode, "--", "猫😀"], 0))
+    for name in ["indirect", "reference", "bulk"] {
+      ignore(
+        check(
+          ["run", dir + "references.wat", "--invoke", name, ..mode],
+          0,
+          stdout="42\n",
+        ),
+      )
+    }
+  }
+  // File extension selects the parser for the test command.
+  @fs.write_text(
+    tmp + "/wrong-type.wast",
+    @fs.read_text(dir + "wrong-type.wat"),
+  )
+  for
+    file in [
+      "struct.get-on-a-func-type.wat", "array.get-on-a-func-type.wat", "type-index-out-of-range.wat",
+      "wrong-type.wat",
+    ] {
+    for
+      command in [
+        ["run", dir + file, "--invoke", "go"],
+        ["explore", dir + file],
+      ] {
+      ignore(check(command, -1, stdout=""))
+    }
+  }
+  for
+    args in [
+      ["disasm", dir + "wrong-type.wat"],
+      ["run", dir + "wrong-type.wat", "--invoke", "go", "--no-jit"],
+      ["test", tmp + "/wrong-type.wast"],
+    ] {
+    ignore(check(args, -1, stdout=""))
+  }
+  let explore = ["explore", dir + "explorable.wat"]
+  ignore(check([..explore, "--func", "nope"], 2, stdout="", err_has=["--func"]))
+  ignore(
+    check([..explore, "--func", "-1"], -1, stdout="", err_has=["out of range"]),
+  )
+  ignore(
+    check([..explore, "--stage", "bogus"], 2, stdout="", err_has=[
+      "invalid value for --stage", "Usage: wasmoon",
+    ]),
+  )
+  let wasm = tmp + "/references.wasm"
+  ignore(
+    @process.run("wasm-tools", ["parse", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
+      code == 0
+    }),
+  )
+  let cache = tmp + "/cache"
+  let report = tmp + "/cache.json"
+  @fs.mkdir(cache)
+  for hit in [false, true] {
+    ignore(
+      check(["run", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+        "WASMOON_JIT_CACHE_DIR": cache,
+        "WASMOON_JIT_CACHE_REPORT": report,
+      }),
+    )
+    guard @json.parse(@fs.read_text(report)) is { "cache_hit": actual, .. } &&
+      actual == Json(hit) else {
+      fail("incorrect cache hit report")
+    }
+  }
+  let template = @fs.read_text(dir + "component-exit.wat")
+  async fn compile(src : String) -> String {
+    let file = tmp + "/exit.wat"
+    let wasm = tmp + "/exit.wasm"
+    @fs.write_text(file, src)
+    ignore(
+      @process.run("wasm-tools", ["parse", file, "-o", wasm], accepted_exit_code=code => {
+        code == 0
+      }),
+    )
+    wasm
+  }
+  for status in [0, 1, 7, 125] {
+    let file = compile(
+      template.replace_all(old="i32.const 7", new="i32.const \{status}"),
+    )
+    for mode in [[], ["--no-jit"]] {
+      for http in [[], ["--http"]] {
+        ignore(
+          check(
+            ["component", "--run", ..mode, ..http, file],
+            status,
+            stdout="",
+            stderr="",
+          ),
+        )
+      }
+    }
+  }
+  let missing = compile(
+    template.replace_all(
+      old="wasi:cli/exit@0.3.0",
+      new="test:missing/exit@0.3.0",
+    ),
+  )
+  ignore(
+    check(["component", "--run", missing], 125, stdout="", err_has=[
+      "component instantiate error:",
+    ]),
+  )
+  println("All CLI behaviour checks passed")
+}

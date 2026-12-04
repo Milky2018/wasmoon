@@ -1,0 +1,506 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+struct Suite {
+  binary : String
+  fixtures : String
+  output : String
+  mode : Array[String]
+}
+
+///|
+async fn listen() -> @socket.TcpServer {
+  @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"), reuse_addr=false)
+}
+
+///|
+async fn Suite::serve(
+  s : Suite,
+  guest : String,
+  options : Array[String],
+  test_ : async (@socket.Addr) -> Unit,
+) -> Unit {
+  let probe = listen()
+  let addr = probe.local_addr()
+  probe.close()
+  let args = [
+    "serve",
+    s.fixtures + "/" + guest + ".wasm",
+    "--addr",
+    addr.to_string(),
+    ..options,
+    ..s.mode,
+  ]
+  @async.with_task_group() <| group => {
+    let server = @process.spawn(
+      group,
+      s.binary,
+      args,
+      stdout=Discard,
+      stderr=ToFile(
+        s.output +
+        "/" +
+        guest +
+        (if s.mode.is_empty() { "-jit" } else { "-interp" }) +
+        "-server.log",
+      ),
+      accepted_exit_code=_ => true,
+    )
+    defer server.cancel()
+    @async.with_timeout(30000, () => {
+      for ;; {
+        if server.try_wait() is Some(rc) {
+          fail("HTTP server exited before listening: \{rc}")
+        }
+        let socket = @socket.Tcp::connect(addr) catch {
+          _ => {
+            @async.sleep(50)
+            continue
+          }
+        }
+        socket.close()
+        break
+      }
+    })
+    test_(addr)
+  }
+}
+
+///|
+async fn exchange(addr : @socket.Addr, request : Bytes) -> Bytes {
+  @async.with_timeout(15000, () => {
+    let socket = @socket.Tcp::connect(addr)
+    defer socket.close()
+    socket.write(request)
+    socket.read_all()
+  })
+}
+
+///|
+async fn echo(addr : @socket.Addr, data : Bytes) -> Unit {
+  let (head, body) = @http.post_binary(
+    "http://" + addr.to_string() + "/echo?test=1",
+    data,
+  )
+  assert_eq(head.code, 200)
+  assert_true(body.binary() == data)
+}
+
+///|
+async fn duplex(addr : @socket.Addr) -> Unit {
+  let data = Bytes::makei(256, c => c.to_byte()).repeat(8192)
+  let socket = @socket.Tcp::connect(addr)
+  defer socket.close()
+  socket.write(
+    @utf8.encode(
+      "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: \{data.length()}\r\n\r\n",
+    ),
+  )
+  @async.with_task_group() <| group => {
+    group.spawn_bg(() => socket.write(data))
+    guard socket.read_until(b"\r\n\r\n") is Some(header) &&
+      header.has_prefix(b"HTTP/1.1 200 ") else {
+      fail("expected echo response")
+    }
+    let mut offset = 0
+    for ;; {
+      guard socket.read_until(b"\r\n") is Some(line) else {
+        fail("truncated chunk header")
+      }
+      let length = @string.parse_int(@utf8.decode(line).trim(), radix=16)
+      if length == 0 {
+        break
+      }
+      guard offset + length <= data.length() &&
+        socket.read_exactly(length)[:] == data[offset:offset + length] else {
+        fail("echo data mismatch at \{offset}")
+      }
+      assert_true(socket.read_exactly(2) == b"\r\n")
+      offset += length
+    }
+    assert_eq(offset, data.length())
+  }
+}
+
+///|
+async fn protocol(addr : @socket.Addr) -> Unit {
+  let head = @utf8.decode(
+    exchange(addr, b"HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+  )
+  assert_true(
+    head.has_prefix("HTTP/1.1 200 ") &&
+    head.has_suffix("\r\n\r\n") &&
+    !head.to_lower().contains("transfer-encoding:"),
+  )
+  for request in ["OPTIONS *", "CUSTOM /custom"] {
+    assert_true(
+      exchange(
+        addr,
+        @utf8.encode(request + " HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+      ).has_prefix(b"HTTP/1.1 200 "),
+    )
+  }
+  for
+    expected in [
+      "100-continue", "100-Continue", "100-CONTINUE", "100-continue, 100-Continue",
+    ] {
+    let socket = @socket.Tcp::connect(addr)
+    defer socket.close()
+    socket.write(
+      @utf8.encode(
+        "POST / HTTP/1.1\r\nHost: localhost\r\nExpect: \{expected}\r\nContent-Length: 1\r\n\r\n",
+      ),
+    )
+    assert_true(
+      socket.read_until(b"\r\n\r\n") == Some(b"HTTP/1.1 100 Continue"),
+    )
+    socket.write(b"x")
+    let result = socket.read_all()
+    assert_true(
+      result.has_prefix(b"HTTP/1.1 200 ") &&
+      result.has_suffix(b"1\r\nx\r\n0\r\n\r\n"),
+    )
+  }
+  for
+    ext in [
+      b";foo=bar", b" ; foo = \"quoted;value\"", b";foo=\"escaped\\\"quote\"", b";foo=\"\xff\"",
+    ] {
+    let request = b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n1" +
+      ext +
+      b"\r\nx\r\n0\r\n\r\n"
+    let result = exchange(addr, request)
+    assert_true(
+      result.has_prefix(b"HTTP/1.1 200 ") &&
+      result.has_suffix(b"1\r\nx\r\n0\r\n\r\n"),
+    )
+  }
+  let socket = @socket.Tcp::connect(addr)
+  defer socket.close()
+  socket.write(
+    b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n3\r\none\r\n",
+  )
+  assert_true(socket.read_until(b"3\r\none\r\n") is Some(_))
+  socket.write(b"3\r\ntwo\r\n0\r\n\r\n")
+  assert_true(socket.read_all().has_suffix(b"3\r\ntwo\r\n0\r\n\r\n"))
+}
+
+///|
+async fn Suite::mixed(s : Suite) -> Unit {
+  let work = s.output +
+    (if s.mode.is_empty() { "/mixed-jit" } else { "/mixed-interpreter" })
+  @fs.mkdir(work, recursive=true, allow_existing=true)
+  let server = listen()
+  defer server.close()
+  let addr = server.local_addr().to_string()
+  let source = "modules/wasmoon/wasi_http/wit"
+  @fs.walk(source, (dir, files) => {
+    let dest = work + "/wit" + dir[source.length():].to_owned()
+    @fs.mkdir(dest, recursive=true, allow_existing=true)
+    for name in files {
+      if @fs.kind(dir + "/" + name) is Regular {
+        @fs.write_binary(dest + "/" + name, @fs.read_binary(dir + "/" + name))
+      }
+    }
+  })
+  @fs.write_text(
+    work + "/wit/host.wit",
+    "package wasmoon:http-host;\nworld mixed { import wasi:http/types@0.3.0; import wasi:http/client@0.3.0; import wasi:clocks/monotonic-clock@0.3.0; export wasi:cli/run@0.3.0; }\n",
+  )
+  @fs.write_text(
+    work + "/guest.wat",
+    @fs.read_text("tests/wasi/http/mixed-command.wat")
+    .replace_all(old="127.0.0.1:PORT", new=addr)
+    .replace_all(old="AUTHORITY_LENGTH", new=addr.length().to_string()),
+  )
+  let wasm = work + "/guest.wasm"
+  let core = work + "/guest.core.wasm"
+  for
+    args in [
+      [
+        "component",
+        "embed",
+        work + "/wit",
+        work + "/guest.wat",
+        "--world",
+        "mixed",
+        "-o",
+        core,
+      ],
+      ["component", "new", core, "-o", wasm],
+      ["validate", "--features", "all", wasm],
+    ] {
+    ignore(
+      @process.run("wasm-tools", args, accepted_exit_code=code => code == 0),
+    )
+  }
+  let args = [
+    "component",
+    wasm,
+    "--run",
+    "--http",
+    "--network",
+    "loopback",
+    "--debug",
+    ..s.mode,
+  ]
+  let mut stage = "accept"
+  let mut status : Json = Json::null()
+  let mut failure : Json = Json::null()
+  defer @async.protect_from_cancel(() => {
+    @fs.write_text(
+      work + "/result.json",
+      Json::object({
+        "jit": Json(s.mode.is_empty()),
+        "command": Json([s.binary, ..args]),
+        "returncode": status,
+        "peer": { "stage": stage },
+        "failure": failure,
+      }).stringify(indent=2),
+    )
+  })
+  let run = Ok(
+    @async.with_timeout(15000, () => {
+      @async.with_task_group() <| group => {
+        group.spawn_bg(() => {
+          let socket = server.accept()
+          defer socket.close()
+          stage = "read request"
+          guard socket.read_until(b"\r\n\r\n", include_delimiter=true)
+            is Some(headers) &&
+            headers.has_prefix(b"GET / HTTP/1.1\r\n") &&
+            @utf8.decode(headers)
+            .to_lower()
+            .contains("transfer-encoding: chunked") else {
+            fail("invalid mixed request headers")
+          }
+          let body = socket.read_exactly(5)
+          @fs.write_binary(work + "/request.bin", headers + body)
+          assert_true(body == b"0\r\n\r\n")
+          stage = "send response"
+          socket.write(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+          )
+          stage = "closed"
+        })
+        let r = @process.run(
+          s.binary,
+          args,
+          stdout=ToFile(work + "/stdout.log"),
+          stderr=ToFile(work + "/stderr.log"),
+          accepted_exit_code=_ => true,
+          cancel_handler=@process.hard_cancel(),
+        )
+        status = Json(r.exit_code)
+        assert_eq(r.exit_code, 0)
+      }
+    }),
+  ) catch {
+    err => Err(err)
+  }
+  if run is Err(error) {
+    failure = Json(error.to_string())
+    raise error
+  }
+}
+
+///|
+async fn Suite::run(s : Suite) -> Unit {
+  s.mixed()
+  for
+    (guest, opts) in [
+      ("empty", []),
+      ("echo", ["--middleware", s.fixtures + "/empty.wasm"]),
+    ] {
+    let r = @async.with_timeout(15000, () => {
+      @process.run(
+        s.binary,
+        [
+          "serve",
+          s.fixtures + "/" + guest + ".wasm",
+          "--addr",
+          "127.0.0.1:0",
+          ..opts,
+          ..s.mode,
+        ],
+        stderr=Collect,
+        accepted_exit_code=_ => true,
+      )
+    })
+    assert_true(
+      r.exit_code != 0 &&
+      r.stderr_text().contains("must export wasi:http/handler@0.3.0"),
+    )
+  }
+  let busy = listen()
+  defer busy.close()
+  let bind = @async.with_timeout(15000, () => {
+    @process.run(
+      s.binary,
+      [
+        "serve",
+        s.fixtures + "/echo.wasm",
+        "--addr",
+        busy.local_addr().to_string(),
+      ],
+      stderr=Discard,
+      accepted_exit_code=_ => true,
+    )
+  })
+  assert_true(bind.exit_code != 0)
+  s.serve("uri", [], addr => {
+    let result = exchange(
+      addr, b"POST /valid%2fpath?q=%ff HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\nhi",
+    )
+    assert_true(
+      result.has_prefix(b"HTTP/1.1 200 ") &&
+      result.has_suffix(b"2\r\nhi\r\n0\r\n\r\n"),
+    )
+    for
+      target in [
+        "/<bad>", "/%GG", "/%", "http://localhost/<bad>", "http://<bad>/",
+      ] {
+      assert_true(
+        exchange(
+          addr,
+          @utf8.encode("GET " + target + " HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        ).has_prefix(b"HTTP/1.1 400 "),
+      )
+    }
+  })
+  s.serve("trap", [], addr => {
+    for _ in 0..<3 {
+      assert_true(
+        exchange(addr, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").has_prefix(
+          b"HTTP/1.1 500 ",
+        ),
+      )
+    }
+  })
+  let middleware = s.fixtures + "/middleware.wasm"
+  for layers in [[], ["--middleware", middleware, "--middleware", middleware]] {
+    s.serve("echo", layers, addr => {
+      @async.with_timeout(15000, () => protocol(addr))
+      let interrupted = @socket.Tcp::connect(addr)
+      interrupted.write(
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\none",
+      )
+      interrupted.close()
+      for data in [b"", b"hello HTTP"] {
+        echo(addr, data)
+      }
+      @async.with_timeout(15000, () => duplex(addr))
+      for batch in 0..<2 {
+        @async.with_task_group() <| group => {
+          for i in 0..<8 {
+            group.spawn_bg(() => {
+              echo(addr, @utf8.encode("request-\{batch * 8 + i}").repeat(1024))
+            })
+          }
+        }
+      }
+      let result = exchange(
+        addr, b"POST /trailers HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nTrailer: X-Trailer\r\n\r\n3\r\nabc\r\n0\r\nX-Trailer: first\r\nx-trailer: second\r\n\r\n",
+      )
+      assert_true(
+        result.has_prefix(b"HTTP/1.1 200 ") &&
+        result.find(
+          b"abc\r\n0\r\nX-Trailer: first\r\nx-trailer: second\r\n\r\n",
+        )
+        is Some(_),
+      )
+    })
+  }
+  for
+    (layers, path) in [
+      ([], "/original?q=1"),
+      (
+        [
+          "--middleware",
+          s.fixtures + "/outer.wasm",
+          "--middleware",
+          s.fixtures + "/inner.wasm",
+        ],
+        "/inner/outer/original?q=1",
+      ),
+    ] {
+    s.serve("inspect", layers, addr => {
+      let result = exchange(
+        addr, b"POST http://target.example:8081/original?q=1 HTTP/1.1\r\nHost: ignored.example\r\nContent-Length: 4\r\n\r\ndata",
+      )
+      assert_true(
+        result.find(@utf8.encode("x-path: " + path + "\r\n")) is Some(_) &&
+        result.find(b"x-authority: target.example:8081\r\n") is Some(_) &&
+        result.has_suffix(b"4\r\ndata\r\n0\r\n\r\n"),
+      )
+    })
+  }
+  s.serve("echo", [], upstream => {
+    for (policy, status) in [("deny", 502), ("loopback", 200)] {
+      s.serve("proxy", ["--network", policy], addr => {
+        let r = exchange(
+          addr,
+          @utf8.encode(
+            "POST /proxy HTTP/1.1\r\nHost: " +
+            upstream.to_string() +
+            "\r\nContent-Length: 14\r\n\r\nforwarded body",
+          ),
+        )
+        assert_true(r.has_prefix(@utf8.encode("HTTP/1.1 \{status} ")))
+        if status == 200 {
+          assert_true(r.find(b"forwarded body") is Some(_))
+        }
+      })
+    }
+  })
+}
+
+///|
+async fn main {
+  let args = @argparse.Command("test_wasi_http", options=[
+    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      if @async.platform is Windows {
+        "./wasmoon.exe"
+      } else {
+        "./wasmoon"
+      },
+    ]),
+    @argparse.OptionArg("fixtures", long="fixtures", default_values=[
+      "target/http-fixtures",
+    ]),
+    @argparse.OptionArg("output", long="output", default_values=[
+      "target/http-results",
+    ]),
+  ]).parse()
+  let fixtures = args.values["fixtures"][0]
+  ignore(
+    @process.run(
+      "moonx",
+      ["tests/wasi/http/build_fixtures.mbtx", "--output", fixtures],
+      accepted_exit_code=code => code == 0,
+    ),
+  )
+  for mode in [["--no-jit"], []] {
+    let suite : Suite = {
+      binary: @fs.realpath(args.values["wasmoon"][0]),
+      fixtures: @fs.realpath(fixtures),
+      output: args.values["output"][0],
+      mode,
+    }
+    @async.with_timeout(180000, () => suite.run())
+    println(
+      "HTTP service, middleware and command tests passed " + mode.join(" "),
+    )
+  }
+}

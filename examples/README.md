@@ -38,7 +38,7 @@ These examples require the `--dir` flag to grant filesystem access:
 
 ```bash
 # Run component-model example suite
-python3 scripts/run_component_wast.py --dir examples/component-model --rec
+moonx scripts/run_component_wast.mbtx --dir examples/component-model --rec
 ```
 
 ### Algorithm Benchmarks

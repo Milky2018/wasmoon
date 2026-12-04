@@ -1,0 +1,308 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
+  @fs.walk(
+    source,
+    (dir, names) => {
+      let target = dest + dir[source.length():].to_owned()
+      @fs.mkdir(target, recursive=true, allow_existing=true)
+      for name in names {
+        let path = dir + "/" + name
+        if @fs.kind(path) != Regular {
+          continue
+        }
+        let output = target + "/" + name
+        if instrument && name == "moon.pkg" {
+          let cfg = @fs.read_text(path)
+          if cfg.contains("\"native-stub\"") {
+            guard !cfg.contains("link:") &&
+              cfg.split_once("options(") is Some((before, after)) else {
+              fail("merge existing native options explicitly: " + path)
+            }
+            @fs.write_text(
+              output,
+              before.to_owned() +
+              "options(\n  link: { \"native\": { \"stub-cc\": \"clang\", \"stub-cc-flags\": \"-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer\" } }," +
+              after.to_owned(),
+            )
+            continue
+          }
+        }
+        @fs.write_binary(output, @fs.read_binary(path))
+      }
+    },
+    exclude=path => {
+      ["_build", "target", ".mooncakes", ".git"]
+      .iter()
+      .any(s => path.has_suffix("/" + s))
+    },
+  )
+}
+
+///|
+async fn main {
+  let repo = @fs.realpath(".")
+  let out = repo + "/target/sanitizers"
+  let pkg = out + "/package"
+  let build = out + "/build"
+  let sources = out + "/sources"
+  @fs.mkdir(out, recursive=true, allow_existing=true)
+  for dir in [pkg, build, sources] {
+    @fs.remove(dir, recursive=true, allow_missing=true)
+  }
+  copy_tree("tools/sanitizer", pkg, false)
+  let fixtures = "modules/wasmoon/sanitizer_testsuite"
+  for name in @fs.readdir(fixtures) {
+    if name.has_suffix("_test.mbt") {
+      @fs.write_binary(pkg + "/" + name, @fs.read_binary(fixtures + "/" + name))
+    }
+  }
+  for
+    (dir, names) in [
+      (
+        "wasmoon_runtime/runtime",
+        [
+          "portable_storage", "resource_rollback", "table_lifetime", "table_native",
+          "heap_lifetime",
+        ],
+      ),
+      (
+        "wasmoon_runtime/executor",
+        ["gc_type_registration", "array_segment", "host_guest_exception"],
+      ),
+      ("wasmoon_jit", ["native_handles", "safepoint_admission"]),
+    ] {
+    for name in names {
+      let target = if name == "host_guest_exception" {
+        name + "_portable"
+      } else {
+        name
+      }
+      @fs.write_binary(
+        pkg + "/" + target + "_test.mbt",
+        @fs.read_binary("modules/" + dir + "/" + name + "_test.mbt"),
+      )
+    }
+  }
+  for
+    (src, dest) in [
+      ("bounds", "native_bounds"),
+      ("resolver", "resolver"),
+      ("files", "files"),
+    ] {
+    let text = @fs.read_text(
+      "modules/wasmoon_runtime/native/host_io/wasi/" + src + "_test.mbt",
+    )
+    @fs.write_text(
+      pkg + "/" + dest + "_test.mbt",
+      text
+      .replace_all(old="@wasi.", new="@native_host.")
+      .replace_all(old="@fs.", new="@async_fs."),
+    )
+  }
+  @fs.mkdir(pkg + "/testsuite/fixtures", recursive=true)
+  let fixture = "/testsuite/fixtures/wasi-command-async-stdin.component.wat"
+  @fs.write_binary(pkg + fixture, @fs.read_binary("modules/wasmoon" + fixture))
+  let manifest = @fs.read_text("modules/wasmoon/moon.mod")
+  let version = @string.Regex("version = \"([^\"]+)\"")
+    .execute(manifest)
+    .unwrap()
+    .group(1)
+    .unwrap()
+  let renamed = manifest.replace_all(
+    old="name = \"Milky2018/wasmoon\"",
+    new="name = \"Milky2018/wasmoon_sanitizer\"",
+  )
+  guard renamed.split_once("import {") is Some((before, after)) else {
+    fail("missing product imports")
+  }
+  @fs.write_text(
+    pkg + "/moon.mod",
+    before.to_owned() +
+    "import {\n  \"Milky2018/wasmoon@\{version}\"," +
+    after.to_owned(),
+  )
+  let graph = @process.run(
+    "moon",
+    ["-C", "modules/wasmoon", "tree", "--json"],
+    stdout=Collect,
+    accepted_exit_code=code => code == 0,
+  )
+  guard @json.parse(graph.stdout_text()) is { "modules": Array(modules), .. } else {
+    fail("missing workspace graph")
+  }
+  let members = []
+  for m in modules {
+    if m
+      is {
+        "workspace_member": true,
+        "source": { "path": String(path), .. },
+        "name": String(name),
+        ..
+      } {
+      let base = name.split("/").collect().last().unwrap().to_owned()
+      let dest = sources + "/" + base
+      copy_tree(path, dest, true)
+      members.push(dest)
+    }
+  }
+  members.push(pkg)
+  @fs.write_text(
+    pkg + "/moon.work",
+    "members = " + Json(members).stringify() + "\n",
+  )
+  let env = @env.get_env_vars()
+  env["MOON_WORK"] = pkg + "/moon.work"
+  env["MOONBIT_ALLOCATOR"] = "system"
+  env.remove("WASMOON_SANITIZER_PROBE")
+  let linux = @async.platform is Linux
+  if linux {
+    env["ASAN_OPTIONS"] = env.get("ASAN_OPTIONS").unwrap_or("") +
+      ":detect_leaks=1"
+    env["LSAN_OPTIONS"] = env.get("LSAN_OPTIONS").unwrap_or("") + ":exitcode=23"
+  }
+  async fn execute(
+    command : Array[String],
+    log : String,
+    diagnostic : String?,
+  ) -> Unit {
+    let path = out + "/" + log + ".log"
+    let r = @process.run(
+      command[0],
+      command[1:],
+      cwd=pkg,
+      extra_env=env,
+      inherit_env=false,
+      stdout=ToFile(path),
+      stderr=DuplicateStdout,
+      accepted_exit_code=_ => true,
+    )
+    let ok = match diagnostic {
+      None => r.exit_code == 0
+      Some(s) => r.exit_code != 0 && @fs.read_text(path).contains(s)
+    }
+    guard ok else {
+      fail(
+        "unexpected \{command[0]} exit \{r.exit_code}: " +
+        path +
+        "\n" +
+        @fs.read_text(path),
+      )
+    }
+  }
+  execute(
+    [
+      "moon", "test", ".", "--target", "native", "--no-parallelize", "--target-dir",
+      build,
+    ],
+    "tests",
+    None,
+  )
+  let event = sources + "/wasmoon/testsuite/native_event_loop"
+  @fs.write_text(
+    event + "/moon.pkg",
+    "\noptions(link: { \"native\": { \"cc\": \"clang\", \"cc-flags\": \"-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer\", \"cc-link-flags\": \"-fsanitize=address,undefined\" } })\n",
+    append=true,
+  )
+  execute(
+    ["moon", "run", event, "--target", "native", "--target-dir", build],
+    "event-loop",
+    None,
+  )
+  let binary = build +
+    "/native/debug/test/Milky2018/wasmoon_sanitizer/wasmoon_sanitizer.blackbox_test.exe"
+  execute(["nm", binary], "symbols", None)
+  let symbols = @fs.read_text(out + "/symbols.log")
+  guard symbols.contains("__asan_init") && symbols.contains("__ubsan_handle") else {
+    fail("missing sanitizer instrumentation")
+  }
+  let home = @env.get_env_var("MOON_HOME").unwrap_or(
+    @env.get_env_var("HOME").unwrap() + "/.moon",
+  )
+  execute(
+    [
+      "clang",
+      "-pthread",
+      "-fsanitize=address,undefined",
+      "-fno-sanitize-recover=all",
+      "-fno-omit-frame-pointer",
+      "-I",
+      home + "/include",
+      "-I",
+      sources + "/wasmoon_runtime/native/host_io/wasi",
+      repo + "/scripts/tests/native/resolver_lifecycle.c",
+      "-o",
+      out + "/resolver-lifecycle",
+    ],
+    "allocation-build",
+    None,
+  )
+  execute([out + "/resolver-lifecycle"], "allocation", None)
+  for
+    (mode, log, message) in [
+      ("asan", "probe", "AddressSanitizer"),
+      ("native", "native-probe", "AddressSanitizer"),
+      ("lsan", "lsan-probe", "LeakSanitizer"),
+    ] {
+    if mode == "lsan" && !linux {
+      continue
+    }
+    env["WASMOON_SANITIZER_PROBE"] = mode
+    execute(
+      [binary, "instrumentation_test.mbt:0-1"],
+      log,
+      Some("ERROR: " + message + ":"),
+    )
+  }
+  let summary : Json = {
+    "version": version.to_owned(),
+    "source_revision": @process.run(
+      "git",
+      ["rev-parse", "HEAD"],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    .stdout_text()
+    .trim()
+    .to_owned(),
+    "source_dirty": !@process.run(
+      "git",
+      ["status", "--porcelain"],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    .stdout_text()
+    .is_empty(),
+    "build_reuse": "fresh",
+    "binary_sha256": @crypto.bytes_to_hex_string(
+      @crypto.sha256(@fs.read_binary(binary)),
+    ),
+    "tests": "passed",
+    "event_loop": "passed",
+    "asan_probe": "detected",
+    "native_asan_probe": "detected",
+    "lsan_probe": if linux {
+      "detected"
+    } else {
+      "not_applicable"
+    },
+    "leak_detection": linux,
+    "binary": binary,
+    "instrumentation": ["address", "undefined"],
+    "allocator": "system",
+    "exclusions": ["MoonBit runtime objects", "JIT machine code"],
+  }
+  @fs.write_text(out + "/summary.json", summary.stringify(indent=2) + "\n")
+  println("Sanitizer checks passed: " + out)
+}

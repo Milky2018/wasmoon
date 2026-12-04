@@ -37,6 +37,8 @@ accounts for that workload's cumulative gain below.
 
 ## Measurements
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 `scripts/benchmark_gc_workloads.py --samples 5 --scale 10` generates and validates
 the same asserted guest for every engine. Arrays cumulatively allocate about
 1.6 GB; the graph control keeps a 32768-node chain, mutates a reference ring,

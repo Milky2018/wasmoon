@@ -1,4 +1,4 @@
-;; WASI HTTP 0.3 echo service. WIT metadata is embedded by build_fixtures.py.
+;; WASI HTTP 0.3 echo service. WIT metadata is embedded by build_fixtures.mbtx.
 (module
   (import "wasi:http/types@0.3.0" "[constructor]fields" (func $fields (result i32)))
   (import "wasi:http/types@0.3.0" "[static]request.consume-body" (func $consume (param i32 i32 i32)))

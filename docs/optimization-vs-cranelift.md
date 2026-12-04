@@ -736,7 +736,7 @@ To compare optimizers meaningfully, measure:
   - spills/reloads counts
   - final machine-code size
 - **Correctness gates**
-  - `python3 scripts/run_all_wast.py --dir tests/upstream/core-spec --rec`
+  - `moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec`
   - targeted “JIT vs interp” differential tests where JIT is enabled
 
 When reporting results, record:
@@ -787,6 +787,8 @@ and alignment value.
 ---
 
 ## 12) Alignment Ledger (Living)
+
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
 
 This ledger tracks concrete optimization alignment work against Cranelift and is
 updated when related tasks close.

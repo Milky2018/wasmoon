@@ -97,9 +97,9 @@ The upstream W3C Community Contributor License notice is preserved in
 `wit/LICENSE.md`; see also the repository's third-party notices.
 
 ```sh
-python3 modules/wasmoon/wasi_http/generate_contracts.py --verify-wit --check
+moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --verify-wit --check
 moon test --target native modules/wasmoon/wasi_http
-python3 scripts/test_wasi_http.py --wasmoon ./wasmoon
+moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon
 ```
 
 The real guests are encoded and validated by wasm-tools 1.254.0 from official

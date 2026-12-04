@@ -1,0 +1,135 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+enum Expect {
+  Stdout(String)
+  Stderr(String)
+  Failure(String)
+}
+
+///|
+async fn main {
+  let cases : Array[(String, Expect, Array[String])] = [
+    ("fd_write.wat", Stdout("Hello from fd_write!"), []),
+    ("fd_write_stderr.wat", Stderr("Hello stderr!"), []),
+    ("fd_write_multiple_iovecs.wat", Stdout("Hello "), []),
+    ("clock_time_get.wat", Stdout("clock_time_get: OK"), []),
+    ("clock_time_get_monotonic.wat", Stdout("clock monotonic: OK"), []),
+    ("clock_time_get_invalid.wat", Failure("unreachable"), []),
+    ("clock_res_get.wat", Stdout("clock_res_get: OK"), []),
+    ("clock_res_get_invalid.wat", Failure("unreachable"), []),
+    ("random_get.wat", Stdout("random_get: OK"), []),
+    ("args_sizes_get.wat", Stdout("args_sizes_get: OK"), []),
+    ("args_get.wat", Stdout("args_get: OK"), []),
+    (
+      "environ_sizes_get.wat",
+      Stdout("environ_sizes_get: OK"),
+      ["--env", "WASMOON_TEST=1"],
+    ),
+    ("environ_get.wat", Stdout("environ_get: OK"), ["--env", "WASMOON_TEST=1"]),
+    ("fd_fdstat_get.wat", Stdout("fd_fdstat_get: OK"), []),
+    ("fd_filestat_get.wat", Stdout("fd_filestat_get: OK"), []),
+    ("fd_fdstat_set_rights.wat", Stdout("fd_fdstat_set_rights: OK"), []),
+    ("fd_fdstat_set_flags.wat", Stdout("fd_fdstat_set_flags: OK"), []),
+    ("fd_seek_stdout_fails.wat", Stdout("fd_seek stdout: OK"), []),
+    ("fd_tell_stdout_fails.wat", Stdout("fd_tell stdout: OK"), []),
+    ("fd_seek_invalid.wat", Stdout("fd_seek invalid: OK"), []),
+    ("fd_pread_invalid.wat", Stdout("fd_pread invalid: OK"), []),
+    ("fd_pwrite_invalid.wat", Stdout("fd_pwrite invalid: OK"), []),
+    ("fd_pread_stdin_fails.wat", Stdout("fd_pread stdin: OK"), []),
+    ("fd_pwrite_stdout_fails.wat", Stdout("fd_pwrite stdout: OK"), []),
+    ("fd_sync.wat", Stdout("fd_sync: OK"), []),
+    ("fd_datasync.wat", Stdout("fd_datasync: OK"), []),
+    ("fd_advise.wat", Stdout("fd_advise: OK"), []),
+    ("sched_yield.wat", Stdout("sched_yield: OK"), []),
+    ("poll_oneoff_clock.wat", Stdout("poll_oneoff: OK"), []),
+    ("poll_oneoff_zero.wat", Stdout("poll_oneoff zero: OK"), []),
+    (
+      "path_open_create_write_read.wat",
+      Stdout("path_open create/read: OK"),
+      ["--dir", "{tmpdir}::/sandbox"],
+    ),
+    (
+      "fd_pwrite_pread_file.wat",
+      Stdout("fd_pwrite/pread: OK"),
+      ["--dir", "{tmpdir}::/sandbox"],
+    ),
+    ("fd_readdir_invalid.wat", Stdout("fd_readdir invalid: OK"), []),
+    ("path_open_invalid.wat", Stdout("path_open invalid: OK"), []),
+    ("fd_filestat_set_size_invalid.wat", Stdout("fd_filestat_set_size: OK"), []),
+    (
+      "fd_filestat_set_times_invalid.wat",
+      Stdout("fd_filestat_set_times: OK"),
+      [],
+    ),
+    ("fd_allocate_invalid.wat", Stdout("fd_allocate: OK"), []),
+    ("fd_renumber_invalid.wat", Stdout("fd_renumber invalid: OK"), []),
+    ("fd_close_invalid.wat", Stdout("fd_close invalid: OK"), []),
+    ("fd_read_invalid.wat", Stdout("fd_read invalid: OK"), []),
+    ("fd_prestat_get_invalid.wat", Stdout("fd_prestat_get invalid: OK"), []),
+    ("sock_accept_invalid.wat", Stdout("sock_accept invalid: OK"), []),
+    ("sock_recv_invalid.wat", Stdout("sock_recv invalid: OK"), []),
+    ("sock_send_invalid.wat", Stdout("sock_send invalid: OK"), []),
+    ("sock_shutdown_invalid.wat", Stdout("sock_shutdown invalid: OK"), []),
+  ]
+  let binary = @env.get_env_var("WASMOON").unwrap_or(
+    if @async.platform is Windows {
+      "./wasmoon.exe"
+    } else {
+      "./wasmoon"
+    },
+  )
+  let mut failures = 0
+  for mode in [[], ["--no-jit"]] {
+    let dir = @fs.tmpdir(prefix="wasmoon-p1-")
+    defer @fs.remove(dir, recursive=true)
+    for (file, expected, options) in cases {
+      let args = [
+        "run",
+        "tests/wasi/p1/" + file,
+        ..mode,
+        ..options.map(s => s.replace_all(old="{tmpdir}", new=dir)),
+      ]
+      let r = @async.with_timeout_opt(10000, () => {
+        @process.run(binary, args, stdout=Collect, stderr=Collect, accepted_exit_code=_ => {
+          true
+        })
+      })
+      guard r is Some(result) else {
+        println("Timeout: " + file)
+        failures += 1
+        continue
+      }
+      let ok = match expected {
+        Stdout(text) =>
+          result.exit_code == 0 && result.stdout_text().contains(text)
+        Stderr(text) =>
+          result.exit_code == 0 && result.stderr_text().contains(text)
+        Failure(text) =>
+          result.exit_code != 0 &&
+          (result.stdout_text() + result.stderr_text()).contains(text)
+      }
+      if !ok {
+        println(
+          "Failed: " +
+          args.join(" ") +
+          "\n" +
+          result.stdout_text() +
+          result.stderr_text(),
+        )
+        failures += 1
+      }
+    }
+  }
+  println("WASIp1: \{cases.length() * 2} cases, \{failures} failures")
+  if failures != 0 {
+    @env.exit(1)
+  }
+}

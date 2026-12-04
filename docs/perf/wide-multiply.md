@@ -32,6 +32,8 @@ alternate engine order, with serial execution and independent cold caches.
 Wasmtime disables parallel compilation and caching; V8 uses optimized eager
 serial compilation. No build or profiler runs concurrently with measurements.
 
+The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
+
 `python3 scripts/benchmark_wide_multiply.py --wasmoon <candidate>
 --baseline <parent> --samples 5 --scale 100` checks an independently computed
 checksum over 1.024 billion pseudorandom products per invocation. Guest SHA256

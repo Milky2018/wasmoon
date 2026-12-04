@@ -46,7 +46,7 @@ The repository is a `moon.work` workspace containing several independently versi
 | `vcode_regalloc` | Narrow adapter from generic Target VCode to the reusable register allocator. |
 | `x64_target`, `aarch64_target` | Complete AMD64 and AArch64 target pipelines: instruction selection, ABI legalization, allocation policy, frame layout, emission, relocations, and linking. |
 
-Reusable modules and packages must not import `Milky2018/wasmoon`, `Milky2018/wasmoon_jit`, or Wasmoon-native FFI packages. `scripts/audit_module_boundaries.py` enforces that hard dependency direction.
+Reusable modules and packages must not import `Milky2018/wasmoon`, `Milky2018/wasmoon_jit`, or Wasmoon-native FFI packages. `scripts/audit_module_boundaries.mbtx` enforces that hard dependency direction.
 
 ### Wasmoon-owned product modules
 

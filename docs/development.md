@@ -6,8 +6,10 @@ Guide for developing and contributing to wasmoon.
 
 - [MoonBit](https://www.moonbitlang.com/) toolchain
 - Git
-- Python 3 (for test scripts)
 - lldb (for debugging)
+
+Use `moonx` from the MoonBit toolchain to run repository scripts. The separate
+upstream WASI Preview 3 acceptance job installs Python for the official runner.
 
 ## Setup
 
@@ -101,7 +103,7 @@ moon test -p <package> -f <file> --update
 ./wasmoon test tests/upstream/core-spec/i32.wast
 
 # Run all WAST tests
-python3 scripts/run_all_wast.py
+moonx scripts/run_all_wast.mbtx
 
 # Run without JIT
 ./wasmoon test --no-jit tests/upstream/core-spec/i32.wast

@@ -1,6 +1,6 @@
 ///|
 /// The version this binary reports, kept equal to `modules/wasmoon/moon.mod`
-/// by `scripts/tests/test_cli_version.py`. MoonBit gives the program no way
+/// by `scripts/cli_behavior_test.mbtx`. MoonBit gives the program no way
 /// to read its own module manifest, so the manifest stays the single source
 /// of truth and the test is what keeps this copy from drifting.
 const WASMOON_VERSION : String = "0.20.0"

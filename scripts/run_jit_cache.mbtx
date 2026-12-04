@@ -1,0 +1,91 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+async fn main {
+  let args = @argparse.Command("run_jit_cache", options=[
+    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      if @async.platform is Windows {
+        "./wasmoon.exe"
+      } else {
+        "./wasmoon"
+      },
+    ]),
+  ]).parse()
+  let binary = @fs.realpath(args.values["wasmoon"][0])
+  let root = @fs.tmpdir(prefix="wasmoon-cache-")
+  defer @fs.remove(root, recursive=true)
+  let cache = root + "/cache"
+  let report = root + "/report.json"
+  let wasm = root + "/answer.wasm"
+  @fs.mkdir(cache)
+  // (module (func (export "_start") (result i32) i32.const 42))
+  @fs.write_binary(
+    wasm, b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x0a\x01\x06_start\x00\x00\x0a\x06\x01\x04\x00\x41\x2a\x0b",
+  )
+  async fn run(
+    label : String,
+    fresh : Bool,
+    hit : Bool,
+    written : Bool?,
+  ) -> Unit {
+    @fs.remove(report, allow_missing=true)
+    let result = @async.with_timeout(60000, () => {
+      @process.run(
+        binary,
+        ["run", wasm],
+        extra_env={
+          "WASMOON_JIT_CACHE_DIR": cache,
+          "WASMOON_JIT_CACHE_REPORT": report,
+        },
+        stdout=Collect,
+        stderr=Collect,
+        accepted_exit_code=code => code == 0,
+      )
+    })
+    assert_eq(result.stdout_text().trim(), "42")
+    let actual = @json.parse(@fs.read_text(report))
+    let expected : Json = {
+      "schema_version": 1,
+      "freshly_compiled": fresh,
+      "cache_hit": hit,
+      "cache_write_succeeded": match written {
+        Some(v) => Json(v)
+        None => Json::null()
+      },
+    }
+    guard actual == expected else { fail("\{label}: " + actual.stringify()) }
+    if written == Some(false) {
+      assert_true(result.stderr_text().contains("Failed to write JIT cache"))
+    }
+    println("\{label}: " + actual.stringify())
+  }
+  run("cold", true, false, Some(true))
+  guard @fs.readdir(cache) is [name] else {
+    fail("expected exactly one cache artifact")
+  }
+  assert_true(name.length() <= 255)
+  let entry = cache + "/" + name
+  let original = @fs.read_binary(entry)
+  let modified = @fs.mtime(entry)
+  run("warm", false, true, None)
+  assert_true(
+    @fs.read_binary(entry) == original && @fs.mtime(entry) == modified,
+  )
+  @fs.write_binary(entry, b"corrupt artifact")
+  run("corrupt", true, false, Some(true))
+  assert_true(@fs.read_binary(entry) == original)
+  @fs.remove(entry)
+  @fs.mkdir(entry)
+  run("write-failed", true, false, Some(false))
+  @fs.remove(cache, recursive=true)
+  @fs.write_binary(cache, b"not a cache directory")
+  run("cache-unavailable", true, false, None)
+}

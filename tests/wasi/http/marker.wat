@@ -1,4 +1,4 @@
-;; Prefix the request path before calling downstream; build_fixtures.py selects each layer name.
+;; Prefix the request path before calling downstream; build_fixtures.mbtx selects each layer name.
 (module
   (import "wasi:http/handler@0.3.0" "[async-lower]handle" (func $send (param i32 i32) (result i32)))
   (import "$root" "[waitable-set-new]" (func $set-new (result i32)))

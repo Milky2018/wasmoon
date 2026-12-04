@@ -41,14 +41,14 @@ original corpus is checksum-verified even when the profile is selected.
 
 ## Rebuilding
 
-Prerequisites: Python, Git, Rust 1.97.0 with the `wasm32-wasip2` target. The Rust
+Prerequisites: MoonBit, Git, Rust 1.97.0 with the `wasm32-wasip2` target. The Rust
 target matches upstream's core compilation target; the generated bindings still
 use the pinned Preview 3 WIT. Cargo's dependency versions are locked. Only the
 CLI/HTTP library modules needed by these two guests are compiled.
 
 ```sh
 rustup target add --toolchain 1.97.0 wasm32-wasip2
-python tests/wasi/p3/http-contract/rebuild.py \
+moonx tests/wasi/p3/http-contract/rebuild.mbtx \
   --upstream /path/to/wasi-testsuite --output /tmp/http-contract-rebuilt
 ```
 

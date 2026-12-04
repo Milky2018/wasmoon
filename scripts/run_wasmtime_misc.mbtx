@@ -1,0 +1,479 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/types",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+struct Case {
+  name : String
+  path : String
+  sha256 : String
+  commands : Array[String]
+  config : Map[String, Bool]
+  component : Bool
+  host_contract : String?
+}
+
+// Only top-level directives and directives directly inside a thread contribute
+// to the assertion inventory. Ignore quoted data and nested WAST comments.
+
+///|
+fn directives(text : String) -> Array[String] {
+  let found = []
+  let children = [true]
+  let mut head = false
+  let mut i = 0
+  let mut comment = 0
+  while i < text.length() {
+    let c = text[i]
+    let next = if i + 1 < text.length() { text[i + 1] } else { 0 }
+    if c == 40 && next == 59 {
+      comment += 1
+      i += 2
+      continue
+    }
+    if comment > 0 {
+      if c == 59 && next == 41 {
+        comment -= 1
+        i += 2
+      } else {
+        i += 1
+      }
+      continue
+    }
+    if c == 59 && next == 59 {
+      while i < text.length() && text[i] != 10 {
+        i += 1
+      }
+    } else if c == 34 {
+      i += 1
+      while i < text.length() {
+        let ch = text[i]
+        i += 1
+        if ch == 92 {
+          i += 1
+        } else if ch == 34 {
+          break
+        }
+      }
+    } else if c == 40 {
+      head = children.last().unwrap_or(false)
+      children.push(false)
+      i += 1
+    } else if c == 41 {
+      ignore(children.pop())
+      head = false
+      i += 1
+    } else if c <= 32 {
+      i += 1
+    } else {
+      let start = i
+      i += 1
+      while i < text.length() &&
+            text[i] > 32 &&
+            text[i] != 40 &&
+            text[i] != 41 &&
+            text[i] != 34 &&
+            text[i] != 59 {
+        i += 1
+      }
+      if head {
+        let name = text[start:i].to_owned()
+        if name != "shared" {
+          found.push(name)
+        }
+        children[children.length() - 1] = name == "thread"
+        head = false
+      }
+    }
+  }
+  found
+}
+
+///|
+async fn digest(path : String) -> String {
+  @crypto.bytes_to_hex_string(@crypto.sha256(@fs.read_binary(path)))
+}
+
+///|
+async fn inventory(root : String) -> (String, Array[Case]) {
+  ignore(
+    @process.run(
+      "moonx",
+      ["scripts/check_wasmtime_snapshot.mbtx", "--root", root],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    ),
+  )
+  guard @json.parse(@fs.read_text(root + "/SNAPSHOT.json"))
+    is { "commit": String(commit), "files": Array(files), .. } else {
+    fail("invalid snapshot")
+  }
+  let contracts : Map[String, String] = @json.from_json(
+    @json.parse(@fs.read_text(root + "/HOST_CONTRACTS.json")),
+  )
+  let cases = []
+  let component_tag = @string.Regex("\\(component([[:space:]]|\\))")
+  for file in files {
+    guard file is { "path": String(path), "sha256": String(hash), .. } &&
+      path.strip_prefix("tests/misc_testsuite/") is Some(relative) &&
+      relative.has_suffix(".wast") else {
+      continue
+    }
+    let absolute = @fs.realpath(root + "/upstream/" + path)
+    let contents = @fs.read_text(absolute)
+    let config : Map[String, Bool] = Map([])
+    for line in contents.split("\n") {
+      guard line.strip_prefix(";;!") is Some(setting) else { break }
+      let line = setting.split("#").head().unwrap().trim()
+      if line.is_empty() {
+        continue
+      }
+      guard line.split_once("=") is Some((key, raw)) else {
+        fail("bad configuration: " + line.to_owned())
+      }
+      config[key.trim().to_owned()] = match raw.trim() {
+        "true" => true
+        "false" => false
+        _ => fail("expected boolean in \{absolute}: \{line}")
+      }
+    }
+    let name = relative.to_owned()
+    cases.push(Case::{
+      name,
+      path: absolute,
+      sha256: hash,
+      commands: directives(contents),
+      config,
+      component: component_tag.execute(contents) is Some(_),
+      host_contract: contracts.get(name),
+    })
+  }
+  for name in contracts.keys() {
+    guard cases.iter().any(c => c.name == name) else {
+      fail("stale host contract: " + name)
+    }
+  }
+  cases.sort_by((a, b) => a.name.lexical_compare(b.name))
+  (commit, cases)
+}
+
+///|
+async fn run_case(
+  c : Case,
+  binary : String,
+  tool : String,
+  output : String,
+  mode : String,
+  high : Bool,
+  timeout : Int32,
+) -> (String, Json) {
+  let lane = if c.component { "component" } else { "core" }
+  let record : Map[String, Json] = {
+    "name": Json(c.name),
+    "path": Json(c.path),
+    "sha256": Json(c.sha256),
+    "config": Json(c.config),
+    "commands": Json(c.commands),
+    "lane": Json(lane),
+    "mode": Json(mode),
+    "host_contract": match c.host_contract {
+      Some(s) => Json(s)
+      None => Json::null()
+    },
+  }
+  fn done(status : String, detail : String) -> (String, Json) {
+    record["status"] = Json(status)
+    record["detail"] = Json(detail)
+    (status, Json::object(record))
+  }
+  if c.host_contract is Some(detail) {
+    return done("unsupported", detail)
+  }
+  if c.config.get("hogs_memory") == Some(true) && !high {
+    return done("deferred", "Upstream marks this test hogs_memory")
+  }
+  let dir = output + "/" + mode + "/" + c.name
+  @fs.mkdir(dir, recursive=true)
+  let cmd = if c.component {
+    let args = [
+      "moonx",
+      "scripts/run_component_wast.mbtx",
+      "--file",
+      c.path,
+      "--wasmoon",
+      binary,
+      "--wasm-tools",
+      tool,
+    ]
+    if c.config.get("component_model_implements") == Some(false) {
+      args.push("--no-component-implements")
+    }
+    args
+  } else {
+    let args = [binary, "test", c.path, "--wasmtime-validation"]
+    if c.config.get("nan_canonicalization") == Some(true) {
+      args.push("--canonicalize-nans")
+    }
+    if c.config.get("bulk_memory") == Some(false) {
+      args.push("--no-bulk-memory")
+    }
+    if c.config.get("stack_switching") == Some(true) {
+      args.push("--stack-switching")
+    }
+    args
+  }
+  if mode == "interp" {
+    cmd.push("--no-jit")
+  }
+  let out = dir + "/stdout.txt"
+  let err = dir + "/stderr.txt"
+  record["command"] = Json(cmd)
+  record["stdout"] = Json(out)
+  record["stderr"] = Json(err)
+  let start = @async.now()
+  let result = @async.with_timeout_opt(timeout, () => {
+    @process.run(
+      cmd[0],
+      cmd[1:],
+      stdout=ToFile(out),
+      stderr=ToFile(err),
+      extra_env={
+        "WASMOON_WAST_JIT_TRACE": "1",
+        "WASMOON_WAST_REGISTER_NAMED_MODULES": "1",
+      },
+      accepted_exit_code=_ => true,
+      cancel_handler=@process.hard_cancel(),
+    )
+  }) catch {
+    e => return done("harness_error", e.to_string())
+  }
+  record["seconds"] = Json((@async.now() - start).to_double() / 1000)
+  guard result is Some(r) else {
+    return done("timeout", "Exceeded per-file timeout")
+  }
+  record["returncode"] = Json(r.exit_code)
+  let stdout = @fs.read_text(out).replace_all(old="\r\n", new="\n")
+  let pattern = if c.component {
+    "RESULT passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+)"
+  } else {
+    "Results:[[:space:]]+Passed:[[:space:]]*([0-9]+)[[:space:]]+Failed:[[:space:]]*([0-9]+)[[:space:]]+Skipped:[[:space:]]*([0-9]+)"
+  }
+  guard @string.Regex(pattern).find(stdout).collect() is [m] else {
+    return done("fail", "Missing or ambiguous result block")
+  }
+  if @string.Regex(
+      "WAST JIT trace: attempts=([0-9]+) compiled_modules=([0-9]+) compiled_functions=([0-9]+)",
+    ).execute(stdout)
+    is Some(trace) {
+    record["jit_compilation"] = {
+      "attempts": @string.parse_int(trace.group(1).unwrap()),
+      "modules": @string.parse_int(trace.group(2).unwrap()),
+      "functions": @string.parse_int(trace.group(3).unwrap()),
+    }
+  }
+  let passed = @string.parse_int(m.group(1).unwrap())
+  let failed = @string.parse_int(m.group(2).unwrap())
+  let skipped = @string.parse_int(m.group(3).unwrap())
+  record["passed"] = Json(passed)
+  record["failed"] = Json(failed)
+  record["skipped"] = Json(skipped)
+  if r.exit_code != 0 || failed != 0 || skipped != 0 {
+    return done(
+      "fail",
+      "exit=\{r.exit_code}, passed=\{passed}, failed=\{failed}, skipped=\{skipped}",
+    )
+  }
+  if passed != 0 {
+    return done("pass", "")
+  }
+  if !c.component &&
+    !c.commands.is_empty() &&
+    c.commands
+    .iter()
+    .all(s => {
+      ["module", "register", "invoke", "get", "thread", "wait"].contains(s)
+    }) {
+    return done(
+      "script_only", "Completed module/action script with no assertions",
+    )
+  }
+  done("fail", "Zero passing assertions")
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "run_wasmtime_misc",
+    flags=["check", "list", "include-high-memory"].map(k => {
+      @argparse.FlagArg(k, long=k)
+    }),
+    options=[
+      @argparse.OptionArg("mode", long="mode", default_values=["both"]),
+      @argparse.OptionArg("lane", long="lane", default_values=["all"]),
+      @argparse.OptionArg("filter", long="filter", action=Append),
+      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+        if @async.platform is Windows {
+          "./wasmoon.exe"
+        } else {
+          "./wasmoon"
+        },
+      ]),
+      @argparse.OptionArg("wasm-tools", long="wasm-tools", default_values=[
+        "wasm-tools",
+      ]),
+      @argparse.OptionArg("wasmoon-tools", long="wasmoon-tools"),
+      @argparse.OptionArg("timeout", long="timeout", default_values=["30"]),
+      @argparse.OptionArg("output", long="output"),
+    ],
+  ).parse()
+  let root = "tests/upstream/wasmtime/misc"
+  let (commit, all) = inventory(root)
+  guard !all.is_empty() else { fail("empty WAST inventory") }
+  if args.flags.get("check") == Some(true) {
+    println("Verified \{all.length()} WAST scripts at " + commit)
+    return
+  }
+  let lane = args.values["lane"][0]
+  guard ["core", "component", "all"].contains(lane) else {
+    fail("unknown lane: " + lane)
+  }
+  let modes = match args.values["mode"][0] {
+    "both" => ["interp", "jit"]
+    "jit" | "interp" as m => [m]
+    _ => fail("invalid mode")
+  }
+  let filters = args.values.get("filter").unwrap_or(["*"])
+  let base = root + "/upstream/tests/misc_testsuite/"
+  let paths = @process.run(
+      "git",
+      ["ls-files", "-z", "--", ..filters.map(s => base + s)],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    .stdout_text()
+    .split("\u0000")
+    .map(s => s.to_owned())
+    .collect()
+  let selected = Set(paths)
+  let cases = all.filter(c => {
+    selected.contains(base + c.name) &&
+    (lane == "all" || (lane == "component") == c.component)
+  })
+  guard !cases.is_empty() else { fail("selection matched no WAST files") }
+  if args.flags.get("list") == Some(true) {
+    for c in cases {
+      println((if c.component { "component " } else { "core " }) + c.name)
+    }
+    return
+  }
+  let output = match args.values.get("output") {
+    Some([dir]) => {
+      @fs.mkdir(dir, recursive=true, allow_existing=true)
+      guard @fs.readdir(dir, include_hidden=true).is_empty() else {
+        fail("output must be empty")
+      }
+      @fs.realpath(dir)
+    }
+    _ => @fs.tmpdir(prefix="wasmoon-wasmtime-misc-")
+  }
+  let binary = @fs.realpath(args.values["wasmoon"][0])
+  let tool = args.values["wasm-tools"][0]
+  let tools : Map[String, Json] = Map([])
+  if cases.iter().any(c => c.component && c.host_contract is None) {
+    let version = @process.run(tool, ["--version"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
+      .stdout_text()
+      .trim()
+      .to_owned()
+    guard version == "wasm-tools 1.254.0" ||
+      version.has_prefix("wasm-tools 1.254.0 ") else {
+      fail("expected wasm-tools 1.254.0, found " + version)
+    }
+    tools["wasm_tools"] = Json(version)
+    if args.values.get("wasmoon-tools") is Some([path]) {
+      tools["wasmoon_tools_sha256"] = Json(digest(path))
+    }
+  }
+  let high = args.flags.get("include-high-memory") == Some(true)
+  let seconds = @string.parse_double(args.values["timeout"][0])
+  guard seconds > 0 else { fail("timeout must be positive") }
+  let counts : Map[String, Int32] = Map([])
+  for
+    s in [
+      "pass", "script_only", "fail", "timeout", "unsupported", "deferred", "harness_error",
+    ] {
+    counts[s] = 0
+  }
+  let results : Array[Json] = []
+  let report : Map[String, Json] = {
+    "register_named_modules": true,
+    "validation_profile": "wasmtime-engine-build",
+    "upstream_commit": Json(commit),
+    "snapshot_sha256": Json(digest(root + "/SNAPSHOT.json")),
+    "host_contracts_sha256": Json(digest(root + "/HOST_CONTRACTS.json")),
+    "host": Json(
+      match @async.platform {
+        Linux => "Linux"
+        MacOS => "macOS"
+        Windows => "Windows"
+        @types.Platform::.. => "other"
+      },
+    ),
+    "engine": Json(binary),
+    "engine_sha256": Json(digest(binary)),
+    "engine_version": Json(
+      @process.run(binary, ["--version"], stdout=Collect, accepted_exit_code=code => {
+        code == 0
+      })
+      .stdout_text()
+      .trim()
+      .to_owned(),
+    ),
+    "tools": Json(tools),
+    "filter": Json(filters),
+    "lane": Json(lane),
+    "timeout": Json(seconds),
+    "include_high_memory": Json(high),
+  }
+  println("Results: " + output)
+  for c in cases {
+    for mode in modes {
+      let (status, result) = run_case(
+        c,
+        binary,
+        tool,
+        output,
+        mode,
+        high,
+        (seconds * 1000).to_int(),
+      )
+      results.push(result)
+      counts[status] = counts[status] + 1
+      report["counts"] = Json(counts)
+      report["results"] = Json(results)
+      @fs.write_text(
+        output + "/summary.json",
+        Json::object(report).stringify(indent=2) + "\n",
+      )
+      println("\{mode} \{status} \{c.name}")
+    }
+  }
+  if counts["harness_error"] > 0 {
+    @env.exit(2)
+  }
+  if counts["fail"] + counts["timeout"] > 0 ||
+    counts["pass"] + counts["script_only"] == 0 {
+    @env.exit(1)
+  }
+}

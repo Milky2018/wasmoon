@@ -14,19 +14,19 @@ From the Wasmoon repository root, with Python 3.11+ and Rust 1.85+ installed:
 ```sh
 rustup target add wasm32-wasip1
 ./install.sh
-python3 scripts/run_wasmtime_p1.py
+moonx scripts/run_wasmtime_p1.mbtx
 ```
 
 The default runs both interpreter and JIT. Each invocation has a 30-second
 timeout. Filter individual programs or run an independent Wasmtime CLI:
 
 ```sh
-python3 scripts/run_wasmtime_p1.py --list
-python3 scripts/run_wasmtime_p1.py --check
-python3 scripts/run_wasmtime_p1.py --filter 'p1_poll*' --mode interp
-python3 scripts/run_wasmtime_p1.py --mode wasmtime --wasmtime /path/to/wasmtime
-python3 scripts/run_wasmtime_p1.py --output tmp/p1-results --timeout 60
-python3 scripts/run_wasmtime_p1.py --profile explicit-rights
+moonx scripts/run_wasmtime_p1.mbtx --list
+moonx scripts/run_wasmtime_p1.mbtx --check
+moonx scripts/run_wasmtime_p1.mbtx --filter 'p1_poll*' --mode interp
+moonx scripts/run_wasmtime_p1.mbtx --mode wasmtime --wasmtime /path/to/wasmtime
+moonx scripts/run_wasmtime_p1.mbtx --output tmp/p1-results --timeout 60
+moonx scripts/run_wasmtime_p1.mbtx --profile explicit-rights
 ```
 
 The default profile uses the unchanged sources. The `explicit-rights` profile

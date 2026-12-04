@@ -124,12 +124,12 @@ async, and future-gated suites. Each suite can run with the default JIT adapter
 or with `--no-jit`:
 
 ```bash
-python3 scripts/run_component_wast.py --suite stable-0.2
-python3 scripts/run_component_wast.py --suite stable-0.2 --no-jit
-python3 scripts/run_component_wast.py --suite async-0.3
-python3 scripts/run_component_wast.py --suite async-0.3 --no-jit
-python3 scripts/run_component_wast.py --suite future-gated
-python3 scripts/run_component_wast.py --suite future-gated --no-jit
+moonx scripts/run_component_wast.mbtx --suite stable-0.2
+moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
+moonx scripts/run_component_wast.mbtx --suite async-0.3
+moonx scripts/run_component_wast.mbtx --suite async-0.3 --no-jit
+moonx scripts/run_component_wast.mbtx --suite future-gated
+moonx scripts/run_component_wast.mbtx --suite future-gated --no-jit
 ```
 
 Known unsupported specification features are recorded in

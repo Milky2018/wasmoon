@@ -23,6 +23,8 @@ import {
   "Milky2018/wasmoon_jit/host_io/wasi" @native_host,
   "Milky2018/wasmoon_jit/host_io/reactor",
   "moonbitlang/core/async",
+  "moonbitlang/core/async/fs" @async_fs,
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "moonbitlang/x/fs",
 } for "test"

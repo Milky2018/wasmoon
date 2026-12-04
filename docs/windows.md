@@ -29,8 +29,8 @@ in each new shell. MSVC C11 atomics are enabled explicitly by the driver.
 
 Guest helper addresses use generated SysV-to-Win64 assembly bridges with MSVC;
 Clang uses its calling-convention attribute. Run
-`python scripts/msvc/generate_guest_bridges.py --check` to verify generated
-bridges. `scripts/tests/test_wasi_windows_guest_abi.py` executes every bridge
+`moonx scripts/msvc/generate_guest_bridges.mbtx --check` to verify generated
+bridges. Add `--test` to execute every bridge
 against Microsoft-compiled host functions, including stack arguments. The probe
 covers 125 runtime helpers and nine native test entries.
 
@@ -40,8 +40,7 @@ configurations independently and retains separate evidence artifacts.
 For the Clang configuration, use the commands below. After an MSVC build, skip
 the `MOON_CC` assignment and use the same executable-copy and test commands.
 
-Use PowerShell in the x64 developer environment, with `moon`, `clang`, Python
-3.12 or later, and `wasm-tools` 1.254.0 on `PATH`:
+Use PowerShell in the x64 developer environment, with `moon`, `clang`, and `wasm-tools` 1.254.0 on `PATH`:
 
 ```powershell
 $env:MOON_CC = "clang"
@@ -49,10 +48,10 @@ moon update
 moon build --target native --release --jobs 2 --target-dir target/windows-build
 Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon/wasmoon.exe wasmoon.exe
 Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon-tools/wasmoon-tools.exe wasmoon-tools.exe
-python -m unittest discover -s scripts/tests -p 'test_wasi_windows_*.py' -v
-python scripts/run_windows_readiness.py
-python scripts/run_all_wast.py --rec --dump-failures
-python scripts/run_native_packages.py --output target/windows-native-tests
+moonx scripts/check_host_io.mbtx
+moonx scripts/run_windows_readiness.mbtx
+moonx scripts/run_all_wast.mbtx --rec --dump-failures
+moon test --target native --no-parallelize --jobs 2 --strip
 ```
 
 The `Check and Test` workflow runs the Windows build, native descriptor probes,
@@ -60,8 +59,7 @@ actual readiness guests, both core engines, all three component suites in both
 engines, native package tests, the complete misc suite, and WASIp1 tests.
 `windows_only=true` selects the Windows diagnostic job. A final acceptance run
 must also pass Linux AMD64 and macOS ARM64. Evidence is uploaded even when a
-Windows test step fails. Native compilation and individual package execution
-have explicit deadlines; a timeout fails the job and is not a skipped test.
+Windows test step fails. The Windows native test step has a 30-minute deadline.
 
 Each Windows compiler configuration executed all 2452 native tests across 44
 packages, including 167 JIT tests. Both engines passed 258 core WAST files (62563 assertions

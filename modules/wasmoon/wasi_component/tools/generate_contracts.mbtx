@@ -1,0 +1,507 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+#derive(FromJson)
+struct Resolution {
+  types : Array[Definition]
+  packages : Array[Package]
+  interfaces : Array[Interface]
+}
+
+///|
+#derive(FromJson)
+struct Package {
+  name : String
+}
+
+///|
+#derive(FromJson)
+struct Definition {
+  name : Json
+  kind : Json
+  owner : Json?
+}
+
+///|
+#derive(FromJson(fields(package_(rename="package"))))
+struct Interface {
+  name : Json
+  package_ : Int32
+  types : Map[String, Int32]
+  functions : Map[String, Function]
+}
+
+///|
+#derive(FromJson)
+struct Function {
+  kind : Json
+  params : Array[Json]
+  result : Json?
+}
+
+///|
+fn quote(s : String) -> String {
+  Json::string(s).stringify(escape_slash=false)
+}
+
+///|
+fn primitive(name : String) -> String raise {
+  match name {
+    "bool" => "Bool"
+    "s8" => "S8"
+    "u8" => "U8"
+    "s16" => "S16"
+    "u16" => "U16"
+    "s32" => "S32"
+    "u32" => "U32"
+    "s64" => "S64"
+    "u64" => "U64"
+    "f32" => "F32"
+    "f64" => "F64"
+    "char" => "Char"
+    "string" => "String"
+    "error-context" => "ErrorContext"
+    _ => fail("unsupported WIT primitive \{name}")
+  }
+}
+
+///|
+fn val_type(v : Json) -> String raise {
+  match v {
+    Number(i, ..) => "TypeIdx(\{i.to_int()})"
+    String(s) => "Prim(\{primitive(s)})"
+    _ => fail("unsupported WIT value type \{v.stringify()}")
+  }
+}
+
+///|
+fn optional(v : Json?) -> String raise {
+  match v {
+    None | Some(Null) => "None"
+    Some(v) => "Some(\{val_type(v)})"
+  }
+}
+
+///|
+fn Resolution::full_name(self : Resolution, iface : Interface) -> String {
+  self.packages[iface.package_].name +
+  "/" +
+  (if iface.name is String(n) { n } else { "None" })
+}
+
+///|
+fn Resolution::resource_key(self : Resolution, index : Int32) -> String raise {
+  let t = self.types[index]
+  if t.kind is { "type": Number(i, ..), .. } {
+    return self.resource_key(i.to_int())
+  }
+  guard t.kind is String("resource") &&
+    t.owner is Some({ "interface": Number(i, ..), .. }) &&
+    t.name is String(name) else {
+    fail("invalid resource at type \{index}")
+  }
+  self.full_name(self.interfaces[i.to_int()]) + "." + name
+}
+
+///|
+fn field(value : Json) -> String raise {
+  guard value is { "name": String(name), "type": ty, .. } else {
+    fail("invalid field \{value.stringify()}")
+  }
+  "{ label: \{quote(name)}, ty: \{val_type(ty)} }"
+}
+
+///|
+fn named_values(values : Array[Json]) -> String raise {
+  values
+  .map(v => {
+    guard v is { "name": String(n), .. } else {
+      fail("invalid named value \{v.stringify()}")
+    }
+    quote(n)
+  })
+  .join(", ")
+}
+
+///|
+fn items(obj : Json, key : String) -> Array[Json] raise {
+  guard obj is Object(o) && o.get(key) is Some(Array(items)) else {
+    fail("missing array '\{key}'")
+  }
+  items
+}
+
+///|
+fn Resolution::definition(self : Resolution, index : Int32) -> String raise {
+  let kind = self.types[index].kind
+  if kind is String("resource") {
+    return "resolve_resource(\{quote(self.resource_key(index))})"
+  }
+  guard kind is Object(obj) &&
+    obj.length() == 1 &&
+    obj.iter().head() is Some((tag, payload)) else {
+    fail("invalid WIT type \{index}")
+  }
+  let expr = match tag {
+    "type" =>
+      if payload is Number(i, ..) {
+        return self.definition(i.to_int())
+      } else {
+        guard payload is String(s) else { fail("invalid alias at \{index}") }
+        "DefValType(\{primitive(s)})"
+      }
+    "handle" =>
+      match payload {
+        { "own": Number(i, ..), .. } => "Own(\{i.to_int()})"
+        { "borrow": Number(i, ..), .. } => "Borrow(\{i.to_int()})"
+        _ => fail("invalid resource handle at \{index}")
+      }
+    "list" => "List(\{val_type(payload)})"
+    "option" => "Option(\{val_type(payload)})"
+    "tuple" =>
+      "Tuple([" + items(payload, "types").map(val_type).join(", ") + "])"
+    "record" =>
+      "Record([" + items(payload, "fields").map(field).join(", ") + "])"
+    "variant" => {
+      let cases = items(payload, "cases").map(v => {
+        guard v is Object(o) && v is { "name": String(name), .. } else {
+          fail("invalid variant case")
+        }
+        "{ label: \{quote(name)}, ty: \{optional(o.get("type"))}, refines: None }"
+      })
+      "Variant([" + cases.join(", ") + "])"
+    }
+    "flags" => "Flags([\{named_values(items(payload, "flags"))}])"
+    "enum" => "Enum([\{named_values(items(payload, "cases"))}])"
+    "result" => {
+      guard payload is Object(o) else { fail("invalid result type") }
+      "Result(\{optional(o.get("ok"))}, \{optional(o.get("err"))})"
+    }
+    "stream" => "Stream(\{optional(Some(payload))})"
+    "future" => "Future(\{optional(Some(payload))})"
+    _ => fail("unsupported WIT type \{index}: \{tag}")
+  }
+  "Some(\{expr})"
+}
+
+///|
+fn signature(f : Function) -> String raise {
+  let is_async = match f.kind {
+    String("async-freestanding") => true
+    Object(obj) => obj.keys().any(s => s.has_prefix("async-"))
+    _ => false
+  }
+  let params = f.params.map(field).join(", ")
+  "Some({ is_async: \{is_async}, params: [\{params}], result: \{optional(f.result)} })"
+}
+
+///|
+fn Resolution::wasi_interfaces(self : Resolution) -> Map[String, Interface] {
+  let result = Map([])
+  for iface in self.interfaces {
+    let name = self.full_name(iface)
+    if name.has_prefix("wasi:") && !result.contains(name) {
+      result[name] = iface
+    }
+  }
+  result
+}
+
+///|
+fn emit(
+  label : String,
+  r : Resolution,
+  hash : String,
+  shared : Resolution?,
+) -> Array[String] raise {
+  let prefix = "wasi_" + label
+  let public = if label == "preview3" { "pub " } else { "" }
+  let ifaces = r.wasi_interfaces()
+  let inherited = match shared {
+    Some(s) => s.wasi_interfaces()
+    None => {}
+  }
+  let mut start = 0
+  if shared is Some(s) {
+    start = s.types.length()
+    guard start <= r.types.length() else {
+      fail("HTTP nominal type prefix missing")
+    }
+    for i in 0..<start {
+      guard r.definition(i) == s.definition(i) else {
+        fail("HTTP nominal type prefix differs at \{i}")
+      }
+    }
+    for name, expected in inherited {
+      guard ifaces.get(name) is Some(actual) &&
+        actual.types == expected.types &&
+        actual.functions.length() == expected.functions.length() else {
+        fail("HTTP shared exports differ for \{name}")
+      }
+      for key, f in expected.functions {
+        guard actual.functions.get(key) is Some(other) &&
+          signature(f) == signature(other) else {
+          fail("HTTP shared function differs: \{name}#\{key}")
+        }
+      }
+    }
+  }
+  let lines = [
+    "///|",
+    if shared is Some(_) {
+      "// WIT SHA-256: \{hash}"
+    } else {
+      "let \{prefix}_wit_sha256 : String = \{quote(hash)}"
+    },
+    "",
+    "///|",
+    "fn \{prefix}_resource_names() -> Array[String] {",
+    "  [",
+  ]
+  let resources = Set([])
+  for i, t in r.types {
+    if t.kind is String("resource") {
+      resources.insert(r.resource_key(i))
+    }
+  }
+  let names = resources.to_array()
+  names.sort_by(String::lexical_compare)
+  for name in names {
+    lines.push("    \{quote(name)},")
+  }
+  lines.append([
+    "  ]",
+    "}",
+    "",
+    "///|",
+    "\{public}fn \{prefix}_type_space(",
+    "  resolve_resource : (String) -> @component.TypeDef?,",
+    ") -> Array[@component.TypeDef?] {",
+  ])
+  if shared is None {
+    lines.push("  [")
+  } else {
+    lines.append([
+      "  let types = @wasi_component.wasi_preview3_type_space(resolve_resource)",
+      "  types.append([",
+    ])
+  }
+  for i in start..<r.types.length() {
+    lines.push("    \{r.definition(i)},")
+  }
+  if shared is None {
+    lines.push("  ]")
+  } else {
+    lines.append(["  ])", "  types"])
+  }
+  lines.append([
+    "}",
+    "",
+    "///|",
+    "\{public}fn \{prefix}_func_type(",
+    "  interface : String,",
+    "  function : String,",
+    ") -> @component.FuncType? {",
+    "  match \"\\{interface}#\\{function}\" {",
+  ])
+  for name, iface in ifaces {
+    if inherited.contains(name) {
+      continue
+    }
+    for key, f in iface.functions {
+      lines.push("    \{quote(name + "#" + key)} => \{signature(f)}")
+    }
+  }
+  let rest = if shared is None {
+    "None"
+  } else {
+    "@wasi_component.wasi_preview3_func_type(interface, function)"
+  }
+  lines.append([
+    "    _ => \{rest}",
+    "  }",
+    "}",
+    "",
+    "///|",
+    "\{public}fn \{prefix}_exported_types(",
+    "  interface : String,",
+    ") -> Array[(String, Int)] {",
+    "  match interface {",
+  ])
+  for name, iface in ifaces {
+    if inherited.contains(name) {
+      continue
+    }
+    let exports = []
+    for key, i in iface.types {
+      exports.push("(\{quote(key)}, \{i})")
+    }
+    lines.push("    \{quote(name)} => [" + exports.join(", ") + "]")
+  }
+  let rest = if shared is None {
+    "[]"
+  } else {
+    "@wasi_component.wasi_preview3_exported_types(interface)"
+  }
+  lines.append(["    _ => \{rest}", "  }", "}", ""])
+  lines
+}
+
+///|
+async fn digest(root : String) -> String {
+  let paths = []
+  @fs.walk(root, (dir, names) => {
+    for name in names {
+      if name.has_suffix(".wit") {
+        paths.push(dir + "/" + name)
+      }
+    }
+  })
+  paths.sort_by(String::lexical_compare)
+  let bytes = @buffer.Buffer()
+  for path in paths {
+    let rel = @utf8.encode(path[root.length() + 1:])
+    let data = @fs.read_binary(path)
+    bytes.write_int_le(rel.length())
+    bytes.write_bytesview(rel)
+    bytes.write_int64_le(data.length().to_int64())
+    bytes.write_bytesview(data)
+  }
+  @crypto.bytes_to_hex_string(@crypto.sha256(bytes.to_bytes()))
+}
+
+///|
+async fn load(
+  path : String,
+  root : String,
+  world : String,
+  tool : String,
+  verify~ : Bool,
+  refresh~ : Bool,
+) -> Resolution {
+  if verify || refresh {
+    let result = @process.Cmd(
+      tool,
+      ["component", "wit", root, "--json", "--generate-nominal-type-ids", world],
+      accepted_exit_code=code => code == 0,
+    ).run(stdout=Collect)
+    let normalized = @json.parse(result.stdout_text()).stringify(
+        indent=2,
+        escape_slash=false,
+      ) +
+      "\n"
+    if verify && normalized != @fs.read_text(path) {
+      fail("\{path} is stale")
+    }
+    if refresh {
+      @fs.write_text(path, normalized)
+    }
+  }
+  @json.from_json(@json.parse(@fs.read_text(path)))
+}
+
+///|
+async fn main {
+  guard @env.args() is [_, mode, root, output, .. flags] else {
+    fail("expected MODE WIT_ROOT OUTPUT")
+  }
+  let mut check = false
+  let mut verify = false
+  let mut refresh = false
+  let mut tool = "wasm-tools"
+  let mut shared_path = None
+  let args = flags.iter()
+  for flag in args {
+    match flag {
+      "--check" => check = true
+      "--verify-wit" => verify = true
+      "--refresh-json" => refresh = true
+      "--wasm-tools" => {
+        guard args.next() is Some(path) else { fail("missing wasm-tools path") }
+        tool = path
+      }
+      "--shared" => {
+        guard args.next() is Some(path) else {
+          fail("missing Preview 3 snapshot")
+        }
+        shared_path = Some(path)
+      }
+      _ => fail("unexpected flag \{flag}")
+    }
+  }
+  let lines = []
+  match mode {
+    "wasi" => {
+      lines.append([
+        "// Generated from the pinned official WIT snapshots.", "// DO NOT EDIT. Update wit/ and run a Moon development command.",
+        "",
+      ])
+      for
+        (label, world) in [
+          ("preview2", "host"),
+          ("preview3", "wasi:cli/command"),
+        ] {
+        let dir = root + "/" + label
+        let r = load(
+          dir + ".contracts.json",
+          dir,
+          world,
+          tool,
+          verify~,
+          refresh~,
+        )
+        lines.append(emit(label, r, digest(dir), None))
+      }
+    }
+    "http" => {
+      guard shared_path is Some(path) else {
+        fail("HTTP contracts require --shared")
+      }
+      let shared : Resolution = @json.from_json(
+        @json.parse(@fs.read_text(path)),
+      )
+      let r = load(
+        root + "/contracts.json",
+        root,
+        "host",
+        tool,
+        verify~,
+        refresh~,
+      )
+      lines.append(["// Generated by generate_contracts.mbtx. DO NOT EDIT.", ""])
+      lines.append(emit("http", r, digest(root), Some(shared)))
+      for iface in r.interfaces {
+        if r.full_name(iface) == "wasi:http@0.3.0/types" {
+          let names = iface.functions.keys().map(quote).collect()
+          lines.append([
+            "///|",
+            "fn http_type_functions() -> Array[String] {",
+            "  [" + names.join(", ") + "]",
+            "}",
+            "",
+          ])
+        }
+      }
+    }
+    _ => fail("unknown contract mode \{mode}")
+  }
+  let source = lines.join("\n")
+  if @fs.can_read(output) &&
+    @fs.read_text(output).replace_all(old="\r\n", new="\n") == source {
+    return
+  }
+  if check {
+    fail("\{output} is stale")
+  }
+  @fs.write_text(output, source)
+}

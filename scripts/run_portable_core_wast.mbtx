@@ -1,0 +1,170 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+async fn sha256(path : String) -> String {
+  @crypto.bytes_to_hex_string(@crypto.sha256(@fs.read_binary(path)))
+}
+
+///|
+async fn text(program : String, args : Array[String]) -> String {
+  @process.run(program, args, stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  .stdout_text()
+  .trim()
+  .to_owned()
+}
+
+///|
+async fn main {
+  let args = @argparse.Command(
+    "run_portable_core_wast",
+    options=[
+      @argparse.OptionArg("target", long="target", default_values=["both"]),
+      @argparse.OptionArg("output", long="output", default_values=[
+        "target/portable-core-wast.json",
+      ]),
+      @argparse.OptionArg("timeout", long="timeout", default_values=["60"]),
+    ],
+    positionals=[
+      @argparse.PositionArg("files", num_args=@argparse.ValueRange(lower=0)),
+    ],
+  ).parse()
+  let files = args.values.get("files").unwrap_or([])
+  if files.is_empty() {
+    @fs.walk("tests/upstream/core-spec", (dir, names) => {
+      for name in names {
+        if name.has_suffix(".wast") {
+          files.push(dir + "/" + name)
+        }
+      }
+    })
+    files.sort_by(String::lexical_compare)
+  }
+  guard !files.is_empty() else { fail("no WAST files selected") }
+  let targets = match args.values["target"][0] {
+    "both" => ["native", "wasm"]
+    "wasm" | "native" as t => [t]
+    t => fail("unknown target: \{t}")
+  }
+  let timeout = @string.parse_int(args.values["timeout"][0])
+  let output = @path.Path(args.values["output"][0])
+  let summaries : Map[String, Json] = Map([])
+  let report : Json = {
+    "source_revision": text("git", ["rev-parse", "HEAD"]),
+    "source_dirty": !text("git", ["status", "--porcelain"]).is_empty(),
+    "moon": text("moon", ["version", "--all"]),
+    "moonrun": text("moonrun", ["--version"]),
+    "targets": Json::object(summaries),
+  }
+  let mut all_passed = true
+  for target in targets {
+    let build = "target/portable-interpreter"
+    ignore(
+      @process.run(
+        "moon",
+        [
+          "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
+          target, "--target-dir", build, "--warn-list", "+73", "--deny-warn",
+        ],
+        accepted_exit_code=code => code == 0,
+      ),
+    )
+    let artifact = build +
+      "/" +
+      target +
+      "/release/build/Milky2018/wasmoon_runtime/cmd/core-wast/core-wast" +
+      (if target == "wasm" { ".wasm" } else { ".exe" })
+    let entries = []
+    let mut accepted = 0
+    let totals : Map[String, Int32] = {
+      "passed": 0,
+      "failed": 0,
+      "unsupported": 0,
+    }
+    for path in files {
+      let start = @async.now()
+      let entry : Map[String, Json] = {
+        "file": Json(
+          @path.Path(path).relative(base=@path.Path(".")).to_string(),
+        ),
+        "sha256": Json(sha256(path)),
+      }
+      let (program, command) = if target == "wasm" {
+        ("moonrun", [artifact, "--", path])
+      } else {
+        (artifact, [path])
+      }
+      let result = @async.with_timeout_opt(timeout * 1000, () => {
+        @process.run(
+          program,
+          command,
+          stdout=Collect,
+          stderr=Collect,
+          accepted_exit_code=_ => true,
+          cancel_handler=@process.hard_cancel(),
+        )
+      })
+      let mut passed = false
+      match result {
+        None => entry["diagnostic"] = Json("timeout after \{timeout}s")
+        Some(r) => {
+          let log = r.stdout_text() + r.stderr_text()
+          for line in log.split("\n") {
+            guard line.trim().split_once(": ") is Some((name, count)) &&
+              ["Passed", "Failed", "Unsupported"].contains(name.to_owned()) else {
+              continue
+            }
+            let n = @string.parse_int(count)
+            let key = name.to_owned().to_lower()
+            entry[key] = Json(n)
+            totals[key] = totals[key] + n
+          }
+          entry["exit_code"] = Json(r.exit_code)
+          passed = r.exit_code == 0 &&
+            entry.contains("passed") &&
+            entry.get("failed") == Some(0) &&
+            entry.get("unsupported") == Some(0)
+          if !passed {
+            entry["diagnostic"] = Json(log)
+          }
+        }
+      }
+      if passed {
+        accepted += 1
+      } else {
+        all_passed = false
+        println("\{path}: " + entry["diagnostic"].stringify())
+      }
+      entry["seconds"] = Json((@async.now() - start).to_double() / 1000)
+      entry["accepted"] = Json(passed)
+      entries.push(Json::object(entry))
+    }
+    summaries[target] = {
+      "artifact_sha256": sha256(artifact),
+      "files": files.length(),
+      "accepted_files": accepted,
+      "passed": totals["passed"],
+      "failed": totals["failed"],
+      "unsupported": totals["unsupported"],
+      "entries": entries,
+    }
+    println("\{target}: \{accepted}/\{files.length()} files accepted")
+    @fs.mkdir(output.dirname().to_string(), recursive=true, allow_existing=true)
+    @fs.write_text(output.to_string(), report.stringify(indent=2) + "\n")
+  }
+  if !all_passed {
+    @env.exit(1)
+  }
+}
