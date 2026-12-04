@@ -135,7 +135,7 @@ priv struct WastThread {
 }
 
 ///|
-fn WastThread::new(
+fn WastThread::WastThread(
   ctx : WastContext,
   commands : Array[(@wat.WastCommand, Int32)],
 ) -> WastThread {
@@ -392,7 +392,7 @@ fn WastThread::step(
         }
       }
       let index = threads.length()
-      threads.push(WastThread::new(context, commands))
+      threads.push(WastThread(context, commands))
       self.children.set(name, index)
       self.child_scopes.push(index)
     }
@@ -478,7 +478,7 @@ fn run_threaded_wast(
   result : WastResult,
   show_success : Bool,
 ) -> Unit {
-  let threads = [WastThread::new(ctx, script.commands)]
+  let threads = [WastThread(ctx, script.commands)]
   defer {
     // First remove every parked invocation, then release any owning Store.
     for thread in threads {

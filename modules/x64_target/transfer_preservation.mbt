@@ -69,7 +69,7 @@ fn transfer_uses_int_scratch(
       let transfer = match inst {
         IncomingReg(ty, source) =>
           Some(
-            @vcode.ParallelMove::new(
+            @vcode.ParallelMove(
               ty,
               Register(source),
               value_home(function, allocation, instruction, 1),
@@ -77,7 +77,7 @@ fn transfer_uses_int_scratch(
           )
         IncomingResultArea(source) =>
           Some(
-            @vcode.ParallelMove::new(
+            ParallelMove(
               Ptr64,
               Register(source),
               value_home(function, allocation, instruction, 0),
@@ -85,7 +85,7 @@ fn transfer_uses_int_scratch(
           )
         IncomingCallResult(ty, source) =>
           Some(
-            @vcode.ParallelMove::new(
+            ParallelMove(
               ty,
               Register(source),
               value_home(function, allocation, instruction, 0),
@@ -93,7 +93,7 @@ fn transfer_uses_int_scratch(
           )
         OutgoingReg(ty, destination) =>
           Some(
-            @vcode.ParallelMove::new(
+            ParallelMove(
               ty,
               value_home(function, allocation, instruction, 0),
               Register(destination),

@@ -76,7 +76,7 @@ pub fn Store::root_raw_value(
       self.check_raw_reference(value)
       let roots = self.pin_gc_roots([value])
       self.on_instantiation_rollback(fn() { roots.release() })
-      let cleanup = @jit_ffi.CleanupOwner::new(fn() { roots.release() })
+      let cleanup = @jit_ffi.CleanupOwner(fn() { roots.release() })
       {
         declared_type: None,
         state: Some(Reference(self, roots, cleanup, value)),

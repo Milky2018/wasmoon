@@ -16,7 +16,7 @@ priv struct StoreReferences {
 }
 
 ///|
-fn StoreReferences::new(
+fn StoreReferences::StoreReferences(
   resource_budget : ResourceBudget?,
   closed : Ref[Bool],
   tags : Array[@types.FuncType],

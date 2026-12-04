@@ -1,12 +1,12 @@
 ///|
 test "AArch64 link plans share veneers and preserve branch kinds" {
-  let target = @code_object.External(@native.ExternalSymbol::new("callee"))
+  let target = @code_object.External(ExternalSymbol("callee"))
   let object = @code_object.build(
     AArch64,
     [b'\x00', b'\x00', b'\x00', b'\x94', b'\x00', b'\x00', b'\x00', b'\x14'],
     relocations=[
-      @code_object.Relocation::new(0, AArch64Call26, target),
-      @code_object.Relocation::new(4, AArch64Jump26, target),
+      Relocation(0, AArch64Call26, target),
+      Relocation(4, AArch64Jump26, target),
     ],
   )
   let plan = @aarch64_target.prepare_aarch64_link(object)
@@ -124,7 +124,7 @@ test "AArch64 link plans share veneers and preserve branch kinds" {
 
 ///|
 test "AArch64 linker applies page and absolute relocations" {
-  let target = @code_object.Data(@native.DataSymbol::new("fixture.data"))
+  let target = @code_object.Data(DataSymbol("fixture.data"))
   let object = @code_object.build(
     AArch64,
     [
@@ -132,9 +132,9 @@ test "AArch64 linker applies page and absolute relocations" {
       b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
     ],
     relocations=[
-      @code_object.Relocation::new(0, AArch64Page21, target),
-      @code_object.Relocation::new(4, AArch64PageOffset12, target),
-      @code_object.Relocation::new(8, Absolute64, target),
+      Relocation(0, AArch64Page21, target),
+      Relocation(4, AArch64PageOffset12, target),
+      Relocation(8, Absolute64, target),
     ],
   )
   debug_inspect(

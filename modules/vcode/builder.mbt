@@ -4,7 +4,7 @@ struct Builder[Inst] {
 }
 
 ///|
-pub fn[Inst] Builder::new(
+pub fn[Inst] Builder::Builder(
   name : String,
   parameter_types : Array[ValueType],
 ) -> Builder[Inst] {
@@ -207,7 +207,7 @@ fn[Inst] Builder::commit_instruction(
   input_tie_ids : Array[Int32]?,
   payloads_owned : Bool,
 ) -> (Instruction, Array[Value]) raise VCodeBuildError {
-  let instruction = Instruction::new(
+  let instruction = Instruction(
     self.function.owner,
     self.function.instructions.length(),
   )
@@ -324,7 +324,7 @@ fn[Inst] Builder::commit_unconstrained_body(
   clobbers : Array[PhysicalReg],
   metadata : InstructionMetadata,
 ) -> (Instruction, Array[Value]) {
-  let instruction = Instruction::new(
+  let instruction = Instruction(
     self.function.owner,
     self.function.instructions.length(),
   )

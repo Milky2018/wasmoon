@@ -7,7 +7,7 @@ pub struct ParallelMove {
 }
 
 ///|
-pub fn ParallelMove::new(
+pub fn ParallelMove::ParallelMove(
   ty : ValueType,
   from : Location,
   to : Location,
@@ -31,7 +31,7 @@ pub struct ResolvedMovePlan {
 }
 
 ///|
-pub fn ResolvedMovePlan::empty() -> ResolvedMovePlan {
+pub fn ResolvedMovePlan::ResolvedMovePlan() -> ResolvedMovePlan {
   { steps: [], requires_emergency: false, }
 }
 
@@ -105,12 +105,10 @@ fn linearize_single_bank(
           }
         }
         guard saved_type is Some(saved_type) else { raise BrokenCycle }
-        result.push(
-          ParallelMove::new(saved_type, transfer.to, scratch_location),
-        )
+        result.push(ParallelMove(saved_type, transfer.to, scratch_location))
         for index in 0..<pending.length() {
           if pending[index].from == transfer.to {
-            pending[index] = ParallelMove::new(
+            pending[index] = ParallelMove(
               pending[index].ty,
               scratch_location,
               pending[index].to,
@@ -143,12 +141,10 @@ fn legalize_single_bank(
         None => ()
       }
       steps.push(
-        Transfer(
-          ParallelMove::new(transfer.ty, transfer.from, scratch_location),
-        ),
+        Transfer(ParallelMove(transfer.ty, transfer.from, scratch_location)),
       )
       steps.push(
-        Transfer(ParallelMove::new(transfer.ty, scratch_location, transfer.to)),
+        Transfer(ParallelMove(transfer.ty, scratch_location, transfer.to)),
       )
       match live_cycle_type {
         Some(ty) => steps.push(ReloadScratchFromEmergency(ty~, scratch~))
@@ -179,7 +175,7 @@ pub fn plan_parallel_moves(
     raise InvalidScratch(reg=scratch_fp, expected=FpVector)
   }
   if moves.is_empty() {
-    return ResolvedMovePlan::empty()
+    return ResolvedMovePlan()
   }
   let int_moves : Array[ParallelMove] = []
   let fp_moves : Array[ParallelMove] = []

@@ -226,7 +226,7 @@ fn wit_resolve_named_type(
     }
     FlagsType(flags) => Flags(flags.flags)
     EnumType(enum_) => Enum(enum_.cases)
-    ResourceType => Own(@component.ComponentResourceType::named(name))
+    ResourceType => Own(ComponentResourceType(name))
     ResolvedType(type_) => type_
   }
   resolving.set(name, false)
@@ -242,7 +242,7 @@ fn wit_resource_identity(
   match expression {
     Id(name) =>
       match scope.declarations.get(name) {
-        Some(ResourceType) => @component.ComponentResourceType::named(name)
+        Some(ResourceType) => ComponentResourceType(name)
         Some(Alias(alias_expr)) =>
           wit_resource_identity(alias_expr, scope, resolving)
         Some(ResolvedType(Own(identity)))
@@ -381,7 +381,7 @@ fn wit_resource_method_type(
   let params = [
     @component.ComponentParam(
       "self",
-      Borrow(@component.ComponentResourceType::named(resource.name)),
+      Borrow(ComponentResourceType(resource.name)),
     ),
   ]
   for param in declaration.params {

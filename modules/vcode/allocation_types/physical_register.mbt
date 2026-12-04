@@ -8,7 +8,7 @@ pub(all) struct PhysicalReg {
 }
 
 ///|
-pub fn PhysicalReg::new(id : Int32, class : RegClass) -> PhysicalReg {
+pub fn PhysicalReg::PhysicalReg(id : Int32, class : RegClass) -> PhysicalReg {
   { id, class, }
 }
 

@@ -138,8 +138,8 @@ pub(all) struct CompilationDiagnostics {
 }
 
 type CompilationSession
+pub fn CompilationSession::CompilationSession() -> Self
 pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
-pub fn CompilationSession::new() -> Self
 
 type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise X64LowerError

@@ -1,9 +1,9 @@
 ///|
 test "repeated call clobbers grow storage geometrically and preserve instruction slices" {
   for unconstrained in [false, true] {
-    let builder : Builder[Int32] = Builder::new("calls", [])
+    let builder : Builder[Int32] = Builder("calls", [])
     let entry = builder.entry_block()
-    let clobbers = [PhysicalReg::new(0, Int), PhysicalReg::new(1, Int)]
+    let clobbers = [PhysicalReg::PhysicalReg(0, Int), PhysicalReg(1, Int)]
     let mut growths = 0
     for index in 0..<256 {
       let previous = builder.function.clobbers.capacity()
@@ -61,7 +61,7 @@ test "clobber duplicate detection agrees with ordered equality for every registe
   let unique : Array[PhysicalReg] = []
   for class in classes {
     for id in ids {
-      unique.push(PhysicalReg::new(id, class))
+      unique.push(PhysicalReg(id, class))
     }
   }
   for class in classes {
@@ -69,13 +69,13 @@ test "clobber duplicate detection agrees with ordered equality for every registe
       assert_eq(first_duplicate_clobber(unique[:]), None)
       for position in 0..<=unique.length() {
         let registers = unique.copy()
-        registers.insert(position, PhysicalReg::new(id, class))
+        registers.insert(position, PhysicalReg(id, class))
         assert_eq(first_duplicate_clobber(registers[:]), reference(registers))
       }
     }
   }
-  let second = PhysicalReg::new(0, Float)
-  let first = PhysicalReg::new(0, FpVector)
+  let second = PhysicalReg::PhysicalReg(0, Float)
+  let first = PhysicalReg::PhysicalReg(0, FpVector)
   assert_eq(
     first_duplicate_clobber([first, second, second, first][:]),
     Some(second),

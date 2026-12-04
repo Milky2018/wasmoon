@@ -13,7 +13,7 @@ pub(all) struct RuntimeSymbolResolver {
 
 ///|
 pub fn wasm_runtime_symbols() -> @wasm_milkir.RuntimeSymbols {
-  @wasm_milkir.RuntimeSymbols::with_runtime_prefix("wasmoon.runtime")
+  RuntimeSymbols("wasmoon.runtime")
 }
 
 ///|
@@ -129,7 +129,7 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
 /// Stable external-symbol whitelist accepted by Wasmoon artifacts.
 pub fn wasmoon_runtime_external_symbols() -> Array[@native.ExternalSymbol] {
   RuntimeSymbolResolver::with_wasmoon_runtime_symbols().symbols.map(symbol => {
-    @native.ExternalSymbol::new(symbol.name)
+    ExternalSymbol(symbol.name)
   })
 }
 

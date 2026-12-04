@@ -455,7 +455,7 @@ fn funcsig_valid_in_interface(
 }
 
 ///|
-fn InstanceSig::empty() -> InstanceSig {
+fn InstanceSig::InstanceSig() -> InstanceSig {
   { exports: Map([]), nested: Map([]), }
 }
 

@@ -3,12 +3,7 @@ const MEMORY_BASE_CONTEXT_FIELD : Int32 = 0
 
 ///|
 pub fn memory_base_context_field(memory_index : Int32) -> @milkir.ContextField {
-  @milkir.ContextField::new(
-    WASM_DIALECT,
-    MEMORY_BASE_CONTEXT_FIELD,
-    [memory_index],
-    Ptr,
-  )
+  ContextField(WASM_DIALECT, MEMORY_BASE_CONTEXT_FIELD, [memory_index], Ptr)
 }
 
 ///|

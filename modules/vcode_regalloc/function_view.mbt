@@ -5,7 +5,7 @@ priv struct VCodeFunctionView[Inst] {
 }
 
 ///|
-fn[Inst] VCodeFunctionView::new(
+fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
 ) -> VCodeFunctionView[Inst] {
   { function, }

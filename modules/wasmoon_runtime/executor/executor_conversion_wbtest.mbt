@@ -148,7 +148,7 @@ test "executor: normalize_runtime_error converts leaked control signals to unrea
 test "executor: const expr supports extern.convert_any/any.convert_extern" {
   // Mirrors tests/upstream/core-spec/gc/extern.wast global initializers.
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     globals: [
       {
         type_: { value_type: ExternRef, mutable: false, },

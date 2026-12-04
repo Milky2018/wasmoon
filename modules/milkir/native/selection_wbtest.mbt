@@ -27,7 +27,7 @@ fn trace_lowering(
       value
     })
   }
-  let sink = @lowering.TargetSink::new(
+  let sink = @lowering.TargetSink(
     fn() { fresh_values(function.params.length()) },
     fn() { 0 },
     fn(types) {

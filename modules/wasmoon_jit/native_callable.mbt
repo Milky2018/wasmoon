@@ -31,7 +31,7 @@ pub fn NativeJITContext::bind_callable(
   for i in 0..<size {
     code.push(bytes[i].to_int())
   }
-  let entry = JitCodeInstaller::new(fn(_) { None }).install_trampoline(code)
+  let entry = JitCodeInstaller(fn(_) { None }).install_trampoline(code)
   { context: self, entry, }
 }
 
@@ -90,7 +90,7 @@ pub fn NativeJITContext::bind_callables(
   let entry = if code.is_empty() {
     None
   } else {
-    Some(JitCodeInstaller::new(fn(_) { None }).install_trampoline(code))
+    Some(JitCodeInstaller(fn(_) { None }).install_trampoline(code))
   }
   { context: self, entry, offsets, }
 }
@@ -151,7 +151,7 @@ pub fn NativeJITContext::set_callable_types(
   entries : Array[(Int64, Int32)],
   tags : Array[Int32],
 ) -> Unit {
-  let registry = NativeCallableRegistry::new()
+  let registry = NativeCallableRegistry()
   registry.replace(parents, entries)
   self.bind_callable_registry(registry, local_types, tags)
 }

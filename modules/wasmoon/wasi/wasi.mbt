@@ -3,18 +3,6 @@
 /// Registers all WASI functions with a Linker
 
 ///|
-/// Helper to create FuncType from param and result types
-fn make_func_type(
-  params : ArrayView[@types.ValueType],
-  results : ArrayView[@types.ValueType],
-) -> @types.FuncType {
-  {
-    params: ReadOnlyArray::from_array(params),
-    results: ReadOnlyArray::from_array(results),
-  }
-}
-
-///|
 /// Match wasmtime p1 ABI behavior: invalid enum/bitflags trap at call boundary.
 fn trap_invalid_wasi_abi_arg() -> Unit raise @runtime.RuntimeError {
   raise Unreachable
@@ -63,7 +51,7 @@ pub fn register_wasi(
       let result = fd_write(ctx, mem, fd, iovs, iovs_len, nwritten)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32], [i32]),
   )
 
   // fd_read(fd, iovs, iovs_len, nread) -> errno
@@ -93,7 +81,7 @@ pub fn register_wasi(
       let result = fd_read(ctx, mem, fd, iovs, iovs_len, nread)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32], [i32]),
   )
 
   // args_sizes_get(argc, argv_buf_size) -> errno
@@ -115,7 +103,7 @@ pub fn register_wasi(
       let result = args_sizes_get(ctx, mem, argc_ptr, argv_buf_size_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // args_get(argv, argv_buf) -> errno
@@ -137,7 +125,7 @@ pub fn register_wasi(
       let result = args_get(ctx, mem, argv_ptr, argv_buf_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // environ_sizes_get(environc, environ_buf_size) -> errno
@@ -161,7 +149,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // environ_get(environ, environ_buf) -> errno
@@ -183,7 +171,7 @@ pub fn register_wasi(
       let result = environ_get(ctx, mem, environ_ptr, environ_buf_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // proc_exit(exit_code) -> !
@@ -198,7 +186,7 @@ pub fn register_wasi(
       ctx.exit_code = Some(exit_code)
       raise HostExit(exit_code)
     },
-    func_type=make_func_type([i32], []),
+    func_type=FuncType([i32], []),
   )
 
   // clock_time_get(clock_id, precision, time) -> errno
@@ -227,7 +215,7 @@ pub fn register_wasi(
       let result = clock_time_get(mem, clock_id, precision, time_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i32], [i32]),
+    func_type=FuncType([i32, i64, i32], [i32]),
   )
 
   // fd_prestat_get(fd, prestat) -> errno
@@ -249,7 +237,7 @@ pub fn register_wasi(
       let result = fd_prestat_get(ctx, mem, fd, prestat_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // fd_prestat_dir_name(fd, path, path_len) -> errno
@@ -275,7 +263,7 @@ pub fn register_wasi(
       let result = fd_prestat_dir_name(ctx, mem, fd, path_ptr, path_len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32], [i32]),
   )
 
   // fd_close(fd) -> errno
@@ -290,7 +278,7 @@ pub fn register_wasi(
       let result = fd_close(ctx, fd)
       [I32(result)]
     },
-    func_type=make_func_type([i32], [i32]),
+    func_type=FuncType([i32], [i32]),
   )
 
   // random_get(buf, buf_len) -> errno
@@ -312,7 +300,7 @@ pub fn register_wasi(
       let result = random_get(mem, buf_ptr, buf_len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // fd_seek(fd, offset, whence, newoffset) -> errno
@@ -345,7 +333,7 @@ pub fn register_wasi(
       let result = fd_seek(ctx, mem, fd, offset, whence, newoffset_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i32, i32], [i32]),
+    func_type=FuncType([i32, i64, i32, i32], [i32]),
   )
 
   // fd_tell(fd, offset) -> errno
@@ -367,7 +355,7 @@ pub fn register_wasi(
       let result = fd_tell(ctx, mem, fd, offset_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // fd_pread(fd, iovs, iovs_len, offset, nread) -> errno
@@ -401,7 +389,7 @@ pub fn register_wasi(
       let result = fd_pread(ctx, mem, fd, iovs, iovs_len, offset, nread_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i64, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i64, i32], [i32]),
   )
 
   // fd_pwrite(fd, iovs, iovs_len, offset, nwritten) -> errno
@@ -435,7 +423,7 @@ pub fn register_wasi(
       let result = fd_pwrite(ctx, mem, fd, iovs, iovs_len, offset, nwritten_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i64, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i64, i32], [i32]),
   )
 
   // path_open(fd, dirflags, path, path_len, oflags, fs_rights_base, fs_rights_inheriting, fdflags, opened_fd) -> errno
@@ -500,9 +488,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32, i64, i64, i32, i32], [
-      i32,
-    ]),
+    func_type=FuncType([i32, i32, i32, i32, i32, i64, i64, i32, i32], [i32]),
   )
 
   // fd_fdstat_get(fd, fdstat) -> errno
@@ -524,7 +510,7 @@ pub fn register_wasi(
       let result = fd_fdstat_get(ctx, mem, fd, fdstat_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // clock_res_get(clock_id, resolution) -> errno
@@ -549,7 +535,7 @@ pub fn register_wasi(
       let result = clock_res_get(mem, clock_id, resolution_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // sched_yield() -> errno
@@ -560,7 +546,7 @@ pub fn register_wasi(
       let result = sched_yield()
       [I32(result)]
     },
-    func_type=make_func_type([], [i32]),
+    func_type=FuncType([], [i32]),
   )
 
   // path_create_directory(fd, path, path_len) -> errno
@@ -586,7 +572,7 @@ pub fn register_wasi(
       let result = path_create_directory(ctx, mem, dir_fd, path_ptr, path_len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32], [i32]),
   )
 
   // fd_readdir(fd, buf, buf_len, cookie, bufused) -> errno
@@ -622,7 +608,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i64, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i64, i32], [i32]),
   )
 
   // ============================================================================
@@ -641,7 +627,7 @@ pub fn register_wasi(
       let result = fd_sync_impl(ctx, fd)
       [I32(result)]
     },
-    func_type=make_func_type([i32], [i32]),
+    func_type=FuncType([i32], [i32]),
   )
 
   // fd_datasync(fd) -> errno
@@ -656,7 +642,7 @@ pub fn register_wasi(
       let result = fd_datasync_impl(ctx, fd)
       [I32(result)]
     },
-    func_type=make_func_type([i32], [i32]),
+    func_type=FuncType([i32], [i32]),
   )
 
   // path_unlink_file(fd, path, path_len) -> errno
@@ -682,7 +668,7 @@ pub fn register_wasi(
       let result = path_unlink_file_impl(ctx, mem, fd, path_ptr, path_len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32], [i32]),
   )
 
   // path_remove_directory(fd, path, path_len) -> errno
@@ -708,7 +694,7 @@ pub fn register_wasi(
       let result = path_remove_directory_impl(ctx, mem, fd, path_ptr, path_len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32], [i32]),
   )
 
   // path_rename(fd, old_path, old_path_len, new_fd, new_path, new_path_len) -> errno
@@ -748,7 +734,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32, i32], [i32]),
   )
 
   // ============================================================================
@@ -774,7 +760,7 @@ pub fn register_wasi(
       let result = fd_filestat_get_impl(ctx, mem, fd, buf_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // path_filestat_get(fd, flags, path, path_len, buf) -> errno
@@ -814,7 +800,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32], [i32]),
   )
 
   // fd_filestat_set_size(fd, size) -> errno
@@ -833,7 +819,7 @@ pub fn register_wasi(
       let result = fd_filestat_set_size_impl(ctx, fd, size)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64], [i32]),
+    func_type=FuncType([i32, i64], [i32]),
   )
 
   // fd_filestat_set_times(fd, atim, mtim, fst_flags) -> errno
@@ -864,7 +850,7 @@ pub fn register_wasi(
       let result = fd_filestat_set_times_impl(ctx, fd, atim, mtim, fst_flags)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i64, i32], [i32]),
+    func_type=FuncType([i32, i64, i64, i32], [i32]),
   )
 
   // path_filestat_set_times(fd, flags, path, path_len, atim, mtim, fst_flags) -> errno
@@ -916,7 +902,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i64, i64, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i64, i64, i32], [i32]),
   )
 
   // ============================================================================
@@ -950,7 +936,7 @@ pub fn register_wasi(
       let result = fd_advise_impl(ctx, fd, offset, len, advice)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i64, i32], [i32]),
+    func_type=FuncType([i32, i64, i64, i32], [i32]),
   )
 
   // fd_allocate(fd, offset, len) -> errno
@@ -973,7 +959,7 @@ pub fn register_wasi(
       let result = fd_allocate_impl(ctx, fd, offset, len)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i64], [i32]),
+    func_type=FuncType([i32, i64, i64], [i32]),
   )
 
   // fd_fdstat_set_flags(fd, flags) -> errno
@@ -996,7 +982,7 @@ pub fn register_wasi(
       let result = fd_fdstat_set_flags_impl(ctx, fd, flags)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // fd_fdstat_set_rights(fd, fs_rights_base, fs_rights_inheriting) -> errno
@@ -1021,7 +1007,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i64, i64], [i32]),
+    func_type=FuncType([i32, i64, i64], [i32]),
   )
 
   // fd_renumber(from, to) -> errno
@@ -1040,7 +1026,7 @@ pub fn register_wasi(
       let result = fd_renumber_impl(ctx, from, to)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // ============================================================================
@@ -1080,7 +1066,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32], [i32]),
   )
 
   // path_readlink(fd, path, path_len, buf, buf_len, bufused) -> errno
@@ -1120,7 +1106,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32, i32], [i32]),
   )
 
   // path_link(old_fd, old_flags, old_path, old_path_len, new_fd, new_path, new_path_len) -> errno
@@ -1169,7 +1155,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32, i32, i32], [i32]),
   )
 
   // ============================================================================
@@ -1205,7 +1191,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32], [i32]),
   )
 
   // sock_recv
@@ -1249,7 +1235,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32, i32], [i32]),
   )
 
   // sock_send
@@ -1285,7 +1271,7 @@ pub fn register_wasi(
       )
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32, i32, i32], [i32]),
   )
 
   // sock_shutdown
@@ -1308,7 +1294,7 @@ pub fn register_wasi(
       let result = sock_shutdown_impl(ctx, fd, how)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32], [i32]),
+    func_type=FuncType([i32, i32], [i32]),
   )
 
   // proc_raise
@@ -1326,7 +1312,7 @@ pub fn register_wasi(
       let result = proc_raise_impl(signal, handler=ctx.signal_handler)
       [I32(result)]
     },
-    func_type=make_func_type([i32], [i32]),
+    func_type=FuncType([i32], [i32]),
   )
 
   // sock_accept
@@ -1356,6 +1342,6 @@ pub fn register_wasi(
       let result = sock_accept_impl(ctx, mem, fd, flags, result_fd_ptr)
       [I32(result)]
     },
-    func_type=make_func_type([i32, i32, i32], [i32]),
+    func_type=FuncType([i32, i32, i32], [i32]),
   )
 }

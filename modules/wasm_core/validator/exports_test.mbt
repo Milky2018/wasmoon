@@ -63,7 +63,7 @@ test "contextual validation rejects negative and out-of-range tag exports" {
 
 ///|
 test "protected validation evidence rejects negative tag exports" {
-  let module_ = @types.Module::empty()
+  let module_ = @types.Module()
   module_.exports.push({ name: "bad", desc: Tag(-1), })
   try @validator.ValidatedModule::new(module_) catch {
     UnknownExport(message) => assert_eq(message, "unknown tag -1")
@@ -83,7 +83,7 @@ test "both validators reject unknown exports of every entity kind" {
         ("table", Table(index)),
         ("memory", Memory(index)),
       ] {
-      let module_ = @types.Module::empty()
+      let module_ = @types.Module()
       module_.exports.push({ name: "bad", desc, })
       for contextual in [false, true] {
         assert_export_error(module_, "unknown \{kind} \{index}", contextual~)

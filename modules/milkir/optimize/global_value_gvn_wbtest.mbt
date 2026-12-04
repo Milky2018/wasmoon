@@ -6,7 +6,7 @@ fn context_global_fixture(
 ) -> (@milkir.FunctionBuilder, @milkir.Value, @milkir.GlobalValue) {
   let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
   let context = builder.add_param(Ptr)
-  let field = @milkir.ContextField::new("test", 0, [memidx], I64)
+  let field = @milkir.ContextField::ContextField("test", 0, [memidx], I64)
   let global = builder
     .get_function()
     .declare_global_value(
@@ -286,7 +286,7 @@ test "GVN does not merge distinct context globals" {
     .get_function()
     .declare_global_value(
       @milkir.GlobalValueData::context_field(
-        @milkir.ContextField::new("test", 0, [0], I64),
+        ContextField("test", 0, [0], I64),
         Stable,
         Heap(0),
       ),
@@ -295,7 +295,7 @@ test "GVN does not merge distinct context globals" {
     .get_function()
     .declare_global_value(
       @milkir.GlobalValueData::context_field(
-        @milkir.ContextField::new("test", 0, [1], I64),
+        ContextField("test", 0, [1], I64),
         Stable,
         Heap(1),
       ),

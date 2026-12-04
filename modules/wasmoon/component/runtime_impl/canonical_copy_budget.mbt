@@ -6,7 +6,9 @@ priv struct CanonicalCopyBudget {
 }
 
 ///|
-fn CanonicalCopyBudget::new(limit~ : Int64 = 134217728L) -> CanonicalCopyBudget {
+fn CanonicalCopyBudget::CanonicalCopyBudget(
+  limit~ : Int64 = 134217728L,
+) -> CanonicalCopyBudget {
   { remaining: Ref(limit), }
 }
 

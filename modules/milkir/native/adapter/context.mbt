@@ -21,7 +21,7 @@ struct InstructionContext {
 }
 
 ///|
-pub fn InstructionContext::new(
+pub fn InstructionContext::InstructionContext(
   builder : @lowering.DirectBuilder,
   operands : Array[@lowering.Value],
   operand_types : Array[@native.ValueType],
@@ -84,7 +84,7 @@ fn InstructionContext::instruction_metadata(
   self : InstructionContext,
   include_gc_roots : Bool,
 ) -> @lowering.InstructionMetadata {
-  @lowering.InstructionMetadata::new(
+  InstructionMetadata(
     self.source,
     if include_gc_roots {
       self.live_gc_roots
@@ -98,7 +98,7 @@ fn InstructionContext::instruction_metadata(
 fn InstructionContext::terminator_metadata(
   self : InstructionContext,
 ) -> @lowering.TerminatorMetadata {
-  @lowering.TerminatorMetadata::new(self.source, self.live_gc_roots)
+  TerminatorMetadata(self.source, self.live_gc_roots)
 }
 
 ///|
@@ -390,7 +390,7 @@ pub fn InstructionContext::noreturn_call(
   let metadata = if call.behavior.gc_safepoint {
     self.terminator_metadata()
   } else {
-    @lowering.TerminatorMetadata::new(self.source, [])
+    TerminatorMetadata(self.source, [])
   }
   self.builder.noreturn_call_with_metadata(call, operands, metadata)
   self.terminates_block.val = true

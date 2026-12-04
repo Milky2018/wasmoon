@@ -600,8 +600,8 @@ test "guarded and shared descriptor access uses committed length rather than res
 
 ///|
 test "Store callable registry updates are shared and preserve instance isolation" {
-  let first = @wasmoon_jit.NativeCallableRegistry::new()
-  let second = @wasmoon_jit.NativeCallableRegistry::new()
+  let first = @wasmoon_jit.NativeCallableRegistry()
+  let second = @wasmoon_jit.NativeCallableRegistry()
   first.replace([-1, 0], [(16777216L, 1)])
   second.replace([-1, 0], [(16777216L, 0)])
   let a = @jit_ffi.JITContext::new(1)
@@ -663,7 +663,7 @@ test "Store callable registry updates are shared and preserve instance isolation
 
 ///|
 fn context_outliving_registry() -> @jit_ffi.JITContext {
-  let registry = @wasmoon_jit.NativeCallableRegistry::new()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
   registry.replace([-1], [(16L, 0), (@wasmoon_jit.encode_store_funcref(54), 0)])
   registry.replace_functions([(54, 16L)], [])
   let context = @jit_ffi.JITContext::new(1)
@@ -698,7 +698,7 @@ test "safepoint tables own copied metadata through replacement and teardown" {
 
 ///|
 test "callable lookup sorts privately and preserves the first duplicate" {
-  let registry = @wasmoon_jit.NativeCallableRegistry::new()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
   let entries = [(48L, 2), (16L, 1), (32L, 0), (16L, 9)]
   registry.replace([-1, 0, 0], entries)
   assert_eq(entries, [(48L, 2), (16L, 1), (32L, 0), (16L, 9)])
@@ -723,7 +723,7 @@ test "callable lookup sorts privately and preserves the first duplicate" {
 
 ///|
 test "Store callable ordinal index preserves holes duplicates and replacement" {
-  let registry = @wasmoon_jit.NativeCallableRegistry::new()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
   let a = @wasmoon_jit.encode_store_funcref(54)
   let hole = @wasmoon_jit.encode_store_funcref(55)
   let b = @wasmoon_jit.encode_store_funcref(56)
@@ -751,7 +751,7 @@ test "Store callable ordinal index preserves holes duplicates and replacement" {
 
 ///|
 test "Store executable ordinal index follows replacement sparse fallback and clearing" {
-  let registry = @wasmoon_jit.NativeCallableRegistry::new()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
   let context = @jit_ffi.JITContext::new(0)
   context.bind_callable_registry(registry, [], [])
   let a = @wasmoon_jit.encode_store_funcref(54)
@@ -1200,7 +1200,7 @@ test "native binding layout rejection preserves the previous valid bindings" {
 
 ///|
 test "executable allocation denial is typed and a later installation succeeds" {
-  let installer = @wasmoon_jit.JitCodeInstaller::new(fn(_) { None })
+  let installer = @wasmoon_jit.JitCodeInstaller(fn(_) { None })
   let code = match @wasmoon_jit.host_native_target() {
     AArch64 => [0xC0, 0x03, 0x5F, 0xD6]
     X64 => [0xC3]
@@ -1280,7 +1280,7 @@ test "DWARF function capacity denial does not register a truncated object" {
 ///|
 fn exercise_cleanup_capture(early : Bool, calls : Ref[Int32]) -> Unit {
   let capture = @native_test_support.callback_capture()
-  let cleanup = @jit_ffi.CleanupOwner::new(fn() {
+  let cleanup = @jit_ffi.CleanupOwner(fn() {
     capture.touch()
     calls.val += 1
   })
@@ -1338,8 +1338,8 @@ test "exception payload and root allocation failures roll back quota and identit
   defer arena.clear()
   arena.enable_reclamation()
   assert_true(arena.define_tag(7, [I64]))
-  let bytes = @jit_ffi.Quota::new(32L)
-  let objects = @jit_ffi.Quota::new(1L)
+  let bytes = @jit_ffi.Quota(32L)
+  let objects = @jit_ffi.Quota(1L)
   assert_true(arena.bind_quotas(bytes, objects))
   let mut previous = 0L
   // Backing storage, payload, root registration and root buffer are fallible.
@@ -1553,7 +1553,7 @@ test "prepared GC environment rejects a different native context before binding"
 
 ///|
 test "exact Store call slots reflect identity and executable changes" {
-  let registry = @wasmoon_jit.NativeCallableRegistry::new()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
   let first = @wasmoon_jit.encode_store_funcref(54)
   let hole = @wasmoon_jit.encode_store_funcref(55)
   let last = @wasmoon_jit.encode_store_funcref(56)

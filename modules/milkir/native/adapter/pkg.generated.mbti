@@ -12,6 +12,7 @@ import {
 
 // Types and methods
 type InstructionContext
+pub fn InstructionContext::InstructionContext(@native_lowering.DirectBuilder, Array[@native_lowering.Value], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_lowering.Value], @native_types.SourceLocation?, Array[@native_lowering.Value], (Array[@native_lowering.Value]) -> Unit, instruction_id? : Int32) -> Self
 pub fn InstructionContext::block_parameters(Self, @native_lowering.Block) -> Array[@native_lowering.Value]
 pub fn InstructionContext::branch(Self, @native_lowering.Value, @native_lowering.Block, Array[@native_lowering.Value], @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
 pub fn InstructionContext::branch_int_compare(Self, @native_lowering.IntComparison, @native_lowering.Value, @native_lowering.Value, @native_lowering.Block, Array[@native_lowering.Value], @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
@@ -30,7 +31,6 @@ pub fn InstructionContext::forward_results(Self, Array[@native_lowering.Value]) 
 pub fn InstructionContext::function_result_types(Self) -> Array[@native_types.ValueType]
 pub fn InstructionContext::instruction_id(Self) -> Int32
 pub fn InstructionContext::jump(Self, @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
-pub fn InstructionContext::new(@native_lowering.DirectBuilder, Array[@native_lowering.Value], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_lowering.Value], @native_types.SourceLocation?, Array[@native_lowering.Value], (Array[@native_lowering.Value]) -> Unit, instruction_id? : Int32) -> Self
 pub fn InstructionContext::noreturn_call(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
 pub fn InstructionContext::operand_types(Self) -> Array[@native_types.ValueType]
 pub fn InstructionContext::operands(Self) -> Array[@native_lowering.Value]

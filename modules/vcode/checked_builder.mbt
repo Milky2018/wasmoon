@@ -10,7 +10,7 @@ struct CheckedBuilder[Inst] {
 }
 
 ///|
-pub fn[Inst] CheckedBuilder::new(
+pub fn[Inst] CheckedBuilder::CheckedBuilder(
   name : String,
   parameter_types : Array[ValueType],
 ) -> CheckedBuilder[Inst] {
@@ -246,7 +246,7 @@ pub fn[Inst] CheckedBuilder::finish(
   let function = self.builder.function
   for index, block in function.blocks {
     if block.terminator is None {
-      raise MissingTerminator(block=Block::new(function.owner, index))
+      raise MissingTerminator(block=Block(function.owner, index))
     }
   }
   if self.stack_map_count != self.stack_map_ids.length() {

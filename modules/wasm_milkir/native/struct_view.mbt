@@ -284,11 +284,11 @@ fn emit_struct_data(
   fields : Int32,
 ) -> @lowering.Value {
   context.emit_call_without_roots(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(GcStructData)),
-      @native_types.Signature::new([Ptr64, GcRef64, I32, I64, I32], [Ptr64]),
+      Signature([Ptr64, GcRef64, I32, I64, I32], [Ptr64]),
       Platform,
-      @native_types.CallBehavior::new(Read, true, false, false, false),
+      CallBehavior(Read, true, false, false, false),
     ),
     [
       context.environment()[0],

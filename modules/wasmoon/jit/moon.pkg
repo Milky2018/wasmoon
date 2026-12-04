@@ -12,10 +12,6 @@ import {
   "Milky2018/vcode/native_types" @native,
 } for "test"
 
-import {
-  "Milky2018/vcode/native_types" @native,
-} for "wbtest"
-
 options(
   targets: { "ffi_jit.mbt": [ "native" ], "jit_runtime.mbt": [ "native" ] },
 )

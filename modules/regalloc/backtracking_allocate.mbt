@@ -851,7 +851,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   environment : MachineEnv,
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
-  session~ : AllocationSession = AllocationSession::new(),
+  session~ : AllocationSession = AllocationSession(),
 ) -> Unit raise VerifyError {
   if try_assign_home_operands(plan, function, segments) {
     return

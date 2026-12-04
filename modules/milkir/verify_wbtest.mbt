@@ -1,8 +1,8 @@
 ///|
 test "verify rejects duplicate value definitions" {
-  let func = Function::new_empty("duplicate_value")
+  let func = Function("duplicate_value")
   let original = func.add_param(I32)
-  let duplicate = Value::new(func.owner, original.id, I32)
+  let duplicate = Value(func.owner, original.id, I32)
   let entry = func.new_block([])
   entry.append_inst(func.new_inst(Scalar(IntConst(1L)), [], [duplicate]))
   entry.set_terminator(Return([]))
@@ -15,7 +15,7 @@ test "verify rejects duplicate value definitions" {
 
 ///|
 test "verify rejects duplicate instruction ids" {
-  let func = Function::new_empty("duplicate_instruction")
+  let func = Function("duplicate_instruction")
   let symbol = func.declare_external_symbol("effect")
   let entry = func.new_block([])
   let inst = func.new_inst(Call(Direct(symbol, Signature([], []))), [], [])
@@ -31,7 +31,7 @@ test "verify rejects duplicate instruction ids" {
 
 ///|
 test "verify rejects same-block use before definition" {
-  let func = Function::new_empty("use_before_definition")
+  let func = Function("use_before_definition")
   let defined_later = func.new_value(I32)
   let copied = func.new_value(I32)
   let entry = func.new_block([])
@@ -47,7 +47,7 @@ test "verify rejects same-block use before definition" {
 
 ///|
 test "verify rejects a use whose DFG definition is not placed" {
-  let func = Function::new_empty("unplaced_definition")
+  let func = Function("unplaced_definition")
   let unplaced = func.new_value(I32)
   let copied = func.new_value(I32)
   let entry = func.new_block([])
@@ -63,7 +63,7 @@ test "verify rejects a use whose DFG definition is not placed" {
 
 ///|
 test "verify rejects an unplaced instruction even when its result is unused" {
-  let func = Function::new_empty("unplaced_unused_definition")
+  let func = Function("unplaced_unused_definition")
   let entry = func.new_block([])
   func.new_inst(Scalar(IntConst(1L)), [], [func.new_value(I32)]) |> ignore
   entry.set_terminator(Return([]))
@@ -76,7 +76,7 @@ test "verify rejects an unplaced instruction even when its result is unused" {
 
 ///|
 test "verify rejects cross-block non-dominating uses" {
-  let func = Function::new_empty("non_dominating_use")
+  let func = Function("non_dominating_use")
   let cond = func.add_param(I32)
   let defined_on_left = func.new_value(I32)
   let copied_on_right = func.new_value(I32)
@@ -105,7 +105,7 @@ test "verify rejects cross-block non-dominating uses" {
 
 ///|
 test "verify accepts function and dominating block parameters" {
-  let func = Function::new_empty("parameter_dominance")
+  let func = Function("parameter_dominance")
   let argument = func.add_param(I32)
   func.add_result(I32)
   let entry = func.new_block([])
@@ -118,7 +118,7 @@ test "verify accepts function and dominating block parameters" {
 
 ///|
 test "verify rejects divergent instruction operand views" {
-  let func = Function::new_empty("divergent_operands")
+  let func = Function("divergent_operands")
   let argument = func.add_param(I32)
   let copied = func.new_value(I32)
   let entry = func.new_block([])

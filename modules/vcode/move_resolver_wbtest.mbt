@@ -93,8 +93,8 @@ fn assert_plan_preserves_parallel_assignment(
 test "empty parallel move plan has no work" {
   let plan = plan_parallel_moves(
     [],
-    PhysicalReg::new(16, Int),
-    PhysicalReg::new(16, FpVector),
+    PhysicalReg(16, Int),
+    PhysicalReg(16, FpVector),
   )
   assert_true(plan.steps.is_empty())
   assert_false(plan.requires_emergency)
@@ -105,8 +105,8 @@ test "empty production plan still validates concrete scratch roles" {
   try
     plan_parallel_moves(
       [],
-      PhysicalReg::new(16, FpVector),
-      PhysicalReg::new(16, FpVector),
+      PhysicalReg(16, FpVector),
+      PhysicalReg(16, FpVector),
     )
     |> ignore
   catch {
@@ -123,13 +123,13 @@ test "empty production plan still validates concrete scratch roles" {
 ///|
 test "parallel stack-slot cycle preserves both values" {
   let owner = Ref(())
-  let stack0 = StackSlot::new(owner, 0)
-  let stack1 = StackSlot::new(owner, 1)
-  let int_scratch = PhysicalReg::new(16, Int)
-  let fp_scratch = PhysicalReg::new(16, FpVector)
+  let stack0 = StackSlot(owner, 0)
+  let stack1 = StackSlot(owner, 1)
+  let int_scratch = PhysicalReg::PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg::PhysicalReg(16, FpVector)
   let moves = [
-    ParallelMove::new(I32, Stack(stack0), Stack(stack1)),
-    ParallelMove::new(I32, Stack(stack1), Stack(stack0)),
+    ParallelMove(I32, Stack(stack0), Stack(stack1)),
+    ParallelMove(I32, Stack(stack1), Stack(stack0)),
   ]
   let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
   assert_eq(plan.requires_emergency, true)
@@ -141,13 +141,13 @@ test "parallel stack-slot cycle preserves both values" {
 
 ///|
 test "register cycle does not require emergency storage" {
-  let int0 = PhysicalReg::new(0, Int)
-  let int1 = PhysicalReg::new(1, Int)
-  let int_scratch = PhysicalReg::new(16, Int)
-  let fp_scratch = PhysicalReg::new(16, FpVector)
+  let int0 = PhysicalReg::PhysicalReg(0, Int)
+  let int1 = PhysicalReg::PhysicalReg(1, Int)
+  let int_scratch = PhysicalReg::PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg::PhysicalReg(16, FpVector)
   let moves = [
-    ParallelMove::new(I64, Register(int0), Register(int1)),
-    ParallelMove::new(I64, Register(int1), Register(int0)),
+    ParallelMove(I64, Register(int0), Register(int1)),
+    ParallelMove(I64, Register(int1), Register(int0)),
   ]
   let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
   assert_eq(plan.requires_emergency, false)
@@ -159,11 +159,11 @@ test "register cycle does not require emergency storage" {
 ///|
 test "acyclic stack transfer uses the transfer scratch directly" {
   let owner = Ref(())
-  let stack0 = StackSlot::new(owner, 0)
-  let stack1 = StackSlot::new(owner, 1)
-  let int_scratch = PhysicalReg::new(16, Int)
-  let fp_scratch = PhysicalReg::new(16, FpVector)
-  let moves = [ParallelMove::new(I64, Stack(stack0), Stack(stack1))]
+  let stack0 = StackSlot(owner, 0)
+  let stack1 = StackSlot(owner, 1)
+  let int_scratch = PhysicalReg::PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg::PhysicalReg(16, FpVector)
+  let moves = [ParallelMove(I64, Stack(stack0), Stack(stack1))]
   let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
   assert_eq(plan.requires_emergency, false)
   assert_eq(plan.steps.length(), 2)
@@ -175,15 +175,15 @@ test "acyclic stack transfer uses the transfer scratch directly" {
 ///|
 test "FP and vector stack cycles share one physical register bank" {
   let owner = Ref(())
-  let stack0 = StackSlot::new(owner, 0)
-  let stack1 = StackSlot::new(owner, 1)
-  let fp0 = PhysicalReg::new(0, FpVector)
-  let int_scratch = PhysicalReg::new(16, Int)
-  let fp_scratch = PhysicalReg::new(16, FpVector)
+  let stack0 = StackSlot(owner, 0)
+  let stack1 = StackSlot(owner, 1)
+  let fp0 = PhysicalReg::PhysicalReg(0, FpVector)
+  let int_scratch = PhysicalReg::PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg::PhysicalReg(16, FpVector)
   let moves = [
-    ParallelMove::new(V128, Stack(stack0), Stack(stack1)),
-    ParallelMove::new(F64, Stack(stack1), Register(fp0)),
-    ParallelMove::new(F64, Register(fp0), Stack(stack0)),
+    ParallelMove(V128, Stack(stack0), Stack(stack1)),
+    ParallelMove(F64, Stack(stack1), Register(fp0)),
+    ParallelMove(F64, Register(fp0), Stack(stack0)),
   ]
   let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
   assert_eq(plan.requires_emergency, true)
@@ -195,15 +195,15 @@ test "FP and vector stack cycles share one physical register bank" {
 ///|
 test "mixed-location multi-node cycle preserves every destination" {
   let owner = Ref(())
-  let stack0 = StackSlot::new(owner, 0)
-  let stack1 = StackSlot::new(owner, 1)
-  let int0 = PhysicalReg::new(0, Int)
-  let int_scratch = PhysicalReg::new(16, Int)
-  let fp_scratch = PhysicalReg::new(16, FpVector)
+  let stack0 = StackSlot(owner, 0)
+  let stack1 = StackSlot(owner, 1)
+  let int0 = PhysicalReg::PhysicalReg(0, Int)
+  let int_scratch = PhysicalReg::PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg::PhysicalReg(16, FpVector)
   let moves = [
-    ParallelMove::new(I64, Stack(stack0), Register(int0)),
-    ParallelMove::new(I64, Register(int0), Stack(stack1)),
-    ParallelMove::new(I64, Stack(stack1), Stack(stack0)),
+    ParallelMove(I64, Stack(stack0), Register(int0)),
+    ParallelMove(I64, Register(int0), Stack(stack1)),
+    ParallelMove(I64, Stack(stack1), Stack(stack0)),
   ]
   let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
   assert_plan_preserves_parallel_assignment(

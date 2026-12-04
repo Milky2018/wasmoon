@@ -1,7 +1,7 @@
 ///|
 fn module_with_imported_func(expected_type : @types.FuncType) -> @types.Module {
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::from_func(expected_type)],
     type_rec_groups: [0],
     imports: [{ mod_name: "env", name: "f", desc: Func(0), }],
@@ -107,7 +107,7 @@ test "instantiate_module_with_import_diagnostics: returns ok on valid imports" {
 test "instantiate_module_with_import_diagnostics: returns runtime failure" {
   let store = @runtime.Store::Store()
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([], [])],
     type_rec_groups: [0],
     funcs: [0],

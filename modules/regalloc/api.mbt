@@ -54,7 +54,7 @@ pub struct BundleAllocationStatistics {
 }
 
 ///|
-fn BundleAllocationStatistics::new() -> BundleAllocationStatistics {
+fn BundleAllocationStatistics::BundleAllocationStatistics() -> BundleAllocationStatistics {
   {
     queue_pops: 0,
     register_probes: 0,

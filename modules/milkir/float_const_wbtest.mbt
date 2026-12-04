@@ -45,7 +45,7 @@ test "floating constants preserve zero signs and NaN payloads" {
 
 ///|
 test "F32 instruction identity uses explicit bit patterns" {
-  let func = Function::new_empty("f32_identity")
+  let func = Function("f32_identity")
   let make = bits => {
     func.new_inst(Scalar(FloatConst32(bits)), [], [func.new_value(F32)])
   }
@@ -62,7 +62,7 @@ test "F32 instruction identity uses explicit bit patterns" {
 
 ///|
 test "verify binds floating constant payload width to result type" {
-  let narrow = Function::new_empty("narrow_as_wide")
+  let narrow = Function("narrow_as_wide")
   let narrow_result = narrow.new_value(F64)
   let narrow_entry = narrow.new_block([])
   narrow_entry.append_inst(
@@ -75,7 +75,7 @@ test "verify binds floating constant payload width to result type" {
   } noraise {
     _ => fail("expected fconst32 result type mismatch")
   }
-  let wide = Function::new_empty("wide_as_narrow")
+  let wide = Function("wide_as_narrow")
   let wide_result = wide.new_value(F32)
   let wide_entry = wide.new_block([])
   wide_entry.append_inst(

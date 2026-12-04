@@ -74,30 +74,19 @@ fn replace_i64_payload(
 fn artifact_with_signed_metadata_markers() -> @artifact.Artifact {
   let artifact = sample_artifact()
   let function = artifact.functions[0]
-  let source = @native.SourceLocation::new("signed-metadata.wasm", 1, 1)
+  let source = @native.SourceLocation("signed-metadata.wasm", 1, 1)
   {
     ..artifact,
     functions: [
       {
         ..function,
-        traps: [@code_object.TrapSite::new(0, User(0x11111111), source~)],
+        traps: [TrapSite(0, User(0x11111111), source~)],
         safepoints: [
-          @code_object.SafepointSite::new(
-            0,
-            Gc,
-            [Stack(offset=0x22222222, ty=GcRef64)],
-            source~,
-          ),
+          SafepointSite(0, Gc, [Stack(offset=0x22222222, ty=GcRef64)], source~),
         ],
         unwind: [
-          @code_object.UnwindDirective::new(
-            0,
-            SetFramePointer(Int, 29, cfa_offset=0x33333333),
-          ),
-          @code_object.UnwindDirective::new(
-            0,
-            SaveRegister(Int, 30, cfa_offset=0x44444444),
-          ),
+          UnwindDirective(0, SetFramePointer(Int, 29, cfa_offset=0x33333333)),
+          UnwindDirective(0, SaveRegister(Int, 30, cfa_offset=0x44444444)),
         ],
       },
     ],
@@ -346,7 +335,7 @@ test "encoder rejects a non-SHA-256 digest width" {
 test "artifact roundtrip keeps bounded native ranges and original byte provenance" {
   let original = sample_artifact()
   let function_ = original.functions[0]
-  let source = @native.SourceLocation::new(
+  let source = @native.SourceLocation(
     "input.wasm",
     0,
     0,
@@ -358,10 +347,10 @@ test "artifact roundtrip keeps bounded native ranges and original byte provenanc
     functions: [
       {
         ..function_,
-        sources: [@code_object.SourceSite::new(0, source, length=4)],
-        traps: [@code_object.TrapSite::new(0, User(7), source~)],
+        sources: [SourceSite(0, source, length=4)],
+        traps: [TrapSite(0, User(7), source~)],
         safepoints: [
-          @code_object.SafepointSite::new(
+          SafepointSite(
             function_.safepoints[0].offset,
             function_.safepoints[0].kind,
             function_.safepoints[0].roots,

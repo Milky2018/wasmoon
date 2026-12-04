@@ -120,7 +120,7 @@ test "public builder exposes integer constants without inspecting instructions" 
 
 ///|
 test "public low-level construction retains instruction metadata" {
-  let func = @milkir.Function::new_empty("metadata")
+  let func = @milkir.Function("metadata")
   func.add_result(I32)
   let entry = func.new_block0()
   let result = func.new_value(I32)

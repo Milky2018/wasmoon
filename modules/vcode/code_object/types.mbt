@@ -35,7 +35,7 @@ pub struct UnwindDirective {
 }
 
 ///|
-pub fn UnwindDirective::new(
+pub fn UnwindDirective::UnwindDirective(
   offset : Int32,
   operation : UnwindOperation,
 ) -> UnwindDirective {
@@ -71,7 +71,7 @@ pub struct Relocation {
 }
 
 ///|
-pub fn Relocation::new(
+pub fn Relocation::Relocation(
   offset : Int32,
   kind : RelocationKind,
   target : RelocationTarget,
@@ -89,7 +89,7 @@ pub struct TrapSite {
 }
 
 ///|
-pub fn TrapSite::new(
+pub fn TrapSite::TrapSite(
   offset : Int32,
   reason : @native.TrapReason,
   source? : @native.SourceLocation,
@@ -106,7 +106,7 @@ pub struct SourceSite {
 }
 
 ///|
-pub fn SourceSite::new(
+pub fn SourceSite::SourceSite(
   offset : Int32,
   source : @native.SourceLocation,
   length~ : Int32 = 0,
@@ -125,7 +125,7 @@ pub struct SafepointSite {
 }
 
 ///|
-pub fn SafepointSite::new(
+pub fn SafepointSite::SafepointSite(
   offset : Int32,
   kind : @native.SafepointKind,
   roots : Array[RootLocation],
@@ -183,7 +183,7 @@ pub fn UnlinkedCodeObject::safepoints(
   self : UnlinkedCodeObject,
 ) -> Array[SafepointSite] {
   self.safepoints.map(site => {
-    SafepointSite::new(
+    SafepointSite(
       site.offset,
       site.kind,
       site.roots,

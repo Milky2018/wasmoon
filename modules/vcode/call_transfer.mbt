@@ -203,7 +203,7 @@ fn prepare_call_transfers(
           )
         }
         register_moves.push(
-          ParallelMove::new(transfer.ty, transfer.source, destination_location),
+          ParallelMove(transfer.ty, transfer.source, destination_location),
         )
       }
       TransferOutgoingStack(offset) => {

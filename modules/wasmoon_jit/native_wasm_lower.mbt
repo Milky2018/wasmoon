@@ -41,24 +41,21 @@ fn wasmoon_native_environment(
 ) -> WasmoonNativeEnvironment {
   let field_paths : Map[String, Array[Int32]] = Map([])
   let runtime_symbols = wasm_runtime_symbols()
-  let function_table_field = @native.EnvironmentField::new(
+  let function_table_field = @native.EnvironmentField(
     "wasmoon.vmctx.function_table",
     Ptr64,
   )
   field_paths.set(function_table_field.name, [layout.func_table_offset])
 
-  let gc_heap_field = @native.EnvironmentField::new(
-    "wasmoon.vmctx.gc_heap",
-    Ptr64,
-  )
+  let gc_heap_field = @native.EnvironmentField("wasmoon.vmctx.gc_heap", Ptr64)
   field_paths.set(gc_heap_field.name, [layout.gc_heap_offset])
-  let wasm = @wasm_native.Environment::new(
+  let wasm = @wasm_native.Environment(
     fn(index) {
       let name = "wasm.func.\{index}"
-      @native.CodeSymbol::new(name)
+      CodeSymbol(name)
     },
     fn(index) {
-      let field = @native.EnvironmentField::new(
+      let field = @native.EnvironmentField(
         "wasmoon.vmctx.memory.\{index}.base",
         Ptr64,
       )
@@ -72,7 +69,7 @@ fn wasmoon_native_environment(
     },
     function_table_field,
     fn(index) {
-      let field = @native.EnvironmentField::new(
+      let field = @native.EnvironmentField(
         "wasmoon.vmctx.table.\{index}.base",
         Ptr64,
       )
@@ -85,7 +82,7 @@ fn wasmoon_native_environment(
       field
     },
     fn(index) {
-      let field = @native.EnvironmentField::new(
+      let field = @native.EnvironmentField(
         "wasmoon.vmctx.table.\{index}.size",
         I64,
       )
@@ -97,9 +94,7 @@ fn wasmoon_native_environment(
       field_paths.set(field.name, path)
       field
     },
-    fn(helper) {
-      @native.ExternalSymbol::new(runtime_symbols.symbol_name(helper))
-    },
+    fn(helper) { ExternalSymbol(runtime_symbols.symbol_name(helper)) },
     // The C helpers publish only after the process verification setting has
     // resolved to ordinary mode. Allocation fault injection changes only
     // allocation attempts; it cannot change the verification setting.
@@ -176,15 +171,11 @@ fn wasmoon_allocation_symbols(
   environment : WasmoonNativeEnvironment,
 ) -> Array[@native.ExternalSymbol] {
   [
-    @native.ExternalSymbol::new(
-      environment.runtime_symbols.symbol_name(GcAllocStructSlow),
-    ),
-    @native.ExternalSymbol::new(
+    ExternalSymbol(environment.runtime_symbols.symbol_name(GcAllocStructSlow)),
+    ExternalSymbol(
       environment.runtime_symbols.symbol_name(GcAllocArrayFromValuesSlow),
     ),
-    @native.ExternalSymbol::new(
-      environment.runtime_symbols.symbol_name(GcAllocArraySlow),
-    ),
+    ExternalSymbol(environment.runtime_symbols.symbol_name(GcAllocArraySlow)),
   ]
 }
 
@@ -196,17 +187,13 @@ fn wasmoon_call_abi(
   let hidden_safepoints : Array[@native_lowering.HiddenSafepointAbi] = []
   for symbol in wasmoon_allocation_symbols(environment) {
     hidden_safepoints.push(
-      @native_lowering.HiddenSafepointAbi::new(
-        symbol,
-        AllocationOperands,
-        owner=function_index,
-      ),
+      HiddenSafepointAbi(symbol, AllocationOperands, owner=function_index),
     )
   }
-  @native_lowering.CallAbiElaboration::new(
-    function_frame=@native_lowering.FunctionRootFrameAbi::new(
-      @native.ExternalSymbol::new(gc_function_frame_enter_symbol()),
-      @native.ExternalSymbol::new(gc_function_frame_leave_symbol()),
+  CallAbiElaboration(
+    function_frame=FunctionRootFrameAbi(
+      ExternalSymbol(gc_function_frame_enter_symbol()),
+      ExternalSymbol(gc_function_frame_leave_symbol()),
       preserves_mask=true,
       inline_layout=Some({
         execution_offset: poll_layout_field(0),
@@ -300,7 +287,7 @@ pub fn compile_wasm_body_diagnostics_for_target(
   context_shape~ : ContextShape = Legacy,
   function_index~ : Int32 = -1,
 ) -> JitPipelineDiagnostics raise JitPipelineError {
-  NativeCompiler::new(target, context_shape~).diagnose_wasm_body(
+  NativeCompiler(target, context_shape~).diagnose_wasm_body(
     function,
     validation_context,
     function_index~,

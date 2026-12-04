@@ -39,7 +39,7 @@ fn validate_function(
     returns: func_type.results,
     local_init,
   }
-  let stack = OperandStack::new_with_subtyping(func_ctx.subtyping_ctx)
+  let stack = OperandStack(func_ctx.subtyping_ctx)
 
   validate_expr(func_ctx, stack, code.body, func_idx?)
   try {
@@ -117,9 +117,7 @@ fn validate_expr(
             }
             tasks.push(ExitControl(current, results))
             if alternative is Some(other) {
-              let other_stack = OperandStack::new_with_subtyping(
-                ctx.subtyping_ctx,
-              )
+              let other_stack = OperandStack(ctx.subtyping_ctx)
               for param in params {
                 other_stack.push(param)
               }
@@ -128,7 +126,7 @@ fn validate_expr(
               )
               tasks.push(Sequence(other[:], other_stack))
             }
-            let inner = OperandStack::new_with_subtyping(ctx.subtyping_ctx)
+            let inner = OperandStack(ctx.subtyping_ctx)
             for param in params {
               inner.push(param)
             }

@@ -419,7 +419,7 @@ test "table grow preserves table index width" {
   let init_value = builder.add_param(CallableRef)
   builder.add_result(I32)
   builder.add_result(I64)
-  let symbols = @wasm_milkir.RuntimeSymbols::with_runtime_prefix("wasm.runtime")
+  let symbols = @wasm_milkir.RuntimeSymbols("wasm.runtime")
   let result32 = @wasm_milkir.table_grow(
     builder, symbols, vmctx, 0, delta32, init_value,
   )

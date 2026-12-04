@@ -9,7 +9,7 @@ priv enum TestInst {
 
 ///|
 fn build_test_function() -> @vcode.Function[TestInst] raise @vcode.VCodeBuildError {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("sum", [I64])
+  let builder : @vcode.Builder[TestInst] = Builder("sum", [I64])
   let entry = builder.entry_block()
   let lhs = builder.parameter(0)
   let exit = builder.create_block([I64])
@@ -18,14 +18,14 @@ fn build_test_function() -> @vcode.Function[TestInst] raise @vcode.VCodeBuildErr
     Add,
     [@vcode.Input::any(lhs)],
     [@vcode.Output::any(I64)],
-    [@vcode.PhysicalReg::new(9, Int)],
+    [PhysicalReg(9, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   builder.set_terminator(
     entry,
     Jump,
     [],
-    [@vcode.Edge::new(exit, [results[0]])],
+    [Edge(exit, [results[0]])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -47,7 +47,7 @@ fn build_test_function() -> @vcode.Function[TestInst] raise @vcode.VCodeBuildErr
 
 ///|
 test "CheckedBuilder rejects incomplete construction at sealing" {
-  let builder : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder(
     "missing_terminator",
     [],
   )
@@ -60,10 +60,7 @@ test "CheckedBuilder rejects incomplete construction at sealing" {
 
 ///|
 test "CheckedBuilder rejects malformed edges before mutation" {
-  let builder : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
-    "bad_edge",
-    [],
-  )
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder("bad_edge", [])
   let entry = builder.entry_block()
   let exit = builder.create_block([I64])
   try
@@ -71,7 +68,7 @@ test "CheckedBuilder rejects malformed edges before mutation" {
       entry,
       Jump,
       [],
-      [@vcode.Edge::new(exit, [])],
+      [Edge(exit, [])],
       [],
       @vcode.InstructionMetadata::empty(),
     )
@@ -104,14 +101,13 @@ test "CheckedBuilder rejects malformed edges before mutation" {
 
 ///|
 test "CheckedBuilder preserves operand checks on the single validation path" {
-  let builder : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder(
     "checked_operands",
     [I64],
   )
-  let foreign : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
-    "foreign",
-    [I64],
-  )
+  let foreign : @vcode.CheckedBuilder[TestInst] = CheckedBuilder("foreign", [
+    I64,
+  ])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   try
@@ -160,14 +156,13 @@ test "CheckedBuilder preserves operand checks on the single validation path" {
 
 ///|
 test "CheckedBuilder unconstrained path preserves ownership and VCode facts" {
-  let builder : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder(
     "checked_unconstrained",
     [I64],
   )
-  let foreign : @vcode.CheckedBuilder[TestInst] = @vcode.CheckedBuilder::new(
-    "foreign",
-    [I64],
-  )
+  let foreign : @vcode.CheckedBuilder[TestInst] = CheckedBuilder("foreign", [
+    I64,
+  ])
   let entry = builder.entry_block()
   try
     builder.append_body_unconstrained(
@@ -190,7 +185,7 @@ test "CheckedBuilder unconstrained path preserves ownership and VCode facts" {
     Add,
     [builder.parameter(0)],
     [I64],
-    [@vcode.PhysicalReg::new(9, Int)],
+    [PhysicalReg(9, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   builder.set_terminator(
@@ -218,10 +213,7 @@ test "CheckedBuilder unconstrained path preserves ownership and VCode facts" {
 
 ///|
 test "Builder rejects duplicate tied outputs before mutation" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "duplicate_tie",
-    [I64],
-  )
+  let builder : @vcode.Builder[TestInst] = Builder("duplicate_tie", [I64])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   try
@@ -272,20 +264,13 @@ test "Target VCode snapshots selected SSA and compact allocation facts" {
 
 ///|
 test "output register preferences remain soft allocation hints" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "preferred_output",
-    [],
-  )
+  let builder : @vcode.Builder[TestInst] = Builder("preferred_output", [])
   let entry = builder.entry_block()
   let (_, results) = builder.append_body(
     entry,
     Add,
     [],
-    [
-      @vcode.Output::any_location(I64).with_preference(
-        @vcode.PhysicalReg::new(1, Int),
-      ),
-    ],
+    [@vcode.Output::any_location(I64).with_preference(PhysicalReg(1, Int))],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -321,7 +306,7 @@ test "instruction and program-point handles survive layout and allocation" {
   let allocation = @vcode.Allocation::for_function(function)
   allocation.assign_value(
     function.value_at(0).unwrap(),
-    Register(@vcode.PhysicalReg::new(0, Int)),
+    Register(PhysicalReg(0, Int)),
   )
   |> ignore
   inspect(function.instruction_index(before).unwrap(), content="0")
@@ -382,17 +367,15 @@ test "allocation view resolves successors after layout changes" {
 
 ///|
 test "Allocation remains separate and verifies edits, slots, and safepoints" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("pressure", [
-    GcRef64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("pressure", [GcRef64])
   let entry = builder.entry_block()
   let root = builder.parameter(0)
   let (call, results) = builder.append_body(
     entry,
     Add,
-    [@vcode.Input::fixed(root, @vcode.PhysicalReg::new(0, Int))],
+    [@vcode.Input::fixed(root, PhysicalReg(0, Int))],
     [@vcode.Output::tied(GcRef64, 0)],
-    [@vcode.PhysicalReg::new(1, Int)],
+    [PhysicalReg(1, Int)],
     @vcode.InstructionMetadata::safepoint([root]),
   )
   let return_inst = builder.set_terminator(
@@ -406,7 +389,7 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
   let function = builder.finish()
   let operands = function.instruction_operands(call)
   inspect(
-    operands[0].constraint == FixedReg(@vcode.PhysicalReg::new(0, Int)),
+    operands[0].constraint == FixedReg(PhysicalReg(0, Int)),
     content="true",
   )
   inspect(operands[1].constraint == AnyReg, content="true")
@@ -418,16 +401,15 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
   let slot = allocation.create_stack_slot(GcRef64, 8, 8)
   allocation.assign_value(root, Stack(slot)) |> ignore
   allocation.assign_value(results[0], Stack(slot)) |> ignore
-  allocation.assign_operand(call, 0, @vcode.PhysicalReg::new(0, Int)) |> ignore
-  allocation.assign_operand(call, 1, @vcode.PhysicalReg::new(0, Int)) |> ignore
-  allocation.assign_operand(return_inst, 0, @vcode.PhysicalReg::new(0, Int))
-  |> ignore
+  allocation.assign_operand(call, 0, PhysicalReg(0, Int)) |> ignore
+  allocation.assign_operand(call, 1, PhysicalReg(0, Int)) |> ignore
+  allocation.assign_operand(return_inst, 0, PhysicalReg(0, Int)) |> ignore
   allocation.add_edit(
     @vcode.Edit::reload(
       function.before(call).unwrap(),
       root,
       slot,
-      @vcode.PhysicalReg::new(0, Int),
+      PhysicalReg(0, Int),
     ),
   )
   |> ignore
@@ -435,7 +417,7 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
     @vcode.Edit::spill(
       function.after(call).unwrap(),
       results[0],
-      @vcode.PhysicalReg::new(0, Int),
+      PhysicalReg(0, Int),
       slot,
     ),
   )
@@ -445,7 +427,7 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
       function.before(return_inst).unwrap(),
       results[0],
       slot,
-      @vcode.PhysicalReg::new(0, Int),
+      PhysicalReg(0, Int),
     ),
   )
   |> ignore
@@ -463,7 +445,7 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
       #|}
     ),
   )
-  let frame = @vcode.FrameLayout::new(function, allocation, 16, 16)
+  let frame = @vcode.FrameLayout(function, allocation, 16, 16)
   frame.place_slot(slot, 0) |> ignore
   let foreign_allocation = @vcode.Allocation::for_function(function)
   let foreign_slot = foreign_allocation.create_stack_slot(GcRef64, 8, 8)
@@ -490,10 +472,7 @@ test "Allocation remains separate and verifies edits, slots, and safepoints" {
 
 ///|
 test "Allocation checker requires indexed reload and spill edits" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "indexed_edits",
-    [I64],
-  )
+  let builder : @vcode.Builder[TestInst] = Builder("indexed_edits", [I64])
   let entry = builder.entry_block()
   let parameter = builder.parameter(0)
   let (add, results) = builder.append_body(
@@ -516,7 +495,7 @@ test "Allocation checker requires indexed reload and spill edits" {
   let allocation = @vcode.Allocation::for_function(function)
   let parameter_slot = allocation.create_stack_slot(I64, 8, 8)
   let result_slot = allocation.create_stack_slot(I64, 8, 8)
-  let transfer_reg = @vcode.PhysicalReg::new(0, Int)
+  let transfer_reg = @vcode.PhysicalReg::PhysicalReg(0, Int)
   allocation.assign_value(parameter, Stack(parameter_slot)) |> ignore
   allocation.assign_value(results[0], Stack(result_slot)) |> ignore
   allocation.assign_operand(add, 0, transfer_reg) |> ignore
@@ -564,9 +543,7 @@ test "Allocation checker requires indexed reload and spill edits" {
 
 ///|
 test "Allocation checker rejects a live reference in a clobbered integer register" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("clobber", [
-    GcRef64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("clobber", [GcRef64])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   let (call, _) = builder.append_body(
@@ -574,7 +551,7 @@ test "Allocation checker rejects a live reference in a clobbered integer registe
     Add,
     [],
     [],
-    [@vcode.PhysicalReg::new(0, Int)],
+    [PhysicalReg(0, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   let return_inst = builder.set_terminator(
@@ -587,10 +564,8 @@ test "Allocation checker rejects a live reference in a clobbered integer registe
   )
   let function = builder.finish()
   let allocation = @vcode.Allocation::for_function(function)
-  allocation.assign_value(value, Register(@vcode.PhysicalReg::new(0, Int)))
-  |> ignore
-  allocation.assign_operand(return_inst, 0, @vcode.PhysicalReg::new(0, Int))
-  |> ignore
+  allocation.assign_value(value, Register(PhysicalReg(0, Int))) |> ignore
+  allocation.assign_operand(return_inst, 0, PhysicalReg(0, Int)) |> ignore
   @vcode.verify_allocated(function, allocation) catch {
     error =>
       inspect(error, content="ClobberViolation(instruction=i0, value=v0)")
@@ -600,17 +575,14 @@ test "Allocation checker rejects a live reference in a clobbered integer registe
 
 ///|
 test "Allocation checker permits a late definition in a clobbered register" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "late_clobber_def",
-    [],
-  )
+  let builder : @vcode.Builder[TestInst] = Builder("late_clobber_def", [])
   let entry = builder.entry_block()
   let (instruction, results) = builder.append_body(
     entry,
     Add,
     [],
-    [@vcode.Output::fixed(I64, @vcode.PhysicalReg::new(0, Int))],
-    [@vcode.PhysicalReg::new(0, Int)],
+    [@vcode.Output::fixed(I64, PhysicalReg(0, Int))],
+    [PhysicalReg(0, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   let return_inst = builder.set_terminator(
@@ -623,21 +595,15 @@ test "Allocation checker permits a late definition in a clobbered register" {
   )
   let function = builder.finish()
   let allocation = @vcode.Allocation::for_function(function)
-  allocation.assign_value(results[0], Register(@vcode.PhysicalReg::new(0, Int)))
-  |> ignore
-  allocation.assign_operand(instruction, 0, @vcode.PhysicalReg::new(0, Int))
-  |> ignore
-  allocation.assign_operand(return_inst, 0, @vcode.PhysicalReg::new(0, Int))
-  |> ignore
+  allocation.assign_value(results[0], Register(PhysicalReg(0, Int))) |> ignore
+  allocation.assign_operand(instruction, 0, PhysicalReg(0, Int)) |> ignore
+  allocation.assign_operand(return_inst, 0, PhysicalReg(0, Int)) |> ignore
   inspect(@vcode.verify_allocated(function, allocation), content="()")
 }
 
 ///|
 test "Allocation checker rejects interfering values in one location" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("interference", [
-    I64,
-    I64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("interference", [I64, I64])
   let entry = builder.entry_block()
   let lhs = builder.parameter(0)
   let rhs = builder.parameter(1)
@@ -659,17 +625,13 @@ test "Allocation checker rejects interfering values in one location" {
   )
   let function = builder.finish()
   let allocation = @vcode.Allocation::for_function(function)
-  allocation.assign_value(lhs, Register(@vcode.PhysicalReg::new(0, Int)))
-  |> ignore
-  allocation.assign_value(rhs, Register(@vcode.PhysicalReg::new(0, Int)))
-  |> ignore
-  allocation.assign_value(result[0], Register(@vcode.PhysicalReg::new(1, Int)))
-  |> ignore
-  allocation.assign_operand(add, 0, @vcode.PhysicalReg::new(0, Int)) |> ignore
-  allocation.assign_operand(add, 1, @vcode.PhysicalReg::new(0, Int)) |> ignore
-  allocation.assign_operand(add, 2, @vcode.PhysicalReg::new(1, Int)) |> ignore
-  allocation.assign_operand(return_inst, 0, @vcode.PhysicalReg::new(1, Int))
-  |> ignore
+  allocation.assign_value(lhs, Register(PhysicalReg(0, Int))) |> ignore
+  allocation.assign_value(rhs, Register(PhysicalReg(0, Int))) |> ignore
+  allocation.assign_value(result[0], Register(PhysicalReg(1, Int))) |> ignore
+  allocation.assign_operand(add, 0, PhysicalReg(0, Int)) |> ignore
+  allocation.assign_operand(add, 1, PhysicalReg(0, Int)) |> ignore
+  allocation.assign_operand(add, 2, PhysicalReg(1, Int)) |> ignore
+  allocation.assign_operand(return_inst, 0, PhysicalReg(1, Int)) |> ignore
   @vcode.verify_allocated(function, allocation) catch {
     error =>
       inspect(error, content="Interference(left=v0, right=v1, location=p0:int)")
@@ -678,10 +640,7 @@ test "Allocation checker rejects interfering values in one location" {
 
 ///|
 test "Allocation checker keeps register-only and location-aware inputs distinct" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "operand_location",
-    [I64],
-  )
+  let builder : @vcode.Builder[TestInst] = Builder("operand_location", [I64])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   let return_inst = builder.set_terminator(
@@ -711,9 +670,7 @@ test "Allocation checker keeps register-only and location-aware inputs distinct"
 
 ///|
 test "Allocation checker requires and validates edge parallel moves" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("edge_move", [
-    I64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("edge_move", [I64])
   let entry = builder.entry_block()
   let value = builder.parameter(0)
   let exit = builder.create_block([I64])
@@ -721,7 +678,7 @@ test "Allocation checker requires and validates edge parallel moves" {
     entry,
     Jump,
     [],
-    [@vcode.Edge::new(exit, [value])],
+    [Edge(exit, [value])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -737,12 +694,11 @@ test "Allocation checker requires and validates edge parallel moves" {
   )
   let function = builder.finish()
   let allocation = @vcode.Allocation::for_function(function)
-  let source : @vcode.Location = Register(@vcode.PhysicalReg::new(0, Int))
-  let destination : @vcode.Location = Register(@vcode.PhysicalReg::new(1, Int))
+  let source : @vcode.Location = Register(PhysicalReg(0, Int))
+  let destination : @vcode.Location = Register(PhysicalReg(1, Int))
   allocation.assign_value(value, source) |> ignore
   allocation.assign_value(parameter, destination) |> ignore
-  allocation.assign_operand(return_inst, 0, @vcode.PhysicalReg::new(1, Int))
-  |> ignore
+  allocation.assign_operand(return_inst, 0, PhysicalReg(1, Int)) |> ignore
   @vcode.verify_allocated(function, allocation) catch {
     error => inspect(error, content="InvalidEdgeMove(index=-1)")
   }
@@ -775,7 +731,7 @@ test "verifier checkpoints return structured stage errors" {
   @vcode.verify_allocated(function, allocation) catch {
     error => inspect(error, content="MissingValueLocation(value=v0)")
   }
-  let frame = @vcode.FrameLayout::new(function, allocation, 16, 16)
+  let frame = @vcode.FrameLayout(function, allocation, 16, 16)
   @vcode.verify_framed(function, allocation, frame) catch {
     error =>
       inspect(
@@ -802,14 +758,14 @@ test "Allocation mutation rejects foreign handles without changing data" {
   assert_false(
     allocation.assign_value(
       foreign.value_at(0).unwrap(),
-      Register(@vcode.PhysicalReg::new(0, Int)),
+      Register(PhysicalReg(0, Int)),
     ),
   )
   assert_false(
     allocation.assign_operand(
       foreign.instruction_at(0).unwrap(),
       0,
-      @vcode.PhysicalReg::new(0, Int),
+      PhysicalReg(0, Int),
     ),
   )
   assert_false(
@@ -833,7 +789,7 @@ test "Allocation mutation rejects foreign handles without changing data" {
 
 ///|
 test "Builder rejects body instructions after a terminator without mutation" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("terminated", [])
+  let builder : @vcode.Builder[TestInst] = Builder("terminated", [])
   let entry = builder.entry_block()
   builder.set_terminator(
     entry,
@@ -872,9 +828,7 @@ test "Builder rejects body instructions after a terminator without mutation" {
 
 ///|
 test "VCode preserves typed source trap safepoint and symbol metadata" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("metadata", [
-    GcRef64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("metadata", [GcRef64])
   let entry = builder.entry_block()
   let root = builder.parameter(0)
   builder.append_body(
@@ -883,12 +837,12 @@ test "VCode preserves typed source trap safepoint and symbol metadata" {
     [@vcode.Input::any(root)],
     [],
     [],
-    @vcode.InstructionMetadata::new(
-      source=@native.SourceLocation::new("fixture.wat", 7, 11),
+    InstructionMetadata(
+      source=SourceLocation("fixture.wat", 7, 11),
       trap=MemoryOutOfBounds,
       safepoint=GcAndCancellation,
       live_gc_roots=[root],
-      symbol=External(@native.ExternalSymbol::new("runtime.grow")),
+      symbol=External(ExternalSymbol("runtime.grow")),
     ),
   )
   |> ignore
@@ -923,9 +877,7 @@ test "VCode preserves typed source trap safepoint and symbol metadata" {
 
 ///|
 test "selected allocation output rejects incomplete and invalid assignments" {
-  let source : @vcode.Builder[Unit] = @vcode.Builder::new("sink_validation", [
-    I64,
-  ])
+  let source : @vcode.Builder[Unit] = Builder("sink_validation", [I64])
   source.set_terminator(
     source.entry_block(),
     (),
@@ -936,13 +888,13 @@ test "selected allocation output rejects incomplete and invalid assignments" {
   )
   |> ignore
   let output = @vcode.AllocationBuilder::for_selected_function(source.finish())
-  let location = @vcode.AllocationLocation::reg(@vcode.PhysicalReg::new(0, Int))
+  let location = @vcode.AllocationLocation::reg(PhysicalReg(0, Int))
   assert_true(output.finish_selected() is None)
   assert_false(output.assign_value(0, @vcode.AllocationLocation::spill(0)))
   assert_false(
     output.assign_value(
       0,
-      @vcode.AllocationLocation::reg(@vcode.PhysicalReg::new(0, FpVector)),
+      @vcode.AllocationLocation::reg(PhysicalReg(0, FpVector)),
     ),
   )
   assert_true(output.assign_value(0, location))
@@ -955,10 +907,7 @@ test "selected allocation output rejects incomplete and invalid assignments" {
 ///|
 test "allocation verification preserves aliases of parallel block parameters" {
   for used in [0, 1] {
-    let builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-      "phi_aliases",
-      [I64],
-    )
+    let builder : @vcode.Builder[TestInst] = Builder("phi_aliases", [I64])
     let entry = builder.entry_block()
     let source = builder.parameter(0)
     let exit = builder.create_block([I64, I64])
@@ -966,7 +915,7 @@ test "allocation verification preserves aliases of parallel block parameters" {
       entry,
       Jump,
       [],
-      [@vcode.Edge::new(exit, [source, source])],
+      [Edge(exit, [source, source])],
       [],
       @vcode.InstructionMetadata::empty(),
     )
@@ -982,7 +931,7 @@ test "allocation verification preserves aliases of parallel block parameters" {
     )
     let function = builder.finish()
     let allocation = @vcode.Allocation::for_function(function)
-    let register = @vcode.PhysicalReg::new(0, Int)
+    let register = @vcode.PhysicalReg::PhysicalReg(0, Int)
     for
       value in [
         source,
@@ -998,10 +947,7 @@ test "allocation verification preserves aliases of parallel block parameters" {
 
 ///|
 test "safepoint lookup indexes interleaved roots without losing ownership or order" {
-  let b : @vcode.Builder[TestInst] = @vcode.Builder::new("root_lookup", [
-    GcRef64,
-    GcRef64,
-  ])
+  let b : @vcode.Builder[TestInst] = Builder("root_lookup", [GcRef64, GcRef64])
   let a = b.parameter(0)
   let z = b.parameter(1)
   let entry = b.entry_block()
@@ -1040,10 +986,7 @@ test "safepoint lookup indexes interleaved roots without losing ownership or ord
   assert_eq(allocation.safepoint_roots(first).map(root => root.0), [a, z])
   assert_eq(allocation.safepoint_roots(second).map(root => root.0), [z])
   assert_eq(allocation.safepoint_roots(empty), [])
-  let foreign_builder : @vcode.Builder[TestInst] = @vcode.Builder::new(
-    "foreign",
-    [],
-  )
+  let foreign_builder : @vcode.Builder[TestInst] = Builder("foreign", [])
   let foreign = foreign_builder.set_terminator(
     foreign_builder.entry_block(),
     Return,
@@ -1083,19 +1026,17 @@ test "instruction handles retain ownership after function release and container 
 
 ///|
 test "read-only emission annotations preserve ownership and snapshot isolation" {
-  let builder : @vcode.Builder[TestInst] = @vcode.Builder::new("queries", [
-    GcRef64,
-  ])
+  let builder : @vcode.Builder[TestInst] = Builder("queries", [GcRef64])
   let root = builder.parameter(0)
-  let source = @native.SourceLocation::new("queries.wat", 3, 9)
-  let stack_map = @native.StackMapMetadata::new(0, argument_root_count=1)
+  let source = @native.SourceLocation("queries.wat", 3, 9)
+  let stack_map = @native.StackMapMetadata(0, argument_root_count=1)
   let (call, _) = builder.append_body(
     builder.entry_block(),
     Call,
     [@vcode.Input::any(root)],
     [],
     [],
-    @vcode.InstructionMetadata::new(
+    InstructionMetadata(
       source~,
       trap=MemoryOutOfBounds,
       safepoint=GcAndCancellation,
@@ -1112,7 +1053,7 @@ test "read-only emission annotations preserve ownership and snapshot isolation" 
     @vcode.InstructionMetadata::empty(),
   )
   let function = builder.finish()
-  let foreign : @vcode.Builder[TestInst] = @vcode.Builder::new("foreign", [])
+  let foreign : @vcode.Builder[TestInst] = Builder("foreign", [])
   let foreign_ret = foreign.set_terminator(
     foreign.entry_block(),
     Return,
@@ -1142,22 +1083,18 @@ test "read-only emission annotations preserve ownership and snapshot isolation" 
     function.instruction_metadata(call).unwrap().live_gc_roots[0] == root,
   )
   let detached = {
-    let temporary : @vcode.Builder[TestInst] = @vcode.Builder::new("detached", [])
+    let temporary : @vcode.Builder[TestInst] = Builder("detached", [])
     let instruction = temporary.set_terminator(
       temporary.entry_block(),
       Return,
       [],
       [],
       [],
-      @vcode.InstructionMetadata::new(
-        source=@native.SourceLocation::new("detached.wat", 5, 2),
-      ),
+      InstructionMetadata(source=SourceLocation("detached.wat", 5, 2)),
     )
     temporary.finish().instruction_annotations(instruction).unwrap()
   }
-  assert_true(
-    detached.source() == Some(@native.SourceLocation::new("detached.wat", 5, 2)),
-  )
+  assert_true(detached.source() == Some(SourceLocation("detached.wat", 5, 2)))
   assert_true(detached.trap() is None)
   assert_true(detached.safepoint() is None)
   assert_true(detached.stack_map() is None)

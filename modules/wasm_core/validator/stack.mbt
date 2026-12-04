@@ -8,7 +8,7 @@ priv struct OperandStack {
 }
 
 ///|
-fn OperandStack::new_with_subtyping(
+fn OperandStack::OperandStack(
   subtyping_ctx : @types.SubtypingContext,
 ) -> OperandStack {
   { stack: [], polymorphic: false, subtyping_ctx, }

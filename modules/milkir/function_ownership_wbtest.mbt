@@ -29,9 +29,9 @@ test "builder rejects a value owned by another function" {
 
 ///|
 test "appending an SSA parameter rejects a foreign block" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.new_block0()
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let entry = second.new_block0()
   second.append_block_param(foreign, I32) |> ignore
   assert_eq(foreign.params.length(), 0)
@@ -45,9 +45,9 @@ test "appending an SSA parameter rejects a foreign block" {
 
 ///|
 test "function rejects foreign block parameters before mutation" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let own = second.add_param(I32)
   let rejected = second.new_block([own, foreign])
   inspect(second.blocks.length(), content="0")
@@ -64,9 +64,9 @@ test "function rejects foreign block parameters before mutation" {
 
 ///|
 test "block parameter mutation rejects a foreign value" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let detached = Block(second.owner, 0)
   detached.add_param(foreign, I32)
   inspect(detached.params.length(), content="0")
@@ -81,9 +81,9 @@ test "block parameter mutation rejects a foreign value" {
 
 ///|
 test "function rejects foreign instruction arguments before ID allocation" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let result = second.new_value(I32)
   let rejected = second.new_inst(Scalar(Copy), [foreign], [result])
   inspect(rejected.args.length(), content="0")
@@ -102,9 +102,9 @@ test "function rejects foreign instruction arguments before ID allocation" {
 
 ///|
 test "function rejects foreign instruction results before ID allocation" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.new_value(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let rejected = second.new_inst(Scalar(IntConst(1L)), [], [foreign])
   inspect(rejected.args.length(), content="0")
   inspect(rejected.results.length(), content="0")
@@ -123,9 +123,9 @@ test "function rejects foreign instruction results before ID allocation" {
 
 ///|
 test "block rejects a terminator with foreign values" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let entry = second.new_block([])
   entry.set_terminator(Trap("original"))
   entry.set_terminator(Return([foreign]))
@@ -139,9 +139,9 @@ test "block rejects a terminator with foreign values" {
 
 ///|
 test "block rejects an instruction with a foreign argument" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let own_value = second.add_param(I32)
   let result = second.new_value(I32)
   let entry = second.new_block([])
@@ -166,9 +166,9 @@ test "block rejects an instruction with a foreign argument" {
 
 ///|
 test "block rejects an instruction with a foreign operand" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.add_param(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let own_value = second.add_param(I32)
   let result = second.new_value(I32)
   let entry = second.new_block([])
@@ -193,9 +193,9 @@ test "block rejects an instruction with a foreign operand" {
 
 ///|
 test "block rejects an instruction with a foreign result" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.new_value(I32)
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let entry = second.new_block([])
   let inst : Inst = {
     owner: second.owner,
@@ -218,10 +218,10 @@ test "block rejects an instruction with a foreign result" {
 
 ///|
 test "verify rejects a block owned by another function" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let foreign = first.new_block([])
   foreign.set_terminator(Return([]))
-  let second = Function::new_empty("second")
+  let second = Function("second")
   second.blocks.push(foreign)
   try second.verify() catch {
     _ => ()
@@ -232,10 +232,10 @@ test "verify rejects a block owned by another function" {
 
 ///|
 test "block rejects an instruction owned by another function" {
-  let first = Function::new_empty("first")
+  let first = Function("first")
   let symbol = first.declare_external_symbol("foreign")
   let foreign = first.new_inst(Call(Direct(symbol, Signature([], []))), [], [])
-  let second = Function::new_empty("second")
+  let second = Function("second")
   let entry = second.new_block([])
   entry.append_inst(foreign)
   inspect(entry.instruction_count(), content="0")

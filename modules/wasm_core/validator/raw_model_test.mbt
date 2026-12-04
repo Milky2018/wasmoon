@@ -118,20 +118,20 @@ test "raw type indices must name the declared reference and import kinds" {
 ///|
 test "raw type graphs and passive data sentinels must be representable Wasm" {
   let root = { ..@types.SubType::func([], []), final_: false, }
-  let self_parent = @types.Module::empty()
+  let self_parent = @types.Module()
   self_parent.types.push({ ..root, supertypes: [0], })
-  let forward_parent = @types.Module::empty()
+  let forward_parent = @types.Module()
   forward_parent.types.append([{ ..root, supertypes: [1], }, root])
   forward_parent.type_rec_groups.append([0, 0])
-  let multiple_parents = @types.Module::empty()
+  let multiple_parents = @types.Module()
   multiple_parents.types.append([root, { ..root, supertypes: [0, 0], }])
-  let split_group = @types.Module::empty()
+  let split_group = @types.Module()
   split_group.types.append([root, root, root])
   split_group.type_rec_groups.append([0, 1, 0])
-  let negative_group = @types.Module::empty()
+  let negative_group = @types.Module()
   negative_group.types.push(root)
   negative_group.type_rec_groups.push(-1)
-  let passive = @types.Module::empty()
+  let passive = @types.Module()
   passive.datas.push({ memory_idx: -2, offset: [], init: b"", })
   for
     module_ in [

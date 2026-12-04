@@ -208,20 +208,14 @@ test "artifact compatibility reports exact mismatch causes" {
 ///|
 test "artifact identity verification rejects unknown symbols" {
   let artifact = loader_artifact()
-  let unknown_target = @native.ExternalSymbol::new("unknown.runtime")
+  let unknown_target = @native.ExternalSymbol("unknown.runtime")
   let function = artifact.functions[0]
   let malformed : @artifact.Artifact = {
     ..artifact,
     functions: [
       {
         ..function,
-        relocations: [
-          @code_object.Relocation::new(
-            0,
-            AArch64Call26,
-            External(unknown_target),
-          ),
-        ],
+        relocations: [Relocation(0, AArch64Call26, External(unknown_target))],
       },
     ],
   }
@@ -338,19 +332,13 @@ test "artifact identity indices keep forward code and external targets distinct"
     identity: {
       ..first.identity,
       function_index: 2,
-      symbol: @native.CodeSymbol::new(second_name),
+      symbol: CodeSymbol(second_name),
     },
     relocations: [],
   }
   let forward = {
     ..first,
-    relocations: [
-      @code_object.Relocation::new(
-        0,
-        AArch64Call26,
-        Code(@native.CodeSymbol::new(second_name)),
-      ),
-    ],
+    relocations: [Relocation(0, AArch64Call26, Code(CodeSymbol(second_name)))],
   }
   let compatibility = loader_compatibility(artifact)
   verify_artifact_identities(
@@ -360,11 +348,7 @@ test "artifact identity indices keep forward code and external targets distinct"
   let wrong_namespace = {
     ..first,
     relocations: [
-      @code_object.Relocation::new(
-        0,
-        AArch64Call26,
-        External(@native.ExternalSymbol::new(second_name)),
-      ),
+      Relocation(0, AArch64Call26, External(ExternalSymbol(second_name))),
     ],
   }
   let result = Ok(

@@ -12,7 +12,7 @@ priv struct AcyclicRewriteStats {
 }
 
 ///|
-fn AcyclicRewriteStats::new() -> AcyclicRewriteStats {
+fn AcyclicRewriteStats::AcyclicRewriteStats() -> AcyclicRewriteStats {
   { changed: false, attempts: 0, applied: 0, created_instructions: 0, }
 }
 
@@ -40,7 +40,7 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
     constants: Array::make(func.next_value_id, None),
     use_counts: compute_use_counts(func),
     staged_candidates: None,
-    stats: AcyclicRewriteStats::new(),
+    stats: AcyclicRewriteStats(),
   }
   for block in func.blocks {
     for inst_id in block.instruction_ids() {

@@ -58,9 +58,7 @@ pub fn EmbeddingEnvironment::EmbeddingEnvironment(
   safepoint_poll_layout~ : SafepointPollLayout? = None,
 ) -> EmbeddingEnvironment {
   let wasm_runtime_symbols = wasm_runtime_symbols.unwrap_or(
-    @wasm_milkir.RuntimeSymbols::with_runtime_prefix(
-      runtime_symbol_prefix + ".runtime",
-    ),
+    RuntimeSymbols(runtime_symbol_prefix + ".runtime"),
   )
   {
     runtime_symbol_prefix,

@@ -14,12 +14,12 @@ pub impl Show for AArch64AllocationError with fn output(self, logger) {
 
 ///|
 fn int_physical(index : Int32) -> @vcode.PhysicalReg {
-  @vcode.PhysicalReg::new(index, Int)
+  PhysicalReg(index, Int)
 }
 
 ///|
 fn fp_physical(index : Int32) -> @vcode.PhysicalReg {
-  @vcode.PhysicalReg::new(index, FpVector)
+  PhysicalReg(index, FpVector)
 }
 
 ///|
@@ -249,8 +249,8 @@ fn allocate_verified(
   on_phase~ : ((String?) -> Unit)? = None,
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify_allocation~ : Bool = true,
-  allocation_session~ : @vcode_regalloc.AllocationSession = @vcode_regalloc.AllocationSession::new(),
-  allocation_environment~ : @vcode_regalloc.VCodeAllocationEnvironment = @vcode_regalloc.VCodeAllocationEnvironment::new(
+  allocation_session~ : @vcode_regalloc.AllocationSession = AllocationSession(),
+  allocation_environment~ : @vcode_regalloc.VCodeAllocationEnvironment = VCodeAllocationEnvironment(
     allocatable_physical_regs(),
     spill_scratch_regs(),
   ),

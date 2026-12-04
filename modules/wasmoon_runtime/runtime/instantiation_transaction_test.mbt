@@ -1,6 +1,6 @@
 ///|
 test "instantiation transaction rolls back once in reverse order" {
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   let registrar = transaction.registrar()
   let events : Array[String] = []
   registrar.on_rollback(fn() { events.push("first") })
@@ -13,7 +13,7 @@ test "instantiation transaction rolls back once in reverse order" {
 
 ///|
 test "committed instantiation transaction discards rollback actions" {
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   let registrar = transaction.registrar()
   let events : Array[String] = []
   registrar.on_rollback(fn() { events.push("rolled back") })

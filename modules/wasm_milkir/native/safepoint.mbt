@@ -112,7 +112,7 @@ fn load_poll_budget_address(
   // directly so native targets can use a signed-offset load.
   context.emit(
     Load(
-      @lowering.LoadSpec::new(
+      LoadSpec(
         W64,
         None,
         Ptr64,
@@ -169,9 +169,9 @@ fn emit_slow_poll(
   vmctx : @lowering.Value,
 ) -> Unit {
   context.emit_call(
-    @native_types.NativeCall::new(
+    NativeCall(
       External((environment.runtime_symbol)(CancelPoll)),
-      @native_types.Signature::new([Ptr64], []),
+      Signature([Ptr64], []),
       Platform,
       @native_types.CallBehavior::conservative(),
     ),

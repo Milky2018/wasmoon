@@ -89,7 +89,9 @@ fn PhysicalRegisterIndex::find(
 }
 
 ///|
-fn RegisterClobberIndex::new(register_count : Int32) -> RegisterClobberIndex {
+fn RegisterClobberIndex::RegisterClobberIndex(
+  register_count : Int32,
+) -> RegisterClobberIndex {
   let by_register : Array[RegisterClobberPoints] = []
   for _ in 0..<register_count {
     by_register.push({ points: [], keys: [], })
@@ -117,7 +119,7 @@ fn[F : FunctionView] build_register_clobber_index(
   environment : MachineEnv,
   block_order : Array[Int32],
   register_indexes : PhysicalRegisterIndex,
-  index~ : RegisterClobberIndex = RegisterClobberIndex::new(0),
+  index~ : RegisterClobberIndex = RegisterClobberIndex(0),
 ) -> RegisterClobberIndex {
   index.reset(environment.allocatable_regs.length())
   fn record(
@@ -359,7 +361,7 @@ pub fn[F : FunctionView] allocate_function(
   environment : MachineEnv,
   config~ : RegallocConfig = RegallocConfig(),
 ) -> AllocationPlan raise VerifyError {
-  AllocationSession::new().allocate_function(function, environment, config~)
+  AllocationSession().allocate_function(function, environment, config~)
 }
 
 ///|
@@ -371,7 +373,7 @@ pub fn[F : FunctionView] AllocationSession::allocate_function(
   environment : MachineEnv,
   config~ : RegallocConfig = RegallocConfig(),
 ) -> AllocationPlan raise VerifyError {
-  let plan = AllocationPlan::new(function.value_count())
+  let plan = AllocationPlan(function.value_count())
   self.allocate_into(function, environment, plan, config~)
   plan.seal_operand_storage(function)
   plan

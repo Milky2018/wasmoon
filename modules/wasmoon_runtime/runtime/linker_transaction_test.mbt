@@ -1,7 +1,7 @@
 ///|
 test "a Linker transaction does not affect another Linker" {
   let linker_a = @runtime.Linker::Linker()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker_a.register_rollback(transaction.registrar())
   let linker_b = @runtime.Linker::Linker()
   linker_b.register("kept", linker_b.get_store().host_exports([]))
@@ -17,7 +17,7 @@ test "Linkers sharing a Store join the active transaction" {
   let owner = @runtime.Linker::with_store(store)
   let nested = @runtime.Linker::with_store(store)
   nested.add_host_func("host", "kept", fn(_args) { [] })
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   owner.register_rollback(transaction.registrar())
   nested.add_host_func("host", "rolled-back", fn(_args) { [] })
   transaction.rollback()
@@ -35,7 +35,7 @@ test "Linkers sharing a Store join the active transaction" {
 ///|
 test "transaction rollback tolerates terminal owner close" {
   let linker = @runtime.Linker::Linker()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   linker.add_memory("host", "memory", Memory(1, None))
   linker.close()

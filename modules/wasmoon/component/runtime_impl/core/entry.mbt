@@ -13,7 +13,7 @@ struct ComponentInstanceEntryState {
 }
 
 ///|
-pub fn ComponentInstanceEntryState::new(
+pub fn ComponentInstanceEntryState::ComponentInstanceEntryState(
   poisoned~ : Ref[Bool] = Ref(false),
 ) -> ComponentInstanceEntryState {
   { active_depth: Ref(0), poisoned, }

@@ -19,7 +19,7 @@ test "polled leaf inlining cross compiles with precise safepoints on both target
   let validation = @wasm_frontend.wasm_validation_context(context)
   let scalar_callees = @wasm_frontend.scalar_callees(context, module_)
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
-    let compiler = @wasmoon_jit.NativeCompiler::new(target, context_shape=shape)
+    let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
     for level in [0, 2] {
       let ty = module_.validated_func_type_at(module_.funcs[1])
       let function = @wasm_frontend.translate_function_body(
@@ -78,7 +78,7 @@ test "both targets retain logical reference carriers in checked physical loads" 
   )
   let validation = @wasm_frontend.wasm_validation_context(context)
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
-    let compiler = @wasmoon_jit.NativeCompiler::new(target, context_shape=shape)
+    let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
     let ty = module_.validated_func_type_at(module_.funcs[0])
     let function = @wasm_frontend.translate_function_body(
       context,

@@ -26,7 +26,7 @@ test "unpublished continuation bodies and parked roots retire before arena close
       GCHeapHandle::null()
     }
     test_bind_continuation_heap(context, heap)
-    let quota = Quota::new(1L)
+    let quota = Quota(1L)
     assert_true(arena.bind_quota(quota))
     // Exhaustion happens after body/value/root allocation, inside publication.
     // Historical handle-table allocation was removed when identities moved to

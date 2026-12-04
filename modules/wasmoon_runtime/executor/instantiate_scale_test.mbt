@@ -34,7 +34,7 @@ fn many_types_module(count : Int32, globals~ : Int32 = 1) -> @types.Module {
   )
   type_rec_groups.push(struct_idx)
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types,
     type_rec_groups,
     globals: Array::make(globals, {

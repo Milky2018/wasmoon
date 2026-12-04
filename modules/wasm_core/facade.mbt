@@ -7,7 +7,7 @@
 
 ///|
 pub fn empty_module() -> @types.Module {
-  @types.Module::empty()
+  Module()
 }
 
 ///|
@@ -26,15 +26,7 @@ pub fn simple_module(
 }
 
 ///|
-pub fn func_type(
-  params : ArrayView[@types.ValueType],
-  results : ArrayView[@types.ValueType],
-) -> @types.FuncType {
-  {
-    params: ReadOnlyArray::from_array(params),
-    results: ReadOnlyArray::from_array(results),
-  }
-}
+pub using @types {type FuncType}
 
 ///|
 pub fn func_subtype(

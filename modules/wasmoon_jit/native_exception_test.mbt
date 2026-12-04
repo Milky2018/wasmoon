@@ -38,8 +38,8 @@ test "empty native snapshots preserve budgets across growth and root modes" {
         arena.enable_reclamation()
       }
       assert_true(arena.define_tag(7, []))
-      let bytes = @jit_ffi.Quota::new(1024L)
-      let objects = @jit_ffi.Quota::new(40L)
+      let bytes = @jit_ffi.Quota(1024L)
+      let objects = @jit_ffi.Quota(40L)
       assert_true(arena.bind_quotas(bytes, objects))
       let pointer = if with_heap {
         heap.get_ptr()

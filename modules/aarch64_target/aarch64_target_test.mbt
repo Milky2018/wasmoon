@@ -38,7 +38,7 @@ test "AArch64 trusted direct selection skips redundant VCode validation" {
     Internal,
     [Ptr64],
     [],
-    @aarch64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
     on_event=fn(event) {
       if event is TargetValidationStarted {
         saw_validation.val = true
@@ -69,7 +69,7 @@ test "AArch64 direct selection erases raw-word pointer bitcasts" {
     Internal,
     [Ptr64, I64],
     [I64],
-    @aarch64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new([Ptr64, I64], session.sink())
   let pointer = builder.emit_with_metadata(
@@ -133,7 +133,7 @@ test "AArch64 direct arithmetic selects modular negative immediates" {
       Internal,
       [Ptr64, ty],
       [ty],
-      @aarch64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let builder = @lowering.DirectBuilder::new([Ptr64, ty], session.sink())
     let result = builder.emit_with_metadata(
@@ -190,7 +190,7 @@ test "AArch64 value comparisons use immediate encoding only when eligible" {
       Internal,
       [Ptr64, ty],
       [I32],
-      @aarch64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let sink = session.sink()
     inspect(
@@ -244,7 +244,7 @@ test "AArch64 pointer carrier aliases keep semantic types on every CFG edge" {
       Internal,
       [Ptr64, I64, I32],
       [I64],
-      @aarch64_target.LoweringContext::new(abi),
+      LoweringContext(abi),
     )
     let builder = @lowering.DirectBuilder::new(
       [Ptr64, I64, I32],
@@ -354,7 +354,7 @@ test "aarch64 emits repeated mixed ABI groups at block-local positions" {
     Internal,
     parameters,
     values,
-    @aarch64_target.LoweringContext::new(abi),
+    LoweringContext(abi),
   )
   let builder = @lowering.DirectBuilder::new(parameters, session.sink())
   let context = builder.parameters()[0]
@@ -367,9 +367,9 @@ test "aarch64 emits repeated mixed ABI groups at block-local positions" {
     operands.append(arguments)
     arguments = builder.emit_with_metadata(
       Call(
-        @native.NativeCall::new(
-          Internal(@native.CodeSymbol::new("callee")),
-          @native.Signature::new(parameters, values),
+        NativeCall(
+          Internal(CodeSymbol("callee")),
+          Signature(parameters, values),
           Internal,
           @native.CallBehavior::conservative(),
         ),

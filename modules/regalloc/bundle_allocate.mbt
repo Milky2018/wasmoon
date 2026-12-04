@@ -48,7 +48,7 @@ priv struct BundleQueue {
 }
 
 ///|
-pub fn AllocationSession::new() -> AllocationSession {
+pub fn AllocationSession::AllocationSession() -> AllocationSession {
   {
     context_priorities: [],
     context_weights: [],
@@ -208,7 +208,9 @@ priv struct BundleRegisterProbe {
 }
 
 ///|
-fn BundleRegisterProbe::new(conflicts : Array[Int32]) -> BundleRegisterProbe {
+fn BundleRegisterProbe::BundleRegisterProbe(
+  conflicts : Array[Int32],
+) -> BundleRegisterProbe {
   {
     conflicts,
     conflict_cost: 0,
@@ -1220,7 +1222,7 @@ fn[F : FunctionView] allocate_bundles(
   Array[Int32],
   BundleAllocationStatistics,
 ) raise VerifyError {
-  let statistics = BundleAllocationStatistics::new()
+  let statistics = BundleAllocationStatistics()
   let (context, segment_owner, spill_sets, segment_spill_set) = build_allocation_context(
     bundle_plan,
     segments,
@@ -1253,7 +1255,7 @@ fn[F : FunctionView] allocate_bundles(
   reset_dense_array(conflict_marks, context.states.length(), 0)
   let probe_conflicts = session.probe_conflicts
   probe_conflicts.clear()
-  let probe = BundleRegisterProbe::new(probe_conflicts)
+  let probe = BundleRegisterProbe(probe_conflicts)
   let eviction_conflicts = session.eviction_conflicts
   eviction_conflicts.clear()
   let register_order = session.register_order

@@ -295,7 +295,7 @@ test "registered type mappings reject rolled-back and foreign instance identitie
   let original_mapping = store.native_type_indices(original)
   let linker = @runtime.Linker::with_store(store)
   defer linker.close()
-  let transaction = @runtime.InstantiationTransaction::new()
+  let transaction = @runtime.InstantiationTransaction()
   defer transaction.rollback()
   linker.register_rollback(transaction.registrar())
   let stale = instantiate_gc_types(store, "(module (type (func (param f64))))")

@@ -43,7 +43,7 @@ const LABEL_TEST_BEQ : UInt32 = 0x54000000U
 /// A conditional branch to a label reserves its second word, which is the
 /// whole reason the label path exists.
 test "local label: an imm19 branch reserves a second word" {
-  let buffer = CodeBuffer::new(long_branches=true)
+  let buffer = CodeBuffer(long_branches=true)
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   inspect(buffer.position(), content="8")
@@ -55,7 +55,7 @@ test "local label: an imm19 branch reserves a second word" {
 /// `adr`/`add`/`br` sequence indexes the table one instruction per case, so a
 /// stub entry gaining a word would send every case to the wrong place.
 test "local label: an imm26 branch stays one word even in wide mode" {
-  let buffer = CodeBuffer::new(long_branches=true)
+  let buffer = CodeBuffer(long_branches=true)
   for _ in 0..<4 {
     let label = buffer.new_label()
     buffer.emit_label_branch(label, 26, AARCH64_BRANCH)
@@ -66,7 +66,7 @@ test "local label: an imm26 branch stays one word even in wide mode" {
 ///|
 /// Compact mode reserves nothing, so an ordinary function is the size it was.
 test "local label: compact mode reserves nothing" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   inspect(buffer.position(), content="4")
@@ -75,7 +75,7 @@ test "local label: compact mode reserves nothing" {
 ///|
 /// A label bound after the branch resolves to where it was bound.
 test "local label: a forward branch resolves to the bind point" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   for _ in 0..<5 {
@@ -91,7 +91,7 @@ test "local label: a forward branch resolves to the bind point" {
 /// The case #486 hits: the span past a switch's table and stubs runs beyond
 /// imm19, and because the word was reserved the branch can still be made.
 test "local label: a branch beyond imm19 takes the wide form" {
-  let buffer = CodeBuffer::new(long_branches=true)
+  let buffer = CodeBuffer(long_branches=true)
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   let target = 1 << 21 // 2MB, past imm19's 1MB reach
@@ -118,7 +118,7 @@ test "local label: a branch beyond imm19 takes the wide form" {
 /// raise came from a direct patch that the retry could not help, so the retry
 /// hit it again and the compilation failed.
 test "local label: compact mode reports the overflow rather than truncating" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   let target = 1 << 21
@@ -140,7 +140,7 @@ test "local label: compact mode reports the overflow rather than truncating" {
 /// A label nobody bound is a bug in the emitter, so it is reported rather than
 /// silently patched to offset zero.
 test "local label: an unbound label is reported" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   let label = buffer.new_label()
   buffer.emit_label_branch(label, 19, LABEL_TEST_BEQ)
   let unbound = try {
@@ -157,7 +157,7 @@ test "local label: an unbound label is reported" {
 /// Branches over a fixed instruction sequence stay on the direct path, and the
 /// bound is what keeps a data-dependent span from quietly joining them.
 test "fixed span: a short skip patches, a long one is rejected" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   buffer.emit_word(LABEL_TEST_BEQ)
   for _ in 0..<40 {
     buffer.emit_word(AARCH64_NOP)

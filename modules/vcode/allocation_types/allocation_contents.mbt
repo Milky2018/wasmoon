@@ -21,7 +21,7 @@ fn allocation_location_key(location : AllocationLocation) -> (Int32, Int32) {
 }
 
 ///|
-pub fn[V] AllocationContents::new() -> AllocationContents[V] {
+pub fn[V] AllocationContents::AllocationContents() -> AllocationContents[V] {
   { values: Map([]), }
 }
 

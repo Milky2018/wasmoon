@@ -1,12 +1,12 @@
 ///|
 test "x64 Spectre guard emits a branch-free conditional move" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_spectre_guard(
     buffer,
-    @vcode.PhysicalReg::new(0, Int),
-    @vcode.PhysicalReg::new(1, Int),
-    @vcode.PhysicalReg::new(2, Int),
-    @vcode.PhysicalReg::new(3, Int),
+    PhysicalReg(0, Int),
+    PhysicalReg(1, Int),
+    PhysicalReg(2, Int),
+    PhysicalReg(3, Int),
   )
   debug_inspect(
     buffer.code,
@@ -16,7 +16,7 @@ test "x64 Spectre guard emits a branch-free conditional move" {
 
 ///|
 test "x64 stack allocation probes every guard-page interval" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_sp_adjust(buffer, true, 8192)
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
@@ -26,20 +26,20 @@ test "x64 stack allocation probes every guard-page interval" {
 
 ///|
 test "x64 unsigned i32 extension writes the register when coalesced" {
-  let buffer = CodeBuffer::new()
-  let register = @vcode.PhysicalReg::new(0, Int)
+  let buffer = CodeBuffer()
+  let register = @vcode.PhysicalReg::PhysicalReg(0, Int)
   emit_conversion(buffer, ExtendI32ToI64(Unsigned), register, register)
   debug_inspect(buffer.code, content="[0x89, 0xc0]")
 }
 
 ///|
 test "x64 unsigned i32 to float conversion zero-extends its input" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   try! emit_conversion(
     buffer,
     IntToFloat(I32, F32, Unsigned),
-    @vcode.PhysicalReg::new(0, Int),
-    @vcode.PhysicalReg::new(0, FpVector),
+    PhysicalReg(0, Int),
+    PhysicalReg(0, FpVector),
   )
   debug_inspect(
     buffer.code,
@@ -51,9 +51,9 @@ test "x64 unsigned i32 to float conversion zero-extends its input" {
 
 ///|
 test "x64 unsigned vector compare preserves a coalesced right operand" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(0, FpVector)
-  let right_and_destination = @vcode.PhysicalReg::new(1, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let right_and_destination = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
   try! emit_vector_int_compare(
     buffer,
     I32x4,
@@ -71,9 +71,9 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
 
 ///|
 test "x64 i64 vector compare preserves a coalesced input" {
-  let buffer = CodeBuffer::new()
-  let left_and_destination = @vcode.PhysicalReg::new(0, FpVector)
-  let right = @vcode.PhysicalReg::new(1, FpVector)
+  let buffer = CodeBuffer()
+  let left_and_destination = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
   try! emit_vector_int_compare(
     buffer,
     I64x2,
@@ -92,9 +92,9 @@ test "x64 i64 vector compare preserves a coalesced input" {
 
 ///|
 test "x64 pseudo min preserves a coalesced left operand" {
-  let buffer = CodeBuffer::new()
-  let left_and_destination = @vcode.PhysicalReg::new(0, FpVector)
-  let right = @vcode.PhysicalReg::new(1, FpVector)
+  let buffer = CodeBuffer()
+  let left_and_destination = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
   try! emit_vector_float_binary(
     buffer,
     F32x4,
@@ -113,8 +113,8 @@ test "x64 pseudo min preserves a coalesced left operand" {
 
 ///|
 test "x64 signed pairwise extension preserves a coalesced input" {
-  let buffer = CodeBuffer::new()
-  let source_and_destination = @vcode.PhysicalReg::new(0, FpVector)
+  let buffer = CodeBuffer()
+  let source_and_destination = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
   try! emit_vector_int_unary(
     buffer,
     I16x8,
@@ -131,8 +131,8 @@ test "x64 signed pairwise extension preserves a coalesced input" {
 
 ///|
 test "x64 demote preserves a coalesced input" {
-  let buffer = CodeBuffer::new()
-  let source_and_destination = @vcode.PhysicalReg::new(0, FpVector)
+  let buffer = CodeBuffer()
+  let source_and_destination = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
   try! emit_vector_conversion(
     buffer,
     DemoteZeroF64x2,
@@ -147,17 +147,17 @@ test "x64 demote preserves a coalesced input" {
 
 ///|
 test "x64 vector and-not keeps complement operand order with overlapping outputs" {
-  let first = @vcode.PhysicalReg::new(0, FpVector)
-  let second = @vcode.PhysicalReg::new(1, FpVector)
+  let first = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let second = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
   for destination in 0..<3 {
-    let buffer = CodeBuffer::new()
+    let buffer = CodeBuffer()
     emit_vector_bitwise(
       buffer,
       AndNot,
       first,
       second,
       second,
-      @vcode.PhysicalReg::new(destination, FpVector),
+      PhysicalReg(destination, FpVector),
     )
     // movaps xmm14, xmm1; pandn xmm14, xmm0; movaps destination, xmm14.
     inspect(
@@ -216,8 +216,8 @@ test "x64_target internal leaf functions establish an unwindable frame record" {
 
 ///|
 test "x64 scalar memory uses a signed displacement without address synthesis" {
-  let buffer = CodeBuffer::new()
-  let base = @vcode.PhysicalReg::new(0, Int)
+  let buffer = CodeBuffer()
+  let base = @vcode.PhysicalReg::PhysicalReg(0, Int)
   let (address, offset) = scalar_memory_address(
     buffer,
     base,

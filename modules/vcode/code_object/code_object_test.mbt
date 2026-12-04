@@ -4,28 +4,19 @@ test "verified code object snapshots complete typed metadata" {
     AArch64,
     [b'\x00', b'\x00', b'\x00', b'\x94'],
     relocations=[
-      @code_object.Relocation::new(
-        0,
-        AArch64Call26,
-        External(@native.ExternalSymbol::new("runtime.poll")),
-      ),
+      Relocation(0, AArch64Call26, External(ExternalSymbol("runtime.poll"))),
     ],
-    sources=[
-      @code_object.SourceSite::new(
-        0,
-        @native.SourceLocation::new("fixture.wat", 8, 3),
-      ),
-    ],
-    traps=[@code_object.TrapSite::new(0, MemoryOutOfBounds)],
+    sources=[SourceSite(0, SourceLocation("fixture.wat", 8, 3))],
+    traps=[TrapSite(0, MemoryOutOfBounds)],
     safepoints=[
-      @code_object.SafepointSite::new(
+      SafepointSite(
         0,
         Gc,
         [Register(Int, 0), Stack(offset=16, ty=GcRef64)],
-        stack_map=@native.StackMapMetadata::new(0, argument_root_count=1),
+        stack_map=StackMapMetadata(0, argument_root_count=1),
       ),
     ],
-    unwind=[@code_object.UnwindDirective::new(4, StackAlloc(size=16))],
+    unwind=[UnwindDirective(4, StackAlloc(size=16))],
   )
   debug_inspect(
     object,
@@ -77,17 +68,17 @@ test "code object rejects duplicate or non-dense stack-map ids" {
       AArch64,
       [b'\x00', b'\x00', b'\x00', b'\x94', b'\x00', b'\x00', b'\x00', b'\x94'],
       safepoints=[
-        @code_object.SafepointSite::new(
+        SafepointSite(
           0,
           Gc,
           [],
-          stack_map=@native.StackMapMetadata::new(0, argument_root_count=0),
+          stack_map=StackMapMetadata(0, argument_root_count=0),
         ),
-        @code_object.SafepointSite::new(
+        SafepointSite(
           4,
           Gc,
           [],
-          stack_map=@native.StackMapMetadata::new(0, argument_root_count=0),
+          stack_map=StackMapMetadata(0, argument_root_count=0),
         ),
       ],
     )
@@ -103,11 +94,7 @@ test "code object rejects duplicate or non-dense stack-map ids" {
 test "code object rejects target-mismatched relocations before escape" {
   try
     @code_object.build(AArch64, [b'\x1f', b'\x20', b'\x03', b'\xd5'], relocations=[
-      @code_object.Relocation::new(
-        0,
-        X64PcRelative32,
-        Code(@native.CodeSymbol::new("callee")),
-      ),
+      Relocation(0, X64PcRelative32, Code(CodeSymbol("callee"))),
     ])
     |> ignore
   catch {
@@ -146,16 +133,8 @@ test "code object checks relocation encoding before duplicate offsets" {
     ] {
     try
       @code_object.build(AArch64, [b'\x00', b'\x00', b'\x00', b'\x94'], relocations=[
-        @code_object.Relocation::new(
-          0,
-          AArch64Call26,
-          Code(@native.CodeSymbol::new("first")),
-        ),
-        @code_object.Relocation::new(
-          0,
-          kind,
-          Code(@native.CodeSymbol::new("second")),
-        ),
+        Relocation(0, AArch64Call26, Code(CodeSymbol("first"))),
+        Relocation(0, kind, Code(CodeSymbol("second"))),
       ])
       |> ignore
     catch {
@@ -180,11 +159,11 @@ test "code object accepts reordered dense stack maps and rejects sparse ids" {
         AArch64,
         [b'\x00', b'\x00', b'\x00', b'\x94'],
         safepoints=ids.map(id => {
-          @code_object.SafepointSite::new(
+          SafepointSite(
             0,
             Gc,
             [],
-            stack_map=@native.StackMapMetadata::new(id, argument_root_count=0),
+            stack_map=StackMapMetadata(id, argument_root_count=0),
           )
         }),
       )
@@ -201,11 +180,7 @@ test "code object accepts reordered dense stack maps and rejects sparse ids" {
 test "code object rejects a call relocation on a non-call instruction" {
   try
     @code_object.build(AArch64, [b'\x1f', b'\x20', b'\x03', b'\xd5'], relocations=[
-      @code_object.Relocation::new(
-        0,
-        AArch64Call26,
-        External(@native.ExternalSymbol::new("runtime.poll")),
-      ),
+      Relocation(0, AArch64Call26, External(ExternalSymbol("runtime.poll"))),
     ])
     |> ignore
   catch {
@@ -228,7 +203,7 @@ test "code object rejects a call relocation on a non-call instruction" {
 test "code object rejects malformed unwind directives" {
   try
     @code_object.build(AArch64, [b'\x1f', b'\x20', b'\x03', b'\xd5'], unwind=[
-      @code_object.UnwindDirective::new(4, StackAlloc(size=3)),
+      UnwindDirective(4, StackAlloc(size=3)),
     ])
     |> ignore
   catch {
@@ -254,11 +229,8 @@ test "code object rejects non-monotonic unwind offsets" {
       AArch64,
       [b'\x1f', b'\x20', b'\x03', b'\xd5', b'\x1f', b'\x20', b'\x03', b'\xd5'],
       unwind=[
-        @code_object.UnwindDirective::new(8, StackAlloc(size=16)),
-        @code_object.UnwindDirective::new(
-          4,
-          SaveRegister(Int, 19, cfa_offset=-8),
-        ),
+        UnwindDirective(8, StackAlloc(size=16)),
+        UnwindDirective(4, SaveRegister(Int, 19, cfa_offset=-8)),
       ],
     )
     |> ignore
@@ -282,11 +254,8 @@ test "code object rejects non-monotonic unwind offsets" {
 test "code object rejects invalid unwind register locations" {
   try
     @code_object.build(X64, [b'\x50', b'\xc3'], unwind=[
-      @code_object.UnwindDirective::new(1, StackAlloc(size=8)),
-      @code_object.UnwindDirective::new(
-        1,
-        SaveRegister(Int, 16, cfa_offset=-16),
-      ),
+      UnwindDirective(1, StackAlloc(size=8)),
+      UnwindDirective(1, SaveRegister(Int, 16, cfa_offset=-16)),
     ])
     |> ignore
   catch {
@@ -309,11 +278,8 @@ test "code object rejects invalid unwind register locations" {
 test "code object rejects an inconsistent frame pointer" {
   try
     @code_object.build(X64, [b'\x50', b'\x48', b'\x89', b'\xe5', b'\xc3'], unwind=[
-      @code_object.UnwindDirective::new(1, StackAlloc(size=8)),
-      @code_object.UnwindDirective::new(
-        4,
-        SetFramePointer(Int, 5, cfa_offset=8),
-      ),
+      UnwindDirective(1, StackAlloc(size=8)),
+      UnwindDirective(4, SetFramePointer(Int, 5, cfa_offset=8)),
     ])
     |> ignore
   catch {
@@ -334,26 +300,18 @@ test "code object rejects an inconsistent frame pointer" {
 
 ///|
 test "source provenance rejects overlapping overflowing and negative ranges" {
-  let source = @native.SourceLocation::new(
-    "input.wasm",
-    0,
-    0,
-    byte_offset=Some(42L),
-  )
+  let source = @native.SourceLocation("input.wasm", 0, 0, byte_offset=Some(42L))
   let code = [
     b'\x1f', b'\x20', b'\x03', b'\xd5', b'\x1f', b'\x20', b'\x03', b'\xd5',
   ]
   let invalid = [
-    [@code_object.SourceSite::new(0, source, length=9)],
-    [@code_object.SourceSite::new(0, source, length=-1)],
+    [@code_object.SourceSite(0, source, length=9)],
+    [SourceSite(0, source, length=-1)],
+    [SourceSite(0, source, length=8), SourceSite(4, source, length=4)],
     [
-      @code_object.SourceSite::new(0, source, length=8),
-      @code_object.SourceSite::new(4, source, length=4),
-    ],
-    [
-      @code_object.SourceSite::new(
+      SourceSite(
         0,
-        @native.SourceLocation::new("input.wasm", 0, 0, byte_offset=Some(-1L)),
+        SourceLocation("input.wasm", 0, 0, byte_offset=Some(-1L)),
         length=4,
       ),
     ],
@@ -367,7 +325,7 @@ test "source provenance rejects overlapping overflowing and negative ranges" {
     }
   }
   let object = @code_object.build(AArch64, code, sources=[
-    @code_object.SourceSite::new(0, source, length=4),
+    SourceSite(0, source, length=4),
   ])
   assert_eq(object.sources()[0].length, 4)
 }

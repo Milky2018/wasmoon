@@ -1,7 +1,7 @@
 ///|
 test "terminal transactions release callbacks capturing the registrar and transaction" {
   for rollback in [false, true] {
-    let transaction = @runtime.InstantiationTransaction::new()
+    let transaction = @runtime.InstantiationTransaction()
     let registrar = transaction.registrar()
     let events : Array[String] = []
     registrar.on_rollback(fn() {

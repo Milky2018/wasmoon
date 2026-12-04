@@ -59,7 +59,7 @@ fn runtime_artifact_function(
   {
     identity: {
       function_index,
-      symbol: @native.CodeSymbol::new("wasm.func.\{function_index}"),
+      symbol: CodeSymbol("wasm.func.\{function_index}"),
       signature,
     },
     entry_offset: 0,
@@ -92,8 +92,8 @@ fn runtime_call_relocation(
   target : @code_object.RelocationTarget,
 ) -> @code_object.Relocation raise @wasmoon_jit.JitPipelineError {
   match @wasmoon_jit.host_native_target() {
-    X64 => @code_object.Relocation::new(1, X64PcRelative32, target)
-    AArch64 => @code_object.Relocation::new(0, AArch64Call26, target)
+    X64 => Relocation(1, X64PcRelative32, target)
+    AArch64 => Relocation(0, AArch64Call26, target)
   }
 }
 
@@ -106,7 +106,7 @@ test "JITModule publishes a complete installed artifact" {
       runtime_artifact_function(
         0,
         runtime_artifact_code(Some(42)),
-        @native.Signature::new([], [I32]),
+        Signature([], [I32]),
       ),
     ],
   }
@@ -133,7 +133,7 @@ test "JITModule preserves native fiber allocation failure" {
       runtime_artifact_function(
         0,
         runtime_artifact_code(Some(42)),
-        @native.Signature::new([], [I32]),
+        Signature([], [I32]),
       ),
     ],
   }
@@ -159,9 +159,7 @@ test "JITModule preserves native fiber allocation failure" {
 
 ///|
 test "JITModule resolves imported Code symbols transactionally" {
-  let relocation = runtime_call_relocation(
-    Code(@native.CodeSymbol::new("wasm.func.0")),
-  )
+  let relocation = runtime_call_relocation(Code(CodeSymbol("wasm.func.0")))
   let artifact : @artifact.Artifact = {
     manifest: runtime_artifact_manifest(),
     imports: [
@@ -169,21 +167,21 @@ test "JITModule resolves imported Code symbols transactionally" {
         function_index: 0,
         module_name: "env",
         function_name: "host",
-        symbol: @native.ExternalSymbol::new("wasm.func.0"),
-        signature: @native.Signature::new([], []),
+        symbol: ExternalSymbol("wasm.func.0"),
+        signature: Signature([], []),
       },
     ],
     functions: [
       runtime_artifact_function(
         1,
         runtime_artifact_code(None),
-        @native.Signature::new([], []),
+        Signature([], []),
         relocations=[relocation],
       ),
     ],
   }
   let imports : Map[String, Map[String, Int64]] = Map([])
-  let installer = @wasmoon_jit.JitCodeInstaller::new(fn(_) { None })
+  let installer = @wasmoon_jit.JitCodeInstaller(fn(_) { None })
   let host = installer.install_trampoline(
     runtime_artifact_code(Some(0)).map(byte => byte.to_int()),
   )
@@ -206,9 +204,7 @@ test "JITModule resolves imported Code symbols transactionally" {
 
 ///|
 test "JITModule resolves named Wasmoon runtime symbols" {
-  let runtime_symbol = @native.ExternalSymbol::new(
-    "wasmoon.runtime.cancel_poll",
-  )
+  let runtime_symbol = @native.ExternalSymbol("wasmoon.runtime.cancel_poll")
   let artifact : @artifact.Artifact = {
     manifest: runtime_artifact_manifest(),
     imports: [],
@@ -216,7 +212,7 @@ test "JITModule resolves named Wasmoon runtime symbols" {
       runtime_artifact_function(
         0,
         runtime_artifact_code(None),
-        @native.Signature::new([], []),
+        Signature([], []),
         relocations=[runtime_call_relocation(External(runtime_symbol))],
       ),
     ],
@@ -247,8 +243,8 @@ test "JITModule retains generated hostcall import trampolines" {
         function_index: 0,
         module_name: "env",
         function_name: "hostcall",
-        symbol: @native.ExternalSymbol::new("wasm.func.0"),
-        signature: @native.Signature::new([], []),
+        symbol: ExternalSymbol("wasm.func.0"),
+        signature: Signature([], []),
       },
     ],
     functions: [],
@@ -273,7 +269,7 @@ test "failed artifact replacement leaves the previous module executable" {
       runtime_artifact_function(
         0,
         runtime_artifact_code(Some(42)),
-        @native.Signature::new([], [I32]),
+        Signature([], [I32]),
       ),
     ],
   }
@@ -282,7 +278,7 @@ test "failed artifact replacement leaves the previous module executable" {
     [([], [I32])],
     function_names=["answer"],
   )
-  let missing = @native.ExternalSymbol::new("missing.runtime.symbol")
+  let missing = @native.ExternalSymbol("missing.runtime.symbol")
   let bad_artifact : @artifact.Artifact = {
     manifest: runtime_artifact_manifest(),
     imports: [],
@@ -290,7 +286,7 @@ test "failed artifact replacement leaves the previous module executable" {
       runtime_artifact_function(
         0,
         runtime_artifact_code(None),
-        @native.Signature::new([], []),
+        Signature([], []),
         relocations=[runtime_call_relocation(External(missing))],
       ),
     ],

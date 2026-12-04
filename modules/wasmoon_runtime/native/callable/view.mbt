@@ -3,7 +3,7 @@
 pub type NativeCallableView
 
 ///|
-extern "c" fn new_view() -> NativeCallableView = "wasmoon_callable_view_new"
+extern "c" fn NativeCallableView::NativeCallableView() -> NativeCallableView = "wasmoon_callable_view_new"
 
 ///|
 #borrow(view, parents, addresses, identities, store_positions)

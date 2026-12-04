@@ -195,7 +195,7 @@ struct TargetInstructionVerifier[Inst] {
 }
 
 ///|
-pub fn[Inst] TargetInstructionVerifier::new(
+pub fn[Inst] TargetInstructionVerifier::TargetInstructionVerifier(
   function : Function[Inst],
   instruction : Instruction,
 ) -> TargetInstructionVerifier[Inst] {

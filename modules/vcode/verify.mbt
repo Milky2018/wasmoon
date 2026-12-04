@@ -218,7 +218,7 @@ pub fn[Inst] verify_selected(
   function.verify_layout()
   for index, block in function.blocks {
     if block.terminator is None {
-      raise MissingTerminator(block=Block::new(function.owner, index))
+      raise MissingTerminator(block=Block(function.owner, index))
     }
   }
   let predecessors = function.predecessors()
@@ -237,7 +237,7 @@ pub fn[Inst] verify_selected(
   }
   for index, is_reachable in reachable {
     if !is_reachable {
-      raise UnreachableBlock(block=Block::new(function.owner, index))
+      raise UnreachableBlock(block=Block(function.owner, index))
     }
   }
   let dominators = function.compute_dominators(predecessors)
@@ -251,7 +251,7 @@ pub fn[Inst] verify_selected(
   }
   let stack_map_ids : Array[Int32] = []
   for index in 0..<function.instructions.length() {
-    let instruction = Instruction::new(function.owner, index)
+    let instruction = Instruction(function.owner, index)
     function.verify_instruction(instruction, dominators, instruction_positions)
     if function.instructions[index].metadata.stack_map is Some(stack_map) {
       if stack_map_ids.contains(stack_map.id) {
@@ -653,7 +653,7 @@ pub fn[Inst] verify_allocation_invariants(
   }
   for index, slot in allocation.stack_slots {
     if slot.size <= 0 || !is_power_of_two(slot.alignment) {
-      raise InvalidStackSlotLayout(slot=StackSlot::new(allocation.owner, index))
+      raise InvalidStackSlotLayout(slot=StackSlot(allocation.owner, index))
     }
   }
   for index in 0..<function.value_count() {
@@ -785,7 +785,7 @@ pub fn[Inst] verify_framed(
     raise InvalidFrameAlignment(alignment=frame.alignment)
   }
   for index, slot in allocation.stack_slots {
-    let handle = StackSlot::new(allocation.owner, index)
+    let handle = StackSlot(allocation.owner, index)
     if index >= frame.slot_offsets.length() || frame.slot_offsets[index] is None {
       raise MissingStackSlot(slot=handle)
     }
@@ -802,7 +802,7 @@ pub fn[Inst] verify_framed(
       if offset < earlier_offset + earlier_slot.size &&
         earlier_offset < offset + slot.size {
         raise OverlappingStackSlots(
-          left=StackSlot::new(allocation.owner, earlier),
+          left=StackSlot(allocation.owner, earlier),
           right=handle,
         )
       }

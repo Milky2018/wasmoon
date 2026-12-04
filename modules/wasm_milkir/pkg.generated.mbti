@@ -170,11 +170,11 @@ pub fn wasm_funcref_type() -> @milkir.Type
 // Types and methods
 #derive(Eq, @debug.Debug)
 type RuntimeSymbols
+pub fn RuntimeSymbols::RuntimeSymbols(String) -> Self
 pub fn RuntimeSymbols::equal(Self, Self) -> Bool
 pub fn RuntimeSymbols::not_equal(Self, Self) -> Bool
 pub fn RuntimeSymbols::symbol_name(Self, WasmRuntimeHelper) -> String
 pub fn RuntimeSymbols::to_repr(Self) -> @debug.Repr
-pub fn RuntimeSymbols::with_runtime_prefix(String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WasmDefinedTypeContract {

@@ -80,7 +80,7 @@ fn used_callee_saved_registers(
     allocation,
     is_callee_saved,
     link_register=if function.protocol() != Internal && has_calls {
-      Some(@vcode.PhysicalReg::new(30, Int))
+      Some(PhysicalReg(30, Int))
     } else {
       None
     },
@@ -283,7 +283,7 @@ fn plan_frame_verified(
   let tail_area_size = tail_cleanup_area_size(
     incoming_args_size, tail_args_size,
   )
-  let layout = @vcode.FrameLayout::new(
+  let layout = @vcode.FrameLayout(
     function,
     allocation,
     local_size + tail_area_size,

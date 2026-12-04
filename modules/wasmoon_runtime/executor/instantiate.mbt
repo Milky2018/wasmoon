@@ -1002,7 +1002,7 @@ pub fn CallExportOptions::CallExportOptions(
 }
 
 ///|
-fn call_export_failure(
+fn CallExportFailure::CallExportFailure(
   kind : CallExportFailureKind,
   message : String,
   runtime_error~ : @runtime.RuntimeError? = None,
@@ -1014,7 +1014,7 @@ fn call_export_failure(
 fn check_call_export_options(options : CallExportOptions) -> CallExportFailure? {
   if options.timeout_ms is Some(timeout_ms) && timeout_ms < 0 {
     return Some(
-      call_export_failure(
+      CallExportFailure(
         InvalidOption,
         "timeout_ms must be nonnegative (requested: \{timeout_ms})",
       ),
@@ -1022,7 +1022,7 @@ fn check_call_export_options(options : CallExportOptions) -> CallExportFailure? 
   }
   if options.fuel is Some(fuel) {
     return Some(
-      call_export_failure(
+      CallExportFailure(
         UnsupportedOption,
         "fuel is not supported yet (requested: \{fuel})",
       ),
@@ -1030,7 +1030,7 @@ fn check_call_export_options(options : CallExportOptions) -> CallExportFailure? 
   }
   if options.budget is Some(budget) {
     return Some(
-      call_export_failure(
+      CallExportFailure(
         UnsupportedOption,
         "budget is not supported yet (requested: \{budget})",
       ),
@@ -1051,7 +1051,7 @@ pub fn call_exported_func_with_options(
   store.check_instance(instance) catch {
     error =>
       return Err(
-        call_export_failure(
+        CallExportFailure(
           HostInvocation,
           error.to_string(),
           runtime_error=Some(error),
@@ -1064,11 +1064,11 @@ pub fn call_exported_func_with_options(
 
   guard @control.InvocationControl::new(options.timeout_ms, options.cancel)
     is Some(control) else {
-    return Err(call_export_failure(InvalidOption, "invalid timeout"))
+    return Err(CallExportFailure(InvalidOption, "invalid timeout"))
   }
   if control.poll() {
     return Err(
-      call_export_failure(
+      CallExportFailure(
         if control.expired() {
           TimedOut
         } else {
@@ -1097,7 +1097,7 @@ pub fn call_exported_func_with_options(
           ) catch {
             error =>
               return Err(
-                call_export_failure(
+                CallExportFailure(
                   HostInvocation,
                   error.to_string(),
                   runtime_error=Some(error),
@@ -1107,7 +1107,7 @@ pub fn call_exported_func_with_options(
           let results = ctx.call_func(func_idx, args) catch {
             BranchWith(_, _) | Return =>
               return Err(
-                call_export_failure(
+                CallExportFailure(
                   Trap,
                   "internal control signal escaped during function invocation",
                   runtime_error=Some(Unreachable),
@@ -1116,7 +1116,7 @@ pub fn call_exported_func_with_options(
             InvocationSignal::HostInvocation(err) => {
               let runtime_err = normalize_runtime_error(err)
               return Err(
-                call_export_failure(
+                CallExportFailure(
                   HostInvocation,
                   runtime_err.to_string(),
                   runtime_error=Some(runtime_err),
@@ -1125,7 +1125,7 @@ pub fn call_exported_func_with_options(
             }
             InvocationSignal::Cancelled =>
               return Err(
-                call_export_failure(
+                CallExportFailure(
                   if control.expired() {
                     TimedOut
                   } else {
@@ -1141,7 +1141,7 @@ pub fn call_exported_func_with_options(
             e => {
               let runtime_err = normalize_runtime_error(e)
               return Err(
-                call_export_failure(
+                CallExportFailure(
                   Trap,
                   runtime_err.to_string(),
                   runtime_error=Some(runtime_err),
@@ -1150,21 +1150,20 @@ pub fn call_exported_func_with_options(
             }
           }
           if control.expired() {
-            Err(call_export_failure(TimedOut, "invocation deadline exceeded"))
+            Err(CallExportFailure(TimedOut, "invocation deadline exceeded"))
           } else {
             Ok(results)
           }
         }
         _ =>
           Err(
-            call_export_failure(
+            CallExportFailure(
               NotFunctionExport,
               "export '\{name}' is not a function",
             ),
           )
       }
-    None =>
-      Err(call_export_failure(ExportNotFound, "export '\{name}' not found"))
+    None => Err(CallExportFailure(ExportNotFound, "export '\{name}' not found"))
   }
 }
 

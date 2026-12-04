@@ -111,7 +111,7 @@ test "both targets materialize one preheader view for an entire array loop" {
         context,
         target,
         function_index=0,
-        signature=@native.Signature::new([GcRef64], [I32]),
+        signature=Signature([GcRef64], [I32]),
       )
       let views = code.relocations.filter(r => {
         r.target is External(symbol) &&
@@ -180,7 +180,7 @@ test "both targets reserve reference structs without removing the collecting fal
         context,
         target,
         function_index=0,
-        signature=@native.Signature::new([GcRef64], [GcRef64]),
+        signature=Signature([GcRef64], [GcRef64]),
       )
       for
         (name, count) in [
@@ -324,7 +324,7 @@ test "both targets retain collecting array fallback beside the no-GC constructor
           validation,
           target,
           function_index=0,
-          signature=@native.Signature::new(
+          signature=Signature(
             [
               I32,
               match type_index {
@@ -412,7 +412,7 @@ test "large straight-line array initializers keep the original shared allocation
         validation,
         target,
         function_index=0,
-        signature=@native.Signature::new([I32], []),
+        signature=Signature([I32], []),
       )
       for
         (name, expected) in [

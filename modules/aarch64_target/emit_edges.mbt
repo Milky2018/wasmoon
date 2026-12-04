@@ -161,7 +161,7 @@ fn emit_switch_compare(
       0x7100001FU | width_bit | (bits.to_uint() << 10) | (reg_bits(index) << 5),
     )
   } else {
-    let scratch = @vcode.PhysicalReg::new(17, Int)
+    let scratch = @vcode.PhysicalReg::PhysicalReg(17, Int)
     emit_constant(buffer, width, scratch, bits)
     buffer.emit_word(
       0x6B00001FU |

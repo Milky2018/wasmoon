@@ -207,7 +207,7 @@ fn stage_artifact_imports(
 ) -> Map[String, Int64] raise JITModuleLoadError {
   let import_targets : Map[String, Int64] = Map([])
   let target = artifact_target_architecture(artifact)
-  let trampoline_installer = @wasmoon_jit.JitCodeInstaller::new(
+  let trampoline_installer = @wasmoon_jit.JitCodeInstaller(
     fn(_) { None },
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   )
@@ -342,7 +342,7 @@ fn load_artifact_with_imports_using_registrar(
     resource_budget,
   )
   let runtime_symbols = @wasmoon_jit.RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
-  let installer = @wasmoon_jit.JitCodeInstaller::new(
+  let installer = @wasmoon_jit.JitCodeInstaller(
     fn(target) {
       match target {
         External(symbol) =>

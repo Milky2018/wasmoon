@@ -19,7 +19,7 @@ test "AArch64 owns a statically typed Target VCode checkpoint" {
   )
   builder.append_body(
     entry,
-    OutgoingReg(I64, @vcode.PhysicalReg::new(0, Int)),
+    OutgoingReg(I64, PhysicalReg(0, Int)),
     [@vcode.Input::any(result[0])],
     [],
     [],
@@ -52,7 +52,7 @@ test "AArch64 owns a statically typed Target VCode checkpoint" {
 
 ///|
 test "AArch64 verifier rejects an invalid 32-bit constant" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_const",
     [],
   )
@@ -91,7 +91,7 @@ test "AArch64 verifier rejects an invalid 32-bit constant" {
 
 ///|
 test "AArch64 compile does not trust externally built VCode" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "external_bad_const",
     [],
   )
@@ -134,7 +134,7 @@ test "AArch64 compile does not trust externally built VCode" {
 
 ///|
 test "AArch64 verifier rejects an out-of-range immediate shift" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_immediate_shift",
     [I32],
   )
@@ -175,7 +175,7 @@ test "AArch64 verifier rejects an out-of-range immediate shift" {
 
 ///|
 test "AArch64 verifier rejects an out-of-range shifted add" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_shifted_add",
     [I64, I64],
   )
@@ -219,7 +219,7 @@ test "AArch64 verifier rejects an out-of-range shifted add" {
 
 ///|
 test "AArch64 verifier rejects an unencodable address immediate" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_address_immediate",
     [Ptr64],
   )
@@ -260,7 +260,7 @@ test "AArch64 verifier rejects an unencodable address immediate" {
 
 ///|
 test "AArch64 verifier rejects duplicate switch cases" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_switch",
     [I32],
   )
@@ -270,11 +270,7 @@ test "AArch64 verifier rejects duplicate switch cases" {
     entry,
     Switch(W32, [1UL, 1UL]),
     [@vcode.Input::any(builder.parameter(0))],
-    [
-      @vcode.Edge::new(target, []),
-      @vcode.Edge::new(target, []),
-      @vcode.Edge::new(target, []),
-    ],
+    [Edge(target, []), Edge(target, []), Edge(target, [])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -306,7 +302,7 @@ test "AArch64 verifier rejects duplicate switch cases" {
 
 ///|
 test "AArch64 verifier requires typed trap metadata" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_trap",
     [],
   )
@@ -337,7 +333,7 @@ test "AArch64 verifier requires typed trap metadata" {
 
 ///|
 test "AArch64 verifier rejects a vector splat with the wrong scalar bank" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_splat",
     [I64],
   )
@@ -373,7 +369,7 @@ test "AArch64 verifier rejects a vector splat with the wrong scalar bank" {
 
 ///|
 test "AArch64 verifier rejects an untied vector lane replacement" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "untied_vector_lane_replacement",
     [V128, I32],
   )
@@ -417,7 +413,7 @@ test "AArch64 verifier rejects an untied vector lane replacement" {
 
 ///|
 test "AArch64 verifier rejects an out-of-range vector shuffle lane" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "invalid_vector_shuffle",
     [V128, V128],
   )
@@ -464,7 +460,7 @@ test "AArch64 verifier rejects an out-of-range vector shuffle lane" {
 
 ///|
 test "AArch64 verifier rejects floating lanes for vector integer operations" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "invalid_vector_integer_lane",
     [V128],
   )
@@ -507,27 +503,24 @@ test "AArch64 verifier rejects floating lanes for vector integer operations" {
 fn test_platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
   let clobbers : Array[@vcode.PhysicalReg] = []
   for index in 0..<18 {
-    clobbers.push(@vcode.PhysicalReg::new(index, Int))
+    clobbers.push(PhysicalReg(index, Int))
   }
   for index in 0..<32 {
-    clobbers.push(@vcode.PhysicalReg::new(index, FpVector))
+    clobbers.push(PhysicalReg(index, FpVector))
   }
   clobbers
 }
 
 ///|
 test "AArch64 verifier rejects a call with missing ABI results" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "missing_call_result",
     [],
   )
   let entry = builder.entry_block()
   builder.append_body(
     entry,
-    PlatformCall(
-      @native.ExternalSymbol::new("runtime.value"),
-      @native.Signature::new([], [I64]),
-    ),
+    PlatformCall(ExternalSymbol("runtime.value"), Signature([], [I64])),
     [],
     [],
     test_platform_call_clobbers(),
@@ -559,17 +552,14 @@ test "AArch64 verifier rejects a call with missing ABI results" {
 
 ///|
 test "AArch64 verifier rejects an incomplete call clobber set" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_call_clobbers",
     [],
   )
   let entry = builder.entry_block()
   builder.append_body(
     entry,
-    PlatformCall(
-      @native.ExternalSymbol::new("runtime.effect"),
-      @native.Signature::new([], []),
-    ),
+    PlatformCall(ExternalSymbol("runtime.effect"), Signature([], [])),
     [],
     [],
     [],
@@ -601,7 +591,7 @@ test "AArch64 verifier rejects an incomplete call clobber set" {
 
 ///|
 test "AArch64 verifier rejects non-byte vector population count" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_population_count",
     [V128],
   )
@@ -650,7 +640,7 @@ test "AArch64 verifier rejects malformed widening vector operations" {
   ]
   let errors : Array[@aarch64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
       "bad_vector_widening",
       [V128, V128],
     )
@@ -714,7 +704,7 @@ test "AArch64 verifier rejects malformed widening vector operations" {
 
 ///|
 test "AArch64 verifier rejects a non-widened vector extension destination" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_extension",
     [V128],
   )
@@ -755,7 +745,7 @@ test "AArch64 verifier rejects a non-widened vector extension destination" {
 
 ///|
 test "AArch64 verifier rejects an invalid vector narrowing destination" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_narrowing",
     [V128, V128],
   )
@@ -799,7 +789,7 @@ test "AArch64 verifier rejects an invalid vector narrowing destination" {
 
 ///|
 test "AArch64 verifier rejects floating lanes for all-true" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_all_true",
     [V128],
   )
@@ -840,7 +830,7 @@ test "AArch64 verifier rejects floating lanes for all-true" {
 
 ///|
 test "AArch64 verifier rejects floating lanes for bitmask" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_bitmask",
     [V128],
   )
@@ -888,7 +878,7 @@ test "AArch64 verifier rejects integer lanes for vector float operations" {
   ]
   let errors : Array[@aarch64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
       "bad_vector_float_lane",
       [V128, V128],
     )
@@ -948,7 +938,7 @@ test "AArch64 verifier rejects integer lanes for vector float operations" {
 
 ///|
 test "AArch64 verifier rejects integer lanes for vector float ternary" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_vector_float_ternary_lane",
     [V128, V128, V128],
   )
@@ -999,7 +989,7 @@ test "AArch64 verifier rejects malformed vector numeric conversions" {
   ]
   let errors : Array[@aarch64_target.TargetVCodeVerifyError] = []
   for conversion in conversions {
-    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
       "bad_vector_numeric_conversion",
       [V128],
     )
@@ -1055,7 +1045,7 @@ test "AArch64 verifier rejects malformed vector memory operations" {
   ]
   let errors : Array[@aarch64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
       "bad_vector_memory",
       [Ptr64, V128],
     )
@@ -1131,7 +1121,7 @@ test "AArch64 verifier rejects malformed vector memory operations" {
 
 ///|
 test "AArch64 verifier requires early-clobber atomic loop results" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "late_atomic_result",
     [Ptr64, I32],
   )
@@ -1175,7 +1165,7 @@ test "AArch64 verifier requires early-clobber atomic loop results" {
 
 ///|
 test "AArch64 verifier rejects a safepoint marker without metadata" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "unmarked_safepoint",
     [],
   )
@@ -1216,7 +1206,7 @@ test "AArch64 verifier rejects a safepoint marker without metadata" {
 
 ///|
 test "AArch64 verifier rejects an unencodable comparison immediate" {
-  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
     "bad_compare_immediate",
     [I32],
   )
@@ -1258,7 +1248,7 @@ test "AArch64 verifier rejects an unencodable comparison immediate" {
 ///|
 test "repeated words require nonaliasing early register temporaries" {
   for mode in 0..<6 {
-    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@aarch64_target.AArch64Inst] = Builder(
       "word_fill_contract",
       [Ptr64],
     )

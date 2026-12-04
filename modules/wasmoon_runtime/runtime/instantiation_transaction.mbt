@@ -12,7 +12,7 @@ struct InstantiationTransaction {
 }
 
 ///|
-pub fn InstantiationTransaction::new() -> InstantiationTransaction {
+pub fn InstantiationTransaction::InstantiationTransaction() -> InstantiationTransaction {
   { rollbacks: [], finalizers: [], active: true, core_publication: false, }
 }
 
@@ -100,7 +100,7 @@ pub fn[T, E : Error] Store::with_instantiation(
   if self.instantiation is Some(_) {
     return run()
   }
-  let transaction = InstantiationTransaction::new()
+  let transaction = InstantiationTransaction()
   transaction.core_publication = true
   self.register_rollback(transaction.registrar())
   defer transaction.rollback()
@@ -117,7 +117,7 @@ pub async fn[T, E : Error] Store::with_async_instantiation(
   if self.instantiation is Some(_) {
     return run()
   }
-  let transaction = InstantiationTransaction::new()
+  let transaction = InstantiationTransaction()
   transaction.core_publication = true
   self.register_rollback(transaction.registrar())
   defer transaction.rollback()

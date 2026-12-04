@@ -152,7 +152,7 @@ test "explicit stack: cooperative resumption across deep calls" {
 ///|
 fn deep_host_module() -> @types.Module {
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([I32], [I32]), @types.SubType::func([], [I32])],
     type_rec_groups: [0, 1],
     imports: [{ mod_name: "host", name: "leaf", desc: Func(1), }],
@@ -312,7 +312,7 @@ test "explicit stack: deep structured control and control budget" {
 ///|
 test "explicit stack: exception unwinds ten thousand guest calls" {
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([I32], [I32]), @types.SubType::func([I32], [])],
     type_rec_groups: [0, 1],
     tags: [{ type_idx: 1, }],
@@ -356,7 +356,7 @@ test "explicit stack: exception unwinds ten thousand guest calls" {
 ///|
 test "explicit stack: deep frame roots survive host collection" {
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [
       @types.SubType::simple(
         Struct({ fields: [{ storage_type: Val(I32), mutable: false, }], }),
@@ -495,7 +495,7 @@ test "explicit stack: frame storage exhaustion preserves call-stack classificati
 ///|
 test "explicit stack: nested guest continuation boundaries are bounded" {
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([], []), @types.SubType::simple(Cont(0))],
     type_rec_groups: [0, 1],
     funcs: [0],

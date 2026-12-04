@@ -19,8 +19,8 @@ fn NativeBackend::new(
   lse_atomic_add~ : Bool = false,
 ) -> NativeBackend {
   match target {
-    X64 => X64(@x64_target.CompilationSession::new())
-    AArch64 => AArch64(@aarch64_target.CompilationSession::new(lse_atomic_add~))
+    X64 => X64(CompilationSession())
+    AArch64 => AArch64(CompilationSession(lse_atomic_add~))
   }
 }
 
@@ -43,7 +43,7 @@ fn native_lowering_context(
         AArch64 => raise AArch64AbiInvalid(cause=error)
       }
   }
-  @vcode.LoweringContext::new(abi)
+  LoweringContext(abi)
 }
 
 ///|

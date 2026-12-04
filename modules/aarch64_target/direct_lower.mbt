@@ -14,7 +14,7 @@ fn lower_direct_operation(
   stack_map : @native.StackMapMetadata?,
   stack_object : (@native.StackObject) -> AArch64StackObject,
 ) -> Array[@vcode.Value] raise AArch64LowerError {
-  let site = @vcode.DirectOperationSource::new(
+  let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
     roots,
@@ -818,7 +818,7 @@ pub fn DirectLoweringSession::new(
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise AArch64LowerError {
   on_event(TargetConstructionStarted)
-  let signature = @native.Signature::new(parameter_types, result_types)
+  let signature = @native.Signature(parameter_types, result_types)
   let builder : @vcode.CheckedBuilder[AArch64Inst] = @vcode.CheckedBuilder::new_with_protocol(
     name,
     protocol,
@@ -829,7 +829,7 @@ pub fn DirectLoweringSession::new(
     builder, context, protocol, signature,
   )
   {
-    state: @vcode.DirectLoweringState::new(
+    state: DirectLoweringState(
       builder, context, protocol, signature, values, result_area, on_event,
     ),
   }
@@ -873,7 +873,7 @@ fn DirectLoweringSession::emit(
       stack_map,
       object => {
         let (size, alignment) = self.state.stack_object(object.id)
-        AArch64StackObject::new(object.id, size, alignment)
+        SizedStackObject(object.id, size, alignment)
       },
     ) catch {
       error => {
@@ -1133,10 +1133,7 @@ fn DirectLoweringSession::terminate(
           Trap(Unreachable),
           [],
           [],
-          @vcode.InstructionMetadata::new(
-            source?=metadata.source,
-            trap=Unreachable,
-          ),
+          InstructionMetadata(source?=metadata.source, trap=Unreachable),
         )
       }
       Trap(reason) =>
@@ -1146,7 +1143,7 @@ fn DirectLoweringSession::terminate(
           Trap(reason),
           [],
           [],
-          @vcode.InstructionMetadata::new(source?=metadata.source, trap=reason),
+          InstructionMetadata(source?=metadata.source, trap=reason),
         )
     }
   }
@@ -1159,10 +1156,7 @@ fn DirectLoweringSession::terminate(
         Trap(Unreachable),
         [],
         [],
-        @vcode.InstructionMetadata::new(
-          source?=metadata.source,
-          trap=Unreachable,
-        ),
+        InstructionMetadata(source?=metadata.source, trap=Unreachable),
       ) catch {
         _ => abort("aarch64 direct lowering could not seal an error block")
       }
@@ -1174,7 +1168,7 @@ fn DirectLoweringSession::terminate(
 pub fn DirectLoweringSession::sink(
   self : DirectLoweringSession,
 ) -> @lowering.TargetSink {
-  @lowering.TargetSink::new(
+  TargetSink(
     fn() { Array::makei(self.state.signature.params.length(), index => index) },
     fn() { 0 },
     fn(types) { self.state.create_block(types) },

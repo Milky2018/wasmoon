@@ -1,6 +1,6 @@
 ///|
 test "build and verify minimal MilkIR function" {
-  let func = Function::new_empty("add")
+  let func = Function("add")
   let lhs = func.add_param(I32)
   let rhs = func.add_param(I32)
   func.add_result(I32)
@@ -183,7 +183,7 @@ test "builder and CFG support branches and block params" {
 
 ///|
 test "verify catches missing terminator" {
-  let func = Function::new_empty("bad")
+  let func = Function("bad")
   func.new_block([]) |> ignore
   try func.verify() catch {
     err => inspect(err, content="MissingTerminator(block_id=0)")
@@ -194,9 +194,9 @@ test "verify catches missing terminator" {
 
 ///|
 test "verify catches undefined operands" {
-  let func = Function::new_empty("bad_use")
+  let func = Function("bad_use")
   let entry = func.new_block([])
-  let bogus = Value::new(func.owner, 99, I32)
+  let bogus = Value(func.owner, 99, I32)
   let result = func.new_value(I32)
   entry.append_inst(
     func.new_inst(Scalar(IntBinary(Add)), [bogus, bogus], [result]),
@@ -211,10 +211,10 @@ test "verify catches undefined operands" {
 
 ///|
 test "verify rejects a value whose type disagrees with its definition" {
-  let func = Function::new_empty("bad_value_type")
+  let func = Function("bad_value_type")
   let original = func.add_param(I32)
   func.add_result(I64)
-  let forged = Value::new(func.owner, original.id, I64)
+  let forged = Value(func.owner, original.id, I64)
   let copied = func.new_value(I64)
   let entry = func.new_block([])
   entry.append_inst(func.new_inst(Scalar(Copy), [forged], [copied]))
@@ -234,7 +234,7 @@ test "verify rejects a value whose type disagrees with its definition" {
 
 ///|
 test "verify rejects a jump to a missing block" {
-  let func = Function::new_empty("bad_jump_target")
+  let func = Function("bad_jump_target")
   let entry = func.new_block([])
   entry.set_terminator(Jump(99, []))
   try func.verify() catch {
@@ -246,7 +246,7 @@ test "verify rejects a jump to a missing block" {
 
 ///|
 test "verify checks return values against the function signature" {
-  let func = Function::new_empty("bad_return")
+  let func = Function("bad_return")
   func.add_result(I64)
   let entry = func.new_block([])
   entry.set_terminator(Return([]))
@@ -263,7 +263,7 @@ test "verify checks return values against the function signature" {
 
 ///|
 test "verify checks jump arguments against block parameters" {
-  let func = Function::new_empty("bad_jump_argument")
+  let func = Function("bad_jump_argument")
   let argument = func.add_param(I32)
   let entry = func.new_block([])
   let target_param = func.new_value(I64)
@@ -358,7 +358,7 @@ test "vector family identity includes every semantic axis" {
 
 ///|
 test "normalized vector families preserve textual spelling" {
-  let func = Function::new_empty("vector_spelling")
+  let func = Function("vector_spelling")
   let vector = func.add_param(V128)
   let cases : Array[Opcode] = [
     Vector(IntUnary(Extend(High, Unsigned), I32)),
@@ -411,7 +411,7 @@ test "vector memory operations discard Wasm memory arguments" {
 
 ///|
 test "instruction identity includes result types and arity" {
-  let func = Function::new_empty("instruction_identity")
+  let func = Function("instruction_identity")
   let i32_result = func.new_value(I32)
   let i64_result = func.new_value(I64)
   let second_i64_result = func.new_value(I64)
@@ -429,7 +429,7 @@ test "instruction identity includes result types and arity" {
 
 ///|
 test "instruction identity compares float constants by bit pattern" {
-  let func = Function::new_empty("float_instruction_identity")
+  let func = Function("float_instruction_identity")
   let positive_zero = func.new_inst(Scalar(FloatConst64(0UL)), [], [
     func.new_value(F64),
   ])

@@ -118,10 +118,10 @@ pub fn CanonSuspend::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type ComponentInstanceEntryState
+pub fn ComponentInstanceEntryState::ComponentInstanceEntryState(poisoned? : @ref.Ref[Bool]) -> Self
 pub fn ComponentInstanceEntryState::enter(Self) -> Unit
 pub fn ComponentInstanceEntryState::leave(Self) -> Unit
 pub fn ComponentInstanceEntryState::may_start_async(Self) -> Bool
-pub fn ComponentInstanceEntryState::new(poisoned? : @ref.Ref[Bool]) -> Self
 pub fn ComponentInstanceEntryState::poison(Self) -> Unit
 pub fn ComponentInstanceEntryState::to_repr(Self) -> @debug.Repr
 
@@ -163,9 +163,9 @@ pub fn CoreExecutionEngine::with_lifecycle(Self, CoreExecutionLifecycle) -> Self
 pub impl @debug.Debug for CoreExecutionEngine
 
 type CoreExecutionLifecycle
+pub fn CoreExecutionLifecycle::CoreExecutionLifecycle() -> Self
 pub fn CoreExecutionLifecycle::begin_close(Self) -> Unit
 pub fn CoreExecutionLifecycle::ensure_open(Self) -> Unit raise ComponentRuntimeError
-pub fn CoreExecutionLifecycle::new() -> Self
 pub fn CoreExecutionLifecycle::request_close(Self, () -> Unit) -> Unit
 pub fn[T] CoreExecutionLifecycle::with_lease(Self, () -> T raise ComponentRuntimeError, rollback? : () -> Unit) -> T raise ComponentRuntimeError
 

@@ -141,7 +141,7 @@ test "callable publication cannot restore graph caches after reentrant Store clo
     defer store.close()
     let instance = store.new_instance(
       @validator.ValidatedModule::new({
-        ..@types.Module::empty(),
+        ..Module(),
         types: [registry_struct_type()],
         type_rec_groups: [0],
       }),

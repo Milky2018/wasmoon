@@ -38,7 +38,7 @@ pub fn[Inst, Buffer, Frame, E : Error] emit_incoming_values(
     let home = allocation.value_location(value).unwrap()
     match source {
       CallRegister(reg) =>
-        register_moves.push(ParallelMove::new(ty, Register(reg), home))
+        register_moves.push(ParallelMove(ty, Register(reg), home))
       CallStack(offset) => stack_values.push((ty, home, offset))
     }
   }

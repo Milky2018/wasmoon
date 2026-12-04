@@ -19,7 +19,7 @@ test "X64 owns a statically typed Target VCode checkpoint" {
   )
   builder.append_body(
     entry,
-    OutgoingReg(I64, @vcode.PhysicalReg::new(0, Int)),
+    OutgoingReg(I64, PhysicalReg(0, Int)),
     [@vcode.Input::any(result[0])],
     [],
     [],
@@ -52,10 +52,7 @@ test "X64 owns a statically typed Target VCode checkpoint" {
 
 ///|
 test "X64 verifier rejects an invalid 32-bit constant" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
-    "bad_const",
-    [],
-  )
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder("bad_const", [])
   let entry = builder.entry_block()
   builder.append_body(
     entry,
@@ -91,7 +88,7 @@ test "X64 verifier rejects an invalid 32-bit constant" {
 
 ///|
 test "X64 compile does not trust externally built VCode" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "external_bad_const",
     [],
   )
@@ -134,21 +131,16 @@ test "X64 compile does not trust externally built VCode" {
 
 ///|
 test "X64 verifier rejects duplicate switch cases" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
-    "bad_switch",
-    [I32],
-  )
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder("bad_switch", [
+    I32,
+  ])
   let entry = builder.entry_block()
   let target = builder.create_block([])
   builder.set_terminator(
     entry,
     Switch(W32, [1UL, 1UL]),
     [@vcode.Input::any(builder.parameter(0))],
-    [
-      @vcode.Edge::new(target, []),
-      @vcode.Edge::new(target, []),
-      @vcode.Edge::new(target, []),
-    ],
+    [Edge(target, []), Edge(target, []), Edge(target, [])],
     [],
     @vcode.InstructionMetadata::empty(),
   )
@@ -180,10 +172,7 @@ test "X64 verifier rejects duplicate switch cases" {
 
 ///|
 test "X64 verifier requires typed trap metadata" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
-    "bad_trap",
-    [],
-  )
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder("bad_trap", [])
   builder.set_terminator(
     builder.entry_block(),
     Trap(Unreachable),
@@ -211,7 +200,7 @@ test "X64 verifier requires typed trap metadata" {
 
 ///|
 test "X64 verifier rejects a vector splat with the wrong scalar bank" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_splat",
     [I64],
   )
@@ -247,7 +236,7 @@ test "X64 verifier rejects a vector splat with the wrong scalar bank" {
 
 ///|
 test "X64 verifier rejects an out-of-range vector shuffle lane" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "invalid_vector_shuffle",
     [V128, V128],
   )
@@ -294,7 +283,7 @@ test "X64 verifier rejects an out-of-range vector shuffle lane" {
 
 ///|
 test "X64 verifier rejects floating lanes for vector integer operations" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "invalid_vector_integer_lane",
     [V128],
   )
@@ -337,27 +326,24 @@ test "X64 verifier rejects floating lanes for vector integer operations" {
 fn test_platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
   let clobbers : Array[@vcode.PhysicalReg] = []
   for index in [0, 1, 2, 6, 7, 8, 9, 10, 11] {
-    clobbers.push(@vcode.PhysicalReg::new(index, Int))
+    clobbers.push(PhysicalReg(index, Int))
   }
   for index in 0..<16 {
-    clobbers.push(@vcode.PhysicalReg::new(index, FpVector))
+    clobbers.push(PhysicalReg(index, FpVector))
   }
   clobbers
 }
 
 ///|
 test "X64 verifier rejects a call with missing ABI results" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "missing_call_result",
     [],
   )
   let entry = builder.entry_block()
   builder.append_body(
     entry,
-    PlatformCall(
-      @native.ExternalSymbol::new("runtime.value"),
-      @native.Signature::new([], [I64]),
-    ),
+    PlatformCall(ExternalSymbol("runtime.value"), Signature([], [I64])),
     [],
     [],
     test_platform_call_clobbers(),
@@ -389,17 +375,14 @@ test "X64 verifier rejects a call with missing ABI results" {
 
 ///|
 test "X64 verifier rejects an incomplete call clobber set" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_call_clobbers",
     [],
   )
   let entry = builder.entry_block()
   builder.append_body(
     entry,
-    PlatformCall(
-      @native.ExternalSymbol::new("runtime.effect"),
-      @native.Signature::new([], []),
-    ),
+    PlatformCall(ExternalSymbol("runtime.effect"), Signature([], [])),
     [],
     [],
     [],
@@ -431,7 +414,7 @@ test "X64 verifier rejects an incomplete call clobber set" {
 
 ///|
 test "X64 verifier rejects non-byte vector population count" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_population_count",
     [V128],
   )
@@ -480,7 +463,7 @@ test "X64 verifier rejects malformed widening vector operations" {
   ]
   let errors : Array[@x64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "bad_vector_widening",
       [V128, V128],
     )
@@ -544,7 +527,7 @@ test "X64 verifier rejects malformed widening vector operations" {
 
 ///|
 test "X64 verifier rejects a non-widened vector extension destination" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_extension",
     [V128],
   )
@@ -585,7 +568,7 @@ test "X64 verifier rejects a non-widened vector extension destination" {
 
 ///|
 test "X64 verifier rejects an invalid vector narrowing destination" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_narrowing",
     [V128, V128],
   )
@@ -629,7 +612,7 @@ test "X64 verifier rejects an invalid vector narrowing destination" {
 
 ///|
 test "X64 verifier rejects floating lanes for all-true" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_all_true",
     [V128],
   )
@@ -670,7 +653,7 @@ test "X64 verifier rejects floating lanes for all-true" {
 
 ///|
 test "X64 verifier rejects floating lanes for bitmask" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_bitmask",
     [V128],
   )
@@ -718,7 +701,7 @@ test "X64 verifier rejects integer lanes for vector float operations" {
   ]
   let errors : Array[@x64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "bad_vector_float_lane",
       [V128, V128],
     )
@@ -778,7 +761,7 @@ test "X64 verifier rejects integer lanes for vector float operations" {
 
 ///|
 test "X64 verifier rejects integer lanes for vector float ternary" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "bad_vector_float_ternary_lane",
     [V128, V128, V128],
   )
@@ -829,7 +812,7 @@ test "X64 verifier rejects malformed vector numeric conversions" {
   ]
   let errors : Array[@x64_target.TargetVCodeVerifyError] = []
   for conversion in conversions {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "bad_vector_numeric_conversion",
       [V128],
     )
@@ -885,7 +868,7 @@ test "X64 verifier rejects malformed vector memory operations" {
   ]
   let errors : Array[@x64_target.TargetVCodeVerifyError] = []
   for operation in operations {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "bad_vector_memory",
       [Ptr64, V128],
     )
@@ -961,7 +944,7 @@ test "X64 verifier rejects malformed vector memory operations" {
 
 ///|
 test "X64 verifier requires early-clobber atomic loop results" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "late_atomic_result",
     [Ptr64, I32],
   )
@@ -976,7 +959,7 @@ test "X64 verifier requires early-clobber atomic loop results" {
     [@vcode.Output::any(I32)],
     // Declare the mandatory clobber so this isolates the early-definition
     // requirement instead of tripping the mandatory-clobber check first.
-    [@vcode.PhysicalReg::new(2, Int)],
+    [PhysicalReg(2, Int)],
     @vcode.InstructionMetadata::empty(),
   )
   |> ignore
@@ -1007,7 +990,7 @@ test "X64 verifier requires early-clobber atomic loop results" {
 
 ///|
 test "X64 verifier rejects a safepoint marker without metadata" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "unmarked_safepoint",
     [],
   )
@@ -1054,7 +1037,7 @@ test "X64 verifier rejects a safepoint marker without metadata" {
 /// register allocator would be free to keep a live value in `rcx` across the
 /// rotate. The verifier must reject it rather than let allocation proceed.
 test "X64 verifier rejects a rotate that omits its rcx clobber" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+  let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
     "rotate_without_clobber",
     [I32, I32],
   )
@@ -1099,7 +1082,7 @@ test "X64 verifier rejects a rotate that omits its rcx clobber" {
 ///|
 test "repeated words require nonaliasing early register temporaries" {
   for mode in 0..<6 {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "word_fill_contract",
       [Ptr64],
     )
@@ -1170,7 +1153,7 @@ test "repeated words require nonaliasing early register temporaries" {
 test "X64 comparison branches validate their operand width and edge count" {
   let cases : Array[(@native.ValueType, Int32)] = [(I64, 2), (I32, 1), (I32, 3)]
   for (operand_type, edge_count) in cases {
-    let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new(
+    let builder : @vcode.Builder[@x64_target.X64Inst] = Builder(
       "invalid_comparison_branch",
       [operand_type, operand_type],
     )
@@ -1182,7 +1165,7 @@ test "X64 comparison branches validate their operand width and edge count" {
         @vcode.Input::any(builder.parameter(0)),
         @vcode.Input::any(builder.parameter(1)),
       ],
-      Array::makei(edge_count, _ => @vcode.Edge::new(target, [])),
+      Array::makei(edge_count, _ => Edge(target, [])),
       [],
       @vcode.InstructionMetadata::empty(),
     )

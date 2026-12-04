@@ -172,7 +172,7 @@ struct RuntimeSymbols {
 }
 
 ///|
-pub fn RuntimeSymbols::with_runtime_prefix(prefix : String) -> RuntimeSymbols {
+pub fn RuntimeSymbols::RuntimeSymbols(prefix : String) -> RuntimeSymbols {
   { prefix, }
 }
 

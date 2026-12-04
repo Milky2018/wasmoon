@@ -1148,7 +1148,7 @@ test "memory64 bulk helper uses the reusable runtime ABI" {
 
 ///|
 test "lower rejects missing wasm function" {
-  let mod_ = @types.Module::empty()
+  let mod_ = @types.Module()
   let env = native_test_env()
   try @frontend.translate_function(env, mod_, 0) catch {
     err => inspect(err, content="FunctionIndexOutOfRange(index=0)")

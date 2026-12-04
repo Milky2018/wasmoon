@@ -1,6 +1,6 @@
 ///|
 test "component entry tracks nested activity independently of poison" {
-  let entry = ComponentInstanceEntryState::new()
+  let entry = ComponentInstanceEntryState()
   inspect(entry.may_start_async(), content="true")
   entry.enter()
   entry.enter()
@@ -24,7 +24,7 @@ test "component entry tracks nested activity independently of poison" {
 
 ///|
 test "cancelling a suspended call does not release a different activation" {
-  let entry = ComponentInstanceEntryState::new()
+  let entry = ComponentInstanceEntryState()
   entry.enter()
   let cancelled = Ref(false)
   let suspended = guard_core_outcome(

@@ -56,8 +56,8 @@ pub struct Relocation {
   target : RelocationTarget
   addend : Int64
 }
+pub fn Relocation::Relocation(Int32, RelocationKind, RelocationTarget, addend? : Int64) -> Self
 pub fn Relocation::equal(Self, Self) -> Bool
-pub fn Relocation::new(Int32, RelocationKind, RelocationTarget, addend? : Int64) -> Self
 pub fn Relocation::not_equal(Self, Self) -> Bool
 pub fn Relocation::to_repr(Self) -> @debug.Repr
 
@@ -101,8 +101,8 @@ pub struct SafepointSite {
   source : @native_types.SourceLocation?
   stack_map : @native_types.StackMapMetadata?
 }
+pub fn SafepointSite::SafepointSite(Int32, @native_types.SafepointKind, Array[RootLocation], source? : @native_types.SourceLocation, stack_map? : @native_types.StackMapMetadata) -> Self
 pub fn SafepointSite::equal(Self, Self) -> Bool
-pub fn SafepointSite::new(Int32, @native_types.SafepointKind, Array[RootLocation], source? : @native_types.SourceLocation, stack_map? : @native_types.StackMapMetadata) -> Self
 pub fn SafepointSite::not_equal(Self, Self) -> Bool
 pub fn SafepointSite::to_repr(Self) -> @debug.Repr
 
@@ -112,8 +112,8 @@ pub struct SourceSite {
   length : Int32
   source : @native_types.SourceLocation
 }
+pub fn SourceSite::SourceSite(Int32, @native_types.SourceLocation, length? : Int32) -> Self
 pub fn SourceSite::equal(Self, Self) -> Bool
-pub fn SourceSite::new(Int32, @native_types.SourceLocation, length? : Int32) -> Self
 pub fn SourceSite::not_equal(Self, Self) -> Bool
 pub fn SourceSite::to_repr(Self) -> @debug.Repr
 
@@ -123,8 +123,8 @@ pub struct TrapSite {
   reason : @native_types.TrapReason
   source : @native_types.SourceLocation?
 }
+pub fn TrapSite::TrapSite(Int32, @native_types.TrapReason, source? : @native_types.SourceLocation) -> Self
 pub fn TrapSite::equal(Self, Self) -> Bool
-pub fn TrapSite::new(Int32, @native_types.TrapReason, source? : @native_types.SourceLocation) -> Self
 pub fn TrapSite::not_equal(Self, Self) -> Bool
 pub fn TrapSite::to_repr(Self) -> @debug.Repr
 
@@ -145,8 +145,8 @@ pub struct UnwindDirective {
   offset : Int32
   operation : UnwindOperation
 }
+pub fn UnwindDirective::UnwindDirective(Int32, UnwindOperation) -> Self
 pub fn UnwindDirective::equal(Self, Self) -> Bool
-pub fn UnwindDirective::new(Int32, UnwindOperation) -> Self
 pub fn UnwindDirective::not_equal(Self, Self) -> Bool
 pub fn UnwindDirective::to_repr(Self) -> @debug.Repr
 

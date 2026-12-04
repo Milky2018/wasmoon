@@ -22,7 +22,7 @@ test "x64 scalar fused operations retain product and addend signs" {
         Platform,
         [ty, ty, ty],
         [ty],
-        @x64_target.LoweringContext::new(abi),
+        LoweringContext(abi),
       )
       let builder = @lowering.DirectBuilder::new([ty, ty, ty], session.sink())
       let result = builder.emit_with_metadata(

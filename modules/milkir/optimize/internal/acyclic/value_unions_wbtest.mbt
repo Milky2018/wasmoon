@@ -1,6 +1,6 @@
 ///|
 test "scoped optimizer unions are typed and roll back at dominance boundaries" {
-  let func = @milkir.Function::new_empty("scoped_value_unions")
+  let func = @milkir.Function("scoped_value_unions")
   let root = func.new_value(I32)
   let child = func.new_value(I32)
   let grandchild = func.new_value(I32)
@@ -21,7 +21,7 @@ test "scoped optimizer unions are typed and roll back at dominance boundaries" {
 
 ///|
 test "optimizer candidate scopes commit or tombstone unplaced DFG nodes" {
-  let discarded = @milkir.Function::new_empty("discard_candidate")
+  let discarded = @milkir.Function("discard_candidate")
   let discarded_entry = discarded.new_block0()
   discarded_entry.set_terminator(Return([]))
   let discarded_session = OptimizerSession::new(discarded)
@@ -34,7 +34,7 @@ test "optimizer candidate scopes commit or tombstone unplaced DFG nodes" {
   discarded_session.discard_candidates(discarded_marker)
   inspect(discarded.verify(), content="()")
 
-  let committed = @milkir.Function::new_empty("commit_candidate")
+  let committed = @milkir.Function("commit_candidate")
   committed.add_result(I32)
   let committed_entry = committed.new_block0()
   let committed_session = OptimizerSession::new(committed)
@@ -54,7 +54,7 @@ test "optimizer candidate scopes commit or tombstone unplaced DFG nodes" {
 
 ///|
 test "optimizer candidate scopes reject effectful instructions before staging" {
-  let func = @milkir.Function::new_empty("reject_effectful_candidate")
+  let func = @milkir.Function("reject_effectful_candidate")
   let entry = func.new_block0()
   entry.set_terminator(Return([]))
   let session = OptimizerSession::new(func)
@@ -69,7 +69,7 @@ test "optimizer candidate scopes reject effectful instructions before staging" {
 
 ///|
 test "optimizer candidate extraction rejects equal-cost alternatives" {
-  let func = @milkir.Function::new_empty("reject_equal_cost_candidate")
+  let func = @milkir.Function("reject_equal_cost_candidate")
   let input = func.add_param(I32)
   func.add_result(I32)
   let entry = func.new_block0()

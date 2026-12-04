@@ -515,7 +515,7 @@ priv struct TypeNamespace {
 }
 
 ///|
-fn TypeNamespace::new(context : String) -> TypeNamespace {
+fn TypeNamespace::TypeNamespace(context : String) -> TypeNamespace {
   { names: Map([]), types: Map([]), context, }
 }
 
@@ -619,7 +619,7 @@ fn resolve_interface_in_package(
   pkgs : Map[String, Package],
   iface_type_exports : Map[String, Map[String, Bool]],
 ) -> (Map[String, Bool], Array[IfaceRef]) raise WitError {
-  let scope = TypeNamespace::new("interface `" + iface.name + "`")
+  let scope = TypeNamespace("interface `" + iface.name + "`")
   scope.define_items(iface.items)
   let dependencies : Array[IfaceRef] = []
   for item in iface.items {
@@ -1204,7 +1204,7 @@ fn validate_inline_interface_types(
   pkgs : Map[String, Package],
   pkg_key : String,
 ) -> Unit raise WitError {
-  let scope = TypeNamespace::new("inline interface")
+  let scope = TypeNamespace("inline interface")
   scope.define_items(iface.items)
   for item in iface.items {
     if item is Use(use_) {
@@ -1231,14 +1231,14 @@ fn validate_world_types(
       declarations.push(declaration)
     }
   }
-  let scope = TypeNamespace::new("world `" + world_name + "`")
+  let scope = TypeNamespace("world `" + world_name + "`")
   scope.define_items(declarations)
   for item in declarations {
     if item is Use(use_) {
       scope.import_use(use_, pkg_key, pkgs, iface_type_exports) |> ignore
     }
   }
-  let exports = TypeNamespace::new("exports of world `" + world_name + "`")
+  let exports = TypeNamespace("exports of world `" + world_name + "`")
   for item in items {
     match item {
       ImportFunc(function_) => scope.add_name(function_.name, false)

@@ -31,8 +31,8 @@ priv struct ValueData {
 }
 
 ///|
-fn FunctionOwnerContext::new() -> Ref[FunctionOwnerContext] {
-  Ref({ construction_error: None, deleted_instructions: None, })
+fn FunctionOwnerContext::FunctionOwnerContext() -> FunctionOwnerContext {
+  { construction_error: None, deleted_instructions: None, }
 }
 
 ///|
@@ -130,7 +130,7 @@ pub struct Value {
 }
 
 ///|
-fn Value::new(
+fn Value::Value(
   owner : Ref[FunctionOwnerContext],
   id : Int32,
   ty : Type,
@@ -230,7 +230,7 @@ pub struct ContextField {
 }
 
 ///|
-pub fn ContextField::new(
+pub fn ContextField::ContextField(
   dialect : String,
   key : Int32,
   parameters : FixedArray[Int32],
@@ -319,7 +319,7 @@ pub struct GlobalValue {
 }
 
 ///|
-fn GlobalValue::new(
+fn GlobalValue::GlobalValue(
   owner : Ref[FunctionOwnerContext],
   id : Int32,
 ) -> GlobalValue {
@@ -782,7 +782,7 @@ fn opcode_identity_equal(lhs : Opcode, rhs : Opcode) -> Bool {
 }
 
 ///|
-fn Inst::new_with_id(
+fn Inst::Inst(
   owner : Ref[FunctionOwnerContext],
   id : InstId,
   opcode : Opcode,
@@ -1304,9 +1304,9 @@ pub impl Debug for Function with fn to_repr(self) {
 }
 
 ///|
-pub fn Function::new_empty(name : String) -> Function {
+pub fn Function::Function(name : String) -> Function {
   {
-    owner: FunctionOwnerContext::new(),
+    owner: Ref(FunctionOwnerContext()),
     name,
     params: [],
     results: [],
@@ -1329,7 +1329,7 @@ pub fn Function::with_signature(
   name : String,
   signature : Signature,
 ) -> Function {
-  let func = Function::new_empty(name)
+  let func = Function(name)
   for ty in signature.params {
     func.add_param(ty) |> ignore
   }
@@ -1361,7 +1361,7 @@ pub fn Function::new_value(self : Function, ty : Type) -> Value {
   let id = self.next_value_id
   self.next_value_id = self.next_value_id + 1
   self.values.push({ ty, definition: None, })
-  Value::new(self.owner, id, ty)
+  Value(self.owner, id, ty)
 }
 
 ///|
@@ -1508,15 +1508,9 @@ pub fn Function::new_inst(
   if reject_foreign_values(self.owner, args) ||
     reject_foreign_values(self.owner, results) ||
     reject_foreign_opcode_entities(self.owner, opcode) {
-    return Inst::new_with_id(self.owner, self.next_inst_id, opcode, [], [])
+    return Inst(self.owner, self.next_inst_id, opcode, [], [])
   }
-  let inst = Inst::new_with_id(
-    self.owner,
-    self.next_inst_id,
-    opcode,
-    args,
-    results,
-  )
+  let inst = Inst(self.owner, self.next_inst_id, opcode, args, results)
   self.next_inst_id = self.next_inst_id + 1
   self.instructions.push(inst)
   for result_index, result in results {
@@ -1656,7 +1650,10 @@ pub fn Function::declare_global_value(
       return entry.0
     }
   }
-  let global_value = GlobalValue::new(self.owner, self.next_global_value_id)
+  let global_value = GlobalValue::GlobalValue(
+    self.owner,
+    self.next_global_value_id,
+  )
   self.next_global_value_id = self.next_global_value_id + 1
   self.global_values.push((global_value, data))
   global_value

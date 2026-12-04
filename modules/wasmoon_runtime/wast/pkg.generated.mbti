@@ -43,12 +43,12 @@ pub fn CoreWastContext::close(Self) -> Unit
 pub fn CoreWastContext::new(stack_switching? : Bool) -> Self raise @runtime.RuntimeError
 
 type WastModules
+pub fn WastModules::WastModules(Map[String, @runtime.ModuleInstance]) -> Self
 pub fn WastModules::build_imports(Self, @runtime.Store) -> @runtime.Imports
 pub fn WastModules::clear(Self) -> Unit
 pub fn WastModules::definition(Self, String?) -> @types.Module?
 pub fn WastModules::inherit_definitions(Self, Self) -> Unit
 pub fn WastModules::instance(Self, String?) -> @runtime.ModuleInstance?
-pub fn WastModules::new(Map[String, @runtime.ModuleInstance]) -> Self
 pub fn WastModules::publish(Self, @runtime.ModuleInstance, String?) -> Unit
 pub fn WastModules::register(Self, String, @runtime.ModuleInstance) -> Unit
 

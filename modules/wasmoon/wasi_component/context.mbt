@@ -266,7 +266,7 @@ pub fn WasiComponentCtxBuilder::build(
   }
   resources.set(
     stdin_rep,
-    new_resource_entry(
+    WasiHostResourceEntry(
       InputStream({
         bytes: Ref(self.stdin),
         offset: Ref(0),
@@ -277,10 +277,13 @@ pub fn WasiComponentCtxBuilder::build(
       }),
     ),
   )
-  resources.set(network_rep, new_resource_entry(Network(self.network_policy)))
+  resources.set(
+    network_rep,
+    WasiHostResourceEntry(Network(self.network_policy)),
+  )
   resources.set(
     stdout_rep,
-    new_resource_entry(
+    WasiHostResourceEntry(
       OutputStream({
         write: self.stdout,
         native_fd: stdout_fd,
@@ -296,7 +299,7 @@ pub fn WasiComponentCtxBuilder::build(
   )
   resources.set(
     stderr_rep,
-    new_resource_entry(
+    WasiHostResourceEntry(
       OutputStream({
         write: self.stderr,
         native_fd: stderr_fd,
@@ -602,7 +605,9 @@ priv struct WasiHostResourceEntry {
 }
 
 ///|
-fn new_resource_entry(resource : WasiHostResource) -> WasiHostResourceEntry {
+fn WasiHostResourceEntry::WasiHostResourceEntry(
+  resource : WasiHostResource,
+) -> WasiHostResourceEntry {
   { resource, references: Ref(1), }
 }
 
@@ -613,7 +618,7 @@ fn WasiComponentCtx::insert_resource(
 ) -> Int32 {
   let rep = self.next_resource_rep.val
   self.next_resource_rep.val = rep + 1
-  self.resources.set(rep, new_resource_entry(resource))
+  self.resources.set(rep, WasiHostResourceEntry(resource))
   rep
 }
 

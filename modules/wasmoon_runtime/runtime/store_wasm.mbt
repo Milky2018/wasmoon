@@ -67,8 +67,8 @@ pub fn Store::Store(
   let closed = Ref(false)
   let tags : Array[@types.FuncType] = []
   let managed_heap = MarkSweepHeap(resource_budget~)
-  let funcref_registry = StoreFuncrefRegistry::new()
-  let references = StoreReferences::new(
+  let funcref_registry = StoreFuncrefRegistry()
+  let references = StoreReferences(
     resource_budget,
     closed,
     tags,
@@ -102,7 +102,7 @@ pub fn Store::Store(
     wasi_mem_addr: None,
     wasi_ctx_handle: 0,
     funcref_registry,
-    native_types: StoreTypeRegistry::new(),
+    native_types: StoreTypeRegistry(),
     suspended_executions: Map([]),
     next_suspended_execution_id: 0L,
     guest_continuations: Map([]),

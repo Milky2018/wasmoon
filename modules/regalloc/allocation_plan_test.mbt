@@ -302,7 +302,7 @@ test "backtracking reuses a register across early use and late def" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+      MachineEnv([int_reg(0)], [int_reg(1)]),
     ),
     content=(
       #|{
@@ -335,7 +335,7 @@ test "home assignments remain valid around a tied instruction" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+    MachineEnv([int_reg(0)], [int_reg(1)]),
   )
   for (instruction, operand) in [(0, 0), (1, 0), (1, 1), (2, 0)] {
     debug_inspect(
@@ -366,7 +366,7 @@ test "backtracking reuses spill slots for disjoint values" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1), int_reg(2)]),
+      MachineEnv([int_reg(0)], [int_reg(1), int_reg(2)]),
     ),
     content=(
       #|{
@@ -430,7 +430,7 @@ test "backtracking keeps spill homes distinct across CFG blocks" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1), int_reg(2)]),
+      MachineEnv([int_reg(0)], [int_reg(1), int_reg(2)]),
     ),
     content=(
       #|{
@@ -484,10 +484,7 @@ test "backtracking keeps the dense live range resident" {
       ],
     ],
   }
-  let environment = @regalloc.MachineEnv::new([int_reg(0)], [
-    int_reg(1),
-    int_reg(2),
-  ])
+  let environment = @regalloc.MachineEnv([int_reg(0)], [int_reg(1), int_reg(2)])
   inspect(
     @regalloc.allocate_function(function, environment),
     content=(
@@ -533,7 +530,7 @@ test "backtracking splits a live range around a clobbered CFG fragment" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+      MachineEnv([int_reg(0)], [int_reg(1)]),
     ),
     content=(
       #|{
@@ -580,7 +577,7 @@ test "backtracking spills a value defined before a same-block clobber" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+    MachineEnv([int_reg(0)], [int_reg(1)]),
   )
   debug_inspect(
     (plan.value_location(0), plan.edits()),
@@ -627,7 +624,7 @@ test "safepoint metadata keeps a live root at its value home" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+    MachineEnv([int_reg(0)], [int_reg(1)]),
   )
   debug_inspect(
     (plan.value_location(0), plan.operand_location(1, 0), plan.edits()),
@@ -669,7 +666,7 @@ test "safepoint metadata may use an unclobbered register home" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [int_reg(2)]),
+    MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
   )
   debug_inspect(
     (plan.value_location(0), plan.operand_location(1, 0), plan.edits()),
@@ -726,7 +723,7 @@ test "backtracking parks cold live-through values outside hot loops" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [int_reg(2)]),
+      MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
     ),
     content=(
       #|{
@@ -779,7 +776,7 @@ test "backtracking shares a spill home across a loop-carried SSA bundle" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([], [int_reg(0), int_reg(1)]),
+      MachineEnv([], [int_reg(0), int_reg(1)]),
     ),
     content=(
       #|{
@@ -828,7 +825,7 @@ test "backtracking reloads a resident segment only once" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+    MachineEnv([int_reg(0)], [int_reg(1)]),
   )
   debug_inspect(
     plan.edits(),
@@ -877,10 +874,7 @@ test "backtracking coalesces conflict-free edges and preserves loop transfers" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new(
-        [int_reg(0), int_reg(1), int_reg(2), int_reg(3)],
-        [int_reg(4)],
-      ),
+      MachineEnv([int_reg(0), int_reg(1), int_reg(2), int_reg(3)], [int_reg(4)]),
     ),
     content=(
       #|{
@@ -937,7 +931,7 @@ test "backtracking coalesces the conflict-free side of a critical-edge parameter
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [int_reg(2)]),
+      MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
     ),
     content=(
       #|{
@@ -970,9 +964,7 @@ test "soft register preference chooses a legal home without an edit" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0), int_reg(1), int_reg(2)], [
-        int_reg(3),
-      ]),
+      MachineEnv([int_reg(0), int_reg(1), int_reg(2)], [int_reg(3)]),
     ),
     content=(
       #|{
@@ -1001,7 +993,7 @@ test "non-allocatable register preference is rejected structurally" {
   try
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+      MachineEnv([int_reg(0)], [int_reg(1)]),
     )
   catch {
     error =>
@@ -1032,7 +1024,7 @@ test "backtracking honors a fixed-register operand" {
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [int_reg(2)]),
+      MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
     ),
     content=(
       #|{
@@ -1069,7 +1061,7 @@ test "backtracking preserves tied and fixed operands across a clobber" {
   }
   let plan = @regalloc.allocate_function(
     function,
-    @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [int_reg(2)]),
+    MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
   )
   debug_inspect(
     (
@@ -1097,10 +1089,7 @@ test "backtracking applies AnyReg to a sparse tied group" {
       ],
     ],
   }
-  let plan = @regalloc.allocate_function(
-    function,
-    @regalloc.MachineEnv::new([], [int_reg(0)]),
-  )
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
   debug_inspect(
     (plan.operand_location(0, 0), plan.operand_location(0, 1)),
     content=(
@@ -1131,7 +1120,7 @@ test "backtracking borrows an allocatable register when spill temporaries are ex
   inspect(
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1), int_reg(2)]),
+      MachineEnv([int_reg(0)], [int_reg(1), int_reg(2)]),
     ),
     content=(
       #|{
@@ -1206,9 +1195,8 @@ test "backtracking keeps edit-only scratch registers out of instruction operands
       ],
     ],
   }
-  let environment = @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [
-    int_reg(2),
-  ]).with_operand_scratch_regs([])
+  let environment = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]).with_operand_scratch_regs([],
+  )
   inspect(
     @regalloc.allocate_function(function, environment),
     content=(
@@ -1283,11 +1271,7 @@ test "a failed allocation still ends the observer's phase sequence" {
   }
   let mut raised = false
   try
-    @regalloc.allocate_function(
-      function,
-      @regalloc.MachineEnv::new([int_reg(0)], []),
-      config~,
-    )
+    @regalloc.allocate_function(function, MachineEnv([int_reg(0)], []), config~)
     |> ignore
   catch {
     _ => raised = true
@@ -1332,7 +1316,7 @@ test "an input-validation rejection closes its attributed phase" {
   try
     @regalloc.allocate_function(
       function,
-      @regalloc.MachineEnv::new([int_reg(0)], [int_reg(1)]),
+      MachineEnv([int_reg(0)], [int_reg(1)]),
       config~,
     )
     |> ignore
@@ -1345,9 +1329,7 @@ test "an input-validation rejection closes its attributed phase" {
 
 ///|
 test "allocation session resets scratch between serial functions" {
-  let environment = @regalloc.MachineEnv::new([int_reg(0), int_reg(1)], [
-    int_reg(2),
-  ])
+  let environment = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)])
   let larger : TestFunction = {
     value_count: 3,
     instructions: [
@@ -1370,7 +1352,7 @@ test "allocation session resets scratch between serial functions" {
   }
   let expected_larger = @regalloc.allocate_function(larger, environment).to_string()
   let expected_smaller = @regalloc.allocate_function(smaller, environment).to_string()
-  let session = @regalloc.AllocationSession::new()
+  let session = @regalloc.AllocationSession()
   inspect(
     session.allocate_function(larger, environment).to_string() ==
     expected_larger,

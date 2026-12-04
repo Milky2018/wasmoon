@@ -220,7 +220,7 @@ fn wasm_value_type(ty : @types.ValueType) -> @native.ValueType {
 pub fn wasm_function_signature(
   function_type : @types.FuncType,
 ) -> @native.Signature {
-  @native.Signature::new(
+  Signature(
     function_type.params[:].map(wasm_value_type),
     function_type.results[:].map(wasm_value_type),
   )
@@ -242,7 +242,7 @@ pub fn wasm_import_identity(
     function_index,
     module_name,
     function_name,
-    symbol: @native.ExternalSymbol::new(wasm_function_symbol(function_index)),
+    symbol: ExternalSymbol(wasm_function_symbol(function_index)),
     signature: wasm_function_signature(function_type),
   }
 }
@@ -257,7 +257,7 @@ fn artifact_function_from_code_object(
   {
     identity: {
       function_index,
-      symbol: @native.CodeSymbol::new(wasm_function_symbol(function_index)),
+      symbol: CodeSymbol(wasm_function_symbol(function_index)),
       signature,
     },
     entry_offset: 0,
@@ -280,7 +280,7 @@ struct NativeCompiler {
 }
 
 ///|
-pub fn NativeCompiler::new(
+pub fn NativeCompiler::NativeCompiler(
   target : NativeTarget,
   context_shape~ : ContextShape = Legacy,
 ) -> NativeCompiler {
@@ -326,7 +326,7 @@ pub fn compile_wasm_body_artifact_function(
   signature~ : @native.Signature,
   context_shape~ : ContextShape = Legacy,
 ) -> @artifact.FunctionCode raise JitPipelineError {
-  NativeCompiler::new(target, context_shape~).compile_wasm_body_artifact_function(
+  NativeCompiler(target, context_shape~).compile_wasm_body_artifact_function(
     function,
     validation_context,
     function_index~,

@@ -4,7 +4,7 @@ test "trusted core lowering skips redundant input validation" {
   function_builder.return_([])
   let function = function_builder.finalize()
   let next_value = Ref(0)
-  let sink = @lowering.TargetSink::new(
+  let sink = @lowering.TargetSink(
     fn() { [] },
     fn() { 0 },
     fn(types) {

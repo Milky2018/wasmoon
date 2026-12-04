@@ -354,7 +354,7 @@ fn lower_vector_memory_instruction(
     LoadExtend(lane, signedness) =>
       (
         VectorLoad(
-          @lowering.VectorLoadSpec::new(
+          VectorLoadSpec(
             Extend(widened_lane(lane), lower_signedness(signedness)),
             0UL,
             Little,
@@ -367,12 +367,7 @@ fn lower_vector_memory_instruction(
     LoadSplat(lane) =>
       (
         VectorLoad(
-          @lowering.VectorLoadSpec::new(
-            Splat(lower_integer_lane(lane)),
-            0UL,
-            Little,
-            None,
-          ),
+          VectorLoadSpec(Splat(lower_integer_lane(lane)), 0UL, Little, None),
         ),
         [address],
         [V128],
@@ -380,7 +375,7 @@ fn lower_vector_memory_instruction(
     LoadZero(lane) =>
       (
         VectorLoad(
-          @lowering.VectorLoadSpec::new(
+          VectorLoadSpec(
             Zero(if lane is I32 { W32 } else { W64 }),
             0UL,
             Little,
@@ -393,7 +388,7 @@ fn lower_vector_memory_instruction(
     LoadLane(lane, index) =>
       (
         VectorLoad(
-          @lowering.VectorLoadSpec::new(
+          VectorLoadSpec(
             Lane(lower_integer_lane(lane), index),
             0UL,
             Little,
@@ -409,7 +404,7 @@ fn lower_vector_memory_instruction(
     StoreLane(lane, index) =>
       (
         VectorStoreLane(
-          @lowering.VectorStoreLaneSpec::new(
+          VectorStoreLaneSpec(
             lower_integer_lane(lane),
             index,
             0UL,

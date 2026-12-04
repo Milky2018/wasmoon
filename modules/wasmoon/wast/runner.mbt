@@ -91,7 +91,7 @@ pub fn WastContext::WastContext(
     closed: false,
     compiled_modules: [],
     store,
-    modules: @core_wast.WastModules::new(registered_modules),
+    modules: WastModules(registered_modules),
     overridden_builtin_modules: HashSet([]),
     jit_modules: Map([]),
     current_jit: None,

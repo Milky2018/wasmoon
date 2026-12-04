@@ -1,7 +1,7 @@
 ///|
 fn make_host_fail_module() -> @types.Module {
   {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([], [I32])],
     type_rec_groups: [0],
     imports: [{ mod_name: "env", name: "fail", desc: Func(0), }],
@@ -122,7 +122,7 @@ test "call_exported_func_with_options: cancel before invocation" {
 ///|
 test "call_exported_func_with_options: cancel at loop safepoint" {
   let mod : @types.Module = {
-    ..@types.Module::empty(),
+    ..Module(),
     types: [@types.SubType::func([], [I32])],
     type_rec_groups: [0],
     funcs: [0],

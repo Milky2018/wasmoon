@@ -16,11 +16,11 @@ pub fn unlimited() -> Quota
 
 // Types and methods
 pub type CleanupOwner
+pub fn CleanupOwner::CleanupOwner(() -> Unit) -> Self
 pub fn CleanupOwner::close(Self) -> Unit
-pub fn CleanupOwner::new(() -> Unit) -> Self
 
 pub type Quota
-pub fn Quota::new(Int64) -> Self
+pub fn Quota::Quota(Int64) -> Self
 pub fn Quota::to_repr(Self) -> @debug.Repr
 pub fn Quota::used(Self) -> Int64
 pub impl @debug.Debug for Quota

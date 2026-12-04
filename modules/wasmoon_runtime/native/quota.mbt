@@ -3,7 +3,7 @@
 pub type Quota
 
 ///|
-pub extern "c" fn Quota::new(limit : Int64) -> Quota = "wasmoon_quota_new"
+pub extern "c" fn Quota::Quota(limit : Int64) -> Quota = "wasmoon_quota_new"
 
 ///|
 #borrow(self)

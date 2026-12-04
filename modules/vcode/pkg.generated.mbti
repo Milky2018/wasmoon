@@ -306,6 +306,7 @@ pub fn Allocation::summary(Self) -> String
 pub fn Allocation::value_location(Self, Value) -> Location?
 
 type AllocationBuilder[Inst]
+pub fn[Inst] AllocationBuilder::AllocationBuilder(Function[Inst]) -> Self[Inst]
 pub fn[Inst] AllocationBuilder::add_edge_transfer(Self[Inst], Int32, Int32, Int32, @allocation_types.AllocationLocation, @allocation_types.AllocationLocation) -> Bool
 pub fn[Inst] AllocationBuilder::add_function_safepoint_roots(Self[Inst]) -> Bool
 pub fn[Inst] AllocationBuilder::add_safepoint_root(Self[Inst], Int32, Int32) -> Bool
@@ -316,7 +317,6 @@ pub fn[Inst] AllocationBuilder::create_stack_slot(Self[Inst], Int32, Int32, Int3
 pub fn[Inst] AllocationBuilder::finish(Self[Inst]) -> Allocation
 pub fn[Inst] AllocationBuilder::finish_selected(Self[Inst]) -> Allocation?
 pub fn[Inst] AllocationBuilder::for_selected_function(Function[Inst]) -> Self[Inst]
-pub fn[Inst] AllocationBuilder::new(Function[Inst]) -> Self[Inst]
 pub fn[Inst] AllocationBuilder::value_location(Self[Inst], Int32) -> @allocation_types.AllocationLocation?
 
 #derive(Eq, @debug.Debug)
@@ -342,12 +342,12 @@ pub impl Show for Block
 pub impl @debug.Debug for Block
 
 type Builder[Inst]
+pub fn[Inst] Builder::Builder(String, Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] Builder::append_body(Self[Inst], Block, Inst, Array[Input], Array[Output], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] Builder::block_parameter(Self[Inst], Block, Int32) -> Value raise VCodeBuildError
 pub fn[Inst] Builder::create_block(Self[Inst], Array[@native_types.ValueType]) -> Block
 pub fn[Inst] Builder::entry_block(Self[Inst]) -> Block
 pub fn[Inst] Builder::finish(Self[Inst]) -> Function[Inst]
-pub fn[Inst] Builder::new(String, Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] Builder::new_with_protocol(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] Builder::new_with_results(String, Array[@native_types.ValueType], Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] Builder::parameter(Self[Inst], Int32) -> Value raise VCodeBuildError
@@ -385,6 +385,7 @@ pub fn CallTransfer::to_register(@native_types.ValueType, Location, @allocation_
 pub fn CallTransfer::to_stack(@native_types.ValueType, Location, Int32) -> Self
 
 type CheckedBuilder[Inst]
+pub fn[Inst] CheckedBuilder::CheckedBuilder(String, Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] CheckedBuilder::append_body(Self[Inst], Block, Inst, Array[Input], Array[Output], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_body_unconstrained(Self[Inst], Block, Inst, Array[Value], Array[@native_types.ValueType], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_float_to_int_checks(Self[Inst], Block, Value, @native_types.FloatType, @native_types.IntegerType, @native_types.Signedness, DirectOperationSource, (@native_types.ValueType, UInt64) -> Inst, (@native_types.ValueType) -> Inst, (@native_types.ValueType, Bool) -> Inst, (@native_types.ValueType) -> Inst) -> Unit raise VCodeBuildError
@@ -394,7 +395,6 @@ pub fn[Inst] CheckedBuilder::entry_block(Self[Inst]) -> Block
 pub fn[Inst] CheckedBuilder::finish(Self[Inst]) -> Function[Inst] raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::materialize_abi_words(Self[Inst], Block, Array[Value], Array[@native_types.ValueType], (@native_types.ValueType) -> Inst, operand_start? : Int32) -> Array[Value] raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::materialize_atomic_address(Self[Inst], Block, @native_lowering.Operation, Array[Value], (UInt64) -> Inst, Inst) -> Array[Value] raise VCodeBuildError
-pub fn[Inst] CheckedBuilder::new(String, Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] CheckedBuilder::new_with_protocol(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] CheckedBuilder::new_with_results(String, Array[@native_types.ValueType], Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] CheckedBuilder::parameter(Self[Inst], Int32) -> Value raise VCodeBuildError
@@ -402,8 +402,8 @@ pub fn[Inst] CheckedBuilder::set_terminator(Self[Inst], Block, Inst, Array[Input
 pub fn[Inst] CheckedBuilder::value_type(Self[Inst], Value) -> @native_types.ValueType?
 
 type CodeSites
+pub fn CodeSites::CodeSites() -> Self
 pub fn CodeSites::build(Self, @code_object.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
-pub fn CodeSites::new() -> Self
 pub fn[Inst] CodeSites::record(Self, Function[Inst], Allocation, FrameLayout, Instruction, InstructionAnnotations, Int32, Int32) -> Unit
 
 pub struct ConditionalEdgeLayout {
@@ -425,6 +425,7 @@ pub struct DirectLoweringState[Inst, Failure] {
   on_event : (TargetCompileEvent) -> Unit
   // private fields
 }
+pub fn[Inst, Failure] DirectLoweringState::DirectLoweringState(CheckedBuilder[Inst], LoweringContext, @native_types.CallProtocol, @native_types.Signature, Array[Value], Value?, (TargetCompileEvent) -> Unit) -> Self[Inst, Failure]
 pub fn[Inst, Failure] DirectLoweringState::alias_word_bitcast(Self[Inst, Failure], Array[Int32], Array[@native_types.ValueType], @native_types.ValueType, @native_types.ValueType) -> Int32?
 pub fn[Inst, Failure] DirectLoweringState::block(Self[Inst, Failure], Int32) -> Block
 pub fn[Inst, Failure] DirectLoweringState::constructed_function(Self[Inst, Failure]) -> Function[Inst]?
@@ -437,7 +438,6 @@ pub fn[Inst, Failure] DirectLoweringState::first_error(Self[Inst, Failure]) -> F
 pub fn[Inst, Failure] DirectLoweringState::instruction_index(Self[Inst, Failure]) -> Int32
 pub fn[Inst, Failure] DirectLoweringState::instruction_operands(Self[Inst, Failure], Array[Int32], Array[Int32]) -> (Array[Value], Array[@native_types.ValueType], Array[Value])
 pub fn[Inst, Failure] DirectLoweringState::materialize_return_values(Self[Inst, Failure], Block, Array[Value], (Array[@native_types.ValueType]) -> Array[@allocation_types.PhysicalReg], (@native_types.ValueType, @allocation_types.PhysicalReg) -> Inst, (@native_types.ValueType, Int32) -> Inst) -> Unit raise CallMaterializationError
-pub fn[Inst, Failure] DirectLoweringState::new(CheckedBuilder[Inst], LoweringContext, @native_types.CallProtocol, @native_types.Signature, Array[Value], Value?, (TargetCompileEvent) -> Unit) -> Self[Inst, Failure]
 pub fn[Inst, Failure] DirectLoweringState::record_error(Self[Inst, Failure], Failure) -> Unit
 pub fn[Inst, Failure] DirectLoweringState::record_results(Self[Inst, Failure], Array[Value], Array[@native_types.ValueType]) -> Array[Int32]
 pub fn[Inst, Failure] DirectLoweringState::stack_object(Self[Inst, Failure], Int32) -> (Int32, Int32)
@@ -450,15 +450,15 @@ pub fn[Inst, Failure] DirectLoweringState::terminator_metadata(Self[Inst, Failur
 pub fn[Inst, Failure] DirectLoweringState::value_type(Self[Inst, Failure], Int32) -> @native_types.ValueType
 
 type DirectOperationSource
+pub fn DirectOperationSource::DirectOperationSource(@native_types.SourceLocation?, @native_types.StackMapMetadata?, Array[Value], @native_types.OperationSemantics) -> Self
 pub fn DirectOperationSource::metadata(Self, trap? : @native_types.TrapReason) -> InstructionMetadata
-pub fn DirectOperationSource::new(@native_types.SourceLocation?, @native_types.StackMapMetadata?, Array[Value], @native_types.OperationSemantics) -> Self
 pub fn DirectOperationSource::selected_metadata(Self, @native_lowering.Operation) -> InstructionMetadata
 
 pub struct Edge {
   target : Block
   arguments : Array[Value]
 }
-pub fn Edge::new(Block, Array[Value]) -> Self
+pub fn Edge::Edge(Block, Array[Value]) -> Self
 
 pub struct Edit {
   point : ProgramPoint?
@@ -492,9 +492,9 @@ pub fn FloatTrapCondition::not_equal(Self, Self) -> Bool
 pub fn FloatTrapCondition::to_repr(Self) -> @debug.Repr
 
 type FrameLayout
+pub fn[Inst] FrameLayout::FrameLayout(Function[Inst], Allocation, Int32, Int32) -> Self
 pub fn FrameLayout::alignment(Self) -> Int32
 pub fn FrameLayout::frame_size(Self) -> Int32
-pub fn[Inst] FrameLayout::new(Function[Inst], Allocation, Int32, Int32) -> Self
 pub fn FrameLayout::place_slot(Self, StackSlot, Int32) -> Bool
 pub fn FrameLayout::slot_offset(Self, StackSlot) -> Int32?
 
@@ -622,8 +622,8 @@ pub struct InstructionMetadata {
   symbol : SymbolReference?
   stack_map : @native_types.StackMapMetadata?
 }
+pub fn InstructionMetadata::InstructionMetadata(source? : @native_types.SourceLocation, trap? : @native_types.TrapReason, safepoint? : @native_types.SafepointKind, live_gc_roots? : Array[Value], symbol? : SymbolReference, stack_map? : @native_types.StackMapMetadata) -> Self
 pub fn InstructionMetadata::empty() -> Self
-pub fn InstructionMetadata::new(source? : @native_types.SourceLocation, trap? : @native_types.TrapReason, safepoint? : @native_types.SafepointKind, live_gc_roots? : Array[Value], symbol? : SymbolReference, stack_map? : @native_types.StackMapMetadata) -> Self
 pub fn InstructionMetadata::safepoint(Array[Value]) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -679,8 +679,8 @@ pub struct LoweringContext {
   internal_abi : InternalAbi
   // private fields
 }
+pub fn LoweringContext::LoweringContext(InternalAbi) -> Self
 pub fn LoweringContext::environment_field_offsets(Self, @native_types.EnvironmentField) -> Array[Int32]?
-pub fn LoweringContext::new(InternalAbi) -> Self
 pub fn LoweringContext::with_environment_field_resolver(Self, (@native_types.EnvironmentField) -> Array[Int32]?) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -726,8 +726,8 @@ pub struct ParallelMove {
   from : Location
   to : Location
 }
+pub fn ParallelMove::ParallelMove(@native_types.ValueType, Location, Location) -> Self
 pub fn ParallelMove::equal(Self, Self) -> Bool
-pub fn ParallelMove::new(@native_types.ValueType, Location, Location) -> Self
 pub fn ParallelMove::not_equal(Self, Self) -> Bool
 pub fn ParallelMove::to_repr(Self) -> @debug.Repr
 
@@ -787,7 +787,7 @@ pub struct ResolvedMovePlan {
   steps : Array[ResolvedMoveStep]
   requires_emergency : Bool
 }
-pub fn ResolvedMovePlan::empty() -> Self
+pub fn ResolvedMovePlan::ResolvedMovePlan() -> Self
 pub fn ResolvedMovePlan::equal(Self, Self) -> Bool
 pub fn ResolvedMovePlan::not_equal(Self, Self) -> Bool
 pub fn ResolvedMovePlan::to_repr(Self) -> @debug.Repr
@@ -819,9 +819,9 @@ pub struct SizedStackObject {
   size : Int32
   alignment : Int32
 }
+pub fn SizedStackObject::SizedStackObject(Int32, Int32, Int32) -> Self
 pub fn SizedStackObject::equal(Self, Self) -> Bool
 pub fn SizedStackObject::is_valid(Self) -> Bool
-pub fn SizedStackObject::new(Int32, Int32, Int32) -> Self
 pub fn SizedStackObject::not_equal(Self, Self) -> Bool
 pub fn SizedStackObject::to_repr(Self) -> @debug.Repr
 
@@ -893,6 +893,7 @@ pub fn TargetCompileEvent::not_equal(Self, Self) -> Bool
 pub fn TargetCompileEvent::to_repr(Self) -> @debug.Repr
 
 type TargetInstructionVerifier[Inst]
+pub fn[Inst] TargetInstructionVerifier::TargetInstructionVerifier(Function[Inst], Instruction) -> Self[Inst]
 pub fn[Inst] TargetInstructionVerifier::atomic_compare_exchange(Self[Inst], @native_types.AccessWidth, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::atomic_early_def(Self[Inst], String) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::atomic_load(Self[Inst], @native_types.AccessWidth, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError
@@ -913,7 +914,6 @@ pub fn[Inst] TargetInstructionVerifier::internal_call(Self[Inst], @native_types.
 pub fn[Inst] TargetInstructionVerifier::load_constant(Self[Inst], @native_types.ValueType, UInt64) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::load_float_constant(Self[Inst], @native_types.ValueType, UInt64) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::load_null(Self[Inst], @native_types.ValueType) -> Unit raise TargetVCodeVerifyError
-pub fn[Inst] TargetInstructionVerifier::new(Function[Inst], Instruction) -> Self[Inst]
 pub fn[Inst] TargetInstructionVerifier::outgoing_area_result(Self[Inst], @native_types.ValueType, Int32) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::outgoing_reg(Self[Inst], @native_types.ValueType, @allocation_types.PhysicalReg) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::platform_call(Self[Inst], @native_types.Signature, (Array[@native_types.ValueType]) -> CallLayout, (@allocation_types.PhysicalReg) -> Bool, () -> Array[@allocation_types.PhysicalReg]) -> Unit raise TargetVCodeVerifyError

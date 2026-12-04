@@ -1,6 +1,6 @@
 ///|
 test "GVN excludes instructions with multiple results" {
-  let func = @milkir.Function::new_empty("multi_result")
+  let func = @milkir.Function("multi_result")
   let inst = func.new_inst(Scalar(IntConst(1L)), [], [
     func.new_value(I64),
     func.new_value(I64),

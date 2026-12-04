@@ -179,7 +179,7 @@ fn heap_load(
   }
   context.emit(
     Load(
-      @lowering.LoadSpec::new(
+      LoadSpec(
         if type_ == I32 {
           W32
         } else {
@@ -207,7 +207,7 @@ fn heap_store(
 ) -> Unit {
   context.emit(
     Store(
-      @lowering.StoreSpec::new(
+      StoreSpec(
         if type_ == I32 {
           W32
         } else {

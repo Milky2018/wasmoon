@@ -185,7 +185,7 @@ fn[Inst] verify_allocation_state(
   let worklist : Array[Int32] = []
   for block_id in 0..<function.block_count() {
     if block_id == 0 || predecessors[block_id].is_empty() {
-      let state = AllocationState::new()
+      let state = AllocationState::AllocationContents()
       if block_id == 0 {
         for parameter in function.parameters {
           state.set(
@@ -240,7 +240,7 @@ fn[Inst] verify_allocation_state(
       break
     }
     let block = function.block_at(next_unreachable_root).unwrap()
-    let state = AllocationState::new()
+    let state = AllocationState::AllocationContents()
     initialize_allocation_block_parameters(state, function, allocation, block)
     incoming[next_unreachable_root] = Some(state)
     worklist.push(next_unreachable_root)

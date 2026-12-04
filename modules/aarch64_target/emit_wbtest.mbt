@@ -1,10 +1,10 @@
 ///|
 test "AArch64 stack access encodings preserve width and scaled offset" {
-  let buffer = CodeBuffer::new()
-  emit_stack_access(buffer, false, I64, @vcode.PhysicalReg::new(19, Int), 16)
-  emit_stack_access(buffer, true, I64, @vcode.PhysicalReg::new(20, Int), 16)
-  emit_stack_access(buffer, false, I32, @vcode.PhysicalReg::new(0, Int), 12)
-  emit_stack_access(buffer, true, I32, @vcode.PhysicalReg::new(1, Int), 12)
+  let buffer = CodeBuffer()
+  emit_stack_access(buffer, false, I64, PhysicalReg(19, Int), 16)
+  emit_stack_access(buffer, true, I64, PhysicalReg(20, Int), 16)
+  emit_stack_access(buffer, false, I32, PhysicalReg(0, Int), 12)
+  emit_stack_access(buffer, true, I32, PhysicalReg(1, Int), 12)
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
     content="f30b00f9f40b40f9e00f00b9e10f40b9",
@@ -13,13 +13,13 @@ test "AArch64 stack access encodings preserve width and scaled offset" {
 
 ///|
 test "AArch64 Spectre guard emits conditional select followed by CSDB" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_spectre_guard(
     buffer,
-    @vcode.PhysicalReg::new(0, Int),
-    @vcode.PhysicalReg::new(1, Int),
-    @vcode.PhysicalReg::new(2, Int),
-    @vcode.PhysicalReg::new(3, Int),
+    PhysicalReg(0, Int),
+    PhysicalReg(1, Int),
+    PhysicalReg(2, Int),
+    PhysicalReg(3, Int),
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
@@ -29,22 +29,10 @@ test "AArch64 Spectre guard emits conditional select followed by CSDB" {
 
 ///|
 test "AArch64 far stack accesses use IP0 and fall back to IP1 on conflict" {
-  let buffer = CodeBuffer::new()
-  emit_stack_access(buffer, false, I32, @vcode.PhysicalReg::new(0, Int), 17600)
-  emit_stack_access(
-    buffer,
-    true,
-    F32,
-    @vcode.PhysicalReg::new(0, FpVector),
-    17600,
-  )
-  emit_stack_access(
-    buffer,
-    true,
-    V128,
-    @vcode.PhysicalReg::new(1, FpVector),
-    65536,
-  )
+  let buffer = CodeBuffer()
+  emit_stack_access(buffer, false, I32, PhysicalReg(0, Int), 17600)
+  emit_stack_access(buffer, true, F32, PhysicalReg(0, FpVector), 17600)
+  emit_stack_access(buffer, true, V128, PhysicalReg(1, FpVector), 65536)
   emit_stack_access(buffer, true, I64, stack_address_scratch(), 32768)
   emit_stack_access(buffer, false, I64, stack_address_scratch(), 32768)
   inspect(
@@ -56,7 +44,7 @@ test "AArch64 far stack accesses use IP0 and fall back to IP1 on conflict" {
 
 ///|
 test "AArch64 stack address fallback preserves SP above immediate range" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_stack_address(buffer, stack_address_scratch(), 4095 * 4096 + 4095)
   emit_stack_address(buffer, stack_address_scratch(), 4096 * 4096)
   inspect(
@@ -67,7 +55,7 @@ test "AArch64 stack address fallback preserves SP above immediate range" {
 
 ///|
 test "AArch64 stack allocation probes every guard-page interval" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_sp_adjust(buffer, true, 8192)
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
@@ -77,17 +65,17 @@ test "AArch64 stack allocation probes every guard-page interval" {
 
 ///|
 test "AArch64 unsigned i32 extension writes the register when coalesced" {
-  let buffer = CodeBuffer::new()
-  let register = @vcode.PhysicalReg::new(3, Int)
+  let buffer = CodeBuffer()
+  let register = @vcode.PhysicalReg::PhysicalReg(3, Int)
   emit_conversion(buffer, ExtendI32ToI64(Unsigned), register, register)
   debug_inspect(buffer.code, content="[0xe3, 0x03, 0x03, 0x2a]")
 }
 
 ///|
 test "AArch64 integer unary encodings place source in the correct field" {
-  let source = @vcode.PhysicalReg::new(3, Int)
-  let destination = @vcode.PhysicalReg::new(5, Int)
-  let buffer = CodeBuffer::new()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let destination = @vcode.PhysicalReg::PhysicalReg(5, Int)
+  let buffer = CodeBuffer()
   buffer.emit_word(encode_int_unary(W32, Mvn, destination, source))
   buffer.emit_word(encode_int_unary(W64, Mvn, destination, source))
   buffer.emit_word(encode_int_unary(W32, Clz, destination, source))
@@ -100,8 +88,8 @@ test "AArch64 integer unary encodings place source in the correct field" {
 
 ///|
 test "AArch64 immediate shift encodings cover both widths and boundaries" {
-  let source = @vcode.PhysicalReg::new(3, Int)
-  let destination = @vcode.PhysicalReg::new(5, Int)
+  let source = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let destination = @vcode.PhysicalReg::PhysicalReg(5, Int)
   debug_inspect(
     [
       encode_shift_immediate(W32, Lsl, 0, destination, source),
@@ -120,20 +108,8 @@ test "AArch64 immediate shift encodings cover both widths and boundaries" {
       encode_shift_immediate(W64, Asr, 63, destination, source),
       encode_shift_immediate(W64, Ror, 0, destination, source),
       encode_shift_immediate(W64, Ror, 63, destination, source),
-      encode_add_shifted_left(
-        W32,
-        31,
-        destination,
-        source,
-        @vcode.PhysicalReg::new(4, Int),
-      ),
-      encode_add_shifted_left(
-        W64,
-        63,
-        destination,
-        source,
-        @vcode.PhysicalReg::new(4, Int),
-      ),
+      encode_add_shifted_left(W32, 31, destination, source, PhysicalReg(4, Int)),
+      encode_add_shifted_left(W64, 63, destination, source, PhysicalReg(4, Int)),
     ],
     content=(
       #|[
@@ -162,7 +138,7 @@ test "AArch64 immediate shift encodings cover both widths and boundaries" {
 
 ///|
 test "AArch64 overflow arithmetic encodes every width and signedness" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   let operations : Array[@lowering.IntOverflowOp] = [
     Add(Signed),
     Add(Unsigned),
@@ -177,10 +153,10 @@ test "AArch64 overflow arithmetic encodes every width and signedness" {
         buffer,
         width,
         operation,
-        @vcode.PhysicalReg::new(0, Int),
-        @vcode.PhysicalReg::new(1, Int),
-        @vcode.PhysicalReg::new(2, Int),
-        @vcode.PhysicalReg::new(3, Int),
+        PhysicalReg(0, Int),
+        PhysicalReg(1, Int),
+        PhysicalReg(2, Int),
+        PhysicalReg(3, Int),
       )
     }
   }
@@ -195,13 +171,13 @@ test "AArch64 overflow arithmetic encodes every width and signedness" {
 
 ///|
 test "AArch64 vector foundation encodings preserve lanes and aliases" {
-  let buffer = CodeBuffer::new()
-  let int0 = @vcode.PhysicalReg::new(0, Int)
-  let int1 = @vcode.PhysicalReg::new(1, Int)
-  let vector0 = @vcode.PhysicalReg::new(0, FpVector)
-  let vector1 = @vcode.PhysicalReg::new(1, FpVector)
-  let vector2 = @vcode.PhysicalReg::new(2, FpVector)
-  let vector3 = @vcode.PhysicalReg::new(3, FpVector)
+  let buffer = CodeBuffer()
+  let int0 = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let int1 = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let vector0 = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let vector1 = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
+  let vector2 = @vcode.PhysicalReg::PhysicalReg(2, FpVector)
+  let vector3 = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
   emit_vector_constant(buffer, vector3, 0UL, 0UL)
   emit_vector_constant(
     buffer, vector3, 0x0706050403020100UL, 0x0F0E0D0C0B0A0908UL,
@@ -237,13 +213,13 @@ test "AArch64 vector foundation encodings preserve lanes and aliases" {
 
 ///|
 test "AArch64 vector lane movement encodings preserve lane kind and index" {
-  let buffer = CodeBuffer::new()
-  let vector3 = @vcode.PhysicalReg::new(3, FpVector)
-  let vector6 = @vcode.PhysicalReg::new(6, FpVector)
-  let int5 = @vcode.PhysicalReg::new(5, Int)
-  let int7 = @vcode.PhysicalReg::new(7, Int)
-  let vector7 = @vcode.PhysicalReg::new(7, FpVector)
-  let vector9 = @vcode.PhysicalReg::new(9, FpVector)
+  let buffer = CodeBuffer()
+  let vector3 = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let vector6 = @vcode.PhysicalReg::PhysicalReg(6, FpVector)
+  let int5 = @vcode.PhysicalReg::PhysicalReg(5, Int)
+  let int7 = @vcode.PhysicalReg::PhysicalReg(7, Int)
+  let vector7 = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
+  let vector9 = @vcode.PhysicalReg::PhysicalReg(9, FpVector)
   emit_vector_extract_lane(buffer, I8x16, 15, Some(Signed), vector3, int7)
   emit_vector_extract_lane(buffer, I8x16, 15, Some(Unsigned), vector3, int7)
   emit_vector_extract_lane(buffer, I16x8, 7, Some(Signed), vector3, int7)
@@ -267,10 +243,10 @@ test "AArch64 vector lane movement encodings preserve lane kind and index" {
 
 ///|
 test "AArch64 vector permutation encodings use table lookup" {
-  let buffer = CodeBuffer::new()
-  let vector0 = @vcode.PhysicalReg::new(0, FpVector)
-  let vector1 = @vcode.PhysicalReg::new(1, FpVector)
-  let vector2 = @vcode.PhysicalReg::new(2, FpVector)
+  let buffer = CodeBuffer()
+  let vector0 = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let vector1 = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
+  let vector2 = @vcode.PhysicalReg::PhysicalReg(2, FpVector)
   emit_vector_table_lookup(buffer, vector0, vector1, vector2)
   let mask : FixedArray[Int32] = [
     0, 17, 2, 19, 4, 21, 6, 23, 8, 25, 10, 27, 12, 29, 14, 31,
@@ -287,10 +263,10 @@ test "AArch64 vector permutation encodings use table lookup" {
 
 ///|
 test "AArch64 basic vector integer encodings preserve every lane width" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   for lane in lanes {
     emit_vector_int_unary(buffer, lane, Absolute, left, destination)
@@ -310,10 +286,10 @@ test "AArch64 basic vector integer encodings preserve every lane width" {
 
 ///|
 test "AArch64 vector integer shift encodings preserve width and signedness" {
-  let buffer = CodeBuffer::new()
-  let vector3 = @vcode.PhysicalReg::new(3, FpVector)
-  let int5 = @vcode.PhysicalReg::new(5, Int)
-  let vector7 = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let vector3 = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let int5 = @vcode.PhysicalReg::PhysicalReg(5, Int)
+  let vector7 = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   for lane in lanes {
     emit_vector_int_shift(buffer, lane, Left, vector3, int5, vector7)
@@ -333,10 +309,10 @@ test "AArch64 vector integer shift encodings preserve width and signedness" {
 
 ///|
 test "AArch64 vector integer comparison encodings cover the full relation matrix" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   let comparisons : Array[@lowering.VectorIntComparison] = [
     Equal,
@@ -370,10 +346,10 @@ test "AArch64 vector integer comparison encodings cover the full relation matrix
 
 ///|
 test "AArch64 saturating vector arithmetic encodings cover every lane width" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   let operations : Array[AArch64VectorIntBinary] = [
     SaturatingAdd(Signed),
@@ -395,10 +371,10 @@ test "AArch64 saturating vector arithmetic encodings cover every lane width" {
 
 ///|
 test "AArch64 vector integer min and max cover direct and legalized lanes" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   let operations : Array[AArch64VectorIntBinary] = [
     Min(Signed),
@@ -422,10 +398,10 @@ test "AArch64 vector integer min and max cover direct and legalized lanes" {
 
 ///|
 test "AArch64 vector unsigned average uses URHADD for legal lanes" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   emit_vector_int_binary(
     buffer,
     I8x16,
@@ -450,19 +426,19 @@ test "AArch64 vector unsigned average uses URHADD for legal lanes" {
 
 ///|
 test "AArch64 vector byte population count uses CNT" {
-  let buffer = CodeBuffer::new()
-  let source = @vcode.PhysicalReg::new(3, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   emit_vector_int_unary(buffer, I8x16, PopulationCount, source, destination)
   debug_inspect(buffer.code, content="[0x67, 0x58, 0x20, 0x4e]")
 }
 
 ///|
 test "AArch64 widening vector integer encodings cover every legal form" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I16x8, I32x4, I64x2]
   let signednesses : Array[@native.Signedness] = [Signed, Unsigned]
   for lane in lanes {
@@ -517,9 +493,9 @@ test "AArch64 widening vector integer encodings cover every legal form" {
 
 ///|
 test "AArch64 vector integer extension encodings cover every legal form" {
-  let buffer = CodeBuffer::new()
-  let source = @vcode.PhysicalReg::new(3, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I16x8, I32x4, I64x2]
   let halves : Array[@lowering.VectorHalf] = [Low, High]
   let signednesses : Array[@native.Signedness] = [Signed, Unsigned]
@@ -546,10 +522,10 @@ test "AArch64 vector integer extension encodings cover every legal form" {
 
 ///|
 test "AArch64 saturating vector narrowing handles every form and alias" {
-  let buffer = CodeBuffer::new()
-  let low = @vcode.PhysicalReg::new(3, FpVector)
-  let high = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let low = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let high = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8]
   let signednesses : Array[@native.Signedness] = [Signed, Unsigned]
   for lane in lanes {
@@ -567,9 +543,9 @@ test "AArch64 saturating vector narrowing handles every form and alias" {
 
 ///|
 test "AArch64 vector truth predicate encodings cover every lane" {
-  let buffer = CodeBuffer::new()
-  let source = @vcode.PhysicalReg::new(3, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, Int)
+  let buffer = CodeBuffer()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, Int)
   emit_vector_predicate(buffer, AnyTrue, source, destination)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   for lane in lanes {
@@ -585,9 +561,9 @@ test "AArch64 vector truth predicate encodings cover every lane" {
 
 ///|
 test "AArch64 vector integer bitmask encodings cover every lane" {
-  let buffer = CodeBuffer::new()
-  let source = @vcode.PhysicalReg::new(3, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, Int)
+  let buffer = CodeBuffer()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, Int)
   let lanes : Array[@lowering.VectorLane] = [I8x16, I16x8, I32x4, I64x2]
   for lane in lanes {
     emit_vector_bitmask(buffer, lane, source, destination)
@@ -606,10 +582,10 @@ test "AArch64 vector integer bitmask encodings cover every lane" {
 
 ///|
 test "AArch64 vector float encodings cover every non-fused operation" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let unary_operations : Array[@lowering.VectorFloatUnaryOp] = [
     Absolute,
     Negate,
@@ -667,11 +643,11 @@ test "AArch64 vector float encodings cover every non-fused operation" {
 
 ///|
 test "AArch64 vector fused encodings cover both lanes and every sign form" {
-  let buffer = CodeBuffer::new()
-  let left = @vcode.PhysicalReg::new(3, FpVector)
-  let right = @vcode.PhysicalReg::new(5, FpVector)
-  let addend = @vcode.PhysicalReg::new(7, FpVector)
-  let destination = @vcode.PhysicalReg::new(9, FpVector)
+  let buffer = CodeBuffer()
+  let left = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let right = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
+  let addend = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(9, FpVector)
   let operations : Array[@lowering.FloatTernaryOp] = [
     FusedMultiplyAdd,
     FusedNegatedMultiplyAdd,
@@ -698,9 +674,9 @@ test "AArch64 vector fused encodings cover both lanes and every sign form" {
 
 ///|
 test "AArch64 vector numeric conversion encodings cover every form" {
-  let buffer = CodeBuffer::new()
-  let source = @vcode.PhysicalReg::new(3, FpVector)
-  let destination = @vcode.PhysicalReg::new(7, FpVector)
+  let buffer = CodeBuffer()
+  let source = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  let destination = @vcode.PhysicalReg::PhysicalReg(7, FpVector)
   let conversions : Array[AArch64VectorConversion] = [
     FloatToInt(F32x4, Signed),
     FloatToInt(F32x4, Unsigned),
@@ -725,12 +701,12 @@ test "AArch64 vector numeric conversion encodings cover every form" {
 
 ///|
 test "AArch64 relaxed dot8-to16 uses baseline NEON" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_vector_relaxed_dot8_to16(
     buffer,
-    @vcode.PhysicalReg::new(3, FpVector),
-    @vcode.PhysicalReg::new(5, FpVector),
-    @vcode.PhysicalReg::new(7, FpVector),
+    PhysicalReg(3, FpVector),
+    PhysicalReg(5, FpVector),
+    PhysicalReg(7, FpVector),
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
@@ -740,8 +716,8 @@ test "AArch64 relaxed dot8-to16 uses baseline NEON" {
 
 ///|
 test "AArch64 vector memory encodings cover every lane arrangement" {
-  let address = @vcode.PhysicalReg::new(3, Int)
-  let vector = @vcode.PhysicalReg::new(5, FpVector)
+  let address = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let vector = @vcode.PhysicalReg::PhysicalReg(5, FpVector)
   debug_inspect(
     (
       [
@@ -802,9 +778,9 @@ test "AArch64 vector memory encodings cover every lane arrangement" {
 
 ///|
 test "AArch64 atomic encodings cover widths, RMW operations, and compare-exchange" {
-  let address = @vcode.PhysicalReg::new(3, Int)
-  let value = @vcode.PhysicalReg::new(5, Int)
-  let result = @vcode.PhysicalReg::new(7, Int)
+  let address = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let value = @vcode.PhysicalReg::PhysicalReg(5, Int)
+  let result = @vcode.PhysicalReg::PhysicalReg(7, Int)
   let rmw_code : Array[Array[Byte]] = []
   let rmw_operations : Array[@lowering.AtomicRmwOp] = [
     Add,
@@ -815,20 +791,20 @@ test "AArch64 atomic encodings cover widths, RMW operations, and compare-exchang
     Exchange,
   ]
   for operation in rmw_operations {
-    let buffer = CodeBuffer::new()
+    let buffer = CodeBuffer()
     emit_atomic_rmw(buffer, W32, operation, address, value, result) |> ignore
     rmw_code.push(buffer.code)
   }
   let compare_exchange_code : Array[Array[Byte]] = []
   let widths : Array[@native.AccessWidth] = [W8, W16, W32, W64]
   for width in widths {
-    let buffer = CodeBuffer::new()
+    let buffer = CodeBuffer()
     emit_atomic_compare_exchange(
       buffer,
       width,
       address,
       value,
-      @vcode.PhysicalReg::new(6, Int),
+      PhysicalReg(6, Int),
       result,
     )
     |> ignore
@@ -1173,7 +1149,7 @@ test "validated internal ABI derives context, overflow, and result locations" {
     [0, 1, 2, 3, 4, 5, 6, 7],
   )
   let layout = abi.call_layout(
-    @native.Signature::new(
+    Signature(
       [
         Ptr64,
         I64,
@@ -1235,17 +1211,17 @@ test "validated internal ABI derives context, overflow, and result locations" {
 
 ///|
 test "aarch64 vector and-not remains one BIC with overlapping outputs" {
-  let first = @vcode.PhysicalReg::new(0, FpVector)
-  let second = @vcode.PhysicalReg::new(1, FpVector)
+  let first = @vcode.PhysicalReg::PhysicalReg(0, FpVector)
+  let second = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
   for destination in 0..<3 {
-    let buffer = CodeBuffer::new()
+    let buffer = CodeBuffer()
     emit_vector_bitwise(
       buffer,
       AndNot,
       first,
       second,
       second,
-      @vcode.PhysicalReg::new(destination, FpVector),
+      PhysicalReg(destination, FpVector),
     )
     // bic vD.16b, v0.16b, v1.16b.
     inspect(
@@ -1275,8 +1251,8 @@ test "AArch64 constants choose shorter inverted and logical forms" {
     (W64, 0xffffffffffff1234UL, [0x929db960U]),
   ]
   for (width, bits, expected) in cases {
-    let buffer = CodeBuffer::new()
-    emit_constant(buffer, width, @vcode.PhysicalReg::new(0, Int), bits)
+    let buffer = CodeBuffer()
+    emit_constant(buffer, width, PhysicalReg(0, Int), bits)
     let words = Array::makei(buffer.code.length() / 4, fn(i) {
       let offset = i * 4
       buffer.code[offset].to_uint() |
@@ -1312,13 +1288,10 @@ test "aarch64_target internal leaf functions establish an unwindable frame recor
   assert_eq(frame.frame_size(), 16)
   let object = emit(function, allocation, frame)
   let expected : Array[@code_object.UnwindDirective] = [
-    @code_object.UnwindDirective::new(4, StackAlloc(size=16)),
-    @code_object.UnwindDirective::new(4, SaveRegister(Int, 29, cfa_offset=-16)),
-    @code_object.UnwindDirective::new(4, SaveRegister(Int, 30, cfa_offset=-8)),
-    @code_object.UnwindDirective::new(
-      8,
-      SetFramePointer(Int, 29, cfa_offset=16),
-    ),
+    UnwindDirective(4, StackAlloc(size=16)),
+    UnwindDirective(4, SaveRegister(Int, 29, cfa_offset=-16)),
+    UnwindDirective(4, SaveRegister(Int, 30, cfa_offset=-8)),
+    UnwindDirective(8, SetFramePointer(Int, 29, cfa_offset=16)),
   ]
   assert_eq(object.unwind(), expected)
   let code = object.code()
@@ -1335,9 +1308,9 @@ test "aarch64_target internal leaf functions establish an unwindable frame recor
 
 ///|
 test "AArch64 LSE atomic add encodes each access width and retains its trap offset" {
-  let address = @vcode.PhysicalReg::new(3, Int)
-  let value = @vcode.PhysicalReg::new(1, Int)
-  let result = @vcode.PhysicalReg::new(2, Int)
+  let address = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let value = @vcode.PhysicalReg::PhysicalReg(1, Int)
+  let result = @vcode.PhysicalReg::PhysicalReg(2, Int)
   let forms : Array[(@native.AccessWidth, Byte)] = [
     (W8, 0x38),
     (W16, 0x78),
@@ -1345,7 +1318,7 @@ test "AArch64 LSE atomic add encodes each access width and retains its trap offs
     (W64, 0xf8),
   ]
   for (width, opcode) in forms {
-    let buffer = CodeBuffer::new(lse_atomic_add=true)
+    let buffer = CodeBuffer(lse_atomic_add=true)
     let offset = emit_atomic_rmw(buffer, width, Add, address, value, result)
     inspect(offset, content="0")
     assert_true(buffer.code == [0x62, 0x00, 0xe1, opcode])
@@ -1354,12 +1327,12 @@ test "AArch64 LSE atomic add encodes each access width and retains its trap offs
 
 ///|
 test "AArch64 poll prefix pointer uses the signed byte load displacement" {
-  let buffer = CodeBuffer::new()
+  let buffer = CodeBuffer()
   emit_negative_scalar_load(
     buffer,
     0xF9400000U,
-    @vcode.PhysicalReg::new(19, Int),
-    @vcode.PhysicalReg::new(0, Int),
+    PhysicalReg(19, Int),
+    PhysicalReg(0, Int),
     -240L,
   )
   debug_inspect(buffer.code, content="[0x60, 0x02, 0x51, 0xf8]")

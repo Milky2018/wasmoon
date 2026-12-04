@@ -206,12 +206,12 @@ fn platform_result_registers(
 fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
   let clobbers : Array[@vcode.PhysicalReg] = []
   for index in 0..<18 {
-    clobbers.push(@vcode.PhysicalReg::new(index, Int))
+    clobbers.push(PhysicalReg(index, Int))
   }
   // The unified FP/vector bank must conservatively treat v8-v15 as clobbered:
   // AAPCS64 preserves only their low 64 bits, not a complete V128 value.
   for index in 0..<32 {
-    clobbers.push(@vcode.PhysicalReg::new(index, FpVector))
+    clobbers.push(PhysicalReg(index, FpVector))
   }
   clobbers
 }
@@ -284,7 +284,7 @@ fn verify_target_vcode(
 ) -> Unit raise TargetVCodeVerifyError {
   for index in 0..<function.instruction_count() {
     let instruction = function.instruction_at(index).unwrap()
-    let check = @vcode.TargetInstructionVerifier::new(function, instruction)
+    let check = @vcode.TargetInstructionVerifier(function, instruction)
     match function.instruction(instruction).unwrap() {
       IncomingReg(ty, reg) => check.incoming_reg(ty, reg)
       IncomingStack(ty, offset) => check.incoming_stack(ty, offset)
