@@ -126,7 +126,13 @@ fn lower_fast_struct(
           External((environment.runtime_symbol)(GcReserveStructFast)),
           Signature([Ptr64, I32, I32, I64, I32, Ptr64], [I64]),
           Platform,
-          CallBehavior(ReadWrite, false, false, false, false),
+          CallBehavior(
+            ReadWrite,
+            may_trap=false,
+            may_unwind=false,
+            gc_safepoint=false,
+            cancellation_safepoint=false,
+          ),
         ),
         [
           environment_value,

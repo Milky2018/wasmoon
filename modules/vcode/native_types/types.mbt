@@ -292,10 +292,10 @@ pub fn CallBehavior::conservative() -> CallBehavior {
 ///|
 pub fn CallBehavior::CallBehavior(
   memory : MemoryEffect,
-  may_trap : Bool,
-  may_unwind : Bool,
-  gc_safepoint : Bool,
-  cancellation_safepoint : Bool,
+  may_trap~ : Bool,
+  may_unwind~ : Bool,
+  gc_safepoint~ : Bool,
+  cancellation_safepoint~ : Bool,
   returns_twice~ : Bool = false,
 ) -> CallBehavior {
   {

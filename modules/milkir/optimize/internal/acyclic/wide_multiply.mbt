@@ -31,7 +31,7 @@ fn OptimizerSession::wide_shift(
 fn OptimizerSession::wide_limb(
   self : OptimizerSession,
   value : @milkir.Value,
-  high : Bool,
+  high~ : Bool,
 ) -> @milkir.Value? {
   if high {
     return self.wide_shift(value, UnsignedShiftRight)
@@ -52,15 +52,15 @@ fn OptimizerSession::wide_limb_product(
   value : @milkir.Value,
   a : @milkir.Value,
   b : @milkir.Value,
-  a_high : Bool,
-  b_high : Bool,
+  a_high~ : Bool,
+  b_high~ : Bool,
 ) -> Bool {
   guard self.wide_parts(value, Mul) is Some((left, right)) else { return false }
   for order in 0..<2 {
     let x_value = if order == 0 { left } else { right }
     let y_value = if order == 0 { right } else { left }
-    if self.wide_limb(x_value, a_high) is Some(x) &&
-      self.wide_limb(y_value, b_high) is Some(y) &&
+    if self.wide_limb(x_value, high=a_high) is Some(x) &&
+      self.wide_limb(y_value, high=b_high) is Some(y) &&
       self.same_value(x, a) &&
       self.same_value(y, b) {
       return true
@@ -81,7 +81,7 @@ fn OptimizerSession::wide_middle(
   for order in 0..<2 {
     let cross = if order == 0 { left } else { right }
     let masked = if order == 0 { right } else { left }
-    guard self.wide_limb(masked, false) is Some(carry) &&
+    guard self.wide_limb(masked, high=false) is Some(carry) &&
       self.wide_parts(cross, Mul) is Some((x, y)) &&
       self.wide_parts(carry, Add) is Some((u, v)) else {
       continue
@@ -89,16 +89,16 @@ fn OptimizerSession::wide_middle(
     for order in 0..<2 {
       let high = if order == 0 { x } else { y }
       let low = if order == 0 { y } else { x }
-      guard self.wide_limb(high, true) is Some(b) &&
-        self.wide_limb(low, false) is Some(a) else {
+      guard self.wide_limb(high, high=true) is Some(b) &&
+        self.wide_limb(low, high=false) is Some(a) else {
         continue
       }
       for order in 0..<2 {
         let product = if order == 0 { u } else { v }
         let shifted = if order == 0 { v } else { u }
         if self.wide_shift(shifted, UnsignedShiftRight) is Some(lo) &&
-          self.wide_limb_product(lo, a, b, false, false) &&
-          self.wide_limb_product(product, a, b, true, false) {
+          self.wide_limb_product(lo, a, b, a_high=false, b_high=false) &&
+          self.wide_limb_product(product, a, b, a_high=true, b_high=false) {
           return Some((a, b, lo, carry))
         }
       }
@@ -139,7 +139,7 @@ fn OptimizerSession::rewrite_wide_multiply(
       continue
     }
     if operation == Or {
-      if self.wide_limb(rest, false) is Some(value) &&
+      if self.wide_limb(rest, high=false) is Some(value) &&
         self.same_value(value, low) {
         return self.replace_binary(inst, Mul, a, b)
       }
@@ -152,16 +152,22 @@ fn OptimizerSession::rewrite_wide_multiply(
           self.same_value(value, carry) else {
           continue
         }
-        if self.wide_limb_product(product, a, b, true, true) {
+        if self.wide_limb_product(product, a, b, a_high=true, b_high=true) {
           return self.replace_binary(inst, UnsignedMulHigh, a, b)
         }
         // Compilers can add a cross product before either carry is folded
         // in. Reassociate only these modulo-2^64 additions. The two proven
         // carry terms and the high-limb product still determine the high half.
         if self.wide_parts(product, Add) is Some((x, y)) {
-          let extra = if self.wide_limb_product(x, a, b, true, true) {
+          let extra = if self.wide_limb_product(
+              x,
+              a,
+              b,
+              a_high=true,
+              b_high=true,
+            ) {
             Some(y)
-          } else if self.wide_limb_product(y, a, b, true, true) {
+          } else if self.wide_limb_product(y, a, b, a_high=true, b_high=true) {
             Some(x)
           } else {
             None

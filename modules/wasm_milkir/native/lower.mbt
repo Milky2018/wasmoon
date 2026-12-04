@@ -131,10 +131,10 @@ fn direct_call_contract(
           } else {
             ReadWrite
           },
-          true,
-          true,
-          false,
-          false,
+          may_trap=true,
+          may_unwind=true,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
         )
       } else {
         @native_types.CallBehavior::conservative()
@@ -191,7 +191,13 @@ fn untag_callable_reference(
       External((environment.runtime_symbol)(FuncRefCallTarget)),
       Signature([Ptr64, I64], [Ptr64]),
       Platform,
-      CallBehavior(Read, true, false, false, false),
+      CallBehavior(
+        Read,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     [context.environment()[0], bits],
     [Ptr64],
@@ -308,7 +314,13 @@ fn lower_get_function_reference(
         External((environment.runtime_symbol)(FunctionReference)),
         Signature([Ptr64, I32], [I64]),
         Platform,
-        CallBehavior(Read, false, false, false, false),
+        CallBehavior(
+          Read,
+          may_trap=false,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       ),
       [context.environment()[0], i32_immediate(context, function_index)],
       [I64],
@@ -335,7 +347,13 @@ fn lower_indirect_call(
         External((environment.runtime_symbol)(TableCallTarget)),
         Signature([Ptr64, I32, I64, I32], [Ptr64]),
         Platform,
-        CallBehavior(Read, true, false, false, false),
+        CallBehavior(
+          Read,
+          may_trap=true,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       ),
       [
         context.environment()[0],
@@ -432,7 +450,13 @@ fn lower_ref_test(
     GcRefTest,
     operands,
     [Ptr64, GcRef64, I32, I32],
-    CallBehavior(Read, false, false, false, false),
+    CallBehavior(
+      Read,
+      may_trap=false,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -460,7 +484,13 @@ fn emit_ref_cast(
       External((environment.runtime_symbol)(GcRefCast)),
       Signature([Ptr64, GcRef64, I32, I32], [GcRef64]),
       Platform,
-      CallBehavior(Read, true, false, false, false),
+      CallBehavior(
+        Read,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     [
       context.environment()[0],
@@ -483,7 +513,13 @@ fn lower_array_len(
     GcArrayLen,
     context.operands(),
     [GcRef64],
-    CallBehavior(Read, true, false, false, false),
+    CallBehavior(
+      Read,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -552,7 +588,13 @@ fn emit_runtime_void_call(
       External((environment.runtime_symbol)(helper)),
       Signature(parameter_types, []),
       Platform,
-      CallBehavior(memory, true, false, false, false),
+      CallBehavior(
+        memory,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     operands,
     [],
@@ -577,7 +619,13 @@ fn emit_runtime_word_call(
       External((environment.runtime_symbol)(helper)),
       Signature(parameter_types, [I64]),
       Platform,
-      CallBehavior(memory, true, false, false, false),
+      CallBehavior(
+        memory,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     operands,
     [I64],
@@ -742,7 +790,13 @@ fn lower_aggregate_set(
     },
     operands,
     parameter_types,
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
   None
 }
@@ -770,7 +824,13 @@ fn lower_array_fill(
     },
     [source_operands[0], source_operands[1], value, source_operands[3]],
     [GcRef64, I32, if is_vector { Ptr64 } else { I64 }, I32],
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
   None
 }
@@ -786,7 +846,13 @@ fn lower_array_copy(
     GcArrayCopy,
     context.operands(),
     [GcRef64, I32, GcRef64, I32, I32],
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -803,7 +869,13 @@ fn emit_gc_allocation(
       External((environment.runtime_symbol)(helper)),
       Signature(parameter_types, [I64]),
       Platform,
-      CallBehavior(ReadWrite, true, false, true, false),
+      CallBehavior(
+        ReadWrite,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=true,
+        cancellation_safepoint=false,
+      ),
     ),
     operands,
     [I64],
@@ -872,7 +944,13 @@ fn lower_array_new(
         ),
         Signature(parameter_types, [I64]),
         Platform,
-        CallBehavior(ReadWrite, false, false, false, false),
+        CallBehavior(
+          ReadWrite,
+          may_trap=false,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       ),
       operands,
       [I64],
@@ -967,7 +1045,13 @@ fn lower_array_segment_init(
     helper,
     operands,
     [Ptr64, I32, I32, GcRef64, I32, I32, I32],
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -1245,7 +1329,13 @@ fn lower_spill_locals(
     ExceptionSpillLocals,
     operands,
     [Ptr64, Ptr64, I32],
-    CallBehavior(ReadWrite, false, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=false,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
   None
 }
@@ -1263,7 +1353,13 @@ fn finish_noreturn_runtime_call(
       External((environment.runtime_symbol)(helper)),
       Signature(parameter_types, []),
       Platform,
-      CallBehavior(ReadWrite, true, false, false, false),
+      CallBehavior(
+        ReadWrite,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     operands,
   )
@@ -1359,7 +1455,13 @@ fn lower_exception_query(
     helper,
     operands,
     parameter_types,
-    CallBehavior(Read, false, false, false, false),
+    CallBehavior(
+      Read,
+      may_trap=false,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -1379,7 +1481,13 @@ fn lower_try_table_end(
     ExceptionTryEnd,
     operands,
     [Ptr64, I32],
-    CallBehavior(ReadWrite, false, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=false,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -1396,7 +1504,13 @@ fn lower_try_table_begin(
         External((environment.runtime_symbol)(ExceptionTryBegin)),
         Signature([Ptr64, I32], [Ptr64]),
         Platform,
-        CallBehavior(ReadWrite, true, false, false, false),
+        CallBehavior(
+          ReadWrite,
+          may_trap=true,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       ),
       operands,
       [Ptr64],
@@ -1407,7 +1521,14 @@ fn lower_try_table_begin(
     ExceptionSigsetjmp,
     [buffer, i32_immediate(context, 0)],
     [Ptr64, I32],
-    CallBehavior(ReadWrite, false, false, false, false, returns_twice=true),
+    CallBehavior(
+      ReadWrite,
+      may_trap=false,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+      returns_twice=true,
+    ),
   )
 }
 
@@ -1731,7 +1852,13 @@ fn lower_extension(
         ExceptionGetRef,
         context.environment(),
         [Ptr64],
-        CallBehavior(ReadWrite, true, false, false, false),
+        CallBehavior(
+          ReadWrite,
+          may_trap=true,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       )
       None
     }

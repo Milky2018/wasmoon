@@ -533,7 +533,13 @@ fn lower_projection(
       External((environment.runtime_symbol)(helper)),
       Signature(parameters, [Ptr64]),
       Platform,
-      CallBehavior(Read, projection is StructData(_), false, false, false),
+      CallBehavior(
+        Read,
+        may_trap=projection is StructData(_),
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     operands,
   )

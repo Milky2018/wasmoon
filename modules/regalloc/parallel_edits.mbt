@@ -59,16 +59,9 @@ fn emit_resolved_move(
         message="no scratch register for stack-to-stack transfer",
       )
     }
-    result.push({
-      value: transfer.value,
-      from: transfer.from,
-      to: reg_location(reg),
-    })
-    result.push({
-      value: transfer.value,
-      from: reg_location(reg),
-      to: transfer.to,
-    })
+    let temporary = reg_location(reg)
+    result.push({ ..transfer, to: temporary, })
+    result.push({ ..transfer, from: temporary, })
   } else {
     result.push(transfer)
   }
@@ -128,13 +121,9 @@ fn resolve_plan_moves(
       raise InvalidPlan(message="parallel-transfer cycle has no source owner")
     }
     result.push({ value, from: cycle.to, to: temporary, })
-    for index in 0..<pending.length() {
-      if move_aliases(pending[index].from, cycle.to) {
-        pending[index] = {
-          value: pending[index].value,
-          from: temporary,
-          to: pending[index].to,
-        }
+    for index, transfer in pending {
+      if move_aliases(transfer.from, cycle.to) {
+        pending[index] = { ..transfer, from: temporary, }
       }
     }
   }

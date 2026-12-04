@@ -1187,7 +1187,13 @@ fn DirectBuilder::unlink_root_frame(
     External(frame.leave_symbol),
     Signature([Ptr64, Ptr64], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
   self.emit_raw(
     Call(call),
@@ -1227,7 +1233,13 @@ fn DirectBuilder::publish_root_frame(
     External(frame.enter_symbol),
     Signature([Ptr64, Ptr64, Ptr64, Ptr64, I32], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
   self.emit_raw(
     Call(call),

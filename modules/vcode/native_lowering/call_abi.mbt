@@ -129,7 +129,13 @@ fn root_scope_push_call(symbol : @native.ExternalSymbol) -> @native.NativeCall {
     External(symbol),
     Signature([Ptr64, Ptr64, I32], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -139,7 +145,13 @@ fn root_scope_pop_call(symbol : @native.ExternalSymbol) -> @native.NativeCall {
     External(symbol),
     Signature([Ptr64], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, false, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
