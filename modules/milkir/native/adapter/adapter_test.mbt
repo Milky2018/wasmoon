@@ -84,7 +84,13 @@ test "adapter calls preserve deferred hidden-safepoint ABI errors at builder fin
     External(symbol),
     Signature([I32], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, true, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=true,
+      cancellation_safepoint=false,
+    ),
   )
   context.finish_call(call, builder.parameters())
   assert_true(context.status() is None)

@@ -11,7 +11,13 @@ fn emit_checked_ref_cast(
       External((environment.runtime_symbol)(GcRefCast)),
       Signature([Ptr64, GcRef64, I32, I32], [GcRef64]),
       Platform,
-      CallBehavior(Read, true, false, false, false),
+      CallBehavior(
+        Read,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     [
       context.environment()[0],

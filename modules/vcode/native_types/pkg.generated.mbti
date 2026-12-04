@@ -40,7 +40,7 @@ pub(all) struct CallBehavior {
   cancellation_safepoint : Bool
   returns_twice : Bool
 }
-pub fn CallBehavior::CallBehavior(MemoryEffect, Bool, Bool, Bool, Bool, returns_twice? : Bool) -> Self
+pub fn CallBehavior::CallBehavior(MemoryEffect, may_trap~ : Bool, may_unwind~ : Bool, gc_safepoint~ : Bool, cancellation_safepoint~ : Bool, returns_twice? : Bool) -> Self
 pub fn CallBehavior::conservative() -> Self
 pub fn CallBehavior::equal(Self, Self) -> Bool
 pub fn CallBehavior::hash(Self) -> Int32

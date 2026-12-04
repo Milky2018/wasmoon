@@ -432,7 +432,13 @@ test "x64 raw-word ABI arguments retain their type when spilled" {
         } else {
           Internal
         },
-        CallBehavior(ReadWrite, true, false, false, false),
+        CallBehavior(
+          ReadWrite,
+          may_trap=true,
+          may_unwind=false,
+          gc_safepoint=false,
+          cancellation_safepoint=false,
+        ),
       )
       if mode == 2 {
         builder.tail_call_with_metadata(
