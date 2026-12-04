@@ -148,8 +148,11 @@ wasmoon run examples/hello_wasi.wat \
 For MoonBit modules built with `--target wasm` (linear memory), try
 `wasmoon run --formbt program.wasm`. The profile inlines small range checks
 in loops, preserving bounds checks and traps. At O2 and O3 it doubles the
-usual budget for those calls. At lower optimization levels it enables only
-this inlining pass. The default and tuned modes use separate JIT cache entries.
+usual budget for those calls. Loops of up to eight basic blocks keep priority.
+Any remaining budget can cover range checks in nine- or ten-block loops,
+and at O2 and O3 the same priority applies to single-load accessors. At lower
+optimization levels the profile enables only range-check inlining. The default
+and tuned modes use separate JIT cache entries.
 
 The same flag applies to `test`, `component --run`, `component --invoke`,
 `component-test`, and `serve` (including middleware). Use `explore --formbt`

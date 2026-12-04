@@ -200,7 +200,7 @@ fn component_semantic_features(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(1)
+    bytes.push(2) // Two-stage loop inlining profile.
   }
   Bytes::from_array(bytes)
 }
