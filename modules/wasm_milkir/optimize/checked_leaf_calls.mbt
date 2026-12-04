@@ -184,13 +184,19 @@ fn inline_checked_leaf_calls(
   let allowance = if expand_checked_leaves { 48 } else { 24 }
   let mut budget = allowance
   let blocks = function.blocks.copy()
-  for block in blocks {
-    if budget <= 0 {
-      break
-    }
-    if !loops.any(loop_ => {
-        loop_.blocks.length() <= 8 && loop_.contains(block.id)
-      }) {
+  // Queue wider loops behind every original candidate so they spend only
+  // the remaining budget. Cloning a guard also adds blocks to the function.
+  let original_count = blocks.length()
+  for i = 0; i < blocks.length() && budget > 0; i = i + 1 {
+    let block = blocks[i]
+    if i < original_count &&
+      !loops.any(loop_ => loop_.blocks.length() <= 8 && loop_.contains(block.id)) {
+      if expand_checked_leaves &&
+        loops.any(loop_ => {
+          loop_.blocks.length() <= 10 && loop_.contains(block.id)
+        }) {
+        blocks.push(block)
+      }
       continue
     }
     let ids = function.block_instruction_ids(block).to_owned()

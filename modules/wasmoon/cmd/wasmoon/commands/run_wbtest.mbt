@@ -570,3 +570,55 @@ test "formbt expands loop checks and preserves the failing call's source" {
     assert_eq(traces[0], traces[1])
   }
 }
+
+///|
+test "formbt spends only the remaining inline budget on wider loops" {
+  let guard_body =
+    #|(param $i i32) (param $lo i32) (param $hi i32)
+    #|local.get $i local.get $hi i32.le_s if
+    #|  local.get $i local.get $lo i32.ge_s if else unreachable end
+    #|else unreachable end
+  let load_body = "(param i32) (result i32) local.get 0 i32.const 4 i32.sub i32.load"
+  for
+    (body, count, args, use_result) in [
+      (guard_body, 6, "local.get $n i32.const 0 local.get $x", ""),
+      (load_body, 32, "local.get $x", "local.set $x"),
+    ] {
+    let early = Array::make(count, "\{args} call $early \{use_result}").join(
+      " ",
+    )
+    let wat =
+      $|(module (memory 1)
+      $|  (func $early \{body}) (func $late \{body})
+      $|  (func (export "run") (param $n i32) (param $x i32) (result i32)
+      $|    block $done loop $wide
+      $|      local.get $n i32.eqz br_if $done
+      $|      local.get $x i32.const 1 i32.and if
+      $|        i32.const 1 local.set $x else i32.const 3 local.set $x end
+      $|      local.get $x i32.const 2 i32.and if
+      $|        i32.const 2 local.set $x else i32.const 4 local.set $x end
+      $|      local.get $x i32.eqz br_if $done
+      $|      \{early}
+      $|      local.get $n i32.const 1 i32.sub local.set $n br $wide end end
+      $|    loop $small
+      $|      \{args} call $late \{use_result}
+      $|      local.get $x br_if $small end
+      $|    local.get $x))
+    let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+    for formbt in [false, true] {
+      let artifact = compile_module(bytes, opt_level=2, formbt~).unwrap()
+      let calls = artifact.functions[2].relocations
+      let early_calls = calls.filter(r => {
+        r.target is Code(symbol) && symbol.name == "wasm.func.0"
+      })
+      if formbt {
+        assert_true(early_calls.length() > 0 && early_calls.length() < count)
+      } else {
+        assert_eq(early_calls.length(), count)
+      }
+      assert_false(
+        calls.any(r => r.target is Code(symbol) && symbol.name == "wasm.func.1"),
+      )
+    }
+  }
+}

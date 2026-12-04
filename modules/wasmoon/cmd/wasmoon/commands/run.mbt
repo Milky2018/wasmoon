@@ -665,7 +665,7 @@ fn jit_semantic_feature_bytes(
   }
   // Keep the default cache identity byte-for-byte compatible.
   if formbt {
-    bytes.push(1)
+    bytes.push(2) // Two-stage loop inlining profile.
   }
   Bytes::from_array(bytes)
 }
