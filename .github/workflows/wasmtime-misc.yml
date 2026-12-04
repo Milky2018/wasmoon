@@ -32,11 +32,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchains
+      - name: Install MoonBit
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s latest
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-          cargo install wasm-tools --version 1.254.0 --locked
+      - uses: ./.github/actions/install-wasm-tools
       - name: Build Wasmoon
         run: ./install.sh
       - name: Check the corpus and runner

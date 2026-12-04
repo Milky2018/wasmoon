@@ -269,11 +269,12 @@ their own compatible licenses. See `THIRD_PARTY_NOTICES.md`.
 
 ## Validation / CI-equivalent Checks
 
+Install the [wasm-tools 1.254.0 binary for your platform](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.254.0) on your PATH.
+
 ```bash
 moon check
 moon test
 ./install.sh
-cargo install wasm-tools --version 1.254.0 --locked
 moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec
 moonx scripts/check_component_snapshot.mbtx
 moonx scripts/run_component_wast.mbtx --suite stable-0.2
@@ -289,7 +290,6 @@ For additional runtime testing, the
 Wasmtime P1 programs in interpreter and JIT modes:
 
 ```bash
-rustup target add wasm32-wasip1
 moonx scripts/run_wasmtime_p1.mbtx
 ```
 

@@ -9,10 +9,9 @@ and the Wasmtime runtime itself are not required.
 
 ## Run
 
-From the Wasmoon repository root, with Python 3.11+ and Rust 1.85+ installed:
+Run the checked-in Wasm guests from the repository root.
 
 ```sh
-rustup target add wasm32-wasip1
 ./install.sh
 moonx scripts/run_wasmtime_p1.mbtx
 ```
@@ -29,19 +28,15 @@ moonx scripts/run_wasmtime_p1.mbtx --output tmp/p1-results --timeout 60
 moonx scripts/run_wasmtime_p1.mbtx --profile explicit-rights
 ```
 
-The default profile uses the unchanged sources. The `explicit-rights` profile
-applies `explicit-rights.patch` to a temporary copy, uses a separate build
-directory and records the patch hash and profile in each report.
+Each profile selects its binaries from `prebuilt/manifest.json`. All platforms
+and both engines use the same Wasm bytes. The runner verifies the upstream
+snapshot, the local build inputs, and every prebuilt binary by SHA-256.
+Identical modules across profiles share one file. Host-specific environment,
+preopens and terminal fixtures are set up separately for each execution.
 
-The runner verifies the complete upstream file inventory and hashes before
-building with `cargo build --locked`. No source downloads are needed; Cargo
-fetches the two locked dependencies on the first build. Build products go under
-`target/wasmtime-p1-build`. Results go to a unique directory under
-`target/wasmtime-p1-results`, unless `--output` specifies a new or empty directory.
-Existing evidence is never overwritten. Use the same Rust toolchain to reproduce
-guest binaries; CI pins Rust 1.97.0. Reports include the compiler version, host,
-engine path/version/hash, upstream commit, Cargo lock hash, commands and per-guest
-Wasm hashes. The engine must be freshly built separately after runtime changes.
+Results go to a temporary directory or the new or empty directory specified by
+`--output`. Reports include the selected profile, upstream revision, build-time
+Rust version, engine version, and hashes of the manifest, lockfile and guest.
 
 ## Host contracts and verdicts
 
@@ -129,7 +124,7 @@ behavior. Independent ABI probes and a retained native AddressSanitizer test
 cover the fixes. Linux results must be verified by the platform workflow;
 macOS results are not evidence of Linux execution.
 
-The regular CI checks the snapshot, Python runner and native ASan tests, and
+The regular CI checks the snapshot, prebuilt guests and native ASan tests, and
 runs the unchanged EOF/pending-stdin polling guests and the full capabilities
 profile in both engines on Linux, macOS, Windows Clang and Windows MSVC. The separate
 `Upstream WASIp1 programs` workflow is manually dispatched and runs both host
@@ -143,14 +138,26 @@ Select an exact upstream commit. Copy every `crates/test-programs/src/bin/p1_*.r
 `SNAPSHOT.json`, and `LICENSE` without modifying them. Refresh their SHA-256
 entries and the Cargo binary inventory. Re-audit host fixtures and exclusions,
 pin dependencies against the upstream Cargo lock, regenerate the local lock,
-then run the snapshot check, runner tests and all guest scenarios. Do not update
-hashes simply to accept a local assertion change.
+then regenerate the prebuilt profiles. From the repository root on macOS or
+Linux, with rustup available, run the following commands. The output directory
+must be new.
+
+```sh
+rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
+moonx tests/upstream/wasmtime/wasi-p1/rebuild.mbtx --output /tmp/p1-prebuilt
+```
+
+Compare the output with `tests/upstream/wasmtime/wasi-p1/prebuilt/`. When
+updating the snapshot, replace that directory with the regenerated output and
+review the manifest along with the source changes. Run the snapshot check and
+guest scenarios before committing. Refresh the accompanying notices when
+updating the compiler or guest dependencies.
 
 License: [Apache-2.0 WITH LLVM-exception](upstream/LICENSE).
 
 ## Implemented-capability profile
 
-`--profile capabilities` applies the rights patch and then
+The capabilities build applies the rights patch and then
 `implemented-capabilities.patch` to a disposable copy. This profile is the CI
 acceptance gate for Wasmoon. The original snapshot and `explicit-rights` profile
 remain reproducible and unchanged.
@@ -160,8 +167,7 @@ Only two Wasmtime-specific unsupported-operation assertions change:
 - `p1_file_allocate`: allocation succeeds and extends the file to 100 bytes.
 - `p1_path_filestat`: synchronous open succeeds, reports SYNC, and closes normally.
 
-All other assertions remain intact. Reports record both patch hashes and the
-compiled guest hashes. A failure of the original unsupported-operation assertions
+The prebuilt manifest records the patch and guest hashes. A failure of the original unsupported-operation assertions
 is an intentional behavior difference, not a pass of the original programs.
 Native and JIT/interpreter tests additionally exercise data preservation, offsets,
 append behavior, synchronization, overflow, and capability rights.
