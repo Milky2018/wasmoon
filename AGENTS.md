@@ -37,14 +37,17 @@ ad hoc filename or path matching.
 Develop on descriptively named feature or fix branches and merge through pull
 requests after review and CI pass.
 
-Before pushing code changes:
+Run these checks from the repository root before pushing code changes.
 
 ```bash
 moon info
 moon fmt
-moon check --target native --warn-list +73 --deny-warn
-moon test --target native
+moon check --warn-list +73 --deny-warn
+moon test
 ```
+
+If a module selects an unexpected backend, check its `preferred_target` in
+`moon.mod`. Pass `--target` only when testing a specific backend.
 
 Run regression tests relevant to the change. For documentation-only changes,
 review the diff and check formatting and links.
