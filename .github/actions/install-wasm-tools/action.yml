@@ -1,0 +1,39 @@
+name: Install wasm-tools
+description: Download the pinned wasm-tools release for the CI runner
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: '1.254.0'
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          Linux/X64)
+            target=x86_64-linux
+            sha=d0efb16c9c859137b7ab3e99151c299cd47caee106ed4594561002f7a04945bd ;;
+          macOS/ARM64)
+            target=aarch64-macos
+            sha=66538c0bb527c68b12824cb6997834e121b4026b83432d77a0278e5f3ee4117a ;;
+          Windows/X64)
+            target=x86_64-windows
+            sha=494758eadb6a88cbc5b66458270971b146f0684e9db3c3d6cc0e947afe98f294 ;;
+          *) echo "Unsupported runner: $RUNNER_OS/$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        cd "$RUNNER_TEMP"
+        package=wasm-tools-$VERSION-$target
+        archive=$package.tar.gz
+        if [[ "$RUNNER_OS" == Windows ]]; then archive=$package.zip; fi
+        curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasm-tools/releases/download/v$VERSION/$archive" -o "$archive"
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          echo "$sha  $archive" | shasum -a 256 -c -
+        else
+          echo "$sha  $archive" | sha256sum -c -
+        fi
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          unzip -q "$archive"
+        else
+          tar -xzf "$archive"
+        fi
+        "./$package/wasm-tools" --version
+        echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"

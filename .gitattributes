@@ -14,6 +14,7 @@ tests/upstream/wasmtime/misc/upstream/** whitespace=-blank-at-eol,-blank-at-eof
 tests/upstream/component-model/upstream/** -text
 tests/upstream/component-model/corrections/** -text
 tests/upstream/wasmtime/wasi-p1/** -text
+tests/upstream/wasmtime/wasi-p1/licenses/rust-library.html whitespace=-blank-at-eol
 tests/upstream/wasmtime/misc/upstream/** -text
 tests/upstream/core-spec/** -text
 modules/wasmoon/wasi_component/wit/** -text
