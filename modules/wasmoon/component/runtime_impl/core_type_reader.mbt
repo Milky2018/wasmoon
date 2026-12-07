@@ -156,23 +156,22 @@ fn skip_core_moduletype(reader : Reader) -> Unit raise ComponentRuntimeError {
 ///|
 fn skip_core_typedef(reader : Reader) -> Unit raise ComponentRuntimeError {
   let op = reader.read_u8()
-  if op == 0x50 {
-    skip_core_moduletype(reader)
-  } else if op == 0x60 {
-    skip_core_functype_body(reader)
-  } else if op == 0x00 {
-    if reader.read_u8() != 0x50 {
-      raise ComponentParseError("invalid core type section")
+  match op {
+    0x50 => skip_core_moduletype(reader)
+    0x60 => skip_core_functype_body(reader)
+    0x00 => {
+      if reader.read_u8() != 0x50 {
+        raise ComponentParseError("invalid core type section")
+      }
+      let supertype_count = reader.read_leb_u32()
+      for _ in 0..<supertype_count {
+        reader.read_leb_u32() |> ignore
+      }
+      if reader.read_u8() != 0x60 {
+        raise ComponentParseError("invalid core type section")
+      }
+      skip_core_functype_body(reader)
     }
-    let supertype_count = reader.read_leb_u32()
-    for _ in 0..<supertype_count {
-      reader.read_leb_u32() |> ignore
-    }
-    if reader.read_u8() != 0x60 {
-      raise ComponentParseError("invalid core type section")
-    }
-    skip_core_functype_body(reader)
-  } else {
-    raise ComponentParseError("invalid core type section")
+    _ => raise ComponentParseError("invalid core type section")
   }
 }

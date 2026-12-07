@@ -19,14 +19,11 @@ test "constant reciprocal generation agrees with independent unsigned division" 
       let (magic, shift, add) = unsigned_division_magic(divisor, width)
       for i in 0..<100 {
         seed = seed * 6364136223846793005UL + 1UL
-        let n = if i == 0 {
-          mask
-        } else if i == 1 {
-          divisor
-        } else if i == 2 {
-          divisor - 1UL
-        } else {
-          seed & mask
+        let n = match i {
+          0 => mask
+          1 => divisor
+          2 => divisor - 1UL
+          _ => seed & mask
         }
         let high = if width == 32 {
           (n * magic) >> 32
@@ -61,12 +58,10 @@ test "signed reciprocal bounds preserve truncation toward zero" {
       }
       for i in 0..<100 {
         seed = seed * 6364136223846793005UL + 1UL
-        let bits = if i == 0 {
-          1UL << (width - 1)
-        } else if i == 1 {
-          mask
-        } else {
-          seed
+        let bits = match i {
+          0 => 1UL << (width - 1)
+          1 => mask
+          _ => seed
         }
         let n = if width == 32 {
           bits.to_int().to_int64()

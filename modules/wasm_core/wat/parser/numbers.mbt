@@ -173,12 +173,7 @@ fn BigUInt::from_int(n : Int32) -> BigUInt {
 
 ///|
 fn BigUInt::is_zero(self : BigUInt) -> Bool {
-  for limb in self.limbs {
-    if limb != 0UL {
-      return false
-    }
-  }
-  true
+  self.limbs.all(limb => limb == 0UL)
 }
 
 ///|
@@ -285,9 +280,7 @@ impl Shl for BigUInt with fn shl(self, n) {
     result.push(0UL)
   }
   if bit_shift == 0 {
-    for limb in self.limbs {
-      result.push(limb)
-    }
+    result.append(self.limbs)
   } else {
     let mut carry : UInt64 = 0UL
     for limb in self.limbs {
@@ -799,8 +792,7 @@ fn bigint_div(a : BigUInt, b : BigUInt) -> BigUInt {
 fn bigint_sub(a : BigUInt, b : BigUInt) -> BigUInt {
   let result : Array[UInt64] = []
   let mut borrow : UInt64 = 0UL
-  for i in 0..<a.limbs.length() {
-    let av = a.limbs[i]
+  for i, av in a.limbs {
     let bv = if i < b.limbs.length() { b.limbs[i] } else { 0UL }
     let diff = av - bv - borrow
     // Check for borrow

@@ -174,10 +174,9 @@ fn store_flat_component_value_to_memory(
             let payload_types = core_types_for_valtype(
               payload_ty, types, mem_is_64,
             )
-            let payload_values : Array[@types.Value] = []
-            for _ in payload_types {
-              payload_values.push(take())
-            }
+            let payload_values : Array[@types.Value] = [
+              for _ in payload_types => take()
+            ]
             if tag == 1 {
               let (_, payload_alignment) = canonical_memory_layout(
                 payload_ty, types, mem_is_64,

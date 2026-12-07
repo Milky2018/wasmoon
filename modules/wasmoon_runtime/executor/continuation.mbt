@@ -109,9 +109,7 @@ fn suspended_outcome(
   }
   context.suspension_reason = None
   let roots = context.collect_gc_additional_roots()
-  for value in context.suspension_roots {
-    roots.push(value)
-  }
+  roots.append(context.suspension_roots)
   context.suspension_roots.clear()
   let root_lease = context.store.pin_gc_roots(roots)
   errdefer root_lease.release()

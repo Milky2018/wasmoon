@@ -13,12 +13,7 @@ fn move_aliases(lhs : Location, rhs : Location) -> Bool {
 
 ///|
 fn move_source_is_pending(moves : Array[PlanMove], location : Location) -> Bool {
-  for transfer in moves {
-    if move_aliases(transfer.from, location) {
-      return true
-    }
-  }
-  false
+  moves.any(transfer => move_aliases(transfer.from, location))
 }
 
 ///|
@@ -32,14 +27,10 @@ fn safe_move_scratch(
       continue
     }
     let location = reg_location(scratch)
-    let mut used = false
-    for transfer in pending {
-      if move_aliases(transfer.from, location) ||
-        move_aliases(transfer.to, location) {
-        used = true
-        break
-      }
-    }
+    let used = pending.any(transfer => {
+      move_aliases(transfer.from, location) ||
+      move_aliases(transfer.to, location)
+    })
     if !used {
       return Some(scratch)
     }
@@ -96,14 +87,11 @@ fn resolve_plan_moves(
       )
     }
     let temporary = reg_location(scratch)
-    let mut source_value : VirtualReg? = None
-    for transfer in pending {
+    let value = for transfer in pending {
       if move_aliases(transfer.from, cycle.to) {
-        source_value = Some(transfer.value)
-        break
+        break transfer.value
       }
-    }
-    guard source_value is Some(value) else {
+    } nobreak {
       raise InvalidPlan(message="parallel-transfer cycle has no source owner")
     }
     result.push({ value, from: cycle.to, to: temporary, })

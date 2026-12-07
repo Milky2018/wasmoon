@@ -26,8 +26,8 @@ async fn main {
   let mut product = ""
   let mut embedding = ""
   let publish_dir = stage + "/package-build/publish"
-  for member in modules {
-    guard member
+  for entry in modules {
+    guard entry
       is {
         "workspace_member": true,
         "source": { "kind": "local", "path": String(source), .. },

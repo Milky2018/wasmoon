@@ -1722,8 +1722,7 @@ fn emit_vector_predicate(
       buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(zero.id, work.id, 0xB1)
       buffer.encoder.x86_emit_xmm(Pand, work.id, zero.id)
     }
-    AllTrue(F32x4 | F64x2) => raise InvalidVectorInstruction
-    BitMask(_) => raise InvalidVectorInstruction
+    AllTrue(F32x4 | F64x2) | BitMask(_) => raise InvalidVectorInstruction
   }
   buffer.encoder.x86_emit_pmovmskb_r32_xmm(destination.id, work.id)
   buffer.encoder.x86_emit_cmp_r32_imm32(
@@ -2204,8 +2203,8 @@ fn emit_vector_float_ternary(
   }
   emit_move(buffer, V128, destination, left)
   buffer.x86_emit_fma213(
-    false,
-    f64,
+    scalar=false,
+    f64~,
     operation,
     destination.id,
     right_reg.id,
@@ -3590,8 +3589,8 @@ fn emit_instruction(
       }
       emit_move(buffer, ty, reg(3), reg(0))
       buffer.x86_emit_fma213(
-        true,
-        ty == F64,
+        scalar=true,
+        f64=ty == F64,
         operation,
         reg(3).id,
         right.id,
@@ -4123,8 +4122,8 @@ pub fn emit(
 ///|
 fn CodeBuffer::x86_emit_fma213(
   self : CodeBuffer,
-  scalar : Bool,
-  f64 : Bool,
+  scalar~ : Bool,
+  f64~ : Bool,
   operation : X64FloatTernary,
   destination : Int32,
   multiplier : Int32,

@@ -32,10 +32,9 @@ fn random_length(
 fn bytes_to_component_list(
   bytes : FixedArray[Byte],
 ) -> @runtime_impl.ComponentValue {
-  let values : Array[@runtime_impl.ComponentValue] = []
-  for byte in bytes {
-    values.push(U8(byte.to_int()))
-  }
+  let values : Array[@runtime_impl.ComponentValue] = [
+    for byte in bytes => U8(byte.to_int())
+  ]
   List(values)
 }
 

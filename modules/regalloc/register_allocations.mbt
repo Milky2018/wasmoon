@@ -65,9 +65,7 @@ fn RegisterAllocationIndex::for_session(
   block_order : Array[Int32],
 ) -> RegisterAllocationIndex {
   session.occupied_block_order.clear()
-  for order in block_order {
-    session.occupied_block_order.push(order)
-  }
+  session.occupied_block_order.append(block_order)
   reset_dense_array(session.occupied_roots, register_count, -1)
   reset_dense_array(session.occupied_left, segments.length(), -1)
   reset_dense_array(session.occupied_right, segments.length(), -1)

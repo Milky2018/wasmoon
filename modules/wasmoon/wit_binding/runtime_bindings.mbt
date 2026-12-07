@@ -294,10 +294,11 @@ fn wit_resolve_type(
             _ => raise InvalidType("list expects one type argument")
           }
         "tuple" => {
-          let elements = []
-          for element in arguments {
-            elements.push(wit_resolve_type(element, scope, resolving))
-          }
+          let elements = [
+            for element in arguments => {
+              wit_resolve_type(element, scope, resolving)
+            }
+          ]
           Tuple(elements)
         }
         "option" =>
@@ -533,14 +534,13 @@ pub fn bind_world(
   world_name : String,
   instance : @component.ComponentInstance,
 ) -> WitBindings raise WitBindingError {
-  let mut selected : @wit.World? = None
-  for item in result.root.items {
+  let world = for item in result.root.items {
     if item is World(world) && world.name == world_name {
-      selected = Some(world)
-      break
+      break world
     }
+  } nobreak {
+    raise UnknownWorld(world_name)
   }
-  guard selected is Some(world) else { raise UnknownWorld(world_name) }
   let bindings : WitBindings = { functions: Map([]), ordered_paths: [], }
   let world_scope = wit_world_scope(result, world)
   for item in world.items {

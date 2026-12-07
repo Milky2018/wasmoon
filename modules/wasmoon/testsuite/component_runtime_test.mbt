@@ -1,8 +1,6 @@
 ///|
 fn append_bytes(dst : Array[Byte], src : Array[Byte]) -> Unit {
-  for b in src {
-    dst.push(b)
-  }
+  dst.append(src)
 }
 
 ///|

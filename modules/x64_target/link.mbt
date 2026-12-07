@@ -60,19 +60,17 @@ pub fn prepare_x64_link(
   let veneers : Array[Int32] = []
   for index, relocation in relocations {
     if relocation.kind is X64PcRelative32 {
-      let mut veneer = -1
-      for target_index, target in veneer_targets {
+      let veneer = for target_index, target in veneer_targets {
         if target == relocation.target &&
           veneer_addends[target_index] == relocation.addend {
-          veneer = veneers[target_index]
-          break
+          break veneers[target_index]
         }
-      }
-      if veneer < 0 {
-        veneer = append_call_veneer(code)
+      } nobreak {
+        let veneer = append_call_veneer(code)
         veneer_targets.push(relocation.target)
         veneer_addends.push(relocation.addend)
         veneers.push(veneer)
+        veneer
       }
       veneer_offsets[index] = veneer
     }

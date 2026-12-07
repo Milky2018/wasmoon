@@ -140,10 +140,7 @@ fn MarkSweepHeap::make_allocation_rollback(
   self : MarkSweepHeap,
   roots : () -> Array[@types.Value] raise,
 ) -> () -> Unit {
-  let occupied = []
-  for object in self.objects {
-    occupied.push(object is Some(_))
-  }
+  let occupied = [ for object in self.objects => object is Some(_) ]
   let free_list = self.free_list.copy()
   fn() {
     let current_roots = roots() catch { _ => return }
@@ -486,8 +483,7 @@ fn MarkSweepHeap::mark_value(
   value : @types.Value,
 ) -> Unit {
   match value {
-    StructRef(idx) => self.mark(idx)
-    ArrayRef(idx) => self.mark(idx)
+    StructRef(idx) | ArrayRef(idx) => self.mark(idx)
     _ => () // Other values don't reference GC objects
   }
 }

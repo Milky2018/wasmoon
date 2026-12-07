@@ -128,21 +128,17 @@ fn[A] parse_annotated_name(
 ///|
 fn parse_sort(reader : Reader) -> Sort raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    let core_sort = reader.read_u8()
-    Core(core_sort)
-  } else if tag == 0x01 {
-    Func
-  } else if tag == 0x02 {
-    Value
-  } else if tag == 0x03 {
-    Type
-  } else if tag == 0x04 {
-    Component
-  } else if tag == 0x05 {
-    Instance
-  } else {
-    raise InvalidTypeSection
+  match tag {
+    0x00 => {
+      let core_sort = reader.read_u8()
+      Core(core_sort)
+    }
+    0x01 => Func
+    0x02 => Value
+    0x03 => Type
+    0x04 => Component
+    0x05 => Instance
+    _ => raise InvalidTypeSection
   }
 }
 
@@ -156,48 +152,40 @@ fn parse_sortidx(reader : Reader) -> SortIdx raise ComponentParseError {
 ///|
 fn parse_typebound(reader : Reader) -> TypeBound raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    Eq(reader.read_typeidx())
-  } else if tag == 0x01 {
-    SubResource
-  } else {
-    raise InvalidTypeSection
+  match tag {
+    0x00 => Eq(reader.read_typeidx())
+    0x01 => SubResource
+    _ => raise InvalidTypeSection
   }
 }
 
 ///|
 fn parse_valuebound(reader : Reader) -> ValueBound raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    Eq(reader.read_leb_u32())
-  } else if tag == 0x01 {
-    Type(parse_valtype(reader))
-  } else {
-    raise InvalidTypeSection
+  match tag {
+    0x00 => Eq(reader.read_leb_u32())
+    0x01 => Type(parse_valtype(reader))
+    _ => raise InvalidTypeSection
   }
 }
 
 ///|
 fn parse_externdesc(reader : Reader) -> ExternDesc raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    let must_be_core_module = reader.read_u8()
-    if must_be_core_module != 0x11 {
-      raise InvalidTypeSection
+  match tag {
+    0x00 => {
+      let must_be_core_module = reader.read_u8()
+      if must_be_core_module != 0x11 {
+        raise InvalidTypeSection
+      }
+      CoreModuleType(reader.read_leb_u32())
     }
-    CoreModuleType(reader.read_leb_u32())
-  } else if tag == 0x01 {
-    FuncType(reader.read_typeidx())
-  } else if tag == 0x02 {
-    Value(parse_valuebound(reader))
-  } else if tag == 0x03 {
-    Type(parse_typebound(reader))
-  } else if tag == 0x04 {
-    ComponentType(reader.read_typeidx())
-  } else if tag == 0x05 {
-    InstanceType(reader.read_typeidx())
-  } else {
-    raise InvalidTypeSection
+    0x01 => FuncType(reader.read_typeidx())
+    0x02 => Value(parse_valuebound(reader))
+    0x03 => Type(parse_typebound(reader))
+    0x04 => ComponentType(reader.read_typeidx())
+    0x05 => InstanceType(reader.read_typeidx())
+    _ => raise InvalidTypeSection
   }
 }
 

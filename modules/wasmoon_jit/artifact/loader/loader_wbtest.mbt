@@ -262,9 +262,7 @@ test "artifact loader preserves structured failure classes" {
   let artifact = loader_artifact()
   let compatibility = loader_compatibility(artifact)
   let bad_magic_bytes : Array[Byte] = []
-  for byte in @artifact.encode(artifact) {
-    bad_magic_bytes.push(byte)
-  }
+  bad_magic_bytes.push_iter(@artifact.encode(artifact).iter())
   bad_magic_bytes[0] = b'x'
   let bad_magic = Bytes::from_array(bad_magic_bytes)
   let function = artifact.functions[0]

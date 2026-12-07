@@ -23,15 +23,6 @@ fn decode_error(
 }
 
 ///|
-fn copy_bytes(bytes : Bytes) -> Array[Byte] {
-  let result : Array[Byte] = []
-  for byte in bytes {
-    result.push(byte)
-  }
-  result
-}
-
-///|
 fn prefix(bytes : Bytes, length : Int32) -> Bytes {
   let result : Array[Byte] = []
   for i in 0..<length {
@@ -46,7 +37,7 @@ fn replace_i64_payload(
   old_value : Int64,
   new_value : Int64,
 ) -> Bytes {
-  let result = copy_bytes(bytes)
+  let result = bytes.to_array()
   let old_bits = old_value.reinterpret_as_uint64()
   let new_bits = new_value.reinterpret_as_uint64()
   let mut replaced = 0
@@ -104,19 +95,19 @@ test "codec round-trips every artifact field" {
 ///|
 test "decoder returns structured format errors" {
   let encoded = @artifact.encode(sample_artifact())
-  let bad_magic = copy_bytes(encoded)
+  let bad_magic = encoded.to_array()
   bad_magic[0] = b'x'
-  let old_version = copy_bytes(encoded)
+  let old_version = encoded.to_array()
   old_version[4] = b'\x08'
-  let unknown_architecture = copy_bytes(encoded)
+  let unknown_architecture = encoded.to_array()
   unknown_architecture[8] = b'\xFF'
-  let excessive_feature_count = copy_bytes(encoded)
+  let excessive_feature_count = encoded.to_array()
   for index in 12..<16 {
     excessive_feature_count[index] = b'\xFF'
   }
-  let invalid_utf8 = copy_bytes(encoded)
+  let invalid_utf8 = encoded.to_array()
   invalid_utf8[20] = b'\xFF'
-  let trailing = copy_bytes(encoded)
+  let trailing = encoded.to_array()
   trailing.push(b'\x00')
   let artifact = sample_artifact()
   let function = artifact.functions[0]

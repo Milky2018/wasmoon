@@ -178,12 +178,7 @@ fn preview3_remote_address_valid(address : @wasi.NativeSocketAddress) -> Bool {
   if preview3_mapped_ipv6(address) || address.port == 0 {
     return false
   }
-  for byte in address.address {
-    if byte != 0 {
-      return true
-    }
-  }
-  false
+  address.address.any(byte => byte != 0)
 }
 
 ///|

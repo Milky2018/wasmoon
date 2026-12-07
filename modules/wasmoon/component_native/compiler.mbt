@@ -145,13 +145,12 @@ fn rewrite_component_alias_indices(
   let data : Array[@types.Data] = []
   for segment in module_.datas {
     data.push({
-      memory_idx: segment.memory_idx,
+      ..segment,
       offset: rewrite_component_instr_indices(
         segment.offset,
         global_aliases,
         tag_aliases,
       ),
-      init: segment.init,
     })
   }
   { ..module_, globals, elems: elements, codes, datas: data, }

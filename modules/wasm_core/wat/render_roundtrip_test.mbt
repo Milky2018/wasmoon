@@ -96,10 +96,9 @@ test "canonical renderer preserves floating-point bits" {
     0x0000000000000001UL, 0x000fffffffffffffUL, 0x3ff0000000000001UL, 0x7fefffffffffffffUL,
     0x8000000000000000UL, 0xfff0000000000000UL, 0x7ff8123456789abcUL, 0xfff0123456789abcUL,
   ]
-  let body : Array[@types.Instruction] = []
-  for bits in f32_bits {
-    body.push(F32Const(Float::reinterpret_from_uint(bits)))
-  }
+  let body : Array[@types.Instruction] = [
+    for bits in f32_bits => F32Const(Float::reinterpret_from_uint(bits))
+  ]
   for bits in f64_bits {
     body.push(F64Const(bits.reinterpret_as_double()))
   }

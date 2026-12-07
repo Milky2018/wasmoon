@@ -458,10 +458,7 @@ fn Translator::translate_br_on_cast(
       ref_val,
       type_from_wasm(target_type),
     )
-    let args : Array[Value] = []
-    for v in stack_args {
-      args.push(v)
-    }
+    let args : Array[Value] = [..stack_args]
     args.push(cast_val)
     self.push_local_args(args, frame.local_params)
     self.mark_block_frame_reachable(idx)
@@ -490,10 +487,7 @@ fn Translator::translate_br_on_cast(
       ref_val,
       type_from_wasm(target_type),
     )
-    let args : Array[Value] = []
-    for v in stack_args {
-      args.push(v)
-    }
+    let args : Array[Value] = [..stack_args]
     args.push(cast_val)
     self.unwind_try_handlers_to_depth(0)
     self.builder.jump(ret_cont, args)
@@ -532,10 +526,7 @@ fn Translator::translate_br_on_cast_fail(
       )
     }
     // Build args for the taken (fail) branch - uses original ref_val
-    let args : Array[Value] = []
-    for v in stack_args {
-      args.push(v)
-    }
+    let args : Array[Value] = [..stack_args]
     args.push(ref_val)
     self.push_local_args(args, frame.local_params)
     // Branch: if NOT matches (matches == 0), go to taken; otherwise fall through
@@ -567,10 +558,7 @@ fn Translator::translate_br_on_cast_fail(
       )
     }
     // Build args for the taken (fail) branch - uses original ref_val
-    let args : Array[Value] = []
-    for v in stack_args {
-      args.push(v)
-    }
+    let args : Array[Value] = [..stack_args]
     args.push(ref_val)
     self.builder.brnz(matches, fallthrough, taken)
     self.builder.switch_to_block(taken)

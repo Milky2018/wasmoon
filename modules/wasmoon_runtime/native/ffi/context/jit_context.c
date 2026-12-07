@@ -1039,6 +1039,10 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_layout_field(int32_t index) {
         sizeof(GcHeader),
         offsetof(GcHeap, offset_view_ids),
         (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)offsetof(jit_context_owner_t, abi),
+        offsetof(jit_callable_registry_t, function_origin),
+        offsetof(jit_callable_registry_t, direct_span),
+        offsetof(jit_callable_registry_t, function_positions),
+        offsetof(jit_callable_registry_t, function_pointers),
     };
     assert(index >= 0 && (size_t)index < sizeof(fields) / sizeof(fields[0]));
     return fields[index];

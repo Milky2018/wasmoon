@@ -1016,9 +1016,7 @@ fn default_value_for_storage_type(
     Val(ExternRef) => Null
     Val(RefNullStruct(_)) => Null
     Val(RefNullArray(_)) => Null
-    Val(RefNullI31) => Null
-    Val(RefNullEq) => Null
-    Val(RefAny) | Val(RefNone) => Null
+    Val(RefNullI31) | Val(RefNullEq) | Val(RefAny) | Val(RefNone) => Null
     Packed(I8) | Packed(I16) => I32(0)
     _ => Null // Default for other reference types
   }

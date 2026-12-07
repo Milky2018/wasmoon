@@ -1,7 +1,7 @@
 ///|
 fn check_transaction_exception_graph(
-  created_inside : Bool,
-  nested : Bool,
+  created_inside~ : Bool,
+  nested~ : Bool,
   cancel~ : Bool = false,
   through_start~ : Bool = false,
 ) -> Unit raise {
@@ -178,27 +178,35 @@ fn check_transaction_exception_graph(
 
 ///|
 test "transaction-created nested payload survives parked rollback" {
-  check_transaction_exception_graph(true, true)
+  check_transaction_exception_graph(created_inside=true, nested=true)
 }
 
 ///|
 test "preexisting nested payload control" {
-  check_transaction_exception_graph(false, true)
+  check_transaction_exception_graph(created_inside=false, nested=true)
 }
 
 ///|
 test "transaction-created flat exception preserves host identity" {
-  check_transaction_exception_graph(true, false)
+  check_transaction_exception_graph(created_inside=true, nested=false)
 }
 
 ///|
 test "transaction-created nested payload is reclaimed after cancellation" {
-  check_transaction_exception_graph(true, true, cancel=true)
+  check_transaction_exception_graph(
+    created_inside=true,
+    nested=true,
+    cancel=true,
+  )
 }
 
 ///|
 test "start rollback preserves transaction-created nested payload" {
-  check_transaction_exception_graph(true, true, through_start=true)
+  check_transaction_exception_graph(
+    created_inside=true,
+    nested=true,
+    through_start=true,
+  )
 }
 
 ///|

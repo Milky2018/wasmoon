@@ -8,8 +8,8 @@ fn build_resumable_lifecycle_context(
 ) -> @wast.JITModuleContext raise {
   guard @commands.compile_module_to_jit(
       mod_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       0,
       false,
       enable_cancellation=cooperative,
@@ -28,18 +28,12 @@ fn build_resumable_lifecycle_context(
   let globals_ptr = @wast.init_jit_globals_from_store(instance, store, jm)
   let func_type_indices : Array[Int32] = []
   if valid_func_type_indices {
-    for type_idx in instance.func_type_indices {
-      func_type_indices.push(type_idx)
-    }
+    func_type_indices.append(instance.func_type_indices)
   }
-  let canonical_type_indices : Array[Int32] = []
-  for canonical_idx in instance.canonical_type_indices {
-    canonical_type_indices.push(canonical_idx)
-  }
-  let module_types : Array[@types.SubType] = []
-  for subtype in mod_.types {
-    module_types.push(subtype)
-  }
+  let canonical_type_indices : Array[Int32] = [
+    ..instance.canonical_type_indices,
+  ]
+  let module_types : Array[@types.SubType] = [..mod_.types]
   JITModuleContext(
     jm,
     globals_ptr,

@@ -86,9 +86,9 @@ fn instantiate_canon_waitable_set_wait(
         let (ft, ftypes) = match st.driver {
           CallbackLifted(t) =>
             match t.func {
-              Host(func_type, types, _) => (func_type, types)
-              HostAsync(func_type, types, _) => (func_type, types)
-              Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
+              Host(func_type, types, _)
+              | HostAsync(func_type, types, _)
+              | Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
             }
         }
         let mem2 = store.get_mem(mem_addr2) catch { _ => return }
@@ -401,10 +401,7 @@ fn instantiate_canon_waitable_join(
                   async_state.waitable_to_set.set(waitable_key, ws_key)
                   // Flush any queued events that happened before join.
                   match async_state.waitable_events.get(waitable_key) {
-                    Some(list) =>
-                      for ev in list {
-                        set.queue.push(ev)
-                      }
+                    Some(list) => set.queue.append(list)
                     None => ()
                   }
                   []
@@ -414,10 +411,7 @@ fn instantiate_canon_waitable_join(
                 async_state.waitable_to_set.set(waitable_key, ws_key)
                 // Flush any queued events that happened before join.
                 match async_state.waitable_events.get(waitable_key) {
-                  Some(list) =>
-                    for ev in list {
-                      set.queue.push(ev)
-                    }
+                  Some(list) => set.queue.append(list)
                   None => ()
                 }
                 []

@@ -102,17 +102,15 @@ fn lift_component_value_from_flat(
             List(items)
           }
           Some(Some(Tuple(tys))) => {
-            let items : Array[ComponentValue] = []
-            for t in tys {
-              items.push(lift_inner(t, vals))
-            }
+            let items : Array[ComponentValue] = [
+              for t in tys => lift_inner(t, vals)
+            ]
             Tuple(items)
           }
           Some(Some(Record(fields))) => {
-            let items : Array[ComponentValue] = []
-            for f in fields {
-              items.push(lift_inner(f.ty, vals))
-            }
+            let items : Array[ComponentValue] = [
+              for f in fields => lift_inner(f.ty, vals)
+            ]
             Tuple(items)
           }
           Some(Some(List(elem_ty))) => {
@@ -409,9 +407,9 @@ fn component_args_to_core(
   // Determine whether we must pass a pointer to the flattened arguments.
   let flat_param_types : Array[@types.ValueType] = []
   for p in func_type.params {
-    for t in core_types_for_valtype(p.ty, types, mem_is_64, max_flat=17) {
-      flat_param_types.push(t)
-    }
+    flat_param_types.append(
+      core_types_for_valtype(p.ty, types, mem_is_64, max_flat=17),
+    )
   }
   let indirect_params = flat_param_types.length() > 16
   let param_values : Array[Array[@types.Value]] = []
@@ -431,9 +429,7 @@ fn component_args_to_core(
       (caller_table, callee_table),
     )
     param_values.push(values)
-    for v in values {
-      flat_vals.push(v)
-    }
+    flat_vals.append(values)
   }
   if !indirect_params {
     return flat_vals
@@ -580,9 +576,9 @@ fn core_args_to_component(
   }
   let flat_param_types : Array[@types.ValueType] = []
   for p in params {
-    for t in core_types_for_valtype(p.ty, types, mem_is_64, max_flat=17) {
-      flat_param_types.push(t)
-    }
+    flat_param_types.append(
+      core_types_for_valtype(p.ty, types, mem_is_64, max_flat=17),
+    )
   }
   let indirect_params = flat_param_types.length() > max_flat_params
   let arg_limit = args.length()
@@ -781,9 +777,7 @@ fn lower_component_value_to_flat(
             }
             let out : Array[@types.Value] = []
             for item in items {
-              for value in lower_value(item, element) {
-                out.push(value)
-              }
+              out.append(lower_value(item, element))
             }
             out
           }
@@ -795,9 +789,7 @@ fn lower_component_value_to_flat(
                 } else {
                   let out : Array[@types.Value] = []
                   for i in 0..<tys.length() {
-                    for v in lower_value(items[i], tys[i]) {
-                      out.push(v)
-                    }
+                    out.append(lower_value(items[i], tys[i]))
                   }
                   out
                 }
@@ -811,9 +803,7 @@ fn lower_component_value_to_flat(
                 } else {
                   let out : Array[@types.Value] = []
                   for i in 0..<fields.length() {
-                    for v in lower_value(items[i], fields[i].ty) {
-                      out.push(v)
-                    }
+                    out.append(lower_value(items[i], fields[i].ty))
                   }
                   out
                 }
@@ -903,41 +893,41 @@ fn lower_component_value_to_flat(
           Some(Some(Option(payload_ty))) =>
             match val {
               Variant(tag, payload_opt) =>
-                if tag == 0 {
-                  // none
-                  if payload_opt is Some(_) {
-                    raise HostCallError("argument type mismatch")
+                match tag {
+                  0 => {
+                    // none
+                    if payload_opt is Some(_) {
+                      raise HostCallError("argument type mismatch")
+                    }
+                    // tag + payload slots (same as payload flat types)
+                    let out : Array[@types.Value] = [I32(0)]
+                    let payload_flat = core_types_for_valtype(
+                      payload_ty, types, mem_is_64,
+                    )
+                    for vt in payload_flat {
+                      out.push(zero_flat_value(vt))
+                    }
+                    out
                   }
-                  // tag + payload slots (same as payload flat types)
-                  let out : Array[@types.Value] = [I32(0)]
-                  let payload_flat = core_types_for_valtype(
-                    payload_ty, types, mem_is_64,
-                  )
-                  for vt in payload_flat {
-                    out.push(zero_flat_value(vt))
+                  1 => {
+                    let payload = match payload_opt {
+                      Some(p) => p
+                      None => raise HostCallError("argument type mismatch")
+                    }
+                    let payload_vals = lower_value(payload, payload_ty)
+                    [I32(1)] + payload_vals
                   }
-                  out
-                } else if tag == 1 {
-                  let payload = match payload_opt {
-                    Some(p) => p
-                    None => raise HostCallError("argument type mismatch")
-                  }
-                  let payload_vals = lower_value(payload, payload_ty)
-                  [I32(1)] + payload_vals
-                } else {
-                  raise HostCallError("invalid variant discriminant")
+                  _ => raise HostCallError("invalid variant discriminant")
                 }
               _ => raise HostCallError("argument type mismatch")
             }
           Some(Some(Result(ok_ty, err_ty))) =>
             match val {
               Variant(tag, payload_opt) => {
-                let payload_ty = if tag == 0 {
-                  ok_ty
-                } else if tag == 1 {
-                  err_ty
-                } else {
-                  raise HostCallError("invalid variant discriminant")
+                let payload_ty = match tag {
+                  0 => ok_ty
+                  1 => err_ty
+                  _ => raise HostCallError("invalid variant discriminant")
                 }
                 let payload_vals : Array[@types.Value] = match payload_ty {
                   None =>
@@ -987,8 +977,7 @@ fn lower_component_value_to_flat(
             let nbits = labels.length()
             if nbits <= 32 {
               let raw = match val {
-                U32(n) => n.reinterpret_as_uint()
-                S32(n) => n.reinterpret_as_uint()
+                U32(n) | S32(n) => n.reinterpret_as_uint()
                 _ => raise HostCallError("argument type mismatch")
               }
               let masked = if nbits == 32 {
@@ -999,8 +988,7 @@ fn lower_component_value_to_flat(
               [I32(masked.reinterpret_as_int())]
             } else {
               let raw = match val {
-                U64(n) => n.reinterpret_as_uint64()
-                S64(n) => n.reinterpret_as_uint64()
+                U64(n) | S64(n) => n.reinterpret_as_uint64()
                 _ => raise HostCallError("argument type mismatch")
               }
               let masked = if nbits == 64 {
@@ -1013,8 +1001,7 @@ fn lower_component_value_to_flat(
           }
           Some(Some(Enum(labels))) => {
             let n = match val {
-              U32(n) => n
-              S32(n) => n
+              U32(n) | S32(n) => n
               _ => raise HostCallError("argument type mismatch")
             }
             if n < 0 || n >= labels.length() {
@@ -1028,8 +1015,7 @@ fn lower_component_value_to_flat(
               _ => raise HostCallError("unsupported param type")
             }
             let handle = match val {
-              U32(h) => h
-              S32(h) => h
+              U32(h) | S32(h) => h
               ResourceValue(rep) => return [I32(rep)]
               _ => raise HostCallError("argument type mismatch")
             }
@@ -1056,8 +1042,7 @@ fn lower_component_value_to_flat(
               _ => raise HostCallError("unsupported param type")
             }
             let handle = match val {
-              U32(h) => h
-              S32(h) => h
+              U32(h) | S32(h) => h
               _ => raise HostCallError("argument type mismatch")
             }
             if caller_table.id == callee_table.id {
@@ -1082,14 +1067,12 @@ fn lower_component_value_to_flat(
           }
           Some(Some(ResourceType(_, _, _, _))) =>
             match val {
-              U32(handle) => [I32(handle)]
-              S32(handle) => [I32(handle)]
+              U32(handle) | S32(handle) => [I32(handle)]
               _ => raise HostCallError("argument type mismatch")
             }
           Some(Some(Stream(_))) | Some(Some(Future(_))) =>
             match val {
-              U32(handle) => [I32(handle)]
-              S32(handle) => [I32(handle)]
+              U32(handle) | S32(handle) => [I32(handle)]
               _ => raise HostCallError("argument type mismatch")
             }
           _ => raise HostCallError("unsupported param type")

@@ -102,14 +102,7 @@ fn segment_metadata(
         }
         let regs = preference_regs.unwrap()
         let counts = preference_counts.unwrap()
-        let mut index = -1
-        for candidate_index, candidate in regs {
-          if candidate == preference {
-            index = candidate_index
-            break
-          }
-        }
-        if index >= 0 {
+        if regs.search(preference) is Some(index) {
           counts[index] = counts[index] + 1
         } else {
           regs.push(preference)
@@ -237,12 +230,7 @@ fn build_allocation_segments(
 
 ///|
 fn segment_has_use(range : LiveRange, fragment : ProgramRange) -> Bool {
-  for use_position in range.uses {
-    if fragment.contains_natural(use_position.point) {
-      return true
-    }
-  }
-  false
+  range.uses.any(use_position => fragment.contains_natural(use_position.point))
 }
 
 ///|
@@ -389,10 +377,9 @@ fn[F : FunctionView] build_spill_home_groups(
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
   let groups : Array[Array[VirtualReg]] = []
-  let values_by_spill_set : Array[Array[VirtualReg]] = []
-  for _ in spill_sets {
-    values_by_spill_set.push([])
-  }
+  let values_by_spill_set : Array[Array[VirtualReg]] = [
+    for _ in spill_sets => []
+  ]
   for segment in segments {
     let spill_set = segment_spill_set[segment.id]
     if spill_set >= 0 && !values_by_spill_set[spill_set].contains(segment.value) {
@@ -407,13 +394,9 @@ fn[F : FunctionView] build_spill_home_groups(
       }
       let mut selected = -1
       for index, group in compatible_groups {
-        let mut compatible = true
-        for grouped_value in group {
-          if !spill_home_types_match(function, value, grouped_value) {
-            compatible = false
-            break
-          }
-        }
+        let compatible = group.all(grouped_value => {
+          spill_home_types_match(function, value, grouped_value)
+        })
         if compatible {
           selected = index
           break
@@ -861,10 +844,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     session,
     environment.allocatable_regs,
   )
-  let register_home_segments : Array[Array[Int32]] = []
-  for _ in environment.allocatable_regs {
-    register_home_segments.push([])
-  }
+  let register_home_segments : Array[Array[Int32]] = [
+    for _ in environment.allocatable_regs => []
+  ]
   let block_entry_segments : Array[Array[Int32]] = []
   for _ in 0..<function.block_count() {
     block_entry_segments.push([])

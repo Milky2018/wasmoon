@@ -1352,9 +1352,7 @@ fn[F : FunctionView] allocate_bundles(
         eviction_register = register
         eviction_cost = Some(probe.conflict_cost)
         eviction_conflicts.clear()
-        for conflict in probe.conflicts {
-          eviction_conflicts.push(conflict)
-        }
+        eviction_conflicts.append(probe.conflicts)
       }
       if probe.has_first_conflict && !context.minimals[bundle] {
         let conflict_point = probe.first_conflict

@@ -5,12 +5,10 @@ fn test_context(
   @wasm_milkir.WasmValidationContext::new(
     {
       function_contract: fn(index) {
-        if index == 8 {
-          Some({ params: [Ref], results: [I32], })
-        } else if index == 7 {
-          Some({ params: [Ref], results: [], })
-        } else {
-          None
+        match index {
+          8 => Some({ params: [Ref], results: [I32], })
+          7 => Some({ params: [Ref], results: [], })
+          _ => None
         }
       },
       defined_type_contract: fn(index) {

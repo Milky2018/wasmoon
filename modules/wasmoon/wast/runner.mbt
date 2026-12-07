@@ -163,8 +163,8 @@ pub fn WastContext::build_imports(self : WastContext) -> @runtime.Imports {
 /// Run WAST script commands
 pub fn run_wast_commands(
   script : @wat.WastScript,
-  use_jit : Bool,
-  show_success : Bool,
+  use_jit~ : Bool,
+  show_success~ : Bool,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
   nan_canonicalization~ : Bool = false,

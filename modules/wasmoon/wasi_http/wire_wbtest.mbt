@@ -16,7 +16,7 @@ async test "HTTP framing rejects ambiguous lengths and invalid trailers" {
       body_deadline: None,
     }
     let headers = input.fields()
-    try message_framing(headers, false, false) catch {
+    try message_framing(headers, response=false, no_body=false) catch {
       _ => ()
     } noraise {
       _ => fail("accepted ambiguous framing")
@@ -54,7 +54,9 @@ async test "HTTP framing accepts duplicate equal lengths and close-delimited res
     body_deadline: None,
   }
   let headers = input.fields()
-  assert_true(message_framing(headers, false, false) is Length(3L))
+  assert_true(
+    message_framing(headers, response=false, no_body=false) is Length(3L),
+  )
   let data : Array[Byte] = []
   input.body(UntilClose, fn(bytes) { data.append(bytes.to_array()) }) |> ignore
   assert_eq(Bytes::from_array(data), b"abc")

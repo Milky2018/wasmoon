@@ -10,6 +10,7 @@ const GC_SLOT_BYTES : Int32 = 16
 /// Symbols remain unresolved and target-neutral. Address resolution belongs to
 /// the embedding product after target emission.
 struct Environment {
+  indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
   ordinary_view_publication : Bool
   inline_heap : InlineHeapLayout?
@@ -60,6 +61,7 @@ pub fn Environment::Environment(
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
+  indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
   exclusive_poll_controls~ : Bool = false,
@@ -73,6 +75,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
+    indirect_targets,
     function_symbol,
     memory_base_field,
     runtime_symbol,
@@ -111,14 +114,12 @@ fn direct_call_contract(
   noncollecting~ : Bool = false,
   read_only~ : Bool = false,
 ) -> (@native_types.NativeCall, Array[@lowering.Value]) {
-  let parameter_types : Array[@native_types.ValueType] = [Ptr64]
-  for type_ in context.operand_types() {
-    parameter_types.push(type_)
-  }
+  let parameter_types : Array[@native_types.ValueType] = [
+    Ptr64,
+    ..context.operand_types(),
+  ]
   let operands = context.environment()
-  for argument in context.operands() {
-    operands.push(argument)
-  }
+  operands.append(context.operands())
   (
     NativeCall(
       Internal((environment.function_symbol)(function_index)),
@@ -149,8 +150,8 @@ fn lower_direct_call(
   context : @adapter.InstructionContext,
   function_index : Int32,
   environment : Environment,
-  noncollecting : Bool,
-  read_only : Bool,
+  noncollecting~ : Bool,
+  read_only~ : Bool,
 ) -> Unit {
   let (call, operands) = direct_call_contract(
     context,
@@ -219,9 +220,7 @@ fn indirect_reference_call_contract(
   let operands : Array[@lowering.Value] = [
     untag_callable_reference(context, source_operands[0], environment),
   ]
-  for value in context.environment() {
-    operands.push(value)
-  }
+  operands.append(context.environment())
   for index in 1..<source_operands.length() {
     operands.push(source_operands[index])
   }
@@ -342,34 +341,19 @@ fn lower_indirect_call(
   } else {
     source_index
   }
-  let function_pointer = context.emit_call_without_roots(
-      NativeCall(
-        External((environment.runtime_symbol)(TableCallTarget)),
-        Signature([Ptr64, I32, I64, I32], [Ptr64]),
-        Platform,
-        CallBehavior(
-          Read,
-          may_trap=true,
-          may_unwind=false,
-          gc_safepoint=false,
-          cancellation_safepoint=false,
-        ),
-      ),
-      [
-        context.environment()[0],
-        i32_immediate(context, table_index),
-        index,
-        i32_immediate(context, type_index),
-      ],
-      [Ptr64],
-    )[0]
+  let function_pointer = match environment.indirect_targets {
+    Some(layout) if table_index == 0 =>
+      exact_table_target(context, environment, layout, index, type_index)
+    _ =>
+      resolve_table_target(context, environment, index, type_index, table_index)
+  }
   let source_operands = context.operands()
   let source_types = context.operand_types()
   let parameter_types : Array[@native_types.ValueType] = [Ptr64]
-  let call_operands : Array[@lowering.Value] = [function_pointer]
-  for value in context.environment() {
-    call_operands.push(value)
-  }
+  let call_operands : Array[@lowering.Value] = [
+    function_pointer,
+    ..context.environment(),
+  ]
   for index in 1..<source_operands.length() {
     parameter_types.push(source_types[index])
     call_operands.push(source_operands[index])
@@ -439,9 +423,7 @@ fn lower_ref_test(
   nullable : Bool,
 ) -> Unit {
   let operands = context.environment()
-  for operand in context.operands() {
-    operands.push(operand)
-  }
+  operands.append(context.operands())
   operands.push(i32_immediate(context, type_index))
   operands.push(bool_immediate(context, nullable))
   finish_runtime_call(
@@ -1012,9 +994,7 @@ fn lower_array_segment_new(
   let operands = context.environment()
   operands.push(i32_immediate(context, type_index))
   operands.push(i32_immediate(context, segment_index))
-  for operand in context.operands() {
-    operands.push(operand)
-  }
+  operands.append(context.operands())
   let word = emit_gc_allocation(context, environment, helper, operands, [
     Ptr64,
     I32,
@@ -1036,9 +1016,7 @@ fn lower_array_segment_init(
   let operands = context.environment()
   operands.push(i32_immediate(context, type_index))
   operands.push(i32_immediate(context, segment_index))
-  for operand in context.operands() {
-    operands.push(operand)
-  }
+  operands.append(context.operands())
   finish_runtime_call(
     context,
     environment,
@@ -1579,8 +1557,10 @@ fn lower_extension(
         context,
         function_index,
         environment,
-        validation_context.function_is_noncollecting(function_index),
-        validation_context.function_is_readonly(function_index),
+        noncollecting=validation_context.function_is_noncollecting(
+          function_index,
+        ),
+        read_only=validation_context.function_is_readonly(function_index),
       )
       None
     }

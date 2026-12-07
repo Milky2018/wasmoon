@@ -9,8 +9,8 @@ fn build_gc_root_context(
   let failure : Ref[String?] = Ref(None)
   guard @commands.compile_module_to_jit(
       mod_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       opt_level,
       false,
       nan_canonicalization=store.nan_canonicalization,

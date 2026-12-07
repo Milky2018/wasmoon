@@ -176,13 +176,13 @@ fn[F : FunctionView] build_register_clobber_index(
       }
     }
   }
-  let mut block_order_is_monotonic = true
-  for block in 1..<function.block_count() {
+  let block_order_is_monotonic = for block in 1..<function.block_count() {
     if program_point_block_order(ProgramPoint(block - 1, 0), block_order) >
       program_point_block_order(ProgramPoint(block, 0), block_order) {
-      block_order_is_monotonic = false
-      break
+      break false
     }
+  } nobreak {
+    true
   }
   for clobbers in index.by_register {
     if !block_order_is_monotonic {

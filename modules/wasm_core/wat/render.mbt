@@ -617,10 +617,7 @@ fn storage_type_to_wat(st : @types.StorageType) -> String {
 
 ///|
 fn instrs_to_wat_inline(instrs : ArrayView[@types.Instruction]) -> String {
-  let parts : Array[String] = []
-  for instr in instrs {
-    parts.push(instr_to_wat(instr))
-  }
+  let parts : Array[String] = [ for instr in instrs => instr_to_wat(instr) ]
   parts.join(" ")
 }
 
@@ -751,9 +748,12 @@ fn heap_type_to_wat(t : @types.ValueType) -> String {
     ExnRef => "exn"
     RefEq | RefNullEq => "eq"
     RefI31 | RefNullI31 => "i31"
-    RefFuncTyped(idx) | RefNullFuncTyped(idx) => idx.to_string()
-    RefStruct(idx) | RefNullStruct(idx) => idx.to_string()
-    RefArray(idx) | RefNullArray(idx) => idx.to_string()
+    RefFuncTyped(idx)
+    | RefNullFuncTyped(idx)
+    | RefStruct(idx)
+    | RefNullStruct(idx)
+    | RefArray(idx)
+    | RefNullArray(idx) => idx.to_string()
     _ => "any"
   }
 }

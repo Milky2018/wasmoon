@@ -542,12 +542,12 @@ fn canonical_type_indices_pairwise(
       if members.length() != previous_members.length() {
         continue
       }
-      let mut equivalent = true
-      for position, type_idx in members {
+      let equivalent = for position, type_idx in members {
         if !ctx.types_structurally_equal(type_idx, previous_members[position]) {
-          equivalent = false
-          break
+          break false
         }
+      } nobreak {
+        true
       }
       if equivalent {
         canonical_first = previous_members[0]

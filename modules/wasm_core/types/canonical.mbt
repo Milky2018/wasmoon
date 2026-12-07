@@ -166,8 +166,7 @@ pub fn fold_type_groups(
   visit~ : (ArrayView[Int32], Int64) -> Unit,
 ) -> Unit {
   let index = RecGroupIndex::new(types.length(), type_rec_groups)
-  for group_id in 0..<index.groups.length() {
-    let members = index.groups[group_id]
+  for group_id, members in index.groups {
     let mut acc : UInt64 = 2685821657746797981UL
     acc = mix_token(acc, members.length().to_uint64())
     let encode_ref = fn(ref_ : Int32) -> Int64 {

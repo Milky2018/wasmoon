@@ -106,9 +106,7 @@ pub fn NativeJITContext::set_table_pointers(
     _ => raise InvalidBinding("table count exceeds layout or context is closed")
   }
   self.jit_tables.clear()
-  for table in replacement {
-    self.jit_tables.push(table)
-  }
+  self.jit_tables.append(replacement)
 }
 
 ///|

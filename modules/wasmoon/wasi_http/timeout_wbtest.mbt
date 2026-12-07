@@ -22,7 +22,12 @@ async fn check_response_timeout(
         }
         assert_eq(ascii_text(input.line()), "GET / HTTP/1.1")
         let headers = input.fields()
-        input.body(message_framing(headers, false, false), fn(_) {  }) |> ignore
+        input.body(message_framing(headers, response=false, no_body=false), fn(
+          _,
+        ) {
+
+        })
+        |> ignore
         reply(socket)
       })
       let linker = @runtime_impl.ComponentLinker()

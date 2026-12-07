@@ -94,8 +94,8 @@ async fn execute(
   args : Array[String],
   dir : String,
   timeout : Int32,
-  terminal : Bool,
-  pending : Bool,
+  terminal~ : Bool,
+  pending~ : Bool,
 ) -> Int32 {
   let env : Map[String, String] = {
     "WASMOON_JIT_CACHE_DIR": dir + "/jit-cache",
@@ -246,7 +246,7 @@ async fn run_case(
   row["stdout"] = Json(dir + "/stdout.txt")
   row["stderr"] = Json(dir + "/stderr.txt")
   let start = @async.now()
-  let rc = execute(binary, args, dir, timeout, terminal, pending) catch {
+  let rc = execute(binary, args, dir, timeout, terminal~, pending~) catch {
     e => return done("harness_error", e.to_string())
   }
   row["seconds"] = Json((@async.now() - start).to_double() / 1000)
@@ -276,21 +276,21 @@ async fn run_case(
 async fn main {
   let args = @argparse.Command(
     "run_wasmtime_p1",
-    flags=["check", "list"].map(k => @argparse.FlagArg(k, long=k)),
+    flags=["check", "list"].map(k => FlagArg(k, long=k)),
     options=[
-      @argparse.OptionArg("profile", long="profile", default_values=["upstream"]),
-      @argparse.OptionArg("mode", long="mode", default_values=["both"]),
-      @argparse.OptionArg("filter", long="filter", default_values=["*"]),
-      @argparse.OptionArg("timeout", long="timeout", default_values=["30"]),
-      @argparse.OptionArg("output", long="output"),
-      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      OptionArg("profile", long="profile", default_values=["upstream"]),
+      OptionArg("mode", long="mode", default_values=["both"]),
+      OptionArg("filter", long="filter", default_values=["*"]),
+      OptionArg("timeout", long="timeout", default_values=["30"]),
+      OptionArg("output", long="output"),
+      OptionArg("wasmoon", long="wasmoon", default_values=[
         if @async.platform is Windows {
           "./wasmoon.exe"
         } else {
           "./wasmoon"
         },
       ]),
-      @argparse.OptionArg("wasmtime", long="wasmtime", default_values=[
+      OptionArg("wasmtime", long="wasmtime", default_values=[
         "wasmtime",
       ]),
     ],

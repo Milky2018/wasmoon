@@ -311,7 +311,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   }
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-55", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-56", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -327,17 +327,29 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-56", "direct-vcode-55", true, false)
+      #|("direct-vcode-57", "direct-vcode-56", true, false)
     ),
   )
 }
 
 ///|
 test "compile metrics bypass the run JIT cache" {
-  inspect(should_use_run_jit_cache(false, false), content="true")
-  inspect(should_use_run_jit_cache(true, false), content="false")
-  inspect(should_use_run_jit_cache(false, true), content="false")
-  inspect(should_use_run_jit_cache(true, true), content="false")
+  inspect(
+    should_use_run_jit_cache(dump_on_trap=false, perf_metrics_enabled=false),
+    content="true",
+  )
+  inspect(
+    should_use_run_jit_cache(dump_on_trap=true, perf_metrics_enabled=false),
+    content="false",
+  )
+  inspect(
+    should_use_run_jit_cache(dump_on_trap=false, perf_metrics_enabled=true),
+    content="false",
+  )
+  inspect(
+    should_use_run_jit_cache(dump_on_trap=true, perf_metrics_enabled=true),
+    content="false",
+  )
 }
 
 ///|
@@ -393,7 +405,7 @@ test "CLI JIT table binding preserves authoritative GC and function entries" {
     code,
     Imports(store),
   )
-  guard compile_module_to_jit(code, false, false, 0, false)
+  guard compile_module_to_jit(code, debug=false, dump_on_trap=false, 0, false)
     is Some((artifact, _)) else {
     fail("expected native compilation")
   }
@@ -441,7 +453,13 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       #|    i32.atomic.rmw.add))
     ),
   )
-  guard compile_module_to_jit(module_, false, false, 0, false)
+  guard compile_module_to_jit(
+      module_,
+      debug=false,
+      dump_on_trap=false,
+      0,
+      false,
+    )
     is Some((artifact, _)) else {
     fail("expected native compilation")
   }
@@ -454,7 +472,13 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       #|    i32.atomic.load16_u))
     ),
   )
-  guard compile_module_to_jit(load_only, false, false, 0, false)
+  guard compile_module_to_jit(
+      load_only,
+      debug=false,
+      dump_on_trap=false,
+      0,
+      false,
+    )
     is Some((load_artifact, _)) else {
     fail("expected native compilation")
   }

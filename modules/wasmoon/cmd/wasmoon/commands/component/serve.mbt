@@ -126,8 +126,8 @@ pub async fn run_http_component_command(
   use_jit : Bool,
   formbt~ : Bool = false,
   error_format : ComponentErrorFormat,
-  wit_names : Bool,
-  component_implements : Bool,
+  wit_names~ : Bool,
+  component_implements~ : Bool,
 ) -> Int32 {
   try {
     let parsed = @component_types.parse_component(@fs.read_file_to_bytes(file))

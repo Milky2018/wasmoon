@@ -757,12 +757,7 @@ fn int_sets_equal(
       return false
     }
   }
-  for value in right {
-    if !left.contains(value) {
-      return false
-    }
-  }
-  true
+  right.iter().all(value => left.contains(value))
 }
 
 ///|
@@ -781,8 +776,7 @@ fn terminator_values(terminator : @milkir.Terminator) -> Array[@milkir.Value] {
   match terminator {
     Jump(_, arguments) => arguments.copy()
     Branch(condition, _, true_arguments, _, false_arguments) => {
-      let values = [condition]
-      values.append(true_arguments)
+      let values = [condition, ..true_arguments]
       values.append(false_arguments)
       values
     }
@@ -938,9 +932,7 @@ fn compute_gc_roots(
       )
       if needs_roots {
         let instruction_roots : Array[Int32] = []
-        for value in live {
-          instruction_roots.push(value)
-        }
+        instruction_roots.push_iter(live.iter())
         instruction_roots.sort()
         roots[instruction.id] = instruction_roots
       }
@@ -1208,10 +1200,11 @@ fn demand_values(
   facts : SelectionFacts,
   source : Array[@milkir.Value],
 ) -> Array[@lowering.Value] raise NativeLowerError {
-  let result : Array[@lowering.Value] = []
-  for value in source {
-    result.push(demand_value(builder, values, value_types, facts, value))
-  }
+  let result : Array[@lowering.Value] = [
+    for value in source => {
+      demand_value(builder, values, value_types, facts, value)
+    }
+  ]
   result
 }
 

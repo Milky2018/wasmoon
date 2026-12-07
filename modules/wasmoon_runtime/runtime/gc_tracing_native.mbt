@@ -45,14 +45,8 @@ fn Store::trace_object_fields(
     None =>
       try {
         match self.heap.get(index) {
-          Struct(object) =>
-            for field in object.fields {
-              pending.push(field)
-            }
-          Array(object) =>
-            for element in object.elements {
-              pending.push(element)
-            }
+          Struct(object) => pending.append(object.fields)
+          Array(object) => pending.append(object.elements)
         }
       } catch {
         _ => trace.failed = true

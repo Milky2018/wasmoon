@@ -5,7 +5,7 @@ pub fn validate_module(
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory, stack_switching, with_context=false)
+  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=false)
 }
 
 ///|
@@ -15,14 +15,14 @@ pub fn validate_module_with_context(
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory, stack_switching, with_context=true)
+  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=true)
 }
 
 ///|
 fn validate_module_core(
   mod : @types.Module,
-  bulk_memory : Bool,
-  stack_switching : Bool,
+  bulk_memory~ : Bool,
+  stack_switching~ : Bool,
   with_context~ : Bool,
 ) -> Unit raise ValidationError {
   let ctx = ValidationContext::ValidationContext(

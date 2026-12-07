@@ -65,9 +65,9 @@ fn instantiate_canon_lower(
   }
   let func = state.funcs[func_idx]
   let (func_type, func_types) = match func {
-    Host(ft, types, _) => (ft, types)
-    HostAsync(ft, types, _) => (ft, types)
-    Lifted(_, ft, _, types, _, _, _, _) => (ft, types)
+    Host(ft, types, _)
+    | HostAsync(ft, types, _)
+    | Lifted(_, ft, _, types, _, _, _, _) => (ft, types)
   }
   let resources = resolve_canon_resources(opts, state)
   let is_async_lower = canon_opt_is_async(opts)
@@ -84,9 +84,9 @@ fn instantiate_canon_lower(
     let ptr_ty = if mem_is_64 { @types.ValueType::I64 } else { I32 }
     let flat_params : Array[@types.ValueType] = []
     for p in func_type.params {
-      for t in core_types_for_valtype(p.ty, func_types, mem_is_64, max_flat=5) {
-        flat_params.push(t)
-      }
+      flat_params.append(
+        core_types_for_valtype(p.ty, func_types, mem_is_64, max_flat=5),
+      )
     }
     let lowered_params : Array[@types.ValueType] = if flat_params.length() > 4 {
       [ptr_ty]
@@ -134,10 +134,7 @@ fn instantiate_canon_lower(
             _ => None
           }
         }
-        None =>
-          for a in args {
-            param_args.push(a)
-          }
+        None => param_args.append(args)
       }
       let component_args = core_args_to_component(
         param_args,
@@ -161,14 +158,12 @@ fn instantiate_canon_lower(
         e => trap_canon(canon_err_message(e))
       }
       let inst_id = match func {
-        Host(_, _, _) => caller_table.id
-        HostAsync(_, _, _) => caller_table.id
+        Host(_, _, _) | HostAsync(_, _, _) => caller_table.id
         Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
       }
       let caller_task_id = current_task_id(async_state)
       let meta_inst_id = match func {
-        Host(_, _, _) => -1
-        HostAsync(_, _, _) => -1
+        Host(_, _, _) | HostAsync(_, _, _) => -1
         _ => inst_id
       }
       // Backpressure is per async-lowered core function (not per component instance).
@@ -482,13 +477,11 @@ fn instantiate_canon_lower(
       }
       let owner_component_id = caller_table.id
       let inst_id = match func {
-        Host(_, _, _) => owner_component_id
-        HostAsync(_, _, _) => owner_component_id
+        Host(_, _, _) | HostAsync(_, _, _) => owner_component_id
         Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
       }
       let meta_inst_id = match func {
-        Host(_, _, _) => -1
-        HostAsync(_, _, _) => -1
+        Host(_, _, _) | HostAsync(_, _, _) => -1
         _ => inst_id
       }
       fn cleanup_sync_lower_task(task_id : Int64) -> Unit {
@@ -529,8 +522,7 @@ fn instantiate_canon_lower(
         // Drive at most one step, then cooperatively suspend.
         let can_block = async_state.task_can_block[0]
         let callee_instance_id = match st.task.func {
-          Host(_, _, _) => state.resource_table.id
-          HostAsync(_, _, _) => state.resource_table.id
+          Host(_, _, _) | HostAsync(_, _, _) => state.resource_table.id
           Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
         }
         push_canon_task(async_state, st.task_id, can_block)
@@ -648,8 +640,7 @@ fn instantiate_canon_lower(
             // component returned any stream/future readable handles, move them into the caller's
             // handle space before exposing the core i32 indices.
             let callee_instance_id = match st.task.func {
-              Host(_, _, _) => state.resource_table.id
-              HostAsync(_, _, _) => state.resource_table.id
+              Host(_, _, _) | HostAsync(_, _, _) => state.resource_table.id
               Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
             }
             let result_owner = match

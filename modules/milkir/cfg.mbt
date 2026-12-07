@@ -51,10 +51,7 @@ pub fn Terminator::targets(self : Terminator) -> Array[Int32] {
     Brz(_, true_target, false_target) | Brnz(_, true_target, false_target) =>
       [true_target, false_target]
     BrTable(_, targets, default_target) => {
-      let out : Array[Int32] = []
-      for target in targets {
-        out.push(target)
-      }
+      let out : Array[Int32] = [..targets]
       out.push(default_target)
       out
     }
@@ -433,12 +430,7 @@ fn CFG::find_loop_body(
 
 ///|
 pub fn Loop::contains(self : Loop, block_id : Int32) -> Bool {
-  for block in self.blocks {
-    if block == block_id {
-      return true
-    }
-  }
-  false
+  self.blocks.contains(block_id)
 }
 
 ///|

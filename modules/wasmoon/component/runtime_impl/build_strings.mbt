@@ -162,18 +162,9 @@ fn encode_string_for_canon(
     Latin1Utf16 => {
       // Encode as latin1 if possible, otherwise utf16. The canonical ABI uses
       // the high bit of the length to indicate UTF-16.
-      let mut latin1_ok = true
-      for c in s {
-        if c.to_int() > 0xFF {
-          latin1_ok = false
-          break
-        }
-      }
+      let latin1_ok = s.all(c => c.to_int() <= 0xFF)
       if latin1_ok {
-        let bytes : Array[Byte] = []
-        for c in s {
-          bytes.push(c.to_int().to_byte())
-        }
+        let bytes : Array[Byte] = [ for c in s => c.to_int().to_byte() ]
         (Bytes::from_array(bytes), bytes.length(), 2)
       } else {
         let (bytes, units, _align) = encode_string_for_canon(s, Utf16)

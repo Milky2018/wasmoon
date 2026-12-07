@@ -111,16 +111,12 @@ fn ByteWriter::write_bool(self : ByteWriter, value : Bool) -> Unit {
 
 ///|
 fn ByteWriter::write_bytes(self : ByteWriter, value : Bytes) -> Unit {
-  for byte in value {
-    self.bytes.push(byte)
-  }
+  self.bytes.push_iter(value.iter())
 }
 
 ///|
 fn ByteWriter::write_byte_array(self : ByteWriter, value : Array[Byte]) -> Unit {
-  for byte in value {
-    self.bytes.push(byte)
-  }
+  self.bytes.append(value)
 }
 
 ///|
@@ -290,15 +286,6 @@ fn ByteReader::read_string(
   @utf8.decode(raw[:]) catch {
     _ => raise InvalidUtf8(field~)
   }
-}
-
-///|
-fn bytes_to_array(bytes : Bytes) -> Array[Byte] {
-  let result : Array[Byte] = []
-  for byte in bytes {
-    result.push(byte)
-  }
-  result
 }
 
 ///|
@@ -1134,7 +1121,7 @@ fn read_function(
     )
   }
   total_code_bytes.val += code_count
-  let code = bytes_to_array(reader.read_raw(code_count, "function.code"))
+  let code = reader.read_raw(code_count, "function.code").to_array()
   let entry_alignment = if architecture == AArch64 { 4 } else { 1 }
   if entry_offset >= code_count || entry_offset % entry_alignment != 0 {
     raise InvalidValue(

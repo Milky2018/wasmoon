@@ -7,8 +7,7 @@ struct ExecutionScope {
 
 ///|
 pub fn ExecutionScope::failure(self : ExecutionScope) -> RuntimeError? {
-  for i in 0..<self.controls.length() {
-    let control = self.controls[i]
+  for control in self.controls {
     if control.cancelled {
       return Some(ExecutionCancelled)
     }
@@ -24,12 +23,7 @@ pub fn ExecutionScope::failure(self : ExecutionScope) -> RuntimeError? {
 
 ///|
 pub fn ExecutionScope::poll(self : ExecutionScope) -> Bool {
-  for i in 0..<self.controls.length() {
-    if self.controls[i].poll() {
-      return true
-    }
-  }
-  false
+  self.controls.any(control => control.poll())
 }
 
 ///|

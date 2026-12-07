@@ -1110,12 +1110,10 @@ pub fn fd_pwrite(
 
 ///|
 fn fd_rights_for_stdio_slot(slot : Int32) -> Int64 {
-  if slot == 0 {
-    right_fd_read | right_poll_fd_readwrite | right_fd_filestat_get
-  } else if slot == 1 || slot == 2 {
-    right_fd_write | right_poll_fd_readwrite | right_fd_filestat_get
-  } else {
-    0L
+  match slot {
+    0 => right_fd_read | right_poll_fd_readwrite | right_fd_filestat_get
+    1 | 2 => right_fd_write | right_poll_fd_readwrite | right_fd_filestat_get
+    _ => 0L
   }
 }
 
@@ -2303,9 +2301,7 @@ fn renumber_preopen_entries(
     new_preopens.push((Fd(to), host, guest))
   }
   ctx.preopens.clear()
-  for preopen in new_preopens {
-    ctx.preopens.push(preopen)
-  }
+  ctx.preopens.append(new_preopens)
 }
 
 ///|

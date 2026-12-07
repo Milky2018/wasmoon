@@ -46,7 +46,7 @@ async fn HttpHost::serve_exchange(
     target,
     ascii_text(authority_bytes),
   )
-  let framing = message_framing(headers, false, false)
+  let framing = message_framing(headers, response=false, no_body=false)
   let expectations = headers.get("expect")
   if !expectations.is_empty() {
     if !continue_expected(expectations) {
@@ -98,7 +98,11 @@ async fn HttpHost::serve_exchange(
       status == 204 ||
       status == 205 ||
       status == 304
-    let framing = message_framing(message.headers, false, false)
+    let framing = message_framing(
+      message.headers,
+      response=false,
+      no_body=false,
+    )
     started.val = true
     socket.write(@utf8.encode("HTTP/1.1 \{status} Response\r\n"))
     write_fields(socket, outgoing_fields(message.headers))
