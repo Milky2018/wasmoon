@@ -1736,44 +1736,22 @@ fn lower_verified_construction(
     function.next_value_id,
     None,
   )
-  let value_types : Array[@native_types.ValueType?] = Array::make(
-    function.next_value_id,
-    None,
-  )
   let root_free_extension = dialect
     .map(lowering => lowering.root_free_extension)
     .unwrap_or(fn(_) { false })
-  let mut has_gc_references = false
-  let mut has_gc_points = false
-  for index, parameter in function.params {
-    value_types[parameter.0.id] = Some(parameter_types[index])
-    has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
-  }
-  for block in function.blocks {
-    for parameter in block.params {
-      value_types[parameter.0.id] = Some(lower_type(parameter.1))
-      has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
-    }
-    for instruction_id in function.block_instruction_ids(block) {
-      let instruction = function.instruction_by_id(instruction_id).unwrap()
-      has_gc_points = has_gc_points ||
-        instruction_needs_gc_roots(instruction, root_free_extension)
-      for result in instruction.results {
-        value_types[result.id] = Some(lower_type(result.ty))
-        has_gc_references = has_gc_references || is_gc_reference_type(result.ty)
-      }
-    }
-  }
   let cfg = @milkir.CFG::build(function)
   let facts = build_selection_facts(
     function,
+    parameter_types,
+    root_free_extension,
     sink.folds_unsigned_index_into_memory(),
     fn(operation, ty, bits) {
       sink.supports_int_binary_immediate(operation, ty, bits)
     },
     fn(ty, bits) { sink.supports_int_compare_immediate(ty, bits) },
   )
-  let gc_roots = if has_gc_references && has_gc_points {
+  let value_types = facts.value_types
+  let gc_roots = if facts.needs_gc_liveness {
     on_event(PreparationStarted(name="native_gc_liveness"))
     let roots = compute_gc_roots(function, cfg, root_free_extension)
     on_event(TargetConstructionStarted)
@@ -1821,6 +1799,7 @@ fn lower_verified_construction(
       }
     }
   }
+  let has_function_roots = !function_root_values.is_empty()
   let builder = @lowering.DirectBuilder::new(
     parameter_types,
     sink,
@@ -1843,7 +1822,7 @@ fn lower_verified_construction(
   }
   for index, parameter in function.params {
     values[parameter.0.id] = Some(lowered_params[index])
-    if function_root_values.contains(parameter.0.id) {
+    if has_function_roots && function_root_values.contains(parameter.0.id) {
       builder.define_function_root(lowered_params[index])
     }
   }
@@ -1889,9 +1868,11 @@ fn lower_verified_construction(
   for block_id in block_order {
     let block = source_blocks[block_id].unwrap()
     builder.switch_to_block(mapped_block(blocks, block.id))
-    for parameter in block.params {
-      if function_root_values.contains(parameter.0.id) {
-        builder.define_function_root(values[parameter.0.id].unwrap())
+    if has_function_roots {
+      for parameter in block.params {
+        if function_root_values.contains(parameter.0.id) {
+          builder.define_function_root(values[parameter.0.id].unwrap())
+        }
       }
     }
     let mut terminator_replaced = false
@@ -1911,10 +1892,12 @@ fn lower_verified_construction(
           environment,
           dialect,
         )
-        for result in instruction.results {
-          if function_root_values.contains(result.id) &&
-            values[result.id] is Some(value) {
-            builder.define_function_root(value)
+        if has_function_roots {
+          for result in instruction.results {
+            if function_root_values.contains(result.id) &&
+              values[result.id] is Some(value) {
+              builder.define_function_root(value)
+            }
           }
         }
       }

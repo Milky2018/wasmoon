@@ -1,7 +1,6 @@
 ///|
 fn lower_direct_operation(
-  context : LoweringContext,
-  builder : @vcode.CheckedBuilder[AArch64Inst],
+  session : DirectLoweringSession,
   block : @vcode.Block,
   block_index : Int32,
   instruction_index : Int32,
@@ -12,9 +11,10 @@ fn lower_direct_operation(
   roots : Array[@vcode.Value],
   source_location : @native.SourceLocation?,
   stack_map : @native.StackMapMetadata?,
-  save_argument_pair_for : @native.ExternalSymbol?,
-  stack_object : (@native.StackObject) -> AArch64StackObject,
 ) -> Array[@vcode.Value] raise AArch64LowerError {
+  let context = session.state.context
+  let builder = session.state.builder
+  let save_argument_pair_for = session.save_argument_pair_for
   let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
@@ -514,7 +514,10 @@ fn lower_direct_operation(
     CodeAddress(symbol) => Some(LoadAddress(Code(symbol)))
     ExternalAddress(symbol) => Some(LoadAddress(External(symbol)))
     DataAddress(symbol) => Some(LoadAddress(Data(symbol)))
-    StackAddress(object) => Some(StackAddress(stack_object(object)))
+    StackAddress(object) => {
+      let (size, alignment) = session.state.stack_object(object.id)
+      Some(StackAddress(SizedStackObject(object.id, size, alignment)))
+    }
     F32Const(bits) => Some(LoadFloatConstant(F32, bits.to_uint64()))
     F64Const(bits) => Some(LoadFloatConstant(F64, bits))
     Copy if result_types.length() == 1 => Some(Move(result_types[0]))
@@ -864,8 +867,7 @@ fn DirectLoweringSession::emit(
     result_types.map(ty => append_placeholder(self.state.builder, block, ty))
   } else {
     lower_direct_operation(
-      self.state.context,
-      self.state.builder,
+      self,
       block,
       block_id,
       self.state.instruction_index(),
@@ -876,11 +878,6 @@ fn DirectLoweringSession::emit(
       roots,
       source,
       stack_map,
-      self.save_argument_pair_for,
-      object => {
-        let (size, alignment) = self.state.stack_object(object.id)
-        SizedStackObject(object.id, size, alignment)
-      },
     ) catch {
       error => {
         self.state.record_error(error)

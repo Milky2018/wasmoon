@@ -453,7 +453,8 @@ fn vector_not_is_fully_selected(
   facts : SelectionFacts,
 ) -> Bool {
   fn selected(consumer : Int32) -> Bool {
-    guard consumer >= 0 && facts.instructions[consumer] is Some(instruction) else {
+    guard consumer >= 0 &&
+      facts.function.instruction_by_id(consumer) is Some(instruction) else {
       return false
     }
     match select_vector_andnot(instruction, facts) {

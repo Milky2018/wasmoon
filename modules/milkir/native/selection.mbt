@@ -56,7 +56,9 @@ priv struct SelectionFacts {
   shared_consumers : Array[Array[Int32]?]
   constants : Array[UInt64?]
   definitions : Array[@milkir.Inst?]
-  instructions : Array[@milkir.Inst?]
+  function : @milkir.Function
+  value_types : Array[@native_types.ValueType?]
+  needs_gc_liveness : Bool
   instruction_blocks : Array[Int32]
   deferred : Array[Bool?]
   memory_consumers : Array[Int32]
@@ -65,47 +67,11 @@ priv struct SelectionFacts {
 }
 
 ///|
-fn record_use(
-  uses : Array[Int32],
-  consumers : Array[Int32],
-  shared_consumers : Array[Array[Int32]?],
-  value : @milkir.Value,
-  consumer : Int32,
-  track_shared : Bool,
-) -> Unit {
-  if uses[value.id] == 0 {
-    consumers[value.id] = consumer
-  } else if uses[value.id] == 1 {
-    if track_shared {
-      let first = consumers[value.id]
-      shared_consumers[value.id] = Some([first, consumer])
-    }
-    consumers[value.id] = -2
-  } else if track_shared {
-    guard shared_consumers[value.id] is Some(recorded) else {
-      abort("shared consumers must exist after the second use")
-    }
-    recorded.push(consumer)
-  }
-  uses[value.id] += 1
-}
-
-///|
 fn scalar_definition(
   definitions : Array[@milkir.Inst?],
   value : @milkir.Value,
 ) -> @milkir.Inst? {
   definitions[value.id]
-}
-
-///|
-fn binary_operands(
-  instruction : @milkir.Inst,
-) -> (@milkir.Value, @milkir.Value)? {
-  match instruction.args {
-    [left, right] => Some((left, right))
-    _ => None
-  }
 }
 
 ///|
@@ -121,15 +87,15 @@ fn pointer_source(
   facts : SelectionFacts,
   value : @milkir.Value,
 ) -> @milkir.Value? {
-  if value.ty == Ptr {
+  if value.ty is Ptr {
     return Some(value)
   }
-  guard value.ty == I64 else { return None }
+  guard value.ty is I64 else { return None }
   guard scalar_definition(facts.definitions, value) is Some(instruction) else {
     return None
   }
   guard instruction.opcode is Scalar(Convert(Bitcast)) else { return None }
-  guard unary_operand(instruction) is Some(pointer) && pointer.ty == Ptr else {
+  guard unary_operand(instruction) is Some(pointer) && pointer.ty is Ptr else {
     return None
   }
   Some(pointer)
@@ -146,7 +112,7 @@ fn extended_i32_source(
   guard instruction.opcode is Scalar(Convert(UnsignedExtend)) else {
     return None
   }
-  guard unary_operand(instruction) is Some(index) && index.ty == I32 else {
+  guard unary_operand(instruction) is Some(index) && index.ty is I32 else {
     return None
   }
   Some(index)
@@ -192,7 +158,7 @@ fn select_index_and_offset(
     return None
   }
   guard instruction.opcode is Scalar(IntBinary(Add)) else { return None }
-  guard binary_operands(instruction) is Some((left, right)) else { return None }
+  guard instruction.args is [left, right] else { return None }
   let selected = match facts.constants[right.id] {
     Some(offset) => Some((left, right, offset))
     None =>
@@ -221,7 +187,7 @@ fn select_pointer_index(
   let shift = natural_memory_shift(width)
   guard shift > 0 &&
     scalar_definition(facts.definitions, offset) is Some(inst) &&
-    binary_operands(inst) is Some((left, right)) else {
+    inst.args is [left, right] else {
     return None
   }
   let scale = 1UL << shift
@@ -288,7 +254,7 @@ fn select_memory_address(
     guard add.opcode is Scalar(IntBinary(Add)) else {
       return direct_i64_memory_address(base, offset, static_offset)
     }
-    guard binary_operands(add) is Some((left, right)) else {
+    guard add.args is [left, right] else {
       return direct_i64_memory_address(base, offset, static_offset)
     }
     let parts = match pointer_source(facts, left) {
@@ -353,12 +319,12 @@ fn memory_address_value_is_free(
   }
   match instruction.opcode {
     Scalar(Convert(Bitcast)) =>
-      instruction.args is [source] && source.ty == Ptr && value.ty == I64
+      instruction.args is [source] && source.ty is Ptr && value.ty is I64
     Scalar(Convert(UnsignedExtend)) =>
       facts.folds_unsigned_index_into_memory &&
       instruction.args is [source] &&
-      source.ty == I32 &&
-      value.ty == I64
+      source.ty is I32 &&
+      value.ty is I64
     _ => false
   }
 }
@@ -369,7 +335,7 @@ fn direct_i64_memory_address(
   offset : @milkir.Value,
   static_offset : UInt64,
 ) -> MemoryAddressMatch? {
-  if base.ty == I64 {
+  if base.ty is I64 {
     Some({
       selection: { base, index: None, shift: 0, offset: static_offset, },
       consumed: [offset],
@@ -498,22 +464,21 @@ fn select_scalar_instruction(
     UInt64,
   ) -> Bool,
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
-) -> (ScalarSelection, @milkir.Value)? {
+) -> ScalarSelection? {
   if instruction.opcode is Scalar(IntCompare(_)) {
     return match
       select_comparison(instruction, constants, supports_int_compare_immediate) {
-      Some(CompareImmediate(input, constant, bits, condition)) =>
-        Some((CompareImmediate(input, condition, bits), constant))
+      Some(CompareImmediate(input, _, bits, condition)) =>
+        Some(CompareImmediate(input, condition, bits))
       _ => None
     }
   }
   guard instruction.opcode is Scalar(IntBinary(binary)) else { return None }
-  guard binary_operands(instruction) is Some((left, right)) else { return None }
-  guard instruction.results is [result] &&
-    (result.ty == I32 || result.ty == I64) else {
+  guard instruction.args is [left, right] else { return None }
+  guard instruction.results is [result] && result.ty is (I32 | I64) else {
     return None
   }
-  let width = if result.ty == I32 { 32 } else { 64 }
+  let width = if result.ty is I32 { 32 } else { 64 }
   match constants[right.id] {
     Some(bits) =>
       match select_right_immediate(binary, left, width, bits) {
@@ -523,12 +488,11 @@ fn select_scalar_instruction(
               lower_type(result.ty),
               selected_bits,
             ) {
-            Some((selected.unwrap(), right))
+            selected
           } else {
             None
           }
-        Some(selection) => Some((selection, right))
-        None => None
+        selected => selected
       }
     None =>
       match constants[left.id] {
@@ -538,12 +502,7 @@ fn select_scalar_instruction(
             lower_type(result.ty),
             bits,
           ) =>
-          Some(
-            (
-              IntImmediate(right, selection_binary_operation(binary), bits),
-              left,
-            ),
-          )
+          Some(IntImmediate(right, selection_binary_operation(binary), bits))
         _ => None
       }
   }
@@ -551,25 +510,24 @@ fn select_scalar_instruction(
 
 ///|
 fn selection_tracks_shared_consumers(
+  function : @milkir.Function,
   value : @milkir.Value,
-  constants : Array[UInt64?],
-  definitions : Array[@milkir.Inst?],
   folds_unsigned_index_into_memory : Bool,
 ) -> Bool {
-  if constants[value.id] is Some(_) {
-    return true
-  }
-  match definitions[value.id] {
+  // The defining block may come later in storage order. The SSA arena already
+  // knows the definition, even during the first visit to a shared consumer.
+  match function.defining_inst(value) {
     Some(definition) =>
       match definition.opcode {
+        Scalar(IntConst(_)) => true
         Vector(Bitwise(Not)) => true
         Scalar(Convert(Bitcast)) =>
-          definition.args is [source] && source.ty == Ptr && value.ty == I64
+          definition.args is [source] && source.ty is Ptr && value.ty is I64
         Scalar(Convert(UnsignedExtend)) =>
           folds_unsigned_index_into_memory &&
           definition.args is [source] &&
-          source.ty == I32 &&
-          value.ty == I64
+          source.ty is I32 &&
+          value.ty is I64
         _ => false
       }
     None => false
@@ -579,6 +537,8 @@ fn selection_tracks_shared_consumers(
 ///|
 fn build_selection_facts(
   function : @milkir.Function,
+  parameter_types : Array[@native_types.ValueType],
+  root_free_extension : (@milkir.ExtOp) -> Bool,
   folds_unsigned_index_into_memory : Bool,
   supports_int_binary_immediate : (
     @lowering.IntBinaryOp,
@@ -600,10 +560,6 @@ fn build_selection_facts(
     None,
   )
   let instruction_blocks = Array::make(function.next_inst_id, -1)
-  let instructions : Array[@milkir.Inst?] = Array::make(
-    function.next_inst_id,
-    None,
-  )
   let deferred : Array[Bool?] = Array::make(function.next_inst_id, None)
   let memory_consumers = Array::make(function.next_value_id, -2)
   let memory_selection_computed = Array::make(function.next_inst_id, false)
@@ -611,18 +567,52 @@ fn build_selection_facts(
     function.next_inst_id,
     None,
   )
+  let value_types : Array[@native_types.ValueType?] = Array::make(
+    function.next_value_id,
+    None,
+  )
+  let mut has_gc_references = false
+  let mut has_gc_points = false
+  fn record_use(value : @milkir.Value, consumer : Int32) -> Unit {
+    if uses[value.id] == 0 {
+      consumers[value.id] = consumer
+    } else if uses[value.id] == 1 {
+      if selection_tracks_shared_consumers(
+          function, value, folds_unsigned_index_into_memory,
+        ) {
+        let first = consumers[value.id]
+        shared_consumers[value.id] = Some([first, consumer])
+      }
+      consumers[value.id] = -2
+    } else if shared_consumers[value.id] is Some(recorded) {
+      recorded.push(consumer)
+    }
+    uses[value.id] += 1
+  }
+
+  for index, parameter in function.params {
+    value_types[parameter.0.id] = Some(parameter_types[index])
+    has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
+  }
   for block in function.blocks {
+    for parameter in block.params {
+      value_types[parameter.0.id] = Some(lower_type(parameter.1))
+      has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
+    }
     for instruction_id in function.block_instruction_ids(block) {
       let instruction = function.instruction_by_id(instruction_id).unwrap()
-      instructions[instruction.id] = Some(instruction)
+      has_gc_points = has_gc_points ||
+        instruction_needs_gc_roots(instruction, root_free_extension)
       instruction_blocks[instruction.id] = block.id
       for result in instruction.results {
+        value_types[result.id] = Some(lower_type(result.ty))
+        has_gc_references = has_gc_references || is_gc_reference_type(result.ty)
         definitions[result.id] = Some(instruction)
       }
       match (instruction.opcode, instruction.results) {
         (Scalar(IntConst(bits)), [result]) =>
           constants[result.id] = Some(
-            if result.ty == I32 {
+            if result.ty is I32 {
               bits.to_int().reinterpret_as_uint().to_uint64()
             } else {
               bits.reinterpret_as_uint64()
@@ -630,25 +620,8 @@ fn build_selection_facts(
           )
         _ => ()
       }
-    }
-  }
-  // Definitions must be complete before classifying shared consumers: valid
-  // SSA dominance does not require the function's block array to be in
-  // dominator order.
-  for block in function.blocks {
-    for instruction_id in function.block_instruction_ids(block) {
-      let instruction = function.instruction_by_id(instruction_id).unwrap()
       for argument in instruction.args {
-        record_use(
-          uses,
-          consumers,
-          shared_consumers,
-          argument,
-          instruction.id,
-          selection_tracks_shared_consumers(
-            argument, constants, definitions, folds_unsigned_index_into_memory,
-          ),
-        )
+        record_use(argument, instruction.id)
       }
     }
     if block.terminator is Some(terminator) {
@@ -661,16 +634,7 @@ fn build_selection_facts(
         _ => ()
       }
       for value in terminator_values(terminator) {
-        record_use(
-          uses,
-          consumers,
-          shared_consumers,
-          value,
-          -1,
-          selection_tracks_shared_consumers(
-            value, constants, definitions, folds_unsigned_index_into_memory,
-          ),
-        )
+        record_use(value, -1)
       }
     }
   }
@@ -684,7 +648,9 @@ fn build_selection_facts(
     shared_consumers,
     constants,
     definitions,
-    instructions,
+    function,
+    value_types,
+    needs_gc_liveness: has_gc_references && has_gc_points,
     instruction_blocks,
     deferred,
     memory_consumers,
@@ -700,7 +666,7 @@ fn memory_consumer_id(value : @milkir.Value, facts : SelectionFacts) -> Int32 {
   }
   let direct_consumer = facts.consumers[value.id]
   let consumer_id = if facts.uses[value.id] == 1 && direct_consumer >= 0 {
-    let instruction = facts.instructions[direct_consumer].unwrap()
+    let instruction = facts.function.instruction_by_id(direct_consumer).unwrap()
     if memory_access(instruction) is Some(_) {
       instruction.id
     } else if instruction.results is [result] {
@@ -721,7 +687,8 @@ fn selected_by_memory_address(
   facts : SelectionFacts,
 ) -> Bool {
   let consumer_id = facts.consumers[value.id]
-  guard consumer_id >= 0 && facts.instructions[consumer_id] is Some(consumer) else {
+  guard consumer_id >= 0 &&
+    facts.function.instruction_by_id(consumer_id) is Some(consumer) else {
     return false
   }
   selected_by_memory_address_use(value, consumer, facts)
@@ -751,7 +718,7 @@ fn selected_by_memory_address_use(
     -1
   }
   guard consumer_id >= 0 &&
-    facts.instructions[consumer_id] is Some(instruction) &&
+    facts.function.instruction_by_id(consumer_id) is Some(instruction) &&
     memory_selection(instruction, facts) is Some(selected) else {
     return false
   }
@@ -784,7 +751,8 @@ fn fully_selected_by_memory_addresses(
     return false
   }
   consumers.all(consumer => {
-    guard consumer >= 0 && facts.instructions[consumer] is Some(instruction) else {
+    guard consumer >= 0 &&
+      facts.function.instruction_by_id(consumer) is Some(instruction) else {
       return false
     }
     selected_by_memory_address_use(value, instruction, facts)
@@ -813,7 +781,8 @@ fn consumer_selects_constant(
   consumer_id : Int32,
   facts : SelectionFacts,
 ) -> Bool {
-  guard consumer_id >= 0 && facts.instructions[consumer_id] is Some(instruction) else {
+  guard consumer_id >= 0 &&
+    facts.function.instruction_by_id(consumer_id) is Some(instruction) else {
     return false
   }
   // A folded product disappears, but multiply-add still consumes both
@@ -822,7 +791,8 @@ fn consumer_selects_constant(
     instruction.results is [product] &&
     facts.uses[product.id] == 1 &&
     facts.consumers[product.id] >= 0 &&
-    facts.instructions[facts.consumers[product.id]] is Some(consumer) &&
+    facts.function.instruction_by_id(facts.consumers[product.id])
+    is Some(consumer) &&
     select_scalar_lowering(consumer, facts)
     is Some(MultiplyAccumulate(_, _, _, _)) {
     return false
@@ -900,17 +870,17 @@ fn compute_should_defer_instruction(
   }
   if instruction.opcode is Scalar(Convert(Bitcast)) &&
     instruction.args is [source] &&
-    source.ty == Ptr &&
-    result.ty == I64 {
+    source.ty is Ptr &&
+    result.ty is I64 {
     return fully_selected_by_memory_addresses(result, facts)
   }
   if instruction.opcode is Scalar(Convert(UnsignedExtend)) &&
     instruction.args is [source] &&
-    source.ty == I32 &&
-    result.ty == I64 {
+    source.ty is I32 &&
+    result.ty is I64 {
     if facts.uses[result.id] == 1 &&
       facts.consumers[result.id] >= 0 &&
-      facts.instructions[facts.consumers[result.id]] is Some(user) &&
+      facts.function.instruction_by_id(facts.consumers[result.id]) is Some(user) &&
       user.opcode is Scalar(IntBinary(Add)) &&
       select_scalar_lowering(user, facts) is Some(AddUnsignedI32(base, _)) &&
       base != result {
@@ -925,7 +895,7 @@ fn compute_should_defer_instruction(
       let composite = match facts.consumers[result.id] {
         consumer_id if consumer_id >= 0 =>
           select_scalar_lowering(
-            facts.instructions[consumer_id].unwrap(),
+            facts.function.instruction_by_id(consumer_id).unwrap(),
             facts,
           )
           is Some(MultiplyAccumulate(_, _, _, _))
@@ -937,7 +907,7 @@ fn compute_should_defer_instruction(
       let composite = match facts.consumers[result.id] {
         consumer_id if consumer_id >= 0 =>
           select_scalar_lowering(
-            facts.instructions[consumer_id].unwrap(),
+            facts.function.instruction_by_id(consumer_id).unwrap(),
             facts,
           )
           is Some(AddShifted(_, _, _, _) | LowBitsShiftedLeft(_, _, _))
@@ -952,7 +922,7 @@ fn compute_should_defer_instruction(
     Scalar(IntCompare(_)) => {
       let consumer = facts.consumers[result.id]
       if consumer >= 0 &&
-        facts.instructions[consumer] is Some(user) &&
+        facts.function.instruction_by_id(consumer) is Some(user) &&
         user.opcode is Scalar(Select) &&
         user.args.get(0) == Some(result) {
         select_scalar_lowering(user, facts)
@@ -964,8 +934,8 @@ fn compute_should_defer_instruction(
     Scalar(Convert(UnsignedExtend)) => false
     Scalar(Convert(Bitcast)) =>
       instruction.args is [source] &&
-      source.ty == Ptr &&
-      result.ty == I64 &&
+      source.ty is Ptr &&
+      result.ty is I64 &&
       selected_by_memory_address(result, facts)
     Scalar(IntConst(_)) => abort("integer constants are handled above")
     _ => false
@@ -982,7 +952,7 @@ fn select_multiply_add(
   guard facts.uses[product.id] == 1 else { return None }
   guard facts.definitions[product.id] is Some(multiply) else { return None }
   guard multiply.opcode is Scalar(IntBinary(Mul)) else { return None }
-  guard binary_operands(multiply) is Some((first, second)) else { return None }
+  guard multiply.args is [first, second] else { return None }
   Some(MultiplyAccumulate(accumulator, first, second, subtract))
 }
 
@@ -997,9 +967,9 @@ fn select_shifted_add(
   guard shift.opcode is Scalar(IntBinary(ShiftLeft | UnsignedShiftRight)) else {
     return None
   }
-  guard binary_operands(shift) is Some((input, amount)) else { return None }
+  guard shift.args is [input, amount] else { return None }
   guard facts.constants[amount.id] is Some(bits) else { return None }
-  let width = if shifted.ty == I32 { 32UL } else { 64UL }
+  let width = if shifted.ty is I32 { 32UL } else { 64UL }
   Some(
     AddShifted(
       accumulator,
@@ -1019,11 +989,11 @@ fn select_low_bits_shift(
   guard facts.uses[shifted.id] == 1 &&
     facts.definitions[shifted.id] is Some(shift) &&
     shift.opcode is Scalar(IntBinary(ShiftLeft)) &&
-    binary_operands(shift) is Some((input, amount)) &&
+    shift.args is [input, amount] &&
     facts.constants[amount.id] is Some(bits) else {
     return None
   }
-  let width = if shifted.ty == I32 { 32 } else { 64 }
+  let width = if shifted.ty is I32 { 32 } else { 64 }
   let amount = (bits % width.to_uint64()).to_int()
   guard amount > 0 else { return None }
   let mask = if width == 32 { mask & 0xFFFFFFFFUL } else { mask }
@@ -1055,7 +1025,7 @@ fn select_scalar_lowering(
   }
   if instruction.opcode is Scalar(IntBinary(And)) &&
     instruction.results is [_] &&
-    binary_operands(instruction) is Some((left, right)) {
+    instruction.args is [left, right] {
     if facts.constants[right.id] is Some(mask) &&
       select_low_bits_shift(left, mask, facts) is Some(selected) {
       return Some(selected)
@@ -1067,14 +1037,14 @@ fn select_scalar_lowering(
   }
   if instruction.opcode is Scalar(IntBinary(Sub)) &&
     instruction.results is [_] &&
-    binary_operands(instruction) is Some((left, right)) &&
+    instruction.args is [left, right] &&
     select_multiply_add(left, right, facts, subtract=true) is Some(selected) {
     return Some(selected)
   }
   if instruction.opcode is Scalar(IntBinary(Add)) &&
     instruction.results is [_] &&
-    binary_operands(instruction) is Some((left, right)) {
-    if left.ty == I64 {
+    instruction.args is [left, right] {
+    if left.ty is I64 {
       let block = facts.instruction_blocks[instruction.id]
       if single_use_extended_index(right, block, facts) is Some(index) {
         return Some(AddUnsignedI32(left, index))
@@ -1105,7 +1075,7 @@ fn select_scalar_lowering(
     facts.constants,
     facts.supports_int_binary_immediate,
     facts.supports_int_compare_immediate,
-  ).map(value => value.0)
+  )
 }
 
 ///|
@@ -1120,7 +1090,7 @@ fn select_comparison(
   guard instruction.opcode is Scalar(IntCompare(comparison)) else {
     return None
   }
-  guard binary_operands(instruction) is Some((left, right)) else { return None }
+  guard instruction.args is [left, right] else { return None }
   guard left.ty == right.ty && left.ty is (I32 | I64) else { return None }
   let condition = lower_int_comparison(comparison)
   if constants[right.id] is Some(bits) &&
