@@ -151,7 +151,9 @@ in loops, preserving bounds checks and traps. At O2 and O3 it doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
 and at O2 and O3 the same priority applies to single-load accessors. At lower
-optimization levels the profile enables only range-check inlining. The default
+optimization levels the profile enables only range-check inlining. On AArch64 at
+O2 and O3, the compiler also saves the arguments of `moonbit.array_length`
+only when its entry poll calls the runtime. The default
 and tuned modes use separate JIT cache entries.
 
 The same flag applies to `test`, `component --run`, `component --invoke`,

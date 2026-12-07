@@ -245,6 +245,7 @@ pub(all) enum AArch64Inst {
   AtomicFence
   SafepointMarker
   PlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
+  SaveArgumentPairCall(@native_types.ExternalSymbol)
   ReturnsTwicePlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
   InternalCall(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)
   InternalCallIndirect(@native_types.Signature, @vcode.InternalCallPlan)
@@ -307,7 +308,7 @@ pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : 
 
 type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise AArch64LowerError
-pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise AArch64LowerError
+pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, save_argument_pair_for? : @native_types.ExternalSymbol, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise AArch64LowerError
 pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 
 type SelectedFunction

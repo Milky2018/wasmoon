@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-56"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-57"
 
 ///|
 const AARCH64_LSE_FEATURE : String = "aarch64-lse"
@@ -341,6 +341,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   self : NativeCompiler,
   function : @milkir.Function,
   validation_context : @wasm_milkir.WasmValidationContext,
+  save_poll_arguments~ : Bool = false,
   function_index~ : Int32,
   signature~ : @native.Signature,
 ) -> @artifact.FunctionCode raise JitPipelineError {
@@ -351,6 +352,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
     function,
     validation_context,
     function_index~,
+    save_poll_arguments~,
     record_metrics=@perf.enabled(),
   )
   let packaging_tick = detail_metrics_tick(@perf.enabled())

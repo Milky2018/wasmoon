@@ -311,7 +311,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   }
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-55", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-56", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -327,7 +327,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-56", "direct-vcode-55", true, false)
+      #|("direct-vcode-57", "direct-vcode-56", true, false)
     ),
   )
 }
@@ -621,4 +621,112 @@ test "formbt spends only the remaining inline budget on wider loops" {
       )
     }
   }
+}
+
+///|
+test "formbt saves array_length arguments only at its slow poll" {
+  let wat =
+    #|(module (memory 1)
+    #|  (func (export "moonbit.array_length") (param i32) (result i32)
+    #|    local.get 0 i32.const 4 i32.sub i32.load align=1)
+    #|  (func (export "other") (param i32) (result i32)
+    #|    local.get 0 i32.const 4 i32.sub i32.load align=1))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  for poll in [false, true] {
+    let baseline = compile_module(bytes, opt_level=2, enable_cancellation=poll).unwrap()
+    let tuned = compile_module(
+      bytes,
+      opt_level=2,
+      enable_cancellation=poll,
+      formbt=true,
+    ).unwrap()
+    assert_true(tuned.functions[1] == baseline.functions[1])
+    let leaf = tuned.functions[0]
+    if poll && tuned.manifest.target.architecture is AArch64 {
+      assert_eq(leaf.code.length(), 84)
+      assert_eq(leaf.frame_size, 32)
+      guard leaf.relocations is [call] && leaf.safepoints is [point] else {
+        fail("expected a single poll call and safepoint")
+      }
+      assert_eq(call.offset, point.offset)
+      assert_true(
+        call.target is External({ name: "wasmoon.runtime.cancel_poll", }),
+      )
+      assert_eq(leaf.sources.length(), baseline.functions[0].sources.length())
+    } else {
+      assert_true(leaf == baseline.functions[0])
+    }
+  }
+}
+
+///|
+test "array_length preserves a yielded argument and the faulting load's caller" {
+  let wat =
+    #|(module (memory 1)
+    #|  (func (export "moonbit.array_length") (param i32) (result i32)
+    #|    local.get 0 i32.const 4 i32.sub i32.load align=1)
+    #|  (func (export "caller") (param i32) (result i32)
+    #|    i32.const 13 i32.const 42 i32.store align=1
+    #|    local.get 0 call 0))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let artifact = compile_module(
+    bytes,
+    opt_level=2,
+    enable_cancellation=true,
+    formbt=true,
+  ).unwrap()
+  let module_ = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    [([I32], [I32]), ([I32], [I32])],
+  )
+  defer module_.close()
+  assert_false(module_.alloc_guarded_memory(1, Some(1)).is_null())
+  assert_true(module_.set_cooperative_scheduling(true, quantum=1))
+  let caller = module_.get_func(1).unwrap()
+  let mut outcome = module_.start_continuation_call(caller, [17L])
+  let mut yields = 0
+  while outcome is JITSuspended(CooperativeYield, continuation) {
+    errdefer continuation.cancel()
+    yields += 1
+    outcome = continuation.continue_execution()
+  }
+  assert_eq(yields, 2)
+  guard outcome is JITReturned(result) else {
+    fail("expected the loaded value")
+  }
+  assert_eq(result, [42L])
+  assert_true(module_.set_cooperative_scheduling(false))
+  try module_.call_with_context(caller, [2L]) catch {
+    JITTrap(msg) => assert_true(msg.contains("out of bounds memory access"))
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("wrapped address did not trap")
+  }
+  guard module_.get_last_trap_report().unwrap().wasm_frames
+    is [
+      { func_idx: 0, wasm_offset: Some(load), .. },
+      { func_idx: 1, wasm_offset: Some(call), .. },
+      ..,
+    ] else {
+    fail("missing array_length or its caller")
+  }
+  assert_eq(bytes[load.to_int()], b'\x28')
+  assert_eq(bytes[call.to_int()], b'\x10')
+}
+
+///|
+test "a different body exported as moonbit.array_length uses ordinary lowering" {
+  let wat =
+    #|(module (memory 1)
+    #|  (func (export "moonbit.array_length") (param i32) (result i32)
+    #|    local.get 0 i32.const 8 i32.sub i32.load))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let baseline = compile_module(bytes, opt_level=2, enable_cancellation=true).unwrap()
+  let tuned = compile_module(
+    bytes,
+    opt_level=2,
+    enable_cancellation=true,
+    formbt=true,
+  ).unwrap()
+  assert_true(tuned.functions == baseline.functions)
 }

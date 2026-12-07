@@ -1847,6 +1847,9 @@ fn compile_validated_module_to_jit(
     let entry = native_compiler.compile_wasm_body_artifact_function(
       ir_func,
       wasm_validation_context,
+      save_poll_arguments=formbt &&
+        normalized_opt_level >= 2 &&
+        @wasmoon_jit.is_moonbit_array_length(mod_, func_idx, code),
       function_index=func_idx,
       signature=@wasmoon_jit.wasm_function_signature(func_type),
     ) catch {
