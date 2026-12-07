@@ -1,13 +1,7 @@
 // The vectors and their payload share one live allocation across the host call.
 
 ///|
-pub fn transfer(
-  fd : Int32,
-  buffers : Array[FixedArray[Byte]],
-  write~ : Bool,
-  flags~ : Int32 = 0,
-  offset? : Int64,
-) -> Result[Int32, Int32] {
+pub fn pack_iovecs(buffers : Array[FixedArray[Byte]]) -> FixedArray[Byte] {
   let header = 8 * buffers.length()
   let size = buffers.fold(init=header, (n, b) => n + b.length())
   let table = buffer(size)
@@ -21,9 +15,21 @@ pub fn transfer(
     b.blit_to(table, dst_offset=cursor, len=b.length())
     cursor += b.length()
   }
+  table
+}
+
+///|
+pub fn transfer(
+  fd : Int32,
+  buffers : Array[FixedArray[Byte]],
+  write~ : Bool,
+  flags~ : Int32 = 0,
+  offset? : Int64,
+) -> Result[Int32, Int32] {
+  let table = pack_iovecs(buffers)
   let r = transfer_iovecs(fd, table, buffers.length(), write~, offset?, flags~)
   if !write {
-    cursor = header
+    let mut cursor = 8 * buffers.length()
     for b in buffers {
       table.blit_to(b, src_offset=cursor, len=b.length())
       cursor += b.length()
@@ -41,17 +47,44 @@ pub fn transfer_iovecs(
   offset? : Int64,
   flags~ : Int32 = 0,
 ) -> Result[Int32, Int32] {
+  let result = buffer(4)
+  let errno = transfer_iovecs_into(
+    fd,
+    table,
+    count,
+    result,
+    write~,
+    offset?,
+    flags~,
+  )
+  if errno == 0 {
+    Ok(i32(result, 0))
+  } else {
+    Err(errno)
+  }
+}
+
+///|
+pub fn transfer_iovecs_into(
+  fd : Int32,
+  table : FixedArray[Byte],
+  count : Int32,
+  result : FixedArray[Byte],
+  write~ : Bool,
+  offset? : Int64,
+  flags~ : Int32 = 0,
+) -> Int32 {
   for ;; {
-    let result = match (write, offset) {
-      (true, None) => fd_write(fd, table, count)
-      (false, None) => fd_read(fd, table, count)
-      (true, Some(pos)) => fd_pwrite(fd, table, count, pos)
-      (false, Some(pos)) => fd_pread(fd, table, count, pos)
+    let errno = match (write, offset) {
+      (true, None) => raw_fd_write(fd, table, count, result)
+      (false, None) => raw_fd_read(fd, table, count, result)
+      (true, Some(pos)) => raw_fd_pwrite(fd, table, count, pos, result)
+      (false, Some(pos)) => raw_fd_pread(fd, table, count, pos, result)
     }
-    if result != Err(ERRNO_AGAIN) ||
+    if errno != ERRNO_AGAIN ||
       offset is Some(_) ||
       (flags & FDFLAGS_NONBLOCK) == 0 {
-      break result
+      break errno
     }
     let subscription : Subscription = if write {
       Write(0, fd)
@@ -59,7 +92,7 @@ pub fn transfer_iovecs(
       Read(0, fd)
     }
     match poll([subscription]) {
-      Err(errno) => break Err(errno)
+      Err(errno) => break errno
       Ok(events) => check(events.length() == 1)
     }
   }

@@ -195,6 +195,8 @@ pub fn isatty(Int32) -> Bool
 
 pub fn open_file(Int32, String, Int64, create? : Bool, flags? : Int32) -> Int32
 
+pub fn pack_iovecs(Array[FixedArray[Byte]]) -> FixedArray[Byte]
+
 pub fn path_create_directory(Int32, String) -> Result[Unit, Int32]
 
 pub fn path_filestat_get(Int32, Int32, String) -> Result[FileStat, Int32]
@@ -223,6 +225,10 @@ pub fn poll_oneoff(FixedArray[Byte], FixedArray[Byte], Int32) -> Result[Int32, I
 
 pub fn random_get(FixedArray[Byte], Int32) -> Result[Unit, Int32]
 
+pub fn raw_fd_close(Int32) -> Int32
+
+pub fn raw_path_open(Int32, Int32, FixedArray[Byte], Int32, Int32, Int64, Int64, Int32, FixedArray[Byte]) -> Int32
+
 pub fn read(Int32, Int32, flags? : Int32) -> Result[Bytes, Int32]
 
 pub fn readonly_contents(Int32, Int32) -> Unit
@@ -236,6 +242,8 @@ pub fn scratch(path? : String) -> Int32
 pub fn transfer(Int32, Array[FixedArray[Byte]], write~ : Bool, flags? : Int32, offset? : Int64) -> Result[Int32, Int32]
 
 pub fn transfer_iovecs(Int32, FixedArray[Byte], Int32, write~ : Bool, offset? : Int64, flags? : Int32) -> Result[Int32, Int32]
+
+pub fn transfer_iovecs_into(Int32, FixedArray[Byte], Int32, FixedArray[Byte], write~ : Bool, offset? : Int64, flags? : Int32) -> Int32
 
 pub fn upstream() -> Bool
 

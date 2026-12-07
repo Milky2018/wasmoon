@@ -1,5 +1,5 @@
 ///|
-fn raw_fd_close(fd : Int32) -> Int32 = "wasi_snapshot_preview1" "fd_close"
+pub fn raw_fd_close(fd : Int32) -> Int32 = "wasi_snapshot_preview1" "fd_close"
 
 ///|
 fn raw_fd_renumber(fd : Int32, to : Int32) -> Int32 = "wasi_snapshot_preview1" "fd_renumber"
@@ -77,7 +77,7 @@ fn raw_fd_datasync(fd : Int32) -> Int32 = "wasi_snapshot_preview1" "fd_datasync"
 ///|
 #unsafe_skip_stub_check
 #borrow(path, result)
-fn raw_path_open(
+pub fn raw_path_open(
   fd : Int32,
   lookup : Int32,
   path : FixedArray[Byte],
