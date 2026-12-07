@@ -54,33 +54,3 @@ admission, broader inlining, a new GC, region budgeting or final-register stack
 maps. Those decisions need separate workload evidence. In particular, removing
 one redundant logical read does not establish a whole-program speedup. Codegen
 revision 32 prevents reuse of artifacts produced by the previous optimizer.
-
-## Matched performance checkpoint
-
-Both variants use fresh builds of the unchanged `ed848ac5` downstream runner,
-the October 23 SDK, and parent `d36b0d9d`. The original ten-call input is
-SHA-256 `44bcb057bbd6ebaa86e96dc912b2d9e01002659d72e2fb76afda97b8e14acc5c`.
-Each round retains five alternating parent/candidate pairs per input, fresh
-processes, separate empty caches, all assertions and every sample. Builds,
-profilers and other benchmarks are absent during retained timing.
-
-| Round/input | Parent median (s) | Candidate median (s) | Median paired change |
-| --- | ---: | ---: | ---: |
-| Four-engine round, zero calls | 0.901257 | 0.912143 | +0.153% |
-| Four-engine round, ten calls | 2.499622 | 2.458054 | -0.539% |
-| Independent confirmation, zero calls | 0.852913 | 0.848515 | +0.421% |
-| Independent confirmation, ten calls | 2.321132 | 2.331109 | -0.046% |
-
-The first ten-call round improves all five pairs; the independent round is
-mixed. Median paired changes are not ratios of separately computed medians.
-The +4.15% startup outlier remains in the first round. Process RSS is essentially
-flat. These results do not establish a material original-workload speedup.
-The change repairs the optimization contract and demonstrates removal of a
-class of redundant reads; the dominant object-projection cost remains unresolved.
-
-Official SDK V8 and serial Wasmtime 49 medians in the first round are 0.416381 s
-and 1.319360 s for ten calls. All 60 measured processes across both rounds exit
-successfully with empty stdout, and all owned caches are removed. Whole-process
-time includes compilation, instantiation, GC, scheduling and teardown; it is
-not isolated guest execution. These local measurements do not establish
-performance on x64 or Windows.

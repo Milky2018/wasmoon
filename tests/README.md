@@ -15,9 +15,3 @@ runners.
 Run these commands from the repository root with current Wasmoon binaries.
 The Core runner executes both interpreter and JIT modes. Component execution
 requires the pinned wasm-tools 1.254.0.
-
-The former `tests/runtime/` and top-level `myspec/*.wast` inputs are now in
-`core/`; `tests/component-runtime/` is now `component/`. The former
-`myspec/wasip1/` and `examples/wasi_tests/` inputs are now in `wasi/p1/`.
-`tests/http/` and `tests/wasi03/` are now `wasi/http/` and `wasi/p3/`.
-Historical evidence retains the original paths and source revisions.

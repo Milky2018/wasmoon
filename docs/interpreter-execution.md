@@ -88,16 +88,6 @@ completion or cancellation releases parked roots. The embedding chooses when
 to resume and whether to yield to its scheduler. Larger quanta trade scheduler
 overhead for less frequent scheduling opportunities, not more total fuel.
 
-The commands below use the [benchmark scripts from the recorded repository history](https://github.com/Milky2018/wasmoon/tree/4e23022b/scripts).
-
-`python3 scripts/benchmark_interpreter_quantum.py` measures synchronous calls,
-immediate resumptions and `async.sleep(0)` integration separately, serially,
-with loop-, call- and memory-heavy workloads. Every mode checks its result.
-`--wasm FILE --function-index N` adds a compiler-produced module without host
-imports whose selected function takes one i32 iteration argument. Builds and
-generated sources are automatically removed from an OS temporary directory.
-Timings are diagnostic samples, not CI performance thresholds.
-
 ## Owned failure diagnostics
 
 Use `call_func_by_index_resumable_with_diagnostics` and
@@ -135,41 +125,8 @@ diagnostics describe the live guest call chain in the failed interpreter context
 
 ## Acceptance
 
-ISS-537 records deep recursion, exact budget boundaries and recovery, tail calls,
-structured control, exception unwinding, GC, host reentry and suspension tests,
-as well as cross-platform native/external evidence and performance measurements.
-
 The regression suite covers 10,000 ordinary call frames, 100,000 tail calls with
 one frame available, 2,000 nested controls, exact budget boundaries and recovery,
 deep exception unwinding, GC roots, host pauses and cooperative resumption.
 The nested-control regression also passes locally with a 512 KiB native stack;
 its instantiation capability scan uses an iterative worklist.
-
-The final runtime revision is `0f0e7b26bb5aa5aee24c29820b218f896e937324`.
-[CI run 35050956668](https://github.com/Milky2018/wasmoon/actions/runs/35050956668)
-records successful native and external validation on macOS ARM64, Linux AMD64,
-Windows AMD64 Clang and Windows AMD64 MSVC. Local native tests pass 2,483/2,483.
-Core WAST coverage is 258/258 files per engine. Component coverage per engine is
-23/23 stable, 24/24 async and 12/12 future-gated files.
-The misc corpus records 692 assertion-bearing passes and 72 `script_only`
-executions across both engines. The P1 capability profile records 116 passes
-and two `not_applicable` cases; its upstream stdio smoke records four passes.
-These classifications and existing platform adaptations remain explicit;
-non-applicable cases and scripts without assertions are not assertion passes.
-
-## Local performance comparison
-
-On Darwin ARM64, nine alternating-order pairs after one warmup pair compared
-an archived pre-refactor release executable with the refactored executable at `2ae1d052`.
-The loop workload's median CLI wall time changed from 22.53 ms to 23.31 ms
-(+3.5%); recursive Fibonacci(24) changed from 39.30 ms to 37.42 ms (-4.8%).
-Outputs matched. These short measurements include startup and WAT loading;
-they are microbenchmarks, not evidence of a general performance improvement.
-The baseline is identified by executable hash, not claimed as a freshly rebuilt
-Git revision. [Raw samples, guest programs and binary hashes](https://github.com/Milky2018/wasmoon/blob/f31c1166d42da776e30841e08e6824f004585c7e/docs/perf/interpreter-explicit-stack-2026-09-16.json)
-permit the measurement inputs and interpretation to be audited.
-
-An initial implementation regressed the call workload by about 15% because
-normal function returns copied result arrays unnecessarily. Normal fallthrough
-now keeps values in place when the operand stack already has the exact result
-height; early returns still discard excess operands correctly.

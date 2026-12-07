@@ -22,8 +22,7 @@ moonx scripts/run_wasmtime_misc.mbtx --output tmp/misc-results --timeout 60
 ```
 
 The default selects every WAST script and both execution modes. Filters match
-suite-relative paths and can be repeated. The refreshed 49.0.1 acceptance runs all scripts on both engines; see
-`docs/upstream-wasmtime-49.md` for current evidence. The runner does not download or rewrite tests.
+suite-relative paths and can be repeated. The runner does not download or rewrite tests.
 
 Each file/mode gets its own subprocess, logs and fresh JIT cache. A 30-second
 file timeout kills the worker process group. Component tools remain in the
@@ -52,7 +51,7 @@ Ordinary WAST execution keeps explicit `register` semantics by default. Reports
 record this compatibility setting. Bare `invoke` commands must complete without
 trapping, and indexed `ref.func` expectations compare function identity.
 
-Component scripts use the existing `run_component_wast.py`
+Component scripts use the existing `run_component_wast.mbtx`
 adapter, including its WAST-to-JSON conversion, validation and runtime harness;
 they require `wasmoon-tools` and exactly wasm-tools 1.254.0. Component results
 therefore measure that adapter's coverage as well as Wasmoon's runtime.

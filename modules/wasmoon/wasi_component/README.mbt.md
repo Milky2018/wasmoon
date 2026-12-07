@@ -69,6 +69,4 @@ after a successful `build()`.
 Multi-threaded Store access and cross-thread continuation migration are not
 supported. Windows AMD64 is exercised with both Clang and MSVC in CI.
 
-Registration coverage and targeted tests are not full WASI conformance. See
-[the WASI 0.3 acceptance audit](../../../docs/wasi03-acceptance.md) for external
-guest compatibility failures and the exact evidence boundary.
+Full WASI conformance remains unverified.

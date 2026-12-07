@@ -62,8 +62,7 @@ shared rather than maintained as two interpreters.
 ## Host requirements
 
 The supported initial host is the installed stable **`moonrun`**. A wasm artifact
-is not necessarily a standalone WASIp1 command. The actual example import list
-is retained with its validation evidence.
+is not necessarily a standalone WASIp1 command.
 
 - Environment access uses the `__moonbit_fs_unstable` string and environment
   functions, including the interpreter's GC stress configuration.
@@ -173,11 +172,8 @@ Platform-native CI and sanitizer acceptance remain separate requirements.
 
 ### Strict text validation
 
-The first strict run exposed [ISS-642](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/issues/ISS-642.md): 628 existing
-malformed-text false accepts across 22 Core files. The old native runner rejected
-quoted sources unconditionally, so its earlier green tally did not prove text
-validity. Both runners now actually parse the quoted source; a valid quoted
-`(module)` is a negative control that must fail `assert_malformed`.
+Both runners parse quoted sources. A valid quoted `(module)` must fail
+`assert_malformed`.
 
 The frontend now checks complete numeric grammar and widths before conversion,
 strict UTF-8 names while preserving arbitrary data bytes, annotation lexing,
@@ -185,9 +181,3 @@ name uniqueness, import/start rules, type-use ordering/signature consistency,
 and matching control labels. Implicit WAST modules reuse the ordinary module
 parser. Component text reconstruction preserves original Core string spelling,
 so byte escapes cannot be normalized away before Core validation.
-
-The local strict run passes all 258 files and 62,563 assertions on each actual
-native and wasm interpreter artifact; the native JIT runner also passes all
-62,563 assertions. See [local evidence](evidence/portable-interpreter-2026-10-19/README.md).
-These results supersede the initial shortcut-based result. Platform CI, including
-Linux leak detection and Windows Clang/MSVC, remains pending submission.

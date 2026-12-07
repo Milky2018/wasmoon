@@ -203,9 +203,7 @@ async fn main {
       OptionArg("dir", long="workloads-dir", default_values=[
         "examples/algorithms",
       ]),
-      OptionArg("summary", long="summary-file", default_values=[
-        "target/perf-benchmarks/algorithms/wasmoon-vs-wasmtime-summary.json",
-      ]),
+      OptionArg("summary", long="summary-file"),
       OptionArg("md", long="markdown-file"),
       OptionArg("seconds", long="timeout-sec", default_values=["300"]),
       OptionArg("value", long="value-ratio-threshold", default_values=[
@@ -220,7 +218,13 @@ async fn main {
   let names = @fs.readdir(dir).filter(n => n.has_suffix(".wasm"))
   guard !names.is_empty() else { fail("no wasm workloads in " + dir) }
   names.sort_by(String::lexical_compare)
-  let summary = args.values["summary"][0]
+  let summary = match args.values.get("summary") {
+    Some([path]) => path
+    _ =>
+      @fs.tmpdir(prefix="wasmoon-algorithms-") +
+      "/wasmoon-vs-wasmtime-summary.json"
+  }
+  println("Summary: \{summary}")
   let parent = @path.Path(summary).dirname().to_string()
   let cache = parent + "/jit-cache"
   @fs.mkdir(cache, recursive=true, allow_existing=true)

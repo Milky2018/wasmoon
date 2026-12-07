@@ -1,6 +1,6 @@
 # Native sanitizer gate
 
-Run `python3 scripts/run_sanitizers.py` from the repository root. The runner
+Run `moonx scripts/run_sanitizers.mbtx` from the repository root. The runner
 creates an isolated workspace using the current source modules and this
 package's declarative `link.native` flags. It copies the component, interpreter, transaction and
 JIT lifecycle blackbox fixtures from `modules/wasmoon/sanitizer_testsuite`;

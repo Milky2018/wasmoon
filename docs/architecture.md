@@ -98,8 +98,7 @@ At O3, MilkIR may unroll only canonical constant-trip natural loops after checke
 
 MilkIR uses its authoritative DFG for handwritten acyclic rewrites and GVN in
 one dominator-order walk, not a separate equality-saturation graph. See the
-[current optimizer design](milkir-optimizer.md) and
-[legacy rule migration ledger](milkir-rewrite-inventory.md) for semantic,
+[current optimizer design](milkir-optimizer.md) for semantic,
 profitability and verification boundaries.
 
 The top-level `wasm_milkir/frontend` package is the reusable translation
