@@ -497,26 +497,10 @@ fn typedef_refers_to_resource(
     ResourceType(_, _, _, _) => true
     Own(_) | Borrow(_) => true
     DefValType(_) => false
-    Tuple(tys) => {
-      let mut any = false
-      for t in tys {
-        if valtype_refers_to_resource(t, type_table, visiting) {
-          any = true
-          break
-        }
-      }
-      any
-    }
-    Record(fields) => {
-      let mut any = false
-      for f in fields {
-        if valtype_refers_to_resource(f.ty, type_table, visiting) {
-          any = true
-          break
-        }
-      }
-      any
-    }
+    Tuple(tys) =>
+      tys.any(t => valtype_refers_to_resource(t, type_table, visiting))
+    Record(fields) =>
+      fields.any(f => valtype_refers_to_resource(f.ty, type_table, visiting))
     Variant(cases) => {
       let mut any = false
       for c in cases {

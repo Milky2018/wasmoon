@@ -6007,28 +6007,20 @@ fn compile_component_expr_with_outer(
       }
       let next_outer_type_scopes : Array[Array[NamedBinding]] = [
         state.type_space.names,
+        ..state.outer_type_scopes,
       ]
-      for scope in state.outer_type_scopes {
-        next_outer_type_scopes.push(scope)
-      }
       let next_outer_core_type_scopes : Array[Array[NamedBinding]] = [
         state.core_type_space.names,
+        ..state.outer_core_type_scopes,
       ]
-      for scope in state.outer_core_type_scopes {
-        next_outer_core_type_scopes.push(scope)
-      }
       let next_outer_component_scopes : Array[Array[NamedBinding]] = [
         state.component_space.names,
+        ..state.outer_component_scopes,
       ]
-      for scope in state.outer_component_scopes {
-        next_outer_component_scopes.push(scope)
-      }
       let next_outer_core_module_scopes : Array[Array[NamedBinding]] = [
         state.core_module_space.names,
+        ..state.outer_core_module_scopes,
       ]
-      for scope in state.outer_core_module_scopes {
-        next_outer_core_module_scopes.push(scope)
-      }
       let nested_expr : Array[SExpr] = [Atom("component")]
       if name_opt is Some(name) {
         nested_expr.push(Atom(name))
