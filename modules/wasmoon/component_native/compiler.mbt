@@ -273,7 +273,13 @@ fn compile_component_artifact(
     error => raise NativeCompilationFailed("artifact manifest failed: \{error}")
   }
   let native_compiler = @wasmoon_jit.NativeCompiler::for_manifest(manifest)
-  for local_index, code in module_.codes {
+  let order = native_compiler.countdown_compile_order(
+    module_,
+    enabled=formbt && opt_level >= 2,
+  )
+  for pos in 0..<module_.codes.length() {
+    let local_index = if order is Some(indices) { indices[pos] } else { pos }
+    let code = module_.codes[local_index]
     checkpoint()
     let function_index = imported_function_index + local_index
     let function_type = module_.validated_func_type_at(
@@ -314,6 +320,11 @@ fn compile_component_artifact(
     }
     checkpoint()
     functions.push(compiled)
+  }
+  if order is Some(_) {
+    functions.sort_by((a, b) => {
+      a.identity.function_index.compare(b.identity.function_index)
+    })
   }
   { manifest, imports, functions, }
 }

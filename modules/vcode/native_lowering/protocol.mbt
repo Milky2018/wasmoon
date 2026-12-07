@@ -62,6 +62,7 @@ pub(all) struct SwitchCase {
 ///|
 #derive(Debug, Eq)
 pub(all) enum Terminator {
+  BranchBoundCounter(Value, Int32, Block, Block)
   Jump(Block, Array[Value])
   Branch(Value, Block, Array[Value], Block, Array[Value])
   BranchIntCompare(
@@ -104,6 +105,7 @@ pub(all) struct TargetTerminatorMetadata {
 
 ///|
 pub(all) enum TargetTerminator {
+  BranchBoundCounter(Int32, Int32, Int32, Int32)
   Jump(Int32, Array[Int32])
   Branch(Int32, Int32, Array[Int32], Int32, Array[Int32])
   BranchIntCompare(
@@ -540,8 +542,14 @@ fn DirectBuilder::flush_terminator(self : DirectBuilder) -> Unit {
   let value_id = fn(value : Value) -> Int32 { self.target_values[value.id] }
   let block_id = fn(block : Block) -> Int32 { self.target_blocks[block.id] }
   let target_terminator = match terminator {
-    Jump(target, arguments) =>
-      TargetTerminator::Jump(block_id(target), arguments.map(value_id))
+    BranchBoundCounter(context, offset, due, done) =>
+      TargetTerminator::BranchBoundCounter(
+        value_id(context),
+        offset,
+        block_id(due),
+        block_id(done),
+      )
+    Jump(target, arguments) => Jump(block_id(target), arguments.map(value_id))
     Branch(
       condition,
       true_target,
@@ -932,6 +940,22 @@ fn DirectBuilder::set_terminator(
     abort("native lowering block has more than one terminator")
   }
   self.pending_terminator = Some((terminator, metadata))
+}
+
+///|
+/// Debit the bound countdown, branching to due on a null binding or budget one.
+/// The AArch64 target supports this terminator for an exclusively owned binding.
+pub fn DirectBuilder::branch_bound_counter(
+  self : DirectBuilder,
+  context : Value,
+  offset : Int32,
+  due : Block,
+  done : Block,
+) -> Unit {
+  self.set_terminator(
+    BranchBoundCounter(context, offset, due, done),
+    TerminatorMetadata(None, []),
+  )
 }
 
 ///|

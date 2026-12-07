@@ -24,6 +24,7 @@ struct Environment {
   mut projection_budget : Int32
   projection_sites : InlineProjectionSites?
   checked_struct_sites : Map[Int32, Bool]
+  debit_bound_counter : Bool
   exclusive_poll_controls : Bool
   poll_budget_offset : Int32?
   gc_array_regions : Bool
@@ -64,6 +65,7 @@ pub fn Environment::Environment(
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
+  debit_bound_counter~ : Bool = false,
   exclusive_poll_controls~ : Bool = false,
   poll_budget_offset~ : Int32? = None,
   prepared_arrays~ : Bool = false,
@@ -82,6 +84,7 @@ pub fn Environment::Environment(
     gc_heap_field,
     gc_array_regions,
     ordinary_view_publication,
+    debit_bound_counter,
     exclusive_poll_controls,
     poll_budget_offset,
     prepared_arrays,
@@ -1910,6 +1913,13 @@ pub fn lower_to_sink(
     None
   }
   defer (if poll_cache is Some(edit) { (edit.restore)() })
+  // A loop with its own SSA countdown can defer publication. Keep that
+  // convention throughout the function so it cannot leave a stale register.
+  let environment = if poll_cache is Some(_) && environment.debit_bound_counter {
+    { ..environment, debit_bound_counter: false, }
+  } else {
+    environment
+  }
   let cached_polls = match poll_cache {
     Some(edit) => edit.operations
     None => Map([])

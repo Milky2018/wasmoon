@@ -35,6 +35,7 @@ priv struct WasmoonNativeEnvironment {
 ///|
 fn wasmoon_native_environment(
   layout : VMContextLayout,
+  debit_bound_counter~ : Bool = false,
 ) -> WasmoonNativeEnvironment {
   let field_paths : Map[String, Array[Int32]] = Map([])
   let runtime_symbols = wasm_runtime_symbols()
@@ -172,6 +173,7 @@ fn wasmoon_native_environment(
     }),
     prepared_arrays=true,
     gc_array_regions=true,
+    debit_bound_counter~,
     exclusive_poll_controls=true,
     poll_budget_offset=Some(PollLayoutField::PollBudget.offset()),
     gc_heap_field=if layout.gc_heap_offset >= 0 && layout.gc_heap_offset != 255 {
@@ -284,10 +286,14 @@ fn NativeCompiler::compile_wasm_body(
   save_poll_arguments~ : Bool = false,
   function_index~ : Int32,
   record_metrics~ : Bool = false,
+  countdown_calls? : @aarch64_target.CountdownCalls,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   let environment_tick = detail_metrics_tick(record_metrics)
-  let environment = wasmoon_native_environment(self.context_layout)
+  let environment = wasmoon_native_environment(
+    self.context_layout,
+    debit_bound_counter=countdown_calls is Some(_),
+  )
   let context = native_lowering_context(self.backend.target()).with_environment_field_resolver(field => {
       environment.field_paths.get(field.name)
     },
@@ -313,6 +319,7 @@ fn NativeCompiler::compile_wasm_body(
       )
       target_lower_tick.val = target_metrics_tick(record_metrics)
     },
+    countdown_calls?,
     save_argument_pair_for?=if save_poll_arguments &&
       self.backend.target() is AArch64 &&
       signature.params is [Ptr64, I32] &&
