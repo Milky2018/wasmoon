@@ -141,11 +141,11 @@ pub fn importize_resolved_package(
   out_world_name~ : String? = None,
 ) -> Package raise WitError {
   let mut target : World? = None
-  let non_world_items : Array[TopItem] = []
+  let items : Array[TopItem] = []
   for it in res.root.items {
     match it {
       World(w) => if w.name == world_name { target = Some(w) } else { () }
-      _ => non_world_items.push(it)
+      _ => items.push(it)
     }
   }
   let w = target.unwrap_or_else(() => {
@@ -153,10 +153,6 @@ pub fn importize_resolved_package(
   })
   let out_name = out_world_name.unwrap_or(world_name + "-importized")
   let out_world = importize_world(w, out_name)
-  let items : Array[TopItem] = []
-  for it in non_world_items {
-    items.push(it)
-  }
   items.push(World(out_world))
   { name: res.root.name, version: res.root.version, items, nested: res.deps, }
 }
@@ -170,11 +166,11 @@ pub fn importize_first_world_in_package(
   out_world_name~ : String? = None,
 ) -> Package raise WitError {
   let mut target : World? = None
-  let non_world_items : Array[TopItem] = []
+  let items : Array[TopItem] = []
   for it in pkg.items {
     match it {
       World(w) => if target is None { target = Some(w) } else { () }
-      _ => non_world_items.push(it)
+      _ => items.push(it)
     }
   }
   let w = target.unwrap_or_else(() => {
@@ -182,10 +178,6 @@ pub fn importize_first_world_in_package(
   })
   let out_name = out_world_name.unwrap_or(w.name + "-importized")
   let out_world = importize_world(w, out_name)
-  let items : Array[TopItem] = []
-  for it in non_world_items {
-    items.push(it)
-  }
   items.push(World(out_world))
   { name: pkg.name, version: pkg.version, items, nested: pkg.nested, }
 }

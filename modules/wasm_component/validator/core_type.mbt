@@ -274,8 +274,7 @@ fn validate_import_name(
     return
   }
   match name {
-    Plain(bytes) => validate_import_name_bytes(bytes)
-    WithVersion(bytes, _vs) => validate_import_name_bytes(bytes)
+    Plain(bytes) | WithVersion(bytes, _) => validate_import_name_bytes(bytes)
   }
 }
 
@@ -288,24 +287,21 @@ fn validate_export_name(
     return
   }
   match name {
-    Plain(bytes) => validate_name_bytes(bytes)
-    WithVersion(bytes, _vs) => validate_name_bytes(bytes)
+    Plain(bytes) | WithVersion(bytes, _) => validate_name_bytes(bytes)
   }
 }
 
 ///|
 fn importname_to_string(name : @component.ImportName) -> String? {
   match name {
-    Plain(bytes) => ascii_bytes_to_string(bytes)
-    WithVersion(bytes, _vs) => ascii_bytes_to_string(bytes)
+    Plain(bytes) | WithVersion(bytes, _) => ascii_bytes_to_string(bytes)
   }
 }
 
 ///|
 fn exportname_to_string(name : @component.ExportName) -> String? {
   match name {
-    Plain(bytes) => ascii_bytes_to_string(bytes)
-    WithVersion(bytes, _vs) => ascii_bytes_to_string(bytes)
+    Plain(bytes) | WithVersion(bytes, _) => ascii_bytes_to_string(bytes)
   }
 }
 
