@@ -194,54 +194,22 @@ pub fn fd_write(
   iovs_len : Int32,
   nwritten_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, nwritten_ptr, 4) {
-    return Errno::Fault.to_i32()
-  }
-  if !check_iovecs_mem_range(mem, iovs, iovs_len) {
-    return Errno::Fault.to_i32()
-  }
-  // Handle stdio streams
-  if stdio_slot_for_fd(ctx, fd) is Some(slot) {
-    if !is_stdio_open(ctx, fd) {
-      return Errno::Badf.to_i32()
+  try {
+    if !check_mem_range(mem, nwritten_ptr, 4) {
+      return Errno::Fault.to_i32()
     }
-    if slot == 0 {
-      return Errno::Badf.to_i32()
+    if !check_iovecs_mem_range(mem, iovs, iovs_len) {
+      return Errno::Fault.to_i32()
     }
-    if require_rights(ctx.stdio_rights[slot].0, right_fd_write) is Err(errno) {
-      return errno.to_i32()
-    }
-    let mut total_written = 0
-    for i in 0..<iovs_len {
-      let iov_offset = iovs + i * 8
-      let buf_ptr = mem.read_i32(iov_offset)
-      let buf_len = mem.read_i32(iov_offset + 4)
-      if buf_len == 0 {
-        continue
+    // Handle stdio streams
+    if stdio_slot_for_fd(ctx, fd) is Some(slot) {
+      if !is_stdio_open(ctx, fd) {
+        return Errno::Badf.to_i32()
       }
-      let data = mem.read_bytes(buf_ptr, buf_len)
-      if slot == 1 {
-        (ctx.stdout_callback)(data)
-      } else {
-        (ctx.stderr_callback)(data)
+      if slot == 0 {
+        return Errno::Badf.to_i32()
       }
-      total_written = total_written + buf_len
-    }
-    mem.write_i32(nwritten_ptr, total_written)
-    return Errno::Success.to_i32()
-  }
-  // Handle opened files
-  match ctx.open_files.get(fd) {
-    Some(file_entry) => {
-      match file_entry.file_type {
-        SocketStream | SocketDatagram =>
-          return sock_send_impl(ctx, mem, fd, iovs, iovs_len, 0, nwritten_ptr)
-        RegularFile => ()
-        _ => return Errno::Badf.to_i32()
-      }
-      if file_entry.require_base_rights(right_fd_write) is Err(errno) {
-        return errno.to_i32()
-      }
+      require_rights(ctx.stdio_rights[slot].0, right_fd_write)
       let mut total_written = 0
       for i in 0..<iovs_len {
         let iov_offset = iovs + i * 8
@@ -250,45 +218,82 @@ pub fn fd_write(
         if buf_len == 0 {
           continue
         }
-        let buf = FixedArray::make(buf_len, b'\x00')
-        for j in 0..<buf_len {
-          buf[j] = mem.read_byte(buf_ptr + j)
-        }
-        let append = (file_entry.flags & 1) != 0
-        let written = if append {
-          native_write(file_entry.native_fd, buf, buf_len)
+        let data = mem.read_bytes(buf_ptr, buf_len)
+        if slot == 1 {
+          (ctx.stdout_callback)(data)
         } else {
-          native_pwrite(file_entry.native_fd, buf, buf_len, file_entry.position)
+          (ctx.stderr_callback)(data)
         }
-        match written {
-          Some(n) => {
-            total_written = total_written + n
-            if append {
-              file_entry.position = match native_tell(file_entry.native_fd) {
-                Some(position) => position
-                None => return native_last_errno_to_wasi()
-              }
-            } else {
-              file_entry.position += n.to_int64()
-            }
-            let sync_error = file_entry.synchronize(false)
-            if sync_error != 0 {
-              return sync_error
-            }
-            if n < buf_len {
-              break
-            }
-          }
-          None => {
-            mem.write_i32(nwritten_ptr, total_written)
-            return native_last_errno_to_wasi()
-          }
-        }
+        total_written = total_written + buf_len
       }
       mem.write_i32(nwritten_ptr, total_written)
-      Errno::Success.to_i32()
+      return Errno::Success.to_i32()
     }
-    None => Errno::Badf.to_i32()
+    // Handle opened files
+    match ctx.open_files.get(fd) {
+      Some(file_entry) => {
+        match file_entry.file_type {
+          SocketStream | SocketDatagram =>
+            return sock_send_impl(ctx, mem, fd, iovs, iovs_len, 0, nwritten_ptr)
+          RegularFile => ()
+          _ => return Errno::Badf.to_i32()
+        }
+        file_entry.require_base_rights(right_fd_write)
+        let mut total_written = 0
+        for i in 0..<iovs_len {
+          let iov_offset = iovs + i * 8
+          let buf_ptr = mem.read_i32(iov_offset)
+          let buf_len = mem.read_i32(iov_offset + 4)
+          if buf_len == 0 {
+            continue
+          }
+          let buf = FixedArray::make(buf_len, b'\x00')
+          for j in 0..<buf_len {
+            buf[j] = mem.read_byte(buf_ptr + j)
+          }
+          let append = (file_entry.flags & 1) != 0
+          let written = if append {
+            native_write(file_entry.native_fd, buf, buf_len)
+          } else {
+            native_pwrite(
+              file_entry.native_fd,
+              buf,
+              buf_len,
+              file_entry.position,
+            )
+          }
+          match written {
+            Some(n) => {
+              total_written = total_written + n
+              if append {
+                file_entry.position = match native_tell(file_entry.native_fd) {
+                  Some(position) => position
+                  None => return native_last_errno_to_wasi()
+                }
+              } else {
+                file_entry.position += n.to_int64()
+              }
+              let sync_error = file_entry.synchronize(false)
+              if sync_error != 0 {
+                return sync_error
+              }
+              if n < buf_len {
+                break
+              }
+            }
+            None => {
+              mem.write_i32(nwritten_ptr, total_written)
+              return native_last_errno_to_wasi()
+            }
+          }
+        }
+        mem.write_i32(nwritten_ptr, total_written)
+        Errno::Success.to_i32()
+      }
+      None => Errno::Badf.to_i32()
+    }
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
 }
 
@@ -310,98 +315,96 @@ pub fn fd_read(
   iovs_len : Int32,
   nread_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, nread_ptr, 4) {
-    return Errno::Fault.to_i32()
-  }
-  if iovs_len < 0 ||
-    iovs_len > 0x0FFFFFFF ||
-    !check_mem_range(mem, iovs, iovs_len * 8) {
-    return Errno::Fault.to_i32()
-  }
-  // Handle stdio streams
-  if stdio_slot_for_fd(ctx, fd) is Some(slot) {
-    if !is_stdio_open(ctx, fd) {
-      return Errno::Badf.to_i32()
+  try {
+    if !check_mem_range(mem, nread_ptr, 4) {
+      return Errno::Fault.to_i32()
     }
-    if slot != 0 {
-      return Errno::Badf.to_i32()
+    if iovs_len < 0 ||
+      iovs_len > 0x0FFFFFFF ||
+      !check_mem_range(mem, iovs, iovs_len * 8) {
+      return Errno::Fault.to_i32()
     }
-    if require_rights(ctx.stdio_rights[slot].0, right_fd_read) is Err(errno) {
-      return errno.to_i32()
-    }
-    let input_data = (ctx.stdin_callback)()
-    let mut total_read = 0
-    if first_non_empty_iov(mem, iovs, iovs_len) is Some(entry) {
-      let (buf_ptr, buf_len) = entry
-      if !check_mem_range(mem, buf_ptr, buf_len) {
-        return Errno::Fault.to_i32()
+    // Handle stdio streams
+    if stdio_slot_for_fd(ctx, fd) is Some(slot) {
+      if !is_stdio_open(ctx, fd) {
+        return Errno::Badf.to_i32()
       }
-      let to_copy = @cmp.minimum(buf_len, input_data.length())
-      for j in 0..<to_copy {
-        mem.write_byte(buf_ptr + j, input_data[j])
+      if slot != 0 {
+        return Errno::Badf.to_i32()
       }
-      total_read = to_copy
-    }
-    mem.write_i32(nread_ptr, total_read)
-    return Errno::Success.to_i32()
-  }
-  // Handle opened files
-  match ctx.open_files.get(fd) {
-    Some(file_entry) => {
-      match file_entry.file_type {
-        SocketStream | SocketDatagram => {
-          if file_entry.require_base_rights(right_fd_read) is Err(errno) {
-            return errno.to_i32()
-          }
-          let (received, _) = match
-            socket_receive(mem, file_entry, iovs, iovs_len, 0) {
-            Ok(result) => result
-            Err(errno) => return errno
-          }
-          mem.write_i32(nread_ptr, received)
-          return 0
-        }
-        RegularFile => ()
-        _ => return Errno::Badf.to_i32()
-      }
-      if file_entry.require_base_rights(right_fd_read) is Err(errno) {
-        return errno.to_i32()
-      }
+      require_rights(ctx.stdio_rights[slot].0, right_fd_read)
+      let input_data = (ctx.stdin_callback)()
       let mut total_read = 0
       if first_non_empty_iov(mem, iovs, iovs_len) is Some(entry) {
         let (buf_ptr, buf_len) = entry
         if !check_mem_range(mem, buf_ptr, buf_len) {
           return Errno::Fault.to_i32()
         }
-        let sync_error = file_entry.synchronize(true)
-        if sync_error != 0 {
-          return sync_error
+        let to_copy = @cmp.minimum(buf_len, input_data.length())
+        for j in 0..<to_copy {
+          mem.write_byte(buf_ptr + j, input_data[j])
         }
-        let buf = FixedArray::make(buf_len, b'\x00')
-        let read_result = native_pread(
-          file_entry.native_fd,
-          buf,
-          buf_len,
-          file_entry.position,
-        )
-        match read_result {
-          Some(n) => {
-            for j in 0..<n {
-              mem.write_byte(buf_ptr + j, buf[j])
-            }
-            total_read = n
-            file_entry.position += n.to_int64()
-          }
-          None => {
-            mem.write_i32(nread_ptr, total_read)
-            return native_last_errno_to_wasi()
-          }
-        }
+        total_read = to_copy
       }
       mem.write_i32(nread_ptr, total_read)
-      Errno::Success.to_i32()
+      return Errno::Success.to_i32()
     }
-    None => Errno::Badf.to_i32()
+    // Handle opened files
+    match ctx.open_files.get(fd) {
+      Some(file_entry) => {
+        match file_entry.file_type {
+          SocketStream | SocketDatagram => {
+            file_entry.require_base_rights(right_fd_read)
+            let (received, _) = match
+              socket_receive(mem, file_entry, iovs, iovs_len, 0) {
+              Ok(result) => result
+              Err(errno) => return errno
+            }
+            mem.write_i32(nread_ptr, received)
+            return 0
+          }
+          RegularFile => ()
+          _ => return Errno::Badf.to_i32()
+        }
+        file_entry.require_base_rights(right_fd_read)
+        let mut total_read = 0
+        if first_non_empty_iov(mem, iovs, iovs_len) is Some(entry) {
+          let (buf_ptr, buf_len) = entry
+          if !check_mem_range(mem, buf_ptr, buf_len) {
+            return Errno::Fault.to_i32()
+          }
+          let sync_error = file_entry.synchronize(true)
+          if sync_error != 0 {
+            return sync_error
+          }
+          let buf = FixedArray::make(buf_len, b'\x00')
+          let read_result = native_pread(
+            file_entry.native_fd,
+            buf,
+            buf_len,
+            file_entry.position,
+          )
+          match read_result {
+            Some(n) => {
+              for j in 0..<n {
+                mem.write_byte(buf_ptr + j, buf[j])
+              }
+              total_read = n
+              file_entry.position += n.to_int64()
+            }
+            None => {
+              mem.write_i32(nread_ptr, total_read)
+              return native_last_errno_to_wasi()
+            }
+          }
+        }
+        mem.write_i32(nread_ptr, total_read)
+        Errno::Success.to_i32()
+      }
+      None => Errno::Badf.to_i32()
+    }
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
 }
 
@@ -669,175 +672,177 @@ pub fn path_open(
   fdflags : Int32,
   opened_fd_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, opened_fd_ptr, 4) {
-    return Errno::Fault.to_i32()
-  }
-  let lookupflags_check = validate_lookupflags(dirflags)
-  if lookupflags_check != Errno::Success.to_i32() {
-    return lookupflags_check
-  }
-  let known_oflags_mask = 0x0F
-  if (oflags & known_oflags_mask.lnot()) != 0 {
-    return Errno::Inval.to_i32()
-  }
-  let known_fdflags_mask = 0x1F
-  if (fdflags & known_fdflags_mask.lnot()) != 0 {
-    return Errno::Inval.to_i32()
-  }
-  if !is_valid_rights(fs_rights_base) || !is_valid_rights(fs_rights_inheriting) {
-    return Errno::Inval.to_i32()
-  }
-  // Read path from memory
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  let has_trailing_slash = path.length() > 0 &&
-    path.code_unit_at(path.length() - 1) == '/'
-  if is_stdio_descriptor(ctx, dir_fd) {
-    if !is_stdio_open(ctx, dir_fd) {
+  try {
+    if !check_mem_range(mem, opened_fd_ptr, 4) {
+      return Errno::Fault.to_i32()
+    }
+    let lookupflags_check = validate_lookupflags(dirflags)
+    if lookupflags_check != Errno::Success.to_i32() {
+      return lookupflags_check
+    }
+    let known_oflags_mask = 0x0F
+    if (oflags & known_oflags_mask.lnot()) != 0 {
+      return Errno::Inval.to_i32()
+    }
+    let known_fdflags_mask = 0x1F
+    if (fdflags & known_fdflags_mask.lnot()) != 0 {
+      return Errno::Inval.to_i32()
+    }
+    if !is_valid_rights(fs_rights_base) ||
+      !is_valid_rights(fs_rights_inheriting) {
+      return Errno::Inval.to_i32()
+    }
+    // Read path from memory
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let has_trailing_slash = path.length() > 0 &&
+      path.code_unit_at(path.length() - 1) == '/'
+    if is_stdio_descriptor(ctx, dir_fd) {
+      if !is_stdio_open(ctx, dir_fd) {
+        return Errno::Badf.to_i32()
+      }
       return Errno::Badf.to_i32()
     }
-    return Errno::Badf.to_i32()
-  }
-  let parent_file = match ctx.get_file(dir_fd) {
-    Some(file) => {
-      match file.file_type {
-        Directory => ()
-        RegularFile => return Errno::NotDir.to_i32()
-        _ => return Errno::Badf.to_i32()
+    let parent_file = match ctx.get_file(dir_fd) {
+      Some(file) => {
+        match file.file_type {
+          Directory => ()
+          RegularFile => return Errno::NotDir.to_i32()
+          _ => return Errno::Badf.to_i32()
+        }
+        file
       }
-      file
+      None => return Errno::Badf.to_i32()
     }
-    None => return Errno::Badf.to_i32()
-  }
-  let required_parent_rights = right_path_open |
-    (if (oflags & 0x01) != 0 { right_path_create_file } else { 0L }) |
-    (if (oflags & 0x08) != 0 { right_path_filestat_set_size } else { 0L })
-  if parent_file.require_base_rights(required_parent_rights) is Err(errno) {
-    return errno.to_i32()
-  }
-  let parent_rights_inheriting = parent_file.rights_inheriting
-  // Open-time synchronization consumes the parent's inheriting authority,
-  // independently of which rights the child retains after opening.
-  let sync_rights = (if (fdflags & 0x02) != 0 { right_fd_datasync } else { 0L }) |
-    (if (fdflags & 0x18) != 0 { right_fd_sync } else { 0L })
-  if (parent_rights_inheriting & sync_rights) != sync_rights {
-    return Errno::NotCapable.to_i32()
-  }
-  let effective_rights_base = fs_rights_base
-  let effective_rights_inheriting = fs_rights_inheriting
-  if (effective_rights_base & parent_rights_inheriting) != effective_rights_base ||
-    (effective_rights_inheriting & parent_rights_inheriting) !=
-    effective_rights_inheriting {
-    return Errno::NotCapable.to_i32()
-  }
-  let follow_symlink = (dirflags & 0x01) != 0 || has_trailing_slash
-  let (parent_path, leaf) = match capability_path_parts(path) {
-    Ok(parts) => parts
-    Err(errno) => return errno
-  }
-  // Determine open flags
-  let open_flags : Array[OpenFlags] = []
-  let has_create = (oflags & 0x01) != 0
-  let has_directory = (oflags & 0x02) != 0
-  let has_exclusive = (oflags & 0x04) != 0
-  let has_truncate = (oflags & 0x08) != 0
-  let has_append = (fdflags & 0x01) != 0
-  if has_directory && (has_create || has_exclusive || has_truncate) {
-    return Errno::Inval.to_i32()
-  }
-  // WASI oflags:
-  // 0x01 = O_CREAT, 0x02 = O_DIRECTORY, 0x04 = O_EXCL, 0x08 = O_TRUNC
-  if has_create {
-    open_flags.push(Create)
-  }
-  if has_directory {
-    open_flags.push(Directory)
-  }
-  if has_exclusive {
-    open_flags.push(Exclusive)
-  }
-  if has_truncate {
-    open_flags.push(Truncate)
-  }
-  // WASI fdflags:
-  // 0x01 = APPEND, 0x02 = DSYNC, 0x04 = NONBLOCK, 0x08 = RSYNC, 0x10 = SYNC
-  if has_append {
-    open_flags.push(Append)
-  }
-  if !follow_symlink {
-    open_flags.push(NoFollow)
-  }
-  let allow_read = (fs_rights_base & right_fd_read) != 0L
-  let allow_write = (fs_rights_base & right_fd_write) != 0L
-  // Match wasmtime's open-mode policy:
-  // - explicit FD_WRITE implies writable open
-  // - create/truncate/append require writable host mode
-  // - otherwise default to read-only
-  let requires_write = allow_write || has_create || has_truncate || has_append
-  if allow_read && requires_write {
-    open_flags.push(ReadWrite)
-  } else if requires_write {
-    open_flags.push(WriteOnly)
-  } else {
-    open_flags.push(ReadOnly)
-  }
-  let native_fd = native_openat_beneath(
-    parent_file.native_fd,
-    parent_path,
-    leaf,
-    open_flags,
-    0o644,
-    follow_symlink,
-  )
-  if native_fd is None {
-    let errno = native_last_errno_to_wasi()
-    if has_trailing_slash && errno == Errno::NotDir.to_i32() {
-      return Errno::NoEnt.to_i32()
+    let required_parent_rights = right_path_open |
+      (if (oflags & 0x01) != 0 { right_path_create_file } else { 0L }) |
+      (if (oflags & 0x08) != 0 { right_path_filestat_set_size } else { 0L })
+    parent_file.require_base_rights(required_parent_rights)
+    let parent_rights_inheriting = parent_file.rights_inheriting
+    // Open-time synchronization consumes the parent's inheriting authority,
+    // independently of which rights the child retains after opening.
+    let sync_rights = (if (fdflags & 0x02) != 0 {
+        right_fd_datasync
+      } else {
+        0L
+      }) |
+      (if (fdflags & 0x18) != 0 { right_fd_sync } else { 0L })
+    if (parent_rights_inheriting & sync_rights) != sync_rights {
+      return Errno::NotCapable.to_i32()
     }
-    return errno
-  }
-  let nfd = native_fd.unwrap()
-  if (fdflags & 0x04) != 0 {
-    let flags = native_fcntl_getfl(nfd)
-    if flags is None ||
-      !native_fcntl_setfl(nfd, flags.unwrap() | native_o_nonblock()) {
+    let effective_rights_base = fs_rights_base
+    let effective_rights_inheriting = fs_rights_inheriting
+    if (effective_rights_base & parent_rights_inheriting) !=
+      effective_rights_base ||
+      (effective_rights_inheriting & parent_rights_inheriting) !=
+      effective_rights_inheriting {
+      return Errno::NotCapable.to_i32()
+    }
+    let follow_symlink = (dirflags & 0x01) != 0 || has_trailing_slash
+    let (parent_path, leaf) = capability_path_parts(path)
+    // Determine open flags
+    let open_flags : Array[OpenFlags] = []
+    let has_create = (oflags & 0x01) != 0
+    let has_directory = (oflags & 0x02) != 0
+    let has_exclusive = (oflags & 0x04) != 0
+    let has_truncate = (oflags & 0x08) != 0
+    let has_append = (fdflags & 0x01) != 0
+    if has_directory && (has_create || has_exclusive || has_truncate) {
+      return Errno::Inval.to_i32()
+    }
+    // WASI oflags:
+    // 0x01 = O_CREAT, 0x02 = O_DIRECTORY, 0x04 = O_EXCL, 0x08 = O_TRUNC
+    if has_create {
+      open_flags.push(Create)
+    }
+    if has_directory {
+      open_flags.push(Directory)
+    }
+    if has_exclusive {
+      open_flags.push(Exclusive)
+    }
+    if has_truncate {
+      open_flags.push(Truncate)
+    }
+    // WASI fdflags:
+    // 0x01 = APPEND, 0x02 = DSYNC, 0x04 = NONBLOCK, 0x08 = RSYNC, 0x10 = SYNC
+    if has_append {
+      open_flags.push(Append)
+    }
+    if !follow_symlink {
+      open_flags.push(NoFollow)
+    }
+    let allow_read = (fs_rights_base & right_fd_read) != 0L
+    let allow_write = (fs_rights_base & right_fd_write) != 0L
+    // Match wasmtime's open-mode policy:
+    // - explicit FD_WRITE implies writable open
+    // - create/truncate/append require writable host mode
+    // - otherwise default to read-only
+    let requires_write = allow_write || has_create || has_truncate || has_append
+    if allow_read && requires_write {
+      open_flags.push(ReadWrite)
+    } else if requires_write {
+      open_flags.push(WriteOnly)
+    } else {
+      open_flags.push(ReadOnly)
+    }
+    let native_fd = native_openat_beneath(
+      parent_file.native_fd,
+      parent_path,
+      leaf,
+      open_flags,
+      0o644,
+      follow_symlink,
+    )
+    if native_fd is None {
+      let errno = native_last_errno_to_wasi()
+      if has_trailing_slash && errno == Errno::NotDir.to_i32() {
+        return Errno::NoEnt.to_i32()
+      }
+      return errno
+    }
+    let nfd = native_fd.unwrap()
+    if (fdflags & 0x04) != 0 {
+      let flags = native_fcntl_getfl(nfd)
+      if flags is None ||
+        !native_fcntl_setfl(nfd, flags.unwrap() | native_o_nonblock()) {
+        let errno = native_last_errno_to_wasi()
+        native_close(nfd) |> ignore
+        return errno
+      }
+    }
+    let stat = native_fstat(nfd)
+    if stat is None {
       let errno = native_last_errno_to_wasi()
       native_close(nfd) |> ignore
       return errno
     }
-  }
-  let stat = native_fstat(nfd)
-  if stat is None {
-    let errno = native_last_errno_to_wasi()
-    native_close(nfd) |> ignore
-    return errno
-  }
-  let file_type = open_file_type_from_native(stat.unwrap().filetype)
-  if has_directory {
-    match file_type {
-      Directory => ()
-      _ => {
-        native_close(nfd) |> ignore
-        return Errno::NotDir.to_i32()
+    let file_type = open_file_type_from_native(stat.unwrap().filetype)
+    if has_directory {
+      match file_type {
+        Directory => ()
+        _ => {
+          native_close(nfd) |> ignore
+          return Errno::NotDir.to_i32()
+        }
       }
     }
+    // Allocate WASI fd
+    let wasi_fd = ctx.alloc_fd({
+      native_fd: nfd,
+      file_type,
+      host_path: parent_file.host_path + "/" + path,
+      position: 0L,
+      socket_input: b"",
+      flags: fdflags,
+      rights_base: effective_rights_base,
+      rights_inheriting: effective_rights_inheriting,
+    })
+    // Write opened fd to memory
+    mem.write_i32(opened_fd_ptr, wasi_fd)
+    Errno::Success.to_i32()
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
-  // Allocate WASI fd
-  let wasi_fd = ctx.alloc_fd({
-    native_fd: nfd,
-    file_type,
-    host_path: parent_file.host_path + "/" + path,
-    position: 0L,
-    socket_input: b"",
-    flags: fdflags,
-    rights_base: effective_rights_base,
-    rights_inheriting: effective_rights_inheriting,
-  })
-  // Write opened fd to memory
-  mem.write_i32(opened_fd_ptr, wasi_fd)
-  Errno::Success.to_i32()
 }
 
 ///|
@@ -881,8 +886,8 @@ pub fn fd_seek(
   } else {
     right_fd_seek
   }
-  if f.require_base_rights(required) is Err(errno) {
-    return errno.to_i32()
+  f.require_base_rights(required) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   let base = match whence {
     0 => 0L
@@ -938,8 +943,8 @@ pub fn fd_tell(
     RegularFile => ()
     _ => return Errno::Badf.to_i32()
   }
-  if f.require_base_rights(right_fd_tell) is Err(errno) {
-    return errno.to_i32()
+  f.require_base_rights(right_fd_tell) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   mem.write_i64(offset_ptr, f.position)
   Errno::Success.to_i32()
@@ -990,8 +995,8 @@ pub fn fd_pread(
     RegularFile => ()
     _ => return Errno::Badf.to_i32()
   }
-  if f.require_base_rights(right_fd_read | right_fd_seek) is Err(errno) {
-    return errno.to_i32()
+  f.require_base_rights(right_fd_read | right_fd_seek) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if offset < 0 {
     return Errno::Inval.to_i32()
@@ -1069,8 +1074,8 @@ pub fn fd_pwrite(
     RegularFile => ()
     _ => return Errno::Badf.to_i32()
   }
-  if f.require_base_rights(right_fd_write | right_fd_seek) is Err(errno) {
-    return errno.to_i32()
+  f.require_base_rights(right_fd_write | right_fd_seek) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if offset < 0 {
     return Errno::Inval.to_i32()
@@ -1335,21 +1340,21 @@ pub fn path_create_directory(
   path_ptr : Int32,
   path_len : Int32,
 ) -> Int32 {
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
+  try {
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(
+      ctx, dir_fd, right_path_create_directory,
+    )
+    with_capability_parent(directory, path, fn(parent, leaf) {
+      if native_mkdirat(parent, leaf, 0o755) {
+        Errno::Success.to_i32()
+      } else {
+        native_last_errno_to_wasi()
+      }
+    })
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
-  match directory_with_base_rights(ctx, dir_fd, right_path_create_directory) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, dir_fd, path, fn(parent, leaf) {
-    if native_mkdirat(parent, leaf, 0o755) {
-      Errno::Success.to_i32()
-    } else {
-      native_last_errno_to_wasi()
-    }
-  })
 }
 
 ///|
@@ -1388,8 +1393,8 @@ pub fn fd_readdir(
   }
   let f = file.unwrap()
   if f.file_type is Directory {
-    if f.require_base_rights(right_fd_readdir) is Err(errno) {
-      return errno.to_i32()
+    f.require_base_rights(right_fd_readdir) catch {
+      WasiError(errno) => return errno.to_i32()
     }
     readdir_impl(mem, f.native_fd, buf_ptr, buf_len, cookie, bufused_ptr)
   } else {
@@ -1538,20 +1543,18 @@ fn read_path_from_memory(
   mem : @runtime.Memory,
   ptr : Int32,
   len : Int32,
-) -> Result[String, Int32] {
+) -> String raise WasiError {
   if !check_mem_range(mem, ptr, len) {
-    return Err(Errno::Fault.to_i32())
+    raise WasiError(Fault)
   }
   let bytes = Bytes::makei(len, fn(i) { mem.read_byte(ptr + i) })
   for b in bytes {
     if b == b'\x00' {
-      return Err(
-        (if @host_io.is_windows() { Errno::NoEnt } else { Inval }).to_i32(),
-      )
+      raise WasiError(if @host_io.is_windows() { NoEnt } else { Inval })
     }
   }
-  Ok(@utf8.decode(bytes, ignore_bom=false)) catch {
-    _ => Err(Errno::IlSeq.to_i32())
+  @utf8.decode(bytes, ignore_bom=false) catch {
+    _ => raise WasiError(IlSeq)
   }
 }
 
@@ -1608,12 +1611,12 @@ fn validate_proc_raise_signal(signal : Int32) -> Int32 {
 ///|
 // Preserve dot components for the native capability walker: lexical normalization
 // would incorrectly erase symlink traversal and directory-type checks.
-fn capability_path_parts(path : String) -> Result[(String, String), Int32] {
+fn capability_path_parts(path : String) -> (String, String) raise WasiError {
   if path == "" {
-    return Err(Errno::NoEnt.to_i32())
+    raise WasiError(NoEnt)
   }
   if path.has_prefix("/") {
-    return Err(Errno::Perm.to_i32())
+    raise WasiError(Perm)
   }
   let parts : Array[String] = []
   for part in path.split("/") {
@@ -1622,27 +1625,26 @@ fn capability_path_parts(path : String) -> Result[(String, String), Int32] {
     }
   }
   let leaf = parts.pop().unwrap()
-  Ok((parts.join("/"), if path.has_suffix("/") { leaf + "/" } else { leaf }))
+  (parts.join("/"), if path.has_suffix("/") { leaf + "/" } else { leaf })
 }
 
 ///|
 fn with_capability_parent(
-  ctx : WasiContext,
-  dir_fd : Int32,
+  directory : OpenFile,
   path : String,
-  operation : (Int32, String) -> Int32,
-) -> Int32 {
-  let (parent_path, leaf) = match capability_path_parts(path) {
-    Ok(parts) => parts
-    Err(errno) => return errno
-  }
-  let root = match ctx.get_file(dir_fd) {
-    Some(file) => file.native_fd
-    None => return Errno::Badf.to_i32()
-  }
+  operation : (Int32, String) -> Int32 raise WasiError,
+) -> Int32 raise WasiError {
+  let (parent_path, leaf) = capability_path_parts(path)
   let dot_leaf = leaf == "." || leaf == ".." || leaf == "./" || leaf == "../"
   let parent = match
-    native_open_parent_beneath(root, if dot_leaf { path } else { parent_path }) {
+    native_open_parent_beneath(
+      directory.native_fd,
+      if dot_leaf {
+        path
+      } else {
+        parent_path
+      },
+    ) {
     Some(fd) => fd
     None => return native_last_errno_to_wasi()
   }
@@ -1658,19 +1660,15 @@ fn regular_file_native_fd_with_rights(
   ctx : WasiContext,
   fd : Int32,
   required : Int64,
-) -> Result[Int32, Errno] {
+) -> Int32 raise WasiError {
   if is_stdio_descriptor(ctx, fd) {
-    return Err(Badf)
+    raise WasiError(Badf)
   }
-  match ctx.get_file(fd) {
-    Some(file) =>
-      if file.file_type is RegularFile {
-        file.require_base_rights(required).map(_ => file.native_fd)
-      } else {
-        Err(Badf)
-      }
-    None => Err(Badf)
+  guard ctx.get_file(fd) is Some(file) && file.file_type is RegularFile else {
+    raise WasiError(Badf)
   }
+  file.require_base_rights(required)
+  file.native_fd
 }
 
 ///|
@@ -1681,14 +1679,11 @@ fn non_stdio_descriptor_native_fd_with_rights(
   ctx : WasiContext,
   fd : Int32,
   required : Int64,
-) -> Result[Int32, Errno] {
+) -> Int32 raise WasiError {
   if is_stdio_descriptor(ctx, fd) {
-    return Err(Badf)
+    raise WasiError(Badf)
   }
-  match ctx.get_file(fd) {
-    Some(file) => file.require_base_rights(required).map(_ => file.native_fd)
-    None => Err(Badf)
-  }
+  ctx.get_file_with_base_rights(fd, required).native_fd
 }
 
 ///|
@@ -1696,20 +1691,14 @@ fn directory_with_base_rights(
   ctx : WasiContext,
   fd : Int32,
   required : Int64,
-) -> Result[OpenFile, Errno] {
+) -> OpenFile raise WasiError {
   if is_stdio_descriptor(ctx, fd) {
-    return Err(Badf)
+    raise WasiError(Badf)
   }
-  match ctx.get_file(fd) {
-    Some(file) => {
-      match file.file_type {
-        Directory => ()
-        _ => return Err(Badf)
-      }
-      file.require_base_rights(required).map(_ => file)
-    }
-    None => Err(Badf)
-  }
+  guard ctx.get_file(fd) is Some(file) else { raise WasiError(Badf) }
+  guard file.file_type is Directory else { raise WasiError(Badf) }
+  file.require_base_rights(required)
+  file
 }
 
 ///|
@@ -1717,23 +1706,19 @@ fn socket_with_base_rights(
   ctx : WasiContext,
   fd : Int32,
   required : Int64,
-) -> Result[OpenFile, Errno] {
+) -> OpenFile raise WasiError {
   if is_stdio_descriptor(ctx, fd) {
     if is_stdio_open(ctx, fd) {
-      return Err(NotSock)
+      raise WasiError(NotSock)
     }
-    return Err(Badf)
+    raise WasiError(Badf)
   }
-  match ctx.get_file(fd) {
-    Some(file) => {
-      match file.file_type {
-        SocketStream | SocketDatagram => ()
-        _ => return Err(NotSock)
-      }
-      file.require_base_rights(required).map(_ => file)
-    }
-    None => Err(Badf)
+  guard ctx.get_file(fd) is Some(file) else { raise WasiError(Badf) }
+  guard file.file_type is (SocketStream | SocketDatagram) else {
+    raise WasiError(NotSock)
   }
+  file.require_base_rights(required)
+  file
 }
 
 // ============================================================================
@@ -1743,10 +1728,8 @@ fn socket_with_base_rights(
 ///|
 /// fd_sync - Synchronize file to disk
 pub fn fd_sync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
-  let native_fd = match
-    regular_file_native_fd_with_rights(ctx, fd, right_fd_sync) {
-    Ok(native_fd) => native_fd
-    Err(errno) => return errno.to_i32()
+  let native_fd = regular_file_native_fd_with_rights(ctx, fd, right_fd_sync) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if native_fsync(native_fd) {
     Errno::Success.to_i32()
@@ -1758,10 +1741,8 @@ pub fn fd_sync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
 ///|
 /// fd_datasync - Synchronize file data to disk
 pub fn fd_datasync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
-  let native_fd = match
-    regular_file_native_fd_with_rights(ctx, fd, right_fd_datasync) {
-    Ok(native_fd) => native_fd
-    Err(errno) => return errno.to_i32()
+  let native_fd = regular_file_native_fd_with_rights(ctx, fd, right_fd_datasync) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if native_fdatasync(native_fd) {
     Errno::Success.to_i32()
@@ -1779,21 +1760,21 @@ pub fn path_unlink_file_impl(
   path_ptr : Int32,
   path_len : Int32,
 ) -> Int32 {
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
+  try {
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(
+      ctx, dir_fd, right_path_unlink_file,
+    )
+    with_capability_parent(directory, path, fn(parent, leaf) {
+      if native_unlinkat(parent, leaf, 0) {
+        Errno::Success.to_i32()
+      } else {
+        native_last_errno_to_wasi()
+      }
+    })
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
-  match directory_with_base_rights(ctx, dir_fd, right_path_unlink_file) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, dir_fd, path, fn(parent, leaf) {
-    if native_unlinkat(parent, leaf, 0) {
-      Errno::Success.to_i32()
-    } else {
-      native_last_errno_to_wasi()
-    }
-  })
 }
 
 ///|
@@ -1805,21 +1786,21 @@ pub fn path_remove_directory_impl(
   path_ptr : Int32,
   path_len : Int32,
 ) -> Int32 {
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
+  try {
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(
+      ctx, dir_fd, right_path_remove_directory,
+    )
+    with_capability_parent(directory, path, fn(parent, leaf) {
+      if native_unlinkat(parent, leaf, AT_REMOVEDIR) {
+        Errno::Success.to_i32()
+      } else {
+        native_last_errno_to_wasi()
+      }
+    })
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
-  match directory_with_base_rights(ctx, dir_fd, right_path_remove_directory) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, dir_fd, path, fn(parent, leaf) {
-    if native_unlinkat(parent, leaf, AT_REMOVEDIR) {
-      Errno::Success.to_i32()
-    } else {
-      native_last_errno_to_wasi()
-    }
-  })
 }
 
 ///|
@@ -1834,31 +1815,27 @@ pub fn path_rename_impl(
   new_path_ptr : Int32,
   new_path_len : Int32,
 ) -> Int32 {
-  let old_path = match read_path_from_memory(mem, old_path_ptr, old_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  let new_path = match read_path_from_memory(mem, new_path_ptr, new_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, old_fd, right_path_rename_source) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  match directory_with_base_rights(ctx, new_fd, right_path_rename_target) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, old_fd, old_path, fn(old_parent, old_leaf) {
-    with_capability_parent(ctx, new_fd, new_path, fn(new_parent, new_leaf) {
-      if native_renameat(old_parent, old_leaf, new_parent, new_leaf) {
-        Errno::Success.to_i32()
-      } else {
-        native_last_errno_to_wasi()
-      }
+  try {
+    let old_path = read_path_from_memory(mem, old_path_ptr, old_path_len)
+    let new_path = read_path_from_memory(mem, new_path_ptr, new_path_len)
+    let old_dir = directory_with_base_rights(
+      ctx, old_fd, right_path_rename_source,
+    )
+    let new_dir = directory_with_base_rights(
+      ctx, new_fd, right_path_rename_target,
+    )
+    with_capability_parent(old_dir, old_path, (old_parent, old_leaf) => {
+      with_capability_parent(new_dir, new_path, fn(new_parent, new_leaf) {
+        if native_renameat(old_parent, old_leaf, new_parent, new_leaf) {
+          Errno::Success.to_i32()
+        } else {
+          native_last_errno_to_wasi()
+        }
+      })
     })
-  })
+  } catch {
+    WasiError(errno) => errno.to_i32()
+  }
 }
 
 // ============================================================================
@@ -1873,70 +1850,69 @@ pub fn fd_filestat_get_impl(
   fd : Int32,
   buf_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, buf_ptr, 64) {
-    return Errno::Fault.to_i32()
-  }
-  // Handle stdio descriptors.
-  if stdio_slot_for_fd(ctx, fd) is Some(slot) {
-    if !is_stdio_open(ctx, fd) {
-      return Errno::Badf.to_i32()
+  try {
+    if !check_mem_range(mem, buf_ptr, 64) {
+      return Errno::Fault.to_i32()
     }
-    if require_rights(ctx.stdio_rights[slot].0, right_fd_filestat_get)
-      is Err(errno) {
-      return errno.to_i32()
-    }
-    // Match wasmtime stdio modeling: unknown or character_device, nlink=0.
-    mem.write_i64(buf_ptr, 0L) // dev
-    mem.write_i64(buf_ptr + 8, 0L) // ino
-    mem.write_byte(buf_ptr + 16, stdio_filetype(ctx, fd).to_byte())
-    for i in 17..<24 {
-      mem.write_byte(buf_ptr + i, b'\x00')
-    }
-    mem.write_i64(buf_ptr + 24, 0L) // nlink
-    mem.write_i64(buf_ptr + 32, 0L) // size
-    mem.write_i64(buf_ptr + 40, 0L) // atim
-    mem.write_i64(buf_ptr + 48, 0L) // mtim
-    mem.write_i64(buf_ptr + 56, 0L) // ctim
-    return Errno::Success.to_i32()
-  }
-  match ctx.get_file(fd) {
-    Some(file) => {
-      if file.require_base_rights(right_fd_filestat_get) is Err(errno) {
-        return errno.to_i32()
+    // Handle stdio descriptors.
+    if stdio_slot_for_fd(ctx, fd) is Some(slot) {
+      if !is_stdio_open(ctx, fd) {
+        return Errno::Badf.to_i32()
       }
-      let stat = native_fstat(file.native_fd)
-      match stat {
-        Some(s) => {
-          write_filestat(mem, buf_ptr, s)
-          if file.file_type is SocketDatagram {
-            mem.write_byte(buf_ptr + 16, b'\x05')
-          }
-          Errno::Success.to_i32()
-        }
-        None => native_last_errno_to_wasi()
+      require_rights(ctx.stdio_rights[slot].0, right_fd_filestat_get)
+      // Match wasmtime stdio modeling: unknown or character_device, nlink=0.
+      mem.write_i64(buf_ptr, 0L) // dev
+      mem.write_i64(buf_ptr + 8, 0L) // ino
+      mem.write_byte(buf_ptr + 16, stdio_filetype(ctx, fd).to_byte())
+      for i in 17..<24 {
+        mem.write_byte(buf_ptr + i, b'\x00')
       }
+      mem.write_i64(buf_ptr + 24, 0L) // nlink
+      mem.write_i64(buf_ptr + 32, 0L) // size
+      mem.write_i64(buf_ptr + 40, 0L) // atim
+      mem.write_i64(buf_ptr + 48, 0L) // mtim
+      mem.write_i64(buf_ptr + 56, 0L) // ctim
+      return Errno::Success.to_i32()
     }
-    None => {
-      // Check if it's a preopen directory
-      for (preopen_fd, _, _) in ctx.preopens {
-        if preopen_fd.to_int() == fd {
-          // Return directory stat
-          mem.write_i64(buf_ptr, 0L) // dev
-          mem.write_i64(buf_ptr + 8, fd.to_int64()) // ino (use fd as fake inode)
-          mem.write_byte(buf_ptr + 16, b'\x03') // filetype = directory
-          for i in 17..<24 {
-            mem.write_byte(buf_ptr + i, b'\x00')
+    match ctx.get_file(fd) {
+      Some(file) => {
+        file.require_base_rights(right_fd_filestat_get)
+        let stat = native_fstat(file.native_fd)
+        match stat {
+          Some(s) => {
+            write_filestat(mem, buf_ptr, s)
+            if file.file_type is SocketDatagram {
+              mem.write_byte(buf_ptr + 16, b'\x05')
+            }
+            Errno::Success.to_i32()
           }
-          mem.write_i64(buf_ptr + 24, 1L) // nlink
-          mem.write_i64(buf_ptr + 32, 0L) // size
-          mem.write_i64(buf_ptr + 40, 0L) // atim
-          mem.write_i64(buf_ptr + 48, 0L) // mtim
-          mem.write_i64(buf_ptr + 56, 0L) // ctim
-          return Errno::Success.to_i32()
+          None => native_last_errno_to_wasi()
         }
       }
-      Errno::Badf.to_i32()
+      None => {
+        // Check if it's a preopen directory
+        for (preopen_fd, _, _) in ctx.preopens {
+          if preopen_fd.to_int() == fd {
+            // Return directory stat
+            mem.write_i64(buf_ptr, 0L) // dev
+            mem.write_i64(buf_ptr + 8, fd.to_int64()) // ino (use fd as fake inode)
+            mem.write_byte(buf_ptr + 16, b'\x03') // filetype = directory
+            for i in 17..<24 {
+              mem.write_byte(buf_ptr + i, b'\x00')
+            }
+            mem.write_i64(buf_ptr + 24, 1L) // nlink
+            mem.write_i64(buf_ptr + 32, 0L) // size
+            mem.write_i64(buf_ptr + 40, 0L) // atim
+            mem.write_i64(buf_ptr + 48, 0L) // mtim
+            mem.write_i64(buf_ptr + 56, 0L) // ctim
+            return Errno::Success.to_i32()
+          }
+        }
+        Errno::Badf.to_i32()
+      }
     }
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
 }
 
@@ -1974,50 +1950,47 @@ pub fn path_filestat_get_impl(
   path_len : Int32,
   buf_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, buf_ptr, 64) {
-    return Errno::Fault.to_i32()
-  }
-  let lookupflags_check = validate_lookupflags(flags)
-  if lookupflags_check != Errno::Success.to_i32() {
-    return lookupflags_check
-  }
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, dir_fd, right_path_filestat_get) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  let has_trailing_slash = path.length() > 0 &&
-    path.code_unit_at(path.length() - 1) == '/'
-  let follow_symlink = (flags & 0x01) != 0 || has_trailing_slash
-  if capability_path_parts(path) is Err(errno) {
-    return errno
-  }
-  let root = ctx.get_file(dir_fd).unwrap().native_fd
-  let stat = native_fstat_beneath(
-    root,
-    path,
-    if follow_symlink {
-      1
-    } else {
-      0
-    },
-  )
-  match stat {
-    Some(s) => {
-      write_filestat(mem, buf_ptr, s)
-      Errno::Success.to_i32()
+  try {
+    if !check_mem_range(mem, buf_ptr, 64) {
+      return Errno::Fault.to_i32()
     }
-    None => {
-      let errno = native_last_errno_to_wasi()
-      if has_trailing_slash && errno == Errno::NotDir.to_i32() {
-        Errno::NoEnt.to_i32()
+    let lookupflags_check = validate_lookupflags(flags)
+    if lookupflags_check != Errno::Success.to_i32() {
+      return lookupflags_check
+    }
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(
+      ctx, dir_fd, right_path_filestat_get,
+    )
+    let has_trailing_slash = path.length() > 0 &&
+      path.code_unit_at(path.length() - 1) == '/'
+    let follow_symlink = (flags & 0x01) != 0 || has_trailing_slash
+    capability_path_parts(path) |> ignore
+    let stat = native_fstat_beneath(
+      directory.native_fd,
+      path,
+      if follow_symlink {
+        1
       } else {
-        errno
+        0
+      },
+    )
+    match stat {
+      Some(s) => {
+        write_filestat(mem, buf_ptr, s)
+        Errno::Success.to_i32()
+      }
+      None => {
+        let errno = native_last_errno_to_wasi()
+        if has_trailing_slash && errno == Errno::NotDir.to_i32() {
+          Errno::NoEnt.to_i32()
+        } else {
+          errno
+        }
       }
     }
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
 }
 
@@ -2028,10 +2001,10 @@ pub fn fd_filestat_set_size_impl(
   fd : Int32,
   size : Int64,
 ) -> Int32 {
-  let native_fd = match
-    regular_file_native_fd_with_rights(ctx, fd, right_fd_filestat_set_size) {
-    Ok(native_fd) => native_fd
-    Err(errno) => return errno.to_i32()
+  let native_fd = regular_file_native_fd_with_rights(
+    ctx, fd, right_fd_filestat_set_size,
+  ) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if native_ftruncate(native_fd, size) {
     Errno::Success.to_i32()
@@ -2068,12 +2041,10 @@ pub fn fd_filestat_set_times_impl(
   if fst_flags_check != Errno::Success.to_i32() {
     return fst_flags_check
   }
-  let native_fd = match
-    non_stdio_descriptor_native_fd_with_rights(
-      ctx, fd, right_fd_filestat_set_times,
-    ) {
-    Ok(native_fd) => native_fd
-    Err(errno) => return errno.to_i32()
+  let native_fd = non_stdio_descriptor_native_fd_with_rights(
+    ctx, fd, right_fd_filestat_set_times,
+  ) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if native_futimens(native_fd, atim, mtim, fst_flags) {
     Errno::Success.to_i32()
@@ -2095,38 +2066,42 @@ pub fn path_filestat_set_times_impl(
   mtim : Int64,
   fst_flags : Int32,
 ) -> Int32 {
-  let lookupflags_check = validate_lookupflags(flags)
-  if lookupflags_check != Errno::Success.to_i32() {
-    return lookupflags_check
-  }
-  let fst_flags_check = validate_fst_flags_for_set_times(fst_flags)
-  if fst_flags_check != Errno::Success.to_i32() {
-    return fst_flags_check
-  }
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, dir_fd, right_path_filestat_set_times) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  let has_trailing_slash = path.length() > 0 &&
-    path.code_unit_at(path.length() - 1) == '/'
-  let follow_symlink = (flags & 0x01) != 0 || has_trailing_slash
-  if capability_path_parts(path) is Err(errno) {
-    return errno
-  }
-  let root = ctx.get_file(dir_fd).unwrap().native_fd
-  if native_utimens_beneath(root, path, follow_symlink, atim, mtim, fst_flags) {
-    Errno::Success.to_i32()
-  } else {
-    let errno = native_last_errno_to_wasi()
-    if has_trailing_slash && errno == Errno::NotDir.to_i32() {
-      Errno::NoEnt.to_i32()
-    } else {
-      errno
+  try {
+    let lookupflags_check = validate_lookupflags(flags)
+    if lookupflags_check != Errno::Success.to_i32() {
+      return lookupflags_check
     }
+    let fst_flags_check = validate_fst_flags_for_set_times(fst_flags)
+    if fst_flags_check != Errno::Success.to_i32() {
+      return fst_flags_check
+    }
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(
+      ctx, dir_fd, right_path_filestat_set_times,
+    )
+    let has_trailing_slash = path.length() > 0 &&
+      path.code_unit_at(path.length() - 1) == '/'
+    let follow_symlink = (flags & 0x01) != 0 || has_trailing_slash
+    capability_path_parts(path) |> ignore
+    if native_utimens_beneath(
+        directory.native_fd,
+        path,
+        follow_symlink,
+        atim,
+        mtim,
+        fst_flags,
+      ) {
+      Errno::Success.to_i32()
+    } else {
+      let errno = native_last_errno_to_wasi()
+      if has_trailing_slash && errno == Errno::NotDir.to_i32() {
+        Errno::NoEnt.to_i32()
+      } else {
+        errno
+      }
+    }
+  } catch {
+    WasiError(errno) => errno.to_i32()
   }
 }
 
@@ -2146,9 +2121,8 @@ pub fn fd_advise_impl(
   if advice < 0 || advice > 5 {
     return Errno::Inval.to_i32()
   }
-  match regular_file_native_fd_with_rights(ctx, fd, right_fd_advise) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
+  let _ = regular_file_native_fd_with_rights(ctx, fd, right_fd_advise) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   Errno::Success.to_i32()
 }
@@ -2161,10 +2135,8 @@ pub fn fd_allocate_impl(
   offset : Int64,
   len : Int64,
 ) -> Int32 {
-  let native_fd = match
-    regular_file_native_fd_with_rights(ctx, fd, right_fd_allocate) {
-    Ok(fd) => fd
-    Err(errno) => return errno.to_i32()
+  let native_fd = regular_file_native_fd_with_rights(ctx, fd, right_fd_allocate) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   native_errno_to_wasi(c_allocate(native_fd, offset, len))
 }
@@ -2192,8 +2164,8 @@ pub fn fd_fdstat_set_flags_impl(
   } else {
     file.native_fd
   }
-  if file.require_base_rights(right_fd_fdstat_set_flags) is Err(errno) {
-    return errno.to_i32()
+  file.require_base_rights(right_fd_fdstat_set_flags) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if file.file_type is (SocketStream | SocketDatagram) && (flags & 0x1B) != 0 {
     return Errno::Inval.to_i32()
@@ -2368,28 +2340,23 @@ pub fn path_symlink_impl(
   new_path_ptr : Int32,
   new_path_len : Int32,
 ) -> Int32 {
-  let old_path = match read_path_from_memory(mem, old_path_ptr, old_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  if old_path.has_prefix("/") {
-    return Errno::Perm.to_i32()
-  }
-  let new_path = match read_path_from_memory(mem, new_path_ptr, new_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, dir_fd, right_path_symlink) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, dir_fd, new_path, fn(parent, leaf) {
-    if native_symlinkat(old_path, parent, leaf) {
-      Errno::Success.to_i32()
-    } else {
-      native_last_errno_to_wasi()
+  try {
+    let old_path = read_path_from_memory(mem, old_path_ptr, old_path_len)
+    if old_path.has_prefix("/") {
+      return Errno::Perm.to_i32()
     }
-  })
+    let new_path = read_path_from_memory(mem, new_path_ptr, new_path_len)
+    let directory = directory_with_base_rights(ctx, dir_fd, right_path_symlink)
+    with_capability_parent(directory, new_path, fn(parent, leaf) {
+      if native_symlinkat(old_path, parent, leaf) {
+        Errno::Success.to_i32()
+      } else {
+        native_last_errno_to_wasi()
+      }
+    })
+  } catch {
+    WasiError(errno) => errno.to_i32()
+  }
 }
 
 ///|
@@ -2404,32 +2371,30 @@ pub fn path_readlink_impl(
   buf_len : Int32,
   bufused_ptr : Int32,
 ) -> Int32 {
-  if !check_mem_range(mem, buf_ptr, buf_len) ||
-    !check_mem_range(mem, bufused_ptr, 4) {
-    return Errno::Fault.to_i32()
-  }
-  let path = match read_path_from_memory(mem, path_ptr, path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, dir_fd, right_path_readlink) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, dir_fd, path, fn(parent, leaf) {
-    let result = native_readlinkat_bytes(parent, leaf, buf_len)
-    match result {
-      Some(link_target) => {
-        let to_write = @cmp.minimum(link_target.length(), buf_len)
-        for i in 0..<to_write {
-          mem.write_byte(buf_ptr + i, link_target[i])
-        }
-        mem.write_i32(bufused_ptr, to_write)
-        Errno::Success.to_i32()
-      }
-      None => native_last_errno_to_wasi()
+  try {
+    if !check_mem_range(mem, buf_ptr, buf_len) ||
+      !check_mem_range(mem, bufused_ptr, 4) {
+      return Errno::Fault.to_i32()
     }
-  })
+    let path = read_path_from_memory(mem, path_ptr, path_len)
+    let directory = directory_with_base_rights(ctx, dir_fd, right_path_readlink)
+    with_capability_parent(directory, path, fn(parent, leaf) {
+      let result = native_readlinkat_bytes(parent, leaf, buf_len)
+      match result {
+        Some(link_target) => {
+          let to_write = @cmp.minimum(link_target.length(), buf_len)
+          for i in 0..<to_write {
+            mem.write_byte(buf_ptr + i, link_target[i])
+          }
+          mem.write_i32(bufused_ptr, to_write)
+          Errno::Success.to_i32()
+        }
+        None => native_last_errno_to_wasi()
+      }
+    })
+  } catch {
+    WasiError(errno) => errno.to_i32()
+  }
 }
 
 ///|
@@ -2445,38 +2410,34 @@ pub fn path_link_impl(
   new_path_ptr : Int32,
   new_path_len : Int32,
 ) -> Int32 {
-  let lookupflags_check = validate_lookupflags(old_flags)
-  if lookupflags_check != Errno::Success.to_i32() {
-    return lookupflags_check
-  }
-  if (old_flags & 0x01) != 0 {
-    return Errno::Inval.to_i32()
-  }
-  let old_path = match read_path_from_memory(mem, old_path_ptr, old_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  let new_path = match read_path_from_memory(mem, new_path_ptr, new_path_len) {
-    Ok(path) => path
-    Err(errno) => return errno
-  }
-  match directory_with_base_rights(ctx, old_fd, right_path_link_source) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  match directory_with_base_rights(ctx, new_fd, right_path_link_target) {
-    Ok(_) => ()
-    Err(errno) => return errno.to_i32()
-  }
-  with_capability_parent(ctx, old_fd, old_path, fn(old_parent, old_leaf) {
-    with_capability_parent(ctx, new_fd, new_path, fn(new_parent, new_leaf) {
-      if native_linkat(old_parent, old_leaf, new_parent, new_leaf, 0) {
-        Errno::Success.to_i32()
-      } else {
-        native_last_errno_to_wasi()
-      }
+  try {
+    let lookupflags_check = validate_lookupflags(old_flags)
+    if lookupflags_check != Errno::Success.to_i32() {
+      return lookupflags_check
+    }
+    if (old_flags & 0x01) != 0 {
+      return Errno::Inval.to_i32()
+    }
+    let old_path = read_path_from_memory(mem, old_path_ptr, old_path_len)
+    let new_path = read_path_from_memory(mem, new_path_ptr, new_path_len)
+    let old_dir = directory_with_base_rights(
+      ctx, old_fd, right_path_link_source,
+    )
+    let new_dir = directory_with_base_rights(
+      ctx, new_fd, right_path_link_target,
+    )
+    with_capability_parent(old_dir, old_path, (old_parent, old_leaf) => {
+      with_capability_parent(new_dir, new_path, fn(new_parent, new_leaf) {
+        if native_linkat(old_parent, old_leaf, new_parent, new_leaf, 0) {
+          Errno::Success.to_i32()
+        } else {
+          native_last_errno_to_wasi()
+        }
+      })
     })
-  })
+  } catch {
+    WasiError(errno) => errno.to_i32()
+  }
 }
 
 // ============================================================================
@@ -2506,9 +2467,8 @@ pub fn sock_recv_impl(
   if riflags_check != Errno::Success.to_i32() {
     return riflags_check
   }
-  let file = match socket_with_base_rights(ctx, fd, right_fd_read) {
-    Ok(file) => file
-    Err(errno) => return errno.to_i32()
+  let file = socket_with_base_rights(ctx, fd, right_fd_read) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   let (received, truncated) = match
     socket_receive(mem, file, ri_data_ptr, ri_data_len, ri_flags) {
@@ -2538,9 +2498,8 @@ pub fn sock_send_impl(
   if !check_iovecs_mem_range(mem, si_data_ptr, si_data_len) {
     return Errno::Fault.to_i32()
   }
-  let file = match socket_with_base_rights(ctx, fd, right_fd_write) {
-    Ok(file) => file
-    Err(errno) => return errno.to_i32()
+  let file = socket_with_base_rights(ctx, fd, right_fd_write) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if si_flags != 0 {
     return Errno::Inval.to_i32()
@@ -2572,9 +2531,8 @@ pub fn sock_shutdown_impl(ctx : WasiContext, fd : Int32, how : Int32) -> Int32 {
   if sdflags_check != Errno::Success.to_i32() {
     return sdflags_check
   }
-  let file = match socket_with_base_rights(ctx, fd, right_sock_shutdown) {
-    Ok(file) => file
-    Err(errno) => return errno.to_i32()
+  let file = socket_with_base_rights(ctx, fd, right_sock_shutdown) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   let direction = match how {
     1 => 0
@@ -2605,9 +2563,8 @@ pub fn sock_accept_impl(
   if fdflags_check != Errno::Success.to_i32() {
     return fdflags_check
   }
-  let file = match socket_with_base_rights(ctx, fd, right_sock_accept) {
-    Ok(file) => file
-    Err(errno) => return errno.to_i32()
+  let file = socket_with_base_rights(ctx, fd, right_sock_accept) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   if file.file_type is SocketDatagram {
     return Errno::NotSup.to_i32()

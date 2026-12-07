@@ -222,7 +222,7 @@ test "embedding future read transfers owned resources from the producer table" {
     impl_component_id: source.id,
     own: true,
     borrow_scope: None,
-    num_lends: [0],
+    num_lends: Ref(0),
   })
   let types : Array[TypeDef?] = [
     Some(ResourceType(71, 0x7f, None, HostDefined)),

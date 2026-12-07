@@ -12,8 +12,8 @@ fn HostRuntimeState::new_closed_host_stream(
   table : ResourceTable,
   bytes : Bytes,
 ) -> Int32 raise ComponentRuntimeError {
-  let stream_id = self.stream_table.next_stream_id[0]
-  self.stream_table.next_stream_id[0] = stream_id + 1
+  let stream_id = self.stream_table.next_stream_id
+  self.stream_table.next_stream_id = stream_id + 1
   let readable = alloc_shared_handle(self.async_state, table.id)
   errdefer {
     self.stream_table.endpoints.remove(handle_key(table.id, readable))
@@ -42,7 +42,7 @@ fn HostRuntimeState::new_closed_host_stream(
   self.stream_table.endpoints.set(handle_key(table.id, readable), {
     stream_id,
     is_readable: true,
-    notified_peer_dropped: [false],
+    notified_peer_dropped: Ref(false),
     in_waitable_set: Ref(false),
   })
   readable
@@ -76,8 +76,8 @@ pub fn HostRuntimeState::new_host_value_stream(
   values : Array[ComponentValue],
 ) -> Int32 raise ComponentRuntimeError {
   stream_payload_info(Some(payload_ty), types) |> ignore
-  let stream_id = self.stream_table.next_stream_id[0]
-  self.stream_table.next_stream_id[0] = stream_id + 1
+  let stream_id = self.stream_table.next_stream_id
+  self.stream_table.next_stream_id = stream_id + 1
   let readable = alloc_shared_handle(self.async_state, table.id)
   errdefer {
     self.stream_table.endpoints.remove(handle_key(table.id, readable))
@@ -106,7 +106,7 @@ pub fn HostRuntimeState::new_host_value_stream(
   self.stream_table.endpoints.set(handle_key(table.id, readable), {
     stream_id,
     is_readable: true,
-    notified_peer_dropped: [false],
+    notified_peer_dropped: Ref(false),
     in_waitable_set: Ref(false),
   })
   readable
@@ -129,8 +129,8 @@ pub fn HostRuntimeState::new_host_value_stream_source(
 ) -> Int32 raise ComponentRuntimeError {
   stream_payload_info(Some(payload_ty), types) |> ignore
   errdefer cancel()
-  let stream_id = self.stream_table.next_stream_id[0]
-  self.stream_table.next_stream_id[0] = stream_id + 1
+  let stream_id = self.stream_table.next_stream_id
+  self.stream_table.next_stream_id = stream_id + 1
   let readable = alloc_shared_handle(self.async_state, table.id)
   errdefer {
     self.stream_table.endpoints.remove(handle_key(table.id, readable))
@@ -159,7 +159,7 @@ pub fn HostRuntimeState::new_host_value_stream_source(
   self.stream_table.endpoints.set(handle_key(table.id, readable), {
     stream_id,
     is_readable: true,
-    notified_peer_dropped: [false],
+    notified_peer_dropped: Ref(false),
     in_waitable_set: Ref(false),
   })
   readable
@@ -175,8 +175,8 @@ pub fn HostRuntimeState::new_host_value_future(
   value : ComponentValue,
 ) -> Int32 raise ComponentRuntimeError {
   stream_payload_info(Some(element_type), types) |> ignore
-  let future_id = self.async_state.next_future_id[0]
-  self.async_state.next_future_id[0] = future_id + 1
+  let future_id = self.async_state.next_future_id
+  self.async_state.next_future_id = future_id + 1
   let readable = alloc_shared_handle(self.async_state, table.id)
   errdefer {
     self.async_state.future_endpoints.remove(handle_key(table.id, readable))
@@ -226,8 +226,8 @@ pub fn HostRuntimeState::new_host_value_future_source(
 ) -> Int32 raise ComponentRuntimeError {
   stream_payload_info(Some(element_type), types) |> ignore
   errdefer (cancel() catch { _ => () })
-  let future_id = self.async_state.next_future_id[0]
-  self.async_state.next_future_id[0] = future_id + 1
+  let future_id = self.async_state.next_future_id
+  self.async_state.next_future_id = future_id + 1
   let readable = alloc_shared_handle(self.async_state, table.id)
   errdefer {
     self.async_state.future_endpoints.remove(handle_key(table.id, readable))

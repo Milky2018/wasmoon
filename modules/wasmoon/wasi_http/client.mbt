@@ -190,7 +190,7 @@ pub fn HttpHost::add_network_client(
             } else {
               guard source.get(handle) is Some(resource) &&
                 resource.own &&
-                resource.num_lends[0] == 0 else {
+                resource.num_lends.val == 0 else {
                 raise HostCallError("invalid client response resource")
               }
               source.free(handle) |> ignore

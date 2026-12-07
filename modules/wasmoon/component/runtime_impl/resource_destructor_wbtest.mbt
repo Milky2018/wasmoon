@@ -21,7 +21,7 @@ test "resource destructor dispatch restores task context on return and trap" {
         (
           state.tasks.read_task_instance(task),
           state.tasks.read_task_contexts(task) is None,
-          state.task_can_block[0],
+          state.task_can_block,
         ),
       )
       state.tasks.write_task_contexts(task, Map([(0, I32(999))]))
@@ -44,7 +44,7 @@ test "resource destructor dispatch restores task context on return and trap" {
       impl_component_id: 77,
       own: true,
       borrow_scope: None,
-      num_lends: [0],
+      num_lends: Ref(0),
     }
     let error = try {
       call_resource_destructor(state, store, resource)
@@ -62,7 +62,7 @@ test "resource destructor dispatch restores task context on return and trap" {
     )
     debug_inspect(observed, content="[(Some(77), true, false)]")
     inspect(current_task_id(state) == caller, content="true")
-    inspect(state.task_can_block[0], content="true")
+    inspect(state.task_can_block, content="true")
     debug_inspect(
       state.tasks.read_task_contexts(caller).unwrap().get(0),
       content="Some(I32(1234))",

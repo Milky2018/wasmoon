@@ -1,7 +1,7 @@
 ///|
 priv struct HttpOptions {
   values : Array[@runtime_impl.ComponentValue]
-  mut parent : (Array[Int32], Ref[Int32])?
+  mut parent : (Ref[Int32], Ref[Int32])?
   immutable : Bool
 }
 
@@ -90,7 +90,7 @@ fn HttpHost::allocate(
       impl_component_id: table.id,
       own: true,
       borrow_scope: None,
-      num_lends: [0],
+      num_lends: Ref(0),
     }),
   )
 }
@@ -291,7 +291,7 @@ fn HttpHost::options_call(
 ///|
 fn HttpOptions::release_parent(self : HttpOptions) -> Unit {
   if self.parent is Some((lends, children)) {
-    lends[0] -= 1
+    lends.val -= 1
     children.val -= 1
     self.parent = None
   }

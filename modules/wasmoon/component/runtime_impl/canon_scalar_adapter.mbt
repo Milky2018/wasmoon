@@ -28,10 +28,10 @@ fn invoke_sync_lift_core(
   core : CoreFuncRef,
   args : Array[@types.Value],
 ) -> Array[@types.Value] raise ComponentRuntimeError {
-  let previous_can_block = state.task_can_block[0]
-  state.task_can_block[0] = false
+  let previous_can_block = state.task_can_block
+  state.task_can_block = false
   defer {
-    state.task_can_block[0] = previous_can_block
+    state.task_can_block = previous_can_block
   }
   // A synchronous type can still reach a suspending canonical import.
   if core.may_suspend {

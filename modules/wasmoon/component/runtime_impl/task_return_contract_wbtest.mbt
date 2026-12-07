@@ -136,12 +136,12 @@ test "guest handle binding preserves stable child identities and cancellation" {
     task_id: -2L,
     start_func: start,
     context: 0,
-    phase: [Suspended],
-    scheduled: [true],
-    waiting_ws: [None],
-    continuation: [
-      Some(CoreContinuation(fn() { Returned([]) }, fn() { cancelled[0] += 1 })),
-    ],
+    phase: Suspended,
+    scheduled: true,
+    waiting_ws: None,
+    continuation: Some(
+      CoreContinuation(fn() { Returned([]) }, fn() { cancelled[0] += 1 }),
+    ),
   }
   state.threads.set(handle_key(0, 1), thread)
   inspect(alloc_task_id(state), content="-1")

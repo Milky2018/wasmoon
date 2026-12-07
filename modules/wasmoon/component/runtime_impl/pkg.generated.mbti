@@ -36,7 +36,7 @@ pub(all) struct AsyncState {
   concurrent_resources : ConcurrentResources
   trapped : @ref.Ref[Bool]
   core_engine : @core.CoreExecutionEngine
-  next_handle_by_component : Map[Int32, Array[Int32]]
+  next_handle_by_component : Map[Int32, Int32]
   free_handles_by_component : Map[Int32, Array[Int32]]
   stream_table : StreamTable
   resource_tables : Map[Int32, ResourceTable]
@@ -44,9 +44,9 @@ pub(all) struct AsyncState {
   task_stack : Array[Int64]
   tasks : TaskRegistry
   threads : ConcurrentMap[Int64, GuestThread]
-  task_can_block : Array[Bool]
+  mut task_can_block : Bool
   can_block_stack : Array[Bool]
-  in_async_callback : Array[Bool]
+  mut in_async_callback : Bool
   waitable_sets : ConcurrentMap[Int64, WaitableSet]
   waitable_to_set : Map[Int64, Int64]
   event_revision : @ref.Ref[Int32]
@@ -54,8 +54,8 @@ pub(all) struct AsyncState {
   sync_waitable_users : Map[Int64, Int64]
   inflight_by_instance : Map[Int32, Int32]
   pending_by_instance : Map[Int32, Array[Int64]]
-  scheduler_cursor : Array[Int64?]
-  next_future_id : Array[Int32]
+  mut scheduler_cursor : Int64?
+  mut next_future_id : Int32
   futures : ConcurrentMap[Int32, FutureState]
   future_endpoints : ConcurrentMap[Int64, FutureEndpoint]
   host_future_values : Map[Int32, HostFutureValue]
@@ -363,7 +363,7 @@ pub(all) struct ResourceHandle {
   impl_component_id : Int32
   own : Bool
   borrow_scope : Int64?
-  num_lends : Array[Int32]
+  num_lends : @ref.Ref[Int32]
 }
 pub fn ResourceHandle::to_repr(Self) -> @debug.Repr
 
@@ -386,7 +386,7 @@ pub fn ResourceTable::to_repr(Self) -> @debug.Repr
 pub(all) struct StreamEndpoint {
   stream_id : Int32
   is_readable : Bool
-  notified_peer_dropped : Array[Bool]
+  notified_peer_dropped : @ref.Ref[Bool]
   in_waitable_set : @ref.Ref[Bool]
 }
 pub fn StreamEndpoint::to_repr(Self) -> @debug.Repr
@@ -398,7 +398,7 @@ pub fn StreamState::to_repr(Self) -> @debug.Repr
 #derive(@debug.Debug)
 pub(all) struct StreamTable {
   concurrent_resources : ConcurrentResources
-  next_stream_id : Array[Int32]
+  mut next_stream_id : Int32
   endpoints : ConcurrentMap[Int64, StreamEndpoint]
   streams : ConcurrentMap[Int32, StreamState]
   host_values : Map[Int32, HostValueStream]

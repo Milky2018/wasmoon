@@ -219,6 +219,6 @@ test "throwing async callbacks restore the caller callback context" {
       error => error.to_string()
     }
     guard message.contains("thrown Wasm exception") else { fail(message) }
-    inspect(instance.async_state.in_async_callback[0], content="false")
+    inspect(instance.async_state.in_async_callback, content="false")
   }
 }

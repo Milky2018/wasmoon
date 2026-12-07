@@ -34,26 +34,26 @@ pub fn alloc_component_host_core_func(
 ///|
 /// Best-effort "last interesting action" marker to aid diagnosing core traps that originate
 /// from guest `unreachable` checks. This is not spec-visible (only used in error strings).
-let canon_debug_message : Array[String?] = [None]
+let canon_debug_message : Ref[String?] = Ref(None)
 
 ///|
 /// Allows callers to set a debug marker *before* a core call, even though `call_core_func`
 /// clears `canon_debug_message` at the start of each call.
-let canon_debug_message_preset : Array[String?] = [None]
+let canon_debug_message_preset : Ref[String?] = Ref(None)
 
 ///|
 pub fn set_canon_debug_message(msg : String) -> Unit {
-  canon_debug_message[0] = Some(msg)
+  canon_debug_message.val = Some(msg)
 }
 
 ///|
 pub fn preset_canon_debug_message(msg : String) -> Unit {
-  canon_debug_message_preset[0] = Some(msg)
+  canon_debug_message_preset.val = Some(msg)
 }
 
 ///|
 pub fn clear_canon_debug_message() -> Unit {
-  canon_debug_message[0] = None
+  canon_debug_message.val = None
 }
 
 ///|
@@ -85,11 +85,11 @@ pub fn call_core_func_outcome(
   // Reset any previous canonical trap so we don't leak messages across calls.
   clear_canon_trap_message()
   clear_canon_debug_message()
-  if canon_debug_message_preset[0] is Some(msg) {
-    canon_debug_message_preset[0] = None
+  if canon_debug_message_preset.val is Some(msg) {
+    canon_debug_message_preset.val = None
     set_canon_debug_message(msg)
   }
-  canon_suspend[0] = None
+  canon_suspend.val = None
   let outcome = core_func.engine.invoke(
     store,
     core_func.instance,
@@ -118,9 +118,9 @@ pub fn call_core_func_outcome(
         | Cancelled => raise e
         _ => ()
       }
-      match canon_suspend[0] {
+      match canon_suspend.val {
         Some(_) => {
-          canon_suspend[0] = None
+          canon_suspend.val = None
           raise CanonCallError(
             "core execution attempted to suspend in synchronous mode",
           )
@@ -130,7 +130,7 @@ pub fn call_core_func_outcome(
       if canon_host_exit.val is Some(status) {
         raise HostExit(status)
       }
-      match canon_trap_message[0] {
+      match canon_trap_message.val {
         Some(msg) => raise CanonCallError(msg)
         None => {
           // Include a tiny bit of context to make debugging easier when the trap
@@ -149,7 +149,7 @@ pub fn call_core_func_outcome(
             Some(n) => n
             None => ""
           }
-          let dbg = match canon_debug_message[0] {
+          let dbg = match canon_debug_message.val {
             Some(s) => " [last=\{s}]"
             None => ""
           }
@@ -167,7 +167,7 @@ pub fn call_core_func_outcome(
     }
   }
   if outcome is Suspended(_, _) {
-    canon_suspend[0] = None
+    canon_suspend.val = None
   }
   outcome
 }

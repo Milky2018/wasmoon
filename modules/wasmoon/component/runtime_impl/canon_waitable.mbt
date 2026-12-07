@@ -28,7 +28,7 @@ fn instantiate_canon_waitable_set_new(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let id = alloc_shared_handle(async_state, owner_component_id)
@@ -61,7 +61,7 @@ fn instantiate_canon_waitable_set_wait(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let mem = store.get_mem(mem_addr) catch { e => trap_canon(e.to_string()) }
@@ -145,7 +145,7 @@ fn instantiate_canon_waitable_set_wait(
     match args {
       [I32(ws), I32(ptr)] => {
         let ws_key = handle_key(owner_component_id, ws)
-        if !async_state.task_can_block[0] {
+        if !async_state.task_can_block {
           // Synchronous tasks generally cannot block. One exception is waiting on
           // an existing waitable membership. Suspend through the ordinary
           // continuation path below so the embedding controls external waits.
@@ -236,7 +236,7 @@ fn instantiate_canon_waitable_set_poll(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let mem = store.get_mem(mem_addr) catch { e => trap_canon(e.to_string()) }
@@ -291,7 +291,7 @@ fn instantiate_canon_waitable_set_drop(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -344,7 +344,7 @@ fn instantiate_canon_waitable_join(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -440,7 +440,7 @@ fn instantiate_waitable_cancel(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     guard args is [I32(handle)] else { trap_canon("type mismatch") }

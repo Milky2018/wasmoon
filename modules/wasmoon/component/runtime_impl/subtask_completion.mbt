@@ -80,7 +80,7 @@ fn complete_subtask(
     None => ()
   }
   // Publish terminal status only after storing the result.
-  st.phase[0] = Returned
+  st.phase = Returned
   async_state.inflight_by_instance.set(st.bp_key, 0)
   let owner_component_id = st.caller_table.id
   let payload = if cancelled {

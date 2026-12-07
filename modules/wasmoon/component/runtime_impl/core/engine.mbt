@@ -94,7 +94,7 @@ pub fn CoreContinuation::continue_execution(
       if canon_host_exit.val is Some(status) {
         raise HostExit(status)
       }
-      match canon_trap_message[0] {
+      match canon_trap_message.val {
         Some(message) => raise CanonCallError(message)
         None => raise error
       }
@@ -273,13 +273,13 @@ fn core_suspension_from_token(token : Int64) -> CoreSuspension {
 /// invocation. Synchronous callers leave the marker for the ordinary canonical
 /// trap path.
 pub fn take_core_suspension() -> CoreSuspension? {
-  match canon_suspend[0] {
+  match canon_suspend.val {
     Some(Yield) => {
-      canon_suspend[0] = None
+      canon_suspend.val = None
       Some(Yield)
     }
     Some(Wait(waitable_set)) => {
-      canon_suspend[0] = None
+      canon_suspend.val = None
       Some(Wait(waitable_set))
     }
     None => None
@@ -305,11 +305,11 @@ fn resume_interpreter_continuation(
       if canon_host_exit.val is Some(status) {
         raise HostExit(status)
       }
-      let message = match canon_trap_message[0] {
+      let message = match canon_trap_message.val {
         Some(message) => message
         None => error.to_string()
       }
-      let debug = match canon_debug_message[0] {
+      let debug = match canon_debug_message.val {
         Some(marker) => " [last=\{marker}]"
         None => ""
       }
@@ -328,7 +328,7 @@ fn interpreter_outcome(
     Suspended(reason, continuation) => {
       // The typed outcome now owns the suspension reason. Do not let the
       // process-local canonical marker classify a later, unrelated trap.
-      canon_suspend[0] = None
+      canon_suspend.val = None
       Suspended(
         match reason {
           GuestEffect(_) => {
@@ -376,7 +376,7 @@ pub fn interpreter_core_execution_engine() -> CoreExecutionEngine {
           func_idx,
           args,
           fn(_error) {
-            match canon_suspend[0] {
+            match canon_suspend.val {
               Some(Yield) => Some(-1L)
               Some(Wait(waitable_set)) => Some(waitable_set)
               None => None

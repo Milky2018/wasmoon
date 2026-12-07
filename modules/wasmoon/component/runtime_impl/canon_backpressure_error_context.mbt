@@ -73,7 +73,7 @@ fn instantiate_canon_error_context_new(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let mem_addr = match resources.mem_addr {
@@ -119,7 +119,7 @@ fn instantiate_canon_error_context_debug_message(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     if args.length() != 2 {
@@ -195,7 +195,7 @@ fn instantiate_canon_error_context_drop(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     if args.length() != 1 {

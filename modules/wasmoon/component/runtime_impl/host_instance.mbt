@@ -96,19 +96,19 @@ pub fn HostRuntimeState::set_event_loop(
 
 ///|
 fn cancel_callback_task(task : CallbackTask) -> Unit {
-  task.cancelled[0] = true
-  match task.host_future[0] {
+  task.cancelled = true
+  match task.host_future {
     Some(future) => {
-      task.host_future[0] = None
+      task.host_future = None
       (future.cancel)() catch {
         _ => ()
       }
     }
     None => ()
   }
-  match task.continuation[0] {
+  match task.continuation {
     Some(continuation) => {
-      task.continuation[0] = None
+      task.continuation = None
       continuation.cancel()
     }
     None => ()
@@ -137,8 +137,8 @@ fn cancel_async_state_continuations(async_state : AsyncState) -> Unit {
     }
   }
   for _, thread in async_state.threads {
-    if thread.continuation[0] is Some(continuation) {
-      thread.continuation[0] = None
+    if thread.continuation is Some(continuation) {
+      thread.continuation = None
       continuation.cancel()
     }
   }

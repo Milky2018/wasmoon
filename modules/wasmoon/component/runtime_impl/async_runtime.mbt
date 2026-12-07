@@ -9,8 +9,8 @@ fn transfer_args_if_needed(
   async_state : AsyncState,
   from_component_id : Int32,
   to_component_id : Int32,
-) -> (Array[ComponentValue], Array[Array[Int32]]) raise ComponentRuntimeError {
-  let lends : Array[Array[Int32]] = []
+) -> (Array[ComponentValue], Array[Ref[Int32]]) raise ComponentRuntimeError {
+  let lends : Array[Ref[Int32]] = []
   for i, param in func_type.params {
     let v = if i < args.length() { args[i] } else { raise InvalidValueIndex(i) }
     collect_direct_borrow_lends(
@@ -23,14 +23,9 @@ fn transfer_args_if_needed(
       lends,
     )
   }
-  fn release_lends() -> Unit {
-    for counter in lends {
-      counter[0] -= 1
-    }
-  }
   let out : Array[ComponentValue] = []
   {
-    errdefer release_lends()
+    errdefer release_direct_borrow_lends(lends)
     for i, param in func_type.params {
       let v = if i < args.length() {
         args[i]
@@ -52,9 +47,9 @@ fn transfer_args_if_needed(
 }
 
 ///|
-fn release_direct_borrow_lends(lends : Array[Array[Int32]]) -> Unit {
+fn release_direct_borrow_lends(lends : Array[Ref[Int32]]) -> Unit {
   for counter in lends {
-    counter[0] -= 1
+    counter.val -= 1
   }
 }
 
@@ -103,9 +98,9 @@ fn task_can_resume_without_external_progress(
   }
   match async_state.tasks.read_sync_lower_states(task_id) {
     Some(lower) => {
-      if lower.task.continuation[0] is None &&
-        lower.task.started[0] &&
-        decode_callback_code(lower.task.code[0]).tag == 1 {
+      if lower.task.continuation is None &&
+        lower.task.started &&
+        decode_callback_code(lower.task.code).tag == 1 {
         return true
       }
       task_can_resume_without_external_progress(async_state, lower.task_id)
@@ -181,7 +176,7 @@ fn drive_core_to_completion(
 fn runnable_subtask_count(async_state : AsyncState) -> Int32 {
   let mut count = 0
   for (_task_id, subtask) in async_state.tasks.entries_subtasks() {
-    if subtask.phase[0] == Started {
+    if subtask.phase == Started {
       count = count + 1
     }
   }
@@ -196,7 +191,7 @@ fn await_component_func(
   caller_table : ResourceTable,
   async_state : AsyncState,
 ) -> Array[ComponentValue] raise ComponentRuntimeError {
-  let can_block = async_state.task_can_block[0]
+  let can_block = async_state.task_can_block
   if !can_block {
     raise CanonCallError("cannot block a synchronous task before returning")
   }
@@ -238,7 +233,7 @@ fn step_task_once(
 ) -> TaskStep raise ComponentRuntimeError {
   let task_id = current_task_id(async_state)
   install_task_return_contract(async_state, task_id, task.func)
-  let step = if task.main_finished[0] {
+  let step = if task.main_finished {
     Done
   } else {
     step_task_once_impl(task, store, caller_table, async_state)
@@ -246,7 +241,7 @@ fn step_task_once(
   if step != Done {
     return step
   }
-  task.main_finished[0] = true
+  task.main_finished = true
   if task.func is Lifted(_, _, _, _, table, _, _, async_abi) {
     let children = finish_task_children(async_state, store, table.id, task_id)
     if children != Done {
@@ -278,10 +273,10 @@ fn step_task_once_impl(
   }
 
   fn set_waiting(ws_opt : Int64?) -> Unit {
-    let prev = task.waiting_set[0]
+    let prev = task.waiting_set
     // No change.
     if prev == ws_opt {
-      task.waiting_set[0] = ws_opt
+      task.waiting_set = ws_opt
       return
     }
     if prev is Some(ws) && async_state.waitable_sets.get(ws) is Some(set) {
@@ -290,15 +285,15 @@ fn step_task_once_impl(
     if ws_opt is Some(ws) && async_state.waitable_sets.get(ws) is Some(set) {
       set.waiters[0] = set.waiters[0] + 1
     }
-    task.waiting_set[0] = ws_opt
+    task.waiting_set = ws_opt
   }
 
   fn poll_core(
     invoke : () -> CoreExecutionOutcome raise ComponentRuntimeError,
   ) -> TaskCorePoll raise ComponentRuntimeError {
-    let outcome = match task.continuation[0] {
+    let outcome = match task.continuation {
       Some(continuation) => {
-        task.continuation[0] = None
+        task.continuation = None
         // The scheduler stops waiting before guest code resumes. The intrinsic
         // releases its own waiter when it consumes the event.
         set_waiting(None)
@@ -312,7 +307,7 @@ fn step_task_once_impl(
         CoreReady(results)
       }
       Suspended(reason, continuation) => {
-        task.continuation[0] = Some(continuation)
+        task.continuation = Some(continuation)
         match reason {
           CooperativeYield => {
             set_waiting(None)
@@ -355,16 +350,16 @@ fn step_task_once_impl(
       Done
     }
     HostAsync(_ft, _types, start) => {
-      if task.host_future[0] is None {
-        task.host_future[0] = Some(
+      if task.host_future is None {
+        task.host_future = Some(
           start(task.args.map(ComponentValue::to_host_value), caller_table),
         )
       }
-      guard task.host_future[0] is Some(future) else {
+      guard task.host_future is Some(future) else {
         raise HostCallError("asynchronous host future was not initialized")
       }
-      if task.cancelled[0] {
-        task.host_future[0] = None
+      if task.cancelled {
+        task.host_future = None
         (future.cancel)()
         async_state.tasks.write_task_self_cancelled(
           current_task_id(async_state),
@@ -399,7 +394,7 @@ fn step_task_once_impl(
       if func_type_needs_memory(func_type, types) && resources.mem_addr is None {
         raise MissingCanonMemory
       }
-      let args_owner = task.args_owner_component_id[0]
+      let args_owner = task.args_owner_component_id
       if args_owner != callee_table.id {
         let (xargs, direct_borrow_lends) = transfer_args_if_needed(
           task.args,
@@ -413,11 +408,10 @@ fn step_task_once_impl(
         // Persist the renumbered handles so subsequent callback steps don't re-transfer.
         task.args.clear()
         task.args.append(xargs)
-        task.args_owner_component_id[0] = callee_table.id
+        task.args_owner_component_id = callee_table.id
       }
       async_state.resource_tables.set(callee_table.id, callee_table)
-      let core_args : Array[@types.Value] = if cb_opt is Some(_) &&
-        task.started[0] {
+      let core_args : Array[@types.Value] = if cb_opt is Some(_) && task.started {
         // Callback invocations receive only the event triple below. Re-lowering
         // the original component arguments would duplicate task-scoped borrows.
         []
@@ -438,10 +432,10 @@ fn step_task_once_impl(
         fn poll_callback(
           args : Array[@types.Value],
         ) -> TaskCorePoll raise ComponentRuntimeError {
-          let previous = async_state.in_async_callback[0]
-          async_state.in_async_callback[0] = true
+          let previous = async_state.in_async_callback
+          async_state.in_async_callback = true
           defer {
-            async_state.in_async_callback[0] = previous
+            async_state.in_async_callback = previous
           }
           poll_core(fn() raise ComponentRuntimeError {
             call_core_func_guarded_outcome(store, entry, cb, args, CallbackStep)
@@ -449,14 +443,14 @@ fn step_task_once_impl(
         }
 
         // If we were suspended while waiting on a waitable-set, only resume once an event exists.
-        match task.waiting_set[0] {
+        match task.waiting_set {
           Some(ws) =>
-            if !waitable_set_has_event(async_state, ws) && !task.cancelled[0] {
+            if !waitable_set_has_event(async_state, ws) && !task.cancelled {
               return Blocked
             }
           None => ()
         }
-        if !task.started[0] || task.continuation[0] is Some(_) {
+        if !task.started || task.continuation is Some(_) {
           let polled = poll_core(fn() raise ComponentRuntimeError {
             call_core_func_guarded_outcome(
               store,
@@ -473,12 +467,12 @@ fn step_task_once_impl(
           // Automatic backpressure is released only after the initial call
           // actually returns a callback code. Merely entering and suspending
           // that call does not count as started.
-          task.started[0] = true
+          task.started = true
           let code = match core_results {
             [I32(n)] => n
             _ => raise CanonCallError("type mismatch")
           }
-          task.code[0] = code
+          task.code = code
           let d = decode_callback_code(code)
           set_waiting(
             if d.tag == 2 {
@@ -489,14 +483,14 @@ fn step_task_once_impl(
           )
           return if d.tag == 0 { Done } else { Progressed }
         }
-        let d0 = decode_callback_code(task.code[0])
+        let d0 = decode_callback_code(task.code)
         if d0.tag == 0 {
           return Done
         }
         if d0.tag == 1 {
           // YIELD
-          let args = if task.cancelled[0] {
-            task.cancelled[0] = false
+          let args = if task.cancelled {
+            task.cancelled = false
             // TASK_CANCELLED=6, index=0, payload=0 (component-spec convention).
             [@types.Value::I32(6), I32(0), I32(0)]
           } else {
@@ -511,7 +505,7 @@ fn step_task_once_impl(
             [I32(n)] => n
             _ => raise CanonCallError("type mismatch")
           }
-          task.code[0] = code
+          task.code = code
           let d = decode_callback_code(code)
           set_waiting(
             if d.tag == 2 {
@@ -526,8 +520,8 @@ fn step_task_once_impl(
           let ws_key = ws_key_from_local(d0.payload)
           set_waiting(Some(ws_key))
           // Cancellation preempts waiting: deliver TASK_CANCELLED immediately.
-          if task.cancelled[0] {
-            task.cancelled[0] = false
+          if task.cancelled {
+            task.cancelled = false
             set_waiting(None)
             let polled = poll_callback([I32(6), I32(0), I32(0)])
             let r = match polled {
@@ -538,7 +532,7 @@ fn step_task_once_impl(
               [I32(n)] => n
               _ => raise CanonCallError("type mismatch")
             }
-            task.code[0] = code
+            task.code = code
             let d = decode_callback_code(code)
             set_waiting(
               if d.tag == 2 {
@@ -572,7 +566,7 @@ fn step_task_once_impl(
             [I32(n)] => n
             _ => raise CanonCallError("type mismatch")
           }
-          task.code[0] = code
+          task.code = code
           let d = decode_callback_code(code)
           set_waiting(
             if d.tag == 2 {
@@ -589,10 +583,10 @@ fn step_task_once_impl(
       // Sync-style async ABI uses cooperative suspension.
       if async_abi {
         // If previously blocked on a waitable-set, only resume once an event exists.
-        match task.waiting_set[0] {
+        match task.waiting_set {
           Some(ws) =>
             if !waitable_set_has_event(async_state, ws) &&
-              !task.cancelled[0] &&
+              !task.cancelled &&
               !(async_state.tasks.read_task_cancelled(
                 current_task_id(async_state),
               )
@@ -617,7 +611,7 @@ fn step_task_once_impl(
         let core_results = match polled {
           CoreReady(results) => results
           CorePending(step) => {
-            task.started[0] = true
+            task.started = true
             return step
           }
         }
@@ -645,7 +639,7 @@ fn step_task_once_impl(
         let core_results = match polled {
           CoreReady(results) => results
           CorePending(step) => {
-            task.started[0] = true
+            task.started = true
             return step
           }
         }
@@ -703,39 +697,18 @@ pub fn progress_one_subtask_nonblocking(
   // - "Synthetic" async task ids are allocated as -1, -2, ... (older = greater).
   // - Subtask task ids are handle-keys (owner<<32 | local-handle), where smaller local
   //   handles are older (e.g. subtask 5 must start/step before subtask 6).
-  fn task_sort_before(a : Int64, b : Int64) -> Bool {
-    let a_is_handle = a >= 0L
-    let b_is_handle = b >= 0L
-    if a_is_handle != b_is_handle {
-      // Prefer stepping subtasks (handle-key ids) before synthetic tasks.
-      return a_is_handle && !b_is_handle
-    }
-    if !a_is_handle {
-      // Both synthetic: older first (greater id, e.g. -1 before -2).
-      return a > b
-    }
-    // Both handle-keys: sort by owner then local handle (ascending).
-    let ao = key_owner(a)
-    let bo = key_owner(b)
-    if ao != bo {
-      return ao < bo
-    }
-    key_local(a) < key_local(b)
-  }
-
-  fn sort_i64_by_task_order(xs : Array[Int64]) -> Unit {
-    let n = xs.length()
-    for i in 0..<n {
-      let mut best_i = i
-      for j in (i + 1)..<n {
-        if task_sort_before(xs[j], xs[best_i]) {
-          best_i = j
+  fn compare_tasks(a : Int64, b : Int64) -> Int32 {
+    match (a >= 0L, b >= 0L) {
+      (true, false) => -1
+      (false, true) => 1
+      (false, false) => b.compare(a)
+      (true, true) => {
+        let owner = key_owner(a).compare(key_owner(b))
+        if owner == 0 {
+          key_local(a).compare(key_local(b))
+        } else {
+          owner
         }
-      }
-      if best_i != i {
-        let tmp = xs[i]
-        xs[i] = xs[best_i]
-        xs[best_i] = tmp
       }
     }
   }
@@ -744,93 +717,38 @@ pub fn progress_one_subtask_nonblocking(
   // If multiple subtasks are eligible across different `bp_key`s, choose the oldest
   // (by subtask handle ordering) to match Wasmtime scheduling.
   let mut admitted_task : Int64? = None
-  let candidates : Array[(Int32, Int64)] = []
-  let pending_keys : Array[Int32] = []
-  for (key, _queue) in async_state.pending_by_instance.iter() {
-    pending_keys.push(key)
+  let mut candidate : (Int32, Array[Int64])? = None
+  for key, queue in async_state.pending_by_instance {
+    guard queue is [next_id, ..] else { continue }
+    if task_on_stack(next_id) {
+      continue
+    }
+    if async_state.tasks.read_subtasks(next_id) is Some(st) {
+      let CallbackLifted(task) = st.driver
+      if backpressure_value_for_instance(async_state, st.callee_instance_id) !=
+        0 ||
+        async_state.inflight_by_instance.get(key).unwrap_or(0) != 0 ||
+        !async_call_can_enter(task.func, async_state) {
+        continue
+      }
+    }
+    // Break equal task priorities by instance key, independently of map order.
+    if candidate is Some((best_key, best_queue)) {
+      let order = compare_tasks(next_id, best_queue[0])
+      if order > 0 || (order == 0 && key >= best_key) {
+        continue
+      }
+    }
+    candidate = Some((key, queue))
   }
-  // Stable key scan: deterministic candidates list.
-  let nkeys = pending_keys.length()
-  for i in 0..<nkeys {
-    let mut min_i = i
-    for j in (i + 1)..<nkeys {
-      if pending_keys[j] < pending_keys[min_i] {
-        min_i = j
-      }
-    }
-    if min_i != i {
-      let tmp = pending_keys[i]
-      pending_keys[i] = pending_keys[min_i]
-      pending_keys[min_i] = tmp
-    }
-  }
-  for key in pending_keys {
-    let queue0 = match async_state.pending_by_instance.get(key) {
-      Some(q) => q
-      None => continue
-    }
-    let inflight = match async_state.inflight_by_instance.get(key) {
-      Some(n) => n
-      None => 0
-    }
-    if queue0.length() > 0 {
-      let next_id = queue0[0]
-      let can_start = match async_state.tasks.read_subtasks(next_id) {
-        Some(st) => {
-          let CallbackLifted(task) = st.driver
-          backpressure_value_for_instance(async_state, st.callee_instance_id) ==
-          0 &&
-          inflight == 0 &&
-          async_call_can_enter(task.func, async_state)
-        }
-        None => true
-      }
-      if can_start && !task_on_stack(next_id) {
-        candidates.push((key, next_id))
-      }
-    }
-  }
-  if candidates.length() > 0 {
-    // Pick candidate with smallest (owner, local) handle id.
-    let mut best_i = 0
-    for i in 1..<candidates.length() {
-      let (_k, tid) = candidates[i]
-      let (_bk, best_tid) = candidates[best_i]
-      if task_sort_before(tid, best_tid) {
-        best_i = i
-      }
-    }
-    let (key, next_id) = candidates[best_i]
-    let queue0 = match async_state.pending_by_instance.get(key) {
-      Some(q) => q
-      None => ([] : Array[Int64])
-    }
-    if queue0.length() > 0 && queue0[0] == next_id {
-      queue0.remove(0) |> ignore
-      if queue0.length() == 0 {
-        async_state.pending_by_instance.remove(key)
-      } else {
-        async_state.pending_by_instance.set(key, queue0)
-      }
-    } else {
-      // Fallback: remove from anywhere if queue was mutated unexpectedly.
-      let mut j = 0
-      while j < queue0.length() {
-        if queue0[j] == next_id {
-          queue0.remove(j) |> ignore
-        } else {
-          j = j + 1
-        }
-      }
-      if queue0.length() == 0 {
-        async_state.pending_by_instance.remove(key)
-      } else {
-        async_state.pending_by_instance.set(key, queue0)
-      }
+  if candidate is Some((key, queue)) {
+    let next_id = queue.remove(0)
+    if queue.is_empty() {
+      async_state.pending_by_instance.remove(key)
     }
     if async_state.tasks.read_subtasks(next_id) is Some(st) &&
       !task_on_stack(next_id) {
-      st.phase[0] = Started
+      st.phase = Started
       async_state.inflight_by_instance.set(key, 1)
       // Transitioned from STARTING to STARTED: notify via event.
       let owner_component_id = st.caller_table.id
@@ -845,42 +763,30 @@ pub fn progress_one_subtask_nonblocking(
 
   // Advance one runnable STARTED subtask/background task.
   let started_ids : Array[Int64] = []
-  for (task_id, st0) in async_state.tasks.entries_subtasks().iter() {
-    if st0.phase[0] == Started && !task_on_stack(task_id) {
+  for (task_id, st0) in async_state.tasks.entries_subtasks() {
+    if st0.phase == Started && !task_on_stack(task_id) {
       started_ids.push(task_id)
     }
   }
-  sort_i64_by_task_order(started_ids)
-  // Resume after the last task that consumed a scheduler turn. This is a
-  // cooperative single-threaded ready queue: a task that repeatedly yields
-  // cannot starve later tasks.
-  if async_state.scheduler_cursor[0] is Some(previous) {
-    if started_ids.search(previous) is Some(index) {
-      for _ in 0..<=index {
-        let first = started_ids.remove(0)
-        started_ids.push(first)
-      }
-    }
+  started_ids.sort_by(compare_tasks)
+  let start = if async_state.scheduler_cursor is Some(previous) &&
+    started_ids.search(previous) is Some(index) {
+    index + 1
+  } else {
+    0
   }
-  // Admission includes the first guest step. An immediate return replaces the
-  // STARTED status before the caller can observe the waitable event.
-  if admitted_task is Some(admitted) {
-    for i in 0..<started_ids.length() {
-      if started_ids[i] == admitted {
-        for j = i; j > 0; j = j - 1 {
-          started_ids[j] = started_ids[j - 1]
-        }
-        started_ids[0] = admitted
-        break
-      }
-    }
+  // Step the newly admitted task first, then resume after the scheduler cursor.
+  let ready = started_ids[start:].iter().concat(started_ids[:start].iter())
+  let order = match admitted_task {
+    Some(id) => Iter::singleton(id).concat(ready.filter(other => other != id))
+    None => ready
   }
-  for task_id in started_ids {
+  for task_id in order {
     let st = match async_state.tasks.read_subtasks(task_id) {
       Some(s) => s
       None => continue
     }
-    if st.phase[0] != Started {
+    if st.phase != Started {
       continue
     }
     if task_on_stack(task_id) {
@@ -895,7 +801,7 @@ pub fn progress_one_subtask_nonblocking(
       }
     }
     pop_task(async_state)
-    async_state.scheduler_cursor[0] = Some(task_id)
+    async_state.scheduler_cursor = Some(task_id)
     let CallbackLifted(task) = st.driver
     let releases_auto_backpressure = callback_releases_backpressure(task)
     match step {
@@ -991,7 +897,7 @@ fn call_component_func(
     // A synthetic host-entry task has no guest component owner.
     init_task_meta(async_state, task_id, -1, 0L)
     // Preserve the host-provided `task_can_block` flag: exported async funcs must be allowed to block.
-    let can_block = async_state.task_can_block[0]
+    let can_block = async_state.task_can_block
     push_task(async_state, task_id, can_block)
     let out = {
       errdefer {
@@ -1122,11 +1028,11 @@ fn call_component_func_in_task_impl(
                 1 => {
                   // YIELD: allowed even for synchronous tasks (must not block).
                   progress_one_subtask(async_state, store) |> ignore
-                  let previous_callback = async_state.in_async_callback[0]
-                  async_state.in_async_callback[0] = true
+                  let previous_callback = async_state.in_async_callback
+                  async_state.in_async_callback = true
                   let r = {
                     defer {
-                      async_state.in_async_callback[0] = previous_callback
+                      async_state.in_async_callback = previous_callback
                     }
                     drive_core_to_completion(
                       async_state,

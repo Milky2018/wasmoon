@@ -84,7 +84,7 @@ test "lowering a wrong resource type preserves the caller handle" {
     impl_component_id: source.id,
     own: true,
     borrow_scope: None,
-    num_lends: [0],
+    num_lends: Ref(0),
   })
   let error = try {
     lower_component_value_to_flat(

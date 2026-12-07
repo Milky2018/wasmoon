@@ -207,8 +207,7 @@ priv struct ImportEntry {
 priv struct ExportEntry {
   name : String
   attributes : Bytes?
-  sort_tag : Int32
-  core_kind : Int32?
+  sort : @component.Sort
   idx : Int32
   desc : Bytes?
 }
@@ -242,8 +241,7 @@ priv struct CoreSortRef {
 
 ///|
 priv struct AliasSortSpec {
-  sort_tag : Int32
-  core_kind : Int32?
+  sort : @component.Sort
   name_opt : String?
 }
 
@@ -262,8 +260,7 @@ priv struct CoreInstanceEntry {
 priv struct SortRef {
   name : String
   attributes : Bytes?
-  sort_tag : Int32
-  core_kind : Int32?
+  sort : @component.Sort
   idx : Int32
 }
 
@@ -605,8 +602,7 @@ fn resolve_scoped_reference(
   state : ComponentBuildState,
   space : TextIndexSpace,
   outer_scopes : Array[Array[NamedBinding]],
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   context : String,
 ) -> Int32 raise ComponentTextError {
   if expr is Atom(name) && name.has_prefix("$") {
@@ -619,7 +615,7 @@ fn resolve_scoped_reference(
         push_ordered_section(
           state,
           6,
-          encode_alias_outer_decl(sort_tag, core_kind, depth + 1, outer_index),
+          encode_alias_outer_decl(sort, depth + 1, outer_index),
         )
         return alias_index
       }
@@ -639,8 +635,7 @@ fn resolve_type_reference(
     state,
     state.type_space,
     state.outer_type_scopes,
-    0x03,
-    None,
+    Type,
     "type",
   )
 }
@@ -655,8 +650,7 @@ fn resolve_component_reference(
     state,
     state.component_space,
     state.outer_component_scopes,
-    0x04,
-    None,
+    Component,
     "component",
   )
 }
@@ -671,8 +665,7 @@ fn resolve_core_type_reference(
     state,
     state.core_type_space,
     state.outer_core_type_scopes,
-    0x00,
-    Some(0x05),
+    Core(0x05),
     "core type",
   )
 }
@@ -687,8 +680,7 @@ fn resolve_core_module_reference(
     state,
     state.core_module_space,
     state.outer_core_module_scopes,
-    0x00,
-    Some(0x11),
+    Core(0x11),
     "core module",
   )
 }
@@ -1342,7 +1334,7 @@ fn parse_inline_externdesc_from_type_desc(
           let outer_type_idx = parse_core_type_use(type_field, state)
           decls.write_byte(0x02)
           decls.write_bytes(
-            encode_alias_outer_decl(0x00, Some(0x05), 1, outer_type_idx),
+            encode_alias_outer_decl(Core(0x05), 1, outer_type_idx),
           )
           decl_count += 1
           let idx = core_type_count
@@ -1373,26 +1365,17 @@ fn parse_inline_externdesc_from_type_desc(
 ///|
 fn inline_externdesc_sort(
   desc : Array[SExpr],
-) -> (Int32, Int32?, String?) raise ComponentTextError {
-  if desc.length() == 0 {
-    raise Unsupported("empty type descriptor")
+) -> (@component.Sort, String?) raise ComponentTextError {
+  match desc {
+    [] => raise Unsupported("empty type descriptor")
+    [Atom("func"), ..] => (Func, parse_optional_identifier(desc, 1))
+    [Atom("type"), ..] => (Type, parse_optional_identifier(desc, 1))
+    [Atom("component"), ..] => (Component, parse_optional_identifier(desc, 1))
+    [Atom("instance"), ..] => (Instance, parse_optional_identifier(desc, 1))
+    [Atom("core"), Atom("module"), ..] =>
+      (Core(0x11), parse_optional_identifier(desc, 2))
+    _ => raise Unsupported("unsupported type descriptor")
   }
-  if desc[0] is Atom("func") {
-    return (0x01, None, parse_optional_identifier(desc, 1))
-  }
-  if desc[0] is Atom("type") {
-    return (0x03, None, parse_optional_identifier(desc, 1))
-  }
-  if desc[0] is Atom("component") {
-    return (0x04, None, parse_optional_identifier(desc, 1))
-  }
-  if desc[0] is Atom("instance") {
-    return (0x05, None, parse_optional_identifier(desc, 1))
-  }
-  if desc.length() >= 2 && desc[0] is Atom("core") && desc[1] is Atom("module") {
-    return (0x00, Some(0x11), parse_optional_identifier(desc, 2))
-  }
-  raise Unsupported("unsupported type descriptor")
 }
 
 ///|
@@ -1416,7 +1399,7 @@ fn parse_inline_alias_decl(
     let mut next_local_type_count = local_type_count
     let mut next_local_core_type_count = local_core_type_count
     let mut next_local_instance_count = local_instance_count
-    if sort_spec.sort_tag == 0x03 && sort_spec.core_kind is None {
+    if sort_spec.sort is Type {
       bind_named_index(
         local_type_names,
         sort_spec.name_opt,
@@ -1428,19 +1411,18 @@ fn parse_inline_alias_decl(
         next_local_type_count,
       )
       next_local_type_count += 1
-    } else if sort_spec.sort_tag == 0x05 && sort_spec.core_kind is None {
+    } else if sort_spec.sort is Instance {
       bind_named_index(
         local_instance_names,
         sort_spec.name_opt,
         next_local_instance_count,
       )
       next_local_instance_count += 1
-    } else if sort_spec.sort_tag == 0x00 && sort_spec.core_kind is Some(0x05) {
+    } else if sort_spec.sort is Core(0x05) {
       next_local_core_type_count += 1
     }
     let alias_decl = encode_alias_instance_export_decl(
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
+      sort_spec.sort,
       instance_idx,
       export_name,
     )
@@ -1450,14 +1432,10 @@ fn parse_inline_alias_decl(
   }
   if field.length() == 5 && field[1] is Atom("outer") {
     let sort_spec = parse_alias_sort_spec(field[4])
-    let is_type_alias = sort_spec.sort_tag == 0x03 &&
-      sort_spec.core_kind is None
-    let is_core_type_alias = sort_spec.sort_tag == 0x00 &&
-      sort_spec.core_kind is Some(0x05)
-    let is_component_alias = sort_spec.sort_tag == 0x04 &&
-      sort_spec.core_kind is None
-    let is_core_module_alias = sort_spec.sort_tag == 0x00 &&
-      sort_spec.core_kind is Some(0x11)
+    let is_type_alias = sort_spec.sort is Type
+    let is_core_type_alias = sort_spec.sort is Core(0x05)
+    let is_component_alias = sort_spec.sort is Component
+    let is_core_module_alias = sort_spec.sort is Core(0x11)
     if !is_type_alias &&
       !is_core_type_alias &&
       !is_component_alias &&
@@ -1620,12 +1598,7 @@ fn parse_inline_alias_decl(
     } else {
       next_local_core_type_count += 1
     }
-    let alias_decl = encode_alias_outer_decl(
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
-      count,
-      target_idx,
-    )
+    let alias_decl = encode_alias_outer_decl(sort_spec.sort, count, target_idx)
     return (
       alias_decl, next_local_type_count, next_local_core_type_count, next_local_instance_count,
     )
@@ -1662,9 +1635,7 @@ fn encode_inline_descriptor(
         continue
       }
       decls.write_byte(0x02)
-      decls.write_bytes(
-        encode_alias_outer_decl(0x03, None, depth + 2, binding.idx),
-      )
+      decls.write_bytes(encode_alias_outer_decl(Type, depth + 2, binding.idx))
       count += 1
       bind_named_index(local_type_names, Some(binding.name), local_type_count)
       bind_named_index(
@@ -1680,7 +1651,7 @@ fn encode_inline_descriptor(
       continue
     }
     decls.write_byte(0x02)
-    decls.write_bytes(encode_alias_outer_decl(0x03, None, 1, binding.idx))
+    decls.write_bytes(encode_alias_outer_decl(Type, 1, binding.idx))
     count += 1
     bind_named_index(local_type_names, Some(binding.name), local_type_count)
     bind_named_index(
@@ -1818,9 +1789,7 @@ fn encode_inline_descriptor(
         },
       )
     }
-    let (desc_sort_tag, desc_core_kind, desc_name_opt) = inline_externdesc_sort(
-      field_desc,
-    )
+    let (desc_sort, desc_name_opt) = inline_externdesc_sort(field_desc)
     let (
       desc_bytes,
       next_local_type_count,
@@ -1832,7 +1801,7 @@ fn encode_inline_descriptor(
     local_type_count = next_local_type_count
     local_core_type_count = next_local_core_type_count
     count += local_decl_count
-    if desc_sort_tag == 0x05 && desc_core_kind is None {
+    if desc_sort is Instance {
       bind_named_index(
         local_instance_names, desc_name_opt, local_instance_count,
       )
@@ -2075,31 +2044,27 @@ fn encode_import_decl(import_item : ImportEntry) -> Bytes {
 }
 
 ///|
-fn push_sort_prefix(
-  payload : @binary.Writer,
-  sort_tag : Int32,
-  core_kind : Int32?,
-) -> Unit raise ComponentTextError {
-  if sort_tag == 0x00 {
-    payload.write_byte(0x00)
-    if core_kind is Some(kind) {
+fn push_sort_prefix(payload : @binary.Writer, sort : @component.Sort) -> Unit {
+  match sort {
+    Core(kind) => {
+      payload.write_byte(0)
       payload.write_byte(kind)
-      return
     }
-    raise Unsupported("core sort is missing kind")
+    Func => payload.write_byte(1)
+    Value => payload.write_byte(2)
+    Type => payload.write_byte(3)
+    Component => payload.write_byte(4)
+    Instance => payload.write_byte(5)
   }
-  payload.write_byte(sort_tag)
 }
 
 ///|
-fn encode_export_section(
-  exports : Array[ExportEntry],
-) -> Bytes raise ComponentTextError {
+fn encode_export_section(exports : Array[ExportEntry]) -> Bytes {
   let payload = @binary.Writer()
   payload.write_u32(exports.length())
   for export_item in exports {
     push_name_attributes(payload, export_item.name, export_item.attributes)
-    push_sort_prefix(payload, export_item.sort_tag, export_item.core_kind)
+    push_sort_prefix(payload, export_item.sort)
     payload.write_u32(export_item.idx)
     if export_item.desc is Some(desc) {
       payload.write_byte(0x01)
@@ -2115,7 +2080,7 @@ fn encode_export_section(
 fn push_export_decl(
   state : ComponentBuildState,
   export_item : ExportEntry,
-) -> Unit raise ComponentTextError {
+) -> Unit {
   state.sections_ordered.push({
     section_id: 11,
     payload: encode_export_section([export_item]),
@@ -2167,9 +2132,7 @@ fn encode_core_instance_decl(entry : CoreInstanceEntry) -> Bytes {
 }
 
 ///|
-fn encode_instance_decl(
-  entry : InstanceEntry,
-) -> Bytes raise ComponentTextError {
+fn encode_instance_decl(entry : InstanceEntry) -> Bytes {
   let payload = @binary.Writer()
   match entry.expr {
     Instantiate(component_idx, args) => {
@@ -2178,7 +2141,7 @@ fn encode_instance_decl(
       payload.write_u32(args.length())
       for arg in args {
         payload.write_name(arg.name)
-        push_sort_prefix(payload, arg.sort_tag, arg.core_kind)
+        push_sort_prefix(payload, arg.sort)
         payload.write_u32(arg.idx)
       }
     }
@@ -2187,7 +2150,7 @@ fn encode_instance_decl(
       payload.write_u32(exports.length())
       for export_item in exports {
         push_name_attributes(payload, export_item.name, export_item.attributes)
-        push_sort_prefix(payload, export_item.sort_tag, export_item.core_kind)
+        push_sort_prefix(payload, export_item.sort)
         payload.write_u32(export_item.idx)
       }
     }
@@ -2212,13 +2175,12 @@ fn encode_alias_core_export_decl(
 
 ///|
 fn encode_alias_instance_export_decl(
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   instance_idx : Int32,
   name : String,
-) -> Bytes raise ComponentTextError {
+) -> Bytes {
   let payload = @binary.Writer()
-  push_sort_prefix(payload, sort_tag, core_kind)
+  push_sort_prefix(payload, sort)
   payload.write_byte(0x00)
   payload.write_u32(instance_idx)
   payload.write_name(name)
@@ -2227,17 +2189,16 @@ fn encode_alias_instance_export_decl(
 
 ///|
 fn encode_alias_outer_decl(
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   count : Int32,
   idx : Int32,
-) -> Bytes raise ComponentTextError {
+) -> Bytes {
   let payload = @binary.Writer()
-  if sort_tag == 0x00 && core_kind is Some(0x05) {
+  if sort is Core(0x05) {
     payload.write_byte(0x00)
     payload.write_byte(0x10)
   } else {
-    push_sort_prefix(payload, sort_tag, core_kind)
+    push_sort_prefix(payload, sort)
   }
   payload.write_byte(0x02)
   payload.write_u32(count)
@@ -2676,12 +2637,11 @@ fn parse_type_field(
     push_export_decl(state, {
       name: export_name,
       attributes: None,
-      sort_tag: 0x03,
-      core_kind: None,
+      sort: Type,
       idx: type_idx,
       desc: None,
     })
-    finalize_export(state, 0x03, None, None)
+    finalize_export(state, Type, None)
   }
 }
 
@@ -2711,13 +2671,12 @@ fn parse_alias_sort_spec(
       raise Unsupported("core alias sort must be an atom")
     }
     return {
-      sort_tag: 0x00,
-      core_kind: Some(core_kind),
+      sort: Core(core_kind),
       name_opt: parse_optional_identifier(sort_items, 2),
     }
   }
-  let sort_tag = if sort_items[0] is Atom(sort_name) {
-    if parse_component_sort_tag(sort_name) is Some(tag) {
+  let sort = if sort_items[0] is Atom(sort_name) {
+    if parse_component_sort(sort_name) is Some(tag) {
       tag
     } else {
       raise Unsupported("unsupported alias sort '\{sort_name}'")
@@ -2725,54 +2684,43 @@ fn parse_alias_sort_spec(
   } else {
     raise Unsupported("alias sort must be an atom")
   }
-  {
-    sort_tag,
-    core_kind: None,
-    name_opt: parse_optional_identifier(sort_items, 1),
-  }
+  { sort, name_opt: parse_optional_identifier(sort_items, 1), }
 }
 
 ///|
 fn alias_space(
   state : ComponentBuildState,
-  sort_tag : Int32,
-  core_kind : Int32?,
-) -> (TextIndexSpace, String)? raise ComponentTextError {
-  if sort_tag == 0x00 {
-    guard core_kind is Some(kind) else {
-      raise Unsupported("core alias is missing kind")
-    }
-    match kind {
-      0x00 => Some((state.core_func_space, "core func"))
-      0x01 => Some((state.core_table_space, "core table"))
-      0x02 => Some((state.core_memory_space, "core memory"))
-      0x03 => Some((state.core_global_space, "core global"))
-      0x04 => Some((state.core_tag_space, "core tag"))
-      0x05 => Some((state.core_type_space, "core type"))
-      0x11 => Some((state.core_module_space, "core module"))
-      0x12 => Some((state.core_instance_space, "core instance"))
-      _ => None
-    }
-  } else {
-    match sort_tag {
-      0x01 => Some((state.func_space, "function"))
-      0x03 => Some((state.type_space, "type"))
-      0x04 => Some((state.component_space, "component"))
-      0x05 => Some((state.instance_space, "instance"))
-      _ => None
-    }
+  sort : @component.Sort,
+) -> (TextIndexSpace, String)? {
+  match sort {
+    Core(kind) =>
+      match kind {
+        0x00 => Some((state.core_func_space, "core func"))
+        0x01 => Some((state.core_table_space, "core table"))
+        0x02 => Some((state.core_memory_space, "core memory"))
+        0x03 => Some((state.core_global_space, "core global"))
+        0x04 => Some((state.core_tag_space, "core tag"))
+        0x05 => Some((state.core_type_space, "core type"))
+        0x11 => Some((state.core_module_space, "core module"))
+        0x12 => Some((state.core_instance_space, "core instance"))
+        _ => None
+      }
+    Func => Some((state.func_space, "function"))
+    Type => Some((state.type_space, "type"))
+    Component => Some((state.component_space, "component"))
+    Instance => Some((state.instance_space, "instance"))
+    Value => None
   }
 }
 
 ///|
 fn bind_alias_name(
   state : ComponentBuildState,
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   name_opt : String?,
   idx : Int32,
-) -> Unit raise ComponentTextError {
-  if alias_space(state, sort_tag, core_kind) is Some((space, _)) {
+) -> Unit {
+  if alias_space(state, sort) is Some((space, _)) {
     bind_named_index(space.names, name_opt, idx)
   }
 }
@@ -2780,15 +2728,14 @@ fn bind_alias_name(
 ///|
 fn allocate_alias_index(
   state : ComponentBuildState,
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   alias_name_opt : String?,
 ) -> Int32 raise ComponentTextError {
-  guard alias_space(state, sort_tag, core_kind) is Some((space, _)) else {
-    if sort_tag == 0x00 && core_kind is Some(kind) {
+  guard alias_space(state, sort) is Some((space, _)) else {
+    if sort is Core(kind) {
       raise Unsupported("unsupported core alias kind \{kind}")
     }
-    raise Unsupported("unsupported alias sort tag \{sort_tag}")
+    raise Unsupported("unsupported alias sort tag 2")
   }
   space.register(alias_name_opt)
 }
@@ -2805,11 +2752,11 @@ fn parse_core_alias_binding(
     if binding.kind == kind &&
       binding.instance_idx == instance_idx &&
       binding.name == export_name {
-      bind_alias_name(state, 0x00, Some(kind), alias_name_opt, binding.idx)
+      bind_alias_name(state, Core(kind), alias_name_opt, binding.idx)
       return binding.idx
     }
   }
-  let idx = allocate_alias_index(state, 0x00, Some(kind), alias_name_opt)
+  let idx = allocate_alias_index(state, Core(kind), alias_name_opt)
   let alias_decl = encode_alias_core_export_decl(
     kind, instance_idx, export_name,
   )
@@ -2823,41 +2770,30 @@ fn parse_core_func_ref(
   expr : SExpr,
   state : ComponentBuildState,
 ) -> Int32 raise ComponentTextError {
-  if expr is Atom(_) {
-    return resolve_reference(expr, state.core_func_space.names, "core func")
+  let args = match expr {
+    Atom(_) =>
+      return resolve_reference(expr, state.core_func_space.names, "core func")
+    List([Atom("core"), Atom("func"), .. args])
+    | List([Atom("func"), .. args]) => args
+    List(_) => raise Unsupported("unsupported function reference")
+    _ => raise Unsupported("expected `(core func <instance> <export>)`")
   }
-  let items = if expr is List(items) {
-    items
-  } else {
-    raise Unsupported("expected `(core func <instance> <export>)`")
+  match args {
+    [ref_] => resolve_reference(ref_, state.core_func_space.names, "core func")
+    [instance, export_] => {
+      let idx = resolve_reference(
+        instance,
+        state.core_instance_space.names,
+        "core instance",
+      )
+      let name = parse_name_text(export_, "core export name")
+      parse_core_alias_binding(state, 0x00, idx, name, None)
+    }
+    _ =>
+      raise Unsupported(
+        "function reference must be `<func>` or `<instance> <export>`",
+      )
   }
-  let mut start = 0
-  if items.length() >= 2 && items[0] is Atom("core") && items[1] is Atom("func") {
-    start = 2
-  } else if items.length() >= 1 && items[0] is Atom("func") {
-    start = 1
-  } else {
-    raise Unsupported("unsupported function reference")
-  }
-  if start + 1 == items.length() {
-    return resolve_reference(
-      items[start],
-      state.core_func_space.names,
-      "core func",
-    )
-  }
-  if start + 2 != items.length() {
-    raise Unsupported(
-      "function reference must be `<func>` or `<instance> <export>`",
-    )
-  }
-  let instance_idx = resolve_reference(
-    items[start],
-    state.core_instance_space.names,
-    "core instance",
-  )
-  let export_name = parse_name_text(items[start + 1], "core export name")
-  parse_core_alias_binding(state, 0x00, instance_idx, export_name, None)
 }
 
 ///|
@@ -2866,7 +2802,7 @@ fn parse_core_reference(
   state : ComponentBuildState,
   expected_kind : Int32,
 ) -> Int32 raise ComponentTextError {
-  let (space, context) = alias_space(state, 0x00, Some(expected_kind)).unwrap()
+  let (space, context) = alias_space(state, Core(expected_kind)).unwrap()
   if expr is Atom(_) {
     return resolve_reference(expr, space.names, context)
   }
@@ -2878,18 +2814,6 @@ fn parse_core_reference(
 }
 
 ///|
-fn parse_core_func_ref_expr(
-  expr : SExpr,
-  state : ComponentBuildState,
-) -> Int32 raise ComponentTextError {
-  if expr is Atom(_) {
-    resolve_reference(expr, state.core_func_space.names, "core func")
-  } else {
-    parse_core_func_ref(expr, state)
-  }
-}
-
-///|
 fn parse_component_func_ref(
   expr : SExpr,
   state : ComponentBuildState,
@@ -2898,7 +2822,7 @@ fn parse_component_func_ref(
     return resolve_reference(expr, state.func_space.names, "function")
   }
   let sort_ref = parse_component_sort_ref(expr, state)
-  if sort_ref.sort_tag != 0x01 || sort_ref.core_kind is Some(_) {
+  if !(sort_ref.sort is Func) {
     raise Unsupported("expected component function reference")
   }
   sort_ref.idx
@@ -2909,18 +2833,18 @@ fn parse_canon_memory_option(
   items : Array[SExpr],
   state : ComponentBuildState,
 ) -> Int32 raise ComponentTextError {
-  if items.length() == 2 {
-    parse_core_reference(items[1], state, 2)
-  } else if items.length() == 3 {
-    let instance = resolve_reference(
-      items[1],
-      state.core_instance_space.names,
-      "core instance",
-    )
-    let name = parse_name_text(items[2], "memory export name")
-    parse_core_alias_binding(state, 0x02, instance, name, None)
-  } else {
-    raise Unsupported("memory option must be `(memory <memory-ref>)`")
+  match items {
+    [_, ref_] => parse_core_reference(ref_, state, 2)
+    [_, instance, export_] => {
+      let idx = resolve_reference(
+        instance,
+        state.core_instance_space.names,
+        "core instance",
+      )
+      let name = parse_name_text(export_, "memory export name")
+      parse_core_alias_binding(state, 0x02, idx, name, None)
+    }
+    _ => raise Unsupported("memory option must be `(memory <memory-ref>)`")
   }
 }
 
@@ -2930,96 +2854,47 @@ fn parse_canon_option(
   state : ComponentBuildState,
   option_bytes : @binary.Writer,
 ) -> Unit raise ComponentTextError {
-  if option_expr is Atom(atom_name) {
-    if atom_name == "string-encoding=utf8" {
-      option_bytes.write_byte(0x00)
-      return
+  match option_expr {
+    Atom("string-encoding=utf8") => option_bytes.write_byte(0x00)
+    Atom("string-encoding=utf16") => option_bytes.write_byte(0x01)
+    Atom("string-encoding=latin1+utf16") => option_bytes.write_byte(0x02)
+    Atom("async") => option_bytes.write_byte(0x06)
+    List([]) => raise Unsupported("empty canonical option")
+    List(items) if items is [Atom("memory"), ..] => {
+      let idx = parse_canon_memory_option(items, state)
+      option_bytes.write_byte(0x03)
+      option_bytes.write_u32(idx)
     }
-    if atom_name == "string-encoding=utf16" {
-      option_bytes.write_byte(0x01)
-      return
+    List([Atom(name), .. args]) if name is ("realloc" | "post-return") => {
+      let idx = match args {
+        [ref_] => parse_core_func_ref(ref_, state)
+        [instance, export_] => {
+          let idx = resolve_reference(
+            instance,
+            state.core_instance_space.names,
+            "core instance",
+          )
+          let export_name = parse_name_text(export_, "\{name} export name")
+          parse_core_alias_binding(state, 0x00, idx, export_name, None)
+        }
+        _ =>
+          raise Unsupported(
+            "\{name} option must be `(\{name} <core-func-ref>)`",
+          )
+      }
+      option_bytes.write_byte(if name == "realloc" { 0x04 } else { 0x05 })
+      option_bytes.write_u32(idx)
     }
-    if atom_name == "string-encoding=latin1+utf16" {
-      option_bytes.write_byte(0x02)
-      return
+    List([Atom("callback"), ref_]) => {
+      let idx = parse_core_func_ref(ref_, state)
+      option_bytes.write_byte(0x07)
+      option_bytes.write_u32(idx)
     }
-    if atom_name == "async" {
-      option_bytes.write_byte(0x06)
-      return
-    }
-    raise Unsupported("unsupported canonical option")
-  }
-  let option_items = if option_expr is List(items) {
-    items
-  } else {
-    raise Unsupported("unsupported canonical option")
-  }
-  if option_items.length() == 0 {
-    raise Unsupported("empty canonical option")
-  }
-  if option_items[0] is Atom("memory") {
-    let memory_idx = parse_canon_memory_option(option_items, state)
-    option_bytes.write_byte(0x03)
-    option_bytes.write_u32(memory_idx)
-    return
-  }
-  if option_items[0] is Atom("realloc") {
-    if option_items.length() != 2 && option_items.length() != 3 {
-      raise Unsupported("realloc option must be `(realloc <core-func-ref>)`")
-    }
-    let func_idx = if option_items.length() == 2 {
-      parse_core_func_ref_expr(option_items[1], state)
-    } else {
-      let instance_idx = resolve_reference(
-        option_items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(option_items[2], "realloc export name")
-      parse_core_alias_binding(state, 0x00, instance_idx, export_name, None)
-    }
-    option_bytes.write_byte(0x04)
-    option_bytes.write_u32(func_idx)
-    return
-  }
-  if option_items[0] is Atom("post-return") {
-    if option_items.length() != 2 && option_items.length() != 3 {
-      raise Unsupported(
-        "post-return option must be `(post-return <core-func-ref>)`",
-      )
-    }
-    let func_idx = if option_items.length() == 2 {
-      parse_core_func_ref_expr(option_items[1], state)
-    } else {
-      let instance_idx = resolve_reference(
-        option_items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(
-        option_items[2],
-        "post-return export name",
-      )
-      parse_core_alias_binding(state, 0x00, instance_idx, export_name, None)
-    }
-    option_bytes.write_byte(0x05)
-    option_bytes.write_u32(func_idx)
-    return
-  }
-  if option_items[0] is Atom("callback") {
-    if option_items.length() != 2 {
+    List([Atom("callback"), ..]) =>
       raise Unsupported("callback option must be `(callback <core-func-ref>)`")
-    }
-    let callback_idx = parse_core_func_ref_expr(option_items[1], state)
-    option_bytes.write_byte(0x07)
-    option_bytes.write_u32(callback_idx)
-    return
+    List([Atom(name)]) => parse_canon_option(Atom(name), state, option_bytes)
+    _ => raise Unsupported("unsupported canonical option")
   }
-  if option_items.length() == 1 && option_items[0] is Atom(single_name) {
-    parse_canon_option(Atom(single_name), state, option_bytes)
-    return
-  }
-  raise Unsupported("unsupported canonical option")
 }
 
 ///|
@@ -3160,7 +3035,7 @@ fn parse_component_type_ref(
       return resolve_type_reference(items[1], state)
     }
     let sort_ref = parse_component_sort_ref(expr, state)
-    if sort_ref.sort_tag != 0x03 || sort_ref.core_kind is Some(_) {
+    if !(sort_ref.sort is Type) {
       raise Unsupported("expected component type reference")
     }
     return sort_ref.idx
@@ -3461,16 +3336,12 @@ fn parse_canon_decl(
 ///|
 fn finalize_export(
   state : ComponentBuildState,
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   export_id_opt : String?,
 ) -> Unit raise ComponentTextError {
-  if sort_tag == 0 && core_kind is None {
-    raise Unsupported("core export is missing sort kind")
-  }
-  guard alias_space(state, sort_tag, core_kind) is Some((space, _)) else {
+  guard alias_space(state, sort) is Some((space, _)) else {
     raise Unsupported(
-      if sort_tag == 0 {
+      if sort is Core(_) {
         "unsupported core export sort"
       } else {
         "unsupported export sort"
@@ -3581,10 +3452,9 @@ fn parse_func_field(
       alias_items[3],
       "function alias export name",
     )
-    let func_idx = allocate_alias_index(state, 0x01, None, name_opt)
+    let func_idx = allocate_alias_index(state, Func, name_opt)
     let alias_decl = encode_alias_instance_export_decl(
-      0x01,
-      None,
+      Func,
       instance_idx,
       export_name,
     )
@@ -3593,8 +3463,7 @@ fn parse_func_field(
       push_export_decl(state, {
         name: export_name,
         attributes: None,
-        sort_tag: 0x01,
-        core_kind: None,
+        sort: Func,
         idx: func_idx,
         desc: None,
       })
@@ -3633,8 +3502,7 @@ fn parse_func_field(
     push_export_decl(state, {
       name: export_name,
       attributes: None,
-      sort_tag: 0x01,
-      core_kind: None,
+      sort: Func,
       idx: func_idx,
       desc: None,
     })
@@ -3645,8 +3513,7 @@ fn parse_func_field(
 ///|
 fn parse_export_ascribed_desc(
   ascribed_expr_opt : SExpr?,
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
   state : ComponentBuildState,
 ) -> Bytes? raise ComponentTextError {
   let ascribed_expr = match ascribed_expr_opt {
@@ -3661,7 +3528,7 @@ fn parse_export_ascribed_desc(
   if ascribed.length() == 0 {
     raise Unsupported("export ascribed descriptor is empty")
   }
-  if sort_tag == 0x01 {
+  if sort is Func {
     if !(ascribed[0] is Atom("func")) {
       raise Unsupported("function export ascription must be `(func ...)`")
     }
@@ -3691,8 +3558,8 @@ fn parse_export_ascribed_desc(
     payload.write_u32(type_idx)
     return Some(payload.to_bytes())
   }
-  if sort_tag == 0x04 || sort_tag == 0x05 {
-    let is_component = sort_tag == 0x04
+  if sort is (Component | Instance) {
+    let is_component = sort is Component
     if is_component {
       if !(ascribed[0] is Atom("component")) {
         raise Unsupported(
@@ -3727,7 +3594,7 @@ fn parse_export_ascribed_desc(
     payload.write_u32(type_idx)
     return Some(payload.to_bytes())
   }
-  if sort_tag == 0x03 {
+  if sort is Type {
     if !(ascribed[0] is Atom("type")) {
       raise Unsupported("type export ascription must be `(type <bound>)`")
     }
@@ -3744,13 +3611,10 @@ fn parse_export_ascribed_desc(
     payload.write_bytes(parse_type_bound_bytes(ascribed[bound_index], state))
     return Some(payload.to_bytes())
   }
-  if sort_tag == 0x00 {
-    if core_kind is Some(kind) {
-      raise Unsupported(
-        "core export ascription for sort \{kind} is not supported yet",
-      )
-    }
-    raise Unsupported("core export ascription is not supported yet")
+  if sort is Core(kind) {
+    raise Unsupported(
+      "core export ascription for sort \{kind} is not supported yet",
+    )
   }
   raise Unsupported("unsupported export ascription")
 }
@@ -3782,60 +3646,55 @@ fn parse_export_field(
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x04,
-        core_kind: None,
+        sort: Component,
         idx: state.component_space.next - 1,
         desc: None,
       })
-      finalize_export(state, 0x04, None, export_id_opt)
+      finalize_export(state, Component, export_id_opt)
       return
     }
     if state.instance_space.next > 0 {
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x05,
-        core_kind: None,
+        sort: Instance,
         idx: state.instance_space.next - 1,
         desc: None,
       })
-      finalize_export(state, 0x05, None, export_id_opt)
+      finalize_export(state, Instance, export_id_opt)
       return
     }
     if state.func_space.next > 0 {
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x01,
-        core_kind: None,
+        sort: Func,
         idx: state.func_space.next - 1,
         desc: None,
       })
-      finalize_export(state, 0x01, None, export_id_opt)
+      finalize_export(state, Func, export_id_opt)
       return
     }
     if state.type_space.next > 0 {
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x03,
-        core_kind: None,
+        sort: Type,
         idx: state.type_space.next - 1,
         desc: None,
       })
-      finalize_export(state, 0x03, None, export_id_opt)
+      finalize_export(state, Type, export_id_opt)
       return
     }
     if state.core_module_space.next > 0 {
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x00,
-        core_kind: Some(0x11),
+        sort: Core(0x11),
         idx: state.core_module_space.next - 1,
         desc: None,
       })
-      finalize_export(state, 0x00, Some(0x11), export_id_opt)
+      finalize_export(state, Core(0x11), export_id_opt)
       return
     }
     let empty_component = Bytes::from_array([
@@ -3846,12 +3705,11 @@ fn parse_export_field(
     push_export_decl(state, {
       name,
       attributes,
-      sort_tag: 0x04,
-      core_kind: None,
+      sort: Component,
       idx: component_idx,
       desc: None,
     })
-    finalize_export(state, 0x04, None, export_id_opt)
+    finalize_export(state, Component, export_id_opt)
     return
   }
   let desc = if field[desc_index] is List(items) {
@@ -3870,29 +3728,23 @@ fn parse_export_field(
   if desc[0] is Atom("func") ||
     desc[0] is Atom("component") ||
     desc[0] is Atom("instance") {
-    let (sort_tag, context) = if desc[0] is Atom("func") {
-      (0x01, "function")
+    let (sort, context) : (@component.Sort, String) = if desc[0] is Atom("func") {
+      (Func, "function")
     } else if desc[0] is Atom("component") {
-      (0x04, "component")
+      (Component, "component")
     } else {
-      (0x05, "instance")
+      (Instance, "instance")
     }
     if desc.length() == 2 {
-      let idx = resolve_alias_sort_index(desc[1], state, sort_tag, None)
+      let idx = resolve_alias_sort_index(desc[1], state, sort)
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag,
-        core_kind: None,
+        sort,
         idx,
-        desc: parse_export_ascribed_desc(
-          ascribed_expr_opt,
-          sort_tag,
-          None,
-          state,
-        ),
+        desc: parse_export_ascribed_desc(ascribed_expr_opt, sort, state),
       })
-      finalize_export(state, sort_tag, None, export_id_opt)
+      finalize_export(state, sort, export_id_opt)
       return
     }
     let mut current_instance_idx = resolve_reference(
@@ -3904,13 +3756,10 @@ fn parse_export_field(
     for i in 2..<desc.length() {
       let export_name = parse_name_text(desc[i], "\{context} export name")
       let is_last = i == desc.length() - 1
-      let alias_sort_tag = if is_last { sort_tag } else { 0x05 }
-      let alias_idx = allocate_alias_index(state, alias_sort_tag, None, None)
+      let alias_sort : @component.Sort = if is_last { sort } else { Instance }
+      let alias_idx = allocate_alias_index(state, alias_sort, None)
       let alias_decl = encode_alias_instance_export_decl(
-        alias_sort_tag,
-        None,
-        current_instance_idx,
-        export_name,
+        alias_sort, current_instance_idx, export_name,
       )
       push_ordered_section(state, 6, alias_decl)
       current_instance_idx = alias_idx
@@ -3924,17 +3773,16 @@ fn parse_export_field(
     push_export_decl(state, {
       name,
       attributes,
-      sort_tag,
-      core_kind: None,
+      sort,
       idx: resolved_idx,
-      desc: parse_export_ascribed_desc(ascribed_expr_opt, sort_tag, None, state),
+      desc: parse_export_ascribed_desc(ascribed_expr_opt, sort, state),
     })
-    finalize_export(state, sort_tag, None, export_id_opt)
+    finalize_export(state, sort, export_id_opt)
     return
   }
   if desc[0] is Atom("type") {
     let idx = if desc.length() == 2 {
-      resolve_alias_sort_index(desc[1], state, 0x03, None)
+      resolve_alias_sort_index(desc[1], state, Type)
     } else {
       let mut current_instance_idx = resolve_reference(
         desc[1],
@@ -3944,13 +3792,14 @@ fn parse_export_field(
       let mut resolved_idx = -1
       for i in 2..<desc.length() {
         let export_name = parse_name_text(desc[i], "type export name")
-        let alias_sort_tag = if i + 1 == desc.length() { 0x03 } else { 0x05 }
-        let alias_idx = allocate_alias_index(state, alias_sort_tag, None, None)
+        let alias_sort : @component.Sort = if i + 1 == desc.length() {
+          Type
+        } else {
+          Instance
+        }
+        let alias_idx = allocate_alias_index(state, alias_sort, None)
         let alias_decl = encode_alias_instance_export_decl(
-          alias_sort_tag,
-          None,
-          current_instance_idx,
-          export_name,
+          alias_sort, current_instance_idx, export_name,
         )
         push_ordered_section(state, 6, alias_decl)
         current_instance_idx = alias_idx
@@ -3966,12 +3815,11 @@ fn parse_export_field(
     push_export_decl(state, {
       name,
       attributes,
-      sort_tag: 0x03,
-      core_kind: None,
+      sort: Type,
       idx,
-      desc: parse_export_ascribed_desc(ascribed_expr_opt, 0x03, None, state),
+      desc: parse_export_ascribed_desc(ascribed_expr_opt, Type, state),
     })
-    finalize_export(state, 0x03, None, export_id_opt)
+    finalize_export(state, Type, export_id_opt)
     return
   }
   if desc[0] is Atom("core") {
@@ -3996,21 +3844,19 @@ fn parse_export_field(
       raise Unsupported("unsupported core export descriptor")
     }
     if desc.length() == 3 {
-      let idx = resolve_alias_sort_index(desc[2], state, 0x00, Some(core_kind))
+      let idx = resolve_alias_sort_index(desc[2], state, Core(core_kind))
       push_export_decl(state, {
         name,
         attributes,
-        sort_tag: 0x00,
-        core_kind: Some(core_kind),
+        sort: Core(core_kind),
         idx,
         desc: parse_export_ascribed_desc(
           ascribed_expr_opt,
-          0x00,
-          Some(core_kind),
+          Core(core_kind),
           state,
         ),
       })
-      finalize_export(state, 0x00, Some(core_kind), export_id_opt)
+      finalize_export(state, Core(core_kind), export_id_opt)
       return
     }
     let mut current_instance_idx = resolve_reference(
@@ -4022,16 +3868,14 @@ fn parse_export_field(
     for i in 3..<desc.length() {
       let export_name = parse_name_text(desc[i], "core export name")
       let is_last = i == desc.length() - 1
-      let alias_sort_tag = if is_last { 0x00 } else { 0x05 }
-      let alias_core_kind = if is_last { Some(core_kind) } else { None }
-      let alias_idx = allocate_alias_index(
-        state,
-        alias_sort_tag,
-        alias_core_kind,
-        None,
-      )
+      let alias_sort : @component.Sort = if is_last {
+        Core(core_kind)
+      } else {
+        Instance
+      }
+      let alias_idx = allocate_alias_index(state, alias_sort, None)
       let alias_decl = encode_alias_instance_export_decl(
-        alias_sort_tag, alias_core_kind, current_instance_idx, export_name,
+        alias_sort, current_instance_idx, export_name,
       )
       push_ordered_section(state, 6, alias_decl)
       current_instance_idx = alias_idx
@@ -4045,17 +3889,15 @@ fn parse_export_field(
     push_export_decl(state, {
       name,
       attributes,
-      sort_tag: 0x00,
-      core_kind: Some(core_kind),
+      sort: Core(core_kind),
       idx: resolved_idx,
       desc: parse_export_ascribed_desc(
         ascribed_expr_opt,
-        0x00,
-        Some(core_kind),
+        Core(core_kind),
         state,
       ),
     })
-    finalize_export(state, 0x00, Some(core_kind), export_id_opt)
+    finalize_export(state, Core(core_kind), export_id_opt)
     return
   }
   raise Unsupported("unsupported export descriptor")
@@ -4104,12 +3946,11 @@ fn parse_core_module_field(
     push_export_decl(state, {
       name: export_name,
       attributes: None,
-      sort_tag: 0x00,
-      core_kind: Some(0x11),
+      sort: Core(0x11),
       idx,
       desc: None,
     })
-    finalize_export(state, 0x00, Some(0x11), None)
+    finalize_export(state, Core(0x11), None)
   }
 }
 
@@ -4509,10 +4350,7 @@ fn parse_core_module_type_bytes(
     if field[0] is Atom("alias") {
       if field.length() == 5 && field[1] is Atom("outer") {
         let sort_spec = parse_alias_sort_spec(field[4])
-        let is_core_type_alias = (
-            sort_spec.sort_tag == 0x03 && sort_spec.core_kind is None
-          ) ||
-          (sort_spec.sort_tag == 0x00 && sort_spec.core_kind is Some(0x05))
+        let is_core_type_alias = sort_spec.sort is (Type | Core(0x05))
         if !is_core_type_alias {
           raise Unsupported("core module type alias must target `(type ...)`")
         }
@@ -4708,13 +4546,13 @@ fn parse_core_type_field(
 }
 
 ///|
-fn parse_component_sort_tag(sort_name : String) -> Int32? {
+fn parse_component_sort(sort_name : String) -> @component.Sort? {
   match sort_name {
-    "func" => Some(0x01)
-    "value" => Some(0x02)
-    "type" => Some(0x03)
-    "component" => Some(0x04)
-    "instance" => Some(0x05)
+    "func" => Some(Func)
+    "value" => Some(Value)
+    "type" => Some(Type)
+    "component" => Some(Component)
+    "instance" => Some(Instance)
     _ => None
   }
 }
@@ -4789,16 +4627,14 @@ fn parse_component_sort_ref(
       for i in 3..<items.length() {
         let export_name = parse_name_text(items[i], "core export name")
         let is_last = i + 1 == items.length()
-        let alias_sort_tag = if is_last { 0x00 } else { 0x05 }
-        let alias_core_kind = if is_last { Some(core_sort) } else { None }
-        let alias_idx = allocate_alias_index(
-          state,
-          alias_sort_tag,
-          alias_core_kind,
-          None,
-        )
+        let alias_sort : @component.Sort = if is_last {
+          Core(core_sort)
+        } else {
+          Instance
+        }
+        let alias_idx = allocate_alias_index(state, alias_sort, None)
         let alias_decl = encode_alias_instance_export_decl(
-          alias_sort_tag, alias_core_kind, current_instance_idx, export_name,
+          alias_sort, current_instance_idx, export_name,
         )
         push_ordered_section(state, 6, alias_decl)
         current_instance_idx = alias_idx
@@ -4811,26 +4647,20 @@ fn parse_component_sort_ref(
       }
       resolved_idx
     }
-    return {
-      name: "",
-      attributes: None,
-      sort_tag: 0x00,
-      core_kind: Some(core_sort),
-      idx,
-    }
+    return { name: "", attributes: None, sort: Core(core_sort), idx, }
   }
   let sort_name = if items[0] is Atom(sort_name) {
     sort_name
   } else {
     raise Unsupported("sort name must be an atom")
   }
-  let sort_tag = if parse_component_sort_tag(sort_name) is Some(tag) {
+  let sort = if parse_component_sort(sort_name) is Some(tag) {
     tag
   } else {
     raise Unsupported("unsupported sort reference '\{sort_name}'")
   }
   if items.length() == 2 {
-    if sort_tag == 0x05 && items[1] is List(_) {
+    if sort is Instance && items[1] is List(_) {
       let exports : Array[SortRef] = []
       for i in 1..<items.length() {
         let export_item = if items[i] is List(export_expr) {
@@ -4857,39 +4687,26 @@ fn parse_component_sort_ref(
         exports.push({
           name: export_name,
           attributes,
-          sort_tag: export_ref.sort_tag,
-          core_kind: export_ref.core_kind,
+          sort: export_ref.sort,
           idx: export_ref.idx,
         })
       }
       let entry = InstanceEntry::{ expr: InlineExports(exports), }
       let instance_idx = state.instance_space.reserve()
       push_ordered_section(state, 5, encode_instance_decl(entry))
-      return {
-        name: "",
-        attributes: None,
-        sort_tag: 0x05,
-        core_kind: None,
-        idx: instance_idx,
-      }
+      return { name: "", attributes: None, sort: Instance, idx: instance_idx, }
     }
-    let idx = match sort_tag {
-      0x01 => resolve_reference(items[1], state.func_space.names, "function")
-      0x03 => resolve_type_reference(items[1], state)
-      0x04 => resolve_component_reference(items[1], state)
-      0x05 =>
+    let idx = match sort {
+      Func => resolve_reference(items[1], state.func_space.names, "function")
+      Type => resolve_type_reference(items[1], state)
+      Component => resolve_component_reference(items[1], state)
+      Instance =>
         resolve_reference(items[1], state.instance_space.names, "instance")
       _ => raise Unsupported("unsupported component sort reference")
     }
-    return { name: "", attributes: None, sort_tag, core_kind: None, idx, }
+    return { name: "", attributes: None, sort, idx, }
   }
-  if items.length() >= 3 &&
-    (
-      sort_tag == 0x01 ||
-      sort_tag == 0x03 ||
-      sort_tag == 0x04 ||
-      sort_tag == 0x05
-    ) {
+  if items.length() >= 3 && sort is (Func | Type | Component | Instance) {
     let mut current_instance_idx = resolve_reference(
       items[1],
       state.instance_space.names,
@@ -4898,13 +4715,14 @@ fn parse_component_sort_ref(
     let mut resolved_idx = -1
     for i in 2..<items.length() {
       let export_name = parse_name_text(items[i], "instance export name")
-      let alias_sort_tag = if i + 1 == items.length() { sort_tag } else { 0x05 }
-      let alias_idx = allocate_alias_index(state, alias_sort_tag, None, None)
+      let alias_sort : @component.Sort = if i + 1 == items.length() {
+        sort
+      } else {
+        Instance
+      }
+      let alias_idx = allocate_alias_index(state, alias_sort, None)
       let alias_decl = encode_alias_instance_export_decl(
-        alias_sort_tag,
-        None,
-        current_instance_idx,
-        export_name,
+        alias_sort, current_instance_idx, export_name,
       )
       push_ordered_section(state, 6, alias_decl)
       current_instance_idx = alias_idx
@@ -4912,13 +4730,7 @@ fn parse_component_sort_ref(
         resolved_idx = alias_idx
       }
     }
-    return {
-      name: "",
-      attributes: None,
-      sort_tag,
-      core_kind: None,
-      idx: resolved_idx,
-    }
+    return { name: "", attributes: None, sort, idx: resolved_idx, }
   }
   raise Unsupported("sort reference must be `(<sort> <index-or-id>)` for now")
 }
@@ -4938,13 +4750,7 @@ fn parse_instance_instantiate_arg(
   }
   let name = parse_name_text(arg[1], "instance instantiate import name")
   let sort_ref = parse_component_sort_ref(arg[2], state)
-  {
-    name,
-    attributes: None,
-    sort_tag: sort_ref.sort_tag,
-    core_kind: sort_ref.core_kind,
-    idx: sort_ref.idx,
-  }
+  { name, attributes: None, sort: sort_ref.sort, idx: sort_ref.idx, }
 }
 
 ///|
@@ -4982,8 +4788,7 @@ fn parse_instance_field(
         exports.push({
           name: export_name,
           attributes: None,
-          sort_tag: 0x01,
-          core_kind: None,
+          sort: Func,
           idx: 0,
         })
       }
@@ -5014,12 +4819,11 @@ fn parse_instance_field(
       push_export_decl(state, {
         name: export_name,
         attributes: None,
-        sort_tag: 0x05,
-        core_kind: None,
+        sort: Instance,
         idx: instance_idx,
         desc: None,
       })
-      finalize_export(state, 0x05, None, None)
+      finalize_export(state, Instance, None)
     }
     return
   }
@@ -5030,7 +4834,7 @@ fn parse_instance_field(
       List([Atom("component"), expr[1]])
     }
     let sort_ref = parse_component_sort_ref(component_ref, state)
-    if sort_ref.sort_tag != 0x04 || sort_ref.core_kind is Some(_) {
+    if !(sort_ref.sort is Component) {
       raise Unsupported("instantiate expects a component reference")
     }
     let component_idx = sort_ref.idx
@@ -5126,13 +4930,7 @@ fn parse_instance_field(
       continue
     }
     if ref_index >= list.length() {
-      exports.push({
-        name: export_name,
-        attributes,
-        sort_tag: 0x01,
-        core_kind: None,
-        idx: 0,
-      })
+      exports.push({ name: export_name, attributes, sort: Func, idx: 0, })
       continue
     }
     if ref_index + 1 != list.length() {
@@ -5144,8 +4942,7 @@ fn parse_instance_field(
     exports.push({
       name: export_name,
       attributes,
-      sort_tag: sort_ref.sort_tag,
-      core_kind: sort_ref.core_kind,
+      sort: sort_ref.sort,
       idx: sort_ref.idx,
     })
   }
@@ -5180,25 +4977,19 @@ fn parse_core_sort_ref(
   expr : SExpr,
   state : ComponentBuildState,
 ) -> CoreSortRef raise ComponentTextError {
-  let items = if expr is List(items) {
-    items
-  } else {
+  guard expr is List(raw_items) else {
     raise Unsupported("core instantiate arg must be a list")
   }
-  if items.length() > 1 && items[0] is Atom("core") {
-    let unwrapped : Array[SExpr] = []
-    for i in 1..<items.length() {
-      unwrapped.push(items[i])
+  let items = for items = raw_items[:] {
+    match items {
+      [Atom("core"), _, ..] => continue items[1:]
+      _ => break items
     }
-    return parse_core_sort_ref(List(unwrapped), state)
   }
-  if items.length() < 2 {
-    raise Unsupported("core instantiate arg is incomplete")
-  }
-  let kind_name = if items[0] is Atom(name) {
-    name
-  } else {
-    raise Unsupported("core instantiate arg sort must be an atom")
+  let kind_name = match items {
+    [] | [_] => raise Unsupported("core instantiate arg is incomplete")
+    [Atom(name), ..] => name
+    _ => raise Unsupported("core instantiate arg sort must be an atom")
   }
   let kind = if parse_core_sort_kind(kind_name) is Some(kind) {
     kind
@@ -5263,10 +5054,9 @@ fn parse_core_sort_ref(
           )
         } else if lookup_named_index(state.instance_space.names, ref_name)
           is Some(instance_idx) {
-          let alias_idx = allocate_alias_index(state, 0x00, Some(0x11), None)
+          let alias_idx = allocate_alias_index(state, Core(0x11), None)
           let alias_decl = encode_alias_instance_export_decl(
-            0x00,
-            Some(0x11),
+            Core(0x11),
             instance_idx,
             export_name,
           )
@@ -5307,187 +5097,31 @@ fn parse_core_sort_ref(
     )
   }
 
-  if kind_name == "func" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_func_space.names,
-        "core func",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
+  guard alias_space(state, Core(kind)) is Some((space, context)) else {
+    raise Unsupported("unsupported core sort reference '\{kind_name}'")
+  }
+  let idx = match items {
+    [_, ref_] => resolve_reference(ref_, space.names, context)
+    [_, instance, export_] => {
       let instance_idx = resolve_reference(
-        items[1],
+        instance,
         state.core_instance_space.names,
         "core instance",
       )
-      let export_name = parse_name_text(items[2], "core export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x00,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
+      let export_context = match kind_name {
+        "func" => "core export name"
+        "type" => "core type export name"
+        _ => "\{kind_name} export name"
+      }
+      let name = parse_name_text(export_, export_context)
+      parse_core_alias_binding(state, kind, instance_idx, name, None)
     }
-    raise Unsupported(
-      "core func ref must be `(func <idx-or-id>)` or `(func <instance> <export>)`",
-    )
+    _ =>
+      raise Unsupported(
+        "core \{kind_name} ref must be `(\{kind_name} <idx-or-id>)` or `(\{kind_name} <instance> <export>)`",
+      )
   }
-
-  if kind_name == "memory" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_memory_space.names,
-        "core memory",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
-      let instance_idx = resolve_reference(
-        items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(items[2], "memory export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x02,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
-    }
-    raise Unsupported(
-      "core memory ref must be `(memory <idx-or-id>)` or `(memory <instance> <export>)`",
-    )
-  }
-
-  if kind_name == "table" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_table_space.names,
-        "core table",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
-      let instance_idx = resolve_reference(
-        items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(items[2], "table export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x01,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
-    }
-    raise Unsupported(
-      "core table ref must be `(table <idx-or-id>)` or `(table <instance> <export>)`",
-    )
-  }
-
-  if kind_name == "global" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_global_space.names,
-        "core global",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
-      let instance_idx = resolve_reference(
-        items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(items[2], "global export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x03,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
-    }
-    raise Unsupported(
-      "core global ref must be `(global <idx-or-id>)` or `(global <instance> <export>)`",
-    )
-  }
-
-  if kind_name == "tag" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_tag_space.names,
-        "core tag",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
-      let instance_idx = resolve_reference(
-        items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(items[2], "tag export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x04,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
-    }
-    raise Unsupported(
-      "core tag ref must be `(tag <idx-or-id>)` or `(tag <instance> <export>)`",
-    )
-  }
-
-  if kind_name == "type" {
-    if items.length() == 2 {
-      let idx = resolve_reference(
-        items[1],
-        state.core_type_space.names,
-        "core type",
-      )
-      return { name: "", kind, idx, }
-    }
-    if items.length() == 3 {
-      let instance_idx = resolve_reference(
-        items[1],
-        state.core_instance_space.names,
-        "core instance",
-      )
-      let export_name = parse_name_text(items[2], "core type export name")
-      let idx = parse_core_alias_binding(
-        state,
-        0x05,
-        instance_idx,
-        export_name,
-        None,
-      )
-      return { name: "", kind, idx, }
-    }
-    raise Unsupported(
-      "core type ref must be `(type <idx-or-id>)` or `(type <instance> <export>)`",
-    )
-  }
-
-  raise Unsupported("unsupported core sort reference '\{kind_name}'")
+  { name: "", kind, idx, }
 }
 
 ///|
@@ -5624,23 +5258,22 @@ fn parse_core_func_field(
 fn resolve_alias_sort_index(
   expr : SExpr,
   state : ComponentBuildState,
-  sort_tag : Int32,
-  core_kind : Int32?,
+  sort : @component.Sort,
 ) -> Int32 raise ComponentTextError {
   if expr is Atom(atom) {
     if parse_decimal_index(atom) is Some(idx) {
       return idx
     }
   }
-  match (sort_tag, core_kind) {
-    (0x00, Some(0x05)) => resolve_core_type_reference(expr, state)
-    (0x00, Some(0x11)) => resolve_core_module_reference(expr, state)
-    (0x03, _) => resolve_type_reference(expr, state)
-    (0x04, _) => resolve_component_reference(expr, state)
+  match sort {
+    Core(0x05) => resolve_core_type_reference(expr, state)
+    Core(0x11) => resolve_core_module_reference(expr, state)
+    Type => resolve_type_reference(expr, state)
+    Component => resolve_component_reference(expr, state)
     _ => {
-      guard alias_space(state, sort_tag, core_kind) is Some((space, context)) else {
+      guard alias_space(state, sort) is Some((space, context)) else {
         raise Unsupported(
-          if sort_tag == 0x00 {
+          if sort is Core(_) {
             "unsupported core alias reference"
           } else {
             "unsupported alias reference"
@@ -5670,12 +5303,8 @@ fn parse_alias_field(
     )
     let export_name = parse_name_text(field[4], "core export name")
     let sort_spec = parse_alias_sort_spec(field[5])
-    if sort_spec.sort_tag != 0x00 {
+    guard sort_spec.sort is Core(kind) else {
       raise Unsupported("`alias core export` expects a core sort descriptor")
-    }
-    let kind = match sort_spec.core_kind {
-      Some(kind) => kind
-      None => raise Unsupported("core alias is missing kind")
     }
     parse_core_alias_binding(
       state,
@@ -5695,16 +5324,9 @@ fn parse_alias_field(
     )
     let export_name = parse_name_text(field[3], "instance export name")
     let sort_spec = parse_alias_sort_spec(field[4])
-    allocate_alias_index(
-      state,
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
-      sort_spec.name_opt,
-    )
-    |> ignore
+    allocate_alias_index(state, sort_spec.sort, sort_spec.name_opt) |> ignore
     let alias_decl = encode_alias_instance_export_decl(
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
+      sort_spec.sort,
       instance_idx,
       export_name,
     )
@@ -5715,9 +5337,9 @@ fn parse_alias_field(
     let sort_spec = parse_alias_sort_spec(field[4])
     let inferred_outer_count = if field[3] is Atom(target_name) &&
       target_name.has_prefix("$") {
-      if sort_spec.sort_tag == 0x03 {
+      if sort_spec.sort is Type {
         lookup_outer_depth(state.outer_type_scopes, target_name, first_depth=1)
-      } else if sort_spec.sort_tag == 0x00 && sort_spec.core_kind is Some(0x05) {
+      } else if sort_spec.sort is Core(0x05) {
         lookup_outer_depth(
           state.outer_core_type_scopes,
           target_name,
@@ -5745,22 +5367,16 @@ fn parse_alias_field(
     }
     let target_idx = if field[3] is Atom(target_name) &&
       target_name.has_prefix("$") {
-      if sort_spec.sort_tag == 0x03 &&
+      if sort_spec.sort is Type &&
         count > 0 &&
         count <= state.outer_type_scopes.length() {
         if lookup_named_index(state.outer_type_scopes[count - 1], target_name)
           is Some(idx) {
           idx
         } else {
-          resolve_alias_sort_index(
-            field[3],
-            state,
-            sort_spec.sort_tag,
-            sort_spec.core_kind,
-          )
+          resolve_alias_sort_index(field[3], state, sort_spec.sort)
         }
-      } else if sort_spec.sort_tag == 0x00 &&
-        sort_spec.core_kind is Some(0x05) &&
+      } else if sort_spec.sort is Core(0x05) &&
         count > 0 &&
         count <= state.outer_core_type_scopes.length() {
         if lookup_named_index(
@@ -5770,42 +5386,16 @@ fn parse_alias_field(
           is Some(idx) {
           idx
         } else {
-          resolve_alias_sort_index(
-            field[3],
-            state,
-            sort_spec.sort_tag,
-            sort_spec.core_kind,
-          )
+          resolve_alias_sort_index(field[3], state, sort_spec.sort)
         }
       } else {
-        resolve_alias_sort_index(
-          field[3],
-          state,
-          sort_spec.sort_tag,
-          sort_spec.core_kind,
-        )
+        resolve_alias_sort_index(field[3], state, sort_spec.sort)
       }
     } else {
-      resolve_alias_sort_index(
-        field[3],
-        state,
-        sort_spec.sort_tag,
-        sort_spec.core_kind,
-      )
+      resolve_alias_sort_index(field[3], state, sort_spec.sort)
     }
-    allocate_alias_index(
-      state,
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
-      sort_spec.name_opt,
-    )
-    |> ignore
-    let alias_decl = encode_alias_outer_decl(
-      sort_spec.sort_tag,
-      sort_spec.core_kind,
-      count,
-      target_idx,
-    )
+    allocate_alias_index(state, sort_spec.sort, sort_spec.name_opt) |> ignore
+    let alias_decl = encode_alias_outer_decl(sort_spec.sort, count, target_idx)
     push_ordered_section(state, 6, alias_decl)
     return
   }
@@ -6002,12 +5592,11 @@ fn compile_component_expr_with_outer(
         push_export_decl(state, {
           name: export_name,
           attributes: None,
-          sort_tag: 0x04,
-          core_kind: None,
+          sort: Component,
           idx: component_idx,
           desc: None,
         })
-        finalize_export(state, 0x04, None, None)
+        finalize_export(state, Component, None)
       }
       continue
     }

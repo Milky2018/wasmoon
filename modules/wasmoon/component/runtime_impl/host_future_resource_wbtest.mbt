@@ -58,7 +58,7 @@ test "canonical future reads transfer owned host resources in both rendezvous or
       impl_component_id: source.id,
       own: true,
       borrow_scope: None,
-      num_lends: [0],
+      num_lends: Ref(0),
     })
     let ready = Ref(!read_first)
     let future = runtime.new_host_value_future_source(
