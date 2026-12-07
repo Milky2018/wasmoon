@@ -146,6 +146,10 @@ Core compilation integration and the limits that still need OS isolation.
 
 ## Native guest trap frames
 
+On POSIX hosts the JIT installs process-wide handlers for `SIGTRAP`,
+`SIGSEGV` and `SIGBUS`. After successful installation, closing the last
+JIT context leaves those handlers in place.
+
 Newly compiled internal guest functions maintain an unwindable frame-pointer
 chain on AArch64 and x64, including leaves. AArch64 establishes its 16-byte
 FP/LR record before probing the remaining frame allocation; x64 keeps the

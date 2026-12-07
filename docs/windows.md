@@ -2,12 +2,7 @@
 
 The Windows port targets AMD64, using the native MoonBit toolchain with either
 Microsoft C/MASM or LLVM Clang from an x64 Visual Studio developer environment.
-Interpreter and JIT execution are both implemented and verified.
-[Acceptance CI 34949733449](https://github.com/Milky2018/wasmoon/actions/runs/34949733449)
-at `ec9e6add` passed independent Windows MSVC and Clang jobs, Linux AMD64 and
-macOS ARM64. Windows readiness and runtime issues ISS-525, ISS-177 and ISS-526,
-Microsoft compiler support issue ISS-527, and exclusive-input readiness issue
-ISS-528 are closed.
+Windows supports both interpreter and JIT execution.
 
 ## Build and validation
 
@@ -31,11 +26,10 @@ Guest helper addresses use generated SysV-to-Win64 assembly bridges with MSVC;
 Clang uses its calling-convention attribute. Run
 `moonx scripts/msvc/generate_guest_bridges.mbtx --check` to verify generated
 bridges. Add `--test` to execute every bridge
-against Microsoft-compiled host functions, including stack arguments. The probe
-covers 125 runtime helpers and nine native test entries.
+against Microsoft-compiled host functions, including stack arguments.
 
-MSVC acceptance is recorded in ISS-527. The Windows CI matrix runs both compiler
-configurations independently and retains separate evidence artifacts.
+The Windows CI matrix runs both compiler configurations independently and
+retains separate evidence artifacts.
 
 For the Clang configuration, use the commands below. After an MSVC build, skip
 the `MOON_CC` assignment and use the same executable-copy and test commands.
@@ -60,15 +54,6 @@ engines, native package tests, the complete misc suite, and WASIp1 tests.
 `windows_only=true` selects the Windows diagnostic job. A final acceptance run
 must also pass Linux AMD64 and macOS ARM64. Evidence is uploaded even when a
 Windows test step fails. The Windows native test step has a 30-minute deadline.
-
-Each Windows compiler configuration executed all 2452 native tests across 44
-packages, including 167 JIT tests. Both engines passed 258 core WAST files (62563 assertions
-per engine), all three component suites (845/153/387 commands per engine), and
-12 readiness guest executions in total. The full misc corpus produced 692
-assertion-bearing passes and 72 script-only passes. WASIp1 produced 116
-explicit-rights passes plus four stdio smoke passes; the intentionally
-out-of-scope hostcall-fuel test is excluded in each engine. All 46 native
-Windows C/AddressSanitizer/ABI probes passed in each compiler configuration.
 
 The pinned upstream corpora and component corrections use Git `-text`
 attributes. Their exact bytes must survive `core.autocrlf`; do not change
@@ -159,9 +144,7 @@ Preview 1 JIT/interpreter CI guests inherit a
 process token with the symlink privilege removed and verify success with
 Developer Mode enabled, or EPERM with it disabled. A nonexistent link target
 must not overwrite that privilege error with ENOENT.
-[Acceptance CI 34956755258](https://github.com/Milky2018/wasmoon/actions/runs/34956755258)
-passed these checks under both MSVC and Clang, together with all native and
-external conformance gates. Symlink targets can be read
+Symlink targets can be read
 back; following an absolute target through a capability remains forbidden.
 
 The native reactor owns duplicate handles until completion or cancellation.
