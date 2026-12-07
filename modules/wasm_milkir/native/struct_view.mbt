@@ -288,7 +288,13 @@ fn emit_struct_data(
       External((environment.runtime_symbol)(GcStructData)),
       Signature([Ptr64, GcRef64, I32, I64, I32], [Ptr64]),
       Platform,
-      CallBehavior(Read, true, false, false, false),
+      CallBehavior(
+        Read,
+        may_trap=true,
+        may_unwind=false,
+        gc_safepoint=false,
+        cancellation_safepoint=false,
+      ),
     ),
     [
       context.environment()[0],

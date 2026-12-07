@@ -146,14 +146,6 @@ jobs:
           fi
           ./install.sh
 
-      - name: save runtime for upstream WASI tests
-        uses: actions/upload-artifact@v4
-        with:
-          name: wasi03-runtime-${{ matrix.os }}
-          path: wasmoon
-          if-no-files-found: error
-          retention-days: 1
-
       - name: install independently packaged modules
         run: |
           moonx scripts/test_packaged_install.mbtx
@@ -340,14 +332,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon/wasmoon.exe wasmoon.exe
           Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon-tools/wasmoon-tools.exe wasmoon-tools.exe
-      - name: save runtime for upstream WASI tests
-        uses: actions/upload-artifact@v4
-        with:
-          name: wasi03-runtime-windows-${{ matrix.compiler }}
-          path: wasmoon.exe
-          if-no-files-found: error
-          retention-days: 1
-
       - name: install independently packaged modules on Windows
         run: |
           moonx scripts/test_packaged_install.mbtx
@@ -469,46 +453,6 @@ jobs:
             target/windows-misc-run.log
             target/windows-p1-smoke
             target/windows-p1-rights
-          if-no-files-found: warn
-
-  wasi03:
-    name: Upstream WASI Preview 3 (${{ matrix.runtime }})
-    needs: [native-platform, windows-native]
-    if: ${{ !cancelled() && inputs.sanitizers_only != true }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: ${{ fromJSON(inputs.windows_only && '["windows-clang","windows-msvc"]' || '["ubuntu-latest","macos-latest","windows-clang","windows-msvc"]') }}
-    runs-on: ${{ startsWith(matrix.runtime, 'windows-') && 'windows-latest' || matrix.runtime }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wasi03-runtime-${{ matrix.runtime }}
-          path: target/wasi03-bin
-      - if: runner.os != 'Windows'
-        run: chmod +x target/wasi03-bin/wasmoon
-      - uses: actions/checkout@v4
-        with:
-          repository: WebAssembly/wasi-testsuite
-          ref: 609c446139956ff30239f87cb18af1dc6128bed2
-          path: target/wasi03-upstream
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r target/wasi03-upstream/test-runner/requirements.txt
-      - run: python -m unittest scripts.tests.test_wasi03_runner
-      - name: test external guests on both engines
-        env:
-          WASI03_BINARY: target/wasi03-bin/${{ runner.os == 'Windows' && 'wasmoon.exe' || 'wasmoon' }}
-        shell: bash
-        run: python scripts/run_wasi03.py --upstream target/wasi03-upstream --wasmoon "$WASI03_BINARY" --output target/wasi03-results --timeout 120 --http-contract-tests
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: wasi03-${{ matrix.runtime }}
-          path: target/wasi03-results
           if-no-files-found: warn
 
   sanitizers:

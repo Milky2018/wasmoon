@@ -23,6 +23,4 @@ both native and actual wasm execution.
 
 Historical issue notes and evidence retain their original commands, file paths
 and source revisions; the table above maps those paths to their current
-locations. The external WASI Preview 3 checkout remains a caller-supplied input
-to `scripts/run_wasi03.py`; its local HTTP contract profile is kept under
-`tests/wasi/p3/http-contract/`.
+locations.

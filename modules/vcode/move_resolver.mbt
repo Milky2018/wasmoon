@@ -106,13 +106,9 @@ fn linearize_single_bank(
         }
         guard saved_type is Some(saved_type) else { raise BrokenCycle }
         result.push(ParallelMove(saved_type, transfer.to, scratch_location))
-        for index in 0..<pending.length() {
-          if pending[index].from == transfer.to {
-            pending[index] = ParallelMove(
-              pending[index].ty,
-              scratch_location,
-              pending[index].to,
-            )
+        for index, pending_move in pending {
+          if pending_move.from == transfer.to {
+            pending[index] = { ..pending_move, from: scratch_location, }
           }
         }
         pending.push(transfer)
@@ -140,12 +136,8 @@ fn legalize_single_bank(
         }
         None => ()
       }
-      steps.push(
-        Transfer(ParallelMove(transfer.ty, transfer.from, scratch_location)),
-      )
-      steps.push(
-        Transfer(ParallelMove(transfer.ty, scratch_location, transfer.to)),
-      )
+      steps.push(Transfer({ ..transfer, to: scratch_location, }))
+      steps.push(Transfer({ ..transfer, from: scratch_location, }))
       match live_cycle_type {
         Some(ty) => steps.push(ReloadScratchFromEmergency(ty~, scratch~))
         None => ()

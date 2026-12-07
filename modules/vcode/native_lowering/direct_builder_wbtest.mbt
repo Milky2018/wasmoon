@@ -82,7 +82,13 @@ fn platform_call(
     External(ExternalSymbol(symbol)),
     Signature(parameters, results),
     Platform,
-    CallBehavior(ReadWrite, true, false, gc_safepoint, false),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint~,
+      cancellation_safepoint=false,
+    ),
   )
 }
 
@@ -672,7 +678,14 @@ test "returns-twice calls discard known masks before resuming ordinary code" {
     External(ExternalSymbol("checkpoint")),
     Signature([Ptr64], []),
     Platform,
-    CallBehavior(ReadWrite, true, false, false, false, returns_twice=true),
+    CallBehavior(
+      ReadWrite,
+      may_trap=true,
+      may_unwind=false,
+      gc_safepoint=false,
+      cancellation_safepoint=false,
+      returns_twice=true,
+    ),
   )
   for
     call in [

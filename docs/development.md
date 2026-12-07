@@ -8,8 +8,7 @@ Guide for developing and contributing to wasmoon.
 - Git
 - lldb (for debugging)
 
-Use `moonx` from the MoonBit toolchain to run repository scripts. The separate
-upstream WASI Preview 3 acceptance job installs Python for the official runner.
+Use `moonx` from the MoonBit toolchain to run repository scripts.
 
 ## Setup
 

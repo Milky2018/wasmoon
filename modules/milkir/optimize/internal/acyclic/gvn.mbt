@@ -112,14 +112,9 @@ fn clone_indexed_store_map(
 ///|
 fn LastStoreState::clone(self : LastStoreState) -> LastStoreState {
   {
+    ..self,
     heap: clone_indexed_store_map(self.heap),
-    address_epoch: self.address_epoch,
-    heap_default: self.heap_default,
     table: clone_indexed_store_map(self.table),
-    table_default: self.table_default,
-    control: self.control,
-    context: self.context,
-    other: self.other,
   }
 }
 
