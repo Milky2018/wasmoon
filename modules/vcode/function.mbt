@@ -37,7 +37,7 @@ priv struct InstructionData[Inst] {
   clobber_start : Int32
   clobber_count : Int32
   results : Array[Value]
-  successors : Array[Edge]
+  successors : ArrayView[Edge]
   metadata : InstructionMetadata
 }
 

@@ -112,8 +112,8 @@ fn[Inst] Builder::validate_unconstrained_inputs(
 fn[Inst] Builder::validate_instruction(
   self : Builder[Inst],
   inputs : Array[Input],
-  outputs : Array[Output],
-  successors : Array[Edge],
+  outputs : ArrayView[Output],
+  successors : ArrayView[Edge],
   metadata : InstructionMetadata,
 ) -> Array[Int32]? raise VCodeBuildError {
   self.validate_inputs(inputs, metadata)
@@ -200,8 +200,8 @@ fn[Inst] Builder::commit_instruction(
   inst : Inst,
   role : InstructionRole,
   inputs : Array[Input],
-  outputs : Array[Output],
-  successors : Array[Edge],
+  outputs : ArrayView[Output],
+  successors : ArrayView[Edge],
   clobbers : Array[PhysicalReg],
   metadata : InstructionMetadata,
   input_tie_ids : Array[Int32]?,
@@ -294,7 +294,7 @@ fn[Inst] Builder::commit_instruction(
     successors: if payloads_owned {
       successors
     } else {
-      successors.map(edge => edge.copy())
+      successors.map(edge => edge.copy())[:]
     },
     metadata: if payloads_owned {
       metadata
@@ -403,13 +403,18 @@ pub fn[Inst] Builder::append_body(
   metadata : InstructionMetadata,
 ) -> (Instruction, Array[Value]) raise VCodeBuildError {
   self.require_body_open(block)
-  let input_tie_ids = self.validate_instruction(inputs, outputs, [], metadata)
+  let input_tie_ids = self.validate_instruction(
+    inputs,
+    outputs[:],
+    [],
+    metadata,
+  )
   self.commit_instruction(
     block,
     inst,
     Body,
     inputs,
-    outputs,
+    outputs[:],
     [],
     clobbers,
     metadata,
@@ -432,7 +437,7 @@ pub fn[Inst] Builder::set_terminator(
   let input_tie_ids = self.validate_instruction(
     inputs,
     [],
-    successors,
+    successors[:],
     metadata,
   )
   self.commit_instruction(
@@ -441,7 +446,7 @@ pub fn[Inst] Builder::set_terminator(
     Terminator,
     inputs,
     [],
-    successors,
+    successors[:],
     clobbers,
     metadata,
     input_tie_ids,

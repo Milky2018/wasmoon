@@ -272,7 +272,7 @@ pub fn[Inst, Failure] DirectLoweringState::edge(
   ids : Array[Int32],
   make_move : (@native.ValueType) -> Inst,
 ) -> Edge raise VCodeBuildError {
-  let values : Array[Value] = []
+  let values : Array[Value] = Array(capacity=ids.length())
   for id in ids {
     let value = self.target_value(id)
     let expected = self.value_type(id)
@@ -295,7 +295,7 @@ pub fn[Inst, Failure] DirectLoweringState::edge(
       values.push(value)
     }
   }
-  Edge(self.block(target), values)
+  { target: self.block(target), arguments: values, }
 }
 
 ///|

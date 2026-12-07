@@ -89,7 +89,7 @@ pub fn[Inst] CheckedBuilder::value_type(
 ///|
 fn[Inst] CheckedBuilder::validate_local_facts(
   self : CheckedBuilder[Inst],
-  successors : Array[Edge],
+  successors : ArrayView[Edge],
   clobbers : Array[PhysicalReg],
   metadata : InstructionMetadata,
 ) -> Int32? raise VCodeBuildError {
@@ -161,7 +161,7 @@ pub fn[Inst] CheckedBuilder::append_body(
   self.builder.require_body_open(block)
   let input_tie_ids = self.builder.validate_instruction(
     inputs,
-    outputs,
+    outputs[:],
     [],
     metadata,
   )
@@ -171,7 +171,7 @@ pub fn[Inst] CheckedBuilder::append_body(
     inst,
     Body,
     inputs,
-    outputs,
+    outputs[:],
     [],
     clobbers,
     metadata,
@@ -219,17 +219,21 @@ pub fn[Inst] CheckedBuilder::set_terminator(
   let input_tie_ids = self.builder.validate_instruction(
     inputs,
     [],
-    successors,
+    successors[:],
     metadata,
   )
-  let stack_map_id = self.validate_local_facts(successors, clobbers, metadata)
+  let stack_map_id = self.validate_local_facts(
+    successors[:],
+    clobbers,
+    metadata,
+  )
   let instruction = self.builder.commit_instruction(
       block,
       inst,
       Terminator,
       inputs,
       [],
-      successors,
+      successors[:],
       clobbers,
       metadata,
       input_tie_ids,
