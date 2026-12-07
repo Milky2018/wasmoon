@@ -38,9 +38,6 @@ pub extend GCObject with Debug::{to_repr}
 pub extend GCObject with Show::{to_string, output}
 
 ///|
-pub extend GCStats with Debug::{to_repr}
-
-///|
 pub extend GcStats with Debug::{to_repr}
 
 ///|

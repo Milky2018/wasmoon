@@ -61,6 +61,8 @@ pub(all) suberror ComponentValidationError {
   AscribedExportTypeIncompatible
   AliasTargetMismatch(String)
   SectionParseError(Int32, String)
+  UnsupportedSection(Int32, String)
+  CoreModuleParseError(String)
   CoreModuleError(String)
 }
 pub fn ComponentValidationError::equal(Self, Self) -> Bool

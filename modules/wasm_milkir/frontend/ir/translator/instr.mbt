@@ -749,7 +749,7 @@ fn Translator::translate_instruction_impl(
 
     // Control flow
     Unreachable => {
-      self.builder.trap("unreachable")
+      self.builder.trap(Unreachable)
       self.is_unreachable = true
     }
     Nop => () // No operation
@@ -1004,7 +1004,7 @@ fn Translator::translate_instruction_impl(
 
       // Trap block: emit trap for null reference
       self.builder.switch_to_block(trap_block)
-      self.builder.trap("null reference")
+      self.builder.trap(NullReference)
 
       // Continue block: push the non-null ref back on stack
       self.builder.switch_to_block(continue_block)
@@ -1431,7 +1431,7 @@ fn Translator::translate_instruction_impl(
 
       // Emit Throw IR opcode with the exception values
       @wasm_milkir.emit_throw(self.builder, tag_idx, values)
-      self.builder.trap("unreachable after throw")
+      self.builder.trap(Unreachable, message="unreachable after throw")
       self.is_unreachable = true
     }
     ThrowRef => {
@@ -1441,7 +1441,7 @@ fn Translator::translate_instruction_impl(
       self.spill_locals_if_in_try()
       // Emit ThrowRef IR opcode
       @wasm_milkir.emit_throw_ref(self.builder, exnref)
-      self.builder.trap("unreachable after throw_ref")
+      self.builder.trap(Unreachable, message="unreachable after throw_ref")
       self.is_unreachable = true
     }
     TryTable(block_type, handlers, body) => {
@@ -1593,7 +1593,10 @@ fn Translator::translate_instruction_impl(
       let blk = self.builder.current_block()
       if blk.terminator is None {
         @wasm_milkir.delegate(self.builder, 1) // Propagate to outer handler
-        self.builder.trap("unreachable after exception delegate")
+        self.builder.trap(
+          Unreachable,
+          message="unreachable after exception delegate",
+        )
       }
 
       // Decrement try_table_depth AFTER all catch handlers are translated
@@ -1613,7 +1616,10 @@ fn Translator::translate_instruction_impl(
           self.push(try_continuation.params[i].0)
         }
       } else {
-        self.builder.trap("unreachable try_table continuation")
+        self.builder.trap(
+          Unreachable,
+          message="unreachable try_table continuation",
+        )
       }
       self.is_unreachable = !normal_falls_through
     }
@@ -1661,7 +1667,7 @@ fn Translator::translate_atomic(
   }
 
   guard @types.atomic_opcode(subopcode) is Some(info) else {
-    self.builder.trap("unsupported atomic")
+    self.builder.trap(UnsupportedOperation, message="unsupported atomic")
     self.is_unreachable = true
     return
   }
@@ -1694,7 +1700,7 @@ fn Translator::translate_atomic(
       let pointer = bounds_ptr(addr, width)
       if memidx >= self.memory_is_shared.length() ||
         !self.memory_is_shared[memidx] {
-        self.builder.trap("atomic wait on non-shared memory")
+        self.builder.trap(AtomicWaitNonSharedMemory)
         self.is_unreachable = true
         return
       }

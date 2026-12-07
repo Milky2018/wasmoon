@@ -42,7 +42,6 @@ pub using @implementation {
   type FuncOwner,
   type FunctionIdentity,
   type GCObject,
-  type GCStats,
   type GcRootLease,
   type GcStats,
   type GlobalInstance,

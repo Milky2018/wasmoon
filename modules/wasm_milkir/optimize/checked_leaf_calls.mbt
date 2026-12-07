@@ -29,7 +29,7 @@ fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
       return -1
     }
     match block.terminator {
-      Some(Trap(_)) => checked = true
+      Some(Trap(_, _)) => checked = true
       Some(
         Jump(_, _)
         | Branch(_, _, _, _, _)
@@ -121,11 +121,11 @@ fn clone_checked_leaf_call(
         )
       Brz(cond, yes, no) => Brz(value(cond), target(yes), target(no))
       Brnz(cond, yes, no) => Brnz(value(cond), target(yes), target(no))
-      Trap(reason) => Trap(reason)
+      Trap(_, _) as trap => trap
       Return(_) => Jump(continuation.id, [])
       _ => abort("checked leaf contains an unadmitted terminator")
     }
-    let metadata = if term is Trap(_) && inline_origin is Some(index) {
+    let metadata = if term is Trap(_, _) && inline_origin is Some(index) {
       let mut offset = None
       for entry in block.terminator_metadata() {
         if entry is SourceByteOffset(value) {

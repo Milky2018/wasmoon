@@ -45,6 +45,7 @@ pub suberror ComponentParseError {
   InvalidUtf8
   UnsupportedTypeOpcode(Int32)
 }
+pub fn ComponentParseError::is_unsupported(Self) -> Bool
 pub fn ComponentParseError::output(Self, &Logger) -> Unit
 pub fn ComponentParseError::to_string(Self) -> String
 pub impl Show for ComponentParseError

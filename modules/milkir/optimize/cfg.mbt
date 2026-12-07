@@ -547,7 +547,7 @@ fn compute_used_block_params(
               used[v.id] = true
             }
           }
-        Trap(_) | TrapExit(_) => ()
+        Trap(_, _) | TrapExit(_) => ()
       }
     }
   }

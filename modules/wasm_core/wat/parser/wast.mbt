@@ -31,12 +31,7 @@ fn Parser::is_inline_module(self : Parser) -> Bool {
   }
   // Peek at the next token by temporarily advancing
   // Save lexer state
-  let saved_pos = self.lexer.pos
-  let saved_line = self.lexer.line
-  let saved_column = self.lexer.column
-  let saved_token_start_line = self.lexer.token_start_line
-  let saved_token_start_column = self.lexer.token_start_column
-  let saved_current = self.current
+  let checkpoint = self.checkpoint()
 
   // Advance and check - ignore any errors during peeking
   let is_inline = try {
@@ -50,12 +45,7 @@ fn Parser::is_inline_module(self : Parser) -> Bool {
   }
 
   // Restore state
-  self.lexer.pos = saved_pos
-  self.lexer.line = saved_line
-  self.lexer.column = saved_column
-  self.lexer.token_start_line = saved_token_start_line
-  self.lexer.token_start_column = saved_token_start_column
-  self.current = saved_current
+  self.restore(checkpoint)
   is_inline
 }
 

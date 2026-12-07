@@ -1314,7 +1314,7 @@ fn Translator::translate_block(
 
   self.is_unreachable = outer_is_unreachable || !continuation_reachable
   if !continuation_reachable {
-    self.builder.trap("unreachable block continuation")
+    self.builder.trap(Unreachable, message="unreachable block continuation")
   }
 
   // Push block results onto stack
@@ -1380,7 +1380,7 @@ fn Translator::translate_loop(
   // Switch to loop header
   self.builder.switch_to_block(loop_header)
   if outer_is_unreachable {
-    self.builder.trap("unreachable loop header")
+    self.builder.trap(Unreachable, message="unreachable loop header")
   } else {
     // Dead loops must not introduce a second, detached poll CFG. Their local
     // values need not dominate new blocks because the region cannot execute.
@@ -1429,7 +1429,7 @@ fn Translator::translate_loop(
     loop_falls_through = true
     self.builder.jump(continuation, args)
   } else if block.terminator is None {
-    self.builder.trap("unreachable loop body")
+    self.builder.trap(Unreachable, message="unreachable loop body")
   }
 
   // Restore stack to entry height (for unreachable code cleanup)
@@ -1442,7 +1442,7 @@ fn Translator::translate_loop(
 
   self.is_unreachable = outer_is_unreachable || !loop_falls_through
   if !loop_falls_through {
-    self.builder.trap("unreachable loop continuation")
+    self.builder.trap(Unreachable, message="unreachable loop continuation")
   }
 
   // Push results onto stack

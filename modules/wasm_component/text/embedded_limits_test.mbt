@@ -22,7 +22,7 @@ test "embedded Core limits never narrow into valid 32-bit limits" {
         ),
       )
       try @component_model.validate_component(component) catch {
-        CoreModuleError(_) => ()
+        CoreModuleParseError(_) => ()
         error => fail(error.to_string())
       } noraise {
         _ => fail("embedded Core limit was silently narrowed: " + declaration)

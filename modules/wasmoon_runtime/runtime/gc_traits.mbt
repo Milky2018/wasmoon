@@ -84,7 +84,7 @@ pub(open) trait GcHeap {
 /// GC statistics
 #derive(Debug)
 pub struct GcStats {
-  /// Total allocated objects (including freed slots)
+  /// Total heap slots, including free slots available for reuse
   total_slots : Int32
   /// Currently live objects
   live_objects : Int32

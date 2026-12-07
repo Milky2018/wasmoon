@@ -85,8 +85,6 @@ pub using @Milky2018/wasmoon_runtime/runtime {type FunctionIdentity}
 
 pub using @Milky2018/wasmoon_runtime/runtime {type GCObject}
 
-pub using @Milky2018/wasmoon_runtime/runtime {type GCStats}
-
 pub using @Milky2018/wasmoon_runtime/runtime {type GcRootLease}
 
 pub using @Milky2018/wasmoon_runtime/runtime {type GcStats}

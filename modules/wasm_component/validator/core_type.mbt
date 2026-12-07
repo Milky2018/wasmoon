@@ -158,7 +158,7 @@ fn skip_prefixed_core_subtype(
     r.read_leb_u32() |> ignore
   }
   if r.read_u8() != 0x60 {
-    raise SectionParseError(3, "unsupported core subtype")
+    raise UnsupportedSection(3, "unsupported core subtype")
   }
   r.skip_func_type_body()
 }
@@ -187,7 +187,7 @@ fn CoreTypeReader::read_component_core_type(
       skip_prefixed_core_subtype(r)
       None
     }
-    op => raise SectionParseError(3, "unsupported core type opcode: \{op}")
+    op => raise UnsupportedSection(3, "unsupported core type opcode: \{op}")
   }
 }
 

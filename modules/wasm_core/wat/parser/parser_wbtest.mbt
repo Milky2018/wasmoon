@@ -1016,3 +1016,26 @@ test "parse WAST: module definition and instance" {
     fail("Expected ModuleInstance I2 from M")
   }
 }
+
+///|
+test "error location after speculative memory annotation" {
+  guard parse_wat_error("(module\n  (memory 1\n    (bogus)))")
+    is Some(UnexpectedToken(_, loc)) else {
+    fail("expected an unexpected token")
+  }
+  debug_inspect((loc.line, loc.column), content="(3, 5)")
+}
+
+///|
+test "multiline folded operand lookahead counts each newline once" {
+  let wat =
+    #|(module
+    #|  (func (if (
+    #|    i32.const 1) (then))
+    #|    (memory.size $missing)))
+  guard parse_wat_error(wat)
+    is Some(UndefinedIdentifier("memory $missing", loc)) else {
+    fail("expected an unresolved memory name")
+  }
+  debug_inspect((loc.line, loc.column), content="(4, 18)")
+}

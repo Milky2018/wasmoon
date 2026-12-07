@@ -83,7 +83,7 @@ fn counted_bounds_fixture(
   }
   b.jump(header, [next, next_output, b.iadd(sum, output)])
   b.switch_to_block(trap)
-  b.trap("original bounds trap")
+  b.trap(MemoryOutOfBounds, message="original bounds trap")
   b.switch_to_block(exit)
   b.return_([result])
   b.finalize()

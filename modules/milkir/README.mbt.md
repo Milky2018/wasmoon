@@ -213,7 +213,7 @@ The common terminators are:
 | `brnz(condition, then_block, else_block)` | Branch to the first target when the condition is nonzero. |
 | `brz(condition, then_block, else_block)` | Branch to the first target when the condition is zero. |
 | `br_table(index, targets, default)` | Choose one of several targets. |
-| `trap(reason)` | Stop execution abnormally. |
+| `trap(reason, message?)` | Stop execution with a typed trap reason and an optional diagnostic message. |
 
 Here is the shape of a conditional function before considering how values cross block boundaries:
 
@@ -383,7 +383,7 @@ An embedding adapter may assign roles such as VMContext to those arguments when 
 
 ### Traps and effects
 
-`Trap(reason)` and `TrapExit(reason)` terminators end execution without normal results. Stores, calls, traps, and unknown extension operations are observable or potentially observable. Optimizations must not delete or reorder them unless a stronger analysis proves that doing so preserves behavior.
+`Trap(reason, message)` and `TrapExit(reason)` terminators end execution without normal results. Stores, calls, traps, and unknown extension operations are observable or potentially observable. Optimizations must not delete or reorder them unless a stronger analysis proves that doing so preserves behavior.
 
 ## Dialect-specific operations
 

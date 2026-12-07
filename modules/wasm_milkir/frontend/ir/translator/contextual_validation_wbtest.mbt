@@ -83,7 +83,7 @@ test "frontend validation context owns linked and module-local contracts" {
   let integer = thrown.add_param(I32)
   let float = thrown.add_param(F64)
   @wasm_milkir.emit_throw(thrown, 0, [integer, float])
-  thrown.trap("unreachable after throw")
+  thrown.trap(Unreachable, message="unreachable after throw")
   @wasm_milkir.verify_function_with_context(
     thrown.get_function(),
     validation_context,

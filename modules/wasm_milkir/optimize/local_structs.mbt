@@ -12,7 +12,7 @@ fn terminator_values(term : @milkir.Terminator) -> Array[@milkir.Value] {
     Branch(condition, _, left, _, right) => [condition] + left + right
     Brz(condition, _, _) | Brnz(condition, _, _) => [condition]
     BrTable(index, _, _) => [index]
-    Trap(_) | TrapExit(_) => []
+    Trap(_, _) | TrapExit(_) => []
   }
 }
 

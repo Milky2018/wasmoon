@@ -67,7 +67,7 @@ test "public builder records a foreign block error" {
   let first = @milkir.FunctionBuilder::FunctionBuilder("first")
   let second = @milkir.FunctionBuilder::FunctionBuilder("second")
   first.switch_to_block(second.current_block())
-  first.trap("finish own block")
+  first.trap(Unreachable, message="finish own block")
   try first.finalize() catch {
     err =>
       inspect(

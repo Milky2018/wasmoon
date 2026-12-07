@@ -206,7 +206,7 @@ fn require_owned_terminator_values(
     }
     Brz(cond, _, _) | Brnz(cond, _, _) | BrTable(cond, _, _) =>
       require_owned_value(func, cond)
-    Trap(_) | TrapExit(_) => ()
+    Trap(_, _) | TrapExit(_) => ()
   }
 }
 
@@ -607,6 +607,6 @@ fn verify_terminator(
         dominance,
       )
     }
-    Trap(_) | TrapExit(_) => ()
+    Trap(_, _) | TrapExit(_) => ()
   }
 }

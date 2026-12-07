@@ -75,6 +75,14 @@ pub suberror ComponentParseError {
 }
 
 ///|
+pub fn ComponentParseError::is_unsupported(self : ComponentParseError) -> Bool {
+  self
+  is (UnsupportedComponentPreamble(_, _)
+  | UnsupportedCanonOpcode(_)
+  | UnsupportedTypeOpcode(_))
+}
+
+///|
 pub fn ComponentParseError::to_string(self : ComponentParseError) -> String {
   match self {
     InvalidMagic => "invalid wasm magic"

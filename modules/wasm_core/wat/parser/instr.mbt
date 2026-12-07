@@ -85,19 +85,17 @@ fn Parser::parse_folded_instructions(
         // In folded form, condition operands come first as nested S-expressions
         while self.current.token == LParen {
           // Peek ahead to see if this is (then ...) or (else ...)
-          let saved = self.lexer.pos
+          let saved = self.checkpoint()
           self.advance()
           match self.current.token {
             Keyword("then") | Keyword("else") => {
               // Restore and break to handle then/else
-              self.lexer.pos = saved
-              self.current = LocatedToken::synthetic(LParen)
+              self.restore(saved)
               break
             }
             _ => {
               // Restore to parse as folded operand (condition)
-              self.lexer.pos = saved
-              self.current = LocatedToken::synthetic(LParen)
+              self.restore(saved)
               self.advance()
               result.append(self.parse_folded_instructions())
             }
@@ -120,7 +118,7 @@ fn Parser::parse_folded_instructions(
           }
         }
         if self.current.token == LParen {
-          let saved = self.lexer.pos
+          let saved = self.checkpoint()
           self.advance()
           match self.current.token {
             Keyword("else") => {
@@ -128,10 +126,7 @@ fn Parser::parse_folded_instructions(
               else_body = self.parse_instructions()
               self.expect_rparen()
             }
-            _ => {
-              self.lexer.pos = saved
-              self.current = LocatedToken::synthetic(LParen)
-            }
+            _ => self.restore(saved)
           }
         }
         self.pop_label()
@@ -374,7 +369,7 @@ fn Parser::parse_plain_instruction(
       // select can have optional (result type) annotations
       let result_types : Array[@types.ValueType] = []
       while self.current.token == LParen {
-        let saved = self.lexer.checkpoint()
+        let saved = self.checkpoint()
         self.advance()
         match self.current.token {
           Keyword("result") => {
@@ -387,8 +382,7 @@ fn Parser::parse_plain_instruction(
           }
           _ => {
             // Not a type annotation, restore state
-            self.lexer.restore(saved)
-            self.current = LocatedToken::synthetic(LParen)
+            self.restore(saved)
             break
           }
         }
@@ -655,10 +649,7 @@ fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError 
     }
     Number(s) =>
       if !s.has_prefix("offset=") && !s.has_prefix("align=") {
-        let saved_pos = parser.lexer.pos
-        let saved_line = parser.lexer.line
-        let saved_column = parser.lexer.column
-        let saved_token = parser.current
+        let checkpoint = parser.checkpoint()
         parser.advance()
         let is_memidx = match parser.current.token {
           Keyword(k) => k.has_prefix("offset=") || k.has_prefix("align=")
@@ -668,10 +659,7 @@ fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError 
         if is_memidx {
           memidx = parse_int(s)
         } else {
-          parser.lexer.pos = saved_pos
-          parser.lexer.line = saved_line
-          parser.lexer.column = saved_column
-          parser.current = saved_token
+          parser.restore(checkpoint)
         }
       }
     _ => ()
@@ -804,9 +792,9 @@ fn Parser::parse_resume_handlers(
 ) -> Array[@types.ResumeHandler] raise WatError {
   let handlers : Array[@types.ResumeHandler] = []
   while self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     let next = self.lexer.next_token()
-    self.lexer.restore(saved)
+    self.restore(saved)
     if next.token != Keyword("on") {
       break
     }
@@ -831,7 +819,7 @@ fn Parser::parse_try_table_handlers(
   let handlers : Array[@types.CatchHandler] = []
   // Parse catch handlers until we hit an instruction or end
   while self.current.token == LParen {
-    let saved_pos = self.lexer.pos
+    let checkpoint = self.checkpoint()
     self.advance() // skip (
     match self.current.token {
       Keyword("catch") => {
@@ -862,8 +850,7 @@ fn Parser::parse_try_table_handlers(
       }
       _ => {
         // Not a catch handler, restore and break
-        self.lexer.pos = saved_pos
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(checkpoint)
         break
       }
     }
@@ -918,7 +905,7 @@ fn Parser::parse_instruction_type_use(
 
   // Parse optional (type $idx) and/or (param ...) (result ...)
   while self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("type") => {
@@ -957,8 +944,7 @@ fn Parser::parse_instruction_type_use(
       }
       _ => {
         // Not a block type annotation, restore state
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(saved)
         break
       }
     }

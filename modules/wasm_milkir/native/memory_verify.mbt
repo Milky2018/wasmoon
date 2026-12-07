@@ -243,7 +243,7 @@ fn gc_borrow_error(
       Branch(condition, _, a, _, b) => [condition] + a + b
       Brz(condition, _, _) | Brnz(condition, _, _) | BrTable(condition, _, _) =>
         [condition]
-      Trap(_) | TrapExit(_) => []
+      Trap(_, _) | TrapExit(_) => []
     }
     if arguments.any(value => aliases.contains(value.id)) {
       return Some(
