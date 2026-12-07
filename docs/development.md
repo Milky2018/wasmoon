@@ -21,8 +21,7 @@ cd wasmoon
 chmod +x .githooks/pre-commit
 git config core.hooksPath .githooks
 
-# Build
-moon build
+# Install the local CLIs
 ./install.sh
 ```
 
@@ -46,7 +45,7 @@ moon fmt && moon info && moon check --target native
 moon test
 
 # Build and install
-moon build && ./install.sh
+./install.sh
 ```
 
 With git hooks enabled (`core.hooksPath=.githooks`), `git commit` runs:
