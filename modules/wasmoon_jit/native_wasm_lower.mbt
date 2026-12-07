@@ -99,6 +99,26 @@ fn wasmoon_native_environment(
     // resolved to ordinary mode. Allocation fault injection changes only
     // allocation attempts; it cannot change the verification setting.
     ordinary_view_publication=true,
+    indirect_targets=if layout.table0_base_offset >= 0 &&
+      layout.table0_base_offset != 255 &&
+      layout.table0_elements_offset >= 0 &&
+      layout.table0_elements_offset != 255 {
+      Some({
+        table_base: layout.table0_base_offset,
+        table_size: layout.table0_elements_offset,
+        local_types: native_layout_field(25),
+        local_count: native_layout_field(26),
+        registry: native_layout_field(68),
+        origin: native_layout_field(77),
+        span: native_layout_field(78),
+        positions: native_layout_field(79),
+        pointers: native_layout_field(80),
+        first_reference: encode_store_funcref(0).reinterpret_as_uint64(),
+        pointer_limit: EXCEPTION_REF_TAG.reinterpret_as_uint64(),
+      })
+    } else {
+      None
+    },
     heap_cast_pages=Some(native_layout_field(33)),
     offset_refs=if offset_reference_codegen_enabled {
       Some({

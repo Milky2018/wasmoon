@@ -10,6 +10,7 @@ const GC_SLOT_BYTES : Int32 = 16
 /// Symbols remain unresolved and target-neutral. Address resolution belongs to
 /// the embedding product after target emission.
 struct Environment {
+  indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
   ordinary_view_publication : Bool
   inline_heap : InlineHeapLayout?
@@ -60,6 +61,7 @@ pub fn Environment::Environment(
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
+  indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
   exclusive_poll_controls~ : Bool = false,
@@ -73,6 +75,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
+    indirect_targets,
     function_symbol,
     memory_base_field,
     runtime_symbol,
@@ -342,27 +345,12 @@ fn lower_indirect_call(
   } else {
     source_index
   }
-  let function_pointer = context.emit_call_without_roots(
-      NativeCall(
-        External((environment.runtime_symbol)(TableCallTarget)),
-        Signature([Ptr64, I32, I64, I32], [Ptr64]),
-        Platform,
-        CallBehavior(
-          Read,
-          may_trap=true,
-          may_unwind=false,
-          gc_safepoint=false,
-          cancellation_safepoint=false,
-        ),
-      ),
-      [
-        context.environment()[0],
-        i32_immediate(context, table_index),
-        index,
-        i32_immediate(context, type_index),
-      ],
-      [Ptr64],
-    )[0]
+  let function_pointer = match environment.indirect_targets {
+    Some(layout) if table_index == 0 =>
+      exact_table_target(context, environment, layout, index, type_index)
+    _ =>
+      resolve_table_target(context, environment, index, type_index, table_index)
+  }
   let source_operands = context.operands()
   let source_types = context.operand_types()
   let parameter_types : Array[@native_types.ValueType] = [Ptr64]
