@@ -212,7 +212,7 @@ Ordinary host errors, traps, cancellation and resource failures remain invocatio
 failures. The runtime never converts all failures into catchable exceptions.
 The raw interpreter `*_with_exception` APIs report uncaught tag/payload values;
 ordinary interpreter calls report `UncaughtException`. Native trap-only calls retain their recoverable
-`JITCoreCallError::Trap("uncaught exception")` boundary. Neither channel aborts
+`JITCoreCallError::UncaughtException` boundary. Neither channel aborts
 the process merely because the guest has no matching handler.
 
 Prepared native contexts also provide `call_core_func_with_exception`,

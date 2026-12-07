@@ -34,7 +34,7 @@ pub impl Show for JITModuleLoadError
 
 #derive(@debug.Debug)
 pub suberror JITTrap {
-  JITTrap(String)
+  JITTrap(@wasmoon_jit.JITTrapKind, String)
   JITUncaughtException(@wasmoon_jit.NativeUncaughtException)
   JITNativeFiberFailure(String)
   JITExit(Int32)

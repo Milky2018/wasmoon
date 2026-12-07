@@ -27,7 +27,7 @@ test "private scalar promotion retains allocation failure and quota behavior" {
     assert_eq(context.call_core_func(store, instance, 0, []), [I32(20)])
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, 0, []) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("scalar promotion erased the allocation failure")

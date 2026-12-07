@@ -315,36 +315,38 @@ fn collect_pkg_deps_from_world_item(
 }
 
 ///|
+priv enum VisitState {
+  Visiting
+  Done
+}
+
+///|
 fn topo_sort_graph(
   keys : Array[String],
   deps_map : Map[String, Array[String]],
   cycle_msg : (String) -> String,
 ) -> Array[String] raise WitError {
-  let state : Map[String, Int32] = Map([]) // 0=unseen,1=visiting,2=done
+  let state : Map[String, VisitState] = Map([])
   let out : Array[String] = []
   fn dfs(k : String) -> Unit raise WitError {
-    let st = state.get(k).unwrap_or(0)
-    if st == 2 {
-      return
+    match state.get(k) {
+      Some(Done) => return
+      Some(Visiting) => raise Error(cycle_msg(k))
+      None => ()
     }
-    if st == 1 {
-      raise Error(cycle_msg(k))
-    }
-    state.set(k, 1)
+    state.set(k, Visiting)
     let ds = deps_map.get(k).unwrap_or([])
     for dep in ds {
-      if deps_map.get(dep) is Some(_) {
+      if deps_map.contains(dep) {
         dfs(dep)
       }
     }
-    state.set(k, 2)
+    state.set(k, Done)
     out.push(k)
   }
 
   for k in keys {
-    if state.get(k).unwrap_or(0) == 0 {
-      dfs(k)
-    }
+    dfs(k)
   }
   out
 }
@@ -1080,25 +1082,24 @@ fn compute_iface_closure(
   iface_deps : Map[String, Array[IfaceRef]],
 ) -> Map[String, IfaceRef] raise WitError {
   let out : Map[String, IfaceRef] = Map([])
-  let state : Map[String, Int32] = Map([]) // 0=unseen,1=visiting,2=done
+  let state : Map[String, VisitState] = Map([])
   fn dfs(k : String, r : IfaceRef) -> Unit raise WitError {
-    let st = state.get(k).unwrap_or(0)
-    if st == 2 {
-      return
+    match state.get(k) {
+      Some(Done) => return
+      Some(Visiting) =>
+        raise Error(
+          "cycle in transitive interface dependencies involving `" + k + "`",
+        )
+      None => ()
     }
-    if st == 1 {
-      raise Error(
-        "cycle in transitive interface dependencies involving `" + k + "`",
-      )
-    }
-    state.set(k, 1)
+    state.set(k, Visiting)
     out.set(k, r)
     let deps = iface_deps.get(k).unwrap_or([])
     for d in deps {
       let dk = iface_key(d)
       dfs(dk, d)
     }
-    state.set(k, 2)
+    state.set(k, Done)
   }
 
   for (k, r) in roots {

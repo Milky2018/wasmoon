@@ -112,7 +112,7 @@ test "loop struct projections reject equal-width foreign nominal hints" {
     )
     |> ignore
     try sum(other) catch {
-      JITTrap(message) => assert_true(message.contains("unreachable"))
+      JITTrap(_, message) => assert_true(message.contains("unreachable"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("a cached foreign nominal layout entered a typed loop")
@@ -183,7 +183,7 @@ test "subtype struct views recheck registry replacement clear and object identit
       }
       let rejected = fn(change : String) raise {
         try read() catch {
-          JITTrap(message) => assert_true(message.contains("unreachable"))
+          JITTrap(_, message) => assert_true(message.contains("unreachable"))
           error => fail(error.to_string())
         } noraise {
           _ => fail("a stale subtype admission survived \{change}")
@@ -284,7 +284,7 @@ test "adjacent exact cast rechecks the live registry before using a warm view" {
     }
     let rejected = fn() raise {
       try read() catch {
-        JITTrap(message) => assert_true(message.contains("cast failure"))
+        JITTrap(_, message) => assert_true(message.contains("cast failure"))
         error => fail(error.to_string())
       } noraise {
         _ => fail("the cast reused a view without a live type proof")
@@ -340,7 +340,7 @@ test "offset struct projections follow heap and type rebinding" {
   }
   let rejected = fn(reference : Int64) raise {
     try read(reference) catch {
-      JITTrap(message) => assert_true(message.contains("unreachable"))
+      JITTrap(_, message) => assert_true(message.contains("unreachable"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("read accepted a different struct binding")

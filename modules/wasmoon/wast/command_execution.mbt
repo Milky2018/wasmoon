@@ -128,17 +128,10 @@ fn resolve_wast_call(
 ///|
 fn classify_jit_failure(error : JITCoreCallError) -> WastRunnerError {
   match error {
-    Trap(message) =>
-      if message.has_prefix("uncaught exception") {
-        GuestException
-      } else if message.has_prefix("unhandled suspension") {
-        GuestSuspension
-      } else if message.has_prefix("call stack exhausted") ||
-        message.has_prefix("stack overflow") {
-        GuestExhaustion(message)
-      } else {
-        GuestTrap(message)
-      }
+    UncaughtException => GuestException
+    Trap(UnhandledSuspension, _) => GuestSuspension
+    Trap(StackExhaustion, message) => GuestExhaustion(message)
+    Trap(_, message) => GuestTrap(message)
     error => RuntimeError(error.to_string())
   }
 }

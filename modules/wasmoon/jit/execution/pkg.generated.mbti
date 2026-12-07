@@ -45,7 +45,8 @@ pub(all) suberror JITCoreCallError {
   FunctionUnavailable(Int32)
   ArgumentTypeMismatch(Int32)
   ResultTypeMismatch(Int32)
-  Trap(String)
+  Trap(@wasmoon_jit.JITTrapKind, String)
+  UncaughtException
   NativeFiberFailure(String)
   Cancelled
   Exit(Int32)

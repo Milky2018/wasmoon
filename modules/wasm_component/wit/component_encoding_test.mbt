@@ -33,3 +33,30 @@ test "resource handle constructors distinguish invalid arguments" {
     }
   }
 }
+
+///|
+test "local definition order includes a referenced bare alias before its users" {
+  let src =
+    #|package example:order;
+    #|interface data {
+    #|  type messages = list<message>;
+    #|  variant message { packet(packet), end }
+    #|  record packet { payload: element }
+    #|  type element = u32;
+    #|  send: func(items: messages);
+    #|}
+  let wat = @wit.format_wit_component_wat({
+    root: @wit.parse_package(src),
+    deps: [],
+  })
+  let definitions =
+    #|  (type u32)
+    #|  (export "element" (type (eq 0)))
+    #|  (type (record (field "payload" 1)))
+    #|  (export "packet" (type (eq 2)))
+    #|  (type (variant (case "packet" 3) (case "end")))
+    #|  (export "message" (type (eq 4)))
+    #|  (type (list 5))
+    #|  (export "messages" (type (eq 6)))
+  assert_true(wat.contains(definitions), msg=wat)
+}

@@ -63,7 +63,7 @@ test "conditional scalar boxes reset each iteration and retain allocation quotas
         @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
         assert_eq(context.call_core_func(store, instance, 0, [I32(0)]), [I32(0)])
         try context.call_core_func(store, instance, 0, [I32(1)]) catch {
-          Trap(message) => assert_eq(message, "out of memory")
+          Trap(_, message) => assert_eq(message, "out of memory")
           error => fail(error.to_string())
         } noraise {
           _ => fail("scalarization removed injected allocation failure")

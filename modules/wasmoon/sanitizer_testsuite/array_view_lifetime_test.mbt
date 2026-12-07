@@ -110,7 +110,7 @@ test "array metadata views do not root discarded objects or escape Store close" 
         store.close()
       }
       try read() catch {
-        JITTrap(_) => ()
+        JITTrap(_, _) => ()
         error => fail(error.to_string())
       } noraise {
         _ => fail("a discarded array metadata view remained usable")

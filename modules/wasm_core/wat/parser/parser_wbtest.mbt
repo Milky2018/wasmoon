@@ -1039,3 +1039,21 @@ test "multiline folded operand lookahead counts each newline once" {
   }
   debug_inspect((loc.line, loc.column), content="(4, 18)")
 }
+
+///|
+test "WAST commands retain their column after an inline module" {
+  for
+    (source, line, column) in [
+      ("(module (func)) (bogus)", 1, 18),
+      ("(module (func (;😀;) nop)) (bogus)", 1, 28),
+      ("(module\n  (func nop nop)) (bogus)", 2, 20),
+    ] {
+    try parse_wast(source) catch {
+      UnexpectedToken(_, loc) =>
+        assert_eq((loc.line, loc.column), (line, column))
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("expected an unknown command")
+    }
+  }
+}

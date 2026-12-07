@@ -53,7 +53,7 @@ test "prepared array identities and reference fills survive collecting fallbacks
     assert_eq(context.call_core_func(store, instance, 1, []), [I32(1)])
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, 1, []) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("prepared array ignored changed allocation controls")

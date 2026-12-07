@@ -634,246 +634,173 @@ fn encode_interface_instancetype_full(
     }
   }
 
-  // Collect local type items.
-  let local_type_names : Map[String, Bool] = Map([])
-  for it in iface.items {
-    match it {
-      TypeAlias(t) => local_type_names.set(t.name, true)
-      Record(r) => local_type_names.set(r.name, true)
-      Variant(v) => local_type_names.set(v.name, true)
-      Flags(f) => local_type_names.set(f.name, true)
-      Enum(e) => local_type_names.set(e.name, true)
-      _ => ()
+  let local_types : Map[String, InterfaceItem] = Map([])
+  for item in iface.items {
+    let name = match item {
+      TypeAlias(t) => t.name
+      Record(r) => r.name
+      Variant(v) => v.name
+      Flags(f) => f.name
+      Enum(e) => e.name
+      _ => continue
     }
+    local_types.set(name, item)
   }
 
-  // Helper to collect dependencies from a TypeExpr.
-  fn collect_deps_from_typeexpr(t : TypeExpr, out : Map[String, Bool]) -> Unit {
+  fn collect_deps(t : TypeExpr, deps : Set[String]) -> Unit {
     match t {
-      Id(n) => if prim_opcode_of_id(n) is None { out.set(n, true) }
-      Apply(_n, args) =>
-        for a in args {
-          collect_deps_from_typeexpr(a, out)
+      Id(name) =>
+        if prim_opcode_of_id(name) is None && local_types.contains(name) {
+          deps.insert(name)
+        }
+      Apply(_, args) =>
+        for arg in args {
+          collect_deps(arg, deps)
         }
       Record(fields) =>
-        for f in fields {
-          collect_deps_from_typeexpr(f.1, out)
+        for (_, ty) in fields {
+          collect_deps(ty, deps)
         }
     }
   }
 
-  // Toposort local type defs (excluding pure aliases-to-Id which become exports only).
+  let roots : Array[String] = []
   let deps_map : Map[String, Array[String]] = Map([])
-  for it in iface.items {
-    match it {
-      TypeAlias(t) =>
-        match t.ty {
-          Id(_) => ()
-          _ => {
-            let deps0 : Map[String, Bool] = Map([])
-            collect_deps_from_typeexpr(t.ty, deps0)
-            let deps : Array[String] = []
-            for (k, _) in deps0.iter() {
-              if local_type_names.get(k) is Some(true) {
-                deps.push(k)
-              }
-            }
-            deps_map.set(t.name, deps)
-          }
+  for (name, item) in local_types {
+    // A bare alias is emitted only when reachable from another definition.
+    if item is TypeAlias({ ty: Id(_), .. }) {
+      deps_map.set(name, [])
+      continue
+    }
+    let deps : Set[String] = Set([])
+    match item {
+      TypeAlias(t) => collect_deps(t.ty, deps)
+      Record(r) =>
+        for (_, ty) in r.fields {
+          collect_deps(ty, deps)
         }
-      Record(r) => {
-        let deps0 : Map[String, Bool] = Map([])
-        for f in r.fields {
-          collect_deps_from_typeexpr(f.1, deps0)
-        }
-        let deps : Array[String] = []
-        for (k, _) in deps0.iter() {
-          if local_type_names.get(k) is Some(true) {
-            deps.push(k)
-          }
-        }
-        deps_map.set(r.name, deps)
-      }
-      Variant(v) => {
-        let deps0 : Map[String, Bool] = Map([])
+      Variant(v) =>
         for c in v.cases {
-          if c.payload is Some(t) {
-            collect_deps_from_typeexpr(t, deps0)
+          if c.payload is Some(ty) {
+            collect_deps(ty, deps)
           }
         }
-        let deps : Array[String] = []
-        for (k, _) in deps0.iter() {
-          if local_type_names.get(k) is Some(true) {
-            deps.push(k)
-          }
-        }
-        deps_map.set(v.name, deps)
-      }
-      Flags(f) => deps_map.set(f.name, [])
-      Enum(e) => deps_map.set(e.name, [])
       _ => ()
     }
+    roots.push(name)
+    deps_map.set(name, deps.to_array())
   }
+  let order = topo_sort_graph(roots, deps_map, name => {
+    "cycle in interface types at `" + name + "`"
+  })
 
-  // DFS topo sort.
-  let state : Map[String, Int32] = Map([])
-  let order : Array[String] = []
-  fn dfs(n : String) -> Unit raise WitError {
-    let st = state.get(n).unwrap_or(0)
-    if st == 2 {
-      return
-    }
-    if st == 1 {
-      raise Error("cycle in interface types at `" + n + "`")
-    }
-    state.set(n, 1)
-    for d in deps_map.get(n).unwrap_or([]) {
-      dfs(d)
-    }
-    state.set(n, 2)
-    order.push(n)
-  }
-
-  for (k, _) in deps_map.iter() {
-    if state.get(k).unwrap_or(0) == 0 {
-      dfs(k)
-    }
-  }
-
-  // Emit local type defs in topo order.
   for name in order {
-    // Find the declaration in the original item list.
-    for it in iface.items {
-      match it {
-        TypeAlias(t) =>
-          if t.name == name {
-            match t.ty {
-              Id(rhs) =>
-                match prim_opcode_of_id(rhs) {
-                  Some(op) => {
-                    let base = env.alloc_type(typedef_prim(op))
-                    env.export_type(t.name, Eq(base)) |> ignore
-                  }
-                  None => {
-                    let target = env.named_typeidx
-                      .get(rhs)
-                      .unwrap_or_else(() => {
-                        raise WitError::Error("unknown type `" + rhs + "`")
-                      })
-                    env.export_type(t.name, Eq(target)) |> ignore
-                  }
-                }
-              _ => {
-                let base = match t.ty {
-                  Record(fields) => {
-                    let lowered : Array[(String, EncValType)] = [
-                      for (name, ty) in fields => {
-                        (name, lower_valtype_in_typedef(env, ty))
-                      }
-                    ]
-                    env.alloc_type(typedef_record(lowered))
-                  }
-                  Apply(nm, args) =>
-                    match nm {
-                      "list" =>
-                        if args.length() < 1 {
-                          raise Error("list<T> requires an element type")
-                        } else {
-                          let elem = lower_valtype_in_typedef(env, args[0])
-                          env.alloc_type(typedef_list(elem))
-                        }
-                      "tuple" => {
-                        let elems : Array[EncValType] = [
-                          for a in args => lower_valtype_in_typedef(env, a)
-                        ]
-                        env.alloc_type(typedef_tuple(elems))
-                      }
-                      "option" =>
-                        if args.length() != 1 {
-                          raise Error(
-                            "option<T> requires exactly one type argument",
-                          )
-                        } else {
-                          let inner = lower_valtype_in_typedef(env, args[0])
-                          env.alloc_type(typedef_option(inner))
-                        }
-                      "result" => {
-                        let ok = if args.length() >= 1 {
-                          Some(lower_valtype_in_typedef(env, args[0]))
-                        } else {
-                          None
-                        }
-                        let err = if args.length() >= 2 {
-                          Some(lower_valtype_in_typedef(env, args[1]))
-                        } else {
-                          None
-                        }
-                        env.alloc_type(typedef_result(ok, err))
-                      }
-                      "future" => {
-                        let payload = if args.length() >= 1 {
-                          Some(lower_valtype_in_typedef(env, args[0]))
-                        } else {
-                          None
-                        }
-                        env.alloc_type(typedef_future(payload))
-                      }
-                      "stream" => {
-                        let payload = if args.length() >= 1 {
-                          Some(lower_valtype_in_typedef(env, args[0]))
-                        } else {
-                          None
-                        }
-                        env.alloc_type(typedef_stream(payload))
-                      }
-                      _ =>
-                        raise Error(
-                          "unsupported type alias RHS for `" + t.name + "`",
-                        )
-                    }
-                  Id(_) =>
-                    // Handled above.
-                    env.alloc_type(typedef_prim(0x7f))
-                }
-                env.export_type(t.name, Eq(base)) |> ignore
-              }
+    match local_types[name] {
+      TypeAlias(t) => {
+        let base = match t.ty {
+          Id(rhs) =>
+            match prim_opcode_of_id(rhs) {
+              Some(op) => env.alloc_type(typedef_prim(op))
+              None =>
+                env.named_typeidx
+                .get(rhs)
+                .unwrap_or_else(() => raise Error("unknown type `" + rhs + "`"))
             }
-          }
-        Record(r) =>
-          if r.name == name {
-            let fields : Array[(String, EncValType)] = [
-              for (name, ty) in r.fields => {
+          Record(fields) => {
+            let lowered : Array[(String, EncValType)] = [
+              for (name, ty) in fields => {
                 (name, lower_valtype_in_typedef(env, ty))
               }
             ]
-            let base = env.alloc_type(typedef_record(fields))
-            env.export_type(r.name, Eq(base)) |> ignore
+            env.alloc_type(typedef_record(lowered))
           }
-        Variant(v) =>
-          if v.name == name {
-            let cases : Array[(String, EncValType?)] = []
-            for c in v.cases {
-              let payload = match c.payload {
-                None => None
-                Some(t) => Some(lower_valtype_in_typedef(env, t))
+          Apply(nm, args) =>
+            match nm {
+              "list" =>
+                if args.length() < 1 {
+                  raise Error("list<T> requires an element type")
+                } else {
+                  let elem = lower_valtype_in_typedef(env, args[0])
+                  env.alloc_type(typedef_list(elem))
+                }
+              "tuple" => {
+                let elems : Array[EncValType] = [
+                  for a in args => lower_valtype_in_typedef(env, a)
+                ]
+                env.alloc_type(typedef_tuple(elems))
               }
-              cases.push((c.name, payload))
+              "option" =>
+                if args.length() != 1 {
+                  raise Error("option<T> requires exactly one type argument")
+                } else {
+                  let inner = lower_valtype_in_typedef(env, args[0])
+                  env.alloc_type(typedef_option(inner))
+                }
+              "result" => {
+                let ok = if args.length() >= 1 {
+                  Some(lower_valtype_in_typedef(env, args[0]))
+                } else {
+                  None
+                }
+                let err = if args.length() >= 2 {
+                  Some(lower_valtype_in_typedef(env, args[1]))
+                } else {
+                  None
+                }
+                env.alloc_type(typedef_result(ok, err))
+              }
+              "future" => {
+                let payload = if args.length() >= 1 {
+                  Some(lower_valtype_in_typedef(env, args[0]))
+                } else {
+                  None
+                }
+                env.alloc_type(typedef_future(payload))
+              }
+              "stream" => {
+                let payload = if args.length() >= 1 {
+                  Some(lower_valtype_in_typedef(env, args[0]))
+                } else {
+                  None
+                }
+                env.alloc_type(typedef_stream(payload))
+              }
+              _ =>
+                raise Error("unsupported type alias RHS for `" + t.name + "`")
             }
-            let base = env.alloc_type(typedef_variant(cases))
-            env.export_type(v.name, Eq(base)) |> ignore
-          }
-        Flags(f) =>
-          if f.name == name {
-            let base = env.alloc_type(typedef_flags(f.flags))
-            env.export_type(f.name, Eq(base)) |> ignore
-          }
-        Enum(e) =>
-          if e.name == name {
-            let base = env.alloc_type(typedef_enum(e.cases))
-            env.export_type(e.name, Eq(base)) |> ignore
-          }
-        _ => ()
+        }
+        env.export_type(t.name, Eq(base)) |> ignore
       }
+      Record(r) => {
+        let fields : Array[(String, EncValType)] = [
+          for (name, ty) in r.fields => {
+            (name, lower_valtype_in_typedef(env, ty))
+          }
+        ]
+        let base = env.alloc_type(typedef_record(fields))
+        env.export_type(r.name, Eq(base)) |> ignore
+      }
+      Variant(v) => {
+        let cases : Array[(String, EncValType?)] = []
+        for c in v.cases {
+          let payload = match c.payload {
+            None => None
+            Some(t) => Some(lower_valtype_in_typedef(env, t))
+          }
+          cases.push((c.name, payload))
+        }
+        let base = env.alloc_type(typedef_variant(cases))
+        env.export_type(v.name, Eq(base)) |> ignore
+      }
+      Flags(f) => {
+        let base = env.alloc_type(typedef_flags(f.flags))
+        env.export_type(f.name, Eq(base)) |> ignore
+      }
+      Enum(e) => {
+        let base = env.alloc_type(typedef_enum(e.cases))
+        env.export_type(e.name, Eq(base)) |> ignore
+      }
+      _ => ()
     }
   }
 

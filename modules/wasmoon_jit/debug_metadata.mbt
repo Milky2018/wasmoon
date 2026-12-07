@@ -13,7 +13,7 @@ pub(all) struct WasmTrapFrame {
 ///|
 /// Structured trap report for native integrations.
 pub(all) struct TrapReport {
-  trap_kind : String
+  trap_kind : JITTrapKind
   message : String
   signal : Int32
   signal_name : String

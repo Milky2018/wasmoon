@@ -92,7 +92,7 @@ test "actual JIT catches explicit host exceptions without converting ordinary fa
     assert_eq(context.call_core_func(store, instance, 2, []), [I32(42)])
     for index in [3, 4] {
       try context.call_core_func(store, instance, index, []) catch {
-        Trap(message) => assert_eq(message, "uncaught exception")
+        UncaughtException => ()
         error => fail(error.to_string())
       } noraise {
         _ => fail("uncaught exception returned")
@@ -108,7 +108,7 @@ test "actual JIT catches explicit host exceptions without converting ordinary fa
     _ => fail("ordinary host failure became catchable")
   }
   try context.call_core_func(store, instance, 5, []) catch {
-    Trap(message) => assert_true(message.has_prefix("unreachable"))
+    Trap(_, message) => assert_true(message.has_prefix("unreachable"))
     error => fail(error.to_string())
   } noraise {
     _ => fail("true trap became catchable")
@@ -172,7 +172,7 @@ test "native host exception handoff roots mixed payloads through dispatch hooks 
     })
     if mode < 2 {
       try context.call_core_func(store, instance, 1, []) catch {
-        Trap(message) =>
+        Trap(_, message) =>
           assert_true(
             message.has_prefix(
               if mode == 0 {

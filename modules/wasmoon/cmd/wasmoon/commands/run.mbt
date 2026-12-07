@@ -1241,7 +1241,7 @@ fn run_with_jit(
               @logger.error("JIT Trap: uncaught exception")
               raise CommandFailure(1)
             }
-            JITTrap(msg) => {
+            JITTrap(_, msg) => {
               jm.teardown_gc()
               // Sync globals back to interpreter store even on trap.
 

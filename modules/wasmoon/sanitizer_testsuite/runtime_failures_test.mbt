@@ -39,7 +39,7 @@ test "failed binding of a suspended continuation releases roots and pending budg
     assert_eq(budget.used(PendingWork), 1L)
     failure.val = attempt
     try context.call_core_func(store, instance, 3, []) catch {
-      Trap(message) => {
+      Trap(_, message) => {
         assert_true(
           message.contains("out of memory"),
           msg="allocation failure \{attempt}: \{message}",
@@ -94,7 +94,7 @@ test "continuation scope allocation failure returns its consumed body budget" {
     assert_eq(budget.used(PendingWork), 1L)
     failure.val = attempt
     try context.call_core_func(store, instance, 3, []) catch {
-      Trap(message) => {
+      Trap(_, message) => {
         assert_true(
           message.contains("out of memory"),
           msg="allocation failure \{attempt}: \{message}",
@@ -295,7 +295,7 @@ test "host failures stay distinct from guest traps and subsequent calls succeed"
         context.call_core_func(store, instance, 2, []) |> ignore
         false
       } catch {
-        Trap(_) => true
+        Trap(_, _) => true
         _ => false
       }
       inspect(trapped, content="true")
@@ -560,7 +560,7 @@ test "staged exception allocation denial runs cleanup and permits the next call"
     context.call_core_func(store, instance, 1, []) |> ignore
     false
   } catch {
-    Trap(message) => message.contains("out of memory")
+    Trap(_, message) => message.contains("out of memory")
     _ => false
   }
   inspect(failed, content="true")
@@ -695,7 +695,7 @@ test "closed JIT module preparation returns errors instead of reporting no-op su
     module_.gc_begin_frame(0L)
     false
   } catch {
-    JITTrap(message) => message == "missing JIT context"
+    JITTrap(_, message) => message == "missing JIT context"
     _ => false
   }
   inspect(rejected, content="true")
@@ -735,7 +735,7 @@ test "native snapshot callback returns before allocation traps unwind guest fram
     attempt.val = failure
     cleaned.val = false
     try context.call_core_func(store, instance, 1, []) catch {
-      Trap(message) => assert_true(message.contains("out of memory"))
+      Trap(_, message) => assert_true(message.contains("out of memory"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("snapshot allocation unexpectedly succeeded")

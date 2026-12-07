@@ -24,7 +24,7 @@ test "selectively uncompiled functions preserve reference identity and type" {
   // entry must fail safely rather than executing the Store handle as a pointer.
   for index in [4, 5] {
     try context.call_core_func(store, instance, index, []) catch {
-      Trap("jit backend trap") => ()
+      Trap(BackendFailure, _) => ()
       error => raise error
     } noraise {
       _ => fail("expected an unavailable native entry")
@@ -80,7 +80,7 @@ test "stable function table identities survive executable registration withdrawa
     registration.release()
     assert_eq(store.get_table(instance.table_addrs[0]).get(0), FuncRef(address))
     try context.call_core_func(store, instance, 1, []) catch {
-      Trap("jit backend trap") => ()
+      Trap(BackendFailure, _) => ()
       error => raise error
     } noraise {
       _ => fail("withdrawn executable must not be called")

@@ -76,7 +76,7 @@ test "repeated struct views observe writes growth compaction and nominal contrac
         [(object + 1).to_int64() << 1],
       )
     catch {
-      JITTrap(message) => assert_true(message.contains("unreachable"))
+      JITTrap(_, message) => assert_true(message.contains("unreachable"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("an equal-width incompatible nominal type was admitted")
@@ -121,7 +121,7 @@ test "struct view hints do not root provisional objects or survive heap close" {
         [raw],
       )
     catch {
-      JITTrap(message) => assert_true(message.contains("unreachable"))
+      JITTrap(_, message) => assert_true(message.contains("unreachable"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("a discarded struct view remained usable")
@@ -171,7 +171,7 @@ test "struct projections preserve transitive subtypes and legacy fallback" {
     assert_eq(read(object), [42L])
     assert_eq(read(legacy), [17L])
     try read(wrong) catch {
-      JITTrap(message) => assert_true(message.contains("unreachable"))
+      JITTrap(_, message) => assert_true(message.contains("unreachable"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("an unrelated equal-width layout passed subtype admission")

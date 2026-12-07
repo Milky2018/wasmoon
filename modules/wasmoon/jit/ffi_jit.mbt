@@ -8,12 +8,29 @@
 /// Terminal failure reported by a JIT invocation.
 #derive(Debug)
 pub suberror JITTrap {
-  JITTrap(String)
+  JITTrap(@wasmoon_jit.JITTrapKind, String)
   JITUncaughtException(@wasmoon_jit.NativeUncaughtException)
   JITNativeFiberFailure(String)
   JITExit(Int32)
   JITCancelled
   JITResourceLimit(@runtime.ResourceKind)
+}
+
+///|
+fn native_call_error(
+  context : @wasmoon_jit.NativeJITContext,
+  code : Int32,
+) -> JITTrap {
+  if @wasmoon_jit.is_wasi_exit_trap_code(code) {
+    return JITExit(context.take_wasi_exit_code())
+  }
+  match @wasmoon_jit.JITTrapKind::from_code(code) {
+    InvocationCancelled => JITCancelled
+    GcByteQuotaExceeded => JITResourceLimit(GcBytes)
+    GcIdentityQuotaExceeded => JITResourceLimit(GcObjects)
+    PendingWorkQuotaExceeded => JITResourceLimit(PendingWork)
+    kind => JITTrap(kind, kind.message())
+  }
 }
 
 ///|
@@ -215,12 +232,16 @@ fn JITContext::entry_trampoline(
     Some(trampoline) => trampoline.entry_address()
     None => {
       let target_arch = @wasmoon_jit.host_native_target() catch {
-        err => raise JITTrap("unsupported host target: \{err}")
+        err => raise JITTrap(BackendFailure, "unsupported host target: \{err}")
       }
       let code_ints = @wasmoon_jit.build_entry_trampoline_for_target(
         param_types, result_types, target_arch,
       ) catch {
-        err => raise JITTrap("entry trampoline generation failed: \{err}")
+        err =>
+          raise JITTrap(
+            BackendFailure,
+            "entry trampoline generation failed: \{err}",
+          )
       }
       let installer = @wasmoon_jit.JitCodeInstaller(
         fn(_) { None },
@@ -231,7 +252,10 @@ fn JITContext::entry_trampoline(
       let trampoline = installer.install_trampoline(code_ints) catch {
         CodeQuotaExceeded => raise JITResourceLimit(CodeBytes)
         err =>
-          raise JITTrap("entry trampoline installation failed: \{Repr(err)}")
+          raise JITTrap(
+            BackendFailure,
+            "entry trampoline installation failed: \{Repr(err)}",
+          )
       }
       let pointer = trampoline.entry_address()
       self.trampoline_cache.set(sig_hash, trampoline)
@@ -292,7 +316,8 @@ fn JITContext::call_multi_return(
     match event {
       NativeJITCompleted => 0
       NativeJITTrapped(code) => {
-        if code == 12 && call.uncaught_exception() is Some(exception) {
+        if @wasmoon_jit.JITTrapKind::from_code(code) is UncaughtException &&
+          call.uncaught_exception() is Some(exception) {
           raise JITUncaughtException(exception)
         }
         code
@@ -312,22 +337,7 @@ fn JITContext::call_multi_return(
     }
   }
   if trap_code != 0 {
-    if @wasmoon_jit.is_wasi_exit_trap_code(trap_code) {
-      raise JITExit(self.ctx.take_wasi_exit_code())
-    }
-    if @wasmoon_jit.is_cancelled_trap_code(trap_code) {
-      raise JITCancelled
-    }
-    if trap_code == 25 {
-      raise JITResourceLimit(GcBytes)
-    }
-    if trap_code == 26 {
-      raise JITResourceLimit(GcObjects)
-    }
-    if trap_code == 27 {
-      raise JITResourceLimit(PendingWork)
-    }
-    raise JITTrap(@wasmoon_jit.jit_trap_message(trap_code))
+    raise native_call_error(self.ctx, trap_code)
   }
 
   // Copy results back from values_vec (results start after args)
@@ -394,7 +404,7 @@ fn JITContextContinuation::advance(
   retry_hostcall : Bool,
 ) -> JITContextContinuationEvent raise JITTrap {
   if !self.active[0] {
-    raise JITTrap("native continuation is no longer active")
+    raise JITTrap(BackendFailure, "native continuation is no longer active")
   }
   let event = self.raw.continue_after_hostcall(retry=retry_hostcall) catch {
     error => {
@@ -406,25 +416,11 @@ fn JITContextContinuation::advance(
     NativeSuspended(reason) => Suspended(reason)
     NativeJITTrapped(trap_code) => {
       self.active[0] = false
-      if trap_code == 12 && self.raw.uncaught_exception() is Some(exception) {
+      if @wasmoon_jit.JITTrapKind::from_code(trap_code) is UncaughtException &&
+        self.raw.uncaught_exception() is Some(exception) {
         raise JITUncaughtException(exception)
       }
-      if @wasmoon_jit.is_wasi_exit_trap_code(trap_code) {
-        raise JITExit(self.context.take_wasi_exit_code())
-      }
-      if @wasmoon_jit.is_cancelled_trap_code(trap_code) {
-        raise JITCancelled
-      }
-      if trap_code == 25 {
-        raise JITResourceLimit(GcBytes)
-      }
-      if trap_code == 26 {
-        raise JITResourceLimit(GcObjects)
-      }
-      if trap_code == 27 {
-        raise JITResourceLimit(PendingWork)
-      }
-      raise JITTrap(@wasmoon_jit.jit_trap_message(trap_code))
+      raise native_call_error(self.context, trap_code)
     }
     NativeJITCompleted => {
       self.active[0] = false

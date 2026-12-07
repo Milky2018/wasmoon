@@ -80,13 +80,13 @@ test "data segment bounds faults and quota accounting retain their order" {
       @wasmoon_jit.gc_debug_set_fail_alloc(1)
     }
     try context.call_core_func(store, instance, 1, []) catch {
-      Trap(message) => assert_eq(message, "out of bounds memory access")
+      Trap(_, message) => assert_eq(message, "out of bounds memory access")
       error => fail(error.to_string())
     } noraise {
       _ => fail("segment range escaped the bounds check")
     }
     try context.call_core_func(store, instance, 0, []) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("segment allocation escaped its admission control")
@@ -114,7 +114,7 @@ test "data segment bounds faults and quota accounting retain their order" {
     let before_dropped = heap.get_total_collections()
     set_allocation_budget(heap.get_ptr(), 0L)
     try context.call_core_func(store, instance, 0, []) catch {
-      Trap(message) => assert_eq(message, "out of bounds memory access")
+      Trap(_, message) => assert_eq(message, "out of bounds memory access")
       error => fail(error.to_string())
     } noraise {
       _ => fail("dropped segment admitted a nonempty allocation")

@@ -554,7 +554,7 @@ test "formbt expands loop checks and preserves the failing call's source" {
       let scan = module_.get_func(1).unwrap()
       assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
       try module_.call_with_context(scan, [1L, 2L]) catch {
-        JITTrap(_) => ()
+        JITTrap(_, _) => ()
         error => fail(error.to_string())
       } noraise {
         _ => fail("fourth range check returned")
@@ -702,7 +702,7 @@ test "array_length preserves a yielded argument and the faulting load's caller" 
   assert_eq(result, [42L])
   assert_true(module_.set_cooperative_scheduling(false))
   try module_.call_with_context(caller, [2L]) catch {
-    JITTrap(msg) => assert_true(msg.contains("out of bounds memory access"))
+    JITTrap(_, msg) => assert_true(msg.contains("out of bounds memory access"))
     error => fail(error.to_string())
   } noraise {
     _ => fail("wrapped address did not trap")

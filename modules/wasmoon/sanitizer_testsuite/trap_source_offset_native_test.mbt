@@ -11,7 +11,7 @@ test "decoded AST trap report never fabricates a Wasm byte offset" {
   let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   try context.call_core_func(store, instance, 0, []) catch {
-    Trap(_) => ()
+    Trap(_, _) => ()
     error => fail(error.to_string())
   } noraise {
     _ => fail("unreachable returned")
@@ -45,7 +45,7 @@ test "binary trap and caller report original offsets after artifact serializatio
     )
     defer module_.close()
     try module_.call_with_context(module_.get_func(1).unwrap(), []) catch {
-      JITTrap(_) => ()
+      JITTrap(_, _) => ()
       error => fail(error.to_string())
     } noraise {
       _ => fail("unreachable returned")
@@ -99,7 +99,7 @@ test "resumed optimized trap preserves original binary position" {
       }
       fail("unreachable returned")
     } catch {
-      @jit.JITTrap::JITTrap(_) => ()
+      @jit.JITTrap::JITTrap(_, _) => ()
       error => fail(error.to_string())
     }
     assert_true(yields.val > 1)
@@ -125,7 +125,7 @@ test "integer trap keeps its source through checked lowering and constant foldin
     )
     defer module_.close()
     try module_.call_with_context(module_.get_func(0).unwrap(), []) catch {
-      JITTrap(_) => ()
+      JITTrap(_, _) => ()
       error => fail(error.to_string())
     } noraise {
       _ => fail("division by zero returned")
@@ -151,7 +151,7 @@ test "unreachable nested bodies do not shift the next branch source position" {
       try
         module_.call_with_context(module_.get_func(0).unwrap(), [argument])
       catch {
-        JITTrap(_) => ()
+        JITTrap(_, _) => ()
         error => fail(error.to_string())
       } noraise {
         _ => fail("branch trap returned")
@@ -179,7 +179,7 @@ test "native prologue stays unmapped and stack exhaustion follows the actual fau
   assert_eq(function_.wasm_offset(0), None)
   assert_true(module_.configure_native_fiber_stack_size(65536L))
   try module_.call_with_context(module_.get_func(0).unwrap(), []) catch {
-    JITTrap(message) =>
+    JITTrap(_, message) =>
       assert_true(message.has_prefix("call stack exhausted"), msg=message)
     error => fail(error.to_string())
   } noraise {
@@ -272,7 +272,8 @@ test "loop accessor inlines both reads and reports the faulting leaf and call si
     assert_eq(module_.call_with_context(scan, [65521L, 0L]), [0L])
     assert_eq(module_.call_with_context(scan, [65520L, 1L]), [0L])
     try module_.call_with_context(scan, [65521L, 1L]) catch {
-      JITTrap(msg) => assert_true(msg.contains("out of bounds memory access"))
+      JITTrap(_, msg) =>
+        assert_true(msg.contains("out of bounds memory access"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("out-of-bounds read returned")

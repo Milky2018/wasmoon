@@ -124,15 +124,13 @@ fn Lexer::next_char(self : Lexer) -> Char? {
 ///|
 /// Advance position by one character, updating line/column
 fn Lexer::advance_pos(self : Lexer) -> Unit {
-  if !self.is_eof() {
-    let c = self.input.code_unit_at(self.pos).unsafe_to_char()
-    self.pos += 1
-    if c == '\n' {
-      self.line += 1
-      self.column = 1
-    } else {
-      self.column += 1
-    }
+  self.next_char() |> ignore
+}
+
+///|
+fn Lexer::skip_line_comment(self : Lexer) -> Unit {
+  while self.next_char() is Some(ch) && ch != '\n' && ch != '\r' {
+    ()
   }
 }
 
@@ -146,15 +144,7 @@ fn Lexer::skip_whitespace(self : Lexer) -> Unit raise WatError {
       // Skip line comment
       if self.pos + 1 < self.input.length() &&
         self.input.code_unit_at(self.pos + 1).unsafe_to_char() == ';' {
-        while !self.is_eof() {
-          match self.peek_char() {
-            Some('\n') | Some('\r') => {
-              self.advance_pos()
-              break
-            }
-            _ => self.advance_pos()
-          }
-        }
+        self.skip_line_comment()
       } else {
         break
       }
@@ -241,11 +231,7 @@ fn Lexer::skip_annotation(self : Lexer) -> Unit raise WatError {
       Some(';') =>
         if self.pos + 1 < self.input.length() &&
           self.input.code_unit_at(self.pos + 1) == 59 {
-          while !self.is_eof() &&
-                self.peek_char() != Some('\n') &&
-                self.peek_char() != Some('\r') {
-            self.advance_pos()
-          }
+          self.skip_line_comment()
         } else {
           self.advance_pos()
         }

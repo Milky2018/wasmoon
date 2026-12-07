@@ -57,7 +57,7 @@ test "reference struct initialization preserves packed fields quotas and injecte
     assert_eq((budget.used(GcObjects), budget.used(GcBytes)), (4L, 32L))
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, 1, [child]) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("reference reservation bypassed failure injection")
@@ -159,7 +159,7 @@ test "generated allocation publishes complete identities across pages and observ
     assert_true(heap.verify())
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, 0, [I64(25L)]) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("compiled allocation ignored changed failure controls")
