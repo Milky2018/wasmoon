@@ -214,6 +214,7 @@ pub(all) enum AArch64Inst {
   IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
   TrapIfZero(@vcode.RegisterWidth)
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
+  CompareSelect(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSetImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)
@@ -225,12 +226,15 @@ pub(all) enum AArch64Inst {
   Convert(AArch64Conversion)
   AddAddress
   AddAddressImmediate(UInt64)
+  IntAddUnsignedI32
   AddAddressUxtw(Int32)
   ScalarLoad(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, UInt64)
   ScalarLoadUxtw(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, Int32)
   ScalarStore(@native_types.AccessWidth, @native_types.ValueType, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   ScalarStoreUxtw(@native_types.AccessWidth, @native_types.ValueType, Int32)
+  VectorLoad128Uxtw(Int32)
+  VectorStore128Uxtw(Int32)
   VectorLoad128(UInt64)
   VectorStore128(UInt64)
   VectorLoadSplat(@native_lowering.VectorLane, UInt64)

@@ -411,9 +411,9 @@ fn probe_bundle_register(
     return
   }
   guard !bundle_segments.is_empty() else { return }
-  let mut assigned = occupied.seek(
+  let mut assigned = occupied.seek_key(
     register,
-    segments[bundle_segments[0]].range.start,
+    occupied.starts[bundle_segments[0]],
   )
   let mut bundle_index = 0
   let mut skipped_occupied = 0
@@ -1301,9 +1301,40 @@ fn[F : FunctionView] allocate_bundles(
     let mut split_cost = 0
     let mut split_point = ProgramPoint(-1, -1)
     let class = bundle_class(bundle, context, segments)
-    for
-      candidate in 0..<(register_order.length() +
-      environment.allocatable_regs.length()) {
+    let register_count = register_order.length() +
+      environment.allocatable_regs.length()
+    // A single range can usually take a free register. In that case there
+    // is no need to compute split points or eviction costs for earlier choices.
+    if context.segments[bundle] is [only] {
+      for candidate in 0..<register_count {
+        let register = bundle_register_candidate(
+          register_order, register_order_marks, candidate,
+        )
+        if register < 0 || environment.allocatable_regs[register].class != class {
+          continue
+        }
+        statistics.register_probes += 1
+        let assigned = occupied.seek_key(register, occupied.starts[only])
+        if assigned >= 0 {
+          statistics.occupied_segments_scanned += 1
+          if occupied.starts[assigned] <= occupied.ends[only] {
+            continue
+          }
+        }
+        if !clobbers.first_intersection(
+            register,
+            context.segments[bundle],
+            occupied,
+          ).present {
+          free_register = register
+          break
+        }
+      }
+    }
+    for candidate in 0..<register_count {
+      if free_register >= 0 {
+        break
+      }
       let register = bundle_register_candidate(
         register_order, register_order_marks, candidate,
       )

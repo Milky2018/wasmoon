@@ -1466,10 +1466,23 @@ pub fn Function::new_inst(
   args : Array[Value],
   results : Array[Value],
 ) -> Inst {
+  match self.try_new_inst(opcode, args, results) {
+    Some(inst) => inst
+    None => Inst(self.owner, self.next_inst_id, opcode, [], [])
+  }
+}
+
+///|
+fn Function::try_new_inst(
+  self : Function,
+  opcode : Opcode,
+  args : Array[Value],
+  results : Array[Value],
+) -> Inst? {
   if reject_foreign_values(self.owner, args) ||
     reject_foreign_values(self.owner, results) ||
     reject_foreign_opcode_entities(self.owner, opcode) {
-    return Inst(self.owner, self.next_inst_id, opcode, [], [])
+    return None
   }
   let inst = Inst(self.owner, self.next_inst_id, opcode, args, results)
   self.next_inst_id = self.next_inst_id + 1
@@ -1477,7 +1490,7 @@ pub fn Function::new_inst(
   for result_index, result in results {
     self.define_value(result, InstructionResult(inst.id, result_index))
   }
-  inst
+  Some(inst)
 }
 
 ///|

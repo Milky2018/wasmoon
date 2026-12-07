@@ -14,10 +14,18 @@ priv struct MemoryAddressMatch {
 
 ///|
 priv enum ScalarSelection {
+  CompareSelect(
+    @milkir.Value,
+    @milkir.Value,
+    @lowering.IntComparison,
+    @milkir.Value,
+    @milkir.Value,
+  )
   CompareImmediate(@milkir.Value, @lowering.IntComparison, UInt64)
   IntImmediate(@milkir.Value, @lowering.IntBinaryOp, UInt64)
   ShiftImmediate(@milkir.Value, @lowering.IntBinaryOp, Int32)
   MultiplyAccumulate(@milkir.Value, @milkir.Value, @milkir.Value, Bool)
+  AddUnsignedI32(@milkir.Value, @milkir.Value)
   AddShifted(@milkir.Value, @milkir.Value, Int32, Bool)
   LowBitsShiftedLeft(@milkir.Value, Int32, Int32)
 }
@@ -142,6 +150,20 @@ fn extended_i32_source(
     return None
   }
   Some(index)
+}
+
+///|
+fn single_use_extended_index(
+  value : @milkir.Value,
+  block : Int32,
+  facts : SelectionFacts,
+) -> @milkir.Value? {
+  guard facts.uses[value.id] == 1 &&
+    facts.definitions[value.id] is Some(definition) &&
+    facts.instruction_blocks[definition.id] == block else {
+    return None
+  }
+  extended_i32_source(facts, value)
 }
 
 ///|
@@ -331,7 +353,7 @@ fn select_memory_address(
   if consumed.any(value => {
       !memory_address_value_is_free(value, facts) && facts.uses[value.id] != 1
     }) {
-    None
+    direct_i64_memory_address(base, offset, static_offset)
   } else {
     Some({ selection, consumed, })
   }
@@ -909,6 +931,14 @@ fn compute_should_defer_instruction(
     instruction.args is [source] &&
     source.ty == I32 &&
     result.ty == I64 {
+    if facts.uses[result.id] == 1 &&
+      facts.consumers[result.id] >= 0 &&
+      facts.instructions[facts.consumers[result.id]] is Some(user) &&
+      user.opcode is Scalar(IntBinary(Add)) &&
+      select_scalar_lowering(user, facts) is Some(AddUnsignedI32(_, index)) &&
+      index == source {
+      return true
+    }
     return fully_selected_by_memory_addresses(result, facts)
   }
   guard facts.uses[result.id] == 1 else { return false }
@@ -942,9 +972,18 @@ fn compute_should_defer_instruction(
         selected_by_memory_address(result, facts)
       )
     }
-    Scalar(IntCompare(_)) =>
-      facts.consumers[result.id] == -1 &&
-      select_branch_lowering(result, facts) is Some(_)
+    Scalar(IntCompare(_)) => {
+      let consumer = facts.consumers[result.id]
+      if consumer >= 0 &&
+        facts.instructions[consumer] is Some(user) &&
+        user.opcode is Scalar(Select) &&
+        user.args.get(0) == Some(result) {
+        select_scalar_lowering(user, facts)
+        is Some(CompareSelect(_, _, _, _, _))
+      } else {
+        consumer == -1 && select_branch_lowering(result, facts) is Some(_)
+      }
+    }
     Scalar(Convert(UnsignedExtend)) => false
     Scalar(Convert(Bitcast)) =>
       instruction.args is [source] &&
@@ -1022,6 +1061,21 @@ fn select_scalar_lowering(
   instruction : @milkir.Inst,
   facts : SelectionFacts,
 ) -> ScalarSelection? {
+  if instruction.opcode is Scalar(Select) &&
+    instruction.args is [condition, yes, no] &&
+    yes.ty is (I32 | I64) &&
+    facts.uses[condition.id] == 1 &&
+    facts.definitions[condition.id] is Some(compare) &&
+    facts.instruction_blocks[compare.id] ==
+    facts.instruction_blocks[instruction.id] &&
+    select_comparison(
+      compare,
+      facts.constants,
+      facts.supports_int_compare_immediate,
+    )
+    is Some(Compare(left, right, cc)) {
+    return Some(CompareSelect(left, right, cc, yes, no))
+  }
   if instruction.opcode is Scalar(IntBinary(And)) &&
     instruction.results is [_] &&
     binary_operands(instruction) is Some((left, right)) {
@@ -1043,6 +1097,15 @@ fn select_scalar_lowering(
   if instruction.opcode is Scalar(IntBinary(Add)) &&
     instruction.results is [_] &&
     binary_operands(instruction) is Some((left, right)) {
+    if left.ty == I64 {
+      let block = facts.instruction_blocks[instruction.id]
+      if single_use_extended_index(right, block, facts) is Some(index) {
+        return Some(AddUnsignedI32(left, index))
+      }
+      if single_use_extended_index(left, block, facts) is Some(index) {
+        return Some(AddUnsignedI32(right, index))
+      }
+    }
     match select_multiply_add(left, right, facts) {
       Some(selection) => return Some(selection)
       None =>

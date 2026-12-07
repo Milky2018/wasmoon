@@ -310,12 +310,14 @@ pub(all) enum Operation {
   IntShiftImmediate(IntBinaryOp, Int32)
   IntMultiplyAdd
   IntMultiplySubtract
+  IntAddUnsignedI32
   IntAddShiftedLeft(Int32)
   IntAddShiftedRight(Int32)
   IntLowBitsShiftLeft(Int32, Int32)
   IntExtractBits(Int32, Int32)
   IntHighMultiply(@native_types.Signedness)
   IntWithOverflow(IntOverflowOp)
+  IntCompareSelect(IntComparison)
   IntCompare(IntComparison)
   IntCompareImmediate(IntComparison, UInt64)
   FloatUnary(FloatUnaryOp)

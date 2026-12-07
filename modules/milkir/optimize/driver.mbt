@@ -4,7 +4,7 @@
 /// Optimization level
 /// - 0: No optimization
 /// - 1: Inexpensive optimizations (constant folding, alias cleanup, DCE)
-/// - 2: Default optimizations (adds acyclic rewrites, GVN, and CFG transforms)
+/// - 2: Default optimizations (adds acyclic rewrites, GVN, CFG transforms and short-loop arithmetic hoisting)
 /// - 3: Aggressive optimizations (includes loop optimizations)
 pub(all) enum OptLevel {
   O0 // No optimization
@@ -158,7 +158,7 @@ fn run_mandatory_final_cleanup_with_analysis(
 ) -> OptResult {
   let result = OptResult::OptResult()
   let alias_result = run_opt_pass(func, "alias_canon", function => {
-    canonicalize_aliases_with_analysis(function, analysis)
+    canonicalize_aliases_with_analysis(function, Some(analysis))
   })
   if alias_result.changed {
     result.mark_changed()
@@ -229,12 +229,11 @@ fn optimize_o2_pipeline(func : @milkir.Function) -> OptResult {
   if pre_cleanup.changed {
     result.mark_changed()
   }
-  if run_acyclic_pipeline_after_normalization(
-      func,
-      false,
-      O2,
-      FunctionAnalysis::build(func),
-    ).changed {
+  let analysis = FunctionAnalysis::build(func)
+  if hoist_single_block_arithmetic(func, analysis) {
+    result.mark_changed()
+  }
+  if run_acyclic_pipeline_after_normalization(func, false, O2, analysis).changed {
     result.mark_changed()
   }
   result

@@ -176,6 +176,23 @@ pub fn FunctionBuilder::block_params(
 }
 
 ///|
+fn FunctionBuilder::append_new_inst(
+  self : FunctionBuilder,
+  opcode : Opcode,
+  operands : Array[Value],
+  results : Array[Value],
+) -> Unit {
+  guard self.func.try_new_inst(opcode, operands, results) is Some(inst) else {
+    return
+  }
+  if self.source_byte_offset is Some(offset) {
+    inst.add_metadata(SourceByteOffset(offset))
+  }
+  // The builder owns the current block and try_new_inst checked every operand.
+  self.current_block.instructions.push(inst.id)
+}
+
+///|
 /// Emit an instruction that produces a result
 pub fn FunctionBuilder::emit_inst(
   self : FunctionBuilder,
@@ -184,15 +201,7 @@ pub fn FunctionBuilder::emit_inst(
   operands : Array[Value],
 ) -> Value {
   let result = self.func.new_value(ty)
-  if !self.require_values(operands) {
-    return result
-  }
-  let block = self.current_block
-  let inst = self.func.new_inst(opcode, operands, [result])
-  if self.source_byte_offset is Some(offset) {
-    inst.add_metadata(SourceByteOffset(offset))
-  }
-  block.add_inst(inst)
+  self.append_new_inst(opcode, operands, [result])
   result
 }
 
@@ -203,15 +212,7 @@ pub fn FunctionBuilder::emit_void_inst(
   opcode : Opcode,
   operands : Array[Value],
 ) -> Unit {
-  if !self.require_values(operands) {
-    return
-  }
-  let block = self.current_block
-  let inst = self.func.new_inst(opcode, operands, [])
-  if self.source_byte_offset is Some(offset) {
-    inst.add_metadata(SourceByteOffset(offset))
-  }
-  block.add_inst(inst)
+  self.append_new_inst(opcode, operands, [])
 }
 
 ///|
@@ -225,19 +226,7 @@ pub fn FunctionBuilder::emit_multi_inst(
   let results : Array[Value] = [
     for ty in result_types => self.func.new_value(ty)
   ]
-  if !self.require_values(operands) {
-    return results
-  }
-  if result_types.length() == 0 {
-    self.emit_void_inst(opcode, operands)
-    return []
-  }
-  let block = self.current_block
-  let inst = self.func.new_inst(opcode, operands, results)
-  if self.source_byte_offset is Some(offset) {
-    inst.add_metadata(SourceByteOffset(offset))
-  }
-  block.add_inst(inst)
+  self.append_new_inst(opcode, operands, results)
   results
 }
 

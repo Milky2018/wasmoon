@@ -432,26 +432,12 @@ fn lower_direct_operation(
     return [result]
   }
   if operation is LoadIndexed(spec, shift) {
-    if spec.width == W128 {
-      let address = append_body(
-          builder,
-          block,
-          AddAddressUxtw(shift),
-          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
-          [@vcode.Output::any(Ptr64)],
-          @vcode.InstructionMetadata::empty(),
-        )[0]
-      return append_unconstrained_body(
-        builder,
-        block,
-        VectorLoad128(spec.offset),
-        [address],
-        result_types,
-        site.metadata(trap?=spec.trap),
-      )
-    }
     let selected = if spec.offset == 0UL {
-      ScalarLoadUxtw(spec.width, spec.extension, spec.result_type, shift)
+      if spec.width == W128 {
+        VectorLoad128Uxtw(shift)
+      } else {
+        ScalarLoadUxtw(spec.width, spec.extension, spec.result_type, shift)
+      }
     } else {
       let address = append_body(
           builder,
@@ -464,7 +450,11 @@ fn lower_direct_operation(
       return append_unconstrained_body(
         builder,
         block,
-        ScalarLoad(spec.width, spec.extension, spec.result_type, spec.offset),
+        if spec.width == W128 {
+          VectorLoad128(spec.offset)
+        } else {
+          ScalarLoad(spec.width, spec.extension, spec.result_type, spec.offset)
+        },
         [address],
         result_types,
         site.metadata(trap?=spec.trap),
@@ -480,29 +470,15 @@ fn lower_direct_operation(
     )
   }
   if operation is StoreIndexed(spec, shift) {
-    if spec.width == W128 {
-      let address = append_body(
-          builder,
-          block,
-          AddAddressUxtw(shift),
-          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
-          [@vcode.Output::any(Ptr64)],
-          @vcode.InstructionMetadata::empty(),
-        )[0]
-      return append_body(
-        builder,
-        block,
-        VectorStore128(spec.offset),
-        [@vcode.Input::any(address), @vcode.Input::any(operands[2])],
-        [],
-        site.metadata(trap?=spec.trap),
-      )
-    }
     if spec.offset == 0UL {
       return append_unconstrained_body(
         builder,
         block,
-        ScalarStoreUxtw(spec.width, spec.value_type, shift),
+        if spec.width == W128 {
+          VectorStore128Uxtw(shift)
+        } else {
+          ScalarStoreUxtw(spec.width, spec.value_type, shift)
+        },
         operands,
         [],
         site.metadata(trap?=spec.trap),
@@ -519,7 +495,11 @@ fn lower_direct_operation(
     return append_body(
       builder,
       block,
-      ScalarStore(spec.width, spec.value_type, spec.offset),
+      if spec.width == W128 {
+        VectorStore128(spec.offset)
+      } else {
+        ScalarStore(spec.width, spec.value_type, spec.offset)
+      },
       [@vcode.Input::any(address), @vcode.Input::any(operands[2])],
       [],
       site.metadata(trap?=spec.trap),
@@ -625,6 +605,19 @@ fn lower_direct_operation(
               }
           }
         None => None
+      }
+    IntAddUnsignedI32 => Some(IntAddUnsignedI32)
+    IntCompareSelect(comparison) =>
+      match
+        (
+          optional_gpr_width(operand_types.get(0)),
+          optional_gpr_width(result_types.get(0)),
+        ) {
+        (Some(input), Some(output)) =>
+          Some(
+            CompareSelect(input, output, @vcode.select_condition(comparison)),
+          )
+        _ => None
       }
     IntCompare(comparison) => {
       let operand_type = operand_types.get(0)

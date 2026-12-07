@@ -397,17 +397,6 @@ fn scalar_memory_scale(width : @native.AccessWidth) -> UInt64? {
 }
 
 ///|
-fn scalar_memory_size_bits(width : @native.AccessWidth) -> UInt32? {
-  match width {
-    W8 => Some(0U)
-    W16 => Some(1U)
-    W32 => Some(2U)
-    W64 => Some(3U)
-    W128 => None
-  }
-}
-
-///|
 fn encode_scalar_uxtw_address(
   immediate_base : UInt32,
   width : @native.AccessWidth,
@@ -416,11 +405,7 @@ fn encode_scalar_uxtw_address(
   address : @vcode.PhysicalReg,
   index : @vcode.PhysicalReg,
 ) -> UInt32 raise AArch64EmitError {
-  guard scalar_memory_size_bits(width) is Some(size_bits) else {
-    raise InvalidScalarMemoryAccess
-  }
-  let natural_shift = size_bits.reinterpret_as_int()
-  if shift != 0 && shift != natural_shift {
+  if !valid_scalar_register_shift(width, shift) {
     raise InvalidScalarMemoryAccess
   }
   // Convert the unsigned-immediate encoding prefix to the register-offset
@@ -429,7 +414,7 @@ fn encode_scalar_uxtw_address(
   (1U << 21) |
   (reg_bits(index) << 16) |
   (0b010U << 13) |
-  (if shift == natural_shift && shift != 0 { 1U << 12 } else { 0U }) |
+  (if shift != 0 { 1U << 12 } else { 0U }) |
   (0b10U << 10) |
   (reg_bits(address) << 5) |
   reg_bits(value)
@@ -1002,6 +987,20 @@ fn encode_low_bits_shift_left(
 }
 
 ///|
+fn encode_add_uxtw(
+  base : @vcode.PhysicalReg,
+  index : @vcode.PhysicalReg,
+  result : @vcode.PhysicalReg,
+  shift : Int32,
+) -> UInt32 {
+  0x8B204000U |
+  (reg_bits(index) << 16) |
+  (shift.reinterpret_as_uint() << 10) |
+  (reg_bits(base) << 5) |
+  reg_bits(result)
+}
+
+///|
 fn encode_add_shifted_left(
   width : GprWidth,
   amount : Int32,
@@ -1142,8 +1141,13 @@ fn emit_vector_constant(
   low : UInt64,
   high : UInt64,
 ) -> Unit {
-  buffer.emit_word(0x6F00E400U | reg_bits(destination))
   let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  if low == high && low != 0UL {
+    emit_constant(buffer, W64, scratch, low)
+    emit_vector_splat(buffer, I64x2, scratch, destination)
+    return
+  }
+  buffer.emit_word(0x6F00E400U | reg_bits(destination))
   if low != 0UL {
     emit_constant(buffer, W64, scratch, low)
     buffer.emit_word(
@@ -1296,6 +1300,25 @@ fn emit_vector_shuffle(
   second : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit {
+  // EXT takes a contiguous 16-byte window from the concatenated inputs.
+  let start = mask[0]
+  let contiguous = for i in 1..<16 {
+    if mask[i] != start + i {
+      break false
+    }
+  } nobreak {
+    true
+  }
+  if start < 16 && contiguous {
+    buffer.emit_word(
+      0x6E000000U |
+      (reg_bits(second) << 16) |
+      (start.reinterpret_as_uint() << 11) |
+      (reg_bits(first) << 5) |
+      reg_bits(destination),
+    )
+    return
+  }
   let mut first_low = 0UL
   let mut first_high = 0UL
   let mut second_low = 0UL
@@ -3096,6 +3119,18 @@ fn emit_instruction(
       let inverse = condition_code(condition) ^ 1U
       buffer.emit_word(0x9A9F07E0U | (inverse << 12) | reg_bits(reg(1)))
     }
+    CompareSelect(input, output, condition) => {
+      let cmp = if input == W32 { 0x6B00001FU } else { 0xEB00001FU }
+      buffer.emit_word(cmp | (reg_bits(reg(1)) << 16) | (reg_bits(reg(0)) << 5))
+      let csel = if output == W32 { 0x1A800000U } else { 0x9A800000U }
+      buffer.emit_word(
+        csel |
+        (reg_bits(reg(3)) << 16) |
+        (condition_code(condition) << 12) |
+        (reg_bits(reg(2)) << 5) |
+        reg_bits(reg(4)),
+      )
+    }
     CompareSet(width, condition) => {
       let compare_base = if width == W32 { 0x6B00001FU } else { 0xEB00001FU }
       buffer.emit_word(
@@ -3186,14 +3221,10 @@ fn emit_instruction(
       buffer.emit_word(
         encode_int_binary_immediate(W64, Add, bits, reg(1), reg(0)),
       )
+    IntAddUnsignedI32 =>
+      buffer.emit_word(encode_add_uxtw(reg(0), reg(1), reg(2), 0))
     AddAddressUxtw(shift) =>
-      buffer.emit_word(
-        0x8B204000U |
-        (reg_bits(reg(1)) << 16) |
-        (shift.reinterpret_as_uint() << 10) |
-        (reg_bits(reg(0)) << 5) |
-        reg_bits(reg(2)),
-      )
+      buffer.emit_word(encode_add_uxtw(reg(0), reg(1), reg(2), shift))
     ScalarLoad(width, extension, result_type, offset) => {
       guard scalar_load_base(width, extension, result_type) is Some(base) else {
         raise InvalidScalarMemoryAccess
@@ -3277,6 +3308,32 @@ fn emit_instruction(
       metadata_offset = buffer.position()
       buffer.emit_word(
         encode_scalar_uxtw_address(base, width, shift, reg(2), reg(0), reg(1)),
+      )
+    }
+    VectorLoad128Uxtw(shift) => {
+      metadata_offset = buffer.position()
+      buffer.emit_word(
+        encode_scalar_uxtw_address(
+          0x3DC00000U,
+          W128,
+          shift,
+          reg(2),
+          reg(0),
+          reg(1),
+        ),
+      )
+    }
+    VectorStore128Uxtw(shift) => {
+      metadata_offset = buffer.position()
+      buffer.emit_word(
+        encode_scalar_uxtw_address(
+          0x3D800000U,
+          W128,
+          shift,
+          reg(2),
+          reg(0),
+          reg(1),
+        ),
       )
     }
     VectorLoad128(offset) => {

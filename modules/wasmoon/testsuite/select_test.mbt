@@ -102,3 +102,23 @@ test "select_unreachable" {
     content="true",
   )
 }
+
+///|
+test "signed i32 comparison selects full-width i64 arms" {
+  let source =
+    #|(module
+    #|  (func (export "choose") (param i32 i32 i64 i64) (result i64)
+    #|    (select (local.get 2) (local.get 3)
+    #|      (i32.lt_s (local.get 0) (local.get 1)))))
+  for left in [-1, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "choose", [
+        I32(left),
+        I32(0),
+        I64(0x100000001L),
+        I64(-0x100000002L),
+      ]),
+      content="matched",
+    )
+  }
+}

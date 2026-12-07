@@ -382,7 +382,7 @@ test "native demand selection preserves shared address definitions" {
     content="0",
   )
   inspect(
-    trace.operations.any(operation => operation is IntBinary(Add)),
+    trace.operations.any(operation => operation is IntAddUnsignedI32),
     content="true",
   )
 }
@@ -412,7 +412,7 @@ test "native demand selection keeps shared addresses in their dominator" {
   inspect(
     Array::makei(trace.operations.length(), index => index).any(index => {
       trace.operation_blocks[index] == 0 &&
-      trace.operations[index] is IntBinary(Add)
+      trace.operations[index] is IntAddUnsignedI32
     }),
     content="true",
   )
@@ -846,4 +846,33 @@ test "trap lowering preserves the typed reason independently of its message" {
   builder.trap(NullReference, message="unreachable reference path")
   let trace = trace_lowering(builder.finalize())
   assert_true(trace.terminators is [Trap(NullReference)])
+}
+
+///|
+test "compare select accepts wider arms and retains a shared condition" {
+  for share in [false, true] {
+    let builder = @milkir.FunctionBuilder::FunctionBuilder("compare_select")
+    let left = builder.add_param(I32)
+    let right = builder.add_param(I32)
+    let yes = builder.add_param(I64)
+    let no = builder.add_param(I64)
+    builder.add_result(I64)
+    let condition = builder.icmp_slt(left, right)
+    let selected = builder.select(condition, yes, no)
+    if share {
+      builder.add_result(I32)
+      builder.return_([selected, condition])
+    } else {
+      builder.return_([selected])
+    }
+    let trace = trace_lowering(builder.finalize())
+    assert_eq(
+      trace.operations.any(op => op is IntCompareSelect(SignedLessThan)),
+      !share,
+    )
+    assert_eq(
+      trace.operations.any(op => op is IntCompare(SignedLessThan)),
+      share,
+    )
+  }
 }

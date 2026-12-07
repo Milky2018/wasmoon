@@ -1337,3 +1337,38 @@ test "AArch64 poll prefix pointer uses the signed byte load displacement" {
   )
   debug_inspect(buffer.code, content="[0x60, 0x02, 0x51, 0xf8]")
 }
+
+///|
+test "contiguous vector shuffle uses EXT and a repeated i64 uses DUP" {
+  let buffer = CodeBuffer()
+  let first = @vcode.PhysicalReg::PhysicalReg(1, FpVector)
+  let second = @vcode.PhysicalReg::PhysicalReg(2, FpVector)
+  let dst = @vcode.PhysicalReg::PhysicalReg(3, FpVector)
+  emit_vector_shuffle(
+    buffer,
+    FixedArray::makei(16, i => i + 8),
+    first,
+    second,
+    dst,
+  )
+  emit_vector_constant(buffer, dst, 7UL, 7UL)
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="2340026ef0008052030e084e",
+  )
+}
+
+///|
+test "vector accesses encode byte and 16-byte unsigned index scales" {
+  let q2 = @vcode.PhysicalReg::PhysicalReg(2, FpVector)
+  let x3 = @vcode.PhysicalReg::PhysicalReg(3, Int)
+  let w4 = @vcode.PhysicalReg::PhysicalReg(4, Int)
+  assert_eq(
+    encode_scalar_uxtw_address(0x3DC00000U, W128, 0, q2, x3, w4),
+    0x3CE44862U,
+  )
+  assert_eq(
+    encode_scalar_uxtw_address(0x3D800000U, W128, 4, q2, x3, w4),
+    0x3CA45862U,
+  )
+}

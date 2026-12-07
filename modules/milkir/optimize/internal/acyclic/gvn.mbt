@@ -762,7 +762,7 @@ fn AcyclicOptimizer::process_block(
   self : AcyclicOptimizer,
   block_id : Int32,
   instructions : ArrayView[@milkir.InstId],
-) -> Array[@milkir.Inst] {
+) -> Array[@milkir.Inst]? {
   let last_store_state = match self.block_input_state.get(block_id) {
     Some(state) => state.clone()
     None => {
@@ -773,34 +773,38 @@ fn AcyclicOptimizer::process_block(
       state
     }
   }
-  let rewritten : Array[@milkir.Inst] = []
-  for inst_id in instructions {
+  let mut rewritten : Array[@milkir.Inst]? = None
+  let prefix : Array[@milkir.Inst] = []
+  let mut position = 0
+  for index, inst_id in instructions {
     let inst = self.func.instruction_by_id(inst_id).unwrap()
-    let prefix : Array[@milkir.Inst] = []
     if self.session.rewrite_inst(inst, prefix) {
       self.changed = true
     }
-    for created in prefix {
-      self.process_inst(
-        block_id,
-        rewritten.length(),
-        created,
-        last_store_state,
-        false,
-      )
-      rewritten.push(created)
+    if !prefix.is_empty() {
+      if rewritten is None {
+        rewritten = Some(
+          Array::makei(index, i => {
+            self.func.instruction_by_id(instructions[i]).unwrap()
+          }),
+        )
+      }
+      let output = rewritten.unwrap()
+      for created in prefix {
+        self.process_inst(block_id, position, created, last_store_state, false)
+        output.push(created)
+        position += 1
+      }
+      prefix.clear()
     }
     if self.session.canonicalize_operands(inst) {
       self.changed = true
     }
-    self.process_inst(
-      block_id,
-      rewritten.length(),
-      inst,
-      last_store_state,
-      true,
-    )
-    rewritten.push(inst)
+    self.process_inst(block_id, position, inst, last_store_state, true)
+    if rewritten is Some(output) {
+      output.push(inst)
+    }
+    position += 1
   }
   rewritten
 }
@@ -1017,9 +1021,10 @@ pub fn run_acyclic_optimization_with_budget_and_analysis(
   fn enter(block_id : Int32) -> ((Int32, Int32), Bool) {
     let union_scope = stream.session.begin_scope()
     let value_scope = stream.begin_value_scope()
-    func.blocks[analysis.block_idx[block_id]].set_instructions(
-      stream.process_block(block_id, block_instructions(block_id)),
-    )
+    if stream.process_block(block_id, block_instructions(block_id))
+      is Some(output) {
+      func.blocks[analysis.block_idx[block_id]].set_instructions(output)
+    }
     ((union_scope, value_scope), true)
   }
   if analysis.cfg.is_valid(0) {
