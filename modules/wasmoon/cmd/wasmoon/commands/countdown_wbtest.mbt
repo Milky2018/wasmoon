@@ -98,7 +98,7 @@ test "register countdown across leaf calls preserves visible progress" {
           event = cont.continue_execution()
         }
       } catch {
-        JITTrap(msg) => assert_true(msg.contains("out of bounds memory access"))
+        JITTrap(kind, _) => assert_eq(kind, MemoryOutOfBounds)
         error => fail(error.to_string())
       } noraise {
         _ => fail("expected a trap")
