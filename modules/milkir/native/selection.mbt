@@ -26,6 +26,7 @@ priv enum ScalarSelection {
   ShiftImmediate(@milkir.Value, @lowering.IntBinaryOp, Int32)
   MultiplyAccumulate(@milkir.Value, @milkir.Value, @milkir.Value, Bool)
   AddUnsignedI32(@milkir.Value, @milkir.Value)
+  XorRotated(@milkir.Value, @milkir.Value, Int32)
   AddShifted(@milkir.Value, @milkir.Value, Int32, Bool)
   LowBitsShiftedLeft(@milkir.Value, Int32, Int32)
 }
@@ -49,6 +50,7 @@ priv struct SelectionFacts {
     UInt64,
   ) -> Bool
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool
+  supports_xor_rotate : Bool
   folds_unsigned_index_into_memory : Bool
   uses : Array[Int32]
   consumers : Array[Int32]
@@ -574,6 +576,7 @@ fn selection_tracks_shared_consumers(
 ///|
 fn build_selection_facts(
   function : @milkir.Function,
+  supports_xor_rotate : Bool,
   folds_unsigned_index_into_memory : Bool,
   supports_int_binary_immediate : (
     @lowering.IntBinaryOp,
@@ -672,6 +675,7 @@ fn build_selection_facts(
   {
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_xor_rotate,
     folds_unsigned_index_into_memory,
     uses,
     consumers,
@@ -928,6 +932,15 @@ fn compute_should_defer_instruction(
       }
       composite || selected_by_memory_address(result, facts)
     }
+    Scalar(IntBinary(RotateLeft | RotateRight)) => {
+      let consumer = facts.consumers[result.id]
+      facts.supports_xor_rotate &&
+      consumer >= 0 &&
+      facts.instructions[consumer] is Some(user) &&
+      user.opcode is Scalar(IntBinary(Xor)) &&
+      select_scalar_lowering(user, facts) is Some(XorRotated(other, _, _)) &&
+      other != result
+    }
     Scalar(IntBinary(ShiftLeft | UnsignedShiftRight)) => {
       let composite = match facts.consumers[result.id] {
         consumer_id if consumer_id >= 0 =>
@@ -979,6 +992,28 @@ fn select_multiply_add(
   guard multiply.opcode is Scalar(IntBinary(Mul)) else { return None }
   guard binary_operands(multiply) is Some((first, second)) else { return None }
   Some(MultiplyAccumulate(accumulator, first, second, subtract))
+}
+
+///|
+fn select_xor_rotate(
+  other : @milkir.Value,
+  rotated : @milkir.Value,
+  facts : SelectionFacts,
+) -> ScalarSelection? {
+  guard facts.uses[rotated.id] == 1 &&
+    facts.definitions[rotated.id] is Some(rotate) &&
+    rotate.opcode is Scalar(IntBinary(RotateLeft | RotateRight)) &&
+    binary_operands(rotate) is Some((input, amount)) &&
+    facts.constants[amount.id] is Some(bits) else {
+    return None
+  }
+  let mask = if rotated.ty is I32 { 31UL } else { 63UL }
+  let right = if rotate.opcode is Scalar(IntBinary(RotateLeft)) {
+    0UL - bits
+  } else {
+    bits
+  }
+  Some(XorRotated(other, input, (right & mask).to_int()))
 }
 
 ///|
@@ -1058,6 +1093,16 @@ fn select_scalar_lowering(
     if facts.constants[left.id] is Some(mask) &&
       select_low_bits_shift(right, mask, facts) is Some(selected) {
       return Some(selected)
+    }
+  }
+  if facts.supports_xor_rotate &&
+    instruction.opcode is Scalar(IntBinary(Xor)) &&
+    binary_operands(instruction) is Some((left, right)) {
+    if select_xor_rotate(left, right, facts) is Some(selection) {
+      return Some(selection)
+    }
+    if select_xor_rotate(right, left, facts) is Some(selection) {
+      return Some(selection)
     }
   }
   if instruction.opcode is Scalar(IntBinary(Sub)) &&

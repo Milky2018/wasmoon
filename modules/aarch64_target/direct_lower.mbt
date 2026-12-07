@@ -80,14 +80,19 @@ fn lower_direct_operation(
       site.metadata(),
     )
   }
-  if operation is (IntAddShiftedLeft(amount) | IntAddShiftedRight(amount)) {
+  if operation
+    is (IntXorRotateRight(amount)
+    | IntAddShiftedLeft(amount)
+    | IntAddShiftedRight(amount)) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
     return append_unconstrained_body(
       builder,
       block,
-      if operation is IntAddShiftedRight(_) {
+      if operation is IntXorRotateRight(_) {
+        IntXorRotateRight(width, amount)
+      } else if operation is IntAddShiftedRight(_) {
         IntAddShiftedRight(width, amount)
       } else {
         IntAddShiftedLeft(width, amount)
@@ -1193,6 +1198,7 @@ pub fn DirectLoweringSession::sink(
       self.terminate(block, terminator, metadata)
     },
     fn() { self.state.finish_construction(error => BuildFailure(cause=error)) },
+    supports_xor_rotate=true,
     folds_unsigned_index_into_memory=true,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

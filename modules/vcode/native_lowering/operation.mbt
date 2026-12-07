@@ -473,6 +473,7 @@ pub(all) enum Operation {
   IntMultiplyAdd
   IntMultiplySubtract
   IntAddUnsignedI32
+  IntXorRotateRight(Int32)
   IntAddShiftedLeft(Int32)
   IntAddShiftedRight(Int32)
   /// Keep the low field bits, then shift left; other result bits are zero.
@@ -563,6 +564,7 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntMultiplyAdd
     | IntMultiplySubtract
     | IntAddUnsignedI32
+    | IntXorRotateRight(_)
     | IntAddShiftedLeft(_)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)
@@ -1402,19 +1404,23 @@ pub fn verify_operation_contract(
     }
     IntAddUnsignedI32 =>
       require_shape(operands, results, [I64, I32], [I64], "i64.add_u32")
-    IntAddShiftedLeft(amount) | IntAddShiftedRight(amount) => {
+    IntXorRotateRight(amount)
+    | IntAddShiftedLeft(amount)
+    | IntAddShiftedRight(amount) => {
       if operands.length() != 2 ||
         results.length() != 1 ||
         !is_integer_type(operands[0]) ||
         operands[0] != operands[1] ||
         operands[0] != results[0] {
         return operation_error(
-          "shifted integer add expects two matching i32 or i64 operands",
+          "shifted integer operation expects two matching i32 or i64 operands",
         )
       }
       let width = value_type_bits(operands[0])
       if amount < 0 || amount >= width {
-        return operation_error("shifted integer add amount is out of range")
+        return operation_error(
+          "shifted integer operation amount is out of range",
+        )
       }
       None
     }
@@ -1783,6 +1789,7 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntMultiplyAdd
     | IntMultiplySubtract
     | IntAddUnsignedI32
+    | IntXorRotateRight(_)
     | IntAddShiftedLeft(_)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)

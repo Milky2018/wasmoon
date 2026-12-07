@@ -10,6 +10,7 @@ priv struct LoweringTrace {
 fn trace_lowering(
   function : @milkir.Function,
   folds_unsigned_index_into_memory~ : Bool = false,
+  supports_xor_rotate~ : Bool = false,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
@@ -47,6 +48,7 @@ fn trace_lowering(
     fn() { () },
     supports_int_binary_immediate=fn(_, _, _) { binary_immediates },
     folds_unsigned_index_into_memory~,
+    supports_xor_rotate~,
     supports_int_compare_immediate=fn(_, bits) {
       compare_immediates && bits == 42UL
     },
@@ -922,4 +924,49 @@ test "an indexed load and a return can share the same widened value" {
   )
   assert_true(trace.operations.any(op => op is LoadIndexed(_, 0)))
   assert_true(trace.operations.any(op => op is Convert(I64ExtendI32(Unsigned))))
+}
+
+///|
+test "XOR consumes only its selected single-use constant rotation" {
+  for ty in [@milkir.Type::I32, I64] {
+    let b = @milkir.FunctionBuilder::FunctionBuilder("xor_rotate")
+    let x = b.add_param(ty)
+    let y = b.add_param(ty)
+    let amount = if ty is I32 { b.iconst_i32(33) } else { b.iconst_i64(65L) }
+    let left = b.rotl(x, amount)
+    let right = b.rotr(y, amount)
+    let both = b.bxor(left, right)
+    let shared = b.rotl(x, amount)
+    let other = b.bxor(shared, y)
+    let dynamic = b.bxor(b.rotr(x, y), y)
+    let commuted = b.bxor(b.rotl(x, amount), y)
+    for _ in 0..<5 {
+      b.add_result(ty)
+    }
+    b.return_([both, other, shared, dynamic, commuted])
+    let function = b.finalize()
+    function.verify_core()
+    let enabled = trace_lowering(function, supports_xor_rotate=true)
+    let left_amount = if ty is I32 { 31 } else { 63 }
+    assert_eq(
+      enabled.operations.filter(op => op is IntXorRotateRight(1)).length(),
+      1,
+    )
+    assert_eq(
+      enabled.operations
+      .filter(op => op is IntXorRotateRight(n) && n == left_amount)
+      .length(),
+      1,
+    )
+    assert_eq(
+      enabled.operations
+      .filter(op => op is IntShiftImmediate(RotateLeft, 1))
+      .length(),
+      2,
+    )
+    assert_eq(enabled.operations.filter(op => op is IntBinary(Xor)).length(), 2)
+    assert_false(
+      trace_lowering(function).operations.any(op => op is IntXorRotateRight(_)),
+    )
+  }
 }

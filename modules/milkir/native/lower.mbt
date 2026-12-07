@@ -1298,6 +1298,19 @@ fn lower_scalar_instruction(
       assign_instruction_results(values, instruction, results)
       return
     }
+    Some(XorRotated(other, input, amount)) => {
+      let results = builder.emit_with_metadata(
+        IntXorRotateRight(amount),
+        [
+          demand_value(builder, values, value_types, facts, other),
+          demand_value(builder, values, value_types, facts, input),
+        ],
+        instruction.results.map(result => lower_type(result.ty)),
+        instruction_metadata(instruction, []),
+      )
+      assign_instruction_results(values, instruction, results)
+      return
+    }
     Some(AddShifted(accumulator, input, amount, right)) => {
       let lowered_results = builder.emit_with_metadata(
         if right {
@@ -1436,7 +1449,14 @@ fn lower_instruction(
   if instruction.opcode
     is (Scalar(
       IntConst(_)
-      | IntBinary(Add | Mul | ShiftLeft | UnsignedShiftRight)
+      | IntBinary(
+        Add
+        | Mul
+        | ShiftLeft
+        | UnsignedShiftRight
+        | RotateLeft
+        | RotateRight,
+      )
       | IntCompare(_)
       | Convert(UnsignedExtend | Bitcast),
     )
@@ -1768,6 +1788,7 @@ fn lower_verified_construction(
   let cfg = @milkir.CFG::build(function)
   let facts = build_selection_facts(
     function,
+    sink.supports_xor_rotate(),
     sink.folds_unsigned_index_into_memory(),
     fn(operation, ty, bits) {
       sink.supports_int_binary_immediate(operation, ty, bits)
