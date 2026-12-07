@@ -1,10 +1,10 @@
 # Native Compile Progress API
 
-Wasmoon now exposes compile progress events during JIT compilation:
-
-- Package: `Milky2018/wasmoon/cmd/wasmoon`
-- API:
-  - `compile_module(module_bytes, opt_level?, enable_dwarf?, on_progress?) -> Artifact?`
+The `Milky2018/wasmoon/cmd/wasmoon/commands` package compiles a Wasm binary with
+`compile_module(module_bytes, opt_level?, on_progress?, enable_cancellation?, nan_canonicalization?, formbt?) -> Artifact raise JITCompileError`.
+The caller can catch parse, validation, target, manifest, optimization and lowering errors directly.
+Optimization and lowering errors include the function index. A failed compilation emits one
+`failed` event with the diagnostic before raising the error.
 
 ## Progress callback
 

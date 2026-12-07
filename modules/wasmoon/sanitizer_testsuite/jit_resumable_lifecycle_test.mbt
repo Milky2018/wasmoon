@@ -6,17 +6,13 @@ fn build_resumable_lifecycle_context(
   valid_func_type_indices~ : Bool = true,
   cooperative~ : Bool = false,
 ) -> @wast.JITModuleContext raise {
-  guard @commands.compile_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-      enable_cancellation=cooperative,
-    )
-    is Some((artifact, debug_db)) else {
-    fail("JIT compile returned unsupported")
-  }
+  let (artifact, debug_db) = @commands.compile_module_to_jit(
+    mod_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+    enable_cancellation=cooperative,
+  )
   let jm = @jit.JITModule::load_artifact(
     @commands.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),

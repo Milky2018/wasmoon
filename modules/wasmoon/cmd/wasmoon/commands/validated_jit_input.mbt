@@ -28,19 +28,17 @@ pub fn ValidatedJITInput::validated_module(
 pub fn ValidatedJITInput::compile(
   self : ValidatedJITInput,
   opt_level~ : Int32 = 2,
-  enable_dwarf~ : Bool = false,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
-) -> @artifact.Artifact? {
+) -> @artifact.Artifact raise JITCompileError {
   compile_validated_binary_to_jit(
     self.validated.snapshot(),
     self.bytes,
     self.instruction_sources,
     @perf.tick_now(),
     opt_level~,
-    enable_dwarf~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,

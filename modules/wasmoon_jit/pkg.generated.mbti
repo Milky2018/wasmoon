@@ -525,6 +525,16 @@ pub fn NativeUncaughtException::reference(Self) -> Int64?
 pub fn NativeUncaughtException::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for NativeUncaughtException
 
+pub(all) enum PollLayoutField {
+  Execution
+  Controls
+  Callback
+  Budget
+  FrameHead
+  PollBudget
+}
+pub fn PollLayoutField::offset(Self) -> Int32
+
 type PreparedGCEnvironment
 
 #derive(Eq, @debug.Debug)

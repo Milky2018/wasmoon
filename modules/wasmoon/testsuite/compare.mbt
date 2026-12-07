@@ -442,22 +442,13 @@ fn run_jit_with_opt_level(
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    let mut compile_error : String? = None
-    guard @commands.compile_module_to_jit(
-        mod_,
-        debug=false,
-        dump_on_trap=false,
-        opt_level,
-        false,
-        on_progress=fn(event) {
-          if event.stage is Failed {
-            compile_error = event.message
-          }
-          None
-        },
-      )
-      is Some((artifact, debug_db)) else {
-      return Err(compile_error.unwrap_or("JIT compile returned unsupported"))
+    let (artifact, debug_db) = @commands.compile_module_to_jit(
+      mod_,
+      debug=false,
+      dump_on_trap=false,
+      opt_level~,
+    ) catch {
+      err => return Err("\{err}")
     }
     let func_signatures = @wast.build_func_signatures(mod_)
     let external_imports = @wast.build_external_imports_for_jit(

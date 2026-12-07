@@ -240,16 +240,16 @@ test "instrumented loop translations preserve dominance" {
     )
     @wasm_milkir.verify_function(ir)
     for level in [0, 2] {
-      let compiled = @commands.compile_module_to_jit(
+      let _ = @commands.compile_module_to_jit(
         module_,
         debug=false,
         dump_on_trap=false,
-        level,
-        false,
+        opt_level=level,
         enable_cancellation=true,
         stack_switching=true,
-      )
-      assert_true(compiled is Some(_), msg="loop mask \{mask}, O\{level}")
+      ) catch {
+        err => fail("loop mask \{mask}, O\{level}: \{err}")
+      }
     }
   }
 }

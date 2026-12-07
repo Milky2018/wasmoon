@@ -1,7 +1,4 @@
 ///|
-extern "c" fn poll_layout_field(index : Int32) -> Int32 = "wasmoon_jit_poll_layout_field"
-
-///|
 pub fn wasm_frontend_embedding_environment(
   runtime_symbol_prefix~ : String = "wasmoon",
   hidden_context_type~ : @milkir.Type? = Some(Ptr),
@@ -34,10 +31,10 @@ pub fn wasm_frontend_embedding_environment(
       current_length_offset: memory.current_length_offset,
     }),
     safepoint_poll_layout=Some({
-      execution_offset: poll_layout_field(0),
-      controls_offset: poll_layout_field(1),
-      callback_offset: poll_layout_field(2),
-      budget_offset: poll_layout_field(3),
+      execution_offset: @wasmoon_jit.PollLayoutField::Execution.offset(),
+      controls_offset: @wasmoon_jit.PollLayoutField::Controls.offset(),
+      callback_offset: @wasmoon_jit.PollLayoutField::Callback.offset(),
+      budget_offset: @wasmoon_jit.PollLayoutField::Budget.offset(),
     }),
     cancellation_safepoints~,
   )

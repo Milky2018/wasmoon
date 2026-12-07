@@ -104,9 +104,8 @@ test "explore matches production artifacts with compact context and imported fun
           mod_,
           debug=false,
           dump_on_trap=false,
-          level,
-          false,
-        ).unwrap().0.functions
+          opt_level=level,
+        ).0.functions
       } else {
         // Cross-compile through the production artifact entry on the other target.
         let shape = @wasmoon_jit.context_shape(mod_)
