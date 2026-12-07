@@ -10,3 +10,5 @@ Notes:
 - The upstream repository root `LICENSE` delegates per-directory licensing; the
   upstream `test/` directory is licensed under Apache-2.0.
 - The Apache-2.0 license text is copied to `tests/upstream/core-spec/LICENSE`.
+- When refreshing SIMD tests, copy the upstream `simd/*.wast` files and omit
+  `simd/meta/`. Wasmoon runs the checked-in WAST files directly.
