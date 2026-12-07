@@ -3,8 +3,7 @@
 Complete snapshot of `tests/misc_testsuite` at Wasmtime 49.0.1 commit
 [`46c23a87dac1465986a8ad53ba6a7ae49372857b`](https://github.com/bytecodealliance/wasmtime/tree/46c23a87dac1465986a8ad53ba6a7ae49372857b/tests/misc_testsuite),
 the same revision as the local P1 corpus. All 382 WAST scripts and four WAT
-auxiliary inputs are retained byte-for-byte. Nine license/host-reference files
-bring the hashed inventory to 395 files. The four WAT inputs are retained but
+auxiliary inputs are retained byte-for-byte. The inventory also includes the upstream license. The four WAT inputs are retained but
 are not standalone WAST trials, matching upstream test discovery.
 
 ## Running
@@ -130,8 +129,7 @@ and uploads reports even when tests fail. Neither workflow masks failures.
 
 ## Updating
 
-Copy the entire upstream directory and the nine reference/license files listed
-in `SNAPSHOT.json` from one exact commit. Refresh the complete file inventory and
+Copy `tests/misc_testsuite/` and the upstream license from one exact commit. Refresh the complete file inventory and
 SHA-256 hashes, re-audit `;;!` options and `HOST_CONTRACTS.json`, then run the
 snapshot tests and both execution lanes. Keep old observations explicitly
 historical. Do not modify tests or hashes to make an assertion pass.

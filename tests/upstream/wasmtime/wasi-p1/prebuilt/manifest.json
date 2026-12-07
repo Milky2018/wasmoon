@@ -1,13 +1,5 @@
 {
-  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
-  "inputs": {
-    "SNAPSHOT.json": "823d1e684faac171f07d8cbee4faadb564c70e0a1d0965fa91b6dbbf4e10f60a",
-    "Cargo.toml": "e8e7532920aff51d1e09c08bcf9707b7dcd44843f2ad8007ee30d354a16d8d0e",
-    "Cargo.lock": "d6e98b95f2f7e9e14b3fef01709142d2ba24cf043c2e63c3c3b751decffa8301",
-    "lib.rs": "4b50cc57e4b58d54a20c16aa7dfc49bcb4be33f2dcc4c401d802cfa008356196",
-    "explicit-rights.patch": "ac8b99d051775cf3d5b2d3f80a2960e6d029b25596d7c211955a0c834b59c329",
-    "implemented-capabilities.patch": "badbbc639a9562c092e148d11bfed490e02936255c3e14bd323f6c1ad6cc4f75"
-  },
+  "upstream_commit": "46c23a87dac1465986a8ad53ba6a7ae49372857b",
   "profiles": {
     "upstream": {
       "p1_big_random_buf": "79d3d431f993f8edc9662cbf80b154273cd33b0a82866429e7b7c796c327cf96",

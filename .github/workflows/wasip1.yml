@@ -10,7 +10,7 @@ on:
         default: '*'
         type: string
       profile:
-        description: Source profile (adapted results are reported separately)
+        description: Prebuilt guest profile (adapted results are reported separately)
         default: upstream
         type: choice
         options: [upstream, explicit-rights]

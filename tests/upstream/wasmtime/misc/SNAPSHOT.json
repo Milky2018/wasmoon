@@ -7,34 +7,6 @@
       "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
     },
     {
-      "path": "crates/test-util/src/wasmtime_wast.rs",
-      "sha256": "5d65b25d1487d2cc2126b7b6fbeb13e119765a8dd500ac45e7a3cf8f97162c82"
-    },
-    {
-      "path": "crates/test-util/src/wast.rs",
-      "sha256": "ad9adb0d0774e57e61388a49c165d4f0760528f71cabf2e106ea050d743e8345"
-    },
-    {
-      "path": "crates/wast/src/component.rs",
-      "sha256": "71f75524180a247c220c712123ed44bcfdbffd5c4d59e299c822d64c2a529572"
-    },
-    {
-      "path": "crates/wast/src/core.rs",
-      "sha256": "03872d348cde1d0103ac49a36fcc28b96721b2ccbb3da32f6443b21fdfe72f1a"
-    },
-    {
-      "path": "crates/wast/src/lib.rs",
-      "sha256": "2df40d07d22b141eaaabc60f83c30fe1fd5650bf3c888b39ca8052e7d856742f"
-    },
-    {
-      "path": "crates/wast/src/spectest.rs",
-      "sha256": "01c68fcff1c0756e801e55b94b7416f2d2ec0cf5344c92a6b0c2e8757ddebdd7"
-    },
-    {
-      "path": "crates/wast/src/wast.rs",
-      "sha256": "247fe867811a928bed99f7316cd7f3cba623a814ddbc7c4d2e93c5bc5dca3cea"
-    },
-    {
       "path": "tests/misc_testsuite/aarch64-extr.wast",
       "sha256": "87209e151bb32191e43b4aa46c3dccee9439eb1e6ed7fab7bf346ee7fc2d42ff"
     },
@@ -1577,10 +1549,6 @@
     {
       "path": "tests/misc_testsuite/winch/v128_load_lane_invalid_address.wast",
       "sha256": "153ad2033f5c332f0a42b4d61463c156103eba0e3eb063c076f6f3073c9cc283"
-    },
-    {
-      "path": "tests/wast.rs",
-      "sha256": "4b7725f821a36297af486283e751f75a69b86ff454c1523fcb1eba44c7a28edf"
     }
   ],
   "release": "v49.0.1"

@@ -1,5 +1,6 @@
 ----
 import {
+  "Lxxbv/glob@0.2.6",
   "moonbitlang/core/argparse",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
@@ -30,47 +31,20 @@ async fn hash(path : String) -> String {
 ///|
 #derive(FromJson)
 struct Prebuilt {
-  rustc : String
-  inputs : Map[String, String]
+  upstream_commit : String
   profiles : Map[String, Map[String, String]]
 }
 
 ///|
-async fn inventory() -> (String, Array[String], Prebuilt) {
-  ignore(
-    @process.run(
-      "moonx",
-      ["scripts/check_wasmtime_snapshot.mbtx", "--root", corpus],
-      stdout=Collect,
-      accepted_exit_code=code => code == 0,
-    ),
-  )
-  guard @json.parse(@fs.read_text(corpus + "/SNAPSHOT.json"))
-    is { "files": Array(files), "commit": String(rev), .. } else {
-    fail("invalid P1 snapshot")
-  }
-  let names = []
-  for f in files {
-    if f is { "path": String(path), .. } &&
-      path.strip_prefix("crates/test-programs/src/bin/") is Some(file) &&
-      file.has_prefix("p1_") &&
-      file.strip_suffix(".rs") is Some(name) {
-      names.push(name.to_owned())
-    }
-  }
+async fn inventory() -> (Array[String], Prebuilt) {
   let root = corpus + "/prebuilt"
   let manifest : Prebuilt = @json.from_json(
     @json.parse(@fs.read_text(root + "/manifest.json")),
   )
-  for
-    file in [
-      "SNAPSHOT.json", "Cargo.toml", "Cargo.lock", "lib.rs", "explicit-rights.patch",
-      "implemented-capabilities.patch",
-    ] {
-    guard manifest.inputs.get(file) == Some(hash(corpus + "/" + file)) else {
-      fail("prebuilt P1 guests are stale: " + file)
-    }
+  guard manifest.profiles.get("upstream") is Some(upstream) && !upstream.is_empty() else {
+    fail("missing upstream P1 guests")
   }
+  let names = upstream.keys().collect()
   let objects = Set([])
   for profile in ["upstream", "explicit-rights", "capabilities"] {
     guard manifest.profiles.get(profile) is Some(guests) &&
@@ -99,7 +73,7 @@ async fn inventory() -> (String, Array[String], Prebuilt) {
   }
   guard objects.is_empty() else { fail("missing prebuilt P1 binaries") }
   names.sort_by(String::lexical_compare)
-  (rev, names, manifest)
+  (names, manifest)
 }
 
 ///|
@@ -319,9 +293,9 @@ async fn main {
       ]),
     ],
   ).parse()
-  let (rev, all, manifest) = inventory()
+  let (all, manifest) = inventory()
   if args.flags.get("check") == Some(true) {
-    println("Verified \{all.length()} P1 programs at \{rev}")
+    println("Verified \{all.length()} P1 programs at \{manifest.upstream_commit}")
     return
   }
   let profile = args.values["profile"][0]
@@ -333,18 +307,10 @@ async fn main {
     fail("invalid mode")
   }
   let filter = args.values["filter"][0]
-  let base = corpus + "/upstream/crates/test-programs/src/bin/"
-  let selected = @process.run(
-      "git",
-      ["ls-files", "-z", "--", base + filter + ".rs"],
-      stdout=Collect,
-      accepted_exit_code=code => code == 0,
-    )
-    .stdout_text()
-    .split("\u0000")
-    .map(s => s.to_owned())
-    .collect()
-  let names = all.filter(s => selected.contains(base + s + ".rs"))
+  let names = match @glob.filter(filter, all) {
+    Ok(names) => names
+    Err(_) => fail("invalid guest name pattern: " + filter)
+  }
   guard !names.is_empty() else { fail("filter matched no P1 guests") }
   if args.flags.get("list") == Some(true) {
     for name in names {
@@ -389,8 +355,7 @@ async fn main {
   let guests = manifest.profiles[profile]
   let report : Map[String, Json] = {
     "profile": Json(profile),
-    "upstream_commit": Json(rev),
-    "snapshot_sha256": Json(hash(corpus + "/SNAPSHOT.json")),
+    "upstream_commit": Json(manifest.upstream_commit),
     "engine": Json(binary),
     "engine_sha256": Json(hash(binary)),
     "engine_version": Json(
@@ -401,8 +366,6 @@ async fn main {
       .trim()
       .to_owned(),
     ),
-    "rustc": Json(manifest.rustc),
-    "cargo_lock_sha256": Json(manifest.inputs["Cargo.lock"]),
     "prebuilt_manifest_sha256": Json(hash(corpus + "/prebuilt/manifest.json")),
     "guest_environment": Json(guest_env()),
     "filter": Json(filter),

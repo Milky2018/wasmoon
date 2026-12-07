@@ -1,11 +1,7 @@
 # Wasmtime WASIp1 guest programs
 
-This snapshot imports all 58 `p1_*.rs` guest programs from Wasmtime 49.0.1 commit
-[`46c23a87dac1465986a8ad53ba6a7ae49372857b`](https://github.com/bytecodealliance/wasmtime/tree/46c23a87dac1465986a8ad53ba6a7ae49372857b/crates/test-programs/src/bin).
-The guest sources and `preview1.rs` support module are unchanged. The small
-local Cargo manifest builds just these programs, with the upstream snapshot's
-`wasip1` and `libc` versions pinned in `Cargo.lock`. Other Wasmtime dependencies
-and the Wasmtime runtime itself are not required.
+The corpus contains precompiled Wasm binaries for 58 WASI Preview 1 guest
+programs from [Wasmtime 49.0.1](https://github.com/bytecodealliance/wasmtime/tree/46c23a87dac1465986a8ad53ba6a7ae49372857b/crates/test-programs/src/bin).
 
 ## Run
 
@@ -29,19 +25,16 @@ moonx scripts/run_wasmtime_p1.mbtx --profile explicit-rights
 ```
 
 Each profile selects its binaries from `prebuilt/manifest.json`. All platforms
-and both engines use the same Wasm bytes. The runner verifies the upstream
-snapshot, the local build inputs, and every prebuilt binary by SHA-256.
+and both engines use the same Wasm bytes. The runner checks that each profile lists the same guests and verifies
+every binary by SHA-256.
 Identical modules across profiles share one file. Host-specific environment,
 preopens and terminal fixtures are set up separately for each execution.
 
 Results go to a temporary directory or the new or empty directory specified by
-`--output`. Reports include the selected profile, upstream revision, build-time
-Rust version, engine version, and hashes of the manifest, lockfile and guest.
+`--output`. Reports include the selected profile, upstream revision, engine version,
+and hashes of the manifest, engine and guest.
 
 ## Host contracts and verdicts
-
-The upstream host references are retained under `upstream/crates/wasi/tests/all`
-and `upstream/crates/test-programs/artifacts/src/lib.rs`.
 
 - Every program gets a fresh read-write scratch directory preopened as `.` and
   receives `.` as its first argument. Scratch contents are removed after each
@@ -101,13 +94,12 @@ failure and remains red in the report.
 After the P1 fixes, the unchanged profile has 13 passes, 42 failures and four
 unsupported scenarios per engine. Both stdio polling variants now pass.
 
-The separate `explicit-rights` profile requests missing operation rights in a
-temporary source copy and adapts three access-denial assertions in
+The separate `explicit-rights` profile requests missing operation rights and adapts three access-denial assertions in
 `p1_file_write` and `p1_path_open_read_write` to require exactly `NOTCAPABLE`.
 It also checks that denied I/O leaves file contents, size, cursor and guest read
 buffers unchanged. The three read-only guests likewise require exactly
 `NOTCAPABLE` instead of upstream's `PERM`, retaining their content checks and
-adding host-side source/destination checks. The original snapshot is untouched. See the
+adding host-side source/destination checks. See the
 [rights decision](../../../../docs/wasip1-rights.md) for the complete adaptation policy.
 
 With read-only preopens integrated, on macOS ARM64 this profile has 58 passes,
@@ -124,50 +116,24 @@ behavior. Independent ABI probes and a retained native AddressSanitizer test
 cover the fixes. Linux results must be verified by the platform workflow;
 macOS results are not evidence of Linux execution.
 
-The regular CI checks the snapshot, prebuilt guests and native ASan tests, and
+The regular CI checks the prebuilt guests and native ASan tests, and
 runs the unchanged EOF/pending-stdin polling guests and the full capabilities
 profile in both engines on Linux, macOS, Windows Clang and Windows MSVC. The separate
 `Upstream WASIp1 programs` workflow is manually dispatched and runs both host
 platforms, uploading logs even when tests fail. The original profile retains its compatibility failures; the adapted profile
 is a strict regression gate. Neither uses an expected-failure mask.
 
-## Updating the snapshot
-
-Select an exact upstream commit. Copy every `crates/test-programs/src/bin/p1_*.rs`,
-`crates/test-programs/src/preview1.rs`, the three host reference files listed in
-`SNAPSHOT.json`, and `LICENSE` without modifying them. Refresh their SHA-256
-entries and the Cargo binary inventory. Re-audit host fixtures and exclusions,
-pin dependencies against the upstream Cargo lock, regenerate the local lock,
-then regenerate the prebuilt profiles. From the repository root on macOS or
-Linux, with rustup available, run the following commands. The output directory
-must be new.
-
-```sh
-rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
-moonx tests/upstream/wasmtime/wasi-p1/rebuild.mbtx --output /tmp/p1-prebuilt
-```
-
-Compare the output with `tests/upstream/wasmtime/wasi-p1/prebuilt/`. When
-updating the snapshot, replace that directory with the regenerated output and
-review the manifest along with the source changes. Run the snapshot check and
-guest scenarios before committing. Refresh the accompanying notices when
-updating the compiler or guest dependencies.
-
-License: [Apache-2.0 WITH LLVM-exception](upstream/LICENSE).
+License: [Apache-2.0 WITH LLVM-exception](licenses/Wasmtime-LICENSE).
 
 ## Implemented-capability profile
 
-The capabilities build applies the rights patch and then
-`implemented-capabilities.patch` to a disposable copy. This profile is the CI
-acceptance gate for Wasmoon. The original snapshot and `explicit-rights` profile
-remain reproducible and unchanged.
-
+The `capabilities` profile extends `explicit-rights` and runs in CI.
 Only two Wasmtime-specific unsupported-operation assertions change:
 
 - `p1_file_allocate`: allocation succeeds and extends the file to 100 bytes.
 - `p1_path_filestat`: synchronous open succeeds, reports SYNC, and closes normally.
 
-The prebuilt manifest records the patch and guest hashes. A failure of the original unsupported-operation assertions
+The prebuilt manifest records each guest binary’s SHA-256. A failure of the original unsupported-operation assertions
 is an intentional behavior difference, not a pass of the original programs.
 Native and JIT/interpreter tests additionally exercise data preservation, offsets,
 append behavior, synchronization, overflow, and capability rights.
