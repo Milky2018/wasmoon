@@ -227,6 +227,21 @@ test "native demand selection folds canonical addresses at the load" {
 }
 
 ///|
+test "indexed load folds a displacement after widening the wasm index" {
+  let b = @milkir.FunctionBuilder("displaced_index")
+  let base = b.add_param(Ptr)
+  let index = b.add_param(I32)
+  b.add_result(I32)
+  let offset = b.iadd(b.uextend(I64, index), b.iconst_i64(12L))
+  b.return_([b.load_ptr(I32, base, offset)])
+  let trace = trace_lowering(b.finalize())
+  assert_true(
+    trace.operations.any(op => op is LoadIndexed({ offset: 12UL, .. }, 0)),
+  )
+  assert_false(trace.operations.any(op => op is IntBinary(Add)))
+}
+
+///|
 test "native demand selection shares zero-cost pointer bitcasts" {
   let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_base_bits")
   let base = builder.add_param(Ptr)

@@ -248,8 +248,8 @@ fn select_memory_address(
 ) -> MemoryAddressMatch? {
   guard facts.constants[offset.id] is Some(static_offset) else {
     guard pointer_source(facts, base) is Some(pointer) &&
-      select_pointer_index(facts, offset, width)
-      is Some((index, shift, consumed)) else {
+      select_index_and_offset(facts, offset, width)
+      is Some((index, shift, displacement, consumed)) else {
       return None
     }
     if base != pointer {
@@ -261,7 +261,12 @@ fn select_memory_address(
       return None
     }
     return Some({
-      selection: { base: pointer, index: Some(index), shift, offset: 0UL, },
+      selection: {
+        base: pointer,
+        index: Some(index),
+        shift,
+        offset: displacement,
+      },
       consumed,
     })
   }

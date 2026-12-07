@@ -586,6 +586,50 @@ fn FuncEnvironment::record_bounds_check(
 }
 
 ///|
+fn FuncEnvironment::guarded_memory_operands(
+  self : FuncEnvironment,
+  builder : FunctionBuilder,
+  vmctx : Value,
+  memidx : Int32,
+  wasm_addr : Value,
+  offset : Int64,
+) -> (Value, Value) {
+  let base = @wasm_milkir.load_mem_base(
+    builder,
+    vmctx,
+    memidx,
+    self.memory_base_stability(memidx),
+  )
+  let index = builder.uextend(I64, wasm_addr)
+  let byte_offset = if offset == 0L {
+    index
+  } else {
+    builder.iadd(index, builder.iconst(I64, offset))
+  }
+  (base, byte_offset)
+}
+
+///|
+fn FuncEnvironment::scalar_memory_operands(
+  self : FuncEnvironment,
+  builder : FunctionBuilder,
+  vmctx : Value,
+  memidx : Int32,
+  wasm_addr : Value,
+  offset : Int64,
+  access_size : Int32,
+) -> (Value, Value) {
+  if self.use_guard_pages(memidx) {
+    self.guarded_memory_operands(builder, vmctx, memidx, wasm_addr, offset)
+  } else {
+    let address = self.checked_memory_address(
+      builder, vmctx, memidx, wasm_addr, offset, access_size,
+    )
+    (address, builder.iconst_i64(0L))
+  }
+}
+
+///|
 /// Emit bounds check and return effective address for memory access.
 /// Shared by SIMD and other complex load operations.
 fn FuncEnvironment::emit_bounds_check(
@@ -599,19 +643,27 @@ fn FuncEnvironment::emit_bounds_check(
   explicit_check~ : Bool = false,
 ) -> Value {
   if !explicit_check && self.use_guard_pages(memidx) {
-    // Guard pages (memory32, memidx=0): rely on SIGSEGV for OOB trapping.
-    let memory_base = @wasm_milkir.load_mem_base(
-      builder,
-      vmctx,
-      memidx,
-      self.memory_base_stability(memidx),
+    let (base, byte_offset) = self.guarded_memory_operands(
+      builder, vmctx, memidx, wasm_addr, offset,
     )
-    let addr_i64 = builder.uextend(I64, wasm_addr)
-    let offset_val = builder.iconst(I64, offset)
-    let addr_plus_offset = builder.iadd(addr_i64, offset_val)
-    return builder.iadd(memory_base, addr_plus_offset)
+    builder.iadd(base, byte_offset)
+  } else {
+    self.checked_memory_address(
+      builder, vmctx, memidx, wasm_addr, offset, access_size,
+    )
   }
+}
 
+///|
+fn FuncEnvironment::checked_memory_address(
+  self : FuncEnvironment,
+  builder : FunctionBuilder,
+  vmctx : Value,
+  memidx : Int32,
+  wasm_addr : Value,
+  offset : Int64,
+  access_size : Int32,
+) -> Value {
   // Check if bounds check can be eliminated:
   // - statically (constant in min memory)
   // - dynamically (already checked in this block with wider end range)
@@ -756,7 +808,7 @@ fn FuncEnvironment::translate_memory_load(
   wasm_addr : Value,
   offset : Int64,
 ) -> Value {
-  let effective_addr = self.emit_bounds_check(
+  let (base, byte_offset) = self.scalar_memory_operands(
     builder,
     vmctx,
     memidx,
@@ -764,8 +816,7 @@ fn FuncEnvironment::translate_memory_load(
     offset,
     type_byte_size(ty),
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.load_ptr(ty, effective_addr, zero_offset)
+  builder.load_ptr(ty, base, byte_offset)
 }
 
 ///|
@@ -785,7 +836,7 @@ fn FuncEnvironment::translate_memory_store(
   value : Value,
   offset : Int64,
 ) -> Unit {
-  let effective_addr = self.emit_bounds_check(
+  let (base, byte_offset) = self.scalar_memory_operands(
     builder,
     vmctx,
     memidx,
@@ -793,8 +844,7 @@ fn FuncEnvironment::translate_memory_store(
     offset,
     type_byte_size(ty),
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.store_ptr(ty, effective_addr, value, zero_offset)
+  builder.store_ptr(ty, base, value, byte_offset)
 }
 
 ///|
@@ -810,7 +860,7 @@ fn FuncEnvironment::translate_memory_load_narrow(
   wasm_addr : Value,
   offset : Int64,
 ) -> Value {
-  let effective_addr = self.emit_bounds_check(
+  let (base, byte_offset) = self.scalar_memory_operands(
     builder,
     vmctx,
     memidx,
@@ -818,10 +868,7 @@ fn FuncEnvironment::translate_memory_load_narrow(
     offset,
     narrow_bits / 8,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.load_ptr_narrow(
-    result_ty, narrow_bits, signed, effective_addr, zero_offset,
-  )
+  builder.load_ptr_narrow(result_ty, narrow_bits, signed, base, byte_offset)
 }
 
 ///|
@@ -836,7 +883,7 @@ fn FuncEnvironment::translate_memory_store_narrow(
   value : Value,
   offset : Int64,
 ) -> Unit {
-  let effective_addr = self.emit_bounds_check(
+  let (base, byte_offset) = self.scalar_memory_operands(
     builder,
     vmctx,
     memidx,
@@ -844,6 +891,5 @@ fn FuncEnvironment::translate_memory_store_narrow(
     offset,
     narrow_bits / 8,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.store_ptr_narrow(narrow_bits, effective_addr, value, zero_offset)
+  builder.store_ptr_narrow(narrow_bits, base, value, byte_offset)
 }
