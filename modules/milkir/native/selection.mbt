@@ -178,44 +178,15 @@ fn natural_memory_shift(width : @native_types.AccessWidth) -> Int32 {
 }
 
 ///|
-fn scaled_i32_source(
-  facts : SelectionFacts,
-  value : @milkir.Value,
-  width : @native_types.AccessWidth,
-) -> (@milkir.Value, Int32, Array[@milkir.Value]) {
-  let shift = natural_memory_shift(width)
-  if shift == 0 {
-    return (value, 0, [])
-  }
-  guard scalar_definition(facts.definitions, value) is Some(instruction) else {
-    return (value, 0, [])
-  }
-  guard instruction.opcode is Scalar(IntBinary(Mul)) else {
-    return (value, 0, [])
-  }
-  guard binary_operands(instruction) is Some((left, right)) else {
-    return (value, 0, [])
-  }
-  let scale = 1UL << shift
-  if facts.constants[right.id] == Some(scale) {
-    (left, shift, [value, right])
-  } else if facts.constants[left.id] == Some(scale) {
-    (right, shift, [value, left])
-  } else {
-    (value, 0, [])
-  }
-}
-
-///|
 fn select_index_and_offset(
   facts : SelectionFacts,
   value : @milkir.Value,
   width : @native_types.AccessWidth,
 ) -> (@milkir.Value, Int32, UInt64, Array[@milkir.Value])? {
-  if extended_i32_source(facts, value) is Some(index) {
-    let (selected, shift, folded) = scaled_i32_source(facts, index, width)
-    let consumed = [value, ..folded]
-    return Some((selected, shift, 0UL, consumed))
+  // Indexed addressing widens its i32 operand before shifting. Keep any
+  // arithmetic inside the original i32 expression at its wrapping width.
+  if select_pointer_index(facts, value, width) is Some((index, shift, consumed)) {
+    return Some((index, shift, 0UL, consumed))
   }
   guard scalar_definition(facts.definitions, value) is Some(instruction) else {
     return None
@@ -231,10 +202,11 @@ fn select_index_and_offset(
       }
   }
   guard selected is Some((extended, constant, offset)) else { return None }
-  guard extended_i32_source(facts, extended) is Some(index) else { return None }
-  let (selected_index, shift, scaled) = scaled_i32_source(facts, index, width)
-  let consumed = [value, extended, constant, ..scaled]
-  Some((selected_index, shift, offset, consumed))
+  guard select_pointer_index(facts, extended, width)
+    is Some((index, shift, folded)) else {
+    return None
+  }
+  Some((index, shift, offset, [value, constant, ..folded]))
 }
 
 ///|
@@ -807,7 +779,7 @@ fn fully_selected_by_memory_addresses(
     return false
   }
   consumers.all(consumer => {
-    guard facts.instructions[consumer] is Some(instruction) else {
+    guard consumer >= 0 && facts.instructions[consumer] is Some(instruction) else {
       return false
     }
     selected_by_memory_address_use(value, instruction, facts)
@@ -935,8 +907,8 @@ fn compute_should_defer_instruction(
       facts.consumers[result.id] >= 0 &&
       facts.instructions[facts.consumers[result.id]] is Some(user) &&
       user.opcode is Scalar(IntBinary(Add)) &&
-      select_scalar_lowering(user, facts) is Some(AddUnsignedI32(_, index)) &&
-      index == source {
+      select_scalar_lowering(user, facts) is Some(AddUnsignedI32(base, _)) &&
+      base != result {
       return true
     }
     return fully_selected_by_memory_addresses(result, facts)

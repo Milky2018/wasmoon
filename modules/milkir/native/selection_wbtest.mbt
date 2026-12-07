@@ -876,3 +876,50 @@ test "compare select accepts wider arms and retains a shared condition" {
     )
   }
 }
+
+///|
+test "indexed vector loads preserve the width of index scaling" {
+  for wide in [false, true] {
+    let b = @milkir.FunctionBuilder("vector_index_scale")
+    let base = b.add_param(Ptr)
+    let index = b.add_param(I32)
+    b.add_result(V128)
+    let offset = if wide {
+      b.imul(b.uextend(I64, index), b.iconst_i64(16L))
+    } else {
+      b.uextend(I64, b.imul(index, b.iconst_i32(16)))
+    }
+    let address = b.iadd(b.bitcast(I64, base), offset)
+    let value = b.load_ptr(V128, address, b.iconst_i64(0L))
+    b.return_([value])
+    let trace = trace_lowering(
+      b.finalize(),
+      folds_unsigned_index_into_memory=true,
+    )
+    let shifts = []
+    for op in trace.operations {
+      if op is LoadIndexed(_, shift) {
+        shifts.push(shift)
+      }
+    }
+    assert_eq(shifts, [if wide { 4 } else { 0 }])
+  }
+}
+
+///|
+test "an indexed load and a return can share the same widened value" {
+  let b = @milkir.FunctionBuilder("returned_index")
+  let base = b.add_param(Ptr)
+  let index = b.add_param(I32)
+  b.add_result(I32)
+  b.add_result(I64)
+  let wide = b.uextend(I64, index)
+  let loaded = b.load_ptr(I32, base, wide)
+  b.return_([loaded, wide])
+  let trace = trace_lowering(
+    b.finalize(),
+    folds_unsigned_index_into_memory=true,
+  )
+  assert_true(trace.operations.any(op => op is LoadIndexed(_, 0)))
+  assert_true(trace.operations.any(op => op is Convert(I64ExtendI32(Unsigned))))
+}

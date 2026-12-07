@@ -122,3 +122,23 @@ test "signed i32 comparison selects full-width i64 arms" {
     )
   }
 }
+
+///|
+test "unsigned i64 comparison selects i32 arms" {
+  let source =
+    #|(module
+    #|  (func (export "choose") (param i64 i64 i32 i32) (result i32)
+    #|    (select (local.get 2) (local.get 3)
+    #|      (i64.lt_u (local.get 0) (local.get 1)))))
+  for left in [0L, 1L, 0x100000000L, -1L] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "choose", [
+        I64(left),
+        I64(1L),
+        I32(-1),
+        I32(2),
+      ]),
+      content="matched",
+    )
+  }
+}
