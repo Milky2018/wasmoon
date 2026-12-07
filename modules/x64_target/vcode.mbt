@@ -234,8 +234,7 @@ fn X64Inst::mandatory_clobbers(self : X64Inst) -> Array[@vcode.PhysicalReg] {
   match self {
     IntBinary(_, Lsl | Asr | Lsr | Ror) => [rcx]
     IntBinary(_, Sdiv | Udiv) => [rdx]
-    IntRemainder(_, _) => [rax]
-    IntHighMultiply(_, _) => [rax]
+    IntRemainder(_, _) | IntHighMultiply(_, _) => [rax]
     IntWithOverflow(_, Mul(_)) => [rdx]
     AtomicRmw(_, _, And | Or | Xor) => [rdx]
     _ => []

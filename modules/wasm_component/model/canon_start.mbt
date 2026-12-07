@@ -92,16 +92,16 @@ fn parse_canon_resultlist(
   reader : Reader,
 ) -> ValType? raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    Some(parse_valtype(reader, invalid=InvalidCanonSection))
-  } else if tag == 0x01 {
-    let must_be_zero = reader.read_u8()
-    if must_be_zero != 0x00 {
-      raise InvalidCanonSection
+  match tag {
+    0x00 => Some(parse_valtype(reader, invalid=InvalidCanonSection))
+    0x01 => {
+      let must_be_zero = reader.read_u8()
+      if must_be_zero != 0x00 {
+        raise InvalidCanonSection
+      }
+      None
     }
-    None
-  } else {
-    raise InvalidCanonSection
+    _ => raise InvalidCanonSection
   }
 }
 

@@ -1477,10 +1477,7 @@ fn Translator::translate_instruction_impl(
       self.builder.brnz(is_exception, catch_dispatch, try_body_block)
 
       // Save local types before translating body for proper restoration in catch
-      let local_types : Array[Type] = []
-      for loc in self.locals {
-        local_types.push(loc.ty)
-      }
+      let local_types : Array[Type] = [ for loc in self.locals => loc.ty ]
       let num_locals = local_types.length()
 
       // === Try body block ===
@@ -1610,9 +1607,7 @@ fn Translator::translate_instruction_impl(
       // Restore post-body locals for the normal continuation path
       // This ensures locals modified in the try body are visible after try_table
       self.locals.clear()
-      for loc in post_body_locals {
-        self.locals.push(loc)
-      }
+      self.locals.append(post_body_locals)
       if normal_falls_through {
         for i, _ty in result_types {
           self.push(try_continuation.params[i].0)

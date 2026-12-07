@@ -6,7 +6,13 @@ test "low-level indirect setter honors borrowed Store representation" {
   @validator.validate_module(module_)
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()
-  guard @commands.compile_module_to_jit(module_, false, false, 0, false)
+  guard @commands.compile_module_to_jit(
+      module_,
+      debug=false,
+      dump_on_trap=false,
+      0,
+      false,
+    )
     is Some((artifact, debug_db)) else {
     fail("compilation failed")
   }

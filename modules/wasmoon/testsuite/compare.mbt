@@ -235,8 +235,8 @@ pub fn value_to_jit_arg_typed(
       }
     ExnRef(idx) => idx.to_int64()
     // GC references: encoding uses 0 for null
-    ArrayRef(gc_ref) => @wasmoon_jit.encode_gc_heap_ref(gc_ref)
-    StructRef(gc_ref) => @wasmoon_jit.encode_gc_heap_ref(gc_ref)
+    ArrayRef(gc_ref) | StructRef(gc_ref) =>
+      @wasmoon_jit.encode_gc_heap_ref(gc_ref)
     I31(n) => (n.to_int64() << 1) | 1L
     Null => 0L
     V128(_) => abort("V128 not yet supported in testsuite")
@@ -288,20 +288,7 @@ pub fn values_equal(actual : @types.Value, expected : @types.Value) -> Bool {
     (Null, Null) => true
     (FuncRef(a), FuncRef(e)) => a == e
     (ExternRef(a), ExternRef(e)) => a == e
-    (V128(a), V128(e)) =>
-      // Compare all 16 bytes
-      if a.length() != e.length() || a.length() != 16 {
-        false
-      } else {
-        let mut equal = true
-        for i in 0..<16 {
-          if a[i] != e[i] {
-            equal = false
-            break
-          }
-        }
-        equal
-      }
+    (V128(a), V128(e)) => a.length() == 16 && a == e
     _ => false
   }
 }
@@ -458,8 +445,8 @@ fn run_jit_with_opt_level(
     let mut compile_error : String? = None
     guard @commands.compile_module_to_jit(
         mod_,
-        false,
-        false,
+        debug=false,
+        dump_on_trap=false,
         opt_level,
         false,
         on_progress=fn(event) {
@@ -504,34 +491,15 @@ fn run_jit_with_opt_level(
     let use_subtype_indirect_check = true
     @wast.bind_instance_tables(instance, store, jm)
     @wast.init_bulk_segments(mod_, jm, instance, store)
-    let global_addrs : Array[Int32] = []
-    for addr in instance.global_addrs {
-      global_addrs.push(addr)
-    }
-    let table_addrs : Array[Int32] = []
-    for addr in instance.table_addrs {
-      table_addrs.push(addr)
-    }
-    let func_addrs : Array[Int32] = []
-    for addr in instance.func_addrs {
-      func_addrs.push(addr)
-    }
-    let func_type_indices : Array[Int32] = []
-    for type_idx in instance.func_type_indices {
-      func_type_indices.push(type_idx)
-    }
-    let canonical_type_indices : Array[Int32] = []
-    for canonical_idx in instance.canonical_type_indices {
-      canonical_type_indices.push(canonical_idx)
-    }
-    let module_types : Array[@types.SubType] = []
-    for subtype in mod_.types {
-      module_types.push(subtype)
-    }
-    let module_rec_groups : Array[Int32] = []
-    for group in mod_.type_rec_groups {
-      module_rec_groups.push(group)
-    }
+    let global_addrs : Array[Int32] = [..instance.global_addrs]
+    let table_addrs : Array[Int32] = [..instance.table_addrs]
+    let func_addrs : Array[Int32] = [..instance.func_addrs]
+    let func_type_indices : Array[Int32] = [..instance.func_type_indices]
+    let canonical_type_indices : Array[Int32] = [
+      ..instance.canonical_type_indices,
+    ]
+    let module_types : Array[@types.SubType] = [..mod_.types]
+    let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
     let jit_context = @wast.JITModuleContext::JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
@@ -592,10 +560,7 @@ fn format_values(vals : Array[@types.Value]) -> String {
   if vals.is_empty() {
     return "(void)"
   }
-  let parts : Array[String] = []
-  for v in vals {
-    parts.push(v.to_string())
-  }
+  let parts : Array[String] = [ for v in vals => v.to_string() ]
   parts.join(", ")
 }
 

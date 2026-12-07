@@ -30,8 +30,8 @@ fn compile_native_module_context(
   let mut compile_failure : String? = None
   let compiled = compile_module_to_jit(
     lowered_mod,
-    false,
-    false,
+    debug=false,
+    dump_on_trap=false,
     actual_memory_max~,
     opt_level,
     false,

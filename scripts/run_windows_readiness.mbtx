@@ -12,14 +12,14 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("run_windows_readiness", options=[
-    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+    OptionArg("wasmoon", long="wasmoon", default_values=[
       if @async.platform is Windows {
         "./wasmoon.exe"
       } else {
         "./wasmoon"
       },
     ]),
-    @argparse.OptionArg("output", long="output", default_values=[
+    OptionArg("output", long="output", default_values=[
       "target/windows-readiness.json",
     ]),
   ]).parse()

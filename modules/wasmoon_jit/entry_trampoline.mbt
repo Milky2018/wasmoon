@@ -45,10 +45,9 @@ pub fn entry_trampoline_value_type_code(ty : @types.ValueType) -> Int32 {
 pub fn entry_trampoline_type_codes(
   types : ArrayView[@types.ValueType],
 ) -> Array[Int32] {
-  let codes : Array[Int32] = []
-  for ty in types {
-    codes.push(entry_trampoline_value_type_code(ty))
-  }
+  let codes : Array[Int32] = [
+    for ty in types => entry_trampoline_value_type_code(ty)
+  ]
   codes
 }
 

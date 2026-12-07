@@ -540,13 +540,7 @@ pub fn[Inst] TargetInstructionVerifier::switch_shape(
     )
   }
   for index, bits in cases {
-    let mut duplicate = false
-    for previous in 0..<index {
-      if cases[previous] == bits {
-        duplicate = true
-      }
-    }
-    if (ty == I32 && bits > 0xFFFFFFFFUL) || duplicate {
+    if (ty == I32 && bits > 0xFFFFFFFFUL) || cases[:index].contains(bits) {
       raise InvalidInstruction(
         instruction=self.instruction,
         message="switch cases must be unique values of the index width",

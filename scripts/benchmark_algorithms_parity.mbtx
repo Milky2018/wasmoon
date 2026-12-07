@@ -192,26 +192,26 @@ fn ratio(a : Double?, b : Double?) -> Double? {
 async fn main {
   let args = @argparse.Command(
     "benchmark_algorithms_parity",
-    flags=[@argparse.FlagArg("strict", long="strict")],
+    flags=[FlagArg("strict", long="strict")],
     options=[
-      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      OptionArg("wasmoon", long="wasmoon", default_values=[
         "./wasmoon",
       ]),
-      @argparse.OptionArg("wasmtime", long="wasmtime", default_values=[
+      OptionArg("wasmtime", long="wasmtime", default_values=[
         "wasmtime",
       ]),
-      @argparse.OptionArg("dir", long="workloads-dir", default_values=[
+      OptionArg("dir", long="workloads-dir", default_values=[
         "examples/algorithms",
       ]),
-      @argparse.OptionArg("summary", long="summary-file", default_values=[
+      OptionArg("summary", long="summary-file", default_values=[
         "target/perf-benchmarks/algorithms/wasmoon-vs-wasmtime-summary.json",
       ]),
-      @argparse.OptionArg("md", long="markdown-file"),
-      @argparse.OptionArg("seconds", long="timeout-sec", default_values=["300"]),
-      @argparse.OptionArg("value", long="value-ratio-threshold", default_values=[
+      OptionArg("md", long="markdown-file"),
+      OptionArg("seconds", long="timeout-sec", default_values=["300"]),
+      OptionArg("value", long="value-ratio-threshold", default_values=[
         "1.05",
       ]),
-      @argparse.OptionArg("wall", long="wall-ratio-threshold", default_values=[
+      OptionArg("wall", long="wall-ratio-threshold", default_values=[
         "2.0",
       ]),
     ],

@@ -895,8 +895,7 @@ fn validate_lifted_stream_future(
 ) -> Unit raise ComponentRuntimeError {
   fn as_i32(v : ComponentValue) -> Int32 raise ComponentRuntimeError {
     match v {
-      U32(n) => n
-      S32(n) => n
+      U32(n) | S32(n) => n
       _ => raise HostCallError("type mismatch")
     }
   }
@@ -1631,8 +1630,7 @@ fn enqueue_waitable_event(
         list[i] = ev
         if async_state.waitable_to_set.get(waitable_key) is Some(ws_key) &&
           async_state.waitable_sets.get(ws_key) is Some(set) {
-          for j in 0..<set.queue.length() {
-            let previous = set.queue[j]
+          for j, previous in set.queue {
             if previous.code == 1 &&
               previous.owner_component_id == ev.owner_component_id &&
               previous.index == ev.index {

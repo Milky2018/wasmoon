@@ -34,15 +34,15 @@ test "projection CSE distinguishes metadata lifetime from payload aliases" {
     builder.add_result(Ptr)
     let zero = builder.iconst_i64(0L)
     let first = projection(builder, object)
-    if barrier == 0 {
-      builder.store_ptr(I32, first, value, zero)
-    } else if barrier == 1 {
-      builder.store_ptr(I32, unknown, value, zero)
-    } else {
-      let symbol = builder
-        .get_function()
-        .declare_external_symbol("moving_or_reentrant")
-      builder.call_symbol(symbol, None, []) |> ignore
+    match barrier {
+      0 => builder.store_ptr(I32, first, value, zero)
+      1 => builder.store_ptr(I32, unknown, value, zero)
+      _ => {
+        let symbol = builder
+          .get_function()
+          .declare_external_symbol("moving_or_reentrant")
+        builder.call_symbol(symbol, None, []) |> ignore
+      }
     }
     let second = projection(builder, object)
     builder.return_([first, second])

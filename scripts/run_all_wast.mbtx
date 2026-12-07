@@ -94,26 +94,26 @@ async fn main {
   let args = @argparse.Command(
     "run_all_wast",
     flags=[
-      @argparse.FlagArg("rec", long="rec"),
-      @argparse.FlagArg("jit", long="only-jit", conflicts_with=["interp"]),
-      @argparse.FlagArg("interp", long="only-interp"),
-      @argparse.FlagArg("dump", long="dump-failures"),
-      @argparse.FlagArg("no-qemu", long="no-qemu-relax"),
+      FlagArg("rec", long="rec"),
+      FlagArg("jit", long="only-jit", conflicts_with=["interp"]),
+      FlagArg("interp", long="only-interp"),
+      FlagArg("dump", long="dump-failures"),
+      FlagArg("no-qemu", long="no-qemu-relax"),
     ],
     options=[
-      @argparse.OptionArg("dir", long="dir", default_values=[
+      OptionArg("dir", long="dir", default_values=[
         "tests/upstream/core-spec",
       ]),
-      @argparse.OptionArg(
+      OptionArg(
         "timeout",
         long="timeout-sec",
         env="WASMOON_WAST_TIMEOUT",
         default_values=["20"],
       ),
-      @argparse.OptionArg("interp-scale", long="qemu-timeout-multiplier", default_values=[
+      OptionArg("interp-scale", long="qemu-timeout-multiplier", default_values=[
         "4",
       ]),
-      @argparse.OptionArg("jit-scale", long="qemu-jit-timeout-multiplier", default_values=[
+      OptionArg("jit-scale", long="qemu-jit-timeout-multiplier", default_values=[
         "24",
       ]),
     ],

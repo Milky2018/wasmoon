@@ -60,7 +60,7 @@ pub fn register_owned_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleI
 
 pub fn run_wast_command(WastContext, @parser.WastCommand, Int32, @Milky2018/wasmoon_runtime/wast.WastResult, Bool) -> Unit
 
-pub fn run_wast_commands(@parser.WastScript, Bool, Bool, bulk_memory? : Bool, stack_switching? : Bool, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @Milky2018/wasmoon_runtime/wast.WastResult
+pub fn run_wast_commands(@parser.WastScript, use_jit~ : Bool, show_success~ : Bool, bulk_memory? : Bool, stack_switching? : Bool, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @Milky2018/wasmoon_runtime/wast.WastResult
 
 pub fn values_match(@types.Value, @parser.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 

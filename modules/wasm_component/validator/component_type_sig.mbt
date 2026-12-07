@@ -323,8 +323,7 @@ fn validate_valtype(
       | Some(ComponentType(_))
       | Some(InstanceTypeEmpty)
       | Some(InstanceType(_)) => raise TypeIndexNotDefinedType(idx)
-      Some(_) => ()
-      None => ()
+      _ => ()
     }
   }
 }
@@ -388,20 +387,11 @@ fn valtype_contains_borrow(
             xs.any(v => valtype_contains_borrow(v, type_table, visiting))
           Some(Record(fields)) =>
             fields.any(f => valtype_contains_borrow(f.ty, type_table, visiting))
-          Some(Variant(cases)) => {
-            let mut any = false
-            for c in cases {
-              match c.ty {
-                None => ()
-                Some(v) =>
-                  if valtype_contains_borrow(v, type_table, visiting) {
-                    any = true
-                    break
-                  }
-              }
-            }
-            any
-          }
+          Some(Variant(cases)) =>
+            cases.any(c => {
+              c.ty is Some(v) &&
+              valtype_contains_borrow(v, type_table, visiting)
+            })
           Some(Option(v)) => valtype_contains_borrow(v, type_table, visiting)
           Some(Result(ok, err)) => {
             let ok_any = match ok {
@@ -530,8 +520,7 @@ fn TypeValidationScope::validate_typedef(
         raise SectionParseError(7, "variant type must have at least one case")
       }
       let seen : Map[String, String] = Map([])
-      for i in 0..<cases.length() {
-        let c = cases[i]
+      for i, c in cases {
         validate_extern_name_string(c.label, cfg)
         let key = ascii_lower_key(c.label)
         match seen.get(key) {
@@ -715,10 +704,9 @@ fn TypeValidationScope::validate_declarations(
   let types : Array[@component.TypeDef?] = []
   let core_types : Array[CoreModuleTypeSignature?] = []
   let nested_scope : TypeValidationScope = {
-    cfg: self.cfg,
+    ..self,
     type_outers: [types] + self.type_outers,
     type_outer_depths: [self.component_depth] + self.type_outer_depths,
-    component_depth: self.component_depth,
     core_type_outers: [core_types] + self.core_type_outers,
   }
   let outer_core_type_bounds = self.core_type_outers.map(scope => scope.length())
@@ -745,21 +733,26 @@ fn TypeValidationScope::validate_declarations(
         core_types.push(kinds)
       }
       AliasOuter(kind, count, idx) =>
-        if kind == 0x03 {
-          let outer = outer_type_of_alias(self.type_outers, count, idx)
-          if self.type_outer_depths[count - 1] < self.component_depth &&
-            outer is Some(td) &&
-            typedef_refers_to_resource(td, self.type_outers[count - 1], Map([])) {
-            raise SectionParseError(7, "transitively refers to resources")
+        match kind {
+          0x03 => {
+            let outer = outer_type_of_alias(self.type_outers, count, idx)
+            if self.type_outer_depths[count - 1] < self.component_depth &&
+              outer is Some(td) &&
+              typedef_refers_to_resource(
+                td,
+                self.type_outers[count - 1],
+                Map([]),
+              ) {
+              raise SectionParseError(7, "transitively refers to resources")
+            }
+            types.push(outer)
+            resource_ids.push(None)
           }
-          types.push(outer)
-          resource_ids.push(None)
-        } else if kind == 0x110 {
-          core_types.push(
-            outer_core_type_of_alias(self.core_type_outers, count, idx),
-          )
-        } else {
-          raise SectionParseError(7, "outer alias may only refer to types")
+          0x110 =>
+            core_types.push(
+              outer_core_type_of_alias(self.core_type_outers, count, idx),
+            )
+          _ => raise SectionParseError(7, "outer alias may only refer to types")
         }
       AliasInstanceExport(kind, _, _) =>
         if kind == 0x03 {
@@ -1018,45 +1011,23 @@ fn valtype_contains_list_or_string(
               | InstanceTypeEmpty => false
               FixedList(element, _) =>
                 valtype_contains_list_or_string(element, type_table, visiting)
-              Record(fields) => {
-                let mut any = false
-                for field in fields {
-                  if valtype_contains_list_or_string(
-                      field.ty,
-                      type_table,
-                      visiting,
-                    ) {
-                    any = true
-                    break
-                  }
-                }
-                any
-              }
-              Variant(cases) => {
-                let mut any = false
-                for variant_case in cases {
-                  if variant_case.ty is Some(case_ty) &&
-                    valtype_contains_list_or_string(
-                      case_ty, type_table, visiting,
-                    ) {
-                    any = true
-                    break
-                  }
-                }
-                any
-              }
-              Tuple(types) => {
-                let mut any = false
-                for element in types {
-                  if valtype_contains_list_or_string(
-                      element, type_table, visiting,
-                    ) {
-                    any = true
-                    break
-                  }
-                }
-                any
-              }
+              Record(fields) =>
+                fields.any(field => {
+                  valtype_contains_list_or_string(
+                    field.ty,
+                    type_table,
+                    visiting,
+                  )
+                })
+              Variant(cases) =>
+                cases.any(variant_case => {
+                  variant_case.ty is Some(case_ty) &&
+                  valtype_contains_list_or_string(case_ty, type_table, visiting)
+                })
+              Tuple(types) =>
+                types.any(element => {
+                  valtype_contains_list_or_string(element, type_table, visiting)
+                })
               Option(inner) =>
                 valtype_contains_list_or_string(inner, type_table, visiting)
               Result(ok, err) => {

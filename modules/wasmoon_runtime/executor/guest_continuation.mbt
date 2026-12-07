@@ -229,17 +229,13 @@ fn ExecContext::exec_guest_continuation(
         self.guest_function_type(after).params.length()
       let bound = self.stack.pop_n(count)
       let roots = body.gc_roots()
-      for value in bound {
-        roots.push(value)
-      }
+      roots.append(bound)
       let rebound = @runtime.GuestContinuationBody::new(
         fn(input) raise {
           let input = match input {
             Values(values) => {
               let all = bound.copy()
-              for value in values {
-                all.push(value)
-              }
+              all.append(values)
               @runtime.GuestContinuationInput::Values(all)
             }
             Exception(_, _) => input

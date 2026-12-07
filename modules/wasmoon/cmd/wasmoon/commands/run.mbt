@@ -162,9 +162,9 @@ pub fn run_wasm(
   dirs : Array[String],
   envs : Array[String],
   wasi_options : Array[String],
-  debug : Bool,
-  dump_on_trap : Bool,
-  use_jit : Bool,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
+  use_jit~ : Bool,
   opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
@@ -449,8 +449,8 @@ pub fn run_wasm(
         store,
         func_name,
         args,
-        debug,
-        dump_on_trap,
+        debug~,
+        dump_on_trap~,
         wasm_binary,
         opt_level,
         enable_dwarf,
@@ -907,8 +907,8 @@ fn report_run_jit_cache(fresh : Bool, write_succeeded : Bool?) -> Unit {
 
 ///|
 fn should_use_run_jit_cache(
-  dump_on_trap : Bool,
-  perf_metrics_enabled : Bool,
+  dump_on_trap~ : Bool,
+  perf_metrics_enabled~ : Bool,
 ) -> Bool {
   !dump_on_trap && !perf_metrics_enabled
 }
@@ -955,8 +955,8 @@ fn run_with_jit(
   store : @runtime.Store,
   func_name : String,
   args : Array[@types.Value],
-  debug : Bool,
-  dump_on_trap : Bool,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
   wasm_binary : Bytes?,
   opt_level : Int32,
   enable_dwarf : Bool,
@@ -999,7 +999,10 @@ fn run_with_jit(
   let compatibility = jit_artifact_compatibility(expected_manifest)
   let mut cache_path : String? = None
   let mut cached_artifact : @wasmoon_jit.LoadedArtifact? = None
-  if should_use_run_jit_cache(dump_on_trap, @perf.enabled()) {
+  if should_use_run_jit_cache(
+      dump_on_trap~,
+      perf_metrics_enabled=@perf.enabled(),
+    ) {
     match wasm_binary {
       Some(_) =>
         match run_jit_cache_location() {
@@ -1028,8 +1031,8 @@ fn run_with_jit(
       let failure : Ref[String?] = { val: None, }
       let fresh = compile_validated_module_to_jit(
         mod_,
-        debug,
-        dump_on_trap,
+        debug~,
+        dump_on_trap~,
         actual_memory_max~,
         opt_level,
         enable_dwarf,
@@ -1455,8 +1458,8 @@ fn compile_validated_binary_to_jit(
 ) -> @artifact.Artifact? {
   let compiled = compile_validated_module_to_jit(
     wasm_module,
-    false,
-    false,
+    debug=false,
+    dump_on_trap=false,
     actual_memory_max=None,
     opt_level,
     enable_dwarf,
@@ -1503,8 +1506,8 @@ fn normalize_opt_level(opt_level : Int32) -> Int32 {
 /// used for imported memories.
 pub fn compile_module_to_jit(
   mod_ : @types.Module,
-  debug : Bool,
-  dump_on_trap : Bool,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
   opt_level : Int32,
   enable_dwarf : Bool,
@@ -1537,8 +1540,8 @@ pub fn compile_module_to_jit(
   }
   compile_validated_module_to_jit(
     mod_,
-    debug,
-    dump_on_trap,
+    debug~,
+    dump_on_trap~,
     actual_memory_max~,
     opt_level,
     enable_dwarf,
@@ -1556,8 +1559,8 @@ pub fn compile_module_to_jit(
 /// Compile a decoded module through the trusted post-validation path.
 fn compile_validated_module_to_jit(
   mod_ : @types.Module,
-  debug : Bool,
-  dump_on_trap : Bool,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
   opt_level : Int32,
   enable_dwarf : Bool,

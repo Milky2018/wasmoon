@@ -5,7 +5,11 @@ test "WAST invalid and unlinkable assertions reject failures from the wrong phas
     "(assert_unlinkable (module (func (result i32))) \"type mismatch\")", "(assert_unlinkable (module binary \"\\00asm\\01\\00\\00\\00\\01\\05\\01\\60\\00\\01\\7f\\03\\02\\01\\00\\0a\\04\\01\\02\\00\\0b\") \"type mismatch\")",
   ]
   for source in sources {
-    let result = @wast.run_wast_commands(@wast.parse(source), false, false)
+    let result = @wast.run_wast_commands(
+      @wast.parse(source),
+      use_jit=false,
+      show_success=false,
+    )
     debug_inspect((result.passed, result.failed), content="(0, 1)")
   }
 }
@@ -27,8 +31,8 @@ test "WAST quoted module text executes with its original module boundary" {
       })
       let result = @wast.run_wast_commands(
         @wast.parse(source),
-        use_jit,
-        false,
+        use_jit~,
+        show_success=false,
         jit_compiler=Some(compiler),
       )
       debug_inspect((result.passed, result.failed), content="(1, 0)")
@@ -42,7 +46,11 @@ test "WAST unlinkable assertions retain pinned start-trap behavior" {
     #|(assert_invalid (module quote "(module (func (result i32)))") "type mismatch")
     #|(assert_unlinkable (module (func (import "missing" "f"))) "unknown import")
     #|(assert_unlinkable (module (func $start unreachable) (start $start)) "unreachable")
-  let result = @wast.run_wast_commands(@wast.parse(source), false, false)
+  let result = @wast.run_wast_commands(
+    @wast.parse(source),
+    use_jit=false,
+    show_success=false,
+  )
   debug_inspect((result.passed, result.failed), content="(3, 0)")
 }
 
@@ -52,7 +60,11 @@ test "quoted start traps are parsed and checked against the expected category" {
     #|(assert_trap (module quote "(module (func $s unreachable) (start $s))") "unreachable")
     #|(assert_trap (module quote "(module (func $s unreachable) (start $s))") "integer divide by zero")
   for use_jit in [false, true] {
-    let result = @wast.run_wast_commands(@wast.parse(source), use_jit, false)
+    let result = @wast.run_wast_commands(
+      @wast.parse(source),
+      use_jit~,
+      show_success=false,
+    )
     debug_inspect((result.passed, result.failed), content="(1, 1)")
   }
 }
@@ -66,7 +78,11 @@ test "assert_invalid requires successful decoding and a validation rejection" {
     #|(assert_invalid (module (memory 1 1 shared)) "valid despite host restrictions")
     #|(assert_invalid (module (func (result i32))) "type mismatch")
   for use_jit in [false, true] {
-    let result = @wast.run_wast_commands(@wast.parse(source), use_jit, false)
+    let result = @wast.run_wast_commands(
+      @wast.parse(source),
+      use_jit~,
+      show_success=false,
+    )
     assert_eq(result.passed, 1)
     assert_eq(result.failed, 4)
   }
@@ -140,8 +156,8 @@ test "WAST resource imports compare types in their defining modules" {
   for use_jit in [false, true] {
     let result = @wast.run_wast_commands(
       @wast.parse(source),
-      use_jit,
-      false,
+      use_jit~,
+      show_success=false,
       jit_compiler=Some(compiler),
     )
     inspect(result.failures.join("\n"), content="")

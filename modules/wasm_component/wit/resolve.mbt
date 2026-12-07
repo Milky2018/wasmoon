@@ -19,10 +19,9 @@ pub fn desugar_toplevel_use(doc : Package) -> Package raise WitError {
       World(w) => items.push(World(desugar_world_aliases(w, aliases)))
     }
   }
-  let nested : Array[Package] = []
-  for p in doc.nested {
-    nested.push(desugar_toplevel_use(p))
-  }
+  let nested : Array[Package] = [
+    for p in doc.nested => desugar_toplevel_use(p)
+  ]
   { name: doc.name, version: doc.version, items, nested, }
 }
 
@@ -490,12 +489,7 @@ fn resolve_one_package(
       ),
     )
   }
-  let out_pkg : Package = {
-    name: pkg.name,
-    version: pkg.version,
-    items: out_items,
-    nested: [],
-  }
+  let out_pkg : Package = { ..pkg, items: out_items, nested: [], }
   (out_pkg, worlds_out)
 }
 
@@ -644,13 +638,7 @@ fn get_iface_type_exports(
   if iface_type_exports.get(iface_key(target)) is Some(exports) {
     return exports
   }
-  let mut found = false
-  for it in pkg.items {
-    if it is Interface(i) && i.name == target.name {
-      found = true
-    }
-  }
-  if !found {
+  if !pkg.items.any(item => item is Interface(i) && i.name == target.name) {
     raise Error(
       "unknown interface `" +
       target.name +
@@ -934,10 +922,9 @@ fn resolve_world_in_package(
   let import_list = topo_sort_ifaces(existing_imports, iface_deps)
 
   // Rebuild world items with new interface imports at the front.
-  let rebuilt : Array[WorldItem] = []
-  for r in import_list {
-    rebuilt.push(Import({ raw: iface_ref_to_use_path(pkg_key, r), }))
-  }
+  let rebuilt : Array[WorldItem] = [
+    for r in import_list => Import({ raw: iface_ref_to_use_path(pkg_key, r), })
+  ]
   // Keep non-interface-import items in original order, skipping old interface imports.
   for wi in items {
     if !(wi is Import(_)) {
@@ -1001,16 +988,14 @@ fn apply_include_renames(
   }
   // Ensure all renames match a renamable item.
   for (from, _) in renames {
-    let mut found = false
-    for wi in items {
-      match wi {
-        ImportFunc(f) => if f.name == from { found = true }
-        ExportFunc(f) => if f.name == from { found = true }
-        ImportInlineInterface(nm, _) => if nm == from { found = true }
-        ExportInlineInterface(nm, _) => if nm == from { found = true }
-        _ => ()
+    let found = items.any(item => {
+      match item {
+        ImportFunc(f) | ExportFunc(f) => f.name == from
+        ImportInlineInterface(name, _) | ExportInlineInterface(name, _) =>
+          name == from
+        _ => false
       }
-    }
+    })
     if !found {
       raise Error("no import or export kebab-name `" + from + "`")
     }
@@ -1020,28 +1005,12 @@ fn apply_include_renames(
     match wi {
       ImportFunc(f) =>
         match map.get(f.name) {
-          Some(nm) =>
-            out.push(
-              ImportFunc({
-                name: nm,
-                is_async: f.is_async,
-                params: f.params,
-                results: f.results,
-              }),
-            )
+          Some(nm) => out.push(ImportFunc({ ..f, name: nm, }))
           None => out.push(wi)
         }
       ExportFunc(f) =>
         match map.get(f.name) {
-          Some(nm) =>
-            out.push(
-              ExportFunc({
-                name: nm,
-                is_async: f.is_async,
-                params: f.params,
-                results: f.results,
-              }),
-            )
+          Some(nm) => out.push(ExportFunc({ ..f, name: nm, }))
           None => out.push(wi)
         }
       ImportInlineInterface(nm, iface) =>

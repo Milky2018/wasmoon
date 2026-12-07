@@ -146,10 +146,8 @@ fn progress_host_stream_sources(
       Pending => ()
       Closed => {
         table.streams.replace(stream_id, {
-          allows_intra_component: state.allows_intra_component,
+          ..state,
           pending_read: Some({ ..read, event_enqueued: true, }),
-          pending_write: state.pending_write,
-          readable_dropped: state.readable_dropped,
           writable_dropped: true,
         })
         enqueue_waitable_event(
@@ -186,10 +184,8 @@ fn progress_host_stream_sources(
         }
         let filled = read.filled + values.length()
         table.streams.replace(stream_id, {
-          allows_intra_component: state.allows_intra_component,
+          ..state,
           pending_read: Some({ ..read, filled, event_enqueued: true, }),
-          pending_write: state.pending_write,
-          readable_dropped: state.readable_dropped,
           writable_dropped: false,
         })
         enqueue_waitable_event(
@@ -326,17 +322,15 @@ fn instantiate_canon_stream_read(
                       Closed => {
                         ep.notified_peer_dropped[0] = true
                         table.streams.replace(ep.stream_id, {
-                          allows_intra_component: st0.allows_intra_component,
+                          ..st0,
                           pending_read: None,
-                          pending_write: st0.pending_write,
-                          readable_dropped: st0.readable_dropped,
                           writable_dropped: true,
                         })
                         return ret_i32(1)
                       }
                       Pending => {
                         table.streams.replace(ep.stream_id, {
-                          allows_intra_component: st0.allows_intra_component,
+                          ..st0,
                           pending_read: Some({
                             mem_addr: resources.mem_addr,
                             realloc: resources.realloc,
@@ -349,8 +343,6 @@ fn instantiate_canon_stream_read(
                             reader_handle: handle,
                             event_enqueued: false,
                           }),
-                          pending_write: st0.pending_write,
-                          readable_dropped: st0.readable_dropped,
                           writable_dropped: false,
                         })
                         if is_async {
@@ -467,14 +459,12 @@ fn instantiate_canon_stream_read(
                         event_enqueued: false,
                       }
                       table.streams.replace(ep.stream_id, {
-                        allows_intra_component: st0.allows_intra_component,
+                        ..st0,
                         pending_read: Some(pr),
                         pending_write: Some({
                           ..pw,
                           event_enqueued: pw_event_enqueued,
                         }),
-                        readable_dropped: st0.readable_dropped,
-                        writable_dropped: st0.writable_dropped,
                       })
                       if is_async {
                         set_canon_debug_message(
@@ -786,7 +776,7 @@ fn instantiate_canon_stream_write(
                         error => trap_canon(canon_err_message(error))
                       }
                       table.streams.replace(ep.stream_id, {
-                        allows_intra_component: st0.allows_intra_component,
+                        ..st0,
                         pending_read,
                         pending_write: Some({
                           writer_table,
@@ -797,8 +787,6 @@ fn instantiate_canon_stream_write(
                           event_enqueued: false,
                           defer_complete: false,
                         }),
-                        readable_dropped: st0.readable_dropped,
-                        writable_dropped: st0.writable_dropped,
                       })
                       if is_async {
                         set_canon_debug_message(
@@ -1042,11 +1030,9 @@ fn instantiate_canon_stream_drop_readable(
                     },
                   )
                   table.streams.replace(ep.stream_id, {
-                    allows_intra_component: st0.allows_intra_component,
-                    pending_read: st0.pending_read,
+                    ..st0,
                     pending_write: Some({ ..pw, event_enqueued: true, }),
                     readable_dropped: true,
-                    writable_dropped: st0.writable_dropped,
                   })
                 }
                 None =>
@@ -1136,10 +1122,8 @@ fn instantiate_canon_stream_drop_writable(
                     },
                   )
                   table.streams.replace(ep.stream_id, {
-                    allows_intra_component: st0.allows_intra_component,
+                    ..st0,
                     pending_read: Some({ ..pr, event_enqueued: true, }),
-                    pending_write: st0.pending_write,
-                    readable_dropped: st0.readable_dropped,
                     writable_dropped: true,
                   })
                 }

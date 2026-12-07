@@ -320,22 +320,20 @@ fn validate_component_section_alias(
         Component =>
           components.push(ComponentIndexEntry::unknown(new_component_size))
         Core(core_sort) =>
-          if core_sort == 0x11 {
-            core_modules.push(CoreModuleIndexEntry::unknown())
-          } else if core_sort == 0x10 || core_sort == 0x05 {
-            let signature = match a.target {
-              Outer(0, index) => core_types[index]
-              Outer(count, index) =>
-                outer_core_type_of_alias(core_type_outers, count, index)
-              _ => raise AliasTargetMismatch("core type")
+          match core_sort {
+            0x11 => core_modules.push(CoreModuleIndexEntry::unknown())
+            0x10 | 0x05 => {
+              let signature = match a.target {
+                Outer(0, index) => core_types[index]
+                Outer(count, index) =>
+                  outer_core_type_of_alias(core_type_outers, count, index)
+                _ => raise AliasTargetMismatch("core type")
+              }
+              core_types.push(signature)
             }
-            core_types.push(signature)
-          } else if core_sort == 0x00 {
-            core_func_types.push(new_core_func_ty)
-          } else if core_sort == 0x02 {
-            core_memory_types.push(new_core_memory_ty)
-          } else {
-            ()
+            0x00 => core_func_types.push(new_core_func_ty)
+            0x02 => core_memory_types.push(new_core_memory_ty)
+            _ => ()
           }
         _ => ()
       }

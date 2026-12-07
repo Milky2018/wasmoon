@@ -64,7 +64,11 @@ test "component error json format includes structured fields" {
 
 ///|
 test "component command eval: non-component file returns parse error code" {
-  let result = run_component_command_eval("README.mbt.md", true, true)
+  let result = run_component_command_eval(
+    "README.mbt.md",
+    validate=true,
+    wit_names=true,
+  )
   inspect(result.ok, content="false")
   inspect(
     component_error_code_string(
@@ -80,7 +84,9 @@ test "component command eval: non-component file returns parse error code" {
 ///|
 test "component command eval: minimal component validates ok" {
   let result = run_component_command_eval(
-    "testsuite/fixtures/minimal.component.wasm", true, true,
+    "testsuite/fixtures/minimal.component.wasm",
+    validate=true,
+    wit_names=true,
   )
   inspect(result.ok, content="true")
   inspect(result.code is None, content="true")

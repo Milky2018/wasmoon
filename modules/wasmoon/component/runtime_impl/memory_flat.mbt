@@ -291,24 +291,25 @@ fn load_storage_value(
 ) -> @types.Value raise ComponentRuntimeError {
   match field.vt {
     I32 =>
-      if field.size == 1 {
-        I32(
-          mem.load_i32_8u_at(addr) catch {
-            e => raise CanonCallError(e.to_string())
-          },
-        )
-      } else if field.size == 2 {
-        I32(
-          mem.load_i32_16u_at(addr) catch {
-            e => raise CanonCallError(e.to_string())
-          },
-        )
-      } else {
-        I32(
-          mem.load_i32_at(addr) catch {
-            e => raise CanonCallError(e.to_string())
-          },
-        )
+      match field.size {
+        1 =>
+          I32(
+            mem.load_i32_8u_at(addr) catch {
+              e => raise CanonCallError(e.to_string())
+            },
+          )
+        2 =>
+          I32(
+            mem.load_i32_16u_at(addr) catch {
+              e => raise CanonCallError(e.to_string())
+            },
+          )
+        _ =>
+          I32(
+            mem.load_i32_at(addr) catch {
+              e => raise CanonCallError(e.to_string())
+            },
+          )
       }
     I64 =>
       if field.size == 4 {
@@ -349,18 +350,19 @@ fn store_storage_value(
 ) -> Unit raise ComponentRuntimeError {
   match (field.vt, val) {
     (I32, I32(n)) =>
-      if field.size == 1 {
-        mem.store_i32_8_at(addr, n) catch {
-          e => raise CanonCallError(e.to_string())
-        }
-      } else if field.size == 2 {
-        mem.store_i32_16_at(addr, n) catch {
-          e => raise CanonCallError(e.to_string())
-        }
-      } else {
-        mem.store_i32_at(addr, n) catch {
-          e => raise CanonCallError(e.to_string())
-        }
+      match field.size {
+        1 =>
+          mem.store_i32_8_at(addr, n) catch {
+            e => raise CanonCallError(e.to_string())
+          }
+        2 =>
+          mem.store_i32_16_at(addr, n) catch {
+            e => raise CanonCallError(e.to_string())
+          }
+        _ =>
+          mem.store_i32_at(addr, n) catch {
+            e => raise CanonCallError(e.to_string())
+          }
       }
     (I64, I64(n)) =>
       if field.size == 4 {

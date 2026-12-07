@@ -3,8 +3,8 @@ fn core_instance_from_module(
   instance : @runtime.ModuleInstance,
   engine : CoreExecutionEngine,
   debug_name : String,
-  may_suspend : Bool,
-  native_eligible : Bool,
+  may_suspend~ : Bool,
+  native_eligible~ : Bool,
 ) -> CoreInstance {
   let funcs : Map[String, CoreFuncRef] = Map([])
   let tables : Map[String, Int32] = Map([])

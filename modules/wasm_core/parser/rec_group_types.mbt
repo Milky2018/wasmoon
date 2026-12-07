@@ -64,43 +64,47 @@ fn Parser::read_subtype(self : Parser) -> @types.SubType raise ParserError {
   // - 0x4f: final subtype header with optional supertype
   // - otherwise: implicit final subtype without supertypes
   let tag = self.peek_byte()
-  if tag == 0x50 {
-    self.skip(1)
-    let flags = self.read_byte()
-    let has_supertype = (flags & 0x01) != 0
-    let final_ = (flags & 0x02) != 0
-    if (flags & 0xFC) != 0 {
-      raise ParseError("malformed subtype flags")
+  match tag {
+    0x50 => {
+      self.skip(1)
+      let flags = self.read_byte()
+      let has_supertype = (flags & 0x01) != 0
+      let final_ = (flags & 0x02) != 0
+      if (flags & 0xFC) != 0 {
+        raise ParseError("malformed subtype flags")
+      }
+      let supertypes : Array[Int32] = if has_supertype {
+        [self.read_u32()]
+      } else {
+        []
+      }
+      let composite = self.read_composite_type()
+      { final_, supertypes: ReadOnlyArray::from_array(supertypes), composite, }
     }
-    let supertypes : Array[Int32] = if has_supertype {
-      [self.read_u32()]
-    } else {
-      []
+    0x4f => {
+      self.skip(1)
+      let flags = self.read_byte()
+      let has_supertype = (flags & 0x01) != 0
+      if (flags & 0xFE) != 0 {
+        raise ParseError("malformed subtype flags")
+      }
+      let supertypes : Array[Int32] = if has_supertype {
+        [self.read_u32()]
+      } else {
+        []
+      }
+      let composite = self.read_composite_type()
+      {
+        final_: true,
+        supertypes: ReadOnlyArray::from_array(supertypes),
+        composite,
+      }
     }
-    let composite = self.read_composite_type()
-    { final_, supertypes: ReadOnlyArray::from_array(supertypes), composite, }
-  } else if tag == 0x4f {
-    self.skip(1)
-    let flags = self.read_byte()
-    let has_supertype = (flags & 0x01) != 0
-    if (flags & 0xFE) != 0 {
-      raise ParseError("malformed subtype flags")
+    _ => {
+      // Implicit final subtype
+      let composite = self.read_composite_type()
+      { final_: true, supertypes: [], composite, }
     }
-    let supertypes : Array[Int32] = if has_supertype {
-      [self.read_u32()]
-    } else {
-      []
-    }
-    let composite = self.read_composite_type()
-    {
-      final_: true,
-      supertypes: ReadOnlyArray::from_array(supertypes),
-      composite,
-    }
-  } else {
-    // Implicit final subtype
-    let composite = self.read_composite_type()
-    { final_: true, supertypes: [], composite, }
   }
 }
 
@@ -215,30 +219,32 @@ fn Parser::read_rec_group(
     self : Parser,
   ) -> Int32 raise ParserError {
     let tag = self.peek_byte()
-    if tag == 0x50 {
-      self.skip(1)
-      let flags = self.read_byte()
-      let has_supertype = (flags & 0x01) != 0
-      if (flags & 0xFC) != 0 {
-        raise ParseError("malformed subtype flags")
+    match tag {
+      0x50 => {
+        self.skip(1)
+        let flags = self.read_byte()
+        let has_supertype = (flags & 0x01) != 0
+        if (flags & 0xFC) != 0 {
+          raise ParseError("malformed subtype flags")
+        }
+        if has_supertype {
+          self.read_u32() |> ignore
+        }
+        skip_composite_type_no_resolve(self)
       }
-      if has_supertype {
-        self.read_u32() |> ignore
+      0x4f => {
+        self.skip(1)
+        let flags = self.read_byte()
+        let has_supertype = (flags & 0x01) != 0
+        if (flags & 0xFE) != 0 {
+          raise ParseError("malformed subtype flags")
+        }
+        if has_supertype {
+          self.read_u32() |> ignore
+        }
+        skip_composite_type_no_resolve(self)
       }
-      skip_composite_type_no_resolve(self)
-    } else if tag == 0x4f {
-      self.skip(1)
-      let flags = self.read_byte()
-      let has_supertype = (flags & 0x01) != 0
-      if (flags & 0xFE) != 0 {
-        raise ParseError("malformed subtype flags")
-      }
-      if has_supertype {
-        self.read_u32() |> ignore
-      }
-      skip_composite_type_no_resolve(self)
-    } else {
-      skip_composite_type_no_resolve(self)
+      _ => skip_composite_type_no_resolve(self)
     }
   }
 
@@ -254,16 +260,7 @@ fn Parser::read_rec_group(
   // Both explicit and implicit groups allow references to their own types.
   // Pre-scan composite kinds and reserve placeholders before resolving typed
   // references during the real parse.
-  let scan : Parser = {
-    data: self.data,
-    pos: self.pos,
-    instruction_sources: None,
-    has_data_count: self.has_data_count,
-    types: [],
-    max_depth: self.max_depth,
-    remaining_work: self.remaining_work,
-    admit_work: self.admit_work,
-  }
+  let scan : Parser = { ..self, instruction_sources: None, types: [], }
   let composite_tags : Array[Int32] = []
   for _ in 0..<n {
     composite_tags.push(skip_subtype_and_get_composite_tag(scan))

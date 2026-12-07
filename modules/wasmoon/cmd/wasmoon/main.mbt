@@ -402,9 +402,9 @@ async fn main {
         sub.values.get("dir").unwrap_or([]),
         sub.values.get("env").unwrap_or([]),
         sub.values.get("wasi").unwrap_or([]),
-        sub.flags.get("debug") is Some(true),
-        sub.flags.get("dump-on-trap") is Some(true),
-        !(sub.flags.get("no-jit") is Some(true)),
+        debug=sub.flags.get("debug") is Some(true),
+        dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
+        use_jit=!(sub.flags.get("no-jit") is Some(true)),
         2,
         sub.flags.get("dwarf") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
@@ -413,8 +413,8 @@ async fn main {
     Some(("test", sub)) =>
       @commands.run_testsuite(
         sub.values["file"][0],
-        !(sub.flags.get("no-jit") is Some(true)),
-        sub.flags.get("show-success") is Some(true),
+        use_jit=!(sub.flags.get("no-jit") is Some(true)),
+        show_success=sub.flags.get("show-success") is Some(true),
         bulk_memory=!(sub.flags.get("no-bulk-memory") is Some(true)),
         stack_switching=sub.flags.get("stack-switching") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
@@ -462,9 +462,9 @@ async fn main {
             network,
             !(sub.flags.get("no-jit") is Some(true)),
             error_format,
-            wit_names,
+            wit_names~,
             formbt=sub.flags.get("formbt") is Some(true),
-            component_implements,
+            component_implements~,
           )
         } else {
           @commands.run_wasi_component_command(
@@ -483,9 +483,9 @@ async fn main {
       } else {
         @commands.run_component_command(
           file_path,
-          sub.flags.get("dump") is Some(true),
-          sub.flags.get("validate") is Some(true),
-          wit_names,
+          dump=sub.flags.get("dump") is Some(true),
+          validate=sub.flags.get("validate") is Some(true),
+          wit_names~,
           error_format,
           component_implements~,
         )
@@ -533,8 +533,8 @@ async fn main {
         func_idx,
         2,
         stages,
-        sub.flags.get("html") is Some(true),
-        sub.flags.get("debug") is Some(true),
+        html_output=sub.flags.get("html") is Some(true),
+        debug=sub.flags.get("debug") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
       )

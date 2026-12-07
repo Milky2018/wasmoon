@@ -9,7 +9,7 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("build_fixtures", options=[
-    @argparse.OptionArg("output", long="output", default_values=[
+    OptionArg("output", long="output", default_values=[
       "target/http-fixtures",
     ]),
   ]).parse()

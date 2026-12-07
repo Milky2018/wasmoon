@@ -481,10 +481,9 @@ fn lower_valtype_in_typedef(
       }
     Record(fields) => {
       // Anonymous inline record type.
-      let lowered : Array[(String, EncValType)] = []
-      for f in fields {
-        lowered.push((f.0, lower_valtype_in_typedef(env, f.1)))
-      }
+      let lowered : Array[(String, EncValType)] = [
+        for (name, ty) in fields => (name, lower_valtype_in_typedef(env, ty))
+      ]
       let key = "record:" +
         lowered
         .map(fn(p) { p.0 + "=" + typeexpr_key_of_valtype(p.1) })
@@ -506,10 +505,9 @@ fn lower_valtype_in_typedef(
           TypeIdx(idx)
         }
         "tuple" => {
-          let elems : Array[EncValType] = []
-          for a in args {
-            elems.push(lower_valtype_in_typedef(env, a))
-          }
+          let elems : Array[EncValType] = [
+            for a in args => lower_valtype_in_typedef(env, a)
+          ]
           let key = "tuple:" + elems.map(typeexpr_key_of_valtype).join(",")
           let idx = ensure_compound_type(env, key, typedef_tuple(elems))
           TypeIdx(idx)
@@ -768,10 +766,11 @@ fn encode_interface_instancetype_full(
               _ => {
                 let base = match t.ty {
                   Record(fields) => {
-                    let lowered : Array[(String, EncValType)] = []
-                    for f in fields {
-                      lowered.push((f.0, lower_valtype_in_typedef(env, f.1)))
-                    }
+                    let lowered : Array[(String, EncValType)] = [
+                      for (name, ty) in fields => {
+                        (name, lower_valtype_in_typedef(env, ty))
+                      }
+                    ]
                     env.alloc_type(typedef_record(lowered))
                   }
                   Apply(nm, args) =>
@@ -784,10 +783,9 @@ fn encode_interface_instancetype_full(
                           env.alloc_type(typedef_list(elem))
                         }
                       "tuple" => {
-                        let elems : Array[EncValType] = []
-                        for a in args {
-                          elems.push(lower_valtype_in_typedef(env, a))
-                        }
+                        let elems : Array[EncValType] = [
+                          for a in args => lower_valtype_in_typedef(env, a)
+                        ]
                         env.alloc_type(typedef_tuple(elems))
                       }
                       "option" =>
@@ -843,10 +841,11 @@ fn encode_interface_instancetype_full(
           }
         Record(r) =>
           if r.name == name {
-            let fields : Array[(String, EncValType)] = []
-            for f in r.fields {
-              fields.push((f.0, lower_valtype_in_typedef(env, f.1)))
-            }
+            let fields : Array[(String, EncValType)] = [
+              for (name, ty) in r.fields => {
+                (name, lower_valtype_in_typedef(env, ty))
+              }
+            ]
             let base = env.alloc_type(typedef_record(fields))
             env.export_type(r.name, Eq(base)) |> ignore
           }
@@ -889,10 +888,9 @@ fn encode_interface_instancetype_full(
   for it in iface.items {
     match it {
       Func(f) => {
-        let params : Array[(String, EncValType)] = []
-        for p in f.params {
-          params.push((p.0, lower_valtype_in_value(env, p.1)))
-        }
+        let params : Array[(String, EncValType)] = [
+          for (name, ty) in f.params => (name, lower_valtype_in_value(env, ty))
+        ]
         let result = if f.results.length() == 0 {
           None
         } else if f.results.length() == 1 {
@@ -1012,9 +1010,7 @@ fn encode_componenttype_wrapper_for_interface(
       }
       let iface_key = dep_key + "#" + name
       let list = deps.get(iface_key).unwrap_or([])
-      for pair in u.names {
-        list.push(pair)
-      }
+      list.append(u.names)
       deps.set(iface_key, list)
     }
   }
@@ -1257,10 +1253,7 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
 
   // Build interface lookup across root + deps.
   let iface_map : Map[String, Interface] = Map([])
-  let all : Array[Package] = [res.root]
-  for d in res.deps {
-    all.push(d)
-  }
+  let all : Array[Package] = [res.root, ..res.deps]
   for pkg in all {
     let pkg_key = pkg_key_of(pkg)
     for it in pkg.items {
@@ -1331,8 +1324,7 @@ fn bytes_to_ascii(b : Bytes) -> String {
 ///|
 fn export_name_to_string(n : @component.ExportName) -> String {
   match n {
-    Plain(b) => bytes_to_ascii(b)
-    WithVersion(b, _vs) => bytes_to_ascii(b)
+    Plain(b) | WithVersion(b, _) => bytes_to_ascii(b)
   }
 }
 

@@ -161,9 +161,7 @@ fn ExecContext::invoke_host_func(
   defer self.store.leave_interpreter_boundary()
   // Host code can collect or reenter the Store after arguments leave the stack.
   let roots = self.collect_gc_additional_roots()
-  for value in args {
-    roots.push(value)
-  }
+  roots.append(args)
   let lease = self.store.pin_gc_roots(roots)
   defer lease.release()
   let caller = @runtime.Caller::Caller(self.store, caller_instance)
@@ -212,9 +210,7 @@ fn ExecContext::invoke_async_host_func(
   defer self.store.leave_interpreter_boundary()
   // Host code can collect or reenter the Store after arguments leave the stack.
   let roots = self.collect_gc_additional_roots()
-  for value in args {
-    roots.push(value)
-  }
+  roots.append(args)
   let lease = self.store.pin_gc_roots(roots)
   defer lease.release()
   let caller = @runtime.Caller::Caller(self.store, caller_instance)

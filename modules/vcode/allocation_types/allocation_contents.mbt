@@ -11,8 +11,7 @@ fn allocation_location_key(location : AllocationLocation) -> (Int32, Int32) {
     let reg = location.register_unchecked()
     match reg.class {
       Int => (0, reg.id)
-      FpVector => (1, reg.id)
-      Float => (1, reg.id)
+      FpVector | Float => (1, reg.id)
       Vector => (2, reg.id)
     }
   } else {

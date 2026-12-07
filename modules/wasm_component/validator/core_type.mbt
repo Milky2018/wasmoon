@@ -656,49 +656,28 @@ fn valtype_uses_disallowed_resources(
         let bad = match type_table[idx] {
           Some(Own(t)) | Some(Borrow(t)) =>
             allowed_resource_type_idxs.get(t) is None
-          Some(Tuple(tys)) => {
-            let mut bad = false
-            for t in tys {
-              if valtype_uses_disallowed_resources(
-                  t, type_table, allowed_resource_type_idxs, visiting,
-                ) {
-                bad = true
-                break
-              }
-            }
-            bad
-          }
-          Some(Record(fields)) => {
-            let mut bad = false
-            for f in fields {
-              if valtype_uses_disallowed_resources(
-                  f.ty,
-                  type_table,
-                  allowed_resource_type_idxs,
-                  visiting,
-                ) {
-                bad = true
-                break
-              }
-            }
-            bad
-          }
-          Some(Variant(cases)) => {
-            let mut bad = false
-            for c in cases {
-              match c.ty {
-                None => ()
-                Some(t) =>
-                  if valtype_uses_disallowed_resources(
-                      t, type_table, allowed_resource_type_idxs, visiting,
-                    ) {
-                    bad = true
-                    break
-                  }
-              }
-            }
-            bad
-          }
+          Some(Tuple(tys)) =>
+            tys.any(t => {
+              valtype_uses_disallowed_resources(
+                t, type_table, allowed_resource_type_idxs, visiting,
+              )
+            })
+          Some(Record(fields)) =>
+            fields.any(f => {
+              valtype_uses_disallowed_resources(
+                f.ty,
+                type_table,
+                allowed_resource_type_idxs,
+                visiting,
+              )
+            })
+          Some(Variant(cases)) =>
+            cases.any(c => {
+              c.ty is Some(t) &&
+              valtype_uses_disallowed_resources(
+                t, type_table, allowed_resource_type_idxs, visiting,
+              )
+            })
           Some(Option(v)) =>
             valtype_uses_disallowed_resources(
               v, type_table, allowed_resource_type_idxs, visiting,
@@ -827,48 +806,34 @@ fn type_sig_has_resource_mismatch(expected : TypeSig, actual : TypeSig) -> Bool 
     (Own(_), Borrow(_)) | (Borrow(_), Own(_)) => true
     (Tuple(xs), Tuple(ys)) =>
       xs.length() == ys.length() &&
-      ({
-        let mut mismatch = false
-        for i in 0..<xs.length() {
-          if xs[i] != ys[i] && type_sig_has_resource_mismatch(xs[i], ys[i]) {
-            mismatch = true
-            break
-          }
+      (for i, x in xs {
+        if x != ys[i] && type_sig_has_resource_mismatch(x, ys[i]) {
+          break true
         }
-        mismatch
+      } nobreak {
+        false
       })
     (Record(xs), Record(ys)) =>
       xs.length() == ys.length() &&
-      ({
-        let mut mismatch = false
-        for i in 0..<xs.length() {
-          if xs[i].ty != ys[i].ty &&
-            type_sig_has_resource_mismatch(xs[i].ty, ys[i].ty) {
-            mismatch = true
-            break
-          }
+      (for i, field in xs {
+        if field.ty != ys[i].ty &&
+          type_sig_has_resource_mismatch(field.ty, ys[i].ty) {
+          break true
         }
-        mismatch
+      } nobreak {
+        false
       })
     (Variant(xs), Variant(ys)) =>
       xs.length() == ys.length() &&
-      ({
-        let mut mismatch = false
-        for i in 0..<xs.length() {
-          let a = xs[i].ty
-          let b = ys[i].ty
-          if a != b {
-            match (a, b) {
-              (Some(a2), Some(b2)) =>
-                if type_sig_has_resource_mismatch(a2, b2) {
-                  mismatch = true
-                  break
-                }
-              _ => ()
-            }
-          }
+      (for i, variant_case in xs {
+        if variant_case.ty is Some(a) &&
+          ys[i].ty is Some(b) &&
+          a != b &&
+          type_sig_has_resource_mismatch(a, b) {
+          break true
         }
-        mismatch
+      } nobreak {
+        false
       })
     (Option(a), Option(b)) => a != b && type_sig_has_resource_mismatch(a, b)
     (List(a), List(b)) => a != b && type_sig_has_resource_mismatch(a, b)
@@ -902,10 +867,11 @@ fn funcsig_subst_resources(
   sig : FuncSigShape,
   subst : Map[Int32, Int32],
 ) -> FuncSigShape {
-  let params : Array[ParamShape] = []
-  for p in sig.params {
-    params.push({ name: p.name, ty: type_sig_subst_resources(p.ty, subst), })
-  }
+  let params : Array[ParamShape] = [
+    for p in sig.params => {
+      { name: p.name, ty: type_sig_subst_resources(p.ty, subst), }
+    }
+  ]
   let result = match sig.result {
     None => None
     Some(r) => Some(type_sig_subst_resources(r, subst))
@@ -970,50 +936,32 @@ fn valtype_valid_in_interface(
             visiting.set(idx, 1)
             let ok = match td {
               DefValType(_) => true
-              Tuple(tys) => {
-                let mut ok = true
-                for t in tys {
-                  if !valtype_valid_in_interface(
-                      t, type_table, resource_ids, named_types, visiting,
-                    ) {
-                    ok = false
-                    break
-                  }
-                }
-                ok
-              }
-              Record(fields) => {
-                let mut ok = true
-                for f in fields {
-                  if !valtype_valid_in_interface(
-                      f.ty,
-                      type_table,
-                      resource_ids,
-                      named_types,
-                      visiting,
-                    ) {
-                    ok = false
-                    break
-                  }
-                }
-                ok
-              }
-              Variant(cases) => {
-                let mut ok = true
-                for c in cases {
+              Tuple(tys) =>
+                tys.all(t => {
+                  valtype_valid_in_interface(
+                    t, type_table, resource_ids, named_types, visiting,
+                  )
+                })
+              Record(fields) =>
+                fields.all(f => {
+                  valtype_valid_in_interface(
+                    f.ty,
+                    type_table,
+                    resource_ids,
+                    named_types,
+                    visiting,
+                  )
+                })
+              Variant(cases) =>
+                cases.all(c => {
                   match c.ty {
-                    None => ()
+                    None => true
                     Some(t) =>
-                      if !valtype_valid_in_interface(
-                          t, type_table, resource_ids, named_types, visiting,
-                        ) {
-                        ok = false
-                        break
-                      }
+                      valtype_valid_in_interface(
+                        t, type_table, resource_ids, named_types, visiting,
+                      )
                   }
-                }
-                ok
-              }
+                })
               Option(v) =>
                 valtype_valid_in_interface(
                   v, type_table, resource_ids, named_types, visiting,
@@ -1114,51 +1062,33 @@ fn valtype_valid_for_type_import_export_inner(
             visiting.set(idx, 1)
             let ok = match td {
               DefValType(_) => true
-              Tuple(tys) => {
-                let mut ok = true
-                for t in tys {
-                  if !valtype_valid_for_type_import_export_inner(
-                      t, type_table, resource_ids, named_types, visiting, true,
-                    ) {
-                    ok = false
-                    break
-                  }
-                }
-                ok
-              }
-              Record(fields) => {
-                let mut ok = true
-                for f in fields {
-                  if !valtype_valid_for_type_import_export_inner(
-                      f.ty,
-                      type_table,
-                      resource_ids,
-                      named_types,
-                      visiting,
-                      true,
-                    ) {
-                    ok = false
-                    break
-                  }
-                }
-                ok
-              }
-              Variant(cases) => {
-                let mut ok = true
-                for c in cases {
+              Tuple(tys) =>
+                tys.all(t => {
+                  valtype_valid_for_type_import_export_inner(
+                    t, type_table, resource_ids, named_types, visiting, true,
+                  )
+                })
+              Record(fields) =>
+                fields.all(f => {
+                  valtype_valid_for_type_import_export_inner(
+                    f.ty,
+                    type_table,
+                    resource_ids,
+                    named_types,
+                    visiting,
+                    true,
+                  )
+                })
+              Variant(cases) =>
+                cases.all(c => {
                   match c.ty {
-                    None => ()
+                    None => true
                     Some(t) =>
-                      if !valtype_valid_for_type_import_export_inner(
-                          t, type_table, resource_ids, named_types, visiting, true,
-                        ) {
-                        ok = false
-                        break
-                      }
+                      valtype_valid_for_type_import_export_inner(
+                        t, type_table, resource_ids, named_types, visiting, true,
+                      )
                   }
-                }
-                ok
-              }
+                })
               Option(v) =>
                 valtype_valid_for_type_import_export_inner(
                   v, type_table, resource_ids, named_types, visiting, true,
@@ -1202,9 +1132,7 @@ fn valtype_valid_for_type_import_export_inner(
                       inner, type_table, resource_ids, named_types, visiting, true,
                     )
                 }
-              InstanceTypeEmpty => true
-              InstanceType(_) => true
-              ComponentType(_) => true
+              InstanceTypeEmpty | InstanceType(_) | ComponentType(_) => true
               _ => false
             }
             visiting.remove(idx) |> ignore

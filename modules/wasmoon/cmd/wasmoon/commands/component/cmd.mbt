@@ -120,8 +120,8 @@ fn build_component_summary_lines(
 ///|
 fn run_component_command_eval(
   file_path : String,
-  validate : Bool,
-  wit_names : Bool,
+  validate~ : Bool,
+  wit_names~ : Bool,
   component_implements~ : Bool = true,
 ) -> ComponentCommandEvalResult {
   let bytes = @fs.read_file_to_bytes(file_path) catch {
@@ -189,16 +189,16 @@ fn run_component_command_eval(
 ///|
 pub fn run_component_command(
   file_path : String,
-  dump : Bool,
-  validate : Bool,
-  wit_names : Bool,
+  dump~ : Bool,
+  validate~ : Bool,
+  wit_names~ : Bool,
   error_format : ComponentErrorFormat,
   component_implements~ : Bool = true,
 ) -> Int32 {
   let result = run_component_command_eval(
     file_path,
-    validate,
-    wit_names,
+    validate~,
+    wit_names~,
     component_implements~,
   )
   if result.ok {
@@ -504,8 +504,8 @@ fn run_wasi_component_command_with_evidence(
 ) -> Int32 {
   let parsed = run_component_command_eval(
     file_path,
-    true,
-    wit_names,
+    validate=true,
+    wit_names~,
     component_implements~,
   )
   guard parsed.parsed is Some(component) else {
@@ -520,7 +520,7 @@ fn run_wasi_component_command_with_evidence(
       )
   }
   let runtime = @component_runtime.ComponentRuntime(
-    engine=component_execution_engine(use_jit, formbt, on_execution),
+    engine=component_execution_engine(use_jit~, formbt~, on_execution),
     wit_names~,
     component_implements~,
   ) catch {

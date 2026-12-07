@@ -642,8 +642,8 @@ fn validate_array_segment(
   context : WasmValidationContext,
   type_index : Int32,
   segment_index : Int32,
-  data_segment : Bool,
-  require_mutable : Bool,
+  data_segment~ : Bool,
+  require_mutable~ : Bool,
 ) -> Unit raise ContextualError {
   let element = array_element(wire_name, context, type_index)
   if require_mutable && !element.mutable_ {
@@ -879,19 +879,39 @@ fn WasmValidationContext::check_opcode(
       validate_array_copy("array_copy", self, destination_type, source_type)
     ArrayNewData(type_index, data_index) =>
       validate_array_segment(
-        "array_new_data", self, type_index, data_index, true, false,
+        "array_new_data",
+        self,
+        type_index,
+        data_index,
+        data_segment=true,
+        require_mutable=false,
       )
     ArrayNewElem(type_index, element_index) =>
       validate_array_segment(
-        "array_new_elem", self, type_index, element_index, false, false,
+        "array_new_elem",
+        self,
+        type_index,
+        element_index,
+        data_segment=false,
+        require_mutable=false,
       )
     ArrayInitData(type_index, data_index) =>
       validate_array_segment(
-        "array_init_data", self, type_index, data_index, true, true,
+        "array_init_data",
+        self,
+        type_index,
+        data_index,
+        data_segment=true,
+        require_mutable=true,
       )
     ArrayInitElem(type_index, element_index) =>
       validate_array_segment(
-        "array_init_elem", self, type_index, element_index, false, true,
+        "array_init_elem",
+        self,
+        type_index,
+        element_index,
+        data_segment=false,
+        require_mutable=true,
       )
     RefTest(type_index, _) =>
       validate_reference_type("ref_test", view, self, type_index, false)

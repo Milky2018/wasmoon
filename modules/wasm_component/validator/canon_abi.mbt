@@ -30,9 +30,7 @@ fn core_functype_for_task_return(
           if ts.length() > 16 {
             params.push(pointer_type)
           } else {
-            for t in ts {
-              params.push(t)
-            }
+            params.append(ts)
           }
         None => return None
       }
@@ -402,25 +400,14 @@ fn externdesc_refers_to_resource(
         false
       } else {
         match type_table[tyidx] {
-          Some(FuncType(ft)) => {
-            let mut any = false
-            for p in ft.params {
-              if valtype_refers_to_resource(p.ty, type_table, visiting) {
-                any = true
-                break
-              }
-            }
-            if !any {
-              match ft.result {
-                None => ()
-                Some(r) =>
-                  if valtype_refers_to_resource(r, type_table, visiting) {
-                    any = true
-                  }
-              }
-            }
-            any
-          }
+          Some(FuncType(ft)) =>
+            ft.params.any(p => {
+              valtype_refers_to_resource(p.ty, type_table, visiting)
+            }) ||
+            (
+              ft.result is Some(r) &&
+              valtype_refers_to_resource(r, type_table, visiting)
+            )
           _ => false
         }
       }
@@ -429,25 +416,15 @@ fn externdesc_refers_to_resource(
         false
       } else {
         match type_table[tyidx] {
-          Some(InstanceType(decls)) => {
-            let mut any = false
-            for d in decls {
+          Some(InstanceType(decls)) =>
+            decls.any(d => {
               match d {
-                Type(td) =>
-                  if typedef_refers_to_resource(td, type_table, visiting) {
-                    any = true
-                    break
-                  }
+                Type(td) => typedef_refers_to_resource(td, type_table, visiting)
                 Export(_name, _attributes, desc) =>
-                  if externdesc_refers_to_resource(desc, type_table, visiting) {
-                    any = true
-                    break
-                  }
-                _ => ()
+                  externdesc_refers_to_resource(desc, type_table, visiting)
+                _ => false
               }
-            }
-            any
-          }
+            })
           _ => false
         }
       }
@@ -456,30 +433,17 @@ fn externdesc_refers_to_resource(
         false
       } else {
         match type_table[tyidx] {
-          Some(ComponentType(decls)) => {
-            let mut any = false
-            for d in decls {
+          Some(ComponentType(decls)) =>
+            decls.any(d => {
               match d {
-                Type(td) =>
-                  if typedef_refers_to_resource(td, type_table, visiting) {
-                    any = true
-                    break
-                  }
+                Type(td) => typedef_refers_to_resource(td, type_table, visiting)
                 Import(_name, _attributes, desc) =>
-                  if externdesc_refers_to_resource(desc, type_table, visiting) {
-                    any = true
-                    break
-                  }
+                  externdesc_refers_to_resource(desc, type_table, visiting)
                 Export(_name, _attributes, desc) =>
-                  if externdesc_refers_to_resource(desc, type_table, visiting) {
-                    any = true
-                    break
-                  }
-                _ => ()
+                  externdesc_refers_to_resource(desc, type_table, visiting)
+                _ => false
               }
-            }
-            any
-          }
+            })
           _ => false
         }
       }
@@ -494,27 +458,16 @@ fn typedef_refers_to_resource(
   visiting : Map[Int32, Int32],
 ) -> Bool {
   match td {
-    ResourceType(_, _, _, _) => true
-    Own(_) | Borrow(_) => true
+    ResourceType(_, _, _, _) | Own(_) | Borrow(_) => true
     DefValType(_) => false
     Tuple(tys) =>
       tys.any(t => valtype_refers_to_resource(t, type_table, visiting))
     Record(fields) =>
       fields.any(f => valtype_refers_to_resource(f.ty, type_table, visiting))
-    Variant(cases) => {
-      let mut any = false
-      for c in cases {
-        match c.ty {
-          None => ()
-          Some(t) =>
-            if valtype_refers_to_resource(t, type_table, visiting) {
-              any = true
-              break
-            }
-        }
-      }
-      any
-    }
+    Variant(cases) =>
+      cases.any(c => {
+        c.ty is Some(t) && valtype_refers_to_resource(t, type_table, visiting)
+      })
     Option(v) => valtype_refers_to_resource(v, type_table, visiting)
     Result(ok, err) => {
       let ok_any = match ok {
@@ -534,68 +487,32 @@ fn typedef_refers_to_resource(
         None => false
         Some(inner) => valtype_refers_to_resource(inner, type_table, visiting)
       }
-    FuncType(ft) => {
-      let mut any = false
-      for p in ft.params {
-        if valtype_refers_to_resource(p.ty, type_table, visiting) {
-          any = true
-          break
-        }
-      }
-      if !any {
-        match ft.result {
-          None => ()
-          Some(r) =>
-            if valtype_refers_to_resource(r, type_table, visiting) {
-              any = true
-            }
-        }
-      }
-      any
-    }
-    ComponentType(decls) => {
-      let mut any = false
-      for d in decls {
+    FuncType(ft) =>
+      ft.params.any(p => valtype_refers_to_resource(p.ty, type_table, visiting)) ||
+      (
+        ft.result is Some(r) &&
+        valtype_refers_to_resource(r, type_table, visiting)
+      )
+    ComponentType(decls) =>
+      decls.any(d => {
         match d {
-          Type(td2) =>
-            if typedef_refers_to_resource(td2, type_table, visiting) {
-              any = true
-              break
-            }
+          Type(td2) => typedef_refers_to_resource(td2, type_table, visiting)
           Import(_name, _attributes, desc) =>
-            if externdesc_refers_to_resource(desc, type_table, visiting) {
-              any = true
-              break
-            }
+            externdesc_refers_to_resource(desc, type_table, visiting)
           Export(_name, _attributes, desc) =>
-            if externdesc_refers_to_resource(desc, type_table, visiting) {
-              any = true
-              break
-            }
-          _ => ()
+            externdesc_refers_to_resource(desc, type_table, visiting)
+          _ => false
         }
-      }
-      any
-    }
-    InstanceType(decls) => {
-      let mut any = false
-      for d in decls {
+      })
+    InstanceType(decls) =>
+      decls.any(d => {
         match d {
-          Type(td2) =>
-            if typedef_refers_to_resource(td2, type_table, visiting) {
-              any = true
-              break
-            }
+          Type(td2) => typedef_refers_to_resource(td2, type_table, visiting)
           Export(_name, _attributes, desc) =>
-            if externdesc_refers_to_resource(desc, type_table, visiting) {
-              any = true
-              break
-            }
-          _ => ()
+            externdesc_refers_to_resource(desc, type_table, visiting)
+          _ => false
         }
-      }
-      any
-    }
+      })
     _ => false
   }
 }
@@ -638,12 +555,9 @@ fn externdesc_type_size(
   local_sizes : Array[Int32],
 ) -> Int32 {
   match desc {
-    ComponentType(tyidx) => local_type_size_of(tyidx, local_sizes)
-    InstanceType(tyidx) => local_type_size_of(tyidx, local_sizes)
-    FuncType(_) => 1
-    CoreModuleType(_) => 1
-    Type(_) => 1
-    Value(_) => 1
+    ComponentType(tyidx) | InstanceType(tyidx) =>
+      local_type_size_of(tyidx, local_sizes)
+    FuncType(_) | CoreModuleType(_) | Type(_) | Value(_) => 1
   }
 }
 
@@ -802,8 +716,7 @@ fn effective_typedef_size(
       total
     }
     List(v) => add_type_size(1, valtype_size(v))
-    Flags(labels) => add_type_size(1, labels.length())
-    Enum(labels) => add_type_size(1, labels.length())
+    Flags(labels) | Enum(labels) => add_type_size(1, labels.length())
     _ => 1
   }
 }

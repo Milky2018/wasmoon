@@ -90,14 +90,13 @@ fn linearize_single_bank(
       Some(index) => result.push(pending.remove(index))
       None => {
         let transfer = pending.remove(0)
-        let mut saved_type : ValueType? = None
-        for pending_move in pending {
+        let saved_type = for pending_move in pending {
           if pending_move.from == transfer.to {
-            saved_type = Some(pending_move.ty)
-            break
+            break pending_move.ty
           }
+        } nobreak {
+          raise BrokenCycle
         }
-        guard saved_type is Some(saved_type) else { raise BrokenCycle }
         result.push(ParallelMove(saved_type, transfer.to, scratch_location))
         for index, pending_move in pending {
           if pending_move.from == transfer.to {
@@ -179,9 +178,7 @@ pub fn plan_parallel_moves(
     linearize_single_bank(fp_moves, scratch_fp),
     scratch_fp,
   )
-  for step in fp_plan.steps {
-    int_plan.steps.push(step)
-  }
+  int_plan.steps.append(fp_plan.steps)
   {
     steps: int_plan.steps,
     requires_emergency: int_plan.requires_emergency ||

@@ -108,9 +108,7 @@ pub fn Store::put_guest_continuation(
       let values = match input {
         Values(values) | Exception(_, values) => values
       }
-      for value in values {
-        roots.push(value)
-      }
+      roots.append(values)
       defer (if pending is Some(lease) { lease.release() })
       errdefer (body.cancel)()
       defer (for lease in leases {

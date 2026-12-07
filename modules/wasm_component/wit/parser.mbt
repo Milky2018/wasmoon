@@ -367,12 +367,7 @@ fn Parser::parse_use_path_until(
 
 ///|
 fn Parser::peek_any(self : Parser, stops : Array[TokenKind]) -> Bool {
-  for s in stops {
-    if self.peek_kw(s) {
-      return true
-    }
-  }
-  false
+  stops.any(s => self.peek_kw(s))
 }
 
 ///|

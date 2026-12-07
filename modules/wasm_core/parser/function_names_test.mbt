@@ -1,8 +1,7 @@
 ///|
 fn debug_name_binary(payload : Array[Byte]) -> Bytes {
   let bytes = b"\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x04\x01\x60\x00\x00\x02\x07\x01\x01\x68\x01\x66\x00\x00\x03\x03\x02\x00\x00\x07\x07\x01\x03\x72\x75\x6e\x00\x02\x0a\x07\x02\x02\x00\x0b\x02\x00\x0b".to_array()
-  let section : Array[Byte] = [4, 110, 97, 109, 101]
-  section.append(payload)
+  let section : Array[Byte] = [4, 110, 97, 109, 101, ..payload]
   bytes.push(0)
   let mut size = section.length()
   while size >= 128 {

@@ -1,7 +1,7 @@
 ///|
 fn component_execution_engine(
-  use_jit : Bool,
-  formbt : Bool,
+  use_jit~ : Bool,
+  formbt~ : Bool,
   on_execution : ((@component_runtime.NativeComponentExecutionEvent) -> Unit)?,
 ) -> @component_runtime.ComponentEngine {
   if !use_jit {

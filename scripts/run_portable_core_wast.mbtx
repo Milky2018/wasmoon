@@ -31,14 +31,14 @@ async fn main {
   let args = @argparse.Command(
     "run_portable_core_wast",
     options=[
-      @argparse.OptionArg("target", long="target", default_values=["both"]),
-      @argparse.OptionArg("output", long="output", default_values=[
+      OptionArg("target", long="target", default_values=["both"]),
+      OptionArg("output", long="output", default_values=[
         "target/portable-core-wast.json",
       ]),
-      @argparse.OptionArg("timeout", long="timeout", default_values=["60"]),
+      OptionArg("timeout", long="timeout", default_values=["60"]),
     ],
     positionals=[
-      @argparse.PositionArg("files", num_args=@argparse.ValueRange(lower=0)),
+      PositionArg("files", num_args=ValueRange(lower=0)),
     ],
   ).parse()
   let files = args.values.get("files").unwrap_or([])
@@ -97,7 +97,7 @@ async fn main {
       let start = @async.now()
       let entry : Map[String, Json] = {
         "file": Json(
-          @path.Path(path).relative(base=@path.Path(".")).to_string(),
+          @path.Path(path).relative(base=Path(".")).to_string(),
         ),
         "sha256": Json(sha256(path)),
       }

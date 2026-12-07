@@ -56,17 +56,13 @@ fn Store::trace_gc_roots(
         values.clear()
         values.shrink_to_fit()
       } else {
-        for value in values {
-          pending.push(value)
-        }
+        pending.append(values)
       }
     }
   }
   for entry in self.pinned_gc_roots.values() {
     if entry.active.val && !entry.guest_owned {
-      for value in entry.values {
-        pending.push(value)
-      }
+      pending.append(entry.values)
     }
   }
   let visited : Map[Int32, Bool] = Map([])
@@ -86,18 +82,14 @@ fn Store::trace_gc_roots(
         if !trace.continuations.contains(handle) &&
           self.guest_continuations.get(handle) is Some(body) {
           trace.continuations.set(handle, true)
-          for value in body.roots {
-            pending.push(value)
-          }
+          pending.append(body.roots)
         }
       ContRef(handle) => self.trace_native_continuation(handle, pending, trace)
       ExnRef(index) =>
         if !trace.exceptions.contains(index) &&
           self.references.exns.get(index) is Some(exception) {
           trace.exceptions.set(index, true)
-          for payload in exception.values {
-            pending.push(payload)
-          }
+          pending.append(exception.values)
         }
       StructRef(index) | ArrayRef(index) => {
         if self.trace_native_graph(index, pending, trace) {
@@ -130,9 +122,7 @@ fn Store::native_trace_roots(
   for index in trace.exceptions.keys() {
     roots.push(self.encode_native_exception(index))
   }
-  for reference in trace.native_continuations.keys() {
-    roots.push(reference)
-  }
+  roots.push_iter(trace.native_continuations.keys())
   roots
 }
 

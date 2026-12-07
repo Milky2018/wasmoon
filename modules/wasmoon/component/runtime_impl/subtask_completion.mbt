@@ -45,9 +45,10 @@ fn complete_subtask(
           let (ft, ftypes) = match st.driver {
             CallbackLifted(t) =>
               match t.func {
-                Host(func_type, types, _) => (func_type, types)
-                HostAsync(func_type, types, _) => (func_type, types)
-                Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
+                Host(func_type, types, _)
+                | HostAsync(func_type, types, _)
+                | Lifted(_, func_type, _, types, _, _, _, _) =>
+                  (func_type, types)
               }
           }
           // Subtask results are observed by the caller component instance; if the task ran

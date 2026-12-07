@@ -50,8 +50,8 @@ fn timeout_jit(instrumented : Bool) -> @jit.JITModule raise {
   let mod_ = timeout_module()
   guard @commands.compile_module_to_jit(
       mod_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       0,
       false,
       enable_cancellation=instrumented,

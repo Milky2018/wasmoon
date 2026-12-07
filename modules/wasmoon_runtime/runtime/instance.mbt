@@ -246,9 +246,7 @@ pub fn Store::new_instance(
       Tag(_) => tags += 1
     }
   }
-  for index in module_.funcs {
-    expected_functions.push(index)
-  }
+  expected_functions.append(module_.funcs)
   let func_type_indices = expected_functions
   guard func_addrs.length() == functions &&
     table_addrs.length() == tables &&
@@ -309,9 +307,7 @@ pub fn Store::new_instance(
       Func(_) => ()
     }
   }
-  for type_ in module_.memories {
-    expected_memories.push(type_)
-  }
+  expected_memories.append(module_.memories)
   for table in module_.tables {
     expected_tables.push(table.type_)
   }

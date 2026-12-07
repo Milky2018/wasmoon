@@ -92,10 +92,9 @@ fn TypeSigResolver::resolve_function(
   self : TypeSigResolver,
   ft : @component.FuncType,
 ) -> FuncSigShape {
-  let params : Array[ParamShape] = []
-  for p in ft.params {
-    params.push({ name: p.label, ty: self.resolve(p.ty), })
-  }
+  let params : Array[ParamShape] = [
+    for p in ft.params => { name: p.label, ty: self.resolve(p.ty), }
+  ]
   { params, result: ft.result.map(ty => self.resolve(ty)), }
 }
 

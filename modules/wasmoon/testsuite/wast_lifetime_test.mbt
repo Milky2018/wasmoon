@@ -31,8 +31,8 @@ test "WAST scripts release stores and every compiled module on success and failu
     )
     let result = @wast.run_wast_commands(
       script,
-      true,
-      false,
+      use_jit=true,
+      show_success=false,
       jit_compiler=Some(compiler),
     )
     inspect(result.failed == (if should_fail { 1 } else { 0 }), content="true")

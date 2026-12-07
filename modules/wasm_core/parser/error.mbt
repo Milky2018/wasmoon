@@ -139,8 +139,8 @@ pub impl Show for ParserError with fn output(self, logger) {
     FunctionCodeMismatch =>
       "function and code section have inconsistent lengths"
     DataCountMismatch => "data count and data section have inconsistent lengths"
-    UnexpectedContent => "unexpected content after last section"
-    DuplicateSection(_) => "unexpected content after last section"
+    UnexpectedContent | DuplicateSection(_) =>
+      "unexpected content after last section"
     MalformedReferenceType(_) => "malformed reference type"
     MalformedMutability(_) => "malformed mutability"
     MalformedDataSegmentFlags(flags) =>

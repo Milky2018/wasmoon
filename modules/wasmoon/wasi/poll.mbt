@@ -133,48 +133,50 @@ fn decode_poll_subscriptions(
     let sub_ptr = in_ptr + i * 48
     let userdata = mem.read_i64(sub_ptr)
     let tag = mem.read_byte(sub_ptr + 8).to_int()
-    if tag == 0 {
-      let clock_id = match ClockId::from_i32(mem.read_i32(sub_ptr + 16)) {
-        Some(id) => id
-        None => return Err(Inval)
+    match tag {
+      0 => {
+        let clock_id = match ClockId::from_i32(mem.read_i32(sub_ptr + 16)) {
+          Some(id) => id
+          None => return Err(Inval)
+        }
+        let flags = read_poll_u16(mem, sub_ptr + 40)
+        let known_flags = 0x01
+        if (flags & known_flags.lnot()) != 0 {
+          return Err(Inval)
+        }
+        let absolute = (flags & 0x01) != 0
+        // Match the Preview1 compatibility behavior used by Wasmtime: a single
+        // relative CPU-clock subscription is treated as a duration-only sleep.
+        // CPU clocks are otherwise not supported by this poll backend.
+        if clock_id is (ProcessCPUTimeId | ThreadCPUTimeId) &&
+          (absolute || nsubscriptions != 1) {
+          return Err(Inval)
+        }
+        subscriptions.push(
+          ClockPoll({
+            userdata,
+            clock_id,
+            timeout: mem.read_i64(sub_ptr + 24).reinterpret_as_uint64(),
+            absolute,
+            event_nbytes: if nsubscriptions == 1 && !absolute {
+              1L
+            } else {
+              0L
+            },
+          }),
+        )
       }
-      let flags = read_poll_u16(mem, sub_ptr + 40)
-      let known_flags = 0x01
-      if (flags & known_flags.lnot()) != 0 {
-        return Err(Inval)
+      1 | 2 => {
+        let wasi_fd = mem.read_i32(sub_ptr + 16)
+        let source = match resolve_poll_fd_source(descriptors, wasi_fd, tag) {
+          Ok(source) => source
+          Err(errno) => return Err(errno)
+        }
+        subscriptions.push(
+          FdPoll({ userdata, wasi_fd, event_type: tag, source, }),
+        )
       }
-      let absolute = (flags & 0x01) != 0
-      // Match the Preview1 compatibility behavior used by Wasmtime: a single
-      // relative CPU-clock subscription is treated as a duration-only sleep.
-      // CPU clocks are otherwise not supported by this poll backend.
-      if clock_id is (ProcessCPUTimeId | ThreadCPUTimeId) &&
-        (absolute || nsubscriptions != 1) {
-        return Err(Inval)
-      }
-      subscriptions.push(
-        ClockPoll({
-          userdata,
-          clock_id,
-          timeout: mem.read_i64(sub_ptr + 24).reinterpret_as_uint64(),
-          absolute,
-          event_nbytes: if nsubscriptions == 1 && !absolute {
-            1L
-          } else {
-            0L
-          },
-        }),
-      )
-    } else if tag == 1 || tag == 2 {
-      let wasi_fd = mem.read_i32(sub_ptr + 16)
-      let source = match resolve_poll_fd_source(descriptors, wasi_fd, tag) {
-        Ok(source) => source
-        Err(errno) => return Err(errno)
-      }
-      subscriptions.push(
-        FdPoll({ userdata, wasi_fd, event_type: tag, source, }),
-      )
-    } else {
-      return Err(Inval)
+      _ => return Err(Inval)
     }
   }
   Ok(subscriptions)

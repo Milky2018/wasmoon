@@ -178,16 +178,16 @@ fn parse_valtype(
 ///|
 fn parse_resultlist(reader : Reader) -> ValType? raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    Some(parse_valtype(reader))
-  } else if tag == 0x01 {
-    let must_be_zero = reader.read_u8()
-    if must_be_zero != 0x00 {
-      raise InvalidTypeSection
+  match tag {
+    0x00 => Some(parse_valtype(reader))
+    0x01 => {
+      let must_be_zero = reader.read_u8()
+      if must_be_zero != 0x00 {
+        raise InvalidTypeSection
+      }
+      None
     }
-    None
-  } else {
-    raise InvalidTypeSection
+    _ => raise InvalidTypeSection
   }
 }
 
@@ -320,24 +320,23 @@ fn skip_core_moduletype(reader : Reader) -> Unit raise ComponentParseError {
 ///|
 fn skip_core_typedef(reader : Reader) -> Unit raise ComponentParseError {
   let op = reader.read_u8()
-  if op == 0x50 {
-    skip_core_moduletype(reader)
-  } else if op == 0x60 {
-    skip_core_functype_body(reader)
-  } else if op == 0x00 {
-    if reader.read_u8() != 0x50 {
-      raise InvalidTypeSection
+  match op {
+    0x50 => skip_core_moduletype(reader)
+    0x60 => skip_core_functype_body(reader)
+    0x00 => {
+      if reader.read_u8() != 0x50 {
+        raise InvalidTypeSection
+      }
+      let supertype_count = reader.read_count()
+      for _ in 0..<supertype_count {
+        reader.read_leb_u32() |> ignore
+      }
+      if reader.read_u8() != 0x60 {
+        raise InvalidTypeSection
+      }
+      skip_core_functype_body(reader)
     }
-    let supertype_count = reader.read_count()
-    for _ in 0..<supertype_count {
-      reader.read_leb_u32() |> ignore
-    }
-    if reader.read_u8() != 0x60 {
-      raise InvalidTypeSection
-    }
-    skip_core_functype_body(reader)
-  } else {
-    raise InvalidTypeSection
+    _ => raise InvalidTypeSection
   }
 }
 

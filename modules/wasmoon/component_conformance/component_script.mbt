@@ -469,10 +469,11 @@ fn parse_typed_component_value(
           if items.length() != len {
             raise ParseError("fixed-length list value length mismatch")
           }
-          let values = []
-          for item in items {
-            values.push(parse_typed_component_value(item, element_ty, types))
-          }
+          let values = [
+            for item in items => {
+              parse_typed_component_value(item, element_ty, types)
+            }
+          ]
           List(values)
         }
         MapType(key_ty, value_ty) => {
@@ -523,13 +524,11 @@ fn parse_typed_component_value(
           }
           let values = []
           for field in fields {
-            let mut found : JsonValue? = None
-            for item in items {
-              if item.label is Some(label) && label == field.label {
-                found = Some(item)
-                break
-              }
-            }
+            let found = items
+              .iter()
+              .find_first(item => {
+                item.label is Some(label) && label == field.label
+              })
             guard found is Some(item) else {
               raise ParseError("missing record field \{field.label}")
             }
@@ -544,14 +543,7 @@ fn parse_typed_component_value(
           guard val.value is Some(label) else {
             raise ParseError("variant value is missing its case")
           }
-          let mut tag = -1
-          for i, case in cases {
-            if case.label == label {
-              tag = i
-              break
-            }
-          }
-          if tag < 0 {
+          guard cases.search_by(case => case.label == label) is Some(tag) else {
             raise ParseError("unknown variant case \{label}")
           }
           let items = val.items.unwrap_or([])
@@ -578,16 +570,9 @@ fn parse_typed_component_value(
           guard val.value is Some(label) else {
             raise ParseError("enum value is missing its case")
           }
-          let mut tag = -1
-          for i, candidate in labels {
-            if candidate == label {
-              tag = i
-              break
-            }
-          }
-          if tag < 0 {
-            tag = parse_enum_case_tag(label)
-          }
+          let tag = labels
+            .search(label)
+            .unwrap_or_else(() => parse_enum_case_tag(label))
           if tag < 0 || tag >= labels.length() {
             raise ParseError("unknown enum case \{label}")
           }
@@ -600,14 +585,7 @@ fn parse_typed_component_value(
           let selected = val.labels.unwrap_or([])
           let mut bits = 0UL
           for label in selected {
-            let mut index = -1
-            for i, candidate in labels {
-              if candidate == label {
-                index = i
-                break
-              }
-            }
-            if index < 0 {
+            guard labels.search(label) is Some(index) else {
               raise ParseError("unknown flag \{label}")
             }
             bits = bits | (1UL << index)
@@ -722,22 +700,6 @@ fn parse_typed_results(
         raise ParseError("result count mismatch")
       }
   }
-}
-
-///|
-fn values_equal(
-  a : Array[@runtime_impl.ComponentValue],
-  b : Array[@runtime_impl.ComponentValue],
-) -> Bool {
-  if a.length() != b.length() {
-    return false
-  }
-  for i in 0..<a.length() {
-    if a[i] != b[i] {
-      return false
-    }
-  }
-  true
 }
 
 ///|
@@ -869,10 +831,10 @@ fn make_instance(
 fn run_component_script_impl(
   path : String,
   error_format : ComponentTestOutputFormat,
-  print_output : Bool,
-  use_jit : Bool,
-  formbt : Bool,
-  component_implements : Bool,
+  print_output~ : Bool,
+  use_jit~ : Bool,
+  formbt~ : Bool,
+  component_implements~ : Bool,
 ) -> Int32 {
   let contents = @fs.read_file_to_string(path) catch {
     IOError(e) => {
@@ -1187,7 +1149,7 @@ fn run_component_script_impl(
             }
             match call_result {
               Ok(vals) =>
-                if values_equal(vals, expected) {
+                if vals == expected {
                   result.add_passed()
                 } else {
                   result.add_failed(
@@ -1270,7 +1232,12 @@ pub fn run_component_script(
   component_implements~ : Bool = true,
 ) -> Int32 {
   run_component_script_impl(
-    path, error_format, false, use_jit, formbt, component_implements,
+    path,
+    error_format,
+    print_output=false,
+    use_jit~,
+    formbt~,
+    component_implements~,
   )
 }
 
@@ -1283,6 +1250,11 @@ pub fn run_component_script_cli(
   component_implements~ : Bool = true,
 ) -> Int32 {
   run_component_script_impl(
-    path, error_format, true, use_jit, formbt, component_implements,
+    path,
+    error_format,
+    print_output=true,
+    use_jit~,
+    formbt~,
+    component_implements~,
   )
 }

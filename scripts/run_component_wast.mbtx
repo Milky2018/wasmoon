@@ -276,26 +276,26 @@ async fn main {
   let args = @argparse.Command(
     "run_component_wast",
     flags=[
-      @argparse.FlagArg("rec", long="rec"),
-      @argparse.FlagArg("interp", long="no-jit"),
-      @argparse.FlagArg("dump", long="dump-failures"),
-      @argparse.FlagArg("keep", long="keep-tmp-on-failure"),
-      @argparse.FlagArg("no-implements", long="no-component-implements"),
+      FlagArg("rec", long="rec"),
+      FlagArg("interp", long="no-jit"),
+      FlagArg("dump", long="dump-failures"),
+      FlagArg("keep", long="keep-tmp-on-failure"),
+      FlagArg("no-implements", long="no-component-implements"),
     ],
     options=[
-      @argparse.OptionArg("suite", long="suite", conflicts_with=[
+      OptionArg("suite", long="suite", conflicts_with=[
         "dir", "rec", "file",
       ]),
-      @argparse.OptionArg("dir", long="dir"),
-      @argparse.OptionArg("file", long="file"),
-      @argparse.OptionArg("binary", long="wasmoon", default_values=[
+      OptionArg("dir", long="dir"),
+      OptionArg("file", long="file"),
+      OptionArg("binary", long="wasmoon", default_values=[
         if @async.platform is Windows {
           "./wasmoon.exe"
         } else {
           "./wasmoon"
         },
       ]),
-      @argparse.OptionArg("wasm-tools", long="wasm-tools", default_values=[
+      OptionArg("wasm-tools", long="wasm-tools", default_values=[
         "wasm-tools",
       ]),
     ],

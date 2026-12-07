@@ -346,9 +346,7 @@ pub fn HostInstanceBuilder::set_type_space(
 ) -> Unit raise ComponentRuntimeError {
   validate_host_type_space(types)
   self.types.clear()
-  for ty in types {
-    self.types.push(ty)
-  }
+  self.types.append(types)
 }
 
 ///|

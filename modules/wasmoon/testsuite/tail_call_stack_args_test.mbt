@@ -128,7 +128,13 @@ test "expanded SysV tail calls preserve native helper entry alignment" {
     #|    i64.const 9 i64.const 10 i64.const 11 i64.const 12
     #|    i32.const 0 return_call_indirect (type $wide)))
   let mod_ = @wat.parse(source)
-  guard @commands.compile_module_to_jit(mod_, false, false, 0, false)
+  guard @commands.compile_module_to_jit(
+      mod_,
+      debug=false,
+      dump_on_trap=false,
+      0,
+      false,
+    )
     is Some((artifact, debug_db)) else {
     fail("JIT compilation failed")
   }

@@ -141,7 +141,7 @@ pub fn CallOp::hash_combine(Self, Hasher) -> Unit
 pub fn CallOp::not_equal(Self, Self) -> Bool
 pub fn CallOp::to_repr(Self) -> @debug.Repr
 
-#derive(@debug.Debug)
+#derive(Eq, @debug.Debug)
 pub struct ContextField {
   dialect : String
   key : Int32
@@ -154,7 +154,6 @@ pub fn ContextField::hash(Self) -> Int32
 pub fn ContextField::hash_combine(Self, Hasher) -> Unit
 pub fn ContextField::not_equal(Self, Self) -> Bool
 pub fn ContextField::to_repr(Self) -> @debug.Repr
-pub impl Eq for ContextField
 pub impl Hash for ContextField
 
 #derive(Eq, Hash, @debug.Debug)
@@ -184,6 +183,7 @@ pub struct Dominance {
 }
 pub fn Dominance::dominates(Self, Int32, Int32) -> Bool
 
+#derive(Eq)
 pub struct ExtOp {
   dialect : String
   opcode : String
@@ -198,7 +198,6 @@ pub fn ExtOp::hash_combine(Self, Hasher) -> Unit
 pub fn ExtOp::matches_descriptor(Self, ExtOpDescriptor) -> Bool
 pub fn ExtOp::not_equal(Self, Self) -> Bool
 pub fn ExtOp::to_repr(Self) -> @debug.Repr
-pub impl Eq for ExtOp
 pub impl Hash for ExtOp
 pub impl @debug.Debug for ExtOp
 

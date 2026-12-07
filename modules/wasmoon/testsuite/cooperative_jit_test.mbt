@@ -242,8 +242,8 @@ test "instrumented loop translations preserve dominance" {
     for level in [0, 2] {
       let compiled = @commands.compile_module_to_jit(
         module_,
-        false,
-        false,
+        debug=false,
+        dump_on_trap=false,
         level,
         false,
         enable_cancellation=true,

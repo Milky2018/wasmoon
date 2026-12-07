@@ -3,20 +3,20 @@ fn local_struct_context() -> @wasm_milkir.WasmValidationContext {
   @wasm_milkir.WasmValidationContext::new({
     function_contract: fn(_) { None },
     defined_type_contract: fn(index) {
-      if index == 0 {
-        Some(
-          Struct([{ storage: Value(I32), mutable_: true, defaultable: true, }]),
-        )
-      } else if index == 1 {
-        Some(
-          Struct([{ storage: Value(I64), mutable_: true, defaultable: true, }]),
-        )
-      } else if index == 2 {
-        Some(
-          Struct([{ storage: Value(Ref), mutable_: true, defaultable: true, }]),
-        )
-      } else {
-        None
+      match index {
+        0 =>
+          Some(
+            Struct([{ storage: Value(I32), mutable_: true, defaultable: true, }]),
+          )
+        1 =>
+          Some(
+            Struct([{ storage: Value(I64), mutable_: true, defaultable: true, }]),
+          )
+        2 =>
+          Some(
+            Struct([{ storage: Value(Ref), mutable_: true, defaultable: true, }]),
+          )
+        _ => None
       }
     },
     table_contract: fn(_) { None },

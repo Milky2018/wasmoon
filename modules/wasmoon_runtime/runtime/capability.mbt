@@ -55,17 +55,16 @@ pub fn supports_feature(feature : RuntimeFeature) -> Bool {
   match feature {
     Interpreter => true
     JIT => @native_bridge.supported()
-    SIMD => true
-    RelaxedSIMD => true
-    ReferenceTypes => true
-    FunctionReferences => true
-    TailCall => true
-    ExceptionHandling => true
-    GC => true
-    Memory64 => true
-    MultiMemory => true
-    ComponentModel => @native_bridge.supported()
-    WasiPreview1 => @native_bridge.supported()
+    SIMD
+    | RelaxedSIMD
+    | ReferenceTypes
+    | FunctionReferences
+    | TailCall
+    | ExceptionHandling
+    | GC
+    | Memory64
+    | MultiMemory => true
+    ComponentModel | WasiPreview1 => @native_bridge.supported()
     Threads => false
   }
 }

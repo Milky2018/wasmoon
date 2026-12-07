@@ -21,7 +21,13 @@ test "generated struct reads preserve compact affine and legacy field offsets" {
     type_rec_groups=module_.type_rec_groups,
   )
   for level in [0, 2, 3] {
-    guard @commands.compile_module_to_jit(module_, false, false, level, false)
+    guard @commands.compile_module_to_jit(
+        module_,
+        debug=false,
+        dump_on_trap=false,
+        level,
+        false,
+      )
       is Some((artifact, _)) else {
       fail("struct read compilation failed")
     }

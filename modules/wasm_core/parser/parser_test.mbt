@@ -15,9 +15,7 @@ fn make_wasm_module(sections : Array[FixedArray[Int32]]) -> Bytes {
   bytes.push(0x00)
   bytes.push(0x00) // version 1
   for section in sections {
-    for b in section {
-      bytes.push(b)
-    }
+    bytes.append(section)
   }
   Bytes::from_array(bytes.map(fn(x) { x.to_byte() }))
 }

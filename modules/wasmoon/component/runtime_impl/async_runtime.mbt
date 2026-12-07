@@ -268,8 +268,7 @@ fn step_task_once_impl(
 ) -> TaskStep raise ComponentRuntimeError {
   fn task_owner_component_id() -> Int32 {
     match task.func {
-      Host(_, _, _) => caller_table.id
-      HostAsync(_, _, _) => caller_table.id
+      Host(_, _, _) | HostAsync(_, _, _) => caller_table.id
       Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
     }
   }
@@ -413,9 +412,7 @@ fn step_task_once_impl(
         defer release_direct_borrow_lends(direct_borrow_lends)
         // Persist the renumbered handles so subsequent callback steps don't re-transfer.
         task.args.clear()
-        for v in xargs {
-          task.args.push(v)
-        }
+        task.args.append(xargs)
         task.args_owner_component_id[0] = callee_table.id
       }
       async_state.resource_tables.set(callee_table.id, callee_table)
@@ -697,12 +694,7 @@ pub fn progress_one_subtask_nonblocking(
   // "pump" the event loop while inside a task, but must never step that same task.
   fn task_on_stack(id : Int64) -> Bool {
     let id = async_state.tasks.resolve(id)
-    for t in async_state.task_stack {
-      if t == id {
-        return true
-      }
-    }
-    false
+    async_state.task_stack.contains(id)
   }
 
   // Deterministic ordering: Map iteration order is unspecified, but tests/upstream/component-model/upstream/async
@@ -863,16 +855,11 @@ pub fn progress_one_subtask_nonblocking(
   // cooperative single-threaded ready queue: a task that repeatedly yields
   // cannot starve later tasks.
   if async_state.scheduler_cursor[0] is Some(previous) {
-    let mut previous_index = -1
-    for i, task_id in started_ids {
-      if task_id == previous {
-        previous_index = i
-        break
+    if started_ids.search(previous) is Some(index) {
+      for _ in 0..<=index {
+        let first = started_ids.remove(0)
+        started_ids.push(first)
       }
-    }
-    for _ in 0..<(previous_index + 1) {
-      let first = started_ids.remove(0)
-      started_ids.push(first)
     }
   }
   // Admission includes the first guest step. An immediate return replaces the
@@ -1130,40 +1117,40 @@ fn call_component_func_in_task_impl(
             while true {
               let u = code.reinterpret_as_uint()
               let tag = (u & 0xFU).reinterpret_as_int()
-              if tag == 0 {
-                break
-              } else if tag == 1 {
-                // YIELD: allowed even for synchronous tasks (must not block).
-                progress_one_subtask(async_state, store) |> ignore
-                let previous_callback = async_state.in_async_callback[0]
-                async_state.in_async_callback[0] = true
-                let r = {
-                  defer {
-                    async_state.in_async_callback[0] = previous_callback
-                  }
-                  drive_core_to_completion(
-                    async_state,
-                    store,
-                    call_core_func_guarded_outcome(
+              match tag {
+                0 => break
+                1 => {
+                  // YIELD: allowed even for synchronous tasks (must not block).
+                  progress_one_subtask(async_state, store) |> ignore
+                  let previous_callback = async_state.in_async_callback[0]
+                  async_state.in_async_callback[0] = true
+                  let r = {
+                    defer {
+                      async_state.in_async_callback[0] = previous_callback
+                    }
+                    drive_core_to_completion(
+                      async_state,
                       store,
-                      entry,
-                      cb,
-                      [I32(0), I32(0), I32(0)],
-                      CallbackStep,
-                    ),
+                      call_core_func_guarded_outcome(
+                        store,
+                        entry,
+                        cb,
+                        [I32(0), I32(0), I32(0)],
+                        CallbackStep,
+                      ),
+                    )
+                  }
+                  code = match r {
+                    [I32(n)] => n
+                    _ => raise CanonCallError("type mismatch")
+                  }
+                }
+                2 =>
+                  // WAIT would block this synchronous call.
+                  raise CanonCallError(
+                    "cannot block a synchronous task before returning",
                   )
-                }
-                code = match r {
-                  [I32(n)] => n
-                  _ => raise CanonCallError("type mismatch")
-                }
-              } else if tag == 2 {
-                // WAIT would block this synchronous call.
-                raise CanonCallError(
-                  "cannot block a synchronous task before returning",
-                )
-              } else {
-                raise CanonCallError("unsupported callback code: \{tag}")
+                _ => raise CanonCallError("unsupported callback code: \{tag}")
               }
             }
             let vals = take_required_task_result(

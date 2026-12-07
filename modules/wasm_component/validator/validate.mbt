@@ -26,10 +26,8 @@ fn effective_typedef_depth(
   match td {
     // Base types contribute depth=1 so that chains like 101 nested `list`
     // typedefs trip the component-spec limit.
-    DefValType(_) => 1
-    FuncType(_) => 1
-    List(v) => 1 + valtype_nesting_depth(v, type_depths)
-    Option(v) => 1 + valtype_nesting_depth(v, type_depths)
+    DefValType(_) | FuncType(_) => 1
+    List(v) | Option(v) => 1 + valtype_nesting_depth(v, type_depths)
     Result(ok, err) => {
       let mut max_child = 0
       match ok {

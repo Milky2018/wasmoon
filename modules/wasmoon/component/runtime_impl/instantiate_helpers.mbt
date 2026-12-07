@@ -173,10 +173,7 @@ fn extend_outer_stack(
   outer_stack : Array[ComponentInstance],
   env : ComponentInstance,
 ) -> Array[ComponentInstance] {
-  let stack : Array[ComponentInstance] = []
-  for s in outer_stack {
-    stack.push(s)
-  }
+  let stack : Array[ComponentInstance] = [..outer_stack]
   stack.push(env)
   stack
 }

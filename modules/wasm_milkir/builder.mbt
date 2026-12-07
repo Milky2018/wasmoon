@@ -394,10 +394,7 @@ pub fn return_call_indirect_multi(
   callee : @milkir.Value,
   args : Array[@milkir.Value],
 ) -> Unit {
-  let all_args : Array[@milkir.Value] = [callee]
-  for arg in args {
-    all_args.push(arg)
-  }
+  let all_args : Array[@milkir.Value] = [callee, ..args]
   emit_void_wasm_inst(
     builder,
     ReturnCallIndirect(type_idx, table_idx),
@@ -412,10 +409,7 @@ pub fn return_call_ref_multi(
   func_ref : @milkir.Value,
   args : Array[@milkir.Value],
 ) -> Unit {
-  let all_args : Array[@milkir.Value] = [func_ref]
-  for arg in args {
-    all_args.push(arg)
-  }
+  let all_args : Array[@milkir.Value] = [func_ref, ..args]
   emit_void_wasm_inst(builder, ReturnCallRef(type_idx), all_args)
 }
 
@@ -428,10 +422,7 @@ pub fn call_indirect_multi(
   callee : @milkir.Value,
   args : Array[@milkir.Value],
 ) -> Array[@milkir.Value] {
-  let all_args : Array[@milkir.Value] = [callee]
-  for arg in args {
-    all_args.push(arg)
-  }
+  let all_args : Array[@milkir.Value] = [callee, ..args]
   append_multi_result_inst(
     builder,
     WasmCallIndirect(type_idx, table_idx),
@@ -448,10 +439,7 @@ pub fn call_ref_multi(
   func_ref : @milkir.Value,
   args : Array[@milkir.Value],
 ) -> Array[@milkir.Value] {
-  let all_args : Array[@milkir.Value] = [func_ref]
-  for arg in args {
-    all_args.push(arg)
-  }
+  let all_args : Array[@milkir.Value] = [func_ref, ..args]
   append_multi_result_inst(builder, CallRef(type_idx), result_types, all_args)
 }
 

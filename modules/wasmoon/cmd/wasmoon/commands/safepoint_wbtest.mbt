@@ -123,8 +123,8 @@ test "full and partial native artifacts emit one direct call" {
   for partial in [false, true] {
     guard compile_module_to_jit(
         module_,
-        false,
-        false,
+        debug=false,
+        dump_on_trap=false,
         2,
         false,
         enable_cancellation=true,
@@ -165,8 +165,8 @@ test "progress reentry cannot replace a snapshotted compilation body" {
   let module_ = @core_wat.parse(source)
   guard compile_module_to_jit(
       module_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       2,
       false,
       enable_cancellation=true,
@@ -177,8 +177,8 @@ test "progress reentry cannot replace a snapshotted compilation body" {
   let changed = Ref(false)
   guard compile_module_to_jit(
       module_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       2,
       false,
       enable_cancellation=true,
@@ -207,8 +207,8 @@ test "progress reentry cannot mutate the admitted native compilation mask" {
   let changed = Ref(false)
   guard compile_module_to_jit(
       module_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       2,
       false,
       local_compile_mask=Some(mask),

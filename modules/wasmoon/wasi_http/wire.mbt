@@ -97,14 +97,7 @@ async fn HttpInput::fields(self : HttpInput) -> HttpFields {
     if total > 65536 || entries.length() >= 1024 {
       raise HttpTransportError(26, "HTTP field section limit exceeded")
     }
-    let mut colon = -1
-    for i in 0..<line.length() {
-      if line[i] == 58 {
-        colon = i
-        break
-      }
-    }
-    if colon <= 0 {
+    guard line.find(b":") is Some(colon) && colon > 0 else {
       raise HttpTransportError(35, "invalid HTTP field")
     }
     let name = ascii_text(line[:colon].to_owned())
@@ -157,8 +150,8 @@ fn decimal_length(text : String) -> Int64 raise {
 ///|
 fn message_framing(
   fields : HttpFields,
-  response : Bool,
-  no_body : Bool,
+  response~ : Bool,
+  no_body~ : Bool,
 ) -> HttpFraming raise {
   if no_body {
     return Length(0L)

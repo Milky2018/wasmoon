@@ -259,10 +259,11 @@ pub fn eval_const_expr(
                 type_idx.to_string(),
               )
           }
-          let fields : Array[@types.Value] = []
-          for field in struct_type.fields {
-            fields.push(default_value_for_storage_type(field.storage_type))
-          }
+          let fields : Array[@types.Value] = [
+            for field in struct_type.fields => {
+              default_value_for_storage_type(field.storage_type)
+            }
+          ]
           let ref_idx = store.unwrap().alloc_struct(type_idx, fields)
           stack.push(StructRef(ref_idx))
         }
@@ -775,10 +776,9 @@ fn allocate_core_instance(
   if setup is Linked && addresses.memories.get(0) is Some(memory) {
     store.set_wasi_mem_addr(memory)
   }
-  let globals : Array[@runtime.GlobalInstance] = []
-  for addr in addresses.globals {
-    globals.push(store.get_global(addr))
-  }
+  let globals : Array[@runtime.GlobalInstance] = [
+    for addr in addresses.globals => store.get_global(addr)
+  ]
   for table in mod.tables {
     let init_value = match table.init {
       Some(expr) =>

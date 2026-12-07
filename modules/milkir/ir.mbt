@@ -95,12 +95,7 @@ fn reject_foreign_values(
   owner : Ref[FunctionOwnerContext],
   values : Array[Value],
 ) -> Bool {
-  for value in values {
-    if reject_foreign_value(owner, value) {
-      return true
-    }
-  }
-  false
+  values.any(value => reject_foreign_value(owner, value))
 }
 
 ///|
@@ -221,7 +216,7 @@ pub struct ExternalSymbol {
 ///
 /// The dialect owns the meaning of `key` and `parameters`; MilkIR only relies
 /// on the declared type and optimizer-visible global-value contract.
-#derive(Debug)
+#derive(Eq, Debug)
 pub struct ContextField {
   dialect : String
   key : Int32
@@ -237,22 +232,6 @@ pub fn ContextField::ContextField(
   ty : Type,
 ) -> ContextField {
   { dialect, key, parameters, ty, }
-}
-
-///|
-pub impl Eq for ContextField with fn equal(self, other) {
-  if self.dialect != other.dialect ||
-    self.key != other.key ||
-    self.ty != other.ty ||
-    self.parameters.length() != other.parameters.length() {
-    return false
-  }
-  for i in 0..<self.parameters.length() {
-    if self.parameters[i] != other.parameters[i] {
-      return false
-    }
-  }
-  true
 }
 
 ///|
@@ -377,6 +356,7 @@ pub extend ExtensionEffects with Hash::{hash, hash_combine}
 pub extend ExtensionEffects with Debug::{to_repr}
 
 ///|
+#derive(Eq)
 pub struct ExtOp {
   dialect : String
   opcode : String
@@ -492,25 +472,6 @@ pub fn ExtOp::matches_descriptor(
   self.dialect == descriptor.dialect &&
   self.opcode == descriptor.opcode &&
   descriptor.accepts_immediate_count(self.immediates.length())
-}
-
-///|
-pub impl Eq for ExtOp with fn equal(self, other) {
-  if self.dialect != other.dialect ||
-    self.opcode != other.opcode ||
-    self.effects != other.effects ||
-    self.reads_address_epoch != other.reads_address_epoch {
-    return false
-  }
-  if self.immediates.length() != other.immediates.length() {
-    return false
-  }
-  for i in 0..<self.immediates.length() {
-    if self.immediates[i] != other.immediates[i] {
-      return false
-    }
-  }
-  true
 }
 
 ///|

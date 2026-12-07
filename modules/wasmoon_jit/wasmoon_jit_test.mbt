@@ -484,16 +484,6 @@ fn code_contains_x64_rsp_int_load(code : Array[Int32]) -> Bool {
 }
 
 ///|
-fn code_contains_byte(code : Array[Int32], byte : Int32) -> Bool {
-  for b in code {
-    if b == byte {
-      return true
-    }
-  }
-  false
-}
-
-///|
 fn code_contains_pair(code : Array[Int32], b0 : Int32, b1 : Int32) -> Bool {
   if code.length() < 2 {
     return false
@@ -808,7 +798,7 @@ test "plan MilkIR floating abs and neg through reusable JIT pipeline" {
   }
   inspect(has_abs_mask, content="true")
   inspect(has_neg_mask, content="true")
-  inspect(code_contains_byte(plan.code, 0xc3), content="true")
+  inspect(plan.code.contains(0xc3), content="true")
 }
 
 ///|
@@ -828,7 +818,7 @@ test "plan MilkIR f64 const through reusable x64 JIT pipeline" {
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
   inspect(bytes.length() > 0, content="true")
-  inspect(code_contains_byte(bytes, 0xc3), content="true")
+  inspect(bytes.contains(0xc3), content="true")
 }
 
 ///|
@@ -1304,7 +1294,7 @@ test "plan MilkIR popcnt through reusable x64 JIT pipeline" {
     }
   }
   inspect(has_shift, content="true")
-  inspect(code_contains_byte(plan.code, 0xc3), content="true")
+  inspect(plan.code.contains(0xc3), content="true")
 }
 
 ///|
@@ -1459,7 +1449,7 @@ test "plan MilkIR integer select through reusable x64 JIT pipeline" {
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
   inspect(code_contains_pair(bytes, 0x0f, 0x45), content="true")
-  inspect(code_contains_byte(bytes, 0xc3), content="true")
+  inspect(bytes.contains(0xc3), content="true")
 }
 
 ///|
@@ -1766,7 +1756,7 @@ test "plan MilkIR integer clz through reusable x64 JIT pipeline" {
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
   inspect(code_contains_pair(bytes, 0x0f, 0xbd), content="true")
-  inspect(code_contains_byte(bytes, 0xc3), content="true")
+  inspect(bytes.contains(0xc3), content="true")
 }
 
 ///|
@@ -1783,7 +1773,7 @@ test "plan MilkIR integer ctz through reusable x64 JIT pipeline" {
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
   inspect(code_contains_pair(bytes, 0x0f, 0xbd), content="true")
-  inspect(code_contains_byte(bytes, 0xc3), content="true")
+  inspect(bytes.contains(0xc3), content="true")
 }
 
 ///|

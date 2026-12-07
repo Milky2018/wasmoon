@@ -377,12 +377,7 @@ fn typedef_of_typesig(
 
 ///|
 fn typesig_contains(sig : TypeSig, hay : Array[TypeSig]) -> Bool {
-  for s in hay {
-    if s == sig {
-      return true
-    }
-  }
-  false
+  hay.contains(sig)
 }
 
 ///|
@@ -395,12 +390,7 @@ fn typesig_valid_in_interface(sig : TypeSig, named : Array[TypeSig]) -> Bool {
       if !typesig_contains(sig, named) {
         false
       } else {
-        for f in fields {
-          if !typesig_valid_in_interface(f.ty, named) {
-            return false
-          }
-        }
-        true
+        fields.all(f => typesig_valid_in_interface(f.ty, named))
       }
     Variant(cases) =>
       if !typesig_contains(sig, named) {
@@ -414,14 +404,7 @@ fn typesig_valid_in_interface(sig : TypeSig, named : Array[TypeSig]) -> Bool {
         }
         true
       }
-    Tuple(ts) => {
-      for t in ts {
-        if !typesig_valid_in_interface(t, named) {
-          return false
-        }
-      }
-      true
-    }
+    Tuple(ts) => ts.all(t => typesig_valid_in_interface(t, named))
     Option(t) => typesig_valid_in_interface(t, named)
     Result(ok, err) => {
       match ok {

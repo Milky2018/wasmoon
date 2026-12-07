@@ -1,9 +1,8 @@
 ///|
 fn test_block_instructions(func : Function, block : Block) -> Array[Inst] {
-  let instructions : Array[Inst] = []
-  for inst_id in block.instructions {
-    instructions.push(func.instructions[inst_id])
-  }
+  let instructions : Array[Inst] = [
+    for inst_id in block.instructions => func.instructions[inst_id]
+  ]
   instructions
 }
 

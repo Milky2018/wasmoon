@@ -344,8 +344,7 @@ test "x64 emits repeated mixed ABI groups at block-local positions" {
     values.push(F64)
   }
   values.push(V128)
-  let parameters = [@native.ValueType::Ptr64]
-  parameters.append(values)
+  let parameters = [@native.ValueType::Ptr64, ..values]
   let session = @x64_target.DirectLoweringSession::new(
     "repeated_abi_groups",
     Internal,
@@ -360,8 +359,7 @@ test "x64 emits repeated mixed ABI groups at block-local positions" {
   builder.switch_to_block(block)
   let mut arguments = builder.block_parameters(block)
   for _ in 0..<32 {
-    let operands = [context]
-    operands.append(arguments)
+    let operands = [context, ..arguments]
     arguments = builder.emit_with_metadata(
       Call(
         NativeCall(

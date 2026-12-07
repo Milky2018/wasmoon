@@ -40,10 +40,7 @@ pub fn encode_jit_entry_args(
       error => raise HostInvocation(error)
     }
     match encoded {
-      Some(encoded) =>
-        for raw in encoded {
-          slots.push(raw)
-        }
+      Some(encoded) => slots.append(encoded)
       None => raise ArgumentTypeMismatch(i)
     }
   }

@@ -195,9 +195,9 @@ pub fn ComponentInstance::call_exported_func(
     Some(Func(func)) => {
       self.async_state.check_host_entry()
       let func_type = match func {
-        Host(ft, _, _) => ft
-        HostAsync(ft, _, _) => ft
-        Lifted(_, ft, _, _, _, _, _, _) => ft
+        Host(ft, _, _)
+        | HostAsync(ft, _, _)
+        | Lifted(_, ft, _, _, _, _, _, _) => ft
       }
       let prev_can_block = self.async_state.task_can_block[0]
       let prev_can_block_stack = if self.async_state.can_block_stack.length() >
@@ -235,8 +235,7 @@ pub fn ComponentInstance::call_exported_func(
       }
       res.map(ComponentValue::to_host_value)
     }
-    Some(_) => raise UnknownExport(name)
-    None => raise UnknownExport(name)
+    Some(_) | None => raise UnknownExport(name)
   }
 }
 
@@ -604,9 +603,7 @@ pub fn ComponentLinker::instantiate(
     },
     rollback=fn() { transaction.rollback() },
   )
-  for entry in staged {
-    self.components.push(entry)
-  }
+  self.components.append(staged)
   transaction.commit()
   instance
 }

@@ -18,10 +18,11 @@ const MANAGED_MEMORY_MAX_BYTES : Int64 = 0x7FFF_FFF0L
 fn allocate_memory_storage(
   min : Int64,
   _max : Int64?,
-  _memory64 : Bool,
-  shared : Bool,
+  memory64~ : Bool,
+  shared~ : Bool,
   l2 : Int32,
 ) -> MemoryDescriptorState raise RuntimeError {
+  ignore(memory64)
   if shared {
     raise UnsupportedHostCapability("shared memory")
   }

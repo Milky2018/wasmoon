@@ -9,8 +9,8 @@ fn prepare_async_jit_context(
 ) -> @wast.JITModuleContext raise {
   guard @commands.compile_module_to_jit(
       mod_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       opt_level,
       false,
       local_compile_mask~,

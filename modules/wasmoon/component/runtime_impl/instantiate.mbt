@@ -145,8 +145,8 @@ fn run_component_sections(
                   instance,
                   linker.core_engine(),
                   module_name,
-                  may_suspend,
-                  native_eligible,
+                  may_suspend~,
+                  native_eligible~,
                 ),
               )
             }
@@ -369,9 +369,7 @@ fn run_component_sections(
         if results.length() != start.results {
           raise InvalidStartResultCount(results.length())
         }
-        for r in results {
-          state.values.push(r)
-        }
+        state.values.append(results)
       }
       10 => {
         let imports = parse_import_section(section.payload) catch {
