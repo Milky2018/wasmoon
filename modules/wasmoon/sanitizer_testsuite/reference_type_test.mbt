@@ -67,7 +67,7 @@ test "reference tests preserve concrete abstract nullable and legacy predicates"
           [raw],
         )
       catch {
-        JITTrap(_) => assert_false(should_cast)
+        JITTrap(_, _) => assert_false(should_cast)
         error => fail(error.to_string())
       } noraise {
         result => {

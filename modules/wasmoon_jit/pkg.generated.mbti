@@ -340,6 +340,40 @@ pub struct JITFunctionDebug {
 }
 pub fn JITFunctionDebug::JITFunctionDebug(String, String, String, String) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) enum JITTrapKind {
+  MemoryOutOfBounds
+  StackExhaustion
+  Unreachable
+  IndirectCallTypeMismatch
+  InvalidConversionToInteger
+  IntegerDivisionByZero
+  IntegerOverflow
+  BackendFailure
+  OutOfMemory
+  GcRootsUnavailable
+  InvocationCancelled
+  UncaughtException
+  TableOutOfBounds
+  NullReference
+  UnalignedAtomic
+  CastFailure
+  ArrayOutOfBounds
+  UninitializedElement
+  UndefinedElement
+  AllocationSizeTooLarge
+  AtomicWaitNonSharedMemory
+  AllocationFailed
+  ContinuationConsumed
+  UnhandledSuspension
+  GcByteQuotaExceeded
+  GcIdentityQuotaExceeded
+  PendingWorkQuotaExceeded
+  Unknown
+}
+pub fn JITTrapKind::from_code(Int32) -> Self
+pub fn JITTrapKind::message(Self) -> String
+
 #derive(@debug.Debug)
 pub struct JitPipelineDiagnostics {
   target_vcode : String
@@ -581,7 +615,7 @@ pub struct TrapDetails {
 pub fn TrapDetails::TrapDetails() -> Self
 
 pub(all) struct TrapReport {
-  trap_kind : String
+  trap_kind : JITTrapKind
   message : String
   signal : Int32
   signal_name : String

@@ -106,7 +106,7 @@ test "exception-aware entry distinguishes guest replacement from host failure an
     _ => fail("host failure became guest exception")
   }
   try context.call_core_func_with_exception(store, instance, 2, []) catch {
-    Trap(message) => assert_true(message.has_prefix("unreachable"))
+    Trap(_, message) => assert_true(message.has_prefix("unreachable"))
     error => fail(error.to_string())
   } noraise {
     _ => fail("true trap became guest exception")
@@ -362,7 +362,7 @@ test "native exception delivery allocation failures stay traps and release trans
     try
       context.call_core_func_with_exception(store, instance, 1, [ExnRef(index)])
     catch {
-      Trap(message) => assert_true(message.has_prefix("out of memory"))
+      Trap(_, message) => assert_true(message.has_prefix("out of memory"))
       error => fail(error.to_string())
     } noraise {
       _ => fail("allocation failure produced exception delivery")

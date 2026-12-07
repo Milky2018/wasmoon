@@ -7,13 +7,13 @@ Wasmoon now exposes a structured trap report for JIT execution:
 
 ## Behavior
 
-- `JITModule::call_with_context(...)` still raises `JITTrap(String)` with enriched text for backward compatibility.
+- `JITModule::call_with_context(...)` raises `JITTrap(kind, message)` with a structured kind and enriched text.
 - On trap, Wasmoon also stores a machine-readable `TrapReport` in the `JITModule`.
 - On a successful call, the previous trap report is cleared.
 
 ## `TrapReport` fields
 
-- `trap_kind`, `message`
+- `trap_kind` carries the decoded `JITTrapKind`. `message` carries the diagnostic text.
 - Native context: `signal`, `signal_name`, `pc`, `lr`, `fp`, `frame_lr`, `fault_addr`, `brk_imm`
 - Resolved wasm location: `wasm_func_idx`, `wasm_func_name`, `wasm_offset`
 - Caller chain: `wasm_frames : Array[WasmTrapFrame]`

@@ -47,7 +47,7 @@ test "inlined GC leaves preserve allocation inputs failures and quota classifica
       assert_eq((budget.used(GcObjects), budget.used(GcBytes)), (2L, 0L))
       @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
       try context.call_core_func(store, instance, 2, []) catch {
-        Trap(message) => assert_eq(message, "out of memory")
+        Trap(_, message) => assert_eq(message, "out of memory")
         error => fail(error.to_string())
       } noraise {
         _ => fail("inlining removed injected allocation failure")

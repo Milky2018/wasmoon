@@ -132,12 +132,25 @@ fn TextReader::read_string(self : TextReader) -> Bytes raise ComponentTextError 
 ///|
 fn TextReader::read_atom(self : TextReader) -> String raise ComponentTextError {
   lexmatch self.input[self.pos:] with longest {
-    (re"^[^() \t\r\n]+" as atom, after=_) => {
+    (re"^[^(); \t\r\n]+" as atom, after=_) => {
       self.pos += atom.length()
       atom.to_owned()
     }
     _ => raise ParseError("expected atom")
   }
+}
+
+///|
+/// Recognize a component root without parsing its body.
+pub fn is_component_wat(input : String) -> Bool raise ComponentTextError {
+  let reader = TextReader(input)
+  reader.skip_ws_and_comments()
+  guard reader.next_char() is Some('(') else { return false }
+  reader.skip_ws_and_comments()
+  guard reader.peek_char() is Some(ch) && ch != '(' && ch != ')' && ch != '"' else {
+    return false
+  }
+  reader.read_atom() == "component"
 }
 
 ///|
@@ -3620,6 +3633,42 @@ fn parse_export_ascribed_desc(
 }
 
 ///|
+fn resolve_export_projection(
+  state : ComponentBuildState,
+  instance : SExpr,
+  path : ArrayView[SExpr],
+  sort : @component.Sort,
+  name_context : String,
+) -> Int32 raise ComponentTextError {
+  guard path is [.. parents, last] else {
+    raise Unsupported("empty export projection")
+  }
+  fn emit_alias(
+    instance : Int32,
+    name : SExpr,
+    sort : @component.Sort,
+  ) -> Int32 raise ComponentTextError {
+    let name = parse_name_text(name, name_context)
+    let index = allocate_alias_index(state, sort, None)
+    push_ordered_section(
+      state,
+      6,
+      encode_alias_instance_export_decl(sort, instance, name),
+    )
+    index
+  }
+  let mut index = resolve_reference(
+    instance,
+    state.instance_space.names,
+    "instance",
+  )
+  for parent in parents {
+    index = emit_alias(index, parent, Instance)
+  }
+  emit_alias(index, last, sort)
+}
+
+///|
 fn parse_export_field(
   field : Array[SExpr],
   state : ComponentBuildState,
@@ -3747,29 +3796,13 @@ fn parse_export_field(
       finalize_export(state, sort, export_id_opt)
       return
     }
-    let mut current_instance_idx = resolve_reference(
+    let resolved_idx = resolve_export_projection(
+      state,
       desc[1],
-      state.instance_space.names,
-      "instance",
+      desc[2:],
+      sort,
+      "\{context} export name",
     )
-    let mut resolved_idx = -1
-    for i in 2..<desc.length() {
-      let export_name = parse_name_text(desc[i], "\{context} export name")
-      let is_last = i == desc.length() - 1
-      let alias_sort : @component.Sort = if is_last { sort } else { Instance }
-      let alias_idx = allocate_alias_index(state, alias_sort, None)
-      let alias_decl = encode_alias_instance_export_decl(
-        alias_sort, current_instance_idx, export_name,
-      )
-      push_ordered_section(state, 6, alias_decl)
-      current_instance_idx = alias_idx
-      if is_last {
-        resolved_idx = alias_idx
-      }
-    }
-    if resolved_idx < 0 {
-      raise Unsupported("invalid export projection")
-    }
     push_export_decl(state, {
       name,
       attributes,
@@ -3784,33 +3817,13 @@ fn parse_export_field(
     let idx = if desc.length() == 2 {
       resolve_alias_sort_index(desc[1], state, Type)
     } else {
-      let mut current_instance_idx = resolve_reference(
+      resolve_export_projection(
+        state,
         desc[1],
-        state.instance_space.names,
-        "instance",
+        desc[2:],
+        Type,
+        "type export name",
       )
-      let mut resolved_idx = -1
-      for i in 2..<desc.length() {
-        let export_name = parse_name_text(desc[i], "type export name")
-        let alias_sort : @component.Sort = if i + 1 == desc.length() {
-          Type
-        } else {
-          Instance
-        }
-        let alias_idx = allocate_alias_index(state, alias_sort, None)
-        let alias_decl = encode_alias_instance_export_decl(
-          alias_sort, current_instance_idx, export_name,
-        )
-        push_ordered_section(state, 6, alias_decl)
-        current_instance_idx = alias_idx
-        if i + 1 == desc.length() {
-          resolved_idx = alias_idx
-        }
-      }
-      if resolved_idx < 0 {
-        raise Unsupported("invalid type export projection")
-      }
-      resolved_idx
     }
     push_export_decl(state, {
       name,
@@ -3859,33 +3872,13 @@ fn parse_export_field(
       finalize_export(state, Core(core_kind), export_id_opt)
       return
     }
-    let mut current_instance_idx = resolve_reference(
+    let resolved_idx = resolve_export_projection(
+      state,
       desc[2],
-      state.instance_space.names,
-      "instance",
+      desc[3:],
+      Core(core_kind),
+      "core export name",
     )
-    let mut resolved_idx = -1
-    for i in 3..<desc.length() {
-      let export_name = parse_name_text(desc[i], "core export name")
-      let is_last = i == desc.length() - 1
-      let alias_sort : @component.Sort = if is_last {
-        Core(core_kind)
-      } else {
-        Instance
-      }
-      let alias_idx = allocate_alias_index(state, alias_sort, None)
-      let alias_decl = encode_alias_instance_export_decl(
-        alias_sort, current_instance_idx, export_name,
-      )
-      push_ordered_section(state, 6, alias_decl)
-      current_instance_idx = alias_idx
-      if is_last {
-        resolved_idx = alias_idx
-      }
-    }
-    if resolved_idx < 0 {
-      raise Unsupported("invalid core export projection")
-    }
     push_export_decl(state, {
       name,
       attributes,
@@ -4618,34 +4611,13 @@ fn parse_component_sort_ref(
         _ => raise Unsupported("unsupported core sort reference")
       }
     } else {
-      let mut current_instance_idx = resolve_reference(
+      resolve_export_projection(
+        state,
         items[2],
-        state.instance_space.names,
-        "instance",
+        items[3:],
+        Core(core_sort),
+        "core export name",
       )
-      let mut resolved_idx = -1
-      for i in 3..<items.length() {
-        let export_name = parse_name_text(items[i], "core export name")
-        let is_last = i + 1 == items.length()
-        let alias_sort : @component.Sort = if is_last {
-          Core(core_sort)
-        } else {
-          Instance
-        }
-        let alias_idx = allocate_alias_index(state, alias_sort, None)
-        let alias_decl = encode_alias_instance_export_decl(
-          alias_sort, current_instance_idx, export_name,
-        )
-        push_ordered_section(state, 6, alias_decl)
-        current_instance_idx = alias_idx
-        if is_last {
-          resolved_idx = alias_idx
-        }
-      }
-      if resolved_idx < 0 {
-        raise Unsupported("invalid core sort projection")
-      }
-      resolved_idx
     }
     return { name: "", attributes: None, sort: Core(core_sort), idx, }
   }
@@ -4707,29 +4679,13 @@ fn parse_component_sort_ref(
     return { name: "", attributes: None, sort, idx, }
   }
   if items.length() >= 3 && sort is (Func | Type | Component | Instance) {
-    let mut current_instance_idx = resolve_reference(
+    let resolved_idx = resolve_export_projection(
+      state,
       items[1],
-      state.instance_space.names,
-      "instance",
+      items[2:],
+      sort,
+      "instance export name",
     )
-    let mut resolved_idx = -1
-    for i in 2..<items.length() {
-      let export_name = parse_name_text(items[i], "instance export name")
-      let alias_sort : @component.Sort = if i + 1 == items.length() {
-        sort
-      } else {
-        Instance
-      }
-      let alias_idx = allocate_alias_index(state, alias_sort, None)
-      let alias_decl = encode_alias_instance_export_decl(
-        alias_sort, current_instance_idx, export_name,
-      )
-      push_ordered_section(state, 6, alias_decl)
-      current_instance_idx = alias_idx
-      if i + 1 == items.length() {
-        resolved_idx = alias_idx
-      }
-    }
     return { name: "", attributes: None, sort, idx: resolved_idx, }
   }
   raise Unsupported("sort reference must be `(<sort> <index-or-id>)` for now")

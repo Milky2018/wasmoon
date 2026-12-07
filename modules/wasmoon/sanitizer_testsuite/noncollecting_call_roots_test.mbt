@@ -61,7 +61,8 @@ test "noncollecting local call chains keep live returned references across host 
             context.call_core_func(store, instance, 3, [StructRef(owner.val)])
             |> ignore
           catch {
-            Trap(message) => assert_true(message.has_prefix("null reference"))
+            Trap(_, message) =>
+              assert_true(message.has_prefix("null reference"))
             error => fail(error.to_string())
           } noraise {
             _ => fail("null child returned")
@@ -225,7 +226,8 @@ test "read-only call values keep first traps and refresh after host mutation and
           try
             context.call_core_func(store, instance, 3, [Null]) |> ignore
           catch {
-            Trap(message) => assert_true(message.has_prefix("null reference"))
+            Trap(_, message) =>
+              assert_true(message.has_prefix("null reference"))
             error => fail(error.to_string())
           } noraise {
             _ => fail("first null trap disappeared")

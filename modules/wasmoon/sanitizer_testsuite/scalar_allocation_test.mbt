@@ -72,7 +72,7 @@ test "native scalar allocation preserves packed layout quotas failure injection 
         F64(-2.5),
       ])
     catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("scalar fast path bypassed failure injection")

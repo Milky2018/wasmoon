@@ -2,6 +2,8 @@
 package "Milky2018/wasm_component/text"
 
 // Values
+pub fn is_component_wat(String) -> Bool raise ComponentTextError
+
 pub fn parse_component_wat(String) -> Bytes raise ComponentTextError
 
 // Errors

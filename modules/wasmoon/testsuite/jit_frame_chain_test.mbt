@@ -151,10 +151,7 @@ test "guard-page recursion keeps repeated guest frames and a reusable context" {
     defer context.close()
     assert_true(context.jit_module.configure_native_fiber_stack_size(65536L))
     let report = trigger_frame_chain(context, store, instance, 1)
-    assert_true(
-      report.trap_kind.contains("call stack exhausted"),
-      msg=report.trap_kind,
-    )
+    assert_true(report.trap_kind is StackExhaustion, msg=report.message)
     assert_true(
       report.wasm_frames.length() >= 8,
       msg="parameters=\{extra_parameters}, frames=\{report.wasm_frames.length()}",

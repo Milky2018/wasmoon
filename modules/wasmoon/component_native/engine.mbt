@@ -46,14 +46,10 @@ fn component_jit_error(
     Cancelled => Cancelled
     HostInvocation(error) =>
       @runtime_impl.ComponentRuntimeError::from_core(error)
-    Trap(message) =>
-      if message == "uncaught exception" {
-        UncaughtWasmException
-      } else if message.contains("unreachable") {
-        CanonCallError("wasm trap: wasm `unreachable` instruction executed")
-      } else {
-        CanonCallError("wasm trap: \{message}")
-      }
+    UncaughtException => UncaughtWasmException
+    Trap(Unreachable, _) =>
+      CanonCallError("wasm trap: wasm `unreachable` instruction executed")
+    Trap(_, message) => CanonCallError("wasm trap: \{message}")
     error => CanonCallError("component JIT invocation failed: \{error}")
   }
 }

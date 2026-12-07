@@ -163,7 +163,7 @@ test "explicit heap scalar array accesses retain packed float and bounds behavio
           (3, "null reference"),
         ] {
         try context.call_core_func(store, instance, index, []) catch {
-          Trap(actual) => assert_eq(actual, message)
+          Trap(_, actual) => assert_eq(actual, message)
           error => fail(error.to_string())
         } noraise {
           _ => fail("explicit heap access omitted its trap")

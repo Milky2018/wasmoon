@@ -653,10 +653,10 @@ pub fn JITModule::call_with_context(
       match call_error {
         Some(JITUncaughtException(exception)) =>
           raise JITUncaughtException(exception)
-        Some(JITTrap(msg)) => {
-          let report = self.build_trap_report(msg)
+        Some(JITTrap(kind, msg)) => {
+          let report = self.build_trap_report(kind, msg)
           self.last_trap_report = Some(report)
-          raise JITTrap(@wasmoon_jit.format_trap_report_message(report))
+          raise JITTrap(kind, @wasmoon_jit.format_trap_report_message(report))
         }
         Some(JITNativeFiberFailure(message)) =>
           raise JITNativeFiberFailure(message)
@@ -725,10 +725,10 @@ fn JITCallContinuation::finish_error(
   self.finish(AttachedFrame)
   match error {
     JITUncaughtException(exception) => raise JITUncaughtException(exception)
-    JITTrap(msg) => {
-      let report = self.jit_module.build_trap_report(msg)
+    JITTrap(kind, msg) => {
+      let report = self.jit_module.build_trap_report(kind, msg)
       self.jit_module.last_trap_report = Some(report)
-      raise JITTrap(@wasmoon_jit.format_trap_report_message(report))
+      raise JITTrap(kind, @wasmoon_jit.format_trap_report_message(report))
     }
     JITNativeFiberFailure(message) => raise JITNativeFiberFailure(message)
     JITExit(code) => raise JITExit(code)
@@ -743,7 +743,7 @@ fn JITCallContinuation::advance(
   retry_hostcall : Bool,
 ) -> JITContinuationOutcome raise JITTrap {
   if !self.active[0] {
-    raise JITTrap("native JIT continuation is no longer active")
+    raise JITTrap(BackendFailure, "native JIT continuation is no longer active")
   }
   if self.first_entry[0] {
     self.jit_module.begin_call_gc(self.func.func_idx, self.entry_roots)
@@ -767,7 +767,10 @@ fn JITCallContinuation::advance(
         self.finish(DetachedFrameReleased)
       }
     }
-    raise JITTrap("native JIT context disappeared while suspended")
+    raise JITTrap(
+      BackendFailure,
+      "native JIT context disappeared while suspended",
+    )
   }
   if call_error is Some(error) {
     self.finish_error(error)
@@ -884,6 +887,7 @@ pub fn JITModule::call_with_context_controlled(
 ///|
 fn JITModule::build_trap_report(
   self : JITModule,
+  kind : @wasmoon_jit.JITTrapKind,
   msg : String,
 ) -> @wasmoon_jit.TrapReport {
   let details = @wasmoon_jit.get_last_trap_details()
@@ -1087,7 +1091,7 @@ fn JITModule::build_trap_report(
     native_offset = top.native_offset
   }
   {
-    trap_kind: msg,
+    trap_kind: kind,
     message: msg,
     signal: details.signal,
     signal_name,
@@ -1167,10 +1171,10 @@ pub fn JITModule::gc_begin_frame(
   frame_id : Int64,
 ) -> Unit raise JITTrap {
   guard self.context is Some(context) else {
-    raise JITTrap("missing JIT context")
+    raise JITTrap(BackendFailure, "missing JIT context")
   }
   context.ctx.gc_begin_frame(frame_id) catch {
-    _ => raise JITTrap("out of memory")
+    _ => raise JITTrap(OutOfMemory, "out of memory")
   }
 }
 
@@ -1180,7 +1184,9 @@ fn JITModule::begin_call_gc(
   function : Int32,
   roots : Array[Int64],
 ) -> Unit raise JITTrap {
-  guard self.gc_set_root_scratch(roots) else { raise JITTrap("out of memory") }
+  guard self.gc_set_root_scratch(roots) else {
+    raise JITTrap(OutOfMemory, "out of memory")
+  }
   errdefer {
     self.gc_use_func_safepoints(-1)
     self.gc_set_root_scratch([]) |> ignore
@@ -1607,7 +1613,7 @@ pub fn JITModule::prepare_continuations(
     for index, type_ in types {
       if type_.composite is Cont(function_index) {
         guard types[function_index].composite is Func(signature) else {
-          raise JITTrap("invalid continuation signature")
+          raise JITTrap(BackendFailure, "invalid continuation signature")
         }
         let trampoline = context.entry_trampoline(
           signature.params,
@@ -1619,7 +1625,10 @@ pub fn JITModule::prepare_continuations(
             signature.params,
             signature.results,
           ) {
-          raise JITTrap("continuation signature allocation failed")
+          raise JITTrap(
+            AllocationFailed,
+            "continuation signature allocation failed",
+          )
         }
       }
     }

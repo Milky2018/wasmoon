@@ -106,37 +106,110 @@ pub fn format_signal_name(sig : Int32) -> String {
 }
 
 ///|
-pub fn jit_trap_message(code : Int32) -> String {
+/// The native runtime reports guest traps and runtime failures in one ABI.
+#derive(Debug, Eq)
+pub(all) enum JITTrapKind {
+  MemoryOutOfBounds
+  StackExhaustion
+  Unreachable
+  IndirectCallTypeMismatch
+  InvalidConversionToInteger
+  IntegerDivisionByZero
+  IntegerOverflow
+  BackendFailure
+  OutOfMemory
+  GcRootsUnavailable
+  InvocationCancelled
+  UncaughtException
+  TableOutOfBounds
+  NullReference
+  UnalignedAtomic
+  CastFailure
+  ArrayOutOfBounds
+  UninitializedElement
+  UndefinedElement
+  AllocationSizeTooLarge
+  AtomicWaitNonSharedMemory
+  AllocationFailed
+  ContinuationConsumed
+  UnhandledSuspension
+  GcByteQuotaExceeded
+  GcIdentityQuotaExceeded
+  PendingWorkQuotaExceeded
+  Unknown
+}
+
+///|
+pub fn JITTrapKind::from_code(code : Int32) -> JITTrapKind {
   match code {
-    1 => "out of bounds memory access"
-    2 => "call stack exhausted"
-    3 => "unreachable"
-    4 => "indirect call type mismatch"
-    5 => "invalid conversion to integer"
-    6 => "integer divide by zero"
-    7 => "integer overflow"
-    8 => "jit backend trap"
-    9 => "out of memory"
-    10 => "gc precise roots unavailable"
-    11 => "invocation cancelled"
-    12 => "uncaught exception"
-    13 => "undefined element: out of bounds table access"
-    14 => "null reference"
-    15 => "unaligned atomic"
-    16 => "cast failure"
-    17 => "out of bounds array access"
-    18 => "uninitialized element"
-    19 => "undefined element: out of bounds table access"
-    20 => "allocation size too large"
-    21 => "atomic wait on non-shared memory"
-    22 => "failed to allocate"
-    23 => "continuation already consumed"
-    24 => "unhandled suspension"
-    25 => "host GC byte quota exceeded"
-    27 => "pending work quota exceeded"
-    26 => "host GC identity quota exceeded"
-    _ => "unknown trap"
+    1 => MemoryOutOfBounds
+    2 => StackExhaustion
+    3 => Unreachable
+    4 => IndirectCallTypeMismatch
+    5 => InvalidConversionToInteger
+    6 => IntegerDivisionByZero
+    7 => IntegerOverflow
+    8 => BackendFailure
+    9 => OutOfMemory
+    10 => GcRootsUnavailable
+    11 => InvocationCancelled
+    12 => UncaughtException
+    13 => TableOutOfBounds
+    14 => NullReference
+    15 => UnalignedAtomic
+    16 => CastFailure
+    17 => ArrayOutOfBounds
+    18 => UninitializedElement
+    19 => UndefinedElement
+    20 => AllocationSizeTooLarge
+    21 => AtomicWaitNonSharedMemory
+    22 => AllocationFailed
+    23 => ContinuationConsumed
+    24 => UnhandledSuspension
+    25 => GcByteQuotaExceeded
+    26 => GcIdentityQuotaExceeded
+    27 => PendingWorkQuotaExceeded
+    _ => Unknown
   }
+}
+
+///|
+pub fn JITTrapKind::message(self : JITTrapKind) -> String {
+  match self {
+    MemoryOutOfBounds => "out of bounds memory access"
+    StackExhaustion => "call stack exhausted"
+    Unreachable => "unreachable"
+    IndirectCallTypeMismatch => "indirect call type mismatch"
+    InvalidConversionToInteger => "invalid conversion to integer"
+    IntegerDivisionByZero => "integer divide by zero"
+    IntegerOverflow => "integer overflow"
+    BackendFailure => "jit backend trap"
+    OutOfMemory => "out of memory"
+    GcRootsUnavailable => "gc precise roots unavailable"
+    InvocationCancelled => "invocation cancelled"
+    UncaughtException => "uncaught exception"
+    TableOutOfBounds => "undefined element: out of bounds table access"
+    NullReference => "null reference"
+    UnalignedAtomic => "unaligned atomic"
+    CastFailure => "cast failure"
+    ArrayOutOfBounds => "out of bounds array access"
+    UninitializedElement => "uninitialized element"
+    UndefinedElement => "undefined element: out of bounds table access"
+    AllocationSizeTooLarge => "allocation size too large"
+    AtomicWaitNonSharedMemory => "atomic wait on non-shared memory"
+    AllocationFailed => "failed to allocate"
+    ContinuationConsumed => "continuation already consumed"
+    UnhandledSuspension => "unhandled suspension"
+    GcByteQuotaExceeded => "host GC byte quota exceeded"
+    GcIdentityQuotaExceeded => "host GC identity quota exceeded"
+    PendingWorkQuotaExceeded => "pending work quota exceeded"
+    Unknown => "unknown trap"
+  }
+}
+
+///|
+pub fn jit_trap_message(code : Int32) -> String {
+  JITTrapKind::from_code(code).message()
 }
 
 ///|

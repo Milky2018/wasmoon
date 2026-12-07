@@ -35,14 +35,14 @@ test "indirect and tail calls observe replacement of a Store table entry" {
     }
     table.set(0, FuncRef(instance.func_addrs[2]))
     try context.call_core_func(store, instance, dispatch, [I32(0)]) catch {
-      Trap(message) => assert_eq(message, "indirect call type mismatch")
+      Trap(_, message) => assert_eq(message, "indirect call type mismatch")
       err => raise err
     } noraise {
       _ => fail("accepted an incompatible target")
     }
     table.set(0, Null)
     try context.call_core_func(store, instance, dispatch, [I32(0)]) catch {
-      Trap(message) => assert_eq(message, "uninitialized element")
+      Trap(_, message) => assert_eq(message, "uninitialized element")
       err => raise err
     } noraise {
       _ => fail("accepted a null target")

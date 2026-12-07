@@ -250,120 +250,45 @@ fn Parser::parse_wast_module_command(
 
 ///|
 fn Parser::collect_wast_module_text(self : Parser) -> String raise WatError {
-  // Extract raw module text from input, preserving original formatting
-  // Use token_start_pos to include the opening '(' that was already consumed
-  let input = self.lexer.input
-  let start_pos = self.lexer.token_start_pos
-  let mut depth = 0
-  let mut pos = start_pos
-  while pos < input.length() {
-    let c = input.code_unit_at(pos).unsafe_to_char()
-    match c {
-      '(' =>
-        if pos + 1 < input.length() &&
-          input.code_unit_at(pos + 1).unsafe_to_char() == ';' {
-          // Skip block comment
-          pos += 2
-          let mut comment_depth = 1
-          while comment_depth > 0 && pos < input.length() {
-            let c2 = input.code_unit_at(pos).unsafe_to_char()
-            if c2 == ';' &&
-              pos + 1 < input.length() &&
-              input.code_unit_at(pos + 1).unsafe_to_char() == ')' {
-              comment_depth -= 1
-              pos += 2
-            } else if c2 == '(' &&
-              pos + 1 < input.length() &&
-              input.code_unit_at(pos + 1).unsafe_to_char() == ';' {
-              comment_depth += 1
-              pos += 2
-            } else {
-              pos += 1
-            }
-          }
-        } else if pos + 1 < input.length() &&
-          input.code_unit_at(pos + 1).unsafe_to_char() == '@' {
-          // Skip annotation - find matching close paren
-          pos += 2
-          let mut ann_depth = 1
-          while ann_depth > 0 && pos < input.length() {
-            let c2 = input.code_unit_at(pos).unsafe_to_char()
-            if c2 == '(' {
-              ann_depth += 1
-              pos += 1
-            } else if c2 == ')' {
-              ann_depth -= 1
-              pos += 1
-            } else if c2 == '"' {
-              pos += 1
-              while pos < input.length() {
-                let c3 = input.code_unit_at(pos).unsafe_to_char()
-                if c3 == '"' {
-                  pos += 1
-                  break
-                } else if c3 == '\\' {
-                  pos += 2
-                } else {
-                  pos += 1
-                }
-              }
-            } else {
-              pos += 1
-            }
-          }
-        } else {
-          depth += 1
-          pos += 1
-        }
-      ')' => {
-        if depth == 0 {
-          break
-        }
-        depth -= 1
-        pos += 1
-      }
-      ';' =>
-        if pos + 1 < input.length() &&
-          input.code_unit_at(pos + 1).unsafe_to_char() == ';' {
-          while pos < input.length() {
-            if input.code_unit_at(pos).unsafe_to_char() == '\n' {
-              pos += 1
-              break
-            }
-            pos += 1
-          }
-        } else {
-          pos += 1
-        }
+  let lexer = self.lexer
+  let start = lexer.token_start_pos
+  if self.current.token is RParen {
+    return ""
+  }
+  let mut depth = if self.current.token is LParen { 1 } else { 0 }
+  // Keep the body raw: assertions can contain text whose parsing must fail later.
+  while lexer.peek_char() is Some(ch) {
+    match ch {
+      ')' if depth == 0 => break
+      '(' if lexer.pos + 1 < lexer.input.length() &&
+        lexer.input[lexer.pos + 1] == ';' => lexer.skip_block_comment()
+      ';' if lexer.pos + 1 < lexer.input.length() &&
+        lexer.input[lexer.pos + 1] == ';' => lexer.skip_line_comment()
       '"' => {
-        pos += 1
-        while pos < input.length() {
-          let c2 = input.code_unit_at(pos).unsafe_to_char()
-          if c2 == '"' {
-            pos += 1
+        lexer.advance_pos()
+        while lexer.next_char() is Some(c) {
+          if c == '"' {
             break
-          } else if c2 == '\\' {
-            pos += 2
-          } else {
-            pos += 1
+          }
+          if c == '\\' {
+            lexer.next_char() |> ignore
           }
         }
       }
-      _ => pos += 1
+      '(' => {
+        depth += 1
+        lexer.advance_pos()
+      }
+      ')' => {
+        depth -= 1
+        lexer.advance_pos()
+      }
+      _ => lexer.next_char() |> ignore
     }
   }
-  let buf = StringBuilder::StringBuilder()
-  for i in start_pos..<pos {
-    buf.write_char(input.code_unit_at(i).unsafe_to_char())
-  }
-  for i in self.lexer.pos..<pos {
-    if input.code_unit_at(i).unsafe_to_char() == '\n' {
-      self.lexer.line += 1
-    }
-  }
-  self.lexer.pos = pos
-  self.current = self.lexer.next_token()
-  buf.to_string()
+  let body = lexer.input[start:lexer.pos].to_owned()
+  self.advance()
+  body
 }
 
 ///|

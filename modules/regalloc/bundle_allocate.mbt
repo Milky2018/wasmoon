@@ -1095,20 +1095,35 @@ fn split_bundle_at_conflict(
 }
 
 ///|
-fn should_take_bundle_split(
-  has_best : Bool,
-  best_cost : Int32,
-  best_point : ProgramPoint,
-  candidate_cost : Int32,
-  candidate_point : ProgramPoint,
+#valtype
+priv struct EvictionCandidate {
+  register : Int32
+  cost : Int32
+}
+
+///|
+#valtype
+priv struct SplitCandidate {
+  register : Int32
+  cost : Int32
+  point : ProgramPoint
+}
+
+///|
+fn SplitCandidate::preferred_to(
+  self : SplitCandidate,
+  best : SplitCandidate?,
   block_order : Array[Int32],
 ) -> Bool {
-  !has_best ||
-  candidate_cost < best_cost ||
-  (
-    candidate_cost == best_cost &&
-    candidate_point.compare_with_order(best_point, block_order) > 0
-  )
+  match best {
+    None => true
+    Some(best) =>
+      self.cost < best.cost ||
+      (
+        self.cost == best.cost &&
+        self.point.compare_with_order(best.point, block_order) > 0
+      )
+  }
 }
 
 ///|
@@ -1292,14 +1307,10 @@ fn[F : FunctionView] allocate_bundles(
       register_order,
       register_order_marks,
     )
-    let mut free_register = -1
-    let mut eviction_register = -1
+    let mut free_register : Int32? = None
+    let mut eviction : EvictionCandidate? = None
     eviction_conflicts.clear()
-    let mut eviction_cost : Int32? = None
-    let mut split_register = -1
-    let mut has_split = false
-    let mut split_cost = 0
-    let mut split_point = ProgramPoint(-1, -1)
+    let mut split : SplitCandidate? = None
     let class = bundle_class(bundle, context, segments)
     for
       candidate in 0..<(register_order.length() +
@@ -1318,8 +1329,9 @@ fn[F : FunctionView] allocate_bundles(
         conflict_marks.push(0)
       }
       probe_id = probe_id + 1
-      let conflict_policy = if has_split && eviction_cost is Some(evict) {
-        limited_conflicts(evict.max(split_cost))
+      let conflict_policy = if split is Some(best_split) &&
+        eviction is Some(best_eviction) {
+        limited_conflicts(best_eviction.cost.max(best_split.cost))
       } else {
         unlimited_conflicts()
       }
@@ -1343,14 +1355,13 @@ fn[F : FunctionView] allocate_bundles(
         continue
       }
       if !probe.clobbered && probe.conflicts.is_empty() {
-        free_register = register
+        free_register = Some(register)
         break
       }
       if !probe.clobbered &&
         !probe.conflicts.is_empty() &&
-        (eviction_cost is None || probe.conflict_cost < eviction_cost.unwrap()) {
-        eviction_register = register
-        eviction_cost = Some(probe.conflict_cost)
+        !(eviction is Some(best) && best.cost <= probe.conflict_cost) {
+        eviction = Some({ register, cost: probe.conflict_cost, })
         eviction_conflicts.clear()
         eviction_conflicts.append(probe.conflicts)
       }
@@ -1361,39 +1372,30 @@ fn[F : FunctionView] allocate_bundles(
           move_cost.to_int64())
           .min(2_147_483_647L)
           .to_int()
-        if should_take_bundle_split(
-            has_split,
-            split_cost,
-            split_point,
-            candidate_cost,
-            conflict_point,
-            ranges.block_order,
-          ) {
-          split_register = register
-          has_split = true
-          split_cost = candidate_cost
-          split_point = conflict_point
+        let candidate : SplitCandidate = {
+          register,
+          cost: candidate_cost,
+          point: conflict_point,
+        }
+        if candidate.preferred_to(split, ranges.block_order) {
+          split = Some(candidate)
         }
       }
     }
-    if free_register >= 0 {
+    if free_register is Some(register) {
       record_bundle_allocation(
-        bundle, context, free_register, environment, segments, occupied, preferred_by_value,
+        bundle, context, register, environment, segments, occupied, preferred_by_value,
         spill_sets,
       )
       continue
     }
-    let choose_split = has_split &&
-      (
-        eviction_cost is None ||
-        context.weights[bundle] <= eviction_cost.unwrap()
-      )
-    if choose_split {
-      let split_hint = split_register
+    if split is Some(candidate) &&
+      !(eviction is Some(best_eviction) &&
+      context.weights[bundle] > best_eviction.cost) {
       if split_bundle_at_conflict(
           bundle,
-          split_point,
-          split_hint,
+          candidate.point,
+          candidate.register,
           context,
           segment_owner,
           queue,
@@ -1413,9 +1415,8 @@ fn[F : FunctionView] allocate_bundles(
         continue
       }
     }
-    if eviction_register >= 0 &&
-      eviction_cost is Some(cost) &&
-      context.weights[bundle] > cost &&
+    if eviction is Some(candidate) &&
+      context.weights[bundle] > candidate.cost &&
       (!context.minimals[bundle] || context.fixed_constraints[bundle]) {
       evict_bundle_conflicts(
         eviction_conflicts, context, environment, segments, occupied, queue, statistics,
@@ -1424,17 +1425,22 @@ fn[F : FunctionView] allocate_bundles(
         queue.items.length(),
       )
       record_bundle_allocation(
-        bundle, context, eviction_register, environment, segments, occupied, preferred_by_value,
+        bundle,
+        context,
+        candidate.register,
+        environment,
+        segments,
+        occupied,
+        preferred_by_value,
         spill_sets,
       )
       continue
     }
-    let split_hint = split_register
-    if !has_split ||
-      !split_bundle_at_conflict(
+    let did_split = split is Some(candidate) &&
+      split_bundle_at_conflict(
         bundle,
-        split_point,
-        split_hint,
+        candidate.point,
+        candidate.register,
         context,
         segment_owner,
         queue,
@@ -1447,7 +1453,8 @@ fn[F : FunctionView] allocate_bundles(
         loop_depths,
         environment.allocatable_regs,
         statistics,
-      ) {
+      )
+    if !did_split {
       context.states[bundle] = BundleDeferredSpill
     }
     statistics.max_queue_length = statistics.max_queue_length.max(

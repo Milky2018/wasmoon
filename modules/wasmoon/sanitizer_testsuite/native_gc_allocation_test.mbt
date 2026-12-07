@@ -46,7 +46,7 @@ test "all native allocation layouts retry and preserve payloads" {
     assert_eq(context.call_core_func(store, instance, index, []), [I32(42)])
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, index, []) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("persistent allocation failure was ignored")
@@ -89,7 +89,7 @@ test "allocation root visitor failure stays distinct from exhaustion and aborts 
     })
     @wasmoon_jit.gc_debug_set_fail_alloc(1)
     try context.call_core_func(store, instance, index, []) catch {
-      Trap(message) => assert_eq(message, "gc precise roots unavailable")
+      Trap(_, message) => assert_eq(message, "gc precise roots unavailable")
       error => fail(error.to_string())
     } noraise {
       _ => fail("allocation continued after its root visitor failed")
@@ -470,7 +470,7 @@ test "warm read views preserve allocation fault controls" {
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
     try context.call_core_func(store, instance, 1, []) catch {
-      Trap(message) => assert_eq(message, "out of memory")
+      Trap(_, message) => assert_eq(message, "out of memory")
       error => fail(error.to_string())
     } noraise {
       _ => fail("warm read views disabled allocation fault injection")

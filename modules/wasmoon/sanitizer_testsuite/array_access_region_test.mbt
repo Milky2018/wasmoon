@@ -89,7 +89,7 @@ test "numeric array access regions preserve aliases packed values and cold traps
           (2, [@types.Value::Null], "null reference"),
         ] {
         try context.call_core_func(store, instance, index, arguments) catch {
-          Trap(actual) => assert_eq(actual, message)
+          Trap(_, actual) => assert_eq(actual, message)
           error => fail(error.to_string())
         } noraise {
           _ => fail("array region suppressed its trap")
@@ -250,7 +250,7 @@ test "array views from nullable fields preserve zero trip and first access traps
       try
         context.call_core_func(store, instance, 0, [I32(present), I32(count)])
       catch {
-        Trap(actual) => assert_eq(actual, message)
+        Trap(_, actual) => assert_eq(actual, message)
         error => fail(error.to_string())
       } noraise {
         _ => fail("missing first-access trap")

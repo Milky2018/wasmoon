@@ -307,7 +307,7 @@ test "runtime table close invalidates already bound native contexts" {
   assert_eq(context.call_core_func(store, instance, 0, []), [Null])
   store.get_table(instance.table_addrs[0]).close()
   try context.call_core_func(store, instance, 0, []) catch {
-    Trap(_) => ()
+    Trap(_, _) => ()
     error => fail(error.to_string())
   } noraise {
     _ => fail("closed table remained accessible to compiled code")

@@ -5,7 +5,8 @@ pub(all) suberror JITCoreCallError {
   FunctionUnavailable(Int32)
   ArgumentTypeMismatch(Int32)
   ResultTypeMismatch(Int32)
-  Trap(String)
+  Trap(@wasmoon_jit.JITTrapKind, String)
+  UncaughtException
   NativeFiberFailure(String)
   Cancelled
   Exit(Int32)
@@ -149,15 +150,16 @@ fn JITModuleContext::map_jit_call_error(
   match error {
     JITUncaughtException(exception) => {
       exception.close()
-      Trap("uncaught exception")
+      UncaughtException
     }
-    JITTrap(message) =>
+    JITTrap(kind, message) =>
       match self.async_host_errors.get(invocation_id) {
         Some(host_error) => {
           self.async_host_errors.remove(invocation_id)
           HostInvocation(host_error)
         }
-        None => Trap(message)
+        None if kind is UncaughtException => UncaughtException
+        None => Trap(kind, message)
       }
     JITNativeFiberFailure(message) => NativeFiberFailure(message)
     JITCancelled =>
@@ -243,7 +245,7 @@ fn legacy_outcome(
     Suspended(reason, continuation) => NativeCoreSuspended(reason, continuation)
     Thrown(exception) => {
       exception.close()
-      raise Trap("uncaught exception")
+      raise UncaughtException
     }
   }
 }
@@ -331,7 +333,7 @@ pub fn JITCoreContinuation::continue_execution_with_exception(
   self : JITCoreContinuation,
 ) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError {
   if !self.active[0] {
-    raise Trap("native core continuation is no longer active")
+    raise Trap(BackendFailure, "native core continuation is no longer active")
   }
   self.invocation.reactivate() catch {
     error => raise ExecutionStateFailure(error)
@@ -545,7 +547,7 @@ pub fn JITModuleContext::call_core_func(
     Returned(values) => values
     Thrown(exception) => {
       exception.close()
-      raise Trap("uncaught exception")
+      raise UncaughtException
     }
   }
 }
@@ -619,7 +621,8 @@ fn normalize_async_jit_call_error(error : Error) -> JITCoreCallError {
     FunctionUnavailable(_) as call_error => call_error
     ArgumentTypeMismatch(_) as call_error => call_error
     ResultTypeMismatch(_) as call_error => call_error
-    Trap(_) as call_error => call_error
+    UncaughtException => UncaughtException
+    Trap(_, _) as call_error => call_error
     NativeFiberFailure(_) as call_error => call_error
     Cancelled => Cancelled
     Exit(_) as call_error => call_error
@@ -645,7 +648,7 @@ pub async fn JITModuleContext::call_core_func_async(
     Returned(values) => values
     Thrown(exception) => {
       exception.close()
-      raise Trap("uncaught exception")
+      raise UncaughtException
     }
   }
 }

@@ -73,3 +73,28 @@ async test "component async join and runtime close share one call lifecycle" {
     ),
   )
 }
+
+///|
+test "component invocation keeps the guest trap kind when the function name contains unreachable" {
+  let bytes = @component_text.parse_component_wat(
+    (
+      #|(component
+      #|  (core module $m
+      #|    (func $unreachable-helper (export "unreachable-helper") (result i32)
+      #|      i32.const 1 i32.const 0 i32.div_s))
+      #|  (core instance $i (instantiate $m))
+      #|  (func (export "check") (result s32)
+      #|    (canon lift (core func $i "unreachable-helper"))))
+    ),
+  )
+  let runtime = ComponentRuntime(engine=native_component_engine())
+  defer runtime.close()
+  let function = runtime.instantiate("trap-test", bytes).bind("check")
+  try function.call([]) catch {
+    InvocationFailed(message) =>
+      assert_true(message.contains("integer divide by zero"), msg=message)
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("expected a guest trap")
+  }
+}

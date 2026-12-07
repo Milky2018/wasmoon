@@ -486,3 +486,57 @@ test "canonical options distinguish malformed function references from invalid o
     }
   }
 }
+
+///|
+test "wat2wasm recognizes component forms past comments" {
+  for
+    input in [
+      ";; header\n(component)", "(; outer (; inner ;) ;) ( (; head ;) component)",
+      "(component;; inline\n)",
+    ] {
+    assert_true(is_component_wat(input))
+    assert_eq(parse_component_wat(input), b"\x00asm\x0d\x00\x01\x00")
+  }
+  for input in [";; (component)\n(module)", "(component-extra)"] {
+    assert_false(is_component_wat(input))
+  }
+}
+
+///|
+test "projected exports allocate the same aliases as explicit paths" {
+  let prefix =
+    #|(component
+    #|  (type $t (list u8))
+    #|  (core module $m)
+    #|  (instance $empty)
+    #|  (instance $inner (export "t" (type $t)) (export "m" (core module $m))
+    #|    (export "empty" (instance $empty)))
+    #|  (instance $outer (export "inner" (instance $inner)))
+  for
+    (sort, name) in [("instance", "empty"), ("type", "t"), ("core module", "m")] {
+    for (start, end) in [("", ")"), ("(instance ", "))")] {
+      let shorthand = start +
+        "(export \"found\" (" +
+        sort +
+        " $outer \"inner\" \"" +
+        name +
+        "\"))" +
+        end
+      let explicit = "(alias export $outer \"inner\" (instance $parent))" +
+        "(alias export $parent \"" +
+        name +
+        "\" (" +
+        sort +
+        " $leaf))" +
+        start +
+        "(export \"found\" (" +
+        sort +
+        " $leaf))" +
+        end
+      assert_eq(
+        parse_component_wat(prefix + shorthand),
+        parse_component_wat(prefix + explicit),
+      )
+    }
+  }
+}
