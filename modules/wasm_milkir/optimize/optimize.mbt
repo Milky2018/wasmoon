@@ -14,7 +14,7 @@ pub fn optimize_with_level(
   let guarded_changed = optimize_calls &&
     inline_guarded_reference_calls(function, scalar_callees, context)
   let scalar_changed = optimize_calls &&
-    inline_leaf_calls(function, scalar_callees, context)
+    inline_leaf_calls(function, scalar_callees, context, expand_checked_leaves)
   let checked_changed = (expand_checked_leaves || optimize_calls) &&
     inline_checked_leaf_calls(
       function, scalar_callees, context, expand_checked_leaves,

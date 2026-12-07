@@ -106,6 +106,7 @@ fn inline_leaf_calls(
   function : @milkir.Function,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
+  expand_accessors : Bool,
 ) -> Bool raise @milkir.VerifyError {
   let templates : Map[Int32, (@milkir.Function, Int32, Bool, Bool)] = Map([])
   let mut has_memory_leaf = false
@@ -150,16 +151,19 @@ fn inline_leaf_calls(
   }
   let mut expanded = 0
   let mut inlined_load = false
-  for block in function.blocks {
-    let in_loop = loops.any(loop_ => {
-      loop_.blocks.length() <= 8 && loop_.contains(block.id)
-    })
+  let deferred : Array[@milkir.Block] = []
+  fn inline_block(
+    block : @milkir.Block,
+    in_loop : Bool,
+    accessors_only : Bool,
+  ) -> Unit {
     let instructions : Array[@milkir.Inst] = []
     for id in function.block_instruction_ids(block) {
       let inst = function.instruction_by_id(id).unwrap()
       if expanded < 256 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
         templates.get(index) is Some((callee, cost, reads_memory, simple_read)) &&
+        (!accessors_only || simple_read) &&
         (!reads_memory || (in_loop && (!inlined_load || simple_read))) &&
         expanded + cost <= 256 &&
         inst.results is [result] &&
@@ -231,6 +235,25 @@ fn inline_leaf_calls(
       instructions.push(inst)
     }
     block.set_instructions(instructions)
+  }
+  for block in function.blocks {
+    let in_loop = loops.any(loop_ => {
+      loop_.blocks.length() <= 8 && loop_.contains(block.id)
+    })
+    inline_block(block, in_loop, false)
+    if expand_accessors &&
+      !in_loop &&
+      expanded < 256 &&
+      loops.any(loop_ => loop_.blocks.length() <= 10 && loop_.contains(block.id)) {
+      deferred.push(block)
+    }
+  }
+  // Give the existing scalar and memory candidates first use of the budget.
+  for block in deferred {
+    if expanded >= 256 {
+      break
+    }
+    inline_block(block, true, true)
   }
   if inlined_load {
     @wasm_milkir.verify_function_with_context(function, context)
