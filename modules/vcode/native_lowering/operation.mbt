@@ -1680,25 +1680,13 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
       { ..@native.OperationSemantics::pure(), may_trap: true, }
     Convert(FloatToInt(_, _, _, Trapping)) =>
       { ..@native.OperationSemantics::pure(), may_trap: true, }
-    Load(spec) =>
+    Load(spec) | LoadIndexed(spec, _) =>
       {
         ..@native.OperationSemantics::pure(),
         memory: Read,
         may_trap: spec.trap is Some(_),
       }
-    LoadIndexed(spec, _) =>
-      {
-        ..@native.OperationSemantics::pure(),
-        memory: Read,
-        may_trap: spec.trap is Some(_),
-      }
-    Store(spec) =>
-      {
-        ..@native.OperationSemantics::pure(),
-        memory: Write,
-        may_trap: spec.trap is Some(_),
-      }
-    StoreIndexed(spec, _) =>
+    Store(spec) | StoreIndexed(spec, _) =>
       {
         ..@native.OperationSemantics::pure(),
         memory: Write,

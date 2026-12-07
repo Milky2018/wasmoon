@@ -1021,323 +1021,294 @@ fn run_with_jit(
   }
   record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
   // Compile and verify the same v13 artifact shape used by persisted cache hits.
-  let compiled = match cached_artifact {
-    Some(loaded) => Some((loaded, None, None))
+  let (loaded, debug_db, fresh_artifact) = match cached_artifact {
+    Some(loaded) => (loaded, None, None)
     None => {
-      // The compiler already knows why it gave up, and the stage event
-      // carries the reason. Dropping it left `run` reporting nothing but
-      // "JIT compilation failed" for a module the compiler had a precise
-      // complaint about.
-      let failure : Ref[String?] = { val: None, }
-      let fresh = compile_validated_module_to_jit(
+      let (artifact, debug_db) = compile_validated_module_to_jit(
         mod_,
         debug~,
         dump_on_trap~,
         actual_memory_max~,
-        opt_level,
-        enable_dwarf,
+        opt_level~,
         local_compile_mask~,
         source_module=wasm_binary,
         formbt~,
         instruction_sources~,
-        on_progress=fn(event) {
-          if event.stage is Failed && event.message is Some(message) {
-            failure.val = Some(message)
-          }
-          None
-        },
-      )
-      record_run_phase(run_metrics, "compile")
-      if fresh is None && failure.val is Some(message) {
-        @logger.error("JIT compilation failed: \{message}")
-        raise CommandFailure(1)
-      }
-      match fresh {
-        None => None
-        Some((artifact, debug_db)) => {
-          let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
-            err => {
-              @logger.error(
-                "Fresh JIT artifact failed validation: \{Repr(err)}",
-              )
-              raise CommandFailure(1)
-            }
-          }
-          Some((loaded, debug_db, Some(artifact)))
+      ) catch {
+        err => {
+          record_run_phase(run_metrics, "compile")
+          @logger.error("JIT compilation failed: \{err}")
+          raise CommandFailure(1)
         }
       }
+      record_run_phase(run_metrics, "compile")
+      let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
+        err => {
+          @logger.error("Fresh JIT artifact failed validation: \{Repr(err)}")
+          raise CommandFailure(1)
+        }
+      }
+      (loaded, debug_db, Some(artifact))
     }
   }
   record_run_phase(run_metrics, "artifact_verify")
-  match compiled {
-    None => {
-      @logger.error("JIT compilation failed")
+  let mut cache_write_succeeded : Bool? = None
+  if fresh_artifact is Some(artifact) && cache_path is Some(path) {
+    match save_run_jit_cache(path, artifact) {
+      Ok(_) => {
+        cache_write_succeeded = Some(true)
+        if debug {
+          @logger.debug("JIT: cache write \{path}")
+        }
+      }
+      Err(message) => {
+        cache_write_succeeded = Some(false)
+        @logger.warn("Failed to write JIT cache '\{path}': \{message}")
+      }
+    }
+  }
+  report_run_jit_cache(fresh_artifact is Some(_), cache_write_succeeded)
+  record_run_phase(run_metrics, "cache_write_and_report")
+  // Build func_signatures array for JITModule::load
+  let func_signatures = build_jit_func_signatures(mod_)
+  let external_imports = @core_jit.build_external_imports_for_jit(
+    mod_, instance, store,
+  )
+  // Load JIT module
+  let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
+    @jit.JITModule::load_artifact_with_imports(
+      loaded,
+      func_signatures,
+      external_imports,
+      function_names=build_jit_function_names(mod_),
+      debug_db~,
+      resource_budget=store.resource_budget,
+    )
+  catch {
+    e => Err(e)
+  } noraise {
+    jm => Ok(jm)
+  }
+  match jit_module_result {
+    Err(err) => {
+      @logger.error("Failed to load JIT module: \{err}")
       raise CommandFailure(1)
     }
-    Some((loaded, debug_db, fresh_artifact)) => {
-      let mut cache_write_succeeded : Bool? = None
-      if fresh_artifact is Some(artifact) && cache_path is Some(path) {
-        match save_run_jit_cache(path, artifact) {
-          Ok(_) => {
-            cache_write_succeeded = Some(true)
-            if debug {
-              @logger.debug("JIT: cache write \{path}")
+    Ok(jm) => {
+      // Configure the guarded native-fiber stack allocated for each JIT
+      // invocation. Real-world programs may have large native frames after
+      // register allocation, so the CLI uses a larger budget than the API
+      // default.
+      if !jm.configure_native_fiber_stack_size(16L * 1024L * 1024L) {
+        @logger.error("failed to configure native-fiber stack size")
+        raise CommandFailure(1)
+      }
+      // Register DWARF debug info with debugger if enabled
+      // The DWARF info must stay registered for the duration of JIT execution
+      let dwarf_builder : @wasmoon_jit.DWARFBuilder? = if enable_dwarf {
+        Some(
+          jm.register_dwarf(verbose=@logger.is_debug_enabled()) catch {
+            error => {
+              @logger.error("Failed to register JIT debug metadata: \{error}")
+              raise CommandFailure(1)
             }
-          }
-          Err(message) => {
-            cache_write_succeeded = Some(false)
-            @logger.warn("Failed to write JIT cache '\{path}': \{message}")
-          }
-        }
-      }
-      report_run_jit_cache(fresh_artifact is Some(_), cache_write_succeeded)
-      record_run_phase(run_metrics, "cache_write_and_report")
-      // Build func_signatures array for JITModule::load
-      let func_signatures = build_jit_func_signatures(mod_)
-      let external_imports = @core_jit.build_external_imports_for_jit(
-        mod_, instance, store,
-      )
-      // Load JIT module
-      let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
-        @jit.JITModule::load_artifact_with_imports(
-          loaded,
-          func_signatures,
-          external_imports,
-          function_names=build_jit_function_names(mod_),
-          debug_db~,
-          resource_budget=store.resource_budget,
+          },
         )
-      catch {
-        e => Err(e)
-      } noraise {
-        jm => Ok(jm)
+      } else {
+        None
       }
-      match jit_module_result {
-        Err(err) => {
-          @logger.error("Failed to load JIT module: \{err}")
+      // Store-format references need their callable identities and type metadata
+      // before globals, tables or passive elements are exposed to native code.
+      @core_jit.register_instance_funcrefs_for_jit(jm, instance, store) catch {
+        error => {
+          @logger.error("Failed to register JIT callables: \{error}")
           raise CommandFailure(1)
         }
-        Ok(jm) => {
-          // Configure the guarded native-fiber stack allocated for each JIT
-          // invocation. Real-world programs may have large native frames after
-          // register allocation, so the CLI uses a larger budget than the API
-          // default.
-          if !jm.configure_native_fiber_stack_size(16L * 1024L * 1024L) {
-            @logger.error("failed to configure native-fiber stack size")
-            raise CommandFailure(1)
-          }
-          // Register DWARF debug info with debugger if enabled
-          // The DWARF info must stay registered for the duration of JIT execution
-          let dwarf_builder : @wasmoon_jit.DWARFBuilder? = if enable_dwarf {
-            Some(
-              jm.register_dwarf(verbose=@logger.is_debug_enabled()) catch {
-                error => {
-                  @logger.error(
-                    "Failed to register JIT debug metadata: \{error}",
-                  )
-                  raise CommandFailure(1)
-                }
-              },
-            )
-          } else {
-            None
-          }
-          // Store-format references need their callable identities and type metadata
-          // before globals, tables or passive elements are exposed to native code.
-          @core_jit.register_instance_funcrefs_for_jit(jm, instance, store) catch {
-            error => {
-              @logger.error("Failed to register JIT callables: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          // Initialize all memories (multi-memory support)
-          let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
-            error => {
-              @logger.error("Failed to initialize JIT memories: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          // Initialize globals (pass jm for tagged funcref pointers)
-          let globals_ptr = @core_jit.init_jit_globals_from_store(
-            instance, store, jm,
+      }
+      // Initialize all memories (multi-memory support)
+      let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
+        error => {
+          @logger.error("Failed to initialize JIT memories: \{error}")
+          raise CommandFailure(1)
+        }
+      }
+      // Initialize globals (pass jm for tagged funcref pointers)
+      let globals_ptr = @core_jit.init_jit_globals_from_store(
+        instance, store, jm,
+      ) catch {
+        error => {
+          @logger.error("JIT reference transfer failed: \{error}")
+          raise CommandFailure(1)
+        }
+      }
+      // Initialize tables for call_indirect and table operations
+      let use_subtype_indirect_check = module_indirect_subtype_check_reason(
+          mod_,
+        )
+        is Some(_)
+      @core_jit.bind_instance_tables(instance, store, jm) catch {
+        error => {
+          @logger.error("Failed to initialize JIT table bindings: \{error}")
+          raise CommandFailure(1)
+        }
+      }
+      // Initialize per-context data/elem segments for bulk ops (memory.init/table.init/etc).
+      @core_jit.init_bulk_segments(mod_, jm, instance, store) catch {
+        error => {
+          @logger.error("JIT reference transfer failed: \{error}")
+          raise CommandFailure(1)
+        }
+      }
+      let jit_ctx = @core_jit.JITModuleContext::JITModuleContext(
+        jm,
+        globals_ptr,
+        instance.global_addrs,
+        instance.table_addrs,
+        instance.func_addrs,
+        instance.func_type_indices,
+        instance.canonical_type_indices,
+        mod_.types,
+        mod_.type_rec_groups,
+        use_subtype_indirect_check,
+      )
+      // Enable arbitrary host function imports via JIT -> hostcall bridge.
+      jit_ctx.install_hostcall_dispatcher(store, instance) catch {
+        error => {
+          @logger.error("JIT instance binding failed: \{error}")
+          raise CommandFailure(1)
+        }
+      }
+      // Find and call the function
+      let jit_func = jm.get_func_by_name(func_name)
+      match jit_func {
+        Some(f) => {
+          // Convert args to Int64 using shared helper
+          let i64_args = @core_jit.encode_jit_entry_args(
+            args,
+            f.func_idx,
+            store,
+            jm,
+            instance,
           ) catch {
             error => {
-              @logger.error("JIT reference transfer failed: \{error}")
+              @logger.error("JIT argument transfer failed: \{error}")
               raise CommandFailure(1)
             }
           }
-          // Initialize tables for call_indirect and table operations
-          let use_subtype_indirect_check = module_indirect_subtype_check_reason(
-              mod_,
-            )
-            is Some(_)
-          @core_jit.bind_instance_tables(instance, store, jm) catch {
-            error => {
-              @logger.error("Failed to initialize JIT table bindings: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          // Initialize per-context data/elem segments for bulk ops (memory.init/table.init/etc).
-          @core_jit.init_bulk_segments(mod_, jm, instance, store) catch {
-            error => {
-              @logger.error("JIT reference transfer failed: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          let jit_ctx = @core_jit.JITModuleContext::JITModuleContext(
-            jm,
-            globals_ptr,
-            instance.global_addrs,
-            instance.table_addrs,
-            instance.func_addrs,
-            instance.func_type_indices,
-            instance.canonical_type_indices,
-            mod_.types,
-            mod_.type_rec_groups,
-            use_subtype_indirect_check,
-          )
-          // Enable arbitrary host function imports via JIT -> hostcall bridge.
-          jit_ctx.install_hostcall_dispatcher(store, instance) catch {
-            error => {
-              @logger.error("JIT instance binding failed: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          // Find and call the function
-          let jit_func = jm.get_func_by_name(func_name)
-          match jit_func {
-            Some(f) => {
-              // Convert args to Int64 using shared helper
-              let i64_args = @core_jit.encode_jit_entry_args(
-                args,
-                f.func_idx,
-                store,
-                jm,
-                instance,
+          @logger.debug("JIT: Calling function '\{func_name}'")
+          store.begin_gc_tracing()
+          defer store.end_gc_tracing()
+          // Set up GC heap for JIT execution if c_heap is available
+          match store.native_heap() {
+            Some(heap) => {
+              // Compute canonical type indices for proper type equivalence checking
+              let (types, groups) = store.current_type_graph()
+              let canonical = @types.compute_canonical_type_indices(
+                types,
+                type_rec_groups=groups,
+              )
+              // Provide func_type_indices + func_table_ptr so libcalls can infer funcref types
+              // (e.g. table.fill) and ref.test can resolve tagged-pointer funcrefs.
+              jm.setup_gc(
+                heap,
+                types,
+                canonical,
+                instance.func_type_indices[:].to_owned(),
               ) catch {
-                error => {
-                  @logger.error("JIT argument transfer failed: \{error}")
+                err => {
+                  @logger.error("JIT GC setup failed: \{err}")
                   raise CommandFailure(1)
                 }
               }
-              @logger.debug("JIT: Calling function '\{func_name}'")
-              store.begin_gc_tracing()
-              defer store.end_gc_tracing()
-              // Set up GC heap for JIT execution if c_heap is available
-              match store.native_heap() {
-                Some(heap) => {
-                  // Compute canonical type indices for proper type equivalence checking
-                  let (types, groups) = store.current_type_graph()
-                  let canonical = @types.compute_canonical_type_indices(
-                    types,
-                    type_rec_groups=groups,
-                  )
-                  // Provide func_type_indices + func_table_ptr so libcalls can infer funcref types
-                  // (e.g. table.fill) and ref.test can resolve tagged-pointer funcrefs.
-                  jm.setup_gc(
-                    heap,
-                    types,
-                    canonical,
-                    instance.func_type_indices[:].to_owned(),
-                  ) catch {
-                    err => {
-                      @logger.error("JIT GC setup failed: \{err}")
-                      raise CommandFailure(1)
-                    }
-                  }
-                  // Set GC heap in VMContext for inline allocation
-                  jm.set_gc_heap(heap.get_ptr())
-                }
-                None => ()
-              }
-              record_run_phase(run_metrics, "jit_load_and_prepare")
-              let results = try {
-                defer record_run_phase(
-                  run_metrics, "invoke_including_hostcalls",
-                )
-                jm.call_with_context(f, i64_args)
-              } catch {
-                JITExit(code) => {
-                  jm.teardown_gc()
+              // Set GC heap in VMContext for inline allocation
+              jm.set_gc_heap(heap.get_ptr())
+            }
+            None => ()
+          }
+          record_run_phase(run_metrics, "jit_load_and_prepare")
+          let results = try {
+            defer record_run_phase(run_metrics, "invoke_including_hostcalls")
+            jm.call_with_context(f, i64_args)
+          } catch {
+            JITExit(code) => {
+              jm.teardown_gc()
 
-                  raise CommandFailure(code)
-                }
-                JITUncaughtException(exception) => {
-                  exception.close()
-                  jm.teardown_gc()
-                  @logger.error("JIT Trap: uncaught exception")
-                  raise CommandFailure(1)
-                }
-                JITTrap(msg) => {
-                  jm.teardown_gc()
-                  // Sync globals back to interpreter store even on trap.
+              raise CommandFailure(code)
+            }
+            JITUncaughtException(exception) => {
+              exception.close()
+              jm.teardown_gc()
+              @logger.error("JIT Trap: uncaught exception")
+              raise CommandFailure(1)
+            }
+            JITTrap(msg) => {
+              jm.teardown_gc()
+              // Sync globals back to interpreter store even on trap.
 
-                  // Capture and display backtrace if DWARF is enabled
-                  match dwarf_builder {
-                    Some(dwarf) => {
-                      let frames = dwarf.capture_backtrace()
-                      if frames.length() > 0 {
-                        @logger.error("JIT Trap: \{msg}")
-                        @logger.error("Backtrace:")
-                        let bt = dwarf.format_backtrace(frames)
-                        // Print backtrace lines without the logger prefix
-                        for line in bt.split("\n") {
-                          if line.length() > 0 {
-                            println(line)
-                          }
-                        }
-                      } else {
-                        @logger.error("JIT Trap: \{msg}")
+              // Capture and display backtrace if DWARF is enabled
+              match dwarf_builder {
+                Some(dwarf) => {
+                  let frames = dwarf.capture_backtrace()
+                  if frames.length() > 0 {
+                    @logger.error("JIT Trap: \{msg}")
+                    @logger.error("Backtrace:")
+                    let bt = dwarf.format_backtrace(frames)
+                    // Print backtrace lines without the logger prefix
+                    for line in bt.split("\n") {
+                      if line.length() > 0 {
+                        println(line)
                       }
                     }
-                    None => @logger.error("JIT Trap: \{msg}")
+                  } else {
+                    @logger.error("JIT Trap: \{msg}")
                   }
-                  // NOTE: Memory and globals are now freed by JITContext finalizer (GC-managed)
-                  raise CommandFailure(1)
                 }
-                JITResourceLimit(kind) => {
-                  jm.teardown_gc()
-                  @logger.error("Host resource limit exceeded: \{Repr(kind)}")
-                  raise CommandFailure(1)
-                }
-                JITNativeFiberFailure(message) => {
-                  jm.teardown_gc()
-
-                  @logger.error("JIT native-fiber failure: \{message}")
-                  raise CommandFailure(1)
-                }
-                JITCancelled => {
-                  jm.teardown_gc()
-
-                  @logger.error("JIT invocation cancelled")
-                  raise CommandFailure(1)
-                }
+                None => @logger.error("JIT Trap: \{msg}")
               }
-              // Tear down GC context after JIT call
-              jm.teardown_gc()
-              // Sync JIT globals back to interpreter store for consistency.
-
-              // Convert Int64 results to Value using shared helper
-              let values = @core_jit.decode_jit_entry_results(
-                results,
-                f.result_types,
-                store,
-                jm,
-                instance,
-              ) catch {
-                error => {
-                  @logger.error("JIT result transfer failed: \{error}")
-                  raise CommandFailure(1)
-                }
-              }
-              // NOTE: Memory and globals are freed automatically by JITContext finalizer (GC-managed)
-              values
+              // NOTE: Memory and globals are now freed by JITContext finalizer (GC-managed)
+              raise CommandFailure(1)
             }
-            None => {
-              @logger.error("Function '\{func_name}' not found in JIT module")
+            JITResourceLimit(kind) => {
+              jm.teardown_gc()
+              @logger.error("Host resource limit exceeded: \{Repr(kind)}")
+              raise CommandFailure(1)
+            }
+            JITNativeFiberFailure(message) => {
+              jm.teardown_gc()
+
+              @logger.error("JIT native-fiber failure: \{message}")
+              raise CommandFailure(1)
+            }
+            JITCancelled => {
+              jm.teardown_gc()
+
+              @logger.error("JIT invocation cancelled")
               raise CommandFailure(1)
             }
           }
+          // Tear down GC context after JIT call
+          jm.teardown_gc()
+          // Sync JIT globals back to interpreter store for consistency.
+
+          // Convert Int64 results to Value using shared helper
+          let values = @core_jit.decode_jit_entry_results(
+            results,
+            f.result_types,
+            store,
+            jm,
+            instance,
+          ) catch {
+            error => {
+              @logger.error("JIT result transfer failed: \{error}")
+              raise CommandFailure(1)
+            }
+          }
+          // NOTE: Memory and globals are freed automatically by JITContext finalizer (GC-managed)
+          values
+        }
+        None => {
+          @logger.error("Function '\{func_name}' not found in JIT module")
+          raise CommandFailure(1)
         }
       }
     }
@@ -1377,16 +1348,37 @@ fn module_indirect_subtype_check_reason(mod_ : @types.Module) -> String? {
 }
 
 ///|
+pub(all) suberror JITCompileError {
+  ParseFailed(String)
+  ValidationFailed(String)
+  TargetFailed(String)
+  ManifestFailed(String)
+  OptimizationFailed(Int32, String)
+  LoweringFailed(Int32, String)
+}
+
+///|
+pub impl Show for JITCompileError with fn output(self, logger) {
+  match self {
+    ParseFailed(message)
+    | ValidationFailed(message)
+    | TargetFailed(message)
+    | ManifestFailed(message) => logger.write_string(message)
+    OptimizationFailed(index, message) | LoweringFailed(index, message) =>
+      logger.write_string("function \{index}: \{message}")
+  }
+}
+
+///|
 /// Compile module bytes into a v13 JIT artifact and emit structured progress.
 pub fn compile_module(
   module_bytes : Bytes,
   opt_level~ : Int32 = 2,
-  enable_dwarf~ : Bool = false,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
-) -> @artifact.Artifact? {
+) -> @artifact.Artifact raise JITCompileError {
   let compile_start = @perf.tick_now()
   emit_compile_progress(on_progress, Parse, compile_start, 0, 0)
   let (wasm_module, instruction_sources) = @parser.parse_module_with_sources(
@@ -1402,7 +1394,7 @@ pub fn compile_module(
         0,
         message=Some(message),
       )
-      return None
+      raise ParseFailed(message)
     }
   }
   emit_compile_progress(
@@ -1426,7 +1418,7 @@ pub fn compile_module(
         0,
         message=Some(message),
       )
-      return None
+      raise ValidationFailed(message)
     }
   }
   compile_validated_binary_to_jit(
@@ -1435,7 +1427,6 @@ pub fn compile_module(
     instruction_sources,
     compile_start,
     opt_level~,
-    enable_dwarf~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -1450,19 +1441,17 @@ fn compile_validated_binary_to_jit(
   instruction_sources : Array[Array[@types.InstructionSource]],
   compile_start : @perf.PerfTick,
   opt_level~ : Int32,
-  enable_dwarf~ : Bool,
   on_progress~ : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool,
   nan_canonicalization~ : Bool,
   formbt~ : Bool = false,
-) -> @artifact.Artifact? {
-  let compiled = compile_validated_module_to_jit(
+) -> @artifact.Artifact raise JITCompileError {
+  let (artifact, _) = compile_validated_module_to_jit(
     wasm_module,
     debug=false,
     dump_on_trap=false,
     actual_memory_max=None,
-    opt_level,
-    enable_dwarf,
+    opt_level~,
     source_module=Some(module_bytes),
     instruction_sources~,
     on_progress~,
@@ -1471,20 +1460,7 @@ fn compile_validated_binary_to_jit(
     nan_canonicalization~,
     formbt~,
   )
-  match compiled {
-    Some((artifact, _debug_db)) => Some(artifact)
-    None => {
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        compile_start,
-        wasm_module.codes.length(),
-        0,
-        message=Some("compile failed"),
-      )
-      None
-    }
-  }
+  artifact
 }
 
 ///|
@@ -1509,8 +1485,7 @@ pub fn compile_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
-  enable_dwarf : Bool,
+  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
@@ -1519,7 +1494,7 @@ pub fn compile_module_to_jit(
   nan_canonicalization~ : Bool = false,
   stack_switching~ : Bool = false,
   formbt~ : Bool = false,
-) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)? {
+) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   @validator.validate_module(mod_, stack_switching~) catch {
     error => {
@@ -1535,7 +1510,7 @@ pub fn compile_module_to_jit(
         0,
         message=Some(message),
       )
-      return None
+      raise ValidationFailed(message)
     }
   }
   compile_validated_module_to_jit(
@@ -1543,8 +1518,7 @@ pub fn compile_module_to_jit(
     debug~,
     dump_on_trap~,
     actual_memory_max~,
-    opt_level,
-    enable_dwarf,
+    opt_level~,
     on_progress~,
     compile_start=Some(progress_start),
     local_compile_mask~,
@@ -1562,8 +1536,7 @@ fn compile_validated_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
-  enable_dwarf : Bool,
+  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
@@ -1573,13 +1546,10 @@ fn compile_validated_module_to_jit(
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
-) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)? {
+) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
   // Progress callbacks may mutate caller-owned section arrays. Effect proofs,
   // source templates and every compiled body must describe one owned module.
   let mod_ = mod_.snapshot()
-  // DWARF registration consumes the completed artifact when the JIT module is
-  // loaded; target compilation itself has no separate debug path.
-  enable_dwarf |> ignore
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let perf_on = @perf.enabled()
   let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
@@ -1590,15 +1560,16 @@ fn compile_validated_module_to_jit(
   }
   let _ = @wasmoon_jit.host_native_target() catch {
     err => {
+      let message = err.to_string()
       emit_compile_progress(
         on_progress,
         Failed,
         progress_start,
         mod_.codes.length(),
         0,
-        message=Some(err.to_string()),
+        message=Some(message),
       )
-      return None
+      raise TargetFailed(message)
     }
   }
   let debug_db : @wasmoon_jit.JITDebugDB? = if dump_on_trap {
@@ -1607,36 +1578,16 @@ fn compile_validated_module_to_jit(
     None
   }
   let num_imports = @types.count_func_imports(mod_.imports)
-  let compile_mask = match local_compile_mask {
-    Some(mask) =>
-      if mask.length() == mod_.codes.length() {
-        let mut enabled_count = 0
-        for enabled in mask {
-          if enabled {
-            enabled_count = enabled_count + 1
-          }
-        }
-        if enabled_count > 0 {
-          Some(mask.copy())
-        } else {
-          None
-        }
+  let (compile_mask, total_compile_funcs) = match local_compile_mask {
+    Some(mask) if mask.length() == mod_.codes.length() => {
+      let count = count_true(mask)
+      if count > 0 {
+        (Some(mask.copy()), count)
       } else {
-        None
+        (None, mod_.codes.length())
       }
-    None => None
-  }
-  let total_compile_funcs = match compile_mask {
-    Some(mask) => {
-      let mut count = 0
-      for enabled in mask {
-        if enabled {
-          count = count + 1
-        }
-      }
-      count
     }
-    None => mod_.codes.length()
+    _ => (None, mod_.codes.length())
   }
   if perf_on {
     @perf.reset_module(total_compile_funcs)
@@ -1686,15 +1637,16 @@ fn compile_validated_module_to_jit(
     formbt~,
   ) catch {
     err => {
+      let message = err.to_string()
       emit_compile_progress(
         on_progress,
         Failed,
         progress_start,
         total_compile_funcs,
         compiled_count,
-        message=Some(err.to_string()),
+        message=Some(message),
       )
-      return None
+      raise ManifestFailed(message)
     }
   }
   let imports : Array[@artifact.ImportIdentity] = []
@@ -1815,6 +1767,7 @@ fn compile_validated_module_to_jit(
         if perf_on {
           @perf.clear_milkir_metrics_sink()
         }
+        let message = err.to_string()
         emit_compile_progress(
           on_progress,
           Failed,
@@ -1823,9 +1776,9 @@ fn compile_validated_module_to_jit(
           compiled_count,
           func_idx=Some(func_idx),
           func_name=Some(func_name),
-          message=Some(err.to_string()),
+          message=Some(message),
         )
-        return None
+        raise OptimizationFailed(func_idx, message)
       }
     }
     if perf_on {
@@ -1857,6 +1810,7 @@ fn compile_validated_module_to_jit(
       signature=@wasmoon_jit.wasm_function_signature(func_type),
     ) catch {
       err => {
+        let message = err.to_string()
         emit_compile_progress(
           on_progress,
           Failed,
@@ -1865,9 +1819,9 @@ fn compile_validated_module_to_jit(
           compiled_count,
           func_idx=Some(func_idx),
           func_name=Some(func_name),
-          message=Some(err.to_string()),
+          message=Some(message),
         )
-        return None
+        raise LoweringFailed(func_idx, message)
       }
     }
     let function_finalization_tick = if perf_on && @perf.detail_enabled() {
@@ -1961,7 +1915,7 @@ fn compile_validated_module_to_jit(
     total_compile_funcs,
     compiled_count,
   )
-  Some(({ manifest, imports, functions, }, debug_db))
+  ({ manifest, imports, functions, }, debug_db)
 }
 
 ///|

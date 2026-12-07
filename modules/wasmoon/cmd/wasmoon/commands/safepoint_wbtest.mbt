@@ -121,22 +121,14 @@ test "full and partial native artifacts emit one direct call" {
     #|  local.get 0 struct.get $n 1 i64.add))
   let module_ = @core_wat.parse(source)
   for partial in [false, true] {
-    guard compile_module_to_jit(
-        module_,
-        debug=false,
-        dump_on_trap=false,
-        2,
-        false,
-        enable_cancellation=true,
-        local_compile_mask=if partial {
-          Some([false, false, true])
-        } else {
-          None
-        },
-      )
-      is Some((artifact, _)) else {
-      fail("failed to compile native availability fixture")
-    }
+    let (artifact, _) = compile_module_to_jit(
+      module_,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+      enable_cancellation=true,
+      local_compile_mask=if partial { Some([false, false, true]) } else { None },
+    )
     guard artifact.functions.filter(f => f.identity.function_index == 2)
       is [caller] else {
       fail("expected exactly one compiled caller")
@@ -163,36 +155,28 @@ test "progress reentry cannot replace a snapshotted compilation body" {
     "(module (type $n (struct (field i64) (field i64))) (func (param (ref $n)) (result i64) i64.const 99 i64.const 7 struct.new $n struct.get $n 0))",
   )
   let module_ = @core_wat.parse(source)
-  guard compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      2,
-      false,
-      enable_cancellation=true,
-    )
-    is Some((control, _)) else {
-    fail("failed to compile source control")
-  }
+  let (control, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    enable_cancellation=true,
+  )
   let changed = Ref(false)
-  guard compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      2,
-      false,
-      enable_cancellation=true,
-      on_progress=event => {
-        if !changed.val && event.stage is Translate && event.func_idx == Some(0) {
-          module_.codes[1] = replacement.codes[0]
-          changed.val = true
-        }
-        None
-      },
-    )
-    is Some((compiled, _)) else {
-    fail("source snapshot did not compile")
-  }
+  let (compiled, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    enable_cancellation=true,
+    on_progress=event => {
+      if !changed.val && event.stage is Translate && event.func_idx == Some(0) {
+        module_.codes[1] = replacement.codes[0]
+        changed.val = true
+      }
+      None
+    },
+  )
   assert_true(changed.val)
   assert_eq(module_.codes[1], replacement.codes[0])
   assert_eq(compiled, control)
@@ -205,24 +189,20 @@ test "progress reentry cannot mutate the admitted native compilation mask" {
   )
   let mask = [true, true]
   let changed = Ref(false)
-  guard compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      2,
-      false,
-      local_compile_mask=Some(mask),
-      on_progress=event => {
-        if !changed.val && event.stage is Translate {
-          mask[1] = false
-          changed.val = true
-        }
-        None
-      },
-    )
-    is Some((compiled, _)) else {
-    fail("mask snapshot did not compile")
-  }
+  let (compiled, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    local_compile_mask=Some(mask),
+    on_progress=event => {
+      if !changed.val && event.stage is Translate {
+        mask[1] = false
+        changed.val = true
+      }
+      None
+    },
+  )
   assert_true(changed.val)
   assert_eq(mask, [true, false])
   assert_eq(compiled.functions.map(f => f.identity.function_index), [0, 1])

@@ -48,17 +48,13 @@ test "interpreter timeout bounds loops and preserves subsequent calls" {
 ///|
 fn timeout_jit(instrumented : Bool) -> @jit.JITModule raise {
   let mod_ = timeout_module()
-  guard @commands.compile_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-      enable_cancellation=instrumented,
-    )
-    is Some((artifact, debug_db)) else {
-    fail("JIT compilation failed")
-  }
+  let (artifact, debug_db) = @commands.compile_module_to_jit(
+    mod_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+    enable_cancellation=instrumented,
+  )
   @jit.JITModule::load_artifact(
     @commands.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),

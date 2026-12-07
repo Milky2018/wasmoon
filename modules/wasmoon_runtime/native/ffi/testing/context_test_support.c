@@ -585,3 +585,12 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_test_prepared_storage(void) {
     }
     return passed;
 }
+
+MOONBIT_FFI_EXPORT int32_t wasmoon_test_indirect_target_layout(
+    int32_t origin, int32_t span, int32_t positions, int32_t pointers
+) {
+    return origin == offsetof(jit_callable_registry_t, function_origin) &&
+           span == offsetof(jit_callable_registry_t, direct_span) &&
+           positions == offsetof(jit_callable_registry_t, function_positions) &&
+           pointers == offsetof(jit_callable_registry_t, function_pointers);
+}

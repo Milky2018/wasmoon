@@ -309,15 +309,13 @@ fn run_wasi_jit_quiet(
     }
     @wasi.register_wasi(linker, wasi_ctx)
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    guard @commands.compile_module_to_jit(
-        mod_,
-        debug=false,
-        dump_on_trap=false,
-        0,
-        false,
-      )
-      is Some((artifact, debug_db)) else {
-      return (Err("JIT compile returned unsupported"), Bytes::from_array([]))
+    let (artifact, debug_db) = @commands.compile_module_to_jit(
+      mod_,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=0,
+    ) catch {
+      err => return (Err("\{err}"), Bytes::from_array([]))
     }
     let func_signatures = @wast.build_func_signatures(mod_)
     let external_imports = @wast.build_external_imports_for_jit(

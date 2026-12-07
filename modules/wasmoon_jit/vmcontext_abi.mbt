@@ -32,33 +32,133 @@ pub(all) struct VMContextLayout {
 }
 
 ///|
-extern "C" fn native_layout_field(index : Int32) -> Int32 = "wasmoon_jit_layout_field"
+/// Field IDs consumed by wasmoon_jit_layout_field. Keep their explicit values
+/// stable when adding or regrouping fields.
+priv enum NativeLayoutField {
+  Memory0 = 0
+  Memory0Base = 1
+  Memory0Size = 2
+  FunctionTable = 3
+  Table0Base = 4
+  Table0Elements = 5
+  Globals = 6
+  Tables = 7
+  TableCount = 8
+  FunctionCount = 9
+  TableSizes = 10
+  TableMaxSizes = 11
+  Memories = 12
+  MemoryCount = 13
+  DebugCurrentFunctionIndex = 14
+  GcHeapPointer = 15
+  GcHeapLimit = 16
+  GcHeap = 17
+  PointerStride = 18
+  GlobalValueStride = 19
+  TableEntryValueOffset = 20
+  TableEntryStride = 21
+  FunctionTableEntryStride = 22
+  MemoryBase = 23
+  MemoryCurrentLength = 24
+  CallableLocalTypes = 25
+  CallableLocalTypeCount = 26
+  HeapData = 27
+  HeapSize = 28
+  HeapCapacity = 29
+  HeapCollectionLimit = 30
+  HeapLayouts = 31
+  HeapLayoutCapacity = 32
+  HeapIdentityPages = 33
+  HeapObjectCount = 35
+  HeapLiveObjects = 36
+  HeapLiveCount = 37
+  HeapLiveCapacity = 38
+  HeapTotalAllocations = 39
+  HeapQuotaDenied = 40
+  HeapByteReservation = 41
+  HeapObjectReservation = 42
+  HeapAllocationControl = 43
+  AllocationControlEnabled = 44
+  AllocationControlAttempts = 45
+  IdentityPageOffsets = 46
+  IdentityPageTypes = 47
+  IdentityPageLiveCount = 48
+  TypeLayoutKind = 49
+  TypeLayoutCount = 50
+  TypeLayoutSize = 51
+  TypeLayoutPrefixShape = 52
+  IdentityPageBits = 53
+  HeapIdentityWindowLimit = 54
+  HeapIdentityWindowPage = 55
+  HeapStructViews = 56
+  StructViewReference = 57
+  StructViewIdentity = 58
+  StructViewFields = 59
+  StructViewShape = 60
+  StructViewPayload = 61
+  StructViewBits = 62
+  HeapArrayViews = 63
+  ArrayViewReference = 64
+  ArrayViewPayload = 65
+  ArrayViewBits = 66
+  ArrayViewStride = 67
+  CallableRegistry = 68
+  RegistryParents = 69
+  RegistryTypeCount = 70
+  HeapOffsetIds = 71
+  HeaderFlags = 72
+  HeaderReserved = 73
+  HeaderSize = 74
+  HeapOffsetViewIds = 75
+  OffsetStructBindings = 76
+  RegistryFunctionOrigin = 77
+  RegistryDirectSpan = 78
+  RegistryFunctionPositions = 79
+  RegistryFunctionPointers = 80
+}
+
+///|
+extern "C" fn native_layout_field(field : NativeLayoutField) -> Int32 = "wasmoon_jit_layout_field"
+
+///|
+/// Field IDs for the native activation and its polling controls.
+pub(all) enum PollLayoutField {
+  Execution = 0
+  Controls = 1
+  Callback = 2
+  Budget = 3
+  FrameHead = 4
+  PollBudget = 5
+}
+
+///|
+pub extern "C" fn PollLayoutField::offset(self : PollLayoutField) -> Int32 = "wasmoon_jit_poll_layout_field"
 
 ///|
 let native_vmcontext_layout : VMContextLayout = {
-  memory0_offset: native_layout_field(0),
-  memory0_base_offset: native_layout_field(1),
-  memory0_size_offset: native_layout_field(2),
-  func_table_offset: native_layout_field(3),
-  table0_base_offset: native_layout_field(4),
-  table0_elements_offset: native_layout_field(5),
-  globals_offset: native_layout_field(6),
-  tables_offset: native_layout_field(7),
-  table_count_offset: native_layout_field(8),
-  func_count_offset: native_layout_field(9),
-  table_sizes_offset: native_layout_field(10),
-  table_max_sizes_offset: native_layout_field(11),
-  memories_offset: native_layout_field(12),
-  memory_count_offset: native_layout_field(13),
-  debug_current_func_idx_offset: native_layout_field(14),
-  gc_heap_ptr_offset: native_layout_field(15),
-  gc_heap_limit_offset: native_layout_field(16),
-  gc_heap_offset: native_layout_field(17),
-  pointer_stride: native_layout_field(18),
-  global_value_stride: native_layout_field(19),
-  table_entry_value_offset: native_layout_field(20),
-  table_entry_stride: native_layout_field(21),
-  func_table_entry_stride: native_layout_field(22),
+  memory0_offset: native_layout_field(Memory0),
+  memory0_base_offset: native_layout_field(Memory0Base),
+  memory0_size_offset: native_layout_field(Memory0Size),
+  func_table_offset: native_layout_field(FunctionTable),
+  table0_base_offset: native_layout_field(Table0Base),
+  table0_elements_offset: native_layout_field(Table0Elements),
+  globals_offset: native_layout_field(Globals),
+  tables_offset: native_layout_field(Tables),
+  table_count_offset: native_layout_field(TableCount),
+  func_count_offset: native_layout_field(FunctionCount),
+  table_sizes_offset: native_layout_field(TableSizes),
+  table_max_sizes_offset: native_layout_field(TableMaxSizes),
+  memories_offset: native_layout_field(Memories),
+  memory_count_offset: native_layout_field(MemoryCount),
+  debug_current_func_idx_offset: native_layout_field(DebugCurrentFunctionIndex),
+  gc_heap_ptr_offset: native_layout_field(GcHeapPointer),
+  gc_heap_limit_offset: native_layout_field(GcHeapLimit),
+  gc_heap_offset: native_layout_field(GcHeap),
+  pointer_stride: native_layout_field(PointerStride),
+  global_value_stride: native_layout_field(GlobalValueStride),
+  table_entry_value_offset: native_layout_field(TableEntryValueOffset),
+  table_entry_stride: native_layout_field(TableEntryStride),
+  func_table_entry_stride: native_layout_field(FunctionTableEntryStride),
 }
 
 ///|
@@ -77,8 +177,8 @@ pub(all) struct MemoryDescriptorLayout {
 
 ///|
 let native_memory_layout : MemoryDescriptorLayout = {
-  base_offset: native_layout_field(23),
-  current_length_offset: native_layout_field(24),
+  base_offset: native_layout_field(MemoryBase),
+  current_length_offset: native_layout_field(MemoryCurrentLength),
 }
 
 ///|

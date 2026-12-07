@@ -7,20 +7,16 @@ fn prepare_async_jit_context(
   opt_level~ : Int32 = 0,
   local_compile_mask~ : Array[Bool]? = None,
 ) -> @wast.JITModuleContext raise {
-  guard @commands.compile_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-      opt_level,
-      false,
-      local_compile_mask~,
-      nan_canonicalization=store.nan_canonicalization,
-      enable_cancellation=cooperative,
-      stack_switching=true,
-    )
-    is Some((artifact, debug_db)) else {
-    fail("JIT compilation failed")
-  }
+  let (artifact, debug_db) = @commands.compile_module_to_jit(
+    mod_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level~,
+    local_compile_mask~,
+    nan_canonicalization=store.nan_canonicalization,
+    enable_cancellation=cooperative,
+    stack_switching=true,
+  )
   let loaded = @commands.verify_compiled_jit_artifact(artifact)
   let jit_module = @jit.JITModule::load_artifact_with_imports(
     loaded,

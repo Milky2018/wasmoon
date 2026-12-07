@@ -14,9 +14,9 @@ import {
 // Values
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
-pub fn compile_module(Bytes, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact?
+pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, Int32, Bool, on_progress? : (CompileProgress) -> Unit?, compile_start? : @clock.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, formbt? : Bool) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?)?
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @clock.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, formbt? : Bool) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError
 
 pub fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, @component.ComponentErrorFormat, component_implements? : Bool) -> Int32
 
@@ -47,6 +47,15 @@ pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : B
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> @wasmoon_jit.LoadedArtifact raise @loader.ArtifactLoadError
 
 // Errors
+pub(all) suberror JITCompileError {
+  ParseFailed(String)
+  ValidationFailed(String)
+  TargetFailed(String)
+  ManifestFailed(String)
+  OptimizationFailed(Int32, String)
+  LoweringFailed(Int32, String)
+}
+pub impl Show for JITCompileError
 
 // Types and methods
 pub struct CompileProgress {
@@ -77,7 +86,7 @@ pub fn CompileStage::to_string(Self) -> String
 pub impl Show for CompileStage
 
 type ValidatedJITInput
-pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, enable_dwarf? : Bool, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact?
+pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 

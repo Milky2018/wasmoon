@@ -32,3 +32,24 @@ test "native storage uses the shared module descriptor and inline arrays" {
     assert_eq(@native_test_support.context_storage_bytes(context.handle), bytes)
   }
 }
+
+///|
+extern "C" fn matches_indirect_target_layout(
+  origin : Int32,
+  span : Int32,
+  positions : Int32,
+  pointers : Int32,
+) -> Int32 = "wasmoon_test_indirect_target_layout"
+
+///|
+test "indirect call field IDs select the corresponding native registry members" {
+  assert_eq(
+    matches_indirect_target_layout(
+      native_layout_field(RegistryFunctionOrigin),
+      native_layout_field(RegistryDirectSpan),
+      native_layout_field(RegistryFunctionPositions),
+      native_layout_field(RegistryFunctionPointers),
+    ),
+    1,
+  )
+}

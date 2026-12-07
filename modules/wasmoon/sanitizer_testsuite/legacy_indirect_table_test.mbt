@@ -4,16 +4,12 @@ test "standalone indirect table initialization preserves callable entries" {
     "(module (type $t (func (result i32))) (func $f (type $t) i32.const 42) (table 1 funcref) (func (export \"run\") (result i32) i32.const 0 call_indirect (type $t)))",
   )
   @validator.validate_module(module_)
-  guard @commands.compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-    )
-    is Some((artifact, debug_db)) else {
-    fail("JIT compilation failed")
-  }
+  let (artifact, debug_db) = @commands.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
   let loaded = @commands.verify_compiled_jit_artifact(artifact)
   let jm = @jit.JITModule::load_artifact_with_imports(
     loaded,

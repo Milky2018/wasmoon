@@ -35,7 +35,7 @@ test "binary trap and caller report original offsets after artifact serializatio
   assert_eq(binary[46], b'\x00')
   assert_eq(binary[50], b'\x10')
   for level in [0, 2] {
-    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let artifact = @commands.compile_module(binary, opt_level=level)
     let decoded = @artifact.decode(@artifact.encode(artifact))
     assert_eq(decoded, artifact)
     let module_ = @jit.JITModule::load_artifact(
@@ -77,7 +77,7 @@ test "resumed optimized trap preserves original binary position" {
       binary,
       opt_level=level,
       enable_cancellation=true,
-    ).unwrap()
+    )
     let module_ = @jit.JITModule::load_artifact(
       @commands.verify_compiled_jit_artifact(
         @artifact.decode(@artifact.encode(artifact)),
@@ -118,7 +118,7 @@ test "integer trap keeps its source through checked lowering and constant foldin
   let binary = b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03run\x00\x00\x0a\x09\x01\x07\x00\x41\x2a\x41\x00\x6d\x0b"
   assert_eq(binary[37], b'\x6d')
   for level in [0, 2] {
-    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let artifact = @commands.compile_module(binary, opt_level=level)
     let module_ = @jit.JITModule::load_artifact(
       @commands.verify_compiled_jit_artifact(artifact),
       [([], [I32])],
@@ -141,7 +141,7 @@ test "unreachable nested bodies do not shift the next branch source position" {
   assert_eq(binary[37], b'\x00')
   assert_eq(binary[44], b'\x00')
   for level in [0, 2] {
-    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let artifact = @commands.compile_module(binary, opt_level=level)
     let module_ = @jit.JITModule::load_artifact(
       @commands.verify_compiled_jit_artifact(artifact),
       [([I32], [])],
@@ -168,7 +168,7 @@ test "unreachable nested bodies do not shift the next branch source position" {
 ///|
 test "native prologue stays unmapped and stack exhaustion follows the actual fault range" {
   let binary = b"\x00asm\x01\x00\x00\x00\x00\x06\x01x\x00\x00\x00\x00\x01\x04\x01\x60\x00\x00\x03\x02\x01\x00\x07\x07\x01\x03run\x00\x00\x0a\x06\x01\x04\x00\x10\x00\x0b"
-  let artifact = @commands.compile_module(binary, opt_level=0).unwrap()
+  let artifact = @commands.compile_module(binary, opt_level=0)
   let module_ = @jit.JITModule::load_artifact(
     @commands.verify_compiled_jit_artifact(artifact),
     [([], [])],
@@ -210,7 +210,7 @@ test "explicit return source covers RET without claiming the synthetic epilogue"
   let binary = b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03run\x00\x00\x0a\x07\x01\x05\x00\x41\x2a\x0f\x0b"
   assert_eq(binary[35], b'\x0f')
   for level in [0, 2] {
-    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let artifact = @commands.compile_module(binary, opt_level=level)
     let sites = artifact.functions[0].sources.filter(site => {
       site.source.byte_offset == Some(35L)
     })
@@ -241,7 +241,7 @@ test "loop accessor inlines both reads and reports the faulting leaf and call si
   assert_eq(binary[0x31], b'\x28') // i32.load
   assert_eq(binary[0x4b], b'\x10') // second call
   for level in [0, 2] {
-    let artifact = @commands.compile_module(binary, opt_level=level).unwrap()
+    let artifact = @commands.compile_module(binary, opt_level=level)
     let caller = artifact.functions[1]
     let sites = caller.sources.filter(site => {
       site.source.inline_origin is Some(_)

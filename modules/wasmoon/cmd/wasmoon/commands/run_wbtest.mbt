@@ -39,13 +39,13 @@ test "run validation seam rejects invalid decoded module" {
 ///|
 test "compile api: emits stage progress and returns artifact" {
   let events : Array[CompileProgress] = []
-  let compiled = compile_module(minimal_i32_const_module_bytes(), on_progress=fn(
+  let artifact = compile_module(minimal_i32_const_module_bytes(), on_progress=fn(
     event,
   ) {
     events.push(event)
     None
   })
-  inspect(compiled is Some(_), content="true")
+  inspect(artifact.functions.length(), content="1")
   inspect(events.length() > 0, content="true")
   inspect(events[0].stage.to_string(), content="parse")
   let last = events[events.length() - 1]
@@ -55,13 +55,10 @@ test "compile api: emits stage progress and returns artifact" {
 
 ///|
 test "compile api: records cancellation safepoints" {
-  guard compile_module(
-      minimal_i32_const_module_bytes(),
-      enable_cancellation=true,
-    )
-    is Some(compiled) else {
-    fail("compile returned unsupported")
-  }
+  let compiled = compile_module(
+    minimal_i32_const_module_bytes(),
+    enable_cancellation=true,
+  )
   debug_inspect(
     compiled.manifest.policy,
     content=(
@@ -80,13 +77,20 @@ test "compile api: records cancellation safepoints" {
 ///|
 test "compile api: parse failure emits failed stage" {
   let events : Array[CompileProgress] = []
-  let compiled = compile_module(Bytes::from_array([0x00, 0x01, 0x02]), on_progress=fn(
-    event,
-  ) {
-    events.push(event)
-    None
-  })
-  inspect(compiled is Some(_), content="false")
+  let message = try
+    compile_module(Bytes::from_array([0x00, 0x01, 0x02]), on_progress=fn(
+      event,
+    ) {
+      events.push(event)
+      None
+    })
+  catch {
+    ParseFailed(message) => message
+    err => raise err
+  } noraise {
+    _ => fail("expected a parse error")
+  }
+  assert_eq(events.last().unwrap().message, Some(message))
   inspect(events.length() >= 2, content="true")
   let last = events[events.length() - 1]
   inspect(last.stage.to_string(), content="failed")
@@ -192,9 +196,7 @@ fn write_cache_test_bytes(path : String, bytes : Bytes) -> Unit {
 
 ///|
 test "run JIT cache accepts an exactly compatible v13 artifact" {
-  guard compile_module(minimal_i32_const_module_bytes()) is Some(artifact) else {
-    fail("compile returned unsupported")
-  }
+  let artifact = compile_module(minimal_i32_const_module_bytes())
   let deterministic_manifest = {
     ..artifact.manifest,
     target: {
@@ -242,9 +244,7 @@ test "run JIT cache accepts an exactly compatible v13 artifact" {
 
 ///|
 test "run JIT cache removes corrupt and old entries" {
-  guard compile_module(minimal_i32_const_module_bytes()) is Some(artifact) else {
-    fail("compile returned unsupported")
-  }
+  let artifact = compile_module(minimal_i32_const_module_bytes())
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   let outcomes : Array[(String, Bool, Bool)] = []
   for
@@ -268,14 +268,11 @@ test "run JIT cache removes corrupt and old entries" {
 
 ///|
 test "run JIT cache removes incompatible and oversized entries" {
-  guard compile_module(minimal_i32_const_module_bytes(), opt_level=2)
-    is Some(artifact) else {
-    fail("compile returned unsupported")
-  }
-  guard compile_module(minimal_i32_const_module_bytes(), opt_level=3)
-    is Some(other_policy) else {
-    fail("compile returned unsupported")
-  }
+  let artifact = compile_module(minimal_i32_const_module_bytes(), opt_level=2)
+  let other_policy = compile_module(
+    minimal_i32_const_module_bytes(),
+    opt_level=3,
+  )
   let bytes = @artifact.encode(artifact)
   let incompatible_path = cache_test_file("incompatible")
   write_cache_test_bytes(incompatible_path, bytes)
@@ -306,9 +303,7 @@ test "run JIT cache removes incompatible and oversized entries" {
 
 ///|
 test "run JIT cache rejects an artifact from the previous codegen revision" {
-  guard compile_module(minimal_i32_const_module_bytes()) is Some(current) else {
-    fail("compile returned unsupported")
-  }
+  let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
     manifest: { ..current.manifest, codegen_revision: "direct-vcode-56", },
@@ -354,16 +349,11 @@ test "compile metrics bypass the run JIT cache" {
 
 ///|
 test "NaN policy survives serialization and separates JIT cache entries" {
-  guard compile_module(minimal_i32_const_module_bytes()) is Some(ordinary) else {
-    fail("ordinary compilation failed")
-  }
-  guard compile_module(
-      minimal_i32_const_module_bytes(),
-      nan_canonicalization=true,
-    )
-    is Some(canonical) else {
-    fail("canonical compilation failed")
-  }
+  let ordinary = compile_module(minimal_i32_const_module_bytes())
+  let canonical = compile_module(
+    minimal_i32_const_module_bytes(),
+    nan_canonicalization=true,
+  )
   let bytes = @artifact.encode(canonical)
   inspect(
     @artifact.decode(bytes).manifest.policy.nan_canonicalization,
@@ -405,10 +395,12 @@ test "CLI JIT table binding preserves authoritative GC and function entries" {
     code,
     Imports(store),
   )
-  guard compile_module_to_jit(code, debug=false, dump_on_trap=false, 0, false)
-    is Some((artifact, _)) else {
-    fail("expected native compilation")
-  }
+  let (artifact, _) = compile_module_to_jit(
+    code,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
   let module_ = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
     @core_jit.build_func_signatures(code),
@@ -453,16 +445,12 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       #|    i32.atomic.rmw.add))
     ),
   )
-  guard compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-    )
-    is Some((artifact, _)) else {
-    fail("expected native compilation")
-  }
+  let (artifact, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
   let load_only = @core_wat.parse(
     (
       #|(module
@@ -472,16 +460,12 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       #|    i32.atomic.load16_u))
     ),
   )
-  guard compile_module_to_jit(
-      load_only,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-    )
-    is Some((load_artifact, _)) else {
-    fail("expected native compilation")
-  }
+  let (load_artifact, _) = compile_module_to_jit(
+    load_only,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
   assert_true(load_artifact.manifest.required_cpu_features.is_empty())
   let available = @wasmoon_jit.host_cpu_features()
   let manifest = artifact.manifest
@@ -513,11 +497,8 @@ test "validated JIT input keeps original bytes and owns its module" {
   let accepted = ValidatedJITInput::parse(bytes)
   accepted.validated_module().snapshot().codes.clear()
   for formbt in [false, true] {
-    guard compile_module(bytes, enable_cancellation=true, formbt~)
-      is Some(original) &&
-      accepted.compile(enable_cancellation=true, formbt~) is Some(compiled) else {
-      fail("expected both binary compilation paths to succeed")
-    }
+    let original = compile_module(bytes, enable_cancellation=true, formbt~)
+    let compiled = accepted.compile(enable_cancellation=true, formbt~)
     assert_eq(@artifact.encode(compiled), @artifact.encode(original))
   }
 }
@@ -551,8 +532,8 @@ test "formbt expands loop checks and preserves the failing call's source" {
     #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for (level, default_calls) in [(0, 4), (2, 2)] {
-    let default = compile_module(bytes, opt_level=level).unwrap()
-    let tuned = compile_module(bytes, opt_level=level, formbt=true).unwrap()
+    let default = compile_module(bytes, opt_level=level)
+    let tuned = compile_module(bytes, opt_level=level, formbt=true)
     assert_not_eq(
       default.manifest.module_identity,
       tuned.manifest.module_identity,
@@ -630,7 +611,7 @@ test "formbt spends only the remaining inline budget on wider loops" {
       $|    local.get $x))
     let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
     for formbt in [false, true] {
-      let artifact = compile_module(bytes, opt_level=2, formbt~).unwrap()
+      let artifact = compile_module(bytes, opt_level=2, formbt~)
       let calls = artifact.functions[2].relocations
       let early_calls = calls.filter(r => {
         r.target is Code(symbol) && symbol.name == "wasm.func.0"
@@ -657,13 +638,13 @@ test "formbt saves array_length arguments only at its slow poll" {
     #|    local.get 0 i32.const 4 i32.sub i32.load align=1))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for poll in [false, true] {
-    let baseline = compile_module(bytes, opt_level=2, enable_cancellation=poll).unwrap()
+    let baseline = compile_module(bytes, opt_level=2, enable_cancellation=poll)
     let tuned = compile_module(
       bytes,
       opt_level=2,
       enable_cancellation=poll,
       formbt=true,
-    ).unwrap()
+    )
     assert_true(tuned.functions[1] == baseline.functions[1])
     let leaf = tuned.functions[0]
     if poll && tuned.manifest.target.architecture is AArch64 {
@@ -698,7 +679,7 @@ test "array_length preserves a yielded argument and the faulting load's caller" 
     opt_level=2,
     enable_cancellation=true,
     formbt=true,
-  ).unwrap()
+  )
   let module_ = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
     [([I32], [I32]), ([I32], [I32])],
@@ -745,12 +726,64 @@ test "a different body exported as moonbit.array_length uses ordinary lowering" 
     #|  (func (export "moonbit.array_length") (param i32) (result i32)
     #|    local.get 0 i32.const 8 i32.sub i32.load))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let baseline = compile_module(bytes, opt_level=2, enable_cancellation=true).unwrap()
+  let baseline = compile_module(bytes, opt_level=2, enable_cancellation=true)
   let tuned = compile_module(
     bytes,
     opt_level=2,
     enable_cancellation=true,
     formbt=true,
-  ).unwrap()
+  )
   assert_true(tuned.functions == baseline.functions)
+}
+
+///|
+test "JIT compilation raises the validation diagnostic for decoded modules" {
+  let invalid = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
+  let events = []
+  try
+    compile_module_to_jit(
+      invalid,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=0,
+      on_progress=fn(event) {
+        events.push(event)
+        None
+      },
+    )
+  catch {
+    ValidationFailed(message) => {
+      assert_true(message.contains("invalid local index"))
+      guard events is [{ stage: Failed, message: Some(diagnostic), .. }] else {
+        fail("expected one failure event")
+      }
+      assert_eq(diagnostic, message)
+    }
+    err => raise err
+  } noraise {
+    _ => fail("expected validation failure")
+  }
+}
+
+///|
+test "empty compile selection compiles every function and reports the same total" {
+  let module_ = @core_wat.parse("(module (func) (func))")
+  for (mask, count) in [([false, false], 2), ([true], 2), ([false, true], 1)] {
+    let events = []
+    let (artifact, _) = compile_module_to_jit(
+      module_,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=0,
+      local_compile_mask=Some(mask),
+      on_progress=fn(event) {
+        events.push(event)
+        None
+      },
+    )
+    assert_eq(artifact.functions.length(), count)
+    let done = events.last().unwrap()
+    assert_true(done.stage is Done)
+    assert_eq((done.total_funcs, done.compiled_funcs), (count, count))
+  }
 }

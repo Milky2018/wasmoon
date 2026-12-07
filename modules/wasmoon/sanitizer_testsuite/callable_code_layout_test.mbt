@@ -7,16 +7,12 @@ test "context-bound callable entries share compact immutable storage" {
     "(module (type $t (func (result i32))) \{functions} (table 64 funcref) (func (export \"dispatch\") (param i32) (result i32) local.get 0 call_indirect (type $t)))",
   )
   @validator.validate_module(module_)
-  guard @commands.compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      0,
-      false,
-    )
-    is Some((artifact, debug_db)) else {
-    fail("callable layout compilation failed")
-  }
+  let (artifact, debug_db) = @commands.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
   let module_ = @jit.JITModule::load_artifact_with_imports(
     @commands.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(module_),
