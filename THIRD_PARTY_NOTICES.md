@@ -49,29 +49,19 @@ projects. Their original licenses are preserved below.
 
 ## Wasmtime WASIp1 Guest Programs
 
-- Path: `tests/upstream/wasmtime/wasi-p1/upstream/`
-- Source: https://github.com/bytecodealliance/wasmtime
-- Upstream commit: `46c23a87dac1465986a8ad53ba6a7ae49372857b`
-- License: Apache-2.0 WITH LLVM-exception
-- Local license file: `tests/upstream/wasmtime/wasi-p1/upstream/LICENSE`
-- Guest sources and host reference files are preserved unchanged; hashes are
-  recorded in `tests/upstream/wasmtime/wasi-p1/SNAPSHOT.json`.
-
-The checked-in WASIp1 binaries include the Rust 1.97.0 standard library
-([notices](tests/upstream/wasmtime/wasi-p1/licenses/rust-library.html)),
-libc 0.2.185 ([MIT license](tests/upstream/wasmtime/wasi-p1/licenses/libc-MIT))
-and [wasip1 1.0.0](https://crates.io/crates/wasip1/1.0.0) (Apache-2.0 with
-LLVM exception, Apache-2.0, or MIT).
+The [MoonBit guest programs](tests/wasi-p1/) are adapted from
+[Wasmtime 49.0.1](https://github.com/bytecodealliance/wasmtime/tree/46c23a87dac1465986a8ad53ba6a7ae49372857b/crates/test-programs/src/bin)
+under [Apache-2.0 WITH LLVM-exception](tests/wasi-p1/LICENSE).
 
 ## Wasmtime Miscellaneous Regression Tests
 
 - Path: `tests/upstream/wasmtime/misc/upstream/`
 - Source: https://github.com/bytecodealliance/wasmtime
-- Upstream commit: `668016926adfd1b8a79dbce894f1e203d8892599`
-- Upstream path: `tests/misc_testsuite/` and the host references in the snapshot
+- Upstream commit: `46c23a87dac1465986a8ad53ba6a7ae49372857b`
+- Upstream path: `tests/misc_testsuite/`
 - License: Apache-2.0 WITH LLVM-exception
 - Local license file: `tests/upstream/wasmtime/misc/upstream/LICENSE`
-- Complete original inventory and hashes: `tests/upstream/wasmtime/misc/SNAPSHOT.json`
+- Vendored inventory and hashes: `tests/upstream/wasmtime/misc/SNAPSHOT.json`
 
 ## MoonBit Dependencies
 

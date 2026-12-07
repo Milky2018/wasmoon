@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_wasip1_tests/programs/p1_fd_readdir"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Entry
+
+// Type aliases
+
+// Traits

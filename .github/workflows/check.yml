@@ -177,7 +177,7 @@ jobs:
       - name: verify JIT cache lifecycle
         run: moonx scripts/run_jit_cache.mbtx
 
-      - name: run upstream WASIp1 polling regressions
+      - name: run WASIp1 guest polling regressions
         run: |
           moonx scripts/run_wasmtime_p1.mbtx \
             --filter p1_poll_oneoff_stdio --output target/wasmtime-p1-smoke

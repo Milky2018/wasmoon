@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "Milky2018/wasmoon_wasip1_tests/guest" @p1,
+}
+
+pkgtype(kind: "executable")

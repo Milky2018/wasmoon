@@ -16,22 +16,18 @@ independent authority for legacy rights semantics.
 
 ## Coverage profiles
 
-The runner's default `upstream` profile executes the unchanged, hashed snapshot.
+The default `upstream` profile runs the MoonBit ports with Wasmtime's original rights expectations.
 Its original filesystem rights failures remain visible: the shared scratch
 helper requests zero rights and then attempts operations requiring rights.
 
-`--profile explicit-rights` applies the separately reviewed
-[adaptation patch](../tests/upstream/wasmtime/wasi-p1/explicit-rights.patch) to a temporary
-source copy. It requests scratch rights bounded by the preopen and adds the
+`--profile explicit-rights` requests scratch rights bounded by the preopen and adds the
 operation capabilities used at file-opening callsites. Secondary directories
 receive the specific directory/inheriting rights needed by their tests.
 It never grants an intentionally absent `FD_READ` or `FD_WRITE` capability.
 Pass/fail rules remain strict. Assertion adaptations are limited to the
 access-denial expectations documented below, with additional side-effect checks.
 
-Adapted sources and build artifacts are separate from the original profile.
-The temporary source copy is removed after building; reports identify the
-profile, patch hash and guest binary hashes. These results measure adapted
+Reports identify the profile and guest binary hashes. These results measure adapted
 operation coverage, not unchanged upstream conformance.
 
 `p1_file_write` and `p1_path_open_read_write` deliberately attempt I/O without

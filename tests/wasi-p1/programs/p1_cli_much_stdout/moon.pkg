@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/string",
+  "Milky2018/wasmoon_wasip1_tests/guest" @p1,
+}
+
+pkgtype(kind: "executable")

@@ -1,10 +1,7 @@
 *.mbti whitespace=-blank-at-eof
 modules/wasmoon/wasi_component/wit/** whitespace=-blank-at-eol
 # Preserve the pinned upstream license byte-for-byte.
-tests/upstream/wasmtime/wasi-p1/upstream/LICENSE whitespace=-blank-at-eof
-
-# Unified diff context lines intentionally contain a single space.
-tests/upstream/wasmtime/wasi-p1/explicit-rights.patch whitespace=-blank-at-eol
+tests/wasi-p1/LICENSE -text whitespace=-blank-at-eof
 
 # Preserve the pinned Wasmtime misc corpus, including original whitespace.
 tests/upstream/wasmtime/misc/upstream/** whitespace=-blank-at-eol,-blank-at-eof
@@ -13,8 +10,6 @@ tests/upstream/wasmtime/misc/upstream/** whitespace=-blank-at-eol,-blank-at-eof
 # In particular, core.autocrlf must not rewrite snapshot hashes or patch context.
 tests/upstream/component-model/upstream/** -text
 tests/upstream/component-model/corrections/** -text
-tests/upstream/wasmtime/wasi-p1/** -text
-tests/upstream/wasmtime/wasi-p1/licenses/rust-library.html whitespace=-blank-at-eol
 tests/upstream/wasmtime/misc/upstream/** -text
 tests/upstream/core-spec/** -text
 modules/wasmoon/wasi_component/wit/** -text
