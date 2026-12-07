@@ -75,7 +75,7 @@ fn guard_loop_entry(
         Brz(condition, _, _)
         | Brnz(condition, _, _)
         | BrTable(condition, _, _) => [condition]
-        Trap(_) | TrapExit(_) => []
+        Trap(_, _) | TrapExit(_) => []
       }
       if values.any(value => remaining.contains(value.id)) {
         return None

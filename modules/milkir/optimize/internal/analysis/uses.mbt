@@ -29,7 +29,7 @@ pub fn compute_use_counts(func : @milkir.Function) -> Array[Int32] {
         }
         Brz(cond, _, _) | Brnz(cond, _, _) => count(cond)
         BrTable(index, _, _) => count(index)
-        Trap(_) | TrapExit(_) => ()
+        Trap(_, _) | TrapExit(_) => ()
       }
     }
   }

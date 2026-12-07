@@ -50,11 +50,10 @@ fn component_error_code_string(code : ComponentErrorCode) -> String {
 fn component_parse_error_code(
   e : @component_types.ComponentParseError,
 ) -> ComponentErrorCode {
-  match e {
-    UnsupportedComponentPreamble(_, _)
-    | UnsupportedCanonOpcode(_)
-    | UnsupportedTypeOpcode(_) => CompUnsupported
-    _ => CompParseError
+  if e.is_unsupported() {
+    CompUnsupported
+  } else {
+    CompParseError
   }
 }
 
@@ -65,19 +64,9 @@ fn component_validation_error_code(
   match e {
     UnsupportedCoreSort(_)
     | UnsupportedComponentImport
-    | UnsupportedComponentExport => CompUnsupported
-    SectionParseError(_, msg) =>
-      if msg.contains("unsupported") {
-        CompUnsupported
-      } else {
-        CompValidateError
-      }
-    CoreModuleError(msg) =>
-      if msg == "unknown binary version" || msg.has_prefix("parse core module:") {
-        CompParseError
-      } else {
-        CompValidateError
-      }
+    | UnsupportedComponentExport
+    | UnsupportedSection(_, _) => CompUnsupported
+    CoreModuleParseError(_) => CompParseError
     _ => CompValidateError
   }
 }

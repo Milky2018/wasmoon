@@ -390,3 +390,43 @@ test "component invoke evaluates a nested export with typed JSON" {
 }
 
 ///|
+
+///|
+test "component validation error codes are independent of diagnostic wording" {
+  let cases : Array[(@component_model.ComponentValidationError, String)] = [
+    (
+      SectionParseError(7, "duplicate field named unsupported"),
+      "COMP_VALIDATE_ERROR",
+    ),
+    (UnsupportedSection(7, "type opcode 255"), "COMP_UNSUPPORTED"),
+    (CoreModuleError("parse core module: export name"), "COMP_VALIDATE_ERROR"),
+    (CoreModuleParseError("bad core header"), "COMP_PARSE_ERROR"),
+  ]
+  for (error, expected) in cases {
+    assert_eq(
+      component_error_code_string(component_validation_error_code(error)),
+      expected,
+    )
+  }
+}
+
+///|
+test "invalid embedded core binaries and unsupported core types keep distinct CLI codes" {
+  for
+    (bytes, expected) in [
+      (b"\x00asm\x0d\x00\x01\x00\x01\x00", "COMP_PARSE_ERROR"),
+      (b"\x00asm\x0d\x00\x01\x00\x03\x02\x01\xff", "COMP_UNSUPPORTED"),
+      (b"\x00asm\x0d\x00\x01\x00\x03\x01\x01", "COMP_VALIDATE_ERROR"),
+    ] {
+    let component = @component_types.parse_component(bytes)
+    try @component_model.validate_component(component) catch {
+      error =>
+        assert_eq(
+          component_error_code_string(component_validation_error_code(error)),
+          expected,
+        )
+    } noraise {
+      _ => fail("expected invalid component")
+    }
+  }
+}

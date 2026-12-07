@@ -34,7 +34,7 @@ fn validate_component_section_import(
   let mut next_resource_id = next_resource_id
   let mut imported_funcs = imported_funcs
   let imports = @component.parse_import_section(payload) catch {
-    e => raise SectionParseError(10, "\{e}")
+    e => raise section_decode_error(10, e)
   }
   for i in imports {
     validate_import_name(i.name, cfg)

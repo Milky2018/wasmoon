@@ -783,7 +783,7 @@ fn terminator_values(terminator : @milkir.Terminator) -> Array[@milkir.Value] {
     Brz(condition, _, _) | Brnz(condition, _, _) | BrTable(condition, _, _) =>
       [condition]
     Return(values) => values.copy()
-    Trap(_) | TrapExit(_) => []
+    Trap(_, _) | TrapExit(_) => []
   }
 }
 
@@ -1537,36 +1537,6 @@ fn lower_instruction(
 }
 
 ///|
-fn lower_trap_reason(
-  reason : String,
-) -> @native_types.TrapReason raise NativeLowerError {
-  if reason.contains("unreachable") {
-    return Unreachable
-  }
-  match reason {
-    "integer divide by zero" | "integer division by zero" =>
-      IntegerDivisionByZero
-    "integer overflow" => IntegerOverflow
-    "invalid conversion to integer" => InvalidConversionToInteger
-    "memory out of bounds" => MemoryOutOfBounds
-    "table out of bounds" | "out of bounds table access" => TableOutOfBounds
-    "indirect call type mismatch" => IndirectCallTypeMismatch
-    "null reference" | "null function reference" | "null i31 reference" =>
-      NullReference
-    "unaligned atomic" => UnalignedAtomic
-    "atomic wait on non-shared memory" => AtomicWaitNonSharedMemory
-    "unsupported atomic" => UnsupportedOperation
-    "stack overflow" => StackOverflow
-    _ =>
-      raise UnsupportedOperation(
-        block_id=-1,
-        instruction_id=-1,
-        message="unknown MilkIR trap reason '\{reason}'",
-      )
-  }
-}
-
-///|
 fn lower_terminator(
   builder : @lowering.DirectBuilder,
   values : Array[@lowering.Value?],
@@ -1707,7 +1677,7 @@ fn lower_terminator(
       builder.return_(
         demand_values(builder, values, value_types, facts, results),
       )
-    Trap(reason) => builder.trap(lower_trap_reason(reason))
+    Trap(reason, _) => builder.trap(reason)
     TrapExit(reason) =>
       raise UnsupportedOperation(
         block_id~,

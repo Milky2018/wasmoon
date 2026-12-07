@@ -69,7 +69,7 @@ fn rewrite_terminator_values(
         Some(BrTable(replacement, targets, default_target))
       }
     }
-    Trap(_) | TrapExit(_) => None
+    Trap(_, _) | TrapExit(_) => None
   }
 }
 
@@ -107,6 +107,6 @@ fn remap_terminator(
     BrTable(index, targets, default_) =>
       BrTable(operand(index), targets.map(target), target(default_))
     Return(args) => Return(operands(args))
-    Trap(_) | TrapExit(_) => term
+    Trap(_, _) | TrapExit(_) => term
   }
 }

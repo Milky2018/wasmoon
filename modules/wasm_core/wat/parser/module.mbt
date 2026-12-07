@@ -92,6 +92,43 @@ fn Parser::loc(self : Parser) -> SourceLoc {
 }
 
 ///|
+/// A lookahead checkpoint covers the current token and the lexer cursor after it.
+#valtype
+priv struct ParserCheckpoint {
+  current : LocatedToken
+  pos : Int32
+  line : Int32
+  column : Int32
+  token_start_line : Int32
+  token_start_column : Int32
+  token_start_pos : Int32
+}
+
+///|
+fn Parser::checkpoint(self : Parser) -> ParserCheckpoint {
+  {
+    current: self.current,
+    pos: self.lexer.pos,
+    line: self.lexer.line,
+    column: self.lexer.column,
+    token_start_line: self.lexer.token_start_line,
+    token_start_column: self.lexer.token_start_column,
+    token_start_pos: self.lexer.token_start_pos,
+  }
+}
+
+///|
+fn Parser::restore(self : Parser, saved : ParserCheckpoint) -> Unit {
+  self.current = saved.current
+  self.lexer.pos = saved.pos
+  self.lexer.line = saved.line
+  self.lexer.column = saved.column
+  self.lexer.token_start_line = saved.token_start_line
+  self.lexer.token_start_column = saved.token_start_column
+  self.lexer.token_start_pos = saved.token_start_pos
+}
+
+///|
 /// Check if a type at given index is in a singleton rec group.
 /// Implicit function types should only match singleton rec groups.
 fn is_singleton_rec_group(
@@ -612,8 +649,7 @@ fn Parser::parse_module(self : Parser) -> @types.Module raise WatError {
 
   // First pass: collect all names (to support forward references)
   // Save lexer state
-  let saved_pos = self.lexer.checkpoint()
-  let saved_current = self.current
+  let checkpoint = self.checkpoint()
 
   // Scan for definitions to collect names (to support forward references for non-type fields)
   let mut func_idx = 0
@@ -846,8 +882,7 @@ fn Parser::parse_module(self : Parser) -> @types.Module raise WatError {
   }
 
   // Restore lexer state for type definition pass
-  self.lexer.restore(saved_pos)
-  self.current = saved_current
+  self.restore(checkpoint)
 
   // Share types array with parser BEFORE parsing types
   // This allows types to reference previously parsed types during the intermediate pass
@@ -863,15 +898,13 @@ fn Parser::parse_module(self : Parser) -> @types.Module raise WatError {
         match self.current.token {
           Keyword("type") => {
             let type_idx = mod_.types.length()
-            let saved_type_pos = self.lexer.checkpoint()
-            let saved_type_current = self.current
+            let type_checkpoint = self.checkpoint()
             self.advance()
             if self.current.token is Id(_) {
               self.advance()
             }
             let type_kind = self.peek_rec_type_kind()
-            self.lexer.restore(saved_type_pos)
-            self.current = saved_type_current
+            self.restore(type_checkpoint)
             mod_.types.push(placeholder_subtype_for_rec_kind(type_kind))
             mod_.type_rec_groups.push(type_idx)
             self.types = mod_.types
@@ -895,8 +928,7 @@ fn Parser::parse_module(self : Parser) -> @types.Module raise WatError {
   }
 
   // Restore lexer state for main parsing pass
-  self.lexer.restore(saved_pos)
-  self.current = saved_current
+  self.restore(checkpoint)
 
   // Main pass: parse everything except types (already parsed)
   while self.current.token != RParen && self.current.token != Eof {

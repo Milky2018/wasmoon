@@ -45,7 +45,7 @@ fn Parser::parse_inline_links(
 ) -> (String, String)? raise WatError {
   let mut import_names = None
   while self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("export") => {
@@ -55,8 +55,7 @@ fn Parser::parse_inline_links(
       Keyword("import") if import_names is None =>
         import_names = Some(self.parse_inline_import())
       _ => {
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(saved)
         break
       }
     }
@@ -73,20 +72,19 @@ fn Parser::parse_memory_def(self : Parser) -> MemoryDefResult raise WatError {
   }
 
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("import") => {
         let names = self.parse_inline_import()
         while self.current.token == LParen {
-          let saved = self.lexer.pos
+          let saved = self.checkpoint()
           self.advance()
           if self.current.token == Keyword("export") {
             self.advance()
             export_names.push(self.parse_inline_export())
           } else {
-            self.lexer.pos = saved
-            self.current = LocatedToken::synthetic(LParen)
+            self.restore(saved)
             break
           }
         }
@@ -97,7 +95,7 @@ fn Parser::parse_memory_def(self : Parser) -> MemoryDefResult raise WatError {
         export_names.push(self.parse_link_name("expected export name"))
         self.expect_rparen()
         while self.current.token == LParen {
-          let saved = self.lexer.checkpoint()
+          let saved = self.checkpoint()
           self.advance()
           match self.current.token {
             Keyword("export") => {
@@ -109,8 +107,7 @@ fn Parser::parse_memory_def(self : Parser) -> MemoryDefResult raise WatError {
               return self.parse_memory_import(names, export_names)
             }
             _ => {
-              self.lexer.restore(saved)
-              self.current = LocatedToken::synthetic(LParen)
+              self.restore(saved)
               break
             }
           }
@@ -118,22 +115,18 @@ fn Parser::parse_memory_def(self : Parser) -> MemoryDefResult raise WatError {
       }
       Keyword("data") =>
         return self.parse_inline_memory_data(false, export_names)
-      _ => {
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
-      }
+      _ => self.restore(saved)
     }
   }
 
   let is_memory64 = self.parse_memory_address_type()
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     if self.current.token == Keyword("data") {
       return self.parse_inline_memory_data(is_memory64, export_names)
     }
-    self.lexer.restore(saved)
-    self.current = LocatedToken::synthetic(LParen)
+    self.restore(saved)
   }
   let type_ = self.parse_memory_type_tail(is_memory64)
   self.expect_rparen()
@@ -220,11 +213,10 @@ fn Parser::parse_optional_page_size_log2(self : Parser) -> Int32 raise WatError 
   if self.current.token != LParen {
     return 16
   }
-  let saved = self.lexer.checkpoint()
+  let saved = self.checkpoint()
   self.advance()
   if self.current.token != Keyword("pagesize") {
-    self.lexer.restore(saved)
-    self.current = LocatedToken::synthetic(LParen)
+    self.restore(saved)
     return 16
   }
   self.advance()
@@ -262,7 +254,7 @@ fn Parser::parse_global_def(self : Parser) -> GlobalDefResult raise WatError {
 ///|
 fn Parser::parse_global_type(self : Parser) -> @types.GlobalType raise WatError {
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     if self.current.token == Keyword("mut") {
       self.advance()
@@ -270,8 +262,7 @@ fn Parser::parse_global_type(self : Parser) -> @types.GlobalType raise WatError 
       self.expect_rparen()
       return { value_type, mutable: true, }
     }
-    self.lexer.restore(saved)
-    self.current = LocatedToken::synthetic(LParen)
+    self.restore(saved)
   }
   { value_type: self.parse_value_type(), mutable: false, }
 }
@@ -295,8 +286,7 @@ fn Parser::parse_table_def(
 
   // Collect every inline export before the optional import.
   while self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
-    let saved_current = self.current
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("export") => {
@@ -304,8 +294,7 @@ fn Parser::parse_table_def(
         export_names.push(self.parse_inline_export())
       }
       _ => {
-        self.lexer.restore(saved)
-        self.current = saved_current
+        self.restore(saved)
         break
       }
     }
@@ -313,7 +302,7 @@ fn Parser::parse_table_def(
 
   // Check for inline import: (table (import "mod" "name") MIN [MAX] elemtype)
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("import") => {
@@ -351,11 +340,9 @@ fn Parser::parse_table_def(
         mod_.imports.push(imp)
         return (None, export_names, None, table_name)
       }
-      _ => {
+      _ =>
         // Not an inline import, restore state
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
-      }
+        self.restore(saved)
     }
   }
 
@@ -377,7 +364,7 @@ fn Parser::parse_table_def(
       let elem_type = self.parse_value_type()
       // Check if followed by inline elem
       if self.current.token == LParen {
-        let saved = self.lexer.checkpoint()
+        let saved = self.checkpoint()
         self.advance()
         match self.current.token {
           Keyword("elem") => {
@@ -466,8 +453,7 @@ fn Parser::parse_table_def(
             // Not an inline elem, restore state and fall through to standard syntax
             // But we already parsed elem_type, so we need a different approach
             // This case shouldn't happen for valid WAT - (ref null $t) followed by something other than (elem ...)
-            self.lexer.restore(saved)
-            self.current = LocatedToken::synthetic(LParen)
+            self.restore(saved)
             raise UnexpectedToken("expected elem in inline table", self.loc())
           }
         }
@@ -763,7 +749,7 @@ fn Parser::parse_import_def(
       }
       // Parse type - either (type $idx) or inline (param ...) (result ...)
       let type_idx = if self.current.token == LParen {
-        let saved_pos = self.lexer.pos
+        let checkpoint = self.checkpoint()
         self.advance()
         if self.current.token == Keyword("type") {
           // (type $idx) syntax
@@ -773,8 +759,7 @@ fn Parser::parse_import_def(
           idx
         } else {
           // Inline signature - restore position and parse func type
-          self.lexer.pos = saved_pos
-          self.current = LocatedToken::synthetic(LParen)
+          self.restore(checkpoint)
           let func_type = self.parse_func_type()
           // Add this type to the module and get its index
           let idx = mod_.types.length()
@@ -844,7 +829,7 @@ fn Parser::parse_import_def(
       }
       // Parse type - either (type $idx) or inline (param ...)
       let type_idx = if self.current.token == LParen {
-        let saved_pos = self.lexer.checkpoint()
+        let checkpoint = self.checkpoint()
         self.advance()
         if self.current.token == Keyword("type") {
           // (type $idx) syntax
@@ -854,8 +839,7 @@ fn Parser::parse_import_def(
           idx
         } else {
           // Inline signature - restore position and parse func type
-          self.lexer.restore(saved_pos)
-          self.current = LocatedToken::synthetic(LParen)
+          self.restore(checkpoint)
           let func_type = self.parse_func_type()
           // Add this type to the module and get its index
           let idx = mod_.types.length()
@@ -915,7 +899,7 @@ fn Parser::parse_data_def(
 
   // Check what comes next
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("memory") => {
@@ -956,11 +940,9 @@ fn Parser::parse_data_def(
         is_passive = false
         offset = self.parse_folded_instructions()
       }
-      _ => {
+      _ =>
         // Restore - this might be something else or passive data
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
-      }
+        self.restore(saved)
     }
   }
 
@@ -1026,13 +1008,12 @@ fn Parser::parse_elem_def(
       self.parse_elem_items_and_finish(Passive)
     LParen => {
       // Could be active segment with (table ...), (offset ...), (i32.const ...), or (ref ...)
-      let saved = self.lexer.checkpoint()
+      let saved = self.checkpoint()
       self.advance()
       match self.current.token {
         Keyword("ref") => {
           // Passive segment with (ref null func) type
-          self.lexer.restore(saved)
-          self.current = LocatedToken::synthetic(LParen)
+          self.restore(saved)
           self.parse_elem_items_and_finish(Passive)
         }
         Keyword("table") => {
@@ -1249,7 +1230,7 @@ fn Parser::parse_tag_def(
 
   // Check for inline export or import
   while self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("export") => {
@@ -1271,8 +1252,7 @@ fn Parser::parse_tag_def(
       }
       _ => {
         // Not export/import, restore and continue to parse type
-        self.lexer.restore(saved)
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(saved)
         break
       }
     }
@@ -1291,7 +1271,7 @@ fn Parser::parse_tag_type_spec(
   mod_ : @types.Module,
 ) -> Int32 raise WatError {
   if self.current.token == LParen {
-    let saved = self.lexer.checkpoint()
+    let saved = self.checkpoint()
     self.advance()
     if self.current.token == Keyword("type") {
       // (type $idx) syntax
@@ -1301,8 +1281,7 @@ fn Parser::parse_tag_type_spec(
       idx
     } else {
       // Inline signature - restore position and parse func type
-      self.lexer.restore(saved)
-      self.current = LocatedToken::synthetic(LParen)
+      self.restore(saved)
       let func_type = self.parse_func_type()
       // Add this type to the module and get its index
       let idx = mod_.types.length()

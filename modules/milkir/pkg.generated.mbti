@@ -2,6 +2,7 @@
 package "Milky2018/milkir"
 
 import {
+  "Milky2018/vcode/native_types",
   "moonbitlang/core/debug",
 }
 
@@ -444,7 +445,7 @@ pub fn FunctionBuilder::sshr(Self, Value, Value) -> Value
 pub fn FunctionBuilder::store_ptr(Self, Type, Value, Value, Value) -> Unit
 pub fn FunctionBuilder::store_ptr_narrow(Self, Int32, Value, Value, Value) -> Unit
 pub fn FunctionBuilder::switch_to_block(Self, Block) -> Unit
-pub fn FunctionBuilder::trap(Self, String) -> Unit
+pub fn FunctionBuilder::trap(Self, @native_types.TrapReason, message? : String) -> Unit
 pub fn FunctionBuilder::udiv(Self, Value, Value) -> Value
 pub fn FunctionBuilder::uextend(Self, Type, Value) -> Value
 pub fn FunctionBuilder::uint_to_fcvt(Self, Type, Value) -> Value
@@ -694,7 +695,7 @@ pub(all) enum Terminator {
   Brnz(Value, Int32, Int32)
   BrTable(Value, Array[Int32], Int32)
   Return(Array[Value])
-  Trap(String)
+  Trap(@native_types.TrapReason, String?)
   TrapExit(String)
 }
 pub fn Terminator::targets(Self) -> Array[Int32]

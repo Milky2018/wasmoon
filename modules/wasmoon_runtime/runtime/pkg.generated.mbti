@@ -245,17 +245,6 @@ pub fn GCObject::to_repr(Self) -> @debug.Repr
 pub fn GCObject::to_string(Self) -> String
 pub impl Show for GCObject
 
-#derive(@debug.Debug)
-pub struct GCStats {
-  total_objects : Int32
-  live_objects : Int32
-  free_slots : Int32
-  collections : Int32
-  bytes_allocated : Int64
-  bytes_collected : Int64
-}
-pub fn GCStats::to_repr(Self) -> @debug.Repr
-
 type GcRootLease
 pub fn GcRootLease::release(Self) -> Unit
 pub fn GcRootLease::snapshot(Self) -> Array[@types.Value]
@@ -407,7 +396,7 @@ pub fn MarkSweepHeap::mark_roots(Self, Array[@types.Value]) -> Unit
 pub fn MarkSweepHeap::read_barrier(Self, Int32) -> @types.Value
 pub fn MarkSweepHeap::set_threshold(Self, Int32) -> Unit
 pub fn MarkSweepHeap::should_collect(Self) -> Bool
-pub fn MarkSweepHeap::stats(Self) -> GCStats
+pub fn MarkSweepHeap::stats(Self) -> GcStats
 pub fn MarkSweepHeap::struct_get(Self, Int32, Int32) -> @types.Value raise RuntimeError
 pub fn MarkSweepHeap::struct_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
 pub fn MarkSweepHeap::sweep(Self) -> Int32

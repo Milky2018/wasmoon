@@ -400,8 +400,7 @@ fn placeholder_subtype_for_rec_kind(kind : Int32) -> @types.SubType {
 /// Returns: 0=func, 1=struct, 2=array, 3=cont.
 fn Parser::peek_rec_type_kind(self : Parser) -> Int32 raise WatError {
   // Save lexer state
-  let saved_pos = self.lexer.checkpoint()
-  let saved_current = self.current
+  let checkpoint = self.checkpoint()
 
   let mut kind = 0
   if self.current.token == LParen {
@@ -438,8 +437,7 @@ fn Parser::peek_rec_type_kind(self : Parser) -> Int32 raise WatError {
   }
 
   // Restore lexer state
-  self.lexer.restore(saved_pos)
-  self.current = saved_current
+  self.restore(checkpoint)
   kind
 }
 
@@ -454,8 +452,7 @@ fn Parser::parse_rec_group(
 
   // First pass: pre-register all type names so forward references work
   // Save lexer state
-  let saved_pos = self.lexer.checkpoint()
-  let saved_current = self.current
+  let checkpoint = self.checkpoint()
 
   // Scan through all type definitions in this rec group to register names
   let start_type_idx = mod_.types.length()
@@ -482,8 +479,7 @@ fn Parser::parse_rec_group(
   }
 
   // Restore lexer state for second pass
-  self.lexer.restore(saved_pos)
-  self.current = saved_current
+  self.restore(checkpoint)
 
   // Pre-allocate same-kind placeholders so forward refs in this rec group
   // resolve to the right heap kind while parsing.
@@ -523,7 +519,7 @@ fn Parser::parse_func_type(self : Parser) -> @types.FuncType raise WatError {
 
   // Parse params
   while self.current.token == LParen {
-    let saved_pos = self.lexer.pos
+    let checkpoint = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("param") => {
@@ -552,8 +548,7 @@ fn Parser::parse_func_type(self : Parser) -> @types.FuncType raise WatError {
       }
       _ => {
         // Not param/result, restore and break
-        self.lexer.pos = saved_pos
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(checkpoint)
         break
       }
     }
@@ -616,7 +611,7 @@ fn Parser::parse_func_def(
 
   // Parse (type $idx) or inline params/results
   while self.current.token == LParen {
-    let saved = self.lexer.pos
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("type") => {
@@ -657,8 +652,7 @@ fn Parser::parse_func_def(
         self.expect_rparen()
       }
       _ => {
-        self.lexer.pos = saved
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(saved)
         break
       }
     }
@@ -707,7 +701,7 @@ fn Parser::parse_func_def(
   // Parse locals
   let locals : Array[@types.ValueType] = []
   while self.current.token == LParen {
-    let saved = self.lexer.pos
+    let saved = self.checkpoint()
     self.advance()
     match self.current.token {
       Keyword("local") => {
@@ -725,8 +719,7 @@ fn Parser::parse_func_def(
         self.expect_rparen()
       }
       _ => {
-        self.lexer.pos = saved
-        self.current = LocatedToken::synthetic(LParen)
+        self.restore(saved)
         break
       }
     }

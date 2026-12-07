@@ -66,18 +66,6 @@ pub struct MarkSweepHeap {
 }
 
 ///|
-/// GC statistics
-#derive(Debug)
-pub struct GCStats {
-  total_objects : Int32 // Total slots in heap
-  live_objects : Int32 // Number of live objects
-  free_slots : Int32 // Number of free slots
-  collections : Int32 // Number of GC cycles performed
-  bytes_allocated : Int64 // Cumulative allocated bytes
-  bytes_collected : Int64 // Cumulative collected bytes
-}
-
-///|
 /// Create a new empty GC heap
 pub fn MarkSweepHeap::MarkSweepHeap(
   resource_budget~ : ResourceBudget? = None,
@@ -124,9 +112,9 @@ pub fn MarkSweepHeap::with_threshold(
 
 ///|
 /// Get GC statistics
-pub fn MarkSweepHeap::stats(self : MarkSweepHeap) -> GCStats {
+pub fn MarkSweepHeap::stats(self : MarkSweepHeap) -> GcStats {
   {
-    total_objects: self.objects.length(),
+    total_slots: self.objects.length(),
     live_objects: self.total_live,
     free_slots: self.free_list.length(),
     collections: self.collections,
@@ -689,15 +677,7 @@ pub impl GcRuntime for MarkSweepHeap with fn read_barrier(_self, idx) -> @types.
 
 ///|
 pub impl GcRuntime for MarkSweepHeap with fn stats(self) -> GcStats {
-  let old_stats = MarkSweepHeap::stats(self)
-  {
-    total_slots: old_stats.total_objects,
-    live_objects: old_stats.live_objects,
-    free_slots: old_stats.free_slots,
-    collections: old_stats.collections,
-    bytes_allocated: old_stats.bytes_allocated,
-    bytes_collected: old_stats.bytes_collected,
-  }
+  MarkSweepHeap::stats(self)
 }
 
 ///|
@@ -827,15 +807,7 @@ pub impl GcManager for MarkSweepHeap with fn collect(self, roots) -> Unit {
 
 ///|
 pub impl GcManager for MarkSweepHeap with fn stats(self) -> GcStats {
-  let old_stats = MarkSweepHeap::stats(self)
-  {
-    total_slots: old_stats.total_objects,
-    live_objects: old_stats.live_objects,
-    free_slots: old_stats.free_slots,
-    collections: old_stats.collections,
-    bytes_allocated: old_stats.bytes_allocated,
-    bytes_collected: old_stats.bytes_collected,
-  }
+  MarkSweepHeap::stats(self)
 }
 
 ///|

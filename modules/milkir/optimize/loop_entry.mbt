@@ -34,7 +34,7 @@ fn merge_loop_entries(
   for id in entries {
     let block = find_unroll_block(function, id).unwrap()
     let term = block.terminator.unwrap()
-    guard !(term is (Return(_) | Trap(_) | TrapExit(_))) else {
+    guard !(term is (Return(_) | Trap(_, _) | TrapExit(_))) else {
       abort("invalid loop predecessor")
     }
     block.set_terminator(remap_terminator(term, target))

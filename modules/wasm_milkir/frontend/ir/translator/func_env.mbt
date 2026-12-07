@@ -250,7 +250,7 @@ fn FuncEnvironment::translate_table_get(
         let block = builder.create_block()
         builder.switch_to_block(block)
         let source = builder.set_source_byte_offset(None)
-        builder.trap("out of bounds table access")
+        builder.trap(TableOutOfBounds)
         builder.set_source_byte_offset(source) |> ignore
         builder.switch_to_block(current)
         self.table_trap_block = Some(block)
@@ -413,7 +413,7 @@ fn FuncEnvironment::get_or_create_memory_trap_block(
       // A shared failure block has multiple source origins. Do not attribute
       // every failing access to whichever one first created this cold block.
       let source = builder.set_source_byte_offset(None)
-      builder.trap("memory out of bounds")
+      builder.trap(MemoryOutOfBounds)
       builder.set_source_byte_offset(source) |> ignore
       builder.switch_to_block(current) // restore position
       self.memory_trap_block = Some(trap_block)
@@ -435,7 +435,7 @@ fn FuncEnvironment::get_or_create_atomic_unaligned_trap_block(
       let current = builder.current_block()
       builder.switch_to_block(trap_block)
       let source = builder.set_source_byte_offset(None)
-      builder.trap("unaligned atomic")
+      builder.trap(UnalignedAtomic)
       builder.set_source_byte_offset(source) |> ignore
       builder.switch_to_block(current)
       self.atomic_unaligned_trap_block = Some(trap_block)

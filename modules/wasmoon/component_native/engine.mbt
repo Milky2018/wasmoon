@@ -27,8 +27,8 @@ fn component_core_route(
 priv struct ComponentJITContext {
   core : @core_jit.JITModuleContext
   funcrefs : @core_jit.FuncrefRegistration
-  pending_suspension : Array[@runtime_impl.CoreSuspension?]
-  suspension_enabled : Array[Bool]
+  pending_suspension : Ref[@runtime_impl.CoreSuspension?]
+  suspension_enabled : Ref[Bool]
 }
 
 ///|
@@ -65,13 +65,13 @@ fn component_native_outcome(
 ) -> @runtime_impl.CoreExecutionOutcome raise @runtime_impl.ComponentRuntimeError {
   match outcome {
     NativeCoreReturned(results) => {
-      context.pending_suspension[0] = None
+      context.pending_suspension.val = None
       Returned(results)
     }
     NativeCoreSuspended(native_reason, native_continuation) => {
       let reason : @runtime_impl.CoreSuspension = match native_reason {
         HostCall => {
-          guard context.pending_suspension[0] is Some(reason) else {
+          guard context.pending_suspension.val is Some(reason) else {
             native_continuation.cancel()
             raise CanonCallError(
               "native core execution suspended without a canonical reason",
@@ -82,15 +82,15 @@ fn component_native_outcome(
         CooperativeYield => CooperativeYield
         AtomicWait => Yield
       }
-      context.pending_suspension[0] = None
+      context.pending_suspension.val = None
       Suspended(
         reason,
         CoreContinuation(
           fn() raise @runtime_impl.ComponentRuntimeError {
-            context.pending_suspension[0] = None
-            context.suspension_enabled[0] = true
+            context.pending_suspension.val = None
+            context.suspension_enabled.val = true
             defer {
-              context.suspension_enabled[0] = false
+              context.suspension_enabled.val = false
             }
             let resumed = native_continuation.continue_execution() catch {
               error => raise component_jit_error(error)
@@ -148,8 +148,8 @@ fn native_component_session_with_contexts(
           "the host architecture has no Wasmoon native component target",
         )
       }
-      let pending_suspension : Array[@runtime_impl.CoreSuspension?] = [None]
-      let suspension_enabled = [false]
+      let pending_suspension : Ref[@runtime_impl.CoreSuspension?] = Ref(None)
+      let suspension_enabled = Ref(false)
       let (core, funcrefs) = load_component_jit_context(
         module_,
         instance,
@@ -157,12 +157,12 @@ fn native_component_session_with_contexts(
         target,
         opt_level,
         fn(_error) {
-          if !suspension_enabled[0] {
+          if !suspension_enabled.val {
             return false
           }
           match @runtime_impl.take_core_suspension() {
             Some(reason) => {
-              pending_suspension[0] = Some(reason)
+              pending_suspension.val = Some(reason)
               true
             }
             None => false
@@ -206,14 +206,14 @@ fn native_component_session_with_contexts(
           "native context is missing for core instance \{instance.store_index()}",
         )
       }
-      context.pending_suspension[0] = None
-      context.suspension_enabled[0] = request.suspension is Resumable
+      context.pending_suspension.val = None
+      context.suspension_enabled.val = request.suspension is Resumable
       context.core.jit_module.set_cooperative_scheduling(
         request.suspension is Resumable,
       )
       |> ignore
       defer {
-        context.suspension_enabled[0] = false
+        context.suspension_enabled.val = false
       }
       let outcome = context.core.call_core_func_resumable(
         store, instance, function_index, arguments,

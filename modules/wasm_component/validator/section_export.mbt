@@ -36,7 +36,7 @@ fn validate_component_section_export(
   let mut export_size = export_size
   let mut next_resource_id = next_resource_id
   let exports = @component.parse_export_section(payload) catch {
-    e => raise SectionParseError(11, "\{e}")
+    e => raise section_decode_error(11, e)
   }
   for e in exports {
     validate_export_name(e.name, cfg)

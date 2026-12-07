@@ -16,7 +16,7 @@ fn validate_component_section_instance(
 ) -> Int32 raise ComponentValidationError {
   let mut next_resource_id = next_resource_id
   let declarations = @component.parse_instance_section(payload) catch {
-    e => raise SectionParseError(5, "\{e}")
+    e => raise section_decode_error(5, e)
   }
   for inst in declarations {
     let mut inst_sig : InstanceSig? = None
@@ -310,49 +310,23 @@ fn validate_component_section_instance(
             }
           }
           for (name, sig0) in sig_map.iter() {
-            sig_out.set(name, type_sig_subst_resources(sig0, rid_subst))
-            match sig0 {
-              Resource(rid0) => {
-                let actual_rid = rid_subst.get(rid0).unwrap()
-                let mut found : Int32? = None
-                for i in 0..<type_table.length() {
-                  if type_sig_of_typeidx(
-                      i,
-                      type_table,
-                      resource_ids,
-                      known_sigs=known_type_sigs,
-                    ) ==
-                    Resource(actual_rid) {
-                    found = Some(i)
-                    break
-                  }
+            let sig = type_sig_subst_resources(sig0, rid_subst)
+            sig_out.set(name, sig)
+            let info : ExportedTypeInfo = match
+              typeidx_of_typesig(
+                sig,
+                type_table,
+                resource_ids,
+                known_sigs=known_type_sigs,
+              ) {
+              Some(idx) => Existing(idx)
+              None =>
+                match sig {
+                  Resource(rid) => Resource(rid)
+                  _ => Opaque
                 }
-                match found {
-                  Some(idx) => out.set(name, Existing(idx))
-                  None => out.set(name, Resource(actual_rid))
-                }
-              }
-              _ => {
-                let sig = type_sig_subst_resources(sig0, rid_subst)
-                let mut found : Int32? = None
-                for i in 0..<type_table.length() {
-                  if type_sig_of_typeidx(
-                      i,
-                      type_table,
-                      resource_ids,
-                      known_sigs=known_type_sigs,
-                    ) ==
-                    sig {
-                    found = Some(i)
-                    break
-                  }
-                }
-                match found {
-                  Some(idx) => out.set(name, Existing(idx))
-                  None => out.set(name, Opaque)
-                }
-              }
             }
+            out.set(name, info)
           }
           inst_type_map = Some(out)
           inst_type_sig_map = Some(sig_out)

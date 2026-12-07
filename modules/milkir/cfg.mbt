@@ -55,7 +55,7 @@ pub fn Terminator::targets(self : Terminator) -> Array[Int32] {
       out.push(default_target)
       out
     }
-    Return(_) | Trap(_) | TrapExit(_) => []
+    Return(_) | Trap(_, _) | TrapExit(_) => []
   }
 }
 

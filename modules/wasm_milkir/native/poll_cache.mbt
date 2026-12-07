@@ -400,7 +400,9 @@ fn prepare_poll_cache(
   // Unchanged polls must retain an arena placement while the temporary
   // CFG is checked. The unreachable block never enters target lowering.
   let replaced_polls = function.new_block0()
-  replaced_polls.set_terminator(Trap("original polls during native lowering"))
+  replaced_polls.set_terminator(
+    Trap(Unreachable, Some("original polls during native lowering")),
+  )
   let seed_args = header.params.map(p => function.append_block_param(seed, p.1))
   // This edit is local to target selection. Leave the caller's prepared
   // function reusable even if the verifier or target sink rejects lowering.

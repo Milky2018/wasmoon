@@ -1126,9 +1126,13 @@ pub fn FunctionBuilder::return_(
 
 ///|
 /// Trap/unreachable
-pub fn FunctionBuilder::trap(self : FunctionBuilder, reason : String) -> Unit {
+pub fn FunctionBuilder::trap(
+  self : FunctionBuilder,
+  reason : @native_types.TrapReason,
+  message? : String,
+) -> Unit {
   let block = self.current_block
-  block.set_terminator(Trap(reason), metadata=self.source_metadata())
+  block.set_terminator(Trap(reason, message), metadata=self.source_metadata())
 }
 
 // ============ Raw Pointer Operations (for trampolines) ============

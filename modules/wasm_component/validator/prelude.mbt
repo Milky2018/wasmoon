@@ -54,14 +54,36 @@ pub(all) suberror ComponentValidationError {
   AscribedExportTypeIncompatible
   AliasTargetMismatch(String)
   SectionParseError(Int32, String)
+  UnsupportedSection(Int32, String)
+  CoreModuleParseError(String)
   CoreModuleError(String)
+}
+
+///|
+fn section_decode_error(
+  section : Int32,
+  error : @component.ComponentParseError,
+  context~ : String = "",
+) -> ComponentValidationError {
+  let message = context + error.to_string()
+  if error.is_unsupported() {
+    UnsupportedSection(section, message)
+  } else {
+    SectionParseError(section, message)
+  }
 }
 
 ///|
 /// Keep `Show` behavior while migrating from deprecated `derive(Show)` to
 /// `derive(Debug)`.
 pub impl Show for ComponentValidationError with fn output(self, logger) {
-  logger.write_string(@types.compact_show_repr(Repr(self).to_string()))
+  // Keep the existing CLI detail text when exposing a more precise error kind.
+  let diagnostic = match self {
+    UnsupportedSection(section, message) => SectionParseError(section, message)
+    CoreModuleParseError(message) => CoreModuleError(message)
+    other => other
+  }
+  logger.write_string(@types.compact_show_repr(Repr(diagnostic).to_string()))
 }
 
 ///|
@@ -208,9 +230,10 @@ fn typeidx_of_typesig(
   sig : TypeSig,
   type_table : Array[@component.TypeDef?],
   resource_ids : Array[Int32?],
+  known_sigs~ : Map[Int32, TypeSig] = Map([]),
 ) -> Int32? {
   for i in 0..<type_table.length() {
-    if type_sig_of_typeidx(i, type_table, resource_ids) == sig {
+    if type_sig_of_typeidx(i, type_table, resource_ids, known_sigs~) == sig {
       return Some(i)
     }
   }
@@ -969,7 +992,7 @@ fn CoreTypeReader::skip_func_type(
 ) -> Unit raise ComponentValidationError {
   let form = self.read_u8()
   if form != 0x60 {
-    raise SectionParseError(3, "unsupported core functype form: \{form}")
+    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
   }
   self.skip_func_type_body()
 }
@@ -999,7 +1022,7 @@ fn CoreTypeReader::read_core_valtype(
   ) -> @types.ValueType raise ComponentValidationError {
     match @types.ValueType::from_abstract_heap_type(heap, nullable) {
       Some(value) => value
-      None => raise SectionParseError(3, "unsupported core heap type: \{heap}")
+      None => raise UnsupportedSection(3, "unsupported core heap type: \{heap}")
     }
   }
   match op {
@@ -1028,7 +1051,7 @@ fn CoreTypeReader::read_core_valtype(
         }
       }
       if heap >= 0L || heap < -64L {
-        raise SectionParseError(
+        raise UnsupportedSection(
           3,
           "unsupported concrete core heap type: \{heap}",
         )
@@ -1045,7 +1068,7 @@ fn CoreTypeReader::read_core_functype(
 ) -> @types.FuncType raise ComponentValidationError {
   let form = self.read_u8()
   if form != 0x60 {
-    raise SectionParseError(3, "unsupported core functype form: \{form}")
+    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
   }
   let nparams = self.read_leb_u32()
   let params : Array[@types.ValueType] = []

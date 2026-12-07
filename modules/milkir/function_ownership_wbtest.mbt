@@ -127,9 +127,12 @@ test "block rejects a terminator with foreign values" {
   let foreign = first.add_param(I32)
   let second = Function("second")
   let entry = second.new_block([])
-  entry.set_terminator(Trap("original"))
+  entry.set_terminator(Trap(Unreachable, Some("original")))
   entry.set_terminator(Return([foreign]))
-  inspect(entry.terminator is Some(Trap("original")), content="true")
+  inspect(
+    entry.terminator is Some(Trap(Unreachable, Some("original"))),
+    content="true",
+  )
   try second.verify() catch {
     err => inspect(err, content="ForeignValue(value_id=0)")
   } noraise {

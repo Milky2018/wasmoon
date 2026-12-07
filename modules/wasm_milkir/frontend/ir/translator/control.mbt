@@ -115,7 +115,7 @@ fn Translator::translate_if(
     self.block_stack[frame_idx].has_predecessor = true
     self.builder.jump(continuation, args)
   } else if block.terminator is None {
-    self.builder.trap("unreachable if then branch")
+    self.builder.trap(Unreachable, message="unreachable if then branch")
   }
 
   // Restore stack to original height for else branch
@@ -152,7 +152,7 @@ fn Translator::translate_if(
     self.block_stack[frame_idx].has_predecessor = true
     self.builder.jump(continuation, args)
   } else if block.terminator is None {
-    self.builder.trap("unreachable if else branch")
+    self.builder.trap(Unreachable, message="unreachable if else branch")
   }
 
   let continuation_reachable = self.block_stack[frame_idx].has_predecessor
@@ -165,7 +165,7 @@ fn Translator::translate_if(
 
   self.is_unreachable = outer_is_unreachable || !continuation_reachable
   if !continuation_reachable {
-    self.builder.trap("unreachable if continuation")
+    self.builder.trap(Unreachable, message="unreachable if continuation")
   }
 
   // Push results onto stack
@@ -810,7 +810,7 @@ fn Translator::translate_call_ref(self : Translator, type_idx : Int32) -> Unit {
 
     // Trap block: emit trap for null reference
     self.builder.switch_to_block(trap_block)
-    self.builder.trap("null function reference")
+    self.builder.trap(NullReference, message="null function reference")
 
     // Continue block: proceed with call
     self.builder.switch_to_block(continue_block)
@@ -876,7 +876,7 @@ fn Translator::translate_return_call(
     // Emit return_call instruction (tail call - does not return to caller)
     // Note: emit a single ReturnCall IR instruction, not call + return
     @wasm_milkir.return_call_multi(self.builder, global_func_idx, args)
-    self.builder.trap("unreachable after return_call")
+    self.builder.trap(Unreachable, message="unreachable after return_call")
     // Mark as unreachable since this is a terminator (does not return to this function)
     self.is_unreachable = true
   }
@@ -912,7 +912,10 @@ fn Translator::translate_return_call_indirect(
       elem_idx,
       args,
     )
-    self.builder.trap("unreachable after return_call_indirect")
+    self.builder.trap(
+      Unreachable,
+      message="unreachable after return_call_indirect",
+    )
     // Mark as unreachable since this is a terminator (does not return to this function)
     self.is_unreachable = true
   }
@@ -942,7 +945,7 @@ fn Translator::translate_return_call_ref(
 
     // Trap block: emit trap for null reference
     self.builder.switch_to_block(trap_block)
-    self.builder.trap("null function reference")
+    self.builder.trap(NullReference, message="null function reference")
 
     // Continue block: proceed with call
     self.builder.switch_to_block(continue_block)
@@ -957,7 +960,7 @@ fn Translator::translate_return_call_ref(
     // Emit return_call_ref instruction (tail call - does not return to caller)
     // Note: emit a single ReturnCallRef IR instruction, not call + return
     @wasm_milkir.return_call_ref_multi(self.builder, type_idx, func_ref, args)
-    self.builder.trap("unreachable after return_call_ref")
+    self.builder.trap(Unreachable, message="unreachable after return_call_ref")
     // Mark as unreachable since this is a terminator (does not return to this function)
     self.is_unreachable = true
   }

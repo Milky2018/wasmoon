@@ -111,7 +111,7 @@ fn reject_foreign_terminator_values(
       reject_foreign_values(owner, false_args)
     Brz(cond, _, _) | Brnz(cond, _, _) | BrTable(cond, _, _) =>
       reject_foreign_value(owner, cond)
-    Trap(_) | TrapExit(_) => false
+    Trap(_, _) | TrapExit(_) => false
   }
 }
 
@@ -1220,7 +1220,7 @@ pub(all) enum Terminator {
   Return(Array[Value]) // return values
 
   // Trap/Unreachable
-  Trap(String) // trap reason
+  Trap(@native_types.TrapReason, String?) // Reason and optional diagnostic message
   TrapExit(String)
 }
 

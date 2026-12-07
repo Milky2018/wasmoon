@@ -535,6 +535,27 @@ fn format_inst(inst : Inst) -> String {
 }
 
 ///|
+fn default_trap_message(reason : @native_types.TrapReason) -> String {
+  match reason {
+    Unreachable => "unreachable"
+    MemoryOutOfBounds => "memory out of bounds"
+    TableOutOfBounds => "out of bounds table access"
+    IntegerDivisionByZero => "integer divide by zero"
+    IntegerOverflow => "integer overflow"
+    InvalidConversionToInteger => "invalid conversion to integer"
+    IndirectCallTypeMismatch => "indirect call type mismatch"
+    NullReference => "null reference"
+    UnalignedAtomic => "unaligned atomic"
+    AtomicWaitNonSharedMemory => "atomic wait on non-shared memory"
+    StackOverflow => "stack overflow"
+    UninitializedElement => "uninitialized element"
+    UndefinedElement => "undefined element"
+    UnsupportedOperation => "unsupported operation"
+    User(code) => "user trap \{code}"
+  }
+}
+
+///|
 /// Print a terminator
 fn format_terminator(term : Terminator) -> String {
   match term {
@@ -567,7 +588,10 @@ fn format_terminator(term : Terminator) -> String {
         "return"
       }
     }
-    Trap(reason) => "trap \"\{reason}\""
+    Trap(reason, message) => {
+      let text = message.unwrap_or_else(() => default_trap_message(reason))
+      "trap \"\{text}\""
+    }
     TrapExit(reason) => "trap_exit \"\{reason}\""
   }
 }

@@ -24,7 +24,7 @@ fn validate_component_section_alias(
   component_outers : Array[Array[ComponentIndexEntry]],
 ) -> Unit raise ComponentValidationError {
   let aliases = @component.parse_alias_section(payload) catch {
-    e => raise SectionParseError(6, "\{e}")
+    e => raise section_decode_error(6, e)
   }
   for a in aliases {
     if a.sort is Core(0x12) {

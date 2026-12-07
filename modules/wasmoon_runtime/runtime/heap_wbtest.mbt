@@ -156,7 +156,7 @@ test "MarkSweepHeap: multiple allocations" {
 test "GC: stats initial" {
   let heap = MarkSweepHeap::MarkSweepHeap()
   let stats = heap.stats()
-  inspect(stats.total_objects, content="0")
+  inspect(stats.total_slots, content="0")
   inspect(stats.live_objects, content="0")
   inspect(stats.free_slots, content="0")
   inspect(stats.collections, content="0")
@@ -170,7 +170,7 @@ test "GC: stats after allocation" {
   heap.alloc_struct(0, [I32(1)]) |> ignore
   heap.alloc_array(0, [I32(2)]) |> ignore
   let stats = heap.stats()
-  inspect(stats.total_objects, content="2")
+  inspect(stats.total_slots, content="2")
   inspect(stats.live_objects, content="2")
   inspect(stats.free_slots, content="0")
   inspect(stats.bytes_allocated, content="48")
@@ -189,10 +189,12 @@ test "GC: collect unreachable objects" {
   // Collect with no roots - all objects should be collected
   let collected = heap.collect([])
   inspect(collected, content="3")
-  inspect(heap.stats().live_objects, content="0")
-  inspect(heap.stats().free_slots, content="3")
-  inspect(heap.stats().collections, content="1")
-  inspect(heap.stats().bytes_collected, content="72")
+  let stats = heap.stats()
+  inspect(stats.total_slots, content="3")
+  inspect(stats.live_objects, content="0")
+  inspect(stats.free_slots, content="3")
+  inspect(stats.collections, content="1")
+  inspect(stats.bytes_collected, content="72")
 }
 
 ///|

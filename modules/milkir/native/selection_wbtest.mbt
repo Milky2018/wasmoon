@@ -839,3 +839,11 @@ test "memory selection retains a constant used as both base and offset" {
   }
   assert_eq(constants, 1)
 }
+
+///|
+test "trap lowering preserves the typed reason independently of its message" {
+  let builder = @milkir.FunctionBuilder::FunctionBuilder("typed_trap")
+  builder.trap(NullReference, message="unreachable reference path")
+  let trace = trace_lowering(builder.finalize())
+  assert_true(trace.terminators is [Trap(NullReference)])
+}

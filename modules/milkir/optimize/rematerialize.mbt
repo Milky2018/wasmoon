@@ -96,7 +96,7 @@ fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
           BrTable(index, targets, default_target) =>
             BrTable(sink(index), targets, default_target)
           Return(values) => Return(values.map(value => sink(value)))
-          Trap(_) | TrapExit(_) => term
+          Trap(_, _) | TrapExit(_) => term
         },
         metadata=block.terminator_metadata(),
       )

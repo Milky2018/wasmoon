@@ -255,10 +255,10 @@ fn validate_component_inner(
       1 => {
         // Validate embedded core modules using the existing core validator.
         if @component.sniff_binary_kind(s.payload) != Some(CoreModule) {
-          raise CoreModuleError("unknown binary version")
+          raise CoreModuleParseError("unknown binary version")
         }
         let core_mod = @parser.parse_module(s.payload) catch {
-          e => raise CoreModuleError("parse core module: \{e}")
+          e => raise CoreModuleParseError("parse core module: \{e}")
         }
         // wasm-tools expects duplicate import names in core modules to be invalid.
         let seen_imports : Map[String, Int32] = Map([])
@@ -297,7 +297,7 @@ fn validate_component_inner(
       }
       2 => {
         let declarations = @component.parse_core_instance_section(s.payload) catch {
-          e => raise SectionParseError(2, "\{e}")
+          e => raise section_decode_error(2, e)
         }
         for inst in declarations {
           let mut export_map : Map[String, Int32]? = None
@@ -414,7 +414,8 @@ fn validate_component_inner(
       4 => {
         // Nested component payloads are also component binaries.
         let nested = @component.parse_component(s.payload) catch {
-          e => raise SectionParseError(4, "parse nested component: \{e}")
+          e =>
+            raise section_decode_error(4, e, context="parse nested component: ")
         }
         let nested_info = validate_component_inner(
           nested,
@@ -435,7 +436,7 @@ fn validate_component_inner(
       7 => {
         // Definitions extend the type index space.
         let defs = @component.parse_type_section(s.payload) catch {
-          e => raise SectionParseError(7, "\{e}")
+          e => raise section_decode_error(7, e)
         }
         let scope : TypeValidationScope = {
           cfg,
@@ -609,7 +610,7 @@ fn validate_component_inner(
         )
       8 => {
         let canons = @component.parse_canon_section(s.payload) catch {
-          e => raise SectionParseError(8, "\{e}")
+          e => raise section_decode_error(8, e)
         }
         for c in canons {
           validate_canon(
@@ -655,7 +656,7 @@ fn validate_component_inner(
       }
       9 => {
         let start = @component.parse_start_section(s.payload) catch {
-          e => raise SectionParseError(9, "\{e}")
+          e => raise section_decode_error(9, e)
         }
         if start.func_idx < 0 || start.func_idx >= counts.func {
           raise InvalidFuncIndex(start.func_idx)
@@ -728,7 +729,7 @@ pub fn validate_component_for_instantiation_with_config(
 ) -> ValidatedComponent raise ComponentValidationError {
   let component_bytes = component.snapshot_bytes()
   let snapshot = @component.parse_component(component_bytes) catch {
-    e => raise SectionParseError(0, "component snapshot: \{e}")
+    e => raise section_decode_error(0, e, context="component snapshot: ")
   }
   validate_component_with_config(snapshot, cfg)
   { component_bytes, }

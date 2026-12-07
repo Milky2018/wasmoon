@@ -313,7 +313,7 @@ test "Wasm return_call_indirect accepts a table64 index" {
   )
   let callee = builder.add_param(I64)
   @wasm_milkir.return_call_indirect_multi(builder, 0, 0, callee, [])
-  builder.trap("unreachable after return_call_indirect")
+  builder.trap(Unreachable, message="unreachable after return_call_indirect")
   @wasm_milkir.verify_function(builder.get_function())
 }
 
@@ -337,7 +337,10 @@ test "Wasm indirect calls reject non-integer table indices" {
   )
   let return_callee = return_call.add_param(F64)
   @wasm_milkir.return_call_indirect_multi(return_call, 0, 0, return_callee, [])
-  return_call.trap("unreachable after return_call_indirect")
+  return_call.trap(
+    Unreachable,
+    message="unreachable after return_call_indirect",
+  )
   try @wasm_milkir.verify_function(return_call.get_function()) catch {
     err => rejected.push(err)
   } noraise {
