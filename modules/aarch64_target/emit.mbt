@@ -3054,6 +3054,16 @@ fn emit_instruction(
       buffer.emit_word(
         encode_low_bits_shift_left(width, field_bits, amount, reg(1), reg(0)),
       )
+    IntXorRotateRight(width, amount) => {
+      let base = if width is W32 { 0x4ac00000U } else { 0xcac00000U }
+      buffer.emit_word(
+        base |
+        (reg_bits(reg(1)) << 16) |
+        (amount.reinterpret_as_uint() << 10) |
+        (reg_bits(reg(0)) << 5) |
+        reg_bits(reg(2)),
+      )
+    }
     IntAddShiftedLeft(width, amount) =>
       buffer.emit_word(
         encode_add_shifted_left(width, amount, reg(2), reg(0), reg(1)),
