@@ -1,4 +1,5 @@
 ///|
+#derive(Eq)
 priv struct PlanMove {
   value : VirtualReg
   from : Location
@@ -74,32 +75,17 @@ fn resolve_plan_moves(
 ) -> Array[PlanMove] raise VerifyError {
   let pending : Array[PlanMove] = []
   for transfer in moves {
-    if transfer.from != transfer.to {
-      let mut duplicate = false
-      for previous in pending {
-        if previous.value == transfer.value &&
-          previous.from == transfer.from &&
-          previous.to == transfer.to {
-          duplicate = true
-          break
-        }
-      }
-      if !duplicate {
-        pending.push(transfer)
-      }
+    if transfer.from != transfer.to && !pending.contains(transfer) {
+      pending.push(transfer)
     }
   }
   let result : Array[PlanMove] = []
   while !pending.is_empty() {
-    let mut ready = -1
-    for index, transfer in pending {
-      if !move_source_is_pending(pending, transfer.to) {
-        ready = index
-        break
-      }
-    }
-    if ready >= 0 {
-      emit_resolved_move(result, pending.remove(ready), environment)
+    if pending.search_by(transfer => {
+        !move_source_is_pending(pending, transfer.to)
+      })
+      is Some(index) {
+      emit_resolved_move(result, pending.remove(index), environment)
       continue
     }
     let cycle = pending[0]

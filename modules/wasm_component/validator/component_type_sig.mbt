@@ -384,26 +384,10 @@ fn valtype_contains_borrow(
         visiting.set(idx, 1)
         let any = match type_table[idx] {
           Some(Borrow(_)) => true
-          Some(Tuple(xs)) => {
-            let mut any = false
-            for v in xs {
-              if valtype_contains_borrow(v, type_table, visiting) {
-                any = true
-                break
-              }
-            }
-            any
-          }
-          Some(Record(fields)) => {
-            let mut any = false
-            for f in fields {
-              if valtype_contains_borrow(f.ty, type_table, visiting) {
-                any = true
-                break
-              }
-            }
-            any
-          }
+          Some(Tuple(xs)) =>
+            xs.any(v => valtype_contains_borrow(v, type_table, visiting))
+          Some(Record(fields)) =>
+            fields.any(f => valtype_contains_borrow(f.ty, type_table, visiting))
           Some(Variant(cases)) => {
             let mut any = false
             for c in cases {
