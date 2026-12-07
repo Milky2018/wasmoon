@@ -138,6 +138,7 @@ pub(all) enum TargetTerminator {
 /// and stack-object requests; `DirectBuilder` is the only component that
 /// exposes typed transient handles to legalization code.
 struct TargetSink {
+  borrows_emit_ids : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
   folds_unsigned_index_into_memory : Bool
@@ -160,6 +161,9 @@ struct TargetSink {
 }
 
 ///|
+/// With `borrows_emit_ids`, the emit callback consumes operand and root IDs
+/// synchronously. These arrays belong to the builder and are reused on its
+/// next emit. By default each callback receives independent arrays.
 pub fn TargetSink::TargetSink(
   parameters : () -> Array[Int32],
   entry_block : () -> Int32,
@@ -177,6 +181,7 @@ pub fn TargetSink::TargetSink(
   ) -> Array[Int32],
   terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit,
   finish : () -> Unit,
+  borrows_emit_ids~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
     _,
@@ -193,6 +198,7 @@ pub fn TargetSink::TargetSink(
   },
 ) -> TargetSink {
   {
+    borrows_emit_ids,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
     folds_unsigned_index_into_memory,
@@ -233,6 +239,8 @@ struct DirectBuilder {
   parameter_values : Array[Value]
   value_types : Array[@native.ValueType]
   integer_constants : Array[Int64?]
+  operand_ids : Array[Int32]
+  root_ids : Array[Int32]
   target_values : Array[Int32]
   block_parameters : Array[Array[Value]]
   target_blocks : Array[Int32]
@@ -280,6 +288,8 @@ pub fn DirectBuilder::new(
     parameter_values: [],
     value_types: [],
     integer_constants: [],
+    operand_ids: [],
+    root_ids: [],
     target_values: [],
     block_parameters: [[]],
     target_blocks: [],
@@ -656,6 +666,22 @@ fn DirectBuilder::record_error(self : DirectBuilder, message : String) -> Unit {
 }
 
 ///|
+fn DirectBuilder::emit_ids(
+  self : DirectBuilder,
+  values : Array[Value],
+  scratch : Array[Int32],
+) -> Array[Int32] {
+  if !self.sink.borrows_emit_ids {
+    return values.map(value => self.target_values[value.id])
+  }
+  scratch.clear()
+  for value in values {
+    scratch.push(self.target_values[value.id])
+  }
+  scratch
+}
+
+///|
 fn DirectBuilder::emit_raw(
   self : DirectBuilder,
   operation : Operation,
@@ -666,10 +692,10 @@ fn DirectBuilder::emit_raw(
   let target_results = (self.sink.emit)(
     self.target_blocks[self.current_block.id],
     operation,
-    operands.map(value => self.target_values[value.id]),
+    self.emit_ids(operands, self.operand_ids),
     result_types,
     metadata.source,
-    metadata.live_gc_roots.map(value => self.target_values[value.id]),
+    self.emit_ids(metadata.live_gc_roots, self.root_ids),
     metadata.stack_map,
   )
   if target_results.length() != result_types.length() {

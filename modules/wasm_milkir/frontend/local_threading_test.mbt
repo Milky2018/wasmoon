@@ -4,8 +4,7 @@
 /// The frontend used to give every merge one parameter per local, so a function
 /// with L locals and M merges built L*M merge parameters regardless of what the
 /// merges did with them. These pin the property that replaced it: a merge
-/// carries the locals its region writes and nothing else, so the count follows
-/// the writes instead of the product.
+/// carries only locals that its region writes and that are live at its target.
 ///
 /// The counts here are of parameters the translator emits, before any
 /// optimization. That is the number that matters for #486, because it is what
@@ -23,7 +22,7 @@ fn count_block_params(func : @milkir.Function) -> Int32 {
 ///|
 /// A function of `num_locals` i32 locals whose body is `num_merges` sequential
 /// `if`s, each writing the first `written_per_merge` of them. The locals are
-/// the function's parameters, which is what the translator threads.
+/// the function's parameters. Read the written values after each merge.
 fn locals_by_merges(
   num_locals : Int32,
   num_merges : Int32,
@@ -42,6 +41,10 @@ fn locals_by_merges(
     }
     body.push(LocalGet(0))
     body.push(If(Empty, ReadOnlyArray::from_array(then_body), []))
+    for i in 0..<written_per_merge {
+      body.push(LocalGet(i))
+      body.push(Drop)
+    }
   }
   @types.Module::simple(
     ReadOnlyArray::from_array(params),
@@ -126,7 +129,12 @@ test "a region that writes no local carries no local" {
 /// A write buried in a nested region still reaches every enclosing merge,
 /// since a branch out of the nest can carry it past all of them.
 test "a nested write reaches every enclosing merge" {
-  let inner : Array[@types.Instruction] = [I32Const(1), LocalSet(3)]
+  let inner : Array[@types.Instruction] = [
+    LocalGet(3),
+    Drop,
+    I32Const(1),
+    LocalSet(3),
+  ]
   let mod_ = @types.Module::simple(
     [I32, I32, I32, I32],
     [],
@@ -134,6 +142,8 @@ test "a nested write reaches every enclosing merge" {
       Block(Empty, [
         Block(Empty, [Loop(Empty, ReadOnlyArray::from_array(inner))]),
       ]),
+      LocalGet(3),
+      Drop,
     ],
     "nested",
   )
@@ -161,6 +171,10 @@ test "an if carries what either arm writes" {
     [
       LocalGet(0),
       If(Empty, [I32Const(1), LocalSet(1)], [I32Const(2), LocalSet(2)]),
+      LocalGet(1),
+      Drop,
+      LocalGet(2),
+      Drop,
     ],
     "either_arm",
   )
@@ -174,4 +188,32 @@ test "an if carries what either arm writes" {
     ),
   )
   inspect(count_block_params(func) - baseline, content="2")
+}
+
+///|
+test "merge skips a local overwritten before use and carries a live high index" {
+  let params = ReadOnlyArray::from_array(Array::make(80, @types.ValueType::I32))
+  let func = @frontend.translate_function(
+    native_test_env(),
+    @types.Module::simple(
+      params,
+      [I32],
+      [
+        LocalGet(0),
+        If(Empty, [I32Const(1), LocalSet(1), I32Const(2), LocalSet(79)], []),
+        I32Const(3),
+        LocalSet(1),
+        LocalGet(1),
+        LocalGet(79),
+        I32Add,
+      ],
+      "pruned",
+    ),
+    0,
+  )
+  @wasm_milkir.verify_function(func)
+  inspect(
+    count_block_params(func) - func.blocks[0].params.length(),
+    content="1",
+  )
 }

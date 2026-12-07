@@ -228,9 +228,10 @@ pub fn[Inst, Failure] DirectLoweringState::record_results(
   self : DirectLoweringState[Inst, Failure],
   results : Array[Value],
   result_types : Array[@native.ValueType],
+  ids~ : Array[Int32] = [],
 ) -> Array[Int32] {
   self.instruction_index += 1
-  let ids : Array[Int32] = Array(capacity=results.length())
+  ids.clear()
   for index, value in results {
     ids.push(self.values.length())
     self.values.push(value)

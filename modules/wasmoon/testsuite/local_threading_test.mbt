@@ -277,3 +277,39 @@ test "local_threading_many_locals_sparse_writes" {
     inspect(result, content="matched")
   }
 }
+
+///|
+test "local_threading_br_table_reads_merge_value_on_next_iteration" {
+  let source =
+    #|(module
+    #|  (func (export "f") (param $cond i32) (result i32)
+    #|    (local $value i32) (local $iteration i32)
+    #|    (loop $again
+    #|      (if (local.get $iteration) (then (return (local.get $value))))
+    #|      (if (local.get $cond) (then (local.set $value (i32.const 7))))
+    #|      (local.set $iteration (i32.const 1))
+    #|      (br_table $again $again (local.get $cond)))
+    #|    unreachable))
+  for arg in [0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "f", [I32(arg)]),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "local_threading_skips_regions_in_unreachable_try_table" {
+  let source =
+    #|(module
+    #|  (func (export "f") (param i32) (result i32) (local $x i32)
+    #|    (block $out (br $out) (try_table (block (loop))))
+    #|    (if (local.get 0) (then (local.set $x (i32.const 7))))
+    #|    (local.get $x)))
+  for arg in [0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "f", [I32(arg)]),
+      content="matched",
+    )
+  }
+}

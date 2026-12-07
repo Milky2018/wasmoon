@@ -53,8 +53,8 @@ fn traced_sink(
     fn(block, operation, operands, result_types, _, roots, stack_map) {
       trace.operations.push(operation)
       trace.operation_blocks.push(block)
-      trace.operands.push(operands.copy())
-      trace.roots.push(roots.copy())
+      trace.operands.push(operands)
+      trace.roots.push(roots)
       trace.stack_maps.push(stack_map)
       result_types.map(_ => {
         let value = trace.next_value

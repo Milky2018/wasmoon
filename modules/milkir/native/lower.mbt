@@ -288,7 +288,7 @@ fn instruction_metadata(
   instruction : @milkir.Inst,
   live_gc_roots : Array[@lowering.Value],
 ) -> @lowering.InstructionMetadata {
-  InstructionMetadata(instruction_source(instruction), live_gc_roots)
+  { source: instruction_source(instruction), live_gc_roots, stack_map: None, }
 }
 
 ///|
@@ -300,12 +300,11 @@ fn emit_one(
   source : @native_types.SourceLocation?,
   instruction_id : Int32,
 ) -> @lowering.Value raise NativeLowerError {
-  let results = builder.emit_with_metadata(
-    operation,
-    operands,
-    [result_type],
-    InstructionMetadata(source, []),
-  )
+  let results = builder.emit_with_metadata(operation, operands, [result_type], {
+    source,
+    live_gc_roots: [],
+    stack_map: None,
+  })
   if results.length() != 1 {
     raise InvalidTargetLowering(
       message="instruction \{instruction_id} failed native target selector construction",

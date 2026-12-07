@@ -439,7 +439,7 @@ pub fn[Inst, Failure] DirectLoweringState::instruction_index(Self[Inst, Failure]
 pub fn[Inst, Failure] DirectLoweringState::instruction_operands(Self[Inst, Failure], Array[Int32], Array[Int32]) -> (Array[Value], Array[@native_types.ValueType], Array[Value])
 pub fn[Inst, Failure] DirectLoweringState::materialize_return_values(Self[Inst, Failure], Block, Array[Value], (Array[@native_types.ValueType]) -> Array[@allocation_types.PhysicalReg], (@native_types.ValueType, @allocation_types.PhysicalReg) -> Inst, (@native_types.ValueType, Int32) -> Inst) -> Unit raise CallMaterializationError
 pub fn[Inst, Failure] DirectLoweringState::record_error(Self[Inst, Failure], Failure) -> Unit
-pub fn[Inst, Failure] DirectLoweringState::record_results(Self[Inst, Failure], Array[Value], Array[@native_types.ValueType]) -> Array[Int32]
+pub fn[Inst, Failure] DirectLoweringState::record_results(Self[Inst, Failure], Array[Value], Array[@native_types.ValueType], ids? : Array[Int32]) -> Array[Int32]
 pub fn[Inst, Failure] DirectLoweringState::stack_object(Self[Inst, Failure], Int32) -> (Int32, Int32)
 pub fn[Inst, Failure] DirectLoweringState::switch_targets(Self[Inst, Failure], Block, Array[@native_lowering.TargetSwitchCase], Int32, Array[Int32], (@native_types.ValueType) -> Inst) -> (Array[UInt64], Array[Edge]) raise VCodeBuildError
 pub fn[Inst, Failure] DirectLoweringState::switch_to_block(Self[Inst, Failure], Int32) -> Unit
