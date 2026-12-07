@@ -26,9 +26,7 @@ priv struct RegisterAllocationIndex {
 ///|
 fn[T] reset_dense_array(array : Array[T], length : Int32, value : T) -> Unit {
   array.clear()
-  for _ in 0..<length {
-    array.push(value)
-  }
+  array.resize(length, value)
 }
 
 ///|
@@ -339,7 +337,15 @@ fn RegisterAllocationIndex::seek(
   register : Int32,
   point : ProgramPoint,
 ) -> Int32 {
-  let point_key = ordered_program_point_key(point, self.block_order)
+  self.seek_key(register, ordered_program_point_key(point, self.block_order))
+}
+
+///|
+fn RegisterAllocationIndex::seek_key(
+  self : RegisterAllocationIndex,
+  register : Int32,
+  point_key : Int64,
+) -> Int32 {
   let mut current = self.roots[register]
   let mut candidate = -1
   while current >= 0 {

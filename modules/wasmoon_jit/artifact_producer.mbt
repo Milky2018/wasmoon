@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-58"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-60"
 
 ///|
 const AARCH64_LSE_FEATURE : String = "aarch64-lse"
@@ -113,7 +113,7 @@ pub fn build_artifact_manifest(
     required_cpu_features: required_cpu_features.copy(),
     jit_abi_version: WASMOON_JIT_ABI_VERSION,
     codegen_revision: if offset_reference_codegen_enabled {
-      "direct-vcode-offset-experiment-11"
+      WASMOON_CODEGEN_REVISION + "-offset-experiment-11"
     } else {
       WASMOON_CODEGEN_REVISION
     },

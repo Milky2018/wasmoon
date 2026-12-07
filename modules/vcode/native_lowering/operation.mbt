@@ -472,6 +472,7 @@ pub(all) enum Operation {
   IntShiftImmediate(IntBinaryOp, Int32)
   IntMultiplyAdd
   IntMultiplySubtract
+  IntAddUnsignedI32
   IntAddShiftedLeft(Int32)
   IntAddShiftedRight(Int32)
   /// Keep the low field bits, then shift left; other result bits are zero.
@@ -480,6 +481,7 @@ pub(all) enum Operation {
   IntExtractBits(Int32, Int32)
   IntHighMultiply(@native.Signedness)
   IntWithOverflow(IntOverflowOp)
+  IntCompareSelect(IntComparison)
   IntCompare(IntComparison)
   IntCompareImmediate(IntComparison, UInt64)
   FloatUnary(FloatUnaryOp)
@@ -560,12 +562,14 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntShiftImmediate(_, _)
     | IntMultiplyAdd
     | IntMultiplySubtract
+    | IntAddUnsignedI32
     | IntAddShiftedLeft(_)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
     | IntWithOverflow(_)
+    | IntCompareSelect(_)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)
@@ -1333,6 +1337,20 @@ pub fn verify_operation_contract(
       }
       None
     }
+    IntCompareSelect(_) =>
+      if operands is [left, right, yes, no] &&
+        results is [result] &&
+        is_integer_type(left) &&
+        left == right &&
+        is_integer_type(result) &&
+        yes == result &&
+        no == result {
+        None
+      } else {
+        operation_error(
+          "compare-select needs matching integer comparison and selection pairs",
+        )
+      }
     IntMultiplyAdd | IntMultiplySubtract => {
       if operands.length() != 3 ||
         results.length() != 1 ||
@@ -1382,6 +1400,8 @@ pub fn verify_operation_contract(
       }
       None
     }
+    IntAddUnsignedI32 =>
+      require_shape(operands, results, [I64, I32], [I64], "i64.add_u32")
     IntAddShiftedLeft(amount) | IntAddShiftedRight(amount) => {
       if operands.length() != 2 ||
         results.length() != 1 ||
@@ -1762,12 +1782,14 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntShiftImmediate(_, _)
     | IntMultiplyAdd
     | IntMultiplySubtract
+    | IntAddUnsignedI32
     | IntAddShiftedLeft(_)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
     | IntWithOverflow(_)
+    | IntCompareSelect(_)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)

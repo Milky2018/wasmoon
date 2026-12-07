@@ -223,6 +223,7 @@ pub(all) enum X64Inst {
   IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
   TrapIfZero(@vcode.RegisterWidth)
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
+  CompareSelect(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
   ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)
   FloatUnary(@native_types.ValueType, @native_lowering.FloatUnaryOp)

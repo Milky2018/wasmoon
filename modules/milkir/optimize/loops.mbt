@@ -1,6 +1,48 @@
 // ============ Loop Invariant Code Motion (LICM) ============
 
 ///|
+/// The default JIT visits short self-loops once. Pure arithmetic can run in
+/// the unique entry predecessor without memory analysis or a new CFG.
+fn hoist_single_block_arithmetic(
+  func : @milkir.Function,
+  analysis : FunctionAnalysis,
+) -> Bool {
+  let mut definitions : Array[Int32]? = None
+  let mut changed = false
+  for block in func.blocks {
+    guard block.id != 0 &&
+      block.instruction_count() <= 128 &&
+      analysis.cfg.get_predecessors(block.id) is [first, second] &&
+      (first == block.id) != (second == block.id) else {
+      continue
+    }
+    let entry = if first == block.id { second } else { first }
+    if definitions is None {
+      definitions = Some(loop_definition_blocks(func))
+    }
+    let defined_in = definitions.unwrap()
+    let preheader = func.blocks[analysis.block_idx[entry]]
+    let mut i = 0
+    while i < block.instruction_count() {
+      let inst = func.instruction_by_id(block.instruction_ids()[i]).unwrap()
+      if inst.opcode is (Scalar(_) | Vector(_)) &&
+        opcode_semantics(inst.opcode).can_stage_as_pure_candidate() &&
+        inst.operands.all(value => defined_in[value.id] != block.id) {
+        block.take_inst_at(i) |> ignore
+        preheader.append_inst(inst)
+        for value in inst.results {
+          defined_in[value.id] = entry
+        }
+        changed = true
+      } else {
+        i += 1
+      }
+    }
+  }
+  changed
+}
+
+///|
 /// Loop Invariant Code Motion
 /// Moves loop-invariant computations out of loops to the preheader
 pub fn hoist_loop_invariants(

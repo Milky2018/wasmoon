@@ -441,6 +441,9 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
 fn eliminate_dead_block_params(func : @milkir.Function) -> OptResult {
   let result = OptResult::OptResult()
 
+  if !func.blocks.any(block => !block.params.is_empty()) {
+    return result
+  }
   // Build use counts for values in each block
   // A block parameter is "used" if it's referenced in instructions or passed to another used param
   let block_idx = build_block_index_array(func)
@@ -584,94 +587,32 @@ fn compute_used_block_params(
 /// Simplifies conditional branches when the condition is a known constant
 fn simplify_branches(func : @milkir.Function) -> OptResult {
   let result = OptResult::OptResult()
-  // Build constant map from constant folding
-  let constants : @hashmap.HashMap[Int32, ConstValue] = HashMap([])
   for block in func.blocks {
-    for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      if inst.opcode is Scalar(IntConst(v)) && inst.first_result() is Some(r) {
-        if r.ty is I32 {
-          constants.set(r.id, I32(v.to_int()))
+    let jump : @milkir.Terminator = match block.terminator {
+      Some(Brz(cond, yes, no) | Brnz(cond, yes, no) as branch) => {
+        guard constant_branch_value(func, cond) is Some(taken) else { continue }
+        Jump(if taken == (branch is Brnz(_, _, _)) { yes } else { no }, [])
+      }
+      Some(Branch(cond, yes, yes_args, no, no_args)) => {
+        guard constant_branch_value(func, cond) is Some(taken) else { continue }
+        if taken {
+          Jump(yes, yes_args)
         } else {
-          constants.set(r.id, I64(v))
+          Jump(no, no_args)
         }
       }
-    }
-  }
-  // Simplify branches
-  for block in func.blocks {
-    if block.terminator is Some(Brz(cond, then_target, else_target)) {
-      if constants.get(cond.id) is Some(I32(v)) {
-        // brz: branch if zero
-        let target = if v == 0 { then_target } else { else_target }
-        block.set_terminator(
-          Jump(target, []),
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      } else if constants.get(cond.id) is Some(I64(v)) {
-        let target = if v == 0L { then_target } else { else_target }
-        block.set_terminator(
-          Jump(target, []),
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      }
-    } else if block.terminator is Some(Brnz(cond, then_target, else_target)) {
-      if constants.get(cond.id) is Some(I32(v)) {
-        // brnz: branch if not zero
-        let target = if v != 0 { then_target } else { else_target }
-        block.set_terminator(
-          Jump(target, []),
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      } else if constants.get(cond.id) is Some(I64(v)) {
-        let target = if v != 0L { then_target } else { else_target }
-        block.set_terminator(
-          Jump(target, []),
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      }
-    } else if block.terminator
-      is Some(Branch(cond, true_target, true_args, false_target, false_args)) {
-      if constants.get(cond.id) is Some(I32(value)) {
-        block.set_terminator(
-          if value != 0 {
-            Jump(true_target, true_args)
-          } else {
-            Jump(false_target, false_args)
-          },
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      } else if constants.get(cond.id) is Some(I64(value)) {
-        block.set_terminator(
-          if value != 0L {
-            Jump(true_target, true_args)
-          } else {
-            Jump(false_target, false_args)
-          },
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
-      }
-    } else if block.terminator is Some(BrTable(index, targets, default_target)) {
-      if constants.get(index.id) is Some(I32(v)) {
-        // Convert to direct jump if index is constant
-        let target = if v >= 0 && v < targets.length() {
-          targets[v]
-        } else {
-          default_target
+      Some(BrTable(index, targets, default_)) => {
+        guard index.ty == I32 &&
+          func.defining_inst(index) is Some(inst) &&
+          inst.opcode is Scalar(IntConst(bits)) else {
+          continue
         }
-        block.set_terminator(
-          Jump(target, []),
-          metadata=block.terminator_metadata(),
-        )
-        result.mark_changed()
+        Jump(targets.get(bits.to_int()).unwrap_or(default_), [])
       }
+      _ => continue
     }
+    block.set_terminator(jump, metadata=block.terminator_metadata())
+    result.mark_changed()
   }
   result
 }
@@ -929,10 +870,20 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
   for i, block in func.blocks {
     block_idx.set(block.id, i)
   }
-  let use_counts = compute_use_counts(func)
+  // Only empty dispatch blocks can forward parameters to a successor.
+  let use_counts = if func.blocks.any(block => {
+      block.instruction_count() == 0 && !block.params.is_empty()
+    }) {
+    compute_use_counts(func)
+  } else {
+    []
+  }
   let forward_only_params = Array::make(func.next_block_id, false)
   for block in func.blocks {
-    if block.id < 0 || block.id >= forward_only_params.length() {
+    if block.instruction_count() != 0 ||
+      block.params.is_empty() ||
+      block.id < 0 ||
+      block.id >= forward_only_params.length() {
       continue
     }
     let outgoing_args = match block.terminator {

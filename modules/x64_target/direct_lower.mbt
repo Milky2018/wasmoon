@@ -175,6 +175,24 @@ fn lower_direct_operation(
       scratch,
     )
   }
+  if operation is IntAddUnsignedI32 {
+    let wide = append_body(
+        builder,
+        block,
+        Convert(ExtendI32ToI64(Unsigned)),
+        [@vcode.Input::any(operands[1])],
+        [@vcode.Output::any(I64)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    return append_body(
+      builder,
+      block,
+      IntBinary(W64, Add),
+      [@vcode.Input::any(operands[0]), @vcode.Input::any(wide)],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
+  }
   if operation is (IntAddShiftedLeft(amount) | IntAddShiftedRight(amount)) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
@@ -732,6 +750,18 @@ fn lower_direct_operation(
     IntBinary(binary) =>
       match (optional_gpr_width(result_types.get(0)), lower_binary(binary)) {
         (Some(width), Some(binary)) => Some(IntBinary(width, binary))
+        _ => None
+      }
+    IntCompareSelect(comparison) =>
+      match
+        (
+          optional_gpr_width(operand_types.get(0)),
+          optional_gpr_width(result_types.get(0)),
+        ) {
+        (Some(input), Some(output)) =>
+          Some(
+            CompareSelect(input, output, @vcode.select_condition(comparison)),
+          )
         _ => None
       }
     IntCompare(comparison) => {

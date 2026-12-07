@@ -123,6 +123,7 @@ pub(all) enum X64Inst {
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
+  CompareSelect(GprWidth, GprWidth, X64Condition)
   CompareSet(GprWidth, X64Condition)
   ReferenceCompareSet(@native.ValueType, X64Condition)
   FloatUnary(@native.ValueType, X64FloatUnary)
@@ -376,6 +377,11 @@ fn verify_target_vcode(
       TrapIfZero(width) => check.trap_if_zero(integer_type(width))
       TrapIfSignedDivOverflow(width) =>
         check.trap_if_signed_div_overflow(integer_type(width))
+      CompareSelect(input, output, _) => {
+        let cmp = integer_type(input)
+        let ty = integer_type(output)
+        check.shape([cmp, cmp, ty, ty], [ty])
+      }
       CompareSet(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [I32])
       ReferenceCompareSet(ty, _) => check.reference_compare(ty)

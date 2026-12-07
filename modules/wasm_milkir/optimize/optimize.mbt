@@ -23,36 +23,38 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
   }
   let generic_result = @generic.optimize_with_level(function, level)
-  let local_changed = if level is (O2 | O3) {
-    promote_local_structs(function)
-  } else {
-    false
+  // These passes need a struct allocation, a field read, or a guarded
+  // reference call. Scalar functions need none of their loop analyses.
+  if !optimize_calls ||
+    !function.blocks.any(block => {
+      function
+      .block_instruction_ids(block)
+      .any(id => {
+        @wasm_milkir.decode_opcode(
+          function.instruction_by_id(id).unwrap().opcode,
+        )
+        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
+      })
+    }) {
+    return guarded_changed ||
+      scalar_changed ||
+      checked_changed ||
+      generic_result.changed
   }
+  let local_changed = promote_local_structs(function)
   if local_changed {
     @wasm_milkir.verify_function_with_context(function, context)
     // Resolve the new field SSA before recognizing constructor-carried loops.
     @generic.optimize_with_level(function, O1) |> ignore
   }
-  let reference_changed = if level is (O2 | O3) {
-    specialize_reference_loops(function, context)
-  } else {
-    false
-  }
-  let constructor_changed = if level is (O2 | O3) {
-    forward_constructor_fields(function, context)
-  } else {
-    false
-  }
+  let reference_changed = specialize_reference_loops(function, context)
+  let constructor_changed = forward_constructor_fields(function, context)
   let exposed_local_changed = if reference_changed || constructor_changed {
     promote_local_structs(function)
   } else {
     false
   }
-  let loop_changed = if level is (O2 | O3) {
-    forward_loop_fields(function)
-  } else {
-    false
-  }
+  let loop_changed = forward_loop_fields(function)
   if reference_changed ||
     constructor_changed ||
     local_changed ||

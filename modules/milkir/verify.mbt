@@ -115,13 +115,15 @@ pub fn Function::verify(self : Function) -> Unit raise VerifyError {
       for operand in inst.args {
         require_owned_value(self, operand)
       }
-      for operand in inst.operands {
-        require_owned_value(self, operand)
+      if !physical_equal(inst.args, inst.operands) {
+        for operand in inst.operands {
+          require_owned_value(self, operand)
+        }
+        verify_instruction_operands(inst)
       }
       for result in inst.results {
         require_owned_value(self, result)
       }
-      verify_instruction_operands(inst)
       if !self.owns_inst(inst) {
         raise ForeignInstruction(inst_id=inst.id)
       }

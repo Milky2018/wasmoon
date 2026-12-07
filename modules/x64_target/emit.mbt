@@ -3550,6 +3550,37 @@ fn emit_instruction(
       buffer.patch_local_rel32(divisor_is_safe, buffer.position())
       buffer.patch_local_rel32(dividend_is_safe, buffer.position())
     }
+    CompareSelect(input, output, condition) => {
+      buffer.encoder.x86_emit_gpr(
+        Cmp,
+        if input == W32 {
+          R32
+        } else {
+          R64
+        },
+        reg(0).id,
+        reg(1).id,
+      )
+      let (cc, source) = if reg(4) == reg(2) {
+        (inverse_condition(condition), reg(3))
+      } else {
+        emit_move(buffer, integer_type(output), reg(4), reg(3))
+        (condition, reg(2))
+      }
+      if output == W32 {
+        buffer.encoder.x86_emit_cmovcc_rr32(
+          raw_condition(cc),
+          reg(4).id,
+          source.id,
+        )
+      } else {
+        buffer.encoder.x86_emit_cmovcc_rr(
+          raw_condition(cc),
+          reg(4).id,
+          source.id,
+        )
+      }
+    }
     CompareSet(width, condition) => {
       if width == W32 {
         buffer.encoder.x86_emit_gpr(Cmp, R32, reg(0).id, reg(1).id)

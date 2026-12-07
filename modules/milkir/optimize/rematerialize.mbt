@@ -35,12 +35,20 @@ fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
     }
   }
 
-  let cfg = @milkir.CFG::build(func)
-  let loop_depths = Array::make(cfg.size, 0)
-  for loop_ in cfg.find_loops() {
-    for block in loop_.blocks {
-      loop_depths[block] += 1
+  let mut depths : Array[Int32]? = None
+  fn loop_depths() -> Array[Int32] {
+    if depths is Some(known) {
+      return known
     }
+    let cfg = @milkir.CFG::build(func)
+    let known = Array::make(cfg.size, 0)
+    for loop_ in cfg.find_loops() {
+      for block in loop_.blocks {
+        known[block] += 1
+      }
+    }
+    depths = Some(known)
+    known
   }
 
   for block in func.blocks {
@@ -51,10 +59,12 @@ fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
         uses[value.id] != 1 ||
         defining_blocks[value.id] < 0 ||
         defining_blocks[value.id] == block.id ||
-        // Sinking into a loop repeats a materialization that LICM deliberately
-        // moved to a less frequently executed block.
-        loop_depths[block.id] > loop_depths[defining_blocks[value.id]] ||
         !is_cheap_rematerializable_value(func, value) {
+        return value
+      }
+      // Avoid repeating a materialization that LICM moved out of a loop.
+      let depth = loop_depths()
+      if depth[block.id] > depth[defining_blocks[value.id]] {
         return value
       }
       guard func.defining_inst(value) is Some(definition) else { return value }
@@ -73,35 +83,20 @@ fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
       for index, operand in inst.operands {
-        inst.operands[index] = sink(operand)
+        let replacement = sink(operand)
+        if replacement.id != operand.id {
+          inst.operands[index] = replacement
+        }
       }
       rewritten.push(inst)
     }
-    if block.terminator is Some(term) {
-      block.set_terminator(
-        match term {
-          Jump(target, args) => Jump(target, args.map(value => sink(value)))
-          Branch(cond, true_target, true_args, false_target, false_args) =>
-            Branch(
-              sink(cond),
-              true_target,
-              true_args.map(value => sink(value)),
-              false_target,
-              false_args.map(value => sink(value)),
-            )
-          Brz(cond, true_target, false_target) =>
-            Brz(sink(cond), true_target, false_target)
-          Brnz(cond, true_target, false_target) =>
-            Brnz(sink(cond), true_target, false_target)
-          BrTable(index, targets, default_target) =>
-            BrTable(sink(index), targets, default_target)
-          Return(values) => Return(values.map(value => sink(value)))
-          Trap(_, _) | TrapExit(_) => term
-        },
-        metadata=block.terminator_metadata(),
-      )
+    if block.terminator is Some(term) &&
+      rewrite_terminator_values(term, sink) is Some(replacement) {
+      block.set_terminator(replacement, metadata=block.terminator_metadata())
     }
-    block.set_instructions(rewritten)
+    if rewritten.length() != block.instruction_ids().length() {
+      block.set_instructions(rewritten)
+    }
   }
   result
 }

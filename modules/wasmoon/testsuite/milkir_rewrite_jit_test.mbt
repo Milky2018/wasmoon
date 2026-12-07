@@ -158,3 +158,16 @@ test "JIT: vector splat lifting preserves narrow lane wrapping" {
     }
   }
 }
+
+///|
+test "mixed width addition zero-extends the high bit and wraps at i64" {
+  let source =
+    #|(module (func (export "test") (param i64 i32) (result i64)
+    #|  (i64.add (i64.extend_i32_u (local.get 1)) (local.get 0))))
+  for index in [-2147483648, -1, 0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "test", [I64(-2L), I32(index)]),
+      content="matched",
+    )
+  }
+}

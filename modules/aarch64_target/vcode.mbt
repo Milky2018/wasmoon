@@ -132,6 +132,7 @@ pub(all) enum AArch64Inst {
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
+  CompareSelect(GprWidth, GprWidth, AArch64Condition)
   CompareSet(GprWidth, AArch64Condition)
   CompareSetImmediate(GprWidth, AArch64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, AArch64Condition)
@@ -143,6 +144,7 @@ pub(all) enum AArch64Inst {
   Convert(AArch64Conversion)
   AddAddress
   AddAddressImmediate(UInt64)
+  IntAddUnsignedI32
   AddAddressUxtw(Int32)
   ScalarLoad(
     @native.AccessWidth,
@@ -159,6 +161,8 @@ pub(all) enum AArch64Inst {
   ScalarStore(@native.AccessWidth, @native.ValueType, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   ScalarStoreUxtw(@native.AccessWidth, @native.ValueType, Int32)
+  VectorLoad128Uxtw(Int32)
+  VectorStore128Uxtw(Int32)
   VectorLoad128(UInt64)
   VectorStore128(UInt64)
   VectorLoadSplat(@lowering.VectorLane, UInt64)
@@ -444,6 +448,11 @@ fn verify_target_vcode(
         }
         check.shape([integer_type(width)], [I32])
       }
+      CompareSelect(input, output, _) => {
+        let cmp = integer_type(input)
+        let ty = integer_type(output)
+        check.shape([cmp, cmp, ty, ty], [ty])
+      }
       CompareSet(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [I32])
       ReferenceCompareSet(ty, _) => check.reference_compare(ty)
@@ -469,6 +478,7 @@ fn verify_target_vcode(
         }
         check.shape([Ptr64], [Ptr64])
       }
+      IntAddUnsignedI32 => check.shape([I64, I32], [I64])
       AddAddressUxtw(shift) => {
         if shift < 0 || shift > 4 {
           raise InvalidInstruction(
@@ -502,6 +512,19 @@ fn verify_target_vcode(
           )
         }
         check.shape([Ptr64, I32, value_type], [])
+      }
+      VectorLoad128Uxtw(shift) | VectorStore128Uxtw(shift) as inst => {
+        if !valid_scalar_register_shift(W128, shift) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid AArch64 vector register-offset shift",
+          )
+        }
+        if inst is VectorLoad128Uxtw(_) {
+          check.shape([Ptr64, I32], [V128])
+        } else {
+          check.shape([Ptr64, I32, V128], [])
+        }
       }
       VectorLoad128(_) | VectorLoadSplat(_, _) => check.shape([Ptr64], [V128])
       VectorStore128(_) => check.shape([Ptr64, V128], [])

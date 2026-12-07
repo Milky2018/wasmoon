@@ -16,15 +16,7 @@ fn thread_constant_branch(
   }
   guard rewrite_jump_args_through_block(block.params, incoming, [condition])
     is Some([condition]) &&
-    function.defining_inst(condition) is Some(inst) &&
-    inst.opcode is Scalar(IntConst(bits)) else {
-    return None
-  }
-  let taken = if condition.ty is I32 {
-    bits.to_int() != 0
-  } else if condition.ty is I64 {
-    bits != 0L
-  } else {
+    constant_branch_value(function, condition) is Some(taken) else {
     return None
   }
   let chosen = taken != reversed
@@ -41,4 +33,20 @@ fn thread_constant_branch(
     return None
   }
   Some((if chosen { yes } else { no }, arguments))
+}
+
+///|
+fn constant_branch_value(
+  function : @milkir.Function,
+  condition : @milkir.Value,
+) -> Bool? {
+  guard function.defining_inst(condition) is Some(inst) &&
+    inst.opcode is Scalar(IntConst(bits)) else {
+    return None
+  }
+  match condition.ty {
+    I32 => Some(bits.to_int() != 0)
+    I64 => Some(bits != 0L)
+    _ => None
+  }
 }

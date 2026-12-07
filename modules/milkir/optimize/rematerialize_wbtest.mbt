@@ -116,3 +116,31 @@ test "materialization sinking preserves a loop invariant" {
   inspect(sink_single_use_materializations(func).changed, content="false")
   func.verify()
 }
+
+///|
+test "short loop hoists invariant arithmetic and keeps a potentially trapping division" {
+  let builder = @milkir.FunctionBuilder::FunctionBuilder("maybe_loop")
+  let left = builder.add_param(I32)
+  let right = builder.add_param(I32)
+  let entry = builder.current_block()
+  let body = builder.create_block()
+  let exit = builder.create_block()
+  builder.brnz(right, body, exit)
+  builder.switch_to_block(body)
+  let invariant = builder.iadd(left, right)
+  let quotient = builder.sdiv(invariant, right)
+  builder.brnz(quotient, body, exit)
+  builder.switch_to_block(exit)
+  builder.return_([])
+  let func = builder.finalize()
+  assert_true(
+    hoist_single_block_arithmetic(func, FunctionAnalysis::build(func)),
+  )
+  assert_true(
+    entry.instruction_ids().contains(func.defining_inst(invariant).unwrap().id),
+  )
+  assert_true(
+    body.instruction_ids().contains(func.defining_inst(quotient).unwrap().id),
+  )
+  func.verify()
+}

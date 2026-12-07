@@ -1218,6 +1218,28 @@ fn lower_scalar_instruction(
   facts : SelectionFacts,
 ) -> Unit raise NativeLowerError {
   match select_scalar_lowering(instruction, facts) {
+    Some(AddUnsignedI32(base, index)) => {
+      let results = builder.emit_with_metadata(
+        IntAddUnsignedI32,
+        demand_values(builder, values, value_types, facts, [base, index]),
+        [I64],
+        instruction_metadata(instruction, []),
+      )
+      assign_instruction_results(values, instruction, results)
+      return
+    }
+    Some(CompareSelect(left, right, cc, yes, no)) => {
+      let results = builder.emit_with_metadata(
+        IntCompareSelect(cc),
+        demand_values(builder, values, value_types, facts, [
+          left, right, yes, no,
+        ]),
+        [lower_type(yes.ty)],
+        instruction_metadata(instruction, []),
+      )
+      assign_instruction_results(values, instruction, results)
+      return
+    }
     Some(CompareImmediate(input, comparison, bits)) => {
       let results = builder.emit_with_metadata(
         IntCompareImmediate(comparison, bits),

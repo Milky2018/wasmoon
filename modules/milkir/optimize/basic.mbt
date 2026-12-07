@@ -75,7 +75,7 @@ fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
 fn fold_constants(func : @milkir.Function) -> OptResult {
   let result = OptResult::OptResult()
   // Map from value id to constant value (if known)
-  let constants : @hashmap.HashMap[Int32, ConstValue] = HashMap([])
+  let constants : Array[ConstValue?] = Array::make(func.next_value_id, None)
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
@@ -85,21 +85,21 @@ fn fold_constants(func : @milkir.Function) -> OptResult {
           match inst.first_result() {
             Some(r) =>
               if r.ty is I32 {
-                constants.set(r.id, I32(v.to_int()))
+                constants[r.id] = Some(I32(v.to_int()))
               } else {
-                constants.set(r.id, I64(v))
+                constants[r.id] = Some(I64(v))
               }
             None => ()
           }
         Scalar(FloatConst32(bits)) =>
           match inst.first_result() {
             Some(r) =>
-              constants.set(r.id, F32(Float::reinterpret_from_uint(bits)))
+              constants[r.id] = Some(F32(Float::reinterpret_from_uint(bits)))
             None => ()
           }
         Scalar(FloatConst64(bits)) =>
           match inst.first_result() {
-            Some(r) => constants.set(r.id, F64(bits.reinterpret_as_double()))
+            Some(r) => constants[r.id] = Some(F64(bits.reinterpret_as_double()))
             None => ()
           }
         _ => ()
@@ -107,7 +107,7 @@ fn fold_constants(func : @milkir.Function) -> OptResult {
       // Then try to fold the instruction
       if try_fold_constant(inst, constants) is Some(const_val) &&
         inst.first_result() is Some(v) {
-        constants.set(v.id, const_val)
+        constants[v.id] = Some(const_val)
         // Replace instruction with constant
         inst.set_opcode(const_val.to_opcode())
         // Clear operands since this is now a constant
@@ -143,7 +143,7 @@ fn ConstValue::to_opcode(self : ConstValue) -> @milkir.Opcode {
 /// Try to fold an instruction to a constant
 fn try_fold_constant(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   match inst.opcode {
     // Constants are already folded
@@ -181,18 +181,15 @@ fn try_fold_constant(
 
 ///|
 /// Get constant value for a value
-fn get_const(
-  v : @milkir.Value,
-  constants : @hashmap.HashMap[Int32, ConstValue],
-) -> ConstValue? {
-  constants.get(v.id)
+fn get_const(v : @milkir.Value, constants : Array[ConstValue?]) -> ConstValue? {
+  constants[v.id]
 }
 
 ///|
 /// Fold binary integer operation
 fn fold_binary_int(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
   op : (Int64, Int64) -> Int64,
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
@@ -212,7 +209,7 @@ fn fold_binary_int(
 /// Fold binary float operation
 fn fold_binary_float(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
   op : @milkir.FloatBinaryOp,
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
@@ -257,7 +254,7 @@ fn fold_binary_float(
 /// Fold integer comparison
 fn fold_icmp(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
   cc : @milkir.IntCC,
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
@@ -281,7 +278,7 @@ fn fold_icmp(
 ///|
 fn fold_ishl(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -300,7 +297,7 @@ fn fold_ishl(
 ///|
 fn fold_sshr(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -319,7 +316,7 @@ fn fold_sshr(
 ///|
 fn fold_ushr(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -347,7 +344,7 @@ fn fold_ushr(
 ///|
 fn fold_sdiv(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -380,7 +377,7 @@ fn fold_sdiv(
 ///|
 fn fold_udiv(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -413,7 +410,7 @@ fn fold_udiv(
 ///|
 fn fold_srem(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -437,7 +434,7 @@ fn fold_srem(
 ///|
 fn fold_urem(
   inst : @milkir.Inst,
-  constants : @hashmap.HashMap[Int32, ConstValue],
+  constants : Array[ConstValue?],
 ) -> ConstValue? {
   if inst.operands.length() != 2 {
     return None
@@ -508,17 +505,25 @@ fn eval_icmp_i64(cc : @milkir.IntCC, a : Int64, b : Int64) -> Bool {
 /// Resolves visible copy chains along the dominator tree and rewrites operands
 /// to canonical values (Cranelift analogue: `resolve_all_aliases()`).
 fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
-  canonicalize_aliases_with_analysis(func, FunctionAnalysis::build(func))
+  canonicalize_aliases_with_analysis(func, None)
 }
 
 ///|
 fn canonicalize_aliases_with_analysis(
   func : @milkir.Function,
-  analysis : FunctionAnalysis,
+  known_analysis : FunctionAnalysis?,
 ) -> OptResult {
   let result = OptResult::OptResult()
-  if func.blocks.length() == 0 {
+  if !func.blocks.any(block => {
+      block
+      .instruction_ids()
+      .any(id => func.instruction_by_id(id).unwrap().opcode is Scalar(Copy))
+    }) {
     return result
+  }
+  let analysis = match known_analysis {
+    Some(existing) => existing
+    None => FunctionAnalysis::build(func)
   }
   // Active alias environment for the current dominator-tree path.
   let aliases : Array[@milkir.Value?] = Array::make(func.next_value_id, None)
