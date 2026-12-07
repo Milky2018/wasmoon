@@ -998,7 +998,7 @@ fn JITModule::build_trap_report(
       Some(f) => f.name
       None => "func\{func_idx}"
     }
-    let path = "target/jit-trap-\{func_idx}-\{@wasmoon_jit.sanitize_debug_filename(name)}.log"
+    let path = "jit-trap-\{func_idx}-\{@wasmoon_jit.sanitize_debug_filename(name)}.log"
     let mut ctx_mem0_ptr = 0L
     let mut ctx_mem0_size = 0L
     match self.context {
@@ -1076,10 +1076,12 @@ fn JITModule::build_trap_report(
         }
       None => content
     }
-    @fs.write_string_to_file(path, content) catch {
-      _ => ()
+    dump_path = try {
+      @fs.write_string_to_file(path, content)
+      Some(path)
+    } catch {
+      _ => None
     }
-    dump_path = Some(path)
   }
 
   // Dumps use physical code ownership. The public report starts at the

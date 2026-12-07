@@ -65,12 +65,8 @@ cd wasmoon
 ./install.sh
 ```
 
-`./install.sh` uses `moon build --target native --release` to build local binaries
-into `target/moon-install-build/`, then copies the resulting binaries to two
-repo-root executables:
-
-- `./wasmoon`
-- `./wasmoon-tools`
+`./install.sh` uses `moon install` to build and install `./wasmoon` and
+`./wasmoon-tools` in the repository root.
 
 After code changes, re-run `./install.sh` to refresh both executables.
 

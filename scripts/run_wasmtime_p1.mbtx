@@ -148,7 +148,7 @@ async fn run_case(
   mode : String,
   binary : String,
   wasm : String,
-  output : String,
+  output : String?,
   timeout : Int32,
   pending : Bool,
   profile : String,
@@ -160,7 +160,29 @@ async fn run_case(
     "mode": Json(mode),
     "wasm_sha256": Json(hash(wasm)),
   }
-  fn done(status : String, detail : String) -> (String, Json) {
+  let dir = @fs.tmpdir(prefix="wasmoon-p1-case-")
+  defer @fs.remove(dir, recursive=true)
+  async fn done(status : String, detail : String) -> (String, Json) {
+    if ["fail", "timeout", "harness_error"].contains(status) {
+      println("\{mode} \{id}: " + detail)
+      if output is Some(root) {
+        let base = mode + "/" + id
+        let dest = root + "/" + base
+        @fs.mkdir(dest, recursive=true, allow_existing=true)
+        for stream in ["stdout", "stderr"] {
+          let file = stream + ".txt"
+          if @fs.exists(dir + "/" + file) {
+            @fs.write_binary(
+              dest + "/" + file,
+              @fs.read_binary(dir + "/" + file),
+            )
+            row[stream] = Json(base + "/" + file)
+          }
+        }
+      } else if @fs.exists(dir + "/stderr.txt") {
+        println(@fs.read_text(dir + "/stderr.txt"))
+      }
+    }
     row["status"] = Json(status)
     row["detail"] = Json(detail)
     (status, Json::object(row))
@@ -175,16 +197,13 @@ async fn run_case(
       "unsupported", "The reference CLI does not expose per-preopen read-only permissions",
     )
   }
-  let dir = output + "/" + mode + "/" + id
   let scratch = dir + "/scratch"
   @fs.mkdir(scratch, recursive=true)
-  defer @fs.remove(scratch, recursive=true)
   let ro = dir + "/readonly"
   if read_only {
     @fs.mkdir(ro)
     @fs.write_binary(ro + "/test.txt", contents)
   }
-  defer (if read_only { @fs.remove(ro, recursive=true) })
   if name == "p1_stat_extreme_host_mtime" {
     let file = scratch + "/extreme.dat"
     @fs.write_binary(file, b"hello")
@@ -243,8 +262,6 @@ async fn run_case(
   row["command"] = Json([binary, ..args])
   row["terminal"] = Json(terminal)
   row["pending_stdin"] = Json(pending)
-  row["stdout"] = Json(dir + "/stdout.txt")
-  row["stderr"] = Json(dir + "/stderr.txt")
   let start = @async.now()
   let rc = execute(binary, args, dir, timeout, terminal~, pending~) catch {
     e => return done("harness_error", e.to_string())
@@ -290,9 +307,7 @@ async fn main {
           "./wasmoon"
         },
       ]),
-      OptionArg("wasmtime", long="wasmtime", default_values=[
-        "wasmtime",
-      ]),
+      OptionArg("wasmtime", long="wasmtime", default_values=["wasmtime"]),
     ],
   ).parse()
   let all = programs()
@@ -350,9 +365,9 @@ async fn main {
       guard @fs.readdir(dir, include_hidden=true).is_empty() else {
         fail("output directory must be empty")
       }
-      @fs.realpath(dir)
+      Some(@fs.realpath(dir))
     }
-    _ => @fs.tmpdir(prefix="wasmoon-p1-results-")
+    _ => None
   }
   let seconds = @string.parse_double(args.values["timeout"][0])
   guard seconds > 0 else { fail("timeout must be positive") }
@@ -380,7 +395,9 @@ async fn main {
     counts[s] = 0
   }
   let results : Array[Json] = []
-  println("Results: " + output)
+  if output is Some(dir) {
+    println("Results: " + dir)
+  }
   for name in names {
     for m in (if mode == "both" { ["interp", "jit"] } else { [mode] }) {
       for
@@ -403,10 +420,12 @@ async fn main {
         counts[status] = counts[status] + 1
         report["counts"] = Json(counts)
         report["results"] = Json(results)
-        @fs.write_text(
-          output + "/summary.json",
-          Json::object(report).stringify(indent=2) + "\n",
-        )
+        if output is Some(dir) {
+          @fs.write_text(
+            dir + "/summary.json",
+            Json::object(report).stringify(indent=2) + "\n",
+          )
+        }
         println("\{m} \{status} \{name}")
       }
     }

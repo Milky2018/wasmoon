@@ -13,8 +13,9 @@ flags remain exclusively in `moon.pkg`. See the [Moon native configuration](http
 
 The gate checks the binary for ASan and UBSan instrumentation, runs the fixtures,
 and runs a separate expected-failure unsafe MoonBit array access. Only an actual
-AddressSanitizer diagnostic satisfies the positive control. Logs and a summary
-are retained in `target/sanitizers`.
+AddressSanitizer diagnostic satisfies the positive control. Pass `--output DIR` to export the summary
+or a failing command’s log.
+The runner removes its temporary instrumented workspace when it exits.
 
 Coverage is generated MoonBit C reachable from this test executable. Hand-written
 native stubs, prebuilt MoonBit runtime objects and dynamically emitted JIT machine

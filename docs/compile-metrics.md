@@ -21,7 +21,7 @@ Metrics are opt-in via environment variables:
     details.
 - `WASMOON_PERF_METRICS_FILE=<path>`
   - Optional output file path.
-  - Default: `target/wasmoon-perf-metrics.json`.
+  - Default: `wasmoon-perf-metrics.json`.
 
 Example:
 

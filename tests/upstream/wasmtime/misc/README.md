@@ -26,8 +26,9 @@ suite-relative paths and can be repeated. The runner does not download or rewrit
 
 Each file/mode gets its own subprocess, logs and fresh JIT cache. A 30-second
 file timeout kills the worker process group. Component tools remain in the
-worker's process group so they cannot outlive its timeout. Partial reports are
-saved after every trial. Output directories must be new or empty.
+worker's process group so they cannot outlive its timeout. With `--output DIR`,
+the runner updates the summary after each trial and keeps logs for failures.
+The output directory must be new or empty.
 
 Reports include upstream and snapshot identity, source hashes, host-contract
 manifest hash, engine hash/version, tool versions, original `;;!` configuration,
