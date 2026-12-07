@@ -12,54 +12,56 @@ filesystem combinations.
 
 ## Imports
 
-| Import | Status | Owner | Contract / evidence |
-| --- | --- | --- | --- |
-| `args_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `args_sizes_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `clock_res_get` | Implemented; matrix verified | ISS-535 | Native CPU clocks and host yield; explicit host signal policy. |
-| `clock_time_get` | Implemented; matrix verified | ISS-535 | Native CPU clocks and host yield; explicit host signal policy. |
-| `environ_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `environ_sizes_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_advise` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_allocate` | Implemented; matrix verified | ISS-533 | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_close` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_datasync` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_fdstat_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_fdstat_set_flags` | Implemented; matrix verified | ISS-533 | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_fdstat_set_rights` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_filestat_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_filestat_set_size` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_filestat_set_times` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_pread` | Implemented; matrix verified | ISS-533 | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_prestat_dir_name` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_prestat_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_pwrite` | Implemented; matrix verified | ISS-533 | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_read` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_readdir` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_renumber` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_seek` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_sync` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_tell` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `fd_write` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `path_create_directory` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_filestat_get` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_filestat_set_times` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_link` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_open` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_readlink` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_remove_directory` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_rename` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_symlink` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_unlink_file` | Implemented; matrix verified | ISS-532 | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `poll_oneoff` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `proc_exit` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `proc_raise` | Implemented; matrix verified | ISS-535 | Native CPU clocks and host yield; explicit host signal policy. |
-| `random_get` | Implemented; matrix verified | ISS-536 | Native ABI/rights regressions and external P1 gate; see acceptance record. |
-| `sched_yield` | Implemented; matrix verified | ISS-535 | Native CPU clocks and host yield; explicit host signal policy. |
-| `sock_accept` | Implemented; matrix verified | ISS-534 | Host-injected stream/datagram sockets, rights and P1 flags. |
-| `sock_recv` | Implemented; matrix verified | ISS-534 | Host-injected stream/datagram sockets, rights and P1 flags. |
-| `sock_send` | Implemented; matrix verified | ISS-534 | Host-injected stream/datagram sockets, rights and P1 flags. |
-| `sock_shutdown` | Implemented; matrix verified | ISS-534 | Host-injected stream/datagram sockets, rights and P1 flags. |
+The following imports are implemented and covered by the platform matrix.
+
+| Import | Contract / evidence |
+| --- | --- |
+| `args_get` | Native ABI/rights regressions and external P1 gate. |
+| `args_sizes_get` | Native ABI/rights regressions and external P1 gate. |
+| `clock_res_get` | Native CPU clocks and host yield; explicit host signal policy. |
+| `clock_time_get` | Native CPU clocks and host yield; explicit host signal policy. |
+| `environ_get` | Native ABI/rights regressions and external P1 gate. |
+| `environ_sizes_get` | Native ABI/rights regressions and external P1 gate. |
+| `fd_advise` | Native ABI/rights regressions and external P1 gate. |
+| `fd_allocate` | Allocation, logical cursors, append and synchronization have native and external coverage. |
+| `fd_close` | Native ABI/rights regressions and external P1 gate. |
+| `fd_datasync` | Native ABI/rights regressions and external P1 gate. |
+| `fd_fdstat_get` | Native ABI/rights regressions and external P1 gate. |
+| `fd_fdstat_set_flags` | Allocation, logical cursors, append and synchronization have native and external coverage. |
+| `fd_fdstat_set_rights` | Native ABI/rights regressions and external P1 gate. |
+| `fd_filestat_get` | Native ABI/rights regressions and external P1 gate. |
+| `fd_filestat_set_size` | Native ABI/rights regressions and external P1 gate. |
+| `fd_filestat_set_times` | Native ABI/rights regressions and external P1 gate. |
+| `fd_pread` | Allocation, logical cursors, append and synchronization have native and external coverage. |
+| `fd_prestat_dir_name` | Native ABI/rights regressions and external P1 gate. |
+| `fd_prestat_get` | Native ABI/rights regressions and external P1 gate. |
+| `fd_pwrite` | Allocation, logical cursors, append and synchronization have native and external coverage. |
+| `fd_read` | Native ABI/rights regressions and external P1 gate. |
+| `fd_readdir` | Native ABI/rights regressions and external P1 gate. |
+| `fd_renumber` | Native ABI/rights regressions and external P1 gate. |
+| `fd_seek` | Native ABI/rights regressions and external P1 gate. |
+| `fd_sync` | Native ABI/rights regressions and external P1 gate. |
+| `fd_tell` | Native ABI/rights regressions and external P1 gate. |
+| `fd_write` | Native ABI/rights regressions and external P1 gate. |
+| `path_create_directory` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_filestat_get` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_filestat_set_times` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_link` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_open` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_readlink` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_remove_directory` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_rename` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_symlink` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `path_unlink_file` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
+| `poll_oneoff` | Native ABI/rights regressions and external P1 gate. |
+| `proc_exit` | Native ABI/rights regressions and external P1 gate. |
+| `proc_raise` | Native CPU clocks and host yield; explicit host signal policy. |
+| `random_get` | Native ABI/rights regressions and external P1 gate. |
+| `sched_yield` | Native CPU clocks and host yield; explicit host signal policy. |
+| `sock_accept` | Host-injected stream/datagram sockets, rights and P1 flags. |
+| `sock_recv` | Host-injected stream/datagram sockets, rights and P1 flags. |
+| `sock_send` | Host-injected stream/datagram sockets, rights and P1 flags. |
+| `sock_shutdown` | Host-injected stream/datagram sockets, rights and P1 flags. |
 
 ## Cross-cutting contract
 
@@ -72,17 +74,16 @@ filesystem combinations.
   create, exclusive and truncate combinations require independent validation.
 - `fd_fdstat_set_flags`: append, nonblock, dsync, rsync and sync must describe
   actual runtime behavior, including aliases. Positioned I/O must preserve the
-  shared file cursor and handle append semantics explicitly (ISS-533).
+  shared file cursor and handle append semantics explicitly.
 - Path lookup follows guest components through held directory capabilities.
   Intermediate links, `..`, final-link policy, trailing separators and moved
-  preopens must not revert to ambient path authority (ISS-532).
+  preopens must not revert to ambient path authority.
 - Socket receive flags include peek and wait-all; datagram truncation is an
   output flag. Shutdown covers read, write and both. Host injection must establish
-  descriptor kind, rights, ownership and blocking state (ISS-534).
+  descriptor kind, rights, ownership and blocking state.
 - CPU clock identifiers and host signal delivery must have explicit platform and
-  embedding policies. Unsupported host policy is not a silently successful call
-  (ISS-535). `fd_advise` is advisory; acceptance does not require a measurable
-  performance effect.
+  embedding policies. Unsupported host policy returns an error.
+  `fd_advise` is advisory and may have no measurable performance effect.
 
 ## Evidence and exclusions
 
@@ -156,8 +157,7 @@ scatter one message and report truncation, including with PEEK. Stream WAITALL,
 EOF, half-close and nonblocking status use the native socket backend. Stream peek
 bytes are retained in the owned descriptor so PEEK|WAITALL works on Windows too;
 readiness and renumbering preserve this queued input.
-Readiness uses the same descriptors. TCP/UDP guest tests run through both engines
-and passed the Linux, macOS, Windows Clang and Windows MSVC native gates.
+Readiness uses the same descriptors. TCP and UDP guests exercise both engines.
 
 Shared P1 `proc_exit` now unwinds guest execution via a typed host exit outcome.
 The CLI regression places `unreachable` after the exit call to detect accidental
