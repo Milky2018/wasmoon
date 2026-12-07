@@ -72,8 +72,8 @@ async fn main {
       [probes + "/windows_symlink.c"],
       false,
     )
-    @fs.mkdir("target", allow_existing=true)
-    let checkout = "target/" + @path.Path(tmp).basename().to_owned()
+    @fs.mkdir("_build", allow_existing=true)
+    let checkout = "_build/" + @path.Path(tmp).basename().to_owned()
     @fs.mkdir(checkout)
     defer @fs.remove(checkout, recursive=true)
     for dir in [root, checkout] {
@@ -118,7 +118,7 @@ async fn main {
       })
     }
     @fs.write_text(
-      "target/windows-symlinks-" + mode + ".json",
+      "_build/windows-symlinks-" + mode + ".json",
       Json(rows).stringify(indent=2),
     )
     assert_true(all_passed)

@@ -1,7 +1,7 @@
 # Dot-source from an x64 Visual Studio developer environment.
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
-$tools = Join-Path $repo "target/msvc-tools"
+$tools = Join-Path $repo "_build/msvc-tools"
 New-Item -ItemType Directory -Force $tools | Out-Null
 $env:WASMOON_MSVC_CL = (Get-Command cl.exe -ErrorAction Stop).Source
 $env:WASMOON_MSVC_LIB = (Get-Command lib.exe -ErrorAction Stop).Source

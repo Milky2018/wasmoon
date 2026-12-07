@@ -1,6 +1,4 @@
 .DS_Store
-target
-target-rosetta
 .mooncakes/
 .moonagent/
 /wasmoon

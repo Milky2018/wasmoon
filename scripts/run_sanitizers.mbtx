@@ -43,7 +43,7 @@ async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
       }
     },
     exclude=path => {
-      ["_build", "target", ".mooncakes", ".git"]
+      ["_build", ".mooncakes", ".git"]
       .iter()
       .any(s => path.has_suffix("/" + s))
     },
@@ -53,7 +53,7 @@ async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
 ///|
 async fn main {
   let repo = @fs.realpath(".")
-  let out = repo + "/target/sanitizers"
+  let out = repo + "/_build/sanitizers"
   let pkg = out + "/package"
   let build = out + "/build"
   let sources = out + "/sources"

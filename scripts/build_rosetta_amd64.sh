@@ -9,16 +9,12 @@ set -eu
 # - However, `moon` supports `MOON_HOME` and `MOON_CC` overrides.
 # - By cloning MOON_HOME and providing a universal `libmoonbitrun.o` that
 #   includes an x86_64 slice, we can cross-link x86_64 executables using clang.
-#
-# Output (x86_64):
-# - target-rosetta/native/release/build/cmd/wasmoon/wasmoon.exe
-# - target-rosetta/native/release/build/cmd/wasmoon-tools/wasmoon-tools.exe
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 SOURCE_MOON_HOME="${SOURCE_MOON_HOME:-$HOME/.moon}"
 ROSETTA_MOON_HOME="${ROSETTA_MOON_HOME:-$HOME/.moon-rosetta}"
-TARGET_DIR="${TARGET_DIR:-$ROOT_DIR/target-rosetta}"
+TARGET_DIR="${TARGET_DIR:-$ROOT_DIR/_build/rosetta}"
 
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -57,7 +53,3 @@ MOON_HOME="$ROSETTA_MOON_HOME" \
   MOON_CC="$ROSETTA_MOON_HOME/bin/clang-x86_64" \
   MOON_AR=/usr/bin/ar \
   moon build --target native --release --target-dir "$TARGET_DIR"
-
-echo "Built x86_64 executables:"
-echo "  $TARGET_DIR/native/release/build/cmd/wasmoon/wasmoon.exe"
-echo "  $TARGET_DIR/native/release/build/cmd/wasmoon-tools/wasmoon-tools.exe"

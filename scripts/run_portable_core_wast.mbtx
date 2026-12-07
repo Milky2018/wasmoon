@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
   "moonbitlang/core/path",
   "moonbitlang/core/string",
   "moonbitlang/x@0.5.9/crypto",
@@ -33,7 +34,7 @@ async fn main {
     options=[
       OptionArg("target", long="target", default_values=["both"]),
       OptionArg("output", long="output", default_values=[
-        "target/portable-core-wast.json",
+        "_build/portable-core-wast.json",
       ]),
       OptionArg("timeout", long="timeout", default_values=["60"]),
     ],
@@ -70,22 +71,23 @@ async fn main {
   }
   let mut all_passed = true
   for target in targets {
-    let build = "target/portable-interpreter"
-    ignore(
-      @process.run(
-        "moon",
-        [
-          "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
-          target, "--target-dir", build, "--warn-list", "+73", "--deny-warn",
-        ],
-        accepted_exit_code=code => code == 0,
-      ),
-    )
-    let artifact = build +
-      "/" +
-      target +
-      "/release/build/Milky2018/wasmoon_runtime/cmd/core-wast/core-wast" +
-      (if target == "wasm" { ".wasm" } else { ".exe" })
+    let output_json = text("moon", [
+      "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
+      target, "--output-json", "--warn-list", "+73", "--deny-warn",
+    ])
+    let artifact = for line in output_json.split("\n") {
+      if @json.parse(line)
+        is {
+          "$message_type": "artifact",
+          "package": "Milky2018/wasmoon_runtime/cmd/core-wast",
+          "path": String(path),
+          ..
+        } {
+        break path
+      }
+    } nobreak {
+      fail("missing core-wast executable for " + target)
+    }
     let entries = []
     let mut accepted = 0
     let totals : Map[String, Int32] = {

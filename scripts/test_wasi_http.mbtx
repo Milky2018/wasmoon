@@ -477,10 +477,10 @@ async fn main {
       },
     ]),
     OptionArg("fixtures", long="fixtures", default_values=[
-      "target/http-fixtures",
+      "_build/http-fixtures",
     ]),
     OptionArg("output", long="output", default_values=[
-      "target/http-results",
+      "_build/http-results",
     ]),
   ]).parse()
   let fixtures = args.values["fixtures"][0]

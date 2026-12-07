@@ -20,7 +20,7 @@ async fn main {
       },
     ]),
     OptionArg("output", long="output", default_values=[
-      "target/windows-readiness.json",
+      "_build/windows-readiness.json",
     ]),
   ]).parse()
   let binary = @fs.realpath(args.values["wasmoon"][0])
