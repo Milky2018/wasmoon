@@ -1674,7 +1674,13 @@ fn compile_validated_module_to_jit(
     )
   }
   // Compile each function
-  for i, _ in mod_.codes {
+  let order = native_compiler.countdown_compile_order(
+    mod_,
+    enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
+    local_compile_mask=compile_mask,
+  )
+  for pos in 0..<mod_.codes.length() {
+    let i = if order is Some(indices) { indices[pos] } else { pos }
     let should_compile = match compile_mask {
       Some(mask) => mask[i]
       None => true
@@ -1893,6 +1899,11 @@ fn compile_validated_module_to_jit(
         "JIT: Compiled \{compiled_count}/\{total_compile_funcs} functions",
       )
     }
+  }
+  if order is Some(_) {
+    functions.sort_by((a, b) => {
+      a.identity.function_index.compare(b.identity.function_index)
+    })
   }
   if module_tick is Some(tick) {
     @perf.set_module_compile_us(@perf.elapsed_us(tick))

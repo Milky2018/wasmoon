@@ -55,6 +55,7 @@ fn NativeBackend::compile(
   context : @vcode.LoweringContext,
   lower : (@native_lowering.TargetSink) -> Unit raise JitPipelineError,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
+  countdown_calls? : @aarch64_target.CountdownCalls,
   save_argument_pair_for? : @native.ExternalSymbol,
   verify~ : () -> Bool = fn() { true },
   on_diagnostics~ : ((String, String) -> Unit)? = None,
@@ -102,6 +103,7 @@ fn NativeBackend::compile(
       }
       compilation.compile_selected(
         selected,
+        countdown_calls?,
         on_event~,
         verify_allocation=verify(),
         on_diagnostics~,

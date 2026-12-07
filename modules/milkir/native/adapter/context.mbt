@@ -306,6 +306,18 @@ pub fn InstructionContext::branch(
 }
 
 ///|
+/// Branch on a bound countdown with no live edge arguments.
+pub fn InstructionContext::branch_bound_counter(
+  self : InstructionContext,
+  context : @lowering.Value,
+  offset : Int32,
+  due : @lowering.Block,
+  done : @lowering.Block,
+) -> Unit {
+  self.builder.branch_bound_counter(context, offset, due, done)
+}
+
+///|
 /// Select an integer comparison directly as a control-flow condition.
 pub fn InstructionContext::branch_int_compare_immediate(
   self : InstructionContext,
