@@ -9,12 +9,10 @@ are not standalone WAST trials, matching upstream test discovery.
 
 ## Running
 
-From the repository root, using Python 3.11+ and a freshly built Wasmoon:
+The component lane uses the [wasm-tools 1.254.0 release binary](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.254.0) on PATH. Run from the repository root.
 
 ```sh
 ./install.sh
-# Required when running the component lane:
-cargo install wasm-tools --version 1.254.0 --locked
 moonx scripts/run_wasmtime_misc.mbtx --check
 moonx scripts/run_wasmtime_misc.mbtx --list
 moonx scripts/run_wasmtime_misc.mbtx

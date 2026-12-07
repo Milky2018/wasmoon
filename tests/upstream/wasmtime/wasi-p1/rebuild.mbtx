@@ -1,0 +1,130 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/x@0.5.9/crypto",
+}
+----
+
+///|
+async fn main {
+  let args = @argparse.Command("rebuild", options=[
+    @argparse.OptionArg("output", long="output", required=true),
+  ]).parse()
+  let out = args.values["output"][0]
+  let corpus = @fs.realpath("tests/upstream/wasmtime/wasi-p1")
+  let tmp = @fs.tmpdir(prefix="wasmoon-p1-rebuild-")
+  defer @fs.remove(tmp, recursive=true)
+  let inputs : Map[String, String] = Map([])
+  for
+    name in [
+      "SNAPSHOT.json", "Cargo.toml", "Cargo.lock", "lib.rs", "explicit-rights.patch",
+      "implemented-capabilities.patch",
+    ] {
+    let bytes = @fs.read_binary(corpus + "/" + name)
+    inputs[name] = @crypto.bytes_to_hex_string(@crypto.sha256(bytes))
+    @fs.write_binary(tmp + "/" + name, bytes)
+  }
+  @fs.walk(corpus + "/upstream", (dir, names) => {
+    let dest = tmp + dir[corpus.length():].to_owned()
+    @fs.mkdir(dest, recursive=true, allow_existing=true)
+    for name in names {
+      if @fs.kind(dir + "/" + name) is Regular {
+        @fs.write_binary(dest + "/" + name, @fs.read_binary(dir + "/" + name))
+      }
+    }
+  })
+  let compiler = @process.run(
+      "rustc",
+      ["+1.97.0", "--version"],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    .stdout_text()
+    .trim()
+    .to_owned()
+  let profiles : Map[String, Map[String, String]] = Map([])
+  let src = tmp + "/upstream/crates/test-programs/src/bin"
+  let targets = @process.run(
+    "cargo",
+    ["+1.97.0", "metadata", "--no-deps", "--format-version", "1"],
+    cwd=tmp,
+    stdout=Collect,
+    accepted_exit_code=code => code == 0,
+  )
+  guard @json.parse(targets.stdout_text())
+    is { "packages": [{ "targets": Array(entries), .. }], .. } else {
+    fail("missing guest targets")
+  }
+  let guests = []
+  for target in entries {
+    if target
+      is { "kind": ["bin"], "name": String(name), "src_path": String(path), .. } {
+      guard name.has_prefix("p1_") &&
+        @fs.realpath(path) == @fs.realpath(src + "/" + name + ".rs") else {
+        fail("unexpected guest target: " + path)
+      }
+      guests.push(name)
+    }
+  }
+  guests.sort_by(String::lexical_compare)
+  let cargo_home = match @env.get_env_var("CARGO_HOME") {
+    Some(path) => @fs.realpath(path)
+    None => @fs.realpath(@env.get_env_var("HOME").unwrap() + "/.cargo")
+  }
+  let staged = out + ".tmp"
+  @fs.mkdir(staged)
+  let mut published = false
+  defer (if !published { @fs.remove(staged, recursive=true) })
+  for
+    (profile, patch) in [
+      ("upstream", None),
+      ("explicit-rights", Some("explicit-rights.patch")),
+      ("capabilities", Some("implemented-capabilities.patch")),
+    ] {
+    if patch is Some(file) {
+      ignore(
+        @process.run("git", ["apply", file], cwd=tmp, accepted_exit_code=code => {
+          code == 0
+        }),
+      )
+    }
+    ignore(
+      @process.run(
+        "cargo",
+        [
+          "+1.97.0", "build", "--locked", "--release", "--target", "wasm32-wasip1",
+        ],
+        cwd=tmp,
+        extra_env={
+          "CARGO_TARGET_DIR": tmp + "/target",
+          "CARGO_PROFILE_RELEASE_DEBUG": "0",
+          "CARGO_PROFILE_RELEASE_STRIP": "debuginfo",
+          "CARGO_ENCODED_RUSTFLAGS": "--remap-path-prefix=\{tmp}=/guest\u001f--remap-path-prefix=\{cargo_home}=/cargo",
+        },
+        accepted_exit_code=code => code == 0,
+      ),
+    )
+    let hashes : Map[String, String] = Map([])
+    for name in guests {
+      let wasm = @fs.read_binary(
+        tmp + "/target/wasm32-wasip1/release/" + name + ".wasm",
+      )
+      let digest = @crypto.bytes_to_hex_string(@crypto.sha256(wasm))
+      hashes[name] = digest
+      @fs.write_binary(staged + "/" + digest + ".wasm", wasm)
+    }
+    profiles[profile] = hashes
+  }
+  let manifest : Json = {
+    "rustc": compiler,
+    "inputs": inputs,
+    "profiles": profiles,
+  }
+  @fs.write_text(staged + "/manifest.json", manifest.stringify(indent=2) + "\n")
+  @fs.rename(staged, out, replace=false)
+  published = true
+}

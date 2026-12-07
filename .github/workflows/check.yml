@@ -24,7 +24,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  COMPONENT_WASM_TOOLS_VERSION: "1.254.0"
   # The installer names the latest stable channel "latest".
   MOONBIT_TOOLCHAIN_VERSION: "latest"
 
@@ -88,8 +87,8 @@ jobs:
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh \
             | bash -s "$MOONBIT_TOOLCHAIN_VERSION"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-          cargo install wasm-tools \
-            --version "$COMPONENT_WASM_TOOLS_VERSION" --locked
+
+      - uses: ./.github/actions/install-wasm-tools
 
       - name: report toolchain
         run: |
@@ -180,13 +179,12 @@ jobs:
 
       - name: run upstream WASIp1 polling regressions
         run: |
-          rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
-          RUSTUP_TOOLCHAIN=1.97.0 moonx scripts/run_wasmtime_p1.mbtx \
+          moonx scripts/run_wasmtime_p1.mbtx \
             --filter p1_poll_oneoff_stdio --output target/wasmtime-p1-smoke
 
       - name: run WASIp1 rights and implemented-capability regressions
         run: |
-          RUSTUP_TOOLCHAIN=1.97.0 moonx scripts/run_wasmtime_p1.mbtx \
+          moonx scripts/run_wasmtime_p1.mbtx \
             --profile capabilities --output target/wasmtime-p1-rights
 
       - name: upload WASIp1 results
@@ -294,17 +292,8 @@ jobs:
           moonx scripts/msvc/generate_guest_bridges.mbtx --check --test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           moon update
-      - name: install Windows wasm-tools
-        shell: pwsh
-        run: |
-          $version = $env:COMPONENT_WASM_TOOLS_VERSION
-          $archive = "wasm-tools-$version-x86_64-windows.zip"
-          New-Item -ItemType Directory -Force target/windows-tools | Out-Null
-          Invoke-WebRequest "https://github.com/bytecodealliance/wasm-tools/releases/download/v$version/$archive" -OutFile "target/$archive"
-          Expand-Archive "target/$archive" target/windows-tools
-          $tools = @(Get-ChildItem target/windows-tools -Recurse -Filter wasm-tools.exe)
-          if ($tools.Count -ne 1) { throw "Expected exactly one pinned wasm-tools binary" }
-          $tools[0].DirectoryName >> $env:GITHUB_PATH
+      - uses: ./.github/actions/install-wasm-tools
+
       - name: compile Windows C with strict warnings
         run: moonx scripts/check_native_c.mbtx
 
@@ -405,11 +394,7 @@ jobs:
           exit $LASTEXITCODE
       - name: run Windows WASIp1 suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        env:
-          RUSTUP_TOOLCHAIN: "1.97.0"
         run: |
-          rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           moonx scripts/run_wasmtime_p1.mbtx --filter p1_poll_oneoff_stdio --output target/windows-p1-smoke
           $smoke = $LASTEXITCODE
           moonx scripts/run_wasmtime_p1.mbtx --profile capabilities --output target/windows-p1-rights

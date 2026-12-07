@@ -33,11 +33,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchains
+      - name: Install MoonBit
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s latest
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-          rustup toolchain install 1.97.0 --profile minimal --target wasm32-wasip1
       - name: Build Wasmoon
         run: ./install.sh
       - name: Check the runner
@@ -50,7 +49,6 @@ jobs:
             modules/wasmoon/testsuite/wasi_pwrite_wbtest.mbt
       - name: Run upstream P1 programs
         env:
-          RUSTUP_TOOLCHAIN: '1.97.0'
           P1_FILTER: ${{ inputs.filter }}
           P1_MODE: ${{ inputs.mode }}
           P1_PROFILE: ${{ inputs.profile }}

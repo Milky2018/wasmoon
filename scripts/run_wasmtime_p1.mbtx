@@ -28,7 +28,15 @@ async fn hash(path : String) -> String {
 }
 
 ///|
-async fn inventory() -> (String, Array[String]) {
+#derive(FromJson)
+struct Prebuilt {
+  rustc : String
+  inputs : Map[String, String]
+  profiles : Map[String, Map[String, String]]
+}
+
+///|
+async fn inventory() -> (String, Array[String], Prebuilt) {
   ignore(
     @process.run(
       "moonx",
@@ -41,110 +49,57 @@ async fn inventory() -> (String, Array[String]) {
     is { "files": Array(files), "commit": String(rev), .. } else {
     fail("invalid P1 snapshot")
   }
-  let root = @fs.realpath(corpus).replace_all(old="\\", new="/")
   let names = []
-  let expected = Set([])
   for f in files {
     if f is { "path": String(path), .. } &&
       path.strip_prefix("crates/test-programs/src/bin/") is Some(file) &&
       file.has_prefix("p1_") &&
       file.strip_suffix(".rs") is Some(name) {
-      expected.insert(root + "/upstream/" + path)
       names.push(name.to_owned())
     }
   }
-  let manifest = @process.run(
-    "cargo",
-    [
-      "metadata",
-      "--no-deps",
-      "--format-version",
-      "1",
-      "--manifest-path",
-      corpus + "/Cargo.toml",
-    ],
-    stdout=Collect,
-    accepted_exit_code=code => code == 0,
+  let root = corpus + "/prebuilt"
+  let manifest : Prebuilt = @json.from_json(
+    @json.parse(@fs.read_text(root + "/manifest.json")),
   )
-  guard @json.parse(manifest.stdout_text())
-    is { "packages": [{ "targets": Array(targets), .. }], .. } else {
-    fail("invalid Cargo metadata")
-  }
-  let actual = Set([])
-  for t in targets {
-    if t
-      is { "kind": ["bin"], "name": String(name), "src_path": String(path), .. } {
-      let normalized = path.replace_all(old="\\", new="/")
-      guard expected.contains(normalized) &&
-        normalized.has_suffix("/" + name + ".rs") &&
-        !actual.contains(normalized) else {
-        fail("unexpected P1 target: " + path)
-      }
-      actual.insert(normalized)
+  for
+    file in [
+      "SNAPSHOT.json", "Cargo.toml", "Cargo.lock", "lib.rs", "explicit-rights.patch",
+      "implemented-capabilities.patch",
+    ] {
+    guard manifest.inputs.get(file) == Some(hash(corpus + "/" + file)) else {
+      fail("prebuilt P1 guests are stale: " + file)
     }
   }
-  guard actual.length() == expected.length() &&
-    names.contains("p1_cli_hostcall_fuel") &&
-    readonly_guests.iter().all(s => names.contains(s)) else {
-    fail("incomplete P1 inventory")
+  let objects = Set([])
+  for profile in ["upstream", "explicit-rights", "capabilities"] {
+    guard manifest.profiles.get(profile) is Some(guests) &&
+      guests.length() == names.length() else {
+      fail("incomplete P1 profile: " + profile)
+    }
+    for name in names {
+      guard guests.get(name) is Some(digest) else {
+        fail("missing " + profile + "/" + name)
+      }
+      objects.insert(digest)
+    }
   }
+  for file in @fs.readdir(root) {
+    if file == "manifest.json" {
+      continue
+    }
+    guard file.strip_suffix(".wasm") is Some(stem) &&
+      objects.contains(stem.to_owned()) else {
+      fail("unexpected prebuilt P1 file: " + file)
+    }
+    guard hash(root + "/" + file) == stem.to_owned() else {
+      fail("prebuilt P1 hash mismatch: " + file)
+    }
+    objects.remove(stem.to_owned())
+  }
+  guard objects.is_empty() else { fail("missing prebuilt P1 binaries") }
   names.sort_by(String::lexical_compare)
-  (rev, names)
-}
-
-///|
-async fn prepare(profile : String, tmp : String) -> (String, Array[String]) {
-  let source = if profile == "upstream" {
-    @fs.realpath(corpus)
-  } else {
-    @fs.walk(
-      corpus,
-      (dir, names) => {
-        let dest = tmp + dir[corpus.length():].to_owned()
-        @fs.mkdir(dest, recursive=true, allow_existing=true)
-        for name in names {
-          if @fs.kind(dir + "/" + name) is Regular {
-            @fs.write_binary(
-              dest + "/" + name,
-              @fs.read_binary(dir + "/" + name),
-            )
-          }
-        }
-      },
-      exclude=dir => dir.has_suffix("/target"),
-    )
-    for patch in ["explicit-rights", "implemented-capabilities"] {
-      ignore(
-        @process.run(
-          "git",
-          ["apply", @fs.realpath(corpus + "/" + patch + ".patch")],
-          cwd=tmp,
-          accepted_exit_code=code => code == 0,
-        ),
-      )
-      if profile == "explicit-rights" {
-        break
-      }
-    }
-    tmp
-  }
-  let build = @fs.realpath(".") +
-    "/target/wasmtime-p1" +
-    (if profile == "upstream" { "" } else { "-" + profile }) +
-    "-build"
-  let args = [
-    "build",
-    "--locked",
-    "--manifest-path",
-    source + "/Cargo.toml",
-    "--target",
-    "wasm32-wasip1",
-    "--release",
-    "--target-dir",
-    build,
-  ]
-  ignore(@process.run("cargo", args, accepted_exit_code=code => code == 0))
-  (build + "/wasm32-wasip1/release", ["cargo", ..args])
+  (rev, names, manifest)
 }
 
 ///|
@@ -364,7 +319,7 @@ async fn main {
       ]),
     ],
   ).parse()
-  let (rev, all) = inventory()
+  let (rev, all, manifest) = inventory()
   if args.flags.get("check") == Some(true) {
     println("Verified \{all.length()} P1 programs at \{rev}")
     return
@@ -429,11 +384,9 @@ async fn main {
     }
     _ => @fs.tmpdir(prefix="wasmoon-p1-results-")
   }
-  let tmp = @fs.tmpdir(prefix="wasmoon-p1-source-")
-  defer @fs.remove(tmp, recursive=true)
   let seconds = @string.parse_double(args.values["timeout"][0])
   guard seconds > 0 else { fail("timeout must be positive") }
-  let (build, cmd) = prepare(profile, tmp)
+  let guests = manifest.profiles[profile]
   let report : Map[String, Json] = {
     "profile": Json(profile),
     "upstream_commit": Json(rev),
@@ -448,16 +401,9 @@ async fn main {
       .trim()
       .to_owned(),
     ),
-    "rustc": Json(
-      @process.run("rustc", ["--version", "--verbose"], stdout=Collect, accepted_exit_code=code => {
-        code == 0
-      })
-      .stdout_text()
-      .trim()
-      .to_owned(),
-    ),
-    "cargo_lock_sha256": Json(hash(corpus + "/Cargo.lock")),
-    "build_command": Json(cmd),
+    "rustc": Json(manifest.rustc),
+    "cargo_lock_sha256": Json(manifest.inputs["Cargo.lock"]),
+    "prebuilt_manifest_sha256": Json(hash(corpus + "/prebuilt/manifest.json")),
     "guest_environment": Json(guest_env()),
     "filter": Json(filter),
     "timeout": Json(seconds),
@@ -483,7 +429,7 @@ async fn main {
           name,
           m,
           binary,
-          build + "/" + name + ".wasm",
+          @fs.realpath(corpus + "/prebuilt/" + guests[name] + ".wasm"),
           output,
           (seconds * 1000).to_int(),
           pending,
