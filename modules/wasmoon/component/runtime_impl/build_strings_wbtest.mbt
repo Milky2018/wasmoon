@@ -14,12 +14,18 @@ test "canonical UTF-8 decoding distinguishes malformed and incomplete input" {
       utf8_decode_error([b'\xFF']),
       utf8_decode_error([b'\xC3']),
       utf8_decode_error([b'\xC3', b'\xB6']),
+      utf8_decode_error([b'a', b'\xE2', b'\x82']),
+      utf8_decode_error([b'\xF0', b'\x9F', b'\x98']),
+      utf8_decode_error([b'\xFF', b'\xC3']),
     ],
     content=(
       #|[
       #|  Some(CanonCallError("invalid utf-8")),
       #|  Some(CanonCallError("incomplete utf-8 byte sequence")),
       #|  None,
+      #|  Some(CanonCallError("incomplete utf-8 byte sequence")),
+      #|  Some(CanonCallError("incomplete utf-8 byte sequence")),
+      #|  Some(CanonCallError("invalid utf-8")),
       #|]
     ),
   )

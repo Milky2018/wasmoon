@@ -13,7 +13,7 @@ component for the native sanitizer tests. From an x64 developer PowerShell:
 ```powershell
 . ./scripts/msvc/setup.ps1
 moon update
-moon build --target native --release --jobs 2 --target-dir target/windows-build
+moon build --target native --release --jobs 2
 ```
 
 The setup script builds a compiler driver because Moon passes all native stubs,
@@ -32,16 +32,16 @@ The Windows CI matrix runs both compiler configurations independently and
 retains separate evidence artifacts.
 
 For the Clang configuration, use the commands below. After an MSVC build, skip
-the `MOON_CC` assignment and use the same executable-copy and test commands.
+the `MOON_CC` assignment and use the same install and test commands.
 
 Use PowerShell in the x64 developer environment, with `moon`, `clang`, and `wasm-tools` 1.254.0 on `PATH`:
 
 ```powershell
 $env:MOON_CC = "clang"
 moon update
-moon build --target native --release --jobs 2 --target-dir target/windows-build
-Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon/wasmoon.exe wasmoon.exe
-Copy-Item target/windows-build/native/release/build/Milky2018/wasmoon/cmd/wasmoon-tools/wasmoon-tools.exe wasmoon-tools.exe
+moon build --target native --release --jobs 2
+moon install ./modules/wasmoon/cmd/wasmoon --bin .
+moon install ./modules/wasmoon/cmd/wasmoon-tools --bin .
 moonx scripts/check_host_io.mbtx
 moonx scripts/run_windows_readiness.mbtx
 moonx scripts/run_all_wast.mbtx --rec --dump-failures

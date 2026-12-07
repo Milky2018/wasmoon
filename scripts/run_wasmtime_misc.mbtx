@@ -172,7 +172,7 @@ async fn run_case(
   c : Case,
   binary : String,
   tool : String,
-  output : String,
+  output : String?,
   mode : String,
   high : Bool,
   timeout : Int32,
@@ -191,7 +191,29 @@ async fn run_case(
       None => Json::null()
     },
   }
-  fn done(status : String, detail : String) -> (String, Json) {
+  let dir = @fs.tmpdir(prefix="wasmoon-misc-case-")
+  defer @fs.remove(dir, recursive=true)
+  async fn done(status : String, detail : String) -> (String, Json) {
+    if ["fail", "timeout", "harness_error"].contains(status) {
+      println("\{mode} \{c.name}: " + detail)
+      if output is Some(root) {
+        let base = mode + "/" + c.name
+        let dest = root + "/" + base
+        @fs.mkdir(dest, recursive=true, allow_existing=true)
+        for stream in ["stdout", "stderr"] {
+          let file = stream + ".txt"
+          if @fs.exists(dir + "/" + file) {
+            @fs.write_binary(
+              dest + "/" + file,
+              @fs.read_binary(dir + "/" + file),
+            )
+            record[stream] = Json(base + "/" + file)
+          }
+        }
+      } else if @fs.exists(dir + "/stderr.txt") {
+        println(@fs.read_text(dir + "/stderr.txt"))
+      }
+    }
     record["status"] = Json(status)
     record["detail"] = Json(detail)
     (status, Json::object(record))
@@ -202,8 +224,6 @@ async fn run_case(
   if c.config.get("hogs_memory") == Some(true) && !high {
     return done("deferred", "Upstream marks this test hogs_memory")
   }
-  let dir = output + "/" + mode + "/" + c.name
-  @fs.mkdir(dir, recursive=true)
   let cmd = if c.component {
     let args = [
       "moonx",
@@ -238,8 +258,6 @@ async fn run_case(
   let out = dir + "/stdout.txt"
   let err = dir + "/stderr.txt"
   record["command"] = Json(cmd)
-  record["stdout"] = Json(out)
-  record["stderr"] = Json(err)
   let start = @async.now()
   let result = @async.with_timeout_opt(timeout, () => {
     @process.run(
@@ -248,6 +266,7 @@ async fn run_case(
       stdout=ToFile(out),
       stderr=ToFile(err),
       extra_env={
+        "WASMOON_JIT_CACHE_DIR": dir + "/jit-cache",
         "WASMOON_WAST_JIT_TRACE": "1",
         "WASMOON_WAST_REGISTER_NAMED_MODULES": "1",
       },
@@ -314,9 +333,7 @@ async fn run_case(
 async fn main {
   let args = @argparse.Command(
     "run_wasmtime_misc",
-    flags=["check", "list", "include-high-memory"].map(k => {
-      FlagArg(k, long=k)
-    }),
+    flags=["check", "list", "include-high-memory"].map(k => FlagArg(k, long=k)),
     options=[
       OptionArg("mode", long="mode", default_values=["both"]),
       OptionArg("lane", long="lane", default_values=["all"]),
@@ -328,9 +345,7 @@ async fn main {
           "./wasmoon"
         },
       ]),
-      OptionArg("wasm-tools", long="wasm-tools", default_values=[
-        "wasm-tools",
-      ]),
+      OptionArg("wasm-tools", long="wasm-tools", default_values=["wasm-tools"]),
       OptionArg("wasmoon-tools", long="wasmoon-tools"),
       OptionArg("timeout", long="timeout", default_values=["30"]),
       OptionArg("output", long="output"),
@@ -382,9 +397,9 @@ async fn main {
       guard @fs.readdir(dir, include_hidden=true).is_empty() else {
         fail("output must be empty")
       }
-      @fs.realpath(dir)
+      Some(@fs.realpath(dir))
     }
-    _ => @fs.tmpdir(prefix="wasmoon-wasmtime-misc-")
+    _ => None
   }
   let binary = @fs.realpath(args.values["wasmoon"][0])
   let tool = args.values["wasm-tools"][0]
@@ -446,7 +461,9 @@ async fn main {
     "timeout": Json(seconds),
     "include_high_memory": Json(high),
   }
-  println("Results: " + output)
+  if output is Some(dir) {
+    println("Results: " + dir)
+  }
   for c in cases {
     for mode in modes {
       let (status, result) = run_case(
@@ -462,10 +479,12 @@ async fn main {
       counts[status] = counts[status] + 1
       report["counts"] = Json(counts)
       report["results"] = Json(results)
-      @fs.write_text(
-        output + "/summary.json",
-        Json::object(report).stringify(indent=2) + "\n",
-      )
+      if output is Some(dir) {
+        @fs.write_text(
+          dir + "/summary.json",
+          Json::object(report).stringify(indent=2) + "\n",
+        )
+      }
       println("\{mode} \{status} \{c.name}")
     }
   }

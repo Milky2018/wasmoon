@@ -5,11 +5,10 @@ Command-line interface for the wasmoon WebAssembly runtime.
 ## Installation
 
 ```bash
-moon build
 ./install.sh
 ```
 
-This builds the project and installs the `wasmoon` binary.
+This installs `./wasmoon` and `./wasmoon-tools` in the repository root.
 
 ## Commands
 

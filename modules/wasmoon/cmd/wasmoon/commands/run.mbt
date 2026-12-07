@@ -1910,7 +1910,7 @@ fn compile_validated_module_to_jit(
     let report = @perf.export_json()
     let output_path = match @env.get_env_var("WASMOON_PERF_METRICS_FILE") {
       Some(path) => path
-      None => "target/wasmoon-perf-metrics.json"
+      None => "wasmoon-perf-metrics.json"
     }
     @fs.write_string_to_file(output_path, report) catch {
       IOError(message) =>

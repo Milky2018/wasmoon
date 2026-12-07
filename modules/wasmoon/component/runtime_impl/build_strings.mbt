@@ -92,24 +92,18 @@ fn BuildState::BuildState(
 ///|
 fn decode_utf8_runtime(bytes : Bytes) -> String raise ComponentRuntimeError {
   @utf8.decode(bytes, ignore_bom=false) catch {
-    Malformed(rest) => {
-      let first = rest[0].to_int()
-      let width = if first >= 0xC0 && first < 0xE0 {
-        2
-      } else if first >= 0xE0 && first < 0xF0 {
-        3
-      } else if first >= 0xF0 && first < 0xF8 {
-        4
-      } else {
-        1
+    _ => {
+      // Only a short final sequence following a valid prefix is incomplete.
+      let prefix = match bytes {
+        [.. prefix, 0xF0..<=0xF7, _, _]
+        | [.. prefix, 0xE0..<=0xF7, _]
+        | [.. prefix, 0xC0..<=0xF7] => prefix
+        _ => raise CanonCallError("invalid utf-8")
       }
-      raise CanonCallError(
-        if rest.length() < width {
-          "incomplete utf-8 byte sequence"
-        } else {
-          "invalid utf-8"
-        },
-      )
+      ignore(@utf8.decode(prefix)) catch {
+        _ => raise CanonCallError("invalid utf-8")
+      }
+      raise CanonCallError("incomplete utf-8 byte sequence")
     }
   }
 }

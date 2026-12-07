@@ -51,7 +51,7 @@ output bytes. The reference CLI runs the hostcall-fuel guest with a 1,000-unit
 budget. Wasmoon reports it as inapplicable because the limit is specific to
 Wasmtime.
 
-Use `--output DIR` for per-case stdout, stderr and a JSON report with the
+Use `--output DIR` for failed cases’ stdout and stderr and a JSON report with the
 selected profile, engine and guest hashes, outcomes and exit codes.
 Compatibility failures remain visible in the report and fail the command.
 

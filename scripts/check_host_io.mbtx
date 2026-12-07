@@ -11,9 +11,11 @@ import {
 
 ///|
 async fn main {
-  let options = @argparse.Command("check_host_io", flags=[
-    FlagArg("symlinks", long="symlinks"),
-  ]).parse()
+  let options = @argparse.Command(
+    "check_host_io",
+    options=[OptionArg("output", long="output")],
+    flags=[FlagArg("symlinks", long="symlinks")],
+  ).parse()
   let tmp = @fs.tmpdir(prefix="wasmoon-host-io-")
   defer @fs.remove(tmp, recursive=true)
   let host = @fs.realpath("modules/wasmoon_runtime/native/host_io")
@@ -72,8 +74,7 @@ async fn main {
       [probes + "/windows_symlink.c"],
       false,
     )
-    @fs.mkdir("target", allow_existing=true)
-    let checkout = "target/" + @path.Path(tmp).basename().to_owned()
+    let checkout = @path.Path(tmp).basename().to_owned()
     @fs.mkdir(checkout)
     defer @fs.remove(checkout, recursive=true)
     for dir in [root, checkout] {
@@ -117,10 +118,10 @@ async fn main {
         "returncode": result.exit_code,
       })
     }
-    @fs.write_text(
-      "target/windows-symlinks-" + mode + ".json",
-      Json(rows).stringify(indent=2),
-    )
+    println(Json(rows).stringify())
+    if options.values.get("output") is Some([file]) {
+      @fs.write_text(file, Json(rows).stringify(indent=2))
+    }
     assert_true(all_passed)
     return
   }
