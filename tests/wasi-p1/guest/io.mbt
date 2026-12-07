@@ -18,18 +18,14 @@ pub fn transfer(
       (address(table) + cursor).reinterpret_as_uint(),
     )
     table.unsafe_write_uint32_le(i * 8 + 4, b.length().reinterpret_as_uint())
-    for j = 0; j < b.length(); j = j + 1 {
-      table[cursor + j] = b[j]
-    }
+    b.blit_to(table, dst_offset=cursor, len=b.length())
     cursor += b.length()
   }
   let r = transfer_iovecs(fd, table, buffers.length(), write~, offset?, flags~)
   if !write {
     cursor = header
     for b in buffers {
-      for j = 0; j < b.length(); j = j + 1 {
-        b[j] = table[cursor + j]
-      }
+      table.blit_to(b, src_offset=cursor, len=b.length())
       cursor += b.length()
     }
   }

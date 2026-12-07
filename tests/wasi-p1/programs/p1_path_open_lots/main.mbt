@@ -1,13 +1,14 @@
 ///|
 fn main {
   let d = @p1.scratch()
+  let seek = @p1.additional_rights(@p1.RIGHTS_FD_SEEK)
   for flags in [0, @p1.FDFLAGS_NONBLOCK] {
     @p1.create_file(d, "file")
     for writing in [false, true] {
       for positioned in [false, true] {
         for _ in 0..<2000 {
           let rights = @p1.RIGHTS_FD_READ |
-            @p1.additional_rights(@p1.RIGHTS_FD_SEEK) |
+            seek |
             (if writing { @p1.RIGHTS_FD_WRITE } else { 0L })
           let fd = @p1.open_file(d, "file", rights, flags~)
           let b = @p1.buffer(100)
