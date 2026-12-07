@@ -341,6 +341,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   self : NativeCompiler,
   function : @milkir.Function,
   validation_context : @wasm_milkir.WasmValidationContext,
+  save_poll_arguments~ : Bool = false,
   function_index~ : Int32,
   signature~ : @native.Signature,
 ) -> @artifact.FunctionCode raise JitPipelineError {
@@ -351,6 +352,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
     function,
     validation_context,
     function_index~,
+    save_poll_arguments~,
     record_metrics=@perf.enabled(),
   )
   let packaging_tick = detail_metrics_tick(@perf.enabled())

@@ -84,7 +84,7 @@ fn CompilationSession::compile_selected_function(
     let selected_text = function.summary()
     observe(selected_text, selected_text + allocation.summary())
   }
-  (object, frame.frame_size())
+  (object, frame.frame_size() + frame.transient_call_size)
 }
 
 ///|

@@ -12,6 +12,7 @@ fn lower_direct_operation(
   roots : Array[@vcode.Value],
   source_location : @native.SourceLocation?,
   stack_map : @native.StackMapMetadata?,
+  save_argument_pair_for : @native.ExternalSymbol?,
   stack_object : (@native.StackObject) -> AArch64StackObject,
 ) -> Array[@vcode.Value] raise AArch64LowerError {
   let site = @vcode.DirectOperationSource(
@@ -222,6 +223,7 @@ fn lower_direct_operation(
       operands,
       result_types,
       site.metadata(),
+      save_argument_pair_for~,
     )
   }
 
@@ -741,6 +743,7 @@ fn lower_direct_operation(
 
 ///|
 struct DirectLoweringSession {
+  save_argument_pair_for : @native.ExternalSymbol?
   state : @vcode.DirectLoweringState[AArch64Inst, AArch64LowerError]
 }
 
@@ -815,6 +818,7 @@ pub fn DirectLoweringSession::new(
   parameter_types : Array[@native.ValueType],
   result_types : Array[@native.ValueType],
   context : LoweringContext,
+  save_argument_pair_for? : @native.ExternalSymbol,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise AArch64LowerError {
   on_event(TargetConstructionStarted)
@@ -829,6 +833,11 @@ pub fn DirectLoweringSession::new(
     builder, context, protocol, signature,
   )
   {
+    save_argument_pair_for: if protocol is Internal {
+      save_argument_pair_for
+    } else {
+      None
+    },
     state: DirectLoweringState(
       builder, context, protocol, signature, values, result_area, on_event,
     ),
@@ -871,6 +880,7 @@ fn DirectLoweringSession::emit(
       roots,
       source,
       stack_map,
+      self.save_argument_pair_for,
       object => {
         let (size, alignment) = self.state.stack_object(object.id)
         SizedStackObject(object.id, size, alignment)

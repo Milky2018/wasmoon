@@ -214,6 +214,9 @@ fn run_explore_with_compiler(
       compiler.diagnose_wasm_body(
         milk_result,
         wasm_validation_context,
+        save_poll_arguments=formbt &&
+          normalize_opt_level(opt_level) >= 2 &&
+          @wasmoon_jit.is_moonbit_array_length(mod_, actual_func_idx, code),
         function_index=actual_func_idx,
       )
     }) catch {

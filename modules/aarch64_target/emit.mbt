@@ -3407,6 +3407,18 @@ fn emit_instruction(
       metadata_offset = buffer.position()
       buffer.emit_word(0xD503201FU)
     }
+    SaveArgumentPairCall(target) => {
+      // Preserve the live pair before moving the call argument into x0.
+      // The canonical frame address remains anchored to x29.
+      buffer.emit_word(0xA9BF07E0U) // stp x0, x1, [sp, #-16]!
+      emit_move(buffer, Ptr64, int_physical(0), reg(0))
+      metadata_offset = buffer.position()
+      buffer.emit_word(0x94000000U)
+      buffer.relocations.push(
+        Relocation(metadata_offset, AArch64Call26, External(target)),
+      )
+      buffer.emit_word(0xA8C107E0U) // ldp x0, x1, [sp], #16
+    }
     PlatformCall(target, signature)
     | ReturnsTwicePlatformCall(target, signature) => {
       let layout = platform_call_layout(signature.params)

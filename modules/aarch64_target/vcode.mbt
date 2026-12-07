@@ -173,6 +173,8 @@ pub(all) enum AArch64Inst {
   AtomicFence
   SafepointMarker
   PlatformCall(@native.ExternalSymbol, @native.Signature)
+  // Unary, void platform call with x0 and x1 saved around the BL.
+  SaveArgumentPairCall(@native.ExternalSymbol)
   ReturnsTwicePlatformCall(@native.ExternalSymbol, @native.Signature)
   InternalCall(@native.CodeSymbol, @native.Signature, InternalCallPlan)
   InternalCallIndirect(@native.Signature, InternalCallPlan)
@@ -204,8 +206,13 @@ fn platform_result_registers(
 
 ///|
 fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
+  platform_call_clobbers_from(0)
+}
+
+///|
+fn platform_call_clobbers_from(first_gpr : Int32) -> Array[@vcode.PhysicalReg] {
   let clobbers : Array[@vcode.PhysicalReg] = []
-  for index in 0..<18 {
+  for index in first_gpr..<18 {
     clobbers.push(PhysicalReg(index, Int))
   }
   // The unified FP/vector bank must conservatively treat v8-v15 as clobbered:
@@ -506,6 +513,22 @@ fn verify_target_vcode(
         check.platform_call(
           signature, platform_call_layout, is_allocatable, platform_call_clobbers,
         )
+      SaveArgumentPairCall(_) => {
+        check.shape([Ptr64], [])
+        let metadata = function.instruction_metadata(instruction).unwrap()
+        if function.protocol() != Internal ||
+          function.instruction_operand_at(instruction, 0).unwrap().constraint !=
+          AnyReg ||
+          function.instruction_clobbers(instruction) !=
+          platform_call_clobbers_from(2) ||
+          !metadata.live_gc_roots.is_empty() ||
+          metadata.stack_map is Some(_) {
+          raise InvalidInstruction(
+            instruction~,
+            message="argument-pair save requires an internal frame, its clobber set and a rootless call",
+          )
+        }
+      }
       InternalCall(_, signature, plan) =>
         check.internal_call(signature, plan, indirect=false, is_allocatable, _ => {
           platform_call_clobbers()

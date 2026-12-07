@@ -55,6 +55,7 @@ fn NativeBackend::compile(
   context : @vcode.LoweringContext,
   lower : (@native_lowering.TargetSink) -> Unit raise JitPipelineError,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
+  save_argument_pair_for? : @native.ExternalSymbol,
   verify~ : () -> Bool = fn() { true },
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
@@ -90,6 +91,7 @@ fn NativeBackend::compile(
         signature.params,
         signature.results,
         context,
+        save_argument_pair_for?,
         on_event~,
       ) catch {
         error => raise AArch64LoweringFailed(cause=error)

@@ -61,7 +61,7 @@ fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
   let formbt : @argparse.FlagArg = FlagArg(
     "formbt",
-    about="Tune JIT inlining for MoonBit linear-memory Wasm",
+    about="Tune JIT code generation for MoonBit linear-memory Wasm",
   )
   Command(
     "wasmoon",

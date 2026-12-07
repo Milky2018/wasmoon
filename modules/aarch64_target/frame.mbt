@@ -6,6 +6,7 @@ struct AArch64Frame {
   incoming_args_size : Int32
   tail_args_size : Int32
   outgoing_args_size : Int32
+  transient_call_size : Int32
   allocation_edit_count : Int32
 }
 
@@ -47,12 +48,17 @@ fn is_callee_saved(reg : @vcode.PhysicalReg) -> Bool {
 ///|
 fn frame_requirements(
   function : @vcode.Function[AArch64Inst],
-) -> @vcode.FrameRequirements raise AArch64FrameError {
+) -> (@vcode.FrameRequirements, Int32) raise AArch64FrameError {
+  let mut transient_call_size = 0
   match
     @vcode.collect_frame_requirements(function, inst => {
       match inst {
         PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
           Some(Call(platform_call_layout(signature.params).stack_size, 0))
+        SaveArgumentPairCall(_) => {
+          transient_call_size = 16
+          Some(Call(0, 0))
+        }
         InternalCall(_, _, plan) | InternalCallIndirect(_, plan) =>
           Some(Call(plan.stack_size, plan.result_area_size))
         TailCallDirect(_, _, plan) | TailCallIndirect(_, plan) =>
@@ -64,7 +70,7 @@ fn frame_requirements(
         _ => None
       }
     }) {
-    Ok(requirements) => requirements
+    Ok(requirements) => (requirements, transient_call_size)
     Err(message) => raise InvalidStackObjectArea(message~)
   }
 }
@@ -215,7 +221,7 @@ fn verify_target_frame(
       actual_edits=actual_edit_count,
     )
   }
-  let requirements = frame_requirements(function)
+  let (requirements, _) = frame_requirements(function)
   let expected_outgoing = requirements.outgoing_args_size
   if frame.outgoing_args_size != expected_outgoing {
     raise OutgoingAreaMismatch(
@@ -260,7 +266,7 @@ fn plan_frame_verified(
   function : @vcode.Function[AArch64Inst],
   allocation : @vcode.Allocation,
 ) -> AArch64Frame raise AArch64FrameError {
-  let requirements = frame_requirements(function)
+  let (requirements, transient_call_size) = frame_requirements(function)
   let outgoing_args_size = requirements.outgoing_args_size
   let requires_emergency_moves = @vcode.requires_emergency_move_area(
     function,
@@ -297,6 +303,7 @@ fn plan_frame_verified(
     incoming_args_size,
     tail_args_size,
     outgoing_args_size,
+    transient_call_size,
     allocation_edit_count: allocation.edit_count(),
   }
   verify_target_frame(function, allocation, frame)

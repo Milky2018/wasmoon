@@ -255,10 +255,36 @@ fn lower_wasm_body_to_sink(
 }
 
 ///|
+/// Recognize the linear-memory helper before lowering erases the Wasm body.
+/// Names select candidates; the normal pipeline still lowers the poll and load.
+pub fn is_moonbit_array_length(
+  module_ : @types.Module,
+  function_index : Int32,
+  code : @types.FunctionCode,
+) -> Bool {
+  guard code
+    is {
+      locals: [],
+      body: [LocalGet(0), I32Const(4), I32Sub, I32Load(0, _, 0L)],
+    } else {
+    return false
+  }
+  if module_.func_names.get(function_index) is Some(name) {
+    return name == "moonbit.array_length"
+  }
+  module_.exports.any(export_ => {
+    export_.name == "moonbit.array_length" &&
+    export_.desc is Func(index) &&
+    index == function_index
+  })
+}
+
+///|
 fn NativeCompiler::compile_wasm_body(
   self : NativeCompiler,
   function : @milkir.Function,
   validation_context : @wasm_milkir.WasmValidationContext,
+  save_poll_arguments~ : Bool = false,
   function_index~ : Int32,
   record_metrics~ : Bool = false,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
@@ -290,6 +316,14 @@ fn NativeCompiler::compile_wasm_body(
       )
       target_lower_tick.val = target_metrics_tick(record_metrics)
     },
+    save_argument_pair_for?=if save_poll_arguments &&
+      self.backend.target() is AArch64 &&
+      signature.params is [Ptr64, I32] &&
+      signature.results is [I32] {
+      Some(ExternalSymbol(environment.runtime_symbols.symbol_name(CancelPoll)))
+    } else {
+      None
+    },
     on_event=observer,
     verify=compiler_validation,
     on_diagnostics~,
@@ -320,6 +354,7 @@ pub fn NativeCompiler::diagnose_wasm_body(
   self : NativeCompiler,
   function : @milkir.Function,
   validation_context : @wasm_milkir.WasmValidationContext,
+  save_poll_arguments~ : Bool = false,
   function_index~ : Int32,
 ) -> JitPipelineDiagnostics raise JitPipelineError {
   let renderings : Ref[(String, String)] = { val: ("", ""), }
@@ -327,6 +362,7 @@ pub fn NativeCompiler::diagnose_wasm_body(
     function,
     validation_context,
     function_index~,
+    save_poll_arguments~,
     on_diagnostics=Some(fn(target_vcode, allocated_vcode) {
       renderings.val = (target_vcode, allocated_vcode)
     }),
