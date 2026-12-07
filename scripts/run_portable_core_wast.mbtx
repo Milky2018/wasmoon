@@ -33,14 +33,10 @@ async fn main {
     "run_portable_core_wast",
     options=[
       OptionArg("target", long="target", default_values=["both"]),
-      OptionArg("output", long="output", default_values=[
-        "_build/portable-core-wast.json",
-      ]),
+      OptionArg("output", long="output"),
       OptionArg("timeout", long="timeout", default_values=["60"]),
     ],
-    positionals=[
-      PositionArg("files", num_args=ValueRange(lower=0)),
-    ],
+    positionals=[PositionArg("files", num_args=ValueRange(lower=0))],
   ).parse()
   let files = args.values.get("files").unwrap_or([])
   if files.is_empty() {
@@ -60,7 +56,6 @@ async fn main {
     t => fail("unknown target: \{t}")
   }
   let timeout = @string.parse_int(args.values["timeout"][0])
-  let output = @path.Path(args.values["output"][0])
   let summaries : Map[String, Json] = Map([])
   let report : Json = {
     "source_revision": text("git", ["rev-parse", "HEAD"]),
@@ -98,9 +93,7 @@ async fn main {
     for path in files {
       let start = @async.now()
       let entry : Map[String, Json] = {
-        "file": Json(
-          @path.Path(path).relative(base=Path(".")).to_string(),
-        ),
+        "file": Json(@path.Path(path).relative(base=Path(".")).to_string()),
         "sha256": Json(sha256(path)),
       }
       let (program, command) = if target == "wasm" {
@@ -163,8 +156,15 @@ async fn main {
       "entries": entries,
     }
     println("\{target}: \{accepted}/\{files.length()} files accepted")
-    @fs.mkdir(output.dirname().to_string(), recursive=true, allow_existing=true)
-    @fs.write_text(output.to_string(), report.stringify(indent=2) + "\n")
+    if args.values.get("output") is Some([file]) {
+      let output = @path.Path(file)
+      @fs.mkdir(
+        output.dirname().to_string(),
+        recursive=true,
+        allow_existing=true,
+      )
+      @fs.write_text(output.to_string(), report.stringify(indent=2) + "\n")
+    }
   }
   if !all_passed {
     @env.exit(1)

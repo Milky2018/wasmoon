@@ -1,5 +1,6 @@
 ----
 import {
+  "moonbitlang/core/argparse",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
@@ -43,9 +44,7 @@ async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
       }
     },
     exclude=path => {
-      ["_build", ".mooncakes", ".git"]
-      .iter()
-      .any(s => path.has_suffix("/" + s))
+      ["_build", ".mooncakes", ".git"].iter().any(s => path.has_suffix("/" + s))
     },
   )
 }
@@ -53,14 +52,18 @@ async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
 ///|
 async fn main {
   let repo = @fs.realpath(".")
-  let out = repo + "/_build/sanitizers"
+  let args = @argparse.Command("run_sanitizers", options=[
+    OptionArg("output", long="output"),
+  ]).parse()
+  let output = args.values.get("output")
+  if output is Some([dir]) {
+    @fs.mkdir(dir, recursive=true, allow_existing=true)
+  }
+  let out = @fs.tmpdir(prefix="wasmoon-sanitizers-")
+  defer @fs.remove(out, recursive=true)
   let pkg = out + "/package"
   let build = out + "/build"
   let sources = out + "/sources"
-  @fs.mkdir(out, recursive=true, allow_existing=true)
-  for dir in [pkg, build, sources] {
-    @fs.remove(dir, recursive=true, allow_missing=true)
-  }
   copy_tree("tools/sanitizer", pkg, false)
   let fixtures = "modules/wasmoon/sanitizer_testsuite"
   for name in @fs.readdir(fixtures) {
@@ -193,6 +196,9 @@ async fn main {
       Some(s) => r.exit_code != 0 && @fs.read_text(path).contains(s)
     }
     guard ok else {
+      if output is Some([dir]) {
+        @fs.write_binary(dir + "/" + log + ".log", @fs.read_binary(path))
+      }
       fail(
         "unexpected \{command[0]} exit \{r.exit_code}: " +
         path +
@@ -298,11 +304,12 @@ async fn main {
       "not_applicable"
     },
     "leak_detection": linux,
-    "binary": binary,
     "instrumentation": ["address", "undefined"],
     "allocator": "system",
     "exclusions": ["MoonBit runtime objects", "JIT machine code"],
   }
-  @fs.write_text(out + "/summary.json", summary.stringify(indent=2) + "\n")
-  println("Sanitizer checks passed: " + out)
+  if output is Some([dir]) {
+    @fs.write_text(dir + "/summary.json", summary.stringify(indent=2) + "\n")
+  }
+  println("Sanitizer checks passed")
 }

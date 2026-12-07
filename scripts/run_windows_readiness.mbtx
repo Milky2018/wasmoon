@@ -19,9 +19,7 @@ async fn main {
         "./wasmoon"
       },
     ]),
-    OptionArg("output", long="output", default_values=[
-      "_build/windows-readiness.json",
-    ]),
+    OptionArg("output", long="output"),
   ]).parse()
   let binary = @fs.realpath(args.values["wasmoon"][0])
   let tmp = @fs.tmpdir(prefix="wasmoon-readiness-")
@@ -162,12 +160,13 @@ async fn main {
       ok = ok && passed
     }
   }
-  let output = args.values["output"][0]
-  @fs.mkdir(
-    @path.Path(output).dirname().to_string(),
-    recursive=true,
-    allow_existing=true,
-  )
-  @fs.write_text(output, Json(results).stringify(indent=2) + "\n")
+  if args.values.get("output") is Some([output]) {
+    @fs.mkdir(
+      @path.Path(output).dirname().to_string(),
+      recursive=true,
+      allow_existing=true,
+    )
+    @fs.write_text(output, Json(results).stringify(indent=2) + "\n")
+  }
   assert_true(ok)
 }

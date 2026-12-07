@@ -6,3 +6,5 @@
 TODO.md
 _build
 tmp/
+/wasmoon-x86_64
+/wasmoon-tools-x86_64

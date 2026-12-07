@@ -9,9 +9,7 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("build_fixtures", options=[
-    OptionArg("output", long="output", default_values=[
-      "_build/http-fixtures",
-    ]),
+    OptionArg("output", long="output", required=true),
   ]).parse()
   let dir = args.values["output"][0]
   @fs.mkdir(dir, recursive=true, allow_existing=true)

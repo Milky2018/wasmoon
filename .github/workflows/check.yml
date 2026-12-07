@@ -51,12 +51,12 @@ jobs:
           moon run modules/wasmoon_runtime/examples/embedding \
             --target wasm --warn-list +73 --deny-warn
       - name: compare native and wasm-hosted Core WAST
-        run: moonx scripts/run_portable_core_wast.mbtx
+        run: moonx scripts/run_portable_core_wast.mbtx --output "$RUNNER_TEMP/portable-core-wast.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: portable-interpreter-evidence
-          path: _build/portable-core-wast.json
+          path: ${{ runner.temp }}/portable-core-wast.json
 
   native-platform:
     if: ${{ inputs.windows_only != true && inputs.sanitizers_only != true }}
@@ -137,9 +137,8 @@ jobs:
         id: build
         run: |
           moon build --target native --release
-          nm _build/native/release/build/Milky2018/wasmoon_runtime/native/libnative.a \
-            > _build/release-ffi-symbols.log
-          if grep "live_gc_frame_count" _build/release-ffi-symbols.log >/dev/null; then
+          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_runtime/native/libnative.a)
+          if [[ "$symbols" == *live_gc_frame_count* ]]; then
             echo "release libnative.a contains test-only GC frame counters"
             exit 1
           fi
@@ -150,28 +149,28 @@ jobs:
           moonx scripts/test_packaged_install.mbtx
 
       - name: test HTTP services, middleware and clients on both engines
-        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon
+        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon --output "$RUNNER_TEMP/http-results"
 
       - name: upload HTTP command evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: http-command-${{ matrix.os }}
-          path: _build/http-results
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/http-results
+          if-no-files-found: ignore
 
       - name: run complete Wasmtime misc suite
         run: |
           moonx scripts/run_wasmtime_misc.mbtx \
             --include-high-memory --timeout 120 \
-            --output _build/wasmtime-misc
+            --output "$RUNNER_TEMP/wasmtime-misc"
 
       - name: upload Wasmtime misc results
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: wasmtime-misc-${{ matrix.os }}
-          path: _build/wasmtime-misc
+          path: ${{ runner.temp }}/wasmtime-misc
           if-no-files-found: warn
 
       - name: verify JIT cache lifecycle
@@ -180,12 +179,12 @@ jobs:
       - name: run WASIp1 guest polling regressions
         run: |
           moonx scripts/run_wasmtime_p1.mbtx \
-            --filter p1_poll_oneoff_stdio --output _build/wasmtime-p1-smoke
+            --filter p1_poll_oneoff_stdio --output "$RUNNER_TEMP/wasmtime-p1-smoke"
 
       - name: run WASIp1 rights and implemented-capability regressions
         run: |
           moonx scripts/run_wasmtime_p1.mbtx \
-            --profile capabilities --output _build/wasmtime-p1-rights
+            --profile capabilities --output "$RUNNER_TEMP/wasmtime-p1-rights"
 
       - name: upload WASIp1 results
         uses: actions/upload-artifact@v4
@@ -193,8 +192,8 @@ jobs:
         with:
           name: wasip1-${{ matrix.os }}
           path: |
-            _build/wasmtime-p1-smoke
-            _build/wasmtime-p1-rights
+            ${{ runner.temp }}/wasmtime-p1-smoke
+            ${{ runner.temp }}/wasmtime-p1-rights
           if-no-files-found: ignore
 
       # Before the suites below, because they trust the exit status this
@@ -301,17 +300,7 @@ jobs:
         run: moon check --target native --warn-list +73 --deny-warn
 
       - name: test Windows descriptor readiness
-        run: |
-          New-Item -ItemType Directory -Force _build | Out-Null
-          moonx scripts/check_host_io.mbtx 2>&1 | Tee-Object -FilePath _build/windows-native-probes.log
-          exit $LASTEXITCODE
-
-      - name: upload Windows native probe evidence
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-${{ matrix.compiler }}-native-probes
-          path: _build/windows-native-probes.log
+        run: moonx scripts/check_host_io.mbtx
 
       - name: build Windows runtime
         id: windows_build
@@ -330,15 +319,15 @@ jobs:
 
       - name: test Windows HTTP services, middleware and clients on both engines
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon.exe
+        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon.exe --output "$env:RUNNER_TEMP/http-results"
 
       - name: upload Windows HTTP command evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: http-command-windows-${{ matrix.compiler }}
-          path: _build/http-results
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/http-results
+          if-no-files-found: ignore
 
       - name: verify Windows CLI behavior
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
@@ -353,7 +342,7 @@ jobs:
             foreach ($mode in @(0, 1)) {
               Set-ItemProperty -Path $key -Name $property -Type DWord -Value $mode
               $env:WASMOON_TEST_DEVELOPER_MODE = "$mode"
-              moonx scripts/check_host_io.mbtx --symlinks
+              moonx scripts/check_host_io.mbtx --symlinks --output "$env:RUNNER_TEMP/windows-symlinks-$mode.json"
               if ($LASTEXITCODE -ne 0) { throw "Symlink guest matrix failed in Developer Mode $mode" }
             }
           } finally {
@@ -373,30 +362,29 @@ jobs:
         run: moonx scripts/run_jit_cache.mbtx
       - name: run Windows readiness guests
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        run: moonx scripts/run_windows_readiness.mbtx
+        run: moonx scripts/run_windows_readiness.mbtx --output "$env:RUNNER_TEMP/windows-readiness.json"
       - name: run Windows component suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: |
           $failed = $false
-          New-Item -ItemType Directory -Force _build/windows-components | Out-Null
           foreach ($suite in @("stable-0.2", "async-0.3", "future-gated")) {
-            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures 2>&1 | Tee-Object -FilePath "_build/windows-components/$suite-jit.log"
+            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures
             if ($LASTEXITCODE -ne 0) { $failed = $true }
-            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures --no-jit 2>&1 | Tee-Object -FilePath "_build/windows-components/$suite-interp.log"
+            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures --no-jit
             if ($LASTEXITCODE -ne 0) { $failed = $true }
           }
           if ($failed) { exit 1 }
       - name: run Windows Wasmtime misc suite
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: |
-          moonx scripts/run_wasmtime_misc.mbtx --include-high-memory --timeout 120 --output _build/windows-misc 2>&1 | Tee-Object -FilePath _build/windows-misc-run.log
+          moonx scripts/run_wasmtime_misc.mbtx --include-high-memory --timeout 120 --output "$env:RUNNER_TEMP/windows-misc"
           exit $LASTEXITCODE
       - name: run Windows WASIp1 suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: |
-          moonx scripts/run_wasmtime_p1.mbtx --filter p1_poll_oneoff_stdio --output _build/windows-p1-smoke
+          moonx scripts/run_wasmtime_p1.mbtx --filter p1_poll_oneoff_stdio --output "$env:RUNNER_TEMP/windows-p1-smoke"
           $smoke = $LASTEXITCODE
-          moonx scripts/run_wasmtime_p1.mbtx --profile capabilities --output _build/windows-p1-rights
+          moonx scripts/run_wasmtime_p1.mbtx --profile capabilities --output "$env:RUNNER_TEMP/windows-p1-rights"
           if ($LASTEXITCODE -ne 0 -or $smoke -ne 0) { exit 1 }
       - name: upload Windows corpus evidence
         uses: actions/upload-artifact@v4
@@ -404,14 +392,11 @@ jobs:
         with:
           name: windows-${{ matrix.compiler }}-corpus-evidence
           path: |
-            _build/windows-native-probes.log
-            _build/windows-symlinks-*.json
-            _build/windows-readiness.json
-            _build/windows-components
-            _build/windows-misc
-            _build/windows-misc-run.log
-            _build/windows-p1-smoke
-            _build/windows-p1-rights
+            ${{ runner.temp }}/windows-symlinks-*.json
+            ${{ runner.temp }}/windows-readiness.json
+            ${{ runner.temp }}/windows-misc
+            ${{ runner.temp }}/windows-p1-smoke
+            ${{ runner.temp }}/windows-p1-rights
           if-no-files-found: warn
       - name: run Windows native tests
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
@@ -419,25 +404,8 @@ jobs:
           VCODE_REGALLOC_VALIDATION: "1"
         timeout-minutes: 30
         run: |
-          moon test --target native --no-parallelize --jobs 2 --strip 2>&1 | Tee-Object -FilePath _build/windows-native-tests.log
+          moon test --target native --no-parallelize --jobs 2 --strip
           exit $LASTEXITCODE
-
-      - name: upload Windows test evidence
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-${{ matrix.compiler }}-native-evidence
-          path: |
-            _build/windows-native-tests.log
-            _build/windows-native-probes.log
-            _build/windows-symlinks-*.json
-            _build/windows-readiness.json
-            _build/windows-components
-            _build/windows-misc
-            _build/windows-misc-run.log
-            _build/windows-p1-smoke
-            _build/windows-p1-rights
-          if-no-files-found: warn
 
   sanitizers:
     if: ${{ inputs.windows_only != true }}
@@ -459,16 +427,10 @@ jobs:
         # Prebuilt runtime objects and dynamically emitted JIT code are excluded.
         run: |
           moon update
-          moonx scripts/run_sanitizers.mbtx
+          moonx scripts/run_sanitizers.mbtx --output "$RUNNER_TEMP/sanitizers"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sanitizer-evidence
-          path: |
-            _build/sanitizers/tests.log
-            _build/sanitizers/probe.log
-            _build/sanitizers/native-probe.log
-            _build/sanitizers/lsan-probe.log
-            _build/sanitizers/symbols.log
-            _build/sanitizers/summary.json
+          path: ${{ runner.temp }}/sanitizers
           if-no-files-found: warn

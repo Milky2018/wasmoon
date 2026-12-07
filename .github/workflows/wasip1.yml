@@ -55,13 +55,13 @@ jobs:
         run: |
           moonx scripts/run_wasmtime_p1.mbtx \
             --filter "$P1_FILTER" --mode "$P1_MODE" --profile "$P1_PROFILE" \
-            --output _build/wasmtime-p1-ci
+            --output "$RUNNER_TEMP/wasmtime-p1-ci"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: wasip1-${{ inputs.profile }}-${{ matrix.os }}
           path: |
-            _build/wasmtime-p1-ci/summary.json
-            _build/wasmtime-p1-ci/**/stdout.txt
-            _build/wasmtime-p1-ci/**/stderr.txt
+            ${{ runner.temp }}/wasmtime-p1-ci/summary.json
+            ${{ runner.temp }}/wasmtime-p1-ci/**/stdout.txt
+            ${{ runner.temp }}/wasmtime-p1-ci/**/stderr.txt
           if-no-files-found: warn

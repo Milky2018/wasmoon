@@ -43,19 +43,18 @@ async fn Suite::serve(
     ..options,
     ..s.mode,
   ]
+  let log = s.output +
+    "/" +
+    guest +
+    (if s.mode.is_empty() { "-jit" } else { "-interp" }) +
+    "-server.log"
   @async.with_task_group() <| group => {
     let server = @process.spawn(
       group,
       s.binary,
       args,
       stdout=Discard,
-      stderr=ToFile(
-        s.output +
-        "/" +
-        guest +
-        (if s.mode.is_empty() { "-jit" } else { "-interp" }) +
-        "-server.log",
-      ),
+      stderr=ToFile(log),
       accepted_exit_code=_ => true,
     )
     defer server.cancel()
@@ -76,6 +75,7 @@ async fn Suite::serve(
     })
     test_(addr)
   }
+  @fs.remove(log)
 }
 
 ///|
@@ -198,9 +198,8 @@ async fn protocol(addr : @socket.Addr) -> Unit {
 
 ///|
 async fn Suite::mixed(s : Suite) -> Unit {
-  let work = s.output +
-    (if s.mode.is_empty() { "/mixed-jit" } else { "/mixed-interpreter" })
-  @fs.mkdir(work, recursive=true, allow_existing=true)
+  let work = @fs.tmpdir(prefix="wasmoon-http-mixed-")
+  defer @fs.remove(work, recursive=true)
   let server = listen()
   defer server.close()
   let addr = server.local_addr().to_string()
@@ -257,19 +256,6 @@ async fn Suite::mixed(s : Suite) -> Unit {
   ]
   let mut stage = "accept"
   let mut status : Json = Json::null()
-  let mut failure : Json = Json::null()
-  defer @async.protect_from_cancel(() => {
-    @fs.write_text(
-      work + "/result.json",
-      Json::object({
-        "jit": Json(s.mode.is_empty()),
-        "command": Json([s.binary, ..args]),
-        "returncode": status,
-        "peer": { "stage": stage },
-        "failure": failure,
-      }).stringify(indent=2),
-    )
-  })
   let run = Ok(
     @async.with_timeout(15000, () => {
       @async.with_task_group() <| group => {
@@ -310,7 +296,23 @@ async fn Suite::mixed(s : Suite) -> Unit {
     err => Err(err)
   }
   if run is Err(error) {
-    failure = Json(error.to_string())
+    for name in ["request.bin", "stdout.log", "stderr.log"] {
+      if @fs.exists(work + "/" + name) {
+        @fs.write_binary(
+          s.output + "/" + name,
+          @fs.read_binary(work + "/" + name),
+        )
+      }
+    }
+    @fs.write_text(
+      s.output + "/result.json",
+      Json::object({
+        "jit": Json(s.mode.is_empty()),
+        "returncode": status,
+        "peer": { "stage": stage },
+        "failure": Json(error.to_string()),
+      }).stringify(indent=2),
+    )
     raise error
   }
 }
@@ -476,14 +478,15 @@ async fn main {
         "./wasmoon"
       },
     ]),
-    OptionArg("fixtures", long="fixtures", default_values=[
-      "_build/http-fixtures",
-    ]),
-    OptionArg("output", long="output", default_values=[
-      "_build/http-results",
-    ]),
+    OptionArg("fixtures", long="fixtures"),
+    OptionArg("output", long="output"),
   ]).parse()
-  let fixtures = args.values["fixtures"][0]
+  let tmp = @fs.tmpdir(prefix="wasmoon-http-")
+  defer @fs.remove(tmp, recursive=true)
+  let fixtures = match args.values.get("fixtures") {
+    Some([dir]) => dir
+    _ => tmp + "/fixtures"
+  }
   ignore(
     @process.run(
       "moonx",
@@ -492,12 +495,29 @@ async fn main {
     ),
   )
   for mode in [["--no-jit"], []] {
+    let engine = if mode.is_empty() { "jit" } else { "interp" }
+    let logs = tmp + "/" + engine
+    @fs.mkdir(logs)
     let suite : Suite = {
       binary: @fs.realpath(args.values["wasmoon"][0]),
       fixtures: @fs.realpath(fixtures),
-      output: args.values["output"][0],
+      output: logs,
       mode,
     }
+    errdefer @async.protect_from_cancel(() => {
+      for name in @fs.readdir(logs) {
+        if args.values.get("output") is Some([dir]) {
+          let dest = dir + "/" + engine
+          @fs.mkdir(dest, recursive=true, allow_existing=true)
+          @fs.write_binary(
+            dest + "/" + name,
+            @fs.read_binary(logs + "/" + name),
+          )
+        } else if name.has_suffix(".log") || name.has_suffix(".json") {
+          println(@fs.read_text(logs + "/" + name))
+        }
+      }
+    })
     @async.with_timeout(180000, () => suite.run())
     println(
       "HTTP service, middleware and command tests passed " + mode.join(" "),
