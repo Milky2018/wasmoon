@@ -1337,13 +1337,13 @@ fn[F : FunctionView] allocate_bundles(
             context.segments[bundle],
             occupied,
           ).present {
-          free_register = register
+          free_register = Some(register)
           break
         }
       }
     }
     for candidate in 0..<register_count {
-      if free_register >= 0 {
+      if free_register is Some(_) {
         break
       }
       let register = bundle_register_candidate(
