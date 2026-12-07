@@ -1,4 +1,4 @@
-name: Upstream WASIp1 programs
+name: WASIp1 guest programs
 
 # Keep compatibility differences visible. Guest failures fail the job;
 # there is no expected-failure mask.
@@ -10,7 +10,7 @@ on:
         default: '*'
         type: string
       profile:
-        description: Prebuilt guest profile (adapted results are reported separately)
+        description: Guest profile (adapted results are reported separately)
         default: upstream
         type: choice
         options: [upstream, explicit-rights]
@@ -47,7 +47,7 @@ jobs:
             modules/wasmoon/testsuite/wasi_path_regression_wbtest.mbt \
             modules/wasmoon/testsuite/wasi_rights_contract_wbtest.mbt \
             modules/wasmoon/testsuite/wasi_pwrite_wbtest.mbt
-      - name: Run upstream P1 programs
+      - name: Run P1 guest programs
         env:
           P1_FILTER: ${{ inputs.filter }}
           P1_MODE: ${{ inputs.mode }}

@@ -13,7 +13,7 @@ import {
 ----
 
 ///|
-let corpus = "tests/upstream/wasmtime/wasi-p1"
+let corpus = "tests/wasi-p1"
 
 ///|
 let readonly_guests : Array[String] = [
@@ -29,51 +29,47 @@ async fn hash(path : String) -> String {
 }
 
 ///|
-#derive(FromJson)
-struct Prebuilt {
-  upstream_commit : String
-  profiles : Map[String, Map[String, String]]
+async fn programs() -> Array[String] {
+  let names = @fs.readdir(corpus + "/programs").filter(s => s.has_prefix("p1_"))
+  guard !names.is_empty() else { fail("no WASI Preview 1 guest programs") }
+  names.sort_by(String::lexical_compare)
+  names
 }
 
 ///|
-async fn inventory() -> (Array[String], Prebuilt) {
-  let root = corpus + "/prebuilt"
-  let manifest : Prebuilt = @json.from_json(
-    @json.parse(@fs.read_text(root + "/manifest.json")),
+async fn build(names : Array[String]) -> Map[String, String] {
+  let result = @process.run(
+    "moon",
+    ["build", "--release", "--output-json", ..names.map(s => "programs/" + s)],
+    cwd=corpus,
+    stdout=Collect,
+    accepted_exit_code=_ => true,
   )
-  guard manifest.profiles.get("upstream") is Some(upstream) && !upstream.is_empty() else {
-    fail("missing upstream P1 guests")
-  }
-  let names = upstream.keys().collect()
-  let objects = Set([])
-  for profile in ["upstream", "explicit-rights", "capabilities"] {
-    guard manifest.profiles.get(profile) is Some(guests) &&
-      guests.length() == names.length() else {
-      fail("incomplete P1 profile: " + profile)
-    }
-    for name in names {
-      guard guests.get(name) is Some(digest) else {
-        fail("missing " + profile + "/" + name)
-      }
-      objects.insert(digest)
-    }
-  }
-  for file in @fs.readdir(root) {
-    if file == "manifest.json" {
+  let output = result.stdout_text()
+  guard result.exit_code == 0 else { fail("guest build failed: " + output) }
+  let guests : Map[String, String] = Map([])
+  for line in output.split("\n") {
+    if line.is_empty() {
       continue
     }
-    guard file.strip_suffix(".wasm") is Some(stem) &&
-      objects.contains(stem.to_owned()) else {
-      fail("unexpected prebuilt P1 file: " + file)
+    if @json.parse(line)
+      is {
+        "$message_type": "artifact",
+        "package": String(pkg),
+        "target_backend": "wasm",
+        "path": String(path),
+        ..
+      } &&
+      pkg.strip_prefix("Milky2018/wasmoon_wasip1_tests/programs/") is Some(name) {
+      guests[name.to_owned()] = path
     }
-    guard hash(root + "/" + file) == stem.to_owned() else {
-      fail("prebuilt P1 hash mismatch: " + file)
-    }
-    objects.remove(stem.to_owned())
   }
-  guard objects.is_empty() else { fail("missing prebuilt P1 binaries") }
-  names.sort_by(String::lexical_compare)
-  (names, manifest)
+  for name in names {
+    guard guests.contains(name) else {
+      fail("missing Wasm build artifact: " + name)
+    }
+  }
+  guests
 }
 
 ///|
@@ -155,6 +151,7 @@ async fn run_case(
   output : String,
   timeout : Int32,
   pending : Bool,
+  profile : String,
 ) -> (String, Json) {
   let id = name + (if pending { "__pending_stdin" } else { "" })
   let row : Map[String, Json] = {
@@ -218,6 +215,7 @@ async fn run_case(
   if mode != "wasmtime" {
     args.append(["-S", "common"])
   }
+  args.append(["--env", "P1_PROFILE=" + profile])
   for key, val in guest_env() {
     args.append(["--env", key + "=" + val])
   }
@@ -293,9 +291,10 @@ async fn main {
       ]),
     ],
   ).parse()
-  let (all, manifest) = inventory()
+  let all = programs()
   if args.flags.get("check") == Some(true) {
-    println("Verified \{all.length()} P1 programs at \{manifest.upstream_commit}")
+    ignore(build(all))
+    println("Compiled \{all.length()} P1 programs")
     return
   }
   let profile = args.values["profile"][0]
@@ -318,6 +317,7 @@ async fn main {
     }
     return
   }
+  let guests = build(names)
   let engine = if mode == "wasmtime" {
     args.values["wasmtime"][0]
   } else {
@@ -352,10 +352,8 @@ async fn main {
   }
   let seconds = @string.parse_double(args.values["timeout"][0])
   guard seconds > 0 else { fail("timeout must be positive") }
-  let guests = manifest.profiles[profile]
   let report : Map[String, Json] = {
     "profile": Json(profile),
-    "upstream_commit": Json(manifest.upstream_commit),
     "engine": Json(binary),
     "engine_sha256": Json(hash(binary)),
     "engine_version": Json(
@@ -366,7 +364,6 @@ async fn main {
       .trim()
       .to_owned(),
     ),
-    "prebuilt_manifest_sha256": Json(hash(corpus + "/prebuilt/manifest.json")),
     "guest_environment": Json(guest_env()),
     "filter": Json(filter),
     "timeout": Json(seconds),
@@ -392,10 +389,11 @@ async fn main {
           name,
           m,
           binary,
-          @fs.realpath(corpus + "/prebuilt/" + guests[name] + ".wasm"),
+          guests[name],
           output,
           (seconds * 1000).to_int(),
           pending,
+          profile,
         )
         results.push(result)
         counts[status] = counts[status] + 1

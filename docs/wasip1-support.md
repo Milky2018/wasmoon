@@ -90,9 +90,9 @@ filesystem combinations. ISS-536 records the completed matrix and exclusion audi
 
 - Native public hostcall regressions, disposable host-process probes, and
   JIT/interpreter guests exercise separate layers.
-- The prebuilt manifest identifies the Wasmtime revision and each guest binary's
-  hash. The capabilities guests include the rights adaptation and the two
-  implemented-operation assertion changes.
+- The runner compiles the MoonBit guest programs and records their hashes. The
+  capabilities profile includes the rights adaptation and the two implemented-operation
+  assertion changes.
 - `p1_cli_hostcall_fuel` is a Wasmtime-specific policy excluded by agreement. Its
   two engine results are one excluded program, not two missing P1 capabilities.
 - Read-only cases run for Wasmoon. The reference Wasmtime CLI cannot express
@@ -156,9 +156,9 @@ API references: [Apple fcntl](https://developer.apple.com/library/archive/docume
 [Windows flushing](https://learn.microsoft.com/en-us/windows/win32/fileio/file-caching).
 
 The capabilities external profile changes only the upstream NOTSUP expectations
-for allocation and SYNC. The unchanged upstream and explicit-rights profiles
+for allocation and SYNC. The upstream and explicit-rights profiles
 remain available; their failures on those two programs are intentional behavior
-differences. See the [profile description](../tests/upstream/wasmtime/wasi-p1/README.md#implemented-capability-profile).
+differences. See the [profile description](../tests/wasi-p1/README.md#profiles).
 
 ## Socket ownership and transfers
 

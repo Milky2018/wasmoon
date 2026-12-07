@@ -288,17 +288,13 @@ moonx scripts/run_component_wast.mbtx --suite future-gated
 moonx scripts/run_component_wast.mbtx --suite future-gated --no-jit
 ```
 
-For additional runtime testing, the
-[upstream WASIp1 guest suite](https://github.com/Milky2018/wasmoon/blob/main/tests/upstream/wasmtime/wasi-p1/README.md) runs unchanged
-Wasmtime P1 programs in interpreter and JIT modes:
+The [WASI Preview 1 suite](https://github.com/Milky2018/wasmoon/blob/main/tests/wasi-p1/README.md)
+compiles 58 MoonBit guest programs and runs them on the interpreter and JIT.
+To run the same profile as CI:
 
 ```bash
-moonx scripts/run_wasmtime_p1.mbtx
+moonx scripts/run_wasmtime_p1.mbtx --profile capabilities
 ```
-
-The unchanged upstream profile reports rights/capability contract differences.
-Regular CI runs the `capabilities` profile with explicitly recorded adaptations;
-the agreed Wasmtime-specific hostcall-fuel case remains not applicable.
 
 The pinned [Wasmtime misc_testsuite](https://github.com/Milky2018/wasmoon/blob/main/tests/upstream/wasmtime/misc/README.md)
 adds core Wasm and Component Model regression scripts:

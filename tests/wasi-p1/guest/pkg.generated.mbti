@@ -1,0 +1,280 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_wasip1_tests/guest"
+
+// Values
+pub const ADVICE_DONTNEED : Int32 = 4
+
+pub const ADVICE_NORMAL : Int32 = 0
+
+pub const ERRNO_ACCES : Int32 = 2
+
+pub const ERRNO_AGAIN : Int32 = 6
+
+pub const ERRNO_BADF : Int32 = 8
+
+pub const ERRNO_EXIST : Int32 = 20
+
+pub const ERRNO_INVAL : Int32 = 28
+
+pub const ERRNO_ISDIR : Int32 = 31
+
+pub const ERRNO_LOOP : Int32 = 32
+
+pub const ERRNO_NAMETOOLONG : Int32 = 37
+
+pub const ERRNO_NOENT : Int32 = 44
+
+pub const ERRNO_NOMEM : Int32 = 48
+
+pub const ERRNO_NOTCAPABLE : Int32 = 76
+
+pub const ERRNO_NOTDIR : Int32 = 54
+
+pub const ERRNO_NOTEMPTY : Int32 = 55
+
+pub const ERRNO_NOTSUP : Int32 = 58
+
+pub const ERRNO_PERM : Int32 = 63
+
+pub const FDFLAGS_APPEND : Int32 = 1
+
+pub const FDFLAGS_NONBLOCK : Int32 = 4
+
+pub const FDFLAGS_SYNC : Int32 = 16
+
+pub const FILETYPE_CHARACTER_DEVICE : Int32 = 2
+
+pub const FILETYPE_DIRECTORY : Int32 = 3
+
+pub const FILETYPE_REGULAR_FILE : Int32 = 4
+
+pub const FILETYPE_SYMBOLIC_LINK : Int32 = 7
+
+pub const FSTFLAGS_ATIM : Int32 = 1
+
+pub const FSTFLAGS_ATIM_NOW : Int32 = 2
+
+pub const FSTFLAGS_MTIM : Int32 = 4
+
+pub const FSTFLAGS_MTIM_NOW : Int32 = 8
+
+pub const LOOKUPFLAGS_SYMLINK_FOLLOW : Int32 = 1
+
+pub const OFLAGS_CREAT : Int32 = 1
+
+pub const OFLAGS_DIRECTORY : Int32 = 2
+
+pub const OFLAGS_EXCL : Int32 = 4
+
+pub const OFLAGS_TRUNC : Int32 = 8
+
+pub const RIGHTS_FD_ADVISE : Int64 = 0x80
+
+pub const RIGHTS_FD_ALLOCATE : Int64 = 0x100
+
+pub const RIGHTS_FD_DATASYNC : Int64 = 0x1
+
+pub const RIGHTS_FD_FDSTAT_SET_FLAGS : Int64 = 0x8
+
+pub const RIGHTS_FD_FILESTAT_GET : Int64 = 0x200000
+
+pub const RIGHTS_FD_FILESTAT_SET_SIZE : Int64 = 0x400000
+
+pub const RIGHTS_FD_FILESTAT_SET_TIMES : Int64 = 0x800000
+
+pub const RIGHTS_FD_READ : Int64 = 0x2
+
+pub const RIGHTS_FD_READDIR : Int64 = 0x4000
+
+pub const RIGHTS_FD_SEEK : Int64 = 0x4
+
+pub const RIGHTS_FD_SYNC : Int64 = 0x10
+
+pub const RIGHTS_FD_TELL : Int64 = 0x20
+
+pub const RIGHTS_FD_WRITE : Int64 = 0x40
+
+pub const RIGHTS_PATH_CREATE_DIRECTORY : Int64 = 0x200
+
+pub const RIGHTS_PATH_CREATE_FILE : Int64 = 0x400
+
+pub const RIGHTS_PATH_FILESTAT_GET : Int64 = 0x40000
+
+pub const RIGHTS_PATH_FILESTAT_SET_SIZE : Int64 = 0x80000
+
+pub const RIGHTS_PATH_FILESTAT_SET_TIMES : Int64 = 0x100000
+
+pub const RIGHTS_PATH_LINK_SOURCE : Int64 = 0x800
+
+pub const RIGHTS_PATH_LINK_TARGET : Int64 = 0x1000
+
+pub const RIGHTS_PATH_OPEN : Int64 = 0x2000
+
+pub const RIGHTS_PATH_READLINK : Int64 = 0x8000
+
+pub const RIGHTS_PATH_REMOVE_DIRECTORY : Int64 = 0x2000000
+
+pub const RIGHTS_PATH_RENAME_SOURCE : Int64 = 0x10000
+
+pub const RIGHTS_PATH_RENAME_TARGET : Int64 = 0x20000
+
+pub const RIGHTS_PATH_SYMLINK : Int64 = 0x1000000
+
+pub const RIGHTS_PATH_UNLINK_FILE : Int64 = 0x4000000
+
+pub const RIGHTS_POLL_FD_READWRITE : Int64 = 0x8000000
+
+pub const WHENCE_CUR : Int32 = 1
+
+pub const WHENCE_END : Int32 = 2
+
+pub const WHENCE_SET : Int32 = 0
+
+pub fn additional_rights(Int64) -> Int64
+
+pub fn args() -> Array[String]
+
+pub fn buffer(Int32) -> FixedArray[Byte]
+
+pub fn capabilities() -> Bool
+
+#callsite(autofill(loc))
+pub fn check(Bool, loc~ : SourceLoc) -> Unit
+
+pub fn check_vector_io(Int32, positioned~ : Bool) -> Unit
+
+pub fn clock_time_get(Int32, Int64) -> Result[Int64, Int32]
+
+pub fn create_file(Int32, String) -> Unit
+
+pub fn denied_readonly() -> Int32
+
+pub fn fd_advise(Int32, Int64, Int64, Int32) -> Result[Unit, Int32]
+
+pub fn fd_allocate(Int32, Int64, Int64) -> Result[Unit, Int32]
+
+pub fn fd_close(Int32) -> Result[Unit, Int32]
+
+pub fn fd_datasync(Int32) -> Result[Unit, Int32]
+
+pub fn fd_fdstat_get(Int32) -> Result[FdStat, Int32]
+
+pub fn fd_fdstat_set_flags(Int32, Int32) -> Result[Unit, Int32]
+
+pub fn fd_filestat_get(Int32) -> Result[FileStat, Int32]
+
+pub fn fd_filestat_set_size(Int32, Int64) -> Result[Unit, Int32]
+
+pub fn fd_filestat_set_times(Int32, Int64, Int64, Int32) -> Result[Unit, Int32]
+
+pub fn fd_prestat_dir_name(Int32, FixedArray[Byte], Int32) -> Result[Unit, Int32]
+
+pub fn fd_prestat_get(Int32) -> Result[Int32, Int32]
+
+pub fn fd_readdir(Int32, FixedArray[Byte], Int32, Int64) -> Result[Int32, Int32]
+
+pub fn fd_renumber(Int32, Int32) -> Result[Unit, Int32]
+
+pub fn fd_seek(Int32, Int64, Int32) -> Result[Int64, Int32]
+
+pub fn fd_sync(Int32) -> Result[Unit, Int32]
+
+pub fn fd_tell(Int32) -> Result[Int64, Int32]
+
+pub fn has_env(String) -> Bool
+
+pub fn i32(FixedArray[Byte], Int32) -> Int32
+
+pub fn i64(FixedArray[Byte], Int32) -> Int64
+
+pub fn io_denied(Int32) -> Bool
+
+pub fn isatty(Int32) -> Bool
+
+pub fn open_file(Int32, String, Int64, create? : Bool, flags? : Int32) -> Int32
+
+pub fn path_create_directory(Int32, String) -> Result[Unit, Int32]
+
+pub fn path_filestat_get(Int32, Int32, String) -> Result[FileStat, Int32]
+
+pub fn path_filestat_set_times(Int32, Int32, String, Int64, Int64, Int32) -> Result[Unit, Int32]
+
+pub fn path_link(Int32, Int32, String, Int32, String) -> Result[Unit, Int32]
+
+pub fn path_open(Int32, Int32, String, Int32, Int64, Int64, Int32) -> Result[Int32, Int32]
+
+pub fn path_readlink(Int32, String, FixedArray[Byte], Int32) -> Result[Int32, Int32]
+
+pub fn path_remove_directory(Int32, String) -> Result[Unit, Int32]
+
+pub fn path_rename(Int32, String, Int32, String) -> Result[Unit, Int32]
+
+pub fn path_symlink(String, Int32, String) -> Result[Unit, Int32]
+
+pub fn path_unlink_file(Int32, String) -> Result[Unit, Int32]
+
+pub fn poll(Array[Subscription]) -> Result[Array[Event], Int32]
+
+pub fn poll_oneoff(FixedArray[Byte], FixedArray[Byte], Int32) -> Result[Int32, Int32]
+
+pub fn random_get(FixedArray[Byte], Int32) -> Result[Unit, Int32]
+
+pub fn read(Int32, Int32) -> Result[Bytes, Int32]
+
+pub fn readonly_contents(Int32, Int32) -> Unit
+
+pub fn remove_file(Int32, String, Int32) -> Unit
+
+pub fn sched_yield() -> Result[Unit, Int32]
+
+pub fn scratch(path? : String) -> Int32
+
+pub fn transfer(Int32, Array[FixedArray[Byte]], write~ : Bool, offset? : Int64) -> Result[Int32, Int32]
+
+pub fn upstream() -> Bool
+
+pub fn utf8(String) -> Bytes
+
+pub fn windows() -> Bool
+
+pub fn write(Int32, Bytes) -> Result[Int32, Int32]
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub(all) struct Event {
+  id : Int64
+  kind : Int32
+  errno : Int32
+}
+
+#derive(Eq)
+pub(all) struct FdStat {
+  fs_filetype : Int32
+  fs_flags : Int32
+  fs_rights_base : Int64
+  fs_rights_inheriting : Int64
+}
+
+#derive(Eq)
+pub(all) struct FileStat {
+  dev : Int64
+  ino : Int64
+  filetype : Int32
+  nlink : Int64
+  size : Int64
+  atim : Int64
+  mtim : Int64
+  ctim : Int64
+}
+
+pub(all) enum Subscription {
+  Clock(Int64, Int32, Int64)
+  Read(Int64, Int32)
+  Write(Int64, Int32)
+}
+
+// Type aliases
+
+// Traits

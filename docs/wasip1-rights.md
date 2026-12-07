@@ -16,11 +16,11 @@ independent authority for legacy rights semantics.
 
 ## Coverage profiles
 
-The runner's default `upstream` profile executes the unchanged, hashed snapshot.
+The default `upstream` profile runs the MoonBit ports with Wasmtime's original rights expectations.
 Its original filesystem rights failures remain visible: the shared scratch
 helper requests zero rights and then attempts operations requiring rights.
 
-`--profile explicit-rights` selects the adapted precompiled guests. It requests scratch rights bounded by the preopen and adds the
+`--profile explicit-rights` requests scratch rights bounded by the preopen and adds the
 operation capabilities used at file-opening callsites. Secondary directories
 receive the specific directory/inheriting rights needed by their tests.
 It never grants an intentionally absent `FD_READ` or `FD_WRITE` capability.
