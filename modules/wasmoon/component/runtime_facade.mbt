@@ -521,10 +521,11 @@ fn resolve_component_value_type(
             resolve_component_value_type(value, types),
           )
         Tuple(elements) => {
-          let resolved = []
-          for element in elements {
-            resolved.push(resolve_component_value_type(element, types))
-          }
+          let resolved = [
+            for element in elements => {
+              resolve_component_value_type(element, types)
+            }
+          ]
           Tuple(resolved)
         }
         Record(fields) => {
@@ -1605,10 +1606,9 @@ pub fn component_value_from_json(
     List(element_type) =>
       match json {
         Array(items) => {
-          let values = []
-          for item in items {
-            values.push(component_value_from_json(item, element_type))
-          }
+          let values = [
+            for item in items => component_value_from_json(item, element_type)
+          ]
           List(values)
         }
         _ => raise JsonValueError("expected list array")
@@ -1619,10 +1619,9 @@ pub fn component_value_from_json(
           if items.length() != len {
             raise JsonValueError("fixed-length list length mismatch")
           }
-          let values = []
-          for item in items {
-            values.push(component_value_from_json(item, element_type))
-          }
+          let values = [
+            for item in items => component_value_from_json(item, element_type)
+          ]
           List(values)
         }
         _ => raise JsonValueError("expected fixed-length list array")
@@ -1823,10 +1822,7 @@ pub fn component_value_to_json(value : ComponentValue) -> Json {
     Char(value) => Json::string(value.to_string())
     String(value) | ErrorContext(value) => Json::string(value)
     List(values) | Tuple(values) => {
-      let items = []
-      for value in values {
-        items.push(component_value_to_json(value))
-      }
+      let items = [ for value in values => component_value_to_json(value) ]
       Json::array(items)
     }
     Record(fields) => {
@@ -1846,10 +1842,7 @@ pub fn component_value_to_json(value : ComponentValue) -> Json {
     }
     Enum(label) => Json::string(label)
     Flags(labels) => {
-      let items = []
-      for label in labels {
-        items.push(Json::string(label))
-      }
+      let items = [ for label in labels => Json::string(label) ]
       Json::array(items)
     }
     OptionNone => Json::null()
@@ -1885,10 +1878,7 @@ pub fn component_value_to_json(value : ComponentValue) -> Json {
 
 ///|
 pub fn component_values_to_json(values : Array[ComponentValue]) -> Json {
-  let items = []
-  for value in values {
-    items.push(component_value_to_json(value))
-  }
+  let items = [ for value in values => component_value_to_json(value) ]
   Json::array(items)
 }
 

@@ -11,9 +11,7 @@ fn append_native_directory_entry(bytes : Array[Byte], name : String) -> Unit {
   let encoded = @utf8.encode(name)
   bytes.push(4)
   append_u32_le(bytes, encoded.length())
-  for byte in encoded {
-    bytes.push(byte)
-  }
+  bytes.push_iter(encoded.iter())
 }
 
 ///|

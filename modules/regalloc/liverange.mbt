@@ -269,9 +269,7 @@ fn LiveRangeSet::record_block_ends(
   block_ends : Array[Int32],
 ) -> Unit {
   self.block_ends.clear()
-  for end in block_ends {
-    self.block_ends.push(end)
-  }
+  self.block_ends.append(block_ends)
   self.block_offsets.clear()
   self.block_offsets.resize(block_ends.length(), 0L)
   let blocks_by_order = Array::make(block_ends.length(), -1)

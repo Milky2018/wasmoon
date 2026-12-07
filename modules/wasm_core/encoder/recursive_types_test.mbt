@@ -1,7 +1,6 @@
 ///|
 fn type_module(payload : Array[Int32]) -> Bytes {
-  let bytes = [0, 97, 115, 109, 1, 0, 0, 0, 1, payload.length()]
-  bytes.append(payload)
+  let bytes = [0, 97, 115, 109, 1, 0, 0, 0, 1, payload.length(), ..payload]
   Bytes::makei(bytes.length(), i => bytes[i].to_byte())
 }
 
@@ -13,10 +12,8 @@ test "implicit singleton self references parse and retain composite kinds" {
       [0x5f, 1, 0x63, 0, 0],
       [0x5e, 0x63, 0, 0],
     ] {
-    let implicit = [1]
-    implicit.append(subtype)
-    let explicit = [1, 0x4e, 1]
-    explicit.append(subtype)
+    let implicit = [1, ..subtype]
+    let explicit = [1, 0x4e, 1, ..subtype]
     let module_ = @parser.parse_module(type_module(implicit))
     let control = @parser.parse_module(type_module(explicit))
     @validator.validate_module(module_)
@@ -36,11 +33,9 @@ test "singleton groups encode without rec wrappers" {
       [0x5e, 0x63, 0, 0],
       [0x50, 0, 0x5f, 1, 0x63, 0, 0],
     ] {
-    let explicit = [1, 0x4e, 1]
-    explicit.append(subtype)
+    let explicit = [1, 0x4e, 1, ..subtype]
     let module_ = @parser.parse_module(type_module(explicit))
-    let implicit = [1]
-    implicit.append(subtype)
+    let implicit = [1, ..subtype]
     let encoded = @encoder.encode(module_)
     assert_eq(
       Bytes::makei(encoded.length(), i => encoded[i].to_byte()),

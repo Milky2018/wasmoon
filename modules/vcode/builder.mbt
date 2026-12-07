@@ -277,9 +277,7 @@ fn[Inst] Builder::commit_instruction(
   }
   let clobber_start = self.function.clobbers.length()
   // Preserve amortized growth across batches instead of reserving the exact length.
-  for reg in clobbers {
-    self.function.clobbers.push(reg)
-  }
+  self.function.clobbers.append(clobbers)
   self.function.instruction_handles.push(instruction)
   self.function.instructions.push({
     inst,
@@ -373,9 +371,7 @@ fn[Inst] Builder::commit_unconstrained_body(
   }
   let clobber_start = self.function.clobbers.length()
   // Preserve amortized growth across batches instead of reserving the exact length.
-  for reg in clobbers {
-    self.function.clobbers.push(reg)
-  }
+  self.function.clobbers.append(clobbers)
   self.function.instruction_handles.push(instruction)
   self.function.instructions.push({
     inst,

@@ -192,8 +192,7 @@ fn select_index_and_offset(
 ) -> (@milkir.Value, Int32, UInt64, Array[@milkir.Value])? {
   if extended_i32_source(facts, value) is Some(index) {
     let (selected, shift, folded) = scaled_i32_source(facts, index, width)
-    let consumed = [value]
-    consumed.append(folded)
+    let consumed = [value, ..folded]
     return Some((selected, shift, 0UL, consumed))
   }
   guard scalar_definition(facts.definitions, value) is Some(instruction) else {
@@ -212,8 +211,7 @@ fn select_index_and_offset(
   guard selected is Some((extended, constant, offset)) else { return None }
   guard extended_i32_source(facts, extended) is Some(index) else { return None }
   let (selected_index, shift, scaled) = scaled_i32_source(facts, index, width)
-  let consumed = [value, extended, constant]
-  consumed.append(scaled)
+  let consumed = [value, extended, constant, ..scaled]
   Some((selected_index, shift, offset, consumed))
 }
 
@@ -482,8 +480,12 @@ fn select_right_immediate(
       Some(IntImmediate(left, selection_binary_operation(binary), bits))
     UnsignedRem if bits > 1UL && (bits & (bits - 1UL)) == 0UL =>
       Some(IntImmediate(left, UnsignedRem, bits))
-    SignedDiv | UnsignedDiv | SignedRem | UnsignedRem => None
-    SignedMulHigh | UnsignedMulHigh => None
+    SignedDiv
+    | UnsignedDiv
+    | SignedRem
+    | UnsignedRem
+    | SignedMulHigh
+    | UnsignedMulHigh => None
   }
 }
 

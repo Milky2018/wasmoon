@@ -274,16 +274,12 @@ fn ExecContext::collect_gc_additional_roots(
 ) -> Array[@types.Value] {
   let roots = self.stack.active_values()
   for frame in self.frames {
-    for local_value in frame.locals_values() {
-      roots.push(local_value)
-    }
+    roots.append(frame.locals_values())
   }
   for i in 0..<self.instance.elem_segments.length() {
     if !self.instance.element_dropped(i) {
       let values = self.instance.element_values(i) catch { _ => [] }
-      for value in values {
-        roots.push(value)
-      }
+      roots.append(values)
     }
   }
   roots

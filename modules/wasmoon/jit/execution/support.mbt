@@ -402,13 +402,7 @@ fn encode_global_value_for_jit(
     F32(f) => (@types.ToInt64::to_int64_bits(f), None)
     F64(d) => (@types.ToInt64::to_int64_bits(d), None)
     FuncRef(store_addr) => {
-      let mut module_func_idx : Int32? = None
-      for i, addr in func_addrs {
-        if addr == store_addr {
-          module_func_idx = Some(i)
-          break
-        }
-      }
+      let module_func_idx = func_addrs.search(store_addr)
       match module_func_idx {
         Some(func_idx) => {
           let func_ptr = jit_module.get_func_ptr(func_idx)
@@ -427,8 +421,8 @@ fn encode_global_value_for_jit(
     }
     ExternRef(idx) => (encode_extern_value(idx, store), None)
     ExnRef(idx) => (store.encode_native_exception(idx), None)
-    ArrayRef(gc_ref) => (encode_store_heap_ref(store, gc_ref), None)
-    StructRef(gc_ref) => (encode_store_heap_ref(store, gc_ref), None)
+    ArrayRef(gc_ref) | StructRef(gc_ref) =>
+      (encode_store_heap_ref(store, gc_ref), None)
     I31(n) => (@wasmoon_jit.encode_i31(n), None)
     Null => (NULL_REF, None)
     V128(bytes) =>
@@ -549,10 +543,11 @@ pub fn init_bulk_segments(
   }
   // Imported functions retain their actual Store type, which can be a subtype
   // of the signature declared by this module's import.
-  let func_table_types : Array[Int32] = []
-  for address in instance.func_addrs {
-    func_table_types.push(store.get_func_canonical_type_idx(address))
-  }
+  let func_table_types : Array[Int32] = [
+    for address in instance.func_addrs => {
+      store.get_func_canonical_type_idx(address)
+    }
+  ]
 
   // Build store func_addr -> module func_idx map (for GlobalGet funcref).
   let func_addr_to_idx : Map[Int32, Int32] = Map([])
@@ -832,8 +827,7 @@ fn encode_exception_value_for_jit(
     FuncRef(_) =>
       Some([encode_store_funcref_for_jit(value, store, jit_module, instance)])
     ExternRef(idx) => Some([encode_extern_value(idx, store)])
-    StructRef(idx) => Some([encode_store_heap_ref(store, idx)])
-    ArrayRef(idx) => Some([encode_store_heap_ref(store, idx)])
+    StructRef(idx) | ArrayRef(idx) => Some([encode_store_heap_ref(store, idx)])
     I31(n) => Some([@wasmoon_jit.encode_i31(n)])
     ExnRef(idx) => Some([store.encode_native_exception(idx)])
     V128(bytes) =>
@@ -1022,8 +1016,8 @@ fn encode_value(
         ExternRef(idx) => Some([encode_extern_value(idx, store)])
         Null => Some([NULL_REF])
         I31(n) => Some([@wasmoon_jit.encode_i31(n)])
-        StructRef(idx) => Some([encode_store_heap_ref(store, idx)])
-        ArrayRef(idx) => Some([encode_store_heap_ref(store, idx)])
+        StructRef(idx) | ArrayRef(idx) =>
+          Some([encode_store_heap_ref(store, idx)])
         _ => None
       }
     RefI31 | RefNullI31 =>
@@ -1170,14 +1164,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           Some(owner_instance) => owner_instance
           None => raise UndefinedElement
         }
-        let mut func_idx = -1
-        for i, addr in owner.func_addrs {
-          if addr == func_addr {
-            func_idx = i
-            break
-          }
-        }
-        if func_idx < 0 {
+        guard owner.func_addrs.search(func_addr) is Some(func_idx) else {
           raise UndefinedElement
         }
         match store.native_execution.current_invocation() {
@@ -1332,10 +1319,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           for v in values {
             match
               encode_exception_value_for_jit(v, store, jit_module, instance) {
-              Some(words) =>
-                for word in words {
-                  encoded_values.push(word)
-                }
+              Some(words) => encoded_values.append(words)
               None => return HostcallTrap(8)
             }
           }

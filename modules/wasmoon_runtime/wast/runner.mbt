@@ -325,14 +325,11 @@ pub fn invoke_script_action(
         invoke(module_name, instance, func_name, runtime_args) is Some(values) {
         return values
       }
-      let mut func_idx = None
-      for export_ in instance.exports {
+      let index = for export_ in instance.exports {
         if export_.name == func_name && export_.desc is Func(index) {
-          func_idx = Some(index)
-          break
+          break index
         }
-      }
-      guard func_idx is Some(index) else {
+      } nobreak {
         raise RuntimeError("unknown exported function: \{func_name}")
       }
       let outcome = @executor.call_func_by_index_with_exception(

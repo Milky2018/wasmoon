@@ -53,9 +53,7 @@ pub fn canonicalize_nans(func : @milkir.Function) -> Unit {
           )
           inst.set_opcode(Scalar(Select))
           inst.args.clear()
-          for value in [is_nan, canonical, raw] {
-            inst.args.push(value)
-          }
+          inst.args.append([is_nan, canonical, raw])
           rewritten.push(inst)
         }
         Vector(lane) => {
@@ -82,9 +80,7 @@ pub fn canonicalize_nans(func : @milkir.Function) -> Unit {
           )
           inst.set_opcode(Vector(Bitwise(Bitselect)))
           inst.args.clear()
-          for value in [canonical, raw, is_nan] {
-            inst.args.push(value)
-          }
+          inst.args.append([canonical, raw, is_nan])
           rewritten.push(inst)
         }
       }

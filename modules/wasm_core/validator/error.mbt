@@ -86,8 +86,8 @@ pub fn ValidationErrorContext::from_error(
     InvalidAlignment(m) => "alignment must not be larger than natural: \{m}"
     InvalidLaneIndex(lane, max) =>
       "invalid lane index: \{lane} (max: \{max - 1})"
-    ConstantExpressionRequired => "constant expression required"
-    MutableGlobalInConstExpr => "constant expression required"
+    ConstantExpressionRequired | MutableGlobalInConstExpr =>
+      "constant expression required"
     DuplicateExportName(name) => "duplicate export name: \{name}"
     UnknownExport(m) => m
     UninitializedLocal(_) => "uninitialized local"

@@ -64,13 +64,9 @@ fn hoist_loop_invariants_once(
     // Find preheader - the unique predecessor outside the loop
     if cfg.get_loop_preheader(loop_) is Some(preheader_id) {
       // Find preheader block
-      let mut preheader_block : @milkir.Block? = None
-      for block in func.blocks {
-        if block.id == preheader_id {
-          preheader_block = Some(block)
-          break
-        }
-      }
+      let preheader_block = func.blocks
+        .iter()
+        .find_first(block => block.id == preheader_id)
       if preheader_block is Some(preheader) {
         // Find loop-invariant instructions and move them
         let guarded = if !body_reads.is_empty() {

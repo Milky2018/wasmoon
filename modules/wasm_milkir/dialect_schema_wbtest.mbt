@@ -3,8 +3,7 @@ fn valid_immediates(spec : WasmOpcodeSpec) -> FixedArray[Int32] {
   FixedArray::makei(spec.immediate_kinds.length(), i => {
     match spec.immediate_kinds[i] {
       IntegerImmediate => spec.id + i + 1
-      BooleanImmediate => 1
-      PackedWidthImmediate => 1
+      BooleanImmediate | PackedWidthImmediate => 1
     }
   })
 }

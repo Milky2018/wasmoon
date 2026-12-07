@@ -820,10 +820,9 @@ fn rewrite_jump_args_through_block(
     let (param, _) = block_params[i]
     param_to_arg.set(param.id, incoming_args[i])
   }
-  let rewritten : Array[@milkir.Value] = []
-  for arg in outgoing_args {
-    rewritten.push(param_to_arg.get(arg.id).unwrap_or(arg))
-  }
+  let rewritten : Array[@milkir.Value] = [
+    for arg in outgoing_args => param_to_arg.get(arg.id).unwrap_or(arg)
+  ]
   Some(rewritten)
 }
 

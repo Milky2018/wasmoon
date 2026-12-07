@@ -85,8 +85,7 @@ fn inline_projection_sites(
   let candidates : Array[(Int32, Int32, Bool, @milkir.Value)] = []
   for block in function.blocks {
     let ids = function.block_instruction_ids(block)
-    for i in 0..<ids.length() {
-      let id = ids[i]
+    for i, id in ids {
       let inst = function.instruction_by_id(id).unwrap()
       if inst.opcode is Ext(op, _) &&
         decode_projection(op) is Some(StructData(_) | ArrayData(0)) &&

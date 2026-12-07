@@ -30,10 +30,9 @@ fn component_bytes(value : @runtime_impl.ComponentValue) -> FixedArray[Byte]? {
 
 ///|
 fn encode_component_bytes(bytes : Bytes) -> @runtime_impl.ComponentValue {
-  let values : Array[@runtime_impl.ComponentValue] = []
-  for byte in bytes {
-    values.push(U8(byte.to_int()))
-  }
+  let values : Array[@runtime_impl.ComponentValue] = [
+    for byte in bytes => U8(byte.to_int())
+  ]
   List(values)
 }
 

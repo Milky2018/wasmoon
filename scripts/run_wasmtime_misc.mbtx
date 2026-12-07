@@ -315,25 +315,25 @@ async fn main {
   let args = @argparse.Command(
     "run_wasmtime_misc",
     flags=["check", "list", "include-high-memory"].map(k => {
-      @argparse.FlagArg(k, long=k)
+      FlagArg(k, long=k)
     }),
     options=[
-      @argparse.OptionArg("mode", long="mode", default_values=["both"]),
-      @argparse.OptionArg("lane", long="lane", default_values=["all"]),
-      @argparse.OptionArg("filter", long="filter", action=Append),
-      @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+      OptionArg("mode", long="mode", default_values=["both"]),
+      OptionArg("lane", long="lane", default_values=["all"]),
+      OptionArg("filter", long="filter", action=Append),
+      OptionArg("wasmoon", long="wasmoon", default_values=[
         if @async.platform is Windows {
           "./wasmoon.exe"
         } else {
           "./wasmoon"
         },
       ]),
-      @argparse.OptionArg("wasm-tools", long="wasm-tools", default_values=[
+      OptionArg("wasm-tools", long="wasm-tools", default_values=[
         "wasm-tools",
       ]),
-      @argparse.OptionArg("wasmoon-tools", long="wasmoon-tools"),
-      @argparse.OptionArg("timeout", long="timeout", default_values=["30"]),
-      @argparse.OptionArg("output", long="output"),
+      OptionArg("wasmoon-tools", long="wasmoon-tools"),
+      OptionArg("timeout", long="timeout", default_values=["30"]),
+      OptionArg("output", long="output"),
     ],
   ).parse()
   let root = "tests/upstream/wasmtime/misc"

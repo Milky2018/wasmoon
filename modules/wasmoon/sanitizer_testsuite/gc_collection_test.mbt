@@ -260,10 +260,9 @@ test "collection preserves sparse page survivors without recycling identities" {
         assert_eq(object, identity)
         objects.push(object)
       }
-      let roots : Array[@types.Value] = []
-      for index in selected {
-        roots.push(StructRef(objects[index]))
-      }
+      let roots : Array[@types.Value] = [
+        for index in selected => StructRef(objects[index])
+      ]
       assert_eq(
         heap.collect(roots),
         4097 + previous.length() - selected.length(),
@@ -273,8 +272,7 @@ test "collection preserves sparse page survivors without recycling identities" {
         assert_false(heap.is_valid(object))
       }
       previous.clear()
-      for index in 0..<objects.length() {
-        let object = objects[index]
+      for index, object in objects {
         assert_eq(heap.is_valid(object), selected.contains(index))
         if selected.contains(index) {
           assert_eq(heap.struct_get(object, 0, I32), I32(object * 2 + 1))

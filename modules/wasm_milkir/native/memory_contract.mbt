@@ -204,8 +204,8 @@ fn validate_memory_extension(
     let (parameters, returns) : (Array[@milkir.Type], Array[@milkir.Type]) = match
       projection {
       ArrayLength => ([Ptr], [I32])
-      ArrayElements(_) | ArrayPayload(_) => ([Ptr], [Ptr])
-      FieldData(_, _, _, _, _) => ([Ptr], [Ptr])
+      ArrayElements(_) | ArrayPayload(_) | FieldData(_, _, _, _, _) =>
+        ([Ptr], [Ptr])
       _ => ([Ref], [Ptr])
     }
     if view.operand_types.length() != parameters.length() ||

@@ -21,10 +21,9 @@ fn HostRuntimeState::new_closed_host_stream(
     self.stream_table.host_values.remove(stream_id)
     free_shared_handle(self.async_state, table.id, readable)
   }
-  let buffer : Array[ComponentValue] = []
-  for byte in bytes {
-    buffer.push(U8(byte.to_int()))
-  }
+  let buffer : Array[ComponentValue] = [
+    for byte in bytes => U8(byte.to_int())
+  ]
   self.stream_table.streams.set(stream_id, {
     allows_intra_component: true,
     pending_read: None,
@@ -443,11 +442,9 @@ pub fn HostRuntimeState::drop_host_readable_stream(
     None => None
   }
   self.stream_table.streams.replace(endpoint.stream_id, {
-    allows_intra_component: state.allows_intra_component,
-    pending_read: state.pending_read,
+    ..state,
     pending_write,
     readable_dropped: true,
-    writable_dropped: state.writable_dropped,
   })
   remove_waitable_membership(self.async_state, table.id, readable)
   self.stream_table.endpoints.remove(key)
@@ -509,16 +506,14 @@ pub fn HostRuntimeState::drop_host_readable_future(
   }
   self.async_state.host_future_values.remove(endpoint.future_id)
   self.async_state.futures.replace(endpoint.future_id, {
-    payload_ty: state.payload_ty,
+    ..state,
     pending_read: None,
     pending_write: None,
     readable_dropped: true,
     writable_dropped: host_source is Some(_) || state.writable_dropped,
     read_done: true,
-    write_succeeded: state.write_succeeded,
     write_observed_readable_drop: state.pending_write is Some(_) ||
     state.write_observed_readable_drop,
-    wrote_value: state.wrote_value,
   })
   remove_waitable_membership(self.async_state, table.id, readable)
   self.async_state.future_endpoints.remove(key)

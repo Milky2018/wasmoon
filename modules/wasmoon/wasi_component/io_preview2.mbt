@@ -393,8 +393,8 @@ fn write_output_stream(
   table : @runtime_impl.ResourceTable,
   state : OutputStreamState,
   bytes : Bytes,
-  require_permit : Bool,
-  blocking : Bool,
+  require_permit~ : Bool,
+  blocking~ : Bool,
 ) -> @runtime_impl.ComponentValue raise @runtime_impl.ComponentRuntimeError {
   if output_stream_error(host, table, state) is Some(error) {
     return error
@@ -943,8 +943,8 @@ fn add_output_stream_methods(
           table,
           output_stream_state(host.ctx, rep),
           component_list_to_bytes(args[1]),
-          true,
-          false,
+          require_permit=true,
+          blocking=false,
         ),
       ]
     },
@@ -967,8 +967,8 @@ fn add_output_stream_methods(
           table,
           output_stream_state(host.ctx, rep),
           bytes,
-          false,
-          true,
+          require_permit=false,
+          blocking=true,
         ),
       ]
     },
@@ -1050,8 +1050,8 @@ fn add_output_stream_methods(
           table,
           output_stream_state(host.ctx, rep),
           bytes,
-          true,
-          false,
+          require_permit=true,
+          blocking=false,
         ),
       ]
     },
@@ -1074,8 +1074,8 @@ fn add_output_stream_methods(
           table,
           output_stream_state(host.ctx, rep),
           bytes,
-          false,
-          true,
+          require_permit=false,
+          blocking=true,
         ),
       ]
     },
@@ -1119,7 +1119,14 @@ fn add_output_stream_methods(
       Variant(0, Some(List(values))) => {
         let bytes = component_list_to_bytes(List(values))
         match
-          write_output_stream(host, table, output_state, bytes, true, blocking) {
+          write_output_stream(
+            host,
+            table,
+            output_state,
+            bytes,
+            require_permit=true,
+            blocking~,
+          ) {
           Variant(0, _) => [ok_value(U64(values.length().to_int64()))]
           Variant(1, payload) => [Variant(1, payload)]
           _ => raise HostCallError("invalid output stream result")

@@ -140,12 +140,7 @@ fn resolve_canon_resources(
 
 ///|
 fn canon_opt_is_async(opts : Array[CanonOpt]) -> Bool {
-  for opt in opts {
-    if opt is Async {
-      return true
-    }
-  }
-  false
+  opts.any(opt => opt is Async)
 }
 
 ///|

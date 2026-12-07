@@ -112,12 +112,8 @@ fn collect_value_types_from_subtype(
   match subtype.composite {
     Cont(index) => result.push(RefFuncTyped(index))
     Func(ft) => {
-      for p in ft.params {
-        result.push(p)
-      }
-      for r in ft.results {
-        result.push(r)
-      }
+      result.append(ft.params)
+      result.append(ft.results)
     }
     Struct(st) =>
       for field in st.fields {
@@ -200,9 +196,7 @@ fn ValidationContext::ValidationContext(
       funcs.push(type_idx)
     }
   }
-  for type_idx in mod.funcs {
-    funcs.push(type_idx)
-  }
+  funcs.append(mod.funcs)
   for index in funcs {
     guard index >= 0 && index < mod.types.length() else {
       raise InvalidTypeIndex(index)
@@ -228,9 +222,7 @@ fn ValidationContext::ValidationContext(
       mems.push(mem_type)
     }
   }
-  for mem in mod.memories {
-    mems.push(mem)
-  }
+  mems.append(mod.memories)
   // Collect globals
   let globals : Array[@types.GlobalType] = []
   for imp in mod.imports {
@@ -258,10 +250,7 @@ fn ValidationContext::ValidationContext(
     validate_value_type(element.type_, mod.types, stack_switching~)
   }
   // Collect elem segment types
-  let elems : Array[@types.ValueType] = []
-  for elem in mod.elems {
-    elems.push(elem.type_)
-  }
+  let elems : Array[@types.ValueType] = [ for elem in mod.elems => elem.type_ ]
   // Collect tags (imports + defined tags)
   // A tag names a function type. One that names a struct or array is a
   // module to reject here, where the context is still being built, rather

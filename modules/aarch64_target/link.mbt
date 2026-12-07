@@ -59,19 +59,17 @@ pub fn prepare_aarch64_link(
   let veneers : Array[Int32] = []
   for index, relocation in relocations {
     if relocation.kind is AArch64Call26 || relocation.kind is AArch64Jump26 {
-      let mut veneer = -1
-      for target_index, target in veneer_targets {
+      let veneer = for target_index, target in veneer_targets {
         if target == relocation.target &&
           veneer_addends[target_index] == relocation.addend {
-          veneer = veneers[target_index]
-          break
+          break veneers[target_index]
         }
-      }
-      if veneer < 0 {
-        veneer = append_branch_veneer(code)
+      } nobreak {
+        let veneer = append_branch_veneer(code)
         veneer_targets.push(relocation.target)
         veneer_addends.push(relocation.addend)
         veneers.push(veneer)
+        veneer
       }
       veneer_offsets[index] = veneer
     }

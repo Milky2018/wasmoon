@@ -197,16 +197,8 @@ fn run_wasi_interp_quiet(
     let store = linker.get_store()
     // Register WASI with suppressed stdout/stderr
     let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
-      .stdout(fn(bytes) {
-        for b in bytes {
-          stdout_buf.push(b)
-        }
-      })
-      .stderr(fn(bytes) {
-        for b in bytes {
-          _stderr_buf.push(b)
-        }
-      })
+      .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
+      .stderr(bytes => _stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
       wasi_builder.preopen_dir(host, guest) |> ignore
     }
@@ -275,16 +267,8 @@ fn run_wasi_jit_quiet(
     defer linker.close()
     let store = linker.get_store()
     let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
-      .stdout(fn(bytes) {
-        for b in bytes {
-          stdout_buf.push(b)
-        }
-      })
-      .stderr(fn(bytes) {
-        for b in bytes {
-          stderr_buf.push(b)
-        }
-      })
+      .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
+      .stderr(bytes => stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
       wasi_builder.preopen_dir(host, guest) |> ignore
     }
@@ -325,7 +309,13 @@ fn run_wasi_jit_quiet(
     }
     @wasi.register_wasi(linker, wasi_ctx)
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    guard @commands.compile_module_to_jit(mod_, false, false, 0, false)
+    guard @commands.compile_module_to_jit(
+        mod_,
+        debug=false,
+        dump_on_trap=false,
+        0,
+        false,
+      )
       is Some((artifact, debug_db)) else {
       return (Err("JIT compile returned unsupported"), Bytes::from_array([]))
     }
@@ -361,34 +351,15 @@ fn run_wasi_jit_quiet(
     let use_subtype_indirect_check = true
     @wast.bind_instance_tables(instance, store, jm)
     @wast.init_bulk_segments(mod_, jm, instance, store)
-    let global_addrs : Array[Int32] = []
-    for addr in instance.global_addrs {
-      global_addrs.push(addr)
-    }
-    let table_addrs : Array[Int32] = []
-    for addr in instance.table_addrs {
-      table_addrs.push(addr)
-    }
-    let func_addrs : Array[Int32] = []
-    for addr in instance.func_addrs {
-      func_addrs.push(addr)
-    }
-    let func_type_indices : Array[Int32] = []
-    for type_idx in instance.func_type_indices {
-      func_type_indices.push(type_idx)
-    }
-    let canonical_type_indices : Array[Int32] = []
-    for canonical_idx in instance.canonical_type_indices {
-      canonical_type_indices.push(canonical_idx)
-    }
-    let module_types : Array[@types.SubType] = []
-    for subtype in mod_.types {
-      module_types.push(subtype)
-    }
-    let module_rec_groups : Array[Int32] = []
-    for group in mod_.type_rec_groups {
-      module_rec_groups.push(group)
-    }
+    let global_addrs : Array[Int32] = [..instance.global_addrs]
+    let table_addrs : Array[Int32] = [..instance.table_addrs]
+    let func_addrs : Array[Int32] = [..instance.func_addrs]
+    let func_type_indices : Array[Int32] = [..instance.func_type_indices]
+    let canonical_type_indices : Array[Int32] = [
+      ..instance.canonical_type_indices,
+    ]
+    let module_types : Array[@types.SubType] = [..mod_.types]
+    let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
     let jit_context = @wast.JITModuleContext::JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
@@ -898,14 +869,16 @@ test "wasi jit: stdin callback supplies multiple reads" {
   let stdin_factory = fn() {
     let mut stdin_calls = 0
     fn() {
-      if stdin_calls == 0 {
-        stdin_calls = 1
-        b"AB"
-      } else if stdin_calls == 1 {
-        stdin_calls = 2
-        b"CD"
-      } else {
-        b""
+      match stdin_calls {
+        0 => {
+          stdin_calls = 1
+          b"AB"
+        }
+        1 => {
+          stdin_calls = 2
+          b"CD"
+        }
+        _ => b""
       }
     }
   }

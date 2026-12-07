@@ -22,7 +22,7 @@ struct Suite {
 
 ///|
 async fn listen() -> @socket.TcpServer {
-  @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"), reuse_addr=false)
+  TcpServer(@socket.Addr::parse("127.0.0.1:0"), reuse_addr=false)
 }
 
 ///|
@@ -469,17 +469,17 @@ async fn Suite::run(s : Suite) -> Unit {
 ///|
 async fn main {
   let args = @argparse.Command("test_wasi_http", options=[
-    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+    OptionArg("wasmoon", long="wasmoon", default_values=[
       if @async.platform is Windows {
         "./wasmoon.exe"
       } else {
         "./wasmoon"
       },
     ]),
-    @argparse.OptionArg("fixtures", long="fixtures", default_values=[
+    OptionArg("fixtures", long="fixtures", default_values=[
       "target/http-fixtures",
     ]),
-    @argparse.OptionArg("output", long="output", default_values=[
+    OptionArg("output", long="output", default_values=[
       "target/http-results",
     ]),
   ]).parse()

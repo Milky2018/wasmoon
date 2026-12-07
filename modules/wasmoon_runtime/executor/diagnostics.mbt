@@ -49,13 +49,7 @@ fn ExecContext::capture_failure(self : ExecContext, error : Error) -> Error {
     let frame = self.execution[i]
     path.push(if frame.ip > 0 { frame.ip - 1 } else { 0 })
     if frame.kind is FunctionControl(caller, _, address) {
-      let mut index = -1
-      for position, candidate in owner.func_addrs {
-        if candidate == address {
-          index = position
-          break
-        }
-      }
+      let index = owner.func_addrs.search(address).unwrap_or(-1)
       path.rev_in_place()
       frames.push({
         module_index: owner.store_index(),
@@ -225,9 +219,7 @@ fn ExecContext::adopt_guest_failure(
   if self.capture_diagnostics.val {
     self.capture_failure(error) |> ignore
     let combined = frames[:].to_owned()
-    for frame in self.diagnostic_frames.unwrap_or([]) {
-      combined.push(frame)
-    }
+    combined.append(self.diagnostic_frames.unwrap_or([]))
     self.diagnostic_frames = Some(ReadOnlyArray::from_array(combined))
   }
 }

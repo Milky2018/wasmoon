@@ -1717,8 +1717,7 @@ fn emit_vector_predicate(
       emit_overflow_flag(buffer, destination, condition_code(Ne))
       return
     }
-    AllTrue(F32x4 | F64x2) => raise InvalidVectorInstruction
-    BitMask(_) => raise InvalidVectorInstruction
+    AllTrue(F32x4 | F64x2) | BitMask(_) => raise InvalidVectorInstruction
   }
   buffer.emit_word(
     reduction_base | (reg_bits(source) << 5) | reg_bits(vector_scratch),

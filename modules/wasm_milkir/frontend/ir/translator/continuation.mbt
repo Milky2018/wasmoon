@@ -41,8 +41,7 @@ fn Translator::translate_cont_bind(
   let reference = self.pop()
   let count = self.continuation_signature(input).params.length() -
     self.continuation_signature(output).params.length()
-  let operands = [reference]
-  operands.append(self.pop_continuation_arguments(count))
+  let operands = [reference, ..self.pop_continuation_arguments(count)]
   self.push(
     @wasm_milkir.continuation_operation(
       self.builder,
@@ -89,18 +88,17 @@ fn Translator::translate_cont_resume(
 ) -> Unit {
   let reference = self.pop()
   let signature = self.continuation_signature(index)
-  let input_types : Array[@types.ValueType] = if exception_tag == -2 {
-    signature.params[:].to_owned()
-  } else if exception_tag == -1 {
-    [ExnRef]
-  } else {
-    self.get_tag_param_types(exception_tag)
+  let input_types : Array[@types.ValueType] = match exception_tag {
+    -2 => signature.params[:].to_owned()
+    -1 => [ExnRef]
+    _ => self.get_tag_param_types(exception_tag)
   }
-  let operands = [reference]
-  operands.append(self.pop_continuation_arguments(input_types.length()))
+  let operands = [
+    reference,
+    ..self.pop_continuation_arguments(input_types.length()),
+  ]
   let normal_types = signature.results.map(type_from_wasm)
-  let result_types : Array[Type] = [I32]
-  result_types.append(normal_types)
+  let result_types : Array[Type] = [I32, ..normal_types]
   let regions : Array[(Int32, Int32)] = []
   for handler in handlers {
     match handler {

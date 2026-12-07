@@ -12,7 +12,7 @@ import {
 ///|
 async fn main {
   let options = @argparse.Command("check_host_io", flags=[
-    @argparse.FlagArg("symlinks", long="symlinks"),
+    FlagArg("symlinks", long="symlinks"),
   ]).parse()
   let tmp = @fs.tmpdir(prefix="wasmoon-host-io-")
   defer @fs.remove(tmp, recursive=true)

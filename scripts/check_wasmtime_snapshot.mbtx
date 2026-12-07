@@ -24,7 +24,7 @@ struct Manifest {
 ///|
 async fn main {
   let args = @argparse.Command("check_wasmtime_snapshot", options=[
-    @argparse.OptionArg("root", long="root", required=true),
+    OptionArg("root", long="root", required=true),
   ]).parse()
   let root = args.values["root"][0]
   let snapshot : Manifest = @json.from_json(

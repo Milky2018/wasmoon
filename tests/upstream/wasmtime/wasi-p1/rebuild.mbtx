@@ -12,7 +12,7 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("rebuild", options=[
-    @argparse.OptionArg("output", long="output", required=true),
+    OptionArg("output", long="output", required=true),
   ]).parse()
   let out = args.values["output"][0]
   let corpus = @fs.realpath("tests/upstream/wasmtime/wasi-p1")

@@ -376,16 +376,19 @@ fn verify_scalar_contract(
         }
       }
     SignExtendFrom(bits) =>
-      if bits == 8 || bits == 16 {
-        verify_same_type_unary(inst, "in-place sign extension")
-        require_integer(inst.args[0].ty, "in-place sign extension")
-      } else if bits == 32 {
-        require_operand_types(inst, [I64], "sextend32")
-        require_result_types(inst, [I64], "sextend32")
-      } else {
-        raise TypeMismatch(
-          message="in-place sign extension has invalid width \{bits}",
-        )
+      match bits {
+        8 | 16 => {
+          verify_same_type_unary(inst, "in-place sign extension")
+          require_integer(inst.args[0].ty, "in-place sign extension")
+        }
+        32 => {
+          require_operand_types(inst, [I64], "sextend32")
+          require_result_types(inst, [I64], "sextend32")
+        }
+        _ =>
+          raise TypeMismatch(
+            message="in-place sign extension has invalid width \{bits}",
+          )
       }
     Select => {
       require_arity(inst.args.length(), 3, "select")

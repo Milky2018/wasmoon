@@ -26,8 +26,8 @@ test "native entry trampolines retain large argument frames and overflow results
       for native in [false, true] {
         let result = @wast.run_wast_commands(
           @wast.parse(source),
-          native,
-          false,
+          use_jit=native,
+          show_success=false,
           jit_compiler=Some(compiler),
         )
         assert_eq(result.failed, 0, msg=result.failures.join("\n"))

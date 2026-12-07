@@ -428,12 +428,12 @@ test "sparse function roots bound mask code growth across safepoints" {
     .length()
   // Entry zeroing and repeated sparse safepoints both keep bounded VCode.
   assert_true(mask_stores <= (points + 1) * 8)
-  let mut initial_fill = None
-  for operation in trace.operations {
+  let initial_fill = for operation in trace.operations {
     if operation is StoreRepeated64(offset, count, bits) {
-      initial_fill = Some((offset, count, bits))
-      break
+      break Some((offset, count, bits))
     }
+  } nobreak {
+    None
   }
   assert_eq(
     initial_fill,

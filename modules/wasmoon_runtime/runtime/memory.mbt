@@ -146,7 +146,11 @@ fn Memory::allocate(
   })
   errdefer (if reservation is Some(reservation) { reservation.close() })
   let descriptor_state = allocate_memory_storage(
-    min, max, is_memory64, is_shared, l2,
+    min,
+    max,
+    memory64=is_memory64,
+    shared=is_shared,
+    l2,
   )
   let memory = {
     binding: None,
@@ -324,13 +328,10 @@ fn Memory::share(self : Memory) -> Memory raise RuntimeError {
     raise LinkErrorDetail("only shared memory can be imported across Stores")
   }
   {
+    ..self,
     binding: None,
     descriptor_state: Ref(Open(pointer)),
-    max: self.max,
-    is_memory64: self.is_memory64,
     is_shared: true,
-    page_size_log2: self.page_size_log2,
-    page_size_bytes: self.page_size_bytes,
   }
 }
 

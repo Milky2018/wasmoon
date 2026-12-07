@@ -113,8 +113,8 @@ async fn generate(
 ///|
 async fn main {
   let args = @argparse.Command("generate_guest_bridges", flags=[
-    @argparse.FlagArg("check", long="check"),
-    @argparse.FlagArg("test", long="test"),
+    FlagArg("check", long="check"),
+    FlagArg("test", long="test"),
   ]).parse()
   let ffi = "modules/wasmoon_runtime/native/ffi"
   let check_ = args.flags.get("check") == Some(true)

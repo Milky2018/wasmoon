@@ -153,15 +153,9 @@ pub fn TranslationContext::from_module(
       },
     )
   }
-  for tag in mod_.tags {
-    tags.push(tag)
-  }
-  for table in mod_.tables {
-    tables.push(table)
-  }
-  for memory in mod_.memories {
-    memories.push(memory)
-  }
+  tags.append(mod_.tags)
+  tables.append(mod_.tables)
+  memories.append(mod_.memories)
   let memory_max : Int32? = match memory_max_override {
     Some(_) => memory_max_override
     None =>
@@ -526,9 +520,7 @@ fn Translator::spill_locals_if_in_try(self : Translator) -> Unit {
   if self.try_table_depth > 0 {
     let locals_words : Array[Value] = []
     for loc in self.locals {
-      for w in self.local_to_spill_words(loc) {
-        locals_words.push(w)
-      }
+      locals_words.append(self.local_to_spill_words(loc))
     }
     @wasm_milkir.spill_locals_for_throw(self.builder, locals_words)
   }

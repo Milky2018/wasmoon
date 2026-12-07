@@ -502,32 +502,33 @@ fn validate_component_section_export(
           )
         }
         Core(core_sort) =>
-          if core_sort == 0x00 {
-            if e.sortidx.idx >= 0 && e.sortidx.idx < core_func_types.length() {
-              core_func_types.push(core_func_types[e.sortidx.idx])
-            } else {
-              core_func_types.push(None)
-            }
-          } else if core_sort == 0x02 {
-            if e.sortidx.idx >= 0 && e.sortidx.idx < core_memory_types.length() {
-              core_memory_types.push(core_memory_types[e.sortidx.idx])
-            } else {
-              core_memory_types.push(None)
-            }
-          } else if core_sort == 0x11 {
-            core_modules.push(
-              core_modules
-              .get(e.sortidx.idx)
-              .unwrap_or_else(CoreModuleIndexEntry::unknown),
-            )
-          } else if core_sort == 0x12 {
-            core_instances.push(
-              core_instances
-              .get(e.sortidx.idx)
-              .unwrap_or_else(CoreInstanceIndexEntry::unknown),
-            )
-          } else {
-            ()
+          match core_sort {
+            0x00 =>
+              if e.sortidx.idx >= 0 && e.sortidx.idx < core_func_types.length() {
+                core_func_types.push(core_func_types[e.sortidx.idx])
+              } else {
+                core_func_types.push(None)
+              }
+            0x02 =>
+              if e.sortidx.idx >= 0 &&
+                e.sortidx.idx < core_memory_types.length() {
+                core_memory_types.push(core_memory_types[e.sortidx.idx])
+              } else {
+                core_memory_types.push(None)
+              }
+            0x11 =>
+              core_modules.push(
+                core_modules
+                .get(e.sortidx.idx)
+                .unwrap_or_else(CoreModuleIndexEntry::unknown),
+              )
+            0x12 =>
+              core_instances.push(
+                core_instances
+                .get(e.sortidx.idx)
+                .unwrap_or_else(CoreInstanceIndexEntry::unknown),
+              )
+            _ => ()
           }
         _ => ()
       }

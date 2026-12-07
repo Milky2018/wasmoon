@@ -193,12 +193,12 @@ fn ExecContext::exec_simd(
     }
     V128AnyTrue => {
       let v = self.stack.pop_v128()
-      let mut any = false
-      for i in 0..<16 {
+      let any = for i in 0..<16 {
         if v[i] != b'\x00' {
-          any = true
-          break
+          break true
         }
+      } nobreak {
+        false
       }
       self.stack.push(I32(if any { 1 } else { 0 }))
     }
@@ -268,12 +268,12 @@ fn ExecContext::exec_simd(
     I8x16Popcnt => self.exec_v128_unop_i8(fn(a) { popcount8(a).to_byte() })
     I8x16AllTrue => {
       let v = self.stack.pop_v128()
-      let mut all = true
-      for i in 0..<16 {
+      let all = for i in 0..<16 {
         if v[i] == b'\x00' {
-          all = false
-          break
+          break false
         }
+      } nobreak {
+        true
       }
       self.stack.push(I32(if all { 1 } else { 0 }))
     }
@@ -410,12 +410,12 @@ fn ExecContext::exec_simd(
       })
     I16x8AllTrue => {
       let v = self.stack.pop_v128()
-      let mut all = true
-      for i in 0..<8 {
+      let all = for i in 0..<8 {
         if get_i16_lane(v, i) == 0 {
-          all = false
-          break
+          break false
         }
+      } nobreak {
+        true
       }
       self.stack.push(I32(if all { 1 } else { 0 }))
     }
@@ -660,12 +660,12 @@ fn ExecContext::exec_simd(
     I32x4Neg => self.exec_v128_unop_i32(fn(a) { -a })
     I32x4AllTrue => {
       let v = self.stack.pop_v128()
-      let mut all = true
-      for i in 0..<4 {
+      let all = for i in 0..<4 {
         if get_i32_lane(v, i) == 0 {
-          all = false
-          break
+          break false
         }
+      } nobreak {
+        true
       }
       self.stack.push(I32(if all { 1 } else { 0 }))
     }
@@ -833,12 +833,12 @@ fn ExecContext::exec_simd(
     I64x2Neg => self.exec_v128_unop_i64(fn(a) { -a })
     I64x2AllTrue => {
       let v = self.stack.pop_v128()
-      let mut all = true
-      for i in 0..<2 {
+      let all = for i in 0..<2 {
         if get_i64_lane(v, i) == 0L {
-          all = false
-          break
+          break false
         }
+      } nobreak {
+        true
       }
       self.stack.push(I32(if all { 1 } else { 0 }))
     }

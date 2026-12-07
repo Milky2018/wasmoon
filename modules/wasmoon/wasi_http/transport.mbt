@@ -291,7 +291,11 @@ async fn HttpHost::write_body(
         )
     }
     if !no_body {
-      let declared = message_framing(message.headers, false, false)
+      let declared = message_framing(
+        message.headers,
+        response=false,
+        no_body=false,
+      )
       if declared is Length(expected) &&
         message.headers.has("content-length") &&
         count != expected {

@@ -413,6 +413,17 @@ fn lookup_named_index(bindings : Array[NamedBinding], name : String) -> Int32? {
 }
 
 ///|
+fn lookup_outer_depth(
+  scopes : Array[Array[NamedBinding]],
+  name : String,
+  first_depth~ : Int32,
+) -> Int32? {
+  scopes
+  .search_by(scope => lookup_named_index(scope, name) is Some(_))
+  .map(i => first_depth + i)
+}
+
+///|
 fn bind_named_index(
   bindings : Array[NamedBinding],
   name_opt : String?,
@@ -503,24 +514,28 @@ fn parse_name_attributes(
     if items.length() != 2 {
       raise Unsupported("name attribute must contain exactly one value")
     }
-    if kind == "implements" {
-      if has_implements {
-        raise Unsupported("duplicate `implements` attribute")
+    match kind {
+      "implements" => {
+        if has_implements {
+          raise Unsupported("duplicate `implements` attribute")
+        }
+        has_implements = true
+        attributes.write_byte(0x00)
       }
-      has_implements = true
-      attributes.write_byte(0x00)
-    } else if kind == "versionsuffix" {
-      if has_version {
-        raise Unsupported("duplicate `versionsuffix` attribute")
+      "versionsuffix" => {
+        if has_version {
+          raise Unsupported("duplicate `versionsuffix` attribute")
+        }
+        has_version = true
+        attributes.write_byte(0x01)
       }
-      has_version = true
-      attributes.write_byte(0x01)
-    } else {
-      if has_external_id {
-        raise Unsupported("duplicate `external-id` attribute")
+      _ => {
+        if has_external_id {
+          raise Unsupported("duplicate `external-id` attribute")
+        }
+        has_external_id = true
+        attributes.write_byte(0x02)
       }
-      has_external_id = true
-      attributes.write_byte(0x02)
     }
     attributes.write_name(parse_name_text(items[1], "\{kind} attribute value"))
     count += 1
@@ -1455,68 +1470,43 @@ fn parse_inline_alias_decl(
         if lookup_named_index(state.type_space.names, target_name) is Some(_) {
           Some(1)
         } else {
-          let mut found : Int32? = None
-          for depth in 0..<state.outer_type_scopes.length() {
-            if lookup_named_index(state.outer_type_scopes[depth], target_name)
-              is Some(_) {
-              found = Some(depth + 2)
-              break
-            }
-          }
-          found
+          lookup_outer_depth(
+            state.outer_type_scopes,
+            target_name,
+            first_depth=2,
+          )
         }
       } else if is_core_type_alias {
         if lookup_named_index(state.core_type_space.names, target_name)
           is Some(_) {
           Some(1)
         } else {
-          let mut found : Int32? = None
-          for depth in 0..<state.outer_core_type_scopes.length() {
-            if lookup_named_index(
-                state.outer_core_type_scopes[depth],
-                target_name,
-              )
-              is Some(_) {
-              found = Some(depth + 2)
-              break
-            }
-          }
-          found
+          lookup_outer_depth(
+            state.outer_core_type_scopes,
+            target_name,
+            first_depth=2,
+          )
         }
       } else if is_component_alias {
         if lookup_named_index(state.component_space.names, target_name)
           is Some(_) {
           Some(1)
         } else {
-          let mut found : Int32? = None
-          for depth in 0..<state.outer_component_scopes.length() {
-            if lookup_named_index(
-                state.outer_component_scopes[depth],
-                target_name,
-              )
-              is Some(_) {
-              found = Some(depth + 2)
-              break
-            }
-          }
-          found
+          lookup_outer_depth(
+            state.outer_component_scopes,
+            target_name,
+            first_depth=2,
+          )
         }
       } else if lookup_named_index(state.core_module_space.names, target_name)
         is Some(_) {
         Some(1)
       } else {
-        let mut found : Int32? = None
-        for depth in 0..<state.outer_core_module_scopes.length() {
-          if lookup_named_index(
-              state.outer_core_module_scopes[depth],
-              target_name,
-            )
-            is Some(_) {
-            found = Some(depth + 2)
-            break
-          }
-        }
-        found
+        lookup_outer_depth(
+          state.outer_core_module_scopes,
+          target_name,
+          first_depth=2,
+        )
       }
     } else {
       None
@@ -4102,10 +4092,7 @@ fn parse_core_module_field(
     }
     module_body.push(item)
   }
-  let module_items : Array[SExpr] = [Atom("module")]
-  for item in module_body {
-    module_items.push(item)
-  }
+  let module_items : Array[SExpr] = [Atom("module"), ..module_body]
   let module_text = sexpr_to_wat(List(module_items))
   let mod = @wat.parse(module_text) catch {
     e => raise ParseError("failed to parse core module: \{e}")
@@ -4381,14 +4368,13 @@ fn parse_core_extern_type_for_module_type(
     }
     let nlimits = desc.length() - start - 1
     let min = parse_u32_literal(desc[start], "table minimum")
-    let max_opt = if nlimits == 2 {
-      Some(parse_u32_literal(desc[start + 1], "table maximum"))
-    } else if nlimits == 1 {
-      None
-    } else {
-      raise Unsupported(
-        "core table type must be `(table <min> [<max>] <elemtype>)`",
-      )
+    let max_opt = match nlimits {
+      2 => Some(parse_u32_literal(desc[start + 1], "table maximum"))
+      1 => None
+      _ =>
+        raise Unsupported(
+          "core table type must be `(table <min> [<max>] <elemtype>)`",
+        )
     }
     b.write_byte(0x01)
     b.write_byte(elem_ty)
@@ -4417,12 +4403,11 @@ fn parse_core_extern_type_for_module_type(
     }
     let nlimits = end - start
     let min = parse_u32_literal(desc[start], "memory minimum")
-    let max_opt = if nlimits == 2 {
-      Some(parse_u32_literal(desc[start + 1], "memory maximum"))
-    } else if nlimits == 1 {
-      None
-    } else {
-      raise Unsupported("core memory type must be `(memory <min> [<max>])`")
+    let max_opt = match nlimits {
+      2 => Some(parse_u32_literal(desc[start + 1], "memory maximum"))
+      1 => None
+      _ =>
+        raise Unsupported("core memory type must be `(memory <min> [<max>])`")
     }
     b.write_byte(0x02)
     let mut flags = if max_opt is Some(_) { 0x01 } else { 0x00 }
@@ -4537,18 +4522,11 @@ fn parse_core_module_type_bytes(
             is Some(_) {
             Some(1)
           } else {
-            let mut found : Int32? = None
-            for depth in 0..<state.outer_core_type_scopes.length() {
-              if lookup_named_index(
-                  state.outer_core_type_scopes[depth],
-                  target_name,
-                )
-                is Some(_) {
-                found = Some(depth + 2)
-                break
-              }
-            }
-            found
+            lookup_outer_depth(
+              state.outer_core_type_scopes,
+              target_name,
+              first_depth=2,
+            )
           }
         } else {
           None
@@ -5738,28 +5716,13 @@ fn parse_alias_field(
     let inferred_outer_count = if field[3] is Atom(target_name) &&
       target_name.has_prefix("$") {
       if sort_spec.sort_tag == 0x03 {
-        let mut found : Int32? = None
-        for depth in 0..<state.outer_type_scopes.length() {
-          if lookup_named_index(state.outer_type_scopes[depth], target_name)
-            is Some(_) {
-            found = Some(depth + 1)
-            break
-          }
-        }
-        found
+        lookup_outer_depth(state.outer_type_scopes, target_name, first_depth=1)
       } else if sort_spec.sort_tag == 0x00 && sort_spec.core_kind is Some(0x05) {
-        let mut found : Int32? = None
-        for depth in 0..<state.outer_core_type_scopes.length() {
-          if lookup_named_index(
-              state.outer_core_type_scopes[depth],
-              target_name,
-            )
-            is Some(_) {
-            found = Some(depth + 1)
-            break
-          }
-        }
-        found
+        lookup_outer_depth(
+          state.outer_core_type_scopes,
+          target_name,
+          first_depth=1,
+        )
       } else {
         None
       }
@@ -6131,9 +6094,7 @@ pub fn parse_component_wat(input : String) -> Bytes raise ComponentTextError {
         let out : Array[Byte] = []
         for i in index..<items.length() {
           if items[i] is Str(bytes, _) {
-            for b in bytes {
-              out.push(b)
-            }
+            out.push_iter(bytes.iter())
           } else {
             raise Unsupported("component binary form expects string segments")
           }

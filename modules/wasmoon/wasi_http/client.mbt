@@ -40,7 +40,7 @@ async fn HttpHost::exchange(
     raise HttpTransportError(19, "invalid request target")
   }
   // Validate length metadata before emitting headers. Chunking preserves trailers.
-  message_framing(message.headers, false, false) |> ignore
+  message_framing(message.headers, response=false, no_body=false) |> ignore
   writer.write(
     @utf8.encode(verb + " " + path + " HTTP/1.1\r\nHost: " + authority + "\r\n"),
   )
@@ -87,8 +87,8 @@ async fn HttpHost::exchange(
     }
     let framing = message_framing(
       fields,
-      true,
-      verb == "HEAD" || status == 204 || status == 304,
+      response=true,
+      no_body=verb == "HEAD" || status == 204 || status == 304,
     )
     let (response, body) = self.incoming(
       incoming_fields(fields),

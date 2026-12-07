@@ -222,10 +222,9 @@ pub fn FunctionBuilder::emit_multi_inst(
   opcode : Opcode,
   operands : Array[Value],
 ) -> Array[Value] {
-  let results : Array[Value] = []
-  for ty in result_types {
-    results.push(self.func.new_value(ty))
-  }
+  let results : Array[Value] = [
+    for ty in result_types => self.func.new_value(ty)
+  ]
   if !self.require_values(operands) {
     return results
   }
@@ -1196,10 +1195,7 @@ pub fn FunctionBuilder::call_pointer(
   args : Array[Value],
   result_types : Array[Type],
 ) -> Array[Value] {
-  let operands : Array[Value] = [func_ptr]
-  for arg in args {
-    operands.push(arg)
-  }
+  let operands : Array[Value] = [func_ptr, ..args]
   let num_args = args.length()
   let num_results = result_types.length()
   self.emit_multi_inst(

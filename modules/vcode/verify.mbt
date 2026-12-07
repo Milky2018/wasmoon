@@ -461,8 +461,7 @@ fn[Inst] allocation_location_ids(
       Some(reg) =>
         match reg.class {
           Int => (0, reg.id)
-          FpVector => (1, reg.id)
-          Float => (1, reg.id)
+          FpVector | Float => (1, reg.id)
           Vector => (2, reg.id)
         }
       None => (3, location.spill_index().unwrap())
@@ -619,8 +618,7 @@ fn[Inst] verify_allocation_interference(
       for reg in clobbers {
         let class = match reg.class {
           Int => 0
-          FpVector => 1
-          Float => 1
+          FpVector | Float => 1
           Vector => 2
         }
         if ids_by_location.get((class, reg.id)) is Some(location_id) &&
@@ -725,15 +723,11 @@ pub fn[Inst] verify_allocation_invariants(
     let metadata = function.instructions[instruction_index].metadata
     for root in metadata.live_gc_roots {
       let expected = allocation.value_locations[root.id].unwrap()
-      let mut found = false
-      for entry in allocation.safepoint_roots {
-        if entry.instruction == instruction &&
-          entry.value == root &&
-          entry.location == expected {
-          found = true
-        }
-      }
-      if !found {
+      if !allocation.safepoint_roots.contains({
+          instruction,
+          value: root,
+          location: expected,
+        }) {
         raise MissingSafepointRoot(instruction~, value=root)
       }
     }

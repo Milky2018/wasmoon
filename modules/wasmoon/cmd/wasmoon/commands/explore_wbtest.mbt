@@ -22,8 +22,8 @@ test "explore keeps an earlier compile failure after a later success" {
     None,
     2,
     [],
-    true,
-    false,
+    html_output=true,
+    debug=false,
     "x64",
     fn(compile) raise {
       if events.is_empty() {
@@ -59,7 +59,15 @@ test "x64 exploration compiles spilled multi-result transfers" {
     defer (@fs.remove_file(path) catch { _ => () })
     defer (@fs.remove_file(html) catch { _ => () })
     inspect(
-      run_explore(path, None, 2, [], true, false, target_name="x64"),
+      run_explore(
+        path,
+        None,
+        2,
+        [],
+        html_output=true,
+        debug=false,
+        target_name="x64",
+      ),
       content="0",
     )
   }
@@ -92,7 +100,13 @@ test "explore matches production artifacts with compact context and imported fun
     for level in [0, 2] {
       let expected_functions = if target == @wasmoon_jit.host_native_target() {
         // Compare against the complete production module compiler on this host.
-        compile_module_to_jit(mod_, false, false, level, false).unwrap().0.functions
+        compile_module_to_jit(
+          mod_,
+          debug=false,
+          dump_on_trap=false,
+          level,
+          false,
+        ).unwrap().0.functions
       } else {
         // Cross-compile through the production artifact entry on the other target.
         let shape = @wasmoon_jit.context_shape(mod_)
@@ -141,8 +155,8 @@ test "explore matches production artifacts with compact context and imported fun
         None,
         level,
         [],
-        true,
-        false,
+        html_output=true,
+        debug=false,
         if target is X64 {
           "x64"
         } else {
@@ -223,7 +237,15 @@ test "explore preserves large root mask addresses across early target temporarie
   for target in ["x64", "aarch64"] {
     for level in [0, 2, 3] {
       inspect(
-        run_explore(path, Some(2), level, [], true, false, target_name=target),
+        run_explore(
+          path,
+          Some(2),
+          level,
+          [],
+          html_output=true,
+          debug=false,
+          target_name=target,
+        ),
         content="0",
       )
     }
@@ -244,7 +266,15 @@ test "x64 compare-exchange preserves its offset address while loading the accumu
   )
   defer (@fs.remove_file(path) catch { _ => () })
   inspect(
-    run_explore(path, None, 2, [], false, false, target_name="x64"),
+    run_explore(
+      path,
+      None,
+      2,
+      [],
+      html_output=false,
+      debug=false,
+      target_name="x64",
+    ),
     content="0",
   )
 }

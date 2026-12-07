@@ -66,8 +66,13 @@ pub fn ValueType::is_nullable(self : ValueType) -> Bool {
     | RefNullStruct(_)
     | RefNullArray(_)
     | RefNullContTyped(_) => true
-    RefNullEq | RefNullI31 => true
-    NullRef | NullFuncRef | NullExnRef | NullExternRef | NullContRef => true
+    RefNullEq
+    | RefNullI31
+    | NullRef
+    | NullFuncRef
+    | NullExnRef
+    | NullExternRef
+    | NullContRef => true
     // Non-nullable reference types
     RefFunc
     | RefExtern
@@ -170,10 +175,9 @@ pub fn SubType::func(
 ///|
 /// Convert an array of FuncType to an array of SubType
 pub fn func_types_to_subtypes(func_types : Array[FuncType]) -> Array[SubType] {
-  let result : Array[SubType] = []
-  for ft in func_types {
-    result.push(SubType::from_func(ft))
-  }
+  let result : Array[SubType] = [
+    for ft in func_types => SubType::from_func(ft)
+  ]
   result
 }
 

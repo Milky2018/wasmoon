@@ -154,7 +154,7 @@ pub fn values_match(
     (StructRef(_), RefAny) => true
     (ArrayRef(_), RefAny) => true
     // V128 matching
-    (V128(a), V128(e)) => bytes_equal(a, e)
+    (V128(a), V128(e)) => a == e
     (V128(a), V128Pattern(lanes)) => v128_pattern_match(a, lanes)
     // Relaxed SIMD: Either matches if any alternative matches
     (_, Either(alternatives)) =>
@@ -163,19 +163,6 @@ pub fn values_match(
       .any(fn(alt) { values_match(actual, alt, func_addrs~) })
     _ => false
   }
-}
-
-///|
-fn bytes_equal(a : Bytes, b : Bytes) -> Bool {
-  if a.length() != b.length() {
-    return false
-  }
-  for i in 0..<a.length() {
-    if a[i] != b[i] {
-      return false
-    }
-  }
-  true
 }
 
 ///|

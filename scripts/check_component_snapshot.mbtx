@@ -87,10 +87,10 @@ async fn verify_tree(root : String, expected : Map[String, String]) -> Unit {
 ///|
 async fn main {
   let args = @argparse.Command("check_component_snapshot", options=[
-    @argparse.OptionArg("root", long="root", default_values=[
+    OptionArg("root", long="root", default_values=[
       "tests/upstream/component-model",
     ]),
-    @argparse.OptionArg("list", long="list"),
+    OptionArg("list", long="list"),
   ]).parse()
   let root = args.values["root"][0]
   let s : Snapshot = @json.from_json(

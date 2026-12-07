@@ -230,10 +230,7 @@ pub fn canonical_lower_core_func_type(
   let flat_params : Array[@types.ValueType] = []
   for param in func_type.params {
     match canonical_flat_types(param.ty, types, pointer_type, max_flat=17) {
-      Some(flat) =>
-        for core_type in flat {
-          flat_params.push(core_type)
-        }
+      Some(flat) => flat_params.append(flat)
       None => return None
     }
   }
@@ -277,10 +274,7 @@ pub fn canonical_lift_core_func_type(
   let flat_params : Array[@types.ValueType] = []
   for param in func_type.params {
     match canonical_flat_types(param.ty, types, pointer_type, max_flat=17) {
-      Some(flat) =>
-        for core_type in flat {
-          flat_params.push(core_type)
-        }
+      Some(flat) => flat_params.append(flat)
       None => return None
     }
   }

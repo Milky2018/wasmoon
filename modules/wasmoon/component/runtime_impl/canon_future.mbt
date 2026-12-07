@@ -192,10 +192,9 @@ fn instantiate_canon_future_read(
                       }
                       async_state.host_future_values.remove(ep.future_id)
                       async_state.futures.replace(ep.future_id, {
-                        payload_ty: st0.payload_ty,
+                        ..st0,
                         pending_read: None,
                         pending_write: None,
-                        readable_dropped: st0.readable_dropped,
                         writable_dropped: true,
                         read_done: true,
                         write_succeeded: true,
@@ -403,14 +402,12 @@ fn progress_host_future_sources(
         )
         async_state.host_future_values.remove(future_id)
         async_state.futures.replace(future_id, {
-          payload_ty: state.payload_ty,
+          ..state,
           pending_read: None,
           pending_write: None,
-          readable_dropped: state.readable_dropped,
           writable_dropped: true,
           read_done: true,
           write_succeeded: true,
-          write_observed_readable_drop: state.write_observed_readable_drop,
           wrote_value: true,
         })
         if async_state.future_endpoints.get(

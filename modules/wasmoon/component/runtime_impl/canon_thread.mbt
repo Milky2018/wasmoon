@@ -377,8 +377,8 @@ fn run_main_target_once(
 
 ///|
 fn execute_thread_suspension_intrinsic(
-  cancellable : Bool,
-  schedule_current : Bool,
+  cancellable~ : Bool,
+  schedule_current~ : Bool,
   target : Int32?,
   async_state : AsyncState,
   store : @runtime.Store,
@@ -577,14 +577,7 @@ fn resolve_start_core_func(
     Some(inst) => inst
     None => raise CanonCallError("unknown thread start function")
   }
-  let mut func_idx = -1
-  for i in 0..<owner.func_addrs.length() {
-    if owner.func_addrs[i] == func_addr {
-      func_idx = i
-      break
-    }
-  }
-  if func_idx < 0 {
+  guard owner.func_addrs.search(func_addr) is Some(func_idx) else {
     raise CanonCallError("unknown thread start function")
   }
   {
@@ -637,8 +630,8 @@ fn instantiate_canon_thread_yield(
       trap_canon("cannot leave component instance")
     }
     execute_thread_suspension_intrinsic(
-      cancellable,
-      true,
+      cancellable~,
+      schedule_current=true,
       None,
       async_state,
       store,
@@ -670,8 +663,8 @@ fn instantiate_canon_thread_yield_then_resume(
       _ => trap_canon("type mismatch")
     }
     execute_thread_suspension_intrinsic(
-      cancellable,
-      true,
+      cancellable~,
+      schedule_current=true,
       Some(target),
       async_state,
       store,
@@ -703,8 +696,8 @@ fn instantiate_canon_thread_suspend_then_resume(
       _ => trap_canon("type mismatch")
     }
     execute_thread_suspension_intrinsic(
-      cancellable,
-      false,
+      cancellable~,
+      schedule_current=false,
       Some(target),
       async_state,
       store,
@@ -810,8 +803,8 @@ fn instantiate_canon_thread_suspend(
       trap_canon("cannot leave component instance")
     }
     execute_thread_suspension_intrinsic(
-      cancellable,
-      false,
+      cancellable~,
+      schedule_current=false,
       None,
       async_state,
       store,

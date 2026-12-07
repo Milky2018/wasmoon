@@ -18,7 +18,12 @@ async test "dropping a response body interrupts a stalled network read" {
         }
         assert_eq(ascii_text(input.line()), "GET / HTTP/1.1")
         let headers = input.fields()
-        input.body(message_framing(headers, false, false), fn(_) {  }) |> ignore
+        input.body(message_framing(headers, response=false, no_body=false), fn(
+          _,
+        ) {
+
+        })
+        |> ignore
         socket.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
         assert_eq(socket.read(), None)
         peer_closed.val = true
@@ -94,8 +99,8 @@ async test "dropping a response body interrupts a stalled network read" {
 
 ///|
 async fn check_upload_completion(
-  abandon_response : Bool,
-  complete_upload : Bool,
+  abandon_response~ : Bool,
+  complete_upload~ : Bool,
 ) -> Unit {
   @async.with_timeout(5000, async fn() {
     let upload_closed = Ref(false)
@@ -117,7 +122,11 @@ async fn check_upload_completion(
         input.line() |> ignore
         let headers = input.fields()
         if complete_upload {
-          input.body(message_framing(headers, false, false), fn(_) {  })
+          input.body(message_framing(headers, response=false, no_body=false), fn(
+            _,
+          ) {
+
+          })
           |> ignore
         }
         socket.write(
@@ -229,15 +238,15 @@ async fn check_upload_completion(
 
 ///|
 async test "abandoning a response cancels a pending upload and resolves its receipt" {
-  check_upload_completion(true, false)
+  check_upload_completion(abandon_response=true, complete_upload=false)
 }
 
 ///|
 async test "early completed response cancels an unfinished upload with an error receipt" {
-  check_upload_completion(false, false)
+  check_upload_completion(abandon_response=false, complete_upload=false)
 }
 
 ///|
 async test "a fully transmitted upload retains a successful receipt" {
-  check_upload_completion(false, true)
+  check_upload_completion(abandon_response=false, complete_upload=true)
 }

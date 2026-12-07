@@ -2,8 +2,8 @@
 fn allocate_memory_storage(
   min : Int64,
   max : Int64?,
-  memory64 : Bool,
-  shared : Bool,
+  memory64~ : Bool,
+  shared~ : Bool,
   l2 : Int32,
 ) -> MemoryDescriptorState {
   Open(

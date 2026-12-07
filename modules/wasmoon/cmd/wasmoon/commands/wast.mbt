@@ -16,13 +16,13 @@ fn is_truthy_env(v : String) -> Bool {
 /// Run a WAST test script
 fn run_wast(
   wast_path : String,
-  use_jit : Bool,
-  show_success : Bool,
-  bulk_memory : Bool,
-  stack_switching : Bool,
-  nan_canonicalization : Bool,
-  wasmtime_validation : Bool,
-  formbt : Bool,
+  use_jit~ : Bool,
+  show_success~ : Bool,
+  bulk_memory~ : Bool,
+  stack_switching~ : Bool,
+  nan_canonicalization~ : Bool,
+  wasmtime_validation~ : Bool,
+  formbt~ : Bool,
 ) -> Int32 {
   wast_jit_compiled_modules.val = 0
   wast_jit_compiled_functions.val = 0
@@ -63,8 +63,8 @@ fn run_wast(
   }
   let result = @wast.run_wast_commands(
     script,
-    use_jit,
-    show_success,
+    use_jit~,
+    show_success~,
     bulk_memory~,
     stack_switching~,
     nan_canonicalization~,
@@ -252,13 +252,12 @@ fn rewrite_module_alias_indices_for_jit(
   let rewritten_datas : Array[@types.Data] = []
   for data in mod_.datas {
     rewritten_datas.push({
-      memory_idx: data.memory_idx,
+      ..data,
       offset: rewrite_instr_indices(
         data.offset,
         global_alias_map,
         tag_alias_map,
       ),
-      init: data.init,
     })
   }
 
@@ -319,8 +318,8 @@ fn try_compile_jit(
 /// Run testsuite with a WAST file
 pub fn run_testsuite(
   wast_path : String,
-  use_jit : Bool,
-  show_success : Bool,
+  use_jit~ : Bool,
+  show_success~ : Bool,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -328,7 +327,13 @@ pub fn run_testsuite(
   formbt~ : Bool = false,
 ) -> Int32 {
   run_wast(
-    wast_path, use_jit, show_success, bulk_memory, stack_switching, nan_canonicalization,
-    wasmtime_validation, formbt,
+    wast_path,
+    use_jit~,
+    show_success~,
+    bulk_memory~,
+    stack_switching~,
+    nan_canonicalization~,
+    wasmtime_validation~,
+    formbt~,
   )
 }

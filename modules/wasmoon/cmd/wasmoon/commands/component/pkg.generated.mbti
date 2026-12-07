@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn run_component_command(String, Bool, Bool, Bool, ComponentErrorFormat, component_implements? : Bool) -> Int32
+pub fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, ComponentErrorFormat, component_implements? : Bool) -> Int32
 
 pub fn run_component_invoke_command(String, String, Array[String], Bool, ComponentErrorFormat, component_implements? : Bool, formbt? : Bool) -> Int32
 
@@ -14,7 +14,7 @@ pub fn run_component_script(String, ComponentErrorFormat, use_jit? : Bool, formb
 
 pub fn run_component_script_cli(String, ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
 
-pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, ComponentErrorFormat, Bool, Bool) -> Int32
+pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool) -> Int32
 
 pub fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, formbt? : Bool) -> Int32
 

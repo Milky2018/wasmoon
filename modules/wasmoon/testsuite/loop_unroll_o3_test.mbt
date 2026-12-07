@@ -33,14 +33,11 @@ fn translated_milkir(
 ) -> @milkir.Function raise {
   let mod_ = @wat.parse(source)
   @validator.validate_module(mod_)
-  let mut exported_func_idx = None
-  for exp in mod_.exports {
+  let func_idx = for exp in mod_.exports {
     if exp.name == function_name && exp.desc is Func(idx) {
-      exported_func_idx = Some(idx)
-      break
+      break idx
     }
-  }
-  guard exported_func_idx is Some(func_idx) else {
+  } nobreak {
     fail("function not found: \{function_name}")
   }
   let local_idx = func_idx - @wast.count_func_imports(mod_.imports)

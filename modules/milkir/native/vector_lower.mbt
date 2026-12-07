@@ -323,8 +323,7 @@ fn widened_lane(lane : @milkir.VectorIntLane) -> @lowering.VectorLane {
   match lane {
     I8 => I16x8
     I16 => I32x4
-    I32 => I64x2
-    I64 => I64x2
+    I32 | I64 => I64x2
   }
 }
 

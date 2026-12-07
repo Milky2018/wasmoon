@@ -14,15 +14,15 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("sync_component_model_tests", options=[
-    @argparse.OptionArg("commit", long="commit", required=true),
-    @argparse.OptionArg("source", long="source"),
-    @argparse.OptionArg("repository", long="repository", default_values=[
+    OptionArg("commit", long="commit", required=true),
+    OptionArg("source", long="source"),
+    OptionArg("repository", long="repository", default_values=[
       "https://github.com/WebAssembly/component-model.git",
     ]),
-    @argparse.OptionArg("upstream", long="upstream-path", default_values=[
+    OptionArg("upstream", long="upstream-path", default_values=[
       "test",
     ]),
-    @argparse.OptionArg("version", long="wasm-tools-version", required=true),
+    OptionArg("version", long="wasm-tools-version", required=true),
   ]).parse()
   let scratch = @fs.tmpdir(prefix="wasmoon-component-sync-")
   defer @fs.remove(scratch, recursive=true)

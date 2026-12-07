@@ -11,7 +11,7 @@ import {
 ///|
 async fn main {
   let args = @argparse.Command("run_jit_cache", options=[
-    @argparse.OptionArg("wasmoon", long="wasmoon", default_values=[
+    OptionArg("wasmoon", long="wasmoon", default_values=[
       if @async.platform is Windows {
         "./wasmoon.exe"
       } else {

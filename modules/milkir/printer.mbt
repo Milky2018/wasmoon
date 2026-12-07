@@ -479,10 +479,7 @@ fn format_opcode(opcode : Opcode, operands : Array[Value]) -> String {
       }
     GlobalValue(global_value) => "global_value gv\{global_value.id} \{ops}"
     Ext(ext, _) => {
-      let imms : Array[String] = []
-      for imm in ext.immediates {
-        imms.push("\{imm}")
-      }
+      let imms : Array[String] = [ for imm in ext.immediates => "\{imm}" ]
       let imm_str = if imms.length() == 0 {
         ""
       } else {
@@ -529,10 +526,9 @@ fn format_inst(inst : Inst) -> String {
     "\{format_value(r)}:\{format_type(r.ty)} = \{opcode_str}"
   } else {
     // Multi-value returns
-    let all_results : Array[String] = []
-    for r in inst.results {
-      all_results.push(format_value(r) + ":" + format_type(r.ty))
-    }
+    let all_results : Array[String] = [
+      for r in inst.results => format_value(r) + ":" + format_type(r.ty)
+    ]
     let results_str = all_results.join(", ")
     "(\{results_str}) = \{opcode_str}"
   }

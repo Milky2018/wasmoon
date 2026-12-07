@@ -89,9 +89,9 @@ fn component_func_signature(
   func : ComponentFunc,
 ) -> (FuncType, Array[TypeDef?]) {
   match func {
-    Host(func_type, types, _) => (func_type, types)
-    HostAsync(func_type, types, _) => (func_type, types)
-    Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
+    Host(func_type, types, _)
+    | HostAsync(func_type, types, _)
+    | Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
   }
 }
 
@@ -234,14 +234,13 @@ fn clone_materialized_type_def(
       let cloned : Array[@component.VariantCase] = []
       for case in cases {
         cloned.push({
-          label: case.label,
+          ..case,
           ty: clone_materialized_optional_valtype(
             case.ty,
             source_types,
             dest_types,
             remapped,
           ),
-          refines: case.refines,
         })
       }
       Variant(cloned)

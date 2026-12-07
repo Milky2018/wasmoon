@@ -1,17 +1,4 @@
 ///|
-fn same_borrows(a : Array[UInt64], b : Array[UInt64]) -> Bool {
-  if a.length() != b.length() {
-    return false
-  }
-  for index in 0..<a.length() {
-    if a[index] != b[index] {
-      return false
-    }
-  }
-  true
-}
-
-///|
 fn borrow_present(words : Array[UInt64], bit : Int32) -> Bool {
   (words[bit / 64] & (1UL << (bit % 64))) != 0UL
 }
@@ -198,7 +185,7 @@ fn gc_borrow_error(
         }
       }
     }
-    if !same_borrows(live, outputs[block.id]) {
+    if live != outputs[block.id] {
       outputs[block.id] = live
       for successor in cfg.get_successors(block.id) {
         if !queued[successor] {

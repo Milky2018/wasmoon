@@ -214,12 +214,12 @@ test "wasi: random_get" {
   let result = random_get(mem, 0, 10)
   inspect(result, content="0") // Success
   // Check that some bytes were written (at least one non-zero)
-  let mut has_nonzero = false
-  for i in 0..<10 {
+  let has_nonzero = for i in 0..<10 {
     if mem.read_byte(i) != b'\x00' {
-      has_nonzero = true
-      break
+      break true
     }
+  } nobreak {
+    false
   }
   inspect(has_nonzero, content="true")
 }
@@ -3475,12 +3475,7 @@ test "wasi: fd_prestat_get is exported" {
     None => ModuleInstance()
   }
   // Check if fd_prestat_get is in exports
-  let mut found = false
-  for exp in instance.exports {
-    if exp.name == "fd_prestat_get" {
-      found = true
-    }
-  }
+  let found = instance.exports.any(exp => exp.name == "fd_prestat_get")
   inspect(found, content="true")
 }
 

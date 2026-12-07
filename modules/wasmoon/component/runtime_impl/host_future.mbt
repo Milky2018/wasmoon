@@ -72,10 +72,9 @@ pub fn HostRuntimeState::read_host_value_future(
     return Pending
   }
   self.async_state.futures.replace(endpoint.future_id, {
-    payload_ty: state.payload_ty,
+    ..state,
     pending_read: None,
     pending_write: None,
-    readable_dropped: state.readable_dropped,
     writable_dropped: host_source is Some(_) || state.writable_dropped,
     read_done: true,
     write_succeeded: true,

@@ -16,8 +16,8 @@ test "JIT controlled call cancels at loop safepoint" {
   let mod_ = @wat.parse(source)
   guard @commands.compile_module_to_jit(
       mod_,
-      false,
-      false,
+      debug=false,
+      dump_on_trap=false,
       0,
       false,
       enable_cancellation=true,
@@ -54,7 +54,13 @@ test "JIT controlled call rejects an uninstrumented artifact" {
   let source =
     #|(module (func (export "run") (result i32) i32.const 42))
   let mod_ = @wat.parse(source)
-  guard @commands.compile_module_to_jit(mod_, false, false, 0, false)
+  guard @commands.compile_module_to_jit(
+      mod_,
+      debug=false,
+      dump_on_trap=false,
+      0,
+      false,
+    )
     is Some((artifact, debug_db)) else {
     fail("JIT compile returned unsupported")
   }

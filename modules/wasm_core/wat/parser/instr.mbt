@@ -8,9 +8,7 @@ fn Parser::parse_instructions(
       LParen => {
         // Folded instruction - may produce multiple instructions
         self.advance()
-        for instr in self.parse_folded_instructions() {
-          instrs.push(instr)
-        }
+        instrs.append(self.parse_folded_instructions())
       }
       Keyword(kw) => {
         // Stop on control flow terminators (they are handled by the caller)
@@ -101,9 +99,7 @@ fn Parser::parse_folded_instructions(
               self.lexer.pos = saved
               self.current = LocatedToken::synthetic(LParen)
               self.advance()
-              for instr in self.parse_folded_instructions() {
-                result.push(instr)
-              }
+              result.append(self.parse_folded_instructions())
             }
           }
         }
@@ -782,29 +778,12 @@ fn Parser::find_or_create_func_type(
 ) -> Int32 {
   // Search existing types for a match
   for i, subtype in self.types {
-    // Only if against function types
+    // Implicit types should only match singleton rec groups.
     if subtype.composite is Func(ft) &&
-      ft.params.length() == params.length() &&
-      ft.results.length() == results.length() {
-      let mut match_ = true
-      for j in 0..<params.length() {
-        if params[j] != ft.params[j] {
-          match_ = false
-          break
-        }
-      }
-      if match_ {
-        for j in 0..<results.length() {
-          if results[j] != ft.results[j] {
-            match_ = false
-            break
-          }
-        }
-      }
-      // Implicit types should only match singleton rec groups
-      if match_ && is_singleton_rec_group(self.type_rec_groups, i) {
-        return i
-      }
+      params == ft.params[:] &&
+      results == ft.results[:] &&
+      is_singleton_rec_group(self.type_rec_groups, i) {
+      return i
     }
   }
   // No match found, create a new type

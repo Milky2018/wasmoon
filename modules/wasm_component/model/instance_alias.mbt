@@ -105,20 +105,23 @@ pub impl Show for Alias with fn output(self, logger) {
 ///|
 fn parse_aliastarget(reader : Reader) -> AliasTarget raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag == 0x00 {
-    let instance_idx = reader.read_leb_u32()
-    let name = reader.read_name()
-    Export(instance_idx, name)
-  } else if tag == 0x01 {
-    let core_instance_idx = reader.read_leb_u32()
-    let name = reader.read_name()
-    CoreExport(core_instance_idx, name)
-  } else if tag == 0x02 {
-    let ct = reader.read_leb_u32()
-    let idx = reader.read_leb_u32()
-    Outer(ct, idx)
-  } else {
-    raise InvalidAliasSection
+  match tag {
+    0x00 => {
+      let instance_idx = reader.read_leb_u32()
+      let name = reader.read_name()
+      Export(instance_idx, name)
+    }
+    0x01 => {
+      let core_instance_idx = reader.read_leb_u32()
+      let name = reader.read_name()
+      CoreExport(core_instance_idx, name)
+    }
+    0x02 => {
+      let ct = reader.read_leb_u32()
+      let idx = reader.read_leb_u32()
+      Outer(ct, idx)
+    }
+    _ => raise InvalidAliasSection
   }
 }
 
