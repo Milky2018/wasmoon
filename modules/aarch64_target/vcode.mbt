@@ -185,6 +185,7 @@ pub(all) enum AArch64Inst {
   TailCallDirect(@native.CodeSymbol, @native.Signature, InternalCallPlan)
   TailCallIndirect(@native.Signature, InternalCallPlan)
   Jump
+  BranchBoundCounter(Int32)
   BranchNonZero(GprWidth)
   BranchCompare(GprWidth, AArch64Condition)
   BranchCompareImmediate(GprWidth, AArch64Condition, UInt64)
@@ -395,6 +396,15 @@ fn verify_target_vcode(
         }
         let ty = integer_type(width)
         check.shape([ty], [ty])
+      }
+      BranchBoundCounter(offset) => {
+        if offset < -256 || offset >= 0 {
+          raise InvalidInstruction(
+            instruction~,
+            message="countdown binding must fit negative imm9",
+          )
+        }
+        check.shape([Ptr64], [], successors=2)
       }
       IntLowBitsShiftLeft(width, field_bits, amount) => {
         let ty = integer_type(width)

@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-59"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-60"
 
 ///|
 const AARCH64_LSE_FEATURE : String = "aarch64-lse"
@@ -275,6 +275,9 @@ fn artifact_function_from_code_object(
 /// Compile one verified Wasm MilkIR body directly into the final unlinked
 /// artifact representation. Symbolic relocations are retained unchanged.
 struct NativeCompiler {
+  countdown_leaves : Set[Int32]
+  countdown_callers : Set[Int32]
+  countdown_entries : Set[@native.CodeSymbol]
   backend : NativeBackend
   context_layout : VMContextLayout
 }
@@ -312,6 +315,9 @@ fn native_compiler(
   lse_atomic_add : Bool,
 ) -> NativeCompiler {
   {
+    countdown_leaves: Set([]),
+    countdown_callers: Set([]),
+    countdown_entries: Set([]),
     backend: NativeBackend::new(target, lse_atomic_add~),
     context_layout: shaped_vmcontext_layout(context_shape),
   }
@@ -348,13 +354,44 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   if function_index < 0 {
     raise InvalidFunctionIndex(index=function_index)
   }
-  let (object, frame_size) = self.compile_wasm_body(
-    function,
-    validation_context,
-    function_index~,
-    save_poll_arguments~,
-    record_metrics=@perf.enabled(),
-  )
+  let leaf = self.countdown_leaves.contains(function_index)
+  let candidate = leaf ||
+    (
+      self.countdown_callers.contains(function_index) &&
+      !self.countdown_entries.is_empty()
+    )
+  fn compile(
+    calls : @aarch64_target.CountdownCalls?,
+  ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
+    self.compile_wasm_body(
+      function,
+      validation_context,
+      function_index~,
+      save_poll_arguments~,
+      countdown_calls?=calls,
+      record_metrics=@perf.enabled(),
+    )
+  }
+  let (object, frame_size) = if candidate {
+    let calls : @aarch64_target.CountdownCalls = {
+      leaf,
+      binding_offset: PollLayoutField::PollBudget.offset(),
+      accepts: target => self.countdown_entries.contains(target),
+    }
+    try {
+      let result = compile(Some(calls))
+      if leaf {
+        self.countdown_entries.insert(CodeSymbol("wasm.func.\{function_index}"))
+      }
+      result
+    } catch {
+      AArch64CompilationFailed(cause=CountdownConventionDeclined) =>
+        compile(None)
+      error => raise error
+    }
+  } else {
+    compile(None)
+  }
   let packaging_tick = detail_metrics_tick(@perf.enabled())
   let result = artifact_function_from_code_object(
     object,

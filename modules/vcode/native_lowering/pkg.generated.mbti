@@ -93,6 +93,7 @@ type DirectBuilder
 pub fn DirectBuilder::begin_function_roots(Self, Int32) -> Unit
 pub fn DirectBuilder::block_parameters(Self, Block) -> Array[Value]
 pub fn DirectBuilder::branch(Self, Value, Block, Array[Value], Block, Array[Value]) -> Unit
+pub fn DirectBuilder::branch_bound_counter(Self, Value, Int32, Block, Block) -> Unit
 pub fn DirectBuilder::branch_int_compare(Self, IntComparison, Value, Value, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::branch_int_compare_immediate(Self, IntComparison, Value, UInt64, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::create_block(Self, Array[@native_types.ValueType]) -> Block
@@ -406,6 +407,7 @@ pub(all) struct TargetSwitchCase {
 }
 
 pub(all) enum TargetTerminator {
+  BranchBoundCounter(Int32, Int32, Int32, Int32)
   Jump(Int32, Array[Int32])
   Branch(Int32, Int32, Array[Int32], Int32, Array[Int32])
   BranchIntCompare(IntComparison, Int32, Int32, Int32, Array[Int32], Int32, Array[Int32])
@@ -424,6 +426,7 @@ pub(all) struct TargetTerminatorMetadata {
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Terminator {
+  BranchBoundCounter(Value, Int32, Block, Block)
   Jump(Block, Array[Value])
   Branch(Value, Block, Array[Value], Block, Array[Value])
   BranchIntCompare(IntComparison, Value, Value, Block, Array[Value], Block, Array[Value])

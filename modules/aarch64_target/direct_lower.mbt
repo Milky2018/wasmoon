@@ -932,6 +932,15 @@ fn DirectLoweringSession::terminate(
   )
   let action : () -> Unit raise AArch64LowerError = fn() raise AArch64LowerError {
     match terminator {
+      BranchBoundCounter(input, offset, due, done) =>
+        set_terminator(
+          self.state.builder,
+          block,
+          BranchBoundCounter(offset),
+          [@vcode.Input::any(self.state.target_value(input))],
+          [self.edge(block, due, []), self.edge(block, done, [])],
+          ordinary_metadata,
+        )
       Jump(target, arguments) =>
         set_terminator(
           self.state.builder,

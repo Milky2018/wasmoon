@@ -134,6 +134,16 @@ fn lower_bound_poll(
 ) -> Unit {
   let slow = context.create_block([])
   let done = context.create_block([])
+  if environment.debit_bound_counter && environment.exclusive_poll_controls {
+    let vmctx = context.environment()[0]
+    context.branch_bound_counter(vmctx, offset, slow, done)
+    context.switch_to_block(slow)
+    emit_slow_poll(context, environment, vmctx)
+    context.jump(done, [])
+    context.switch_to_block(done)
+    context.finish_void()
+    return
+  }
   let decrement = context.create_block([])
   let boundary = context.create_block([])
   let vmctx = context.environment()[0]

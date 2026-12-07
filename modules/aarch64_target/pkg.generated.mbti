@@ -47,6 +47,7 @@ pub impl Show for AArch64AllocationError
 
 #derive(@debug.Debug)
 pub suberror AArch64CompileError {
+  CountdownConventionDeclined
   TargetValidationFailed(cause~ : @vcode.TargetVCodeVerifyError)
   AllocationFailed(cause~ : AArch64AllocationError)
   FramePlanningFailed(cause~ : AArch64FrameError)
@@ -256,6 +257,7 @@ pub(all) enum AArch64Inst {
   TailCallDirect(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)
   TailCallIndirect(@native_types.Signature, @vcode.InternalCallPlan)
   Jump
+  BranchBoundCounter(Int32)
   BranchNonZero(@vcode.RegisterWidth)
   BranchCompare(@vcode.RegisterWidth, @vcode.IntegerCondition)
   BranchCompareImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
@@ -308,7 +310,13 @@ pub(all) struct CompilationDiagnostics {
 
 type CompilationSession
 pub fn CompilationSession::CompilationSession(lse_atomic_add? : Bool) -> Self
-pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
+pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, countdown_calls? : CountdownCalls, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
+
+pub(all) struct CountdownCalls {
+  binding_offset : Int32
+  leaf : Bool
+  accepts : (@native_types.CodeSymbol) -> Bool
+}
 
 type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise AArch64LowerError

@@ -1111,6 +1111,10 @@ fn DirectLoweringSession::terminate(
   )
   let action : () -> Unit raise X64LowerError = fn() raise X64LowerError {
     match terminator {
+      BranchBoundCounter(_, _, _, _) =>
+        raise UnsupportedAbi(
+          message="bound countdown convention requires AArch64",
+        )
       Jump(target, arguments) =>
         set_terminator(
           self.state.builder,

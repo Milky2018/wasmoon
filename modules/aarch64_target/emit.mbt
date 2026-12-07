@@ -45,6 +45,8 @@ priv struct CodeBuffer {
   // conditional branch and almost no function needs it. `emit` turns it on and
   // re-emits only after a branch has actually overflowed.
   long_branches : Bool
+  cold_counters : Array[(CodeBuffer) -> Unit raise AArch64EmitError]
+  countdown_calls : CountdownCalls?
   lse_atomic_add : Bool
 }
 
@@ -79,6 +81,7 @@ pub impl Show for AArch64EmitError with fn output(self, logger) {
 ///|
 fn CodeBuffer::CodeBuffer(
   long_branches~ : Bool = false,
+  countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
 ) -> CodeBuffer {
   {
@@ -87,6 +90,8 @@ fn CodeBuffer::CodeBuffer(
     labels: [],
     relocations: [],
     long_branches,
+    cold_counters: [],
+    countdown_calls,
     lse_atomic_add,
   }
 }
@@ -3033,6 +3038,18 @@ fn emit_instruction(
         reg_bits(reg(1)),
       )
     }
+    BranchBoundCounter(offset) =>
+      emit_bound_counter(
+        buffer,
+        function,
+        allocation,
+        frame,
+        block,
+        instruction,
+        next_block,
+        reg(0),
+        offset,
+      )
     IntLowBitsShiftLeft(width, field_bits, amount) =>
       buffer.emit_word(
         encode_low_bits_shift_left(width, field_bits, amount, reg(1), reg(0)),
@@ -3475,6 +3492,9 @@ fn emit_instruction(
         Relocation(metadata_offset, AArch64Call26, External(target)),
       )
       buffer.emit_word(0xA8C107E0U) // ldp x0, x1, [sp], #16
+      if buffer.countdown_calls is Some(_) {
+        buffer.emit_word(INVALIDATE_COUNTDOWN)
+      }
     }
     PlatformCall(target, signature)
     | ReturnsTwicePlatformCall(target, signature) => {
@@ -3493,6 +3513,9 @@ fn emit_instruction(
       buffer.relocations.push(
         Relocation(metadata_offset, AArch64Call26, External(target)),
       )
+      if buffer.countdown_calls is Some(_) {
+        buffer.emit_word(INVALIDATE_COUNTDOWN)
+      }
     }
     InternalCall(target, signature, plan) => {
       emit_call_arguments(
@@ -3512,9 +3535,19 @@ fn emit_instruction(
       }
       metadata_offset = buffer.position()
       buffer.emit_word(0x94000000U)
+      let shared = buffer.countdown_calls is Some(calls) &&
+        (calls.accepts)(target)
       buffer.relocations.push(
-        Relocation(metadata_offset, AArch64Call26, Code(target)),
+        Relocation(
+          metadata_offset,
+          AArch64Call26,
+          Code(target),
+          addend=if shared { COUNTDOWN_ENTRY } else { 0L },
+        ),
       )
+      if !shared && buffer.countdown_calls is Some(_) {
+        buffer.emit_word(INVALIDATE_COUNTDOWN)
+      }
     }
     InternalCallIndirect(signature, plan) => {
       let callee_register = @vcode.PhysicalReg::PhysicalReg(17, Int)
@@ -3537,6 +3570,9 @@ fn emit_instruction(
       }
       metadata_offset = buffer.position()
       buffer.emit_word(0xD63F0000U | (reg_bits(callee_register) << 5))
+      if buffer.countdown_calls is Some(_) {
+        buffer.emit_word(INVALIDATE_COUNTDOWN)
+      }
     }
     TailCallDirect(target, signature, plan) => {
       let result_area = plan
@@ -3800,12 +3836,26 @@ fn emit_single_pass(
   allocation : @vcode.Allocation,
   frame : AArch64Frame,
   long_branches~ : Bool = false,
+  countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
 ) -> @code_object.UnlinkedCodeObject raise AArch64EmitError {
-  let buffer = CodeBuffer(long_branches~, lse_atomic_add~)
+  let buffer = CodeBuffer(long_branches~, lse_atomic_add~, countdown_calls?)
   let block_offsets = Array::make(function.block_count(), -1)
   let sites = @vcode.CodeSites()
   let unwind : Array[@code_object.UnwindDirective] = []
+  if countdown_calls is Some(calls) {
+    // Platform and unselected callers enter with only the context argument.
+    buffer.emit_word(INVALIDATE_COUNTDOWN)
+    emit_negative_scalar_load(
+      buffer,
+      0xf9400000U,
+      int_physical(0),
+      int_physical(13),
+      calls.binding_offset.to_int64(),
+    )
+    buffer.emit_word(0xb400004dU) // cbz x13, shared entry
+    buffer.emit_word(0xb94001acU) // ldr w12, [x13]
+  }
   emit_prologue(buffer, frame, unwind)
   let layout = function.emission_layout()
   for block_index, block in layout {
@@ -3857,6 +3907,9 @@ fn emit_single_pass(
     )
     emit_edits_at(buffer, function, allocation, frame, terminator, After)
   }
+  for emit_cold in buffer.cold_counters {
+    emit_cold(buffer)
+  }
   patch_branches(buffer, function, block_offsets)
   sites.build(AArch64, buffer.code, buffer.relocations, unwind) catch {
     error => raise InvalidCodeObject(cause=error)
@@ -3881,14 +3934,22 @@ fn emit_with_branch_fallback(
   function : @vcode.Function[AArch64Inst],
   allocation : @vcode.Allocation,
   frame : AArch64Frame,
+  countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
 ) -> @code_object.UnlinkedCodeObject raise AArch64EmitError {
-  emit_single_pass(function, allocation, frame, lse_atomic_add~) catch {
+  emit_single_pass(
+    function,
+    allocation,
+    frame,
+    lse_atomic_add~,
+    countdown_calls?,
+  ) catch {
     BranchOutOfRange(_) =>
       emit_single_pass(
         function,
         allocation,
         frame,
+        countdown_calls?,
         long_branches=true,
         lse_atomic_add~,
       )
