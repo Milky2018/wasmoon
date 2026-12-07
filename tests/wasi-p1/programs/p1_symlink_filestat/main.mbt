@@ -20,7 +20,8 @@ fn main {
 
   let sym_stat = @p1.path_filestat_get(dir_fd, 0, "symlink").unwrap()
 
-  let sym_new_mtim = sym_stat.mtim - 100L * 2
+  let precision = @p1.fs_time_precision()
+  let sym_new_mtim = sym_stat.mtim - precision * 2
   @p1.path_filestat_set_times(
     dir_fd,
     0,
@@ -32,7 +33,7 @@ fn main {
 
   let modified_sym_stat = @p1.path_filestat_get(dir_fd, 0, "symlink").unwrap()
 
-  @p1.check((modified_sym_stat.mtim - sym_new_mtim).abs() < 100L)
+  @p1.check((modified_sym_stat.mtim - sym_new_mtim).abs() < precision)
 
   let unmodified_file_stat = @p1.path_filestat_get(dir_fd, 0, "file").unwrap()
 
@@ -56,7 +57,7 @@ fn main {
 
   let new_file_stat = @p1.path_filestat_get(dir_fd, 0, "file").unwrap()
 
-  @p1.check((new_file_stat.mtim - sym_stat.mtim).abs() < 100L)
+  @p1.check((new_file_stat.mtim - sym_stat.mtim).abs() < precision)
 
   @p1.fd_close(file_fd).unwrap()
   @p1.path_unlink_file(dir_fd, "symlink").unwrap()

@@ -47,8 +47,9 @@ with a known file and the runner checks the resulting directory contents.
 The independent Wasmtime CLI cannot configure these per-preopen permissions.
 Terminal tests use a PTY or Windows console. The stdin polling guest runs once
 with EOF and once with an open pipe. The stdout stress test checks all 130,000
-output bytes. The hostcall-fuel program builds with the other guests and is
-reported as inapplicable because its limits are specific to Wasmtime.
+output bytes. The reference CLI runs the hostcall-fuel guest with a 1,000-unit
+budget. Wasmoon reports it as inapplicable because the limit is specific to
+Wasmtime.
 
 Use `--output DIR` for per-case stdout, stderr and a JSON report with the
 selected profile, engine and guest hashes, outcomes and exit codes.

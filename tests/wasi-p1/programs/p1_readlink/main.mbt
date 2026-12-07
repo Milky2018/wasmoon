@@ -9,9 +9,10 @@ fn main {
     Bytes::from_array(b[:6]) == b"target" &&
     Bytes::from_array(b[6:]) == b"\x00".repeat(4),
   )
+  let short = @p1.buffer(4)
   @p1.check(
-    @p1.path_readlink(d, "symlink", b, 4).unwrap() == 4 &&
-    Bytes::from_array(b[:4]) == b"targ",
+    @p1.path_readlink(d, "symlink", short, 4).unwrap() == 4 &&
+    Bytes::from_array(short) == b"targ",
   )
   @p1.path_unlink_file(d, "symlink").unwrap()
   @p1.path_unlink_file(d, "target").unwrap()

@@ -16,6 +16,7 @@ fn main {
             [b],
             write=writing,
             offset?=if positioned { Some(0L) } else { None },
+            flags~,
           ).unwrap()
           @p1.check(n == (if writing { 100 } else { 0 }))
           @p1.fd_close(fd).unwrap()

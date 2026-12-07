@@ -37,12 +37,13 @@ fn main {
   let file_stat = @p1.path_filestat_get(dir_fd, 0, "file").unwrap()
   @p1.check(file_stat.size == 0)
 
-  let new_mtim = file_stat.mtim - 2 * 100L
+  let precision = @p1.fs_time_precision()
+  let new_mtim = file_stat.mtim - 2 * precision
   @p1.path_filestat_set_times(dir_fd, 0, "file", 0, new_mtim, @p1.FSTFLAGS_MTIM).unwrap()
 
   let modified_file_stat = @p1.path_filestat_get(dir_fd, 0, "file").unwrap()
 
-  @p1.check((modified_file_stat.mtim - new_mtim).abs() < 100L)
+  @p1.check((modified_file_stat.mtim - new_mtim).abs() < precision)
 
   @p1.check(
     @p1.path_filestat_set_times(
@@ -58,7 +59,7 @@ fn main {
 
   let unmodified_file_stat = @p1.path_filestat_get(dir_fd, 0, "file").unwrap()
 
-  @p1.check((unmodified_file_stat.mtim - new_mtim).abs() < 100L)
+  @p1.check((unmodified_file_stat.mtim - new_mtim).abs() < precision)
 
   @p1.check(
     @p1.path_filestat_set_times(

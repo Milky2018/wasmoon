@@ -1,7 +1,7 @@
 ///|
 fn main {
   let dir_fd = @p1.scratch()
-  if !@p1.has_env("NO_DANGLING_FILESYSTEM=1") {
+  if !@p1.has_env("NO_DANGLING_FILESYSTEM") {
     @p1.check(
       @p1.path_symlink("source", dir_fd, "target/").unwrap_err() ==
       @p1.ERRNO_NOENT,
@@ -13,7 +13,7 @@ fn main {
 
   @p1.path_create_directory(dir_fd, "target").unwrap()
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_NOENT] } else { [@p1.ERRNO_EXIST] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_EXIST, windows=@p1.ERRNO_NOENT).contains(
       @p1.path_symlink("source", dir_fd, "target/").unwrap_err(),
     ),
   )
@@ -21,7 +21,7 @@ fn main {
 
   @p1.path_create_directory(dir_fd, "target").unwrap()
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_NOENT] } else { [@p1.ERRNO_EXIST] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_EXIST, windows=@p1.ERRNO_NOENT).contains(
       @p1.path_symlink("source", dir_fd, "target").unwrap_err(),
     ),
   )
@@ -30,7 +30,7 @@ fn main {
   @p1.create_file(dir_fd, "target")
 
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_NOENT] } else { [@p1.ERRNO_NOTDIR] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_NOTDIR, windows=@p1.ERRNO_NOENT).contains(
       @p1.path_symlink("source", dir_fd, "target/").unwrap_err(),
     ),
   )
@@ -39,7 +39,7 @@ fn main {
   @p1.create_file(dir_fd, "target")
 
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_NOENT] } else { [@p1.ERRNO_EXIST] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_EXIST, windows=@p1.ERRNO_NOENT).contains(
       @p1.path_symlink("source", dir_fd, "target").unwrap_err(),
     ),
   )

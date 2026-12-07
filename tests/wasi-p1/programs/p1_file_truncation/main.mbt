@@ -10,7 +10,7 @@ fn main {
       create=true,
     )
     let content = b"this content will be truncated!"
-    @p1.check(@p1.write(fd, content).unwrap() == content.length())
+    @p1.check(@p1.write(fd, content, flags~).unwrap() == content.length())
     @p1.fd_close(fd).unwrap()
     let fd = @p1.path_open(
       d,
@@ -21,7 +21,7 @@ fn main {
       0,
       flags,
     ).unwrap()
-    @p1.check(@p1.read(fd, 100).unwrap().length() == 0)
-    @p1.remove_file(d, "test.txt", fd)
+    @p1.check(@p1.read(fd, 100, flags~).unwrap().length() == 0)
+    @p1.fd_close(fd).unwrap()
   }
 }

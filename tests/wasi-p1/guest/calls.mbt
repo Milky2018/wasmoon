@@ -33,12 +33,11 @@ pub fn fd_prestat_dir_name(
 }
 
 ///|
-pub fn fd_prestat_get(fd : Int32) -> Result[Int32, Int32] {
+pub fn fd_prestat_get(fd : Int32) -> Result[Int32?, Int32] {
   let result = buffer(8)
   let errno = raw_fd_prestat_get(fd, result)
   if errno == 0 {
-    check(result[0] == 0)
-    Ok(i32(result, 4))
+    Ok(if result[0] == 0 { Some(i32(result, 4)) } else { None })
   } else {
     Err(errno)
   }

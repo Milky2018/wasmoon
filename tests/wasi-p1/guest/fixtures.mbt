@@ -30,43 +30,79 @@ pub fn args() -> Array[String] {
 let environment : Array[String] = strings(true)
 
 ///|
-pub fn has_env(entry : String) -> Bool {
-  environment.contains(entry)
+fn env_value(key : String) -> StringView? {
+  for entry in environment {
+    if entry.split_once("=") is Some((k, v)) && k == key[:] {
+      return Some(v)
+    }
+  }
+  None
+}
+
+///|
+pub fn has_env(key : String) -> Bool {
+  env_value(key) is Some(_)
+}
+
+///|
+pub fn fs_time_precision() -> Int64 {
+  match env_value("FS_TIME_PRECISION") {
+    None => 100L
+    Some(value) =>
+      (@string.parse_uint64(value) catch {
+        _ => abort("invalid FS_TIME_PRECISION")
+      }).reinterpret_as_int64()
+  }
 }
 
 ///|
 pub fn upstream() -> Bool {
-  has_env("P1_PROFILE=upstream")
+  env_value("P1_PROFILE") == Some("upstream")
 }
 
 ///|
 pub fn capabilities() -> Bool {
-  has_env("P1_PROFILE=capabilities")
+  env_value("P1_PROFILE") == Some("capabilities")
 }
 
 ///|
 pub fn windows() -> Bool {
-  has_env("ERRNO_MODE_WINDOWS=1")
+  !has_env("ERRNO_MODE_UNIX") &&
+  !has_env("ERRNO_MODE_MACOS") &&
+  has_env("ERRNO_MODE_WINDOWS")
+}
+
+///|
+pub fn platform_errnos(
+  unix~ : Int32,
+  windows~ : Int32,
+  macos~ : Int32 = unix,
+) -> Array[Int32] {
+  if has_env("ERRNO_MODE_UNIX") {
+    [unix]
+  } else if has_env("ERRNO_MODE_MACOS") {
+    [macos]
+  } else if has_env("ERRNO_MODE_WINDOWS") {
+    [windows]
+  } else {
+    [unix, macos, windows]
+  }
 }
 
 ///|
 pub fn scratch(path~ : String = args()[1]) -> Int32 {
   for fd = 3; ; fd = fd + 1 {
-    let n = fd_prestat_get(fd).unwrap()
+    guard fd_prestat_get(fd).unwrap() is Some(n) else { continue }
     let b = buffer(n)
-    fd_prestat_dir_name(fd, b, n).unwrap()
-    if @utf8.decode_lossy(Bytes::from_array(b)) == path {
-      let st = fd_fdstat_get(fd).unwrap()
-      let inh = if upstream() { 0L } else { st.fs_rights_inheriting }
-      break path_open(
-        fd,
-        0,
-        ".",
-        OFLAGS_DIRECTORY,
-        st.fs_rights_base & inh,
-        inh,
-        0,
-      ).unwrap()
+    if fd_prestat_dir_name(fd, b, n) is Ok(_) &&
+      Bytes::from_array(b) == utf8(path) {
+      let (base, inh) = if upstream() {
+        (0L, 0L)
+      } else {
+        let st = fd_fdstat_get(fd).unwrap()
+        (st.fs_rights_base & st.fs_rights_inheriting, st.fs_rights_inheriting)
+      }
+      break path_open(fd, 0, ".", OFLAGS_DIRECTORY, base, inh, 0).unwrap()
     }
   }
 }
@@ -127,7 +163,7 @@ pub fn isatty(fd : Int32) -> Bool {
 ///|
 pub fn readonly_contents(dir : Int32, flags : Int32) -> Unit {
   let fd = open_file(dir, "test.txt", RIGHTS_FD_READ, flags~)
-  check(read(fd, 100).unwrap() == b"read only test file\n")
+  check(read(fd, 100, flags~).unwrap() == b"read only test file\n")
   fd_close(fd).unwrap()
 }
 

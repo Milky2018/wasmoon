@@ -165,7 +165,8 @@ async fn run_case(
     row["detail"] = Json(detail)
     (status, Json::object(row))
   }
-  if name == "p1_cli_hostcall_fuel" {
+  let fuel = name == "p1_cli_hostcall_fuel"
+  if fuel && mode != "wasmtime" {
     return done("not_applicable", "Wasmtime-specific hostcall fuel policy")
   }
   let read_only = readonly_guests.contains(name)
@@ -208,6 +209,9 @@ async fn run_case(
     }
   }
   let args = ["run"]
+  if fuel {
+    args.append(["-S", "hostcall-fuel=1000"])
+  }
   if mode != "wasmtime" {
     args.push(wasm)
   }

@@ -17,14 +17,14 @@ fn main {
     )
     let b = FixedArray::make(100, (0xA5 : Byte))
     let data = b"\x01".repeat(50)
-    @p1.check(@p1.transfer(ro, [b], write=false).unwrap() == 0)
-    @p1.check(@p1.io_denied(@p1.write(ro, data).unwrap_err()))
+    @p1.check(@p1.transfer(ro, [b], write=false, flags~).unwrap() == 0)
+    @p1.check(@p1.io_denied(@p1.write(ro, data, flags~).unwrap_err()))
     if !@p1.upstream() {
       @p1.check(
         @p1.fd_tell(ro).unwrap() == 0 &&
         @p1.fd_filestat_get(ro).unwrap().size == 0,
       )
-      @p1.check(@p1.transfer(ro, [b], write=false).unwrap() == 0)
+      @p1.check(@p1.transfer(ro, [b], write=false, flags~).unwrap() == 0)
     }
     @p1.fd_close(ro).unwrap()
     let wo = @p1.open_file(
@@ -38,11 +38,13 @@ fn main {
       (rights & (@p1.RIGHTS_FD_READ | @p1.RIGHTS_FD_READDIR)) == 0 &&
       (rights & @p1.RIGHTS_FD_WRITE) != 0,
     )
-    @p1.check(@p1.io_denied(@p1.transfer(wo, [b], write=false).unwrap_err()))
+    @p1.check(
+      @p1.io_denied(@p1.transfer(wo, [b], write=false, flags~).unwrap_err()),
+    )
     if !@p1.upstream() {
       @p1.check(@p1.fd_tell(wo).unwrap() == 0 && b.iter().all(x => x == 0xA5))
     }
-    @p1.check(@p1.write(wo, data).unwrap() == 50)
+    @p1.check(@p1.write(wo, data, flags~).unwrap() == 50)
     @p1.fd_close(wo).unwrap()
     let rw = @p1.RIGHTS_FD_READ | @p1.RIGHTS_FD_WRITE
     let fd = @p1.open_file(
@@ -53,8 +55,8 @@ fn main {
       flags~,
     )
     @p1.check((@p1.fd_fdstat_get(fd).unwrap().fs_rights_base & rw) == rw)
-    @p1.check(@p1.read(fd, 100).unwrap() == data)
-    @p1.check(@p1.write(fd, b"\x02".repeat(25)).unwrap() == 25)
+    @p1.check(@p1.read(fd, 100, flags~).unwrap() == data)
+    @p1.check(@p1.write(fd, b"\x02".repeat(25), flags~).unwrap() == 25)
     @p1.check(@p1.fd_filestat_get(fd).unwrap().size == 75)
     @p1.remove_file(d, "file", fd)
   }

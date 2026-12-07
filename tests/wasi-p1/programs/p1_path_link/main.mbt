@@ -130,7 +130,7 @@ fn main {
     @p1.ERRNO_NOENT,
   )
 
-  if !@p1.has_env("NO_DANGLING_FILESYSTEM=1") {
+  if !@p1.has_env("NO_DANGLING_FILESYSTEM") {
     @p1.path_symlink("target", dir_fd, "symlink").unwrap()
 
     @p1.path_link(dir_fd, 0, "symlink", dir_fd, "link").unwrap()

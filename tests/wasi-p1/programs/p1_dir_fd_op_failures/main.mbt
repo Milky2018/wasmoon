@@ -2,11 +2,16 @@
 fn main {
   let fd = @p1.scratch()
   @p1.check(@p1.fd_filestat_get(fd).unwrap().filetype == @p1.FILETYPE_DIRECTORY)
-  let n = @p1.fd_prestat_get(3).unwrap()
+  let (preopen, n) = for i = 3; ; i = i + 1 {
+    if @p1.fd_prestat_get(i).unwrap() is Some(n) {
+      break (i, n)
+    }
+  }
   @p1.check(
-    @p1.fd_prestat_dir_name(3, @p1.buffer(0), 0) == Err(@p1.ERRNO_NAMETOOLONG),
+    @p1.fd_prestat_dir_name(preopen, @p1.buffer(0), 0) ==
+    Err(@p1.ERRNO_NAMETOOLONG),
   )
-  @p1.fd_prestat_dir_name(3, @p1.buffer(n + 1), n + 1).unwrap()
+  @p1.fd_prestat_dir_name(preopen, @p1.buffer(n + 1), n + 1).unwrap()
   for write in [false, true] {
     @p1.check(
       @p1.transfer(fd, [@p1.buffer(128)], write~) == Err(@p1.ERRNO_BADF),

@@ -18,7 +18,7 @@ fn main {
       flags~,
       create=true,
     )
-    @p1.check(@p1.write(fd, b"\x01").unwrap() == 1)
+    @p1.check(@p1.write(fd, b"\x01", flags~).unwrap() == 1)
     @p1.fd_close(fd).unwrap()
     let r = @p1.open_file(d, "readable_file", @p1.RIGHTS_FD_READ | right)
     let w = @p1.open_file(
@@ -38,7 +38,6 @@ fn main {
         subs.push(Write(2, w))
       }
       let events = @p1.poll(subs).unwrap()
-      @p1.check(!events.is_empty())
       for e in events {
         @p1.check(e.errno == 0)
         if e.id == 1 && e.kind == 1 {

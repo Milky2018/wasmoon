@@ -41,7 +41,7 @@ fn main {
     @p1.ERRNO_NOTEMPTY,
   )
 
-  if @p1.has_env("RENAME_DIR_ONTO_FILE=1") {
+  if @p1.has_env("RENAME_DIR_ONTO_FILE") {
     @p1.path_rename(dir_fd, "source", dir_fd, "target/file").unwrap()
     @p1.path_remove_directory(dir_fd, "target/file").unwrap()
   } else {
@@ -88,7 +88,7 @@ fn main {
   @p1.path_create_directory(dir_fd, "target").unwrap()
 
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_ACCES] } else { [@p1.ERRNO_ISDIR] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_ISDIR, windows=@p1.ERRNO_ACCES).contains(
       @p1.path_rename(dir_fd, "source", dir_fd, "target").unwrap_err(),
     ),
   )

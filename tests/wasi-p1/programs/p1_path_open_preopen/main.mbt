@@ -1,6 +1,6 @@
 ///|
 fn main {
-  let n = @p1.fd_prestat_get(3).unwrap()
+  let n = @p1.fd_prestat_get(3).unwrap().unwrap()
   @p1.fd_prestat_dir_name(3, @p1.buffer(n), n).unwrap()
   let st = @p1.fd_fdstat_get(3).unwrap()
   let base = @p1.RIGHTS_PATH_CREATE_DIRECTORY |

@@ -1,7 +1,7 @@
 ///|
 fn main {
   let dir_fd = @p1.scratch()
-  if !@p1.has_env("NO_DANGLING_FILESYSTEM=1") {
+  if !@p1.has_env("NO_DANGLING_FILESYSTEM") {
     let fd = @p1.path_open(dir_fd, 0, "file", @p1.OFLAGS_CREAT, 0, 0, 0).unwrap()
     @p1.fd_close(fd).unwrap()
     let file_fd = @p1.path_open(dir_fd, 0, "file", 0, 0, 0, 0).unwrap()

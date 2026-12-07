@@ -18,7 +18,7 @@ fn test_interesting_paths(dir_fd : Int32, arg : String) -> Unit {
   @p1.fd_close(file_fd).unwrap()
 
   @p1.check(
-    (if @p1.windows() { [@p1.ERRNO_NOENT] } else { [@p1.ERRNO_INVAL] }).contains(
+    @p1.platform_errnos(unix=@p1.ERRNO_INVAL, windows=@p1.ERRNO_NOENT).contains(
       @p1.path_open(dir_fd, 0, "dir/nested/file\u0000", 0, 0, 0, 0).unwrap_err(),
     ),
   )

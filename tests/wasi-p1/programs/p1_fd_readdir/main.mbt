@@ -36,12 +36,14 @@ fn entries(
 
 ///|
 fn check_empty(fd : Int32) -> Unit {
+  let stat = @p1.fd_filestat_get(fd).unwrap()
   let (rows, eof) = entries(fd, 0)
+  rows.sort_by_key(e => e.name)
   @p1.check(eof && rows.length() == 2)
   @p1.check(
     rows[0].name == "." &&
     rows[0].kind == @p1.FILETYPE_DIRECTORY &&
-    rows[0].ino == @p1.fd_filestat_get(fd).unwrap().ino,
+    rows[0].ino == stat.ino,
   )
   @p1.check(rows[1].name == ".." && rows[1].kind == @p1.FILETYPE_DIRECTORY)
 }
