@@ -74,9 +74,13 @@ moonx scripts/run_component_wast.mbtx --suite future-gated
 moonx scripts/benchmark_algorithms_parity.mbtx  # Cold caches; one serial compile per engine and workload
 ```
 
+Keep one-off performance experiments outside the repository, including their
+scripts, inputs, profiles, logs and reports. Summarize findings in the relevant
+issue or pull request.
+
 Algorithm corpus sweeps must disable Wasmtime parallel compilation with
 `-C parallel-compilation=n`. The benchmark runner enforces this setting; do not
-remove or override it when recording comparable corpus history.
+remove or override it when comparing workloads.
 
 ## Compiler Boundaries
 

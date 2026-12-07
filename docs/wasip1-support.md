@@ -1,7 +1,5 @@
-# WASIp1 implementation and acceptance ledger
+# WASIp1 implementation and test coverage
 
-This records the implemented scope and its acceptance evidence, not a claim of
-exhaustive platform equivalence.
 The registered `wasi_snapshot_preview1` imports are listed below. Runtime policy,
 OS limitations, missing implementation and missing evidence are distinct states.
 
@@ -10,7 +8,7 @@ OS limitations, missing implementation and missing evidence are distinct states.
 The current CI covers Linux AMD64, macOS ARM64 and Windows AMD64 (Clang and MSVC).
 Both engines use the same P1 hostcall implementation. Windows permission probes
 use Server 2025 (10.0.26100); this does not establish all Windows version or
-filesystem combinations. ISS-536 records the completed matrix and exclusion audit below.
+filesystem combinations.
 
 ## Imports
 
@@ -100,27 +98,15 @@ filesystem combinations. ISS-536 records the completed matrix and exclusion audi
 - Platform-guarded assertions are itemized below. They do not establish omitted
   behavior even when the containing guest exits successfully.
 
-## Completion
+## Hostcall dispatch
 
-ISS-530 and its children are closed with the acceptance evidence below. The
-approved implementation scope passes the platform matrix; remaining policy,
-compatibility and host limitations are documented separately from pass counts.
-
-## Capability migration evidence
-
-The Unix JIT previously selected a separate native C P1 implementation. A new
-black-box guest reproduced mutation of a file outside the preopen while a host
-thread replaced an ancestor with a symlink. P1 now uses the existing hostcall
-bridge on every platform, including descriptor lookup for `poll_oneoff`.
+Both engines use the same hostcall bridge on every platform, including
+descriptor lookup for `poll_oneoff`.
 
 Path entry operations hold the resolved parent directory. Open and metadata
 operations share the beneath walker, including final symlink expansion. The
 metadata mutation itself remains nofollow if the leaf changes concurrently.
 The obsolete diagnostic `resolve_path` APIs have been retired.
-
-Final acceptance: 116 capabilities-profile scenarios passed across both engines
-on every matrix entry. Four race scenarios per entry covered ancestor and
-final-leaf replacement without changing the outside file.
 
 ## File semantics
 
@@ -235,35 +221,3 @@ Developer Mode permits creation, the call returns a permission error.
 The misc runner's `script_only` verdict means the module/action script completed
 but contained no assertion commands. These entries are executed, not skipped,
 and are reported separately from assertion-bearing passes.
-
-## Acceptance record (2026-09-15)
-
-Runtime revision: `393f05359fb7c4a4e6874d469ab5fcc3fb8d0405`.
-[Platform workflow and downloadable evidence](https://github.com/Milky2018/wasmoon/actions/runs/34974451011).
-The subsequent issue-closure commit changes documentation only.
-
-| Platform | Native tests | P1 capabilities, both engines | Misc, both engines | Job |
-| --- | ---: | --- | --- | --- |
-| Linux AMD64 | 2469 passed | 116 passed; 2 not applicable | 692 passed; 72 script-only | Passed |
-| macOS ARM64 | 2469 passed | 116 passed; 2 not applicable | 692 passed; 72 script-only | Passed |
-| Windows AMD64 MSVC | 2469 passed | 116 passed; 2 not applicable | 692 passed; 72 script-only | Passed |
-| Windows AMD64 Clang | 2469 passed | 116 passed; 2 not applicable | 692 passed; 72 script-only | Passed |
-
-The four corpus reports have zero failures, timeouts, unsupported cases, or
-harness errors. P1 has 58 upstream programs plus a second stdio scenario; fuel
-is the one excluded program in each engine. Misc covers all 382 scripts in each
-engine, including high-memory cases. Its 36 scripts without assertions account
-for the 72 separate script-only results.
-
-Both Windows compilers completed the 52-test native probe suite successfully
-(49 passed; three mode-dependent probes were skipped in the default invocation
-and rerun under explicit permission modes),
-12 readiness guest scenarios, four capability-path race scenarios, and both
-Developer Mode settings. Linux and macOS also passed all four path race scenarios.
-Every race scenario recorded successful guest opens and actual host replacements
-while retaining the outside file's bytes, size, and timestamp.
-
-The workflow also gates CLI behavior, core WAST, and all three component suites
-in both engines. Local full native validation passed 2469 tests. These results
-establish the recorded matrix and scenarios; they do not claim exhaustive
-coverage of every OS version, filesystem, device, or resource-exhaustion state.

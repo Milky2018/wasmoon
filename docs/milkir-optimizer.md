@@ -1,9 +1,5 @@
 # MilkIR optimizer
 
-This document describes the current implementation after ISS-459, ISS-461 and ISS-462.
-Older e-graph/Cranelift comparison reports are historical analyses, not the
-current pipeline specification.
-
 ## Package ownership
 
 `Milky2018/milkir` owns the Function DFG, builders, verifier and reusable CFG/
@@ -85,12 +81,7 @@ does not enumerate every equivalent expression or guarantee a global optimum.
   multiply into several instructions or balancing a tree into longer live
   ranges.
 
-## Migration and verification
-
-The [complete legacy rule ledger](milkir-rewrite-inventory.md) classifies all
-276 registered names, including invalid, unlowerable, equal-cost and
-target-owned rules. A migrated row means the valid and profitable cases are
-covered, not that unsafe legacy preconditions have been retained.
+## Verification
 
 Tests combine exact optimized-IR assertions, a straight-line evaluator over
 original and optimized i32/i64 DFGs, and JIT/interpreter differential execution.

@@ -132,9 +132,7 @@ Use `Function`/`RootedValue` rather than moving raw references between calls or
 Stores. Adopt ordinary resources in one Store; use `alloc_shared_mem` explicitly
 for shared memory. Create one native Component session per Store.
 
-The [executable embedding example](../modules/wasmoon_runtime/executor/README.mbt.md)
-and [boundary evidence](evidence/core-boundaries-2026-10-15/README.md) record the
-supported path and current verification scope.
+See the [executable embedding example](../modules/wasmoon_runtime/executor/README.mbt.md).
 
 ## Resource policy
 

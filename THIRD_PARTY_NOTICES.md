@@ -38,15 +38,6 @@ projects. Their original licenses are preserved below.
 - License: ISC
 - Local license file: `examples/algorithms/LICENSE`
 
-## Wasmtime Explorer Artifact
-
-- Path:
-  `docs/perf/baselines/darwin-arm64/2026-02-09-main-e45fec3/wasmtime_aead.explore.html`
-- Source: https://github.com/bytecodealliance/wasmtime
-- License: Apache-2.0 WITH LLVM-exception
-- Local license file:
-  `docs/perf/baselines/darwin-arm64/2026-02-09-main-e45fec3/LICENSE-Apache-2.0_WITH_LLVM-exception`
-
 ## Wasmtime WASIp1 Guest Programs
 
 The [MoonBit guest programs](tests/wasi-p1/) are adapted from

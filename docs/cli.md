@@ -219,3 +219,5 @@ lldb -- ./wasmoon test path/to/test.wast
 (lldb) frame select 0
 (lldb) register read
 ```
+
+See [compile-time metrics](compile-metrics.md) for compiler timing and allocation counters.

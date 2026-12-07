@@ -308,9 +308,7 @@ moonx scripts/run_wasmtime_misc.mbtx
 
 Regular CI runs the full misc suite, including high-memory cases. Assertion-bearing
 passes and successfully executed scripts without assertions are reported separately.
-The current reference is Wasmtime 49.0.1; see the
-[reference refresh and acceptance report](https://github.com/Milky2018/wasmoon/blob/main/docs/upstream-wasmtime-49.md) for exact
-versions, coverage, remaining contract differences, and the new performance baseline.
+The suite is pinned to Wasmtime 49.0.1.
 
 ## Library Usage
 

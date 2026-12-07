@@ -1,14 +1,5 @@
 # Native runtime policy ownership
 
-ISS-635 tracks this migration. GC allocation retry and collection coordination,
-exception registries and continuation lifecycle now have MoonBit owners. Native
-test layouts live with their implementation. PR #541 supplies platform acceptance
-for the exception work (ISS-637). PR #542 supplies Linux/Windows acceptance
-for continuation and collection changes and closes test-layout validation.
-[Receipts](evidence/runtime-migration-acceptance-2026-10-19/ci.json) distinguish
-CI from historical local measurements. This document describes the current
-boundary, not completion of the whole epic.
-
 ## State and owners
 
 | State or operation | Current owner | Why native storage or control remains |
@@ -131,9 +122,6 @@ without its state. The raw physical constructor is now private to its C file.
 `gc_heap.mbt` and `gc_collection.mbt` remain in the handle's owning package
 because construction and collection methods share private state and the closed
 native callback contract; no public registry/layout getters are introduced.
-See [collection evidence](evidence/gc-coordination-2026-10-19/README.md) for
-before/after failures, negative controls, source hashes, local gates and measured
-fast/slow paths. PR #542 completes the platform acceptance under ISS-636.
 
 ## Exception registry and native control transfer
 
@@ -180,15 +168,6 @@ adapter address. Logical marks and sweep decisions live in MoonBit; native
 collector calls delegate to that state. Handler chains, spilled machine locals,
 active payload copies and setjmp/longjmp remain native control machinery.
 
-The earlier lazy-construction null dereference repair remains covered by the
-private failure probe. Added public ownership, quota rollback, last-root and
-JIT trap/reuse tests cover the new registry path. See the
-[exception evidence](evidence/exception-registry-2026-10-16/README.md), including
-negative controls and generated ownership excerpts. The later
-[performance investigation](evidence/exception-performance-2026-10-16/README.md)
-replaces the initial Map/per-snapshot-owner implementation and separates loop
-time from CLI startup; it records both the improvement and residual costs. This is not completion of ISS-635 or ISS-638.
-
 ## Continuation lifecycle and cancellation
 
 `ContinuationState` owns one-shot identities, lookup, consumption, GC marks,
@@ -231,10 +210,6 @@ continuation leases now have separate idempotent counters; unregistering the
 last lease clears only the matching borrowed adapter. The regression reproduces
 the earlier defect independently of the registry migration.
 
-See [continuation evidence](evidence/continuation-lifecycle-2026-10-19/README.md)
-for the mixed-root regression, allocation-failure matrices and negative
-controls, external suites, ownership review and isolated performance samples.
-
 ## Native test ownership and shared headers
 
 The C helpers and platform assembly that inspect private JIT layouts live
@@ -250,25 +225,3 @@ include quota reservations, fallible allocations, the callable registry view
 and Windows descriptor operations. The VMContext and trap activation layouts
 stay inside the FFI package. Header dependency tracking is covered by
 [issue #595](https://github.com/Milky2018/wasmoon/issues/595).
-
-## Verification limits
-
-See [local evidence](evidence/native-runtime-policy-2026-10-16/README.md).
-Local macOS ASan/UBSan is not Linux leak detection or Windows compiler
-acceptance. ISS-637 is closed with the accepted PR #541 CI receipts and measured
-performance investigation. ISS-636, ISS-638 and ISS-639 are closed with
-PR #542 acceptance and a fresh
-macOS release archive/symbol check. Both Windows compilers execute the actual
-MASM bridges and native tests; no Windows release symbol audit is claimed.
-Historical pending notes in local measurement receipts describe their original
-state and are not relabeled as CI evidence.
-
-The old C prepare/finish/abort protocol and visitor storage have been removed.
-The remaining review concerns semantic type checking and continuation
-handler/forwarding decisions still interleaved with native control primitives.
-Native stack-map traversal, physical payload
-scans, fiber/context assembly, ABI entry points and raw OS/buffer operations
-remain machine/storage mechanisms. Their presence alone is not an outstanding
-instruction to translate every C line.
-ISS-634's upstream build-dependency fixes and ISS-640's builtin argument-routing
-bug are separate work. The installed stable toolchain is unchanged.
