@@ -18,11 +18,11 @@ fn instantiate_canon_future_new(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
-    let future_id = async_state.next_future_id[0]
-    async_state.next_future_id[0] = future_id + 1
+    let future_id = async_state.next_future_id
+    async_state.next_future_id = future_id + 1
     let (rh, wh) = if payload_ty is Some(_) {
       // For typed futures, prefer reusing a freed handle for the readable end.
       let (h1, f1) = alloc_shared_handle_with_source(
@@ -116,7 +116,7 @@ fn instantiate_canon_future_read(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let task_id = current_task_id(async_state)
@@ -224,7 +224,7 @@ fn instantiate_canon_future_read(
                     "cannot have concurrent operations active on a future/stream",
                   )
                 }
-                if !async_state.task_can_block[0] {
+                if !async_state.task_can_block {
                   trap_canon("cannot block a synchronous task before returning")
                 }
                 mark_sync_waitable_blocked(
@@ -290,7 +290,7 @@ fn instantiate_canon_future_read(
                     ret_i32(1)
                   } else {
                     // Register a pending read and report BLOCKED=-1.
-                    if !is_async && !async_state.task_can_block[0] {
+                    if !is_async && !async_state.task_can_block {
                       trap_canon(
                         "cannot block a synchronous task before returning",
                       )
@@ -455,7 +455,7 @@ fn instantiate_canon_future_write(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let task_id = current_task_id(async_state)
@@ -524,7 +524,7 @@ fn instantiate_canon_future_write(
                     "cannot have concurrent operations active on a future/stream",
                   )
                 }
-                if !async_state.task_can_block[0] {
+                if !async_state.task_can_block {
                   trap_canon("cannot block a synchronous task before returning")
                 }
                 mark_sync_waitable_blocked(
@@ -608,7 +608,7 @@ fn instantiate_canon_future_write(
                 }
                 None => {
                   // Register a pending write by reading the payload once.
-                  if !is_async && !async_state.task_can_block[0] {
+                  if !is_async && !async_state.task_can_block {
                     trap_canon(
                       "cannot block a synchronous task before returning",
                     )
@@ -731,7 +731,7 @@ fn instantiate_canon_future_drop_readable(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -821,7 +821,7 @@ fn instantiate_canon_future_drop_writable(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {

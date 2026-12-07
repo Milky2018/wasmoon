@@ -100,8 +100,8 @@ pub fn[T] CoreExecutionLifecycle::with_lease(
   rollback~ : () -> Unit = fn() {  },
 ) -> T raise ComponentRuntimeError {
   self.enter()
-  let cancellation_cleanup_armed = [true]
-  errdefer (if cancellation_cleanup_armed[0] {
+  let mut cancellation_cleanup_armed = true
+  errdefer (if cancellation_cleanup_armed {
     rollback()
     self.leave()
   })
@@ -112,7 +112,7 @@ pub fn[T] CoreExecutionLifecycle::with_lease(
   } noraise {
     result => Ok(result)
   }
-  cancellation_cleanup_armed[0] = false
+  cancellation_cleanup_armed = false
   match operation_result {
     Err(error) => {
       rollback()
@@ -152,8 +152,8 @@ fn CoreContinuation::with_lifecycle(
         lifecycle.leave()
         raise Cancelled
       }
-      let cancellation_cleanup_armed = [true]
-      errdefer (if cancellation_cleanup_armed[0] { lifecycle.leave() })
+      let mut cancellation_cleanup_armed = true
+      errdefer (if cancellation_cleanup_armed { lifecycle.leave() })
       let continuation_result : Result[
         CoreExecutionOutcome,
         ComponentRuntimeError,
@@ -162,7 +162,7 @@ fn CoreContinuation::with_lifecycle(
       } noraise {
         outcome => Ok(outcome)
       }
-      cancellation_cleanup_armed[0] = false
+      cancellation_cleanup_armed = false
       let outcome = match continuation_result {
         Err(error) => {
           let closing = lifecycle.closing.val
@@ -202,8 +202,8 @@ pub fn CoreExecutionEngine::with_lifecycle(
     },
     fn(store, instance, func_idx, args, request) raise ComponentRuntimeError {
       lifecycle.enter()
-      let cancellation_cleanup_armed = [true]
-      errdefer (if cancellation_cleanup_armed[0] { lifecycle.leave() })
+      let mut cancellation_cleanup_armed = true
+      errdefer (if cancellation_cleanup_armed { lifecycle.leave() })
       let invocation_result : Result[
         CoreExecutionOutcome,
         ComponentRuntimeError,
@@ -212,7 +212,7 @@ pub fn CoreExecutionEngine::with_lifecycle(
       } noraise {
         outcome => Ok(outcome)
       }
-      cancellation_cleanup_armed[0] = false
+      cancellation_cleanup_armed = false
       let outcome = match invocation_result {
         Err(error) => {
           let closing = lifecycle.closing.val

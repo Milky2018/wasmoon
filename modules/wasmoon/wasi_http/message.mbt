@@ -68,7 +68,7 @@ fn HttpHost::take(
   } else {
     0
   }
-  if !entry.own || entry.num_lends[0] != children {
+  if !entry.own || entry.num_lends.val != children {
     raise HostCallError("cannot consume borrowed HTTP resource")
   }
   table.free(handle) |> ignore
@@ -311,7 +311,7 @@ fn HttpHost::message_call(
     return match message.options {
       Some(options) => {
         let parent = table.get(component_handle(args[0])).unwrap()
-        parent.num_lends[0] += 1
+        parent.num_lends.val += 1
         message.option_children.val += 1
         Variant(
           1,

@@ -199,7 +199,7 @@ pub fn ComponentInstance::call_exported_func(
         | HostAsync(ft, _, _)
         | Lifted(_, ft, _, _, _, _, _, _) => ft
       }
-      let prev_can_block = self.async_state.task_can_block[0]
+      let prev_can_block = self.async_state.task_can_block
       let prev_can_block_stack = if self.async_state.can_block_stack.length() >
         0 {
         self.async_state.can_block_stack[self.async_state.can_block_stack.length() -
@@ -207,14 +207,14 @@ pub fn ComponentInstance::call_exported_func(
       } else {
         false
       }
-      self.async_state.task_can_block[0] = func_type.is_async
+      self.async_state.task_can_block = func_type.is_async
       if self.async_state.can_block_stack.length() > 0 {
         self.async_state.can_block_stack[self.async_state.can_block_stack.length() -
         1] = func_type.is_async
       }
       let res = {
         errdefer {
-          self.async_state.task_can_block[0] = prev_can_block
+          self.async_state.task_can_block = prev_can_block
           if self.async_state.can_block_stack.length() > 0 {
             self.async_state.can_block_stack[self.async_state.can_block_stack.length() -
             1] = prev_can_block_stack
@@ -228,7 +228,7 @@ pub fn ComponentInstance::call_exported_func(
           self.async_state,
         )
       }
-      self.async_state.task_can_block[0] = prev_can_block
+      self.async_state.task_can_block = prev_can_block
       if self.async_state.can_block_stack.length() > 0 {
         self.async_state.can_block_stack[self.async_state.can_block_stack.length() -
         1] = prev_can_block_stack
@@ -267,9 +267,7 @@ struct ComponentLinker {
   closed : Ref[Bool]
   close_complete : Ref[Bool]
   instantiating : Ref[Bool]
-  // Mutable counter stored in a 1-element array so methods can bump it without
-  // requiring `mut self`.
-  resource_id_counter : Array[Int32]
+  mut resource_id_counter : Int32
 }
 
 ///|
@@ -308,7 +306,7 @@ pub fn ComponentLinker::with_core_execution_engine(
     closed: Ref(false),
     close_complete: Ref(false),
     instantiating: Ref(false),
-    resource_id_counter: [0],
+    resource_id_counter: 0,
   }
 }
 
@@ -327,8 +325,8 @@ fn ComponentLinker::core_engine(self : ComponentLinker) -> CoreExecutionEngine {
 
 ///|
 fn ComponentLinker::alloc_resource_id(self : ComponentLinker) -> Int32 {
-  let id = self.resource_id_counter[0]
-  self.resource_id_counter[0] = id + 1
+  let id = self.resource_id_counter
+  self.resource_id_counter = id + 1
   id
 }
 

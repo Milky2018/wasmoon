@@ -25,10 +25,10 @@ fn CanonicalRealloc::call(
     current_task_id(state),
   )
   push_task(state, task_id, false)
-  let previous_may_leave = canon_may_leave[0]
-  canon_may_leave[0] = false
+  let previous_may_leave = canon_may_leave.val
+  canon_may_leave.val = false
   defer {
-    canon_may_leave[0] = previous_may_leave
+    canon_may_leave.val = previous_may_leave
     pop_task(state)
     retire_task(state, task_id)
   }

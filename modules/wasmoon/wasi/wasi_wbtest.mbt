@@ -2557,22 +2557,19 @@ test "wasi: descriptor rights lookup distinguishes bad fd and missing rights" {
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()
-  let bad_fd = match ctx.get_file_with_base_rights(999, right_path_open) {
-    Err(Badf) => "badf"
-    _ => "unexpected"
+  try ctx.get_file_with_base_rights(999, right_path_open) catch {
+    WasiError(Badf) => ()
+    other => raise other
+  } noraise {
+    _ => fail("expected Badf")
   }
-  let missing = match ctx.get_file_with_base_rights(3, right_sock_accept) {
-    Err(NotCapable) => "notcapable"
-    _ => "unexpected"
+  try ctx.get_file_with_base_rights(3, right_sock_accept) catch {
+    WasiError(NotCapable) => ()
+    other => raise other
+  } noraise {
+    _ => fail("expected NotCapable")
   }
-  let allowed = match ctx.get_file_with_base_rights(3, right_path_open) {
-    Ok(_) => "allowed"
-    _ => "unexpected"
-  }
-  debug_inspect(
-    (bad_fd, missing, allowed),
-    content="(\"badf\", \"notcapable\", \"allowed\")",
-  )
+  ctx.get_file_with_base_rights(3, right_path_open) |> ignore
 }
 
 ///|
@@ -2692,6 +2689,24 @@ test "wasi: fd_readdir honors rights attenuation" {
   inspect(fd_readdir(ctx, mem, fd, 300, 64, 0L, 400), content="76")
   fd_close(ctx, fd) |> ignore
   path_remove_directory_impl(ctx, mem, 3, 100, dir_path.length()) |> ignore
+}
+
+///|
+test "wasi: path decoding precedes descriptor rights and capability traversal" {
+  let ctx = WasiContextBuilder::WasiContextBuilder()
+    .preopen_dir(@test_fs.temp_dir(), "/")
+    .build()
+  defer fd_close(ctx, 3) |> ignore
+  let mem = @runtime.Memory::Memory(1, None)
+  mem.write_byte(0, b'/')
+  assert_eq(path_create_directory(ctx, mem, 999, -1, 1), Errno::Fault.to_i32())
+  assert_eq(path_create_directory(ctx, mem, 999, 0, 1), Errno::Badf.to_i32())
+  assert_eq(path_create_directory(ctx, mem, 3, 0, 1), Errno::Perm.to_i32())
+  assert_eq(fd_fdstat_set_rights_impl(ctx, 3, 0L, 0L), Errno::Success.to_i32())
+  assert_eq(
+    path_create_directory(ctx, mem, 3, 0, 1),
+    Errno::NotCapable.to_i32(),
+  )
 }
 
 ///|
@@ -3256,10 +3271,8 @@ test "wasi: poll resolver accepts character devices" {
     rights_base: right_fd_read | right_poll_fd_readwrite,
     rights_inheriting: 0L,
   })
-  let native_fd = match resolve_poll_fd_source(ctx, fd, 1) {
-    Ok(Native(native_fd)) => native_fd
-    Ok(Immediate) => -2
-    Err(errno) => -errno.to_i32()
+  guard resolve_poll_fd_source(ctx, fd, 1) is Native(native_fd) else {
+    fail("expected a native poll source")
   }
   inspect(native_fd, content="0")
 }

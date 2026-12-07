@@ -2,7 +2,7 @@
 fn callback_releases_backpressure(task : CallbackTask) -> Bool {
   match task.func {
     HostAsync(_, _, _) => true
-    Lifted(_, _, _, _, _, _, Some(_), _) => task.started[0]
+    Lifted(_, _, _, _, _, _, Some(_), _) => task.started
     _ => false
   }
 }
@@ -13,12 +13,12 @@ fn abort_waiting_callback(
   task : CallbackTask,
 ) -> Unit {
   cancel_callback_task(task)
-  if task.waiting_set[0] is Some(key) &&
+  if task.waiting_set is Some(key) &&
     async_state.waitable_sets.get(key) is Some(set) &&
     set.waiters[0] > 0 {
     set.waiters[0] -= 1
   }
-  task.waiting_set[0] = None
+  task.waiting_set = None
 }
 
 ///|
@@ -100,9 +100,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
   for key, _ in slots {
     let mut occupied = false
     for (_, subtask) in async_state.tasks.entries_subtasks() {
-      if !subtask.detached &&
-        subtask.bp_key == key &&
-        subtask.phase[0] == Started {
+      if !subtask.detached && subtask.bp_key == key && subtask.phase == Started {
         let CallbackLifted(task) = subtask.driver
         if !callback_releases_backpressure(task) {
           occupied = true

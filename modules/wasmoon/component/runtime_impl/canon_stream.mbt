@@ -22,12 +22,12 @@ fn instantiate_canon_stream_new(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
 
-    let sid = table.next_stream_id[0]
-    table.next_stream_id[0] = sid + 1
+    let sid = table.next_stream_id
+    table.next_stream_id = sid + 1
     errdefer table.streams.remove(sid)
     table.streams.set_core(sid, {
       allows_intra_component,
@@ -52,13 +52,13 @@ fn instantiate_canon_stream_new(
     table.endpoints.set_core(handle_key(owner_component_id, rh), {
       stream_id: sid,
       is_readable: true,
-      notified_peer_dropped: [false],
+      notified_peer_dropped: Ref(false),
       in_waitable_set: Ref(false),
     })
     table.endpoints.set_core(handle_key(owner_component_id, wh), {
       stream_id: sid,
       is_readable: false,
-      notified_peer_dropped: [false],
+      notified_peer_dropped: Ref(false),
       in_waitable_set: Ref(false),
     })
     set_canon_debug_message(
@@ -230,7 +230,7 @@ fn instantiate_canon_stream_read(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let task_id = current_task_id(async_state)
@@ -249,7 +249,7 @@ fn instantiate_canon_stream_read(
         }
         if table.endpoints.get(handle_key(owner_component_id, handle))
           is Some(ep) &&
-          ep.notified_peer_dropped[0] {
+          ep.notified_peer_dropped.val {
           trap_canon(
             "cannot read after being notified that the writable end dropped",
           )
@@ -288,7 +288,7 @@ fn instantiate_canon_stream_read(
                             pending_read: None,
                           })
                           if st0.writable_dropped {
-                            ep.notified_peer_dropped[0] = true
+                            ep.notified_peer_dropped.val = true
                           }
                           return ret_i32(
                             (if st0.writable_dropped { 1 } else { 0 }) |
@@ -320,7 +320,7 @@ fn instantiate_canon_stream_read(
                         return ret_i32(values.length() << 4)
                       }
                       Closed => {
-                        ep.notified_peer_dropped[0] = true
+                        ep.notified_peer_dropped.val = true
                         table.streams.replace(ep.stream_id, {
                           ..st0,
                           pending_read: None,
@@ -369,7 +369,7 @@ fn instantiate_canon_stream_read(
                       if pr0.filled == pr0.len || st0.writable_dropped {
                         let dropped = if st0.writable_dropped { 1 } else { 0 }
                         if dropped == 1 {
-                          ep.notified_peer_dropped[0] = true
+                          ep.notified_peer_dropped.val = true
                         }
                         table.streams.replace(ep.stream_id, {
                           ..st0,
@@ -386,7 +386,7 @@ fn instantiate_canon_stream_read(
                         )
                         return ret_i32(-1)
                       } else {
-                        if !async_state.task_can_block[0] {
+                        if !async_state.task_can_block {
                           trap_canon(
                             "cannot block a synchronous task before returning",
                           )
@@ -440,7 +440,7 @@ fn instantiate_canon_stream_read(
                         }),
                       })
                       if st0.writable_dropped {
-                        ep.notified_peer_dropped[0] = true
+                        ep.notified_peer_dropped.val = true
                         set_canon_debug_message(
                           "stream.read(handle=\{handle} len=\{len})-> 1",
                         )
@@ -472,7 +472,7 @@ fn instantiate_canon_stream_read(
                         )
                         return ret_i32(-1)
                       } else {
-                        if !async_state.task_can_block[0] {
+                        if !async_state.task_can_block {
                           trap_canon(
                             "cannot block a synchronous task before returning",
                           )
@@ -544,7 +544,7 @@ fn instantiate_canon_stream_read(
                   }
                   None =>
                     if st0.writable_dropped {
-                      ep.notified_peer_dropped[0] = true
+                      ep.notified_peer_dropped.val = true
                       set_canon_debug_message(
                         "stream.read(handle=\{handle} len=\{len})-> 1",
                       )
@@ -573,7 +573,7 @@ fn instantiate_canon_stream_read(
                         )
                         ret_i32(-1)
                       } else {
-                        if !async_state.task_can_block[0] {
+                        if !async_state.task_can_block {
                           trap_canon(
                             "cannot block a synchronous task before returning",
                           )
@@ -628,7 +628,7 @@ fn instantiate_canon_stream_write(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let task_id = current_task_id(async_state)
@@ -658,7 +658,7 @@ fn instantiate_canon_stream_write(
               if ep.is_readable {
                 trap_canon("type mismatch")
               } else {
-                if ep.notified_peer_dropped[0] {
+                if ep.notified_peer_dropped.val {
                   trap_canon(
                     "cannot write after being notified that the readable end dropped",
                   )
@@ -698,7 +698,7 @@ fn instantiate_canon_stream_write(
                         }
                         let dropped = if st0.readable_dropped { 1 } else { 0 }
                         if dropped == 1 {
-                          ep.notified_peer_dropped[0] = true
+                          ep.notified_peer_dropped.val = true
                         }
                         table.streams.replace(ep.stream_id, {
                           ..st0,
@@ -715,7 +715,7 @@ fn instantiate_canon_stream_write(
                         )
                         return ret_i32(-1)
                       } else {
-                        if !async_state.task_can_block[0] {
+                        if !async_state.task_can_block {
                           trap_canon(
                             "cannot block a synchronous task before returning",
                           )
@@ -732,7 +732,7 @@ fn instantiate_canon_stream_write(
                   None => ()
                 }
                 if st0.readable_dropped {
-                  ep.notified_peer_dropped[0] = true
+                  ep.notified_peer_dropped.val = true
                   set_canon_debug_message(
                     "stream.write(handle=\{handle} len=\{len})-> 1",
                   )
@@ -794,7 +794,7 @@ fn instantiate_canon_stream_write(
                         )
                         return ret_i32(-1)
                       } else {
-                        if !async_state.task_can_block[0] {
+                        if !async_state.task_can_block {
                           trap_canon(
                             "cannot block a synchronous task before returning",
                           )
@@ -899,7 +899,7 @@ fn instantiate_canon_stream_write(
                       )
                       ret_i32(-1)
                     } else {
-                      if !async_state.task_can_block[0] {
+                      if !async_state.task_can_block {
                         trap_canon(
                           "cannot block a synchronous task before returning",
                         )
@@ -987,7 +987,7 @@ fn instantiate_canon_stream_drop_readable(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -1079,7 +1079,7 @@ fn instantiate_canon_stream_drop_writable(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {

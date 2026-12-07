@@ -25,7 +25,7 @@ fn allocate_resource_handle(
     impl_component_id: table.id,
     own: true,
     borrow_scope: None,
-    num_lends: [0],
+    num_lends: Ref(0),
   })
 }
 

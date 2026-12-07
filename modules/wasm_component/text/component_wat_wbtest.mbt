@@ -463,3 +463,26 @@ test "component text rejects a decimal type index that wraps to zero" {
     _ => fail("a type index beyond u32 was accepted")
   }
 }
+
+///|
+test "canonical options distinguish malformed function references from invalid option arity" {
+  for
+    (option, expected) in [
+      (
+        "(realloc (core func))", "function reference must be `<func>` or `<instance> <export>`",
+      ),
+      ("(callback (table 0))", "unsupported function reference"),
+      (
+        "(post-return)", "post-return option must be `(post-return <core-func-ref>)`",
+      ),
+      ("(callback 0 1)", "callback option must be `(callback <core-func-ref>)`"),
+    ] {
+    let text = "(component (func (canon lift (core func 0) " + option + ")))"
+    try parse_component_wat(text) catch {
+      Unsupported(message) => assert_eq(message, expected)
+      other => raise other
+    } noraise {
+      _ => fail("accepted malformed option " + option)
+    }
+  }
+}

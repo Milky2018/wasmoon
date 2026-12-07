@@ -91,7 +91,7 @@ pub(all) struct ResourceHandle {
   impl_component_id : Int32
   own : Bool
   borrow_scope : Int64?
-  num_lends : Array[Int32]
+  num_lends : Ref[Int32]
 }
 
 ///|
@@ -107,14 +107,14 @@ pub(all) struct ResourceTable {
 }
 
 ///|
-let resource_table_id_counter : Array[Int32] = [0]
+let resource_table_id_counter : Ref[Int32] = Ref(0)
 
 ///|
 pub fn ResourceTable::ResourceTable(
   resources~ : ConcurrentResources = ConcurrentResources(),
 ) -> ResourceTable {
-  let id = resource_table_id_counter[0]
-  resource_table_id_counter[0] = id + 1
+  let id = resource_table_id_counter.val
+  resource_table_id_counter.val = id + 1
   // Resource handle 0 is invalid; error-context handles start at 0.
   {
     id,
@@ -201,7 +201,7 @@ pub(all) struct StreamEndpoint {
   is_readable : Bool
   // Set once an operation observed that the opposite end was dropped; subsequent
   // reads/writes/lifts should trap (component-spec "done" semantics).
-  notified_peer_dropped : Array[Bool]
+  notified_peer_dropped : Ref[Bool]
   in_waitable_set : Ref[Bool]
 }
 
@@ -288,7 +288,7 @@ impl Debug for HostValueStream with fn to_repr(_self) {
 #derive(Debug)
 pub(all) struct StreamTable {
   concurrent_resources : ConcurrentResources
-  next_stream_id : Array[Int32]
+  mut next_stream_id : Int32
   // Keyed by `handle_key(component_id, local_handle)`.
   endpoints : ConcurrentMap[Int64, StreamEndpoint]
   streams : ConcurrentMap[Int32, StreamState]
@@ -302,7 +302,7 @@ pub fn StreamTable::StreamTable(
   let concurrent_resources = ConcurrentResources(budget=resource_budget)
   {
     concurrent_resources,
-    next_stream_id: [0],
+    next_stream_id: 0,
     endpoints: ConcurrentMap(concurrent_resources),
     streams: ConcurrentMap(concurrent_resources),
     host_values: Map([]),
@@ -354,7 +354,7 @@ pub(all) struct AsyncState {
   core_engine : CoreExecutionEngine
   // Per-component handle allocator for waitables/streams/futures/subtasks/threads.
   // Handle 0 is invalid; allocation starts at 1 (matches component model ABI).
-  next_handle_by_component : Map[Int32, Array[Int32]]
+  next_handle_by_component : Map[Int32, Int32]
   free_handles_by_component : Map[Int32, Array[Int32]]
   // Shared stream table (streams share the same handle space as waitables/subtasks).
   stream_table : StreamTable
@@ -369,11 +369,11 @@ pub(all) struct AsyncState {
   // Explicit guest threads keyed by `handle_key(owner_component_id, local_handle)`.
   threads : ConcurrentMap[Int64, GuestThread]
   // Whether the currently executing task is allowed to block.
-  task_can_block : Array[Bool]
+  mut task_can_block : Bool
   can_block_stack : Array[Bool]
 
   // True while executing an async callback (used to conservatively reject re-entrancy).
-  in_async_callback : Array[Bool]
+  mut in_async_callback : Bool
 
   // Waitable sets and event queues.
   waitable_sets : ConcurrentMap[Int64, WaitableSet]
@@ -386,10 +386,10 @@ pub(all) struct AsyncState {
   inflight_by_instance : Map[Int32, Int32]
   pending_by_instance : Map[Int32, Array[Int64]]
   // Round-robin cursor for the single-threaded host task scheduler.
-  scheduler_cursor : Array[Int64?]
+  mut scheduler_cursor : Int64?
 
   // Futures created by `canon future.new`.
-  next_future_id : Array[Int32]
+  mut next_future_id : Int32
   futures : ConcurrentMap[Int32, FutureState]
   future_endpoints : ConcurrentMap[Int64, FutureEndpoint]
   host_future_values : Map[Int32, HostFutureValue]
@@ -517,10 +517,10 @@ struct GuestThread {
   task_id : Int64
   start_func : CoreFuncRef
   context : Int32
-  phase : Array[GuestThreadPhase]
-  scheduled : Array[Bool]
-  waiting_ws : Array[Int64?]
-  continuation : Array[CoreContinuation?]
+  mut phase : GuestThreadPhase
+  mut scheduled : Bool
+  mut waiting_ws : Int64?
+  mut continuation : CoreContinuation?
 }
 
 ///|
@@ -560,20 +560,20 @@ struct CallbackTask {
   // The component instance id whose handle numbering `args` currently uses.
   // For nested component calls, stream/future readable handles are moved into
   // the callee's local handle space before entering core code.
-  args_owner_component_id : Array[Int32]
+  mut args_owner_component_id : Int32
   // Whether the initial call has been made (for callback-style tasks).
-  started : Array[Bool]
+  mut started : Bool
   // The entry function or final callback has exited; guest threads may remain.
-  main_finished : Array[Bool]
+  mut main_finished : Bool
   // Latest callback code from the core task or callback.
-  code : Array[Int32]
+  mut code : Int32
   // Waitable-set key (handle_key(owner_component_id, local_index)).
-  waiting_set : Array[Int64?]
+  mut waiting_set : Int64?
   // Lazily-created state for an asynchronous host function.
-  host_future : Array[HostFuture?]
-  cancelled : Array[Bool]
+  mut host_future : HostFuture?
+  mut cancelled : Bool
   // Exact core interpreter state captured at the suspension point.
-  continuation : Array[CoreContinuation?]
+  mut continuation : CoreContinuation?
 }
 
 ///|
@@ -590,7 +590,7 @@ struct Subtask {
   // Detached subtasks are internal background tasks (spawned by sync-lowering)
   // that are never exposed as waitables; they are auto-cleaned up on return.
   detached : Bool
-  phase : Array[SubtaskPhase]
+  mut phase : SubtaskPhase
   caller_table : ResourceTable
   callee_instance_id : Int32
   // Backpressure key: only one in-flight subtask per async-lowered core func.
@@ -622,9 +622,9 @@ pub fn AsyncState::AsyncState(
     // Use negative ids for internal tasks so they don't collide with the shared handle space.
     tasks: TaskRegistry(concurrent_resources),
     threads: ConcurrentMap(concurrent_resources),
-    task_can_block: [false],
+    task_can_block: false,
     can_block_stack: [false],
-    in_async_callback: [false],
+    in_async_callback: false,
     waitable_sets: ConcurrentMap(concurrent_resources),
     waitable_to_set: Map([]),
     event_revision: Ref(0),
@@ -632,8 +632,8 @@ pub fn AsyncState::AsyncState(
     sync_waitable_users: Map([]),
     inflight_by_instance: Map([]),
     pending_by_instance: Map([]),
-    scheduler_cursor: [None],
-    next_future_id: [0],
+    scheduler_cursor: None,
+    next_future_id: 0,
     futures: ConcurrentMap(concurrent_resources),
     future_endpoints: ConcurrentMap(concurrent_resources),
     host_future_values: Map([]),
@@ -837,7 +837,7 @@ fn acknowledge_waitable_event(async_state : AsyncState, ev : WaitEvent) -> Unit 
       // If the event indicates the peer dropped, remember that this endpoint has
       // been notified so subsequent reads/lifts trap (component-spec "done" semantics).
       if (ev.payload.reinterpret_as_uint() & 1U) != 0U {
-        ep.notified_peer_dropped[0] = true
+        ep.notified_peer_dropped.val = true
       }
       if async_state.stream_table.streams.get(ep.stream_id) is Some(st0) &&
         st0.pending_read is Some(pr) &&
@@ -852,7 +852,7 @@ fn acknowledge_waitable_event(async_state : AsyncState, ev : WaitEvent) -> Unit 
     let ep_key = handle_key(ev.owner_component_id, ev.index)
     if async_state.stream_table.endpoints.get(ep_key) is Some(ep) {
       if (ev.payload.reinterpret_as_uint() & 1U) != 0U {
-        ep.notified_peer_dropped[0] = true
+        ep.notified_peer_dropped.val = true
       }
       if async_state.stream_table.streams.get(ep.stream_id) is Some(st0) &&
         st0.pending_write is Some(pw) &&
@@ -1006,7 +1006,7 @@ fn validate_lifted_stream_future(
           match async_state.stream_table.endpoints.get(k) {
             None => raise CanonCallError("unknown stream handle index \{h}")
             Some(ep) =>
-              if ep.notified_peer_dropped[0] {
+              if ep.notified_peer_dropped.val {
                 if ep.is_readable {
                   raise CanonCallError(
                     "cannot lift stream after being notified that the writable end dropped",
@@ -1197,7 +1197,7 @@ fn transfer_stream_future_value(
                   "handle index \{handle} used with the wrong type",
                 )
               }
-              if !entry.own || entry.num_lends[0] > 0 {
+              if !entry.own || entry.num_lends.val > 0 {
                 raise CanonCallError(
                   "cannot remove owned resource while borrowed",
                 )
@@ -1244,7 +1244,7 @@ fn transfer_stream_future_value(
                 None => raise CanonCallError("unknown resource target instance")
               }
               let task_id = current_task_id(async_state)
-              entry.num_lends[0] += 1
+              entry.num_lends.val += 1
               let count = match async_state.tasks.read_task_borrows(task_id) {
                 Some(n) => n
                 None => 0
@@ -1306,7 +1306,7 @@ fn collect_direct_borrow_lends(
   async_state : AsyncState,
   from_component_id : Int32,
   to_component_id : Int32,
-  lends : Array[Array[Int32]],
+  lends : Array[Ref[Int32]],
 ) -> Unit raise ComponentRuntimeError {
   map_canonical_handles(ty, v, types, (definition, v) => {
     match definition {
@@ -1326,7 +1326,7 @@ fn collect_direct_borrow_lends(
                 )
             }
             if to_component_id == entry.impl_component_id {
-              entry.num_lends[0] += 1
+              entry.num_lends.val += 1
               lends.push(entry.num_lends)
             }
           }
@@ -1346,14 +1346,6 @@ fn alloc_shared_handle_with_source(
 ) -> (Int32, Bool) {
   if async_state.resource_tables.get(component_id) is Some(table) {
     return alloc_handle_index(table.next_handle, table.free_handles)
-  }
-  let next = match async_state.next_handle_by_component.get(component_id) {
-    Some(a) => a
-    None => {
-      let a = [1]
-      async_state.next_handle_by_component.set(component_id, a)
-      a
-    }
   }
   let free = match async_state.free_handles_by_component.get(component_id) {
     Some(xs) => xs
@@ -1378,8 +1370,8 @@ fn alloc_shared_handle_with_source(
     free.remove(best_i) |> ignore
     (best, true)
   } else {
-    let h = next[0]
-    next[0] = h + 1
+    let h = async_state.next_handle_by_component.get(component_id).unwrap_or(1)
+    async_state.next_handle_by_component.set(component_id, h + 1)
     (h, false)
   }
 }
@@ -1569,7 +1561,7 @@ fn push_task(
   }
   async_state.task_stack.push(id)
   async_state.can_block_stack.push(can_block)
-  async_state.task_can_block[0] = can_block
+  async_state.task_can_block = can_block
 }
 
 ///|
@@ -1582,9 +1574,9 @@ fn pop_task(async_state : AsyncState) -> Unit {
     |> ignore
   }
   if async_state.can_block_stack.length() == 0 {
-    async_state.task_can_block[0] = false
+    async_state.task_can_block = false
   } else {
-    async_state.task_can_block[0] = async_state.can_block_stack[async_state.can_block_stack.length() -
+    async_state.task_can_block = async_state.can_block_stack[async_state.can_block_stack.length() -
       1]
   }
 }

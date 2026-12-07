@@ -34,7 +34,7 @@ fn instantiate_canon_resource_new(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -48,7 +48,7 @@ fn instantiate_canon_resource_new(
           impl_component_id: table.id,
           own: true,
           borrow_scope: None,
-          num_lends: [0],
+          num_lends: Ref(0),
         })
         [I32(handle)]
       }
@@ -135,7 +135,7 @@ fn instantiate_canon_resource_drop(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     match args {
@@ -166,7 +166,7 @@ fn instantiate_canon_resource_drop(
                 "handle index \{resource_handle_index_text(handle)} used with the wrong type, expected \{expected_desc} but found \{suffix}",
               )
             } else {
-              if entry.own && entry.num_lends[0] > 0 {
+              if entry.own && entry.num_lends.val > 0 {
                 trap_canon("cannot drop resource handle while it is borrowed")
               }
               let taken = table.free(handle)
@@ -182,7 +182,7 @@ fn instantiate_canon_resource_drop(
                       error => trap_canon(error.to_string())
                     }
                   } else {
-                    real.num_lends[0] -= 1
+                    real.num_lends.val -= 1
                     match real.borrow_scope {
                       Some(scope) => {
                         let task_id = scope

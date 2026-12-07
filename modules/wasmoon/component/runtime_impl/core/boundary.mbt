@@ -3,14 +3,14 @@
 /// (e.g. component-spec expects "unaligned pointer"). The core Wasm runtime
 /// only supports a fixed set of traps, so we stash an optional message here and
 /// surface it when catching core traps.
-let canon_trap_message : Array[String?] = [None]
+let canon_trap_message : Ref[String?] = Ref(None)
 
 ///|
 let canon_host_exit : Ref[Int32?] = Ref(None)
 
 ///|
 pub fn clear_canon_trap_message() -> Unit {
-  canon_trap_message[0] = None
+  canon_trap_message.val = None
   canon_host_exit.val = None
 }
 
@@ -24,11 +24,11 @@ pub(all) enum CanonSuspend {
 
 ///|
 /// When a host intrinsic wants to suspend execution, it sets this and traps.
-let canon_suspend : Array[CanonSuspend?] = [None]
+let canon_suspend : Ref[CanonSuspend?] = Ref(None)
 
 ///|
 pub fn[T] trap_canon(msg : String) -> T raise @runtime.RuntimeError {
-  canon_trap_message[0] = Some(msg)
+  canon_trap_message.val = Some(msg)
   raise Unreachable
 }
 
@@ -66,7 +66,7 @@ pub fn canon_core_boundary_error_message(e : ComponentRuntimeError) -> String {
 
 ///|
 pub fn trap_message() -> String? {
-  canon_trap_message[0]
+  canon_trap_message.val
 }
 
 ///|
@@ -76,10 +76,10 @@ pub fn host_exit_status() -> Int32? {
 
 ///|
 pub fn suspension() -> CanonSuspend? {
-  canon_suspend[0]
+  canon_suspend.val
 }
 
 ///|
 pub fn set_suspension(reason : CanonSuspend?) -> Unit {
-  canon_suspend[0] = reason
+  canon_suspend.val = reason
 }

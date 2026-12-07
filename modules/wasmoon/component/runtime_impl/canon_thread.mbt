@@ -90,10 +90,10 @@ fn schedule_explicit_thread(
   let key = handle_key(owner_component_id, handle)
   match async_state.threads.get(key) {
     Some(t) => {
-      if t.parent_task_id != root_task_id || t.phase[0] == Completed {
+      if t.parent_task_id != root_task_id || t.phase == Completed {
         return false
       }
-      if t.scheduled[0] {
+      if t.scheduled {
         return true
       }
       let q = match async_state.tasks.read_thread_runnable(root_task_id) {
@@ -104,7 +104,7 @@ fn schedule_explicit_thread(
           xs
         }
       }
-      t.scheduled[0] = true
+      t.scheduled = true
       q.push(handle)
       true
     }
@@ -129,8 +129,8 @@ fn pop_runnable_explicit_thread(
     let key = handle_key(owner_component_id, h)
     match async_state.threads.get(key) {
       Some(t) => {
-        t.scheduled[0] = false
-        if t.phase[0] != Completed && t.parent_task_id == root_task_id {
+        t.scheduled = false
+        if t.phase != Completed && t.parent_task_id == root_task_id {
           return Some(h)
         }
       }
@@ -153,10 +153,10 @@ fn wake_ready_waiting_threads(
       t.parent_task_id != root_task_id {
       continue
     }
-    match t.waiting_ws[0] {
+    match t.waiting_ws {
       Some(ws) =>
         if waitable_set_has_event(async_state, ws) {
-          t.waiting_ws[0] = None
+          t.waiting_ws = None
           to_wake.push(t.handle)
         }
       None =>
@@ -197,19 +197,19 @@ fn run_explicit_thread_once(
   if t.parent_task_id != root_task_id {
     raise CanonCallError("unknown thread handle index \{handle}")
   }
-  if t.phase[0] == Completed {
+  if t.phase == Completed {
     return
   }
 
   remove_from_runnable_queue(async_state, root_task_id, handle)
-  t.scheduled[0] = false
+  t.scheduled = false
 
-  match t.waiting_ws[0] {
+  match t.waiting_ws {
     Some(ws) => {
       if !waitable_set_has_event(async_state, ws) {
         return
       }
-      t.waiting_ws[0] = None
+      t.waiting_ws = None
     }
     None => ()
   }
@@ -217,9 +217,9 @@ fn run_explicit_thread_once(
   push_task(async_state, t.task_id, true)
   let outcome = {
     errdefer pop_task(async_state)
-    match t.continuation[0] {
+    match t.continuation {
       Some(continuation) => {
-        t.continuation[0] = None
+        t.continuation = None
         continuation.continue_execution()
       }
       None =>
@@ -230,14 +230,14 @@ fn run_explicit_thread_once(
 
   match outcome {
     Returned(_) => {
-      t.phase[0] = Completed
-      t.waiting_ws[0] = None
+      t.phase = Completed
+      t.waiting_ws = None
       cleanup_thread_task(async_state, t.task_id)
     }
     Suspended(reason, continuation) => {
-      t.continuation[0] = Some(continuation)
-      t.phase[0] = Suspended
-      t.waiting_ws[0] = match reason {
+      t.continuation = Some(continuation)
+      t.phase = Suspended
+      t.waiting_ws = match reason {
         Yield | CooperativeYield => None
         Wait(waitable_set) => Some(waitable_set)
       }
@@ -295,10 +295,10 @@ fn require_suspended_thread(
       Some(thread) =>
         thread.parent_task_id == root_task_id &&
         (
-          thread.scheduled[0] ||
+          thread.scheduled ||
           thread.task_id == current_task_id(async_state) ||
-          thread.phase[0] == Completed ||
-          thread.waiting_ws[0] is Some(_)
+          thread.phase == Completed ||
+          thread.waiting_ws is Some(_)
         )
       None => false
     }
@@ -480,7 +480,7 @@ fn execute_thread_suspension_intrinsic(
         e => trap_canon(canon_err_message(e))
       }
       if !resumed {
-        if !async_state.task_can_block[0] {
+        if !async_state.task_can_block {
           trap_canon("cannot block a synchronous task before returning")
         } else {
           async_state.tasks.write_task_suspensions(
@@ -518,7 +518,7 @@ fn execute_thread_suspension_intrinsic(
         if ran_explicit {
           return [I32(0)]
         }
-        if !async_state.task_can_block[0] {
+        if !async_state.task_can_block {
           return [I32(0)]
         }
         async_state.tasks.write_task_suspensions(
@@ -538,7 +538,7 @@ fn execute_thread_suspension_intrinsic(
         e => trap_canon(canon_err_message(e))
       }
       if !resumed {
-        if !async_state.task_can_block[0] {
+        if !async_state.task_can_block {
           trap_canon("cannot block a synchronous task before returning")
         } else {
           async_state.tasks.write_task_suspensions(
@@ -601,7 +601,7 @@ fn instantiate_canon_thread_index(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let task_id = current_task_id(async_state)
@@ -626,7 +626,7 @@ fn instantiate_canon_thread_yield(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     execute_thread_suspension_intrinsic(
@@ -655,7 +655,7 @@ fn instantiate_canon_thread_yield_then_resume(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let target = match args {
@@ -688,7 +688,7 @@ fn instantiate_canon_thread_suspend_then_resume(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let target = match args {
@@ -719,7 +719,7 @@ fn instantiate_unsupported_thread_promotion(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     trap_canon("\{operation} is not implemented")
@@ -760,7 +760,7 @@ fn instantiate_canon_thread_resume_later(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let target = match args {
@@ -799,7 +799,7 @@ fn instantiate_canon_thread_suspend(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     execute_thread_suspension_intrinsic(
@@ -834,7 +834,7 @@ fn instantiate_canon_thread_new_indirect(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let (start_idx, context) = match args {
@@ -880,10 +880,10 @@ fn instantiate_canon_thread_new_indirect(
       task_id: thread_task_id,
       start_func,
       context,
-      phase: [NotStarted],
-      scheduled: [false],
-      waiting_ws: [None],
-      continuation: [None],
+      phase: NotStarted,
+      scheduled: false,
+      waiting_ws: None,
+      continuation: None,
     })
 
     [I32(id)]

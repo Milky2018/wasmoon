@@ -70,7 +70,7 @@ test "resource table recycles freed handles without retaining entries" {
     impl_component_id: table.id,
     own: true,
     borrow_scope: None,
-    num_lends: [0],
+    num_lends: Ref(0),
   }
   let first = table.alloc(entry)
   match table.free(first) {

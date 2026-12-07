@@ -36,7 +36,7 @@ fn finish_task_children(
     return Progressed
   }
   for (_, thread) in async_state.threads {
-    if thread.parent_task_id == task_id && thread.phase[0] != Completed {
+    if thread.parent_task_id == task_id && thread.phase != Completed {
       return Blocked
     }
   }
@@ -48,8 +48,8 @@ fn discard_task_children(async_state : AsyncState, task_id : Int64) -> Unit {
   let children : Array[(Int64, Int64)] = []
   for (key, thread) in async_state.threads {
     if thread.parent_task_id == task_id {
-      if thread.continuation[0] is Some(continuation) {
-        thread.continuation[0] = None
+      if thread.continuation is Some(continuation) {
+        thread.continuation = None
         continuation.cancel()
       }
       children.push((key, thread.task_id))
@@ -77,7 +77,7 @@ fn take_required_task_result(
       Done => break
       Progressed => continue
       Blocked => {
-        if !async_state.task_can_block[0] {
+        if !async_state.task_can_block {
           raise CanonCallError(
             "cannot block a synchronous task before returning",
           )

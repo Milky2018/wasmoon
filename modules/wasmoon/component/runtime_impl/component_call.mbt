@@ -29,9 +29,9 @@ struct ComponentInvocation {
   caller_table : ResourceTable
   async_state : AsyncState
   can_block : Bool
-  phase : Array[ComponentInvocationPhase]
-  driving : Array[Bool]
-  cancel_requested : Array[Bool]
+  mut phase : ComponentInvocationPhase
+  mut driving : Bool
+  mut cancel_requested : Bool
   published : Ref[Array[ComponentValue]?]
 }
 
@@ -49,7 +49,7 @@ fn component_invocation_contract(
 
 ///|
 fn ComponentInvocation::cleanup_task(self : ComponentInvocation) -> Unit {
-  match self.task.waiting_set[0] {
+  match self.task.waiting_set {
     Some(waitable_set) =>
       if self.async_state.waitable_sets.get(waitable_set) is Some(set) &&
         set.waiters[0] > 0 {
@@ -57,7 +57,7 @@ fn ComponentInvocation::cleanup_task(self : ComponentInvocation) -> Unit {
       }
     None => ()
   }
-  self.task.waiting_set[0] = None
+  self.task.waiting_set = None
   retire_task(self.async_state, self.task_id)
 }
 
@@ -99,7 +99,7 @@ fn ComponentInvocation::finish(
 ) -> Array[ComponentValue] raise ComponentRuntimeError {
   let values = self.collect_result()
   self.cleanup_task()
-  self.phase[0] = Completed(values)
+  self.phase = Completed(values)
   values
 }
 
@@ -125,18 +125,18 @@ fn ComponentInvocation::fail(
   abort_task_children(self.async_state, self.task_id)
   cancel_callback_task(self.task)
   self.cleanup_task()
-  self.phase[0] = Failed(error)
+  self.phase = Failed(error)
 }
 
 ///|
 fn ComponentInvocation::finish_cancel(
   self : ComponentInvocation,
 ) -> Unit raise ComponentRuntimeError {
-  self.cancel_requested[0] = false
+  self.cancel_requested = false
   let cancellation_error : ComponentRuntimeError? = match
-    self.task.host_future[0] {
+    self.task.host_future {
     Some(future) => {
-      self.task.host_future[0] = None
+      self.task.host_future = None
       try (future.cancel)() catch {
         error => Some(error)
       } noraise {
@@ -145,16 +145,16 @@ fn ComponentInvocation::finish_cancel(
     }
     None => None
   }
-  match self.task.continuation[0] {
+  match self.task.continuation {
     Some(continuation) => {
-      self.task.continuation[0] = None
+      self.task.continuation = None
       continuation.cancel()
     }
     None => ()
   }
   abort_task_children(self.async_state, self.task_id)
   self.cleanup_task()
-  self.phase[0] = WasCancelled
+  self.phase = WasCancelled
   match cancellation_error {
     Some(error) => raise error
     None => ()
@@ -176,7 +176,7 @@ fn ComponentInvocation::finish_cancel_during_unwind(
 fn ComponentInvocation::drive_once(
   self : ComponentInvocation,
 ) -> ComponentInvocationStep raise ComponentRuntimeError {
-  match self.phase[0] {
+  match self.phase {
     Completed(values) => return DriveReady(values)
     Failed(error) => raise error
     WasCancelled => raise Cancelled
@@ -186,22 +186,22 @@ fn ComponentInvocation::drive_once(
     self.finish_cancel_during_unwind()
     raise Cancelled
   }
-  if self.driving[0] {
+  if self.driving {
     raise InvocationAlreadyDriving
   }
-  self.driving[0] = true
+  self.driving = true
   defer {
-    self.driving[0] = false
+    self.driving = false
   }
   push_task(self.async_state, self.task_id, self.can_block)
-  let step_cleanup_armed = [true]
-  errdefer (if step_cleanup_armed[0] {
+  let mut step_cleanup_armed = true
+  errdefer (if step_cleanup_armed {
     pop_task(self.async_state)
     self.finish_cancel_during_unwind()
   })
   let step_result : Result[TaskStep, ComponentRuntimeError] = try {
-    if !self.task.started[0] &&
-      self.task.continuation[0] is None &&
+    if !self.task.started &&
+      self.task.continuation is None &&
       self.task.func is Lifted(_, ty, _, _, table, _, _, _) &&
       ty.is_async &&
       backpressure_value_for_instance(self.async_state, table.id) > 0 {
@@ -221,12 +221,12 @@ fn ComponentInvocation::drive_once(
   } noraise {
     step => Ok(step)
   }
-  step_cleanup_armed[0] = false
+  step_cleanup_armed = false
   pop_task(self.async_state)
   let step = match step_result {
     Ok(step) => step
     Err(error) => {
-      if self.cancel_requested[0] {
+      if self.cancel_requested {
         self.finish_cancel()
         raise Cancelled
       }
@@ -234,16 +234,14 @@ fn ComponentInvocation::drive_once(
       raise error
     }
   }
-  if self.cancel_requested[0] || self.async_state.tasks.closed.val {
+  if self.cancel_requested || self.async_state.tasks.closed.val {
     self.finish_cancel()
     raise Cancelled
   }
   let result = match step {
     Done => {
-      let finish_cleanup_armed = [true]
-      errdefer (if finish_cleanup_armed[0] {
-        self.finish_cancel_during_unwind()
-      })
+      let mut finish_cleanup_armed = true
+      errdefer (if finish_cleanup_armed { self.finish_cancel_during_unwind() })
       let finish_result : Result[Array[ComponentValue], ComponentRuntimeError] = try
         self.finish()
       catch {
@@ -251,7 +249,7 @@ fn ComponentInvocation::drive_once(
       } noraise {
         values => Ok(values)
       }
-      finish_cleanup_armed[0] = false
+      finish_cleanup_armed = false
       match finish_result {
         Ok(values) => DriveReady(values)
         Err(error) => {
@@ -261,8 +259,8 @@ fn ComponentInvocation::drive_once(
       }
     }
     Progressed | Blocked => {
-      let progress_cleanup_armed = [true]
-      errdefer (if progress_cleanup_armed[0] {
+      let mut progress_cleanup_armed = true
+      errdefer (if progress_cleanup_armed {
         self.finish_cancel_during_unwind()
       })
       let progress_result : Result[
@@ -273,11 +271,11 @@ fn ComponentInvocation::drive_once(
           self.async_state,
           self.store,
         )
-        if self.cancel_requested[0] {
+        if self.cancel_requested {
           DriveBlocked
         } else {
           let host_progressed = poll_host_event(self.async_state, self.store)
-          if self.cancel_requested[0] {
+          if self.cancel_requested {
             DriveBlocked
           } else if step == Progressed || subtask_progressed || host_progressed {
             DriveProgressed
@@ -290,11 +288,11 @@ fn ComponentInvocation::drive_once(
       } noraise {
         result => Ok(result)
       }
-      progress_cleanup_armed[0] = false
+      progress_cleanup_armed = false
       match progress_result {
         Ok(result) => result
         Err(error) => {
-          if self.cancel_requested[0] {
+          if self.cancel_requested {
             self.finish_cancel()
             raise Cancelled
           }
@@ -304,7 +302,7 @@ fn ComponentInvocation::drive_once(
       }
     }
   }
-  if self.cancel_requested[0] {
+  if self.cancel_requested {
     self.finish_cancel()
     raise Cancelled
   }
@@ -351,10 +349,8 @@ fn ComponentInvocation::wait_transport(
       DriveReady(values) => return values
       DriveProgressed => continue
       DriveBlocked => {
-        let wait_cleanup_armed = [true]
-        errdefer (if wait_cleanup_armed[0] {
-          self.finish_cancel_during_unwind()
-        })
+        let mut wait_cleanup_armed = true
+        errdefer (if wait_cleanup_armed { self.finish_cancel_during_unwind() })
         let wait_result : Result[Unit, ComponentRuntimeError] = try {
           if !wait_for_host_event(self.async_state, self.store) {
             let error = ComponentRuntimeError::CanonCallError(
@@ -367,7 +363,7 @@ fn ComponentInvocation::wait_transport(
         } noraise {
           _ => Ok(())
         }
-        wait_cleanup_armed[0] = false
+        wait_cleanup_armed = false
         match wait_result {
           Ok(_) => ()
           Err(error) => {
@@ -399,13 +395,13 @@ pub async fn ComponentInvocation::join(
 pub fn ComponentInvocation::cancel(
   self : ComponentInvocation,
 ) -> Unit raise ComponentRuntimeError {
-  match self.phase[0] {
+  match self.phase {
     Running => ()
     Completed(_) | Failed(_) | WasCancelled => return
   }
-  self.task.cancelled[0] = true
-  if self.driving[0] {
-    self.cancel_requested[0] = true
+  self.task.cancelled = true
+  if self.driving {
+    self.cancel_requested = true
     return
   }
   self.finish_cancel()
@@ -457,23 +453,23 @@ fn start_component_invocation(
     task: {
       func,
       args: args.copy(),
-      args_owner_component_id: [caller_table.id],
-      started: [false],
-      main_finished: [false],
-      code: [0],
-      waiting_set: [None],
-      host_future: [None],
-      cancelled: [false],
-      continuation: [None],
+      args_owner_component_id: caller_table.id,
+      started: false,
+      main_finished: false,
+      code: 0,
+      waiting_set: None,
+      host_future: None,
+      cancelled: false,
+      continuation: None,
     },
     store,
     execution_scope: store.execution_scope(),
     caller_table,
     async_state,
     can_block,
-    phase: [Running],
-    driving: [false],
-    cancel_requested: [false],
+    phase: Running,
+    driving: false,
+    cancel_requested: false,
     published: Ref(None),
   }
   async_state.tasks.records.get(task_id).unwrap().root_task = Some(

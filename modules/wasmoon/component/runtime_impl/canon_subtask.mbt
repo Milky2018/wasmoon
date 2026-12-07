@@ -33,7 +33,7 @@ fn instantiate_canon_subtask_cancel(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     guard args is [I32(id)] else { trap_canon("type mismatch") }
@@ -54,16 +54,16 @@ fn instantiate_canon_subtask_cancel(
     guard async_state.tasks.read_subtasks(key) is Some(subtask) else {
       trap_canon("unknown subtask handle index \{id}")
     }
-    if subtask.phase[0] == Returned {
+    if subtask.phase == Returned {
       return [
         I32(take_subtask_terminal_status(async_state, owner_component_id, id)),
       ]
     }
     async_state.tasks.write_task_cancelled(key, true)
     let CallbackLifted(task) = subtask.driver
-    task.cancelled[0] = true
-    if subtask.phase[0] == Starting {
-      subtask.phase[0] = Returned
+    task.cancelled = true
+    if subtask.phase == Starting {
+      subtask.phase = Returned
       if async_state.pending_by_instance.get(subtask.bp_key) is Some(queue) {
         let mut i = 0
         while i < queue.length() {
@@ -80,7 +80,7 @@ fn instantiate_canon_subtask_cancel(
       remove_waitable_events_for(async_state, owner_component_id, id, 1)
       return [I32(3)]
     }
-    let can_cancel_now = task.continuation[0] is None ||
+    let can_cancel_now = task.continuation is None ||
       (
         async_state.tasks.read_task_suspensions(key) is Some(point) &&
         point.is_cancellable()
@@ -106,7 +106,7 @@ fn instantiate_canon_subtask_cancel(
     if is_async_cancel {
       return [I32(-1)]
     }
-    if !async_state.task_can_block[0] {
+    if !async_state.task_can_block {
       trap_canon("cannot block a synchronous task before returning")
     }
     // STARTED is not a cancellation result and cannot wake this synchronous wait.
@@ -136,7 +136,7 @@ fn instantiate_canon_subtask_drop(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     fn ret_void() -> Array[@types.Value] {
@@ -150,7 +150,7 @@ fn instantiate_canon_subtask_drop(
         let st_opt = async_state.tasks.read_subtasks(skey)
         match st_opt {
           Some(st) =>
-            if st.phase[0] != Returned {
+            if st.phase != Returned {
               trap_canon("cannot drop a subtask which has not yet resolved")
               return ret_void()
             } else {

@@ -80,44 +80,40 @@ fn resolve_poll_fd_source(
   ctx : WasiContext,
   fd : Int32,
   event_type : Int32,
-) -> Result[PollFdSource, Errno] {
+) -> PollFdSource raise WasiError {
   if stdio_slot_for_fd(ctx, fd) is Some(slot) {
     if !is_stdio_open(ctx, fd) {
-      return Err(Badf)
+      raise WasiError(Badf)
     }
     if (slot == 0 && event_type != 1) || (slot != 0 && event_type != 2) {
-      return Err(Badf)
+      raise WasiError(Badf)
     }
     let direction = if event_type == 1 { right_fd_read } else { right_fd_write }
-    if require_rights(
-        ctx.stdio_rights[slot].0,
-        right_poll_fd_readwrite | direction,
-      )
-      is Err(errno) {
-      return Err(errno)
-    }
+    require_rights(
+      ctx.stdio_rights[slot].0,
+      right_poll_fd_readwrite | direction,
+    )
     if poll_stdio_is_native(ctx, slot) {
-      return Ok(Native(slot))
+      return Native(slot)
     }
-    return Ok(Immediate)
+    return Immediate
   }
   let direction_right = if event_type == 1 {
     right_fd_read
   } else {
     right_fd_write
   }
-  let file = match
-    ctx.get_file_with_base_rights(fd, right_poll_fd_readwrite | direction_right) {
-    Ok(file) => file
-    Err(errno) => return Err(errno)
-  }
+  let file = ctx.get_file_with_base_rights(
+    fd,
+    right_poll_fd_readwrite | direction_right,
+  )
   if event_type == 1 && file.socket_input.length() > 0 {
-    return Ok(Immediate)
+    return Immediate
   }
   match file.file_type {
     RegularFile | CharacterDevice | SocketStream | SocketDatagram =>
-      Ok(Native(file.native_fd))
-    Directory => Err(Badf)
+      Native(file.native_fd)
+    Directory => raise WasiError(Badf)
   }
 }
 
@@ -127,7 +123,7 @@ fn decode_poll_subscriptions(
   mem : @runtime.Memory,
   in_ptr : Int32,
   nsubscriptions : Int32,
-) -> Result[Array[PollSubscription], Errno] {
+) -> Array[PollSubscription] raise WasiError {
   let subscriptions : Array[PollSubscription] = []
   for i in 0..<nsubscriptions {
     let sub_ptr = in_ptr + i * 48
@@ -137,12 +133,12 @@ fn decode_poll_subscriptions(
       0 => {
         let clock_id = match ClockId::from_i32(mem.read_i32(sub_ptr + 16)) {
           Some(id) => id
-          None => return Err(Inval)
+          None => raise WasiError(Inval)
         }
         let flags = read_poll_u16(mem, sub_ptr + 40)
         let known_flags = 0x01
         if (flags & known_flags.lnot()) != 0 {
-          return Err(Inval)
+          raise WasiError(Inval)
         }
         let absolute = (flags & 0x01) != 0
         // Match the Preview1 compatibility behavior used by Wasmtime: a single
@@ -150,7 +146,7 @@ fn decode_poll_subscriptions(
         // CPU clocks are otherwise not supported by this poll backend.
         if clock_id is (ProcessCPUTimeId | ThreadCPUTimeId) &&
           (absolute || nsubscriptions != 1) {
-          return Err(Inval)
+          raise WasiError(Inval)
         }
         subscriptions.push(
           ClockPoll({
@@ -168,18 +164,15 @@ fn decode_poll_subscriptions(
       }
       1 | 2 => {
         let wasi_fd = mem.read_i32(sub_ptr + 16)
-        let source = match resolve_poll_fd_source(descriptors, wasi_fd, tag) {
-          Ok(source) => source
-          Err(errno) => return Err(errno)
-        }
+        let source = resolve_poll_fd_source(descriptors, wasi_fd, tag)
         subscriptions.push(
           FdPoll({ userdata, wasi_fd, event_type: tag, source, }),
         )
       }
-      _ => return Err(Inval)
+      _ => raise WasiError(Inval)
     }
   }
-  Ok(subscriptions)
+  subscriptions
 }
 
 ///|
@@ -476,10 +469,8 @@ pub fn poll_oneoff_impl(
   }
   let count = subscription_count.reinterpret_as_int()
   let descriptors = ctx
-  let subscriptions = match
-    decode_poll_subscriptions(descriptors, mem, in_ptr, count) {
-    Ok(subscriptions) => subscriptions
-    Err(errno) => return errno.to_i32()
+  let subscriptions = decode_poll_subscriptions(descriptors, mem, in_ptr, count) catch {
+    WasiError(errno) => return errno.to_i32()
   }
   let ready : Array[PollEvent?] = Array::make(count, None)
   let fds : Array[Int32] = []

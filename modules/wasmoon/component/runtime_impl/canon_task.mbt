@@ -89,7 +89,7 @@ fn instantiate_canon_task_return(
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let (_, _, task_id, _) = current_thread_info(
@@ -164,7 +164,7 @@ fn instantiate_canon_task_cancel(
   let host = fn(
     _args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
-    if !canon_may_leave[0] {
+    if !canon_may_leave.val {
       trap_canon("cannot leave component instance")
     }
     let (_, _, task_id, _) = current_thread_info(

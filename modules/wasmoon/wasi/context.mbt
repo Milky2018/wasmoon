@@ -36,25 +36,28 @@ pub(all) struct OpenFile {
 }
 
 ///|
+priv suberror WasiError {
+  WasiError(Errno)
+}
+
+///|
 fn OpenFile::require_base_rights(
   self : OpenFile,
   required : Int64,
-) -> Result[Unit, Errno] {
+) -> Unit raise WasiError {
   require_rights(self.rights_base, required)
 }
 
 ///|
-fn require_rights(granted : Int64, required : Int64) -> Result[Unit, Errno] {
+fn require_rights(granted : Int64, required : Int64) -> Unit raise WasiError {
   // SEEK authorizes TELL without changing the stored, attenuable mask.
   let effective = if (granted & right_fd_seek) != 0L {
     granted | right_fd_tell
   } else {
     granted
   }
-  if (effective & required) == required {
-    Ok(())
-  } else {
-    Err(NotCapable)
+  if (effective & required) != required {
+    raise WasiError(NotCapable)
   }
 }
 
@@ -404,11 +407,10 @@ fn WasiContext::get_file_with_base_rights(
   self : WasiContext,
   fd : Int32,
   required : Int64,
-) -> Result[OpenFile, Errno] {
-  match self.open_files.get(fd) {
-    None => Err(Badf)
-    Some(file) => file.require_base_rights(required).map(_ => file)
-  }
+) -> OpenFile raise WasiError {
+  guard self.open_files.get(fd) is Some(file) else { raise WasiError(Badf) }
+  file.require_base_rights(required)
+  file
 }
 
 ///|

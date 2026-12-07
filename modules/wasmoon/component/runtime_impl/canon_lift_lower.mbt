@@ -106,7 +106,7 @@ fn instantiate_canon_lower(
     let host = fn(
       args : Array[@types.Value],
     ) -> Array[@types.Value] raise @runtime.RuntimeError {
-      if !canon_may_leave[0] {
+      if !canon_may_leave.val {
         trap_canon("cannot leave component instance")
       }
       let live_caller_table = registered_resource_table(
@@ -180,14 +180,14 @@ fn instantiate_canon_lower(
       let task : CallbackTask = {
         func,
         args: component_args,
-        args_owner_component_id: [caller_table.id],
-        started: [false],
-        main_finished: [false],
-        code: [0],
-        waiting_set: [None],
-        host_future: [None],
-        cancelled: [false],
-        continuation: [None],
+        args_owner_component_id: caller_table.id,
+        started: false,
+        main_finished: false,
+        code: 0,
+        waiting_set: None,
+        host_future: None,
+        cancelled: false,
+        continuation: None,
       }
       let retp = match retptr {
         Some(p) => p
@@ -204,20 +204,20 @@ fn instantiate_canon_lower(
         // returns without consuming a handle, while suspended work can register
         // its waits before the caller observes STARTED.
         let tmp_task_id = alloc_canon_task_id(async_state)
-        canon_in_handleless_step[0] = true
+        canon_in_handleless_step.val = true
         init_task_meta(async_state, tmp_task_id, meta_inst_id, caller_task_id)
         push_canon_task(async_state, tmp_task_id, true)
         let step = step_task_once(task, store, live_caller_table, async_state) catch {
           e => {
             pop_task(async_state)
-            canon_in_handleless_step[0] = false
+            canon_in_handleless_step.val = false
             abort_task_children(async_state, tmp_task_id)
             retire_task(async_state, tmp_task_id)
             trap_canon(canon_err_message(e))
           }
         }
         pop_task(async_state)
-        canon_in_handleless_step[0] = false
+        canon_in_handleless_step.val = false
         if step == Done {
           if func_type.result is Some(_) && retptr is Some(p) {
             let vals = match take_task_result(async_state, tmp_task_id) {
@@ -313,7 +313,7 @@ fn instantiate_canon_lower(
             // Detached background task: no guest-visible waitable handle.
             id: 0,
             detached: true,
-            phase: [Started],
+            phase: Started,
             caller_table: live_caller_table,
             callee_instance_id: inst_id,
             bp_key,
@@ -337,7 +337,7 @@ fn instantiate_canon_lower(
         let st : Subtask = {
           id: sub_id,
           detached: false,
-          phase: [Started],
+          phase: Started,
           caller_table: live_caller_table,
           callee_instance_id: inst_id,
           bp_key,
@@ -353,7 +353,7 @@ fn instantiate_canon_lower(
           match func {
             HostAsync(_, _, _) => 0
             Lifted(_, _, _, _, _, _, Some(_), _) =>
-              if task.started[0] {
+              if task.started {
                 0
               } else {
                 1
@@ -370,7 +370,7 @@ fn instantiate_canon_lower(
         let st : Subtask = {
           id: sub_id,
           detached: false,
-          phase: [Starting],
+          phase: Starting,
           caller_table: live_caller_table,
           callee_instance_id: inst_id,
           bp_key,
@@ -411,7 +411,7 @@ fn instantiate_canon_lower(
     let host = fn(
       args : Array[@types.Value],
     ) -> Array[@types.Value] raise @runtime.RuntimeError {
-      if !canon_may_leave[0] {
+      if !canon_may_leave.val {
         trap_canon("cannot leave component instance")
       }
       let async_state = state.async_state
@@ -501,14 +501,14 @@ fn instantiate_canon_lower(
             let task : CallbackTask = {
               func,
               args: component_args,
-              args_owner_component_id: [owner_component_id],
-              started: [false],
-              main_finished: [false],
-              code: [0],
-              waiting_set: [None],
-              host_future: [None],
-              cancelled: [false],
-              continuation: [None],
+              args_owner_component_id: owner_component_id,
+              started: false,
+              main_finished: false,
+              code: 0,
+              waiting_set: None,
+              host_future: None,
+              cancelled: false,
+              continuation: None,
             }
             init_task_meta(
               async_state, inner_task_id, meta_inst_id, outer_task_id,
@@ -520,7 +520,7 @@ fn instantiate_canon_lower(
         }
 
         // Drive at most one step, then cooperatively suspend.
-        let can_block = async_state.task_can_block[0]
+        let can_block = async_state.task_can_block
         let callee_instance_id = match st.task.func {
           Host(_, _, _) | HostAsync(_, _, _) => state.resource_table.id
           Lifted(_, _, _, _, callee_table, _, _, _) => callee_table.id
@@ -587,7 +587,7 @@ fn instantiate_canon_lower(
             // Detached background task: no guest-visible waitable handle.
             id: 0,
             detached: true,
-            phase: [Started],
+            phase: Started,
             caller_table: state.resource_table,
             callee_instance_id,
             bp_key: 0,
@@ -693,22 +693,22 @@ fn instantiate_canon_lower(
             return out
           }
           _ =>
-            if canon_in_prerun[0] {
+            if canon_in_prerun.val {
               async_state.tasks.clear_sync_lower_states(outer_task_id)
               cleanup_sync_lower_task(st.task_id)
               trap_canon("prerun blocked")
             } else if !can_block {
               cancel_callback_task(st.task)
-              if st.task.waiting_set[0] is Some(ws) &&
+              if st.task.waiting_set is Some(ws) &&
                 async_state.waitable_sets.get(ws) is Some(set) {
                 set.waiters[0] -= 1
-                st.task.waiting_set[0] = None
+                st.task.waiting_set = None
               }
               async_state.tasks.clear_sync_lower_states(outer_task_id)
               cleanup_sync_lower_task(st.task_id)
               trap_canon("cannot block a synchronous task before returning")
             } else {
-              match st.task.waiting_set[0] {
+              match st.task.waiting_set {
                 Some(ws) => @core.set_suspension(Some(Wait(ws)))
                 None => @core.set_suspension(Some(Yield))
               }
