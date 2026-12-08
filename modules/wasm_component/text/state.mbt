@@ -362,6 +362,14 @@ fn outer_scopes_for_sort(
 }
 
 ///|
+fn unwrap_sort_index_expr(expr : SExpr, expected_keyword : String) -> SExpr {
+  match expr {
+    List([Atom(kw), inner]) if kw == expected_keyword => inner
+    other => other
+  }
+}
+
+///|
 fn resolve_reference(
   expr : SExpr,
   bindings : Array[NamedBinding],

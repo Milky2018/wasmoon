@@ -700,3 +700,340 @@ test "validate_component_for_instantiation snapshots the validated sections AST"
   inspect(reparsed.types.length(), content="1")
   assert_eq(reparsed.types[0], DefValType(U32))
 }
+
+///|
+fn expect_wat_valid(wat : String) -> Unit raise {
+  let bytes = @text.parse_component_wat(wat) catch {
+    e => fail("unexpected WAT parse error: \{e}")
+  }
+  let comp = @model.parse_component(bytes) catch {
+    e => fail("unexpected binary parse error: \{e}")
+  }
+  @validator.validate_component(comp) catch {
+    e => fail("expected component to validate, got \{e}")
+  }
+}
+
+///|
+test "validator checks instance, component, and core module export ascriptions and instance args" {
+  // Instance export ascription: incompatible direct function signature (`future` vs `stream`).
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $src (instance (export "f" (func (result (future u32))))))
+        #|  (type $dst (instance (export "f" (func (result (stream u32))))))
+        #|  (import "i" (instance $i (type $src)))
+        #|  (export "o" (instance $i) (instance (type $dst))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Instance export ascription: incompatible function signature inside nested sub-instance.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $src (instance (export "sub" (instance (export "f" (func (result u32)))))))
+        #|  (type $dst (instance (export "sub" (instance (export "f" (func (result string)))))))
+        #|  (import "i" (instance $i (type $src)))
+        #|  (export "o" (instance $i) (instance (type $dst))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Instance export ascription: incompatible exported type and value members.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $src (instance (type $t u32) (export "t" (type (eq $t)))))
+        #|  (type $dst (instance (type $t string) (export "t" (type (eq $t)))))
+        #|  (import "i" (instance $i (type $src)))
+        #|  (export "o" (instance $i) (instance (type $dst))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $src (instance (export "v" (value u32))))
+        #|  (type $dst (instance (export "v" (value string))))
+        #|  (import "i" (instance $i (type $src)))
+        #|  (export "o" (instance $i) (instance (type $dst))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Instance export ascription: fresh `(sub resource)` in target instance type
+  // cannot match a fixed concrete instance resource, whereas `(eq $ir)` passes.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "i" (instance $i (export "r" (type $r (sub resource)))))
+        #|  (export "o" (instance $i) (instance (export "r" (type (sub resource))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (import "i" (instance $i
+      #|    (export "r" (type $r (sub resource)))
+      #|    (export "f" (func (param "x" (own $r))))
+      #|    (export "extra" (func))))
+      #|  (alias export $i "r" (type $ir))
+      #|  (export "o" (instance $i) (instance
+      #|    (export "r" (type $r2 (eq $ir)))
+      #|    (export "f" (func (param "x" (own $r2)))))))
+    ),
+  )
+
+  // Symmetric path: component instantiation with an incompatible instance arg.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $c
+        #|    (import "i" (instance (export "f" (func (result (stream u32)))))))
+        #|  (import "i" (instance $i (export "f" (func (result (future u32))))))
+        #|  (instance (instantiate $c (with "i" (instance $i)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"function\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $c
+        #|    (import "i" (instance (export "sub" (instance (export "f" (func (result string))))))))
+        #|  (import "i" (instance $i (export "sub" (instance (export "f" (func (result u32)))))))
+        #|  (instance (instantiate $c (with "i" (instance $i)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"function\")",
+  )
+
+  // Nested instance resource substitution during component instantiation.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $c
+      #|    (import "i" (instance
+      #|      (export "sub" (instance
+      #|        (export "r" (type $r (sub resource)))
+      #|        (export "f" (func (param "x" (own $r)))))))))
+      #|  (import "i" (instance $i
+      #|    (export "sub" (instance
+      #|      (export "r" (type $r (sub resource)))
+      #|      (export "f" (func (param "x" (own $r))))))))
+      #|  (instance (instantiate $c (with "i" (instance $i)))))
+    ),
+  )
+
+  // Component export ascription (in a nested component): covariant export
+  // mismatch, contravariant import mismatch, and valid existential resource export.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $inner
+        #|    (component $c
+        #|      (core module $m (func (export "f") (result i32) i32.const 0))
+        #|      (core instance $mi (instantiate $m))
+        #|      (func $fn (result u32) (canon lift (core func $mi "f")))
+        #|      (export "f" (func $fn)))
+        #|    (export "c" (component $c) (component (export "f" (func (result string)))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $inner
+        #|    (component $c (import "f" (func (result u32))))
+        #|    (export "c" (component $c) (component (import "f" (func (result string)))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $inner
+      #|    (component $c
+      #|      (type $r (resource (rep i32)))
+      #|      (instance $i (export "r" (type $r)))
+      #|      (export "o" (instance $i)))
+      #|    (export "c" (component $c) (component
+      #|      (export "o" (instance (export "r" (type (sub resource)))))))))
+    ),
+  )
+
+  // Core module export ascription: incompatible signature must fail.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m (func (export "f") (result i32) i32.const 0))
+        #|  (export "m" (core module $m) (core module (export "f" (func (result i64))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+}
+
+///|
+test "validator preserves and checks value equality constraints across instance and component boundaries" {
+  // Instantiating a component that requires `b == a` with two independent values must fail.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $c
+        #|    (import "a" (value $a u32))
+        #|    (import "b" (value $b (eq $a)))
+        #|    (export "x" (value $a))
+        #|    (export "y" (value $b)))
+        #|  (import "left" (value $left u32))
+        #|  (import "right" (value $right u32))
+        #|  (instance (instantiate $c (with "a" (value $left)) (with "b" (value $right)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"value b\")",
+  )
+
+  // Supplying values declared equal satisfies the child component's `(eq $a)` import,
+  // and projecting the child's equal exports preserves equality across instantiation.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $c
+      #|    (import "a" (value $a u32))
+      #|    (import "b" (value $b (eq $a)))
+      #|    (export "x" (value $a))
+      #|    (export "y" (value $b)))
+      #|  (import "left" (value $left u32))
+      #|  (import "right" (value $right (eq $left)))
+      #|  (instance $inst (instantiate $c (with "a" (value $left)) (with "b" (value $right))))
+      #|  (alias export $inst "x" (value $x))
+      #|  (alias export $inst "y" (value $y))
+      #|  (export "x" (value $x) (value (eq $y)))
+      #|  (export "y" (value $y)))
+    ),
+  )
+
+  // Projecting two exports declared equal on an imported instance preserves equality.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (import "i" (instance $i
+      #|    (export "a" (value $a u32))
+      #|    (export "b" (value (eq $a)))))
+      #|  (alias export $i "a" (value $x))
+      #|  (alias export $i "b" (value $y))
+      #|  (export "x" (value $x) (value (eq $y)))
+      #|  (export "y" (value $y)))
+    ),
+  )
+
+  // Two distinct imported instances sharing the same `InstanceType` must NOT have
+  // cross-instance value equality.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $it (instance
+        #|    (export "a" (value $a u32))
+        #|    (export "b" (value (eq $a)))))
+        #|  (import "i1" (instance $i1 (type $it)))
+        #|  (import "i2" (instance $i2 (type $it)))
+        #|  (alias export $i1 "a" (value $x1))
+        #|  (alias export $i2 "a" (value $x2))
+        #|  (export "x1" (value $x1) (value (eq $x2)))
+        #|  (export "x2" (value $x2)))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Instance export ascription cannot fabricate equality between independent value exports.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "i" (instance $i
+        #|    (export "a" (value u32))
+        #|    (export "b" (value u32))))
+        #|  (export "o" (instance $i) (instance
+        #|    (export "a" (value $a u32))
+        #|    (export "b" (value (eq $a))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Instantiation with an instance arg whose exports are independent when child expects equal must fail.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $c
+        #|    (import "i" (instance
+        #|      (export "a" (value $a u32))
+        #|      (export "b" (value (eq $a))))))
+        #|  (import "i" (instance $i
+        #|    (export "a" (value u32))
+        #|    (export "b" (value u32))))
+        #|  (instance (instantiate $c (with "i" (instance $i)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"value b\")",
+  )
+
+  // Explicit wrapped sort-index WAT forms validate end-to-end.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type (component
+      #|    (import "a" (value $a u32))
+      #|    (export "b" (value (eq (value $a))))))
+      #|  (type (instance
+      #|    (export "sub" (instance $sub (export "t" (type (sub resource)))))
+      #|    (alias export (instance $sub) "t" (type $st))
+      #|    (export "t2" (type (eq (type $st))))
+      #|    (export "t3" (type (eq (type $sub "t"))))
+      #|    (export "v" (value $v u32))
+      #|    (export "v2" (value (eq (value $v))))
+      #|    (export "v3" (value (eq (value 0))))))
+      #|  (type (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (export "r2" (type (eq (type $r))))
+      #|    (export "f" (func (param "h" (own (type $r)))))))
+      #|  (import "inst" (instance $inst (export "iv" (value u32))))
+      #|  (alias export (instance $inst) "iv" (value $iv))
+      #|  (import "v0" (value $v0 (eq (value $iv))))
+      #|  (import "v1" (value $v1 (eq (value $v0))))
+      #|  (export "out0" (value $v0) (value (eq (value $v1))))
+      #|  (export "out1" (value $v1) (value (eq (value $iv))))
+      #|  (export "out2" (value $iv))
+      #|  (core module $m (func (export "f")))
+      #|  (export "m" (core module $m) (core module (export "f" (func)))))
+    ),
+  )
+}

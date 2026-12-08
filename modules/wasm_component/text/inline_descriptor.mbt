@@ -63,14 +63,123 @@ fn parse_type_use_inline(
 }
 
 ///|
+fn project_inline_export_chain(
+  items : Array[SExpr],
+  start_instance_pos : Int32,
+  final_sort : @model.Sort,
+  context : String,
+  local_instance_names : Array[NamedBinding],
+  decls : Array[@model.ComponentDecl],
+  local_instance_count : Int32,
+  final_sort_count : Int32,
+) -> (Int32, Int32, Int32) raise ComponentTextError {
+  if items.length() < start_instance_pos + 2 {
+    raise Unsupported("invalid inline \{context} export projection")
+  }
+  let mut current_instance_idx = resolve_reference(
+    unwrap_sort_index_expr(items[start_instance_pos], "instance"),
+    local_instance_names,
+    "instance",
+  )
+  let mut inst_count = local_instance_count
+  let mut target_count = final_sort_count
+  let mut resolved_idx = -1
+  let inst_kind = @model.Sort::Instance.to_decl_alias_kind()
+  let final_kind = final_sort.to_decl_alias_kind()
+  for i in (start_instance_pos + 1)..<items.length() {
+    let export_name = parse_name_text(items[i], "inline \{context} export name")
+    let is_last = i + 1 == items.length()
+    if is_last {
+      decls.push(
+        AliasInstanceExport(final_kind, current_instance_idx, export_name),
+      )
+      resolved_idx = target_count
+      target_count += 1
+    } else {
+      decls.push(
+        AliasInstanceExport(inst_kind, current_instance_idx, export_name),
+      )
+      current_instance_idx = inst_count
+      inst_count += 1
+    }
+  }
+  if resolved_idx < 0 {
+    raise Unsupported("invalid inline \{context} export projection")
+  }
+  (resolved_idx, inst_count, target_count)
+}
+
+///|
 fn parse_type_bound_inline(
   bound_expr : SExpr,
   state : ComponentBuildState,
   local_type_names : Array[NamedBinding],
-) -> @model.TypeBound raise ComponentTextError {
-  parse_type_bound_with(bound_expr, expr => {
-    resolve_inline_type_ref(expr, state, local_type_names)
+  local_instance_names : Array[NamedBinding],
+  decls : Array[@model.ComponentDecl],
+  local_type_count : Int32,
+  local_instance_count : Int32,
+) -> (@model.TypeBound, Int32, Int32) raise ComponentTextError {
+  let mut next_type_count = local_type_count
+  let mut next_inst_count = local_instance_count
+  let bound = parse_type_bound_with(bound_expr, expr => {
+    match expr {
+      List([Atom("type"), inner]) =>
+        resolve_inline_type_ref(inner, state, local_type_names)
+      List([Atom("type"), ..] as items) if items.length() >= 3 => {
+        let (idx, inst_c, type_c) = project_inline_export_chain(
+          items,
+          1,
+          Type,
+          "type",
+          local_instance_names,
+          decls,
+          next_inst_count,
+          next_type_count,
+        )
+        next_inst_count = inst_c
+        next_type_count = type_c
+        idx
+      }
+      _ => resolve_inline_type_ref(expr, state, local_type_names)
+    }
   })
+  (bound, next_type_count, next_inst_count)
+}
+
+///|
+fn resolve_inline_value_ref(
+  expr : SExpr,
+  local_value_names : Array[NamedBinding],
+  local_instance_names : Array[NamedBinding],
+  decls : Array[@model.ComponentDecl],
+  local_instance_count : Int32,
+  local_value_count : Int32,
+) -> (Int32, Int32, Int32) raise ComponentTextError {
+  match expr {
+    List([Atom("value"), inner]) =>
+      (
+        resolve_reference(inner, local_value_names, "value"),
+        local_instance_count,
+        local_value_count,
+      )
+    List([Atom("value"), ..] as items) if items.length() >= 3 =>
+      project_inline_export_chain(
+        items,
+        1,
+        Value,
+        "value",
+        local_instance_names,
+        decls,
+        local_instance_count,
+        local_value_count,
+      )
+    _ =>
+      (
+        resolve_reference(expr, local_value_names, "value"),
+        local_instance_count,
+        local_value_count,
+      )
+  }
 }
 
 ///|
@@ -116,7 +225,11 @@ fn parse_inline_valtype(
         Some(
           make_handle_typedef(
             head,
-            resolve_inline_type_ref(target, state, local_type_names),
+            resolve_inline_type_ref(
+              unwrap_sort_index_expr(target, "type"),
+              state,
+              local_type_names,
+            ),
           ),
         )
       } else {
@@ -185,7 +298,11 @@ fn parse_inline_type_decl(
       }
       make_handle_typedef(
         head,
-        resolve_inline_type_ref(items[1], state, local_type_names),
+        resolve_inline_type_ref(
+          unwrap_sort_index_expr(items[1], "type"),
+          state,
+          local_type_names,
+        ),
       )
     }
     List([Atom("resource"), ..] as items) =>
@@ -238,15 +355,20 @@ fn parse_inline_externdesc_from_type_desc(
   decls : Array[@model.ComponentDecl],
   local_type_count : Int32,
   local_core_type_count : Int32,
+  local_instance_count : Int32,
+  local_value_count : Int32,
   local_type_names : Array[NamedBinding],
   local_core_type_names : Array[NamedBinding],
+  local_instance_names : Array[NamedBinding],
   local_value_names : Array[NamedBinding],
-) -> (@model.ExternDesc, Int32, Int32) raise ComponentTextError {
+) -> (@model.ExternDesc, Int32, Int32, Int32, Int32) raise ComponentTextError {
   if desc.is_empty() {
     raise Unsupported("empty type descriptor")
   }
   let mut type_count = local_type_count
   let mut core_type_count = local_core_type_count
+  let mut inst_count = local_instance_count
+  let mut val_count = local_value_count
 
   if desc[0] is Atom("func") {
     let mut type_use : Int32? = None
@@ -279,7 +401,13 @@ fn parse_inline_externdesc_from_type_desc(
       type_count += 1
       idx
     }
-    return (FuncType(type_idx), type_count, core_type_count)
+    return (
+      FuncType(type_idx),
+      type_count,
+      core_type_count,
+      inst_count,
+      val_count,
+    )
   }
 
   if desc[0] is Atom("type") {
@@ -291,14 +419,20 @@ fn parse_inline_externdesc_from_type_desc(
     if bound_index + 1 != desc.length() {
       raise Unsupported("type descriptor currently supports one bound")
     }
-    let bound = parse_type_bound_inline(
+    let (bound, next_type_count, next_inst_count) = parse_type_bound_inline(
       desc[bound_index],
       state,
       local_type_names,
+      local_instance_names,
+      decls,
+      type_count,
+      inst_count,
     )
+    type_count = next_type_count
+    inst_count = next_inst_count
     bind_named_index(local_type_names, name_opt, type_count)
     type_count += 1
-    return (Type(bound), type_count, core_type_count)
+    return (Type(bound), type_count, core_type_count, inst_count, val_count)
   }
 
   if desc[0] is Atom("value") {
@@ -309,7 +443,12 @@ fn parse_inline_externdesc_from_type_desc(
     }
     let val_bound : @model.ValueBound = if desc[bound_index]
       is List([Atom("eq"), target]) {
-      Eq(resolve_reference(target, local_value_names, "value"))
+      let (idx, next_inst_count, next_val_count) = resolve_inline_value_ref(
+        target, local_value_names, local_instance_names, decls, inst_count, val_count,
+      )
+      inst_count = next_inst_count
+      val_count = next_val_count
+      Eq(idx)
     } else {
       let (ty, next_type_count) = parse_inline_valtype(
         desc[bound_index],
@@ -321,7 +460,13 @@ fn parse_inline_externdesc_from_type_desc(
       type_count = next_type_count
       Type(ty)
     }
-    return (Value(val_bound), type_count, core_type_count)
+    return (
+      Value(val_bound),
+      type_count,
+      core_type_count,
+      inst_count,
+      val_count,
+    )
   }
 
   if desc[0] is Atom("component") || desc[0] is Atom("instance") {
@@ -367,6 +512,8 @@ fn parse_inline_externdesc_from_type_desc(
       },
       type_count,
       core_type_count,
+      inst_count,
+      val_count,
     )
   }
 
@@ -433,7 +580,13 @@ fn parse_inline_externdesc_from_type_desc(
       core_type_count += 1
       idx
     }
-    return (CoreModuleType(type_idx), type_count, core_type_count)
+    return (
+      CoreModuleType(type_idx),
+      type_count,
+      core_type_count,
+      inst_count,
+      val_count,
+    )
   }
 
   raise Unsupported("unsupported type descriptor")
@@ -674,13 +827,16 @@ fn parse_inline_descriptor_typedef(
         next_local_type_count,
         next_local_core_type_count,
         next_local_instance_count,
+        next_local_value_count,
       ) = parse_inline_alias_decl(
         field, state, scope_name, inline_scopes, local_type_names, local_core_type_names,
-        local_instance_names, local_type_count, local_core_type_count, local_instance_count,
+        local_instance_names, local_value_names, local_type_count, local_core_type_count,
+        local_instance_count, local_value_count,
       )
       local_type_count = next_local_type_count
       local_core_type_count = next_local_core_type_count
       local_instance_count = next_local_instance_count
+      local_value_count = next_local_value_count
       decls.push(alias_decl)
       continue
     }
@@ -733,12 +889,21 @@ fn parse_inline_descriptor_typedef(
       )
     }
     let (desc_sort, desc_name_opt) = inline_externdesc_sort(field_desc)
-    let (extern_desc, next_local_type_count, next_local_core_type_count) = parse_inline_externdesc_from_type_desc(
+    let (
+      extern_desc,
+      next_local_type_count,
+      next_local_core_type_count,
+      next_local_instance_count,
+      next_local_value_count,
+    ) = parse_inline_externdesc_from_type_desc(
       field_desc, state, child_scopes, decls, local_type_count, local_core_type_count,
-      local_type_names, local_core_type_names, local_value_names,
+      local_instance_count, local_value_count, local_type_names, local_core_type_names,
+      local_instance_names, local_value_names,
     )
     local_type_count = next_local_type_count
     local_core_type_count = next_local_core_type_count
+    local_instance_count = next_local_instance_count
+    local_value_count = next_local_value_count
     if desc_sort is Instance {
       bind_named_index(
         local_instance_names, desc_name_opt, local_instance_count,

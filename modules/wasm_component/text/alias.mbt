@@ -134,13 +134,15 @@ fn parse_inline_alias_decl(
   local_type_names : Array[NamedBinding],
   local_core_type_names : Array[NamedBinding],
   local_instance_names : Array[NamedBinding],
+  local_value_names : Array[NamedBinding],
   local_type_count : Int32,
   local_core_type_count : Int32,
   local_instance_count : Int32,
-) -> (@model.ComponentDecl, Int32, Int32, Int32) raise ComponentTextError {
+  local_value_count : Int32,
+) -> (@model.ComponentDecl, Int32, Int32, Int32, Int32) raise ComponentTextError {
   if field.length() == 5 && field[1] is Atom("export") {
     let instance_idx = resolve_reference(
-      field[2],
+      unwrap_sort_index_expr(field[2], "instance"),
       local_instance_names,
       "instance",
     )
@@ -149,6 +151,7 @@ fn parse_inline_alias_decl(
     let mut next_local_type_count = local_type_count
     let mut next_local_core_type_count = local_core_type_count
     let mut next_local_instance_count = local_instance_count
+    let mut next_local_value_count = local_value_count
     match sort_spec.sort {
       Type => {
         bind_named_index(
@@ -165,6 +168,14 @@ fn parse_inline_alias_decl(
           next_local_instance_count,
         )
         next_local_instance_count += 1
+      }
+      Value => {
+        bind_named_index(
+          local_value_names,
+          sort_spec.name_opt,
+          next_local_value_count,
+        )
+        next_local_value_count += 1
       }
       Core(@model.CORE_SORT_TYPE) => {
         bind_named_index(
@@ -185,6 +196,7 @@ fn parse_inline_alias_decl(
       next_local_type_count,
       next_local_core_type_count,
       next_local_instance_count,
+      next_local_value_count,
     )
   }
 
@@ -252,6 +264,7 @@ fn parse_inline_alias_decl(
       next_local_type_count,
       next_local_core_type_count,
       local_instance_count,
+      local_value_count,
     )
   }
 
@@ -269,8 +282,12 @@ fn parse_alias_field(
   if field.length() == 6 &&
     field[1] is Atom("core") &&
     field[2] is Atom("export") {
+    let core_instance_ref = match field[3] {
+      List([Atom("core"), Atom("instance"), inner]) => inner
+      other => other
+    }
     let core_instance_idx = resolve_reference(
-      field[3],
+      core_instance_ref,
       state.core_instance_space.names,
       "core instance",
     )
@@ -279,19 +296,27 @@ fn parse_alias_field(
     guard sort_spec.sort is Core(kind) else {
       raise Unsupported("`alias core export` expects a core sort descriptor")
     }
-    parse_core_alias_binding(
+    let idx = allocate_alias_index(state, sort_spec.sort, sort_spec.name_opt)
+    push_section(
       state,
-      kind,
-      core_instance_idx,
-      export_name,
-      sort_spec.name_opt,
+      Alias([
+        {
+          sort: sort_spec.sort,
+          target: CoreExport(core_instance_idx, export_name),
+        },
+      ]),
     )
-    |> ignore
+    state.core_alias_bindings.push({
+      kind,
+      instance_idx: core_instance_idx,
+      name: export_name,
+      idx,
+    })
     return
   }
   if field.length() == 5 && field[1] is Atom("export") {
     let instance_idx = resolve_reference(
-      field[2],
+      unwrap_sort_index_expr(field[2], "instance"),
       state.instance_space.names,
       "instance",
     )

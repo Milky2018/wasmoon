@@ -70,9 +70,8 @@ fn ComponentScope::validate_type_alias(
     Outer(0, idx) => self.clone_type_slot(idx)
     Outer(ct, idx) => {
       let outer_td = outer_type_of_alias(self.type_outers, ct, idx)
-      let defining_types = match
-        self.outer_slot_frames.get(ct - 1).bind(f => f.slots.get(idx)) {
-        Some(slot) => slot.defining_scope.slots.map(s => s.td)
+      let defining_types = match self.get_outer_slot(ct, idx) {
+        Some(slot) => self.defining_types_and_rids(slot).0
         None => self.type_outers[ct - 1]
       }
       if outer_td is Some(td) &&

@@ -212,11 +212,462 @@ fn ComponentScope::add_export_item_size(
 }
 
 ///|
+fn check_instance_entry_ascription_members(
+  actual : InstanceIndexEntry,
+  expected : InstanceIndexEntry,
+  rid_subst : Map[Int32, Int32],
+  eq_group_mapping : Map[Int32, Int32],
+  next_fallback_id : Ref[Int32],
+) -> Unit raise ComponentValidationError {
+  if expected.type_signatures is Some(exp_tmap) {
+    for (tname, exp_tsig0) in exp_tmap.iter() {
+      let exp_tsig = type_sig_subst_resources(exp_tsig0, rid_subst)
+      match actual.type_signatures.bind(m => m.get(tname)) {
+        Some(act_tsig) =>
+          if exp_tsig != Other && act_tsig != Other && act_tsig != exp_tsig {
+            raise AscribedExportTypeIncompatible
+          }
+        None =>
+          if actual.exported_types is Some(_) {
+            raise AscribedExportTypeIncompatible
+          }
+      }
+    }
+  }
+  if expected.function_signatures is Some(exp_fmap) &&
+    actual.function_signatures is Some(act_fmap) {
+    for (fname, exp_fsig0) in exp_fmap.iter() {
+      let exp_fsig = funcsig_subst_resources(exp_fsig0, rid_subst)
+      if act_fmap.get(fname) is Some(act_fsig) && act_fsig != exp_fsig {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if expected.value_signatures is Some(exp_vmap) &&
+    actual.value_signatures is Some(act_vmap) {
+    for (vname, exp_vsig0) in exp_vmap.iter() {
+      let exp_vsig = type_sig_subst_resources(exp_vsig0, rid_subst)
+      if act_vmap.get(vname) is Some(act_vsig) &&
+        exp_vsig != Other &&
+        act_vsig != Other &&
+        act_vsig != exp_vsig {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if expected.value_eq_ids is Some(exp_eq_map) {
+    for (vname, exp_eq_id) in exp_eq_map.iter() {
+      let act_eq_id = match actual.value_eq_ids.bind(m => m.get(vname)) {
+        Some(id) => id
+        None => {
+          let id = next_fallback_id.val
+          next_fallback_id.val -= 1
+          id
+        }
+      }
+      match eq_group_mapping.get(exp_eq_id) {
+        None => eq_group_mapping.set(exp_eq_id, act_eq_id)
+        Some(prev) =>
+          if prev != act_eq_id {
+            raise AscribedExportTypeIncompatible
+          }
+      }
+    }
+  }
+  if expected.nested_instances is Some(exp_nested) &&
+    actual.nested_instances is Some(act_nested) {
+    for (sub_name, exp_sub) in exp_nested.iter() {
+      if act_nested.get(sub_name) is Some(act_sub) {
+        check_instance_entry_ascription_members(
+          act_sub, exp_sub, rid_subst, eq_group_mapping, next_fallback_id,
+        )
+      }
+    }
+  }
+}
+
+///|
+fn collect_exported_instance_resource_ascription_subst(
+  actual : InstanceIndexEntry?,
+  expected : InstanceIndexEntry,
+  rid_subst : Map[Int32, Int32],
+) -> Unit raise ComponentValidationError {
+  if expected.exported_types is Some(exp_tmap) {
+    let act_tsigs = actual.bind(e => e.type_signatures)
+    for (tname, exp_info) in exp_tmap.iter() {
+      guard exp_info is Resource(exp_rid) else { continue }
+      match act_tsigs.bind(m => m.get(tname)) {
+        Some(Resource(act_rid)) => rid_subst.set(exp_rid, act_rid)
+        Some(_) => raise AscribedExportTypeIncompatible
+        None => ()
+      }
+    }
+  }
+  if expected.nested_instances is Some(exp_nested) {
+    for (sub_name, exp_sub) in exp_nested.iter() {
+      let act_sub = actual
+        .bind(e => e.nested_instances)
+        .bind(m => m.get(sub_name))
+      collect_exported_instance_resource_ascription_subst(
+        act_sub, exp_sub, rid_subst,
+      )
+    }
+  }
+}
+
+///|
+fn check_core_module_ascription_compatible(
+  actual : CoreModuleIndexEntry,
+  expected : CoreModuleTypeSignature,
+) -> Unit raise ComponentValidationError {
+  if actual.export_kinds is Some(act_kinds) {
+    for (ename, exp_kind) in expected.export_kinds.iter() {
+      match act_kinds.get(ename) {
+        Some(act_kind) =>
+          if act_kind != exp_kind {
+            raise AscribedExportTypeIncompatible
+          }
+        None => raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if actual.export_types is Some(act_types) {
+    for (ename, exp_ty) in expected.export_types.iter() {
+      if act_types.get(ename) is Some(act_ty) &&
+        !core_import_compatible(exp_ty, act_ty) {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if actual.import_signature() is Some(act_imports) {
+    let exp_imports = core_module_import_sig_of_type(expected.imports)
+    for (ikey, act_ty) in act_imports.iter() {
+      match exp_imports.get(ikey) {
+        Some(exp_ty) =>
+          if !core_import_compatible(act_ty, exp_ty) {
+            raise AscribedExportTypeIncompatible
+          }
+        None => raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+}
+
+///|
+fn check_instance_sort_ascription_compatible(
+  actual : InstanceSig?,
+  expected : InstanceSig,
+) -> Unit raise ComponentValidationError {
+  if actual is Some(sig) {
+    for (name, expected_sort) in expected.exports.iter() {
+      match sig.exports.get(name) {
+        Some(actual_sort) =>
+          if actual_sort != expected_sort {
+            raise AscribedExportTypeIncompatible
+          } else if expected.nested.get(name) is Some(expected_child) &&
+            sig.nested.get(name) is Some(actual_child) {
+            check_instance_sort_ascription_compatible(
+              Some(actual_child),
+              expected_child,
+            )
+          }
+        None => raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+}
+
+///|
+fn check_component_ascription_compatible(
+  actual : ComponentIndexEntry,
+  expected : ComponentIndexEntry,
+  expected_decls : Array[@component.ComponentDecl],
+) -> Unit raise ComponentValidationError {
+  let rid_subst : Map[Int32, Int32] = Map([])
+  // Contravariant imports: every import required by `actual` must be supplied
+  // by `expected` with compatible sort and signature.
+  if actual.import_sorts is Some(act_imp_sorts) {
+    guard expected.import_sorts is Some(exp_imp_sorts) else {
+      if !act_imp_sorts.is_empty() {
+        raise AscribedExportTypeIncompatible
+      }
+      return
+    }
+    for (iname, act_sort) in act_imp_sorts.iter() {
+      match exp_imp_sorts.get(iname) {
+        Some(exp_sort) =>
+          if exp_sort != act_sort {
+            raise AscribedExportTypeIncompatible
+          }
+        None => raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if (actual.import_type_bounds, actual.import_type_sigs)
+    is (Some(act_bounds), Some(act_tsigs)) {
+    let exp_bounds = expected.import_type_bounds.unwrap_or_else(() => Map([]))
+    let exp_tsigs = expected.import_type_sigs.unwrap_or_else(() => Map([]))
+    for (iname, act_bound) in act_bounds.iter() {
+      match act_bound {
+        SubResource =>
+          match exp_tsigs.get(iname) {
+            Some(Resource(exp_rid)) =>
+              if act_tsigs.get(iname) is Some(Resource(act_rid)) {
+                rid_subst.set(exp_rid, act_rid)
+              }
+            Some(_) => raise AscribedExportTypeIncompatible
+            None => ()
+          }
+        Eq(_) =>
+          if exp_bounds.get(iname) is Some(SubResource) {
+            raise AscribedExportTypeIncompatible
+          }
+      }
+    }
+  }
+  if actual.import_instances is Some(act_insts) &&
+    expected.import_instances is Some(exp_insts) {
+    for (iname, act_inst) in act_insts.iter() {
+      if exp_insts.get(iname) is Some(exp_inst) {
+        collect_exported_instance_resource_ascription_subst(
+          Some(exp_inst),
+          act_inst,
+          Map([]),
+        )
+        check_instance_sort_ascription_compatible(
+          exp_inst.signature,
+          act_inst.signature.unwrap_or_else(() => InstanceSig()),
+        )
+      }
+    }
+  }
+  // Collect existential resource bindings from `expected`'s exports (`SubResource`).
+  let exp_subresource_exports : Map[String, Bool] = Map([])
+  for decl in expected_decls {
+    if decl is Export(ename, _, Type(SubResource)) {
+      exp_subresource_exports.set(ename, true)
+    }
+  }
+  if expected.export_type_sigs is Some(exp_tsigs) &&
+    actual.export_type_sigs is Some(act_tsigs) {
+    for (ename, exp_sig) in exp_tsigs.iter() {
+      if exp_subresource_exports.get(ename) == Some(true) &&
+        exp_sig is Resource(exp_rid) {
+        match act_tsigs.get(ename) {
+          Some(Resource(act_rid)) => rid_subst.set(exp_rid, act_rid)
+          Some(_) => raise AscribedExportTypeIncompatible
+          None => ()
+        }
+      }
+    }
+  }
+  if expected.export_instances is Some(exp_insts) {
+    for (ename, exp_inst) in exp_insts.iter() {
+      let act_inst = actual.export_instances.bind(m => m.get(ename))
+      collect_exported_instance_resource_ascription_subst(
+        act_inst, exp_inst, rid_subst,
+      )
+    }
+  }
+  // Finish contravariant import member checks.
+  let imp_eq_mapping : Map[Int32, Int32] = Map([])
+  let imp_fallback : Ref[Int32] = Ref(-1)
+  if actual.import_type_bounds is Some(act_bounds) &&
+    actual.import_type_sigs is Some(act_tsigs) &&
+    expected.import_type_sigs is Some(exp_tsigs) {
+    for (iname, act_bound) in act_bounds.iter() {
+      if act_bound is Eq(_) &&
+        act_tsigs.get(iname) is Some(act_sig) &&
+        exp_tsigs.get(iname) is Some(exp_sig0) {
+        let exp_sig = type_sig_subst_resources(exp_sig0, rid_subst)
+        if act_sig != Other && exp_sig != Other && act_sig != exp_sig {
+          raise AscribedExportTypeIncompatible
+        }
+      }
+    }
+  }
+  if actual.import_func_sigs is Some(act_fsigs) &&
+    expected.import_func_sigs is Some(exp_fsigs) {
+    for (iname, act_fsig) in act_fsigs.iter() {
+      if exp_fsigs.get(iname) is Some(exp_fsig0) {
+        let exp_fsig = funcsig_subst_resources(exp_fsig0, rid_subst)
+        if act_fsig != exp_fsig {
+          raise AscribedExportTypeIncompatible
+        }
+      }
+    }
+  }
+  if actual.import_value_sigs is Some(act_vsigs) &&
+    expected.import_value_sigs is Some(exp_vsigs) {
+    for (iname, act_vsig) in act_vsigs.iter() {
+      if exp_vsigs.get(iname) is Some(exp_vsig0) {
+        let exp_vsig = type_sig_subst_resources(exp_vsig0, rid_subst)
+        if act_vsig != Other && exp_vsig != Other && act_vsig != exp_vsig {
+          raise AscribedExportTypeIncompatible
+        }
+      }
+    }
+  }
+  if actual.import_value_eq_groups is Some(act_eq_map) {
+    for (iname, act_eq_id) in act_eq_map.iter() {
+      let exp_eq_id = match
+        expected.import_value_eq_groups.bind(m => m.get(iname)) {
+        Some(id) => id
+        None => {
+          let id = imp_fallback.val
+          imp_fallback.val -= 1
+          id
+        }
+      }
+      match imp_eq_mapping.get(act_eq_id) {
+        None => imp_eq_mapping.set(act_eq_id, exp_eq_id)
+        Some(prev) =>
+          if prev != exp_eq_id {
+            raise AscribedExportTypeIncompatible
+          }
+      }
+    }
+  }
+  if actual.import_instances is Some(act_insts) &&
+    expected.import_instances is Some(exp_insts) {
+    let act_to_exp_subst : Map[Int32, Int32] = Map([])
+    for (iname, act_inst) in act_insts.iter() {
+      if exp_insts.get(iname) is Some(exp_inst) {
+        collect_exported_instance_resource_ascription_subst(
+          Some(exp_inst),
+          act_inst,
+          act_to_exp_subst,
+        )
+        let mapped_exp_inst = exp_inst
+        check_instance_entry_ascription_members(
+          mapped_exp_inst, act_inst, act_to_exp_subst, imp_eq_mapping, imp_fallback,
+        )
+      }
+    }
+  }
+  if actual.import_core_modules is Some(act_mods) &&
+    expected.import_core_modules is Some(exp_mods) {
+    for (iname, act_req) in act_mods.iter() {
+      if exp_mods.get(iname) is Some(exp_req) {
+        for (ename, act_kind) in act_req.exports.iter() {
+          if exp_req.exports.get(ename) != Some(act_kind) {
+            raise AscribedExportTypeIncompatible
+          }
+        }
+        for (ikey, exp_ty) in exp_req.imports.iter() {
+          match act_req.imports.get(ikey) {
+            Some(act_ty) =>
+              if !core_import_compatible(exp_ty, act_ty) {
+                raise AscribedExportTypeIncompatible
+              }
+            None => raise AscribedExportTypeIncompatible
+          }
+        }
+      }
+    }
+  }
+
+  // Covariant exports: every export in `expected` must exist in `actual`.
+  if expected.export_sorts is Some(exp_exp_sorts) {
+    guard actual.export_sorts is Some(act_exp_sorts) else {
+      if !exp_exp_sorts.is_empty() {
+        raise AscribedExportTypeIncompatible
+      }
+      return
+    }
+    for (ename, exp_sort) in exp_exp_sorts.iter() {
+      match act_exp_sorts.get(ename) {
+        Some(act_sort) =>
+          if act_sort != exp_sort {
+            raise AscribedExportTypeIncompatible
+          }
+        None => raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if expected.export_type_sigs is Some(exp_tsigs) &&
+    actual.export_type_sigs is Some(act_tsigs) {
+    for (ename, exp_sig0) in exp_tsigs.iter() {
+      let exp_sig = type_sig_subst_resources(exp_sig0, rid_subst)
+      if act_tsigs.get(ename) is Some(act_sig) &&
+        exp_sig != Other &&
+        act_sig != Other &&
+        act_sig != exp_sig {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if expected.export_func_sigs is Some(exp_fsigs) &&
+    actual.export_func_sigs is Some(act_fsigs) {
+    for (ename, exp_fsig0) in exp_fsigs.iter() {
+      let exp_fsig = funcsig_subst_resources(exp_fsig0, rid_subst)
+      if act_fsigs.get(ename) is Some(act_fsig) && act_fsig != exp_fsig {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  let exp_eq_mapping : Map[Int32, Int32] = Map([])
+  let exp_fallback : Ref[Int32] = Ref(-1)
+  if expected.export_value_sigs is Some(exp_vsigs) &&
+    actual.export_value_sigs is Some(act_vsigs) {
+    for (ename, exp_vsig0) in exp_vsigs.iter() {
+      let exp_vsig = type_sig_subst_resources(exp_vsig0, rid_subst)
+      if act_vsigs.get(ename) is Some(act_vsig) &&
+        exp_vsig != Other &&
+        act_vsig != Other &&
+        act_vsig != exp_vsig {
+        raise AscribedExportTypeIncompatible
+      }
+    }
+  }
+  if expected.export_value_eq_groups is Some(exp_eq_map) {
+    for (ename, exp_eq_id) in exp_eq_map.iter() {
+      let act_eq_id = match
+        actual.export_value_eq_groups.bind(m => m.get(ename)) {
+        Some(id) => id
+        None => {
+          let id = exp_fallback.val
+          exp_fallback.val -= 1
+          id
+        }
+      }
+      match exp_eq_mapping.get(exp_eq_id) {
+        None => exp_eq_mapping.set(exp_eq_id, act_eq_id)
+        Some(prev) =>
+          if prev != act_eq_id {
+            raise AscribedExportTypeIncompatible
+          }
+      }
+    }
+  }
+  if expected.export_instances is Some(exp_insts) {
+    for (ename, exp_inst) in exp_insts.iter() {
+      if exp_inst.signature is Some(exp_inst_sig) {
+        let act_inst_sig = match
+          actual.export_instances.bind(m => m.get(ename)).bind(i => i.signature) {
+          Some(s) => Some(s)
+          None => actual.export_instance_sigs.bind(m => m.get(ename))
+        }
+        check_instance_sort_ascription_compatible(act_inst_sig, exp_inst_sig)
+      }
+      if actual.export_instances.bind(m => m.get(ename)) is Some(act_inst) {
+        check_instance_entry_ascription_members(
+          act_inst, exp_inst, rid_subst, exp_eq_mapping, exp_fallback,
+        )
+      }
+    }
+  }
+}
+
+///|
 fn ComponentScope::record_export_alias(
   self : ComponentScope,
   e : @component.Export,
   name_opt : String?,
   ascribed_resource_id : Int32?,
+  exported_value_eq_id : Int32?,
+  ascribed_component_entry : ComponentIndexEntry?,
+  ascribed_core_module_entry : CoreModuleIndexEntry?,
 ) -> Unit raise ComponentValidationError {
   if e.sortidx.sort is Type {
     let alias_idx = match ascribed_resource_id {
@@ -245,9 +696,11 @@ fn ComponentScope::record_export_alias(
       Value => {
         let new_val_idx = self.counts.value - 1
         let val_sig = self.value_types.get(idx).bind(v => v)
-        let eq_id = self.value_eq_groups
+        let eq_id = exported_value_eq_id.unwrap_or_else(() => {
+          self.value_eq_groups
           .get(idx)
           .unwrap_or_else(() => self.alloc_value_eq_id())
+        })
         self.value_types.push(val_sig)
         self.value_eq_groups.push(eq_id)
         self.used_values.set(new_val_idx, true)
@@ -263,9 +716,11 @@ fn ComponentScope::record_export_alias(
       }
       Component =>
         self.components.push(
-          self.components
-          .get(idx)
-          .unwrap_or_else(() => ComponentIndexEntry::unknown(1)),
+          ascribed_component_entry.unwrap_or_else(() => {
+            self.components
+            .get(idx)
+            .unwrap_or_else(() => ComponentIndexEntry::unknown(1))
+          }),
         )
       Core(0x00) =>
         self.core_func_types.push(
@@ -277,9 +732,11 @@ fn ComponentScope::record_export_alias(
         )
       Core(0x11) =>
         self.core_modules.push(
-          self.core_modules
-          .get(idx)
-          .unwrap_or_else(CoreModuleIndexEntry::unknown),
+          ascribed_core_module_entry.unwrap_or_else(() => {
+            self.core_modules
+            .get(idx)
+            .unwrap_or_else(CoreModuleIndexEntry::unknown)
+          }),
         )
       Core(0x12) =>
         self.core_instances.push(
@@ -349,8 +806,22 @@ fn ComponentScope::validate_exports(
     if e.sortidx.sort is Value {
       self.consume_value(e.sortidx.idx, 11)
     }
+    if e.desc is Some(d) {
+      validate_externdesc(
+        d,
+        self.type_table,
+        self.counts.core_type,
+        value_bound=self.counts.value,
+      )
+      if sort_of_externdesc(d) != e.sortidx.sort {
+        raise AscribedExportTypeIncompatible
+      }
+    }
 
     let mut ascribed_resource_id : Int32? = None
+    let mut exported_value_eq_id : Int32? = None
+    let mut ascribed_component_entry : ComponentIndexEntry? = None
+    let mut ascribed_core_module_entry : CoreModuleIndexEntry? = None
     if e.sortidx.sort is Type && e.desc is Some(Type(SubResource)) {
       if !(self.type_sig(e.sortidx.idx) is Resource(_)) {
         raise AscribedExportTypeIncompatible
@@ -371,13 +842,11 @@ fn ComponentScope::validate_exports(
       if self.exported_func_type(e) is Some(ft) {
         let (def_types, def_rids, def_res_names) = match e.desc {
           Some(FuncType(tyidx)) =>
-            match self.slot_scope.slots.get(tyidx) {
-              Some(slot) if slot.defining_scope.id != self.slot_scope.id =>
-                (
-                  slot.defining_scope.slots.map(s => s.td),
-                  slot.defining_scope.slots.map(s => s.resource_id),
-                  Map([]),
-                )
+            match self.get_local_slot(tyidx) {
+              Some(slot) if slot.defining_scope_id != self.slot_scope_id => {
+                let (dts, drs) = self.defining_types_and_rids(slot)
+                (dts, drs, Map([]))
+              }
               _ =>
                 (self.type_table, self.resource_ids, self.export_resource_names)
             }
@@ -391,10 +860,21 @@ fn ComponentScope::validate_exports(
         self.sig.export_func_sigs.set(name, sig)
       }
     }
-    if e.sortidx.sort is Value &&
-      name_opt is Some(name) &&
-      self.value_types.get(e.sortidx.idx).bind(v => v) is Some(val_sig) {
-      self.sig.export_value_sigs.set(name, val_sig)
+    if e.sortidx.sort is Value {
+      let eq_id = match e.desc {
+        Some(Value(Type(_))) => self.alloc_value_eq_id()
+        _ =>
+          self.value_eq_groups
+          .get(e.sortidx.idx)
+          .unwrap_or_else(() => self.alloc_value_eq_id())
+      }
+      exported_value_eq_id = Some(eq_id)
+      if name_opt is Some(name) {
+        self.sig.export_value_eq_groups.set(name, eq_id)
+        if self.value_types.get(e.sortidx.idx).bind(v => v) is Some(val_sig) {
+          self.sig.export_value_sigs.set(name, val_sig)
+        }
+      }
     }
     if e.sortidx.sort is Instance &&
       name_opt is Some(name) &&
@@ -419,13 +899,11 @@ fn ComponentScope::validate_exports(
           self.exported_func_type(e) is Some(ft) {
           let (def_types, def_rids, def_named) = match e.desc {
             Some(FuncType(tyidx)) =>
-              match self.slot_scope.slots.get(tyidx) {
-                Some(slot) if slot.defining_scope.id != self.slot_scope.id =>
-                  (
-                    slot.defining_scope.slots.map(s => s.td),
-                    slot.defining_scope.slots.map(s => s.resource_id),
-                    Map([]),
-                  )
+              match self.get_local_slot(tyidx) {
+                Some(slot) if slot.defining_scope_id != self.slot_scope_id => {
+                  let (dts, drs) = self.defining_types_and_rids(slot)
+                  (dts, drs, Map([]))
+                }
                 _ => (self.type_table, self.resource_ids, self.named_types)
               }
             _ => (self.type_table, self.resource_ids, self.named_types)
@@ -439,14 +917,6 @@ fn ComponentScope::validate_exports(
     }
 
     self.add_export_item_size(e.sortidx.sort, e.sortidx.idx)
-    if e.desc is Some(d) {
-      validate_externdesc(
-        d,
-        self.type_table,
-        self.counts.core_type,
-        value_bound=self.counts.value,
-      )
-    }
     match (e.sortidx.sort, e.desc) {
       (Func, Some(FuncType(tyidx))) => {
         let expected_sig = self.func_sig_of_typeidx(tyidx)
@@ -477,17 +947,39 @@ fn ComponentScope::validate_exports(
             Map([]),
             outer_types=self.outer_types_for_typeidx(tyidx),
           )
-          let actual = self.instances
-            .get(e.sortidx.idx)
-            .bind(entry => entry.signature)
+          let actual_entry_opt = self.instances.get(e.sortidx.idx)
+          let actual = actual_entry_opt.bind(entry => entry.signature)
           check_instance_subtype(actual, expected)
+          let extracted = match self.type_table[tyidx] {
+            Some(InstanceType(decls)) =>
+              self.extract_instance_decls_at(tyidx, decls)
+            _ => ExtractedInstanceDecls::empty()
+          }
+          let expected_entry : InstanceIndexEntry = {
+            ..InstanceIndexEntry::unknown(),
+            size: actual_entry_opt.map(entry => entry.size).unwrap_or(1),
+            signature: Some(expected),
+            exported_types: extracted.exported_types,
+            type_signatures: extracted.type_sigs,
+            function_signatures: extracted.func_sigs,
+            value_signatures: extracted.value_sigs,
+            value_eq_ids: extracted.value_eq_ids,
+            nested_type_signatures: extracted.nested_type_sigs,
+            nested_function_signatures: extracted.nested_func_sigs,
+            nested_instances: extracted.nested_instances,
+            in_interface: true,
+          }
+          if actual_entry_opt is Some(actual_entry) {
+            check_instance_entry_ascription_members(
+              actual_entry,
+              expected_entry,
+              Map([]),
+              Map([]),
+              Ref(-1),
+            )
+          }
           if name_opt is Some(name) {
             self.sig.export_instance_sigs.set(name, expected)
-            let extracted = match self.type_table[tyidx] {
-              Some(InstanceType(decls)) =>
-                self.extract_instance_decls_at(tyidx, decls)
-              _ => ExtractedInstanceDecls::empty()
-            }
             if extracted.type_sigs is Some(ts) {
               self.sig.export_instance_type_sigs.set(name, ts)
             } else {
@@ -498,22 +990,46 @@ fn ComponentScope::validate_exports(
             } else {
               ignore(self.sig.export_instance_func_sigs.remove(name))
             }
-            self.sig.export_instances.set(name, {
-              ..InstanceIndexEntry::unknown(),
-              signature: Some(expected),
-              exported_types: extracted.exported_types,
-              type_signatures: extracted.type_sigs,
-              function_signatures: extracted.func_sigs,
-              value_signatures: extracted.value_sigs,
-              nested_type_signatures: extracted.nested_type_sigs,
-              nested_function_signatures: extracted.nested_func_sigs,
-              nested_instances: extracted.nested_instances,
-              in_interface: true,
-            })
+            self.sig.export_instances.set(name, expected_entry)
           }
         } else {
           raise AscribedExportTypeIncompatible
         }
+      (Component, Some(ComponentType(tyidx))) =>
+        if tyidx >= 0 &&
+          tyidx < self.type_table.length() &&
+          self.type_table[tyidx] is Some(ComponentType(decls)) {
+          let actual_size = self.components
+            .get(e.sortidx.idx)
+            .map(c => c.size)
+            .unwrap_or(1)
+          let expected_comp = self.component_entry_of_typeidx(
+            tyidx,
+            size=actual_size,
+          )
+          if self.components.get(e.sortidx.idx) is Some(actual_comp) {
+            check_component_ascription_compatible(
+              actual_comp, expected_comp, decls,
+            )
+          }
+          ascribed_component_entry = Some(expected_comp)
+        } else {
+          raise AscribedExportTypeIncompatible
+        }
+      (Core(0x11), Some(CoreModuleType(core_tyidx))) => {
+        guard self.core_types.get(core_tyidx) is Some(Some(expected_mod_sig)) else {
+          raise CoreTypeIndexNotModuleType(core_tyidx)
+        }
+        if self.core_modules.get(e.sortidx.idx) is Some(actual_mod) {
+          check_core_module_ascription_compatible(actual_mod, expected_mod_sig)
+        }
+        ascribed_core_module_entry = Some({
+          definition: None,
+          export_kinds: Some(expected_mod_sig.export_kinds),
+          export_types: Some(expected_mod_sig.export_types),
+          import_types: Some(expected_mod_sig.imports),
+        })
+      }
       (Value, Some(Value(bound))) => {
         let expected_sig = match bound {
           Type(vt) => {
@@ -549,13 +1065,12 @@ fn ComponentScope::validate_exports(
           self.sig.export_value_sigs.set(name, expected)
         }
       }
-      (_, Some(d)) =>
-        if sort_of_externdesc(d) != e.sortidx.sort {
-          raise AscribedExportTypeIncompatible
-        }
       _ => ()
     }
 
-    self.record_export_alias(e, name_opt, ascribed_resource_id)
+    self.record_export_alias(
+      e, name_opt, ascribed_resource_id, exported_value_eq_id, ascribed_component_entry,
+      ascribed_core_module_entry,
+    )
   }
 }

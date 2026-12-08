@@ -476,11 +476,41 @@ fn funcsig_of_functype(
 }
 
 ///|
-/// Lexical type-slot scope used to resolve `AliasOuter`, `AliasInstanceExport`,
-/// `TypeSig`, and `FuncSigShape` across nested component and instance types.
-priv struct SlotScope {
-  id : Int32
-  slots : Array[ResolvedTypeSlot]
+/// Cycle-free arena mapping lexical scope IDs to their resolved type slots.
+/// Slots store integer scope IDs rather than owning scope references so that
+/// dropping the validator leaves zero reference cycles on reference-counted
+/// native backends.
+priv struct SlotArena {
+  scopes : Array[Array[ResolvedTypeSlot]]
+}
+
+///|
+fn SlotArena::new() -> SlotArena {
+  { scopes: [], }
+}
+
+///|
+fn SlotArena::alloc_scope(self : SlotArena) -> Int32 {
+  let id = self.scopes.length()
+  self.scopes.push([])
+  id
+}
+
+///|
+fn SlotArena::scope_slots(
+  self : SlotArena,
+  scope_id : Int32,
+) -> Array[ResolvedTypeSlot]? {
+  self.scopes.get(scope_id)
+}
+
+///|
+fn SlotArena::get_slot(
+  self : SlotArena,
+  scope_id : Int32,
+  idx : Int32,
+) -> ResolvedTypeSlot? {
+  self.scopes.get(scope_id).bind(slots => slots.get(idx))
 }
 
 ///|
@@ -488,9 +518,9 @@ priv struct ResolvedTypeSlot {
   td : @component.TypeDef?
   resource_id : Int32?
   known_sig : TypeSig?
-  defining_scope : SlotScope
+  defining_scope_id : Int32
   defining_idx : Int32
-  outer_frames_for_children : Array[SlotScope]
+  outer_frame_ids_for_children : Array[Int32]
 }
 
 ///|
@@ -500,6 +530,7 @@ priv struct ExtractedInstanceDecls {
   resource_exports : Map[String, Int32]?
   func_sigs : Map[String, FuncSigShape]?
   value_sigs : Map[String, TypeSig]?
+  value_eq_ids : Map[String, Int32]?
   nested_type_sigs : Map[String, Map[String, TypeSig]]?
   nested_func_sigs : Map[String, Map[String, FuncSigShape]]?
   nested_instances : Map[String, InstanceIndexEntry]?
@@ -514,6 +545,7 @@ fn ExtractedInstanceDecls::empty() -> ExtractedInstanceDecls {
     resource_exports: None,
     func_sigs: None,
     value_sigs: None,
+    value_eq_ids: None,
     nested_type_sigs: None,
     nested_func_sigs: None,
     nested_instances: None,
@@ -523,11 +555,12 @@ fn ExtractedInstanceDecls::empty() -> ExtractedInstanceDecls {
 
 ///|
 fn build_component_slot_frames(
+  arena : SlotArena,
   type_table : Array[@component.TypeDef?],
   resource_ids : Array[Int32?],
   type_outers : Array[Array[@component.TypeDef?]],
   resource_id_outers : Array[Array[Int32?]],
-) -> Array[SlotScope] {
+) -> Array[Int32] {
   let scopes : Array[(Array[@component.TypeDef?], Array[Int32?])] = [
     (type_table, resource_ids),
   ]
@@ -535,41 +568,40 @@ fn build_component_slot_frames(
     let rids = resource_id_outers.get(i).unwrap_or([])
     scopes.push((type_outers[i], rids))
   }
-  let mut frames : Array[SlotScope] = []
-  let mut next_scope_id = 1
+  let mut frame_ids : Array[Int32] = []
   let mut s = scopes.length()
   while s > 0 {
     s -= 1
     let (types, rids) = scopes[s]
-    let slots : Array[ResolvedTypeSlot] = []
-    let scope : SlotScope = { id: next_scope_id, slots, }
-    next_scope_id += 1
-    let next_frames : Array[SlotScope] = [scope, ..frames]
+    let scope_id = arena.alloc_scope()
+    let slots = arena.scopes[scope_id]
+    let next_frame_ids : Array[Int32] = [scope_id, ..frame_ids]
     for idx in 0..<types.length() {
       let rid = rids.get(idx).bind(v => v)
       slots.push({
         td: types[idx],
         resource_id: rid,
         known_sig: None,
-        defining_scope: scope,
+        defining_scope_id: scope_id,
         defining_idx: idx,
-        outer_frames_for_children: next_frames,
+        outer_frame_ids_for_children: next_frame_ids,
       })
     }
-    frames = next_frames
+    frame_ids = next_frame_ids
   }
-  frames
+  frame_ids
 }
 
 ///|
 priv struct SlotSigResolver {
+  arena : SlotArena
   memo : Map[(Int32, Int32), TypeSig]
   visiting : Map[(Int32, Int32), Bool]
 }
 
 ///|
-fn SlotSigResolver::new() -> SlotSigResolver {
-  { memo: Map([]), visiting: Map([]), }
+fn SlotSigResolver::new(arena : SlotArena) -> SlotSigResolver {
+  { arena, memo: Map([]), visiting: Map([]), }
 }
 
 ///|
@@ -580,7 +612,7 @@ fn SlotSigResolver::resolve_slot(
   if slot.known_sig is Some(sig) {
     return sig
   }
-  let key = (slot.defining_scope.id, slot.defining_idx)
+  let key = (slot.defining_scope_id, slot.defining_idx)
   if self.memo.get(key) is Some(sig) {
     return sig
   }
@@ -590,7 +622,7 @@ fn SlotSigResolver::resolve_slot(
   self.visiting.set(key, true)
   let sig : TypeSig = match slot.td {
     Some(ResourceType(_, _, _, _)) => Resource(slot.resource_id.unwrap_or(-1))
-    Some(td) => self.resolve_typedef(td, slot.defining_scope)
+    Some(td) => self.resolve_typedef(td, slot.defining_scope_id)
     None => Other
   }
   ignore(self.visiting.remove(key))
@@ -602,12 +634,12 @@ fn SlotSigResolver::resolve_slot(
 fn SlotSigResolver::resolve_valtype(
   self : SlotSigResolver,
   ty : @component.ValType,
-  scope : SlotScope,
+  scope_id : Int32,
 ) -> TypeSig {
   match ty {
     Prim(p) => Prim(p)
     TypeIdx(idx) =>
-      match scope.slots.get(idx) {
+      match self.arena.get_slot(scope_id, idx) {
         Some(slot) => self.resolve_slot(slot)
         None => Other
       }
@@ -618,46 +650,49 @@ fn SlotSigResolver::resolve_valtype(
 fn SlotSigResolver::resolve_typedef(
   self : SlotSigResolver,
   td : @component.TypeDef,
-  scope : SlotScope,
+  scope_id : Int32,
 ) -> TypeSig {
   match td {
     DefValType(p) => Prim(p)
-    Tuple(types) => Tuple(types.map(ty => self.resolve_valtype(ty, scope)))
+    Tuple(types) => Tuple(types.map(ty => self.resolve_valtype(ty, scope_id)))
     Record(fields) =>
       Record(
         fields.map(field => {
           name: field.label,
-          ty: self.resolve_valtype(field.ty, scope),
+          ty: self.resolve_valtype(field.ty, scope_id),
         }),
       )
     Variant(cases) =>
       Variant(
         cases.map(case_ => {
           name: case_.label,
-          ty: case_.ty.map(ty => self.resolve_valtype(ty, scope)),
+          ty: case_.ty.map(ty => self.resolve_valtype(ty, scope_id)),
         }),
       )
-    Option(v) => Option(self.resolve_valtype(v, scope))
+    Option(v) => Option(self.resolve_valtype(v, scope_id))
     Result(ok, err) =>
       Result(
-        ok.map(ty => self.resolve_valtype(ty, scope)),
-        err.map(ty => self.resolve_valtype(ty, scope)),
+        ok.map(ty => self.resolve_valtype(ty, scope_id)),
+        err.map(ty => self.resolve_valtype(ty, scope_id)),
       )
-    List(v) => List(self.resolve_valtype(v, scope))
-    FixedList(v, len) => FixedList(self.resolve_valtype(v, scope), len)
+    List(v) => List(self.resolve_valtype(v, scope_id))
+    FixedList(v, len) => FixedList(self.resolve_valtype(v, scope_id), len)
     MapType(k, v) =>
-      MapType(self.resolve_valtype(k, scope), self.resolve_valtype(v, scope))
-    Future(v) => Future(v.map(ty => self.resolve_valtype(ty, scope)))
-    Stream(v) => Stream(v.map(ty => self.resolve_valtype(ty, scope)))
+      MapType(
+        self.resolve_valtype(k, scope_id),
+        self.resolve_valtype(v, scope_id),
+      )
+    Future(v) => Future(v.map(ty => self.resolve_valtype(ty, scope_id)))
+    Stream(v) => Stream(v.map(ty => self.resolve_valtype(ty, scope_id)))
     Flags(labels) => Flags(labels)
     Enum(labels) => Enum(labels)
     Own(idx) =>
-      match self.resolve_valtype(TypeIdx(idx), scope) {
+      match self.resolve_valtype(TypeIdx(idx), scope_id) {
         Resource(rid) => Own(rid)
         _ => Other
       }
     Borrow(idx) =>
-      match self.resolve_valtype(TypeIdx(idx), scope) {
+      match self.resolve_valtype(TypeIdx(idx), scope_id) {
         Resource(rid) => Borrow(rid)
         _ => Other
       }
@@ -675,13 +710,13 @@ fn SlotSigResolver::resolve_func_slot(
   for p in ft.params {
     params.push({
       name: p.label,
-      ty: self.resolve_valtype(p.ty, slot.defining_scope),
+      ty: self.resolve_valtype(p.ty, slot.defining_scope_id),
     })
   }
   Some({
     is_async: ft.is_async,
     params,
-    result: ft.result.map(ty => self.resolve_valtype(ty, slot.defining_scope)),
+    result: ft.result.map(ty => self.resolve_valtype(ty, slot.defining_scope_id)),
   })
 }
 
@@ -689,12 +724,13 @@ fn SlotSigResolver::resolve_func_slot(
 fn lookup_slot_in_local_or_outer(
   idx : Int32,
   local_slots : Array[ResolvedTypeSlot],
-  outer_frames : Array[SlotScope],
+  outer_frame_ids : Array[Int32],
+  arena : SlotArena,
 ) -> ResolvedTypeSlot? {
   if idx >= 0 && idx < local_slots.length() {
     Some(local_slots[idx])
   } else {
-    outer_frames.get(0).bind(frame => frame.slots.get(idx))
+    outer_frame_ids.get(0).bind(frame_id => arena.get_slot(frame_id, idx))
   }
 }
 
@@ -703,12 +739,15 @@ fn resolve_outer_slot_alias(
   count : Int32,
   idx : Int32,
   local_slots : Array[ResolvedTypeSlot],
-  outer_frames : Array[SlotScope],
+  outer_frame_ids : Array[Int32],
+  arena : SlotArena,
 ) -> ResolvedTypeSlot? {
   if count == 0 {
     local_slots.get(idx)
   } else if count >= 1 {
-    outer_frames.get(count - 1).bind(frame => frame.slots.get(idx))
+    outer_frame_ids
+    .get(count - 1)
+    .bind(frame_id => arena.get_slot(frame_id, idx))
   } else {
     None
   }
@@ -718,13 +757,15 @@ fn resolve_outer_slot_alias(
 fn resolve_decl_valtype(
   ty : @component.ValType,
   local_slots : Array[ResolvedTypeSlot],
-  outer_frames : Array[SlotScope],
+  outer_frame_ids : Array[Int32],
+  arena : SlotArena,
   resolver : SlotSigResolver,
 ) -> TypeSig {
   match ty {
     Prim(p) => Prim(p)
     TypeIdx(idx) =>
-      match lookup_slot_in_local_or_outer(idx, local_slots, outer_frames) {
+      match
+        lookup_slot_in_local_or_outer(idx, local_slots, outer_frame_ids, arena) {
         Some(slot) => resolver.resolve_slot(slot)
         None => Other
       }
@@ -732,25 +773,41 @@ fn resolve_decl_valtype(
 }
 
 ///|
+fn outer_types_of_frame_ids(
+  arena : SlotArena,
+  frame_ids : Array[Int32],
+) -> Array[Array[@component.TypeDef?]] {
+  frame_ids.map(frame_id => {
+    match arena.scope_slots(frame_id) {
+      Some(slots) => slots.map(s => s.td)
+      None => []
+    }
+  })
+}
+
+///|
 fn extract_instancetype_decls(
   decls : Array[@component.InstanceDecl],
-  outer_frames : Array[SlotScope],
+  outer_frame_ids : Array[Int32],
+  arena : SlotArena,
   alloc_rid : () -> Int32,
-  alloc_scope_id : () -> Int32,
+  alloc_val_eq_id : () -> Int32,
   resolver : SlotSigResolver,
   type_table_for_sigs : Array[@component.TypeDef?],
   type_outers_for_sigs : Array[Array[@component.TypeDef?]],
 ) -> ExtractedInstanceDecls {
-  let local_slots : Array[ResolvedTypeSlot] = []
-  let local_scope : SlotScope = { id: alloc_scope_id(), slots: local_slots, }
-  let child_outer_frames : Array[SlotScope] = [local_scope, ..outer_frames]
+  let local_scope_id = arena.alloc_scope()
+  let local_slots = arena.scopes[local_scope_id]
+  let child_outer_frame_ids : Array[Int32] = [local_scope_id, ..outer_frame_ids]
   let local_instances : Array[ExtractedInstanceDecls] = []
   let local_values : Array[TypeSig] = []
+  let local_value_eqs : Array[Int32] = []
   let out : Map[String, ExportedTypeInfo] = Map([])
   let type_sigs : Map[String, TypeSig] = Map([])
   let res : Map[String, Int32] = Map([])
   let fns : Map[String, FuncSigShape] = Map([])
   let vals : Map[String, TypeSig] = Map([])
+  let val_eqs : Map[String, Int32] = Map([])
   let nested_type_sigs : Map[String, Map[String, TypeSig]] = Map([])
   let nested_func_sigs : Map[String, Map[String, FuncSigShape]] = Map([])
   let nested_instances : Map[String, InstanceIndexEntry] = Map([])
@@ -767,9 +824,9 @@ fn extract_instancetype_decls(
       td: None,
       resource_id: None,
       known_sig: None,
-      defining_scope: local_scope,
+      defining_scope_id: local_scope_id,
       defining_idx: local_slots.length(),
-      outer_frames_for_children: child_outer_frames,
+      outer_frame_ids_for_children: child_outer_frame_ids,
     }
     local_slots.push(slot)
     slot
@@ -787,15 +844,17 @@ fn extract_instancetype_decls(
           td: Some(t),
           resource_id: rid,
           known_sig: None,
-          defining_scope: local_scope,
+          defining_scope_id: local_scope_id,
           defining_idx: local_slots.length(),
-          outer_frames_for_children: child_outer_frames,
+          outer_frame_ids_for_children: child_outer_frame_ids,
         })
       }
       AliasOuter(kind, count, idx) =>
         if kind == 0x03 {
           match
-            resolve_outer_slot_alias(count, idx, local_slots, outer_frames) {
+            resolve_outer_slot_alias(
+              count, idx, local_slots, outer_frame_ids, arena,
+            ) {
             Some(slot) => local_slots.push(slot)
             None => ignore(push_placeholder())
           }
@@ -815,7 +874,13 @@ fn extract_instancetype_decls(
             .bind(inst => inst.value_sigs)
             .bind(m => m.get(export_name))
             .unwrap_or(Other)
+          let eq_id = local_instances
+            .get(inst_idx)
+            .bind(inst => inst.value_eq_ids)
+            .bind(m => m.get(export_name))
+            .unwrap_or_else(alloc_val_eq_id)
           local_values.push(val_sig)
+          local_value_eqs.push(eq_id)
         } else if kind == 0x05 {
           let nested_inst = local_instances
             .get(inst_idx)
@@ -829,6 +894,7 @@ fn extract_instancetype_decls(
                 resource_exports: None,
                 func_sigs: entry.function_signatures,
                 value_sigs: entry.value_signatures,
+                value_eq_ids: entry.value_eq_ids,
                 nested_type_sigs: entry.nested_type_signatures,
                 nested_func_sigs: entry.nested_function_signatures,
                 nested_instances: entry.nested_instances,
@@ -845,9 +911,9 @@ fn extract_instancetype_decls(
           td: Some(td),
           resource_id: Some(rid),
           known_sig: None,
-          defining_scope: local_scope,
+          defining_scope_id: local_scope_id,
           defining_idx: local_slots.length(),
-          outer_frames_for_children: child_outer_frames,
+          outer_frame_ids_for_children: child_outer_frame_ids,
         }
         local_slots.push(slot)
         out.set(name, Resource(rid))
@@ -871,35 +937,42 @@ fn extract_instancetype_decls(
         any_types = true
       }
       Export(name, _, FuncType(ft_idx)) =>
-        if lookup_slot_in_local_or_outer(ft_idx, local_slots, outer_frames).bind(s => {
-              resolver.resolve_func_slot(s)
-            },
-          )
+        if lookup_slot_in_local_or_outer(
+            ft_idx, local_slots, outer_frame_ids, arena,
+          ).bind(s => resolver.resolve_func_slot(s))
           is Some(sig) {
           fns.set(name, sig)
           any_fns = true
         }
       Export(name, _, Value(Type(vt))) => {
-        let sig = resolve_decl_valtype(vt, local_slots, outer_frames, resolver)
+        let sig = resolve_decl_valtype(
+          vt, local_slots, outer_frame_ids, arena, resolver,
+        )
+        let eq_id = alloc_val_eq_id()
         local_values.push(sig)
+        local_value_eqs.push(eq_id)
         vals.set(name, sig)
+        val_eqs.set(name, eq_id)
         any_vals = true
       }
       Export(name, _, Value(Eq(val_idx))) => {
         let sig = local_values.get(val_idx).unwrap_or(Other)
+        let eq_id = local_value_eqs.get(val_idx).unwrap_or_else(alloc_val_eq_id)
         local_values.push(sig)
+        local_value_eqs.push(eq_id)
         vals.set(name, sig)
+        val_eqs.set(name, eq_id)
         any_vals = true
       }
       Export(name, _, InstanceType(inst_tyidx)) => {
         let slot_opt = lookup_slot_in_local_or_outer(
-          inst_tyidx, local_slots, outer_frames,
+          inst_tyidx, local_slots, outer_frame_ids, arena,
         )
         match slot_opt {
           Some(slot) if slot.td is Some(InstanceType(sub_decls)) => {
-            let sub_sig_outers : Array[Array[@component.TypeDef?]] = slot.outer_frames_for_children.map(frame => {
-                frame.slots.map(s => s.td)
-              },
+            let sub_sig_outers = outer_types_of_frame_ids(
+              arena,
+              slot.outer_frame_ids_for_children,
             )
             let sub_inst_sig = instancetype_sig_of_decls(
               sub_decls,
@@ -909,9 +982,10 @@ fn extract_instancetype_decls(
             )
             let sub = extract_instancetype_decls(
               sub_decls,
-              slot.outer_frames_for_children,
+              slot.outer_frame_ids_for_children,
+              arena,
               alloc_rid,
-              alloc_scope_id,
+              alloc_val_eq_id,
               resolver,
               type_table_for_sigs,
               type_outers_for_sigs,
@@ -932,6 +1006,7 @@ fn extract_instancetype_decls(
               type_signatures: sub.type_sigs,
               function_signatures: sub.func_sigs,
               value_signatures: sub.value_sigs,
+              value_eq_ids: sub.value_eq_ids,
               nested_type_signatures: sub.nested_type_sigs,
               nested_function_signatures: sub.nested_func_sigs,
               nested_instances: sub.nested_instances,
@@ -977,6 +1052,11 @@ fn extract_instancetype_decls(
     },
     value_sigs: if any_vals {
       Some(vals)
+    } else {
+      None
+    },
+    value_eq_ids: if any_vals {
+      Some(val_eqs)
     } else {
       None
     },
@@ -1039,9 +1119,13 @@ priv struct ComponentTypeSignatures {
   export_functions : Map[String, FuncSigShape]
   import_values : Map[String, TypeSig]
   export_values : Map[String, TypeSig]
+  import_value_eq_groups : Map[String, Int32]
+  export_value_eq_groups : Map[String, Int32]
   import_types : Map[String, TypeSig]
   import_bounds : Map[String, @component.TypeBound]
   export_types : Map[String, TypeSig]
+  import_instance_resource_exports : Map[String, Map[String, Int32]]
+  import_instances : Map[String, InstanceIndexEntry]
   export_instance_types : Map[String, Map[String, TypeSig]]
   export_instance_functions : Map[String, Map[String, FuncSigShape]]
   export_instances : Map[String, InstanceIndexEntry]
@@ -1052,21 +1136,26 @@ fn componenttype_signatures_of_decls(
   decls : Array[@component.ComponentDecl],
   global_types : Array[@component.TypeDef?],
   global_resource_ids : Array[Int32?],
-  outer_frames~ : Array[SlotScope] = [],
+  arena~ : SlotArena = SlotArena::new(),
+  outer_frame_ids~ : Array[Int32] = [],
 ) -> ComponentTypeSignatures {
-  let effective_outer_frames = if outer_frames.is_empty() {
-    build_component_slot_frames(global_types, global_resource_ids, [], [])
+  let effective_outer_frame_ids = if outer_frame_ids.is_empty() {
+    build_component_slot_frames(arena, global_types, global_resource_ids, [], [])
   } else {
-    outer_frames
+    outer_frame_ids
   }
   let signatures : ComponentTypeSignatures = {
     import_functions: Map([]),
     export_functions: Map([]),
     import_values: Map([]),
     export_values: Map([]),
+    import_value_eq_groups: Map([]),
+    export_value_eq_groups: Map([]),
     import_types: Map([]),
     import_bounds: Map([]),
     export_types: Map([]),
+    import_instance_resource_exports: Map([]),
+    import_instances: Map([]),
     export_instance_types: Map([]),
     export_instance_functions: Map([]),
     export_instances: Map([]),
@@ -1077,57 +1166,57 @@ fn componenttype_signatures_of_decls(
       next_rid = value + 1
     }
   }
-  for frame in effective_outer_frames {
-    for slot in frame.slots {
-      if slot.resource_id is Some(value) && value >= next_rid {
-        next_rid = value + 1
+  for frame_id in effective_outer_frame_ids {
+    if arena.scope_slots(frame_id) is Some(slots) {
+      for slot in slots {
+        if slot.resource_id is Some(value) && value >= next_rid {
+          next_rid = value + 1
+        }
       }
     }
   }
-  let mut next_scope_id = 10000
-  for frame in effective_outer_frames {
-    if frame.id >= next_scope_id {
-      next_scope_id = frame.id + 1
-    }
-  }
+  let mut next_val_eq_id = 0
   let alloc_rid = () => {
     let r = next_rid
     next_rid += 1
     r
   }
-  let alloc_scope_id = () => {
-    let id = next_scope_id
-    next_scope_id += 1
+  let alloc_val_eq_id = () => {
+    let id = next_val_eq_id
+    next_val_eq_id += 1
     id
   }
 
-  let local_slots : Array[ResolvedTypeSlot] = []
-  let export_slots : Array[ResolvedTypeSlot] = []
-  let local_scope : SlotScope = { id: alloc_scope_id(), slots: local_slots, }
-  let export_scope : SlotScope = { id: alloc_scope_id(), slots: export_slots, }
-  let child_local_frames : Array[SlotScope] = [
-    local_scope, ..effective_outer_frames,
+  let local_scope_id = arena.alloc_scope()
+  let export_scope_id = arena.alloc_scope()
+  let local_slots = arena.scopes[local_scope_id]
+  let export_slots = arena.scopes[export_scope_id]
+  let child_local_frame_ids : Array[Int32] = [
+    local_scope_id, ..effective_outer_frame_ids,
   ]
-  let child_export_frames : Array[SlotScope] = [
-    export_scope, ..effective_outer_frames,
+  let child_export_frame_ids : Array[Int32] = [
+    export_scope_id, ..effective_outer_frame_ids,
   ]
   let local_instances : Array[ExtractedInstanceDecls] = []
   let local_values : Array[TypeSig] = []
   let export_values_space : Array[TypeSig] = []
-  let local_resolver = SlotSigResolver::new()
-  let export_resolver = SlotSigResolver::new()
+  let local_value_eqs : Array[Int32] = []
+  let export_value_eqs : Array[Int32] = []
+  let local_resolver = SlotSigResolver::new(arena)
+  let export_resolver = SlotSigResolver::new(arena)
 
   fn make_placeholder(
-    scope : SlotScope,
-    frames : Array[SlotScope],
+    scope_id : Int32,
+    slots : Array[ResolvedTypeSlot],
+    frame_ids : Array[Int32],
   ) -> ResolvedTypeSlot {
     {
       td: None,
       resource_id: None,
       known_sig: None,
-      defining_scope: scope,
-      defining_idx: scope.slots.length(),
-      outer_frames_for_children: frames,
+      defining_scope_id: scope_id,
+      defining_idx: slots.length(),
+      outer_frame_ids_for_children: frame_ids,
     }
   }
 
@@ -1141,17 +1230,17 @@ fn componenttype_signatures_of_decls(
       td: Some(t),
       resource_id: rid,
       known_sig: None,
-      defining_scope: local_scope,
+      defining_scope_id: local_scope_id,
       defining_idx: local_slots.length(),
-      outer_frames_for_children: child_local_frames,
+      outer_frame_ids_for_children: child_local_frame_ids,
     })
     export_slots.push({
       td: Some(t),
       resource_id: rid,
       known_sig: None,
-      defining_scope: export_scope,
+      defining_scope_id: export_scope_id,
       defining_idx: export_slots.length(),
-      outer_frames_for_children: child_export_frames,
+      outer_frame_ids_for_children: child_export_frame_ids,
     })
   }
 
@@ -1185,17 +1274,17 @@ fn componenttype_signatures_of_decls(
               td: Some(td),
               resource_id: Some(rid),
               known_sig: None,
-              defining_scope: local_scope,
+              defining_scope_id: local_scope_id,
               defining_idx: local_slots.length(),
-              outer_frames_for_children: child_local_frames,
+              outer_frame_ids_for_children: child_local_frame_ids,
             })
             export_slots.push({
               td: Some(td),
               resource_id: Some(rid),
               known_sig: None,
-              defining_scope: export_scope,
+              defining_scope_id: export_scope_id,
               defining_idx: export_slots.length(),
-              outer_frames_for_children: child_export_frames,
+              outer_frame_ids_for_children: child_export_frame_ids,
             })
             out.set(name, Resource(rid))
           }
@@ -1205,12 +1294,18 @@ fn componenttype_signatures_of_decls(
             } else {
               out.set(name, Other)
             }
-            local_slots.push(make_placeholder(local_scope, child_local_frames))
+            local_slots.push(
+              make_placeholder(
+                local_scope_id, local_slots, child_local_frame_ids,
+              ),
+            )
             if idx >= 0 && idx < export_slots.length() {
               export_slots.push(export_slots[idx])
             } else {
               export_slots.push(
-                make_placeholder(export_scope, child_export_frames),
+                make_placeholder(
+                  export_scope_id, export_slots, child_export_frame_ids,
+                ),
               )
             }
           }
@@ -1220,7 +1315,7 @@ fn componenttype_signatures_of_decls(
         let active_slots = if imported { local_slots } else { export_slots }
         let resolver = if imported { local_resolver } else { export_resolver }
         if lookup_slot_in_local_or_outer(
-            idx, active_slots, effective_outer_frames,
+            idx, active_slots, effective_outer_frame_ids, arena,
           ).bind(s => resolver.resolve_func_slot(s))
           is Some(sig) {
           let out = if imported {
@@ -1238,35 +1333,55 @@ fn componenttype_signatures_of_decls(
         } else {
           export_values_space
         }
+        let active_eqs = if imported {
+          local_value_eqs
+        } else {
+          export_value_eqs
+        }
         let resolver = if imported { local_resolver } else { export_resolver }
-        let sig = match bound {
+        let (sig, eq_id) = match bound {
           Type(vt) =>
-            resolve_decl_valtype(
-              vt, active_slots, effective_outer_frames, resolver,
+            (
+              resolve_decl_valtype(
+                vt, active_slots, effective_outer_frame_ids, arena, resolver,
+              ),
+              alloc_val_eq_id(),
             )
-          Eq(val_idx) => active_vals.get(val_idx).unwrap_or(Other)
+          Eq(val_idx) =>
+            (
+              active_vals.get(val_idx).unwrap_or(Other),
+              active_eqs.get(val_idx).unwrap_or_else(alloc_val_eq_id),
+            )
         }
         local_values.push(sig)
         export_values_space.push(sig)
+        local_value_eqs.push(eq_id)
+        export_value_eqs.push(eq_id)
         let out = if imported {
           signatures.import_values
         } else {
           signatures.export_values
         }
+        let eq_out = if imported {
+          signatures.import_value_eq_groups
+        } else {
+          signatures.export_value_eq_groups
+        }
         out.set(name, sig)
+        eq_out.set(name, eq_id)
       }
       InstanceType(idx) => {
         let active_slots = if imported { local_slots } else { export_slots }
         let resolver = if imported { local_resolver } else { export_resolver }
         let slot_opt = lookup_slot_in_local_or_outer(
-          idx, active_slots, effective_outer_frames,
+          idx, active_slots, effective_outer_frame_ids, arena,
         )
         let mut inst_sig_opt : InstanceSig? = None
         let extracted = match slot_opt {
           Some(slot) if slot.td is Some(InstanceType(sub_decls)) => {
-            let sub_sig_outers : Array[Array[@component.TypeDef?]] = slot.outer_frames_for_children.map(frame => {
-                frame.slots.map(s => s.td)
-              },
+            let sub_sig_outers = outer_types_of_frame_ids(
+              arena,
+              slot.outer_frame_ids_for_children,
             )
             inst_sig_opt = Some(
               instancetype_sig_of_decls(
@@ -1278,9 +1393,10 @@ fn componenttype_signatures_of_decls(
             )
             extract_instancetype_decls(
               sub_decls,
-              slot.outer_frames_for_children,
+              slot.outer_frame_ids_for_children,
+              arena,
               alloc_rid,
-              alloc_scope_id,
+              alloc_val_eq_id,
               resolver,
               global_types,
               [],
@@ -1293,25 +1409,32 @@ fn componenttype_signatures_of_decls(
           _ => ExtractedInstanceDecls::empty()
         }
         local_instances.push(extracted)
-        if !imported {
+        let inst_entry : InstanceIndexEntry = {
+          ..InstanceIndexEntry::unknown(),
+          signature: inst_sig_opt,
+          exported_types: extracted.exported_types,
+          type_signatures: extracted.type_sigs,
+          function_signatures: extracted.func_sigs,
+          value_signatures: extracted.value_sigs,
+          value_eq_ids: extracted.value_eq_ids,
+          nested_type_signatures: extracted.nested_type_sigs,
+          nested_function_signatures: extracted.nested_func_sigs,
+          nested_instances: extracted.nested_instances,
+          in_interface: true,
+        }
+        if imported {
+          signatures.import_instances.set(name, inst_entry)
+          if extracted.resource_exports is Some(res) {
+            signatures.import_instance_resource_exports.set(name, res)
+          }
+        } else {
           if extracted.type_sigs is Some(ts) {
             signatures.export_instance_types.set(name, ts)
           }
           if extracted.func_sigs is Some(fs) {
             signatures.export_instance_functions.set(name, fs)
           }
-          signatures.export_instances.set(name, {
-            ..InstanceIndexEntry::unknown(),
-            signature: inst_sig_opt,
-            exported_types: extracted.exported_types,
-            type_signatures: extracted.type_sigs,
-            function_signatures: extracted.func_sigs,
-            value_signatures: extracted.value_sigs,
-            nested_type_signatures: extracted.nested_type_sigs,
-            nested_function_signatures: extracted.nested_func_sigs,
-            nested_instances: extracted.nested_instances,
-            in_interface: true,
-          })
+          signatures.export_instances.set(name, inst_entry)
         }
       }
       _ => ()
@@ -1324,20 +1447,26 @@ fn componenttype_signatures_of_decls(
       AliasOuter(0x03, count, idx) => {
         match
           resolve_outer_slot_alias(
-            count, idx, local_slots, effective_outer_frames,
+            count, idx, local_slots, effective_outer_frame_ids, arena,
           ) {
           Some(slot) => local_slots.push(slot)
           None =>
-            local_slots.push(make_placeholder(local_scope, child_local_frames))
+            local_slots.push(
+              make_placeholder(
+                local_scope_id, local_slots, child_local_frame_ids,
+              ),
+            )
         }
         match
           resolve_outer_slot_alias(
-            count, idx, export_slots, effective_outer_frames,
+            count, idx, export_slots, effective_outer_frame_ids, arena,
           ) {
           Some(slot) => export_slots.push(slot)
           None =>
             export_slots.push(
-              make_placeholder(export_scope, child_export_frames),
+              make_placeholder(
+                export_scope_id, export_slots, child_export_frame_ids,
+              ),
             )
         }
       }
@@ -1351,9 +1480,15 @@ fn componenttype_signatures_of_decls(
             export_slots.push(slot)
           }
           None => {
-            local_slots.push(make_placeholder(local_scope, child_local_frames))
+            local_slots.push(
+              make_placeholder(
+                local_scope_id, local_slots, child_local_frame_ids,
+              ),
+            )
             export_slots.push(
-              make_placeholder(export_scope, child_export_frames),
+              make_placeholder(
+                export_scope_id, export_slots, child_export_frame_ids,
+              ),
             )
           }
         }
@@ -1363,8 +1498,15 @@ fn componenttype_signatures_of_decls(
           .bind(inst => inst.value_sigs)
           .bind(m => m.get(export_name))
           .unwrap_or(Other)
+        let eq_id = local_instances
+          .get(inst_idx)
+          .bind(inst => inst.value_eq_ids)
+          .bind(m => m.get(export_name))
+          .unwrap_or_else(alloc_val_eq_id)
         local_values.push(val_sig)
         export_values_space.push(val_sig)
+        local_value_eqs.push(eq_id)
+        export_value_eqs.push(eq_id)
       }
       AliasInstanceExport(0x05, inst_idx, export_name) => {
         let nested_inst = local_instances
@@ -1379,6 +1521,7 @@ fn componenttype_signatures_of_decls(
               resource_exports: None,
               func_sigs: entry.function_signatures,
               value_sigs: entry.value_signatures,
+              value_eq_ids: entry.value_eq_ids,
               nested_type_sigs: entry.nested_type_signatures,
               nested_func_sigs: entry.nested_function_signatures,
               nested_instances: entry.nested_instances,

@@ -116,8 +116,10 @@ priv struct ComponentIndexEntry {
   size : Int32
   import_sorts : Map[String, @component.Sort]?
   import_instance_sigs : Map[String, InstanceSig]?
+  import_instances : Map[String, InstanceIndexEntry]?
   import_func_sigs : Map[String, FuncSigShape]?
   import_value_sigs : Map[String, TypeSig]?
+  import_value_eq_groups : Map[String, Int32]?
   import_instance_resource_exports : Map[String, Map[String, Int32]]?
   import_type_bounds : Map[String, @component.TypeBound]?
   import_type_sigs : Map[String, TypeSig]?
@@ -130,6 +132,7 @@ priv struct ComponentIndexEntry {
   export_type_sigs : Map[String, TypeSig]?
   export_func_sigs : Map[String, FuncSigShape]?
   export_value_sigs : Map[String, TypeSig]?
+  export_value_eq_groups : Map[String, Int32]?
 }
 
 ///|
@@ -138,8 +141,10 @@ fn ComponentIndexEntry::unknown(size : Int32) -> ComponentIndexEntry {
     size,
     import_sorts: None,
     import_instance_sigs: None,
+    import_instances: None,
     import_func_sigs: None,
     import_value_sigs: None,
+    import_value_eq_groups: None,
     import_instance_resource_exports: None,
     import_core_modules: None,
     import_type_bounds: None,
@@ -152,6 +157,7 @@ fn ComponentIndexEntry::unknown(size : Int32) -> ComponentIndexEntry {
     export_type_sigs: None,
     export_func_sigs: None,
     export_value_sigs: None,
+    export_value_eq_groups: None,
   }
 }
 
@@ -160,8 +166,10 @@ priv struct ComponentSignatureBuilder {
   import_sorts : Map[String, @component.Sort]
   import_core_modules : Map[String, CoreModuleRequirement]
   import_instance_sigs : Map[String, InstanceSig]
+  import_instances : Map[String, InstanceIndexEntry]
   import_func_sigs : Map[String, FuncSigShape]
   import_value_sigs : Map[String, TypeSig]
+  import_value_eq_groups : Map[String, Int32]
   import_instance_resource_exports : Map[String, Map[String, Int32]]
   import_type_bounds : Map[String, @component.TypeBound]
   import_type_sigs : Map[String, TypeSig]
@@ -173,6 +181,7 @@ priv struct ComponentSignatureBuilder {
   export_type_sigs : Map[String, TypeSig]
   export_func_sigs : Map[String, FuncSigShape]
   export_value_sigs : Map[String, TypeSig]
+  export_value_eq_groups : Map[String, Int32]
 }
 
 ///|
@@ -181,8 +190,10 @@ fn ComponentSignatureBuilder::new() -> ComponentSignatureBuilder {
     import_sorts: Map([]),
     import_core_modules: Map([]),
     import_instance_sigs: Map([]),
+    import_instances: Map([]),
     import_func_sigs: Map([]),
     import_value_sigs: Map([]),
+    import_value_eq_groups: Map([]),
     import_instance_resource_exports: Map([]),
     import_type_bounds: Map([]),
     import_type_sigs: Map([]),
@@ -194,6 +205,7 @@ fn ComponentSignatureBuilder::new() -> ComponentSignatureBuilder {
     export_type_sigs: Map([]),
     export_func_sigs: Map([]),
     export_value_sigs: Map([]),
+    export_value_eq_groups: Map([]),
   }
 }
 
@@ -204,13 +216,13 @@ priv struct ComponentScope {
   depth : Int32
   counts : Counts
   type_table : Array[@component.TypeDef?]
-  slot_scope : SlotScope
-  outer_slot_frames : Array[SlotScope]
+  slot_arena : SlotArena
+  slot_scope_id : Int32
+  outer_slot_frame_ids : Array[Int32]
   known_type_sigs : Map[Int32, TypeSig]
   local_resource_types : Array[Bool]
   resource_ids : Array[Int32?]
   next_resource_id : Ref[Int32]
-  next_scope_id : Ref[Int32]
   type_sizes : Array[Int32]
   type_depths : Array[Int32]
   components : Array[ComponentIndexEntry]
@@ -251,7 +263,7 @@ fn ComponentScope::root(cfg : ComponentValidationConfig) -> ComponentScope {
     cfg,
     0,
     Ref(0),
-    Ref(1),
+    SlotArena::new(),
     [],
     [],
     [],
@@ -267,29 +279,28 @@ fn ComponentScope::with_outers(
   cfg : ComponentValidationConfig,
   depth : Int32,
   next_resource_id : Ref[Int32],
-  next_scope_id : Ref[Int32],
-  outer_slot_frames : Array[SlotScope],
+  slot_arena : SlotArena,
+  outer_slot_frame_ids : Array[Int32],
   type_outers : Array[Array[@component.TypeDef?]],
   resource_id_outers : Array[Array[Int32?]],
   type_outer_depths : Array[Int32],
   core_type_outers : Array[Array[CoreModuleTypeSignature?]],
   component_outers : Array[Array[ComponentIndexEntry]],
 ) -> ComponentScope {
-  let scope_id = next_scope_id.val
-  next_scope_id.val += 1
+  let slot_scope_id = slot_arena.alloc_scope()
   {
     is_root,
     cfg,
     depth,
     counts: Counts(),
     type_table: [],
-    slot_scope: { id: scope_id, slots: [], },
-    outer_slot_frames,
+    slot_arena,
+    slot_scope_id,
+    outer_slot_frame_ids,
     known_type_sigs: Map([]),
     local_resource_types: [],
     resource_ids: [],
     next_resource_id,
-    next_scope_id,
     type_sizes: [],
     type_depths: [],
     components: [],
@@ -331,8 +342,8 @@ fn ComponentScope::nested_scope(self : ComponentScope) -> ComponentScope {
     self.cfg,
     self.depth + 1,
     self.next_resource_id,
-    self.next_scope_id,
-    [self.slot_scope, ..self.outer_slot_frames],
+    self.slot_arena,
+    [self.slot_scope_id, ..self.outer_slot_frame_ids],
     [self.type_table] + self.type_outers,
     [self.resource_ids] + self.resource_id_outers,
     [self.depth] + self.type_outer_depths,
@@ -342,18 +353,52 @@ fn ComponentScope::nested_scope(self : ComponentScope) -> ComponentScope {
 }
 
 ///|
-fn ComponentScope::slot_frames(self : ComponentScope) -> Array[SlotScope] {
-  [self.slot_scope, ..self.outer_slot_frames]
+fn ComponentScope::get_local_slot(
+  self : ComponentScope,
+  idx : Int32,
+) -> ResolvedTypeSlot? {
+  self.slot_arena.get_slot(self.slot_scope_id, idx)
 }
 
 ///|
-fn ComponentScope::slot_frames_for_typeidx(
+fn ComponentScope::get_outer_slot(
+  self : ComponentScope,
+  ct : Int32,
+  idx : Int32,
+) -> ResolvedTypeSlot? {
+  if ct >= 1 {
+    self.outer_slot_frame_ids
+    .get(ct - 1)
+    .bind(frame_id => self.slot_arena.get_slot(frame_id, idx))
+  } else {
+    None
+  }
+}
+
+///|
+fn ComponentScope::defining_types_and_rids(
+  self : ComponentScope,
+  slot : ResolvedTypeSlot,
+) -> (Array[@component.TypeDef?], Array[Int32?]) {
+  match self.slot_arena.scope_slots(slot.defining_scope_id) {
+    Some(slots) => (slots.map(s => s.td), slots.map(s => s.resource_id))
+    None => (self.type_table, self.resource_ids)
+  }
+}
+
+///|
+fn ComponentScope::slot_frame_ids(self : ComponentScope) -> Array[Int32] {
+  [self.slot_scope_id, ..self.outer_slot_frame_ids]
+}
+
+///|
+fn ComponentScope::slot_frame_ids_for_typeidx(
   self : ComponentScope,
   tyidx : Int32,
-) -> Array[SlotScope] {
-  match self.slot_scope.slots.get(tyidx) {
-    Some(slot) => slot.outer_frames_for_children
-    None => self.slot_frames()
+) -> Array[Int32] {
+  match self.get_local_slot(tyidx) {
+    Some(slot) => slot.outer_frame_ids_for_children
+    None => self.slot_frame_ids()
   }
 }
 
@@ -362,7 +407,10 @@ fn ComponentScope::outer_types_for_typeidx(
   self : ComponentScope,
   tyidx : Int32,
 ) -> Array[Array[@component.TypeDef?]] {
-  self.slot_frames_for_typeidx(tyidx).map(frame => frame.slots.map(s => s.td))
+  outer_types_of_frame_ids(
+    self.slot_arena,
+    self.slot_frame_ids_for_typeidx(tyidx),
+  )
 }
 
 ///|
@@ -370,13 +418,6 @@ fn ComponentScope::alloc_resource_id(self : ComponentScope) -> Int32 {
   let rid = self.next_resource_id.val
   self.next_resource_id.val += 1
   rid
-}
-
-///|
-fn ComponentScope::alloc_scope_id(self : ComponentScope) -> Int32 {
-  let id = self.next_scope_id.val
-  self.next_scope_id.val += 1
-  id
 }
 
 ///|
@@ -402,13 +443,16 @@ fn ComponentScope::push_type_slot(
   self.resource_ids.push(resource_id)
   self.type_sizes.push(size)
   self.type_depths.push(depth)
-  self.slot_scope.slots.push({
+  self.slot_arena.scopes[self.slot_scope_id].push({
     td,
     resource_id,
     known_sig,
-    defining_scope: self.slot_scope,
+    defining_scope_id: self.slot_scope_id,
     defining_idx: idx,
-    outer_frames_for_children: [self.slot_scope, ..self.outer_slot_frames],
+    outer_frame_ids_for_children: [
+      self.slot_scope_id,
+      ..self.outer_slot_frame_ids,
+    ],
   })
   idx
 }
@@ -427,7 +471,7 @@ fn ComponentScope::push_aliased_type_slot(
   self.resource_ids.push(slot.resource_id)
   self.type_sizes.push(size)
   self.type_depths.push(depth)
-  self.slot_scope.slots.push(slot)
+  self.slot_arena.scopes[self.slot_scope_id].push(slot)
   if slot.known_sig is Some(sig) {
     self.known_type_sigs.set(idx, sig)
   }
@@ -455,7 +499,7 @@ fn ComponentScope::clone_type_slot(
   } else {
     1
   }
-  if self.slot_scope.slots.get(src_idx) is Some(slot) {
+  if self.get_local_slot(src_idx) is Some(slot) {
     self.push_aliased_type_slot(slot, is_local_resource~, size~, depth~)
   } else {
     self.push_type_slot(None, is_local_resource~, size~, depth~)
@@ -469,9 +513,7 @@ fn ComponentScope::alias_outer_type_slot(
   src_idx : Int32,
   fallback_td : @component.TypeDef?,
 ) -> Int32 {
-  if ct >= 1 &&
-    self.outer_slot_frames.get(ct - 1).bind(f => f.slots.get(src_idx))
-    is Some(slot) {
+  if self.get_outer_slot(ct, src_idx) is Some(slot) {
     self.push_aliased_type_slot(slot)
   } else {
     self.push_type_slot(fallback_td)
@@ -485,11 +527,9 @@ fn ComponentScope::set_known_type_sig(
   sig : TypeSig,
 ) -> Unit {
   self.known_type_sigs.set(idx, sig)
-  if idx >= 0 && idx < self.slot_scope.slots.length() {
-    self.slot_scope.slots[idx] = {
-      ..self.slot_scope.slots[idx],
-      known_sig: Some(sig),
-    }
+  let local_slots = self.slot_arena.scopes[self.slot_scope_id]
+  if idx >= 0 && idx < local_slots.length() {
+    local_slots[idx] = { ..local_slots[idx], known_sig: Some(sig), }
   }
 }
 
@@ -502,9 +542,9 @@ fn ComponentScope::type_sig(
   if use_known && self.known_type_sigs.get(idx) is Some(sig) {
     return sig
   }
-  if self.slot_scope.slots.get(idx) is Some(slot) {
+  if self.get_local_slot(idx) is Some(slot) {
     let target = if use_known { slot } else { { ..slot, known_sig: None, } }
-    SlotSigResolver::new().resolve_slot(target)
+    SlotSigResolver::new(self.slot_arena).resolve_slot(target)
   } else if use_known {
     type_sig_of_typeidx(
       idx,
@@ -533,8 +573,8 @@ fn ComponentScope::func_sig_of_typeidx(
   self : ComponentScope,
   tyidx : Int32,
 ) -> FuncSigShape? {
-  match self.slot_scope.slots.get(tyidx) {
-    Some(slot) => SlotSigResolver::new().resolve_func_slot(slot)
+  match self.get_local_slot(tyidx) {
+    Some(slot) => SlotSigResolver::new(self.slot_arena).resolve_func_slot(slot)
     None =>
       match self.type_table.get(tyidx).bind(v => v) {
         Some(FuncType(ft)) => Some(self.func_sig(ft, use_known=true))
@@ -603,8 +643,10 @@ fn ComponentScope::finish(
     size: self.export_size,
     import_sorts: Some(self.sig.import_sorts),
     import_instance_sigs: Some(self.sig.import_instance_sigs),
+    import_instances: Some(self.sig.import_instances),
     import_func_sigs: Some(self.sig.import_func_sigs),
     import_value_sigs: Some(self.sig.import_value_sigs),
+    import_value_eq_groups: Some(self.sig.import_value_eq_groups),
     import_instance_resource_exports: Some(
       self.sig.import_instance_resource_exports,
     ),
@@ -619,6 +661,7 @@ fn ComponentScope::finish(
     export_type_sigs: Some(self.sig.export_type_sigs),
     export_func_sigs: Some(self.sig.export_func_sigs),
     export_value_sigs: Some(self.sig.export_value_sigs),
+    export_value_eq_groups: Some(self.sig.export_value_eq_groups),
   }
 }
 

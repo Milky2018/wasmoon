@@ -42,6 +42,23 @@ fn parse_import_func_desc(
 }
 
 ///|
+fn resolve_value_index_expr(
+  expr : SExpr,
+  state : ComponentBuildState,
+) -> Int32 raise ComponentTextError {
+  match expr {
+    List([Atom("value"), ..]) => {
+      let sort_ref = parse_component_sort_ref(expr, state)
+      guard sort_ref.sortidx.sort is Value else {
+        raise Unsupported("expected value reference")
+      }
+      sort_ref.sortidx.idx
+    }
+    _ => resolve_reference(expr, state.value_space.names, "value")
+  }
+}
+
+///|
 fn parse_import(
   field : Array[SExpr],
   state : ComponentBuildState,
@@ -102,7 +119,7 @@ fn parse_import(
     }
     let val_bound : @model.ValueBound = if desc[bound_index]
       is List([Atom("eq"), target]) {
-      Eq(resolve_reference(target, state.value_space.names, "value"))
+      Eq(resolve_value_index_expr(target, state))
     } else {
       Type(parse_valtype(desc[bound_index], state))
     }
@@ -487,24 +504,64 @@ fn parse_export_ascribed_desc(
       }
       Some(Type(parse_type_bound(ascribed[bound_index], state)))
     }
-    Core(kind) =>
+    Core(kind) => {
+      if kind == @model.CORE_SORT_MODULE {
+        if ascribed.length() < 2 ||
+          !(ascribed[0] is Atom("core")) ||
+          !(ascribed[1] is Atom("module")) {
+          raise Unsupported(
+            "core module export ascription must be `(core module ...)`",
+          )
+        }
+        let desc_name_opt = parse_optional_identifier(ascribed, 2)
+        let index = if desc_name_opt is Some(_) { 3 } else { 2 }
+        let type_idx = if index < ascribed.length() {
+          let first_field = if ascribed[index] is List(items) {
+            items
+          } else {
+            raise Unsupported(
+              "core module export ascription entries must be lists",
+            )
+          }
+          if !first_field.is_empty() &&
+            first_field[0] is Atom("type") &&
+            index + 1 == ascribed.length() {
+            parse_core_type_use(first_field, state)
+          } else {
+            ensure_core_typedef(
+              state,
+              parse_core_module_typedef(ascribed, index, state),
+            )
+          }
+        } else {
+          ensure_empty_core_module_type(state)
+        }
+        return Some(CoreModuleType(type_idx))
+      }
       raise Unsupported(
         "core export ascription for sort \{kind} is not supported yet",
       )
+    }
     Value => {
       if !(ascribed[0] is Atom("value")) {
         raise Unsupported("value export ascription must be `(value <valtype>)`")
       }
-      if ascribed.length() != 2 {
+      let bound_index = if parse_optional_identifier(ascribed, 1) is Some(_) {
+        2
+      } else {
+        1
+      }
+      if bound_index >= ascribed.length() ||
+        bound_index + 1 != ascribed.length() {
         raise Unsupported(
           "value export ascription must provide one value bound",
         )
       }
-      let val_bound : @model.ValueBound = if ascribed[1]
+      let val_bound : @model.ValueBound = if ascribed[bound_index]
         is List([Atom("eq"), target]) {
-        Eq(resolve_reference(target, state.value_space.names, "value"))
+        Eq(resolve_value_index_expr(target, state))
       } else {
-        Type(parse_valtype(ascribed[1], state))
+        Type(parse_valtype(ascribed[bound_index], state))
       }
       Some(Value(val_bound))
     }
@@ -520,7 +577,7 @@ fn project_export_chain(
   context : String,
 ) -> Int32 raise ComponentTextError {
   let mut current_instance_idx = resolve_reference(
-    desc[start_instance_pos],
+    unwrap_sort_index_expr(desc[start_instance_pos], "instance"),
     state.instance_space.names,
     "instance",
   )

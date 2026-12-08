@@ -13,14 +13,11 @@ fn ComponentScope::validate_imported_func(
         .func_sig_of_typeidx(tyidx)
         .unwrap_or_else(() => self.func_sig(ft))
       let (def_types, def_rids, def_named, def_res_names) = match
-        self.slot_scope.slots.get(tyidx) {
-        Some(slot) if slot.defining_scope.id != self.slot_scope.id =>
-          (
-            slot.defining_scope.slots.map(s => s.td),
-            slot.defining_scope.slots.map(s => s.resource_id),
-            Map([]),
-            Map([]),
-          )
+        self.get_local_slot(tyidx) {
+        Some(slot) if slot.defining_scope_id != self.slot_scope_id => {
+          let (dts, drs) = self.defining_types_and_rids(slot)
+          (dts, drs, Map([]), Map([]))
+        }
         _ =>
           (
             self.type_table,
@@ -57,13 +54,14 @@ fn ComponentScope::extract_instance_decls_at(
   tyidx : Int32,
   decls : Array[@component.InstanceDecl],
 ) -> ExtractedInstanceDecls {
-  let outer_frames = self.slot_frames_for_typeidx(tyidx)
+  let outer_frame_ids = self.slot_frame_ids_for_typeidx(tyidx)
   extract_instancetype_decls(
     decls,
-    outer_frames,
+    outer_frame_ids,
+    self.slot_arena,
     () => self.alloc_resource_id(),
-    () => self.alloc_scope_id(),
-    SlotSigResolver::new(),
+    () => self.alloc_value_eq_id(),
+    SlotSigResolver::new(self.slot_arena),
     self.type_table,
     self.type_outers,
   )
@@ -102,26 +100,32 @@ fn ComponentScope::validate_imported_instance(
       raise SectionParseError(10, "instance not valid to be used as import")
     }
   }
-  self.instances.push({
+  let entry : InstanceIndexEntry = {
     ..InstanceIndexEntry::unknown(),
     signature: instance_signature,
     exported_types: extracted.exported_types,
     type_signatures: extracted.type_sigs,
     function_signatures: extracted.func_sigs,
     value_signatures: extracted.value_sigs,
+    value_eq_ids: extracted.value_eq_ids,
     nested_type_signatures: extracted.nested_type_sigs,
     nested_function_signatures: extracted.nested_func_sigs,
     nested_instances: extracted.nested_instances,
     in_interface: true,
-  })
+  }
+  if name_opt is Some(name) {
+    self.sig.import_instances.set(name, entry)
+  }
+  self.instances.push(entry)
 }
 
 ///|
-fn ComponentScope::validate_imported_component(
+fn ComponentScope::component_entry_of_typeidx(
   self : ComponentScope,
   tyidx : Int32,
-) -> Unit raise ComponentValidationError {
-  let entry = ComponentIndexEntry::unknown(1)
+  size~ : Int32 = 1,
+) -> ComponentIndexEntry raise ComponentValidationError {
+  let entry = ComponentIndexEntry::unknown(size)
   if self.type_table.get(tyidx) is Some(Some(ComponentType(decls))) {
     let (import_sorts, import_instances, export_sorts, export_instances) = componenttype_signature_of_decls(
       decls,
@@ -132,15 +136,21 @@ fn ComponentScope::validate_imported_component(
       decls,
       self.type_table,
       self.resource_ids,
-      outer_frames=self.slot_frames_for_typeidx(tyidx),
+      arena=self.slot_arena,
+      outer_frame_ids=self.slot_frame_ids_for_typeidx(tyidx),
     )
     let core_requirements = componenttype_import_core_modules(decls)
-    self.components.push({
+    {
       ..entry,
       import_sorts: Some(import_sorts),
       import_instance_sigs: Some(import_instances),
+      import_instances: Some(signatures.import_instances),
       import_func_sigs: Some(signatures.import_functions),
       import_value_sigs: Some(signatures.import_values),
+      import_value_eq_groups: Some(signatures.import_value_eq_groups),
+      import_instance_resource_exports: Some(
+        signatures.import_instance_resource_exports,
+      ),
       import_core_modules: Some(core_requirements),
       import_type_bounds: Some(signatures.import_bounds),
       import_type_sigs: Some(signatures.import_types),
@@ -152,10 +162,19 @@ fn ComponentScope::validate_imported_component(
       export_type_sigs: Some(signatures.export_types),
       export_func_sigs: Some(signatures.export_functions),
       export_value_sigs: Some(signatures.export_values),
-    })
+      export_value_eq_groups: Some(signatures.export_value_eq_groups),
+    }
   } else {
-    self.components.push(entry)
+    entry
   }
+}
+
+///|
+fn ComponentScope::validate_imported_component(
+  self : ComponentScope,
+  tyidx : Int32,
+) -> Unit raise ComponentValidationError {
+  self.components.push(self.component_entry_of_typeidx(tyidx))
 }
 
 ///|
@@ -302,8 +321,11 @@ fn ComponentScope::validate_imports(
         }
         self.value_types.push(val_sig)
         self.value_eq_groups.push(eq_id)
-        if name_opt is Some(name) && val_sig is Some(sig) {
-          self.sig.import_value_sigs.set(name, sig)
+        if name_opt is Some(name) {
+          self.sig.import_value_eq_groups.set(name, eq_id)
+          if val_sig is Some(sig) {
+            self.sig.import_value_sigs.set(name, sig)
+          }
         }
       }
     }

@@ -253,4 +253,41 @@ test "component text supports explicit value export type ascriptions" {
     parsed_start_shorthand.start,
     Some({ func_idx: 0, args: [0], results: 0, }),
   )
+
+  // Explicit wrapped sort-index syntax `(eq (value $a))`, `(eq (type $t))`,
+  // `(own (type $r))`, `(alias export (instance $i) ...)` and core module
+  // export ascriptions in both inline descriptors and top-level declarations.
+  let wrapped_refs_wat =
+    #|(component
+    #|  (type (component
+    #|    (import "a" (value $a u32))
+    #|    (export "b" (value (eq (value $a))))))
+    #|  (type (instance
+    #|    (export "sub" (instance $sub (export "v" (value u32))))
+    #|    (alias export (instance $sub) "v" (value $sv))
+    #|    (export "v2" (value (eq (value $sv))))
+    #|    (export "v3" (value (eq (value $sub "v"))))))
+    #|  (type (component
+    #|    (import "r" (type $r (sub resource)))
+    #|    (export "r2" (type (eq (type $r))))
+    #|    (export "f" (func (param "h" (own (type $r)))))))
+    #|  (import "v0" (value $v0 u32))
+    #|  (import "v1" (value $v1 (eq (value $v0))))
+    #|  (export "out0" (value $v0) (value (eq (value $v1))))
+    #|  (export "out1" (value $v1))
+    #|  (core module $m (func (export "f")))
+    #|  (export "m" (core module $m) (core module (export "f" (func)))))
+  let wrapped_bytes = @text.parse_component_wat(wrapped_refs_wat) catch {
+    e => fail("unexpected WAT parse error on wrapped sort indices: \{e}")
+  }
+  let parsed_wrapped = @model.parse_component(wrapped_bytes) catch {
+    e => fail("unexpected binary parse error on wrapped sort indices: \{e}")
+  }
+  assert_eq(parsed_wrapped.imports, [
+    { name: Plain(b"v0"), attributes: [], desc: Value(Type(Prim(U32))), },
+    { name: Plain(b"v1"), attributes: [], desc: Value(Eq(0)), },
+  ])
+  inspect(parsed_wrapped.exports.length(), content="3")
+  assert_eq(parsed_wrapped.exports[0].desc, Some(Value(Eq(1))))
+  assert_eq(parsed_wrapped.exports[2].desc, Some(CoreModuleType(0)))
 }

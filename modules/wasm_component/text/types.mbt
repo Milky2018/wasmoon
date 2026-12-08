@@ -108,7 +108,16 @@ fn parse_type_bound(
   state : ComponentBuildState,
 ) -> @model.TypeBound raise ComponentTextError {
   parse_type_bound_with(bound_expr, expr => {
-    resolve_reference(expr, state.type_space.names, "type")
+    match expr {
+      List([Atom("type"), ..]) => {
+        let sort_ref = parse_component_sort_ref(expr, state)
+        guard sort_ref.sortidx.sort is Type else {
+          raise Unsupported("expected type reference")
+        }
+        sort_ref.sortidx.idx
+      }
+      _ => resolve_reference(expr, state.type_space.names, "type")
+    }
   })
 }
 
@@ -140,7 +149,8 @@ fn parse_valtype(
       return TypeIdx(resolve_type_reference(items[1], state))
     }
     if items is [Atom("own" | "borrow" as head), target] {
-      let index = resolve_type_reference(target, state)
+      let unwrapped = unwrap_sort_index_expr(target, "type")
+      let index = resolve_type_reference(unwrapped, state)
       return TypeIdx(ensure_typedef(state, make_handle_typedef(head, index)))
     }
     if items is [Atom(head), ..] {
@@ -508,7 +518,11 @@ fn parse_type_field(
       }
       make_handle_typedef(
         head,
-        resolve_reference(items[1], state.type_space.names, "type"),
+        resolve_reference(
+          unwrap_sort_index_expr(items[1], "type"),
+          state.type_space.names,
+          "type",
+        ),
       )
     }
     List([Atom("resource"), ..] as items) =>
