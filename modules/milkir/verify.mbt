@@ -27,9 +27,10 @@ pub suberror VerifyError {
 }
 
 ///|
-priv struct InstructionPlacement {
-  block_id : Int32
-  position : Int32
+priv struct InstructionPlacements {
+  // Verified block IDs are nonnegative. An unplaced instruction has block ID -1.
+  block_ids : FixedArray[Int32]
+  positions : FixedArray[Int32]
 }
 
 ///|
@@ -91,10 +92,10 @@ pub fn Function::verify(self : Function) -> Unit raise VerifyError {
     let (param, ty) = item
     verify_value_definition(self, param, ty, FunctionParameter(param_index))
   }
-  let placements : Array[InstructionPlacement?] = Array::make(
-    self.instructions.length(),
-    None,
-  )
+  let placements : InstructionPlacements = {
+    block_ids: FixedArray::make(self.instructions.length(), -1),
+    positions: FixedArray::make(self.instructions.length(), 0),
+  }
   for block in self.blocks {
     for param_index, item in block.params {
       let (param, ty) = item
@@ -127,10 +128,11 @@ pub fn Function::verify(self : Function) -> Unit raise VerifyError {
       if !self.owns_inst(inst) {
         raise ForeignInstruction(inst_id=inst.id)
       }
-      if placements[inst.id] is Some(_) {
+      if placements.block_ids[inst.id] >= 0 {
         raise DuplicateInstructionId(inst_id=inst.id)
       }
-      placements[inst.id] = Some({ block_id: block.id, position: inst_index, })
+      placements.block_ids[inst.id] = block.id
+      placements.positions[inst.id] = inst_index
       for result_index, result in inst.results {
         verify_value_definition(
           self,
@@ -167,9 +169,12 @@ pub fn Function::verify(self : Function) -> Unit raise VerifyError {
   }
   for inst_id in 0..<self.instructions.length() {
     let deleted = self.owner.val.instruction_is_deleted(inst_id)
-    match placements[inst_id] {
-      Some(_) => if deleted { raise InstructionPlacementMismatch(inst_id~) }
-      None => if !deleted { raise UnplacedInstruction(inst_id~) }
+    if placements.block_ids[inst_id] >= 0 {
+      if deleted {
+        raise InstructionPlacementMismatch(inst_id~)
+      }
+    } else if !deleted {
+      raise UnplacedInstruction(inst_id~)
     }
   }
 }
@@ -293,8 +298,8 @@ fn verify_value_definition(
     )
   }
   match data.definition {
-    None => raise UndefinedValue(value_id=value.id)
-    Some(actual) =>
+    Undefined => raise UndefinedValue(value_id=value.id)
+    actual =>
       if actual != expected {
         raise DuplicateValueDefinition(value_id=value.id)
       }
@@ -305,7 +310,7 @@ fn verify_value_definition(
 fn verify_defined(
   value : Value,
   func : Function,
-  placements : Array[InstructionPlacement?],
+  placements : InstructionPlacements,
   use_block : Int32,
   use_position : Int32,
   dominance : Dominance,
@@ -316,43 +321,31 @@ fn verify_defined(
   }
   let data = func.values[value.id]
   match data.definition {
-    None => raise UndefinedValue(value_id=value.id)
-    Some(definition) => {
-      if value.ty != data.ty {
-        raise TypeMismatch(
-          message="value \{value.id} has type \{value.ty}, but its definition has type \{data.ty}",
-        )
+    Undefined => raise UndefinedValue(value_id=value.id)
+    _ if value.ty != data.ty =>
+      raise TypeMismatch(
+        message="value \{value.id} has type \{value.ty}, but its definition has type \{data.ty}",
+      )
+    FunctionParameter(_) => ()
+    BlockParameter(defining_block, _) =>
+      if defining_block != use_block &&
+        !dominance.dominates(defining_block, use_block) {
+        raise NonDominatingUse(value_id=value.id, defining_block~, use_block~)
       }
-      match definition {
-        FunctionParameter(_) => ()
-        BlockParameter(defining_block, _) =>
-          if defining_block != use_block &&
-            !dominance.dominates(defining_block, use_block) {
-            raise NonDominatingUse(
-              value_id=value.id,
-              defining_block~,
-              use_block~,
-            )
-          }
-        InstructionResult(inst_id, _) => {
-          if inst_id < 0 || inst_id >= placements.length() {
-            raise UndefinedValue(value_id=value.id)
-          }
-          guard placements[inst_id] is Some(placement) else {
-            raise UndefinedValue(value_id=value.id)
-          }
-          if placement.block_id == use_block {
-            if placement.position >= use_position {
-              raise UseBeforeDefinition(value_id=value.id)
-            }
-          } else if !dominance.dominates(placement.block_id, use_block) {
-            raise NonDominatingUse(
-              value_id=value.id,
-              defining_block=placement.block_id,
-              use_block~,
-            )
-          }
+    InstructionResult(inst_id, _) => {
+      if inst_id < 0 || inst_id >= placements.block_ids.length() {
+        raise UndefinedValue(value_id=value.id)
+      }
+      let defining_block = placements.block_ids[inst_id]
+      if defining_block < 0 {
+        raise UndefinedValue(value_id=value.id)
+      }
+      if defining_block == use_block {
+        if placements.positions[inst_id] >= use_position {
+          raise UseBeforeDefinition(value_id=value.id)
         }
+      } else if !dominance.dominates(defining_block, use_block) {
+        raise NonDominatingUse(value_id=value.id, defining_block~, use_block~)
       }
     }
   }
@@ -414,7 +407,7 @@ fn verify_block_args(
   args : Array[Value],
   blocks : Array[Block?],
   func : Function,
-  placements : Array[InstructionPlacement?],
+  placements : InstructionPlacements,
   edge : String,
   use_block : Int32,
   use_position : Int32,
@@ -450,7 +443,7 @@ fn verify_i32(value : Value, context : String) -> Unit raise VerifyError {
 fn verify_inst(
   func : Function,
   inst : Inst,
-  placements : Array[InstructionPlacement?],
+  placements : InstructionPlacements,
   use_block : Int32,
   use_position : Int32,
   dominance : Dominance,
@@ -507,7 +500,7 @@ fn extension_inst_view(inst : Inst) -> ExtensionInstView {
 fn verify_terminator(
   term : Terminator,
   func : Function,
-  placements : Array[InstructionPlacement?],
+  placements : InstructionPlacements,
   blocks : Array[Block?],
   result_types : Array[Type],
   use_block : Int32,
