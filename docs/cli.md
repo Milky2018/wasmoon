@@ -105,13 +105,7 @@ used by external HTTP service tests. The listening address is reported on stderr
 ```
 
 The component test harness also enables JIT execution by default. Pass
-`--no-jit` to run the same script through the interpreter. The pinned upstream
-suites expose the same switch:
-
-```bash
-moonx scripts/run_component_wast.mbtx --suite stable-0.2
-moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
-```
+`--no-jit` to run the same script through the interpreter.
 
 ### Explore Compilation
 

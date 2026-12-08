@@ -103,7 +103,7 @@ fn CoreTypeReader::read_module_type(
               if depth > max_outer_depth {
                 raise SectionParseError(3, "outer alias depth out of bounds")
               }
-              // wasm-tools expects out-of-bounds outer indices to be rejected
+              // Reject out-of-bounds outer indices
               // even when we don't fully resolve the aliased core type.
               if sort == 0x10 {
                 let bound = if depth <= 1 {
@@ -460,8 +460,7 @@ fn validate_extern_name_string(
     return
   }
   // Component type section names are decoded as UTF-8 strings by the parser.
-  // For now we only validate ASCII-compatible names to match the wasm-tools
-  // component-spec suite.
+  // Only ASCII-compatible names are checked here.
   let bytes : Array[Byte] = []
   for c in name {
     let cp = c.to_int()
@@ -1194,8 +1193,7 @@ fn instancetype_sig_of_global_idx(
   if tyidx < 0 || tyidx >= type_table.length() {
     return InstanceSig()
   }
-  // Avoid infinite recursion on recursive instance types; wasm-tools accepts
-  // such encodings, so we conservatively stop descending.
+  // Stop descending when revisiting a recursive instance type.
   if visiting_global.get(tyidx) is Some(_) {
     return InstanceSig()
   }

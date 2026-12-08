@@ -256,7 +256,7 @@ fn build_command() -> @argparse.Command {
           ),
           FlagArg(
             "no-wit-names",
-            about="Disable wasm-tools/WIT name validation (kebab-case/package-name checks)",
+            about="Disable WIT name validation (kebab-case/package-name checks)",
           ),
         ],
         groups=[

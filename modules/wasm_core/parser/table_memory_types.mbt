@@ -87,7 +87,7 @@ fn Parser::read_memory_type(
   // Bit 1: shared (0x02) - only valid with has max
   // Bit 2: memory64 (0x04)
   // Bit 3: custom-page-sizes (0x08)
-  // Valid combinations (wasm-tools/wasmparser):
+  // Valid combinations:
   // - memory32: 0x00, 0x01, 0x03 and +0x08 variants
   // - memory64: 0x04, 0x05, 0x07 and +0x08 variants
   let flags = self.read_byte()

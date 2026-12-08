@@ -91,7 +91,7 @@ pub impl Show for ComponentValidationError with fn output(self, logger) {
 ///
 /// This validator currently mixes:
 /// - generic component-model structural validation, and
-/// - wasm-tools' WIT-encoding-specific name rules (kebab-case / package names).
+/// - WIT-encoding-specific name rules (kebab-case / package names).
 ///
 /// Some upstream suites (e.g. wasmtime) use non-kebab import names like "I1".
 /// Keep this configurable so we can validate both suites.

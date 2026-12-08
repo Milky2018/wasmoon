@@ -652,7 +652,7 @@ fn write_wit_out_dir(
     }
   }
 
-  // wasm-tools writes deps first, then root. We'll do the same.
+  // Write dependencies before the root package.
   let used : Map[String, Bool] = Map([])
   for dep in res.deps {
     let stem = unique_pkg_stem(used, dep)

@@ -34,7 +34,7 @@ retains separate evidence artifacts.
 For the Clang configuration, use the commands below. After an MSVC build, skip
 the `MOON_CC` assignment and use the same install and test commands.
 
-Use PowerShell in the x64 developer environment, with `moon`, `clang`, and `wasm-tools` 1.254.0 on `PATH`:
+Use PowerShell in the x64 developer environment, with `moon` and `clang` on `PATH`:
 
 ```powershell
 $env:MOON_CC = "clang"
@@ -49,13 +49,13 @@ moon test --target native --no-parallelize --jobs 2 --strip
 ```
 
 The `Check and Test` workflow runs the Windows build, native descriptor probes,
-actual readiness guests, both core engines, all three component suites in both
-engines, native package tests, the complete misc suite, and WASIp1 tests.
+readiness guests, Core WAST on both engines, native package tests, the Core
+misc suite, and WASIp1 tests.
 `windows_only=true` selects the Windows diagnostic job. A final acceptance run
 must also pass Linux AMD64 and macOS ARM64. Evidence is uploaded even when a
 Windows test step fails. The Windows native test step has a 30-minute deadline.
 
-The pinned upstream corpora and component corrections use Git `-text`
+The pinned upstream corpora use Git `-text`
 attributes. Their exact bytes must survive `core.autocrlf`; do not change
 snapshot hashes to accommodate checkout conversion.
 
