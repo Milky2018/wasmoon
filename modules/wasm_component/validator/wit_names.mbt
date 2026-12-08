@@ -491,3 +491,47 @@ fn validate_bracketed_func_name(
     Static => ()
   }
 }
+
+///|
+fn validate_bracketed_func_sig(
+  section : Int32,
+  name : String,
+  sig : FuncSigShape,
+  scope : ComponentScope,
+  known_resources : Map[String, Int32],
+) -> Unit raise ComponentValidationError {
+  guard parse_bracket_resource_name(name) is Some(info) else { return }
+  guard known_resources.get(info.resource) is Some(expected_tyidx) else {
+    raise SectionParseError(
+      section, "resource used in function does not have a name in this context",
+    )
+  }
+  let expected_sig = scope.type_sig(expected_tyidx, use_known=true)
+  match info.kind {
+    Constructor => {
+      guard sig.result is Some(r) else {
+        raise SectionParseError(section, "constructor must return a value")
+      }
+      let ok = match r {
+        Own(rid) => TypeSig::Resource(rid) == expected_sig
+        Result(Some(Own(rid)), _) => TypeSig::Resource(rid) == expected_sig
+        _ => false
+      }
+      if !ok {
+        raise SectionParseError(section, "constructor does not match resource")
+      }
+    }
+    Method => {
+      if sig.params.is_empty() || sig.params[0].name != "self" {
+        raise SectionParseError(section, "method must take `self`")
+      }
+      guard sig.params[0].ty is Borrow(rid) else {
+        raise SectionParseError(section, "method must take `borrow`")
+      }
+      if TypeSig::Resource(rid) != expected_sig {
+        raise SectionParseError(section, "method does not match resource")
+      }
+    }
+    Static => ()
+  }
+}

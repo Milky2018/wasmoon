@@ -373,6 +373,21 @@ fn ComponentScope::slot_frame_ids_for_typeidx(
 }
 
 ///|
+fn ComponentScope::named_type_sigs(
+  self : ComponentScope,
+  named_map : Map[Int32, Int32],
+) -> Array[TypeSig] {
+  let named_sigs : Array[TypeSig] = []
+  for (k, _) in named_map.iter() {
+    let sig = self.type_sig(k, use_known=true)
+    if sig != Other && !typesig_contains(sig, named_sigs) {
+      named_sigs.push(sig)
+    }
+  }
+  named_sigs
+}
+
+///|
 fn ComponentScope::alloc_resource_id(self : ComponentScope) -> Int32 {
   let rid = self.next_resource_id.val
   self.next_resource_id.val += 1
@@ -409,6 +424,7 @@ fn ComponentScope::push_type_slot(
     defining_scope_id: self.types.slot_scope_id,
     defining_idx: idx,
     outer_frame_ids_for_children: self.slot_frame_ids(),
+    rid_subst: Map([]),
   })
   idx
 }
@@ -565,6 +581,9 @@ fn ComponentScope::find_type_idx_by_sig(
   self : ComponentScope,
   target : TypeSig,
 ) -> Int32? {
+  if target is Other {
+    return None
+  }
   for i in 0..<self.types.table.length() {
     if self.type_sig(i, use_known=true) == target {
       return Some(i)
@@ -581,8 +600,8 @@ fn ComponentScope::extract_instance_type_at(
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   match self.types.table.get(tyidx).bind(v => v) {
-    Some(InstanceType(decls)) =>
-      extract_instancetype_entry(
+    Some(InstanceType(decls)) => {
+      let entry = extract_instancetype_entry(
         decls,
         self.slot_frame_ids_for_typeidx(tyidx),
         self.types.slot_arena,
@@ -592,6 +611,15 @@ fn ComponentScope::extract_instance_type_at(
         in_interface~,
         size~,
       )
+      match self.get_local_slot(tyidx) {
+        Some(slot) if !slot.rid_subst.is_empty() =>
+          {
+            ..entry,
+            exports: extern_map_subst_resources(entry.exports, slot.rid_subst),
+          }
+        _ => entry
+      }
+    }
     Some(InstanceTypeEmpty) => InstanceIndexEntry::empty(in_interface~, size~)
     _ => InstanceIndexEntry::unknown()
   }
@@ -604,8 +632,8 @@ fn ComponentScope::component_entry_of_typeidx(
   size~ : Int32 = 1,
 ) -> ComponentIndexEntry raise ComponentValidationError {
   match self.types.table.get(tyidx).bind(v => v) {
-    Some(ComponentType(decls)) =>
-      extract_componenttype_entry(
+    Some(ComponentType(decls)) => {
+      let entry = extract_componenttype_entry(
         decls,
         self.slot_frame_ids_for_typeidx(tyidx),
         self.types.slot_arena,
@@ -615,6 +643,12 @@ fn ComponentScope::component_entry_of_typeidx(
         size~,
         strict_core=true,
       )
+      match self.get_local_slot(tyidx) {
+        Some(slot) if !slot.rid_subst.is_empty() =>
+          component_entry_subst_resources(entry, slot.rid_subst)
+        _ => entry
+      }
+    }
     _ => ComponentIndexEntry::unknown(size)
   }
 }

@@ -62,6 +62,7 @@ fn DeclSigExtractor::push_placeholder_slot(
     defining_scope_id: self.local_scope_id,
     defining_idx: slots.length(),
     outer_frame_ids_for_children: self.child_outer_frame_ids,
+    rid_subst: Map([]),
   }
   slots.push(slot)
   slot
@@ -152,6 +153,7 @@ fn DeclSigExtractor::on_type_def(
     defining_scope_id: self.local_scope_id,
     defining_idx: slots.length(),
     outer_frame_ids_for_children: self.child_outer_frame_ids,
+    rid_subst: Map([]),
   })
 }
 
@@ -237,6 +239,7 @@ fn DeclSigExtractor::eval_externdesc(
         defining_scope_id: self.local_scope_id,
         defining_idx: slots.length(),
         outer_frame_ids_for_children: self.child_outer_frame_ids,
+        rid_subst: Map([]),
       }
       slots.push(slot)
       Type(
@@ -302,7 +305,14 @@ fn DeclSigExtractor::eval_externdesc(
               self.visiting_slots,
             )
             ignore(self.visiting_slots.remove(key))
-            sub
+            if slot.rid_subst.is_empty() {
+              sub
+            } else {
+              {
+                ..sub,
+                exports: extern_map_subst_resources(sub.exports, slot.rid_subst),
+              }
+            }
           }
         }
         Some(slot) if slot.td is Some(InstanceTypeEmpty) =>
@@ -332,7 +342,7 @@ fn DeclSigExtractor::eval_externdesc(
             catch {
               _ => ComponentIndexEntry::unknown(1)
             } noraise {
-              v => v
+              v => component_entry_subst_resources(v, slot.rid_subst)
             }
             ignore(self.visiting_slots.remove(key))
             sub

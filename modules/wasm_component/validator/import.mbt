@@ -12,27 +12,45 @@ fn ComponentScope::validate_imported_func(
       let sig = self
         .func_sig_of_typeidx(tyidx)
         .unwrap_or_else(() => self.func_sig(ft))
-      let (def_types, def_rids, def_named, def_res_names) = match
-        self.get_local_slot(tyidx) {
-        Some(slot) if slot.defining_scope_id != self.types.slot_scope_id => {
-          let (dts, drs) = self.defining_types_and_rids(slot)
-          (dts, drs, Map([]), Map([]))
+      let is_foreign_slot = match self.get_local_slot(tyidx) {
+        Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+        None => false
+      }
+      if is_foreign_slot {
+        if name_opt is Some(name) {
+          validate_bracketed_func_sig(
+            10,
+            name,
+            sig,
+            self,
+            self.iface.import_resources,
+          )
         }
-        _ =>
-          (
+        if !funcsig_valid_in_interface(
+            sig,
+            self.named_type_sigs(self.iface.import_named_types),
+          ) {
+          raise SectionParseError(10, "func not valid to be used as import")
+        }
+      } else {
+        if name_opt is Some(name) {
+          validate_bracketed_func_name(
+            10,
+            name,
+            ft,
+            self.types.table,
+            self.types.resource_ids,
+            self.iface.import_resources,
+          )
+        }
+        if !functype_valid_in_interface(
+            ft,
             self.types.table,
             self.types.resource_ids,
             self.iface.import_named_types,
-            self.iface.import_resources,
-          )
-      }
-      if name_opt is Some(name) {
-        validate_bracketed_func_name(
-          10, name, ft, def_types, def_rids, def_res_names,
-        )
-      }
-      if !functype_valid_in_interface(ft, def_types, def_rids, def_named) {
-        raise SectionParseError(10, "func not valid to be used as import")
+          ) {
+          raise SectionParseError(10, "func not valid to be used as import")
+        }
       }
       self.items.func_types.push(Some(ft))
       self.items.func_sig_shapes.push(Some(sig))

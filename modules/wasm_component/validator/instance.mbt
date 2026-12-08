@@ -95,7 +95,11 @@ fn ComponentScope::subst_extern_map_for_instantiation(
               None => Opaque
             }
         }
-        let slot = if sig0 is Other { slot0 } else { None }
+        let slot = if sig0 is Other {
+          slot0.map(s => slot_subst_resources(s, rid_subst))
+        } else {
+          None
+        }
         Type(
           sig=substituted,
           is_sub_resource=false,

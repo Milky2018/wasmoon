@@ -438,6 +438,40 @@ fn copy_rid_subst(src : Map[Int32, Int32]) -> Map[Int32, Int32] {
 }
 
 ///|
+fn compose_rid_subst(
+  first : Map[Int32, Int32],
+  second : Map[Int32, Int32],
+) -> Map[Int32, Int32] {
+  if second.is_empty() {
+    return first
+  }
+  if first.is_empty() {
+    return copy_rid_subst(second)
+  }
+  let out = copy_rid_subst(second)
+  for (k, v) in first.iter() {
+    out.set(k, second.get(v).unwrap_or(v))
+  }
+  out
+}
+
+///|
+fn slot_subst_resources(
+  slot : ResolvedTypeSlot,
+  subst : Map[Int32, Int32],
+) -> ResolvedTypeSlot {
+  if subst.is_empty() {
+    return slot
+  }
+  {
+    ..slot,
+    resource_id: slot.resource_id.map(rid => subst.get(rid).unwrap_or(rid)),
+    known_sig: slot.known_sig.map(sig => type_sig_subst_resources(sig, subst)),
+    rid_subst: compose_rid_subst(slot.rid_subst, subst),
+  }
+}
+
+///|
 fn extern_sig_subst_resources(
   ext : ExternSig,
   subst : Map[Int32, Int32],
@@ -451,7 +485,7 @@ fn extern_sig_subst_resources(
         sig=type_sig_subst_resources(sig, subst),
         is_sub_resource~,
         exported_info~,
-        slot~,
+        slot=slot.map(s => slot_subst_resources(s, subst)),
       )
     Func(sig_opt) => Func(sig_opt.map(s => funcsig_subst_resources(s, subst)))
     Value(sig~, eq_id~) =>

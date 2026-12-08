@@ -67,6 +67,9 @@ fn typeidx_of_typesig(
   type_table : Array[@component.TypeDef?],
   resource_ids : Array[Int32?],
 ) -> Int32? {
+  if sig is Other {
+    return None
+  }
   for i in 0..<type_table.length() {
     if type_sig_of_typeidx(i, type_table, resource_ids) == sig {
       return Some(i)
@@ -82,6 +85,9 @@ fn typeidx_of_typesig_prefer_named(
   resource_ids : Array[Int32?],
   preferred_named_types : Map[Int32, Int32]?,
 ) -> Int32? {
+  if sig is Other {
+    return None
+  }
   if preferred_named_types is Some(named_types) {
     for (idx, _) in named_types.iter() {
       if idx >= 0 &&
@@ -442,6 +448,7 @@ priv struct ResolvedTypeSlot {
   defining_scope_id : Int32
   defining_idx : Int32
   outer_frame_ids_for_children : Array[Int32]
+  rid_subst : Map[Int32, Int32]
 }
 
 ///|
@@ -462,17 +469,18 @@ fn SlotSigResolver::resolve_slot(
   slot : ResolvedTypeSlot,
 ) -> TypeSig {
   if slot.known_sig is Some(sig) {
-    return sig
+    return type_sig_subst_resources(sig, slot.rid_subst)
   }
   let key = (slot.defining_scope_id, slot.defining_idx)
-  if self.memo.get(key) is Some(sig) {
+  let use_memo = slot.rid_subst.is_empty()
+  if use_memo && self.memo.get(key) is Some(sig) {
     return sig
   }
   if self.visiting.get(key) is Some(true) {
     return Other
   }
   self.visiting.set(key, true)
-  let sig : TypeSig = match slot.td {
+  let raw_sig : TypeSig = match slot.td {
     Some(ResourceType(_, _, _, _)) => Resource(slot.resource_id.unwrap_or(-1))
     Some(td) =>
       resolve_typedef_with(td, v => {
@@ -481,8 +489,12 @@ fn SlotSigResolver::resolve_slot(
     None => Other
   }
   ignore(self.visiting.remove(key))
-  self.memo.set(key, sig)
-  sig
+  if use_memo {
+    self.memo.set(key, raw_sig)
+    raw_sig
+  } else {
+    type_sig_subst_resources(raw_sig, slot.rid_subst)
+  }
 }
 
 ///|
@@ -507,11 +519,10 @@ fn SlotSigResolver::resolve_func_slot(
   slot : ResolvedTypeSlot,
 ) -> FuncSigShape? {
   guard slot.td is Some(FuncType(ft)) else { return None }
-  Some(
-    resolve_functype_with(ft, v => {
-      self.resolve_valtype(v, slot.defining_scope_id)
-    }),
-  )
+  let raw = resolve_functype_with(ft, v => {
+    self.resolve_valtype(v, slot.defining_scope_id)
+  })
+  Some(funcsig_subst_resources(raw, slot.rid_subst))
 }
 
 ///|

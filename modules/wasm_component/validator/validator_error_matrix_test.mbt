@@ -1688,4 +1688,139 @@ test "validator checks imported-instance resource correspondences, nested compon
       #|    (export "b" (type $b) (type (eq $a)))))
     ),
   )
+
+  // Exported `FuncType`, `InstanceType`, and `ComponentType` slots from
+  // instantiated components must not collide with unrelated local `Other`
+  // types and must apply the instantiation's resource substitutions.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $decoy (func))
+      #|    (component $maker
+      #|      (type $wanted (func (param "x" u32)))
+      #|      (export "ft" (type $wanted)))
+      #|    (instance $made (instantiate $maker))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "f" (func $f (type $ft)))
+      #|    (export "f" (func $f) (func (param "x" u32)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (type $decoy (func))
+        #|    (component $maker
+        #|      (type $wanted (func (param "x" u32)))
+        #|      (export "ft" (type $wanted)))
+        #|    (instance $made (instantiate $maker))
+        #|    (alias export $made "ft" (type $ft))
+        #|    (import "f" (func $f (type $ft)))
+        #|    (export "f" (func $f) (func))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (component $maker
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $it (instance
+      #|        (alias outer 1 $r (type $captured))
+      #|        (export "r" (type (eq $captured)))))
+      #|      (export "it" (type $it)))
+      #|    (instance $made (instantiate $maker (with "r" (type $r))))
+      #|    (alias export $made "it" (type $it))
+      #|    (instance $actual (export "r" (type $r)))
+      #|    (export "out" (instance $actual) (instance (type $it)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (import "r1" (type $r1 (sub resource)))
+        #|    (import "r2" (type $r2 (sub resource)))
+        #|    (component $maker
+        #|      (import "r" (type $r (sub resource)))
+        #|      (type $it (instance
+        #|        (alias outer 1 $r (type $captured))
+        #|        (export "r" (type (eq $captured)))))
+        #|      (export "it" (type $it)))
+        #|    (instance $made (instantiate $maker (with "r" (type $r1))))
+        #|    (alias export $made "it" (type $it))
+        #|    (instance $actual (export "r" (type $r2)))
+        #|    (export "out" (instance $actual) (instance (type $it)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (type $decoy (func))
+      #|    (component $maker
+      #|      (import "r" (type $mr (sub resource)))
+      #|      (type $wanted (func (param "x" (own $mr))))
+      #|      (export "ft" (type $wanted)))
+      #|    (instance $made (instantiate $maker (with "r" (type $r))))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "f" (func $f (type $ft)))
+      #|    (export "f" (func $f) (func (param "x" (own $r))))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (type $local_r (resource (rep i32)))
+        #|    (component $maker
+        #|      (import "r" (type $mr (sub resource)))
+        #|      (type $wanted (func (param "x" (own $mr))))
+        #|      (export "ft" (type $wanted)))
+        #|    (instance $made (instantiate $maker (with "r" (type $local_r))))
+        #|    (alias export $made "ft" (type $ft))
+        #|    (import "f" (func $f (type $ft)))))
+      ),
+    ),
+    content="SectionParseError(10, \"func not valid to be used as import\")",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (component $inner_maker
+      #|      (import "ir" (type $ir (sub resource)))
+      #|      (type $it (instance
+      #|        (alias outer 1 $ir (type $c))
+      #|        (export "r" (type (eq $c)))))
+      #|      (export "it" (type $it)))
+      #|    (component $outer_maker
+      #|      (alias outer 1 $inner_maker (component $im))
+      #|      (import "or" (type $or (sub resource)))
+      #|      (instance $m1 (instantiate $im (with "ir" (type $or))))
+      #|      (alias export $m1 "it" (type $it1))
+      #|      (export "it" (type $it1)))
+      #|    (instance $m2 (instantiate $outer_maker (with "or" (type $r))))
+      #|    (alias export $m2 "it" (type $it2))
+      #|    (instance $actual (export "r" (type $r)))
+      #|    (export "out" (instance $actual) (instance (type $it2)))))
+    ),
+  )
 }

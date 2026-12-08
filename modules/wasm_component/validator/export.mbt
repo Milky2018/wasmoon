@@ -127,13 +127,7 @@ fn ComponentScope::validate_exported_instance_interface(
     self.iface.named_types.set(t, 1)
   }
 
-  let named_sigs : Array[TypeSig] = []
-  for (k, _) in inst_named.iter() {
-    let sig = self.type_sig(k, use_known=true)
-    if sig != Other && !typesig_contains(sig, named_sigs) {
-      named_sigs.push(sig)
-    }
-  }
+  let named_sigs = self.named_type_sigs(inst_named)
   for (_, ext) in entry.exports.iter() {
     if ext is Type(sig~, ..) &&
       sig != Other &&
@@ -195,36 +189,53 @@ fn ComponentScope::validate_exported_func_interface(
     return
   }
   guard self.exported_func_type(e) is Some(ft) else { return }
-  let (def_types, def_rids, def_named, def_res_names) = match e.desc {
+  let foreign_sig = match e.desc {
     Some(FuncType(tyidx)) =>
       match self.get_local_slot(tyidx) {
-        Some(slot) if slot.defining_scope_id != self.types.slot_scope_id => {
-          let (dts, drs) = self.defining_types_and_rids(slot)
-          (dts, drs, Map([]), Map([]))
-        }
-        _ =>
-          (
-            self.types.table,
-            self.types.resource_ids,
-            self.iface.named_types,
-            self.iface.export_resources,
-          )
+        Some(slot) if slot.defining_scope_id != self.types.slot_scope_id =>
+          self.exported_func_sig(e)
+        _ => None
       }
-    _ =>
-      (
-        self.types.table,
-        self.types.resource_ids,
-        self.iface.named_types,
-        self.iface.export_resources,
-      )
+    _ => None
   }
-  if name_opt is Some(name) {
-    validate_bracketed_func_name(
-      11, name, ft, def_types, def_rids, def_res_names,
-    )
-  }
-  if !functype_valid_in_interface(ft, def_types, def_rids, def_named) {
-    raise SectionParseError(11, "func not valid to be used as export")
+  match foreign_sig {
+    Some(sig) => {
+      if name_opt is Some(name) {
+        validate_bracketed_func_sig(
+          11,
+          name,
+          sig,
+          self,
+          self.iface.export_resources,
+        )
+      }
+      if !funcsig_valid_in_interface(
+          sig,
+          self.named_type_sigs(self.iface.named_types),
+        ) {
+        raise SectionParseError(11, "func not valid to be used as export")
+      }
+    }
+    None => {
+      if name_opt is Some(name) {
+        validate_bracketed_func_name(
+          11,
+          name,
+          ft,
+          self.types.table,
+          self.types.resource_ids,
+          self.iface.export_resources,
+        )
+      }
+      if !functype_valid_in_interface(
+          ft,
+          self.types.table,
+          self.types.resource_ids,
+          self.iface.named_types,
+        ) {
+        raise SectionParseError(11, "func not valid to be used as export")
+      }
+    }
   }
 }
 
