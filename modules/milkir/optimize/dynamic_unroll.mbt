@@ -41,7 +41,13 @@ pub fn unroll_dynamic_memory_loop(function : @milkir.Function) -> OptResult {
       for id in function.block_instruction_ids(block) {
         let opcode = function.instruction_by_id(id).unwrap().opcode
         size += 1
-        if opcode is Memory(Load(_) | LoadNarrow(_, _, _)) {
+        if opcode
+          is Memory(
+            Load(_)
+            | LoadNarrow(_, _, _)
+            | LoadAt(_, _)
+            | LoadNarrowAt(_, _, _, _),
+          ) {
           loads += 1
         }
         if opcode is Ext(_, _) {

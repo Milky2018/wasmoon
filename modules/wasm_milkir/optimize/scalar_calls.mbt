@@ -19,7 +19,12 @@ fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
       Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) => 12
       Scalar(_) => 1
       Vector(_) => 4
-      Memory(Load(_) | LoadNarrow(_, _, _)) => {
+      Memory(
+        Load(_)
+        | LoadNarrow(_, _, _)
+        | LoadAt(_, _)
+        | LoadNarrowAt(_, _, _, _),
+      ) => {
         loads += 1
         3
       }
@@ -84,7 +89,13 @@ fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
   let block = callee.blocks[0]
   block.terminator is Some(Return([result])) &&
   callee.defining_inst(result) is Some(read) &&
-  read.opcode is Memory(Load(_) | LoadNarrow(_, _, _)) &&
+  read.opcode
+  is Memory(
+    Load(_)
+    | LoadNarrow(_, _, _)
+    | LoadAt(_, _)
+    | LoadNarrowAt(_, _, _, _),
+  ) &&
   callee
   .block_instruction_ids(block)
   .all(id => {
@@ -95,7 +106,12 @@ fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
         | Convert(Bitcast | UnsignedExtend),
       )
       | GlobalValue(_)
-      | Memory(Load(_) | LoadNarrow(_, _, _)) => true
+      | Memory(
+        Load(_)
+        | LoadNarrow(_, _, _)
+        | LoadAt(_, _)
+        | LoadNarrowAt(_, _, _, _),
+      ) => true
       _ => false
     }
   })

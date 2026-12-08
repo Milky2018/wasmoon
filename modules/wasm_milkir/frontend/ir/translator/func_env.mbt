@@ -587,7 +587,8 @@ fn FuncEnvironment::record_bounds_check(
 
 ///|
 /// Emit bounds check and return effective address for memory access.
-/// Shared by SIMD and other complex load operations.
+/// Scalar accesses carry their own displacement; other callers need the complete address.
+/// Bounds and overflow checks always include the displacement.
 fn FuncEnvironment::emit_bounds_check(
   self : FuncEnvironment,
   builder : FunctionBuilder,
@@ -597,6 +598,7 @@ fn FuncEnvironment::emit_bounds_check(
   offset : Int64,
   access_size : Int32,
   explicit_check~ : Bool = false,
+  offset_in_access~ : Bool = false,
 ) -> Value {
   if !explicit_check && self.use_guard_pages(memidx) {
     // Guard pages (memory32, memidx=0): rely on SIGSEGV for OOB trapping.
@@ -607,6 +609,9 @@ fn FuncEnvironment::emit_bounds_check(
       self.memory_base_stability(memidx),
     )
     let addr_i64 = builder.uextend(I64, wasm_addr)
+    if offset_in_access {
+      return builder.iadd(memory_base, addr_i64)
+    }
     let offset_val = builder.iconst(I64, offset)
     let addr_plus_offset = builder.iadd(addr_i64, offset_val)
     return builder.iadd(memory_base, addr_plus_offset)
@@ -638,7 +643,9 @@ fn FuncEnvironment::emit_bounds_check(
     builder.uextend(I64, wasm_addr)
   }
 
-  // Calculate addr + offset for effective address
+  if offset_in_access && skip_bounds_check {
+    return builder.iadd(memory_base, addr_i64)
+  }
   let offset_val = builder.iconst(I64, offset)
   let addr_plus_offset = builder.iadd(addr_i64, offset_val)
   if !skip_bounds_check {
@@ -677,8 +684,14 @@ fn FuncEnvironment::emit_bounds_check(
     self.record_bounds_check(builder, memidx, wasm_addr, offset, access_size)
   }
 
-  // Return effective address: memory_base + addr + offset
-  builder.iadd(memory_base, addr_plus_offset)
+  builder.iadd(
+    memory_base,
+    if offset_in_access {
+      addr_i64
+    } else {
+      addr_plus_offset
+    },
+  )
 }
 
 ///|
@@ -741,12 +754,7 @@ fn FuncEnvironment::try_fixed_memory_copy(
 }
 
 ///|
-/// Translate memory load to IR primitives:
-/// 1. Load memory_base and memory_size from vmctx
-/// 2. Bounds check: trap if addr + offset + size > memory_size (shared trap block)
-///    - Skip bounds check for constant addresses within minimum memory size
-/// 3. Calculate effective address: memory_base + addr + offset
-/// 4. LoadPtr
+/// Check the full access range and keep the Wasm byte offset on the load.
 fn FuncEnvironment::translate_memory_load(
   self : FuncEnvironment,
   builder : FunctionBuilder,
@@ -756,25 +764,20 @@ fn FuncEnvironment::translate_memory_load(
   wasm_addr : Value,
   offset : Int64,
 ) -> Value {
-  let effective_addr = self.emit_bounds_check(
+  let base = self.emit_bounds_check(
     builder,
     vmctx,
     memidx,
     wasm_addr,
     offset,
     type_byte_size(ty),
+    offset_in_access=true,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.load_ptr(ty, effective_addr, zero_offset)
+  builder.load_ptr_at(ty, base, offset)
 }
 
 ///|
-/// Translate memory store to IR primitives:
-/// 1. Load memory_base and memory_size from vmctx
-/// 2. Bounds check: trap if addr + offset + size > memory_size (shared trap block)
-///    - Skip bounds check for constant addresses within minimum memory size
-/// 3. Calculate effective address: memory_base + addr + offset
-/// 4. StorePtr
+/// Check the full access range and keep the Wasm byte offset on the store.
 fn FuncEnvironment::translate_memory_store(
   self : FuncEnvironment,
   builder : FunctionBuilder,
@@ -785,16 +788,16 @@ fn FuncEnvironment::translate_memory_store(
   value : Value,
   offset : Int64,
 ) -> Unit {
-  let effective_addr = self.emit_bounds_check(
+  let base = self.emit_bounds_check(
     builder,
     vmctx,
     memidx,
     wasm_addr,
     offset,
     type_byte_size(ty),
+    offset_in_access=true,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.store_ptr(ty, effective_addr, value, zero_offset)
+  builder.store_ptr_at(ty, base, value, offset)
 }
 
 ///|
@@ -810,18 +813,16 @@ fn FuncEnvironment::translate_memory_load_narrow(
   wasm_addr : Value,
   offset : Int64,
 ) -> Value {
-  let effective_addr = self.emit_bounds_check(
+  let base = self.emit_bounds_check(
     builder,
     vmctx,
     memidx,
     wasm_addr,
     offset,
     narrow_bits / 8,
+    offset_in_access=true,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.load_ptr_narrow(
-    result_ty, narrow_bits, signed, effective_addr, zero_offset,
-  )
+  builder.load_ptr_narrow_at(result_ty, narrow_bits, signed, base, offset)
 }
 
 ///|
@@ -836,14 +837,14 @@ fn FuncEnvironment::translate_memory_store_narrow(
   value : Value,
   offset : Int64,
 ) -> Unit {
-  let effective_addr = self.emit_bounds_check(
+  let base = self.emit_bounds_check(
     builder,
     vmctx,
     memidx,
     wasm_addr,
     offset,
     narrow_bits / 8,
+    offset_in_access=true,
   )
-  let zero_offset = builder.iconst(I64, 0L)
-  builder.store_ptr_narrow(narrow_bits, effective_addr, value, zero_offset)
+  builder.store_ptr_narrow_at(narrow_bits, base, value, offset)
 }

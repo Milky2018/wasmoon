@@ -3,7 +3,8 @@ fn remaining_loads(function : @milkir.Function) -> Int32 {
   let mut count = 0
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
-      if function.instruction_by_id(id).unwrap().opcode is Memory(Load(_)) {
+      if function.instruction_by_id(id).unwrap().opcode
+        is Memory(Load(_) | LoadAt(_, _)) {
         count += 1
       }
     }
@@ -165,5 +166,36 @@ test "literal memory offsets retain dominance and conditional write barriers" {
     optimize_with_level(function, O2) |> ignore
     function.verify()
     assert_eq(remaining_loads(function), 2)
+  }
+}
+
+///|
+test "load CSE compares immediate and SSA displacements across stores" {
+  for
+    (mode, expected) in [
+      ("equal", 1),
+      ("different", 2),
+      ("dynamic", 2),
+      ("overlap", 2),
+    ] {
+    let b = @milkir.FunctionBuilder("mixed_offsets")
+    let base = b.add_param(Ptr)
+    let dynamic = b.add_param(I64)
+    b.add_result(I32)
+    b.add_result(I32)
+    let first = b.load_ptr_at(I32, base, 4L)
+    if mode == "overlap" {
+      b.store_ptr_narrow_at(8, base, first, 5L)
+    }
+    let next = match mode {
+      "different" => b.load_ptr_at(I32, base, 8L)
+      "dynamic" => b.load_ptr(I32, base, dynamic)
+      _ => b.load_ptr(I32, base, b.iconst_i64(4L))
+    }
+    b.return_([first, next])
+    let function = b.finalize()
+    optimize_with_level(function, O2) |> ignore
+    function.verify()
+    assert_eq(remaining_loads(function), expected, msg=mode)
   }
 }

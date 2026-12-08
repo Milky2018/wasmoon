@@ -488,7 +488,6 @@ fn lower_memory_instruction(
   let source = instruction_source(instruction)
   let selected_address = fn(
     base : @milkir.Value,
-    offset : @milkir.Value,
   ) -> (Array[@lowering.Value], UInt64, Int32?) raise NativeLowerError {
     match memory_selection(instruction, facts) {
       Some(matched) => {
@@ -515,22 +514,41 @@ fn lower_memory_instruction(
         }
       }
       None =>
-        (
-          [
-            lower_address(
-              builder,
-              values,
-              value_types,
-              facts,
-              base,
-              offset,
-              source,
-              instruction.id,
-            ),
-          ],
-          0UL,
-          None,
-        )
+        match instruction.scalar_memory_offset().unwrap() {
+          Immediate(d) =>
+            (
+              [
+                lower_pointer_value(
+                  builder,
+                  values,
+                  value_types,
+                  facts,
+                  base,
+                  source,
+                  instruction.id,
+                ),
+              ],
+              d.reinterpret_as_uint64(),
+              None,
+            )
+          Operand(offset) =>
+            (
+              [
+                lower_address(
+                  builder,
+                  values,
+                  value_types,
+                  facts,
+                  base,
+                  offset,
+                  source,
+                  instruction.id,
+                ),
+              ],
+              0UL,
+              None,
+            )
+        }
     }
   }
   let results = match memory {
@@ -608,12 +626,9 @@ fn lower_memory_instruction(
         instruction_metadata(instruction, []),
       )
     }
-    Load(result_type) => {
+    Load(result_type) | LoadAt(result_type, _) => {
       let lowered_type = lower_type(result_type)
-      let (address, offset, shift) = selected_address(
-        instruction.args[0],
-        instruction.args[1],
-      )
+      let (address, offset, shift) = selected_address(instruction.args[0])
       let spec = @lowering.LoadSpec(
         access_width_for_type(lowered_type),
         None,
@@ -632,12 +647,9 @@ fn lower_memory_instruction(
         instruction_metadata(instruction, []),
       )
     }
-    Store(value_type) => {
+    Store(value_type) | StoreAt(value_type, _) => {
       let lowered_type = lower_type(value_type)
-      let (address, offset, shift) = selected_address(
-        instruction.args[0],
-        instruction.args[2],
-      )
+      let (address, offset, shift) = selected_address(instruction.args[0])
       address.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )
@@ -658,7 +670,8 @@ fn lower_memory_instruction(
         instruction_metadata(instruction, []),
       )
     }
-    LoadNarrow(result_type, bits, signed) => {
+    LoadNarrow(result_type, bits, signed)
+    | LoadNarrowAt(result_type, bits, signed, _) => {
       let width = match lower_width(bits) {
         Some(width) => width
         None =>
@@ -667,10 +680,7 @@ fn lower_memory_instruction(
           )
       }
       let lowered_type = lower_type(result_type)
-      let (address, offset, shift) = selected_address(
-        instruction.args[0],
-        instruction.args[1],
-      )
+      let (address, offset, shift) = selected_address(instruction.args[0])
       let spec = @lowering.LoadSpec(
         width,
         if signed {
@@ -693,7 +703,7 @@ fn lower_memory_instruction(
         instruction_metadata(instruction, []),
       )
     }
-    StoreNarrow(bits) => {
+    StoreNarrow(bits) | StoreNarrowAt(bits, _) => {
       let width = match lower_width(bits) {
         Some(width) => width
         None =>
@@ -702,10 +712,7 @@ fn lower_memory_instruction(
           )
       }
       let value_type = lower_type(instruction.args[1].ty)
-      let (address, offset, shift) = selected_address(
-        instruction.args[0],
-        instruction.args[2],
-      )
+      let (address, offset, shift) = selected_address(instruction.args[0])
       address.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )

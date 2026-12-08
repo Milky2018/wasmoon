@@ -3,7 +3,7 @@
 ///|
 priv struct PtrAccess {
   base_id : Int32
-  offset : @milkir.Value
+  offset : @milkir.ScalarMemoryOffset
   region : @milkir.AliasRegion
 }
 
@@ -72,9 +72,13 @@ fn PtrAccess::location_key(
 ) -> PtrLocationKey {
   // Constants stay locally materialized. Their literal value, rather than
   // their SSA definition, identifies the address used by a memory operation.
-  let offset = match session.int_constant(self.offset) {
-    Some(value) => MemoryOffset::Constant(value)
-    None => Dynamic(self.offset.id)
+  let offset = match self.offset {
+    Immediate(d) => MemoryOffset::Constant(d)
+    Operand(value) =>
+      match session.int_constant(value) {
+        Some(n) => Constant(n)
+        None => Dynamic(value.id)
+      }
   }
   { base_id: self.base_id, offset, region: self.region, }
 }
@@ -338,7 +342,13 @@ fn instruction_memory_write_scope(
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> MemoryWriteScope {
   let is_store = match inst.opcode {
-    Memory(Store(_) | StoreNarrow(_) | Vector(StoreLane(_, _))) => true
+    Memory(
+      Store(_)
+      | StoreNarrow(_)
+      | StoreAt(_, _)
+      | StoreNarrowAt(_, _)
+      | Vector(StoreLane(_, _)),
+    ) => true
     _ => false
   }
   if is_store && ptr_access_from_inst(inst, ptr_base_infos) is Some(access) {
@@ -483,45 +493,9 @@ fn ptr_access_from_inst(
   inst : @milkir.Inst,
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> PtrAccess? {
-  match inst.opcode {
-    Memory(Load(_)) =>
-      if inst.operands.length() >= 2 {
-        let base = inst.operands[0]
-        let offset = inst.operands[1]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(LoadNarrow(_, _, _)) =>
-      if inst.operands.length() >= 2 {
-        let base = inst.operands[0]
-        let offset = inst.operands[1]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(Store(_)) =>
-      if inst.operands.length() >= 3 {
-        let base = inst.operands[0]
-        let offset = inst.operands[2]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(StoreNarrow(_)) =>
-      if inst.operands.length() >= 3 {
-        let base = inst.operands[0]
-        let offset = inst.operands[2]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    _ => None
-  }
+  guard inst.scalar_memory_offset() is Some(offset) else { return None }
+  let base_id = inst.args[0].id
+  Some({ base_id, offset, region: ptr_base_region(base_id, ptr_base_infos), })
 }
 
 ///|
@@ -842,7 +816,7 @@ fn AcyclicOptimizer::process_inst(
   }
   let mut replaced_by_memory = false
   if within_memory_budget &&
-    inst.opcode is Memory(Load(load_ty)) &&
+    inst.opcode is Memory(Load(load_ty) | LoadAt(load_ty, _)) &&
     ptr_access_from_inst(inst, self.ptr_base_infos) is Some(load_access) {
     let key = memory_key_from_access(
       self.session,
@@ -878,7 +852,7 @@ fn AcyclicOptimizer::process_inst(
     }
   }
   if within_memory_budget &&
-    inst.opcode is Memory(Store(store_ty)) &&
+    inst.opcode is Memory(Store(store_ty) | StoreAt(store_ty, _)) &&
     ptr_access_from_inst(inst, self.ptr_base_infos) is Some(store_access) &&
     inst.operands.length() >= 2 {
     let key = memory_key_from_access(
