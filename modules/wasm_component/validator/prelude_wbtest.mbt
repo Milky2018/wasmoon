@@ -50,20 +50,20 @@ test "core module type validation consumes tag attributes and typed references" 
 
 ///|
 test "a core instance cannot be the sort of an outer alias" {
-  let component = @component.parse_component(
-    Bytes::from_array([
-      0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
-      // One core instance with no exports.
-       0x02, 0x03, 0x01, 0x01, 0x00,
-      // One outer alias claiming to introduce a core instance.
-       0x06, 0x06, 0x01, 0x00, 0x12, 0x02, 0x00, 0x00,
-    ]),
-  )
   let rejected = try {
-    validate_component(component)
+    @component.parse_component(
+      Bytes::from_array([
+        0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00,
+        // One core instance with no exports.
+         0x02, 0x03, 0x01, 0x01, 0x00,
+        // One outer alias claiming to introduce a core instance.
+         0x06, 0x06, 0x01, 0x00, 0x12, 0x02, 0x00, 0x00,
+      ]),
+    )
+    |> ignore
     false
   } catch {
-    UnsupportedCoreSort(0x12) => true
+    InvalidAliasSection => true
     _ => false
   }
   inspect(rejected, content="true")

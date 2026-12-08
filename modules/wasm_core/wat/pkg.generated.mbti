@@ -11,6 +11,12 @@ pub fn format_wat_error(@parser.WatError, String) -> String
 
 pub fn parse(String, implicit_module? : Bool) -> @types.Module raise @parser.WatError
 
+pub fn parse_float32(String) -> Float raise @parser.WatError
+
+pub fn parse_float64(String) -> Double raise @parser.WatError
+
+pub fn parse_integer_bits(String, width~ : Int32, signed~ : Bool) -> Int64 raise @parser.WatError
+
 pub fn parse_string_literal(String) -> Bytes raise @parser.WatError
 
 pub fn parse_wast(String) -> @parser.WastScript raise @parser.WatError

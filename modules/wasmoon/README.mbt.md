@@ -195,6 +195,8 @@ wasmoon component path/to/command.component.wasm --run --no-jit
 wasmoon component --help
 
 # component-test
+wasmoon component-test path/to/component-tests.wast
+wasmoon-tools json-from-wast path/to/component-tests.wast -o path/to/component-tests.json
 wasmoon component-test path/to/component-tests.json
 wasmoon component-test path/to/component-tests.json --no-jit
 wasmoon component-test --help
