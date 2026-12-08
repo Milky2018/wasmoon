@@ -2,7 +2,9 @@
 test "component script releases only unreachable instance Stores" {
   let runtime = ComponentScriptRuntime(false)
   defer runtime.close()
-  let component = load_component("testsuite/fixtures/minimal.component.wasm")
+  let component = @component_types.parse_component(
+    @fs.read_file_to_bytes("testsuite/fixtures/minimal.component.wasm"),
+  )
   let first = runtime.instantiate("first", component).unwrap()
   let first_memory = @runtime.Memory::Memory(1, None)
   first.store.alloc_mem(first_memory) |> ignore

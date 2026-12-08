@@ -268,7 +268,7 @@ fn build_command() -> @argparse.Command {
       ),
       Command(
         "component-test",
-        about="Run component-model test script (JSON)",
+        about="Run a component WAST or JSON test script",
         positionals=[
           PositionArg(
             "file",

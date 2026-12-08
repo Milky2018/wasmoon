@@ -101,10 +101,14 @@ used by external HTTP service tests. The listening address is reported on stderr
 ### Run Component Model Tests
 
 ```bash
+./wasmoon component-test examples/component-model/01-hello-component.wast
+./wasmoon-tools json-from-wast examples/component-model/01-hello-component.wast -o component-tests.json
 ./wasmoon component-test component-tests.json
 ```
 
-The component test harness also enables JIT execution by default. Pass
+The exported JSON contains the component inputs and commands in script order. It can be moved or replayed without the WAST source or companion files. Omit `-o` to write it to stdout.
+
+The component test harness enables JIT execution by default. Pass
 `--no-jit` to run the same script through the interpreter.
 
 ### Explore Compilation

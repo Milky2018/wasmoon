@@ -84,47 +84,33 @@ fn CoreTypeReader::read_module_type(
         func_type_bound += 1
       }
       0x02 => {
-        // Alias declarations inside module types.
-        let sort = r.read_u8()
-        if sort == 0x10 {
-          // Aliasing a core type introduces a new function-type index (we don't
-          // currently resolve its signature here).
-          if capture {
-            func_types.push(None)
-          }
-          func_type_bound += 1
+        guard r.read_u8() == 0x10 else {
+          raise MalformedSection(3, "invalid module outer alias kind")
         }
-        let target_tag = r.read_u8()
-        match target_tag {
-          0x01 => {
-            let depth = r.read_leb_u32()
-            let idx = r.read_leb_u32()
-            if max_outer_depth >= 0 {
-              if depth > max_outer_depth {
-                raise SectionParseError(3, "outer alias depth out of bounds")
-              }
-              // Reject out-of-bounds outer indices
-              // even when we don't fully resolve the aliased core type.
-              if sort == 0x10 {
-                let bound = if depth <= 1 {
-                  current_core_type_bound
-                } else if depth - 2 < outer_core_type_bounds.length() {
-                  outer_core_type_bounds[depth - 2]
-                } else {
-                  raise SectionParseError(3, "outer alias depth out of bounds")
-                }
-                if idx < 0 || idx >= bound {
-                  raise SectionParseError(3, "type index out of bounds")
-                }
-              }
-            }
-          }
-          _ =>
-            raise SectionParseError(
-              3,
-              "unknown module alias target: \{target_tag}",
-            )
+        guard r.read_u8() == 0x01 else {
+          raise MalformedSection(3, "invalid module outer alias target")
         }
+        let depth = r.read_leb_u32()
+        let idx = r.read_leb_u32()
+        if max_outer_depth >= 0 {
+          if depth > max_outer_depth {
+            raise SectionParseError(3, "outer alias depth out of bounds")
+          }
+          let bound = if depth <= 1 {
+            current_core_type_bound
+          } else if depth - 2 < outer_core_type_bounds.length() {
+            outer_core_type_bounds[depth - 2]
+          } else {
+            raise SectionParseError(3, "outer alias depth out of bounds")
+          }
+          if idx < 0 || idx >= bound {
+            raise SectionParseError(3, "type index out of bounds")
+          }
+        }
+        if capture {
+          func_types.push(None)
+        }
+        func_type_bound += 1
       }
       0x03 => {
         let name = r.read_name()
@@ -140,7 +126,7 @@ fn CoreTypeReader::read_module_type(
           }
         }
       }
-      _ => raise SectionParseError(3, "unknown module type decl tag: \{tag}")
+      _ => raise MalformedSection(3, "unknown module type decl tag: \{tag}")
     }
   }
   { imports, export_kinds, export_types, detail_error, }
