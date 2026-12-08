@@ -91,7 +91,7 @@ fn append_body(
   outputs : Array[@vcode.Output],
   metadata : @vcode.InstructionMetadata,
   clobbers~ : Array[@vcode.PhysicalReg] = [],
-) -> Array[@vcode.Value] raise X64LowerError {
+) -> ArrayView[@vcode.Value] raise X64LowerError {
   // The instruction's own encoding constraints are authoritative; a caller may
   // only add to them. See `X64Inst::mandatory_clobbers`.
   let effective_clobbers = clobbers.copy()
@@ -100,12 +100,11 @@ fn append_body(
       effective_clobbers.push(reg)
     }
   }
-  let (_, results) = builder.append_body(
+  builder.append_body_results(
     block, instruction, inputs, outputs, effective_clobbers, metadata,
   ) catch {
     error => raise BuildFailure(cause=error)
   }
-  results
 }
 
 ///|

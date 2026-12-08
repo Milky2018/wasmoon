@@ -1,11 +1,13 @@
 ///|
+#valtype
 priv enum ValueDefinition {
   FunctionParameter
-  BlockParameter(Block)
-  InstructionResult(Instruction)
+  BlockParameter(Int32)
+  InstructionResult(Int32)
 }
 
 ///|
+#valtype
 priv struct ValueData {
   ty : ValueType
   definition : ValueDefinition
@@ -36,7 +38,8 @@ priv struct InstructionData[Inst] {
   allocation_operand_count : Int32
   clobber_start : Int32
   clobber_count : Int32
-  results : Array[Value]
+  result_start : Int32
+  result_count : Int32
   successors : ArrayView[Edge]
   metadata : InstructionMetadata
 }
@@ -54,6 +57,7 @@ struct Function[Inst] {
   // Dense immutable handles avoid allocating wrappers for repeated flat scans.
   // Both builder insertion paths append the same handle published to the block.
   instruction_handles : Array[Instruction]
+  result_values : Array[Value]
   operands : Array[AllocationOperand]
   clobbers : Array[PhysicalReg]
   mut layout : Array[Block]
@@ -76,6 +80,7 @@ fn[Inst] Function::new(
     blocks: [],
     instructions: [],
     instruction_handles: [],
+    result_values: [],
     operands: [],
     clobbers: [],
     layout: [],
@@ -118,7 +123,9 @@ fn[Inst] Function::allocate_block(
 ) -> Block {
   let block = Block(self.owner, self.blocks.length())
   let parameters : Array[Value] = [
-    for ty in parameter_types => self.allocate_value(ty, BlockParameter(block))
+    for ty in parameter_types => {
+      self.allocate_value(ty, BlockParameter(block.id))
+    }
   ]
   self.blocks.push({ parameters, body: [], terminator: None, layout_index: -1, })
   block
@@ -451,12 +458,21 @@ pub fn[Inst] Function::instruction_clobbers(
 }
 
 ///|
+fn[Inst] Function::result_view(
+  self : Function[Inst],
+  instruction : Instruction,
+) -> ArrayView[Value] {
+  let data = self.instructions[instruction.id]
+  self.result_values[data.result_start:data.result_start + data.result_count]
+}
+
+///|
 pub fn[Inst] Function::instruction_results(
   self : Function[Inst],
   instruction : Instruction,
 ) -> Array[Value] {
   if self.owns_instruction(instruction) {
-    self.instructions[instruction.id].results.copy()
+    self.result_view(instruction).to_owned()
   } else {
     []
   }

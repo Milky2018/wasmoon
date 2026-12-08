@@ -11,7 +11,7 @@ fn lower_direct_operation(
   roots : Array[@vcode.Value],
   source_location : @native.SourceLocation?,
   stack_map : @native.StackMapMetadata?,
-) -> Array[@vcode.Value] raise AArch64LowerError {
+) -> ArrayView[@vcode.Value] raise AArch64LowerError {
   let context = session.state.context
   let builder = session.state.builder
   let save_argument_pair_for = session.save_argument_pair_for
@@ -719,7 +719,7 @@ fn lower_direct_operation(
     error => raise BuildFailure(cause=error)
   }
   let metadata = site.selected_metadata(operation)
-  let results = match operation {
+  let results : ArrayView[@vcode.Value] = match operation {
     AtomicRmw(_, _) | AtomicCompareExchange(_) =>
       append_body(
         builder,
@@ -863,7 +863,7 @@ fn DirectLoweringSession::emit(
   let (operands, operand_types, roots) = self.state.instruction_operands(
     operand_ids, root_ids,
   )
-  let results = if self.state.first_error() is Some(_) {
+  let results : ArrayView[@vcode.Value] = if self.state.first_error() is Some(_) {
     result_types.map(ty => append_placeholder(self.state.builder, block, ty))
   } else {
     lower_direct_operation(
@@ -885,7 +885,7 @@ fn DirectLoweringSession::emit(
       }
     }
   }
-  self.state.record_results(results, result_types, ids=result_ids)
+  self.state.record_result_view(results, result_types, result_ids)
 }
 
 ///|
@@ -1197,6 +1197,7 @@ pub fn DirectLoweringSession::sink(
     },
     fn() { self.state.finish_construction(error => BuildFailure(cause=error)) },
     borrows_emit_ids=true,
+    borrows_result_types=true,
     folds_unsigned_index_into_memory=true,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

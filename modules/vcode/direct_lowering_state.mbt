@@ -230,6 +230,17 @@ pub fn[Inst, Failure] DirectLoweringState::record_results(
   result_types : Array[@native.ValueType],
   ids~ : Array[Int32] = [],
 ) -> Array[Int32] {
+  self.record_result_view(results, result_types, ids)
+}
+
+///|
+/// Consume instruction results before the next target emission.
+pub fn[Inst, Failure] DirectLoweringState::record_result_view(
+  self : DirectLoweringState[Inst, Failure],
+  results : ArrayView[Value],
+  result_types : Array[@native.ValueType],
+  ids : Array[Int32],
+) -> Array[Int32] {
   self.instruction_index += 1
   ids.clear()
   for index, value in results {

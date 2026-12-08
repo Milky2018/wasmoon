@@ -3,6 +3,7 @@ priv struct SinkTrace {
   operations : Array[Operation]
   operation_blocks : Array[Int32]
   operands : Array[Array[Int32]]
+  result_types : Array[Array[@native.ValueType]]
   roots : Array[Array[Int32]]
   stack_maps : Array[@native.StackMapMetadata?]
   stack_objects : Array[(Int32, Int32)]
@@ -23,6 +24,7 @@ fn traced_sink(
     operations: [],
     operation_blocks: [],
     operands: [],
+    result_types: [],
     roots: [],
     stack_maps: [],
     stack_objects: [],
@@ -55,6 +57,7 @@ fn traced_sink(
     fn(block, operation, operands, result_types, _, roots, stack_map) {
       trace.operations.push(operation)
       trace.operation_blocks.push(block)
+      trace.result_types.push(result_types)
       trace.operands.push(operands)
       trace.roots.push(roots)
       trace.stack_maps.push(stack_map)
@@ -100,15 +103,12 @@ test "direct builder maps transient handles to non-dense target ids" {
   let (sink, trace) = traced_sink([101, 303], 509)
   let builder = DirectBuilder::new([I64, I64], sink)
   let parameters = builder.parameters()
-  let result = builder.emit_with_metadata(
-      IntBinary(Add),
-      parameters,
-      [I64],
-      InstructionMetadata::empty(),
-    )[0]
+  let result = builder.emit_value(IntBinary(Add), parameters, I64, None)
+  builder.emit_effect(AtomicFence, [], None)
   builder.return_([result])
   builder.finish()
-  debug_inspect(trace.operands, content="[[101, 303]]")
+  debug_inspect(trace.operands, content="[[101, 303], []]")
+  debug_inspect(trace.result_types, content="[[I64], []]")
   debug_inspect(trace.terminated_blocks, content="[509]")
   guard trace.terminators[0] is Return(returned) else {
     fail("expected return terminator")
@@ -247,12 +247,7 @@ test "direct builder assigns hidden allocation stack maps monotonically" {
       [GcRef64],
       InstructionMetadata::empty(),
     )[0]
-  let second = builder.emit_with_metadata(
-      Call(call),
-      parameters,
-      [GcRef64],
-      InstructionMetadata::empty(),
-    )[0]
+  let second = builder.emit_value(Call(call), parameters, GcRef64, None)
   builder.return_([first, second])
   builder.finish()
   inspect(trace.operations.length(), content="4")

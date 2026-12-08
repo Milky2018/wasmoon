@@ -139,6 +139,7 @@ pub(all) enum TargetTerminator {
 /// exposes typed transient handles to legalization code.
 struct TargetSink {
   borrows_emit_ids : Bool
+  borrows_result_types : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
   folds_unsigned_index_into_memory : Bool
@@ -163,7 +164,9 @@ struct TargetSink {
 ///|
 /// With `borrows_emit_ids`, the emit callback consumes operand and root IDs
 /// synchronously. These arrays belong to the builder and are reused on its
-/// next emit. By default each callback receives independent arrays.
+/// next emit. By default each callback receives independent ID arrays.
+/// A sink opting into `borrows_result_types` also consumes the result types
+/// synchronously and must not mutate or retain them.
 pub fn TargetSink::TargetSink(
   parameters : () -> Array[Int32],
   entry_block : () -> Int32,
@@ -182,6 +185,7 @@ pub fn TargetSink::TargetSink(
   terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit,
   finish : () -> Unit,
   borrows_emit_ids~ : Bool = false,
+  borrows_result_types~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
     _,
@@ -199,6 +203,7 @@ pub fn TargetSink::TargetSink(
 ) -> TargetSink {
   {
     borrows_emit_ids,
+    borrows_result_types,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
     folds_unsigned_index_into_memory,
@@ -241,6 +246,7 @@ struct DirectBuilder {
   integer_constants : Array[Int64?]
   operand_ids : Array[Int32]
   root_ids : Array[Int32]
+  scalar_result_types : Array[@native.ValueType]
   target_values : Array[Int32]
   block_parameters : Array[Array[Value]]
   target_blocks : Array[Int32]
@@ -290,6 +296,7 @@ pub fn DirectBuilder::new(
     integer_constants: [],
     operand_ids: [],
     root_ids: [],
+    scalar_result_types: [],
     target_values: [],
     block_parameters: [[]],
     target_blocks: [],
@@ -587,7 +594,7 @@ fn DirectBuilder::record_error(self : DirectBuilder, message : String) -> Unit {
 ///|
 fn DirectBuilder::emit_ids(
   self : DirectBuilder,
-  values : Array[Value],
+  values : ArrayView[Value],
   scratch : Array[Int32],
 ) -> Array[Int32] {
   if !self.sink.borrows_emit_ids {
@@ -601,6 +608,48 @@ fn DirectBuilder::emit_ids(
 }
 
 ///|
+// Record the target IDs in emission order. Builder handles for one operation
+// are consecutive even when the target assigns unrelated IDs.
+fn DirectBuilder::emit_target(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  result_types : Array[@native.ValueType],
+  source : @native.SourceLocation?,
+  roots : ArrayView[Value],
+  stack_map : @native.StackMapMetadata?,
+) -> Int32 {
+  let target_results = (self.sink.emit)(
+    self.target_blocks[self.current_block.id],
+    operation,
+    self.emit_ids(operands, self.operand_ids),
+    result_types,
+    source,
+    self.emit_ids(roots, self.root_ids),
+    stack_map,
+  )
+  if target_results.length() != result_types.length() {
+    abort("native lowering target returned the wrong result count")
+  }
+  if stack_map is Some(stack_map) && stack_map.id >= self.next_stack_map_id {
+    self.next_stack_map_id = stack_map.id + 1
+  }
+  let constant = match operation {
+    I32Const(bits) => Some(bits.reinterpret_as_int().to_int64() & 0xFFFFFFFFL)
+    I64Const(bits) => Some(bits.reinterpret_as_int64())
+    Copy if operands is [source] => self.integer_constants[source.id]
+    _ => None
+  }
+  let first = self.value_types.length()
+  for index, ty in result_types {
+    self.value_types.push(ty)
+    self.integer_constants.push(constant)
+    self.target_values.push(target_results[index])
+  }
+  first
+}
+
+///|
 fn DirectBuilder::emit_raw(
   self : DirectBuilder,
   operation : Operation,
@@ -608,35 +657,92 @@ fn DirectBuilder::emit_raw(
   result_types : Array[@native.ValueType],
   metadata : InstructionMetadata,
 ) -> Array[Value] {
-  let target_results = (self.sink.emit)(
-    self.target_blocks[self.current_block.id],
+  let first = self.emit_target(
     operation,
-    self.emit_ids(operands, self.operand_ids),
+    operands,
     result_types,
     metadata.source,
-    self.emit_ids(metadata.live_gc_roots, self.root_ids),
+    metadata.live_gc_roots,
     metadata.stack_map,
   )
-  if target_results.length() != result_types.length() {
-    abort("native lowering target returned the wrong result count")
+  Array::makei(result_types.length(), i => { id: first + i, })
+}
+
+///|
+fn DirectBuilder::scalar_types(
+  self : DirectBuilder,
+  ty : @native.ValueType?,
+) -> Array[@native.ValueType] {
+  let types = if self.sink.borrows_result_types {
+    self.scalar_result_types
+  } else {
+    []
   }
-  if metadata.stack_map is Some(stack_map) &&
-    stack_map.id >= self.next_stack_map_id {
-    self.next_stack_map_id = stack_map.id + 1
+  types.clear()
+  if ty is Some(ty) {
+    types.push(ty)
   }
-  let results = Array::makei(result_types.length(), index => {
-    self.wrap_target_value(target_results[index], result_types[index])
-  })
-  let constant = match operation {
-    I32Const(bits) => Some(bits.reinterpret_as_int().to_int64() & 0xFFFFFFFFL)
-    I64Const(bits) => Some(bits.reinterpret_as_int64())
-    Copy if operands is [source] => self.integer_constants[source.id]
-    _ => None
+  types
+}
+
+///|
+/// Emit one result with source attribution and no explicit roots or stack map.
+pub fn DirectBuilder::emit_value(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  result_type : @native.ValueType,
+  source : @native.SourceLocation?,
+) -> Value {
+  if operation is Call(call) && self.call_abi is Some(abi) {
+    return self.emit_call_with_abi(
+        call,
+        operands.to_owned(),
+        [result_type],
+        InstructionMetadata(source, []),
+        abi,
+      )[0]
   }
-  for result in results {
-    self.integer_constants[result.id] = constant
+  {
+    id: self.emit_target(
+      operation,
+      operands,
+      self.scalar_types(Some(result_type)),
+      source,
+      [],
+      None,
+    ),
   }
-  results
+}
+
+///|
+/// Emit an operation with no results, explicit roots, or stack map.
+pub fn DirectBuilder::emit_effect(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  source : @native.SourceLocation?,
+) -> Unit {
+  if operation is Call(call) && self.call_abi is Some(abi) {
+    self.emit_call_with_abi(
+      call,
+      operands.to_owned(),
+      [],
+      InstructionMetadata(source, []),
+      abi,
+    )
+    |> ignore
+  } else {
+    self.emit_target(
+      operation,
+      operands,
+      self.scalar_types(None),
+      source,
+      [],
+      None,
+    )
+    |> ignore
+  }
 }
 
 ///|

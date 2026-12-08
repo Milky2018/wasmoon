@@ -1108,3 +1108,37 @@ test "read-only emission annotations preserve ownership and snapshot isolation" 
   assert_true(detached.stack_map() is None)
   @vcode.verify_selected(function)
 }
+
+///|
+test "borrowed results remain stable across appends and owned results are independent" {
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder("results", [])
+  let block = builder.entry_block()
+  let metadata = @vcode.InstructionMetadata::empty()
+  let first = builder.append_unconstrained_results(
+    block,
+    Add,
+    [],
+    [I32, I64],
+    metadata,
+  )
+  for _ in 0..<16 {
+    builder.append_unconstrained_results(block, Add, [], [I32], metadata)
+    |> ignore
+  }
+  let (inst, owned) = builder.append_body_unconstrained(
+    block,
+    Add,
+    [],
+    [I64],
+    [],
+    metadata,
+  )
+  let last = owned[0]
+  owned.clear()
+  builder.set_terminator(block, Return, [], [], [], metadata) |> ignore
+  let function = builder.finish()
+  assert_eq(first.length(), 2)
+  assert_eq(function.value_type(first[0]), Some(I32))
+  assert_eq(function.value_type(first[1]), Some(I64))
+  assert_true(function.instruction_results(inst) == [last])
+}

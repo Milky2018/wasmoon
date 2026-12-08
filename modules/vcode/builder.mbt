@@ -202,19 +202,20 @@ fn[Inst] Builder::commit_instruction(
   inputs : Array[Input],
   outputs : ArrayView[Output],
   successors : ArrayView[Edge],
-  clobbers : Array[PhysicalReg],
+  clobbers : ArrayView[PhysicalReg],
   metadata : InstructionMetadata,
   input_tie_ids : Array[Int32]?,
   payloads_owned : Bool,
-) -> (Instruction, Array[Value]) raise VCodeBuildError {
+) -> Instruction raise VCodeBuildError {
   let instruction = Instruction(
     self.function.owner,
     self.function.instructions.length(),
   )
-  let results : Array[Value] = Array(capacity=outputs.length())
+  let results = self.function.result_values
+  let result_start = results.length()
   for output in outputs {
     results.push(
-      self.function.allocate_value(output.ty, InstructionResult(instruction)),
+      self.function.allocate_value(output.ty, InstructionResult(instruction.id)),
     )
   }
   let operand_start = self.function.operands.length()
@@ -252,7 +253,7 @@ fn[Inst] Builder::commit_instruction(
     }
     self.function.operands.push({
       vreg: {
-        id: results[index].id,
+        id: results[result_start + index].id,
         class: reg_class_for_value_type(output.ty),
       },
       role: Def,
@@ -290,7 +291,8 @@ fn[Inst] Builder::commit_instruction(
     metadata.live_gc_roots.length(),
     clobber_start,
     clobber_count: clobbers.length(),
-    results,
+    result_start,
+    result_count: outputs.length(),
     successors: if payloads_owned {
       successors
     } else {
@@ -306,7 +308,7 @@ fn[Inst] Builder::commit_instruction(
     Body => self.function.blocks[block.id].body.push(instruction)
     Terminator => self.function.blocks[block.id].terminator = Some(instruction)
   }
-  (instruction, results)
+  instruction
 }
 
 ///|
@@ -319,17 +321,18 @@ fn[Inst] Builder::commit_unconstrained_body(
   inst : Inst,
   inputs : Array[Value],
   output_types : Array[ValueType],
-  clobbers : Array[PhysicalReg],
+  clobbers : ArrayView[PhysicalReg],
   metadata : InstructionMetadata,
-) -> (Instruction, Array[Value]) {
+) -> Instruction {
   let instruction = Instruction(
     self.function.owner,
     self.function.instructions.length(),
   )
-  let results : Array[Value] = Array(capacity=output_types.length())
+  let results = self.function.result_values
+  let result_start = results.length()
   for ty in output_types {
     results.push(
-      self.function.allocate_value(ty, InstructionResult(instruction)),
+      self.function.allocate_value(ty, InstructionResult(instruction.id)),
     )
   }
   let operand_start = self.function.operands.length()
@@ -348,7 +351,10 @@ fn[Inst] Builder::commit_unconstrained_body(
   }
   for index, ty in output_types {
     self.function.operands.push({
-      vreg: { id: results[index].id, class: reg_class_for_value_type(ty), },
+      vreg: {
+        id: results[result_start + index].id,
+        class: reg_class_for_value_type(ty),
+      },
       role: Def,
       constraint: AnyReg,
       preference: None,
@@ -384,12 +390,13 @@ fn[Inst] Builder::commit_unconstrained_body(
     metadata.live_gc_roots.length(),
     clobber_start,
     clobber_count: clobbers.length(),
-    results,
+    result_start,
+    result_count: output_types.length(),
     successors: [],
     metadata,
   })
   self.function.blocks[block.id].body.push(instruction)
-  (instruction, results)
+  instruction
 }
 
 ///|
@@ -409,7 +416,7 @@ pub fn[Inst] Builder::append_body(
     [],
     metadata,
   )
-  self.commit_instruction(
+  let instruction = self.commit_instruction(
     block,
     inst,
     Body,
@@ -421,6 +428,7 @@ pub fn[Inst] Builder::append_body(
     input_tie_ids,
     false,
   )
+  (instruction, self.function.result_view(instruction).to_owned())
 }
 
 ///|
@@ -451,7 +459,7 @@ pub fn[Inst] Builder::set_terminator(
     metadata,
     input_tie_ids,
     false,
-  ).0
+  )
 }
 
 ///|

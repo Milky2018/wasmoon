@@ -43,6 +43,9 @@ priv enum ComparisonSelection {
 
 ///|
 priv struct SelectionFacts {
+  // Each emitter borrows the suffix it appends. Nested operand demands can
+  // materialize instructions before the enclosing instruction is emitted.
+  operand_buffer : Array[@lowering.Value]
   supports_int_binary_immediate : (
     @lowering.IntBinaryOp,
     @native_types.ValueType,
@@ -639,6 +642,7 @@ fn build_selection_facts(
     }
   }
   {
+    operand_buffer: [],
     supports_int_binary_immediate,
     supports_int_compare_immediate,
     folds_unsigned_index_into_memory,

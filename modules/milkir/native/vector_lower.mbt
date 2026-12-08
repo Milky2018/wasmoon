@@ -343,7 +343,6 @@ fn lower_vector_memory_instruction(
     facts,
     instruction.args[0],
     instruction_source(instruction),
-    instruction.id,
   )
   let (operation, operands, result_types) : (
     @lowering.Operation,

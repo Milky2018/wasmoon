@@ -9,12 +9,12 @@ fn[Inst] Function::definition_dominates(
   let use_data = self.instructions[use_instruction.id]
   match self.values[value.id].definition {
     FunctionParameter => true
-    BlockParameter(block) =>
-      value_bitset_contains(dominators[use_data.parent.id], block.id)
-    InstructionResult(definition) => {
-      let definition_data = self.instructions[definition.id]
+    BlockParameter(block_id) =>
+      value_bitset_contains(dominators[use_data.parent.id], block_id)
+    InstructionResult(definition_id) => {
+      let definition_data = self.instructions[definition_id]
       if definition_data.parent == use_data.parent {
-        instruction_positions[definition.id] <
+        instruction_positions[definition_id] <
         instruction_positions[use_instruction.id]
       } else {
         value_bitset_contains(
@@ -145,8 +145,8 @@ fn[Inst] Function::verify_instruction(
       ) {
       let definition = self.values[operand.value.id].definition
       match definition {
-        InstructionResult(definition) => {
-          let definition_data = self.instructions[definition.id]
+        InstructionResult(definition_id) => {
+          let definition_data = self.instructions[definition_id]
           if definition_data.parent == data.parent {
             raise UseBeforeDefinition(instruction~, value=operand.value)
           }
@@ -422,7 +422,7 @@ fn[Inst] Function::allocation_block_live_out(
       for reverse_inst in 0..<instructions.length() {
         let instruction = instructions[instructions.length() - reverse_inst - 1]
         let data = self.instructions[instruction.id]
-        for result in data.results {
+        for result in self.result_view(instruction) {
           value_bitset_clear(next_in, result.id)
         }
         for operand in self.instruction_operands(instruction) {
