@@ -234,7 +234,7 @@ fn ComponentScope::validate_imports(
     match i.desc {
       FuncType(tyidx) => self.validate_imported_func(name_opt, tyidx)
       CoreModuleType(tyidx) => {
-        guard self.core.types[tyidx] is Some(signature) else {
+        guard self.core.types[tyidx] is Some(Module(signature)) else {
           raise CoreTypeIndexNotModuleType(tyidx)
         }
         let mod_entry : CoreModuleIndexEntry = {

@@ -429,6 +429,75 @@ fn max_extern_map_value_eq_id(
 }
 
 ///|
+fn copy_rid_subst(src : Map[Int32, Int32]) -> Map[Int32, Int32] {
+  let out : Map[Int32, Int32] = Map([])
+  for (k, v) in src.iter() {
+    out.set(k, v)
+  }
+  out
+}
+
+///|
+fn extern_sig_subst_resources(
+  ext : ExternSig,
+  subst : Map[Int32, Int32],
+) -> ExternSig {
+  if subst.is_empty() {
+    return ext
+  }
+  match ext {
+    Type(sig~, is_sub_resource~, exported_info~, slot~) =>
+      Type(
+        sig=type_sig_subst_resources(sig, subst),
+        is_sub_resource~,
+        exported_info~,
+        slot~,
+      )
+    Func(sig_opt) => Func(sig_opt.map(s => funcsig_subst_resources(s, subst)))
+    Value(sig~, eq_id~) =>
+      Value(sig=sig.map(s => type_sig_subst_resources(s, subst)), eq_id~)
+    Instance(inst) =>
+      Instance({
+        ..inst,
+        exports: extern_map_subst_resources(inst.exports, subst),
+      })
+    Component(comp) => Component(component_entry_subst_resources(comp, subst))
+    CoreModule(m) => CoreModule(m)
+    Other(s) => Other(s)
+  }
+}
+
+///|
+fn extern_map_subst_resources(
+  items : Map[String, ExternSig],
+  subst : Map[Int32, Int32],
+) -> Map[String, ExternSig] {
+  if subst.is_empty() {
+    return items
+  }
+  let out : Map[String, ExternSig] = Map([])
+  for (k, v) in items.iter() {
+    out.set(k, extern_sig_subst_resources(v, subst))
+  }
+  out
+}
+
+///|
+fn component_entry_subst_resources(
+  comp : ComponentIndexEntry,
+  subst : Map[Int32, Int32],
+) -> ComponentIndexEntry {
+  if subst.is_empty() || !comp.known {
+    return comp
+  }
+  {
+    ..comp,
+    imports: extern_map_subst_resources(comp.imports, subst),
+    exports: extern_map_subst_resources(comp.exports, subst),
+  }
+}
+
+///|
 fn check_extern_subtype(
   name : String,
   sub_ext : ExternSig,
@@ -479,11 +548,9 @@ fn check_extern_subtype(
       check_component_subtype(
         sub_comp,
         super_comp,
-        if mode is ExportAscription {
-          ExportAscription
-        } else {
-          ExportAscription
-        },
+        ExportAscription,
+        act_outer_subst=sub_rid_subst,
+        exp_outer_subst=super_rid_subst,
       ) catch {
         AscribedExportTypeIncompatible =>
           raise mismatch_error_for_mode("export \{name}", mode)
@@ -522,6 +589,7 @@ fn check_instance_entry_subtype(
 fn collect_component_import_resources(
   actual : ComponentIndexEntry,
   expected : ComponentIndexEntry,
+  exp_pre_subst : Map[Int32, Int32],
   act_to_exp_rid : Map[Int32, Int32],
 ) -> Unit raise ComponentValidationError {
   for (iname, act_ext) in actual.imports.iter() {
@@ -532,8 +600,8 @@ fn collect_component_import_resources(
       raise AscribedExportTypeIncompatible
     }
     match (act_ext, exp_ext) {
-      (Type(sig=act_sig, is_sub_resource=true, ..), Type(sig=exp_sig, ..)) =>
-        match (act_sig, exp_sig) {
+      (Type(sig=act_sig, is_sub_resource=true, ..), Type(sig=exp_sig0, ..)) =>
+        match (act_sig, type_sig_subst_resources(exp_sig0, exp_pre_subst)) {
           (Resource(act_rid), Resource(exp_rid)) =>
             act_to_exp_rid.set(act_rid, exp_rid)
           (_, Resource(_)) => ()
@@ -545,7 +613,7 @@ fn collect_component_import_resources(
         collect_instance_subresource_subst(
           Some(exp_inst),
           act_inst,
-          Map([]),
+          exp_pre_subst,
           act_to_exp_rid,
           ExportAscription,
         )
@@ -595,6 +663,8 @@ fn check_component_subtype(
   actual : ComponentIndexEntry,
   expected : ComponentIndexEntry,
   mode : SubtypeErrorMode,
+  act_outer_subst~ : Map[Int32, Int32] = Map([]),
+  exp_outer_subst~ : Map[Int32, Int32] = Map([]),
 ) -> Unit raise ComponentValidationError {
   let check_inner = () => {
     if actual.known && !actual.imports.is_empty() && !expected.known {
@@ -603,9 +673,10 @@ fn check_component_subtype(
     if expected.known && !expected.exports.is_empty() && !actual.known {
       raise AscribedExportTypeIncompatible
     }
-    let act_to_exp_rid : Map[Int32, Int32] = Map([])
+    let act_subst = copy_rid_subst(act_outer_subst)
+    let exp_subst = copy_rid_subst(exp_outer_subst)
     if actual.known && expected.known {
-      collect_component_import_resources(actual, expected, act_to_exp_rid)
+      collect_component_import_resources(actual, expected, exp_subst, act_subst)
     }
 
     let act_to_exp_val_eq : Map[Int32, Int32] = Map([])
@@ -646,19 +717,16 @@ fn check_component_subtype(
           iname,
           exp_ext,
           act_ext,
-          Map([]),
-          act_to_exp_rid,
+          exp_subst,
+          act_subst,
           bind_import_value_eq,
           ExportAscription,
         )
       }
     }
 
-    let exp_export_to_act_rid : Map[Int32, Int32] = Map([])
     if actual.known && expected.known {
-      collect_component_export_resources(
-        actual, expected, act_to_exp_rid, exp_export_to_act_rid,
-      )
+      collect_component_export_resources(actual, expected, act_subst, exp_subst)
     }
 
     let mut hi_eq_id = 0
@@ -714,8 +782,8 @@ fn check_component_subtype(
           ename,
           act_ext,
           exp_ext,
-          act_to_exp_rid,
-          exp_export_to_act_rid,
+          act_subst,
+          exp_subst,
           check_export_value_eq,
           ExportAscription,
         )

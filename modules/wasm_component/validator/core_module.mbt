@@ -310,31 +310,6 @@ fn CoreTypeReader::read_name(
 }
 
 ///|
-fn CoreTypeReader::skip_func_type(
-  self : CoreTypeReader,
-) -> Unit raise ComponentValidationError {
-  let form = self.read_u8()
-  if form != 0x60 {
-    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
-  }
-  self.skip_func_type_body()
-}
-
-///|
-fn CoreTypeReader::skip_func_type_body(
-  self : CoreTypeReader,
-) -> Unit raise ComponentValidationError {
-  let nparams = self.read_leb_u32()
-  for _i in 0..<nparams {
-    self.read_core_valtype() |> ignore
-  }
-  let nresults = self.read_leb_u32()
-  for _i in 0..<nresults {
-    self.read_core_valtype() |> ignore
-  }
-}
-
-///|
 fn CoreTypeReader::read_core_valtype(
   self : CoreTypeReader,
 ) -> @types.ValueType raise ComponentValidationError {
@@ -386,13 +361,9 @@ fn CoreTypeReader::read_core_valtype(
 }
 
 ///|
-fn CoreTypeReader::read_core_functype(
+fn CoreTypeReader::read_core_functype_body(
   self : CoreTypeReader,
 ) -> @types.FuncType raise ComponentValidationError {
-  let form = self.read_u8()
-  if form != 0x60 {
-    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
-  }
   let nparams = self.read_leb_u32()
   let params : Array[@types.ValueType] = []
   for _i in 0..<nparams {
@@ -410,20 +381,30 @@ fn CoreTypeReader::read_core_functype(
 }
 
 ///|
+fn CoreTypeReader::read_core_functype(
+  self : CoreTypeReader,
+) -> @types.FuncType raise ComponentValidationError {
+  let form = self.read_u8()
+  if form != 0x60 {
+    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
+  }
+  self.read_core_functype_body()
+}
+
+///|
 fn CoreTypeReader::read_extern_type_sig(
   self : CoreTypeReader,
   kind : Int32,
   func_types : Array[@types.FuncType?],
-  func_type_bound : Int32,
-  capture : Bool,
 ) -> CoreExternType? raise ComponentValidationError {
+  let func_type_bound = func_types.length()
   match kind {
     0x00 => {
       let idx = self.read_leb_u32()
       if idx < 0 || idx >= func_type_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      func_types.get(idx).bind(ty => ty).map(ft => Func(ft))
+      func_types[idx].map(ft => Func(ft))
     }
     0x01 => {
       // tabletype: elemtype + limits
@@ -435,15 +416,9 @@ fn CoreTypeReader::read_extern_type_sig(
       } else {
         None
       }
-      if !capture {
-        return None
-      }
       let limits : @types.Limits = {
         min: min.to_int64(),
-        max: match max {
-          Some(v) => Some(v.to_int64())
-          None => None
-        },
+        max: max.map(v => v.to_int64()),
       }
       Some(Table({ elem_type: elem_ty, limits, is_table64: false, }))
     }
@@ -463,21 +438,14 @@ fn CoreTypeReader::read_extern_type_sig(
       } else {
         None
       }
-      if !capture {
-        return None
-      }
       let limits : @types.Limits = {
         min: min.to_int64(),
-        max: match max {
-          Some(v) => Some(v.to_int64())
-          None => None
-        },
+        max: max.map(v => v.to_int64()),
       }
-      let is_memory64 = (flags & 0x04) != 0
       Some(
         Memory({
           limits,
-          is_memory64,
+          is_memory64: (flags & 0x04) != 0,
           is_shared: (flags & 0x02) != 0,
           page_size_log2: 16,
         }),
@@ -486,13 +454,8 @@ fn CoreTypeReader::read_extern_type_sig(
     0x03 => {
       // globaltype: valtype + mut
       let vt = self.read_core_valtype()
-      let mut_ = self.read_u8()
-      let mutable = mut_ != 0
-      if capture {
-        Some(Global({ value_type: vt, mutable, }))
-      } else {
-        None
-      }
+      let mutable = self.read_u8() != 0
+      Some(Global({ value_type: vt, mutable, }))
     }
     0x04 => {
       if self.read_u8() != 0 {
@@ -502,17 +465,10 @@ fn CoreTypeReader::read_extern_type_sig(
       if idx < 0 || idx >= func_type_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      func_types.get(idx).bind(ty => ty).map(ft => Tag(ft))
+      func_types[idx].map(ft => Tag(ft))
     }
     _ => raise SectionParseError(3, "unknown core extern kind: \{kind}")
   }
-}
-
-///|
-priv enum CoreTypeProjection {
-  KindsOnly
-  SignaturesOnly
-  Complete
 }
 
 ///|
@@ -524,12 +480,60 @@ priv struct CoreModuleTypeSignature {
 }
 
 ///|
+priv enum CoreTypeEntry {
+  Module(CoreModuleTypeSignature)
+  Func(@types.FuncType)
+}
+
+///|
+fn resolve_aliased_core_func_type(
+  depth : Int32,
+  idx : Int32,
+  local_func_types : Array[@types.FuncType?],
+  current_core_types : Array[CoreTypeEntry?],
+  outer_core_types : Array[Array[CoreTypeEntry?]],
+  check_outer_bounds~ : Bool,
+) -> @types.FuncType? raise ComponentValidationError {
+  if depth == 0 {
+    if check_outer_bounds && (idx < 0 || idx >= local_func_types.length()) {
+      raise SectionParseError(3, "type index out of bounds")
+    }
+    return local_func_types.get(idx).bind(v => v)
+  }
+  let target_scope = if depth == 1 {
+    Some(current_core_types)
+  } else {
+    outer_core_types.get(depth - 2)
+  }
+  match target_scope {
+    Some(scope) => {
+      if check_outer_bounds && (idx < 0 || idx >= scope.length()) {
+        raise SectionParseError(3, "type index out of bounds")
+      }
+      match scope.get(idx).bind(v => v) {
+        Some(Func(ft)) => Some(ft)
+        Some(Module(_)) =>
+          raise UnsupportedSection(
+            3, "aliasing core module types into a core module's types index space",
+          )
+        None => None
+      }
+    }
+    None =>
+      if check_outer_bounds {
+        raise SectionParseError(3, "outer alias depth out of bounds")
+      } else {
+        None
+      }
+  }
+}
+
+///|
 fn CoreTypeReader::read_module_type(
   r : CoreTypeReader,
-  max_outer_depth : Int32,
-  current_core_type_bound : Int32,
-  outer_core_type_bounds : Array[Int32],
-  projection : CoreTypeProjection,
+  current_core_types : Array[CoreTypeEntry?],
+  outer_core_types : Array[Array[CoreTypeEntry?]],
+  check_outer_bounds~ : Bool,
 ) -> CoreModuleTypeSignature raise ComponentValidationError {
   let ndecls = r.read_leb_u32()
   let seen_imports : Map[(String, String), Int32] = Map([])
@@ -537,15 +541,13 @@ fn CoreTypeReader::read_module_type(
   let export_types : Map[String, CoreExternType] = Map([])
   let export_kinds : Map[String, Int32] = Map([])
   let func_types : Array[@types.FuncType?] = []
-  let capture = !(projection is KindsOnly)
-  let mut func_type_bound = 0
   let mut detail_error = None
+  let max_outer_depth = outer_core_types.length() + 1
 
   fn read_extern(
     kind : Int32,
-    bound : Int32,
   ) -> CoreExternType? raise ComponentValidationError {
-    let ty = r.read_extern_type_sig(kind, func_types, bound, capture)
+    let ty = r.read_extern_type_sig(kind, func_types)
     let detail = match ty {
       Some(Table(table)) =>
         match table.elem_type {
@@ -557,13 +559,8 @@ fn CoreTypeReader::read_module_type(
         Some(SectionParseError(3, "tag type must not return values"))
       _ => None
     }
-    if detail is Some(error) {
-      if projection is SignaturesOnly {
-        raise error
-      }
-      if detail_error is None {
-        detail_error = Some(error)
-      }
+    if detail is Some(error) && detail_error is None {
+      detail_error = Some(error)
     }
     ty
   }
@@ -580,53 +577,32 @@ fn CoreTypeReader::read_module_type(
         }
         seen_imports.set(key, 1)
         let kind = r.read_u8()
-        match read_extern(kind, func_type_bound) {
-          Some(ty) => imports.push({ mod_name, name, ty, })
-          None => ()
+        if read_extern(kind) is Some(ty) {
+          imports.push({ mod_name, name, ty, })
         }
       }
-      0x01 => {
-        if capture {
-          func_types.push(Some(r.read_core_functype()))
-        } else {
-          r.skip_func_type()
-        }
-        func_type_bound += 1
-      }
+      0x01 => func_types.push(Some(r.read_core_functype()))
       0x02 => {
-        // Alias declarations inside module types.
         let sort = r.read_u8()
-        if sort == 0x10 {
-          // Aliasing a core type introduces a new function-type index (we don't
-          // currently resolve its signature here).
-          if capture {
-            func_types.push(None)
-          }
-          func_type_bound += 1
-        }
         let target_tag = r.read_u8()
         match target_tag {
           0x01 => {
             let depth = r.read_leb_u32()
             let idx = r.read_leb_u32()
-            if max_outer_depth >= 0 {
-              if depth > max_outer_depth {
-                raise SectionParseError(3, "outer alias depth out of bounds")
-              }
-              // wasm-tools expects out-of-bounds outer indices to be rejected
-              // even when we don't fully resolve the aliased core type.
-              if sort == 0x10 {
-                let bound = if depth <= 1 {
-                  current_core_type_bound
-                } else if depth - 2 < outer_core_type_bounds.length() {
-                  outer_core_type_bounds[depth - 2]
-                } else {
-                  raise SectionParseError(3, "outer alias depth out of bounds")
-                }
-                if idx < 0 || idx >= bound {
-                  raise SectionParseError(3, "type index out of bounds")
-                }
-              }
+            if check_outer_bounds && (depth < 0 || depth > max_outer_depth) {
+              raise SectionParseError(3, "outer alias depth out of bounds")
+            }
+            if sort == 0x10 {
+              func_types.push(
+                resolve_aliased_core_func_type(
+                  depth,
+                  idx,
+                  func_types,
+                  current_core_types,
+                  outer_core_types,
+                  check_outer_bounds~,
+                ),
+              )
             }
           }
           _ =>
@@ -639,15 +615,13 @@ fn CoreTypeReader::read_module_type(
       0x03 => {
         let name = r.read_name()
         let kind = r.read_u8()
-        let ty = read_extern(kind, func_type_bound)
-        if !(projection is SignaturesOnly) || ty is Some(_) {
-          if export_kinds.get(name) is Some(_) {
-            raise SectionParseError(3, "duplicate export name")
-          }
-          export_kinds.set(name, kind)
-          if ty is Some(signature) {
-            export_types.set(name, signature)
-          }
+        let ty = read_extern(kind)
+        if export_kinds.get(name) is Some(_) {
+          raise SectionParseError(3, "duplicate export name")
+        }
+        export_kinds.set(name, kind)
+        if ty is Some(signature) {
+          export_types.set(name, signature)
         }
       }
       _ => raise SectionParseError(3, "unknown module type decl tag: \{tag}")
@@ -657,46 +631,41 @@ fn CoreTypeReader::read_module_type(
 }
 
 ///|
-fn skip_prefixed_core_subtype(
-  r : CoreTypeReader,
-) -> Unit raise ComponentValidationError {
-  if r.read_u8() != 0x50 {
+fn CoreTypeReader::read_prefixed_core_functype(
+  self : CoreTypeReader,
+) -> @types.FuncType raise ComponentValidationError {
+  if self.read_u8() != 0x50 {
     raise SectionParseError(3, "invalid prefixed core subtype")
   }
-  let supertype_count = r.read_leb_u32()
+  let supertype_count = self.read_leb_u32()
   for _ in 0..<supertype_count {
-    r.read_leb_u32() |> ignore
+    self.read_leb_u32() |> ignore
   }
-  if r.read_u8() != 0x60 {
+  if self.read_u8() != 0x60 {
     raise UnsupportedSection(3, "unsupported core subtype")
   }
-  r.skip_func_type_body()
+  self.read_core_functype_body()
 }
 
 ///|
 fn CoreTypeReader::read_component_core_type(
   r : CoreTypeReader,
-  max_outer_depth : Int32,
-  current_core_type_bound : Int32,
-  outer_core_type_bounds : Array[Int32],
-  projection : CoreTypeProjection,
+  current_core_types : Array[CoreTypeEntry?],
+  outer_core_types : Array[Array[CoreTypeEntry?]],
   allow_prefixed~ : Bool,
-) -> CoreModuleTypeSignature? raise ComponentValidationError {
+  check_outer_bounds~ : Bool,
+) -> CoreTypeEntry raise ComponentValidationError {
   match r.read_u8() {
     0x50 =>
-      Some(
+      Module(
         r.read_module_type(
-          max_outer_depth, current_core_type_bound, outer_core_type_bounds, projection,
+          current_core_types,
+          outer_core_types,
+          check_outer_bounds~,
         ),
       )
-    0x60 => {
-      r.skip_func_type_body()
-      None
-    }
-    0x00 if allow_prefixed => {
-      skip_prefixed_core_subtype(r)
-      None
-    }
+    0x60 => Func(r.read_core_functype_body())
+    0x00 if allow_prefixed => Func(r.read_prefixed_core_functype())
     op => raise UnsupportedSection(3, "unsupported core type opcode: \{op}")
   }
 }
@@ -704,73 +673,58 @@ fn CoreTypeReader::read_component_core_type(
 ///|
 fn parse_core_type_section(
   payload : Bytes,
-  max_outer_depth : Int32,
-  base_core_type_bound : Int32,
-  outer_core_type_bounds : Array[Int32],
-) -> Array[CoreModuleTypeSignature?] raise ComponentValidationError {
+  existing_core_types : Array[CoreTypeEntry?],
+  outer_core_types : Array[Array[CoreTypeEntry?]],
+) -> Array[CoreTypeEntry?] raise ComponentValidationError {
   let r = CoreTypeReader::CoreTypeReader(payload)
   let n = r.read_leb_u32()
-  let signatures : Array[CoreModuleTypeSignature?] = []
-  for i in 0..<n {
-    signatures.push(
+  let local_core_types : Array[CoreTypeEntry?] = [..existing_core_types]
+  let entries : Array[CoreTypeEntry?] = []
+  for _ in 0..<n {
+    let entry = Some(
       r.read_component_core_type(
-        max_outer_depth,
-        base_core_type_bound + i,
-        outer_core_type_bounds,
-        Complete,
+        local_core_types,
+        outer_core_types,
         allow_prefixed=true,
+        check_outer_bounds=true,
       ),
     )
+    local_core_types.push(entry)
+    entries.push(entry)
   }
   if !r.is_eof() {
     raise SectionParseError(3, "trailing bytes in core type section")
   }
-  // The structural pass used to finish before detailed table/tag checks.
-  // Preserve that error ordering while decoding the section only once.
-  for signature in signatures {
-    if signature is Some(signature) && signature.detail_error is Some(error) {
+  // Preserve structural-before-detail error ordering across the section.
+  for entry in entries {
+    if entry is Some(Module(sig)) && sig.detail_error is Some(error) {
       raise error
     }
   }
-  signatures
+  entries
 }
 
 ///|
 fn parse_single_component_core_type(
   payload : Bytes,
-  max_outer_depth : Int32,
-  current_core_type_bound : Int32,
-  outer_core_type_bounds : Array[Int32],
-  projection : CoreTypeProjection,
+  current_core_types : Array[CoreTypeEntry?],
+  outer_core_types : Array[Array[CoreTypeEntry?]],
   allow_prefixed~ : Bool,
-) -> CoreModuleTypeSignature? raise ComponentValidationError {
+  check_outer_bounds~ : Bool,
+  raise_detail_error~ : Bool,
+) -> CoreTypeEntry raise ComponentValidationError {
   let r = CoreTypeReader::CoreTypeReader(payload)
-  let signature = r.read_component_core_type(
-    max_outer_depth,
-    current_core_type_bound,
-    outer_core_type_bounds,
-    projection,
+  let entry = r.read_component_core_type(
+    current_core_types,
+    outer_core_types,
     allow_prefixed~,
+    check_outer_bounds~,
   )
   if !r.is_eof() {
     raise SectionParseError(3, "trailing bytes in core type payload")
   }
-  signature
-}
-
-///|
-fn validate_single_core_type(
-  payload : Bytes,
-  current_core_type_bound : Int32,
-  outer_core_type_bounds : Array[Int32],
-) -> CoreModuleTypeSignature? raise ComponentValidationError {
-  // Depths 0 and 1 target the current component's core-type space.
-  parse_single_component_core_type(
-    payload,
-    outer_core_type_bounds.length() + 1,
-    current_core_type_bound,
-    outer_core_type_bounds,
-    KindsOnly,
-    allow_prefixed=true,
-  )
+  if raise_detail_error && entry is Module(sig) && sig.detail_error is Some(err) {
+    raise err
+  }
+  entry
 }

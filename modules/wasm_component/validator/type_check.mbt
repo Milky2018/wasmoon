@@ -650,7 +650,7 @@ priv struct TypeValidationScope {
   type_outers : Array[Array[@component.TypeDef?]]
   type_outer_depths : Array[Int32]
   component_depth : Int32
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]]
+  core_type_outers : Array[Array[CoreTypeEntry?]]
 }
 
 ///|
@@ -891,7 +891,7 @@ fn TypeValidationScope::validate_declarations(
   component~ : Bool,
 ) -> Unit raise ComponentValidationError {
   let types : Array[@component.TypeDef?] = []
-  let core_types : Array[CoreModuleTypeSignature?] = []
+  let core_types : Array[CoreTypeEntry?] = []
   let nested_scope : TypeValidationScope = {
     cfg: self.cfg,
     type_outers: [types] + self.type_outers,
@@ -899,7 +899,6 @@ fn TypeValidationScope::validate_declarations(
     component_depth: self.component_depth,
     core_type_outers: [core_types] + self.core_type_outers,
   }
-  let outer_core_type_bounds = self.core_type_outers.map(scope => scope.length())
   let resource_ids : Array[Int32?] = []
   let named_types : Map[Int32, Int32] = Map([])
   let mut local_value_count = 0
@@ -907,22 +906,19 @@ fn TypeValidationScope::validate_declarations(
   let exports = TypeInterfaceNames()
   for decl in decls {
     match decl {
-      CoreType(bytes) => {
-        let bound = core_types.length()
-        let kinds = if component {
-          validate_single_core_type(bytes, bound, outer_core_type_bounds)
-        } else {
-          parse_single_component_core_type(
-            bytes,
-            -1,
-            bound,
-            [],
-            KindsOnly,
-            allow_prefixed=false,
-          )
-        }
-        core_types.push(kinds)
-      }
+      CoreType(bytes) =>
+        core_types.push(
+          Some(
+            parse_single_component_core_type(
+              bytes,
+              core_types,
+              self.core_type_outers,
+              allow_prefixed=component,
+              check_outer_bounds=true,
+              raise_detail_error=true,
+            ),
+          ),
+        )
       AliasOuter(kind, count, idx) =>
         if kind == 0x03 {
           let outer = outer_type_of_alias(self.type_outers, count, idx)
@@ -991,7 +987,8 @@ fn TypeValidationScope::validate_declarations(
         if desc is Value(_) {
           local_value_count += 1
         }
-        if desc is CoreModuleType(tyidx) && core_types[tyidx] is None {
+        if desc is CoreModuleType(tyidx) &&
+          !(core_types[tyidx] is Some(Module(_))) {
           raise CoreTypeIndexNotModuleType(tyidx)
         }
         if !component {

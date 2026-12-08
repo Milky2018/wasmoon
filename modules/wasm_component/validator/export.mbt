@@ -338,7 +338,8 @@ fn ComponentScope::validate_export_ascription(
       ascribed_component = Some(expected_comp)
     }
     (Core(0x11), Some(CoreModuleType(core_tyidx))) => {
-      guard self.core.types.get(core_tyidx) is Some(Some(expected_mod_sig)) else {
+      guard self.core.types.get(core_tyidx)
+        is Some(Some(Module(expected_mod_sig))) else {
         raise CoreTypeIndexNotModuleType(core_tyidx)
       }
       let expected_mod : CoreModuleIndexEntry = {

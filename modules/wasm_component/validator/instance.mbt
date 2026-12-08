@@ -106,7 +106,7 @@ fn ComponentScope::subst_extern_map_for_instantiation(
             eq_group_mapping,
           ),
         })
-      Component(c) => Component(c)
+      Component(c) => Component(component_entry_subst_resources(c, rid_subst))
       CoreModule(m) => CoreModule(m)
       Other(s) => Other(s)
     }
@@ -206,7 +206,12 @@ fn ComponentScope::validate_instantiate_typed_args(
       }
       (Component, Component(exp_comp)) =>
         if self.items.components.get(idx) is Some(act_comp) {
-          check_component_subtype(act_comp, exp_comp, ExportAscription) catch {
+          check_component_subtype(
+            act_comp,
+            exp_comp,
+            ExportAscription,
+            exp_outer_subst=rid_subst,
+          ) catch {
             AscribedExportTypeIncompatible =>
               raise ComponentImportTypeMismatch(a.name)
             e => raise e

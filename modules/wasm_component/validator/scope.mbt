@@ -164,14 +164,13 @@ priv struct ScopeOuters {
   types : Array[Array[@component.TypeDef?]]
   resource_ids : Array[Array[Int32?]]
   type_depths : Array[Int32]
-  core_types : Array[Array[CoreModuleTypeSignature?]]
+  core_types : Array[Array[CoreTypeEntry?]]
   components : Array[Array[ComponentIndexEntry]]
 }
 
 ///|
 priv struct ScopeCore {
-  types : Array[CoreModuleTypeSignature?]
-  type_bounds : Array[Int32]
+  types : Array[CoreTypeEntry?]
   modules : Array[CoreModuleIndexEntry]
   func_types : Array[@types.FuncType?]
   instances : Array[CoreInstanceIndexEntry]
@@ -246,7 +245,6 @@ fn ComponentScope::with_outers(
   outers : ScopeOuters,
 ) -> ComponentScope {
   let slot_scope_id = slot_arena.alloc_scope()
-  let core_type_bounds = outers.core_types.map(scope => scope.length())
   {
     is_root,
     cfg,
@@ -267,7 +265,6 @@ fn ComponentScope::with_outers(
     outers,
     core: {
       types: [],
-      type_bounds: core_type_bounds,
       modules: [],
       func_types: [],
       instances: [],
@@ -374,9 +371,9 @@ fn ComponentScope::slot_frame_ids_for_typeidx(
 fn ComponentScope::core_type_outers_for_typeidx(
   self : ComponentScope,
   tyidx : Int32,
-) -> Array[Array[CoreModuleTypeSignature?]] {
+) -> Array[Array[CoreTypeEntry?]] {
   let frame_len = self.slot_frame_ids_for_typeidx(tyidx).length()
-  let all : Array[Array[CoreModuleTypeSignature?]] = [
+  let all : Array[Array[CoreTypeEntry?]] = [
     self.core.types,
     ..self.outers.core_types,
   ]
@@ -384,7 +381,7 @@ fn ComponentScope::core_type_outers_for_typeidx(
   if skip <= 0 {
     all
   } else if skip < all.length() {
-    let out : Array[Array[CoreModuleTypeSignature?]] = []
+    let out : Array[Array[CoreTypeEntry?]] = []
     for i in skip..<all.length() {
       out.push(all[i])
     }
@@ -841,10 +838,10 @@ fn outer_type_of_alias(
 
 ///|
 fn outer_core_type_of_alias(
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
+  core_type_outers : Array[Array[CoreTypeEntry?]],
   count : Int32,
   idx : Int32,
-) -> CoreModuleTypeSignature? raise ComponentValidationError {
+) -> CoreTypeEntry? raise ComponentValidationError {
   if count <= 0 || count > core_type_outers.length() {
     raise InvalidCoreTypeIndex(idx)
   }

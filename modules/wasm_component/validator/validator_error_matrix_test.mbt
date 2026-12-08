@@ -1240,4 +1240,189 @@ test "validator checks imported-instance resource correspondences, nested compon
     ),
     content="AscribedExportTypeIncompatible",
   )
+
+  // Outer-aliased core function types inside `(core type (module ...))` must
+  // enforce signatures across export ascription, instantiation, and nested
+  // component types.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft (func (result i64)))
+        #|  (core type $mt (module
+        #|    (alias outer 1 $ft (type $for-export))
+        #|    (export "f" (func (type $for-export)))))
+        #|  (core module $m (func (export "f") (result i32) i32.const 0))
+        #|  (export "m" (core module $m) (core module (type $mt))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core type $ft (func (result i64)))
+      #|  (core type $mt (module
+      #|    (alias outer 1 $ft (type $for-export))
+      #|    (export "f" (func (type $for-export)))))
+      #|  (core module $m (func (export "f") (result i64) i64.const 0))
+      #|  (export "m" (core module $m) (core module (type $mt))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft (func (result i64)))
+        #|  (component $consumer
+        #|    (alias outer 1 $ft (core type $ft2))
+        #|    (core type $mt (module
+        #|      (alias outer 1 $ft2 (type $for-export))
+        #|      (export "f" (func (type $for-export)))))
+        #|    (import "m" (core module (type $mt))))
+        #|  (core module $m (func (export "f") (result i32) i32.const 0))
+        #|  (instance (instantiate $consumer (with "m" (core module $m)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"export f\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft (func (result i64)))
+        #|  (component
+        #|    (type $ct (component
+        #|      (core type $mt (module
+        #|        (alias outer 3 0 (type $t))
+        #|        (export "f" (func (type $t)))))
+        #|      (export "m" (core module (type $mt)))))
+        #|    (component $c
+        #|      (core module $m (func (export "f") (result i32) i32.const 0))
+        #|      (export "m" (core module $m)))
+        #|    (export "c" (component $c) (component (type $ct)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Enclosing imported/instantiated resource correspondences must propagate
+  // into nested component-type imports and instantiation arguments.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $ct (component
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $nested (component
+      #|        (alias outer $ct $r (type $r))
+      #|        (import "re" (type (eq $r)))))
+      #|      (import "dep" (component (type $nested)))))
+      #|    (component $child
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $nested (component
+      #|        (alias outer $child $r (type $r))
+      #|        (import "re" (type (eq $r)))))
+      #|      (import "dep" (component (type $nested))))
+      #|    (export "child" (component $child) (component (type $ct)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (type $ct (component
+        #|      (import "r1" (type $r1 (sub resource)))
+        #|      (import "r2" (type $r2 (sub resource)))
+        #|      (type $nested (component
+        #|        (alias outer $ct $r1 (type $r))
+        #|        (import "re" (type (eq $r)))))
+        #|      (import "dep" (component (type $nested)))))
+        #|    (component $child
+        #|      (import "r1" (type $r1 (sub resource)))
+        #|      (import "r2" (type $r2 (sub resource)))
+        #|      (type $nested (component
+        #|        (alias outer $child $r2 (type $r))
+        #|        (import "re" (type (eq $r)))))
+        #|      (import "dep" (component (type $nested))))
+        #|    (export "child" (component $child) (component (type $ct)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $ct (component
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $nested (component
+      #|        (alias outer $ct $r (type $r0))
+      #|        (import "r-named" (type $rn (eq $r0)))
+      #|        (import "re" (type $re (sub resource)))
+      #|        (export "f" (func (param "a" (own $re)) (param "b" (own $rn))))))
+      #|      (import "dep" (component (type $nested)))))
+      #|    (component $child
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $nested (component
+      #|        (alias outer $child $r (type $r0))
+      #|        (import "r-named" (type $rn (eq $r0)))
+      #|        (import "re" (type (eq $rn)))
+      #|        (export "f" (func (param "a" (own $rn)) (param "b" (own $rn))))))
+      #|      (import "dep" (component (type $nested))))
+      #|    (export "child" (component $child) (component (type $ct)))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $host
+      #|    (import "local-r" (type $local_r (sub resource)))
+      #|    (component $parent
+      #|      (import "r" (type $r (sub resource)))
+      #|      (type $nested (component
+      #|        (alias outer $parent $r (type $r))
+      #|        (import "re" (type (eq $r)))))
+      #|      (import "dep" (component (type $nested))))
+      #|    (type $actual_dep_ty (component
+      #|      (alias outer $host $local_r (type $lr))
+      #|      (import "re" (type (eq $lr)))))
+      #|    (import "dep-in" (component $actual_dep (type $actual_dep_ty)))
+      #|    (instance (instantiate $parent
+      #|      (with "r" (type $local_r))
+      #|      (with "dep" (component $actual_dep))))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $host
+        #|    (import "local-r1" (type $local_r1 (sub resource)))
+        #|    (import "local-r2" (type $local_r2 (sub resource)))
+        #|    (component $parent
+        #|      (import "r" (type $r (sub resource)))
+        #|      (type $nested (component
+        #|        (alias outer $parent $r (type $r))
+        #|        (import "re" (type (eq $r)))))
+        #|      (import "dep" (component (type $nested))))
+        #|    (type $actual_dep_ty (component
+        #|      (alias outer $host $local_r2 (type $lr))
+        #|      (import "re" (type (eq $lr)))))
+        #|    (import "dep-in" (component $actual_dep (type $actual_dep_ty)))
+        #|    (instance (instantiate $parent
+        #|      (with "r" (type $local_r1))
+        #|      (with "dep" (component $actual_dep))))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"dep\")",
+  )
 }

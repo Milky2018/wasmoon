@@ -8,8 +8,8 @@ priv struct DeclSigExtractor {
   local_scope_id : Int32
   outer_frame_ids : Array[Int32]
   child_outer_frame_ids : Array[Int32]
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]]
-  local_core_types : Array[CoreModuleTypeSignature?]
+  core_type_outers : Array[Array[CoreTypeEntry?]]
+  local_core_types : Array[CoreTypeEntry?]
   local_instances : Array[InstanceIndexEntry]
   local_values : Array[(TypeSig, Int32)]
   resolver : SlotSigResolver
@@ -24,7 +24,7 @@ fn DeclSigExtractor::new(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
+  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
 ) -> DeclSigExtractor {
   let local_scope_id = arena.alloc_scope()
@@ -86,10 +86,14 @@ fn DeclSigExtractor::lookup_core_type(
   self : DeclSigExtractor,
   idx : Int32,
 ) -> CoreModuleTypeSignature? {
-  if idx >= 0 && idx < self.local_core_types.length() {
+  let entry = if idx >= 0 && idx < self.local_core_types.length() {
     self.local_core_types[idx]
   } else {
     self.core_type_outers.get(0).bind(scope => scope.get(idx)).bind(v => v)
+  }
+  match entry {
+    Some(Module(mod_sig)) => Some(mod_sig)
+    _ => None
   }
 }
 
@@ -100,23 +104,27 @@ fn DeclSigExtractor::on_core_type(
   strict~ : Bool,
 ) -> Unit raise ComponentValidationError {
   let parsed = if strict {
-    parse_single_component_core_type(
-      bytes,
-      -1,
-      self.local_core_types.length(),
-      [],
-      SignaturesOnly,
-      allow_prefixed=false,
+    Some(
+      parse_single_component_core_type(
+        bytes,
+        self.local_core_types,
+        self.core_type_outers,
+        allow_prefixed=true,
+        check_outer_bounds=false,
+        raise_detail_error=true,
+      ),
     )
   } else {
     try
-      parse_single_component_core_type(
-        bytes,
-        -1,
-        self.local_core_types.length(),
-        [],
-        SignaturesOnly,
-        allow_prefixed=false,
+      Some(
+        parse_single_component_core_type(
+          bytes,
+          self.local_core_types,
+          self.core_type_outers,
+          allow_prefixed=true,
+          check_outer_bounds=false,
+          raise_detail_error=false,
+        ),
       )
     catch {
       _ => None
@@ -358,7 +366,7 @@ fn extract_instancetype_entry(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
+  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
   in_interface~ : Bool = true,
   size~ : Int32 = 1,
@@ -399,7 +407,7 @@ fn extract_componenttype_entry(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
+  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
   size~ : Int32 = 1,
   strict_core~ : Bool = false,

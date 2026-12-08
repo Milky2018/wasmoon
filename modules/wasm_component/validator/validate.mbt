@@ -136,14 +136,13 @@ fn ComponentScope::validate_core_types(
   self : ComponentScope,
   payload : Bytes,
 ) -> Unit raise ComponentValidationError {
-  let signatures = parse_core_type_section(
+  let entries = parse_core_type_section(
     payload,
-    self.depth + 1,
-    self.counts.core_type,
-    self.core.type_bounds,
+    self.core.types,
+    self.outers.core_types,
   )
-  self.core.types.append(signatures)
-  self.counts.core_type += signatures.length()
+  self.core.types.append(entries)
+  self.counts.core_type += entries.length()
 }
 
 ///|
@@ -156,7 +155,7 @@ fn ComponentScope::validate_types(
     type_outers: [self.types.table, ..self.outers.types],
     type_outer_depths: [self.depth, ..self.outers.type_depths],
     component_depth: self.depth,
-    core_type_outers: [self.core.types],
+    core_type_outers: [self.core.types, ..self.outers.core_types],
   }
   for d in defs {
     type_scope.validate_typedef(d, allow_resource_defs=true)
