@@ -647,19 +647,25 @@ priv struct AcyclicOptimizer {
 }
 
 ///|
-/// Keep post-budget rematerializable context values inside short live ranges.
-/// Extending one AEGIS memory-base value across the complete function adds
-/// enough spill traffic to outweigh the eliminated loads.
+/// Limit the live ranges of rematerializable context values after the budget.
 const GVN_POST_BUDGET_STABLE_GLOBAL_REUSE_DISTANCE : Int32 = 16
 
 ///|
 const GVN_POST_BUDGET_STABLE_GLOBAL_REUSE_LIMIT : Int32 = 1
 
 ///|
-fn is_stable_global_value(func : @milkir.Function, inst : @milkir.Inst) -> Bool {
+fn needs_bounded_global_reuse(
+  func : @milkir.Function,
+  inst : @milkir.Inst,
+) -> Bool {
   match inst.opcode {
     GlobalValue(global_value) =>
-      func.global_value_data(global_value) is Some(ContextField(_, Stable, _))
+      match func.global_value_data(global_value) {
+        // Stable heap pointers can be shared by all dominated address calculations.
+        Some(ContextField(field, Stable, region)) =>
+          !(field.ty == Ptr && region is Heap(_))
+        _ => false
+      }
     _ => false
   }
 }
@@ -917,7 +923,7 @@ fn AcyclicOptimizer::process_inst(
     None => None
   }
   let bounded_stable_global = !within_memory_budget &&
-    is_stable_global_value(self.func, inst)
+    needs_bounded_global_reuse(self.func, inst)
   let mut reusable_entries : Array[AvailableExpression]? = None
   let mut reusable_index = -1
   if self.value_table.get(inst) is Some(entries) && !entries.is_empty() {
@@ -955,7 +961,7 @@ fn AcyclicOptimizer::process_inst(
       inst.set_opcode(Scalar(Copy))
       inst.operands.clear()
       inst.operands.push(existing.value)
-      // Post-budget stable globals are deliberately reused only at a short
+      // Bounded globals are deliberately reused only at a short
       // distance. Do not transitively canonicalize their consumers here:
       // doing so turns local address recipes into long-lived values and
       // defeats the bounded-reuse policy before final alias cleanup.
