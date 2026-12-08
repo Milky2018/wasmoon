@@ -436,8 +436,7 @@ fn parse_inline_externdesc_from_type_desc(
   }
 
   if desc[0] is Atom("value") {
-    let name_opt = parse_optional_identifier(desc, 1)
-    let bound_index = if name_opt is Some(_) { 2 } else { 1 }
+    let (_, bound_index) = parse_value_desc_optional_id(desc)
     if bound_index + 1 != desc.length() {
       raise Unsupported("value descriptor expects `(value [$id] <valtype>)`")
     }
@@ -606,7 +605,8 @@ fn inline_externdesc_sort(
     return (Type, parse_optional_identifier(desc, 1))
   }
   if desc[0] is Atom("value") {
-    return (Value, parse_optional_identifier(desc, 1))
+    let (val_id_opt, _) = parse_value_desc_optional_id(desc)
+    return (Value, val_id_opt)
   }
   if desc[0] is Atom("component") {
     return (Component, parse_optional_identifier(desc, 1))
@@ -673,8 +673,7 @@ fn collect_inline_free_type_refs(
         } else if d is [Atom("core"), Atom("module"), ..] {
           ()
         } else if d[0] is Atom("value") {
-          let d_name = parse_optional_identifier(d, 1)
-          let bound_idx = if d_name is Some(_) { 2 } else { 1 }
+          let (_, bound_idx) = parse_value_desc_optional_id(d)
           if bound_idx < d.length() && !(d[bound_idx] is List([Atom("eq"), _])) {
             collect_dollar_atom_names(d[bound_idx], refs)
           }

@@ -64,6 +64,8 @@ fn ComponentScope::extract_instance_decls_at(
     SlotSigResolver::new(self.slot_arena),
     self.type_table,
     self.type_outers,
+    global_resource_ids=self.resource_ids,
+    core_type_outers=self.core_type_outers_for_typeidx(tyidx),
   )
 }
 
@@ -108,6 +110,8 @@ fn ComponentScope::validate_imported_instance(
     function_signatures: extracted.func_sigs,
     value_signatures: extracted.value_sigs,
     value_eq_ids: extracted.value_eq_ids,
+    exported_components: extracted.exported_components,
+    exported_core_modules: extracted.exported_core_modules,
     nested_type_signatures: extracted.nested_type_sigs,
     nested_function_signatures: extracted.nested_func_sigs,
     nested_instances: extracted.nested_instances,
@@ -127,6 +131,7 @@ fn ComponentScope::component_entry_of_typeidx(
 ) -> ComponentIndexEntry raise ComponentValidationError {
   let entry = ComponentIndexEntry::unknown(size)
   if self.type_table.get(tyidx) is Some(Some(ComponentType(decls))) {
+    let core_type_outers = self.core_type_outers_for_typeidx(tyidx)
     let (import_sorts, import_instances, export_sorts, export_instances) = componenttype_signature_of_decls(
       decls,
       self.type_table,
@@ -138,13 +143,19 @@ fn ComponentScope::component_entry_of_typeidx(
       self.resource_ids,
       arena=self.slot_arena,
       outer_frame_ids=self.slot_frame_ids_for_typeidx(tyidx),
+      core_type_outers~,
+      alloc_rid_opt=Some(() => self.alloc_resource_id()),
     )
-    let core_requirements = componenttype_import_core_modules(decls)
+    let core_requirements = componenttype_import_core_modules(
+      decls,
+      core_type_outers~,
+    )
     {
       ..entry,
       import_sorts: Some(import_sorts),
       import_instance_sigs: Some(import_instances),
       import_instances: Some(signatures.import_instances),
+      import_components: Some(signatures.import_components),
       import_func_sigs: Some(signatures.import_functions),
       import_value_sigs: Some(signatures.import_values),
       import_value_eq_groups: Some(signatures.import_value_eq_groups),
@@ -159,7 +170,10 @@ fn ComponentScope::component_entry_of_typeidx(
       export_instance_type_sigs: Some(signatures.export_instance_types),
       export_instance_func_sigs: Some(signatures.export_instance_functions),
       export_instances: Some(signatures.export_instances),
+      export_components: Some(signatures.export_components),
+      export_core_modules: Some(signatures.export_core_modules),
       export_type_sigs: Some(signatures.export_types),
+      export_subresources: Some(signatures.export_subresources),
       export_func_sigs: Some(signatures.export_functions),
       export_value_sigs: Some(signatures.export_values),
       export_value_eq_groups: Some(signatures.export_value_eq_groups),
@@ -172,9 +186,14 @@ fn ComponentScope::component_entry_of_typeidx(
 ///|
 fn ComponentScope::validate_imported_component(
   self : ComponentScope,
+  name_opt : String?,
   tyidx : Int32,
 ) -> Unit raise ComponentValidationError {
-  self.components.push(self.component_entry_of_typeidx(tyidx))
+  let entry = self.component_entry_of_typeidx(tyidx)
+  if name_opt is Some(name) {
+    self.sig.import_components.set(name, entry)
+  }
+  self.components.push(entry)
 }
 
 ///|
@@ -293,7 +312,7 @@ fn ComponentScope::validate_imports(
         }
       }
       InstanceType(tyidx) => self.validate_imported_instance(name_opt, tyidx)
-      ComponentType(tyidx) => self.validate_imported_component(tyidx)
+      ComponentType(tyidx) => self.validate_imported_component(name_opt, tyidx)
       Type(bound) => self.validate_imported_type(name_opt, bound)
       Value(bound) => {
         let (val_sig, eq_id) = match bound {

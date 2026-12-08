@@ -362,6 +362,20 @@ fn outer_scopes_for_sort(
 }
 
 ///|
+/// In `(value [$id] <bound-or-type>)`, `<bound-or-type>` is mandatory and may
+/// itself be a bare `$type` identifier. An optional `$id` is present only when
+/// the descriptor has 3 elements (`(value $id <bound-or-type>)`).
+fn parse_value_desc_optional_id(desc : Array[SExpr]) -> (String?, Int32) {
+  let id_opt = if desc.length() == 3 {
+    parse_optional_identifier(desc, 1)
+  } else {
+    None
+  }
+  let bound_index = if id_opt is Some(_) { 2 } else { 1 }
+  (id_opt, bound_index)
+}
+
+///|
 fn unwrap_sort_index_expr(expr : SExpr, expected_keyword : String) -> SExpr {
   match expr {
     List([Atom(kw), inner]) if kw == expected_keyword => inner

@@ -112,8 +112,7 @@ fn parse_import(
     return
   }
   if desc[0] is Atom("value") {
-    let val_name_opt = parse_optional_identifier(desc, 1)
-    let bound_index = if val_name_opt is Some(_) { 2 } else { 1 }
+    let (val_name_opt, bound_index) = parse_value_desc_optional_id(desc)
     if bound_index + 1 != desc.length() {
       raise Unsupported("value import expects `(value [$id] <bound-or-type>)`")
     }
@@ -546,11 +545,7 @@ fn parse_export_ascribed_desc(
       if !(ascribed[0] is Atom("value")) {
         raise Unsupported("value export ascription must be `(value <valtype>)`")
       }
-      let bound_index = if parse_optional_identifier(ascribed, 1) is Some(_) {
-        2
-      } else {
-        1
-      }
+      let (_, bound_index) = parse_value_desc_optional_id(ascribed)
       if bound_index >= ascribed.length() ||
         bound_index + 1 != ascribed.length() {
         raise Unsupported(

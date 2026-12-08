@@ -86,6 +86,8 @@ priv struct InstanceIndexEntry {
   function_signatures : Map[String, FuncSigShape]?
   value_signatures : Map[String, TypeSig]?
   value_eq_ids : Map[String, Int32]?
+  exported_components : Map[String, ComponentIndexEntry]?
+  exported_core_modules : Map[String, CoreModuleIndexEntry]?
   nested_type_signatures : Map[String, Map[String, TypeSig]]?
   nested_function_signatures : Map[String, Map[String, FuncSigShape]]?
   nested_instances : Map[String, InstanceIndexEntry]?
@@ -104,6 +106,8 @@ fn InstanceIndexEntry::unknown() -> InstanceIndexEntry {
     function_signatures: None,
     value_signatures: None,
     value_eq_ids: None,
+    exported_components: None,
+    exported_core_modules: None,
     nested_type_signatures: None,
     nested_function_signatures: None,
     nested_instances: None,
@@ -117,6 +121,7 @@ priv struct ComponentIndexEntry {
   import_sorts : Map[String, @component.Sort]?
   import_instance_sigs : Map[String, InstanceSig]?
   import_instances : Map[String, InstanceIndexEntry]?
+  import_components : Map[String, ComponentIndexEntry]?
   import_func_sigs : Map[String, FuncSigShape]?
   import_value_sigs : Map[String, TypeSig]?
   import_value_eq_groups : Map[String, Int32]?
@@ -129,7 +134,10 @@ priv struct ComponentIndexEntry {
   export_instance_type_sigs : Map[String, Map[String, TypeSig]]?
   export_instance_func_sigs : Map[String, Map[String, FuncSigShape]]?
   export_instances : Map[String, InstanceIndexEntry]?
+  export_components : Map[String, ComponentIndexEntry]?
+  export_core_modules : Map[String, CoreModuleIndexEntry]?
   export_type_sigs : Map[String, TypeSig]?
+  export_subresources : Map[String, Bool]?
   export_func_sigs : Map[String, FuncSigShape]?
   export_value_sigs : Map[String, TypeSig]?
   export_value_eq_groups : Map[String, Int32]?
@@ -142,6 +150,7 @@ fn ComponentIndexEntry::unknown(size : Int32) -> ComponentIndexEntry {
     import_sorts: None,
     import_instance_sigs: None,
     import_instances: None,
+    import_components: None,
     import_func_sigs: None,
     import_value_sigs: None,
     import_value_eq_groups: None,
@@ -154,7 +163,10 @@ fn ComponentIndexEntry::unknown(size : Int32) -> ComponentIndexEntry {
     export_instance_type_sigs: None,
     export_instance_func_sigs: None,
     export_instances: None,
+    export_components: None,
+    export_core_modules: None,
     export_type_sigs: None,
+    export_subresources: None,
     export_func_sigs: None,
     export_value_sigs: None,
     export_value_eq_groups: None,
@@ -167,6 +179,7 @@ priv struct ComponentSignatureBuilder {
   import_core_modules : Map[String, CoreModuleRequirement]
   import_instance_sigs : Map[String, InstanceSig]
   import_instances : Map[String, InstanceIndexEntry]
+  import_components : Map[String, ComponentIndexEntry]
   import_func_sigs : Map[String, FuncSigShape]
   import_value_sigs : Map[String, TypeSig]
   import_value_eq_groups : Map[String, Int32]
@@ -178,7 +191,10 @@ priv struct ComponentSignatureBuilder {
   export_instance_type_sigs : Map[String, Map[String, TypeSig]]
   export_instance_func_sigs : Map[String, Map[String, FuncSigShape]]
   export_instances : Map[String, InstanceIndexEntry]
+  export_components : Map[String, ComponentIndexEntry]
+  export_core_modules : Map[String, CoreModuleIndexEntry]
   export_type_sigs : Map[String, TypeSig]
+  export_subresources : Map[String, Bool]
   export_func_sigs : Map[String, FuncSigShape]
   export_value_sigs : Map[String, TypeSig]
   export_value_eq_groups : Map[String, Int32]
@@ -191,6 +207,7 @@ fn ComponentSignatureBuilder::new() -> ComponentSignatureBuilder {
     import_core_modules: Map([]),
     import_instance_sigs: Map([]),
     import_instances: Map([]),
+    import_components: Map([]),
     import_func_sigs: Map([]),
     import_value_sigs: Map([]),
     import_value_eq_groups: Map([]),
@@ -202,7 +219,10 @@ fn ComponentSignatureBuilder::new() -> ComponentSignatureBuilder {
     export_instance_type_sigs: Map([]),
     export_instance_func_sigs: Map([]),
     export_instances: Map([]),
+    export_components: Map([]),
+    export_core_modules: Map([]),
     export_type_sigs: Map([]),
+    export_subresources: Map([]),
     export_func_sigs: Map([]),
     export_value_sigs: Map([]),
     export_value_eq_groups: Map([]),
@@ -411,6 +431,30 @@ fn ComponentScope::outer_types_for_typeidx(
     self.slot_arena,
     self.slot_frame_ids_for_typeidx(tyidx),
   )
+}
+
+///|
+fn ComponentScope::core_type_outers_for_typeidx(
+  self : ComponentScope,
+  tyidx : Int32,
+) -> Array[Array[CoreModuleTypeSignature?]] {
+  let frame_len = self.slot_frame_ids_for_typeidx(tyidx).length()
+  let all : Array[Array[CoreModuleTypeSignature?]] = [
+    self.core_types,
+    ..self.core_type_outers,
+  ]
+  let skip = all.length() - frame_len
+  if skip <= 0 {
+    all
+  } else if skip < all.length() {
+    let out : Array[Array[CoreModuleTypeSignature?]] = []
+    for i in skip..<all.length() {
+      out.push(all[i])
+    }
+    out
+  } else {
+    []
+  }
 }
 
 ///|
@@ -644,6 +688,7 @@ fn ComponentScope::finish(
     import_sorts: Some(self.sig.import_sorts),
     import_instance_sigs: Some(self.sig.import_instance_sigs),
     import_instances: Some(self.sig.import_instances),
+    import_components: Some(self.sig.import_components),
     import_func_sigs: Some(self.sig.import_func_sigs),
     import_value_sigs: Some(self.sig.import_value_sigs),
     import_value_eq_groups: Some(self.sig.import_value_eq_groups),
@@ -658,7 +703,10 @@ fn ComponentScope::finish(
     export_instance_type_sigs: Some(self.sig.export_instance_type_sigs),
     export_instance_func_sigs: Some(self.sig.export_instance_func_sigs),
     export_instances: Some(self.sig.export_instances),
+    export_components: Some(self.sig.export_components),
+    export_core_modules: Some(self.sig.export_core_modules),
     export_type_sigs: Some(self.sig.export_type_sigs),
+    export_subresources: Some(self.sig.export_subresources),
     export_func_sigs: Some(self.sig.export_func_sigs),
     export_value_sigs: Some(self.sig.export_value_sigs),
     export_value_eq_groups: Some(self.sig.export_value_eq_groups),

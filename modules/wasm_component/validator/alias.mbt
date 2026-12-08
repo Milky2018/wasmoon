@@ -258,11 +258,32 @@ fn ComponentScope::validate_non_type_alias(
           .unwrap_or_else(() => {
             ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
           })
+        Export(instance_idx, name) =>
+          self.instances
+          .get(instance_idx)
+          .bind(inst => inst.exported_components)
+          .bind(m => m.get(name))
+          .unwrap_or_else(() => ComponentIndexEntry::unknown(1))
         _ => ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
       }
       self.components.push(entry)
     }
-    Core(0x11) => self.core_modules.push(CoreModuleIndexEntry::unknown())
+    Core(0x11) => {
+      let mod_entry = match a.target {
+        Outer(0, idx) =>
+          self.core_modules
+          .get(idx)
+          .unwrap_or_else(CoreModuleIndexEntry::unknown)
+        Export(instance_idx, name) =>
+          self.instances
+          .get(instance_idx)
+          .bind(inst => inst.exported_core_modules)
+          .bind(m => m.get(name))
+          .unwrap_or_else(CoreModuleIndexEntry::unknown)
+        _ => CoreModuleIndexEntry::unknown()
+      }
+      self.core_modules.push(mod_entry)
+    }
     Core(0x10) | Core(0x05) => {
       let signature = match a.target {
         Outer(0, index) => self.core_types[index]

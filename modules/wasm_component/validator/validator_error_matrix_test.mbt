@@ -1037,3 +1037,207 @@ test "validator preserves and checks value equality constraints across instance 
     ),
   )
 }
+
+///|
+test "validator checks imported-instance resource correspondences, nested component subtyping, input-to-output value equality, and bare value type identifiers" {
+  // Imported-instance `(sub resource)` correspondences must carry into later
+  // `(eq $r)` import and export checks even when outer resources shift IDs.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "unrelated" (instance (export "r" (type (sub resource)))))
+      #|    (type $ct (component
+      #|      (import "i" (instance $i (export "r" (type (sub resource)))))
+      #|      (alias export $i "r" (type $r))
+      #|      (import "rr" (type (eq $r)))
+      #|      (export "out" (type (eq $r)))))
+      #|    (component $child
+      #|      (import "i" (instance $i (export "r" (type (sub resource)))))
+      #|      (alias export $i "r" (type $r))
+      #|      (import "rr" (type $rr (eq $r)))
+      #|      (export "out" (type $rr)))
+      #|    (export "child" (component $child) (component (type $ct)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (type $ct (component
+        #|      (import "i1" (instance $i1 (export "r" (type (sub resource)))))
+        #|      (import "i2" (instance $i2 (export "r" (type (sub resource)))))
+        #|      (alias export $i2 "r" (type $r2))
+        #|      (import "rr" (type (eq $r2)))))
+        #|    (component $child
+        #|      (import "i1" (instance $i1 (export "r" (type (sub resource)))))
+        #|      (import "i2" (instance $i2 (export "r" (type (sub resource)))))
+        #|      (alias export $i1 "r" (type $r1))
+        #|      (import "rr" (type (eq $r1))))
+        #|    (export "child" (component $child) (component (type $ct)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Component export ascription must recursively check nested component and
+  // core module interfaces, as well as component instantiation arguments.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (component $actual
+        #|      (component $helper)
+        #|      (export "helper" (component $helper)))
+        #|    (type $expected (component
+        #|      (export "helper" (component (export "required" (func))))))
+        #|    (export "child" (component $actual) (component (type $expected)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (component $actual
+        #|      (component $helper
+        #|        (import "f" (func (result u32))))
+        #|      (export "helper" (component $helper)))
+        #|    (type $expected (component
+        #|      (export "helper" (component
+        #|        (import "f" (func (result string)))))))
+        #|    (export "child" (component $actual) (component (type $expected)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (component $actual
+      #|      (component $helper
+      #|        (core module $m (func (export "f")))
+      #|        (core instance $mi (instantiate $m))
+      #|        (func $req (canon lift (core func $mi "f")))
+      #|        (export "required" (func $req))
+      #|        (export "extra" (func $req)))
+      #|      (export "helper" (component $helper)))
+      #|    (type $expected (component
+      #|      (export "helper" (component (export "required" (func))))))
+      #|    (export "child" (component $actual) (component (type $expected)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $consumer
+        #|    (import "c" (component (export "required" (func)))))
+        #|  (component $empty)
+        #|  (instance (instantiate $consumer (with "c" (component $empty)))))
+      ),
+    ),
+    content="ComponentImportTypeMismatch(\"c\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (component $empty)
+        #|    (instance $i (export "c" (component $empty)))
+        #|    (export "o" (instance $i) (instance
+        #|      (export "c" (component (export "required" (func))))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Component export ascription must preserve input-to-output value identities.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $wrapper
+        #|    (component $child
+        #|      (import "a" (value $a u32))
+        #|      (import "b" (value $b u32))
+        #|      (export "out" (value $b))
+        #|      (export "other" (value $a)))
+        #|    (export "child" (component $child) (component
+        #|      (import "a" (value $a u32))
+        #|      (import "b" (value $b u32))
+        #|      (export "out" (value (eq $a)))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $wrapper
+      #|    (component $child
+      #|      (import "a" (value $a u32))
+      #|      (import "b" (value $b u32))
+      #|      (export "out" (value $b))
+      #|      (export "other" (value $a)))
+      #|    (export "child" (component $child) (component
+      #|      (import "a" (value $a u32))
+      #|      (import "b" (value $b u32))
+      #|      (export "out" (value (eq $b)))))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $wrapper
+      #|    (component $child
+      #|      (import "a" (value $a u32))
+      #|      (import "b" (value $b u32))
+      #|      (export "out" (value $b))
+      #|      (export "other" (value $a)))
+      #|    (export "child" (component $child) (component
+      #|      (import "a" (value $a u32))
+      #|      (import "b" (value (eq $a)))
+      #|      (export "out" (value (eq $a)))))))
+    ),
+  )
+
+  // Bare type identifiers in `(value $t)` export ascription and imports.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type $t u32)
+      #|  (export "t" (type $t))
+      #|  (import "v" (value $v (type $t)))
+      #|  (export "x" (value $v) (value $t)))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $t u32)
+        #|  (type $s string)
+        #|  (export "t" (type $t))
+        #|  (export "s" (type $s))
+        #|  (import "v" (value $v (type $t)))
+        #|  (export "x" (value $v) (value $s)))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+}

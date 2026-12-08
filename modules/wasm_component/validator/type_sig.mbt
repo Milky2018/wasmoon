@@ -531,6 +531,8 @@ priv struct ExtractedInstanceDecls {
   func_sigs : Map[String, FuncSigShape]?
   value_sigs : Map[String, TypeSig]?
   value_eq_ids : Map[String, Int32]?
+  exported_components : Map[String, ComponentIndexEntry]?
+  exported_core_modules : Map[String, CoreModuleIndexEntry]?
   nested_type_sigs : Map[String, Map[String, TypeSig]]?
   nested_func_sigs : Map[String, Map[String, FuncSigShape]]?
   nested_instances : Map[String, InstanceIndexEntry]?
@@ -546,6 +548,8 @@ fn ExtractedInstanceDecls::empty() -> ExtractedInstanceDecls {
     func_sigs: None,
     value_sigs: None,
     value_eq_ids: None,
+    exported_components: None,
+    exported_core_modules: None,
     nested_type_sigs: None,
     nested_func_sigs: None,
     nested_instances: None,
@@ -795,10 +799,13 @@ fn extract_instancetype_decls(
   resolver : SlotSigResolver,
   type_table_for_sigs : Array[@component.TypeDef?],
   type_outers_for_sigs : Array[Array[@component.TypeDef?]],
+  global_resource_ids~ : Array[Int32?] = [],
+  core_type_outers~ : Array[Array[CoreModuleTypeSignature?]] = [],
 ) -> ExtractedInstanceDecls {
   let local_scope_id = arena.alloc_scope()
   let local_slots = arena.scopes[local_scope_id]
   let child_outer_frame_ids : Array[Int32] = [local_scope_id, ..outer_frame_ids]
+  let local_core_types : Array[CoreModuleTypeSignature?] = []
   let local_instances : Array[ExtractedInstanceDecls] = []
   let local_values : Array[TypeSig] = []
   let local_value_eqs : Array[Int32] = []
@@ -808,6 +815,8 @@ fn extract_instancetype_decls(
   let fns : Map[String, FuncSigShape] = Map([])
   let vals : Map[String, TypeSig] = Map([])
   let val_eqs : Map[String, Int32] = Map([])
+  let comps : Map[String, ComponentIndexEntry] = Map([])
+  let core_mods : Map[String, CoreModuleIndexEntry] = Map([])
   let nested_type_sigs : Map[String, Map[String, TypeSig]] = Map([])
   let nested_func_sigs : Map[String, Map[String, FuncSigShape]] = Map([])
   let nested_instances : Map[String, InstanceIndexEntry] = Map([])
@@ -815,9 +824,19 @@ fn extract_instancetype_decls(
   let mut any_types = false
   let mut any_fns = false
   let mut any_vals = false
+  let mut any_comps = false
+  let mut any_core_mods = false
   let mut any_nested_types = false
   let mut any_nested_fns = false
   let mut any_nested_insts = false
+
+  fn lookup_core_type(idx : Int32) -> CoreModuleTypeSignature? {
+    if idx >= 0 && idx < local_core_types.length() {
+      local_core_types[idx]
+    } else {
+      core_type_outers.get(0).bind(scope => scope.get(idx)).bind(v => v)
+    }
+  }
 
   fn push_placeholder() -> ResolvedTypeSlot {
     let slot : ResolvedTypeSlot = {
@@ -834,6 +853,23 @@ fn extract_instancetype_decls(
 
   for d in decls {
     match d {
+      CoreType(bytes) => {
+        let parsed = try
+          parse_single_component_core_type(
+            bytes,
+            -1,
+            local_core_types.length(),
+            [],
+            SignaturesOnly,
+            allow_prefixed=false,
+          )
+        catch {
+          _ => None
+        } noraise {
+          v => v
+        }
+        local_core_types.push(parsed)
+      }
       Type(t) => {
         let rid = if t is ResourceType(_, _, _, _) {
           Some(alloc_rid())
@@ -858,6 +894,18 @@ fn extract_instancetype_decls(
             Some(slot) => local_slots.push(slot)
             None => ignore(push_placeholder())
           }
+        } else if kind == 0x110 {
+          let aliased = if count == 0 {
+            local_core_types.get(idx).bind(v => v)
+          } else if count >= 1 {
+            core_type_outers
+            .get(count - 1)
+            .bind(scope => scope.get(idx))
+            .bind(v => v)
+          } else {
+            None
+          }
+          local_core_types.push(aliased)
         }
       AliasInstanceExport(kind, inst_idx, export_name) =>
         if kind == 0x03 {
@@ -895,6 +943,8 @@ fn extract_instancetype_decls(
                 func_sigs: entry.function_signatures,
                 value_sigs: entry.value_signatures,
                 value_eq_ids: entry.value_eq_ids,
+                exported_components: entry.exported_components,
+                exported_core_modules: entry.exported_core_modules,
                 nested_type_sigs: entry.nested_type_signatures,
                 nested_func_sigs: entry.nested_function_signatures,
                 nested_instances: entry.nested_instances,
@@ -964,6 +1014,37 @@ fn extract_instancetype_decls(
         val_eqs.set(name, eq_id)
         any_vals = true
       }
+      Export(name, _, ComponentType(comp_tyidx)) =>
+        if lookup_slot_in_local_or_outer(
+            comp_tyidx, local_slots, outer_frame_ids, arena,
+          )
+          is Some(slot) &&
+          slot.td is Some(ComponentType(sub_decls)) {
+          let child_core_outers = [local_core_types, ..core_type_outers]
+          comps.set(
+            name,
+            component_entry_of_decls_no_error(
+              sub_decls,
+              type_table_for_sigs,
+              global_resource_ids,
+              arena,
+              slot.outer_frame_ids_for_children,
+              child_core_outers,
+              alloc_rid_opt=Some(alloc_rid),
+            ),
+          )
+          any_comps = true
+        }
+      Export(name, _, CoreModuleType(core_tyidx)) =>
+        if lookup_core_type(core_tyidx) is Some(mod_sig) {
+          core_mods.set(name, {
+            definition: None,
+            export_kinds: Some(mod_sig.export_kinds),
+            export_types: Some(mod_sig.export_types),
+            import_types: Some(mod_sig.imports),
+          })
+          any_core_mods = true
+        }
       Export(name, _, InstanceType(inst_tyidx)) => {
         let slot_opt = lookup_slot_in_local_or_outer(
           inst_tyidx, local_slots, outer_frame_ids, arena,
@@ -980,6 +1061,7 @@ fn extract_instancetype_decls(
               Map([]),
               outer_types=sub_sig_outers,
             )
+            let child_core_outers = [local_core_types, ..core_type_outers]
             let sub = extract_instancetype_decls(
               sub_decls,
               slot.outer_frame_ids_for_children,
@@ -989,6 +1071,8 @@ fn extract_instancetype_decls(
               resolver,
               type_table_for_sigs,
               type_outers_for_sigs,
+              global_resource_ids~,
+              core_type_outers=child_core_outers,
             )
             local_instances.push(sub)
             if sub.type_sigs is Some(ts) {
@@ -1007,6 +1091,8 @@ fn extract_instancetype_decls(
               function_signatures: sub.func_sigs,
               value_signatures: sub.value_sigs,
               value_eq_ids: sub.value_eq_ids,
+              exported_components: sub.exported_components,
+              exported_core_modules: sub.exported_core_modules,
               nested_type_signatures: sub.nested_type_sigs,
               nested_function_signatures: sub.nested_func_sigs,
               nested_instances: sub.nested_instances,
@@ -1026,7 +1112,6 @@ fn extract_instancetype_decls(
           _ => local_instances.push(ExtractedInstanceDecls::empty())
         }
       }
-      _ => ()
     }
   }
   {
@@ -1057,6 +1142,16 @@ fn extract_instancetype_decls(
     },
     value_eq_ids: if any_vals {
       Some(val_eqs)
+    } else {
+      None
+    },
+    exported_components: if any_comps {
+      Some(comps)
+    } else {
+      None
+    },
+    exported_core_modules: if any_core_mods {
+      Some(core_mods)
     } else {
       None
     },
@@ -1124,11 +1219,78 @@ priv struct ComponentTypeSignatures {
   import_types : Map[String, TypeSig]
   import_bounds : Map[String, @component.TypeBound]
   export_types : Map[String, TypeSig]
+  export_subresources : Map[String, Bool]
   import_instance_resource_exports : Map[String, Map[String, Int32]]
   import_instances : Map[String, InstanceIndexEntry]
+  import_components : Map[String, ComponentIndexEntry]
+  export_components : Map[String, ComponentIndexEntry]
+  export_core_modules : Map[String, CoreModuleIndexEntry]
   export_instance_types : Map[String, Map[String, TypeSig]]
   export_instance_functions : Map[String, Map[String, FuncSigShape]]
   export_instances : Map[String, InstanceIndexEntry]
+}
+
+///|
+fn component_entry_of_decls_no_error(
+  decls : Array[@component.ComponentDecl],
+  global_types : Array[@component.TypeDef?],
+  global_resource_ids : Array[Int32?],
+  arena : SlotArena,
+  outer_frame_ids : Array[Int32],
+  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
+  size~ : Int32 = 1,
+  alloc_rid_opt~ : (() -> Int32)? = None,
+) -> ComponentIndexEntry {
+  let outer_types = outer_types_of_frame_ids(arena, outer_frame_ids)
+  let (import_sorts, import_instances, export_sorts, export_instances) = componenttype_signature_of_decls(
+    decls,
+    global_types,
+    outer_types~,
+  )
+  let signatures = componenttype_signatures_of_decls(
+    decls,
+    global_types,
+    global_resource_ids,
+    arena~,
+    outer_frame_ids~,
+    core_type_outers~,
+    alloc_rid_opt~,
+  )
+  let core_requirements = try
+    componenttype_import_core_modules(decls, core_type_outers~)
+  catch {
+    _ => Map([])
+  } noraise {
+    v => v
+  }
+  {
+    ..ComponentIndexEntry::unknown(size),
+    import_sorts: Some(import_sorts),
+    import_instance_sigs: Some(import_instances),
+    import_instances: Some(signatures.import_instances),
+    import_components: Some(signatures.import_components),
+    import_func_sigs: Some(signatures.import_functions),
+    import_value_sigs: Some(signatures.import_values),
+    import_value_eq_groups: Some(signatures.import_value_eq_groups),
+    import_instance_resource_exports: Some(
+      signatures.import_instance_resource_exports,
+    ),
+    import_core_modules: Some(core_requirements),
+    import_type_bounds: Some(signatures.import_bounds),
+    import_type_sigs: Some(signatures.import_types),
+    export_sorts: Some(export_sorts),
+    export_instance_sigs: Some(export_instances),
+    export_instance_type_sigs: Some(signatures.export_instance_types),
+    export_instance_func_sigs: Some(signatures.export_instance_functions),
+    export_instances: Some(signatures.export_instances),
+    export_components: Some(signatures.export_components),
+    export_core_modules: Some(signatures.export_core_modules),
+    export_type_sigs: Some(signatures.export_types),
+    export_subresources: Some(signatures.export_subresources),
+    export_func_sigs: Some(signatures.export_functions),
+    export_value_sigs: Some(signatures.export_values),
+    export_value_eq_groups: Some(signatures.export_value_eq_groups),
+  }
 }
 
 ///|
@@ -1138,6 +1300,8 @@ fn componenttype_signatures_of_decls(
   global_resource_ids : Array[Int32?],
   arena~ : SlotArena = SlotArena::new(),
   outer_frame_ids~ : Array[Int32] = [],
+  core_type_outers~ : Array[Array[CoreModuleTypeSignature?]] = [],
+  alloc_rid_opt~ : (() -> Int32)? = None,
 ) -> ComponentTypeSignatures {
   let effective_outer_frame_ids = if outer_frame_ids.is_empty() {
     build_component_slot_frames(arena, global_types, global_resource_ids, [], [])
@@ -1154,8 +1318,12 @@ fn componenttype_signatures_of_decls(
     import_types: Map([]),
     import_bounds: Map([]),
     export_types: Map([]),
+    export_subresources: Map([]),
     import_instance_resource_exports: Map([]),
     import_instances: Map([]),
+    import_components: Map([]),
+    export_components: Map([]),
+    export_core_modules: Map([]),
     export_instance_types: Map([]),
     export_instance_functions: Map([]),
     export_instances: Map([]),
@@ -1176,10 +1344,14 @@ fn componenttype_signatures_of_decls(
     }
   }
   let mut next_val_eq_id = 0
-  let alloc_rid = () => {
-    let r = next_rid
-    next_rid += 1
-    r
+  let alloc_rid = match alloc_rid_opt {
+    Some(ext_alloc) => ext_alloc
+    None =>
+      () => {
+        let r = next_rid
+        next_rid += 1
+        r
+      }
   }
   let alloc_val_eq_id = () => {
     let id = next_val_eq_id
@@ -1197,6 +1369,7 @@ fn componenttype_signatures_of_decls(
   let child_export_frame_ids : Array[Int32] = [
     export_scope_id, ..effective_outer_frame_ids,
   ]
+  let local_core_types : Array[CoreModuleTypeSignature?] = []
   let local_instances : Array[ExtractedInstanceDecls] = []
   let local_values : Array[TypeSig] = []
   let export_values_space : Array[TypeSig] = []
@@ -1204,6 +1377,14 @@ fn componenttype_signatures_of_decls(
   let export_value_eqs : Array[Int32] = []
   let local_resolver = SlotSigResolver::new(arena)
   let export_resolver = SlotSigResolver::new(arena)
+
+  fn lookup_core_type(idx : Int32) -> CoreModuleTypeSignature? {
+    if idx >= 0 && idx < local_core_types.length() {
+      local_core_types[idx]
+    } else {
+      core_type_outers.get(0).bind(scope => scope.get(idx)).bind(v => v)
+    }
+  }
 
   fn make_placeholder(
     scope_id : Int32,
@@ -1287,6 +1468,9 @@ fn componenttype_signatures_of_decls(
               outer_frame_ids_for_children: child_export_frame_ids,
             })
             out.set(name, Resource(rid))
+            if !imported {
+              signatures.export_subresources.set(name, true)
+            }
           }
           Eq(idx) => {
             if active_slots.get(idx) is Some(target_slot) {
@@ -1391,6 +1575,7 @@ fn componenttype_signatures_of_decls(
                 outer_types=sub_sig_outers,
               ),
             )
+            let child_core_outers = [local_core_types, ..core_type_outers]
             extract_instancetype_decls(
               sub_decls,
               slot.outer_frame_ids_for_children,
@@ -1400,6 +1585,8 @@ fn componenttype_signatures_of_decls(
               resolver,
               global_types,
               [],
+              global_resource_ids~,
+              core_type_outers=child_core_outers,
             )
           }
           Some(slot) if slot.td is Some(InstanceTypeEmpty) => {
@@ -1417,6 +1604,8 @@ fn componenttype_signatures_of_decls(
           function_signatures: extracted.func_sigs,
           value_signatures: extracted.value_sigs,
           value_eq_ids: extracted.value_eq_ids,
+          exported_components: extracted.exported_components,
+          exported_core_modules: extracted.exported_core_modules,
           nested_type_signatures: extracted.nested_type_sigs,
           nested_function_signatures: extracted.nested_func_sigs,
           nested_instances: extracted.nested_instances,
@@ -1437,13 +1626,75 @@ fn componenttype_signatures_of_decls(
           signatures.export_instances.set(name, inst_entry)
         }
       }
-      _ => ()
+      ComponentType(idx) => {
+        let active_slots = if imported { local_slots } else { export_slots }
+        if lookup_slot_in_local_or_outer(
+            idx, active_slots, effective_outer_frame_ids, arena,
+          )
+          is Some(slot) &&
+          slot.td is Some(ComponentType(sub_decls)) {
+          let child_core_outers = [local_core_types, ..core_type_outers]
+          let sub_comp = component_entry_of_decls_no_error(
+            sub_decls,
+            global_types,
+            global_resource_ids,
+            arena,
+            slot.outer_frame_ids_for_children,
+            child_core_outers,
+            alloc_rid_opt=Some(alloc_rid),
+          )
+          if imported {
+            signatures.import_components.set(name, sub_comp)
+          } else {
+            signatures.export_components.set(name, sub_comp)
+          }
+        }
+      }
+      CoreModuleType(idx) =>
+        if !imported && lookup_core_type(idx) is Some(mod_sig) {
+          signatures.export_core_modules.set(name, {
+            definition: None,
+            export_kinds: Some(mod_sig.export_kinds),
+            export_types: Some(mod_sig.export_types),
+            import_types: Some(mod_sig.imports),
+          })
+        }
     }
   }
 
   for decl in decls {
     match decl {
+      CoreType(bytes) => {
+        let parsed = try
+          parse_single_component_core_type(
+            bytes,
+            -1,
+            local_core_types.length(),
+            [],
+            SignaturesOnly,
+            allow_prefixed=false,
+          )
+        catch {
+          _ => None
+        } noraise {
+          v => v
+        }
+        local_core_types.push(parsed)
+      }
       Type(t) => push_both_defined(t)
+      AliasOuter(0x110, count, idx) => {
+        let aliased = if count == 0 {
+          local_core_types.get(idx).bind(v => v)
+        } else if count >= 1 {
+          core_type_outers
+          .get(count - 1)
+          .bind(scope => scope.get(idx))
+          .bind(v => v)
+        } else {
+          None
+        }
+        local_core_types.push(aliased)
+      }
       AliasOuter(0x03, count, idx) => {
         match
           resolve_outer_slot_alias(
@@ -1522,6 +1773,8 @@ fn componenttype_signatures_of_decls(
               func_sigs: entry.function_signatures,
               value_sigs: entry.value_signatures,
               value_eq_ids: entry.value_eq_ids,
+              exported_components: entry.exported_components,
+              exported_core_modules: entry.exported_core_modules,
               nested_type_sigs: entry.nested_type_signatures,
               nested_func_sigs: entry.nested_function_signatures,
               nested_instances: entry.nested_instances,

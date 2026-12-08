@@ -269,6 +269,26 @@ fn ComponentScope::validate_instance_entry_instantiate_arg(
       }
     }
   }
+  if expected_inst.exported_components is Some(exp_comps) &&
+    actual_inst.exported_components is Some(act_comps) {
+    for (cname, exp_comp) in exp_comps.iter() {
+      if act_comps.get(cname) is Some(act_comp) {
+        check_component_subtype(act_comp, exp_comp, () => {
+          ComponentImportTypeMismatch("export \{cname}")
+        })
+      }
+    }
+  }
+  if expected_inst.exported_core_modules is Some(exp_mods) &&
+    actual_inst.exported_core_modules is Some(act_mods) {
+    for (mname, exp_mod) in exp_mods.iter() {
+      if act_mods.get(mname) is Some(act_mod) {
+        check_core_module_entry_subtype(act_mod, exp_mod, () => {
+          ComponentImportTypeMismatch("export \{mname}")
+        })
+      }
+    }
+  }
   if expected_inst.nested_instances is Some(exp_nested) &&
     actual_inst.nested_instances is Some(act_nested) {
     for (sub_name, exp_sub) in exp_nested.iter() {
@@ -501,6 +521,7 @@ fn ComponentScope::validate_component_instantiate(
   let pending_func_args : Array[(String, Int32)] = []
   let pending_value_args : Array[(String, Int32)] = []
   let pending_instance_args : Array[(String, Int32)] = []
+  let pending_component_args : Array[(String, Int32)] = []
   let seen_args : Map[String, Int32] = Map([])
 
   for a in args {
@@ -532,11 +553,22 @@ fn ComponentScope::validate_component_instantiate(
           check_instance_subtype(actual, req)
         }
       }
+      if sort is Component {
+        pending_component_args.push((a.name, a.sortidx.idx))
+      }
       if sort is Core(0x11) &&
         entry.import_core_modules is Some(requirements) &&
         requirements.get(a.name) is Some(required) &&
         self.core_modules.get(a.sortidx.idx) is Some(actual) {
         check_core_module_subtype(actual.export_kinds, required.exports)
+        if actual.export_types is Some(act_export_types) {
+          for (ename, req_ty) in required.export_types.iter() {
+            if act_export_types.get(ename) is Some(act_ty) &&
+              !core_import_compatible(req_ty, act_ty) {
+              raise ComponentImportTypeMismatch("export \{ename}")
+            }
+          }
+        }
         check_core_module_import_subtype(
           actual.import_signature(),
           required.imports,
@@ -569,6 +601,16 @@ fn ComponentScope::validate_component_instantiate(
   self.validate_value_instantiate_args(
     entry, pending_value_args, rid_subst, eq_group_mapping, next_fallback_id,
   )
+  if entry.import_components is Some(exp_comp_map) {
+    for (name, comp_idx) in pending_component_args {
+      if exp_comp_map.get(name) is Some(exp_comp) &&
+        self.components.get(comp_idx) is Some(act_comp) {
+        check_component_subtype(act_comp, exp_comp, () => {
+          ComponentImportTypeMismatch(name)
+        })
+      }
+    }
+  }
 
   let inst_sig = entry.export_sorts.map(exports => {
     let nested = entry.export_instance_sigs.unwrap_or_else(() => Map([]))
@@ -682,6 +724,8 @@ fn ComponentScope::validate_component_instantiate(
     function_signatures: inst_func_sig_map,
     value_signatures: inst_value_sig_map,
     value_eq_ids: inst_value_eq_map,
+    exported_components: entry.export_components,
+    exported_core_modules: entry.export_core_modules,
     nested_type_signatures: inst_nested_type_sigs,
     nested_function_signatures: inst_nested_func_sigs,
     nested_instances: inst_nested_instances,
@@ -704,11 +748,15 @@ fn ComponentScope::validate_inline_instance_exports(
   let func_map : Map[String, FuncSigShape] = Map([])
   let val_map : Map[String, TypeSig] = Map([])
   let val_eq_map : Map[String, Int32] = Map([])
+  let comp_map : Map[String, ComponentIndexEntry] = Map([])
+  let core_mod_map : Map[String, CoreModuleIndexEntry] = Map([])
   let nested_types : Map[String, Map[String, TypeSig]] = Map([])
   let nested_funcs : Map[String, Map[String, FuncSigShape]] = Map([])
   let nested_insts : Map[String, InstanceIndexEntry] = Map([])
   let mut any_vals = false
   let mut any_val_eqs = false
+  let mut any_comps = false
+  let mut any_core_mods = false
   let mut any_nested_types = false
   let mut any_nested_funcs = false
   let mut any_nested_insts = false
@@ -757,6 +805,16 @@ fn ComponentScope::validate_inline_instance_exports(
           any_val_eqs = true
         }
       }
+      Component =>
+        if self.components.get(ex.sortidx.idx) is Some(comp) {
+          comp_map.set(ex.name, comp)
+          any_comps = true
+        }
+      Core(0x11) =>
+        if self.core_modules.get(ex.sortidx.idx) is Some(m) {
+          core_mod_map.set(ex.name, m)
+          any_core_mods = true
+        }
       Instance =>
         if self.instances.get(ex.sortidx.idx) is Some(sub) {
           if sub.signature is Some(sig) {
@@ -778,6 +836,11 @@ fn ComponentScope::validate_inline_instance_exports(
     let delta = match ex.sortidx.sort {
       Instance =>
         self.instances.get(ex.sortidx.idx).map(entry => entry.size).unwrap_or(1)
+      Component =>
+        self.components
+        .get(ex.sortidx.idx)
+        .map(entry => entry.size)
+        .unwrap_or(1)
       _ => 1
     }
     size = add_type_size(size, delta)
@@ -798,6 +861,16 @@ fn ComponentScope::validate_inline_instance_exports(
     },
     value_eq_ids: if any_val_eqs {
       Some(val_eq_map)
+    } else {
+      None
+    },
+    exported_components: if any_comps {
+      Some(comp_map)
+    } else {
+      None
+    },
+    exported_core_modules: if any_core_mods {
+      Some(core_mod_map)
     } else {
       None
     },

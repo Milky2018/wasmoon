@@ -779,6 +779,7 @@ fn validate_single_core_type(
 priv struct CoreModuleRequirement {
   imports : Map[String, CoreExternType]
   exports : Map[String, Int32]
+  export_types : Map[String, CoreExternType]
 }
 
 ///|
@@ -788,12 +789,14 @@ fn CoreModuleTypeSignature::requirement(
   {
     imports: core_module_import_sig_of_type(self.imports),
     exports: self.export_kinds,
+    export_types: self.export_types,
   }
 }
 
 ///|
 fn componenttype_import_core_modules(
   decls : Array[@component.ComponentDecl],
+  core_type_outers~ : Array[Array[CoreModuleTypeSignature?]] = [],
 ) -> Map[String, CoreModuleRequirement] raise ComponentValidationError {
   let core_types : Array[CoreModuleTypeSignature?] = []
   for decl in decls {
@@ -809,19 +812,33 @@ fn componenttype_import_core_modules(
             allow_prefixed=false,
           ),
         )
-      AliasOuter(kind, _, _) | AliasInstanceExport(kind, _, _) =>
-        if kind != 0x03 {
-          // Keep the index of the alias even when its signature is unavailable.
-          core_types.push(None)
+      AliasOuter(0x110, count, idx) => {
+        let aliased = if count == 0 {
+          core_types.get(idx).bind(v => v)
+        } else if count >= 1 {
+          core_type_outers
+          .get(count - 1)
+          .bind(scope => scope.get(idx))
+          .bind(v => v)
+        } else {
+          None
         }
+        core_types.push(aliased)
+      }
       _ => ()
     }
   }
   let requirements : Map[String, CoreModuleRequirement] = Map([])
   for decl in decls {
-    if decl is Import(name, _, CoreModuleType(index)) &&
-      core_types.get(index) is Some(Some(signature)) {
-      requirements.set(name, signature.requirement())
+    if decl is Import(name, _, CoreModuleType(index)) {
+      let sig_opt = if index >= 0 && index < core_types.length() {
+        core_types[index]
+      } else {
+        core_type_outers.get(0).bind(scope => scope.get(index)).bind(v => v)
+      }
+      if sig_opt is Some(signature) {
+        requirements.set(name, signature.requirement())
+      }
     }
   }
   requirements
