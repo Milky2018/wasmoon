@@ -19,26 +19,6 @@ priv enum TypeSlot {
 }
 
 ///|
-fn primitive_type_name(p : @component.PrimValType) -> String {
-  match p {
-    Bool => "bool"
-    S8 => "s8"
-    U8 => "u8"
-    S16 => "s16"
-    U16 => "u16"
-    S32 => "s32"
-    U32 => "u32"
-    S64 => "s64"
-    U64 => "u64"
-    F32 => "f32"
-    F64 => "f64"
-    Char => "char"
-    String => "string"
-    ErrorContext => "error-context"
-  }
-}
-
-///|
 fn typeexpr_of_valtype(
   slots : Array[TypeSlot],
   v : @component.ValType,
@@ -46,7 +26,7 @@ fn typeexpr_of_valtype(
   resource_by_idx : Map[Int32, String],
 ) -> TypeExpr raise WitError {
   match v {
-    Prim(p) => Id(primitive_type_name(p))
+    Prim(p) => Id(p.name())
     TypeIdx(i) =>
       match export_name_by_idx.get(i) {
         Some(n) => Id(n)
@@ -77,13 +57,15 @@ fn typeexpr_of_typedef(
   resource_by_idx : Map[Int32, String],
 ) -> TypeExpr raise WitError {
   match td {
-    DefValType(p) => Id(primitive_type_name(p))
+    DefValType(p) => Id(p.name())
     List(t) =>
       Apply("list", [
         typeexpr_of_valtype(slots, t, export_name_by_idx, resource_by_idx),
       ])
     FixedList(_, _) =>
-      raise Error("fixed-length lists cannot be represented by the WIT AST")
+      raise DecodeError(
+        "fixed-length lists cannot be represented by the WIT AST",
+      )
     MapType(key, value) =>
       Apply("map", [
         typeexpr_of_valtype(slots, key, export_name_by_idx, resource_by_idx),
@@ -163,27 +145,10 @@ fn typeexpr_of_typedef(
       }
       Record(out)
     }
-    Variant(cases) => {
-      // Represent as an inline variant using a best-effort `TypeAlias`.
-      // Callers that want a top-level `variant` item will handle it based on exports.
-      let out : Array[(String, TypeExpr)] = []
-      for c in cases {
-        match c.ty {
-          None => out.push((c.label, Id("unit")))
-          Some(v) =>
-            out.push(
-              (
-                c.label,
-                typeexpr_of_valtype(
-                  slots, v, export_name_by_idx, resource_by_idx,
-                ),
-              ),
-            )
-        }
-      }
-      // No direct inline variant syntax in TypeExpr; fall back to opaque.
+    Variant(_) =>
+      // Inline variant syntax does not exist in TypeExpr; top-level variants are
+      // decoded via type exports instead.
       Id("other")
-    }
     Flags(_)
     | Enum(_)
     | FuncType(_)
@@ -290,45 +255,45 @@ fn decode_interface_from_componenttype(
     }
   }
   let (full, inst_tyidx) = exported.unwrap_or_else(() => {
-    raise WitError::Error(
-      "not an interface wrapper: `" + export_short_name + "`",
-    )
+    raise DecodeError("not an interface wrapper: `" + export_short_name + "`")
   })
   let (pkg, name, ver) = decode_full_name(full)
   let type_space = build_componenttype_type_space(decls)
 
-  // Build a small amount of context for resolving `(alias outer 1 <idx>)` in the
-  // exported instancetype back to the imported instance's type export.
+  // Build context for resolving `(alias outer 1 <idx>)` in the exported
+  // instancetype back to the imported instance's `use` path and type export.
   let alias_export_by_typeidx : Map[Int32, (Int32, String)] = Map([]) // typeidx -> (inst_idx, export_name)
   let inst_sig_typeidx_by_inst : Map[Int32, Int32] = Map([]) // inst_idx -> instancetype typeidx (in componenttype space)
+  let inst_name_by_inst : Map[Int32, String] = Map([]) // inst_idx -> imported interface full name
   let mut cur_typeidx = 0
   let mut cur_instidx = 0
   for d in decls {
     match d {
       Type(_td) => cur_typeidx = cur_typeidx + 1
-      Import(_n, _attributes, InstanceType(ti)) => {
+      Import(imp_name, _attributes, InstanceType(ti)) => {
         inst_sig_typeidx_by_inst.set(cur_instidx, ti)
+        inst_name_by_inst.set(cur_instidx, imp_name)
         cur_instidx = cur_instidx + 1
       }
       AliasInstanceExport(kind, inst, n) =>
-        if kind == 0x03 {
+        if kind == @component.Sort::Type.to_decl_alias_kind() {
           alias_export_by_typeidx.set(cur_typeidx, (inst, n))
           cur_typeidx = cur_typeidx + 1
         }
       AliasOuter(kind, _count, _idx) =>
-        if kind == 0x03 {
+        if kind == @component.Sort::Type.to_decl_alias_kind() {
           cur_typeidx = cur_typeidx + 1
         }
       _ => ()
     }
   }
   let inst_td = type_space[inst_tyidx].unwrap_or_else(() => {
-    raise WitError::Error("missing instancetype for `" + full + "`")
+    raise DecodeError("missing instancetype for `" + full + "`")
   })
   let inst_decls = match inst_td {
     InstanceType(xs) => xs
     InstanceTypeEmpty => []
-    _ => raise Error("expected instancetype for `" + full + "`")
+    _ => raise DecodeError("expected instancetype for `" + full + "`")
   }
   let (slots, idx_by_name, export_name_by_idx, resource_by_idx0) = build_instancetype_type_slots(
     inst_decls,
@@ -351,15 +316,15 @@ fn decode_interface_from_componenttype(
         let (inst_idx, export_name) = pair
         let sig_ti = inst_sig_typeidx_by_inst
           .get(inst_idx)
-          .unwrap_or_else(() => raise WitError::Error("missing import sig"))
+          .unwrap_or_else(() => raise DecodeError("missing import sig"))
         let sig_td = match type_space[sig_ti] {
           Some(td) => td
-          None => raise Error("missing instancetype signature")
+          None => raise DecodeError("missing instancetype signature")
         }
         let sig_decls = match sig_td {
           InstanceType(xs) => xs
           InstanceTypeEmpty => []
-          _ => raise Error("expected instancetype signature")
+          _ => raise DecodeError("expected instancetype signature")
         }
         let (slots2, idx_by_name2, _export_name_by_idx2, _resource_by_idx2) = build_instancetype_type_slots(
           sig_decls,
@@ -390,10 +355,32 @@ fn decode_interface_from_componenttype(
     resources.set(rname, { name: rname, methods: [], })
   }
 
-  // Resolve local definitions and outer aliases before decoding their shared shape.
+  // Resolve local definitions and imported `use` aliases before decoding functions.
+  let use_order : Array[Int32] = []
+  let use_names_by_inst : Map[Int32, Array[(String, String?)]] = Map([])
   let type_items : Array[InterfaceItem] = []
   for d in inst_decls {
     if d is Export(tname, _attributes, Type(Eq(ti))) {
+      if slots[ti] is AliasOuter(1, outer_idx) &&
+        alias_export_by_typeidx.get(outer_idx) is Some((inst_idx, src_name)) {
+        if resolve_outer_export_typedef(
+            type_space, inst_sig_typeidx_by_inst, alias_export_by_typeidx, outer_idx,
+          )
+          is Some((None, Some(SubResource))) {
+          if idx_by_name.get(tname) is Some(exp_idx) {
+            resource_by_idx.set(exp_idx, tname)
+          }
+        }
+        let rename = if tname == src_name { None } else { Some(tname) }
+        match use_names_by_inst.get(inst_idx) {
+          Some(names) => names.push((src_name, rename))
+          None => {
+            use_order.push(inst_idx)
+            use_names_by_inst.set(inst_idx, [(src_name, rename)])
+          }
+        }
+        continue
+      }
       let definition : @component.TypeDef? = match slots[ti] {
         AliasOuter(1, outer_idx) =>
           match
@@ -521,8 +508,21 @@ fn decode_interface_from_componenttype(
     }
   }
 
-  // Assemble interface items: types, resources, funcs.
-  let items = type_items
+  // Assemble interface items: `use` imports, local types, resources, and funcs.
+  let items : Array[InterfaceItem] = []
+  for inst_idx in use_order {
+    if inst_name_by_inst.get(inst_idx) is Some(imp_full) &&
+      use_names_by_inst.get(inst_idx) is Some(names) {
+      let (imp_pkg, imp_iface, imp_ver) = decode_full_name(imp_full)
+      let raw_path = if imp_pkg == pkg && imp_ver == ver {
+        imp_iface
+      } else {
+        imp_full
+      }
+      items.push(Use({ path: { raw: raw_path, }, names, }))
+    }
+  }
+  items.append(type_items)
   for (_k, r) in resources.iter() {
     items.push(Resource(r))
   }
@@ -542,7 +542,7 @@ fn decode_world_from_componenttype(
     }
   }
   let (full, comp_tyidx) = exported.unwrap_or_else(() => {
-    raise WitError::Error("not a world wrapper: `" + export_short_name + "`")
+    raise DecodeError("not a world wrapper: `" + export_short_name + "`")
   })
   let (pkg, name, ver) = decode_full_name(full)
   let type_space = build_componenttype_type_space(decls)
@@ -556,11 +556,11 @@ fn decode_world_from_componenttype(
   }
 
   let inner_td = type_space[comp_tyidx].unwrap_or_else(() => {
-    raise WitError::Error("missing componenttype for `" + full + "`")
+    raise DecodeError("missing componenttype for `" + full + "`")
   })
   let inner_decls = match inner_td {
     ComponentType(xs) => xs
-    _ => raise Error("expected componenttype for `" + full + "`")
+    _ => raise DecodeError("expected componenttype for `" + full + "`")
   }
   let items : Array[WorldItem] = []
   for d in inner_decls {
@@ -580,7 +580,7 @@ pub fn decode_wit_package_from_component(
   bytes : Bytes,
 ) -> Package raise WitError {
   let c = @component.parse_component(bytes) catch {
-    e => raise Error("parsing component: " + e.to_string())
+    e => raise DecodeError("parsing component: " + e.to_string())
   }
   let mut pkg_name : String? = None
   let mut pkg_ver : String? = None
@@ -589,15 +589,7 @@ pub fn decode_wit_package_from_component(
     if e.sortidx.sort != Type {
       continue
     }
-    let short = match e.name {
-      Plain(b) | WithVersion(b, _) => {
-        let sb = StringBuilder::StringBuilder()
-        for i in 0..<b.length() {
-          sb.write_char(b[i].to_int().unsafe_to_char())
-        }
-        sb.to_string()
-      }
-    }
+    let short = export_name_to_string(e.name)
     // WIT package components use even type indices (0,2,4,...) for the wrappers.
     if (e.sortidx.idx & 1) != 0 {
       continue

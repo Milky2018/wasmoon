@@ -99,9 +99,9 @@ pub(all) struct Export {
 ///|
 fn parse_attribute(reader : Reader) -> NameAttribute raise ComponentParseError {
   match reader.read_u8() {
-    0 => Implements(reader.read_blob())
-    1 => VersionSuffix(reader.read_blob())
-    2 => ExternalId(reader.read_blob())
+    NAME_ATTR_IMPLEMENTS => Implements(reader.read_blob())
+    NAME_ATTR_VERSION_SUFFIX => VersionSuffix(reader.read_blob())
+    NAME_ATTR_EXTERNAL_ID => ExternalId(reader.read_blob())
     _ => raise InvalidTypeSection
   }
 }
@@ -113,11 +113,11 @@ fn[A] parse_annotated_name(
   invalid : ComponentParseError,
 ) -> (A, Array[NameAttribute]) raise ComponentParseError {
   let tag = reader.read_u8()
-  if tag > 2 {
+  if tag > EXTERN_NAME_ATTRIBUTED {
     raise invalid
   }
   let name = read_name(reader)
-  let attributes = if tag == 2 {
+  let attributes = if tag == EXTERN_NAME_ATTRIBUTED {
     reader.read_vector(parse_attribute)
   } else {
     []
@@ -127,17 +127,13 @@ fn[A] parse_annotated_name(
 
 ///|
 fn parse_sort(reader : Reader) -> Sort raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => {
-      let core_sort = reader.read_u8()
-      Core(core_sort)
-    }
-    0x01 => Func
-    0x02 => Value
-    0x03 => Type
-    0x04 => Component
-    0x05 => Instance
+  match reader.read_u8() {
+    SORT_CORE => Core(reader.read_u8())
+    SORT_FUNC => Func
+    SORT_VALUE => Value
+    SORT_TYPE => Type
+    SORT_COMPONENT => Component
+    SORT_INSTANCE => Instance
     _ => raise InvalidTypeSection
   }
 }
@@ -151,40 +147,36 @@ fn parse_sortidx(reader : Reader) -> SortIdx raise ComponentParseError {
 
 ///|
 fn parse_typebound(reader : Reader) -> TypeBound raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => Eq(reader.read_typeidx())
-    0x01 => SubResource
+  match reader.read_u8() {
+    TYPE_BOUND_EQ => Eq(reader.read_typeidx())
+    TYPE_BOUND_SUB_RESOURCE => SubResource
     _ => raise InvalidTypeSection
   }
 }
 
 ///|
 fn parse_valuebound(reader : Reader) -> ValueBound raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => Eq(reader.read_leb_u32())
-    0x01 => Type(parse_valtype(reader))
+  match reader.read_u8() {
+    VALUE_BOUND_EQ => Eq(reader.read_leb_u32())
+    VALUE_BOUND_TYPE => Type(parse_valtype(reader))
     _ => raise InvalidTypeSection
   }
 }
 
 ///|
 fn parse_externdesc(reader : Reader) -> ExternDesc raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => {
-      let must_be_core_module = reader.read_u8()
-      if must_be_core_module != 0x11 {
+  match reader.read_u8() {
+    SORT_CORE => {
+      if reader.read_u8() != CORE_SORT_MODULE {
         raise InvalidTypeSection
       }
       CoreModuleType(reader.read_leb_u32())
     }
-    0x01 => FuncType(reader.read_typeidx())
-    0x02 => Value(parse_valuebound(reader))
-    0x03 => Type(parse_typebound(reader))
-    0x04 => ComponentType(reader.read_typeidx())
-    0x05 => InstanceType(reader.read_typeidx())
+    SORT_FUNC => FuncType(reader.read_typeidx())
+    SORT_VALUE => Value(parse_valuebound(reader))
+    SORT_TYPE => Type(parse_typebound(reader))
+    SORT_COMPONENT => ComponentType(reader.read_typeidx())
+    SORT_INSTANCE => InstanceType(reader.read_typeidx())
     _ => raise InvalidTypeSection
   }
 }

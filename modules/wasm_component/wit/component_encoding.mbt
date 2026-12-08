@@ -1,399 +1,13 @@
 ///|
-/// Minimal WIT -> Component encoder for `wasmoon-tools wit --wasm/--wat`.
-///
-/// This supports a useful subset of the WIT->component-type encoding used by
-/// `wasm-tools component wit`, focusing on type signatures rather than
-/// executable components.
-///
-/// Supported:
-/// - Interface items: `func`, `type` alias, `record`, `variant`, `flags`, `enum`,
-///   `resource` (type export + methods)
-/// - Function signatures: prim types + type constructors (`list`, `tuple`,
-///   `option`, `result`, `borrow`, `own`, `future`, `stream`) and named types
-/// - World items: `import`/`export` of interfaces
-///
-/// Not supported (yet):
-/// - Component execution/canonical ABI sections (this only emits component *types*)
-/// - World inline interfaces / import/export funcs / include / use (world-level)
-
-///|
-priv enum EncValType {
-  Prim(Int32)
-  TypeIdx(Int32)
-}
-
-///|
-fn encode_valtype(buf : @binary.Writer, vt : EncValType) -> Unit {
-  match vt {
-    Prim(op) => buf.write_byte(op)
-    TypeIdx(idx) => buf.write_s32(idx)
-  }
-}
-
-///|
-priv struct EncFuncType {
-  is_async : Bool
-  params : Array[(String, EncValType)]
-  result : EncValType?
-}
-
-///|
-fn encode_functype(buf : @binary.Writer, f : EncFuncType) -> Unit {
-  // functype ::= 0x40|0x43 paramlist resultlist
-  buf.write_byte(if f.is_async { 0x43 } else { 0x40 })
-  // paramlist
-  buf.write_u32(f.params.length())
-  for p in f.params {
-    buf.write_name(p.0)
-    encode_valtype(buf, p.1)
-  }
-  // resultlist: either 0x01 0x00 (empty) or 0x00 valtype (single)
-  match f.result {
-    None => {
-      buf.write_byte(0x01)
-      buf.write_byte(0x00)
-    }
-    Some(r) => {
-      buf.write_byte(0x00)
-      encode_valtype(buf, r)
-    }
-  }
-}
-
-///|
-fn typedef_prim(op : Int32) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(op)
-  b.to_bytes()
-}
-
-///|
-fn typedef_list(elem : EncValType) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x70)
-  encode_valtype(b, elem)
-  b.to_bytes()
-}
-
-///|
-fn typedef_tuple(elems : Array[EncValType]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x6f)
-  b.write_u32(elems.length())
-  for e in elems {
-    encode_valtype(b, e)
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_option(t : EncValType) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x6b)
-  encode_valtype(b, t)
-  b.to_bytes()
-}
-
-///|
-fn typedef_result(ok : EncValType?, err : EncValType?) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x6a)
-  match ok {
-    None => b.write_byte(0x00)
-    Some(v) => {
-      b.write_byte(0x01)
-      encode_valtype(b, v)
-    }
-  }
-  match err {
-    None => b.write_byte(0x00)
-    Some(v) => {
-      b.write_byte(0x01)
-      encode_valtype(b, v)
-    }
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_record(fields : Array[(String, EncValType)]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x72)
-  b.write_u32(fields.length())
-  for f in fields {
-    b.write_name(f.0)
-    encode_valtype(b, f.1)
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_variant(cases : Array[(String, EncValType?)]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x71)
-  b.write_u32(cases.length())
-  for c in cases {
-    b.write_name(c.0)
-    match c.1 {
-      None => b.write_byte(0x00)
-      Some(v) => {
-        b.write_byte(0x01)
-        encode_valtype(b, v)
-      }
-    }
-    // No `refines` support here.
-    b.write_byte(0x00)
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_flags(names : Array[String]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x6e)
-  b.write_u32(names.length())
-  for n in names {
-    b.write_name(n)
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_enum(names : Array[String]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x6d)
-  b.write_u32(names.length())
-  for n in names {
-    b.write_name(n)
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_own(resource_typeidx : Int32) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x69)
-  b.write_u32(resource_typeidx)
-  b.to_bytes()
-}
-
-///|
-fn typedef_borrow(resource_typeidx : Int32) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x68)
-  b.write_u32(resource_typeidx)
-  b.to_bytes()
-}
-
-///|
-fn typedef_future(payload : EncValType?) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x65)
-  match payload {
-    None => b.write_byte(0x00)
-    Some(v) => {
-      b.write_byte(0x01)
-      encode_valtype(b, v)
-    }
-  }
-  b.to_bytes()
-}
-
-///|
-fn typedef_stream(payload : EncValType?) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x66)
-  match payload {
-    None => b.write_byte(0x00)
-    Some(v) => {
-      b.write_byte(0x01)
-      encode_valtype(b, v)
-    }
-  }
-  b.to_bytes()
-}
-
-///|
-fn encode_exportname_string_plain(buf : @binary.Writer, name : String) -> Unit {
-  // exportname-string: 0x00 + name
-  buf.write_byte(0x00)
-  buf.write_name(name)
-}
-
-///|
-fn encode_externdesc_functype(buf : @binary.Writer, idx : Int32) -> Unit {
-  buf.write_byte(0x01)
-  buf.write_u32(idx)
-}
-
-///|
-fn encode_externdesc_instancetype(buf : @binary.Writer, idx : Int32) -> Unit {
-  buf.write_byte(0x05)
-  buf.write_u32(idx)
-}
-
-///|
-fn encode_externdesc_componenttype(buf : @binary.Writer, idx : Int32) -> Unit {
-  buf.write_byte(0x04)
-  buf.write_u32(idx)
-}
-
-///|
-priv enum EncTypeBound {
-  Eq(Int32)
-  SubResource
-}
-
-///|
-fn instancedecl_type(typedef : Bytes) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x01)
-  b.write_bytes(typedef)
-  b.to_bytes()
-}
-
-///|
-fn instancedecl_alias_outer_type(count : Int32, idx : Int32) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x02)
-  // kind = Type
-  b.write_byte(0x03)
-  // target = Outer (0x02)
-  b.write_byte(0x02)
-  b.write_u32(count)
-  b.write_u32(idx)
-  b.to_bytes()
-}
-
-///|
-fn instancedecl_export_type(name : String, bound : EncTypeBound) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x04)
-  encode_exportname_string_plain(b, name)
-  // externdesc::Type
-  b.write_byte(0x03)
-  match bound {
-    Eq(ti) => {
-      b.write_byte(0x00)
-      b.write_u32(ti)
-    }
-    SubResource => b.write_byte(0x01)
-  }
-  b.to_bytes()
-}
-
-///|
-fn instancedecl_export_func(name : String, functype_idx : Int32) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x04)
-  encode_exportname_string_plain(b, name)
-  encode_externdesc_functype(b, functype_idx)
-  b.to_bytes()
-}
-
-///|
-fn encode_instancetype(decls : Array[Bytes]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x42)
-  b.write_u32(decls.length())
-  for d in decls {
-    b.write_bytes(d)
-  }
-  b.to_bytes()
-}
-
-///|
-fn componentdecl_type(typedef : Bytes) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x01)
-  b.write_bytes(typedef)
-  b.to_bytes()
-}
-
-///|
-fn componentdecl_import_instance(
-  name : String,
-  instancetype_typeidx : Int32,
-) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x03)
-  encode_exportname_string_plain(b, name)
-  encode_externdesc_instancetype(b, instancetype_typeidx)
-  b.to_bytes()
-}
-
-///|
-fn componentdecl_export_instance(
-  name : String,
-  instancetype_typeidx : Int32,
-) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x04)
-  encode_exportname_string_plain(b, name)
-  encode_externdesc_instancetype(b, instancetype_typeidx)
-  b.to_bytes()
-}
-
-///|
-
-///|
-fn componentdecl_alias_instance_export_type(
-  instance_idx : Int32,
-  name : String,
-) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x02)
-  // kind = Type
-  b.write_byte(0x03)
-  // target = InstanceExport (0x00)
-  b.write_byte(0x00)
-  b.write_u32(instance_idx)
-  // Alias targets use plain `name` encoding (len + bytes).
-  b.write_name(name)
-  b.to_bytes()
-}
-
-///|
-fn encode_componenttype(decls : Array[Bytes]) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(0x41)
-  b.write_u32(decls.length())
-  for d in decls {
-    b.write_bytes(d)
-  }
-  b.to_bytes()
-}
-
-///|
-fn prim_opcode_of_id(name : String) -> Int32? {
-  match name {
-    "bool" => Some(0x7f)
-    "s8" => Some(0x7e)
-    "u8" => Some(0x7d)
-    "s16" => Some(0x7c)
-    "u16" => Some(0x7b)
-    "s32" => Some(0x7a)
-    "u32" => Some(0x79)
-    "s64" => Some(0x78)
-    "u64" => Some(0x77)
-    "f32" => Some(0x76)
-    "f64" => Some(0x75)
-    "char" => Some(0x74)
-    "string" => Some(0x73)
-    _ => None
-  }
-}
+/// WIT -> Component Model AST builder backed by the shared Component encoder.
 
 ///|
 priv struct TypeEnv {
   mut next_typeidx : Int32
-  // Exported type/resource name -> nominal type index (the one created by type export decl).
   named_typeidx : Map[String, Int32]
-  // local-name -> true iff it's a resource type.
   resources : Map[String, Bool]
-  // cache key -> type index (for anonymous/compound types).
   cache : Map[String, Int32]
-  decls : Array[Bytes]
+  decls : Array[@component.InstanceDecl]
 }
 
 ///|
@@ -408,18 +22,20 @@ fn TypeEnv::TypeEnv() -> TypeEnv {
 }
 
 ///|
-fn TypeEnv::alloc_type(self : TypeEnv, typedef : Bytes) -> Int32 {
+fn TypeEnv::alloc_type(self : TypeEnv, typedef : @component.TypeDef) -> Int32 {
   let idx = self.next_typeidx
-  self.next_typeidx = self.next_typeidx + 1
-  self.decls.push(instancedecl_type(typedef))
+  self.next_typeidx += 1
+  self.decls.push(Type(typedef))
   idx
 }
 
 ///|
 fn TypeEnv::alloc_alias_outer(self : TypeEnv, outer_typeidx : Int32) -> Int32 {
   let idx = self.next_typeidx
-  self.next_typeidx = self.next_typeidx + 1
-  self.decls.push(instancedecl_alias_outer_type(1, outer_typeidx))
+  self.next_typeidx += 1
+  self.decls.push(
+    AliasOuter(@component.Sort::Type.to_decl_alias_kind(), 1, outer_typeidx),
+  )
   idx
 }
 
@@ -427,12 +43,11 @@ fn TypeEnv::alloc_alias_outer(self : TypeEnv, outer_typeidx : Int32) -> Int32 {
 fn TypeEnv::export_type(
   self : TypeEnv,
   name : String,
-  bound : EncTypeBound,
+  bound : @component.TypeBound,
 ) -> Int32 {
-  // Exporting a type introduces a fresh nominal type index.
-  self.decls.push(instancedecl_export_type(name, bound))
+  self.decls.push(Export(name, [], Type(bound)))
   let idx = self.next_typeidx
-  self.next_typeidx = self.next_typeidx + 1
+  self.next_typeidx += 1
   self.named_typeidx.set(name, idx)
   idx
 }
@@ -445,15 +60,28 @@ fn TypeEnv::export_resource(self : TypeEnv, name : String) -> Int32 {
 }
 
 ///|
-fn typeexpr_key_of_valtype(vt : EncValType) -> String {
+fn wit_prim_from_id(name : String) -> @component.PrimValType? {
+  if name == "error-context" {
+    None
+  } else {
+    @component.PrimValType::from_name(name)
+  }
+}
+
+///|
+fn typeexpr_key_of_valtype(vt : @component.ValType) -> String {
   match vt {
-    Prim(op) => "p:" + op.to_string()
+    Prim(p) => "p:" + p.opcode().to_string()
     TypeIdx(i) => "t:" + i.to_string()
   }
 }
 
 ///|
-fn ensure_compound_type(env : TypeEnv, key : String, typedef : Bytes) -> Int32 {
+fn ensure_compound_type(
+  env : TypeEnv,
+  key : String,
+  typedef : @component.TypeDef,
+) -> Int32 {
   match env.cache.get(key) {
     Some(i) => i
     None => {
@@ -468,58 +96,54 @@ fn ensure_compound_type(env : TypeEnv, key : String, typedef : Bytes) -> Int32 {
 fn lower_valtype_in_typedef(
   env : TypeEnv,
   t : TypeExpr,
-) -> EncValType raise WitError {
+) -> @component.ValType raise WitError {
   match t {
     Id(n) =>
-      match prim_opcode_of_id(n) {
-        Some(op) => Prim(op)
+      match wit_prim_from_id(n) {
+        Some(p) => Prim(p)
         None =>
           match env.named_typeidx.get(n) {
             Some(i) => TypeIdx(i)
-            None => raise Error("unknown type `" + n + "` in type definition")
+            None =>
+              raise EncodeError("unknown type `" + n + "` in type definition")
           }
       }
     Record(fields) => {
-      // Anonymous inline record type.
-      let lowered : Array[(String, EncValType)] = [
-        for (name, ty) in fields => (name, lower_valtype_in_typedef(env, ty))
-      ]
+      let lowered : Array[@component.RecordField] = []
+      for f in fields {
+        lowered.push({ label: f.0, ty: lower_valtype_in_typedef(env, f.1), })
+      }
       let key = "record:" +
         lowered
-        .map(fn(p) { p.0 + "=" + typeexpr_key_of_valtype(p.1) })
+        .map(f => f.label + "=" + typeexpr_key_of_valtype(f.ty))
         .join(",")
-      let idx = ensure_compound_type(env, key, typedef_record(lowered))
-      TypeIdx(idx)
+      TypeIdx(ensure_compound_type(env, key, Record(lowered)))
     }
     Apply(name, args) =>
-      // Anonymous compound type inside a definition.
-      // Note: `borrow`/`own` are type constructors over a resource *typeidx*.
       match name {
         "list" => {
           if args.length() < 1 {
-            raise Error("list<T> requires an element type")
+            raise EncodeError("list<T> requires an element type")
           }
           let elem = lower_valtype_in_typedef(env, args[0])
           let key = "list:" + typeexpr_key_of_valtype(elem)
-          let idx = ensure_compound_type(env, key, typedef_list(elem))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, List(elem)))
         }
         "tuple" => {
-          let elems : Array[EncValType] = [
-            for a in args => lower_valtype_in_typedef(env, a)
-          ]
+          let elems : Array[@component.ValType] = []
+          for a in args {
+            elems.push(lower_valtype_in_typedef(env, a))
+          }
           let key = "tuple:" + elems.map(typeexpr_key_of_valtype).join(",")
-          let idx = ensure_compound_type(env, key, typedef_tuple(elems))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, Tuple(elems)))
         }
         "option" => {
           if args.length() != 1 {
-            raise Error("option<T> requires exactly one type argument")
+            raise EncodeError("option<T> requires exactly one type argument")
           }
           let inner = lower_valtype_in_typedef(env, args[0])
           let key = "option:" + typeexpr_key_of_valtype(inner)
-          let idx = ensure_compound_type(env, key, typedef_option(inner))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, Option(inner)))
         }
         "result" => {
           let ok = if args.length() >= 1 {
@@ -536,8 +160,7 @@ fn lower_valtype_in_typedef(
             ok.map_or("".to_string(), typeexpr_key_of_valtype) +
             "|" +
             err.map_or("".to_string(), typeexpr_key_of_valtype)
-          let idx = ensure_compound_type(env, key, typedef_result(ok, err))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, Result(ok, err)))
         }
         "future" => {
           let payload = if args.length() >= 1 {
@@ -547,8 +170,7 @@ fn lower_valtype_in_typedef(
           }
           let key = "future:" +
             payload.map_or("".to_string(), typeexpr_key_of_valtype)
-          let idx = ensure_compound_type(env, key, typedef_future(payload))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, Future(payload)))
         }
         "stream" => {
           let payload = if args.length() >= 1 {
@@ -558,27 +180,27 @@ fn lower_valtype_in_typedef(
           }
           let key = "stream:" +
             payload.map_or("".to_string(), typeexpr_key_of_valtype)
-          let idx = ensure_compound_type(env, key, typedef_stream(payload))
-          TypeIdx(idx)
+          TypeIdx(ensure_compound_type(env, key, Stream(payload)))
         }
         "borrow" | "own" =>
           match args {
             [Id(resource)] => {
               guard env.named_typeidx.get(resource) is Some(ridx) else {
-                raise Error("unknown type `\{resource}` in \{name}<>")
+                raise EncodeError("unknown type `\{resource}` in \{name}<>")
               }
-              let typedef = if name == "borrow" {
-                typedef_borrow(ridx)
+              let typedef : @component.TypeDef = if name == "borrow" {
+                Borrow(ridx)
               } else {
-                typedef_own(ridx)
+                Own(ridx)
               }
               TypeIdx(ensure_compound_type(env, "\{name}:\{ridx}", typedef))
             }
-            [_] => raise Error("\{name}<> expects a type identifier")
-            _ => raise Error("\{name}<T> requires exactly one type argument")
+            [_] => raise EncodeError("\{name}<> expects a type identifier")
+            _ =>
+              raise EncodeError("\{name}<T> requires exactly one type argument")
           }
         _ =>
-          raise Error(
+          raise EncodeError(
             "unsupported type constructor `" + name + "` in type definition",
           )
       }
@@ -589,27 +211,27 @@ fn lower_valtype_in_typedef(
 fn lower_valtype_in_value(
   env : TypeEnv,
   t : TypeExpr,
-) -> EncValType raise WitError {
+) -> @component.ValType raise WitError {
   match t {
     Id(n) =>
-      match prim_opcode_of_id(n) {
-        Some(op) => Prim(op)
+      match wit_prim_from_id(n) {
+        Some(p) => Prim(p)
         None =>
           if env.resources.get(n) is Some(true) {
-            // Plain resource type in WIT value position is owned.
             let ridx = env.named_typeidx
               .get(n)
               .unwrap_or_else(() => {
-                raise WitError::Error("unknown resource `" + n + "`")
+                raise EncodeError("unknown resource `" + n + "`")
               })
             let key = "own:" + ridx.to_string()
-            let idx = ensure_compound_type(env, key, typedef_own(ridx))
-            TypeIdx(idx)
+            TypeIdx(ensure_compound_type(env, key, Own(ridx)))
           } else {
             match env.named_typeidx.get(n) {
               Some(i) => TypeIdx(i)
               None =>
-                raise Error("unknown type `" + n + "` in function signature")
+                raise EncodeError(
+                  "unknown type `" + n + "` in function signature",
+                )
             }
           }
       }
@@ -618,12 +240,23 @@ fn lower_valtype_in_value(
 }
 
 ///|
-fn encode_interface_instancetype_full(
+fn build_instancetype_typedef(
+  decls : Array[@component.InstanceDecl],
+) -> @component.TypeDef {
+  if decls.is_empty() {
+    InstanceTypeEmpty
+  } else {
+    InstanceType(decls)
+  }
+}
+
+///|
+fn build_interface_instancetype_full(
   iface : Interface,
   imported_types : Array[(String, Int32, Bool)],
-) -> Bytes raise WitError {
+) -> @component.TypeDef raise WitError {
   // imported_types: (local_name, outer_typeidx, is_resource)
-  let env = TypeEnv::TypeEnv()
+  let env = TypeEnv()
 
   // Re-export imported types/resources via alias outer + type export.
   for (local_name, outer_ti, is_res) in imported_types {
@@ -650,7 +283,7 @@ fn encode_interface_instancetype_full(
   fn collect_deps(t : TypeExpr, deps : Set[String]) -> Unit {
     match t {
       Id(name) =>
-        if prim_opcode_of_id(name) is None && local_types.contains(name) {
+        if wit_prim_from_id(name) is None && local_types.contains(name) {
           deps.insert(name)
         }
       Apply(_, args) =>
@@ -667,9 +300,13 @@ fn encode_interface_instancetype_full(
   let roots : Array[String] = []
   let deps_map : Map[String, Array[String]] = Map([])
   for (name, item) in local_types {
-    // A bare alias is emitted only when reachable from another definition.
+    // A bare alias is emitted first only when reachable from another definition.
     if item is TypeAlias({ ty: Id(_), .. }) {
-      deps_map.set(name, [])
+      let deps : Set[String] = Set([])
+      if item is TypeAlias(t) {
+        collect_deps(t.ty, deps)
+      }
+      deps_map.set(name, deps.to_array())
       continue
     }
     let deps : Set[String] = Set([])
@@ -690,52 +327,59 @@ fn encode_interface_instancetype_full(
     roots.push(name)
     deps_map.set(name, deps.to_array())
   }
-  let order = topo_sort_graph(roots, deps_map, name => {
-    "cycle in interface types at `" + name + "`"
-  })
+  let order = topo_sort_graph(
+    roots,
+    deps_map,
+    name => "cycle in interface types at `" + name + "`",
+    make_error=msg => EncodeError(msg),
+  )
 
   for name in order {
-    match local_types[name] {
-      TypeAlias(t) => {
-        let base = match t.ty {
+    match local_types.get(name) {
+      Some(TypeAlias(t)) =>
+        match t.ty {
           Id(rhs) =>
-            match prim_opcode_of_id(rhs) {
-              Some(op) => env.alloc_type(typedef_prim(op))
-              None =>
-                env.named_typeidx
-                .get(rhs)
-                .unwrap_or_else(() => raise Error("unknown type `" + rhs + "`"))
+            match wit_prim_from_id(rhs) {
+              Some(p) => {
+                let base = env.alloc_type(DefValType(p))
+                env.export_type(t.name, Eq(base)) |> ignore
+              }
+              None => {
+                let target = env.named_typeidx
+                  .get(rhs)
+                  .unwrap_or_else(() => {
+                    raise EncodeError("unknown type `" + rhs + "`")
+                  })
+                env.export_type(t.name, Eq(target)) |> ignore
+              }
             }
           Record(fields) => {
-            let lowered : Array[(String, EncValType)] = [
-              for (name, ty) in fields => {
-                (name, lower_valtype_in_typedef(env, ty))
+            let lowered : Array[@component.RecordField] = [
+              for (label, ty) in fields => {
+                { label, ty: lower_valtype_in_typedef(env, ty), }
               }
             ]
-            env.alloc_type(typedef_record(lowered))
+            let base = env.alloc_type(Record(lowered))
+            env.export_type(t.name, Eq(base)) |> ignore
           }
-          Apply(nm, args) =>
-            match nm {
-              "list" =>
+          Apply(nm, args) => {
+            let td : @component.TypeDef = match nm {
+              "list" => {
                 if args.length() < 1 {
-                  raise Error("list<T> requires an element type")
-                } else {
-                  let elem = lower_valtype_in_typedef(env, args[0])
-                  env.alloc_type(typedef_list(elem))
+                  raise EncodeError("list<T> requires an element type")
                 }
-              "tuple" => {
-                let elems : Array[EncValType] = [
-                  for a in args => lower_valtype_in_typedef(env, a)
-                ]
-                env.alloc_type(typedef_tuple(elems))
+                List(lower_valtype_in_typedef(env, args[0]))
               }
-              "option" =>
+              "tuple" =>
+                Tuple([ for a in args => lower_valtype_in_typedef(env, a) ])
+              "option" => {
                 if args.length() != 1 {
-                  raise Error("option<T> requires exactly one type argument")
-                } else {
-                  let inner = lower_valtype_in_typedef(env, args[0])
-                  env.alloc_type(typedef_option(inner))
+                  raise EncodeError(
+                    "option<T> requires exactly one type argument",
+                  )
                 }
+                Option(lower_valtype_in_typedef(env, args[0]))
+              }
               "result" => {
                 let ok = if args.length() >= 1 {
                   Some(lower_valtype_in_typedef(env, args[0]))
@@ -747,7 +391,7 @@ fn encode_interface_instancetype_full(
                 } else {
                   None
                 }
-                env.alloc_type(typedef_result(ok, err))
+                Result(ok, err)
               }
               "future" => {
                 let payload = if args.length() >= 1 {
@@ -755,7 +399,7 @@ fn encode_interface_instancetype_full(
                 } else {
                   None
                 }
-                env.alloc_type(typedef_future(payload))
+                Future(payload)
               }
               "stream" => {
                 let payload = if args.length() >= 1 {
@@ -763,197 +407,188 @@ fn encode_interface_instancetype_full(
                 } else {
                   None
                 }
-                env.alloc_type(typedef_stream(payload))
+                Stream(payload)
               }
               _ =>
-                raise Error("unsupported type alias RHS for `" + t.name + "`")
+                raise EncodeError(
+                  "unsupported type alias RHS for `" + t.name + "`",
+                )
             }
+            let base = env.alloc_type(td)
+            env.export_type(t.name, Eq(base)) |> ignore
+          }
         }
-        env.export_type(t.name, Eq(base)) |> ignore
-      }
-      Record(r) => {
-        let fields : Array[(String, EncValType)] = [
-          for (name, ty) in r.fields => {
-            (name, lower_valtype_in_typedef(env, ty))
+      Some(Record(r)) => {
+        let fields : Array[@component.RecordField] = [
+          for (label, ty) in r.fields => {
+            { label, ty: lower_valtype_in_typedef(env, ty), }
           }
         ]
-        let base = env.alloc_type(typedef_record(fields))
+        let base = env.alloc_type(Record(fields))
         env.export_type(r.name, Eq(base)) |> ignore
       }
-      Variant(v) => {
-        let cases : Array[(String, EncValType?)] = []
+      Some(Variant(v)) => {
+        let cases : Array[@component.VariantCase] = []
         for c in v.cases {
           let payload = match c.payload {
             None => None
             Some(t) => Some(lower_valtype_in_typedef(env, t))
           }
-          cases.push((c.name, payload))
+          cases.push({ label: c.name, ty: payload, refines: None, })
         }
-        let base = env.alloc_type(typedef_variant(cases))
+        let base = env.alloc_type(Variant(cases))
         env.export_type(v.name, Eq(base)) |> ignore
       }
-      Flags(f) => {
-        let base = env.alloc_type(typedef_flags(f.flags))
+      Some(Flags(f)) => {
+        let base = env.alloc_type(Flags(f.flags))
         env.export_type(f.name, Eq(base)) |> ignore
       }
-      Enum(e) => {
-        let base = env.alloc_type(typedef_enum(e.cases))
+      Some(Enum(e)) => {
+        let base = env.alloc_type(Enum(e.cases))
         env.export_type(e.name, Eq(base)) |> ignore
       }
       _ => ()
     }
   }
 
-  // Export local resources.
+  // Emit any remaining pure `type a = b` aliases not already emitted by `order`.
+  for it in iface.items {
+    if it is TypeAlias(t) &&
+      t.ty is Id(rhs) &&
+      !env.named_typeidx.contains(t.name) {
+      match wit_prim_from_id(rhs) {
+        Some(p) => {
+          let base = env.alloc_type(DefValType(p))
+          env.export_type(t.name, Eq(base)) |> ignore
+        }
+        None => {
+          let target = env.named_typeidx
+            .get(rhs)
+            .unwrap_or_else(() => {
+              raise EncodeError("unknown type `" + rhs + "`")
+            })
+          env.export_type(t.name, Eq(target)) |> ignore
+        }
+      }
+    }
+  }
+
   for it in iface.items {
     if it is Resource(r) {
       env.export_resource(r.name) |> ignore
     }
   }
 
-  // Export interface funcs + resource methods.
   for it in iface.items {
     match it {
       Func(f) => {
-        let params : Array[(String, EncValType)] = [
-          for (name, ty) in f.params => (name, lower_valtype_in_value(env, ty))
-        ]
+        let params : Array[@component.Param] = []
+        for p in f.params {
+          params.push({ label: p.0, ty: lower_valtype_in_value(env, p.1), })
+        }
         let result = if f.results.length() == 0 {
           None
         } else if f.results.length() == 1 {
           Some(lower_valtype_in_value(env, f.results[0].1))
         } else {
-          raise Error(
+          raise EncodeError(
             "unsupported WIT function results (expected 0 or 1 result): `" +
             f.name +
             "`",
           )
         }
-        let ft = { is_async: f.is_async, params, result, }
         let ft_idx = env.alloc_type(
-          {
-            let bb = @binary.Writer()
-            encode_functype(bb, ft)
-            bb.to_bytes()
-          },
+          FuncType({ is_async: f.is_async, params, result, }),
         )
-        env.decls.push(instancedecl_export_func(f.name, ft_idx))
+        env.decls.push(Export(f.name, [], FuncType(ft_idx)))
       }
       Resource(r) =>
         for m in r.methods {
-          let params : Array[(String, EncValType)] = []
-          // Methods take an implicit borrowed `self`.
           let self_ty = lower_valtype_in_value(
             env,
             Apply("borrow", [Id(r.name)]),
           )
-          params.push(("self", self_ty))
+          let params : Array[@component.Param] = [
+            { label: "self", ty: self_ty, },
+          ]
           for p in m.params {
-            params.push((p.0, lower_valtype_in_value(env, p.1)))
+            params.push({ label: p.0, ty: lower_valtype_in_value(env, p.1), })
           }
           let result = if m.results.length() == 0 {
             None
           } else if m.results.length() == 1 {
             Some(lower_valtype_in_value(env, m.results[0].1))
           } else {
-            raise Error(
+            raise EncodeError(
               "unsupported WIT method results (expected 0 or 1 result): `" +
               m.name +
               "`",
             )
           }
-          let ft = { is_async: m.is_async, params, result, }
           let ft_idx = env.alloc_type(
-            {
-              let bb = @binary.Writer()
-              encode_functype(bb, ft)
-              bb.to_bytes()
-            },
+            FuncType({ is_async: m.is_async, params, result, }),
           )
           env.decls.push(
-            instancedecl_export_func("[method]" + r.name + "." + m.name, ft_idx),
+            Export("[method]" + r.name + "." + m.name, [], FuncType(ft_idx)),
           )
         }
       _ => ()
     }
   }
-  encode_instancetype(env.decls)
+  build_instancetype_typedef(env.decls)
 }
 
 ///|
-fn encode_interface_instancetype_types_only(
+fn build_interface_instancetype_types_only(
   iface : Interface,
-) -> Bytes raise WitError {
-  // Only local type defs + resources; ignore `use` for now.
-  let imported : Array[(String, Int32, Bool)] = []
-  // We can reuse the full encoder but omit functions by passing an interface copy?
-  // Keep it simple: build a synthetic interface containing only type items.
+) -> @component.TypeDef raise WitError {
   let items : Array[InterfaceItem] = []
   for it in iface.items {
-    if it is TypeAlias(_) {
-      items.push(it)
-    } else if it is Record(_) {
-      items.push(it)
-    } else if it is Variant(_) {
-      items.push(it)
-    } else if it is Flags(_) {
-      items.push(it)
-    } else if it is Enum(_) {
-      items.push(it)
-    } else if it is Resource(_) {
-      items.push(it)
-    }
-  }
-  let iface2 : Interface = { name: iface.name, items, }
-  // The full encoder will still export resource methods; avoid by stripping methods.
-  // Strip methods from resources.
-  let items2 : Array[InterfaceItem] = []
-  for it in iface2.items {
     match it {
-      Resource(r) => items2.push(Resource({ name: r.name, methods: [], }))
-      _ => items2.push(it)
+      TypeAlias(_) | Record(_) | Variant(_) | Flags(_) | Enum(_) =>
+        items.push(it)
+      Resource(r) => items.push(Resource({ name: r.name, methods: [], }))
+      _ => ()
     }
   }
-  let iface3 : Interface = { name: iface.name, items: items2, }
-  encode_interface_instancetype_full(iface3, imported)
+  build_interface_instancetype_full({ name: iface.name, items, }, [])
 }
 
 ///|
-fn encode_componenttype_wrapper_for_interface(
+fn build_componenttype_wrapper_for_interface(
   iface : Interface,
   pkg_key : String,
   pkg_name : String,
   pkg_version : String?,
   iface_map : Map[String, Interface],
-) -> Bytes raise WitError {
-  // Collect interface-level `use` dependencies.
-  let deps : Map[String, Array[(String, String?)]] = Map([]) // iface_key -> [(remote, local?)]
+) -> @component.TypeDef raise WitError {
+  let deps : Map[String, Array[(String, String?)]] = Map([])
   for it in iface.items {
     if it is Use(u) {
       let (pkg_key_opt, name, _) = split_use_path(u.path)
-      let dep_key = match pkg_key_opt {
-        Some(k) => k
-        None => pkg_key
-      }
+      let dep_key = pkg_key_opt.unwrap_or(pkg_key)
       let iface_key = dep_key + "#" + name
       let list = deps.get(iface_key).unwrap_or([])
-      list.append(u.names)
+      for pair in u.names {
+        list.push(pair)
+      }
       deps.set(iface_key, list)
     }
   }
-  let decls : Array[Bytes] = []
+  let decls : Array[@component.ComponentDecl] = []
   let mut next_typeidx = 0
   let mut next_instanceidx = 0
   let imported_types : Array[(String, Int32, Bool)] = []
+  let type_kind = @component.Sort::Type.to_decl_alias_kind()
 
   // Encode dependencies as imported instances and alias their type exports.
   for (iface_key, names) in deps.iter() {
     let dep_iface = iface_map
       .get(iface_key)
       .unwrap_or_else(() => {
-        raise WitError::Error("unknown interface `" + iface_key + "`")
+        raise EncodeError("unknown interface `" + iface_key + "`")
       })
-    let hash = find_last_code_unit(iface_key, 35) // '#'
+    let hash = find_last_code_unit(iface_key, '#')
     let dep_pkg_key = match hash {
       Some(i) => slice_ascii(iface_key, 0, i)
       None => iface_key
@@ -964,26 +599,18 @@ fn encode_componenttype_wrapper_for_interface(
     }
     let (dep_pkg_name, dep_ver) = split_pkg_key(dep_pkg_key)
     let dep_full = iface_full_name(dep_pkg_name, dep_iface_name, dep_ver)
-    // type: instancetype signature (types only)
-    let dep_inst_t = encode_interface_instancetype_types_only(dep_iface)
-    decls.push(componentdecl_type(dep_inst_t))
+    decls.push(Type(build_interface_instancetype_types_only(dep_iface)))
     let dep_inst_typeidx = next_typeidx
-    next_typeidx = next_typeidx + 1
-    // import instance
-    decls.push(componentdecl_import_instance(dep_full, dep_inst_typeidx))
+    next_typeidx += 1
+    decls.push(Import(dep_full, [], InstanceType(dep_inst_typeidx)))
     let dep_inst_idx = next_instanceidx
-    next_instanceidx = next_instanceidx + 1
-    // alias requested names
+    next_instanceidx += 1
     for pair in names {
       let remote = pair.0
-      let local_name = match pair.1 {
-        Some(asn) => asn
-        None => remote
-      }
-      decls.push(componentdecl_alias_instance_export_type(dep_inst_idx, remote))
+      let local_name = pair.1.unwrap_or(remote)
+      decls.push(AliasInstanceExport(type_kind, dep_inst_idx, remote))
       let outer_ti = next_typeidx
-      next_typeidx = next_typeidx + 1
-      // Determine if this is a resource in the dependency interface.
+      next_typeidx += 1
       let mut is_res = false
       for it2 in dep_iface.items {
         if it2 is Resource(r) && r.name == remote {
@@ -994,32 +621,21 @@ fn encode_componenttype_wrapper_for_interface(
     }
   }
 
-  // type: this interface instancetype
-  let inst = encode_interface_instancetype_full(iface, imported_types)
-  decls.push(componentdecl_type(inst))
+  decls.push(Type(build_interface_instancetype_full(iface, imported_types)))
   let my_inst_typeidx = next_typeidx
-  next_typeidx = next_typeidx + 1
-  // export full iface name
   let full = iface_full_name(pkg_name, iface.name, pkg_version)
-  decls.push(componentdecl_export_instance(full, my_inst_typeidx))
-  encode_componenttype(decls)
+  decls.push(Export(full, [], InstanceType(my_inst_typeidx)))
+  ComponentType(decls)
 }
 
 ///|
-fn encode_componenttype_inner_for_world(
-  buf : @binary.Writer,
+fn build_componenttype_inner_for_world(
   world : World,
   cur_pkg_key : String,
   iface_map : Map[String, Interface],
-) -> Unit raise WitError {
-  // Keep the world encoding minimal for now (interfaces only). This is
-  // sufficient for `wasm-tools component wit` to roundtrip WIT packages.
-  let decls : Array[Bytes] = []
-
-  // Each interface import/export becomes:
-  // - componentdecl::Type(instancetype)
-  // - componentdecl::Import/Export(full_iface_name, instancetype(local_idx))
-  let pairs : Array[(Bool, UsePath, Interface, String)] = []
+) -> @component.TypeDef raise WitError {
+  let decls : Array[@component.ComponentDecl] = []
+  let pairs : Array[(Bool, Interface, String)] = []
   for wi in world.items {
     match wi {
       Import(p) | Export(p) => {
@@ -1028,21 +644,18 @@ fn encode_componenttype_inner_for_world(
         let iface = iface_map
           .get(rkey)
           .unwrap_or_else(() => {
-            raise WitError::Error(
+            raise EncodeError(
               "unknown interface `" + p.raw + "` in world `" + world.name + "`",
             )
           })
         let (pkg_key_opt, name, _) = split_use_path(p)
-        let pkg_key = match pkg_key_opt {
-          Some(k) => k
-          None => cur_pkg_key
-        }
+        let pkg_key = pkg_key_opt.unwrap_or(cur_pkg_key)
         let (pkg_name, pkg_ver) = split_pkg_key(pkg_key)
         let full = iface_full_name(pkg_name, name, pkg_ver)
-        pairs.push((is_import, p, iface, full))
+        pairs.push((is_import, iface, full))
       }
       _ =>
-        raise Error(
+        raise EncodeError(
           "unsupported world item for component encoding (only `import`/`export` of interfaces is supported): `" +
           world.name +
           "`",
@@ -1050,84 +663,38 @@ fn encode_componenttype_inner_for_world(
     }
   }
   let mut local_typeidx = 0
-  for (is_import, _, iface, full) in pairs {
-    // type instancetype
-    let inst = encode_interface_instancetype_types_only(iface)
-    decls.push(componentdecl_type(inst))
-    // import/export instance
+  for (is_import, iface, full) in pairs {
+    decls.push(Type(build_interface_instancetype_types_only(iface)))
     decls.push(
       if is_import {
-        componentdecl_import_instance(full, local_typeidx)
+        Import(full, [], InstanceType(local_typeidx))
       } else {
-        componentdecl_export_instance(full, local_typeidx)
+        Export(full, [], InstanceType(local_typeidx))
       },
     )
-    local_typeidx = local_typeidx + 1
+    local_typeidx += 1
   }
-  buf.write_bytes(encode_componenttype(decls))
+  ComponentType(decls)
 }
 
 ///|
-fn encode_componenttype_wrapper_for_world(
-  buf : @binary.Writer,
+fn build_componenttype_wrapper_for_world(
   world : World,
   cur_pkg_key : String,
   pkg_name : String,
   pkg_version : String?,
   iface_map : Map[String, Interface],
-) -> Unit raise WitError {
-  buf.write_byte(0x41)
-  // decls:
-  // - type inner componenttype
-  // - export "pkg/world[@ver]" (component (type 0))
-  buf.write_u32(2)
-  // type inner
-  buf.write_byte(0x01)
-  encode_componenttype_inner_for_world(buf, world, cur_pkg_key, iface_map)
-  // export wrapper
-  buf.write_byte(0x04)
+) -> @component.TypeDef raise WitError {
+  let inner = build_componenttype_inner_for_world(world, cur_pkg_key, iface_map)
   let full = world_full_name(pkg_name, world.name, pkg_version)
-  encode_exportname_string_plain(buf, full)
-  encode_externdesc_componenttype(buf, 0)
-}
-
-///|
-fn encode_type_section_one(typedef_bytes : Bytes) -> Bytes {
-  let p = @binary.Writer()
-  p.write_u32(1)
-  p.write_bytes(typedef_bytes)
-  p.to_bytes()
-}
-
-///|
-fn encode_export_section_one(name : String, typeidx : Int32) -> Bytes {
-  let p = @binary.Writer()
-  p.write_u32(1)
-  // exportname = 0x00 + name
-  p.write_byte(0x00)
-  p.write_name(name)
-  // sort = Type (0x03)
-  p.write_byte(0x03)
-  p.write_u32(typeidx)
-  // opt-externdesc = none
-  p.write_byte(0x00)
-  p.to_bytes()
-}
-
-///|
-fn encode_section(id : Int32, payload : Bytes) -> Bytes {
-  let b = @binary.Writer()
-  b.write_byte(id)
-  b.write_u32(payload.length())
-  b.write_bytes(payload)
-  b.to_bytes()
+  ComponentType([Type(inner), Export(full, [], ComponentType(0))])
 }
 
 ///|
 fn pkg_key_of(pkg : Package) -> String raise WitError {
   let name = match pkg.name {
     Some(n) => n
-    None => raise Error("missing `package` header")
+    None => raise EncodeError("missing `package` header")
   }
   match pkg.version {
     Some(v) => name + "@" + v
@@ -1137,15 +704,10 @@ fn pkg_key_of(pkg : Package) -> String raise WitError {
 
 ///|
 fn split_pkg_key(key : String) -> (String, String?) {
-  // pkg-key = name[@version]
-  match find_last_code_unit(key, 64) { // '@'
-    Some(i) =>
-      if i > 0 && i + 1 < key.length() {
-        (slice_ascii(key, 0, i), Some(slice_ascii(key, i + 1, key.length())))
-      } else {
-        (key, None)
-      }
-    None => (key, None)
+  match find_last_code_unit(key, '@') {
+    Some(i) if i > 0 && i + 1 < key.length() =>
+      (slice_ascii(key, 0, i), Some(slice_ascii(key, i + 1, key.length())))
+    _ => (key, None)
   }
 }
 
@@ -1174,13 +736,24 @@ fn world_full_name(pkg_name : String, world : String, ver : String?) -> String {
 }
 
 ///|
+fn make_wit_type_export(name : String, typeidx : Int32) -> @component.Export {
+  {
+    name: Plain(@utf8.encode(name)),
+    attributes: [],
+    sortidx: { sort: Type, idx: typeidx, },
+    desc: None,
+  }
+}
+
+///|
 pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
   let root_key = pkg_key_of(res.root)
   let (root_pkg_name, root_pkg_ver) = split_pkg_key(root_key)
-
-  // Build interface lookup across root + deps.
   let iface_map : Map[String, Interface] = Map([])
-  let all : Array[Package] = [res.root, ..res.deps]
+  let all : Array[Package] = [res.root]
+  for d in res.deps {
+    all.push(d)
+  }
   for pkg in all {
     let pkg_key = pkg_key_of(pkg)
     for it in pkg.items {
@@ -1190,7 +763,6 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
     }
   }
 
-  // Collect and sort exported interfaces/worlds from the root package.
   let root_ifaces : Array[Interface] = []
   let root_worlds : Array[World] = []
   for it in res.root.items {
@@ -1200,327 +772,26 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
       _ => ()
     }
   }
-  root_ifaces.sort_by(fn(a, b) { a.name.compare(b.name) })
-  root_worlds.sort_by(fn(a, b) { a.name.compare(b.name) })
-  let out = @binary.Writer()
-  // wasm magic + component preamble (version=13, layer=1)
-  out.write_byte(0x00)
-  out.write_byte(0x61)
-  out.write_byte(0x73)
-  out.write_byte(0x6d)
-  out.write_byte(0x0d)
-  out.write_byte(0x00)
-  out.write_byte(0x01)
-  out.write_byte(0x00)
+  root_ifaces.sort_by((a, b) => a.name.compare(b.name))
+  root_worlds.sort_by((a, b) => a.name.compare(b.name))
 
-  // wasm-tools exports each type immediately after defining it. We'll do the same.
+  let sections : Array[@component.ComponentSection] = []
   let mut export_typeidx = 0
   for iface in root_ifaces {
-    let typedef = encode_componenttype_wrapper_for_interface(
+    let wrapper = build_componenttype_wrapper_for_interface(
       iface, root_key, root_pkg_name, root_pkg_ver, iface_map,
     )
-    out.write_bytes(encode_section(7, encode_type_section_one(typedef)))
-    out.write_bytes(
-      encode_section(11, encode_export_section_one(iface.name, export_typeidx)),
-    )
-    export_typeidx = export_typeidx + 2
+    sections.push(Type([wrapper]))
+    sections.push(Export([make_wit_type_export(iface.name, export_typeidx)]))
+    export_typeidx += 2
   }
   for world in root_worlds {
-    let tb = @binary.Writer()
-    encode_componenttype_wrapper_for_world(
-      tb, world, root_key, root_pkg_name, root_pkg_ver, iface_map,
+    let wrapper = build_componenttype_wrapper_for_world(
+      world, root_key, root_pkg_name, root_pkg_ver, iface_map,
     )
-    out.write_bytes(encode_section(7, encode_type_section_one(tb.to_bytes())))
-    out.write_bytes(
-      encode_section(11, encode_export_section_one(world.name, export_typeidx)),
-    )
-    export_typeidx = export_typeidx + 2
+    sections.push(Type([wrapper]))
+    sections.push(Export([make_wit_type_export(world.name, export_typeidx)]))
+    export_typeidx += 2
   }
-  out.to_bytes()
-}
-
-///|
-fn bytes_to_ascii(b : Bytes) -> String {
-  let sb = StringBuilder::StringBuilder()
-  for i in 0..<b.length() {
-    sb.write_char(b[i].to_int().unsafe_to_char())
-  }
-  sb.to_string()
-}
-
-///|
-fn export_name_to_string(n : @component.ExportName) -> String {
-  match n {
-    Plain(b) | WithVersion(b, _) => bytes_to_ascii(b)
-  }
-}
-
-///|
-fn pp_valtype(v : @component.ValType) -> String {
-  match v {
-    Prim(p) => primitive_type_name(p)
-    TypeIdx(i) => i.to_string()
-  }
-}
-
-///|
-fn pp_functype(sb : StringBuilder, ft : @component.FuncType) -> Unit {
-  sb.write_string("(func")
-  for p in ft.params {
-    sb.write_string(" (param \"" + p.label + "\" " + pp_valtype(p.ty) + ")")
-  }
-  match ft.result {
-    None => ()
-    Some(r) => sb.write_string(" (result " + pp_valtype(r) + ")")
-  }
-  sb.write_string(")")
-}
-
-///|
-fn pp_typedef(sb : StringBuilder, td : @component.TypeDef) -> Unit {
-  match td {
-    DefValType(p) => sb.write_string(primitive_type_name(p))
-    FuncType(ft) => pp_functype(sb, ft)
-    List(t) => sb.write_string("(list " + pp_valtype(t) + ")")
-    FixedList(t, len) =>
-      sb.write_string("(list " + pp_valtype(t) + " " + len.to_string() + ")")
-    MapType(key, value) =>
-      sb.write_string("(map " + pp_valtype(key) + " " + pp_valtype(value) + ")")
-    Tuple(ts) => {
-      sb.write_string("(tuple")
-      for t in ts {
-        sb.write_string(" " + pp_valtype(t))
-      }
-      sb.write_string(")")
-    }
-    Option(t) => sb.write_string("(option " + pp_valtype(t) + ")")
-    Result(ok, err) => {
-      sb.write_string("(result")
-      match ok {
-        None => ()
-        Some(v) => sb.write_string(" " + pp_valtype(v))
-      }
-      match err {
-        None => ()
-        Some(v) => sb.write_string(" (error " + pp_valtype(v) + ")")
-      }
-      sb.write_string(")")
-    }
-    Record(fields) => {
-      sb.write_string("(record")
-      for f in fields {
-        sb.write_string(" (field \"" + f.label + "\" " + pp_valtype(f.ty) + ")")
-      }
-      sb.write_string(")")
-    }
-    Variant(cases) => {
-      sb.write_string("(variant")
-      for c in cases {
-        match c.ty {
-          None => sb.write_string(" (case \"" + c.label + "\")")
-          Some(v) =>
-            sb.write_string(" (case \"" + c.label + "\" " + pp_valtype(v) + ")")
-        }
-      }
-      sb.write_string(")")
-    }
-    Flags(xs) => {
-      sb.write_string("(flags")
-      for x in xs {
-        sb.write_string(" \"" + x + "\"")
-      }
-      sb.write_string(")")
-    }
-    Enum(xs) => {
-      sb.write_string("(enum")
-      for x in xs {
-        sb.write_string(" \"" + x + "\"")
-      }
-      sb.write_string(")")
-    }
-    Own(ti) => sb.write_string("(own " + ti.to_string() + ")")
-    Borrow(ti) => sb.write_string("(borrow " + ti.to_string() + ")")
-    Future(t) =>
-      match t {
-        None => sb.write_string("(future)")
-        Some(v) => sb.write_string("(future " + pp_valtype(v) + ")")
-      }
-    Stream(t) =>
-      match t {
-        None => sb.write_string("(stream)")
-        Some(v) => sb.write_string("(stream " + pp_valtype(v) + ")")
-      }
-    ResourceType(_id, rep, _dtor, _kind) =>
-      sb.write_string("(resource (rep 0x" + rep.to_string() + "))")
-    InstanceTypeEmpty => sb.write_string("(instance)")
-    InstanceType(decls) => {
-      sb.write_string("(instance\n")
-      for d in decls {
-        pp_instancedecl(sb, "  ", d)
-      }
-      sb.write_string(")")
-    }
-    ComponentType(decls) => {
-      sb.write_string("(component\n")
-      for d in decls {
-        pp_componentdecl(sb, "  ", d)
-      }
-      sb.write_string(")")
-    }
-  }
-}
-
-///|
-fn pp_externdesc(sb : StringBuilder, desc : @component.ExternDesc) -> Unit {
-  match desc {
-    FuncType(ti) => sb.write_string("(func (type " + ti.to_string() + "))")
-    Type(bound) =>
-      match bound {
-        Eq(ti) => sb.write_string("(type (eq " + ti.to_string() + "))")
-        SubResource => sb.write_string("(type (sub resource))")
-      }
-    InstanceType(ti) =>
-      sb.write_string("(instance (type " + ti.to_string() + "))")
-    ComponentType(ti) =>
-      sb.write_string("(component (type " + ti.to_string() + "))")
-    Value(_vb) => sb.write_string("(value)")
-    CoreModuleType(_ti) => sb.write_string("(core module)")
-  }
-}
-
-///|
-fn pp_componentdecl(
-  sb : StringBuilder,
-  indent : String,
-  d : @component.ComponentDecl,
-) -> Unit {
-  sb.write_string(indent)
-  match d {
-    Type(td) => {
-      sb.write_string("(type ")
-      pp_typedef(sb, td)
-      sb.write_string(")\n")
-    }
-    Import(name, _attributes, desc) => {
-      sb.write_string("(import \"" + name + "\" ")
-      pp_externdesc(sb, desc)
-      sb.write_string(")\n")
-    }
-    Export(name, _attributes, desc) => {
-      sb.write_string("(export \"" + name + "\" ")
-      pp_externdesc(sb, desc)
-      sb.write_string(")\n")
-    }
-    AliasInstanceExport(kind, inst, name) =>
-      if kind == 0x03 {
-        sb.write_string(
-          "(alias export " + inst.to_string() + " \"" + name + "\" (type))\n",
-        )
-      } else {
-        sb.write_string(
-          "(; unsupported alias-export kind=" + kind.to_string() + " ;)\n",
-        )
-      }
-    AliasOuter(kind, count, idx) =>
-      if kind == 0x03 {
-        sb.write_string(
-          "(alias outer " +
-          count.to_string() +
-          " " +
-          idx.to_string() +
-          " (type))\n",
-        )
-      } else {
-        sb.write_string(
-          "(; unsupported alias-outer kind=" + kind.to_string() + " ;)\n",
-        )
-      }
-    CoreType(_bytes) => sb.write_string("(; core type omitted ;)\n")
-  }
-}
-
-///|
-fn pp_instancedecl(
-  sb : StringBuilder,
-  indent : String,
-  d : @component.InstanceDecl,
-) -> Unit {
-  sb.write_string(indent)
-  match d {
-    Type(td) => {
-      sb.write_string("(type ")
-      pp_typedef(sb, td)
-      sb.write_string(")\n")
-    }
-    Export(name, _attributes, desc) => {
-      sb.write_string("(export \"" + name + "\" ")
-      pp_externdesc(sb, desc)
-      sb.write_string(")\n")
-    }
-    AliasOuter(kind, count, idx) =>
-      if kind == 0x03 {
-        sb.write_string(
-          "(alias outer " +
-          count.to_string() +
-          " " +
-          idx.to_string() +
-          " (type))\n",
-        )
-      } else {
-        sb.write_string(
-          "(; unsupported alias-outer kind=" + kind.to_string() + " ;)\n",
-        )
-      }
-    AliasInstanceExport(kind, inst, name) =>
-      if kind == 0x03 {
-        sb.write_string(
-          "(alias export " + inst.to_string() + " \"" + name + "\" (type))\n",
-        )
-      } else {
-        sb.write_string(
-          "(; unsupported alias-export kind=" + kind.to_string() + " ;)\n",
-        )
-      }
-    CoreType(_bytes) => sb.write_string("(; core type omitted ;)\n")
-  }
-}
-
-///|
-pub fn format_wit_component_wat(res : ResolveResult) -> String raise WitError {
-  let bytes = encode_wit_component_wasm(res)
-  let c = @component.parse_component(bytes) catch {
-    e => raise Error("parsing encoded component: " + e.to_string())
-  }
-  let sb = StringBuilder::StringBuilder()
-  sb.write_string("(component\n")
-  // Type section.
-  let mut i = 0
-  while i < c.types.length() {
-    sb.write_string("  (type (;")
-    sb.write_string(i.to_string())
-    sb.write_string(";) ")
-    pp_typedef(sb, c.types[i])
-    sb.write_string(")\n")
-    i = i + 1
-  }
-  // Export section (type exports for WIT package encoding).
-  for e in c.exports {
-    let name = export_name_to_string(e.name)
-    match e.sortidx.sort {
-      Type =>
-        sb.write_string(
-          "  (export \"" +
-          name +
-          "\" (type " +
-          e.sortidx.idx.to_string() +
-          "))\n",
-        )
-      _ =>
-        sb.write_string(
-          "  (; export \"" + name + "\" of non-type sort omitted ;)\n",
-        )
-    }
-  }
-  sb.write_string(")\n")
-  sb.to_string()
+  @component.encode_component_sections(sections)
 }

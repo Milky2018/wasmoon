@@ -1,0 +1,518 @@
+///|
+/// Core WebAssembly function and module type parsing for Component Model
+/// Section 3 (`core:type`) and inline core type declarations.
+
+///|
+fn parse_core_valtype_opcode(expr : SExpr) -> Int32 raise ComponentTextError {
+  if expr is Atom(name) {
+    match name {
+      "i32" => @model.CORE_VALTYPE_I32
+      "i64" => @model.CORE_VALTYPE_I64
+      "f32" => @model.CORE_VALTYPE_F32
+      "f64" => @model.CORE_VALTYPE_F64
+      "v128" => @model.CORE_VALTYPE_V128
+      "funcref" => @model.CORE_VALTYPE_FUNCREF
+      "externref" => @model.CORE_VALTYPE_EXTERNREF
+      _ => raise Unsupported("unsupported core value type '\{name}'")
+    }
+  } else {
+    raise Unsupported("unsupported core value type")
+  }
+}
+
+///|
+fn parse_context_core_valtype(
+  expr : SExpr,
+) -> @types.ValueType raise ComponentTextError {
+  if expr is Atom(name) {
+    match name {
+      "i32" => I32
+      "i64" => I64
+      "f32" => F32
+      "f64" => F64
+      "v128" => V128
+      "funcref" => FuncRef
+      "externref" => ExternRef
+      _ => raise Unsupported("unsupported core value type '\{name}'")
+    }
+  } else {
+    raise Unsupported("unsupported core value type")
+  }
+}
+
+///|
+fn parse_core_heap_type(
+  expr : SExpr,
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreHeapType raise ComponentTextError {
+  if expr is Atom(name) {
+    if name.has_prefix("$") {
+      if lookup_named_index(core_type_names, name) is Some(idx) {
+        return Concrete(idx)
+      }
+      raise Unsupported("unknown core type reference '\{name}'")
+    }
+    if parse_decimal_index(name) is Some(idx) {
+      return Concrete(idx)
+    }
+    match name {
+      "func" | "funcref" => return Func
+      "extern" | "externref" => return Extern
+      "any" => return Any
+      "eq" => return Eq
+      "i31" => return I31
+      "struct" => return Struct
+      "array" => return Array
+      "none" => return None_
+      "nofunc" => return NoFunc
+      "noextern" => return NoExtern
+      "exn" => return Exn
+      "noexn" => return NoExn
+      _ => raise Unsupported("unsupported core heap type '\{name}'")
+    }
+  }
+  raise Unsupported("unsupported core heap type")
+}
+
+///|
+fn parse_core_valtype(
+  expr : SExpr,
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreValType raise ComponentTextError {
+  if expr is Atom(name) {
+    return match name {
+      "i32" => I32
+      "i64" => I64
+      "f32" => F32
+      "f64" => F64
+      "v128" => V128
+      "funcref" => FuncRef
+      "externref" => ExternRef
+      _ => raise Unsupported("unsupported core value type '\{name}'")
+    }
+  }
+  if expr is List(items) {
+    if items.length() == 2 && items[0] is Atom("ref") {
+      return Ref(false, parse_core_heap_type(items[1], core_type_names))
+    }
+    if items.length() == 3 &&
+      items[0] is Atom("ref") &&
+      items[1] is Atom("null") {
+      return Ref(true, parse_core_heap_type(items[2], core_type_names))
+    }
+  }
+  raise Unsupported("unsupported core value type")
+}
+
+///|
+fn parse_core_func_type(
+  items : Array[SExpr],
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreFuncType raise ComponentTextError {
+  let params : Array[@encoder.CoreValType] = []
+  let results : Array[@encoder.CoreValType] = []
+  let mut index = 1
+  if index < items.length() &&
+    items[index] is Atom(name) &&
+    name.has_prefix("$") {
+    index += 1
+  }
+  while index < items.length() {
+    let field = if items[index] is List(field_items) {
+      field_items
+    } else {
+      raise Unsupported("unsupported core func type field")
+    }
+    index += 1
+    if field.is_empty() {
+      raise Unsupported("empty core func type field")
+    }
+    if field[0] is Atom("param") {
+      let mut start = 1
+      if start < field.length() &&
+        field[start] is Atom(name) &&
+        name.has_prefix("$") {
+        start += 1
+      }
+      if start >= field.length() {
+        raise Unsupported("core param field is missing type")
+      }
+      for i in start..<field.length() {
+        params.push(parse_core_valtype(field[i], core_type_names))
+      }
+      continue
+    }
+    if field[0] is Atom("result") {
+      if field.length() < 2 {
+        raise Unsupported("core result field is missing type")
+      }
+      for i in 1..<field.length() {
+        results.push(parse_core_valtype(field[i], core_type_names))
+      }
+      continue
+    }
+    raise Unsupported("unsupported core func type field")
+  }
+  { params, results, }
+}
+
+///|
+fn parse_core_extern_type_for_module_type(
+  desc : Array[SExpr],
+  decls : Array[@encoder.CoreModuleTypeDecl],
+  func_type_count : Int32,
+  func_type_names : Array[NamedBinding],
+) -> (@encoder.CoreExternDesc, Int32) raise ComponentTextError {
+  if desc.is_empty() {
+    raise Unsupported("core module extern type descriptor is empty")
+  }
+  let mut next_func_type_count = func_type_count
+  let head = if desc[0] is Atom(name) {
+    name
+  } else {
+    raise Unsupported("core module extern type must start with a sort atom")
+  }
+
+  if head == "func" {
+    let mut type_use_opt : Int32? = None
+    let filtered : Array[SExpr] = [Atom("func")]
+    let mut start = 1
+    if parse_optional_identifier(desc, 1) is Some(_) {
+      start = 2
+    }
+    for i in start..<desc.length() {
+      let item = desc[i]
+      if item is List(type_items) &&
+        type_items.length() == 2 &&
+        type_items[0] is Atom("type") {
+        let idx = if type_items[1] is Atom(name) && name.has_prefix("$") {
+          if lookup_named_index(func_type_names, name) is Some(idx) {
+            idx
+          } else {
+            raise Unsupported("unknown core func type reference '\{name}'")
+          }
+        } else {
+          parse_u32_literal(type_items[1], "core func type index")
+        }
+        type_use_opt = Some(idx)
+        continue
+      }
+      filtered.push(item)
+    }
+    let type_idx = if type_use_opt is Some(type_idx) && filtered.length() == 1 {
+      type_idx
+    } else {
+      let ft = parse_core_func_type(filtered, func_type_names)
+      decls.push(Type(ft))
+      let idx = next_func_type_count
+      next_func_type_count += 1
+      idx
+    }
+    return (Func(type_idx), next_func_type_count)
+  }
+
+  if head == "table" {
+    let mut start = 1
+    if parse_optional_identifier(desc, 1) is Some(_) {
+      start = 2
+    }
+    if start + 1 >= desc.length() {
+      raise Unsupported(
+        "core table type must be `(table <min> [<max>] <elemtype>)`",
+      )
+    }
+    let elem_ty : @encoder.CoreValType = match
+      parse_core_valtype_opcode(desc[desc.length() - 1]) {
+      @model.CORE_VALTYPE_FUNCREF => FuncRef
+      @model.CORE_VALTYPE_EXTERNREF => ExternRef
+      _ =>
+        raise Unsupported(
+          "core table elemtype must be `funcref` or `externref`",
+        )
+    }
+    let nlimits = desc.length() - start - 1
+    let min = parse_u32_literal(desc[start], "table minimum")
+    let max = if nlimits == 2 {
+      Some(parse_u32_literal(desc[start + 1], "table maximum"))
+    } else if nlimits == 1 {
+      None
+    } else {
+      raise Unsupported(
+        "core table type must be `(table <min> [<max>] <elemtype>)`",
+      )
+    }
+    return (
+      Table(elem_ty, { min, max, is_shared: false, is_64: false, }),
+      next_func_type_count,
+    )
+  }
+
+  if head == "memory" {
+    let mut start = 1
+    if parse_optional_identifier(desc, 1) is Some(_) {
+      start = 2
+    }
+    if start >= desc.length() {
+      raise Unsupported("core memory type must be `(memory <min> [<max>])`")
+    }
+    let mut end = desc.length()
+    let is_shared = if end > start && desc[end - 1] is Atom("shared") {
+      end -= 1
+      true
+    } else {
+      false
+    }
+    let nlimits = end - start
+    let min = parse_u32_literal(desc[start], "memory minimum")
+    let max = if nlimits == 2 {
+      Some(parse_u32_literal(desc[start + 1], "memory maximum"))
+    } else if nlimits == 1 {
+      None
+    } else {
+      raise Unsupported("core memory type must be `(memory <min> [<max>])`")
+    }
+    return (
+      Memory({ min, max, is_shared, is_64: false, }),
+      next_func_type_count,
+    )
+  }
+
+  if head == "global" {
+    let mut start = 1
+    if parse_optional_identifier(desc, 1) is Some(_) {
+      start = 2
+    }
+    if start >= desc.length() || start + 1 != desc.length() {
+      raise Unsupported("core global type must be `(global <valtype>)`")
+    }
+    let (vt, mutable) = if desc[start] is List(items) {
+      if items.length() == 2 && items[0] is Atom("mut") {
+        (parse_core_valtype(items[1], func_type_names), true)
+      } else {
+        raise Unsupported(
+          "core global mutability must be `(global (mut <valtype>))`",
+        )
+      }
+    } else {
+      (parse_core_valtype(desc[start], func_type_names), false)
+    }
+    return (Global(vt, mutable), next_func_type_count)
+  }
+
+  if head == "tag" {
+    let mut start = 1
+    if parse_optional_identifier(desc, 1) is Some(_) {
+      start = 2
+    }
+    let type_idx = if start < desc.length() &&
+      desc[start] is List(items) &&
+      !items.is_empty() &&
+      items[0] is Atom("type") {
+      if items.length() != 2 {
+        raise Unsupported("core tag type use must be `(type <index>)`")
+      }
+      if items[1] is Atom(name) && name.has_prefix("$") {
+        if lookup_named_index(func_type_names, name) is Some(idx) {
+          idx
+        } else {
+          raise Unsupported("unknown core func type reference '\{name}'")
+        }
+      } else {
+        parse_u32_literal(items[1], "core tag type index")
+      }
+    } else {
+      let func_items : Array[SExpr] = [Atom("func")]
+      for i in start..<desc.length() {
+        func_items.push(desc[i])
+      }
+      let ft = parse_core_func_type(func_items, func_type_names)
+      decls.push(Type(ft))
+      let idx = next_func_type_count
+      next_func_type_count += 1
+      idx
+    }
+    return (Tag(type_idx), next_func_type_count)
+  }
+
+  raise Unsupported("unsupported core module extern type '\{head}'")
+}
+
+///|
+fn parse_core_module_typedef(
+  items : Array[SExpr],
+  start : Int32,
+  state : ComponentBuildState,
+  extra_outer_names~ : Array[String?] = [],
+  extra_outer_core_types~ : Array[Array[NamedBinding]] = [],
+) -> @encoder.CoreTypeDef raise ComponentTextError {
+  let decls : Array[@encoder.CoreModuleTypeDecl] = []
+  let mut func_type_count = 0
+  let func_type_names : Array[NamedBinding] = []
+  let outer_names : Array[String?] = [
+    ..extra_outer_names,
+    state.self_name,
+    ..state.outer_scope_names,
+  ]
+  let outer_core_types : Array[Array[NamedBinding]] = [
+    ..extra_outer_core_types,
+    state.core_type_space.names,
+    ..state.outer_core_type_scopes,
+  ]
+
+  for i in start..<items.length() {
+    let field = if items[i] is List(field_items) {
+      field_items
+    } else {
+      raise Unsupported("core module type declaration must be a list")
+    }
+    if field.is_empty() {
+      raise Unsupported("core module type declaration is empty")
+    }
+    if field[0] is Atom("alias") {
+      if field.length() == 5 && field[1] is Atom("outer") {
+        let sort_spec = parse_alias_sort_spec(field[4])
+        let is_core_type_alias = sort_spec.sort is Type ||
+          sort_spec.sort is Core(@model.CORE_SORT_TYPE)
+        if !is_core_type_alias {
+          raise Unsupported("core module type alias must target `(type ...)`")
+        }
+        let (count, target_idx) = resolve_outer_alias_target(
+          field[2],
+          field[3],
+          None,
+          func_type_names,
+          outer_names,
+          outer_core_types,
+          "core type",
+        )
+        decls.push(OuterCoreTypeAlias(count, target_idx))
+        bind_named_index(func_type_names, sort_spec.name_opt, func_type_count)
+        func_type_count += 1
+        continue
+      }
+      raise Unsupported("unsupported core module type declaration")
+    }
+    if field[0] is Atom("import") {
+      if field.length() != 4 {
+        raise Unsupported(
+          "core module type import must be `(import <module> <name> <type>)`",
+        )
+      }
+      let mod_name = parse_name_text(field[1], "core module type import module")
+      let import_name = parse_name_text(
+        field[2],
+        "core module type import name",
+      )
+      let type_desc = if field[3] is List(type_items) {
+        type_items
+      } else {
+        raise Unsupported("core module type import descriptor must be a list")
+      }
+      let (extern_desc, next_count) = parse_core_extern_type_for_module_type(
+        type_desc, decls, func_type_count, func_type_names,
+      )
+      func_type_count = next_count
+      decls.push(Import(mod_name, import_name, extern_desc))
+      continue
+    }
+    if field[0] is Atom("type") {
+      let name_opt = parse_optional_identifier(field, 1)
+      let body_index = if name_opt is Some(_) { 2 } else { 1 }
+      if body_index >= field.length() || body_index + 1 != field.length() {
+        raise Unsupported(
+          "core module type declaration must define one type body",
+        )
+      }
+      let body = if field[body_index] is List(type_items) {
+        type_items
+      } else {
+        raise Unsupported("core module type body must be a list")
+      }
+      if body.is_empty() || !(body[0] is Atom("func")) {
+        raise Unsupported("unsupported core module type declaration")
+      }
+      let ft = parse_core_func_type(body, func_type_names)
+      decls.push(Type(ft))
+      let type_idx = func_type_count
+      func_type_count += 1
+      bind_named_index(func_type_names, name_opt, type_idx)
+      continue
+    }
+    if field[0] is Atom("export") {
+      if field.length() != 3 {
+        raise Unsupported(
+          "core module type export must be `(export <name> <type>)`",
+        )
+      }
+      let export_name = parse_name_text(
+        field[1],
+        "core module type export name",
+      )
+      let type_desc = if field[2] is List(type_items) {
+        type_items
+      } else {
+        raise Unsupported("core module type export descriptor must be a list")
+      }
+      let (extern_desc, next_count) = parse_core_extern_type_for_module_type(
+        type_desc, decls, func_type_count, func_type_names,
+      )
+      func_type_count = next_count
+      decls.push(Export(export_name, extern_desc))
+      continue
+    }
+    raise Unsupported("unsupported core module type declaration")
+  }
+  Module(decls)
+}
+
+///|
+fn ensure_core_typedef(
+  state : ComponentBuildState,
+  td : @encoder.CoreTypeDef,
+) -> Int32 {
+  let type_bytes = @encoder.encode_core_typedef(td)
+  if state.core_type_indices.get(type_bytes) is Some(index) {
+    return index
+  }
+  let idx = state.core_type_space.reserve()
+  state.core_type_indices.set(type_bytes, idx)
+  push_section(state, CoreType(@encoder.encode_core_type_section([td])))
+  idx
+}
+
+///|
+fn ensure_empty_core_module_type(state : ComponentBuildState) -> Int32 {
+  ensure_core_typedef(state, Module([]))
+}
+
+///|
+fn parse_core_type_field(
+  field : Array[SExpr],
+  state : ComponentBuildState,
+) -> Unit raise ComponentTextError {
+  if field.length() < 3 {
+    raise Unsupported("core type declaration is incomplete")
+  }
+  let name_opt = parse_optional_identifier(field, 2)
+  let body_index = if name_opt is Some(_) { 3 } else { 2 }
+  if body_index >= field.length() {
+    raise Unsupported("core type declaration is missing a body")
+  }
+  let body = if field[body_index] is List(items) {
+    items
+  } else {
+    raise Unsupported("core type declaration body must be a list")
+  }
+  if body.is_empty() {
+    raise Unsupported("core type declaration body is empty")
+  }
+  let td : @encoder.CoreTypeDef = if body[0] is Atom("module") {
+    parse_core_module_typedef(body, 1, state)
+  } else if body[0] is Atom("func") {
+    Func(parse_core_func_type(body, state.core_type_space.names))
+  } else {
+    raise Unsupported("unsupported core type declaration")
+  }
+  let idx = ensure_core_typedef(state, td)
+  bind_named_index(state.core_type_space.names, name_opt, idx)
+}

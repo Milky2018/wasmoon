@@ -1,16 +1,20 @@
 import {
   "Milky2018/wasm_core/binary",
-  "Milky2018/wasm_core/encoder",
-  "Milky2018/wasm_component" @component,
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/encoder" @core_encoder,
   "Milky2018/wasm_core/wat",
+  "Milky2018/wasm_component/model",
+  "Milky2018/wasm_component/encoder",
   "moonbitlang/core/encoding/utf8",
 }
 
 import {
+  "Milky2018/wasm_component" @component,
   "Milky2018/wasm_component/validator" @component_model,
   "Milky2018/wasm_core/parser" @core_parser,
 } for "wbtest"
 
 import {
+  "Milky2018/wasm_component" @component,
   "Milky2018/wasm_component/validator" @component_model,
 } for "test"

@@ -1,4 +1,5 @@
 import {
   "Milky2018/wasm_component/model",
   "Milky2018/wasm_component/canonical",
+  "Milky2018/wasm_component/encoder",
 }

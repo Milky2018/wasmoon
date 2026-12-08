@@ -33,9 +33,9 @@ pub fn sniff_binary_kind(bytes : Bytes) -> BinaryKind? {
   // - layer: u16 (0 = core module, 1 = component)
   let version = bytes[4].to_int() | (bytes[5].to_int() << 8)
   let layer = bytes[6].to_int() | (bytes[7].to_int() << 8)
-  if layer == 0 && version == 0x01 {
+  if layer == CORE_MODULE_LAYER && version == CORE_MODULE_VERSION {
     Some(CoreModule)
-  } else if layer == 1 && version == 0x0D {
+  } else if layer == COMPONENT_LAYER && version == COMPONENT_VERSION {
     Some(Component)
   } else {
     Some(UnknownPreamble(version, layer))
@@ -255,10 +255,10 @@ pub fn parse_component_binary(
   reader.pos = 4
   let version = reader.read_u16_le()
   let layer = reader.read_u16_le()
-  if layer != 1 {
+  if layer != COMPONENT_LAYER {
     raise NotAComponent
   }
-  if version != 0x0D {
+  if version != COMPONENT_VERSION {
     raise UnsupportedComponentPreamble(version, layer)
   }
   // Section framing: id (u8), size (leb u32), payload (bytes).

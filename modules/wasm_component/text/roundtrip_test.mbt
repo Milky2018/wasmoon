@@ -1,0 +1,225 @@
+///|
+/// Round-trip and regression tests for `Milky2018/wasm_component/text`.
+
+///|
+fn assert_wat_roundtrip_and_valid(wat : String) -> @component.Component raise {
+  let bytes = @text.parse_component_wat(wat)
+  let parsed = @component.parse_component(bytes)
+  @component_model.validate_component(parsed)
+  let reencoded = @component.encode_component(parsed)
+  assert_eq(reencoded, bytes)
+  parsed
+}
+
+///|
+test "WAT -> parse -> validate -> encode byte-identical round-trip across rich component features" {
+  let wat =
+    #|(component $Root
+    #|  ;; Line comment and (; nested (; block ;) comment ;)
+    #|  (core type $CoreFn (func (param i32) (result i32)))
+    #|  (type $FlagsDef (flags "r" "w"))
+    #|  (export $Flags "flags" (type $FlagsDef))
+    #|  (type $ModeDef (enum "fast" "safe"))
+    #|  (export $Mode "mode" (type $ModeDef))
+    #|  (type $PairDef (tuple u32 string))
+    #|  (export $Pair "pair" (type $PairDef))
+    #|  (type $RecDef (record (field "pair" $Pair) (field "flags" $Flags)))
+    #|  (export $Rec "rec" (type $RecDef))
+    #|  (type $Var (variant (case $base "a") (case "b" $Mode (refines $base))))
+    #|  (type $ResDef (result $Rec (error error-context)))
+    #|  (export $Res "res" (type $ResDef))
+    #|  (type $Fixed (list u8 4))
+    #|  (core module $M
+    #|    (memory (export "mem") 1)
+    #|    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))
+    #|    (func (export "work") (param i32 i32) (result i32) (i32.const 0))
+    #|  )
+    #|  (core instance $mi (instantiate $M))
+    #|  (func $work (param "in" string) (result $Res)
+    #|    (canon lift (core func $mi "work") (memory $mi "mem") (realloc (core func $mi "realloc"))))
+    #|  (export "work" (func $work))
+    #|)
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  inspect(parsed.core_modules.length(), content="1")
+  inspect(parsed.core_instances.length(), content="1")
+  inspect(parsed.canons.length(), content="1")
+  inspect(parsed.exports.length(), content="6")
+}
+
+///|
+test "regression: core module type tag declaration emits mandatory 0x00 attribute byte" {
+  let wat =
+    #|(component
+    #|  (core type $ModWithTag (module
+    #|    (type $t (func (param i32)))
+    #|    (import "env" "on-err" (tag (type $t)))
+    #|    (export "raised" (tag (param i64)))
+    #|  ))
+    #|  (import "m" (core module (type $ModWithTag)))
+    #|)
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  inspect(parsed.core_types.length(), content="1")
+  inspect(parsed.imports.length(), content="1")
+}
+
+///|
+test "regression: inline component type outer alias resolves non-zero parent type index" {
+  let wat =
+    #|(component $C
+    #|  (type $First u32)
+    #|  (type $Second string)
+    #|  (type $SubComp (component
+    #|    (alias outer $C $Second (type $Second))
+    #|    (export "out" (func (result $Second)))
+    #|  ))
+    #|)
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  match parsed.types[2] {
+    ComponentType(decls) =>
+      debug_inspect(decls[0], content="AliasOuter(3, 1, 1)")
+    other => fail("expected ComponentType, got \{other}")
+  }
+}
+
+///|
+test "regression: multi-level named outer aliases resolve exact enclosing scope depth" {
+  let wat =
+    #|(component $Outer
+    #|  (type $Shared u32)
+    #|  (core type $CoreShared (func (param i32)))
+    #|  (component $Middle
+    #|    (type $Shared string)
+    #|    (alias outer $Outer $Shared (type $FromOuter))
+    #|    (alias outer $Outer $CoreShared (core type $CoreFromOuter))
+    #|    (export "u" (type $FromOuter))
+    #|  )
+    #|)
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  assert_eq(parsed.components[0].aliases[0], {
+    sort: Type,
+    target: Outer(1, 0),
+  })
+  assert_eq(parsed.components[0].aliases[1], {
+    sort: Core(@model.CORE_SORT_TYPE),
+    target: Outer(1, 0),
+  })
+}
+
+///|
+test "parse_component_wat resolves named outer aliases across three-level nested descriptors" {
+  let wat =
+    #|(component $C
+    #|  (type $T (record (field "x" u32)))
+    #|  (core type $CT (func))
+    #|  (type $OuterType (component
+    #|    (type $MidT (record (field "y" u32)))
+    #|    (export "a" (instance
+    #|      (export "b" (instance
+    #|        (alias outer $C $T (type $A0))
+    #|        (alias outer $C $CT (core type $A1))
+    #|        (alias outer $OuterType $MidT (type $A2))
+    #|        (core type (module (alias outer $C $CT (type $A3))))
+    #|      ))
+    #|    ))
+    #|  ))
+    #|)
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  guard parsed.types[1] is ComponentType(comp_decls) else {
+    fail("expected ComponentType at type index 1")
+  }
+  guard comp_decls[1] is Type(InstanceType(level2_decls)) else {
+    fail("expected outer InstanceType in ComponentType")
+  }
+  guard level2_decls[0] is Type(InstanceType(level3_decls)) else {
+    fail("expected inner InstanceType at level 3")
+  }
+  let core_type_kind = @model.Sort::Core(@model.CORE_SORT_TYPE).to_decl_alias_kind()
+  assert_eq(level3_decls[0], AliasOuter(@model.SORT_TYPE, 3, 0))
+  assert_eq(level3_decls[1], AliasOuter(core_type_kind, 3, 0))
+  assert_eq(level3_decls[2], AliasOuter(@model.SORT_TYPE, 2, 0))
+  let expected_core_mod = @encoder.encode_core_typedef(
+    Module([OuterCoreTypeAlias(4, 0)]),
+  )
+  assert_eq(level3_decls[3], CoreType(expected_core_mod))
+}
+
+///|
+test "component text error diagnostics distinguish parse errors and unsupported forms" {
+  let parse_cases = [
+    ("", "unexpected end of input"),
+    (")", "unexpected ')'"),
+    ("(component", "unterminated list"),
+    ("(; unterminated", "unterminated block comment"),
+    ("(component \"unterminated)", "unterminated string literal"),
+    ("(component) (component)", "trailing tokens"),
+    ("(module)", "expected (component ...)"),
+  ]
+  for item in parse_cases {
+    let (src, needle) = item
+    try @text.parse_component_wat(src) catch {
+      ParseError(msg) =>
+        if !msg.contains(needle) {
+          fail("expected '\{needle}' in ParseError, got '\{msg}'")
+        }
+      err => fail("expected ParseError for \{src}, got \{err}")
+    } noraise {
+      _ => fail("expected ParseError for \{src}")
+    }
+  }
+
+  let unsupported_cases = [
+    ("(component (unknown-decl))", "unsupported component field"),
+    ("(component (type (func (result u32) (result u32))))", "multiple result"),
+    (
+      "(component (import \"a\" (implements \"x\") (implements \"y\") (instance)))",
+      "duplicate `implements`",
+    ),
+    (
+      "(component (import \"f\" (func $f (result u32))) (start $f (result bogus)))",
+      "start result must be `(result (value [$id]))`",
+    ),
+    (
+      "(component (import \"f\" (func $f (result u32))) (start $f (result (value bogus))))",
+      "operand must be an identifier",
+    ),
+    (
+      "(component (import \"f\" (func $f (result u32))) (start $f (result)))", "start result must be `(result (value [$id]))`",
+    ),
+  ]
+  for item in unsupported_cases {
+    let (src, needle) = item
+    try @text.parse_component_wat(src) catch {
+      Unsupported(msg) =>
+        if !msg.contains(needle) {
+          fail("expected '\{needle}' in Unsupported, got '\{msg}'")
+        }
+      err => fail("expected Unsupported for \{src}, got \{err}")
+    } noraise {
+      _ => fail("expected Unsupported for \{src}")
+    }
+  }
+}
+
+///|
+test "component text supports explicit value export type ascriptions" {
+  let parsed = assert_wat_roundtrip_and_valid(
+    (
+      #|(component
+      #|  (import "x" (value $v u32))
+      #|  (export "y" (value $v) (value u32)))
+    ),
+  )
+  inspect(parsed.exports.length(), content="1")
+  assert_eq(parsed.exports[0].desc, Some(Value(Type(Prim(U32)))))
+
+  let parsed_named = assert_wat_roundtrip_and_valid(
+    (
+      #|(component
+      #|  (type $t string)
+      #|  (import "x" (value $v (type $t)))
+      #|  (export $w "y" (value $v) (value (type $t))))
+    ),
+  )
+  inspect(parsed_named.exports.length(), content="1")
+  assert_eq(parsed_named.exports[0].desc, Some(Value(Type(TypeIdx(0)))))
+}

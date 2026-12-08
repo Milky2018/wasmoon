@@ -13,8 +13,12 @@ Wasmoon component instance.
 
 ## Packages
 
-- `Milky2018/wasm_component`: component types, binary decoding, and canonical
-  ABI helpers.
+- `Milky2018/wasm_component`: component types, binary decoding and encoding,
+  and canonical ABI helpers.
+- `Milky2018/wasm_component/model`: wire format constants, section AST, and
+  binary parser.
+- `Milky2018/wasm_component/encoder`: binary encoders for Component Model types,
+  canonical ABI definitions, core module types, and sections.
 - `Milky2018/wasm_component/validator`: component validation and immutable
   validation evidence.
 - `Milky2018/wasm_component/text`: Component Model text parsing and encoding.

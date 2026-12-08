@@ -1,689 +1,330 @@
 ///|
-/// Compute a conservative nesting depth for defined types.
-///
-/// The component-spec suite expects a rejection for overly deep nesting even
-/// when effective size is small (e.g. 101 nested `list` types).
-fn valtype_nesting_depth(
-  ty : @component.ValType,
-  type_depths : Array[Int32],
-) -> Int32 {
-  match ty {
-    Prim(_) => 0
-    TypeIdx(idx) =>
-      if idx < 0 || idx >= type_depths.length() {
-        0
-      } else {
-        type_depths[idx]
-      }
+/// Top-level Component Model structural validator and instantiation evidence.
+
+///|
+fn ComponentScope::validate_core_module(
+  self : ComponentScope,
+  payload : Bytes,
+) -> Unit raise ComponentValidationError {
+  if @component.sniff_binary_kind(payload) != Some(CoreModule) {
+    raise CoreModuleParseError("unknown binary version")
   }
-}
-
-///|
-fn effective_typedef_depth(
-  td : @component.TypeDef,
-  type_depths : Array[Int32],
-) -> Int32 {
-  match td {
-    // Base types contribute depth=1 so that chains like 101 nested `list`
-    // typedefs trip the component-spec limit.
-    DefValType(_) | FuncType(_) => 1
-    List(v) | Option(v) => 1 + valtype_nesting_depth(v, type_depths)
-    Result(ok, err) => {
-      let mut max_child = 0
-      match ok {
-        Some(v) => max_child = valtype_nesting_depth(v, type_depths)
-        None => ()
-      }
-      match err {
-        Some(v) => {
-          let d = valtype_nesting_depth(v, type_depths)
-          if d > max_child {
-            max_child = d
-          }
-        }
-        None => ()
-      }
-      1 + max_child
-    }
-    Tuple(tys) => {
-      let mut max_child = 0
-      for v in tys {
-        let d = valtype_nesting_depth(v, type_depths)
-        if d > max_child {
-          max_child = d
-        }
-      }
-      1 + max_child
-    }
-    Record(fields) => {
-      let mut max_child = 0
-      for f in fields {
-        let d = valtype_nesting_depth(f.ty, type_depths)
-        if d > max_child {
-          max_child = d
-        }
-      }
-      1 + max_child
-    }
-    Variant(cases) => {
-      let mut max_child = 0
-      for c in cases {
-        match c.ty {
-          Some(v) => {
-            let d = valtype_nesting_depth(v, type_depths)
-            if d > max_child {
-              max_child = d
-            }
-          }
-          None => ()
-        }
-      }
-      1 + max_child
-    }
-    // Types that are represented scalarly or don't contribute additional depth
-    // beyond the base `1`.
-    _ => 1
+  let core_mod = @parser.parse_module(payload) catch {
+    e => raise CoreModuleParseError("parse core module: \{e}")
   }
-}
-
-///|
-priv struct CoreInstanceIndexEntry {
-  export_kinds : Map[String, Int32]?
-  export_types : Map[String, CoreExternType]?
-}
-
-///|
-fn CoreInstanceIndexEntry::unknown() -> CoreInstanceIndexEntry {
-  { export_kinds: None, export_types: None, }
-}
-
-///|
-priv struct CoreModuleIndexEntry {
-  definition : @types.Module?
-  export_kinds : Map[String, Int32]?
-  export_types : Map[String, CoreExternType]?
-  import_types : Array[CoreModuleTypeImport]?
-}
-
-///|
-fn CoreModuleIndexEntry::unknown() -> CoreModuleIndexEntry {
-  {
-    definition: None,
-    export_kinds: None,
-    export_types: None,
+  let seen_imports : Map[String, Int32] = Map([])
+  for imp in core_mod.imports {
+    let key = "\{imp.mod_name}:\{imp.name}"
+    if seen_imports.get(key) is Some(_) {
+      raise CoreModuleError("duplicate import name `\{key}`")
+    }
+    seen_imports.set(key, 1)
+  }
+  @core_validator.validate_module(core_mod) catch {
+    e => raise CoreModuleError("validate core module: \{e}")
+  }
+  let exports : Map[String, Int32] = Map([])
+  let export_types : Map[String, CoreExternType] = Map([])
+  for ex in core_mod.exports {
+    match ex.desc {
+      Func(_) => exports.set(ex.name, 0x00)
+      Table(_) => exports.set(ex.name, 0x01)
+      Memory(_) => exports.set(ex.name, 0x02)
+      Global(_) => exports.set(ex.name, 0x03)
+      Tag(_) => exports.set(ex.name, 0x04)
+    }
+    if core_export_type_of_module(core_mod, ex) is Some(t) {
+      export_types.set(ex.name, t)
+    }
+  }
+  self.core_modules.push({
+    definition: Some(core_mod),
+    export_kinds: Some(exports),
+    export_types: Some(export_types),
     import_types: None,
-  }
+  })
+  self.counts.core_module += 1
 }
 
 ///|
-priv struct InstanceIndexEntry {
-  signature : InstanceSig?
-  size : Int32
-  type_indices : Array[Int32]?
-  function_indices : Array[Int32]?
-  exported_types : Map[String, ExportedTypeInfo]?
-  type_signatures : Map[String, TypeSig]?
-  function_signatures : Map[String, FuncSigShape]?
-  nested_type_signatures : Map[String, Map[String, TypeSig]]?
-  nested_function_signatures : Map[String, Map[String, FuncSigShape]]?
-  in_interface : Bool
-}
-
-///|
-// Imports and exports add interface instances. Other entries only contribute
-// to the instance index space and do not name types in the interface.
-fn InstanceIndexEntry::unknown() -> InstanceIndexEntry {
-  {
-    signature: None,
-    size: 1,
-    type_indices: None,
-    function_indices: None,
-    exported_types: None,
-    type_signatures: None,
-    function_signatures: None,
-    nested_type_signatures: None,
-    nested_function_signatures: None,
-    in_interface: false,
-  }
-}
-
-///|
-priv struct ComponentIndexEntry {
-  size : Int32
-  import_sorts : Map[String, @component.Sort]?
-  import_instance_sigs : Map[String, InstanceSig]?
-  import_func_sigs : Map[String, FuncSigShape]?
-  import_instance_resource_exports : Map[String, Map[String, Int32]]?
-  import_type_bounds : Map[String, @component.TypeBound]?
-  import_type_sigs : Map[String, TypeSig]?
-  import_core_modules : Map[String, CoreModuleRequirement]?
-  export_sorts : Map[String, @component.Sort]?
-  export_instance_sigs : Map[String, InstanceSig]?
-  export_instance_type_sigs : Map[String, Map[String, TypeSig]]?
-  export_instance_func_sigs : Map[String, Map[String, FuncSigShape]]?
-  export_type_sigs : Map[String, TypeSig]?
-  export_func_sigs : Map[String, FuncSigShape]?
-}
-
-///|
-fn ComponentIndexEntry::unknown(size : Int32) -> ComponentIndexEntry {
-  {
-    size,
-    import_sorts: None,
-    import_instance_sigs: None,
-    import_func_sigs: None,
-    import_instance_resource_exports: None,
-    import_core_modules: None,
-    import_type_bounds: None,
-    import_type_sigs: None,
-    export_sorts: None,
-    export_instance_sigs: None,
-    export_instance_type_sigs: None,
-    export_instance_func_sigs: None,
-    export_type_sigs: None,
-    export_func_sigs: None,
-  }
-}
-
-///|
-/// Validate a parsed component (partial).
-fn validate_component_inner(
-  component : @component.Component,
-  is_root : Bool,
-  cfg : ComponentValidationConfig,
-  depth : Int32,
-  type_outers : Array[Array[@component.TypeDef?]],
-  type_outer_depths : Array[Int32],
-  core_type_outers : Array[Array[CoreModuleTypeSignature?]],
-  component_outers : Array[Array[ComponentIndexEntry]],
-) -> ComponentIndexEntry raise ComponentValidationError {
-  let counts = Counts::Counts()
-  let type_table : Array[@component.TypeDef?] = []
-  let known_type_sigs : Map[Int32, TypeSig] = Map([])
-  // Track which type indices correspond to resource types defined in the
-  // current concrete component (as opposed to imported/aliased resource types).
-  let local_resource_types : Array[Bool] = []
-  // Nominal identity ids for resource types (both defined and imported via `sub resource`).
-  // These are local to this validation run, but used to detect mismatches across instantiation.
-  let resource_ids : Array[Int32?] = []
-  let mut next_resource_id = 0
-  let type_sizes : Array[Int32] = []
-  let type_depths : Array[Int32] = []
-  // Approximate export-signature size (used for wasm-tools' very-nested.wast).
-  let components : Array[ComponentIndexEntry] = []
-  let mut export_size = 1
-  // Type indices that have names in the current interface namespace (type imports/exports).
-  let named_types : Map[Int32, Int32] = Map([])
-  // Type indices named by imports only (used to validate imports even if the
-  // component's sections are reordered).
-  let import_named_types : Map[Int32, Int32] = Map([])
-  let core_types : Array[CoreModuleTypeSignature?] = []
-  let core_type_bounds = core_type_outers.map(scope => scope.length())
-  let core_modules : Array[CoreModuleIndexEntry] = []
-  let core_func_types : Array[@types.FuncType?] = []
-  let core_instances : Array[CoreInstanceIndexEntry] = []
-  let core_memory_types : Array[@types.MemoryType?] = []
-  let instances : Array[InstanceIndexEntry] = []
-  let func_types : Array[@component.FuncType?] = []
-  let func_sig_shapes : Array[FuncSigShape?] = []
-  let mut imported_funcs = 0
-  let seen_import_names : Map[String, String] = Map([])
-  let seen_export_names : Map[String, String] = Map([])
-  // Resource-type names in the WIT interface namespace.
-  let import_resource_names : Map[String, Int32] = Map([])
-  let export_resource_names : Map[String, Int32] = Map([])
-
-  // Signature tables for this component (returned to parent for instantiation validation).
-  let my_import_sorts : Map[String, @component.Sort] = Map([])
-  let my_import_core_modules : Map[String, CoreModuleRequirement] = Map([])
-  let my_import_instance_sigs : Map[String, InstanceSig] = Map([])
-  let my_import_func_sigs : Map[String, FuncSigShape] = Map([])
-  let my_import_instance_resource_exports : Map[String, Map[String, Int32]] = Map([],
-  )
-  let my_import_type_bounds : Map[String, @component.TypeBound] = Map([])
-  let my_import_type_sigs : Map[String, TypeSig] = Map([])
-  let my_export_sorts : Map[String, @component.Sort] = Map([])
-  let my_export_instance_sigs : Map[String, InstanceSig] = Map([])
-  let my_export_instance_type_sigs : Map[String, Map[String, TypeSig]] = Map([])
-  let my_export_instance_func_sigs : Map[String, Map[String, FuncSigShape]] = Map([],
-  )
-  let my_export_type_sigs : Map[String, TypeSig] = Map([])
-  let my_export_func_sigs : Map[String, FuncSigShape] = Map([])
-  for s in component.binary.sections {
-    match s.id {
-      // Core module/instance/type sections each declare a single core item.
-      1 => {
-        // Validate embedded core modules using the existing core validator.
-        if @component.sniff_binary_kind(s.payload) != Some(CoreModule) {
-          raise CoreModuleParseError("unknown binary version")
+fn ComponentScope::validate_core_instances(
+  self : ComponentScope,
+  declarations : Array[@component.CoreInstanceDecl],
+) -> Unit raise ComponentValidationError {
+  for inst in declarations {
+    let mut export_map : Map[String, Int32]? = None
+    let mut export_types : Map[String, CoreExternType]? = None
+    match inst.expr {
+      Instantiate(module_idx, args) => {
+        if module_idx < 0 || module_idx >= self.counts.core_module {
+          raise InvalidCoreModuleIndex(module_idx)
         }
-        let core_mod = @parser.parse_module(s.payload) catch {
-          e => raise CoreModuleParseError("parse core module: \{e}")
-        }
-        // wasm-tools expects duplicate import names in core modules to be invalid.
-        let seen_imports : Map[String, Int32] = Map([])
-        for imp in core_mod.imports {
-          let key = "\{imp.mod_name}:\{imp.name}"
-          if seen_imports.get(key) is Some(_) {
-            raise CoreModuleError("duplicate import name `\{key}`")
+        let entry = self.core_modules
+          .get(module_idx)
+          .unwrap_or_else(CoreModuleIndexEntry::unknown)
+        export_map = entry.export_kinds
+        export_types = entry.export_types
+        let providers : Map[String, Int32] = Map([])
+        let seen_arg_names : Map[String, Int32] = Map([])
+        for a in args {
+          self.check_sortidx(a.sortidx)
+          if seen_arg_names.get(a.name) is Some(_) {
+            raise CoreModuleError(
+              "duplicate module instantiation argument named `\{a.name}`",
+            )
           }
-          seen_imports.set(key, 1)
-        }
-        @core_validator.validate_module(core_mod) catch {
-          e => raise CoreModuleError("validate core module: \{e}")
-        }
-        let exports : Map[String, Int32] = Map([])
-        let export_types : Map[String, CoreExternType] = Map([])
-        for ex in core_mod.exports {
-          match ex.desc {
-            Func(_) => exports.set(ex.name, 0x00)
-            Table(_) => exports.set(ex.name, 0x01)
-            Memory(_) => exports.set(ex.name, 0x02)
-            Global(_) => exports.set(ex.name, 0x03)
-            Tag(_) => exports.set(ex.name, 0x04)
-          }
-          match core_export_type_of_module(core_mod, ex) {
-            Some(t) => export_types.set(ex.name, t)
-            None => ()
+          seen_arg_names.set(a.name, 1)
+          if a.sortidx.sort is Core(0x12) {
+            providers.set(a.name, a.sortidx.idx)
           }
         }
-        core_modules.push({
-          definition: Some(core_mod),
-          export_kinds: Some(exports),
-          export_types: Some(export_types),
-          import_types: None,
-        })
-        counts.core_module += 1
-      }
-      2 => {
-        let declarations = @component.parse_core_instance_section(s.payload) catch {
-          e => raise section_decode_error(2, e)
-        }
-        for inst in declarations {
-          let mut export_map : Map[String, Int32]? = None
-          let mut export_types : Map[String, CoreExternType]? = None
-          match inst.expr {
-            Instantiate(module_idx, args) => {
-              if module_idx < 0 || module_idx >= counts.core_module {
-                raise InvalidCoreModuleIndex(module_idx)
-              }
-              let entry = core_modules
-                .get(module_idx)
-                .unwrap_or_else(CoreModuleIndexEntry::unknown)
-              export_map = entry.export_kinds
-              export_types = entry.export_types
-              // Validate that instantiation args satisfy the core module's
-              // imports when we have enough type information (either a full
-              // core module body, or a core module type signature).
-              let providers : Map[String, Int32] = Map([])
-              let seen_arg_names : Map[String, Int32] = Map([])
-              for a in args {
-                check_sortidx(a.sortidx, counts, type_table.length())
-                if seen_arg_names.get(a.name) is Some(_) {
-                  raise CoreModuleError(
-                    "duplicate module instantiation argument named `\{a.name}`",
-                  )
-                }
-                seen_arg_names.set(a.name, 1)
-                match a.sortidx.sort {
-                  Core(0x12) => providers.set(a.name, a.sortidx.idx)
-                  _ => ()
-                }
-              }
-              match entry.definition {
-                Some(module_) =>
-                  for imp in module_.imports {
-                    check_core_module_provider(
-                      imp.mod_name,
-                      imp.name,
-                      core_import_type_of_module(module_, imp.desc),
-                      providers,
-                      core_instances,
-                    )
-                  }
-                None =>
-                  if entry.import_types is Some(imports) {
-                    for imp in imports {
-                      check_core_module_provider(
-                        imp.mod_name,
-                        imp.name,
-                        Some(imp.ty),
-                        providers,
-                        core_instances,
-                      )
-                    }
-                  }
-              }
-            }
-            InlineExports(inline_exports) => {
-              let map : Map[String, Int32] = Map([])
-              let type_map : Map[String, CoreExternType] = Map([])
-              for ex in inline_exports {
-                check_sortidx(ex.sortidx, counts, type_table.length())
-                if map.get(ex.name) is Some(_) {
-                  raise DuplicateExportName(ex.name)
-                }
-                match ex.sortidx.sort {
-                  Core(core_sort) => {
-                    map.set(ex.name, core_sort)
-                    match core_sort {
-                      0x00 =>
-                        if ex.sortidx.idx >= 0 &&
-                          ex.sortidx.idx < core_func_types.length() {
-                          match core_func_types[ex.sortidx.idx] {
-                            Some(ft) => type_map.set(ex.name, Func(ft))
-                            None => ()
-                          }
-                        }
-                      0x02 =>
-                        if ex.sortidx.idx >= 0 &&
-                          ex.sortidx.idx < core_memory_types.length() {
-                          match core_memory_types[ex.sortidx.idx] {
-                            Some(mt) => type_map.set(ex.name, Memory(mt))
-                            None => ()
-                          }
-                        }
-                      _ => ()
-                    }
-                  }
-                  _ => ()
-                }
-              }
-              export_map = Some(map)
-              export_types = Some(type_map)
-            }
-          }
-          core_instances.push({ export_kinds: export_map, export_types, })
-          counts.core_instance += 1
-        }
-      }
-      3 => {
-        // Validate core module type signatures, including `alias outer` bounds.
-        // The `outer` depth counts enclosing component scopes.
-        let max_outer_depth = depth + 1
-        let base_core_type_bound = counts.core_type
-        let signatures = parse_core_type_section(
-          s.payload,
-          max_outer_depth,
-          base_core_type_bound,
-          core_type_bounds,
-        )
-        core_types.append(signatures)
-        counts.core_type += signatures.length()
-      }
-      4 => {
-        // Nested component payloads are also component binaries.
-        let nested = @component.parse_component(s.payload) catch {
-          e =>
-            raise section_decode_error(4, e, context="parse nested component: ")
-        }
-        let nested_info = validate_component_inner(
-          nested,
-          false,
-          cfg,
-          depth + 1,
-          [type_table] + type_outers,
-          [depth] + type_outer_depths,
-          [core_types] + core_type_outers,
-          [components] + component_outers,
-        )
-        components.push(nested_info)
-        // Nested component definitions contribute to the overall effective
-        // size of the component graph (wasm-tools/very-nested.wast).
-        export_size = add_type_size(export_size, nested_info.size)
-        counts.component += 1
-      }
-      7 => {
-        // Definitions extend the type index space.
-        let defs = @component.parse_type_section(s.payload) catch {
-          e => raise section_decode_error(7, e)
-        }
-        let scope : TypeValidationScope = {
-          cfg,
-          type_outers: [type_table] + type_outers,
-          type_outer_depths: [depth] + type_outer_depths,
-          component_depth: depth,
-          core_type_outers: [core_types],
-        }
-        for d in defs {
-          scope.validate_typedef(d, allow_resource_defs=true)
-          // Resource types refer to the core-func index space for their dtor.
-          // Validate bounds/signature here where we have access to the current
-          // core-func types.
-          match d {
-            ResourceType(_, _rep, dtor_idx, _kind) =>
-              match dtor_idx {
-                Some(idx) =>
-                  if idx < 0 || idx >= counts.core_func {
-                    raise SectionParseError(7, "function index out of bounds")
-                  } else {
-                    match core_func_types.get(idx) {
-                      Some(Some(ft)) => {
-                        let expected : @types.FuncType = {
-                          params: [I32],
-                          results: [],
-                        }
-                        if ft != expected {
-                          raise SectionParseError(
-                            7, "wrong signature for a destructor",
-                          )
-                        }
-                      }
-                      _ => ()
-                    }
-                  }
-                None => ()
-              }
-            _ => ()
-          }
-          let size = effective_typedef_size(d, type_sizes)
-          if size > 100000 {
-            raise SectionParseError(7, "effective type size exceeds the limit")
-          }
-          let depth = effective_typedef_depth(d, type_depths)
-          if depth > 100 {
-            raise SectionParseError(7, "type nesting is too deep")
-          }
-          type_table.push(Some(d))
-          local_resource_types.push(d is ResourceType(_, _, _, _))
-          match d {
-            ResourceType(_, _, _, _) => {
-              resource_ids.push(Some(next_resource_id))
-              next_resource_id += 1
-            }
-            _ => resource_ids.push(None)
-          }
-          type_sizes.push(size)
-          type_depths.push(depth)
-        }
-      }
-      10 => {
-        let (new_next_resource_id, new_imported_funcs) = validate_component_section_import(
-          s.payload,
-          cfg,
-          is_root,
-          counts,
-          type_table,
-          local_resource_types,
-          resource_ids,
-          type_sizes,
-          type_depths,
-          components,
-          instances,
-          named_types,
-          import_named_types,
-          core_types,
-          core_modules,
-          func_types,
-          func_sig_shapes,
-          seen_import_names,
-          import_resource_names,
-          my_import_sorts,
-          my_import_core_modules,
-          my_import_instance_sigs,
-          my_import_func_sigs,
-          my_import_instance_resource_exports,
-          my_import_type_bounds,
-          my_import_type_sigs,
-          type_outers,
-          next_resource_id,
-          imported_funcs,
-        )
-        next_resource_id = new_next_resource_id
-        imported_funcs = new_imported_funcs
-      }
-      11 => {
-        let (new_export_size, new_next_resource_id) = validate_component_section_export(
-          s.payload,
-          cfg,
-          is_root,
-          counts,
-          type_table,
-          known_type_sigs,
-          local_resource_types,
-          resource_ids,
-          type_sizes,
-          type_depths,
-          components,
-          instances,
-          export_size,
-          named_types,
-          core_modules,
-          core_func_types,
-          core_instances,
-          core_memory_types,
-          func_types,
-          func_sig_shapes,
-          imported_funcs,
-          seen_export_names,
-          export_resource_names,
-          my_export_sorts,
-          my_export_instance_sigs,
-          my_export_instance_type_sigs,
-          my_export_instance_func_sigs,
-          my_export_type_sigs,
-          my_export_func_sigs,
-          type_outers,
-          next_resource_id,
-        )
-        export_size = new_export_size
-        next_resource_id = new_next_resource_id
-      }
-      5 =>
-        next_resource_id = validate_component_section_instance(
-          s.payload,
-          cfg,
-          counts,
-          type_table,
-          known_type_sigs,
-          resource_ids,
-          components,
-          instances,
-          core_modules,
-          func_types,
-          func_sig_shapes,
-          next_resource_id,
-        )
-      6 =>
-        validate_component_section_alias(
-          s.payload,
-          counts,
-          type_table,
-          known_type_sigs,
-          local_resource_types,
-          resource_ids,
-          type_sizes,
-          type_depths,
-          components,
-          instances,
-          named_types,
-          core_modules,
-          core_types,
-          core_type_outers,
-          core_func_types,
-          core_instances,
-          core_memory_types,
-          func_types,
-          func_sig_shapes,
-          type_outers,
-          component_outers,
-        )
-      8 => {
-        let canons = @component.parse_canon_section(s.payload) catch {
-          e => raise section_decode_error(8, e)
-        }
-        for c in canons {
-          validate_canon(
-            c,
-            type_table,
-            local_resource_types,
-            type_table.length(),
-            core_memory_types,
-            core_func_types,
-            func_types,
-          )
-          count_canon(c, counts)
-          match c {
-            Lift(_, _, tyidx) =>
-              match type_table[tyidx] {
-                Some(FuncType(ft)) => {
-                  func_types.push(Some(ft))
-                  func_sig_shapes.push(
-                    Some(
-                      funcsig_of_functype(
-                        ft,
-                        type_table,
-                        resource_ids,
-                        known_sigs=known_type_sigs,
-                      ),
-                    ),
-                  )
-                }
-                _ => {
-                  func_types.push(None)
-                  func_sig_shapes.push(None)
-                }
-              }
-            // All non-lift canonical items append a core function to the core-func
-            // index space. Model known intrinsic signatures so core module
-            // instantiation validates imports against canonical builtins.
-            _ =>
-              core_func_types.push(
-                core_functype_for_canon(c, type_table, core_memory_types),
+        match entry.definition {
+          Some(module_) =>
+            for imp in module_.imports {
+              check_core_module_provider(
+                imp.mod_name,
+                imp.name,
+                core_import_type_of_module(module_, imp.desc),
+                providers,
+                self.core_instances,
               )
+            }
+          None =>
+            if entry.import_types is Some(imports) {
+              for imp in imports {
+                check_core_module_provider(
+                  imp.mod_name,
+                  imp.name,
+                  Some(imp.ty),
+                  providers,
+                  self.core_instances,
+                )
+              }
+            }
+        }
+      }
+      InlineExports(inline_exports) => {
+        let map : Map[String, Int32] = Map([])
+        let type_map : Map[String, CoreExternType] = Map([])
+        for ex in inline_exports {
+          self.check_sortidx(ex.sortidx)
+          if map.get(ex.name) is Some(_) {
+            raise DuplicateExportName(ex.name)
+          }
+          if ex.sortidx.sort is Core(core_sort) {
+            map.set(ex.name, core_sort)
+            if core_sort == 0x00 &&
+              self.core_func_types.get(ex.sortidx.idx) is Some(Some(ft)) {
+              type_map.set(ex.name, Func(ft))
+            } else if core_sort == 0x02 &&
+              self.core_memory_types.get(ex.sortidx.idx) is Some(Some(mt)) {
+              type_map.set(ex.name, Memory(mt))
+            }
           }
         }
+        export_map = Some(map)
+        export_types = Some(type_map)
       }
-      9 => {
-        let start = @component.parse_start_section(s.payload) catch {
-          e => raise section_decode_error(9, e)
-        }
-        if start.func_idx < 0 || start.func_idx >= counts.func {
-          raise InvalidFuncIndex(start.func_idx)
+    }
+    self.core_instances.push({ export_kinds: export_map, export_types, })
+    self.counts.core_instance += 1
+  }
+}
+
+///|
+fn ComponentScope::validate_core_types(
+  self : ComponentScope,
+  payload : Bytes,
+) -> Unit raise ComponentValidationError {
+  let signatures = parse_core_type_section(
+    payload,
+    self.depth + 1,
+    self.counts.core_type,
+    self.core_type_bounds,
+  )
+  self.core_types.append(signatures)
+  self.counts.core_type += signatures.length()
+}
+
+///|
+fn ComponentScope::validate_types(
+  self : ComponentScope,
+  defs : Array[@component.TypeDef],
+) -> Unit raise ComponentValidationError {
+  let type_scope : TypeValidationScope = {
+    cfg: self.cfg,
+    type_outers: [self.type_table] + self.type_outers,
+    type_outer_depths: [self.depth] + self.type_outer_depths,
+    component_depth: self.depth,
+    core_type_outers: [self.core_types],
+  }
+  for d in defs {
+    type_scope.validate_typedef(d, allow_resource_defs=true)
+    if d is ResourceType(_, _, Some(idx), _) {
+      if idx < 0 || idx >= self.counts.core_func {
+        raise SectionParseError(7, "function index out of bounds")
+      }
+      if self.core_func_types.get(idx) is Some(Some(ft)) {
+        let expected : @types.FuncType = { params: [I32], results: [], }
+        if ft != expected {
+          raise SectionParseError(7, "wrong signature for a destructor")
         }
       }
-      _ => ()
+    }
+    let size = effective_typedef_size(d, self.type_sizes)
+    if size > 100000 {
+      raise SectionParseError(7, "effective type size exceeds the limit")
+    }
+    let depth = effective_typedef_depth(d, self.type_depths)
+    if depth > 100 {
+      raise SectionParseError(7, "type nesting is too deep")
+    }
+    let is_local_resource = d is ResourceType(_, _, _, _)
+    let resource_id = if is_local_resource {
+      Some(self.alloc_resource_id())
+    } else {
+      None
+    }
+    self.push_type_slot(
+      Some(d),
+      is_local_resource~,
+      resource_id~,
+      size~,
+      depth~,
+    )
+    |> ignore
+  }
+}
+
+///|
+fn ComponentScope::validate_canons(
+  self : ComponentScope,
+  canons : Array[@component.Canon],
+) -> Unit raise ComponentValidationError {
+  for c in canons {
+    validate_canon(
+      c,
+      self.type_table,
+      self.local_resource_types,
+      self.type_table.length(),
+      self.core_memory_types,
+      self.core_func_types,
+      self.func_types,
+      counts=self.counts,
+    )
+    count_canon(c, self.counts)
+    match c {
+      Lift(_, _, tyidx) =>
+        match self.type_table[tyidx] {
+          Some(FuncType(ft)) => {
+            self.func_types.push(Some(ft))
+            self.func_sig_shapes.push(
+              Some(
+                self
+                .func_sig_of_typeidx(tyidx)
+                .unwrap_or_else(() => self.func_sig(ft, use_known=true)),
+              ),
+            )
+          }
+          _ => {
+            self.func_types.push(None)
+            self.func_sig_shapes.push(None)
+          }
+        }
+      _ =>
+        self.core_func_types.push(
+          core_functype_for_canon(c, self.type_table, self.core_memory_types),
+        )
     }
   }
-  if export_size > 100000 {
-    raise SectionParseError(11, "effective type size exceeds the limit")
+}
+
+///|
+fn ComponentScope::validate_start(
+  self : ComponentScope,
+  start : @component.Start,
+) -> Unit raise ComponentValidationError {
+  if start.func_idx < 0 || start.func_idx >= self.counts.func {
+    raise InvalidFuncIndex(start.func_idx)
   }
-  {
-    size: export_size,
-    import_sorts: Some(my_import_sorts),
-    import_instance_sigs: Some(my_import_instance_sigs),
-    import_func_sigs: Some(my_import_func_sigs),
-    import_instance_resource_exports: Some(my_import_instance_resource_exports),
-    import_type_bounds: Some(my_import_type_bounds),
-    import_type_sigs: Some(my_import_type_sigs),
-    import_core_modules: Some(my_import_core_modules),
-    export_sorts: Some(my_export_sorts),
-    export_instance_sigs: Some(my_export_instance_sigs),
-    export_instance_type_sigs: Some(my_export_instance_type_sigs),
-    export_instance_func_sigs: Some(my_export_instance_func_sigs),
-    export_type_sigs: Some(my_export_type_sigs),
-    export_func_sigs: Some(my_export_func_sigs),
+  let func_sig_opt = self.func_sig_at(start.func_idx)
+  if func_sig_opt is Some(sig) {
+    let expected_params = sig.params.length()
+    let expected_results = if sig.result is Some(_) { 1 } else { 0 }
+    if start.args.length() != expected_params {
+      raise SectionParseError(
+        9,
+        "start function expects \{expected_params} arguments, found \{start.args.length()}",
+      )
+    }
+    if start.results != expected_results {
+      raise SectionParseError(
+        9,
+        "start function produces \{expected_results} results, found \{start.results}",
+      )
+    }
+  } else if start.results < 0 || start.results > 1 {
+    raise SectionParseError(
+      9,
+      "component start function cannot produce \{start.results} results",
+    )
   }
+  for i in 0..<start.args.length() {
+    let arg = start.args[i]
+    self.consume_value(arg, 9)
+    if func_sig_opt is Some(sig) &&
+      i < sig.params.length() &&
+      self.value_types.get(arg).bind(v => v) is Some(actual) {
+      let expected = sig.params[i].ty
+      if expected != Other && actual != Other && actual != expected {
+        if type_sig_has_resource_mismatch(expected, actual) {
+          raise SectionParseError(9, "resource types are not the same")
+        } else {
+          raise SectionParseError(
+            9,
+            "value type mismatch for component start function argument \{i}",
+          )
+        }
+      }
+    }
+  }
+  let result_sig = func_sig_opt.bind(sig => sig.result)
+  for _ in 0..<start.results {
+    self.value_types.push(result_sig)
+  }
+  self.counts.value += start.results
+}
+
+///|
+fn validate_component_with_scope(
+  component : @component.Component,
+  scope : ComponentScope,
+) -> ComponentIndexEntry raise ComponentValidationError {
+  for section in component.sections {
+    match section {
+      CoreModule(payload) => scope.validate_core_module(payload)
+      CoreInstance(decls) => scope.validate_core_instances(decls)
+      CoreType(payload) => scope.validate_core_types(payload)
+      Component(nested) => {
+        let nested_info = validate_component_with_scope(
+          nested,
+          scope.nested_scope(),
+        )
+        scope.components.push(nested_info)
+        scope.export_size = add_type_size(scope.export_size, nested_info.size)
+        scope.counts.component += 1
+      }
+      Instance(decls) => scope.validate_instances(decls)
+      Alias(aliases) => scope.validate_aliases(aliases)
+      Type(defs) => scope.validate_types(defs)
+      Canon(canons) => scope.validate_canons(canons)
+      Start(start) => scope.validate_start(start)
+      Import(imports) => scope.validate_imports(imports)
+      Export(exports) => scope.validate_exports(exports)
+      Custom(_) | Value(_) | Unknown(_, _) => ()
+    }
+  }
+  scope.finish()
 }
 
 ///|
@@ -701,7 +342,7 @@ pub fn validate_component_with_config(
   component : @component.Component,
   cfg : ComponentValidationConfig,
 ) -> Unit raise ComponentValidationError {
-  validate_component_inner(component, true, cfg, 0, [], [], [], []) |> ignore
+  validate_component_with_scope(component, ComponentScope::root(cfg)) |> ignore
 }
 
 ///|
@@ -727,7 +368,7 @@ pub fn validate_component_for_instantiation_with_config(
   component : @component.Component,
   cfg : ComponentValidationConfig,
 ) -> ValidatedComponent raise ComponentValidationError {
-  let component_bytes = component.snapshot_bytes()
+  let component_bytes = @component.encode_component(component)
   let snapshot = @component.parse_component(component_bytes) catch {
     e => raise section_decode_error(0, e, context="component snapshot: ")
   }

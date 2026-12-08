@@ -30,7 +30,9 @@ fn core_functype_for_task_return(
           if ts.length() > 16 {
             params.push(pointer_type)
           } else {
-            params.append(ts)
+            for t in ts {
+              params.push(t)
+            }
           }
         None => return None
       }
@@ -101,6 +103,7 @@ priv struct CheckedCanonOptions {
   memory : Int32?
   realloc : Int32?
   post_return : Int32?
+  callback : Int32?
   is_async : Bool
 }
 
@@ -112,6 +115,7 @@ fn check_canon_options(
   let mut memory = None
   let mut realloc = None
   let mut post_return = None
+  let mut callback = None
   let mut is_async = false
   for opt in opts {
     let (kind, name) = match opt {
@@ -130,7 +134,10 @@ fn check_canon_options(
       }
       CoreType(_) => (4, "core-type")
       Gc => (5, "gc")
-      Callback(_) => (6, "callback")
+      Callback(idx) => {
+        callback = Some(idx)
+        (6, "callback")
+      }
       Async => {
         is_async = true
         (7, "async")
@@ -142,7 +149,7 @@ fn check_canon_options(
     }
     seen = seen | bit
   }
-  { memory, realloc, post_return, is_async, }
+  { memory, realloc, post_return, callback, is_async, }
 }
 
 ///|
@@ -158,6 +165,9 @@ fn CheckedCanonOptions::validate_indices(
     raise InvalidCoreFuncIndex(idx)
   }
   if self.post_return is Some(idx) && (idx < 0 || idx >= function_count) {
+    raise InvalidCoreFuncIndex(idx)
+  }
+  if self.callback is Some(idx) && (idx < 0 || idx >= function_count) {
     raise InvalidCoreFuncIndex(idx)
   }
 }
@@ -194,10 +204,14 @@ fn validate_canon(
   core_memory_types : Array[@types.MemoryType?],
   core_func_types : Array[@types.FuncType?],
   func_types : Array[@component.FuncType?],
+  counts~ : Counts = Counts(),
 ) -> Unit raise ComponentValidationError {
   match c {
     Lift(core_func_idx, opts, tyidx) => {
       let options = check_canon_options(opts)
+      if options.callback is Some(_) && !options.is_async {
+        raise CanonOptionNotAllowed("callback")
+      }
       options.validate_indices(
         core_memory_types.length(),
         core_func_types.length(),
@@ -273,6 +287,9 @@ fn validate_canon(
       let options = check_canon_options(opts)
       if options.post_return is Some(_) {
         raise CanonOptionNotAllowed("post-return")
+      }
+      if options.callback is Some(_) {
+        raise CanonOptionNotAllowed("callback")
       }
       options.validate_indices(
         core_memory_types.length(),
@@ -353,370 +370,251 @@ fn validate_canon(
         }
       }
     }
+    WaitableSetWait(_, mem) | WaitableSetPoll(_, mem) =>
+      if mem < 0 || mem >= counts.core_memory {
+        raise InvalidCoreMemoryIndex(mem)
+      }
+    ThreadNewIndirect(ty, tbl) => {
+      if ty < 0 || ty >= counts.core_type {
+        raise InvalidCoreTypeIndex(ty)
+      }
+      if tbl < 0 || tbl >= counts.core_table {
+        raise InvalidCoreTableIndex(tbl)
+      }
+    }
+    ErrorContextNew(opts) | ErrorContextDebugMessage(opts) => {
+      let options = check_canon_options(opts)
+      options.validate_indices(
+        core_memory_types.length(),
+        core_func_types.length(),
+      )
+    }
+    StreamNew(ty)
+    | StreamDropReadable(ty)
+    | StreamDropWritable(ty)
+    | StreamCancelRead(ty, _)
+    | StreamCancelWrite(ty, _)
+    | FutureNew(ty)
+    | FutureDropReadable(ty)
+    | FutureDropWritable(ty)
+    | FutureCancelRead(ty, _)
+    | FutureCancelWrite(ty, _) => check_typeidx(ty, type_bound)
+    StreamRead(ty, opts)
+    | StreamWrite(ty, opts)
+    | FutureRead(ty, opts)
+    | FutureWrite(ty, opts) => {
+      check_typeidx(ty, type_bound)
+      let options = check_canon_options(opts)
+      options.validate_indices(
+        core_memory_types.length(),
+        core_func_types.length(),
+      )
+    }
     _ => ()
   }
 }
 
 ///|
-fn valtype_refers_to_resource(
+fn functype_needs_memory(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+) -> Bool {
+  // Canonical ABI uses linear memory when:
+  // - any param/result type itself needs memory (e.g. string/list), or
+  // - the flattened parameter list is too large (>16), or
+  // - the result can't be represented as a single core value.
+  let mut param_count = 0
+  for p in ft.params {
+    match core_valtypes_for_component_valtype(p.ty, type_table) {
+      Some(ts) => {
+        param_count += ts.length()
+        if param_count > 16 {
+          return true
+        }
+      }
+      None => return true
+    }
+  }
+  match ft.result {
+    None => false
+    Some(r) =>
+      match core_valtypes_for_component_valtype(r, type_table) {
+        None => true
+        Some(ts) => ts.length() != 1
+      }
+  }
+}
+
+///|
+fn functype_params_need_memory(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+) -> Bool {
+  let mut param_count = 0
+  for p in ft.params {
+    match core_valtypes_for_component_valtype(p.ty, type_table) {
+      Some(ts) => {
+        param_count += ts.length()
+        if param_count > 16 {
+          return true
+        }
+      }
+      None => return true
+    }
+  }
+  false
+}
+
+///|
+fn functype_async_lift_needs_memory(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+) -> Bool {
+  if functype_params_need_memory(ft, type_table) {
+    return true
+  }
+  match ft.result {
+    None => false
+    Some(r) =>
+      match core_valtypes_for_component_valtype(r, type_table) {
+        None => true
+        Some(ts) => ts.length() > 16
+      }
+  }
+}
+
+///|
+fn valtype_contains_list_or_string(
   ty : @component.ValType,
   type_table : Array[@component.TypeDef?],
-  visiting : Map[Int32, Int32],
+  visiting : Map[Int32, Unit],
 ) -> Bool {
   match ty {
+    Prim(String) => true
     Prim(_) => false
     TypeIdx(idx) =>
-      if idx < 0 || idx >= type_table.length() {
-        false
-      } else if visiting.get(idx) is Some(_) {
+      if idx < 0 || idx >= type_table.length() || visiting.get(idx) is Some(_) {
         false
       } else {
-        visiting.set(idx, 1)
-        let any = match type_table[idx] {
+        visiting.set(idx, ())
+        let found = match type_table[idx] {
           None => false
-          Some(td) => typedef_refers_to_resource(td, type_table, visiting)
+          Some(td) =>
+            match td {
+              DefValType(String) | List(_) | MapType(_, _) => true
+              DefValType(_)
+              | Flags(_)
+              | Enum(_)
+              | Own(_)
+              | Borrow(_)
+              | ResourceType(_, _, _, _)
+              | Stream(_)
+              | Future(_)
+              | InstanceTypeEmpty => false
+              FixedList(element, _) =>
+                valtype_contains_list_or_string(element, type_table, visiting)
+              Record(fields) => {
+                let mut any = false
+                for field in fields {
+                  if valtype_contains_list_or_string(
+                      field.ty,
+                      type_table,
+                      visiting,
+                    ) {
+                    any = true
+                    break
+                  }
+                }
+                any
+              }
+              Variant(cases) => {
+                let mut any = false
+                for variant_case in cases {
+                  if variant_case.ty is Some(case_ty) &&
+                    valtype_contains_list_or_string(
+                      case_ty, type_table, visiting,
+                    ) {
+                    any = true
+                    break
+                  }
+                }
+                any
+              }
+              Tuple(types) => {
+                let mut any = false
+                for element in types {
+                  if valtype_contains_list_or_string(
+                      element, type_table, visiting,
+                    ) {
+                    any = true
+                    break
+                  }
+                }
+                any
+              }
+              Option(inner) =>
+                valtype_contains_list_or_string(inner, type_table, visiting)
+              Result(ok, err) => {
+                let ok_has = match ok {
+                  Some(inner) =>
+                    valtype_contains_list_or_string(inner, type_table, visiting)
+                  None => false
+                }
+                let err_has = match err {
+                  Some(inner) =>
+                    valtype_contains_list_or_string(inner, type_table, visiting)
+                  None => false
+                }
+                ok_has || err_has
+              }
+              FuncType(_) | ComponentType(_) | InstanceType(_) => false
+            }
         }
         visiting.remove(idx) |> ignore
-        any
+        found
       }
   }
 }
 
 ///|
-fn externdesc_refers_to_resource(
-  desc : @component.ExternDesc,
+fn functype_needs_realloc_for_lift(
+  ft : @component.FuncType,
   type_table : Array[@component.TypeDef?],
-  visiting : Map[Int32, Int32],
 ) -> Bool {
-  match desc {
-    Type(b) =>
-      match b {
-        Eq(idx) =>
-          valtype_refers_to_resource(TypeIdx(idx), type_table, visiting)
-        SubResource => true
-      }
-    FuncType(tyidx) =>
-      if tyidx < 0 || tyidx >= type_table.length() {
-        false
-      } else {
-        match type_table[tyidx] {
-          Some(FuncType(ft)) =>
-            ft.params.any(p => {
-              valtype_refers_to_resource(p.ty, type_table, visiting)
-            }) ||
-            (
-              ft.result is Some(r) &&
-              valtype_refers_to_resource(r, type_table, visiting)
-            )
-          _ => false
+  // For canon lift, `realloc` is required when the wrapper must allocate/write
+  // linear memory to pass params (strings/lists or indirect args).
+  let mut param_count = 0
+  for p in ft.params {
+    if valtype_contains_list_or_string(p.ty, type_table, Map([])) {
+      return true
+    }
+    match core_valtypes_for_component_valtype(p.ty, type_table) {
+      Some(ts) => {
+        param_count += ts.length()
+        if param_count > 16 {
+          return true
         }
       }
-    InstanceType(tyidx) =>
-      if tyidx < 0 || tyidx >= type_table.length() {
-        false
-      } else {
-        match type_table[tyidx] {
-          Some(InstanceType(decls)) =>
-            decls.any(d => {
-              match d {
-                Type(td) => typedef_refers_to_resource(td, type_table, visiting)
-                Export(_name, _attributes, desc) =>
-                  externdesc_refers_to_resource(desc, type_table, visiting)
-                _ => false
-              }
-            })
-          _ => false
-        }
-      }
-    ComponentType(tyidx) =>
-      if tyidx < 0 || tyidx >= type_table.length() {
-        false
-      } else {
-        match type_table[tyidx] {
-          Some(ComponentType(decls)) =>
-            decls.any(d => {
-              match d {
-                Type(td) => typedef_refers_to_resource(td, type_table, visiting)
-                Import(_name, _attributes, desc) =>
-                  externdesc_refers_to_resource(desc, type_table, visiting)
-                Export(_name, _attributes, desc) =>
-                  externdesc_refers_to_resource(desc, type_table, visiting)
-                _ => false
-              }
-            })
-          _ => false
-        }
-      }
-    _ => false
+      None => return true
+    }
   }
+  // Results are lifted from memory written by the core callee. Reading a
+  // string/list result needs `memory`, but does not allocate through the
+  // component's realloc function.
+  false
 }
 
 ///|
-fn typedef_refers_to_resource(
-  td : @component.TypeDef,
+fn functype_needs_realloc_for_lower(
+  ft : @component.FuncType,
   type_table : Array[@component.TypeDef?],
-  visiting : Map[Int32, Int32],
 ) -> Bool {
-  match td {
-    ResourceType(_, _, _, _) | Own(_) | Borrow(_) => true
-    DefValType(_) => false
-    Tuple(tys) =>
-      tys.any(t => valtype_refers_to_resource(t, type_table, visiting))
-    Record(fields) =>
-      fields.any(f => valtype_refers_to_resource(f.ty, type_table, visiting))
-    Variant(cases) =>
-      cases.any(c => {
-        c.ty is Some(t) && valtype_refers_to_resource(t, type_table, visiting)
-      })
-    Option(v) => valtype_refers_to_resource(v, type_table, visiting)
-    Result(ok, err) => {
-      let ok_any = match ok {
-        None => false
-        Some(v) => valtype_refers_to_resource(v, type_table, visiting)
-      }
-      let err_any = match err {
-        None => false
-        Some(v) => valtype_refers_to_resource(v, type_table, visiting)
-      }
-      ok_any || err_any
-    }
-    List(v) | FixedList(v, _) =>
-      valtype_refers_to_resource(v, type_table, visiting)
-    Stream(v) | Future(v) =>
-      match v {
-        None => false
-        Some(inner) => valtype_refers_to_resource(inner, type_table, visiting)
-      }
-    FuncType(ft) =>
-      ft.params.any(p => valtype_refers_to_resource(p.ty, type_table, visiting)) ||
-      (
-        ft.result is Some(r) &&
-        valtype_refers_to_resource(r, type_table, visiting)
-      )
-    ComponentType(decls) =>
-      decls.any(d => {
-        match d {
-          Type(td2) => typedef_refers_to_resource(td2, type_table, visiting)
-          Import(_name, _attributes, desc) =>
-            externdesc_refers_to_resource(desc, type_table, visiting)
-          Export(_name, _attributes, desc) =>
-            externdesc_refers_to_resource(desc, type_table, visiting)
-          _ => false
-        }
-      })
-    InstanceType(decls) =>
-      decls.any(d => {
-        match d {
-          Type(td2) => typedef_refers_to_resource(td2, type_table, visiting)
-          Export(_name, _attributes, desc) =>
-            externdesc_refers_to_resource(desc, type_table, visiting)
-          _ => false
-        }
-      })
-    _ => false
-  }
-}
-
-///|
-/// Compute a conservative "effective type size" for component/instance types.
-///
-/// This is a lightweight check used to reject pathological type graphs that
-/// explode when expanded (wasm-tools' `very-nested.wast`). The component-spec
-/// limit is 100_000.
-fn clamp_type_size(size : Int32) -> Int32 {
-  if size > 100000 {
-    100001
-  } else {
-    size
-  }
-}
-
-///|
-fn add_type_size(acc : Int32, delta : Int32) -> Int32 {
-  if acc > 100000 {
-    return 100001
-  }
-  let d = clamp_type_size(delta)
-  let sum = acc + d
-  clamp_type_size(sum)
-}
-
-///|
-fn local_type_size_of(idx : Int32, local_sizes : Array[Int32]) -> Int32 {
-  if idx < 0 || idx >= local_sizes.length() {
-    return 1
-  }
-  local_sizes[idx]
-}
-
-///|
-fn externdesc_type_size(
-  desc : @component.ExternDesc,
-  local_sizes : Array[Int32],
-) -> Int32 {
-  match desc {
-    ComponentType(tyidx) | InstanceType(tyidx) =>
-      local_type_size_of(tyidx, local_sizes)
-    FuncType(_) | CoreModuleType(_) | Type(_) | Value(_) => 1
-  }
-}
-
-///|
-fn effective_typedef_size(
-  td : @component.TypeDef,
-  outer_sizes : Array[Int32],
-) -> Int32 {
-  fn valtype_size(ty : @component.ValType) -> Int32 {
-    match ty {
-      Prim(_) => 1
-      TypeIdx(idx) => local_type_size_of(idx, outer_sizes)
-    }
-  }
-
-  match td {
-    ComponentType(decls) => {
-      let local_sizes : Array[Int32] = []
-      let mut total = 1
-      for d in decls {
-        match d {
-          Type(t) => local_sizes.push(effective_typedef_size(t, outer_sizes))
-          AliasOuter(kind, count, idx) =>
-            if kind == 0x03 {
-              let s = if count == 1 && idx >= 0 && idx < outer_sizes.length() {
-                outer_sizes[idx]
-              } else {
-                1
-              }
-              local_sizes.push(s)
-            } else {
-              ()
-            }
-          AliasInstanceExport(kind, _inst, _name) =>
-            if kind == 0x03 {
-              local_sizes.push(1)
-            } else {
-              ()
-            }
-          Import(_name, _attributes, desc) | Export(_name, _attributes, desc) => {
-            total = add_type_size(
-              total,
-              externdesc_type_size(desc, local_sizes),
-            )
-            // Importing/exporting a type introduces a fresh local type index.
-            if desc is Type(_) {
-              local_sizes.push(1)
-            }
-          }
-          CoreType(_) => ()
-        }
-        if total > 100000 {
-          return 100001
-        }
-      }
-      total
-    }
-    InstanceType(decls) => {
-      let local_sizes : Array[Int32] = []
-      let mut total = 1
-      for d in decls {
-        match d {
-          Type(t) => local_sizes.push(effective_typedef_size(t, outer_sizes))
-          AliasOuter(kind, count, idx) =>
-            if kind == 0x03 {
-              let s = if count == 1 && idx >= 0 && idx < outer_sizes.length() {
-                outer_sizes[idx]
-              } else {
-                1
-              }
-              local_sizes.push(s)
-            } else {
-              ()
-            }
-          AliasInstanceExport(kind, _inst, _name) =>
-            if kind == 0x03 {
-              local_sizes.push(1)
-            } else {
-              ()
-            }
-          Export(_name, _attributes, desc) => {
-            total = add_type_size(
-              total,
-              externdesc_type_size(desc, local_sizes),
-            )
-            if desc is Type(_) {
-              local_sizes.push(1)
-            }
-          }
-          CoreType(_) => ()
-        }
-        if total > 100000 {
-          return 100001
-        }
-      }
-      total
-    }
-    DefValType(_) => 1
-    FuncType(ft) => {
-      let mut total = 1
-      for p in ft.params {
-        total = add_type_size(total, valtype_size(p.ty))
-        if total > 100000 {
-          return 100001
-        }
-      }
-      match ft.result {
-        Some(r) => add_type_size(total, valtype_size(r))
-        None => total
-      }
-    }
-    Tuple(tys) => {
-      let mut total = 1
-      for t in tys {
-        total = add_type_size(total, valtype_size(t))
-        if total > 100000 {
-          return 100001
-        }
-      }
-      total
-    }
-    Record(fields) => {
-      let mut total = 1
-      for f in fields {
-        total = add_type_size(total, valtype_size(f.ty))
-        if total > 100000 {
-          return 100001
-        }
-      }
-      total
-    }
-    Variant(cases) => {
-      let mut total = 1
-      for c in cases {
-        match c.ty {
-          Some(t) => total = add_type_size(total, valtype_size(t))
-          None => ()
-        }
-        if total > 100000 {
-          return 100001
-        }
-      }
-      total
-    }
-    Option(v) => add_type_size(1, valtype_size(v))
-    Result(ok, err) => {
-      let mut total = 1
-      match ok {
-        Some(v) => total = add_type_size(total, valtype_size(v))
-        None => ()
-      }
-      match err {
-        Some(v) => total = add_type_size(total, valtype_size(v))
-        None => ()
-      }
-      total
-    }
-    List(v) => add_type_size(1, valtype_size(v))
-    Flags(labels) | Enum(labels) => add_type_size(1, labels.length())
-    _ => 1
+  // Canon lower reads parameters already written by the core caller, so
+  // dynamic parameters only require `memory`. A dynamic result is written
+  // back into that memory and therefore requires the supplied allocator.
+  match ft.result {
+    Some(result_ty) =>
+      valtype_contains_list_or_string(result_ty, type_table, Map([]))
+    None => false
   }
 }

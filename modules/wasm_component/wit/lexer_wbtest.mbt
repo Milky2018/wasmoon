@@ -31,7 +31,8 @@ test "lexer distinguishes truncated strings, escapes and block comments" {
       lex_tokens(source) |> ignore
       ""
     } catch {
-      Error(message) => message
+      LexError(message~, ..) => message
+      err => fail(err.to_string())
     }
     assert_eq(message, expected)
   }

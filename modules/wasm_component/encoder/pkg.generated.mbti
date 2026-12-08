@@ -1,0 +1,98 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasm_component/encoder"
+
+import {
+  "Milky2018/wasm_component/model",
+  "Milky2018/wasm_core/binary",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn append_component_section(@binary.Writer, @model.ComponentSection) -> Unit
+
+pub fn append_raw_section(@binary.Writer, Int32, BytesView) -> Unit
+
+pub fn encode_component(@model.Component) -> Bytes
+
+pub fn encode_component_sections(ArrayView[@model.ComponentSection]) -> Bytes
+
+pub fn encode_core_type_section(ArrayView[CoreTypeDef]) -> Bytes
+
+pub fn encode_core_typedef(CoreTypeDef) -> Bytes
+
+pub fn encode_typedef(@model.TypeDef) -> Bytes
+
+pub fn write_preamble(@binary.Writer) -> Unit
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CoreExternDesc {
+  Func(Int32)
+  Table(CoreValType, CoreLimits)
+  Memory(CoreLimits)
+  Global(CoreValType, Bool)
+  Tag(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CoreFuncType {
+  params : Array[CoreValType]
+  results : Array[CoreValType]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CoreHeapType {
+  Concrete(Int32)
+  Func
+  Extern
+  Any
+  Eq
+  I31
+  Struct
+  Array
+  Exn
+  None_
+  NoExtern
+  NoFunc
+  NoExn
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CoreLimits {
+  min : Int32
+  max : Int32?
+  is_shared : Bool
+  is_64 : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CoreModuleTypeDecl {
+  Import(String, String, CoreExternDesc)
+  Type(CoreFuncType)
+  OuterCoreTypeAlias(Int32, Int32)
+  Export(String, CoreExternDesc)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CoreTypeDef {
+  Func(CoreFuncType)
+  Module(Array[CoreModuleTypeDecl])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CoreValType {
+  I32
+  I64
+  F32
+  F64
+  V128
+  FuncRef
+  ExternRef
+  Ref(Bool, CoreHeapType)
+}
+
+// Type aliases
+
+// Traits

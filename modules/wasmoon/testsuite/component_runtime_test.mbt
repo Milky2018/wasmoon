@@ -695,6 +695,7 @@ test "component runtime: evidence survives raw component mutation" {
   )
   // Erase every mutable view reachable through the caller's raw reference.
   component.binary.sections.clear()
+  component.sections.clear()
   component.core_modules.clear()
   component.core_instances.clear()
   component.core_types.clear()

@@ -7,6 +7,324 @@ import {
 }
 
 // Values
+pub const ALIAS_TARGET_CORE_EXPORT : Int32 = 0x01
+
+pub const ALIAS_TARGET_EXPORT : Int32 = 0x00
+
+pub const ALIAS_TARGET_OUTER : Int32 = 0x02
+
+pub const CANON_BACKPRESSURE_DEC : Int32 = 0x25
+
+pub const CANON_BACKPRESSURE_INC : Int32 = 0x24
+
+pub const CANON_CONTEXT_GET : Int32 = 0x0a
+
+pub const CANON_CONTEXT_SET : Int32 = 0x0b
+
+pub const CANON_ERROR_CONTEXT_DEBUG_MESSAGE : Int32 = 0x1d
+
+pub const CANON_ERROR_CONTEXT_DROP : Int32 = 0x1e
+
+pub const CANON_ERROR_CONTEXT_NEW : Int32 = 0x1c
+
+pub const CANON_FUTURE_CANCEL_READ : Int32 = 0x18
+
+pub const CANON_FUTURE_CANCEL_WRITE : Int32 = 0x19
+
+pub const CANON_FUTURE_DROP_READABLE : Int32 = 0x1a
+
+pub const CANON_FUTURE_DROP_WRITABLE : Int32 = 0x1b
+
+pub const CANON_FUTURE_NEW : Int32 = 0x15
+
+pub const CANON_FUTURE_READ : Int32 = 0x16
+
+pub const CANON_FUTURE_WRITE : Int32 = 0x17
+
+pub const CANON_LIFT : Int32 = 0x00
+
+pub const CANON_LOWER : Int32 = 0x01
+
+pub const CANON_OPT_ASYNC : Int32 = 0x06
+
+pub const CANON_OPT_CALLBACK : Int32 = 0x07
+
+pub const CANON_OPT_CORE_TYPE : Int32 = 0x08
+
+pub const CANON_OPT_GC : Int32 = 0x09
+
+pub const CANON_OPT_LATIN1_UTF16 : Int32 = 0x02
+
+pub const CANON_OPT_MEMORY : Int32 = 0x03
+
+pub const CANON_OPT_POST_RETURN : Int32 = 0x05
+
+pub const CANON_OPT_REALLOC : Int32 = 0x04
+
+pub const CANON_OPT_UTF16 : Int32 = 0x01
+
+pub const CANON_OPT_UTF8 : Int32 = 0x00
+
+pub const CANON_RESOURCE_DROP : Int32 = 0x03
+
+pub const CANON_RESOURCE_NEW : Int32 = 0x02
+
+pub const CANON_RESOURCE_REP : Int32 = 0x04
+
+pub const CANON_STREAM_CANCEL_READ : Int32 = 0x11
+
+pub const CANON_STREAM_CANCEL_WRITE : Int32 = 0x12
+
+pub const CANON_STREAM_DROP_READABLE : Int32 = 0x13
+
+pub const CANON_STREAM_DROP_WRITABLE : Int32 = 0x14
+
+pub const CANON_STREAM_NEW : Int32 = 0x0e
+
+pub const CANON_STREAM_READ : Int32 = 0x0f
+
+pub const CANON_STREAM_WRITE : Int32 = 0x10
+
+pub const CANON_SUBTASK_CANCEL : Int32 = 0x06
+
+pub const CANON_SUBTASK_DROP : Int32 = 0x0d
+
+pub const CANON_TASK_CANCEL : Int32 = 0x05
+
+pub const CANON_TASK_RETURN : Int32 = 0x09
+
+pub const CANON_THREAD_INDEX : Int32 = 0x26
+
+pub const CANON_THREAD_NEW_INDIRECT : Int32 = 0x27
+
+pub const CANON_THREAD_RESUME_LATER : Int32 = 0x28
+
+pub const CANON_THREAD_SUSPEND : Int32 = 0x29
+
+pub const CANON_THREAD_SUSPEND_THEN_PROMOTE : Int32 = 0x2c
+
+pub const CANON_THREAD_SUSPEND_THEN_RESUME : Int32 = 0x2a
+
+pub const CANON_THREAD_YIELD : Int32 = 0x0c
+
+pub const CANON_THREAD_YIELD_THEN_PROMOTE : Int32 = 0x2d
+
+pub const CANON_THREAD_YIELD_THEN_RESUME : Int32 = 0x2b
+
+pub const CANON_WAITABLE_JOIN : Int32 = 0x23
+
+pub const CANON_WAITABLE_SET_DROP : Int32 = 0x22
+
+pub const CANON_WAITABLE_SET_NEW : Int32 = 0x1f
+
+pub const CANON_WAITABLE_SET_POLL : Int32 = 0x21
+
+pub const CANON_WAITABLE_SET_WAIT : Int32 = 0x20
+
+pub const COMPONENT_LAYER : Int32 = 0x01
+
+pub const COMPONENT_VERSION : Int32 = 0x0d
+
+pub const CORE_MODULE_ALIAS_OUTER : Int32 = 0x01
+
+pub const CORE_MODULE_DECL_ALIAS : Int32 = 0x02
+
+pub const CORE_MODULE_DECL_EXPORT : Int32 = 0x03
+
+pub const CORE_MODULE_DECL_IMPORT : Int32 = 0x00
+
+pub const CORE_MODULE_DECL_TYPE : Int32 = 0x01
+
+pub const CORE_MODULE_LAYER : Int32 = 0x00
+
+pub const CORE_MODULE_VERSION : Int32 = 0x01
+
+pub const CORE_SORT_FUNC : Int32 = 0x00
+
+pub const CORE_SORT_GLOBAL : Int32 = 0x03
+
+pub const CORE_SORT_INSTANCE : Int32 = 0x12
+
+pub const CORE_SORT_MEMORY : Int32 = 0x02
+
+pub const CORE_SORT_MODULE : Int32 = 0x11
+
+pub const CORE_SORT_TABLE : Int32 = 0x01
+
+pub const CORE_SORT_TAG : Int32 = 0x04
+
+pub const CORE_SORT_TYPE : Int32 = 0x10
+
+pub const CORE_SORT_TYPE_LEGACY : Int32 = 0x05
+
+pub const CORE_TYPE_FUNC : Int32 = 0x60
+
+pub const CORE_TYPE_MODULE : Int32 = 0x50
+
+pub const CORE_TYPE_REF : Int32 = 0x64
+
+pub const CORE_TYPE_REF_NULL : Int32 = 0x63
+
+pub const CORE_TYPE_SUB_OPEN : Int32 = 0x00
+
+pub const CORE_VALTYPE_EXTERNREF : Int32 = 0x6f
+
+pub const CORE_VALTYPE_F32 : Int32 = 0x7d
+
+pub const CORE_VALTYPE_F64 : Int32 = 0x7c
+
+pub const CORE_VALTYPE_FUNCREF : Int32 = 0x70
+
+pub const CORE_VALTYPE_I32 : Int32 = 0x7f
+
+pub const CORE_VALTYPE_I64 : Int32 = 0x7e
+
+pub const CORE_VALTYPE_V128 : Int32 = 0x7b
+
+pub const DECL_ALIAS : Int32 = 0x02
+
+pub const DECL_ALIAS_CORE_OFFSET : Int32 = 0x100
+
+pub const DECL_CORE_TYPE : Int32 = 0x00
+
+pub const DECL_EXPORT : Int32 = 0x04
+
+pub const DECL_IMPORT : Int32 = 0x03
+
+pub const DECL_TYPE : Int32 = 0x01
+
+pub const EXTERN_NAME_ATTRIBUTED : Int32 = 0x02
+
+pub const EXTERN_NAME_INTERFACE_LEGACY : Int32 = 0x01
+
+pub const EXTERN_NAME_PLAIN : Int32 = 0x00
+
+pub const INSTANCE_EXPR_INLINE_EXPORTS : Int32 = 0x01
+
+pub const INSTANCE_EXPR_INSTANTIATE : Int32 = 0x00
+
+pub const NAME_ATTR_EXTERNAL_ID : Int32 = 0x02
+
+pub const NAME_ATTR_IMPLEMENTS : Int32 = 0x00
+
+pub const NAME_ATTR_VERSION_SUFFIX : Int32 = 0x01
+
+pub const PRIM_BOOL : Int32 = 0x7f
+
+pub const PRIM_CHAR : Int32 = 0x74
+
+pub const PRIM_F32 : Int32 = 0x76
+
+pub const PRIM_F64 : Int32 = 0x75
+
+pub const PRIM_S16 : Int32 = 0x7c
+
+pub const PRIM_S32 : Int32 = 0x7a
+
+pub const PRIM_S64 : Int32 = 0x78
+
+pub const PRIM_S8 : Int32 = 0x7e
+
+pub const PRIM_STRING : Int32 = 0x73
+
+pub const PRIM_U16 : Int32 = 0x7b
+
+pub const PRIM_U32 : Int32 = 0x79
+
+pub const PRIM_U64 : Int32 = 0x77
+
+pub const PRIM_U8 : Int32 = 0x7d
+
+pub const RESULTLIST_EMPTY : Int32 = 0x01
+
+pub const RESULTLIST_SINGLE : Int32 = 0x00
+
+pub const SECTION_ALIAS : Int32 = 6
+
+pub const SECTION_CANON : Int32 = 8
+
+pub const SECTION_COMPONENT : Int32 = 4
+
+pub const SECTION_CORE_INSTANCE : Int32 = 2
+
+pub const SECTION_CORE_MODULE : Int32 = 1
+
+pub const SECTION_CORE_TYPE : Int32 = 3
+
+pub const SECTION_CUSTOM : Int32 = 0
+
+pub const SECTION_EXPORT : Int32 = 11
+
+pub const SECTION_IMPORT : Int32 = 10
+
+pub const SECTION_INSTANCE : Int32 = 5
+
+pub const SECTION_START : Int32 = 9
+
+pub const SECTION_TYPE : Int32 = 7
+
+pub const SECTION_VALUE : Int32 = 12
+
+pub const SORT_COMPONENT : Int32 = 0x04
+
+pub const SORT_CORE : Int32 = 0x00
+
+pub const SORT_FUNC : Int32 = 0x01
+
+pub const SORT_INSTANCE : Int32 = 0x05
+
+pub const SORT_TYPE : Int32 = 0x03
+
+pub const SORT_VALUE : Int32 = 0x02
+
+pub const TYPE_ASYNC_FUNC : Int32 = 0x43
+
+pub const TYPE_BORROW : Int32 = 0x68
+
+pub const TYPE_BOUND_EQ : Int32 = 0x00
+
+pub const TYPE_BOUND_SUB_RESOURCE : Int32 = 0x01
+
+pub const TYPE_COMPONENT : Int32 = 0x41
+
+pub const TYPE_ENUM : Int32 = 0x6d
+
+pub const TYPE_ERROR_CONTEXT : Int32 = 0x64
+
+pub const TYPE_FIXED_LIST : Int32 = 0x67
+
+pub const TYPE_FLAGS : Int32 = 0x6e
+
+pub const TYPE_FUNC : Int32 = 0x40
+
+pub const TYPE_FUTURE : Int32 = 0x65
+
+pub const TYPE_INSTANCE : Int32 = 0x42
+
+pub const TYPE_LIST : Int32 = 0x70
+
+pub const TYPE_MAP : Int32 = 0x63
+
+pub const TYPE_OPTION : Int32 = 0x6b
+
+pub const TYPE_OWN : Int32 = 0x69
+
+pub const TYPE_RECORD : Int32 = 0x72
+
+pub const TYPE_RESOURCE : Int32 = 0x3f
+
+pub const TYPE_RESULT : Int32 = 0x6a
+
+pub const TYPE_STREAM : Int32 = 0x66
+
+pub const TYPE_TUPLE : Int32 = 0x6f
+
+pub const TYPE_VARIANT : Int32 = 0x71
+
+pub const VALUE_BOUND_EQ : Int32 = 0x00
+
+pub const VALUE_BOUND_TYPE : Int32 = 0x01
+
 pub fn parse_alias_section(Bytes) -> Array[Alias] raise ComponentParseError
 
 pub fn parse_canon_section(Bytes) -> Array[Canon] raise ComponentParseError
@@ -155,9 +473,9 @@ pub fn CanonOpt::equal(Self, Self) -> Bool
 pub fn CanonOpt::not_equal(Self, Self) -> Bool
 pub fn CanonOpt::to_repr(Self) -> @debug.Repr
 
-#derive(Eq, @debug.Debug)
 pub(all) struct Component {
   binary : ComponentBinary
+  sections : Array[ComponentSection]
   core_modules : Array[Bytes]
   core_instances : Array[Bytes]
   core_types : Array[Bytes]
@@ -177,7 +495,9 @@ pub fn Component::output(Self, &Logger) -> Unit
 pub fn Component::snapshot_bytes(Self) -> Bytes
 pub fn Component::to_repr(Self) -> @debug.Repr
 pub fn Component::to_string(Self) -> String
+pub impl Eq for Component
 pub impl Show for Component
+pub impl @debug.Debug for Component
 
 #derive(Eq, @debug.Debug)
 pub struct ComponentBinary {
@@ -201,6 +521,30 @@ pub(all) enum ComponentDecl {
 pub fn ComponentDecl::equal(Self, Self) -> Bool
 pub fn ComponentDecl::not_equal(Self, Self) -> Bool
 pub fn ComponentDecl::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ComponentSection {
+  Custom(Bytes)
+  CoreModule(Bytes)
+  CoreInstance(Array[CoreInstanceDecl])
+  CoreType(Bytes)
+  Component(Component)
+  Instance(Array[Instance])
+  Alias(Array[Alias])
+  Type(Array[TypeDef])
+  Canon(Array[Canon])
+  Start(Start)
+  Import(Array[Import])
+  Export(Array[Export])
+  Value(Bytes)
+  Unknown(Int32, Bytes)
+}
+pub fn ComponentSection::equal(Self, Self) -> Bool
+pub fn ComponentSection::not_equal(Self, Self) -> Bool
+pub fn ComponentSection::output(Self, &Logger) -> Unit
+pub fn ComponentSection::to_repr(Self) -> @debug.Repr
+pub fn ComponentSection::to_string(Self) -> String
+pub impl Show for ComponentSection
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CoreInlineExport {
@@ -390,7 +734,11 @@ pub(all) enum PrimValType {
   ErrorContext
 }
 pub fn PrimValType::equal(Self, Self) -> Bool
+pub fn PrimValType::from_name(String) -> Self?
+pub fn PrimValType::from_opcode(Int32) -> Self?
+pub fn PrimValType::name(Self) -> String
 pub fn PrimValType::not_equal(Self, Self) -> Bool
+pub fn PrimValType::opcode(Self) -> Int32
 pub fn PrimValType::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
@@ -430,7 +778,9 @@ pub(all) enum Sort {
   Instance
 }
 pub fn Sort::equal(Self, Self) -> Bool
+pub fn Sort::from_decl_alias_kind(Int32) -> Self?
 pub fn Sort::not_equal(Self, Self) -> Bool
+pub fn Sort::to_decl_alias_kind(Self) -> Int32
 pub fn Sort::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)

@@ -62,6 +62,15 @@ pub extend ComponentDecl with Eq::{not_equal, equal}
 pub extend ComponentParseError with Show::{output}
 
 ///|
+pub extend ComponentSection with Debug::{to_repr}
+
+///|
+pub extend ComponentSection with Eq::{not_equal, equal}
+
+///|
+pub extend ComponentSection with Show::{to_string, output}
+
+///|
 pub extend CoreInlineExport with Debug::{to_repr}
 
 ///|
