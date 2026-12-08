@@ -435,7 +435,6 @@ fn lower_memory_instruction(
   }
   fn select_address(
     base : @milkir.Value,
-    offset : @milkir.Value,
   ) -> (UInt64, Int32?) raise NativeLowerError {
     match memory_selection(instruction, facts) {
       Some(matched) => {
@@ -459,14 +458,25 @@ fn lower_memory_instruction(
           (selected.offset, None)
         }
       }
-      None => {
-        operands.push(
-          lower_address(
-            builder, values, value_types, facts, base, offset, source,
-          ),
-        )
-        (0UL, None)
-      }
+      None =>
+        match instruction.scalar_memory_offset().unwrap() {
+          Immediate(d) => {
+            operands.push(
+              lower_pointer_value(
+                builder, values, value_types, facts, base, source,
+              ),
+            )
+            (d.reinterpret_as_uint64(), None)
+          }
+          Operand(offset) => {
+            operands.push(
+              lower_address(
+                builder, values, value_types, facts, base, offset, source,
+              ),
+            )
+            (0UL, None)
+          }
+        }
     }
   }
   match memory {
@@ -528,12 +538,9 @@ fn lower_memory_instruction(
       }
       emit(operation, if op is Store(_, _) { None } else { Some(value_type) })
     }
-    Load(result_type) => {
+    Load(result_type) | LoadAt(result_type, _) => {
       let lowered_type = lower_type(result_type)
-      let (offset, shift) = select_address(
-        instruction.args[0],
-        instruction.args[1],
-      )
+      let (offset, shift) = select_address(instruction.args[0])
       let spec = @lowering.LoadSpec(
         access_width_for_type(lowered_type),
         None,
@@ -550,12 +557,9 @@ fn lower_memory_instruction(
         Some(lowered_type),
       )
     }
-    Store(value_type) => {
+    Store(value_type) | StoreAt(value_type, _) => {
       let lowered_type = lower_type(value_type)
-      let (offset, shift) = select_address(
-        instruction.args[0],
-        instruction.args[2],
-      )
+      let (offset, shift) = select_address(instruction.args[0])
       operands.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )
@@ -574,7 +578,8 @@ fn lower_memory_instruction(
         None,
       )
     }
-    LoadNarrow(result_type, bits, signed) => {
+    LoadNarrow(result_type, bits, signed)
+    | LoadNarrowAt(result_type, bits, signed, _) => {
       let width = match lower_width(bits) {
         Some(width) => width
         None =>
@@ -583,10 +588,7 @@ fn lower_memory_instruction(
           )
       }
       let lowered_type = lower_type(result_type)
-      let (offset, shift) = select_address(
-        instruction.args[0],
-        instruction.args[1],
-      )
+      let (offset, shift) = select_address(instruction.args[0])
       let spec = @lowering.LoadSpec(
         width,
         if signed {
@@ -607,7 +609,7 @@ fn lower_memory_instruction(
         Some(lowered_type),
       )
     }
-    StoreNarrow(bits) => {
+    StoreNarrow(bits) | StoreNarrowAt(bits, _) => {
       let width = match lower_width(bits) {
         Some(width) => width
         None =>
@@ -616,10 +618,7 @@ fn lower_memory_instruction(
           )
       }
       let value_type = lower_type(instruction.args[1].ty)
-      let (offset, shift) = select_address(
-        instruction.args[0],
-        instruction.args[2],
-      )
+      let (offset, shift) = select_address(instruction.args[0])
       operands.push(
         demand_value(builder, values, value_types, facts, instruction.args[1]),
       )
@@ -1179,6 +1178,19 @@ fn lower_scalar_instruction(
       emit(IntLowBitsShiftLeft(field_bits, amount), [input])
       return
     }
+    Some(XorRotated(other, input, amount)) => {
+      let results = builder.emit_with_metadata(
+        IntXorRotateRight(amount),
+        [
+          demand_value(builder, values, value_types, facts, other),
+          demand_value(builder, values, value_types, facts, input),
+        ],
+        instruction.results.map(result => lower_type(result.ty)),
+        instruction_metadata(instruction, []),
+      )
+      assign_instruction_results(values, instruction, results)
+      return
+    }
     Some(AddShifted(accumulator, input, amount, right)) => {
       emit(
         if right {
@@ -1278,7 +1290,14 @@ fn lower_instruction(
   if instruction.opcode
     is (Scalar(
       IntConst(_)
-      | IntBinary(Add | Mul | ShiftLeft | UnsignedShiftRight)
+      | IntBinary(
+        Add
+        | Mul
+        | ShiftLeft
+        | UnsignedShiftRight
+        | RotateLeft
+        | RotateRight,
+      )
       | IntCompare(_)
       | Convert(UnsignedExtend | Bitcast),
     )
@@ -1585,6 +1604,7 @@ fn lower_verified_construction(
   let cfg = @milkir.CFG::build(function)
   let facts = build_selection_facts(
     function,
+    sink.supports_xor_rotate(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),

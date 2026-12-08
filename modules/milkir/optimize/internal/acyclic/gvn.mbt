@@ -3,7 +3,7 @@
 ///|
 priv struct PtrAccess {
   base_id : Int32
-  offset : @milkir.Value
+  offset : @milkir.ScalarMemoryOffset
   region : @milkir.AliasRegion
 }
 
@@ -72,9 +72,13 @@ fn PtrAccess::location_key(
 ) -> PtrLocationKey {
   // Constants stay locally materialized. Their literal value, rather than
   // their SSA definition, identifies the address used by a memory operation.
-  let offset = match session.int_constant(self.offset) {
-    Some(value) => MemoryOffset::Constant(value)
-    None => Dynamic(self.offset.id)
+  let offset = match self.offset {
+    Immediate(d) => MemoryOffset::Constant(d)
+    Operand(value) =>
+      match session.int_constant(value) {
+        Some(n) => Constant(n)
+        None => Dynamic(value.id)
+      }
   }
   { base_id: self.base_id, offset, region: self.region, }
 }
@@ -338,7 +342,13 @@ fn instruction_memory_write_scope(
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> MemoryWriteScope {
   let is_store = match inst.opcode {
-    Memory(Store(_) | StoreNarrow(_) | Vector(StoreLane(_, _))) => true
+    Memory(
+      Store(_)
+      | StoreNarrow(_)
+      | StoreAt(_, _)
+      | StoreNarrowAt(_, _)
+      | Vector(StoreLane(_, _)),
+    ) => true
     _ => false
   }
   if is_store && ptr_access_from_inst(inst, ptr_base_infos) is Some(access) {
@@ -483,45 +493,9 @@ fn ptr_access_from_inst(
   inst : @milkir.Inst,
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> PtrAccess? {
-  match inst.opcode {
-    Memory(Load(_)) =>
-      if inst.operands.length() >= 2 {
-        let base = inst.operands[0]
-        let offset = inst.operands[1]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(LoadNarrow(_, _, _)) =>
-      if inst.operands.length() >= 2 {
-        let base = inst.operands[0]
-        let offset = inst.operands[1]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(Store(_)) =>
-      if inst.operands.length() >= 3 {
-        let base = inst.operands[0]
-        let offset = inst.operands[2]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    Memory(StoreNarrow(_)) =>
-      if inst.operands.length() >= 3 {
-        let base = inst.operands[0]
-        let offset = inst.operands[2]
-        let region = ptr_base_region(base.id, ptr_base_infos)
-        Some({ base_id: base.id, offset, region, })
-      } else {
-        None
-      }
-    _ => None
-  }
+  guard inst.scalar_memory_offset() is Some(offset) else { return None }
+  let base_id = inst.args[0].id
+  Some({ base_id, offset, region: ptr_base_region(base_id, ptr_base_infos), })
 }
 
 ///|
@@ -647,19 +621,25 @@ priv struct AcyclicOptimizer {
 }
 
 ///|
-/// Keep post-budget rematerializable context values inside short live ranges.
-/// Extending one AEGIS memory-base value across the complete function adds
-/// enough spill traffic to outweigh the eliminated loads.
+/// Limit the live ranges of rematerializable context values after the budget.
 const GVN_POST_BUDGET_STABLE_GLOBAL_REUSE_DISTANCE : Int32 = 16
 
 ///|
 const GVN_POST_BUDGET_STABLE_GLOBAL_REUSE_LIMIT : Int32 = 1
 
 ///|
-fn is_stable_global_value(func : @milkir.Function, inst : @milkir.Inst) -> Bool {
+fn needs_bounded_global_reuse(
+  func : @milkir.Function,
+  inst : @milkir.Inst,
+) -> Bool {
   match inst.opcode {
     GlobalValue(global_value) =>
-      func.global_value_data(global_value) is Some(ContextField(_, Stable, _))
+      match func.global_value_data(global_value) {
+        // Stable heap pointers can be shared by all dominated address calculations.
+        Some(ContextField(field, Stable, region)) =>
+          !(field.ty == Ptr && region is Heap(_))
+        _ => false
+      }
     _ => false
   }
 }
@@ -836,7 +816,7 @@ fn AcyclicOptimizer::process_inst(
   }
   let mut replaced_by_memory = false
   if within_memory_budget &&
-    inst.opcode is Memory(Load(load_ty)) &&
+    inst.opcode is Memory(Load(load_ty) | LoadAt(load_ty, _)) &&
     ptr_access_from_inst(inst, self.ptr_base_infos) is Some(load_access) {
     let key = memory_key_from_access(
       self.session,
@@ -872,7 +852,7 @@ fn AcyclicOptimizer::process_inst(
     }
   }
   if within_memory_budget &&
-    inst.opcode is Memory(Store(store_ty)) &&
+    inst.opcode is Memory(Store(store_ty) | StoreAt(store_ty, _)) &&
     ptr_access_from_inst(inst, self.ptr_base_infos) is Some(store_access) &&
     inst.operands.length() >= 2 {
     let key = memory_key_from_access(
@@ -917,7 +897,7 @@ fn AcyclicOptimizer::process_inst(
     None => None
   }
   let bounded_stable_global = !within_memory_budget &&
-    is_stable_global_value(self.func, inst)
+    needs_bounded_global_reuse(self.func, inst)
   let mut reusable_entries : Array[AvailableExpression]? = None
   let mut reusable_index = -1
   if self.value_table.get(inst) is Some(entries) && !entries.is_empty() {
@@ -955,7 +935,7 @@ fn AcyclicOptimizer::process_inst(
       inst.set_opcode(Scalar(Copy))
       inst.operands.clear()
       inst.operands.push(existing.value)
-      // Post-budget stable globals are deliberately reused only at a short
+      // Bounded globals are deliberately reused only at a short
       // distance. Do not transitively canonicalize their consumers here:
       // doing so turns local address recipes into long-lived values and
       // defeats the bounded-reuse policy before final alias cleanup.

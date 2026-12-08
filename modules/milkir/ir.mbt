@@ -781,7 +781,9 @@ pub fn Inst::first_result(self : Inst) -> Value? {
 }
 
 ///|
-/// Generic memory semantics over an explicit address and offset operand.
+/// Scalar accesses take a base, followed by the stored value for stores.
+/// The final i64 operand supplies the byte offset unless the opcode carries
+/// an immediate displacement (the At variants). Both use 64-bit address arithmetic.
 #derive(Debug, Eq, Hash)
 pub(all) enum MemoryOp {
   Atomic(AtomicMemoryOp)
@@ -789,7 +791,34 @@ pub(all) enum MemoryOp {
   Store(Type)
   LoadNarrow(Type, Int32, Bool)
   StoreNarrow(Int32)
+  LoadAt(Type, Int64)
+  StoreAt(Type, Int64)
+  LoadNarrowAt(Type, Int32, Bool, Int64)
+  StoreNarrowAt(Int32, Int64)
   Vector(VectorMemoryOp)
+}
+
+///|
+/// The byte offset used by a scalar memory access.
+pub(all) enum ScalarMemoryOffset {
+  Immediate(Int64)
+  Operand(Value)
+}
+
+///|
+pub fn Inst::scalar_memory_offset(self : Inst) -> ScalarMemoryOffset? {
+  match self.opcode {
+    Memory(
+      LoadAt(_, d)
+      | StoreAt(_, d)
+      | LoadNarrowAt(_, _, _, d)
+      | StoreNarrowAt(_, d),
+    ) => Some(Immediate(d))
+    Memory(Load(_) | LoadNarrow(_, _, _)) =>
+      self.args.get(1).map(v => Operand(v))
+    Memory(Store(_) | StoreNarrow(_)) => self.args.get(2).map(v => Operand(v))
+    _ => None
+  }
 }
 
 ///|

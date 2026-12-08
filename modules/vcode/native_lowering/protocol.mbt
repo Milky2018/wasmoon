@@ -142,6 +142,7 @@ struct TargetSink {
   borrows_result_types : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
+  supports_xor_rotate : Bool
   folds_unsigned_index_into_memory : Bool
   parameters : () -> Array[Int32]
   entry_block : () -> Int32
@@ -184,6 +185,7 @@ pub fn TargetSink::TargetSink(
   ) -> Array[Int32],
   terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit,
   finish : () -> Unit,
+  supports_xor_rotate~ : Bool = false,
   borrows_emit_ids~ : Bool = false,
   borrows_result_types~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
@@ -206,6 +208,7 @@ pub fn TargetSink::TargetSink(
     borrows_result_types,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_xor_rotate,
     folds_unsigned_index_into_memory,
     parameters,
     entry_block,
@@ -216,6 +219,12 @@ pub fn TargetSink::TargetSink(
     terminate,
     finish,
   }
+}
+
+///|
+/// Whether XOR can consume a constant-rotated operand directly.
+pub fn TargetSink::supports_xor_rotate(self : TargetSink) -> Bool {
+  self.supports_xor_rotate
 }
 
 ///|

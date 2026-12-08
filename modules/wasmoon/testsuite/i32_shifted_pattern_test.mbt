@@ -108,3 +108,21 @@ test "JIT: i32 boolean via br_if must use low 32 bits" {
   let result = @testsuite.compare_jit_interp(source, "test", [])
   inspect(result, content="matched")
 }
+
+///|
+test "JIT: XOR with constant rotations in either operand and width" {
+  let source =
+    #|(module
+    #|  (func (export "left") (param i32 i32) (result i32)
+    #|    (i32.xor (i32.rotl (local.get 0) (i32.const 33)) (local.get 1)))
+    #|  (func (export "right") (param i64 i64) (result i64)
+    #|    (i64.xor (local.get 0) (i64.rotr (local.get 1) (i64.const -1)))))
+  inspect(
+    @testsuite.compare_jit_interp(source, "left", [I32(-17), I32(37)]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "right", [I64(37L), I64(-17L)]),
+    content="matched",
+  )
+}

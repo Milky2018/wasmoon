@@ -314,6 +314,7 @@ pub(all) enum Operation {
   IntMultiplyAdd
   IntMultiplySubtract
   IntAddUnsignedI32
+  IntXorRotateRight(Int32)
   IntAddShiftedLeft(Int32)
   IntAddShiftedRight(Int32)
   IntLowBitsShiftLeft(Int32, Int32)
@@ -397,10 +398,11 @@ pub fn SwitchCase::not_equal(Self, Self) -> Bool
 pub fn SwitchCase::to_repr(Self) -> @debug.Repr
 
 type TargetSink
-pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
+pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
 pub fn TargetSink::folds_unsigned_index_into_memory(Self) -> Bool
 pub fn TargetSink::supports_int_binary_immediate(Self, IntBinaryOp, @native_types.ValueType, UInt64) -> Bool
 pub fn TargetSink::supports_int_compare_immediate(Self, @native_types.ValueType, UInt64) -> Bool
+pub fn TargetSink::supports_xor_rotate(Self) -> Bool
 
 pub(all) struct TargetSwitchCase {
   bits : UInt64

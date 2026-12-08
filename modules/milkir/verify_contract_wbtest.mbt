@@ -276,3 +276,19 @@ test "builder finalize rejects unverified functions" {
     _ => fail("expected finalize to reject a function without a terminator")
   }
 }
+
+///|
+test "scalar memory offset belongs to either the opcode or the operands" {
+  for immediate in [false, true] {
+    let func = Function("bad_offset_arity")
+    let base = func.add_param(Ptr)
+    let extra = func.add_param(I64)
+    let value = func.new_value(I32)
+    let entry = func.new_block([])
+    let opcode : MemoryOp = if immediate { LoadAt(I32, 4L) } else { Load(I32) }
+    let args = if immediate { [base, extra] } else { [base] }
+    entry.append_inst(func.new_inst(Memory(opcode), args, [value]))
+    entry.set_terminator(Return([]))
+    expect_verify_rejection(func, "offset arity")
+  }
+}

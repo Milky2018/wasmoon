@@ -611,23 +611,18 @@ fn verify_opcode_contract(
     Memory(memory_op) =>
       match memory_op {
         Atomic(op) => verify_atomic_memory_contract(inst, op)
-        Load(result_type) => {
-          require_arity(inst.args.length(), 2, "memory load")
-          require_pointer_value(inst.args[0].ty, "memory load")
-          require_operand_type(inst, 1, I64, "memory load")
+        Load(result_type) | LoadAt(result_type, _) => {
+          verify_scalar_memory_address(inst, memory_op, 1, "memory load")
           require_result_types(inst, [result_type], "memory load")
         }
-        Store(value_type) => {
-          require_arity(inst.args.length(), 3, "memory store")
-          require_pointer_value(inst.args[0].ty, "memory store")
+        Store(value_type) | StoreAt(value_type, _) => {
+          verify_scalar_memory_address(inst, memory_op, 2, "memory store")
           require_operand_type(inst, 1, value_type, "memory store")
-          require_operand_type(inst, 2, I64, "memory store")
           require_no_results(inst, "memory store")
         }
-        LoadNarrow(result_type, bits, _) => {
-          require_arity(inst.args.length(), 2, "narrow memory load")
-          require_pointer_value(inst.args[0].ty, "narrow memory load")
-          require_operand_type(inst, 1, I64, "narrow memory load")
+        LoadNarrow(result_type, bits, _)
+        | LoadNarrowAt(result_type, bits, _, _) => {
+          verify_scalar_memory_address(inst, memory_op, 1, "narrow memory load")
           require_result_types(inst, [result_type], "narrow memory load")
           require_integer(result_type, "narrow memory load")
           if bits != 8 && bits != 16 && bits != 32 {
@@ -636,11 +631,11 @@ fn verify_opcode_contract(
             )
           }
         }
-        StoreNarrow(bits) => {
-          require_arity(inst.args.length(), 3, "narrow memory store")
-          require_pointer_value(inst.args[0].ty, "narrow memory store")
+        StoreNarrow(bits) | StoreNarrowAt(bits, _) => {
+          verify_scalar_memory_address(
+            inst, memory_op, 2, "narrow memory store",
+          )
           require_integer(inst.args[1].ty, "narrow memory store")
-          require_operand_type(inst, 2, I64, "narrow memory store")
           require_no_results(inst, "narrow memory store")
           if bits != 8 && bits != 16 && bits != 32 {
             raise TypeMismatch(
@@ -713,4 +708,25 @@ fn verify_atomic_memory_contract(
     },
     "atomic memory access",
   )
+}
+
+///|
+fn verify_scalar_memory_address(
+  inst : Inst,
+  op : MemoryOp,
+  offset_index : Int32,
+  name : String,
+) -> Unit raise VerifyError {
+  match op {
+    LoadAt(_, _)
+    | StoreAt(_, _)
+    | LoadNarrowAt(_, _, _, _)
+    | StoreNarrowAt(_, _) =>
+      require_arity(inst.args.length(), offset_index, name)
+    _ => {
+      require_arity(inst.args.length(), offset_index + 1, name)
+      require_operand_type(inst, offset_index, I64, name)
+    }
+  }
+  require_pointer_value(inst.args[0].ty, name)
 }

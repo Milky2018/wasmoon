@@ -70,7 +70,8 @@ fn checked_struct_projection_sites(
       ) {
       return true
     }
-    if inst.opcode is Memory(Store(_) | StoreNarrow(_)) {
+    if inst.opcode
+      is Memory(Store(_) | StoreNarrow(_) | StoreAt(_, _) | StoreNarrowAt(_, _)) {
       return inst.args
         .get(0)
         .map(base => borrowed.contains(base.id))

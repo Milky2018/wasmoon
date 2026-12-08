@@ -122,6 +122,7 @@ pub(all) enum AArch64Inst {
   IntMultiplySubtract(GprWidth)
   IntShiftRegister(GprWidth, AArch64Shift)
   IntShiftImmediate(GprWidth, AArch64Shift, Int32)
+  IntXorRotateRight(GprWidth, Int32)
   IntAddShiftedLeft(GprWidth, Int32)
   IntAddShiftedRight(GprWidth, Int32)
   IntLowBitsShiftLeft(GprWidth, Int32, Int32)
@@ -420,7 +421,9 @@ fn verify_target_vcode(
         }
         check.shape([ty], [ty])
       }
-      IntAddShiftedLeft(width, amount) | IntAddShiftedRight(width, amount) => {
+      IntXorRotateRight(width, amount)
+      | IntAddShiftedLeft(width, amount)
+      | IntAddShiftedRight(width, amount) => {
         let ty = integer_type(width)
         let bit_width = if width == W32 { 32 } else { 64 }
         if amount < 0 || amount >= bit_width {

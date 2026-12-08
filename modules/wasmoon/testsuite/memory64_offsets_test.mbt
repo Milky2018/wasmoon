@@ -11,7 +11,7 @@ test "memory64 data scalar SIMD and bulk accesses preserve high address bits" {
     #|  i64.const 0 i32.load
     #|  i64.const 4294967296 i32.load
     #|  i64.const 4294967304 f64.const 3.25 f64.store
-    #|  i64.const 4294967304 f64.load
+    #|  i64.const 8 f64.load offset=4294967296
     #|  i64.const 4294967312 v128.const i32x4 10 20 30 40 v128.store
     #|  i64.const 4294967312 v128.load i32x4.extract_lane 3
     #|  i64.const 4294967328 i32.const 0 i32.const 4 memory.init $bytes
