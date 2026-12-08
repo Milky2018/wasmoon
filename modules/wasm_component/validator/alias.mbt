@@ -56,8 +56,10 @@ fn ComponentScope::validate_type_alias(
   target : @component.AliasTarget,
 ) -> Unit raise ComponentValidationError {
   let mut pending_known_sig : TypeSig? = None
+  let mut inherited_named_src : Int32? = None
   let new_idx = match target {
     Outer(0, idx) => {
+      inherited_named_src = Some(idx)
       pending_known_sig = self.types.known_sigs.get(idx)
       self.clone_type_slot(idx)
     }
@@ -76,36 +78,43 @@ fn ComponentScope::validate_type_alias(
       self.alias_outer_type_slot(ct, idx, outer_td)
     }
     Export(instance_idx, name) =>
-      match
-        self.items.instances
-        .get(instance_idx)
-        .bind(entry => entry.exports.get(name)) {
-        Some(Type(sig~, exported_info~, slot~, ..)) => {
-          pending_known_sig = Some(sig)
-          match exported_info {
-            Some(Existing(idx)) => self.clone_type_slot(idx)
-            Some(Resource(rid)) =>
-              self.push_type_slot(
-                Some(ResourceType(-1, 0x7f, None, HostDefined)),
-                resource_id=Some(rid),
-              )
-            Some(Opaque) => {
-              let new_td = typedef_of_typesig(
-                sig,
-                self.types.table,
-                self.types.resource_ids,
-                Some(self.iface.named_types),
-              )
-              match (new_td, slot) {
-                (Some(td), _) => self.push_type_slot(Some(td))
-                (None, Some(src_slot)) => self.push_aliased_type_slot(src_slot)
-                (None, None) => self.push_type_slot(None)
+      match self.items.instances.get(instance_idx) {
+        Some(entry) =>
+          match entry.exports.get(name) {
+            Some(Type(sig~, exported_info~, slot~, ..)) => {
+              pending_known_sig = Some(sig)
+              match exported_info {
+                Some(Existing(idx)) => {
+                  if entry.type_indices is Some(_) {
+                    inherited_named_src = Some(idx)
+                  }
+                  self.clone_type_slot(idx)
+                }
+                Some(Resource(rid)) =>
+                  self.push_type_slot(
+                    Some(ResourceType(-1, 0x7f, None, HostDefined)),
+                    resource_id=Some(rid),
+                  )
+                Some(Opaque) => {
+                  let new_td = typedef_of_typesig(
+                    sig,
+                    self.types.table,
+                    self.types.resource_ids,
+                    Some(self.iface.named_types),
+                  )
+                  match (new_td, slot) {
+                    (Some(td), _) => self.push_type_slot(Some(td))
+                    (None, Some(src_slot)) =>
+                      self.push_aliased_type_slot(src_slot)
+                    (None, None) => self.push_type_slot(None)
+                  }
+                }
+                None => self.push_type_slot(None)
               }
             }
-            None => self.push_type_slot(None)
+            _ => self.push_type_slot(None)
           }
-        }
-        _ => self.push_type_slot(None)
+        None => self.push_type_slot(None)
       }
     CoreExport(_, _) => self.push_type_slot(None)
   }
@@ -113,10 +122,24 @@ fn ComponentScope::validate_type_alias(
   if pending_known_sig is Some(signature) {
     self.set_known_type_sig(new_idx, signature)
   }
+  if inherited_named_src is Some(src_idx) {
+    if self.iface.named_types.get(src_idx) is Some(_) {
+      self.iface.named_types.set(new_idx, 1)
+    }
+    if self.iface.import_named_types.get(src_idx) is Some(_) {
+      self.iface.import_named_types.set(new_idx, 1)
+    }
+  }
   if target is Export(instance_idx, _) &&
-    self.items.instances.get(instance_idx) is Some(entry) &&
-    entry.in_interface {
-    self.iface.named_types.set(new_idx, 1)
+    self.items.instances.get(instance_idx) is Some(entry) {
+    match entry.interface_role {
+      Import => {
+        self.iface.named_types.set(new_idx, 1)
+        self.iface.import_named_types.set(new_idx, 1)
+      }
+      Export => self.iface.named_types.set(new_idx, 1)
+      Local => ()
+    }
   }
 }
 
@@ -177,10 +200,10 @@ fn ComponentScope::validate_non_type_alias(
   count_alias(a.sort, self.counts)
   match a.sort {
     Func => {
-      let (new_ft, new_sig) = match a.target {
+      let (new_slot, new_sig) = match a.target {
         Outer(0, idx) =>
           (
-            self.items.func_types.get(idx).bind(v => v),
+            self.items.func_slots.get(idx).bind(v => v),
             self.items.func_sig_shapes.get(idx).bind(v => v),
           )
         Export(instance_idx, name) =>
@@ -190,7 +213,7 @@ fn ComponentScope::validate_non_type_alias(
           }
         _ => (None, None)
       }
-      self.items.func_types.push(new_ft)
+      self.items.func_slots.push(new_slot)
       self.items.func_sig_shapes.push(new_sig)
     }
     Value => {
@@ -208,15 +231,19 @@ fn ComponentScope::validate_non_type_alias(
           match self.items.instances.get(instance_idx) {
             Some(parent) =>
               match parent.exports.get(name) {
-                Some(Instance(nested)) =>
-                  {
-                    ..nested,
-                    in_interface: parent.in_interface || nested.in_interface,
+                Some(Instance(nested)) => {
+                  let role = match
+                    (parent.interface_role, nested.interface_role) {
+                    (Import, _) => Import
+                    (Export, _) => Export
+                    (Local, sub_role) => sub_role
                   }
+                  { ..nested, interface_role: role, }
+                }
                 _ =>
                   {
                     ..InstanceIndexEntry::unknown(),
-                    in_interface: parent.in_interface,
+                    interface_role: parent.interface_role,
                   }
               }
             None => InstanceIndexEntry::unknown()

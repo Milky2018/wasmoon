@@ -121,6 +121,7 @@ fn ComponentScope::subst_extern_map_for_instantiation(
           ..sub_inst,
           type_indices: None,
           function_indices: None,
+          interface_role: Local,
           exports: self.subst_extern_map_for_instantiation(
             sub_inst.exports,
             rid_subst,
@@ -314,7 +315,7 @@ fn ComponentScope::validate_component_instantiate(
     exports: inst_exports,
     type_indices: None,
     function_indices: None,
-    in_interface: false,
+    interface_role: Local,
   }
 }
 
@@ -422,7 +423,7 @@ fn ComponentScope::validate_inline_instance_exports(
     exports,
     type_indices: Some(t_idxs),
     function_indices: Some(f_idxs),
-    in_interface: false,
+    interface_role: Local,
   }
 }
 

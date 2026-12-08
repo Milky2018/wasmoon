@@ -1823,4 +1823,134 @@ test "validator checks imported-instance resource correspondences, nested compon
       #|    (export "out" (instance $actual) (instance (type $it2)))))
     ),
   )
+
+  // Plain function exports, inline-instance function exports, and `canon lift`
+  // using a foreign `FuncType` slot must resolve parameter indices in the
+  // defining scope rather than colliding with the caller's type indices.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type (record (field "a" string)))
+      #|    (component $maker
+      #|      (type $args (tuple u32))
+      #|      (type $sig (func (param "x" $args)))
+      #|      (export "sig" (type $sig)))
+      #|    (instance $made (instantiate $maker))
+      #|    (alias export $made "sig" (type $sig))
+      #|    (import "f" (func $f (type $sig)))
+      #|    (core module $m (func (export "g") (param i32)))
+      #|    (core instance $mi (instantiate $m))
+      #|    (func $g (type $sig) (canon lift (core func $mi "g")))
+      #|    (export "f" (func $f))
+      #|    (instance $inline (export "f" (func $f)) (export "g" (func $g)))
+      #|    (export "inst" (instance $inline))))
+    ),
+  )
+
+  // Duplicate local defined types must remain index-checked on plain and
+  // inline-instance function exports.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $r1 (record (field "a" u32)))
+        #|  (type $r2 (record (field "a" u32)))
+        #|  (export "r1" (type $r1))
+        #|  (core module $m (func (export "f") (param i32)))
+        #|  (core instance $mi (instantiate $m))
+        #|  (func $f (param "x" $r2) (canon lift (core func $mi "f")))
+        #|  (export "f" (func $f)))
+      ),
+    ),
+    content="SectionParseError(11, \"func not valid to be used as export\")",
+  )
+
+  // Resource and defined-type aliases from imported instances (and their
+  // nested sub-instances) are valid in subsequent function imports, whereas
+  // aliases from exported local instances are not.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "pkg" (instance $pkg (export "r" (type (sub resource)))))
+      #|    (alias export $pkg "r" (type $r))
+      #|    (component $maker
+      #|      (import "r" (type $mr (sub resource)))
+      #|      (type $sig (func (param "self" (borrow $mr))))
+      #|      (export "ft" (type $sig)))
+      #|    (instance $made (instantiate $maker (with "r" (type $r))))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "check" (func $f (type $ft)))
+      #|    (import "direct" (func $g (param "self" (borrow $r))))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "pkg" (instance $pkg
+      #|      (export "sub" (instance (export "r" (type (sub resource)))))))
+      #|    (alias export $pkg "sub" (instance $sub))
+      #|    (alias export $sub "r" (type $r))
+      #|    (component $maker
+      #|      (import "r" (type $mr (sub resource)))
+      #|      (type $sig (func (param "self" (borrow $mr))))
+      #|      (export "ft" (type $sig)))
+      #|    (instance $made (instantiate $maker (with "r" (type $r))))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "check" (func $f (type $ft)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (type $local_r (resource (rep i32)))
+        #|    (instance $i (export "r" (type $local_r)))
+        #|    (export $ei "ei" (instance $i))
+        #|    (alias export $ei "r" (type $er))
+        #|    (import "check" (func $f (param "self" (borrow $er))))))
+      ),
+    ),
+    content="SectionParseError(10, \"func not valid to be used as import\")",
+  )
+
+  // Same-scope `outer 0` aliases and inline-instance projections of imported
+  // types preserve import visibility, whereas instance-aliased functions with
+  // unexported resource parameters remain rejected on export.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (alias outer 0 $r (type $r0))
+      #|    (instance $local (export "r" (type $r0)))
+      #|    (alias export $local "r" (type $lr))
+      #|    (import "check" (func $f (param "self" (borrow $lr))))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (component $maker
+        #|      (type $r (resource (rep i32)))
+        #|      (core module $m (func (export "f") (param i32)))
+        #|      (core instance $mi (instantiate $m))
+        #|      (func $f (param "x" (own $r)) (canon lift (core func $mi "f")))
+        #|      (export "r" (type $r))
+        #|      (export "f" (func $f)))
+        #|    (instance $made (instantiate $maker))
+        #|    (alias export $made "f" (func $f))
+        #|    (export "f" (func $f))))
+      ),
+    ),
+    content="SectionParseError(11, \"func not valid to be used as export\")",
+  )
 }

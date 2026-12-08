@@ -196,15 +196,15 @@ fn CheckedCanonOptions::validate_realloc(
 }
 
 ///|
-fn validate_canon_lift(
+fn ComponentScope::validate_canon_lift(
+  self : ComponentScope,
   core_func_idx : Int32,
   opts : Array[@component.CanonOpt],
   tyidx : Int32,
-  type_table : Array[@component.TypeDef?],
-  type_bound : Int32,
-  core_memory_types : Array[@types.MemoryType?],
-  core_func_types : Array[@types.FuncType?],
 ) -> Unit raise ComponentValidationError {
+  let type_table = self.types.table
+  let core_memory_types = self.core.memory_types
+  let core_func_types = self.core.func_types
   let options = check_canon_options(opts)
   if options.callback is Some(_) && !options.is_async {
     raise CanonOptionNotAllowed("callback")
@@ -213,9 +213,10 @@ fn validate_canon_lift(
   if core_func_idx < 0 || core_func_idx >= core_func_types.length() {
     raise InvalidCoreFuncIndex(core_func_idx)
   }
-  check_typeidx(tyidx, type_bound)
+  check_typeidx(tyidx, type_table.length())
   match type_table[tyidx] {
     Some(FuncType(ft)) => {
+      let ft_types = self.defining_types_for_slot(self.get_local_slot(tyidx))
       if options.is_async && !ft.is_async {
         raise CanonAsyncTypeMismatch(tyidx)
       }
@@ -234,14 +235,14 @@ fn validate_canon_lift(
         }
       }
       let needs_memory = if options.is_async {
-        functype_async_lift_needs_memory(ft, type_table)
+        functype_async_lift_needs_memory(ft, ft_types)
       } else {
-        functype_needs_memory(ft, type_table)
+        functype_needs_memory(ft, ft_types)
       }
       if needs_memory && options.memory is None {
         raise MissingCanonOption("memory")
       }
-      if functype_needs_realloc_for_lift(ft, type_table) &&
+      if functype_needs_realloc_for_lift(ft, ft_types) &&
         options.realloc is None {
         raise MissingCanonOption("realloc")
       }
@@ -250,7 +251,7 @@ fn validate_canon_lift(
           core_func_types[core_func_idx],
           @component.canonical_lift_core_func_type(
             ft,
-            type_table,
+            ft_types,
             core_memory_address_type(options.memory, core_memory_types),
           ),
         )
@@ -265,14 +266,14 @@ fn validate_canon_lift(
 }
 
 ///|
-fn validate_canon_lower(
+fn ComponentScope::validate_canon_lower(
+  self : ComponentScope,
   func_idx : Int32,
   opts : Array[@component.CanonOpt],
-  type_table : Array[@component.TypeDef?],
-  core_memory_types : Array[@types.MemoryType?],
-  core_func_types : Array[@types.FuncType?],
-  func_types : Array[@component.FuncType?],
 ) -> Unit raise ComponentValidationError {
+  let core_memory_types = self.core.memory_types
+  let core_func_types = self.core.func_types
+  let func_slots = self.items.func_slots
   let options = check_canon_options(opts)
   if options.post_return is Some(_) {
     raise CanonOptionNotAllowed("post-return")
@@ -281,19 +282,19 @@ fn validate_canon_lower(
     raise CanonOptionNotAllowed("callback")
   }
   options.validate_indices(core_memory_types.length(), core_func_types.length())
-  if func_idx < 0 || func_idx >= func_types.length() {
+  if func_idx < 0 || func_idx >= func_slots.length() {
     raise InvalidFuncIndex(func_idx)
   }
-  if func_types[func_idx] is Some(ft) {
+  if func_slots[func_idx] is Some(slot) && slot.td is Some(FuncType(ft)) {
+    let ft_types = self.defining_types_for_slot(Some(slot))
     if options.is_async && !ft.is_async {
       raise CanonAsyncTypeMismatch(func_idx)
     }
     options.validate_realloc(core_memory_types, core_func_types)
-    if functype_needs_memory(ft, type_table) && options.memory is None {
+    if functype_needs_memory(ft, ft_types) && options.memory is None {
       raise MissingCanonOption("memory")
     }
-    if functype_needs_realloc_for_lower(ft, type_table) &&
-      options.realloc is None {
+    if functype_needs_realloc_for_lower(ft, ft_types) && options.realloc is None {
       raise MissingCanonOption("realloc")
     }
   }
@@ -332,25 +333,20 @@ fn validate_canon_task_return(
 }
 
 ///|
-fn validate_canon(
+fn ComponentScope::validate_canon(
+  self : ComponentScope,
   c : @component.Canon,
-  type_table : Array[@component.TypeDef?],
-  local_resource_types : Array[Bool],
-  type_bound : Int32,
-  core_memory_types : Array[@types.MemoryType?],
-  core_func_types : Array[@types.FuncType?],
-  func_types : Array[@component.FuncType?],
-  counts~ : Counts = Counts(),
 ) -> Unit raise ComponentValidationError {
+  let type_table = self.types.table
+  let local_resource_types = self.types.local_resources
+  let type_bound = type_table.length()
+  let core_memory_types = self.core.memory_types
+  let core_func_types = self.core.func_types
+  let counts = self.counts
   match c {
     Lift(core_func_idx, opts, tyidx) =>
-      validate_canon_lift(
-        core_func_idx, opts, tyidx, type_table, type_bound, core_memory_types, core_func_types,
-      )
-    Lower(func_idx, opts) =>
-      validate_canon_lower(
-        func_idx, opts, type_table, core_memory_types, core_func_types, func_types,
-      )
+      self.validate_canon_lift(core_func_idx, opts, tyidx)
+    Lower(func_idx, opts) => self.validate_canon_lower(func_idx, opts)
     ResourceNew(tyidx) | ResourceRep(tyidx) => {
       if tyidx < 0 || tyidx >= type_bound || tyidx >= type_table.length() {
         raise SectionParseError(8, "type index out of bounds")

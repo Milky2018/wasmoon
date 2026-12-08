@@ -97,13 +97,20 @@ fn ExternSig::sort(self : ExternSig) -> @component.Sort {
 }
 
 ///|
+priv enum InstanceInterfaceRole {
+  Local
+  Import
+  Export
+}
+
+///|
 priv struct InstanceIndexEntry {
   size : Int32
   known : Bool
   exports : Map[String, ExternSig]
   type_indices : Array[Int32]?
   function_indices : Array[Int32]?
-  in_interface : Bool
+  interface_role : InstanceInterfaceRole
 }
 
 ///|
@@ -114,13 +121,13 @@ fn InstanceIndexEntry::unknown() -> InstanceIndexEntry {
     exports: Map([]),
     type_indices: None,
     function_indices: None,
-    in_interface: false,
+    interface_role: Local,
   }
 }
 
 ///|
 fn InstanceIndexEntry::empty(
-  in_interface~ : Bool = false,
+  interface_role~ : InstanceInterfaceRole = Local,
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   {
@@ -129,7 +136,7 @@ fn InstanceIndexEntry::empty(
     exports: Map([]),
     type_indices: None,
     function_indices: None,
-    in_interface,
+    interface_role,
   }
 }
 
@@ -192,7 +199,7 @@ priv struct ScopeValues {
 priv struct ScopeItems {
   components : Array[ComponentIndexEntry]
   instances : Array[InstanceIndexEntry]
-  func_types : Array[@component.FuncType?]
+  func_slots : Array[ResolvedTypeSlot?]
   func_sig_shapes : Array[FuncSigShape?]
   mut imported_funcs : Int32
 }
@@ -284,7 +291,7 @@ fn ComponentScope::with_outers(
     items: {
       components: [],
       instances: [],
-      func_types: [],
+      func_slots: [],
       func_sig_shapes: [],
       imported_funcs: 0,
     },
@@ -353,6 +360,18 @@ fn ComponentScope::defining_types_and_rids(
   match self.types.slot_arena.scope_slots(slot.defining_scope_id) {
     Some(slots) => (slots.map(s => s.td), slots.map(s => s.resource_id))
     None => (self.types.table, self.types.resource_ids)
+  }
+}
+
+///|
+fn ComponentScope::defining_types_for_slot(
+  self : ComponentScope,
+  slot : ResolvedTypeSlot?,
+) -> Array[@component.TypeDef?] {
+  match slot {
+    Some(s) if s.defining_scope_id != self.types.slot_scope_id =>
+      self.defining_types_and_rids(s).0
+    _ => self.types.table
   }
 }
 
@@ -570,10 +589,12 @@ fn ComponentScope::func_sig_at(
   if self.items.func_sig_shapes.get(idx).bind(v => v) is Some(sig) {
     return Some(sig)
   }
-  self.items.func_types
+  self.items.func_slots
   .get(idx)
   .bind(v => v)
-  .map(ft => self.func_sig(ft, use_known=true))
+  .bind(slot => {
+    SlotSigResolver::new(self.types.slot_arena).resolve_func_slot(slot)
+  })
 }
 
 ///|
@@ -596,7 +617,7 @@ fn ComponentScope::find_type_idx_by_sig(
 fn ComponentScope::extract_instance_type_at(
   self : ComponentScope,
   tyidx : Int32,
-  in_interface~ : Bool = true,
+  interface_role~ : InstanceInterfaceRole = Export,
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   match self.types.table.get(tyidx).bind(v => v) {
@@ -608,7 +629,7 @@ fn ComponentScope::extract_instance_type_at(
         () => self.alloc_resource_id(),
         () => self.alloc_value_eq_id(),
         Map([]),
-        in_interface~,
+        interface_role~,
         size~,
       )
       match self.get_local_slot(tyidx) {
@@ -620,7 +641,7 @@ fn ComponentScope::extract_instance_type_at(
         _ => entry
       }
     }
-    Some(InstanceTypeEmpty) => InstanceIndexEntry::empty(in_interface~, size~)
+    Some(InstanceTypeEmpty) => InstanceIndexEntry::empty(interface_role~, size~)
     _ => InstanceIndexEntry::unknown()
   }
 }

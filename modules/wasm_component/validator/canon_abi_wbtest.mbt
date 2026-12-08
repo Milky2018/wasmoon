@@ -104,16 +104,13 @@ test "memory64 canonical realloc requires an i64 address signature" {
     params: [I32, I32, I32, I32],
     results: [I32],
   }
+  let scope = ComponentScope::root(ComponentValidationConfig::default())
+  let func_tyidx = scope.push_type_slot(Some(FuncType(func_type)))
+  scope.core.memory_types.push(Some(memory64))
+  scope.core.func_types.push(Some(invalid_realloc))
+  scope.items.func_slots.push(scope.get_local_slot(func_tyidx))
   let result = try {
-    validate_canon(
-      Lower(0, [Memory(0), Realloc(0)]),
-      [],
-      [],
-      0,
-      [Some(memory64)],
-      [Some(invalid_realloc)],
-      [Some(func_type)],
-    )
+    scope.validate_canon(Lower(0, [Memory(0), Realloc(0)]))
     "accepted"
   } catch {
     error => error.to_string()
@@ -134,8 +131,9 @@ test "task return validates descriptor memory and result type" {
     TaskReturn(Some(TypeIdx(0)), []),
   ]
   for canon in cases {
+    let scope = ComponentScope::root(ComponentValidationConfig::default())
     let error = try {
-      validate_canon(canon, [], [], 0, [], [], [])
+      scope.validate_canon(canon)
       "accepted"
     } catch {
       error => error.to_string()

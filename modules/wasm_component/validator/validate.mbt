@@ -204,22 +204,13 @@ fn ComponentScope::validate_canons(
   canons : Array[@component.Canon],
 ) -> Unit raise ComponentValidationError {
   for c in canons {
-    validate_canon(
-      c,
-      self.types.table,
-      self.types.local_resources,
-      self.types.table.length(),
-      self.core.memory_types,
-      self.core.func_types,
-      self.items.func_types,
-      counts=self.counts,
-    )
+    self.validate_canon(c)
     count_canon(c, self.counts)
     match c {
       Lift(_, _, tyidx) =>
         match self.types.table[tyidx] {
           Some(FuncType(ft)) => {
-            self.items.func_types.push(Some(ft))
+            self.items.func_slots.push(self.get_local_slot(tyidx))
             self.items.func_sig_shapes.push(
               Some(
                 self
@@ -229,7 +220,7 @@ fn ComponentScope::validate_canons(
             )
           }
           _ => {
-            self.items.func_types.push(None)
+            self.items.func_slots.push(None)
             self.items.func_sig_shapes.push(None)
           }
         }

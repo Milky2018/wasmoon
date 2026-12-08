@@ -52,14 +52,14 @@ fn ComponentScope::validate_imported_func(
           raise SectionParseError(10, "func not valid to be used as import")
         }
       }
-      self.items.func_types.push(Some(ft))
+      self.items.func_slots.push(self.get_local_slot(tyidx))
       self.items.func_sig_shapes.push(Some(sig))
       if name_opt is Some(name) {
         self.iface.imports.set(name, Func(Some(sig)))
       }
     }
     _ => {
-      self.items.func_types.push(None)
+      self.items.func_slots.push(None)
       self.items.func_sig_shapes.push(None)
       if name_opt is Some(name) {
         self.iface.imports.set(name, Func(None))
@@ -83,7 +83,7 @@ fn ComponentScope::validate_imported_instance(
     ) {
     raise SectionParseError(10, "instance not valid to be used as import")
   }
-  let entry = self.extract_instance_type_at(tyidx, in_interface=true)
+  let entry = self.extract_instance_type_at(tyidx, interface_role=Import)
   if name_opt is Some(name) {
     self.iface.imports.set(name, Instance(entry))
   }

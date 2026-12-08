@@ -316,7 +316,7 @@ fn DeclSigExtractor::eval_externdesc(
           }
         }
         Some(slot) if slot.td is Some(InstanceTypeEmpty) =>
-          InstanceIndexEntry::empty(in_interface=true)
+          InstanceIndexEntry::empty(interface_role=Export)
         _ => InstanceIndexEntry::unknown()
       }
       self.local_instances.push(inst_entry)
@@ -374,7 +374,7 @@ fn extract_instancetype_entry(
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
   visiting_slots : Map[(Int32, Int32), Bool],
-  in_interface~ : Bool = true,
+  interface_role~ : InstanceInterfaceRole = Export,
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   let ext = DeclSigExtractor::new(
@@ -402,7 +402,7 @@ fn extract_instancetype_entry(
     exports,
     type_indices: None,
     function_indices: None,
-    in_interface,
+    interface_role,
   }
 }
 

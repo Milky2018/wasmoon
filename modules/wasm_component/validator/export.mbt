@@ -2,15 +2,14 @@
 /// Component export section (Section 11) validation on `ComponentScope`.
 
 ///|
-fn ComponentScope::exported_func_type(
+fn ComponentScope::exported_func_slot(
   self : ComponentScope,
   e : @component.Export,
-) -> @component.FuncType? {
-  if e.desc is Some(FuncType(tyidx)) &&
-    self.types.table.get(tyidx).bind(v => v) is Some(FuncType(ft)) {
-    return Some(ft)
+) -> ResolvedTypeSlot? {
+  if e.desc is Some(FuncType(tyidx)) {
+    return self.get_local_slot(tyidx)
   }
-  self.items.func_types.get(e.sortidx.idx).bind(v => v)
+  self.items.func_slots.get(e.sortidx.idx).bind(v => v)
 }
 
 ///|
@@ -138,14 +137,26 @@ fn ComponentScope::validate_exported_instance_interface(
 
   if entry.function_indices is Some(f_idxs) {
     for f in f_idxs {
-      if self.items.func_types.get(f).bind(v => v) is Some(ft) &&
-        !functype_valid_in_interface(
-          ft,
-          self.types.table,
-          self.types.resource_ids,
-          inst_named,
-        ) {
-        raise SectionParseError(11, "instance not valid to be used as export")
+      match self.items.func_slots.get(f).bind(v => v) {
+        Some(slot) if slot.defining_scope_id == self.types.slot_scope_id &&
+          slot.td is Some(FuncType(ft)) =>
+          if !functype_valid_in_interface(
+              ft,
+              self.types.table,
+              self.types.resource_ids,
+              inst_named,
+            ) {
+            raise SectionParseError(
+              11, "instance not valid to be used as export",
+            )
+          }
+        _ =>
+          if self.func_sig_at(f) is Some(sig) &&
+            !funcsig_valid_in_interface(sig, named_sigs) {
+            raise SectionParseError(
+              11, "instance not valid to be used as export",
+            )
+          }
       }
     }
     return
@@ -185,38 +196,12 @@ fn ComponentScope::validate_exported_func_interface(
   e : @component.Export,
   name_opt : String?,
 ) -> Unit raise ComponentValidationError {
-  guard e.sortidx.idx >= 0 && e.sortidx.idx < self.items.func_types.length() else {
+  guard e.sortidx.idx >= 0 && e.sortidx.idx < self.items.func_slots.length() else {
     return
   }
-  guard self.exported_func_type(e) is Some(ft) else { return }
-  let foreign_sig = match e.desc {
-    Some(FuncType(tyidx)) =>
-      match self.get_local_slot(tyidx) {
-        Some(slot) if slot.defining_scope_id != self.types.slot_scope_id =>
-          self.exported_func_sig(e)
-        _ => None
-      }
-    _ => None
-  }
-  match foreign_sig {
-    Some(sig) => {
-      if name_opt is Some(name) {
-        validate_bracketed_func_sig(
-          11,
-          name,
-          sig,
-          self,
-          self.iface.export_resources,
-        )
-      }
-      if !funcsig_valid_in_interface(
-          sig,
-          self.named_type_sigs(self.iface.named_types),
-        ) {
-        raise SectionParseError(11, "func not valid to be used as export")
-      }
-    }
-    None => {
+  match self.exported_func_slot(e) {
+    Some(slot) if slot.defining_scope_id == self.types.slot_scope_id &&
+      slot.td is Some(FuncType(ft)) => {
       if name_opt is Some(name) {
         validate_bracketed_func_name(
           11,
@@ -232,6 +217,24 @@ fn ComponentScope::validate_exported_func_interface(
           self.types.table,
           self.types.resource_ids,
           self.iface.named_types,
+        ) {
+        raise SectionParseError(11, "func not valid to be used as export")
+      }
+    }
+    _ => {
+      guard self.exported_func_sig(e) is Some(sig) else { return }
+      if name_opt is Some(name) {
+        validate_bracketed_func_sig(
+          11,
+          name,
+          sig,
+          self,
+          self.iface.export_resources,
+        )
+      }
+      if !funcsig_valid_in_interface(
+          sig,
+          self.named_type_sigs(self.iface.named_types),
         ) {
         raise SectionParseError(11, "func not valid to be used as export")
       }
@@ -291,7 +294,7 @@ fn ComponentScope::validate_export_ascription(
       let actual_size = actual_entry_opt.map(entry => entry.size).unwrap_or(1)
       let expected_entry = self.extract_instance_type_at(
         tyidx,
-        in_interface=true,
+        interface_role=Export,
         size=actual_size,
       )
       check_instance_export_sorts(
@@ -450,7 +453,8 @@ fn ComponentScope::build_export_extern_sig(
         let base = self.items.instances
           .get(idx)
           .unwrap_or_else(InstanceIndexEntry::unknown)
-        { ..base, in_interface: true, }
+        let role = if base.interface_role is Import { Import } else { Export }
+        { ..base, interface_role: role, }
       })
       Instance(inst)
     }
@@ -498,7 +502,7 @@ fn ComponentScope::record_export_alias(
     let idx = e.sortidx.idx
     match e.sortidx.sort {
       Func => {
-        self.items.func_types.push(self.exported_func_type(e))
+        self.items.func_slots.push(self.exported_func_slot(e))
         self.items.func_sig_shapes.push(self.exported_func_sig(e))
       }
       Value => {
@@ -522,7 +526,8 @@ fn ComponentScope::record_export_alias(
           .get(idx)
           .unwrap_or_else(InstanceIndexEntry::unknown)
         })
-        self.items.instances.push({ ..source, in_interface: true, })
+        let role = if source.interface_role is Import { Import } else { Export }
+        self.items.instances.push({ ..source, interface_role: role, })
       }
       Component =>
         self.items.components.push(
