@@ -194,7 +194,12 @@ fn is_loop_invariant(
           Some(effects) => effects.read
           None => None
         }
-      Memory(Load(_) | LoadNarrow(_, _, _)) =>
+      Memory(
+        Load(_)
+        | LoadNarrow(_, _, _)
+        | LoadAt(_, _)
+        | LoadNarrowAt(_, _, _, _),
+      ) =>
         inst.args.get(0).map(base => memory.pointers[base.id].unwrap_or(Other))
       _ => None
     }

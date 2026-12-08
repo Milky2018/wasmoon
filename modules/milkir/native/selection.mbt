@@ -245,30 +245,23 @@ fn select_pointer_index(
 fn select_memory_address(
   facts : SelectionFacts,
   base : @milkir.Value,
-  offset : @milkir.Value,
+  offset : @milkir.ScalarMemoryOffset,
   width : @native_types.AccessWidth,
 ) -> MemoryAddressMatch? {
-  guard facts.constants[offset.id] is Some(static_offset) else {
-    guard pointer_source(facts, base) is Some(pointer) &&
-      select_pointer_index(facts, offset, width)
-      is Some((index, shift, consumed)) else {
-      return None
+  let (operand, static_offset) = match offset {
+    Immediate(bytes) => (None, bytes.reinterpret_as_uint64())
+    Operand(value) => {
+      guard facts.constants[value.id] is Some(bytes) else {
+        return select_dynamic_memory_address(facts, base, value, width)
+      }
+      (Some(value), bytes)
     }
-    if base != pointer {
-      consumed.push(base)
-    }
-    guard consumed.all(value => {
-      memory_address_value_is_free(value, facts) || facts.uses[value.id] == 1
-    }) else {
-      return None
-    }
-    return Some({
-      selection: { base: pointer, index: Some(index), shift, offset: 0UL, },
-      consumed,
-    })
   }
   let selected = if pointer_source(facts, base) is Some(pointer) {
-    let consumed = [offset]
+    let consumed = match operand {
+      Some(v) => [v]
+      None => []
+    }
     if pointer != base {
       consumed.push(base)
     }
@@ -280,13 +273,13 @@ fn select_memory_address(
     )
   } else {
     guard scalar_definition(facts.definitions, base) is Some(add) else {
-      return direct_i64_memory_address(base, offset, static_offset)
+      return direct_i64_memory_address(base, operand, static_offset)
     }
     guard add.opcode is Scalar(IntBinary(Add)) else {
-      return direct_i64_memory_address(base, offset, static_offset)
+      return direct_i64_memory_address(base, operand, static_offset)
     }
     guard binary_operands(add) is Some((left, right)) else {
-      return direct_i64_memory_address(base, offset, static_offset)
+      return direct_i64_memory_address(base, operand, static_offset)
     }
     let parts = match pointer_source(facts, left) {
       Some(pointer) =>
@@ -303,10 +296,13 @@ fn select_memory_address(
         }
     }
     guard parts is Some((pointer, pointer_bits, selected)) else {
-      return direct_i64_memory_address(base, offset, static_offset)
+      return direct_i64_memory_address(base, operand, static_offset)
     }
     let (index, shift, dynamic_offset, consumed_index) = selected
-    let consumed = [base, offset]
+    let consumed = [base]
+    if operand is Some(offset) {
+      consumed.push(offset)
+    }
     if pointer_bits != pointer {
       consumed.push(pointer_bits)
     }
@@ -327,10 +323,35 @@ fn select_memory_address(
   if consumed.any(value => {
       !memory_address_value_is_free(value, facts) && facts.uses[value.id] != 1
     }) {
-    direct_i64_memory_address(base, offset, static_offset)
+    direct_i64_memory_address(base, operand, static_offset)
   } else {
     Some({ selection, consumed, })
   }
+}
+
+///|
+fn select_dynamic_memory_address(
+  facts : SelectionFacts,
+  base : @milkir.Value,
+  offset : @milkir.Value,
+  width : @native_types.AccessWidth,
+) -> MemoryAddressMatch? {
+  guard pointer_source(facts, base) is Some(pointer) &&
+    select_pointer_index(facts, offset, width) is Some((index, shift, consumed)) else {
+    return None
+  }
+  if base != pointer {
+    consumed.push(base)
+  }
+  guard consumed.all(value => {
+    memory_address_value_is_free(value, facts) || facts.uses[value.id] == 1
+  }) else {
+    return None
+  }
+  Some({
+    selection: { base: pointer, index: Some(index), shift, offset: 0UL, },
+    consumed,
+  })
 }
 
 ///|
@@ -363,13 +384,16 @@ fn memory_address_value_is_free(
 ///|
 fn direct_i64_memory_address(
   base : @milkir.Value,
-  offset : @milkir.Value,
+  operand : @milkir.Value?,
   static_offset : UInt64,
 ) -> MemoryAddressMatch? {
   if base.ty == I64 {
     Some({
       selection: { base, index: None, shift: 0, offset: static_offset, },
-      consumed: [offset],
+      consumed: match operand {
+        Some(v) => [v]
+        None => []
+      },
     })
   } else {
     None
@@ -377,34 +401,18 @@ fn direct_i64_memory_address(
 }
 
 ///|
-fn memory_access(
+fn memory_access_width(
   instruction : @milkir.Inst,
-) -> (@milkir.Value, @milkir.Value, @native_types.AccessWidth)? {
+) -> @native_types.AccessWidth? {
   match instruction.opcode {
-    Memory(Load(result_type)) =>
-      Some(
-        (
-          instruction.args[0],
-          instruction.args[1],
-          access_width_for_type(lower_type(result_type)),
-        ),
-      )
-    Memory(Store(value_type)) =>
-      Some(
-        (
-          instruction.args[0],
-          instruction.args[2],
-          access_width_for_type(lower_type(value_type)),
-        ),
-      )
-    Memory(LoadNarrow(_, bits, _)) =>
-      lower_width(bits).map(width => {
-        (instruction.args[0], instruction.args[1], width)
-      })
-    Memory(StoreNarrow(bits)) =>
-      lower_width(bits).map(width => {
-        (instruction.args[0], instruction.args[2], width)
-      })
+    Memory(Load(ty) | Store(ty) | LoadAt(ty, _) | StoreAt(ty, _)) =>
+      Some(access_width_for_type(lower_type(ty)))
+    Memory(
+      LoadNarrow(_, bits, _)
+      | StoreNarrow(bits)
+      | LoadNarrowAt(_, bits, _, _)
+      | StoreNarrowAt(bits, _),
+    ) => lower_width(bits)
     _ => None
   }
 }
@@ -700,7 +708,7 @@ fn memory_consumer_id(value : @milkir.Value, facts : SelectionFacts) -> Int32 {
   let direct_consumer = facts.consumers[value.id]
   let consumer_id = if facts.uses[value.id] == 1 && direct_consumer >= 0 {
     let instruction = facts.instructions[direct_consumer].unwrap()
-    if memory_access(instruction) is Some(_) {
+    if memory_access_width(instruction) is Some(_) {
       instruction.id
     } else if instruction.results is [result] {
       memory_consumer_id(result, facts)
@@ -742,7 +750,7 @@ fn selected_by_memory_address_use(
   consumer : @milkir.Inst,
   facts : SelectionFacts,
 ) -> Bool {
-  let consumer_id = if memory_access(consumer) is Some(_) {
+  let consumer_id = if memory_access_width(consumer) is Some(_) {
     consumer.id
   } else if consumer.results is [result] {
     memory_consumer_id(result, facts)
@@ -758,7 +766,8 @@ fn selected_by_memory_address_use(
   // Following a single-use chain to a store does not prove that the chain
   // contributes to its address.
   if consumer_id == consumer.id {
-    if consumer.opcode is Memory(Store(_) | StoreNarrow(_)) &&
+    if consumer.opcode
+      is Memory(Store(_) | StoreNarrow(_) | StoreAt(_, _) | StoreNarrowAt(_, _)) &&
       consumer.args[1] == value {
       return false
     }
@@ -797,9 +806,13 @@ fn memory_selection(
 ) -> MemoryAddressMatch? {
   if !facts.memory_selection_computed[instruction.id] {
     facts.memory_selection_computed[instruction.id] = true
-    if memory_access(instruction) is Some((base, offset, width)) {
+    if memory_access_width(instruction) is Some(width) &&
+      instruction.scalar_memory_offset() is Some(offset) {
       facts.memory_selections[instruction.id] = select_memory_address(
-        facts, base, offset, width,
+        facts,
+        instruction.args[0],
+        offset,
+        width,
       )
     }
   }

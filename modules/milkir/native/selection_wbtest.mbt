@@ -970,3 +970,24 @@ test "XOR consumes only its selected single-use constant rotation" {
     )
   }
 }
+
+///|
+test "signed and wide immediates survive native memory selection" {
+  let b = @milkir.FunctionBuilder("memory_displacements")
+  let base = b.add_param(Ptr)
+  let offset = b.add_param(I64)
+  b.add_result(I32)
+  let value = b.load_ptr_at(I32, base, -4L)
+  b.store_ptr_narrow_at(8, base, value, 0x100000000L)
+  b.return_([b.load_ptr(I32, base, offset)])
+  let trace = trace_lowering(b.finalize())
+  assert_true(
+    trace.operations.any(op => {
+      op is Load(spec) && spec.offset == (-4L).reinterpret_as_uint64()
+    }),
+  )
+  assert_true(
+    trace.operations.any(op => op is Store(spec) && spec.offset == 0x100000000UL),
+  )
+  assert_true(trace.operations.any(op => op is PointerOffset))
+}

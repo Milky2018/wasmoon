@@ -49,7 +49,12 @@ fn preserves_allocation_admission(opcode : @milkir.Opcode) -> Bool {
     return true
   }
   match opcode {
-    Memory(Load(_) | LoadNarrow(_, _, _)) => true
+    Memory(
+      Load(_)
+      | LoadNarrow(_, _, _)
+      | LoadAt(_, _)
+      | LoadNarrowAt(_, _, _, _),
+    ) => true
     _ => {
       let effect = @effects.analyze(opcode)
       effect.preserves_checked_references() && !effect.may_collect

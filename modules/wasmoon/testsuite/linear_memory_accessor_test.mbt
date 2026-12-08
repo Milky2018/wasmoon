@@ -22,3 +22,26 @@ test "repeated direct accessor calls observe intervening aliasing stores" {
     content="JIT: I32(11)\nInterpreter: I32(11)\nResult: MATCH",
   )
 }
+
+///|
+test "overlapping scalar displacements use the same dynamic address" {
+  let source =
+    #|(module (memory 1)
+    #|  (func (export "read") (param $p i32) (result i32 i32 i32 i32)
+    #|    (i32.store offset=4 (local.get $p) (i32.const 0))
+    #|    (i32.store offset=8 (local.get $p) (i32.const 42))
+    #|    (i32.store8 offset=5 (local.get $p) (i32.const 255))
+    #|    (i32.load offset=4 (local.get $p))
+    #|    (i32.load8_s offset=5 (local.get $p))
+    #|    (i32.load8_u offset=5 (local.get $p))
+    #|    (i32.load offset=8 (local.get $p))))
+  let result = @testsuite.compare_jit_interp(source, "read", [I32(1)])
+  inspect(
+    result.to_string(),
+    content=(
+      #|JIT: I32(65280), I32(-1), I32(255), I32(42)
+      #|Interpreter: I32(65280), I32(-1), I32(255), I32(42)
+      #|Result: MATCH
+    ),
+  )
+}

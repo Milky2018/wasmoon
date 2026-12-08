@@ -20,7 +20,8 @@ fn invalidates_borrows(
     annotate_semantic(extension, signature, validation_context=Some(context)) {
     return false
   }
-  if inst.opcode is Memory(Store(_) | StoreNarrow(_)) &&
+  if inst.opcode
+    is Memory(Store(_) | StoreNarrow(_) | StoreAt(_, _) | StoreNarrowAt(_, _)) &&
     inst.args.get(0) is Some(base) &&
     aliases.contains(base.id) {
     return false
@@ -207,8 +208,16 @@ fn gc_borrow_error(
             )
           }
           let permitted = match inst.opcode {
-            Memory(Load(_) | LoadNarrow(_, _, _) | Store(_) | StoreNarrow(_)) =>
-              index == 0 && valid_borrow_access(inst, shapes[origin])
+            Memory(
+              Load(_)
+              | LoadNarrow(_, _, _)
+              | LoadAt(_, _)
+              | LoadNarrowAt(_, _, _, _)
+              | Store(_)
+              | StoreNarrow(_)
+              | StoreAt(_, _)
+              | StoreNarrowAt(_, _),
+            ) => index == 0 && valid_borrow_access(inst, shapes[origin])
             Scalar(Copy | Convert(Bitcast) | IntCompare(_)) => true
             Ext(extension, _) =>
               match decode_projection(extension) {
@@ -262,15 +271,30 @@ fn valid_borrow_access(inst : @milkir.Inst, shape : Projection) -> Bool {
       (width, false, true)
     _ => return false
   }
+  if shape is FieldData(_, _, _, _, _) &&
+    inst.scalar_memory_offset() is Some(Immediate(bytes)) &&
+    bytes != 0L {
+    return false
+  }
   match inst.opcode {
-    Memory(Load(Ref | CallableRef | OpaqueRef)) => reference && width == 8
-    Memory(Store(Ref | CallableRef | OpaqueRef)) => false // A raw store must never bypass a reference barrier.
-    Memory(Load(I32 | F32)) => !reference && width == 4
-    Memory(Load(I64 | F64)) => !reference && width == 8
-    Memory(LoadNarrow(I32, bits, _)) => !reference && bits == width * 8
-    Memory(Store(I32 | F32)) => writable && !reference && width == 4
-    Memory(Store(I64 | F64)) => writable && !reference && width == 8
-    Memory(StoreNarrow(bits)) => writable && !reference && bits == width * 8
+    Memory(
+      Load(Ref | CallableRef | OpaqueRef)
+      | LoadAt(Ref | CallableRef | OpaqueRef, _),
+    ) => reference && width == 8
+    Memory(
+      Store(Ref | CallableRef | OpaqueRef)
+      | StoreAt(Ref | CallableRef | OpaqueRef, _),
+    ) => false // A raw store must never bypass a reference barrier.
+    Memory(Load(I32 | F32) | LoadAt(I32 | F32, _)) => !reference && width == 4
+    Memory(Load(I64 | F64) | LoadAt(I64 | F64, _)) => !reference && width == 8
+    Memory(LoadNarrow(I32, bits, _) | LoadNarrowAt(I32, bits, _, _)) =>
+      !reference && bits == width * 8
+    Memory(Store(I32 | F32) | StoreAt(I32 | F32, _)) =>
+      writable && !reference && width == 4
+    Memory(Store(I64 | F64) | StoreAt(I64 | F64, _)) =>
+      writable && !reference && width == 8
+    Memory(StoreNarrow(bits) | StoreNarrowAt(bits, _)) =>
+      writable && !reference && bits == width * 8
     _ => false
   }
 }

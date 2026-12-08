@@ -1181,6 +1181,54 @@ pub fn FunctionBuilder::store_ptr_narrow(
 }
 
 ///|
+/// Load at a fixed byte displacement from a raw pointer.
+pub fn FunctionBuilder::load_ptr_at(
+  self : FunctionBuilder,
+  ty : Type,
+  base : Value,
+  displacement : Int64,
+) -> Value {
+  self.emit_inst(ty, Memory(LoadAt(ty, displacement)), [base])
+}
+
+///|
+/// Store at a fixed byte displacement from a raw pointer.
+pub fn FunctionBuilder::store_ptr_at(
+  self : FunctionBuilder,
+  ty : Type,
+  base : Value,
+  value : Value,
+  displacement : Int64,
+) -> Unit {
+  self.emit_void_inst(Memory(StoreAt(ty, displacement)), [base, value])
+}
+
+///|
+pub fn FunctionBuilder::load_ptr_narrow_at(
+  self : FunctionBuilder,
+  ty : Type,
+  bits : Int32,
+  signed : Bool,
+  base : Value,
+  displacement : Int64,
+) -> Value {
+  self.emit_inst(ty, Memory(LoadNarrowAt(ty, bits, signed, displacement)), [
+    base,
+  ])
+}
+
+///|
+pub fn FunctionBuilder::store_ptr_narrow_at(
+  self : FunctionBuilder,
+  bits : Int32,
+  base : Value,
+  value : Value,
+  displacement : Int64,
+) -> Unit {
+  self.emit_void_inst(Memory(StoreNarrowAt(bits, displacement)), [base, value])
+}
+
+///|
 /// Call a function pointer with ordinary arguments.
 pub fn FunctionBuilder::call_pointer(
   self : FunctionBuilder,

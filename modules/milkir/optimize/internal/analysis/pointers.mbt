@@ -265,7 +265,14 @@ pub fn region_write(
       None => NoWrite
     }
   }
-  if inst.opcode is Memory(Store(_) | StoreNarrow(_) | Vector(StoreLane(_, _))) &&
+  if inst.opcode
+    is Memory(
+      Store(_)
+      | StoreNarrow(_)
+      | StoreAt(_, _)
+      | StoreNarrowAt(_, _)
+      | Vector(StoreLane(_, _)),
+    ) &&
     inst.args.get(0) is Some(base) {
     return match pointers.get(base.id) {
       Some(Some(Other)) | Some(None) | None => AllRegions
@@ -325,17 +332,24 @@ fn is_nontrapping_load(
   constants : Array[Int64?],
 ) -> Bool {
   let width = match inst.opcode {
-    Memory(Load(I32 | F32)) => 4
-    Memory(Load(I64 | F64 | Ptr | Ref | CallableRef | OpaqueRef)) => 8
-    Memory(Load(V128)) => 16
-    Memory(LoadNarrow(_, bits, _)) => bits / 8
+    Memory(Load(I32 | F32) | LoadAt(I32 | F32, _)) => 4
+    Memory(
+      Load(I64 | F64 | Ptr | Ref | CallableRef | OpaqueRef)
+      | LoadAt(I64 | F64 | Ptr | Ref | CallableRef | OpaqueRef, _),
+    ) => 8
+    Memory(Load(V128) | LoadAt(V128, _)) => 16
+    Memory(LoadNarrow(_, bits, _) | LoadNarrowAt(_, bits, _, _)) => bits / 8
     _ => return false
   }
-  guard inst.args is [base, offset] && bytes[base.id] >= width else {
-    return false
-  }
+  let base = inst.args[0]
+  guard bytes[base.id] >= width else { return false }
   // Dynamic/negative offsets do not inherit a bounded view's admission.
-  match constants[offset.id] {
+  let offset = match inst.scalar_memory_offset() {
+    Some(Immediate(d)) => Some(d)
+    Some(Operand(v)) => constants[v.id]
+    None => None
+  }
+  match offset {
     Some(offset) =>
       offset >= 0L && offset <= (bytes[base.id] - width).to_int64()
     None => false
