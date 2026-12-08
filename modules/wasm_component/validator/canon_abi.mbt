@@ -196,6 +196,142 @@ fn CheckedCanonOptions::validate_realloc(
 }
 
 ///|
+fn validate_canon_lift(
+  core_func_idx : Int32,
+  opts : Array[@component.CanonOpt],
+  tyidx : Int32,
+  type_table : Array[@component.TypeDef?],
+  type_bound : Int32,
+  core_memory_types : Array[@types.MemoryType?],
+  core_func_types : Array[@types.FuncType?],
+) -> Unit raise ComponentValidationError {
+  let options = check_canon_options(opts)
+  if options.callback is Some(_) && !options.is_async {
+    raise CanonOptionNotAllowed("callback")
+  }
+  options.validate_indices(core_memory_types.length(), core_func_types.length())
+  if core_func_idx < 0 || core_func_idx >= core_func_types.length() {
+    raise InvalidCoreFuncIndex(core_func_idx)
+  }
+  check_typeidx(tyidx, type_bound)
+  match type_table[tyidx] {
+    Some(FuncType(ft)) => {
+      if options.is_async && !ft.is_async {
+        raise CanonAsyncTypeMismatch(tyidx)
+      }
+      options.validate_realloc(core_memory_types, core_func_types)
+      if options.post_return is Some(idx) &&
+        (core_func_types[core_func_idx], core_func_types[idx])
+        is (Some(lifted_ft), Some(post_ft)) {
+        let expected : @types.FuncType = {
+          params: lifted_ft.results,
+          results: [],
+        }
+        if post_ft != expected {
+          raise CanonCoreFuncTypeMismatch(
+            "canonical option `post-return` uses a core function with an incorrect signature",
+          )
+        }
+      }
+      let needs_memory = if options.is_async {
+        functype_async_lift_needs_memory(ft, type_table)
+      } else {
+        functype_needs_memory(ft, type_table)
+      }
+      if needs_memory && options.memory is None {
+        raise MissingCanonOption("memory")
+      }
+      if functype_needs_realloc_for_lift(ft, type_table) &&
+        options.realloc is None {
+        raise MissingCanonOption("realloc")
+      }
+      if !options.is_async &&
+        (
+          core_func_types[core_func_idx],
+          @component.canonical_lift_core_func_type(
+            ft,
+            type_table,
+            core_memory_address_type(options.memory, core_memory_types),
+          ),
+        )
+        is (Some(core_ft), Some(expected_core_ft)) &&
+        core_ft != expected_core_ft {
+        raise CanonCoreFuncTypeMismatch("canon lift core signature mismatch")
+      }
+    }
+    None => ()
+    _ => raise CanonExpectedFuncType(tyidx)
+  }
+}
+
+///|
+fn validate_canon_lower(
+  func_idx : Int32,
+  opts : Array[@component.CanonOpt],
+  type_table : Array[@component.TypeDef?],
+  core_memory_types : Array[@types.MemoryType?],
+  core_func_types : Array[@types.FuncType?],
+  func_types : Array[@component.FuncType?],
+) -> Unit raise ComponentValidationError {
+  let options = check_canon_options(opts)
+  if options.post_return is Some(_) {
+    raise CanonOptionNotAllowed("post-return")
+  }
+  if options.callback is Some(_) {
+    raise CanonOptionNotAllowed("callback")
+  }
+  options.validate_indices(core_memory_types.length(), core_func_types.length())
+  if func_idx < 0 || func_idx >= func_types.length() {
+    raise InvalidFuncIndex(func_idx)
+  }
+  if func_types[func_idx] is Some(ft) {
+    if options.is_async && !ft.is_async {
+      raise CanonAsyncTypeMismatch(func_idx)
+    }
+    options.validate_realloc(core_memory_types, core_func_types)
+    if functype_needs_memory(ft, type_table) && options.memory is None {
+      raise MissingCanonOption("memory")
+    }
+    if functype_needs_realloc_for_lower(ft, type_table) &&
+      options.realloc is None {
+      raise MissingCanonOption("realloc")
+    }
+  }
+}
+
+///|
+fn validate_canon_task_return(
+  result : @component.ValType?,
+  opts : Array[@component.CanonOpt],
+  type_table : Array[@component.TypeDef?],
+  core_memory_types : Array[@types.MemoryType?],
+) -> Unit raise ComponentValidationError {
+  let options = check_canon_options(opts)
+  if result is Some(ty) {
+    validate_valtype(ty, type_table)
+  }
+  if options.memory is Some(memory) {
+    if memory < 0 || memory >= core_memory_types.length() {
+      raise InvalidCoreMemoryIndex(memory)
+    }
+  } else if functype_async_lift_needs_memory(
+      { is_async: true, params: [], result, },
+      type_table,
+    ) {
+    raise MissingCanonOption("memory")
+  }
+  for opt in opts {
+    match opt {
+      Async => raise CanonOptionNotAllowed("async")
+      Callback(_) => raise CanonOptionNotAllowed("callback")
+      PostReturn(_) => raise CanonOptionNotAllowed("post-return")
+      Realloc(_) => raise CanonOptionNotAllowed("realloc")
+      _ => ()
+    }
+  }
+}
+
+///|
 fn validate_canon(
   c : @component.Canon,
   type_table : Array[@component.TypeDef?],
@@ -207,169 +343,36 @@ fn validate_canon(
   counts~ : Counts = Counts(),
 ) -> Unit raise ComponentValidationError {
   match c {
-    Lift(core_func_idx, opts, tyidx) => {
-      let options = check_canon_options(opts)
-      if options.callback is Some(_) && !options.is_async {
-        raise CanonOptionNotAllowed("callback")
-      }
-      options.validate_indices(
-        core_memory_types.length(),
-        core_func_types.length(),
+    Lift(core_func_idx, opts, tyidx) =>
+      validate_canon_lift(
+        core_func_idx, opts, tyidx, type_table, type_bound, core_memory_types, core_func_types,
       )
-      if core_func_idx < 0 || core_func_idx >= core_func_types.length() {
-        raise InvalidCoreFuncIndex(core_func_idx)
-      }
-      check_typeidx(tyidx, type_bound)
-      let td = type_table[tyidx]
-      match td {
-        Some(FuncType(ft)) => {
-          if options.is_async && !ft.is_async {
-            raise CanonAsyncTypeMismatch(tyidx)
-          }
-          options.validate_realloc(core_memory_types, core_func_types)
-          match options.post_return {
-            Some(idx) =>
-              match (core_func_types[core_func_idx], core_func_types[idx]) {
-                (Some(lifted_ft), Some(post_ft)) => {
-                  let expected : @types.FuncType = {
-                    params: lifted_ft.results,
-                    results: [],
-                  }
-                  if post_ft != expected {
-                    raise CanonCoreFuncTypeMismatch(
-                      "canonical option `post-return` uses a core function with an incorrect signature",
-                    )
-                  }
-                }
-                _ => ()
-              }
-            None => ()
-          }
-          let needs_memory = if options.is_async {
-            functype_async_lift_needs_memory(ft, type_table)
-          } else {
-            functype_needs_memory(ft, type_table)
-          }
-          if needs_memory && options.memory is None {
-            raise MissingCanonOption("memory")
-          }
-          if functype_needs_realloc_for_lift(ft, type_table) &&
-            options.realloc is None {
-            raise MissingCanonOption("realloc")
-          }
-          // Async-lifted functions use a callback/event-code ABI and do not
-          // match the direct lowering signature.
-          if !options.is_async {
-            match
-              (
-                core_func_types[core_func_idx],
-                @component.canonical_lift_core_func_type(
-                  ft,
-                  type_table,
-                  core_memory_address_type(options.memory, core_memory_types),
-                ),
-              ) {
-              (Some(core_ft), Some(expected_core_ft)) =>
-                if core_ft != expected_core_ft {
-                  raise CanonCoreFuncTypeMismatch(
-                    "canon lift core signature mismatch",
-                  )
-                }
-              _ => ()
-            }
-          }
-        }
-        None => ()
-        _ => raise CanonExpectedFuncType(tyidx)
-      }
-    }
-    Lower(func_idx, opts) => {
-      let options = check_canon_options(opts)
-      if options.post_return is Some(_) {
-        raise CanonOptionNotAllowed("post-return")
-      }
-      if options.callback is Some(_) {
-        raise CanonOptionNotAllowed("callback")
-      }
-      options.validate_indices(
-        core_memory_types.length(),
-        core_func_types.length(),
+    Lower(func_idx, opts) =>
+      validate_canon_lower(
+        func_idx, opts, type_table, core_memory_types, core_func_types, func_types,
       )
-      if func_idx < 0 || func_idx >= func_types.length() {
-        raise InvalidFuncIndex(func_idx)
-      }
-      match func_types[func_idx] {
-        Some(ft) => {
-          if options.is_async && !ft.is_async {
-            raise CanonAsyncTypeMismatch(func_idx)
-          }
-          options.validate_realloc(core_memory_types, core_func_types)
-          if functype_needs_memory(ft, type_table) && options.memory is None {
-            raise MissingCanonOption("memory")
-          }
-          if functype_needs_realloc_for_lower(ft, type_table) &&
-            options.realloc is None {
-            raise MissingCanonOption("realloc")
-          }
-        }
-        None => ()
-      }
-    }
     ResourceNew(tyidx) | ResourceRep(tyidx) => {
-      if tyidx < 0 || tyidx >= type_bound {
+      if tyidx < 0 || tyidx >= type_bound || tyidx >= type_table.length() {
         raise SectionParseError(8, "type index out of bounds")
       }
-      // These operations require a resource defined in this concrete component.
-      if tyidx < 0 || tyidx >= type_table.length() {
-        raise SectionParseError(8, "type index out of bounds")
-      }
-      if tyidx < 0 ||
-        tyidx >= local_resource_types.length() ||
-        !local_resource_types[tyidx] {
+      if tyidx >= local_resource_types.length() || !local_resource_types[tyidx] {
         raise SectionParseError(8, "not a local resource")
       }
-      match type_table[tyidx] {
-        Some(ResourceType(_, _, _, _)) => ()
-        _ => raise SectionParseError(8, "not a resource type")
+      if !(type_table[tyidx] is Some(ResourceType(_, _, _, _))) {
+        raise SectionParseError(8, "not a resource type")
       }
     }
     ResourceDrop(tyidx) => {
       if tyidx < 0 || tyidx >= type_bound || tyidx >= type_table.length() {
         raise SectionParseError(8, "type index out of bounds")
       }
-      // `resource.drop` is allowed for both local resource types and imported
-      // `(sub resource)` types (which we currently model as None).
       match type_table[tyidx] {
-        Some(ResourceType(_, _, _, _)) => ()
-        None => ()
+        Some(ResourceType(_, _, _, _)) | None => ()
         Some(_) => raise SectionParseError(8, "not a resource type")
       }
     }
-    TaskReturn(result, opts) => {
-      let options = check_canon_options(opts)
-      if result is Some(ty) {
-        validate_valtype(ty, type_table)
-      }
-      if options.memory is Some(memory) {
-        if memory < 0 || memory >= core_memory_types.length() {
-          raise InvalidCoreMemoryIndex(memory)
-        }
-      } else if functype_async_lift_needs_memory(
-          { is_async: true, params: [], result, },
-          type_table,
-        ) {
-        raise MissingCanonOption("memory")
-      }
-      for opt in opts {
-        match opt {
-          Async => raise CanonOptionNotAllowed("async")
-          Callback(_) => raise CanonOptionNotAllowed("callback")
-          PostReturn(_) => raise CanonOptionNotAllowed("post-return")
-          Realloc(_) => raise CanonOptionNotAllowed("realloc")
-          _ => ()
-        }
-      }
-    }
+    TaskReturn(result, opts) =>
+      validate_canon_task_return(result, opts, type_table, core_memory_types)
     WaitableSetWait(_, mem) | WaitableSetPoll(_, mem) =>
       if mem < 0 || mem >= counts.core_memory {
         raise InvalidCoreMemoryIndex(mem)

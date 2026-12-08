@@ -347,6 +347,67 @@ fn parse_trailing_core_func_target(
 }
 
 ///|
+fn parse_canon_waitable_set_op(
+  op_name : String,
+  canon_items : Array[SExpr],
+  decl_end : Int32,
+  state : ComponentBuildState,
+) -> @model.Canon raise ComponentTextError {
+  let mut cancellable = false
+  let mut memory_idx_opt : Int32? = None
+  for i in 2..<decl_end {
+    let arg = canon_items[i]
+    if arg is Atom(_) {
+      cancellable = parse_canon_bool_flag(arg)
+      continue
+    }
+    let arg_items = if arg is List(items) {
+      items
+    } else {
+      raise Unsupported("unsupported waitable-set option")
+    }
+    if !arg_items.is_empty() && arg_items[0] is Atom("memory") {
+      memory_idx_opt = Some(parse_canon_memory_option(arg_items, state))
+      continue
+    }
+    raise Unsupported("unsupported waitable-set option")
+  }
+  guard memory_idx_opt is Some(memory_idx) else {
+    raise Unsupported("\{op_name} requires a memory option")
+  }
+  if op_name == "waitable-set.wait" {
+    WaitableSetWait(cancellable, memory_idx)
+  } else {
+    WaitableSetPoll(cancellable, memory_idx)
+  }
+}
+
+///|
+fn parse_canon_thread_flag_op(
+  op_name : String,
+  canon_items : Array[SExpr],
+  decl_end : Int32,
+) -> @model.Canon raise ComponentTextError {
+  let flag = if decl_end == 3 {
+    parse_canon_bool_flag(canon_items[2])
+  } else if decl_end == 2 {
+    false
+  } else {
+    raise Unsupported("\{op_name} accepts at most one flag")
+  }
+  match op_name {
+    "thread.yield" => ThreadYield(flag)
+    "thread.yield-to" | "thread.yield-then-resume" =>
+      ThreadYieldThenResume(flag)
+    "thread.switch-to" | "thread.suspend-then-resume" =>
+      ThreadSuspendThenResume(flag)
+    "thread.suspend-then-promote" => ThreadSuspendThenPromote(flag)
+    "thread.yield-then-promote" => ThreadYieldThenPromote(flag)
+    _ => ThreadSuspend(flag)
+  }
+}
+
+///|
 fn parse_canon_decl(
   canon_items : Array[SExpr],
   state : ComponentBuildState,
@@ -385,7 +446,7 @@ fn parse_canon_decl(
     }
     return (canon, target_name_opt)
   }
-  match op_name {
+  let canon : @model.Canon = match op_name {
     "resource.new"
     | "resource.drop"
     | "resource.rep"
@@ -399,7 +460,7 @@ fn parse_canon_decl(
         raise Unsupported("\{op_name} must be `(\{op_name} <type-ref>)`")
       }
       let idx = parse_component_type_ref(canon_items[2], state)
-      let canon : @model.Canon = match op_name {
+      match op_name {
         "resource.new" => ResourceNew(idx)
         "resource.drop" => ResourceDrop(idx)
         "resource.rep" => ResourceRep(idx)
@@ -410,7 +471,6 @@ fn parse_canon_decl(
         "future.drop-readable" => FutureDropReadable(idx)
         _ => FutureDropWritable(idx)
       }
-      return (canon, target_name_opt)
     }
     "subtask.cancel" => {
       let is_async = if decl_end == 3 {
@@ -420,7 +480,7 @@ fn parse_canon_decl(
       } else {
         raise Unsupported("subtask.cancel accepts at most one `async` flag")
       }
-      return (SubtaskCancel(is_async), target_name_opt)
+      SubtaskCancel(is_async)
     }
     "task.return" => {
       let mut index = 2
@@ -432,8 +492,10 @@ fn parse_canon_decl(
         result = parse_canon_result(canon_items[index], state)
         index += 1
       }
-      let opts = parse_canon_options(canon_items, index, decl_end, state)
-      return (TaskReturn(result, opts), target_name_opt)
+      TaskReturn(
+        result,
+        parse_canon_options(canon_items, index, decl_end, state),
+      )
     }
     "context.get" | "context.set" => {
       if decl_end != 4 {
@@ -443,25 +505,19 @@ fn parse_canon_decl(
       }
       let vt = parse_context_core_valtype(canon_items[2])
       let idx = parse_u32_literal(canon_items[3], "context index")
-      return (
-        if op_name == "context.get" {
-          ContextGet(vt, idx)
-        } else {
-          ContextSet(vt, idx)
-        },
-        target_name_opt,
-      )
+      if op_name == "context.get" {
+        ContextGet(vt, idx)
+      } else {
+        ContextSet(vt, idx)
+      }
     }
     "error-context.new" | "error-context.debug-message" => {
       let opts = parse_canon_options(canon_items, 2, decl_end, state)
-      return (
-        if op_name == "error-context.new" {
-          ErrorContextNew(opts)
-        } else {
-          ErrorContextDebugMessage(opts)
-        },
-        target_name_opt,
-      )
+      if op_name == "error-context.new" {
+        ErrorContextNew(opts)
+      } else {
+        ErrorContextDebugMessage(opts)
+      }
     }
     "thread.new-indirect" => {
       if decl_end != 4 {
@@ -479,7 +535,7 @@ fn parse_canon_decl(
         state,
         @model.CORE_SORT_TABLE,
       )
-      return (ThreadNewIndirect(ty, tbl), target_name_opt)
+      ThreadNewIndirect(ty, tbl)
     }
     "thread.yield"
     | "thread.yield-to"
@@ -488,71 +544,22 @@ fn parse_canon_decl(
     | "thread.suspend-then-resume"
     | "thread.suspend-then-promote"
     | "thread.yield-then-promote"
-    | "thread.suspend" => {
-      let flag = if decl_end == 3 {
-        parse_canon_bool_flag(canon_items[2])
-      } else if decl_end == 2 {
-        false
-      } else {
-        raise Unsupported("\{op_name} accepts at most one flag")
-      }
-      let canon : @model.Canon = match op_name {
-        "thread.yield" => ThreadYield(flag)
-        "thread.yield-to" | "thread.yield-then-resume" =>
-          ThreadYieldThenResume(flag)
-        "thread.switch-to" | "thread.suspend-then-resume" =>
-          ThreadSuspendThenResume(flag)
-        "thread.suspend-then-promote" => ThreadSuspendThenPromote(flag)
-        "thread.yield-then-promote" => ThreadYieldThenPromote(flag)
-        _ => ThreadSuspend(flag)
-      }
-      return (canon, target_name_opt)
-    }
-    "waitable-set.wait" | "waitable-set.poll" => {
-      let mut cancellable = false
-      let mut memory_idx_opt : Int32? = None
-      for i in 2..<decl_end {
-        let arg = canon_items[i]
-        if arg is Atom(_) {
-          cancellable = parse_canon_bool_flag(arg)
-          continue
-        }
-        let arg_items = if arg is List(items) {
-          items
-        } else {
-          raise Unsupported("unsupported waitable-set option")
-        }
-        if !arg_items.is_empty() && arg_items[0] is Atom("memory") {
-          memory_idx_opt = Some(parse_canon_memory_option(arg_items, state))
-          continue
-        }
-        raise Unsupported("unsupported waitable-set option")
-      }
-      guard memory_idx_opt is Some(memory_idx) else {
-        raise Unsupported("\{op_name} requires a memory option")
-      }
-      return (
-        if op_name == "waitable-set.wait" {
-          WaitableSetWait(cancellable, memory_idx)
-        } else {
-          WaitableSetPoll(cancellable, memory_idx)
-        },
-        target_name_opt,
-      )
-    }
+    | "thread.suspend" =>
+      parse_canon_thread_flag_op(op_name, canon_items, decl_end)
+    "waitable-set.wait" | "waitable-set.poll" =>
+      parse_canon_waitable_set_op(op_name, canon_items, decl_end, state)
     "stream.read" | "stream.write" | "future.read" | "future.write" => {
       if decl_end < 3 {
         raise Unsupported("\{op_name} requires a type reference")
       }
       let type_idx = parse_component_type_ref(canon_items[2], state)
       let opts = parse_canon_options(canon_items, 3, decl_end, state)
-      let canon : @model.Canon = match op_name {
+      match op_name {
         "stream.read" => StreamRead(type_idx, opts)
         "stream.write" => StreamWrite(type_idx, opts)
         "future.read" => FutureRead(type_idx, opts)
         _ => FutureWrite(type_idx, opts)
       }
-      return (canon, target_name_opt)
     }
     "stream.cancel-read"
     | "stream.cancel-write"
@@ -569,16 +576,16 @@ fn parse_canon_decl(
       } else {
         false
       }
-      let canon : @model.Canon = match op_name {
+      match op_name {
         "stream.cancel-read" => StreamCancelRead(type_idx, is_async)
         "stream.cancel-write" => StreamCancelWrite(type_idx, is_async)
         "future.cancel-read" => FutureCancelRead(type_idx, is_async)
         _ => FutureCancelWrite(type_idx, is_async)
       }
-      return (canon, target_name_opt)
     }
     _ => raise Unsupported("unsupported canonical declaration")
   }
+  (canon, target_name_opt)
 }
 
 ///|

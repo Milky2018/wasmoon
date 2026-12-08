@@ -131,72 +131,43 @@ fn parse_inline_alias_decl(
   state : ComponentBuildState,
   current_scope_name : String?,
   inline_scopes : InlineDescriptorScopes,
-  local_type_names : Array[NamedBinding],
-  local_core_type_names : Array[NamedBinding],
-  local_instance_names : Array[NamedBinding],
-  local_value_names : Array[NamedBinding],
-  local_type_count : Int32,
-  local_core_type_count : Int32,
-  local_instance_count : Int32,
-  local_value_count : Int32,
-) -> (@model.ComponentDecl, Int32, Int32, Int32, Int32) raise ComponentTextError {
+  env : InlineDeclEnv,
+) -> @model.ComponentDecl raise ComponentTextError {
   if field.length() == 5 && field[1] is Atom("export") {
     let instance_idx = resolve_reference(
       unwrap_sort_index_expr(field[2], "instance"),
-      local_instance_names,
+      env.inst_names,
       "instance",
     )
     let export_name = parse_name_text(field[3], "inline alias export name")
     let sort_spec = parse_alias_sort_spec(field[4])
-    let mut next_local_type_count = local_type_count
-    let mut next_local_core_type_count = local_core_type_count
-    let mut next_local_instance_count = local_instance_count
-    let mut next_local_value_count = local_value_count
     match sort_spec.sort {
       Type => {
-        bind_named_index(
-          local_type_names,
-          sort_spec.name_opt,
-          next_local_type_count,
-        )
-        next_local_type_count += 1
+        bind_named_index(env.type_names, sort_spec.name_opt, env.type_count)
+        env.type_count += 1
       }
       Instance => {
-        bind_named_index(
-          local_instance_names,
-          sort_spec.name_opt,
-          next_local_instance_count,
-        )
-        next_local_instance_count += 1
+        bind_named_index(env.inst_names, sort_spec.name_opt, env.inst_count)
+        env.inst_count += 1
       }
       Value => {
-        bind_named_index(
-          local_value_names,
-          sort_spec.name_opt,
-          next_local_value_count,
-        )
-        next_local_value_count += 1
+        bind_named_index(env.val_names, sort_spec.name_opt, env.val_count)
+        env.val_count += 1
       }
       Core(@model.CORE_SORT_TYPE) => {
         bind_named_index(
-          local_core_type_names,
+          env.core_type_names,
           sort_spec.name_opt,
-          next_local_core_type_count,
+          env.core_type_count,
         )
-        next_local_core_type_count += 1
+        env.core_type_count += 1
       }
       _ => ()
     }
-    return (
-      AliasInstanceExport(
-        sort_spec.sort.to_decl_alias_kind(),
-        instance_idx,
-        export_name,
-      ),
-      next_local_type_count,
-      next_local_core_type_count,
-      next_local_instance_count,
-      next_local_value_count,
+    return AliasInstanceExport(
+      sort_spec.sort.to_decl_alias_kind(),
+      instance_idx,
+      export_name,
     )
   }
 
@@ -217,12 +188,12 @@ fn parse_inline_alias_decl(
     ) = match sort_spec.sort {
       Type =>
         (
-          local_type_names,
+          env.type_names,
           [..inline_scopes.type_scopes, space.names, ..outer_scopes],
         )
       Core(@model.CORE_SORT_TYPE) =>
         (
-          local_core_type_names,
+          env.core_type_names,
           [..inline_scopes.core_type_scopes, space.names, ..outer_scopes],
         )
       _ => {
@@ -242,30 +213,18 @@ fn parse_inline_alias_decl(
       effective_outer_scopes,
       context,
     )
-    let mut next_local_type_count = local_type_count
-    let mut next_local_core_type_count = local_core_type_count
     if sort_spec.sort is Type {
-      bind_named_index(
-        local_type_names,
-        sort_spec.name_opt,
-        next_local_type_count,
-      )
-      next_local_type_count += 1
+      bind_named_index(env.type_names, sort_spec.name_opt, env.type_count)
+      env.type_count += 1
     } else if sort_spec.sort is Core(@model.CORE_SORT_TYPE) {
       bind_named_index(
-        local_core_type_names,
+        env.core_type_names,
         sort_spec.name_opt,
-        next_local_core_type_count,
+        env.core_type_count,
       )
-      next_local_core_type_count += 1
+      env.core_type_count += 1
     }
-    return (
-      AliasOuter(sort_spec.sort.to_decl_alias_kind(), count, target_idx),
-      next_local_type_count,
-      next_local_core_type_count,
-      local_instance_count,
-      local_value_count,
-    )
+    return AliasOuter(sort_spec.sort.to_decl_alias_kind(), count, target_idx)
   }
 
   raise Unsupported("unsupported inline alias declaration")

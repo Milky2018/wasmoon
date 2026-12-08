@@ -37,7 +37,7 @@ fn ComponentScope::validate_core_module(
       export_types.set(ex.name, t)
     }
   }
-  self.core_modules.push({
+  self.core.modules.push({
     definition: Some(core_mod),
     export_kinds: Some(exports),
     export_types: Some(export_types),
@@ -59,7 +59,7 @@ fn ComponentScope::validate_core_instances(
         if module_idx < 0 || module_idx >= self.counts.core_module {
           raise InvalidCoreModuleIndex(module_idx)
         }
-        let entry = self.core_modules
+        let entry = self.core.modules
           .get(module_idx)
           .unwrap_or_else(CoreModuleIndexEntry::unknown)
         export_map = entry.export_kinds
@@ -86,7 +86,7 @@ fn ComponentScope::validate_core_instances(
                 imp.name,
                 core_import_type_of_module(module_, imp.desc),
                 providers,
-                self.core_instances,
+                self.core.instances,
               )
             }
           None =>
@@ -97,7 +97,7 @@ fn ComponentScope::validate_core_instances(
                   imp.name,
                   Some(imp.ty),
                   providers,
-                  self.core_instances,
+                  self.core.instances,
                 )
               }
             }
@@ -114,10 +114,10 @@ fn ComponentScope::validate_core_instances(
           if ex.sortidx.sort is Core(core_sort) {
             map.set(ex.name, core_sort)
             if core_sort == 0x00 &&
-              self.core_func_types.get(ex.sortidx.idx) is Some(Some(ft)) {
+              self.core.func_types.get(ex.sortidx.idx) is Some(Some(ft)) {
               type_map.set(ex.name, Func(ft))
             } else if core_sort == 0x02 &&
-              self.core_memory_types.get(ex.sortidx.idx) is Some(Some(mt)) {
+              self.core.memory_types.get(ex.sortidx.idx) is Some(Some(mt)) {
               type_map.set(ex.name, Memory(mt))
             }
           }
@@ -126,7 +126,7 @@ fn ComponentScope::validate_core_instances(
         export_types = Some(type_map)
       }
     }
-    self.core_instances.push({ export_kinds: export_map, export_types, })
+    self.core.instances.push({ export_kinds: export_map, export_types, })
     self.counts.core_instance += 1
   }
 }
@@ -140,9 +140,9 @@ fn ComponentScope::validate_core_types(
     payload,
     self.depth + 1,
     self.counts.core_type,
-    self.core_type_bounds,
+    self.core.type_bounds,
   )
-  self.core_types.append(signatures)
+  self.core.types.append(signatures)
   self.counts.core_type += signatures.length()
 }
 
@@ -153,10 +153,10 @@ fn ComponentScope::validate_types(
 ) -> Unit raise ComponentValidationError {
   let type_scope : TypeValidationScope = {
     cfg: self.cfg,
-    type_outers: [self.type_table] + self.type_outers,
-    type_outer_depths: [self.depth] + self.type_outer_depths,
+    type_outers: [self.types.table, ..self.outers.types],
+    type_outer_depths: [self.depth, ..self.outers.type_depths],
     component_depth: self.depth,
-    core_type_outers: [self.core_types],
+    core_type_outers: [self.core.types],
   }
   for d in defs {
     type_scope.validate_typedef(d, allow_resource_defs=true)
@@ -164,18 +164,18 @@ fn ComponentScope::validate_types(
       if idx < 0 || idx >= self.counts.core_func {
         raise SectionParseError(7, "function index out of bounds")
       }
-      if self.core_func_types.get(idx) is Some(Some(ft)) {
+      if self.core.func_types.get(idx) is Some(Some(ft)) {
         let expected : @types.FuncType = { params: [I32], results: [], }
         if ft != expected {
           raise SectionParseError(7, "wrong signature for a destructor")
         }
       }
     }
-    let size = effective_typedef_size(d, self.type_sizes)
+    let size = effective_typedef_size(d, self.types.sizes)
     if size > 100000 {
       raise SectionParseError(7, "effective type size exceeds the limit")
     }
-    let depth = effective_typedef_depth(d, self.type_depths)
+    let depth = effective_typedef_depth(d, self.types.depths)
     if depth > 100 {
       raise SectionParseError(7, "type nesting is too deep")
     }
@@ -185,14 +185,15 @@ fn ComponentScope::validate_types(
     } else {
       None
     }
-    self.push_type_slot(
-      Some(d),
-      is_local_resource~,
-      resource_id~,
-      size~,
-      depth~,
+    ignore(
+      self.push_type_slot(
+        Some(d),
+        is_local_resource~,
+        resource_id~,
+        size~,
+        depth~,
+      ),
     )
-    |> ignore
   }
 }
 
@@ -204,21 +205,21 @@ fn ComponentScope::validate_canons(
   for c in canons {
     validate_canon(
       c,
-      self.type_table,
-      self.local_resource_types,
-      self.type_table.length(),
-      self.core_memory_types,
-      self.core_func_types,
-      self.func_types,
+      self.types.table,
+      self.types.local_resources,
+      self.types.table.length(),
+      self.core.memory_types,
+      self.core.func_types,
+      self.items.func_types,
       counts=self.counts,
     )
     count_canon(c, self.counts)
     match c {
       Lift(_, _, tyidx) =>
-        match self.type_table[tyidx] {
+        match self.types.table[tyidx] {
           Some(FuncType(ft)) => {
-            self.func_types.push(Some(ft))
-            self.func_sig_shapes.push(
+            self.items.func_types.push(Some(ft))
+            self.items.func_sig_shapes.push(
               Some(
                 self
                 .func_sig_of_typeidx(tyidx)
@@ -227,13 +228,13 @@ fn ComponentScope::validate_canons(
             )
           }
           _ => {
-            self.func_types.push(None)
-            self.func_sig_shapes.push(None)
+            self.items.func_types.push(None)
+            self.items.func_sig_shapes.push(None)
           }
         }
       _ =>
-        self.core_func_types.push(
-          core_functype_for_canon(c, self.type_table, self.core_memory_types),
+        self.core.func_types.push(
+          core_functype_for_canon(c, self.types.table, self.core.memory_types),
         )
     }
   }
@@ -274,7 +275,7 @@ fn ComponentScope::validate_start(
     self.consume_value(arg, 9)
     if func_sig_opt is Some(sig) &&
       i < sig.params.length() &&
-      self.value_types.get(arg).bind(v => v) is Some(actual) {
+      self.values.types.get(arg).bind(v => v) is Some(actual) {
       let expected = sig.params[i].ty
       if expected != Other && actual != Other && actual != expected {
         if type_sig_has_resource_mismatch(expected, actual) {
@@ -290,8 +291,8 @@ fn ComponentScope::validate_start(
   }
   let result_sig = func_sig_opt.bind(sig => sig.result)
   for _ in 0..<start.results {
-    self.value_types.push(result_sig)
-    self.value_eq_groups.push(self.alloc_value_eq_id())
+    self.values.types.push(result_sig)
+    self.values.eq_groups.push(self.alloc_value_eq_id())
   }
   self.counts.value += start.results
 }
@@ -311,8 +312,11 @@ fn validate_component_with_scope(
           nested,
           scope.nested_scope(),
         )
-        scope.components.push(nested_info)
-        scope.export_size = add_type_size(scope.export_size, nested_info.size)
+        scope.items.components.push(nested_info)
+        scope.iface.export_size = add_type_size(
+          scope.iface.export_size,
+          nested_info.size,
+        )
         scope.counts.component += 1
       }
       Instance(decls) => scope.validate_instances(decls)
@@ -343,7 +347,7 @@ pub fn validate_component_with_config(
   component : @component.Component,
   cfg : ComponentValidationConfig,
 ) -> Unit raise ComponentValidationError {
-  validate_component_with_scope(component, ComponentScope::root(cfg)) |> ignore
+  ignore(validate_component_with_scope(component, ComponentScope::root(cfg)))
 }
 
 ///|

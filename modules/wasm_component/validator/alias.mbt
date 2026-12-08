@@ -11,11 +11,10 @@ fn ComponentScope::validate_alias_target(
       if instance_idx < 0 || instance_idx >= self.counts.instance {
         raise InvalidInstanceIndex(instance_idx)
       }
-      if self.instances.get(instance_idx).bind(entry => entry.signature)
-        is Some(s) {
-        match s.exports.get(name) {
-          Some(sort) =>
-            if sort != a.sort {
+      if self.items.instances.get(instance_idx) is Some(inst) && inst.known {
+        match inst.exports.get(name) {
+          Some(ext) =>
+            if ext.sort() != a.sort {
               raise AliasTargetMismatch("instance export \{name}")
             }
           None => raise MissingInstanceExport(instance_idx, name)
@@ -26,7 +25,7 @@ fn ComponentScope::validate_alias_target(
       if core_instance_idx < 0 || core_instance_idx >= self.counts.core_instance {
         raise InvalidCoreInstanceIndex(core_instance_idx)
       }
-      if self.core_instances
+      if self.core.instances
         .get(core_instance_idx)
         .bind(entry => entry.export_kinds)
         is Some(map) {
@@ -41,7 +40,7 @@ fn ComponentScope::validate_alias_target(
       }
     }
     Outer(ct, idx) => {
-      if ct < 0 || ct > self.type_outers.length() {
+      if ct < 0 || ct > self.outers.types.length() {
         raise SectionParseError(6, "invalid outer alias count of \{ct}")
       }
       if ct == 0 {
@@ -56,23 +55,17 @@ fn ComponentScope::validate_type_alias(
   self : ComponentScope,
   target : @component.AliasTarget,
 ) -> Unit raise ComponentValidationError {
-  let pending_known_sig : TypeSig? = match target {
-    Export(instance_idx, name) =>
-      self.instances
-      .get(instance_idx)
-      .bind(entry => entry.type_signatures)
-      .bind(signatures => signatures.get(name))
-    Outer(0, idx) => self.known_type_sigs.get(idx)
-    _ => None
-  }
-
+  let mut pending_known_sig : TypeSig? = None
   let new_idx = match target {
-    Outer(0, idx) => self.clone_type_slot(idx)
+    Outer(0, idx) => {
+      pending_known_sig = self.types.known_sigs.get(idx)
+      self.clone_type_slot(idx)
+    }
     Outer(ct, idx) => {
-      let outer_td = outer_type_of_alias(self.type_outers, ct, idx)
+      let outer_td = outer_type_of_alias(self.outers.types, ct, idx)
       let defining_types = match self.get_outer_slot(ct, idx) {
         Some(slot) => self.defining_types_and_rids(slot).0
-        None => self.type_outers[ct - 1]
+        None => self.outers.types[ct - 1]
       }
       if outer_td is Some(td) &&
         typedef_refers_to_resource(td, defining_types, Map([])) {
@@ -82,46 +75,44 @@ fn ComponentScope::validate_type_alias(
       }
       self.alias_outer_type_slot(ct, idx, outer_td)
     }
-    Export(instance_idx, name) => {
-      let tmap = self.instances
+    Export(instance_idx, name) =>
+      match
+        self.items.instances
         .get(instance_idx)
-        .bind(entry => entry.exported_types)
-      match tmap.bind(map => map.get(name)) {
-        Some(Existing(idx)) => self.clone_type_slot(idx)
-        Some(Resource(rid)) =>
-          self.push_type_slot(
-            Some(ResourceType(-1, 0x7f, None, HostDefined)),
-            resource_id=Some(rid),
-          )
-        Some(Opaque) => {
-          let new_td = self.instances
-            .get(instance_idx)
-            .bind(entry => entry.type_signatures)
-            .bind(sm => sm.get(name))
-            .bind(sig => {
-              typedef_of_typesig(
-                sig,
-                self.type_table,
-                self.resource_ids,
-                Some(self.named_types),
+        .bind(entry => entry.exports.get(name)) {
+        Some(Type(sig~, exported_info~, ..)) => {
+          pending_known_sig = Some(sig)
+          match exported_info {
+            Some(Existing(idx)) => self.clone_type_slot(idx)
+            Some(Resource(rid)) =>
+              self.push_type_slot(
+                Some(ResourceType(-1, 0x7f, None, HostDefined)),
+                resource_id=Some(rid),
               )
-            })
-          self.push_type_slot(new_td)
+            Some(Opaque) => {
+              let new_td = typedef_of_typesig(
+                sig,
+                self.types.table,
+                self.types.resource_ids,
+                Some(self.iface.named_types),
+              )
+              self.push_type_slot(new_td)
+            }
+            None => self.push_type_slot(None)
+          }
         }
-        None => self.push_type_slot(None)
+        _ => self.push_type_slot(None)
       }
-    }
     CoreExport(_, _) => self.push_type_slot(None)
   }
 
   if pending_known_sig is Some(signature) {
     self.set_known_type_sig(new_idx, signature)
   }
-
   if target is Export(instance_idx, _) &&
-    self.instances.get(instance_idx) is Some(entry) &&
+    self.items.instances.get(instance_idx) is Some(entry) &&
     entry.in_interface {
-    self.named_types.set(new_idx, 1)
+    self.iface.named_types.set(new_idx, 1)
   }
 }
 
@@ -132,16 +123,62 @@ fn ComponentScope::aliased_component_size(
 ) -> Int32 {
   guard target is Outer(ct, idx) else { return 1 }
   if ct == 0 {
-    self.components.get(idx).map(entry => entry.size).unwrap_or(1)
+    self.items.components.get(idx).map(entry => entry.size).unwrap_or(1)
   } else {
-    let depth = ct - 1
-    if depth >= 0 &&
-      depth < self.component_outers.length() &&
-      self.component_outers[depth].get(idx) is Some(entry) {
-      entry.size
-    } else {
-      1
+    self.outers.components
+    .get(ct - 1)
+    .bind(scope => scope.get(idx))
+    .map(entry => entry.size)
+    .unwrap_or(1)
+  }
+}
+
+///|
+fn ComponentScope::lookup_instance_export_ext(
+  self : ComponentScope,
+  instance_idx : Int32,
+  name : String,
+) -> ExternSig? {
+  self.items.instances.get(instance_idx).bind(inst => inst.exports.get(name))
+}
+
+///|
+fn ComponentScope::alias_value_target(
+  self : ComponentScope,
+  target : @component.AliasTarget,
+) -> (TypeSig?, Int32) {
+  match target {
+    Outer(0, idx) =>
+      (
+        self.values.types.get(idx).bind(v => v),
+        self.values.eq_groups
+        .get(idx)
+        .unwrap_or_else(() => self.alloc_value_eq_id()),
+      )
+    Export(instance_idx, name) => {
+      let (sig, existing_eq) = match
+        self.lookup_instance_export_ext(instance_idx, name) {
+        Some(Value(sig~, eq_id~)) => (sig, eq_id)
+        _ => (None, None)
+      }
+      let eq_id = match existing_eq {
+        Some(id) => id
+        None =>
+          match self.values.instance_export_eq_ids.get((instance_idx, name)) {
+            Some(cached) => cached
+            None => {
+              let fresh = self.alloc_value_eq_id()
+              self.values.instance_export_eq_ids.set(
+                (instance_idx, name),
+                fresh,
+              )
+              fresh
+            }
+          }
+      }
+      (sig, eq_id)
     }
+    _ => (None, self.alloc_value_eq_id())
   }
 }
 
@@ -153,89 +190,45 @@ fn ComponentScope::validate_non_type_alias(
   count_alias(a.sort, self.counts)
   match a.sort {
     Func => {
-      let mut new_ft : @component.FuncType? = None
-      let mut new_sig : FuncSigShape? = None
-      match a.target {
-        Outer(0, idx) => {
-          new_ft = self.func_types.get(idx).bind(v => v)
-          new_sig = self.func_sig_shapes.get(idx).bind(v => v)
-        }
-        Export(instance_idx, name) =>
-          new_sig = self.instances
-            .get(instance_idx)
-            .bind(entry => entry.function_signatures)
-            .bind(map => map.get(name))
-        _ => ()
-      }
-      self.func_types.push(new_ft)
-      self.func_sig_shapes.push(new_sig)
-    }
-    Value => {
-      let (val_sig, eq_id) = match a.target {
+      let (new_ft, new_sig) = match a.target {
         Outer(0, idx) =>
           (
-            self.value_types.get(idx).bind(v => v),
-            self.value_eq_groups
-            .get(idx)
-            .unwrap_or_else(() => self.alloc_value_eq_id()),
+            self.items.func_types.get(idx).bind(v => v),
+            self.items.func_sig_shapes.get(idx).bind(v => v),
           )
-        Export(instance_idx, name) => {
-          let sig = self.instances
-            .get(instance_idx)
-            .bind(entry => entry.value_signatures)
-            .bind(map => map.get(name))
-          let id = match
-            self.instances
-            .get(instance_idx)
-            .bind(entry => entry.value_eq_ids)
-            .bind(map => map.get(name)) {
-            Some(existing_id) => existing_id
-            None =>
-              match
-                self.instance_export_value_eq_ids.get((instance_idx, name)) {
-                Some(cached_id) => cached_id
-                None => {
-                  let fresh = self.alloc_value_eq_id()
-                  self.instance_export_value_eq_ids.set(
-                    (instance_idx, name),
-                    fresh,
-                  )
-                  fresh
-                }
-              }
+        Export(instance_idx, name) =>
+          match self.lookup_instance_export_ext(instance_idx, name) {
+            Some(Func(sig)) => (None, sig)
+            _ => (None, None)
           }
-          (sig, id)
-        }
-        _ => (None, self.alloc_value_eq_id())
+        _ => (None, None)
       }
-      self.value_types.push(val_sig)
-      self.value_eq_groups.push(eq_id)
+      self.items.func_types.push(new_ft)
+      self.items.func_sig_shapes.push(new_sig)
+    }
+    Value => {
+      let (val_sig, eq_id) = self.alias_value_target(a.target)
+      self.values.types.push(val_sig)
+      self.values.eq_groups.push(eq_id)
     }
     Instance => {
       let entry = match a.target {
         Outer(0, idx) =>
-          self.instances.get(idx).unwrap_or_else(InstanceIndexEntry::unknown)
+          self.items.instances
+          .get(idx)
+          .unwrap_or_else(InstanceIndexEntry::unknown)
         Export(instance_idx, name) =>
-          match self.instances.get(instance_idx) {
+          match self.items.instances.get(instance_idx) {
             Some(parent) =>
-              match parent.nested_instances.bind(m => m.get(name)) {
-                Some(nested_entry) =>
+              match parent.exports.get(name) {
+                Some(Instance(nested)) =>
                   {
-                    ..nested_entry,
-                    in_interface: parent.in_interface ||
-                    nested_entry.in_interface,
+                    ..nested,
+                    in_interface: parent.in_interface || nested.in_interface,
                   }
-                None =>
+                _ =>
                   {
                     ..InstanceIndexEntry::unknown(),
-                    signature: parent.signature.bind(sig => sig.nested.get(name)),
-                    type_signatures: parent.nested_type_signatures.bind(m => {
-                      m.get(name)
-                    }),
-                    function_signatures: parent.nested_function_signatures.bind(m => {
-                        m.get(name)
-                      },
-                    ),
                     in_interface: parent.in_interface,
                   }
               }
@@ -243,61 +236,59 @@ fn ComponentScope::validate_non_type_alias(
           }
         _ => InstanceIndexEntry::unknown()
       }
-      self.instances.push(entry)
+      self.items.instances.push(entry)
     }
     Component => {
       let entry = match a.target {
         Outer(0, idx) =>
-          self.components
+          self.items.components
           .get(idx)
           .unwrap_or_else(() => ComponentIndexEntry::unknown(1))
         Outer(ct, idx) if ct >= 1 =>
-          self.component_outers
+          self.outers.components
           .get(ct - 1)
           .bind(scope => scope.get(idx))
           .unwrap_or_else(() => {
             ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
           })
         Export(instance_idx, name) =>
-          self.instances
-          .get(instance_idx)
-          .bind(inst => inst.exported_components)
-          .bind(m => m.get(name))
-          .unwrap_or_else(() => ComponentIndexEntry::unknown(1))
+          match self.lookup_instance_export_ext(instance_idx, name) {
+            Some(Component(comp)) => comp
+            _ => ComponentIndexEntry::unknown(1)
+          }
         _ => ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
       }
-      self.components.push(entry)
+      self.items.components.push(entry)
     }
     Core(0x11) => {
       let mod_entry = match a.target {
         Outer(0, idx) =>
-          self.core_modules
+          self.core.modules
           .get(idx)
           .unwrap_or_else(CoreModuleIndexEntry::unknown)
         Export(instance_idx, name) =>
-          self.instances
-          .get(instance_idx)
-          .bind(inst => inst.exported_core_modules)
-          .bind(m => m.get(name))
-          .unwrap_or_else(CoreModuleIndexEntry::unknown)
+          match self.lookup_instance_export_ext(instance_idx, name) {
+            Some(CoreModule(m)) => m
+            _ => CoreModuleIndexEntry::unknown()
+          }
         _ => CoreModuleIndexEntry::unknown()
       }
-      self.core_modules.push(mod_entry)
+      self.core.modules.push(mod_entry)
     }
     Core(0x10) | Core(0x05) => {
       let signature = match a.target {
-        Outer(0, index) => self.core_types[index]
+        Outer(0, index) => self.core.types[index]
         Outer(count, index) =>
-          outer_core_type_of_alias(self.core_type_outers, count, index)
+          outer_core_type_of_alias(self.outers.core_types, count, index)
         _ => raise AliasTargetMismatch("core type")
       }
-      self.core_types.push(signature)
+      self.core.types.push(signature)
     }
     Core(0x00) => {
       let core_ft = match a.target {
         CoreExport(core_instance_idx, name) =>
           match
-            self.core_instances
+            self.core.instances
             .get(core_instance_idx)
             .bind(entry => entry.export_types)
             .bind(map => map.get(name)) {
@@ -306,13 +297,13 @@ fn ComponentScope::validate_non_type_alias(
           }
         _ => None
       }
-      self.core_func_types.push(core_ft)
+      self.core.func_types.push(core_ft)
     }
     Core(0x02) => {
       let core_mt = match a.target {
         CoreExport(core_instance_idx, name) =>
           match
-            self.core_instances
+            self.core.instances
             .get(core_instance_idx)
             .bind(entry => entry.export_types)
             .bind(map => map.get(name)) {
@@ -321,7 +312,7 @@ fn ComponentScope::validate_non_type_alias(
           }
         _ => None
       }
-      self.core_memory_types.push(core_mt)
+      self.core.memory_types.push(core_mt)
     }
     _ => ()
   }
