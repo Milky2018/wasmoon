@@ -24,7 +24,6 @@ fn DeclSigExtractor::new(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
 ) -> DeclSigExtractor {
   let local_scope_id = arena.alloc_scope()
@@ -33,8 +32,8 @@ fn DeclSigExtractor::new(
     local_scope_id,
     outer_frame_ids,
     child_outer_frame_ids: [local_scope_id, ..outer_frame_ids],
-    core_type_outers,
-    local_core_types: [],
+    core_type_outers: arena.core_outers_for_frames(outer_frame_ids),
+    local_core_types: arena.core_scopes[local_scope_id],
     local_instances: [],
     local_values: [],
     resolver: SlotSigResolver::new(arena),
@@ -300,7 +299,6 @@ fn DeclSigExtractor::eval_externdesc(
               self.arena,
               self.alloc_rid,
               self.alloc_val_eq_id,
-              [self.local_core_types, ..self.core_type_outers],
               self.visiting_slots,
             )
             ignore(self.visiting_slots.remove(key))
@@ -329,7 +327,6 @@ fn DeclSigExtractor::eval_externdesc(
                 self.arena,
                 self.alloc_rid,
                 self.alloc_val_eq_id,
-                [self.local_core_types, ..self.core_type_outers],
                 self.visiting_slots,
               )
             catch {
@@ -366,13 +363,12 @@ fn extract_instancetype_entry(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
   in_interface~ : Bool = true,
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   let ext = DeclSigExtractor::new(
-    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, core_type_outers, visiting_slots,
+    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
   )
   let exports : Map[String, ExternSig] = Map([])
   for d in decls {
@@ -407,13 +403,12 @@ fn extract_componenttype_entry(
   arena : SlotArena,
   alloc_rid : () -> Int32,
   alloc_val_eq_id : () -> Int32,
-  core_type_outers : Array[Array[CoreTypeEntry?]],
   visiting_slots : Map[(Int32, Int32), Bool],
   size~ : Int32 = 1,
   strict_core~ : Bool = false,
 ) -> ComponentIndexEntry raise ComponentValidationError {
   let ext = DeclSigExtractor::new(
-    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, core_type_outers, visiting_slots,
+    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
   )
   let imports : Map[String, ExternSig] = Map([])
   let exports : Map[String, ExternSig] = Map([])

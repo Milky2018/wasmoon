@@ -1425,4 +1425,267 @@ test "validator checks imported-instance resource correspondences, nested compon
     ),
     content="ComponentImportTypeMismatch(\"dep\")",
   )
+
+  // Aliased `InstanceType` and `ComponentType` interfaces must resolve core
+  // types in their defining lexical scope rather than the caller's scope.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core type $ft64 (func (result i64)))
+      #|  (type $it (instance
+      #|    (core type $mt (module
+      #|      (alias outer 2 $ft64 (type $t))
+      #|      (export "f" (func (type $t)))))
+      #|    (export "m" (core module (type $mt)))))
+      #|  (component $child
+      #|    (core type $ft32 (func (result i32)))
+      #|    (alias outer 1 $it (type $it_local))
+      #|    (type $wrapper (component
+      #|      (alias outer 1 $it_local (type $it_inner))
+      #|      (export "i" (instance (type $it_inner)))))
+      #|    (component $impl
+      #|      (core module $m (func (export "f") (result i64) i64.const 0))
+      #|      (instance $i (export "m" (core module $m)))
+      #|      (export "i" (instance $i)))
+      #|    (export "c" (component $impl) (component (type $wrapper)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft64 (func (result i64)))
+        #|  (type $it (instance
+        #|    (core type $mt (module
+        #|      (alias outer 2 $ft64 (type $t))
+        #|      (export "f" (func (type $t)))))
+        #|    (export "m" (core module (type $mt)))))
+        #|  (component $child
+        #|    (core type $ft32 (func (result i32)))
+        #|    (alias outer 1 $it (type $it_local))
+        #|    (type $wrapper (component
+        #|      (alias outer 1 $it_local (type $it_inner))
+        #|      (export "i" (instance (type $it_inner)))))
+        #|    (component $impl
+        #|      (core module $m (func (export "f") (result i32) i32.const 0))
+        #|      (instance $i (export "m" (core module $m)))
+        #|      (export "i" (instance $i)))
+        #|    (export "c" (component $impl) (component (type $wrapper)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core type $ft64 (func (result i64)))
+      #|  (type $ct (component
+      #|    (core type $mt (module
+      #|      (alias outer 2 $ft64 (type $t))
+      #|      (export "f" (func (type $t)))))
+      #|    (export "m" (core module (type $mt)))))
+      #|  (component $child
+      #|    (core type $ft32 (func (result i32)))
+      #|    (alias outer 1 $ct (type $ct_local))
+      #|    (type $wrapper (component
+      #|      (alias outer 1 $ct_local (type $ct_inner))
+      #|      (export "sub" (component (type $ct_inner)))))
+      #|    (component $impl
+      #|      (component $sub
+      #|        (core module $m (func (export "f") (result i64) i64.const 0))
+      #|        (export "m" (core module $m)))
+      #|      (export "sub" (component $sub)))
+      #|    (export "c" (component $impl) (component (type $wrapper)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft64 (func (result i64)))
+        #|  (type $ct (component
+        #|    (core type $mt (module
+        #|      (alias outer 2 $ft64 (type $t))
+        #|      (export "f" (func (type $t)))))
+        #|    (export "m" (core module (type $mt)))))
+        #|  (component $child
+        #|    (core type $ft32 (func (result i32)))
+        #|    (alias outer 1 $ct (type $ct_local))
+        #|    (type $wrapper (component
+        #|      (alias outer 1 $ct_local (type $ct_inner))
+        #|      (export "sub" (component (type $ct_inner)))))
+        #|    (component $impl
+        #|      (component $sub
+        #|        (core module $m (func (export "f") (result i32) i32.const 0))
+        #|        (export "m" (core module $m)))
+        #|      (export "sub" (component $sub)))
+        #|    (export "c" (component $impl) (component (type $wrapper)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core type $ft64 (func (result i64)))
+      #|  (type $it (instance
+      #|    (core type $mt (module
+      #|      (alias outer 2 $ft64 (type $t))
+      #|      (export "f" (func (type $t)))))
+      #|    (export "m" (core module (type $mt)))))
+      #|  (component $child
+      #|    (core type $ft32 (func (result i32)))
+      #|    (alias outer 1 $it (type $it0))
+      #|    (import "pkg" (instance $pkg
+      #|      (alias outer 1 $it0 (type $it1))
+      #|      (export "it" (type (eq $it1)))))
+      #|    (alias export $pkg "it" (type $my-it))
+      #|    (core module $m (func (export "f") (result i64) i64.const 0))
+      #|    (instance $i (export "m" (core module $m)))
+      #|    (export "out" (instance $i) (instance (type $my-it)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft64 (func (result i64)))
+        #|  (type $it (instance
+        #|    (core type $mt (module
+        #|      (alias outer 2 $ft64 (type $t))
+        #|      (export "f" (func (type $t)))))
+        #|    (export "m" (core module (type $mt)))))
+        #|  (component $child
+        #|    (core type $ft32 (func (result i32)))
+        #|    (alias outer 1 $it (type $it0))
+        #|    (import "pkg" (instance $pkg
+        #|      (alias outer 1 $it0 (type $it1))
+        #|      (export "it" (type (eq $it1)))))
+        #|    (alias export $pkg "it" (type $my-it))
+        #|    (core module $m (func (export "f") (result i32) i32.const 0))
+        #|    (instance $i (export "m" (core module $m)))
+        #|    (export "out" (instance $i) (instance (type $my-it)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // Outer core module aliases must preserve module export/import signatures
+  // across depths and enforce outer index bounds.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m (func (export "f") (result i32) i32.const 0))
+        #|  (component $nested
+        #|    (alias outer 1 $m (core module $m_outer))
+        #|    (export "m" (core module $m_outer)
+        #|      (core module (export "f" (func (result i64)))))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core module $m (func (export "f") (result i64) i64.const 0))
+      #|  (component $nested
+      #|    (alias outer 1 $m (core module $m_outer))
+      #|    (export "m" (core module $m_outer)
+      #|      (core module (export "f" (func (result i64)))))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (alias outer 1 0 (core module))))
+      ),
+    ),
+    content="InvalidCoreModuleIndex(0)",
+  )
+
+  // Equality-bound outer resource exports must retain their outer resource
+  // identity on instantiation while existential/local resources stay fresh.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "r" (type $r (sub resource)))
+      #|    (type $maker-type (component
+      #|      (alias outer 1 $r (type $outer-r))
+      #|      (export "r" (type (eq $outer-r)))))
+      #|    (import "maker" (component $maker (type $maker-type)))
+      #|    (instance $out (instantiate $maker))
+      #|    (alias export $out "r" (type $result-r))
+      #|    (export "result-r" (type $result-r) (type (eq $r)))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (import "r" (type $r (sub resource)))
+        #|    (type $maker-type (component
+        #|      (export "r" (type (sub resource)))))
+        #|    (import "maker" (component $maker (type $maker-type)))
+        #|    (instance $out (instantiate $maker))
+        #|    (alias export $out "r" (type $result-r))
+        #|    (export "result-r" (type $result-r) (type (eq $r)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (component $sub
+        #|      (type $x (resource (rep i32)))
+        #|      (export "sr" (type $x)))
+        #|    (component $maker
+        #|      (alias outer 1 $sub (component $sub))
+        #|      (instance $si (instantiate $sub))
+        #|      (alias export $si "sr" (type $sr))
+        #|      (export "r" (type $sr)))
+        #|    (instance $m1 (instantiate $maker))
+        #|    (instance $m2 (instantiate $maker))
+        #|    (alias export $m1 "r" (type $r1))
+        #|    (alias export $m2 "r" (type $r2))
+        #|    (export "r1" (type $r1))
+        #|    (export "r2" (type $r2) (type (eq $r1)))))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $maker-type (component
+      #|      (export "inst" (instance $i (export "r1" (type (sub resource)))))
+      #|      (alias export $i "r1" (type $x))
+      #|      (export "r2" (type (eq $x)))))
+      #|    (import "maker" (component $maker (type $maker-type)))
+      #|    (instance $out (instantiate $maker))
+      #|    (alias export $out "inst" (instance $oi))
+      #|    (alias export $oi "r1" (type $a))
+      #|    (alias export $out "r2" (type $b))
+      #|    (export "a" (type $a))
+      #|    (export "b" (type $b) (type (eq $a)))))
+    ),
+  )
 }

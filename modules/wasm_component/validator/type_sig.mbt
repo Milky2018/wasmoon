@@ -381,24 +381,40 @@ fn type_sig_of_typeidx(
 }
 
 ///|
-/// Cycle-free arena mapping lexical scope IDs to their resolved type slots.
-/// Slots store integer scope IDs rather than owning scope references so that
-/// dropping the validator leaves zero reference cycles on reference-counted
-/// native backends.
+/// Cycle-free arena mapping lexical scope IDs to their resolved component-type
+/// slots and core-type entries. Slots store integer scope IDs rather than
+/// owning scope references so that dropping the validator leaves zero reference
+/// cycles on reference-counted native backends.
 priv struct SlotArena {
   scopes : Array[Array[ResolvedTypeSlot]]
+  core_scopes : Array[Array[CoreTypeEntry?]]
 }
 
 ///|
 fn SlotArena::new() -> SlotArena {
-  { scopes: [], }
+  { scopes: [], core_scopes: [], }
 }
 
 ///|
 fn SlotArena::alloc_scope(self : SlotArena) -> Int32 {
   let id = self.scopes.length()
   self.scopes.push([])
+  self.core_scopes.push([])
   id
+}
+
+///|
+fn SlotArena::core_outers_for_frames(
+  self : SlotArena,
+  frame_ids : Array[Int32],
+) -> Array[Array[CoreTypeEntry?]] {
+  let out : Array[Array[CoreTypeEntry?]] = []
+  for fid in frame_ids {
+    if self.core_scopes.get(fid) is Some(scope) {
+      out.push(scope)
+    }
+  }
+  out
 }
 
 ///|

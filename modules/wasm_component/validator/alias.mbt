@@ -80,7 +80,7 @@ fn ComponentScope::validate_type_alias(
         self.items.instances
         .get(instance_idx)
         .bind(entry => entry.exports.get(name)) {
-        Some(Type(sig~, exported_info~, ..)) => {
+        Some(Type(sig~, exported_info~, slot~, ..)) => {
           pending_known_sig = Some(sig)
           match exported_info {
             Some(Existing(idx)) => self.clone_type_slot(idx)
@@ -96,7 +96,11 @@ fn ComponentScope::validate_type_alias(
                 self.types.resource_ids,
                 Some(self.iface.named_types),
               )
-              self.push_type_slot(new_td)
+              match (new_td, slot) {
+                (Some(td), _) => self.push_type_slot(Some(td))
+                (None, Some(src_slot)) => self.push_aliased_type_slot(src_slot)
+                (None, None) => self.push_type_slot(None)
+              }
             }
             None => self.push_type_slot(None)
           }
@@ -113,23 +117,6 @@ fn ComponentScope::validate_type_alias(
     self.items.instances.get(instance_idx) is Some(entry) &&
     entry.in_interface {
     self.iface.named_types.set(new_idx, 1)
-  }
-}
-
-///|
-fn ComponentScope::aliased_component_size(
-  self : ComponentScope,
-  target : @component.AliasTarget,
-) -> Int32 {
-  guard target is Outer(ct, idx) else { return 1 }
-  if ct == 0 {
-    self.items.components.get(idx).map(entry => entry.size).unwrap_or(1)
-  } else {
-    self.outers.components
-    .get(ct - 1)
-    .bind(scope => scope.get(idx))
-    .map(entry => entry.size)
-    .unwrap_or(1)
   }
 }
 
@@ -245,18 +232,13 @@ fn ComponentScope::validate_non_type_alias(
           .get(idx)
           .unwrap_or_else(() => ComponentIndexEntry::unknown(1))
         Outer(ct, idx) if ct >= 1 =>
-          self.outers.components
-          .get(ct - 1)
-          .bind(scope => scope.get(idx))
-          .unwrap_or_else(() => {
-            ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
-          })
+          outer_component_of_alias(self.outers.components, ct, idx)
         Export(instance_idx, name) =>
           match self.lookup_instance_export_ext(instance_idx, name) {
             Some(Component(comp)) => comp
             _ => ComponentIndexEntry::unknown(1)
           }
-        _ => ComponentIndexEntry::unknown(self.aliased_component_size(a.target))
+        _ => ComponentIndexEntry::unknown(1)
       }
       self.items.components.push(entry)
     }
@@ -266,6 +248,8 @@ fn ComponentScope::validate_non_type_alias(
           self.core.modules
           .get(idx)
           .unwrap_or_else(CoreModuleIndexEntry::unknown)
+        Outer(ct, idx) if ct >= 1 =>
+          outer_core_module_of_alias(self.outers.core_modules, ct, idx)
         Export(instance_idx, name) =>
           match self.lookup_instance_export_ext(instance_idx, name) {
             Some(CoreModule(m)) => m

@@ -49,21 +49,37 @@ fn ComponentScope::map_child_value_eq_id(
 }
 
 ///|
+fn ComponentScope::seed_fresh_instantiation_resources(
+  self : ComponentScope,
+  exports0 : Map[String, ExternSig],
+  rid_subst : Map[Int32, Int32],
+) -> Unit {
+  for (_, ext) in exports0.iter() {
+    match ext {
+      Type(sig=Resource(rid), is_sub_resource=true, ..) =>
+        if rid_subst.get(rid) is None {
+          let fresh = self.alloc_resource_id()
+          self.types.owned_resource_ids.set(fresh, true)
+          rid_subst.set(rid, fresh)
+        }
+      Instance(sub_inst) =>
+        self.seed_fresh_instantiation_resources(sub_inst.exports, rid_subst)
+      _ => ()
+    }
+  }
+}
+
+///|
 fn ComponentScope::subst_extern_map_for_instantiation(
   self : ComponentScope,
   exports0 : Map[String, ExternSig],
   rid_subst : Map[Int32, Int32],
   eq_group_mapping : Map[Int32, Int32],
 ) -> Map[String, ExternSig] {
-  for (_, ext) in exports0.iter() {
-    if ext is Type(sig=Resource(rid), ..) && rid_subst.get(rid) is None {
-      rid_subst.set(rid, self.alloc_resource_id())
-    }
-  }
   let out : Map[String, ExternSig] = Map([])
   for (name, ext) in exports0.iter() {
     let mapped : ExternSig = match ext {
-      Type(sig=sig0, ..) => {
+      Type(sig=sig0, slot=slot0, ..) => {
         let substituted = type_sig_subst_resources(sig0, rid_subst)
         let info : ExportedTypeInfo = match sig0 {
           Resource(rid0) => {
@@ -79,11 +95,12 @@ fn ComponentScope::subst_extern_map_for_instantiation(
               None => Opaque
             }
         }
+        let slot = if sig0 is Other { slot0 } else { None }
         Type(
           sig=substituted,
           is_sub_resource=false,
           exported_info=Some(info),
-          slot=None,
+          slot~,
         )
       }
       Func(sig_opt) =>
@@ -278,6 +295,7 @@ fn ComponentScope::validate_component_instantiate(
   self.validate_instantiate_typed_args(entry, args, rid_subst, eq_group_mapping)
 
   let inst_exports = if entry.known {
+    self.seed_fresh_instantiation_resources(entry.exports, rid_subst)
     self.subst_extern_map_for_instantiation(
       entry.exports,
       rid_subst,
@@ -307,10 +325,13 @@ fn ComponentScope::inline_export_extern_sig(
   match sortidx.sort {
     Type => {
       t_idxs.push(idx)
+      let sig = self.type_sig(idx, use_known=true)
+      let is_sub_resource = sig is Resource(rid) &&
+        self.types.owned_resource_ids.get(rid) == Some(true)
       (
         Type(
-          sig=self.type_sig(idx, use_known=true),
-          is_sub_resource=false,
+          sig~,
+          is_sub_resource~,
           exported_info=Some(Existing(idx)),
           slot=self.get_local_slot(idx),
         ),

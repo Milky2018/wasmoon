@@ -180,7 +180,9 @@ fn ComponentScope::validate_types(
     }
     let is_local_resource = d is ResourceType(_, _, _, _)
     let resource_id = if is_local_resource {
-      Some(self.alloc_resource_id())
+      let rid = self.alloc_resource_id()
+      self.types.owned_resource_ids.set(rid, true)
+      Some(rid)
     } else {
       None
     }

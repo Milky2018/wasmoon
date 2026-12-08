@@ -153,6 +153,7 @@ priv struct ScopeTypes {
   slot_scope_id : Int32
   outer_slot_frame_ids : Array[Int32]
   known_sigs : Map[Int32, TypeSig]
+  owned_resource_ids : Map[Int32, Bool]
   local_resources : Array[Bool]
   resource_ids : Array[Int32?]
   sizes : Array[Int32]
@@ -165,6 +166,7 @@ priv struct ScopeOuters {
   resource_ids : Array[Array[Int32?]]
   type_depths : Array[Int32]
   core_types : Array[Array[CoreTypeEntry?]]
+  core_modules : Array[Array[CoreModuleIndexEntry]]
   components : Array[Array[ComponentIndexEntry]]
 }
 
@@ -230,6 +232,7 @@ fn ComponentScope::root(cfg : ComponentValidationConfig) -> ComponentScope {
     resource_ids: [],
     type_depths: [],
     core_types: [],
+    core_modules: [],
     components: [],
   })
 }
@@ -257,6 +260,7 @@ fn ComponentScope::with_outers(
       slot_scope_id,
       outer_slot_frame_ids,
       known_sigs: Map([]),
+      owned_resource_ids: Map([]),
       local_resources: [],
       resource_ids: [],
       sizes: [],
@@ -264,7 +268,7 @@ fn ComponentScope::with_outers(
     },
     outers,
     core: {
-      types: [],
+      types: slot_arena.core_scopes[slot_scope_id],
       modules: [],
       func_types: [],
       instances: [],
@@ -312,6 +316,7 @@ fn ComponentScope::nested_scope(self : ComponentScope) -> ComponentScope {
       resource_ids: [self.types.resource_ids, ..self.outers.resource_ids],
       type_depths: [self.depth, ..self.outers.type_depths],
       core_types: [self.core.types, ..self.outers.core_types],
+      core_modules: [self.core.modules, ..self.outers.core_modules],
       components: [self.items.components, ..self.outers.components],
     },
   )
@@ -364,30 +369,6 @@ fn ComponentScope::slot_frame_ids_for_typeidx(
   match self.get_local_slot(tyidx) {
     Some(slot) => slot.outer_frame_ids_for_children
     None => self.slot_frame_ids()
-  }
-}
-
-///|
-fn ComponentScope::core_type_outers_for_typeidx(
-  self : ComponentScope,
-  tyidx : Int32,
-) -> Array[Array[CoreTypeEntry?]] {
-  let frame_len = self.slot_frame_ids_for_typeidx(tyidx).length()
-  let all : Array[Array[CoreTypeEntry?]] = [
-    self.core.types,
-    ..self.outers.core_types,
-  ]
-  let skip = all.length() - frame_len
-  if skip <= 0 {
-    all
-  } else if skip < all.length() {
-    let out : Array[Array[CoreTypeEntry?]] = []
-    for i in skip..<all.length() {
-      out.push(all[i])
-    }
-    out
-  } else {
-    []
   }
 }
 
@@ -607,7 +588,6 @@ fn ComponentScope::extract_instance_type_at(
         self.types.slot_arena,
         () => self.alloc_resource_id(),
         () => self.alloc_value_eq_id(),
-        self.core_type_outers_for_typeidx(tyidx),
         Map([]),
         in_interface~,
         size~,
@@ -631,7 +611,6 @@ fn ComponentScope::component_entry_of_typeidx(
         self.types.slot_arena,
         () => self.alloc_resource_id(),
         () => self.alloc_value_eq_id(),
-        self.core_type_outers_for_typeidx(tyidx),
         Map([]),
         size~,
         strict_core=true,
@@ -847,5 +826,37 @@ fn outer_core_type_of_alias(
   }
   let tbl = core_type_outers[count - 1]
   check_core_typeidx(idx, tbl.length())
+  tbl[idx]
+}
+
+///|
+fn outer_component_of_alias(
+  component_outers : Array[Array[ComponentIndexEntry]],
+  count : Int32,
+  idx : Int32,
+) -> ComponentIndexEntry raise ComponentValidationError {
+  if count <= 0 || count > component_outers.length() {
+    raise InvalidComponentIndex(idx)
+  }
+  let tbl = component_outers[count - 1]
+  if idx < 0 || idx >= tbl.length() {
+    raise InvalidComponentIndex(idx)
+  }
+  tbl[idx]
+}
+
+///|
+fn outer_core_module_of_alias(
+  core_module_outers : Array[Array[CoreModuleIndexEntry]],
+  count : Int32,
+  idx : Int32,
+) -> CoreModuleIndexEntry raise ComponentValidationError {
+  if count <= 0 || count > core_module_outers.length() {
+    raise InvalidCoreModuleIndex(idx)
+  }
+  let tbl = core_module_outers[count - 1]
+  if idx < 0 || idx >= tbl.length() {
+    raise InvalidCoreModuleIndex(idx)
+  }
   tbl[idx]
 }

@@ -412,11 +412,19 @@ fn ComponentScope::build_export_extern_sig(
     Type => {
       let sig = match res.ascribed_resource_id {
         Some(rid) => TypeSig::Resource(rid)
-        None => self.type_sig(idx)
+        None => self.type_sig(idx, use_known=true)
       }
       let is_sub_resource = res.ascribed_resource_id is Some(_) ||
-        self.types.local_resources.get(idx).unwrap_or(false)
-      Type(sig~, is_sub_resource~, exported_info=None, slot=None)
+        (
+          sig is Resource(rid) &&
+          self.types.owned_resource_ids.get(rid) == Some(true)
+        )
+      let slot = if res.ascribed_resource_id is None {
+        self.get_local_slot(idx)
+      } else {
+        None
+      }
+      Type(sig~, is_sub_resource~, exported_info=None, slot~)
     }
     Func => Func(self.exported_func_sig(e))
     Value => {
@@ -613,10 +621,12 @@ fn ComponentScope::validate_one_export(
 
   let ascribed_resource_id = if e.sortidx.sort is Type &&
     e.desc is Some(Type(SubResource)) {
-    if !(self.type_sig(e.sortidx.idx) is Resource(_)) {
+    if !(self.type_sig(e.sortidx.idx, use_known=true) is Resource(_)) {
       raise AscribedExportTypeIncompatible
     }
-    Some(self.alloc_resource_id())
+    let rid = self.alloc_resource_id()
+    self.types.owned_resource_ids.set(rid, true)
+    Some(rid)
   } else {
     None
   }
