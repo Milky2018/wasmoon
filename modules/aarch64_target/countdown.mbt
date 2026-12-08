@@ -81,7 +81,7 @@ fn emit_bound_counter(
     threaded_branch_target(
       function,
       allocation,
-      function.instruction_successor_at(instruction, index).unwrap().target,
+      function.instruction_successor_target(instruction, index).unwrap(),
     )
   }
   let done_block = target(1)

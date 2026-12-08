@@ -1124,3 +1124,37 @@ test "identical incoming identities bypass varying phi abstract states" {
   assert_eq(header.params.length(), 1)
   assert_eq(exit.params.length(), 1)
 }
+
+///|
+test "phi elimination preserves exits of both inner and outer loops" {
+  let b = @milkir.FunctionBuilder("nested_loop_exits")
+  let bound = b.add_param(I32)
+  b.add_result(I32)
+  let outer = b.create_block()
+  let i = b.add_block_param(outer, I32)
+  let inner = b.create_block()
+  let j = b.add_block_param(inner, I32)
+  let step = b.create_block()
+  let forwarded = b.add_block_param(step, I32)
+  let inner_exit = b.create_block()
+  let inner_result = b.add_block_param(inner_exit, I32)
+  let outer_exit = b.create_block()
+  let outer_result = b.add_block_param(outer_exit, I32)
+  b.jump(outer, [b.iconst_i32(0)])
+  b.switch_to_block(outer)
+  b.branch(b.icmp_slt(i, bound), inner, [i], outer_exit, [i])
+  b.switch_to_block(inner)
+  b.branch(b.icmp_slt(j, bound), step, [j], inner_exit, [j])
+  b.switch_to_block(step)
+  b.jump(inner, [b.iadd(forwarded, b.iconst_i32(1))])
+  b.switch_to_block(inner_exit)
+  b.jump(outer, [b.iadd(inner_result, b.iconst_i32(1))])
+  b.switch_to_block(outer_exit)
+  b.return_([outer_result])
+  let function = b.finalize()
+  eliminate_constant_block_params(function) |> ignore
+  function.verify()
+  assert_eq(step.params.length(), 0)
+  assert_eq(inner_exit.params.length(), 1)
+  assert_eq(outer_exit.params.length(), 1)
+}

@@ -4,7 +4,7 @@
 /// On-demand loading:
 /// - Support block params (multi-value extension)
 /// - Pass params to both then and else blocks
-/// - Pass the locals either arm can redefine through the continuation as SSA
+/// - Pass live locals that either arm can redefine through the continuation as SSA
 ///   phi nodes; see `region_local_params` for why the rest need none
 fn Translator::translate_if(
   self : Translator,
@@ -48,8 +48,8 @@ fn Translator::translate_if(
     self.builder.add_block_param(continuation, ty) |> ignore
   }
 
-  // Add continuation parameters for the locals either arm can redefine
-  let local_params = self.region_local_params([then_body, else_body])
+  // Add continuation parameters for live locals either arm can redefine
+  let local_params = self.region_local_params()
   let local_param_start = result_types.length()
   self.add_local_block_params(continuation, local_params)
 

@@ -23,6 +23,7 @@ pub fn InstructionContext::create_stack_object(Self, Int32, Int32) -> @native_ty
 pub fn InstructionContext::emit(Self, @native_lowering.Operation, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
 pub fn InstructionContext::emit_call(Self, @native_types.NativeCall, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
 pub fn InstructionContext::emit_call_without_roots(Self, @native_types.NativeCall, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
+pub fn InstructionContext::emit_value(Self, @native_lowering.Operation, ArrayView[@native_lowering.Value], @native_types.ValueType) -> @native_lowering.Value
 pub fn InstructionContext::environment(Self) -> Array[@native_lowering.Value]
 pub fn InstructionContext::finish_call(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
 pub fn InstructionContext::finish_call_without_roots(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit

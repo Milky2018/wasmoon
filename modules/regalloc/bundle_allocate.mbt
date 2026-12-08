@@ -198,6 +198,67 @@ fn BundleQueue::pop(self : BundleQueue) -> (Int32, Int32)? {
 }
 
 ///|
+/// Initial priorities are fixed until the first pop. Bucket the short ranges by
+/// priority and link equal priorities by bundle id, the heap's tie-breaker.
+/// Long ranges and all later requeues use the ordinary heap.
+priv struct InitialBundleQueue {
+  heads : Array[Int32]
+  next : Array[Int32]
+  mut priority : Int32
+  mut remaining : Int32
+}
+
+///|
+fn InitialBundleQueue::InitialBundleQueue(
+  heap : BundleQueue,
+  context : AllocationContext,
+) -> InitialBundleQueue {
+  let count = context.states.length()
+  let heads = Array::make(count, -1)
+  let next = Array::make(count, -1)
+  let mut priority = -1
+  let mut remaining = 0
+  for id = count - 1; id >= 0; id = id - 1 {
+    let bundle_priority = context.priorities[id]
+    if bundle_priority >= count {
+      heap.push(id, context, -1)
+    } else {
+      next[id] = heads[bundle_priority]
+      heads[bundle_priority] = id
+      heap.in_queue[id] = true
+      priority = priority.max(bundle_priority)
+      remaining += 1
+    }
+  }
+  { heads, next, priority, remaining, }
+}
+
+///|
+fn InitialBundleQueue::pop(
+  self : InitialBundleQueue,
+  heap : BundleQueue,
+) -> (Int32, Int32)? {
+  if self.priority < 0 {
+    return heap.pop()
+  }
+  let bundle = self.heads[self.priority]
+  if !heap.items.is_empty() {
+    let top = heap.items[0]
+    if top.priority > self.priority ||
+      (top.priority == self.priority && top.bundle < bundle) {
+      return heap.pop()
+    }
+  }
+  self.heads[self.priority] = self.next[bundle]
+  while self.priority >= 0 && self.heads[self.priority] < 0 {
+    self.priority -= 1
+  }
+  heap.in_queue[bundle] = false
+  self.remaining -= 1
+  Some((bundle, -1))
+}
+
+///|
 priv struct BundleRegisterProbe {
   conflicts : Array[Int32]
   mut conflict_cost : Int32
@@ -1283,11 +1344,9 @@ fn[F : FunctionView] allocate_bundles(
   )
   let mut probe_id = 0
   let queue = BundleQueue::for_session(session, context.states.length())
-  for bundle in 0..<context.states.length() {
-    queue.push(bundle, context, -1)
-  }
-  statistics.max_queue_length = queue.items.length()
-  while queue.pop() is Some((bundle, queue_hint)) {
+  let initial = InitialBundleQueue(queue, context)
+  statistics.max_queue_length = context.states.length()
+  while initial.pop(queue) is Some((bundle, queue_hint)) {
     statistics.queue_pops = statistics.queue_pops + 1
     if !(context.states[bundle] is BundlePending) {
       continue
@@ -1441,7 +1500,7 @@ fn[F : FunctionView] allocate_bundles(
           statistics,
         ) {
         statistics.max_queue_length = statistics.max_queue_length.max(
-          queue.items.length(),
+          queue.items.length() + initial.remaining,
         )
         continue
       }
@@ -1453,7 +1512,7 @@ fn[F : FunctionView] allocate_bundles(
         eviction_conflicts, context, environment, segments, occupied, queue, statistics,
       )
       statistics.max_queue_length = statistics.max_queue_length.max(
-        queue.items.length(),
+        queue.items.length() + initial.remaining,
       )
       record_bundle_allocation(
         bundle,
@@ -1489,7 +1548,7 @@ fn[F : FunctionView] allocate_bundles(
       context.states[bundle] = BundleDeferredSpill
     }
     statistics.max_queue_length = statistics.max_queue_length.max(
-      queue.items.length(),
+      queue.items.length() + initial.remaining,
     )
   }
   queue.reset(context.states.length(), true)

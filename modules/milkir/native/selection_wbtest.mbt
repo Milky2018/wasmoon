@@ -133,7 +133,14 @@ test "native demand selection removes constants selected by every use" {
   let right = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I32)
+  // The consumer precedes its dominator in block storage order.
+  let consumer = builder.create_block()
+  let producer = builder.create_block()
+  builder.jump(producer, [])
+  builder.switch_to_block(producer)
   let constant = builder.iconst_i32(17)
+  builder.jump(consumer, [])
+  builder.switch_to_block(consumer)
   let first = builder.iadd(left, constant)
   let second = builder.iadd(right, constant)
   builder.return_([first, second])
@@ -226,6 +233,21 @@ test "native demand selection folds canonical addresses at the load" {
     }),
     content="false",
   )
+}
+
+///|
+test "indexed load folds a displacement after widening the wasm index" {
+  let b = @milkir.FunctionBuilder("displaced_index")
+  let base = b.add_param(Ptr)
+  let index = b.add_param(I32)
+  b.add_result(I32)
+  let offset = b.iadd(b.uextend(I64, index), b.iconst_i64(12L))
+  b.return_([b.load_ptr(I32, base, offset)])
+  let trace = trace_lowering(b.finalize())
+  assert_true(
+    trace.operations.any(op => op is LoadIndexed({ offset: 12UL, .. }, 0)),
+  )
+  assert_false(trace.operations.any(op => op is IntBinary(Add)))
 }
 
 ///|

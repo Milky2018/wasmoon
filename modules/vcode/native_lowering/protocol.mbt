@@ -138,6 +138,8 @@ pub(all) enum TargetTerminator {
 /// and stack-object requests; `DirectBuilder` is the only component that
 /// exposes typed transient handles to legalization code.
 struct TargetSink {
+  borrows_emit_ids : Bool
+  borrows_result_types : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
   supports_xor_rotate : Bool
@@ -161,6 +163,11 @@ struct TargetSink {
 }
 
 ///|
+/// With `borrows_emit_ids`, the emit callback consumes operand and root IDs
+/// synchronously. These arrays belong to the builder and are reused on its
+/// next emit. By default each callback receives independent ID arrays.
+/// A sink opting into `borrows_result_types` also consumes the result types
+/// synchronously and must not mutate or retain them.
 pub fn TargetSink::TargetSink(
   parameters : () -> Array[Int32],
   entry_block : () -> Int32,
@@ -179,6 +186,8 @@ pub fn TargetSink::TargetSink(
   terminate : (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit,
   finish : () -> Unit,
   supports_xor_rotate~ : Bool = false,
+  borrows_emit_ids~ : Bool = false,
+  borrows_result_types~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
     _,
@@ -195,6 +204,8 @@ pub fn TargetSink::TargetSink(
   },
 ) -> TargetSink {
   {
+    borrows_emit_ids,
+    borrows_result_types,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
     supports_xor_rotate,
@@ -242,6 +253,9 @@ struct DirectBuilder {
   parameter_values : Array[Value]
   value_types : Array[@native.ValueType]
   integer_constants : Array[Int64?]
+  operand_ids : Array[Int32]
+  root_ids : Array[Int32]
+  scalar_result_types : Array[@native.ValueType]
   target_values : Array[Int32]
   block_parameters : Array[Array[Value]]
   target_blocks : Array[Int32]
@@ -261,7 +275,7 @@ struct DirectBuilder {
   mut next_stack_map_id : Int32
   error : Ref[String?]
   mut current_block : Block
-  mut pending_terminator : (Terminator, TerminatorMetadata)?
+  mut pending_terminator : (TargetTerminator, TerminatorMetadata)?
 }
 
 ///|
@@ -289,6 +303,9 @@ pub fn DirectBuilder::new(
     parameter_values: [],
     value_types: [],
     integer_constants: [],
+    operand_ids: [],
+    root_ids: [],
+    scalar_result_types: [],
     target_values: [],
     block_parameters: [[]],
     target_blocks: [],
@@ -548,91 +565,10 @@ fn DirectBuilder::flush_terminator(self : DirectBuilder) -> Unit {
   guard self.pending_terminator is Some((terminator, metadata)) else {
     abort("native lowering block has no terminator")
   }
-  let value_id = fn(value : Value) -> Int32 { self.target_values[value.id] }
-  let block_id = fn(block : Block) -> Int32 { self.target_blocks[block.id] }
-  let target_terminator = match terminator {
-    BranchBoundCounter(context, offset, due, done) =>
-      TargetTerminator::BranchBoundCounter(
-        value_id(context),
-        offset,
-        block_id(due),
-        block_id(done),
-      )
-    Jump(target, arguments) => Jump(block_id(target), arguments.map(value_id))
-    Branch(
-      condition,
-      true_target,
-      true_arguments,
-      false_target,
-      false_arguments,
-    ) =>
-      Branch(
-        value_id(condition),
-        block_id(true_target),
-        true_arguments.map(value_id),
-        block_id(false_target),
-        false_arguments.map(value_id),
-      )
-    BranchIntCompare(
-      comparison,
-      left,
-      right,
-      true_target,
-      true_arguments,
-      false_target,
-      false_arguments,
-    ) =>
-      BranchIntCompare(
-        comparison,
-        value_id(left),
-        value_id(right),
-        block_id(true_target),
-        true_arguments.map(value_id),
-        block_id(false_target),
-        false_arguments.map(value_id),
-      )
-    BranchIntCompareImmediate(
-      comparison,
-      input,
-      bits,
-      true_target,
-      true_arguments,
-      false_target,
-      false_arguments,
-    ) =>
-      BranchIntCompareImmediate(
-        comparison,
-        value_id(input),
-        bits,
-        block_id(true_target),
-        true_arguments.map(value_id),
-        block_id(false_target),
-        false_arguments.map(value_id),
-      )
-    Switch(value, cases, default_target, default_arguments) =>
-      Switch(
-        value_id(value),
-        cases.map(case => {
-          bits: case.bits,
-          target: block_id(case.target),
-          arguments: case.arguments.map(value_id),
-        }),
-        block_id(default_target),
-        default_arguments.map(value_id),
-      )
-    Return(values) => Return(values.map(value_id))
-    TailCall(call, operands) => TailCall(call, operands.map(value_id))
-    NoReturnCall(call, operands) => NoReturnCall(call, operands.map(value_id))
-    Trap(reason) => Trap(reason)
-  }
-  (self.sink.terminate)(
-    self.target_blocks[self.current_block.id],
-    target_terminator,
-    {
-      source: metadata.source,
-      live_gc_roots: metadata.live_gc_roots.map(value_id),
-    },
-  )
+  (self.sink.terminate)(self.target_blocks[self.current_block.id], terminator, {
+    source: metadata.source,
+    live_gc_roots: self.target_value_ids(metadata.live_gc_roots),
+  })
   self.pending_terminator = None
 }
 
@@ -665,6 +601,64 @@ fn DirectBuilder::record_error(self : DirectBuilder, message : String) -> Unit {
 }
 
 ///|
+fn DirectBuilder::emit_ids(
+  self : DirectBuilder,
+  values : ArrayView[Value],
+  scratch : Array[Int32],
+) -> Array[Int32] {
+  if !self.sink.borrows_emit_ids {
+    return values.map(value => self.target_values[value.id])
+  }
+  scratch.clear()
+  for value in values {
+    scratch.push(self.target_values[value.id])
+  }
+  scratch
+}
+
+///|
+// Record the target IDs in emission order. Builder handles for one operation
+// are consecutive even when the target assigns unrelated IDs.
+fn DirectBuilder::emit_target(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  result_types : Array[@native.ValueType],
+  source : @native.SourceLocation?,
+  roots : ArrayView[Value],
+  stack_map : @native.StackMapMetadata?,
+) -> Int32 {
+  let target_results = (self.sink.emit)(
+    self.target_blocks[self.current_block.id],
+    operation,
+    self.emit_ids(operands, self.operand_ids),
+    result_types,
+    source,
+    self.emit_ids(roots, self.root_ids),
+    stack_map,
+  )
+  if target_results.length() != result_types.length() {
+    abort("native lowering target returned the wrong result count")
+  }
+  if stack_map is Some(stack_map) && stack_map.id >= self.next_stack_map_id {
+    self.next_stack_map_id = stack_map.id + 1
+  }
+  let constant = match operation {
+    I32Const(bits) => Some(bits.reinterpret_as_int().to_int64() & 0xFFFFFFFFL)
+    I64Const(bits) => Some(bits.reinterpret_as_int64())
+    Copy if operands is [source] => self.integer_constants[source.id]
+    _ => None
+  }
+  let first = self.value_types.length()
+  for index, ty in result_types {
+    self.value_types.push(ty)
+    self.integer_constants.push(constant)
+    self.target_values.push(target_results[index])
+  }
+  first
+}
+
+///|
 fn DirectBuilder::emit_raw(
   self : DirectBuilder,
   operation : Operation,
@@ -672,35 +666,92 @@ fn DirectBuilder::emit_raw(
   result_types : Array[@native.ValueType],
   metadata : InstructionMetadata,
 ) -> Array[Value] {
-  let target_results = (self.sink.emit)(
-    self.target_blocks[self.current_block.id],
+  let first = self.emit_target(
     operation,
-    operands.map(value => self.target_values[value.id]),
+    operands,
     result_types,
     metadata.source,
-    metadata.live_gc_roots.map(value => self.target_values[value.id]),
+    metadata.live_gc_roots,
     metadata.stack_map,
   )
-  if target_results.length() != result_types.length() {
-    abort("native lowering target returned the wrong result count")
+  Array::makei(result_types.length(), i => { id: first + i, })
+}
+
+///|
+fn DirectBuilder::scalar_types(
+  self : DirectBuilder,
+  ty : @native.ValueType?,
+) -> Array[@native.ValueType] {
+  let types = if self.sink.borrows_result_types {
+    self.scalar_result_types
+  } else {
+    []
   }
-  if metadata.stack_map is Some(stack_map) &&
-    stack_map.id >= self.next_stack_map_id {
-    self.next_stack_map_id = stack_map.id + 1
+  types.clear()
+  if ty is Some(ty) {
+    types.push(ty)
   }
-  let results = Array::makei(result_types.length(), index => {
-    self.wrap_target_value(target_results[index], result_types[index])
-  })
-  let constant = match operation {
-    I32Const(bits) => Some(bits.reinterpret_as_int().to_int64() & 0xFFFFFFFFL)
-    I64Const(bits) => Some(bits.reinterpret_as_int64())
-    Copy if operands is [source] => self.integer_constants[source.id]
-    _ => None
+  types
+}
+
+///|
+/// Emit one result with source attribution and no explicit roots or stack map.
+pub fn DirectBuilder::emit_value(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  result_type : @native.ValueType,
+  source : @native.SourceLocation?,
+) -> Value {
+  if operation is Call(call) && self.call_abi is Some(abi) {
+    return self.emit_call_with_abi(
+        call,
+        operands.to_owned(),
+        [result_type],
+        InstructionMetadata(source, []),
+        abi,
+      )[0]
   }
-  for result in results {
-    self.integer_constants[result.id] = constant
+  {
+    id: self.emit_target(
+      operation,
+      operands,
+      self.scalar_types(Some(result_type)),
+      source,
+      [],
+      None,
+    ),
   }
-  results
+}
+
+///|
+/// Emit an operation with no results, explicit roots, or stack map.
+pub fn DirectBuilder::emit_effect(
+  self : DirectBuilder,
+  operation : Operation,
+  operands : ArrayView[Value],
+  source : @native.SourceLocation?,
+) -> Unit {
+  if operation is Call(call) && self.call_abi is Some(abi) {
+    self.emit_call_with_abi(
+      call,
+      operands.to_owned(),
+      [],
+      InstructionMetadata(source, []),
+      abi,
+    )
+    |> ignore
+  } else {
+    self.emit_target(
+      operation,
+      operands,
+      self.scalar_types(None),
+      source,
+      [],
+      None,
+    )
+    |> ignore
+  }
 }
 
 ///|
@@ -940,9 +991,17 @@ pub fn DirectBuilder::create_stack_object(
 }
 
 ///|
+fn DirectBuilder::target_value_ids(
+  self : DirectBuilder,
+  values : Array[Value],
+) -> Array[Int32] {
+  values.map(value => self.target_values[value.id])
+}
+
+///|
 fn DirectBuilder::set_terminator(
   self : DirectBuilder,
-  terminator : Terminator,
+  terminator : TargetTerminator,
   metadata : TerminatorMetadata,
 ) -> Unit {
   if self.pending_terminator is Some(_) {
@@ -962,7 +1021,12 @@ pub fn DirectBuilder::branch_bound_counter(
   done : Block,
 ) -> Unit {
   self.set_terminator(
-    BranchBoundCounter(context, offset, due, done),
+    BranchBoundCounter(
+      self.target_values[context.id],
+      offset,
+      self.target_blocks[due.id],
+      self.target_blocks[done.id],
+    ),
     TerminatorMetadata(None, []),
   )
 }
@@ -974,7 +1038,7 @@ pub fn DirectBuilder::jump(
   arguments : Array[Value],
 ) -> Unit {
   self.set_terminator(
-    Jump(target, arguments.copy()),
+    Jump(self.target_blocks[target.id], self.target_value_ids(arguments)),
     TerminatorMetadata(None, []),
   )
 }
@@ -990,11 +1054,11 @@ pub fn DirectBuilder::branch(
 ) -> Unit {
   self.set_terminator(
     Branch(
-      condition,
-      true_target,
-      true_arguments.copy(),
-      false_target,
-      false_arguments.copy(),
+      self.target_values[condition.id],
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
     ),
     TerminatorMetadata(None, []),
   )
@@ -1014,12 +1078,12 @@ pub fn DirectBuilder::branch_int_compare(
   self.set_terminator(
     BranchIntCompare(
       comparison,
-      left,
-      right,
-      true_target,
-      true_arguments.copy(),
-      false_target,
-      false_arguments.copy(),
+      self.target_values[left.id],
+      self.target_values[right.id],
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
     ),
     TerminatorMetadata(None, []),
   )
@@ -1039,12 +1103,12 @@ pub fn DirectBuilder::branch_int_compare_immediate(
   self.set_terminator(
     BranchIntCompareImmediate(
       comparison,
-      input,
+      self.target_values[input.id],
       bits,
-      true_target,
-      true_arguments.copy(),
-      false_target,
-      false_arguments.copy(),
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
     ),
     TerminatorMetadata(None, []),
   )
@@ -1060,14 +1124,14 @@ pub fn DirectBuilder::switch(
 ) -> Unit {
   self.set_terminator(
     Switch(
-      value,
+      self.target_values[value.id],
       cases.map(case => {
         bits: case.0,
-        target: case.1,
-        arguments: case.2.copy(),
+        target: self.target_blocks[case.1.id],
+        arguments: self.target_value_ids(case.2),
       }),
-      default_target,
-      default_arguments.copy(),
+      self.target_blocks[default_target.id],
+      self.target_value_ids(default_arguments),
     ),
     TerminatorMetadata(None, []),
   )
@@ -1079,7 +1143,10 @@ pub fn DirectBuilder::return_(
   values : Array[Value],
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(Return(values.copy()), TerminatorMetadata(None, []))
+  self.set_terminator(
+    Return(self.target_value_ids(values)),
+    TerminatorMetadata(None, []),
+  )
 }
 
 ///|
@@ -1110,7 +1177,7 @@ pub fn DirectBuilder::tail_call_with_metadata(
   metadata : TerminatorMetadata,
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(TailCall(call, operands.copy()), metadata)
+  self.set_terminator(TailCall(call, self.target_value_ids(operands)), metadata)
 }
 
 ///|
@@ -1121,7 +1188,10 @@ pub fn DirectBuilder::noreturn_call_with_metadata(
   metadata : TerminatorMetadata,
 ) -> Unit {
   self.update_function_roots(metadata.live_gc_roots)
-  self.set_terminator(NoReturnCall(call, operands.copy()), metadata)
+  self.set_terminator(
+    NoReturnCall(call, self.target_value_ids(operands)),
+    metadata,
+  )
 }
 
 ///|

@@ -228,9 +228,21 @@ pub fn[Inst, Failure] DirectLoweringState::record_results(
   self : DirectLoweringState[Inst, Failure],
   results : Array[Value],
   result_types : Array[@native.ValueType],
+  ids~ : Array[Int32] = [],
+) -> Array[Int32] {
+  self.record_result_view(results, result_types, ids)
+}
+
+///|
+/// Consume instruction results before the next target emission.
+pub fn[Inst, Failure] DirectLoweringState::record_result_view(
+  self : DirectLoweringState[Inst, Failure],
+  results : ArrayView[Value],
+  result_types : Array[@native.ValueType],
+  ids : Array[Int32],
 ) -> Array[Int32] {
   self.instruction_index += 1
-  let ids : Array[Int32] = Array(capacity=results.length())
+  ids.clear()
   for index, value in results {
     ids.push(self.values.length())
     self.values.push(value)
@@ -271,7 +283,7 @@ pub fn[Inst, Failure] DirectLoweringState::edge(
   ids : Array[Int32],
   make_move : (@native.ValueType) -> Inst,
 ) -> Edge raise VCodeBuildError {
-  let values : Array[Value] = []
+  let values : Array[Value] = Array(capacity=ids.length())
   for id in ids {
     let value = self.target_value(id)
     let expected = self.value_type(id)
@@ -294,7 +306,7 @@ pub fn[Inst, Failure] DirectLoweringState::edge(
       values.push(value)
     }
   }
-  Edge(self.block(target), values)
+  { target: self.block(target), arguments: values, }
 }
 
 ///|

@@ -2,7 +2,7 @@
 priv enum SparseVRegWords {
   Small(Array[(Int32, UInt64)])
   Large(Map[Int32, UInt64])
-  Dense(Array[UInt64])
+  Dense(MutArrayView[UInt64])
 }
 
 ///|
@@ -16,8 +16,17 @@ fn SparseVRegSet::SparseVRegSet() -> SparseVRegSet {
 }
 
 ///|
-fn SparseVRegSet::dense(value_count : Int32) -> SparseVRegSet {
-  { words: Dense(Array::make((value_count + 63) / 64, 0UL)), }
+fn new_liveness_sets(
+  count : Int32,
+  word_count : Int32?,
+) -> Array[SparseVRegSet] {
+  guard word_count is Some(width) else {
+    return Array::makei(count, _ => SparseVRegSet())
+  }
+  let storage : FixedArray[UInt64] = FixedArray::make(count * width, 0UL)
+  Array::makei(count, block => {
+    words: Dense(storage.mut_view(start=block * width, end=(block + 1) * width)),
+  })
 }
 
 ///|
@@ -135,7 +144,8 @@ fn SparseVRegSet::union_with(
   let mut changed = false
   match (self.words, other.words) {
     (Dense(destination), Dense(source)) => {
-      for word_id, bits in source {
+      for word_id in 0..<source.length() {
+        let bits = source[word_id]
         let combined = destination[word_id] | bits
         if combined != destination[word_id] {
           destination[word_id] = combined
@@ -160,7 +170,8 @@ fn SparseVRegSet::union_with(
         }
       }
     Dense(words) =>
-      for word_id, bits in words {
+      for word_id in 0..<words.length() {
+        let bits = words[word_id]
         if self.merge_word(word_id, bits) {
           changed = true
         }
@@ -178,7 +189,8 @@ fn SparseVRegSet::union_without(
   let mut changed = false
   match (self.words, other.words, excluded.words) {
     (Dense(destination), Dense(source), Dense(mask)) => {
-      for word_id, bits in source {
+      for word_id in 0..<source.length() {
+        let bits = source[word_id]
         let combined = destination[word_id] | (bits & mask[word_id].lnot())
         if combined != destination[word_id] {
           destination[word_id] = combined
@@ -203,7 +215,8 @@ fn SparseVRegSet::union_without(
         }
       }
     Dense(words) =>
-      for word_id, bits in words {
+      for word_id in 0..<words.length() {
+        let bits = words[word_id]
         if self.merge_word(word_id, bits & excluded.word(word_id).lnot()) {
           changed = true
         }
@@ -236,10 +249,13 @@ fn SparseVRegSet::to_sorted_array(self : SparseVRegSet) -> Array[Int32] {
       for word_id, bits in words {
         append_word(values, word_id, bits)
       }
-    Dense(words) =>
-      for word_id, bits in words {
+    Dense(words) => {
+      for word_id in 0..<words.length() {
+        let bits = words[word_id]
         append_word(values, word_id, bits)
       }
+      return values
+    }
   }
   values.sort_by((a, b) => a - b)
   values

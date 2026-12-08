@@ -180,6 +180,7 @@ fn LiveRange::add_range(self : LiveRange, range : ProgramRange) -> Unit {
 
 ///|
 fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit {
+  guard self.ranges.length() > 1 else { return }
   self.ranges.sort_by(fn(a, b) {
     let by_start = a.start.compare_with_order(b.start, block_order)
     if by_start != 0 {

@@ -3977,7 +3977,7 @@ fn emit_instruction(
       let target = threaded_branch_target(
         function,
         allocation,
-        function.instruction_successor_at(instruction, 0).unwrap().target,
+        function.instruction_successor_target(instruction, 0).unwrap(),
       )
       if next_block != Some(target) {
         buffer.x86_emit_jmp_rel32(function.block_index(target).unwrap())
@@ -4087,7 +4087,7 @@ fn emit_verified(
     block_offsets[function.block_index(block).unwrap()] = buffer.position()
     // ABI transfer groups borrow this one snapshot; never copy/search the block
     // again for each materialized argument or result.
-    let body = function.block_body(block)[:]
+    let body = function.block_body_view(block)
     for body_index, instruction in body {
       let abi_materialization = is_abi_materialization(
         function.instruction(instruction).unwrap(),

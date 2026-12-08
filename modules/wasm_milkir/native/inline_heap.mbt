@@ -166,18 +166,7 @@ fn heap_load(
   offset : Int32,
   type_ : @native_types.ValueType,
 ) -> @lowering.Value {
-  let (base, offset) = if offset < 0 {
-    let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [base], [I64])[0]
-    let bits = context.emit(
-        IntBinaryImmediate(Add, offset.to_int64().reinterpret_as_uint64()),
-        [bits],
-        [I64],
-      )[0]
-    (context.emit(Convert(Bitcast(I64, Ptr64)), [bits], [Ptr64])[0], 0)
-  } else {
-    (base, offset)
-  }
-  context.emit(
+  context.emit_value(
     Load(
       LoadSpec(
         if type_ == I32 {
@@ -187,14 +176,14 @@ fn heap_load(
         },
         None,
         type_,
-        offset.to_uint64(),
+        offset.to_int64().reinterpret_as_uint64(),
         Little,
         None,
       ),
     ),
     [base],
-    [type_],
-  )[0]
+    type_,
+  )
 }
 
 ///|
@@ -232,7 +221,11 @@ fn heap_add(
   amount : Int32,
   type_ : @native_types.ValueType,
 ) -> @lowering.Value {
-  context.emit(IntBinaryImmediate(Add, amount.to_uint64()), [value], [type_])[0]
+  context.emit_value(
+    IntBinaryImmediate(Add, amount.to_uint64()),
+    [value],
+    type_,
+  )
 }
 
 ///|
@@ -253,9 +246,9 @@ fn heap_index_wide(
   wide : @lowering.Value,
   shift : Int32,
 ) -> @lowering.Value {
-  let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [base], [I64])[0]
-  let address = context.emit(IntAddShiftedLeft(shift), [bits, wide], [I64])[0]
-  context.emit(Convert(Bitcast(I64, Ptr64)), [address], [Ptr64])[0]
+  let bits = context.emit_value(Convert(Bitcast(Ptr64, I64)), [base], I64)
+  let address = context.emit_value(IntAddShiftedLeft(shift), [bits, wide], I64)
+  context.emit_value(Convert(Bitcast(I64, Ptr64)), [address], Ptr64)
 }
 
 ///|

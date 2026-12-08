@@ -17,3 +17,12 @@ test "Store ordinal index bounds sparse storage and accepts its density boundary
   assert_eq(origin, 54)
   assert_eq(positions, [1, 0, 0, 2])
 }
+
+///|
+#cfg(target="native")
+test "a sparse Store index keeps a consecutive run and its first duplicates" {
+  let keys = [-1, 0, 7, 54, 54, 55, 56, 57, 2147483647]
+  let (origin, positions) = store_interval_index(keys.length(), i => keys[i])
+  assert_eq(origin, 54)
+  assert_eq(positions, [4, 6, 7, 8])
+}

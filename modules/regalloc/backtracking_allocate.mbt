@@ -1291,6 +1291,9 @@ fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
     config~,
   )
   for value_segments in segments_by_value {
+    if value_segments.length() < 2 {
+      continue
+    }
     value_segments.sort_by(fn(left, right) {
       let by_start = segments[left].range.start.compare_with_order(
         segments[right].range.start,

@@ -1,7 +1,6 @@
 ///|
 fn lower_direct_operation(
-  context : LoweringContext,
-  builder : @vcode.CheckedBuilder[AArch64Inst],
+  session : DirectLoweringSession,
   block : @vcode.Block,
   block_index : Int32,
   instruction_index : Int32,
@@ -12,9 +11,10 @@ fn lower_direct_operation(
   roots : Array[@vcode.Value],
   source_location : @native.SourceLocation?,
   stack_map : @native.StackMapMetadata?,
-  save_argument_pair_for : @native.ExternalSymbol?,
-  stack_object : (@native.StackObject) -> AArch64StackObject,
-) -> Array[@vcode.Value] raise AArch64LowerError {
+) -> ArrayView[@vcode.Value] raise AArch64LowerError {
+  let context = session.state.context
+  let builder = session.state.builder
+  let save_argument_pair_for = session.save_argument_pair_for
   let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
@@ -519,7 +519,10 @@ fn lower_direct_operation(
     CodeAddress(symbol) => Some(LoadAddress(Code(symbol)))
     ExternalAddress(symbol) => Some(LoadAddress(External(symbol)))
     DataAddress(symbol) => Some(LoadAddress(Data(symbol)))
-    StackAddress(object) => Some(StackAddress(stack_object(object)))
+    StackAddress(object) => {
+      let (size, alignment) = session.state.stack_object(object.id)
+      Some(StackAddress(SizedStackObject(object.id, size, alignment)))
+    }
     F32Const(bits) => Some(LoadFloatConstant(F32, bits.to_uint64()))
     F64Const(bits) => Some(LoadFloatConstant(F64, bits))
     Copy if result_types.length() == 1 => Some(Move(result_types[0]))
@@ -721,7 +724,7 @@ fn lower_direct_operation(
     error => raise BuildFailure(cause=error)
   }
   let metadata = site.selected_metadata(operation)
-  let results = match operation {
+  let results : ArrayView[@vcode.Value] = match operation {
     AtomicRmw(_, _) | AtomicCompareExchange(_) =>
       append_body(
         builder,
@@ -852,22 +855,24 @@ fn DirectLoweringSession::emit(
   source : @native.SourceLocation?,
   root_ids : Array[Int32],
   stack_map : @native.StackMapMetadata?,
+  result_ids : Array[Int32],
 ) -> Array[Int32] {
   let block = self.state.block(block_id)
   if operation is Convert(Bitcast(from, to)) &&
     self.state.alias_word_bitcast(operand_ids, result_types, from, to)
     is Some(id) {
-    return [id]
+    result_ids.clear()
+    result_ids.push(id)
+    return result_ids
   }
   let (operands, operand_types, roots) = self.state.instruction_operands(
     operand_ids, root_ids,
   )
-  let results = if self.state.first_error() is Some(_) {
+  let results : ArrayView[@vcode.Value] = if self.state.first_error() is Some(_) {
     result_types.map(ty => append_placeholder(self.state.builder, block, ty))
   } else {
     lower_direct_operation(
-      self.state.context,
-      self.state.builder,
+      self,
       block,
       block_id,
       self.state.instruction_index(),
@@ -878,11 +883,6 @@ fn DirectLoweringSession::emit(
       roots,
       source,
       stack_map,
-      self.save_argument_pair_for,
-      object => {
-        let (size, alignment) = self.state.stack_object(object.id)
-        SizedStackObject(object.id, size, alignment)
-      },
     ) catch {
       error => {
         self.state.record_error(error)
@@ -890,7 +890,7 @@ fn DirectLoweringSession::emit(
       }
     }
   }
-  self.state.record_results(results, result_types)
+  self.state.record_result_view(results, result_types, result_ids)
 }
 
 ///|
@@ -1185,6 +1185,7 @@ fn DirectLoweringSession::terminate(
 pub fn DirectLoweringSession::sink(
   self : DirectLoweringSession,
 ) -> @lowering.TargetSink {
+  let result_ids = []
   TargetSink(
     fn() { Array::makei(self.state.signature.params.length(), index => index) },
     fn() { 0 },
@@ -1192,13 +1193,17 @@ pub fn DirectLoweringSession::sink(
     fn(size, alignment) { self.state.create_stack_object(size, alignment) },
     fn(block) { self.state.switch_to_block(block) },
     fn(block, operation, operands, results, source, roots, stack_map) {
-      self.emit(block, operation, operands, results, source, roots, stack_map)
+      self.emit(
+        block, operation, operands, results, source, roots, stack_map, result_ids,
+      )
     },
     fn(block, terminator, metadata) {
       self.terminate(block, terminator, metadata)
     },
     fn() { self.state.finish_construction(error => BuildFailure(cause=error)) },
     supports_xor_rotate=true,
+    borrows_emit_ids=true,
+    borrows_result_types=true,
     folds_unsigned_index_into_memory=true,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

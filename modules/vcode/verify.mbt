@@ -9,12 +9,12 @@ fn[Inst] Function::definition_dominates(
   let use_data = self.instructions[use_instruction.id]
   match self.values[value.id].definition {
     FunctionParameter => true
-    BlockParameter(block) =>
-      value_bitset_contains(dominators[use_data.parent.id], block.id)
-    InstructionResult(definition) => {
-      let definition_data = self.instructions[definition.id]
+    BlockParameter(block_id) =>
+      value_bitset_contains(dominators[use_data.parent.id], block_id)
+    InstructionResult(definition_id) => {
+      let definition_data = self.instructions[definition_id]
       if definition_data.parent == use_data.parent {
-        instruction_positions[definition.id] <
+        instruction_positions[definition_id] <
         instruction_positions[use_instruction.id]
       } else {
         value_bitset_contains(
@@ -145,8 +145,8 @@ fn[Inst] Function::verify_instruction(
       ) {
       let definition = self.values[operand.value.id].definition
       match definition {
-        InstructionResult(definition) => {
-          let definition_data = self.instructions[definition.id]
+        InstructionResult(definition_id) => {
+          let definition_data = self.instructions[definition_id]
           if definition_data.parent == data.parent {
             raise UseBeforeDefinition(instruction~, value=operand.value)
           }
@@ -270,20 +270,6 @@ pub fn[Inst] verify_selected(
 ///|
 fn is_power_of_two(value : Int32) -> Bool {
   value > 0 && (value & (value - 1)) == 0
-}
-
-///|
-fn Allocation::assignment_for(
-  self : Allocation,
-  instruction : Instruction,
-  operand_index : Int32,
-) -> AllocationLocation? {
-  if !self.owns_instruction(instruction) ||
-    operand_index < 0 ||
-    operand_index >= self.operand_counts[instruction.id] {
-    return None
-  }
-  self.operand_locations[instruction.id][operand_index]
 }
 
 ///|
@@ -422,7 +408,7 @@ fn[Inst] Function::allocation_block_live_out(
       for reverse_inst in 0..<instructions.length() {
         let instruction = instructions[instructions.length() - reverse_inst - 1]
         let data = self.instructions[instruction.id]
-        for result in data.results {
+        for result in self.result_view(instruction) {
           value_bitset_clear(next_in, result.id)
         }
         for operand in self.instruction_operands(instruction) {

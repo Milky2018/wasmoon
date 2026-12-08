@@ -189,7 +189,7 @@ pub fn[Inst] requires_emergency_move_area(
     ).requires_emergency
   }
   for block in function.layout() {
-    for instruction in function.block_body(block) {
+    for instruction in function.block_body_view(block) {
       if !is_abi_materialization(function.instruction(instruction).unwrap()) {
         if instruction_edits_require_emergency(instruction, Before) ||
           instruction_edits_require_emergency(instruction, After) {

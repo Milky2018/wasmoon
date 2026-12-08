@@ -387,8 +387,10 @@ pub fn CallTransfer::to_stack(@native_types.ValueType, Location, Int32) -> Self
 type CheckedBuilder[Inst]
 pub fn[Inst] CheckedBuilder::CheckedBuilder(String, Array[@native_types.ValueType]) -> Self[Inst]
 pub fn[Inst] CheckedBuilder::append_body(Self[Inst], Block, Inst, Array[Input], Array[Output], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
+pub fn[Inst] CheckedBuilder::append_body_results(Self[Inst], Block, Inst, Array[Input], Array[Output], ArrayView[@allocation_types.PhysicalReg], InstructionMetadata) -> ArrayView[Value] raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_body_unconstrained(Self[Inst], Block, Inst, Array[Value], Array[@native_types.ValueType], Array[@allocation_types.PhysicalReg], InstructionMetadata) -> (Instruction, Array[Value]) raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::append_float_to_int_checks(Self[Inst], Block, Value, @native_types.FloatType, @native_types.IntegerType, @native_types.Signedness, DirectOperationSource, (@native_types.ValueType, UInt64) -> Inst, (@native_types.ValueType) -> Inst, (@native_types.ValueType, Bool) -> Inst, (@native_types.ValueType) -> Inst) -> Unit raise VCodeBuildError
+pub fn[Inst] CheckedBuilder::append_unconstrained_results(Self[Inst], Block, Inst, Array[Value], Array[@native_types.ValueType], InstructionMetadata) -> ArrayView[Value] raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::block_parameter(Self[Inst], Block, Int32) -> Value raise VCodeBuildError
 pub fn[Inst] CheckedBuilder::create_block(Self[Inst], Array[@native_types.ValueType]) -> Block
 pub fn[Inst] CheckedBuilder::entry_block(Self[Inst]) -> Block
@@ -439,7 +441,8 @@ pub fn[Inst, Failure] DirectLoweringState::instruction_index(Self[Inst, Failure]
 pub fn[Inst, Failure] DirectLoweringState::instruction_operands(Self[Inst, Failure], Array[Int32], Array[Int32]) -> (Array[Value], Array[@native_types.ValueType], Array[Value])
 pub fn[Inst, Failure] DirectLoweringState::materialize_return_values(Self[Inst, Failure], Block, Array[Value], (Array[@native_types.ValueType]) -> Array[@allocation_types.PhysicalReg], (@native_types.ValueType, @allocation_types.PhysicalReg) -> Inst, (@native_types.ValueType, Int32) -> Inst) -> Unit raise CallMaterializationError
 pub fn[Inst, Failure] DirectLoweringState::record_error(Self[Inst, Failure], Failure) -> Unit
-pub fn[Inst, Failure] DirectLoweringState::record_results(Self[Inst, Failure], Array[Value], Array[@native_types.ValueType]) -> Array[Int32]
+pub fn[Inst, Failure] DirectLoweringState::record_result_view(Self[Inst, Failure], ArrayView[Value], Array[@native_types.ValueType], Array[Int32]) -> Array[Int32]
+pub fn[Inst, Failure] DirectLoweringState::record_results(Self[Inst, Failure], Array[Value], Array[@native_types.ValueType], ids? : Array[Int32]) -> Array[Int32]
 pub fn[Inst, Failure] DirectLoweringState::stack_object(Self[Inst, Failure], Int32) -> (Int32, Int32)
 pub fn[Inst, Failure] DirectLoweringState::switch_targets(Self[Inst, Failure], Block, Array[@native_lowering.TargetSwitchCase], Int32, Array[Int32], (@native_types.ValueType) -> Inst) -> (Array[UInt64], Array[Edge]) raise VCodeBuildError
 pub fn[Inst, Failure] DirectLoweringState::switch_to_block(Self[Inst, Failure], Int32) -> Unit
@@ -543,6 +546,7 @@ pub fn[Inst] Function::allocation_value_type_at(Self[Inst], Int32) -> @native_ty
 pub fn[Inst] Function::before(Self[Inst], Instruction) -> ProgramPoint?
 pub fn[Inst] Function::block_at(Self[Inst], Int32) -> Block?
 pub fn[Inst] Function::block_body(Self[Inst], Block) -> Array[Instruction]
+pub fn[Inst] Function::block_body_view(Self[Inst], Block) -> ArrayView[Instruction]
 pub fn[Inst] Function::block_count(Self[Inst]) -> Int32
 pub fn[Inst] Function::block_index(Self[Inst], Block) -> Int32?
 pub fn[Inst] Function::block_instruction_at(Self[Inst], Block, Int32) -> Instruction?

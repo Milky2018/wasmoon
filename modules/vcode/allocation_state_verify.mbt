@@ -62,7 +62,9 @@ fn[Inst] process_allocation_operand_phase(
     if operand.timing != timing {
       continue
     }
-    let location = allocation.operand_locations[instruction.id][operand_index].unwrap()
+    let location = allocation
+      .allocated_operand_location_at(instruction.id, operand_index)
+      .unwrap()
     if operand.role is Use {
       if !state.contains(operand.value, location) {
         raise MissingReload(instruction~, operand=operand_index)
