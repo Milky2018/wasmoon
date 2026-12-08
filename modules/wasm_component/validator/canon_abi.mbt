@@ -55,9 +55,9 @@ fn localize_typesig_for_abi(
   match sig {
     Prim(p) => Prim(p)
     Tuple(items) => push_td(Some(Tuple(items.map(loc))))
-    Record(fields) =>
+    Record(fields, def_id=_) =>
       push_td(Some(Record(fields.map(f => { label: f.name, ty: loc(f.ty), }))))
-    Variant(cases) =>
+    Variant(cases, def_id=_) =>
       push_td(
         Some(
           Variant(
@@ -72,8 +72,8 @@ fn localize_typesig_for_abi(
     MapType(k, v) => push_td(Some(MapType(loc(k), loc(v))))
     Future(payload) => push_td(Some(Future(payload.map(loc))))
     Stream(payload) => push_td(Some(Stream(payload.map(loc))))
-    Flags(labels) => push_td(Some(Flags(labels)))
-    Enum(labels) => push_td(Some(Enum(labels)))
+    Flags(labels, def_id=_) => push_td(Some(Flags(labels)))
+    Enum(labels, def_id=_) => push_td(Some(Enum(labels)))
     Resource(_) => push_td(Some(ResourceType(-1, 0x7f, None, HostDefined)))
     Own(_) => {
       let r_idx = out_types.length()
@@ -275,6 +275,15 @@ fn ComponentScope::core_functype_for_canon(
     | ThreadYieldThenPromote(_) => Some({ params: [I32], results: [I32], })
     ContextGet(vt, _) => Some({ params: [], results: [vt], })
     ContextSet(vt, _) => Some({ params: [vt], results: [], })
+    Lower(_, opts) => {
+      for opt in opts {
+        if opt is CoreType(core_tyidx) &&
+          self.core.types.get(core_tyidx) is Some(Some(Func(core_ft))) {
+          return Some(core_ft)
+        }
+      }
+      None
+    }
     _ => None
   }
 }
@@ -309,7 +318,9 @@ priv struct CheckedCanonOptions {
   memory : Int32?
   realloc : Int32?
   post_return : Int32?
+  core_type : Int32?
   callback : Int32?
+  is_gc : Bool
   is_async : Bool
 }
 
@@ -321,7 +332,9 @@ fn check_canon_options(
   let mut memory = None
   let mut realloc = None
   let mut post_return = None
+  let mut core_type = None
   let mut callback = None
+  let mut is_gc = false
   let mut is_async = false
   for opt in opts {
     let (kind, name) = match opt {
@@ -338,8 +351,14 @@ fn check_canon_options(
         post_return = Some(idx)
         (3, "post-return")
       }
-      CoreType(_) => (4, "core-type")
-      Gc => (5, "gc")
+      CoreType(idx) => {
+        core_type = Some(idx)
+        (4, "core-type")
+      }
+      Gc => {
+        is_gc = true
+        (5, "gc")
+      }
       Callback(idx) => {
         callback = Some(idx)
         (6, "callback")
@@ -355,25 +374,39 @@ fn check_canon_options(
     }
     seen = seen | bit
   }
-  { memory, realloc, post_return, callback, is_async, }
+  { memory, realloc, post_return, core_type, callback, is_gc, is_async, }
 }
 
 ///|
-fn CheckedCanonOptions::validate_indices(
-  self : CheckedCanonOptions,
-  memory_count : Int32,
-  function_count : Int32,
+fn ComponentScope::validate_canon_option_indices(
+  self : ComponentScope,
+  options : CheckedCanonOptions,
 ) -> Unit raise ComponentValidationError {
-  if self.memory is Some(idx) && (idx < 0 || idx >= memory_count) {
+  let memory_count = self.core.memory_types.length()
+  let function_count = self.core.func_types.length()
+  let core_type_count = if self.counts.core_type > self.core.types.length() {
+    self.counts.core_type
+  } else {
+    self.core.types.length()
+  }
+  if options.memory is Some(idx) && (idx < 0 || idx >= memory_count) {
     raise InvalidCoreMemoryIndex(idx)
   }
-  if self.realloc is Some(idx) && (idx < 0 || idx >= function_count) {
+  if options.realloc is Some(idx) && (idx < 0 || idx >= function_count) {
     raise InvalidCoreFuncIndex(idx)
   }
-  if self.post_return is Some(idx) && (idx < 0 || idx >= function_count) {
+  if options.post_return is Some(idx) && (idx < 0 || idx >= function_count) {
     raise InvalidCoreFuncIndex(idx)
   }
-  if self.callback is Some(idx) && (idx < 0 || idx >= function_count) {
+  if options.core_type is Some(idx) {
+    if idx < 0 || idx >= core_type_count {
+      raise InvalidCoreTypeIndex(idx)
+    }
+    if !options.is_gc {
+      raise CanonOptionNotAllowed("core-type")
+    }
+  }
+  if options.callback is Some(idx) && (idx < 0 || idx >= function_count) {
     raise InvalidCoreFuncIndex(idx)
   }
 }
@@ -415,7 +448,10 @@ fn ComponentScope::validate_canon_lift(
   if options.callback is Some(_) && !options.is_async {
     raise CanonOptionNotAllowed("callback")
   }
-  options.validate_indices(core_memory_types.length(), core_func_types.length())
+  if options.core_type is Some(_) {
+    raise CanonOptionNotAllowed("core-type")
+  }
+  self.validate_canon_option_indices(options)
   if core_func_idx < 0 || core_func_idx >= core_func_types.length() {
     raise InvalidCoreFuncIndex(core_func_idx)
   }
@@ -444,30 +480,32 @@ fn ComponentScope::validate_canon_lift(
           )
         }
       }
-      let needs_memory = if options.is_async {
-        functype_async_lift_needs_memory(abi_ft, ft_types)
-      } else {
-        functype_needs_memory(abi_ft, ft_types)
-      }
-      if needs_memory && options.memory is None {
-        raise MissingCanonOption("memory")
-      }
-      if functype_needs_realloc_for_lift(abi_ft, ft_types) &&
-        options.realloc is None {
-        raise MissingCanonOption("realloc")
-      }
-      if !options.is_async &&
-        (
-          core_func_types[core_func_idx],
-          @component.canonical_lift_core_func_type(
-            abi_ft,
-            ft_types,
-            core_memory_address_type(options.memory, core_memory_types),
-          ),
-        )
-        is (Some(core_ft), Some(expected_core_ft)) &&
-        core_ft != expected_core_ft {
-        raise CanonCoreFuncTypeMismatch("canon lift core signature mismatch")
+      if !options.is_gc {
+        let needs_memory = if options.is_async {
+          functype_async_lift_needs_memory(abi_ft, ft_types)
+        } else {
+          functype_needs_memory(abi_ft, ft_types)
+        }
+        if needs_memory && options.memory is None {
+          raise MissingCanonOption("memory")
+        }
+        if functype_needs_realloc_for_lift(abi_ft, ft_types) &&
+          options.realloc is None {
+          raise MissingCanonOption("realloc")
+        }
+        if !options.is_async &&
+          (
+            core_func_types[core_func_idx],
+            @component.canonical_lift_core_func_type(
+              abi_ft,
+              ft_types,
+              core_memory_address_type(options.memory, core_memory_types),
+            ),
+          )
+          is (Some(core_ft), Some(expected_core_ft)) &&
+          core_ft != expected_core_ft {
+          raise CanonCoreFuncTypeMismatch("canon lift core signature mismatch")
+        }
       }
     }
     None => ()
@@ -491,7 +529,17 @@ fn ComponentScope::validate_canon_lower(
   if options.callback is Some(_) {
     raise CanonOptionNotAllowed("callback")
   }
-  options.validate_indices(core_memory_types.length(), core_func_types.length())
+  self.validate_canon_option_indices(options)
+  if options.is_gc {
+    guard options.core_type is Some(core_tyidx) else {
+      raise MissingCanonOption("core-type")
+    }
+    if self.core.types.get(core_tyidx) is Some(Some(Module(_))) {
+      raise SectionParseError(
+        8, "canonical option `core-type` must reference a core function type",
+      )
+    }
+  }
   if func_idx < 0 || func_idx >= func_slots.length() {
     raise InvalidFuncIndex(func_idx)
   }
@@ -505,12 +553,14 @@ fn ComponentScope::validate_canon_lower(
       raise CanonAsyncTypeMismatch(func_idx)
     }
     options.validate_realloc(core_memory_types, core_func_types)
-    if functype_needs_memory(abi_ft, ft_types) && options.memory is None {
-      raise MissingCanonOption("memory")
-    }
-    if functype_needs_realloc_for_lower(abi_ft, ft_types) &&
-      options.realloc is None {
-      raise MissingCanonOption("realloc")
+    if !options.is_gc {
+      if functype_needs_memory(abi_ft, ft_types) && options.memory is None {
+        raise MissingCanonOption("memory")
+      }
+      if functype_needs_realloc_for_lower(abi_ft, ft_types) &&
+        options.realloc is None {
+        raise MissingCanonOption("realloc")
+      }
     }
   }
 }
@@ -564,8 +614,6 @@ fn ComponentScope::validate_canon(
   let type_table = self.types.table
   let local_resource_types = self.types.local_resources
   let type_bound = type_table.length()
-  let core_memory_types = self.core.memory_types
-  let core_func_types = self.core.func_types
   let counts = self.counts
   match c {
     Lift(core_func_idx, opts, tyidx) =>
@@ -606,10 +654,7 @@ fn ComponentScope::validate_canon(
     }
     ErrorContextNew(opts) | ErrorContextDebugMessage(opts) => {
       let options = check_canon_options(opts)
-      options.validate_indices(
-        core_memory_types.length(),
-        core_func_types.length(),
-      )
+      self.validate_canon_option_indices(options)
     }
     StreamNew(ty)
     | StreamDropReadable(ty)
@@ -627,10 +672,7 @@ fn ComponentScope::validate_canon(
     | FutureWrite(ty, opts) => {
       check_typeidx(ty, type_bound)
       let options = check_canon_options(opts)
-      options.validate_indices(
-        core_memory_types.length(),
-        core_func_types.length(),
-      )
+      self.validate_canon_option_indices(options)
     }
     _ => ()
   }

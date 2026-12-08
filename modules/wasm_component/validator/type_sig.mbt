@@ -25,13 +25,15 @@ priv enum ExportedTypeInfo {
 }
 
 ///|
-/// Structural signature for component types and values.
-#derive(Debug, Eq)
+/// Structural signature for component types and values. Nominal value types
+/// (`Record`, `Variant`, `Flags`, `Enum`) also carry their defining identity
+/// `def_id` for interface-visibility checks; structural `Eq` ignores `def_id`.
+#derive(Debug)
 priv enum TypeSig {
   Prim(@component.PrimValType)
   Tuple(Array[TypeSig])
-  Record(Array[TypeFieldSig])
-  Variant(Array[TypeCaseSig])
+  Record(def_id~ : Int32, Array[TypeFieldSig])
+  Variant(def_id~ : Int32, Array[TypeCaseSig])
   Option(TypeSig)
   Result(TypeSig?, TypeSig?)
   List(TypeSig)
@@ -39,12 +41,128 @@ priv enum TypeSig {
   MapType(TypeSig, TypeSig)
   Future(TypeSig?)
   Stream(TypeSig?)
-  Flags(Array[String])
-  Enum(Array[String])
+  Flags(def_id~ : Int32, Array[String])
+  Enum(def_id~ : Int32, Array[String])
   Resource(Int32)
   Own(Int32)
   Borrow(Int32)
   Other
+}
+
+///|
+impl Eq for TypeSig with fn equal(self, other) {
+  match (self, other) {
+    (Prim(a), Prim(b)) => a == b
+    (Tuple(a), Tuple(b)) => a == b
+    (Record(fa, def_id=_), Record(fb, def_id=_)) => fa == fb
+    (Variant(ca, def_id=_), Variant(cb, def_id=_)) => ca == cb
+    (Option(a), Option(b)) => a == b
+    (Result(oa, ea), Result(ob, eb)) => oa == ob && ea == eb
+    (List(a), List(b)) => a == b
+    (FixedList(a, la), FixedList(b, lb)) => la == lb && a == b
+    (MapType(ka, va), MapType(kb, vb)) => ka == kb && va == vb
+    (Future(a), Future(b)) => a == b
+    (Stream(a), Stream(b)) => a == b
+    (Flags(a, def_id=_), Flags(b, def_id=_)) => a == b
+    (Enum(a, def_id=_), Enum(b, def_id=_)) => a == b
+    (Resource(a), Resource(b)) => a == b
+    (Own(a), Own(b)) => a == b
+    (Borrow(a), Borrow(b)) => a == b
+    (Other, Other) => true
+    _ => false
+  }
+}
+
+///|
+fn typesig_with_top_def_id(sig : TypeSig, def_id : Int32) -> TypeSig {
+  match sig {
+    Record(fields, def_id=_) => Record(def_id~, fields)
+    Variant(cases, def_id=_) => Variant(def_id~, cases)
+    Flags(labels, def_id=_) => Flags(def_id~, labels)
+    Enum(labels, def_id=_) => Enum(def_id~, labels)
+    _ => sig
+  }
+}
+
+///|
+fn typesig_same_defined_type(a : TypeSig, b : TypeSig) -> Bool {
+  match (a, b) {
+    (Prim(x), Prim(y)) => x == y
+    (Tuple(xs), Tuple(ys)) =>
+      xs.length() == ys.length() &&
+      ({
+        let mut ok = true
+        for i in 0..<xs.length() {
+          if !typesig_same_defined_type(xs[i], ys[i]) {
+            ok = false
+            break
+          }
+        }
+        ok
+      })
+    (Record(fa, def_id=da), Record(fb, def_id=db)) =>
+      da == db &&
+      fa.length() == fb.length() &&
+      ({
+        let mut ok = true
+        for i in 0..<fa.length() {
+          if fa[i].name != fb[i].name ||
+            !typesig_same_defined_type(fa[i].ty, fb[i].ty) {
+            ok = false
+            break
+          }
+        }
+        ok
+      })
+    (Variant(ca, def_id=da), Variant(cb, def_id=db)) =>
+      da == db &&
+      ca.length() == cb.length() &&
+      ({
+        let mut ok = true
+        for i in 0..<ca.length() {
+          let payload_same = match (ca[i].ty, cb[i].ty) {
+            (None, None) => true
+            (Some(ta), Some(tb)) => typesig_same_defined_type(ta, tb)
+            _ => false
+          }
+          if ca[i].name != cb[i].name || !payload_same {
+            ok = false
+            break
+          }
+        }
+        ok
+      })
+    (Option(x), Option(y)) | (List(x), List(y)) =>
+      typesig_same_defined_type(x, y)
+    (FixedList(x, lx), FixedList(y, ly)) =>
+      lx == ly && typesig_same_defined_type(x, y)
+    (Result(oa, ea), Result(ob, eb)) =>
+      (match (oa, ob) {
+        (None, None) => true
+        (Some(x), Some(y)) => typesig_same_defined_type(x, y)
+        _ => false
+      }) &&
+      (match (ea, eb) {
+        (None, None) => true
+        (Some(x), Some(y)) => typesig_same_defined_type(x, y)
+        _ => false
+      })
+    (MapType(ka, va), MapType(kb, vb)) =>
+      typesig_same_defined_type(ka, kb) && typesig_same_defined_type(va, vb)
+    (Future(oa), Future(ob)) | (Stream(oa), Stream(ob)) =>
+      match (oa, ob) {
+        (None, None) => true
+        (Some(x), Some(y)) => typesig_same_defined_type(x, y)
+        _ => false
+      }
+    (Flags(la, def_id=da), Flags(lb, def_id=db)) => da == db && la == lb
+    (Enum(la, def_id=da), Enum(lb, def_id=db)) => da == db && la == lb
+    (Resource(ra), Resource(rb)) => ra == rb
+    (Own(ra), Own(rb)) => ra == rb
+    (Borrow(ra), Borrow(rb)) => ra == rb
+    (Other, Other) => true
+    _ => false
+  }
 }
 
 ///|
@@ -156,7 +274,7 @@ fn typedef_of_typesig(
       }
       Some(Tuple(out))
     }
-    Record(fields) => {
+    Record(fields, def_id=_) => {
       let out : Array[@component.RecordField] = []
       for f in fields {
         guard resolve_vt(f.ty) is Some(v) else { return None }
@@ -164,7 +282,7 @@ fn typedef_of_typesig(
       }
       Some(Record(out))
     }
-    Variant(cases) => {
+    Variant(cases, def_id=_) => {
       let out : Array[@component.VariantCase] = []
       for c in cases {
         guard resolve_opt_vt(c.ty) is Some(ty) else { return None }
@@ -187,8 +305,8 @@ fn typedef_of_typesig(
       }
     Future(payload) => resolve_opt_vt(payload).map(v => Future(v))
     Stream(payload) => resolve_opt_vt(payload).map(v => Stream(v))
-    Flags(labels) => Some(Flags(labels))
-    Enum(labels) => Some(Enum(labels))
+    Flags(labels, def_id=_) => Some(Flags(labels))
+    Enum(labels, def_id=_) => Some(Enum(labels))
     Own(rid) =>
       typeidx_of_typesig_prefer_named(
         Resource(rid),
@@ -208,21 +326,22 @@ fn typedef_of_typesig(
 }
 
 ///|
-fn typesig_contains(sig : TypeSig, hay : Array[TypeSig]) -> Bool {
-  hay.any(s => s == sig)
+fn typesig_named_in_interface(sig : TypeSig, hay : Array[TypeSig]) -> Bool {
+  hay.any(s => typesig_same_defined_type(sig, s))
 }
 
 ///|
 fn typesig_valid_in_interface(sig : TypeSig, named : Array[TypeSig]) -> Bool {
   match sig {
     Prim(_) | Other => true
-    Resource(_) | Flags(_) | Enum(_) => typesig_contains(sig, named)
-    Own(rid) | Borrow(rid) => typesig_contains(Resource(rid), named)
-    Record(fields) =>
-      typesig_contains(sig, named) &&
+    Resource(_) | Flags(_, def_id=_) | Enum(_, def_id=_) =>
+      typesig_named_in_interface(sig, named)
+    Own(rid) | Borrow(rid) => typesig_named_in_interface(Resource(rid), named)
+    Record(fields, def_id=_) =>
+      typesig_named_in_interface(sig, named) &&
       fields.all(f => typesig_valid_in_interface(f.ty, named))
-    Variant(cases) =>
-      typesig_contains(sig, named) &&
+    Variant(cases, def_id=_) =>
+      typesig_named_in_interface(sig, named) &&
       cases.all(c => {
         match c.ty {
           None => true
@@ -269,15 +388,20 @@ fn funcsig_valid_in_interface(
 ///|
 fn resolve_typedef_with(
   td : @component.TypeDef,
+  def_id : Int32,
   resolve : (@component.ValType) -> TypeSig,
 ) -> TypeSig {
   match td {
     DefValType(p) => Prim(p)
     Tuple(types) => Tuple(types.map(resolve))
     Record(fields) =>
-      Record(fields.map(field => { name: field.label, ty: resolve(field.ty), }))
+      Record(
+        def_id~,
+        fields.map(field => { name: field.label, ty: resolve(field.ty), }),
+      )
     Variant(cases) =>
       Variant(
+        def_id~,
         cases.map(case_ => { name: case_.label, ty: case_.ty.map(resolve), }),
       )
     Option(v) => Option(resolve(v))
@@ -287,8 +411,8 @@ fn resolve_typedef_with(
     MapType(k, v) => MapType(resolve(k), resolve(v))
     Future(v) => Future(v.map(resolve))
     Stream(v) => Stream(v.map(resolve))
-    Flags(labels) => Flags(labels)
-    Enum(labels) => Enum(labels)
+    Flags(labels) => Flags(def_id~, labels)
+    Enum(labels) => Enum(def_id~, labels)
     Own(idx) =>
       match resolve(TypeIdx(idx)) {
         Resource(rid) => Own(rid)
@@ -346,7 +470,7 @@ fn TypeSigResolver::resolve(
         let rid = self.global_resource_ids.get(idx).bind(v => v)
         TypeSig::Resource(rid.unwrap_or(-1))
       } else {
-        resolve_typedef_with(definition, v => self.resolve(v))
+        resolve_typedef_with(definition, -(idx + 1), v => self.resolve(v))
       }
       ignore(self.visiting.remove(idx))
       signature
@@ -394,11 +518,30 @@ fn type_sig_of_typeidx(
 priv struct SlotArena {
   scopes : Array[Array[ResolvedTypeSlot]]
   core_scopes : Array[Array[CoreTypeEntry?]]
+  decl_def_ids : Map[(Int32, Int32), Int32]
 }
 
 ///|
 fn SlotArena::new() -> SlotArena {
-  { scopes: [], core_scopes: [], }
+  { scopes: [], core_scopes: [], decl_def_ids: Map([]), }
+}
+
+///|
+fn SlotArena::intern_decl_def_id(
+  self : SlotArena,
+  owner_def_id : Int32,
+  ordinal : Int32,
+  alloc_id : () -> Int32,
+) -> Int32 {
+  let key = (owner_def_id, ordinal)
+  match self.decl_def_ids.get(key) {
+    Some(existing) => existing
+    None => {
+      let id = alloc_id()
+      self.decl_def_ids.set(key, id)
+      id
+    }
+  }
 }
 
 ///|
@@ -444,6 +587,7 @@ fn SlotArena::get_slot(
 priv struct ResolvedTypeSlot {
   td : @component.TypeDef?
   resource_id : Int32?
+  def_id : Int32
   known_sig : TypeSig?
   defining_scope_id : Int32
   defining_idx : Int32
@@ -452,9 +596,21 @@ priv struct ResolvedTypeSlot {
 }
 
 ///|
+fn slot_with_def_id(
+  slot : ResolvedTypeSlot,
+  def_id : Int32,
+) -> ResolvedTypeSlot {
+  {
+    ..slot,
+    def_id,
+    known_sig: slot.known_sig.map(sig => typesig_with_top_def_id(sig, def_id)),
+  }
+}
+
+///|
 priv struct SlotSigResolver {
   arena : SlotArena
-  memo : Map[(Int32, Int32), TypeSig]
+  memo : Map[(Int32, Int32, Int32), TypeSig]
   visiting : Map[(Int32, Int32), Bool]
 }
 
@@ -471,26 +627,27 @@ fn SlotSigResolver::resolve_slot(
   if slot.known_sig is Some(sig) {
     return type_sig_subst_resources(sig, slot.rid_subst)
   }
-  let key = (slot.defining_scope_id, slot.defining_idx)
+  let visit_key = (slot.defining_scope_id, slot.defining_idx)
+  let memo_key = (slot.defining_scope_id, slot.defining_idx, slot.def_id)
   let use_memo = slot.rid_subst.is_empty()
-  if use_memo && self.memo.get(key) is Some(sig) {
+  if use_memo && self.memo.get(memo_key) is Some(sig) {
     return sig
   }
-  if self.visiting.get(key) is Some(true) {
+  if self.visiting.get(visit_key) is Some(true) {
     return Other
   }
-  self.visiting.set(key, true)
+  self.visiting.set(visit_key, true)
   let raw_sig : TypeSig = match slot.td {
     Some(ResourceType(_, _, _, _)) => Resource(slot.resource_id.unwrap_or(-1))
     Some(td) =>
-      resolve_typedef_with(td, v => {
+      resolve_typedef_with(td, slot.def_id, v => {
         self.resolve_valtype(v, slot.defining_scope_id)
       })
     None => Other
   }
-  ignore(self.visiting.remove(key))
+  ignore(self.visiting.remove(visit_key))
   if use_memo {
-    self.memo.set(key, raw_sig)
+    self.memo.set(memo_key, raw_sig)
     raw_sig
   } else {
     type_sig_subst_resources(raw_sig, slot.rid_subst)

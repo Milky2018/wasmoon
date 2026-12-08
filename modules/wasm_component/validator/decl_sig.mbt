@@ -5,6 +5,8 @@
 ///|
 priv struct DeclSigExtractor {
   arena : SlotArena
+  owner_def_id : Int32
+  mut next_decl_ordinal : Int32
   local_scope_id : Int32
   outer_frame_ids : Array[Int32]
   child_outer_frame_ids : Array[Int32]
@@ -20,6 +22,7 @@ priv struct DeclSigExtractor {
 
 ///|
 fn DeclSigExtractor::new(
+  owner_def_id : Int32,
   outer_frame_ids : Array[Int32],
   arena : SlotArena,
   alloc_rid : () -> Int32,
@@ -29,6 +32,8 @@ fn DeclSigExtractor::new(
   let local_scope_id = arena.alloc_scope()
   {
     arena,
+    owner_def_id,
+    next_decl_ordinal: 0,
     local_scope_id,
     outer_frame_ids,
     child_outer_frame_ids: [local_scope_id, ..outer_frame_ids],
@@ -44,6 +49,13 @@ fn DeclSigExtractor::new(
 }
 
 ///|
+fn DeclSigExtractor::alloc_decl_def_id(self : DeclSigExtractor) -> Int32 {
+  let ordinal = self.next_decl_ordinal
+  self.next_decl_ordinal += 1
+  self.arena.intern_decl_def_id(self.owner_def_id, ordinal, self.alloc_rid)
+}
+
+///|
 fn DeclSigExtractor::local_slots(
   self : DeclSigExtractor,
 ) -> Array[ResolvedTypeSlot] {
@@ -54,10 +66,12 @@ fn DeclSigExtractor::local_slots(
 fn DeclSigExtractor::push_placeholder_slot(
   self : DeclSigExtractor,
 ) -> ResolvedTypeSlot {
+  let def_id = self.alloc_decl_def_id()
   let slots = self.local_slots()
   let slot : ResolvedTypeSlot = {
     td: None,
     resource_id: None,
+    def_id,
     known_sig: None,
     defining_scope_id: self.local_scope_id,
     defining_idx: slots.length(),
@@ -145,10 +159,12 @@ fn DeclSigExtractor::on_type_def(
   } else {
     None
   }
+  let def_id = rid.unwrap_or_else(() => self.alloc_decl_def_id())
   let slots = self.local_slots()
   slots.push({
     td: Some(td),
     resource_id: rid,
+    def_id,
     known_sig: None,
     defining_scope_id: self.local_scope_id,
     defining_idx: slots.length(),
@@ -235,6 +251,7 @@ fn DeclSigExtractor::eval_externdesc(
       let slot : ResolvedTypeSlot = {
         td: Some(td),
         resource_id: Some(rid),
+        def_id: rid,
         known_sig: None,
         defining_scope_id: self.local_scope_id,
         defining_idx: slots.length(),
@@ -250,14 +267,20 @@ fn DeclSigExtractor::eval_externdesc(
       )
     }
     Type(Eq(idx)) => {
-      let slot = match self.lookup_slot(idx) {
+      let fresh_def_id = self.alloc_decl_def_id()
+      let (slot, sig) = match self.lookup_slot(idx) {
         Some(src) => {
-          self.local_slots().push(src)
-          src
+          let raw_sig = self.resolver.resolve_slot(src)
+          let sig = typesig_with_top_def_id(raw_sig, fresh_def_id)
+          let updated = slot_with_def_id(src, fresh_def_id)
+          self.local_slots().push(updated)
+          (updated, sig)
         }
-        None => self.push_placeholder_slot()
+        None => {
+          let ph = self.push_placeholder_slot()
+          (ph, Other)
+        }
       }
-      let sig = self.resolver.resolve_slot(slot)
       Type(
         sig~,
         is_sub_resource=false,
@@ -298,6 +321,7 @@ fn DeclSigExtractor::eval_externdesc(
             self.visiting_slots.set(key, true)
             let sub = extract_instancetype_entry(
               sub_decls,
+              slot.def_id,
               slot.outer_frame_ids_for_children,
               self.arena,
               self.alloc_rid,
@@ -333,6 +357,7 @@ fn DeclSigExtractor::eval_externdesc(
             let sub = try
               extract_componenttype_entry(
                 sub_decls,
+                slot.def_id,
                 slot.outer_frame_ids_for_children,
                 self.arena,
                 self.alloc_rid,
@@ -369,6 +394,7 @@ fn DeclSigExtractor::eval_externdesc(
 ///|
 fn extract_instancetype_entry(
   decls : Array[@component.InstanceDecl],
+  owner_def_id : Int32,
   outer_frame_ids : Array[Int32],
   arena : SlotArena,
   alloc_rid : () -> Int32,
@@ -378,7 +404,7 @@ fn extract_instancetype_entry(
   size~ : Int32 = 1,
 ) -> InstanceIndexEntry {
   let ext = DeclSigExtractor::new(
-    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
+    owner_def_id, outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
   )
   let exports : Map[String, ExternSig] = Map([])
   for d in decls {
@@ -409,6 +435,7 @@ fn extract_instancetype_entry(
 ///|
 fn extract_componenttype_entry(
   decls : Array[@component.ComponentDecl],
+  owner_def_id : Int32,
   outer_frame_ids : Array[Int32],
   arena : SlotArena,
   alloc_rid : () -> Int32,
@@ -418,7 +445,7 @@ fn extract_componenttype_entry(
   strict_core~ : Bool = false,
 ) -> ComponentIndexEntry raise ComponentValidationError {
   let ext = DeclSigExtractor::new(
-    outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
+    owner_def_id, outer_frame_ids, arena, alloc_rid, alloc_val_eq_id, visiting_slots,
   )
   let imports : Map[String, ExternSig] = Map([])
   let exports : Map[String, ExternSig] = Map([])

@@ -107,7 +107,10 @@ fn ComponentScope::validate_imported_type(
   bound : @component.TypeBound,
 ) -> Unit raise ComponentValidationError {
   let new_idx = match bound {
-    Eq(tyidx) => self.clone_type_slot(tyidx)
+    Eq(tyidx) => {
+      let fresh_def_id = self.alloc_resource_id()
+      self.clone_type_slot(tyidx, fresh_def_id=Some(fresh_def_id))
+    }
     SubResource => {
       let rid = self.alloc_resource_id()
       self.push_type_slot(
@@ -121,11 +124,11 @@ fn ComponentScope::validate_imported_type(
   if name_opt is Some(name) {
     let slot = self.get_local_slot(new_idx)
     match bound {
-      Eq(tyidx) =>
+      Eq(_) =>
         self.iface.imports.set(
           name,
           Type(
-            sig=self.type_sig(tyidx),
+            sig=self.type_sig(new_idx, use_known=true),
             is_sub_resource=false,
             exported_info=None,
             slot~,

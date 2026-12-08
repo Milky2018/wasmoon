@@ -194,12 +194,14 @@ fn type_sig_subst_resources(
   match sig {
     Prim(p) => Prim(p)
     Tuple(xs) => Tuple(xs.map(x => type_sig_subst_resources(x, subst)))
-    Record(fs) =>
+    Record(fs, def_id~) =>
       Record(
+        def_id=subst.get(def_id).unwrap_or(def_id),
         fs.map(f => { name: f.name, ty: type_sig_subst_resources(f.ty, subst), }),
       )
-    Variant(cs) =>
+    Variant(cs, def_id~) =>
       Variant(
+        def_id=subst.get(def_id).unwrap_or(def_id),
         cs.map(c => {
           name: c.name,
           ty: c.ty.map(t => type_sig_subst_resources(t, subst)),
@@ -220,12 +222,98 @@ fn type_sig_subst_resources(
       )
     Future(v) => Future(v.map(inner => type_sig_subst_resources(inner, subst)))
     Stream(v) => Stream(v.map(inner => type_sig_subst_resources(inner, subst)))
-    Flags(labels) => Flags(labels)
-    Enum(labels) => Enum(labels)
+    Flags(labels, def_id~) =>
+      Flags(def_id=subst.get(def_id).unwrap_or(def_id), labels)
+    Enum(labels, def_id~) =>
+      Enum(def_id=subst.get(def_id).unwrap_or(def_id), labels)
     Resource(rid) => Resource(subst.get(rid).unwrap_or(rid))
     Own(rid) => Own(subst.get(rid).unwrap_or(rid))
     Borrow(rid) => Borrow(subst.get(rid).unwrap_or(rid))
     Other => Other
+  }
+}
+
+///|
+fn record_instantiate_defined_type_subst(
+  expected : TypeSig,
+  actual : TypeSig,
+  subst : Map[Int32, Int32],
+) -> Unit {
+  match (expected, actual) {
+    (Tuple(xs), Tuple(ys)) =>
+      if xs.length() == ys.length() {
+        for i in 0..<xs.length() {
+          record_instantiate_defined_type_subst(xs[i], ys[i], subst)
+        }
+      }
+    (Record(fx, def_id=dx), Record(fy, def_id=dy)) => {
+      if subst.get(dx) is None {
+        subst.set(dx, dy)
+      }
+      if fx.length() == fy.length() {
+        for i in 0..<fx.length() {
+          record_instantiate_defined_type_subst(fx[i].ty, fy[i].ty, subst)
+        }
+      }
+    }
+    (Variant(cx, def_id=dx), Variant(cy, def_id=dy)) => {
+      if subst.get(dx) is None {
+        subst.set(dx, dy)
+      }
+      if cx.length() == cy.length() {
+        for i in 0..<cx.length() {
+          if (cx[i].ty, cy[i].ty) is (Some(tx), Some(ty)) {
+            record_instantiate_defined_type_subst(tx, ty, subst)
+          }
+        }
+      }
+    }
+    (Flags(_, def_id=dx), Flags(_, def_id=dy))
+    | (Enum(_, def_id=dx), Enum(_, def_id=dy)) =>
+      if subst.get(dx) is None {
+        subst.set(dx, dy)
+      }
+    (Option(x), Option(y))
+    | (List(x), List(y))
+    | (FixedList(x, _), FixedList(y, _))
+    | (Future(Some(x)), Future(Some(y)))
+    | (Stream(Some(x)), Stream(Some(y))) =>
+      record_instantiate_defined_type_subst(x, y, subst)
+    (Result(ox, ex), Result(oy, ey)) => {
+      if (ox, oy) is (Some(x), Some(y)) {
+        record_instantiate_defined_type_subst(x, y, subst)
+      }
+      if (ex, ey) is (Some(x), Some(y)) {
+        record_instantiate_defined_type_subst(x, y, subst)
+      }
+    }
+    (MapType(kx, vx), MapType(ky, vy)) => {
+      record_instantiate_defined_type_subst(kx, ky, subst)
+      record_instantiate_defined_type_subst(vx, vy, subst)
+    }
+    _ => ()
+  }
+}
+
+///|
+fn record_instantiate_instance_defined_type_subst(
+  sub_inst : InstanceIndexEntry?,
+  super_inst : InstanceIndexEntry,
+  subst : Map[Int32, Int32],
+) -> Unit {
+  guard sub_inst is Some(act) else { return }
+  for (ename, super_ext) in super_inst.exports.iter() {
+    match (super_ext, act.exports.get(ename)) {
+      (Type(sig=exp_sig, is_sub_resource=false, ..), Some(Type(sig=act_sig, ..))
+      ) => record_instantiate_defined_type_subst(exp_sig, act_sig, subst)
+      (Instance(exp_child), Some(Instance(act_child))) =>
+        record_instantiate_instance_defined_type_subst(
+          Some(act_child),
+          exp_child,
+          subst,
+        )
+      _ => ()
+    }
   }
 }
 
@@ -247,7 +335,7 @@ fn type_sig_has_resource_mismatch(expected : TypeSig, actual : TypeSig) -> Bool 
         }
         mismatch
       })
-    (Record(xs), Record(ys)) =>
+    (Record(xs, def_id=_), Record(ys, def_id=_)) =>
       xs.length() == ys.length() &&
       ({
         let mut mismatch = false
@@ -260,7 +348,7 @@ fn type_sig_has_resource_mismatch(expected : TypeSig, actual : TypeSig) -> Bool 
         }
         mismatch
       })
-    (Variant(xs), Variant(ys)) =>
+    (Variant(xs, def_id=_), Variant(ys, def_id=_)) =>
       xs.length() == ys.length() &&
       ({
         let mut mismatch = false

@@ -12,20 +12,31 @@ fn ComponentScope::collect_instantiate_resource_subst(
   for a in args {
     guard entry.imports.get(a.name) is Some(exp_ext) else { continue }
     match (a.sortidx.sort, exp_ext) {
-      (Instance, Instance(exp_inst)) =>
+      (Instance, Instance(exp_inst)) => {
+        let act_inst = self.items.instances.get(a.sortidx.idx)
         collect_instance_subresource_subst(
-          self.items.instances.get(a.sortidx.idx),
+          act_inst,
           exp_inst,
           Map([]),
           rid_subst,
           InstantiateArg,
         )
+        record_instantiate_instance_defined_type_subst(
+          act_inst, exp_inst, rid_subst,
+        )
+      }
       (Type, Type(sig=Resource(expected_rid), is_sub_resource=true, ..)) =>
         if self.type_sig(a.sortidx.idx, use_known=true) is Resource(actual_rid) {
           rid_subst.set(expected_rid, actual_rid)
         } else {
           raise SectionParseError(5, "expected resource, found defined type")
         }
+      (Type, Type(sig=exp_sig, is_sub_resource=false, ..)) =>
+        record_instantiate_defined_type_subst(
+          exp_sig,
+          self.type_sig(a.sortidx.idx, use_known=true),
+          rid_subst,
+        )
       _ => ()
     }
   }

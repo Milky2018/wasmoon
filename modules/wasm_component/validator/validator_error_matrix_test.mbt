@@ -2039,4 +2039,113 @@ test "validator checks imported-instance resource correspondences, nested compon
     ),
     content="MissingCanonOption(\"memory\")",
   )
+
+  // `canon lower` and `canon lift` using the `gc` ABI do not apply the
+  // linear-memory 16-flat-parameter or string-memory requirements, while still
+  // enforcing `gc` / `core-type` option pairing rules.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (import "api" (instance $i
+      #|    (export "f" (func
+      #|      (param "a0" u32) (param "a1" u32) (param "a2" u32) (param "a3" u32)
+      #|      (param "a4" u32) (param "a5" u32) (param "a6" u32) (param "a7" u32)
+      #|      (param "a8" u32) (param "a9" u32) (param "a10" u32) (param "a11" u32)
+      #|      (param "a12" u32) (param "a13" u32) (param "a14" u32) (param "a15" u32)
+      #|      (param "a16" u32)))))
+      #|  (alias export $i "f" (func $f))
+      #|  (core type $ct (func
+      #|    (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+      #|  (core func (canon lower (func $f) gc (core-type $ct))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "f" (func $f))
+        #|  (core func (canon lower (func $f) gc)))
+      ),
+    ),
+    content="MissingCanonOption(\"core-type\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "f" (func $f))
+        #|  (core type $ct (func))
+        #|  (core func (canon lower (func $f) (core-type $ct))))
+      ),
+    ),
+    content="CanonOptionNotAllowed(\"core-type\")",
+  )
+
+  // Independent records with identical fields do not satisfy export visibility
+  // without an explicit ascription, whereas records sharing a defining
+  // identity (via imported-record instantiation or a shared `InstanceType`) do.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component
+        #|    (import "unrelated" (instance $u
+        #|      (type $r0 (record (field "a" u32)))
+        #|      (export "rec" (type (eq $r0)))))
+        #|    (component $maker
+        #|      (type $r0 (record (field "a" u32)))
+        #|      (export $r "rec" (type $r0))
+        #|      (core module $m (func (export "f") (param i32)))
+        #|      (core instance $mi (instantiate $m))
+        #|      (func $f (param "x" $r) (canon lift (core func $mi "f")))
+        #|      (export "f" (func $f)))
+        #|    (instance $made (instantiate $maker))
+        #|    (alias export $made "f" (func $f))
+        #|    (export "f" (func $f))))
+      ),
+    ),
+    content="SectionParseError(11, \"func not valid to be used as export\")",
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "api" (instance $u
+      #|      (type $r0 (record (field "a" u32)))
+      #|      (export "rec" (type (eq $r0)))))
+      #|    (alias export $u "rec" (type $rec))
+      #|    (component $maker
+      #|      (type $r0 (record (field "a" u32)))
+      #|      (import "rec" (type $mr (eq $r0)))
+      #|      (type $sig (func (param "x" $mr)))
+      #|      (export "ft" (type $sig)))
+      #|    (instance $made (instantiate $maker (with "rec" (type $rec))))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "f" (func $f (type $ft)))
+      #|    (export "f" (func $f))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $it (instance
+      #|      (type $r0 (record (field "a" u32)))
+      #|      (export "rec" (type $r (eq $r0)))
+      #|      (export "f" (func (param "x" $r)))))
+      #|    (import "i1" (instance $i1 (type $it)))
+      #|    (type $mt (component
+      #|      (alias outer 1 $it (type $it2))
+      #|      (export "i" (instance (type $it2)))))
+      #|    (import "maker" (component $maker (type $mt)))
+      #|    (instance $made (instantiate $maker))
+      #|    (alias export $made "i" (instance $mi))
+      #|    (alias export $mi "f" (func $f))
+      #|    (export "f" (func $f))))
+    ),
+  )
 }

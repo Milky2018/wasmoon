@@ -83,8 +83,7 @@ fn ComponentScope::collect_instance_exported_type_idxs(
       if exported_info is Some(Existing(t)) {
         push_unique(t)
       }
-      if typeidx_of_typesig(sig, self.types.table, self.types.resource_ids)
-        is Some(t) {
+      if self.find_type_idx_by_sig(sig) is Some(t) {
         push_unique(t)
       }
     }
@@ -236,6 +235,7 @@ fn ComponentScope::validate_exported_func_interface(
 ///|
 priv struct ExportAscriptionResult {
   ascribed_resource_id : Int32?
+  exported_type_def_id : Int32?
   exported_value_eq_id : Int32?
   ascribed_instance : InstanceIndexEntry?
   ascribed_component : ComponentIndexEntry?
@@ -248,6 +248,7 @@ fn ComponentScope::validate_export_ascription(
   self : ComponentScope,
   e : @component.Export,
   ascribed_resource_id : Int32?,
+  exported_type_def_id : Int32?,
   exported_value_eq_id : Int32?,
 ) -> ExportAscriptionResult raise ComponentValidationError {
   let mut ascribed_instance : InstanceIndexEntry? = None
@@ -398,6 +399,7 @@ fn ComponentScope::validate_export_ascription(
 
   {
     ascribed_resource_id,
+    exported_type_def_id,
     exported_value_eq_id,
     ascribed_instance,
     ascribed_component,
@@ -415,19 +417,22 @@ fn ComponentScope::build_export_extern_sig(
   let idx = e.sortidx.idx
   match e.sortidx.sort {
     Type => {
-      let sig = match res.ascribed_resource_id {
-        Some(rid) => TypeSig::Resource(rid)
-        None => self.type_sig(idx, use_known=true)
+      let base_sig = self.type_sig(idx, use_known=true)
+      let sig = match (res.ascribed_resource_id, res.exported_type_def_id) {
+        (Some(rid), _) => TypeSig::Resource(rid)
+        (None, Some(fid)) => typesig_with_top_def_id(base_sig, fid)
+        (None, None) => base_sig
       }
       let is_sub_resource = res.ascribed_resource_id is Some(_) ||
         (
           sig is Resource(rid) &&
           self.types.owned_resource_ids.get(rid) == Some(true)
         )
-      let slot = if res.ascribed_resource_id is None {
-        self.get_local_slot(idx)
-      } else {
-        None
+      let slot = match (res.ascribed_resource_id, res.exported_type_def_id) {
+        (Some(_), _) => None
+        (None, Some(fid)) =>
+          self.get_local_slot(idx).map(s => slot_with_def_id(s, fid))
+        (None, None) => self.get_local_slot(idx)
       }
       Type(sig~, is_sub_resource~, exported_info=None, slot~)
     }
@@ -481,7 +486,11 @@ fn ComponentScope::record_export_alias(
           Some(ResourceType(-1, 0x7f, None, HostDefined)),
           resource_id=Some(rid),
         )
-      None => self.clone_type_slot(e.sortidx.idx)
+      None =>
+        self.clone_type_slot(
+          e.sortidx.idx,
+          fresh_def_id=res.exported_type_def_id,
+        )
     }
     self.iface.named_types.set(alias_idx, 1)
     if name_opt is Some(name) &&
@@ -637,6 +646,12 @@ fn ComponentScope::validate_one_export(
   } else {
     None
   }
+  let exported_type_def_id = if e.sortidx.sort is Type &&
+    ascribed_resource_id is None {
+    Some(self.alloc_resource_id())
+  } else {
+    None
+  }
   let exported_value_eq_id = if e.sortidx.sort is Value {
     let eq_id = match e.desc {
       Some(Value(Type(_))) => self.alloc_value_eq_id()
@@ -659,7 +674,7 @@ fn ComponentScope::validate_one_export(
 
   self.add_export_item_size(e.sortidx.sort, e.sortidx.idx)
   let ascription = self.validate_export_ascription(
-    e, ascribed_resource_id, exported_value_eq_id,
+    e, ascribed_resource_id, exported_type_def_id, exported_value_eq_id,
   )
   if name_opt is Some(name) {
     self.iface.exports.set(name, self.build_export_extern_sig(e, ascription))

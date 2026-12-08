@@ -387,7 +387,7 @@ fn collect_extern_map_type_sigs(
   for (_, ext) in externs.iter() {
     match ext {
       Type(sig~, ..) =>
-        if sig != Other && !typesig_contains(sig, out) {
+        if sig != Other && !typesig_named_in_interface(sig, out) {
           out.push(sig)
         }
       Instance(inst) => collect_extern_map_type_sigs(inst.exports, out)
@@ -404,7 +404,7 @@ fn ComponentScope::named_type_sigs(
   let named_sigs : Array[TypeSig] = []
   for (k, _) in named_map.iter() {
     let sig = self.type_sig(k, use_known=true)
-    if sig != Other && !typesig_contains(sig, named_sigs) {
+    if sig != Other && !typesig_named_in_interface(sig, named_sigs) {
       named_sigs.push(sig)
     }
   }
@@ -451,11 +451,16 @@ fn ComponentScope::push_type_slot(
   td : @component.TypeDef?,
   is_local_resource~ : Bool = false,
   resource_id~ : Int32? = None,
+  def_id~ : Int32? = None,
   known_sig~ : TypeSig? = None,
   size~ : Int32 = 1,
   depth~ : Int32 = 1,
 ) -> Int32 {
   let idx = self.types.table.length()
+  let resolved_def_id = match (def_id, resource_id) {
+    (Some(id), _) | (None, Some(id)) => id
+    (None, None) => self.alloc_resource_id()
+  }
   self.types.table.push(td)
   self.types.local_resources.push(is_local_resource)
   self.types.resource_ids.push(resource_id)
@@ -464,6 +469,7 @@ fn ComponentScope::push_type_slot(
   self.types.slot_arena.scopes[self.types.slot_scope_id].push({
     td,
     resource_id,
+    def_id: resolved_def_id,
     known_sig,
     defining_scope_id: self.types.slot_scope_id,
     defining_idx: idx,
@@ -498,6 +504,7 @@ fn ComponentScope::push_aliased_type_slot(
 fn ComponentScope::clone_type_slot(
   self : ComponentScope,
   src_idx : Int32,
+  fresh_def_id~ : Int32? = None,
 ) -> Int32 {
   let is_local_resource = self.types.local_resources
     .get(src_idx)
@@ -505,9 +512,21 @@ fn ComponentScope::clone_type_slot(
   let size = self.types.sizes.get(src_idx).unwrap_or(1)
   let depth = self.types.depths.get(src_idx).unwrap_or(1)
   match self.get_local_slot(src_idx) {
-    Some(slot) =>
-      self.push_aliased_type_slot(slot, is_local_resource~, size~, depth~)
-    None => self.push_type_slot(None, is_local_resource~, size~, depth~)
+    Some(slot) => {
+      let cloned = match fresh_def_id {
+        Some(fid) => slot_with_def_id(slot, fid)
+        None => slot
+      }
+      self.push_aliased_type_slot(cloned, is_local_resource~, size~, depth~)
+    }
+    None =>
+      self.push_type_slot(
+        None,
+        is_local_resource~,
+        def_id=fresh_def_id,
+        size~,
+        depth~,
+      )
   }
 }
 
@@ -631,7 +650,7 @@ fn ComponentScope::find_type_idx_by_sig(
     return None
   }
   for i in 0..<self.types.table.length() {
-    if self.type_sig(i, use_known=true) == target {
+    if typesig_same_defined_type(self.type_sig(i, use_known=true), target) {
       return Some(i)
     }
   }
@@ -647,8 +666,13 @@ fn ComponentScope::extract_instance_type_at(
 ) -> InstanceIndexEntry {
   match self.types.table.get(tyidx).bind(v => v) {
     Some(InstanceType(decls)) => {
+      let slot_opt = self.get_local_slot(tyidx)
+      let owner_def_id = slot_opt
+        .map(s => s.def_id)
+        .unwrap_or_else(() => self.alloc_resource_id())
       let entry = extract_instancetype_entry(
         decls,
+        owner_def_id,
         self.slot_frame_ids_for_typeidx(tyidx),
         self.types.slot_arena,
         () => self.alloc_resource_id(),
@@ -657,7 +681,7 @@ fn ComponentScope::extract_instance_type_at(
         interface_role~,
         size~,
       )
-      match self.get_local_slot(tyidx) {
+      match slot_opt {
         Some(slot) if !slot.rid_subst.is_empty() =>
           {
             ..entry,
@@ -679,8 +703,13 @@ fn ComponentScope::component_entry_of_typeidx(
 ) -> ComponentIndexEntry raise ComponentValidationError {
   match self.types.table.get(tyidx).bind(v => v) {
     Some(ComponentType(decls)) => {
+      let slot_opt = self.get_local_slot(tyidx)
+      let owner_def_id = slot_opt
+        .map(s => s.def_id)
+        .unwrap_or_else(() => self.alloc_resource_id())
       let entry = extract_componenttype_entry(
         decls,
+        owner_def_id,
         self.slot_frame_ids_for_typeidx(tyidx),
         self.types.slot_arena,
         () => self.alloc_resource_id(),
@@ -689,7 +718,7 @@ fn ComponentScope::component_entry_of_typeidx(
         size~,
         strict_core=true,
       )
-      match self.get_local_slot(tyidx) {
+      match slot_opt {
         Some(slot) if !slot.rid_subst.is_empty() =>
           component_entry_subst_resources(entry, slot.rid_subst)
         _ => entry
