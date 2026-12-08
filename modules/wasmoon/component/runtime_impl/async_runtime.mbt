@@ -691,7 +691,7 @@ pub fn progress_one_subtask_nonblocking(
     async_state.task_stack.contains(id)
   }
 
-  // Deterministic ordering: Map iteration order is unspecified, but tests/upstream/component-model/upstream/async
+  // Deterministic ordering: Map iteration order is unspecified, but the upstream async suite
   // tests assume a stable event-loop schedule.
   //
   // - "Synthetic" async task ids are allocated as -1, -2, ... (older = greater).
@@ -974,7 +974,7 @@ fn call_component_func_in_task_impl(
         )
       }
       // Sync-typed function lifted with async callback protocol.
-      // These are used by tests/upstream/component-model/upstream/async to test yield/wait behavior.
+      // These are used by the upstream async suite to test yield/wait behavior.
       match cb_opt {
         Some(cb) => {
           if func_type_needs_memory(func_type, types) &&

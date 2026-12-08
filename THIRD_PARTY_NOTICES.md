@@ -12,16 +12,6 @@ projects. Their original licenses are preserved below.
 - License: Apache-2.0
 - Local license file: `tests/upstream/core-spec/LICENSE`
 
-## WebAssembly Component Model Tests
-
-- Path: `tests/upstream/component-model/`
-- Source: https://github.com/WebAssembly/component-model
-- Upstream commit: `e1fdcd10003c2570c77cbd9f6dbcb9db629ecb6a`
-- Upstream path: `test/`
-- License: Apache-2.0
-- Local license files: `tests/upstream/component-model/LICENSE`,
-  `tests/upstream/component-model/LICENSE-APACHE`
-
 ## Wasmtime Component Tests
 
 - Path: `tests/upstream/wasmtime/misc/upstream/tests/misc_testsuite/component-model/`

@@ -8,10 +8,7 @@ runners.
 | Directory | Contents | Runner |
 | --- | --- | --- |
 | `core/` | Core execution WAST regressions and standalone arithmetic fixtures | `moonx scripts/run_all_wast.mbtx --dir tests/core --rec` |
-| `component/` | Component runtime WAST regressions | `moonx scripts/run_component_wast.mbtx --dir tests/component --dump-failures` and the same command with `--no-jit` |
 | `wasi/p1/` | Preview 1 WAST regressions, CLI smoke suite and auxiliary fixtures | See [`wasi/p1/README.md`](wasi/p1/README.md) |
-| `wasi/http/` | HTTP service, middleware and mixed-command guest inputs | `moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon` |
 
 Run these commands from the repository root with current Wasmoon binaries.
-The Core runner executes both interpreter and JIT modes. Component execution
-requires the pinned wasm-tools 1.254.0.
+The Core runner executes both interpreter and JIT modes.

@@ -18,12 +18,7 @@ moonx wasi_component/tools/generate_contracts.mbtx wasi \
   wasi_component/wit_contracts_generated.mbt
 ```
 
-The two `*.contracts.json` files are the normalized output of the public
-`wasm-tools component wit --json --generate-nominal-type-ids` command. Normal
-development builds generate MoonBit from those committed JSON files and do not
-invoke `wasm-tools`. The generated MoonBit file is committed, so published
-packages and downstream users do not need Python, `wasm-tools`, or the WIT
-files at build time.
+The generator reads the normalized `*.contracts.json` snapshots and records a digest of each WIT source tree. Review the WIT sources and normalized contracts together when updating a snapshot.
 
 To verify a clean checkout without modifying generated source:
 
@@ -33,7 +28,3 @@ moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
   modules/wasmoon/wasi_component/wit_contracts_generated.mbt \
   --check
 ```
-
-CI additionally passes `--verify-wit`, which regenerates the normalized JSON
-with pinned `wasm-tools` and rejects drift between the WIT, JSON, and MoonBit
-layers.

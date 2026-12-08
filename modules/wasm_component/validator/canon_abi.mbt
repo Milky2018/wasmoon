@@ -521,7 +521,7 @@ fn typedef_refers_to_resource(
 /// Compute a conservative "effective type size" for component/instance types.
 ///
 /// This is a lightweight check used to reject pathological type graphs that
-/// explode when expanded (wasm-tools' `very-nested.wast`). The component-spec
+/// explode when expanded. The component-spec
 /// limit is 100_000.
 fn clamp_type_size(size : Int32) -> Int32 {
   if size > 100000 {

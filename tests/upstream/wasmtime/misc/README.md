@@ -8,30 +8,29 @@ are not standalone WAST trials, matching upstream test discovery.
 
 ## Running
 
-The component lane uses the [wasm-tools 1.254.0 release binary](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.254.0) on PATH. Run from the repository root.
+Run from the repository root.
 
 ```sh
 ./install.sh
 moonx scripts/run_wasmtime_misc.mbtx --check
 moonx scripts/run_wasmtime_misc.mbtx --list
 moonx scripts/run_wasmtime_misc.mbtx
-moonx scripts/run_wasmtime_misc.mbtx --lane core --mode jit
+moonx scripts/run_wasmtime_misc.mbtx --mode jit
 moonx scripts/run_wasmtime_misc.mbtx --filter 'gc/*' --mode interp
 moonx scripts/run_wasmtime_misc.mbtx --filter add.wast --filter div-rem.wast
 moonx scripts/run_wasmtime_misc.mbtx --output tmp/misc-results --timeout 60
 ```
 
-The default selects every WAST script and both execution modes. Filters match
+The default selects every Core WAST script and both execution modes. Filters match
 suite-relative paths and can be repeated. The runner does not download or rewrite tests.
 
 Each file/mode gets its own subprocess, logs and fresh JIT cache. A 30-second
-file timeout kills the worker process group. Component tools remain in the
-worker's process group so they cannot outlive its timeout. With `--output DIR`,
+file timeout kills the worker process group. With `--output DIR`,
 the runner updates the summary after each trial and keeps logs for failures.
 The output directory must be new or empty.
 
 Reports include upstream and snapshot identity, source hashes, host-contract
-manifest hash, engine hash/version, tool versions, original `;;!` configuration,
+manifest hash, engine hash/version, original `;;!` configuration,
 commands, exit codes, counts, logs and available JIT compilation traces.
 
 ## Execution contracts
@@ -52,11 +51,6 @@ Ordinary WAST execution keeps explicit `register` semantics by default. Reports
 record this compatibility setting. Bare `invoke` commands must complete without
 trapping, and indexed `ref.func` expectations compare function identity.
 
-Component scripts use the existing `run_component_wast.mbtx`
-adapter, including its WAST-to-JSON conversion, validation and runtime harness;
-they require `wasmoon-tools` and exactly wasm-tools 1.254.0. Component results
-therefore measure that adapter's coverage as well as Wasmoon's runtime.
-
 Leading `;;!` TOML configuration is parsed with upstream's leading-lines rule
 and retained in each trial. Wasmoon runs its available proposal set; this does
 not reproduce Wasmtime's compiler, GC collector, pooling allocator or feature
@@ -71,8 +65,6 @@ configuration matrix. Explicit missing host contracts are listed per file in
 - `bulk_memory = false` is forwarded to `wasmoon test --no-bulk-memory` and
   enforced by core validation, including WAST assertion modules. Active table64
   elements and reference-types table operations remain enabled.
-- `component_model_implements = false` is forwarded to the component validator
-  and runtime through `--no-component-implements`.
 - `nan_canonicalization = true` enables `--canonicalize-nans`. Scalar and SIMD
   arithmetic results are canonicalized before guest consumers observe their
   bits; constants, loads, and sign-only operations retain their payloads.
@@ -102,36 +94,13 @@ executed trials, 1 for failures/timeouts or no successful executions, and 2 for
 harness errors. Command tallies are not file counts and may include checks from
 partially failing files. `script_only` does not add any passing assertions.
 
-## Initial results
-
-The [historical result inventory](INITIAL_RESULTS.json) records macOS ARM64,
-Wasmoon runtime `ebd11ae2`, wasm-tools 1.254.0 and the exact engine/source hashes.
-The runner never reads this baseline or accepts its failures as expected.
-
-| Mode | Files with passing checks | Script-only completed | Failed | Unsupported | Deferred | Timeout |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Interpreter | 181 | 27 | 130 | 36 | 8 | 0 |
-| JIT | 181 | 27 | 130 | 36 | 8 | 0 |
-
-Each mode runs 284 core and 98 component scripts. The core lane has 127 passing
-scripts with passing checks, 27 script-only completions and 92 failures; the
-component lane has 54 passes and 38 failures. Equal aggregate counts do not mean
-identical failures: for example, `call_indirect.wast` passes in the interpreter
-but fails JIT indirect-call type checks. These results identify gaps in both the
-runtime and test adapters; they are not a claim of complete Wasm conformance or
-an execution of Wasmtime's own compiler matrix. Linux has not been run locally.
-
-The regular platform workflow checks the source inventory and runs six explicit
-smoke scripts in both modes, covering arithmetic, function references, GC array
-copy, a script-only element operation and component aliases. The separate
-`Wasmtime misc testsuite` workflow runs the full selection on Linux and macOS
-and uploads reports even when tests fail. Neither workflow masks failures.
+The [historical baseline](https://github.com/Milky2018/wasmoon/blob/2c09930b73832a2ad858a4d4832b41effe6acf2e/tests/upstream/wasmtime/misc/INITIAL_RESULTS.json) includes the former component lane. Current CI runs the Core scripts.
 
 ## Updating
 
 Copy `tests/misc_testsuite/` and the upstream license from one exact commit. Refresh the complete file inventory and
 SHA-256 hashes, re-audit `;;!` options and `HOST_CONTRACTS.json`, then run the
-snapshot tests and both execution lanes. Keep old observations explicitly
+snapshot tests and both execution modes. Keep old observations explicitly
 historical. Do not modify tests or hashes to make an assertion pass.
 
 License: [Apache-2.0 WITH LLVM-exception](upstream/LICENSE).

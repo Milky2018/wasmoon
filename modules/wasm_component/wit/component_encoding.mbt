@@ -1,9 +1,7 @@
 ///|
 /// Minimal WIT -> Component encoder for `wasmoon-tools wit --wasm/--wat`.
 ///
-/// This supports a useful subset of the WIT->component-type encoding used by
-/// `wasm-tools component wit`, focusing on type signatures rather than
-/// executable components.
+/// This encodes WIT type signatures as component types.
 ///
 /// Supported:
 /// - Interface items: `func`, `type` alias, `record`, `variant`, `flags`, `enum`,
@@ -1012,8 +1010,7 @@ fn encode_componenttype_inner_for_world(
   cur_pkg_key : String,
   iface_map : Map[String, Interface],
 ) -> Unit raise WitError {
-  // Keep the world encoding minimal for now (interfaces only). This is
-  // sufficient for `wasm-tools component wit` to roundtrip WIT packages.
+  // The world encoding currently includes interfaces only.
   let decls : Array[Bytes] = []
 
   // Each interface import/export becomes:
@@ -1213,7 +1210,7 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
   out.write_byte(0x01)
   out.write_byte(0x00)
 
-  // wasm-tools exports each type immediately after defining it. We'll do the same.
+  // Export each type immediately after its definition.
   let mut export_typeidx = 0
   for iface in root_ifaces {
     let typedef = encode_componenttype_wrapper_for_interface(

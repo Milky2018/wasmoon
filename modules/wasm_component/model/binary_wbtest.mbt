@@ -99,7 +99,7 @@ test "component type vectors cannot wrap to empty" {
 
 ///|
 test "core module types consume complete tag and typed-reference descriptors" {
-  // Encoded by wasm-tools 1.254.0 from instance types exporting core modules.
+  // Binary instance types exporting core modules.
   for
     payload in [
       Bytes::from_array([

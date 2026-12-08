@@ -109,13 +109,7 @@ used by external HTTP service tests. The listening address is reported on stderr
 The exported JSON contains the component inputs and commands in script order. It can be moved or replayed without the WAST source or companion files. Omit `-o` to write it to stdout.
 
 The component test harness enables JIT execution by default. Pass
-`--no-jit` to run the same script through the interpreter. The pinned upstream
-suites expose the same switch:
-
-```bash
-moonx scripts/run_component_wast.mbtx --suite stable-0.2
-moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
-```
+`--no-jit` to run the same script through the interpreter.
 
 ### Explore Compilation
 

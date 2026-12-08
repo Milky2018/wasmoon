@@ -1,8 +1,7 @@
 ///|
 /// Minimal WIT (WebAssembly Interface Types) text parser/printer used by `wasmoon-tools`.
 ///
-/// This is intentionally an MVP: it targets the subset needed for basic inspection
-/// and will be expanded incrementally towards wasm-tools parity.
+/// This parser supports the subset needed for basic inspection.
 
 ///|
 pub(all) suberror WitError {

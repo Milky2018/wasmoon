@@ -53,8 +53,7 @@ fn validate_component_section_export(
       )
     }
     if exportname_to_string(e.name) is Some(name) {
-      // wasm-tools' very-nested.wast relies on long export names to
-      // trigger the effective-size limiter.
+      // Include export names in the effective size.
       export_size = add_type_size(export_size, name.length())
       let key = if cfg.wit_names { wit_conflict_key(name) } else { name }
       match seen_export_names.get(key) {
@@ -535,7 +534,7 @@ fn validate_component_section_export(
     }
     // These aliases can be referenced by later exports/sections, so
     // conservatively account for their contribution to the effective
-    // signature size (wasm-tools' very-nested.wast).
+    // signature size.
     match e.sortidx.sort {
       Instance => {
         let delta = instances.last().map(entry => entry.size).unwrap_or(1)

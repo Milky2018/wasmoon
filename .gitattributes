@@ -8,8 +8,6 @@ tests/upstream/wasmtime/misc/upstream/** whitespace=-blank-at-eol,-blank-at-eof
 
 # Pinned conformance inputs must retain exact upstream bytes on every host.
 # In particular, core.autocrlf must not rewrite snapshot hashes or patch context.
-tests/upstream/component-model/upstream/** -text
-tests/upstream/component-model/corrections/** -text
 tests/upstream/wasmtime/misc/upstream/** -text
 tests/upstream/core-spec/** -text
 modules/wasmoon/wasi_component/wit/** -text
