@@ -56,6 +56,7 @@ fn create_capability_fixture(
 
 ///|
 test "Preview 2 capability paths resolve each filesystem step" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() + "/wasmoon-preview2-capability-path"
   let outside = @test_fs.temp_dir() + "/wasmoon-preview2-capability-outside"
   guard create_capability_fixture(
@@ -197,6 +198,7 @@ test "Preview 2 capability paths resolve each filesystem step" {
 
 ///|
 test "Preview 3 capability paths resolve each filesystem step" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() + "/wasmoon-preview3-capability-path"
   let outside = @test_fs.temp_dir() + "/wasmoon-preview3-capability-outside"
   guard create_capability_fixture(

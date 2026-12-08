@@ -1,5 +1,6 @@
 ///|
 test "Preview 1 readlink and symlink preserve portable path semantics" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() +
     "/wasmoon-path-portability-\{@wasi.native_clock_gettime_monotonic()}"
   guard @wasi.native_mkdir(root, 0o700) else {
@@ -118,6 +119,7 @@ test "Preview 1 path operations retain a renamed preopen capability" {
 
 ///|
 test "Preview 1 symlink metadata follows targets within its directory capability" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() +
     "/wasmoon-p1-links-\{@wasi.native_clock_gettime_monotonic()}"
   inspect(@wasi.native_mkdir(root, 0o700), content="true")

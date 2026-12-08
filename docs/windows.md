@@ -48,6 +48,14 @@ moonx scripts/run_all_wast.mbtx --rec --dump-failures
 moon test --target native --no-parallelize --jobs 2 --strip
 ```
 
+Native tests whose fixtures need host symbolic links first probe whether the
+process may create one. Without Developer Mode or `SeCreateSymbolicLinkPrivilege`,
+those tests, or their symlink portions, return early instead of failing. Enable
+Developer Mode to run them locally. CI sets `WASMOON_TEST_REQUIRE_SYMLINKS=1`,
+which turns an unavailable probe into a test failure rather than a skip. The
+`check_host_io.mbtx --symlinks` matrix separately verifies permission errors
+with Developer Mode disabled.
+
 The `Check and Test` workflow runs the Windows build, native descriptor probes,
 actual readiness guests, both core engines, all three component suites in both
 engines, native package tests, the complete misc suite, and WASIp1 tests.

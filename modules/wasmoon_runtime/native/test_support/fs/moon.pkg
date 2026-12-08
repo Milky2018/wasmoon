@@ -1,0 +1,5 @@
+options(
+  "native-stub": [ "symlink_probe.c" ],
+)
+
+supported_targets = "+native"

@@ -1410,6 +1410,7 @@ test "wasi jit: path_open write-only rights without create is writable" {
 
 ///|
 test "wasi jit: path_open rejects symlink escape outside preopen" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_remove_directory"
@@ -1448,6 +1449,7 @@ test "wasi jit: path_open rejects symlink escape outside preopen" {
 
 ///|
 test "wasi jit: path_unlink_file can remove escaped symlink entry" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_unlink_file"
@@ -1781,6 +1783,7 @@ test "wasi jit: path_filestat_set_times traps on unknown lookupflags bits" {
 
 ///|
 test "wasi jit: path_open trailing slash can open symlinked directory with nofollow" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_unlink_file"
@@ -3179,6 +3182,7 @@ test "wasi jit: sock_send nonzero siflags still returns ENOTSOCK (57)" {
 
 ///|
 test "wasi imports preserve readlink and symlink semantics in both engines" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() +
     "/wasmoon-wasi-import-paths-\{@wasi.native_clock_gettime_monotonic()}"
   guard @wasi.native_mkdir(root, 0o700) else {

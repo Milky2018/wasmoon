@@ -99,8 +99,10 @@ async test "relative link and rename operations use the held directory" {
     inspect(@wasi.c_linkat(dir, file, dir, hard, 0), content="0")
     inspect(@wasi.c_linkat(dir, file, dir, hard, 0), content="-1")
     inspect(@wasi.c_renameat(dir, file, dir, target), content="0")
-    inspect(@wasi.c_symlinkat(target, dir, link), content="0")
     assert_eq(@fs.read_binary(path + "/moved/hard"), b"target")
+    assert_eq(@fs.readdir(path + "/held"), [])
+    guard @test_fs.host_symlinks_available() else { return }
+    inspect(@wasi.c_symlinkat(target, dir, link), content="0")
     assert_eq(@fs.read_binary(path + "/moved/link"), b"target")
     assert_eq(@fs.readdir(path + "/held"), [])
     let buf = FixedArray::make(32, b'\x00')
@@ -157,6 +159,7 @@ async test "directory constraints and no-follow opens preserve file contents" {
     for name in names {
       assert_eq(open_at(root, name, @wasi.c_o_creat() | write), -1)
     }
+    guard @test_fs.host_symlinks_available() else { return }
     let outside = path + "/../outside"
     @fs.write_binary(outside, b"keep")
     let link = c_path("link")
@@ -182,6 +185,7 @@ async test "absolute source and destination paths for links" {
       @wasi.c_linkat(0, data, 0, c_path(path + "/trailing/"), 0),
       content="-1",
     )
+    guard @test_fs.host_symlinks_available() else { return }
     inspect(
       @wasi.c_symlinkat(c_path("data"), 0, c_path(path + "/relative")),
       content="0",

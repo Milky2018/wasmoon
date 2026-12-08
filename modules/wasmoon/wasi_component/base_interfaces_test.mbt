@@ -466,6 +466,7 @@ test "Preview 2 filesystem remains rooted at configured preopens" {
 
 ///|
 test "Preview 2 filesystem rejects intermediate symlink escape" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() + "/wasmoon-component-filesystem-root"
   @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
   @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore

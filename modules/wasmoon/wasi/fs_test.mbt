@@ -76,6 +76,7 @@ test "native paths reject embedded NUL before filesystem access" {
 
 ///|
 test "native readdir preserves directory entry file types" {
+  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() + "/wasmoon-native-readdir-file-types"
   let file = root + "/file"
   let directory = root + "/directory"

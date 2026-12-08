@@ -1,5 +1,6 @@
 ///|
 test "wasi jit: readlink preserves UTF-8 bytes when truncated inside a character" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_symlink"
