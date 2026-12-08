@@ -34,7 +34,7 @@ pub fn[Inst : Eq] threaded_branch_target(
   // Forwarding chains longer than a few hops do not occur in practice; the
   // bound also terminates on a cycle of empty blocks.
   for _hop in 0..<4 {
-    if !function.block_body(current).is_empty() {
+    if !function.block_body_view(current).is_empty() {
       break
     }
     guard function.block_terminator(current) is Some(terminator) else { break }
@@ -50,13 +50,13 @@ pub fn[Inst : Eq] threaded_branch_target(
       ).steps.is_empty() {
       break
     }
-    guard function.instruction_successor_at(terminator, 0) is Some(edge) else {
+    guard function.instruction_successor_target(terminator, 0) is Some(next) else {
       break
     }
-    if edge.target == current {
+    if next == current {
       break
     }
-    current = edge.target
+    current = next
   }
   current
 }
@@ -87,8 +87,10 @@ pub fn[Inst : Eq] plan_conditional_edges(
   fp_scratch : PhysicalReg,
   split_false_first~ : Bool,
 ) -> ConditionalEdgeLayout raise MoveResolveError {
-  let when_true = function.instruction_successor_at(instruction, 0).unwrap().target
-  let when_false = function.instruction_successor_at(instruction, 1).unwrap().target
+  let when_true = function.instruction_successor_target(instruction, 0).unwrap()
+  let when_false = function
+    .instruction_successor_target(instruction, 1)
+    .unwrap()
   let true_moves = resolve_edge_moves(
     function, allocation, block, 0, integer_scratch, fp_scratch,
   )

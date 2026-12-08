@@ -165,7 +165,7 @@ fn emit_switch_edges(
         threaded_branch_target(
           function,
           allocation,
-          function.instruction_successor_at(instruction, 0).unwrap().target,
+          function.instruction_successor_target(instruction, 0).unwrap(),
         ),
       )
       .unwrap(),
@@ -187,7 +187,9 @@ fn emit_switch_edges(
       threaded_branch_target(
         function,
         allocation,
-        function.instruction_successor_at(instruction, cases.length()).unwrap().target,
+        function
+        .instruction_successor_target(instruction, cases.length())
+        .unwrap(),
       ),
     )
     .unwrap(),
@@ -202,8 +204,8 @@ fn emit_switch_edges(
           function,
           allocation,
           function
-          .instruction_successor_at(instruction, successor_index)
-          .unwrap().target,
+          .instruction_successor_target(instruction, successor_index)
+          .unwrap(),
         ),
       )
       .unwrap(),

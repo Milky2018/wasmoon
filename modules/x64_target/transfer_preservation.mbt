@@ -42,7 +42,7 @@ fn transfer_uses_int_scratch(
   for block in function.layout() {
     let moves : Array[@vcode.ParallelMove] = []
     let mut group = 0
-    let body = function.block_body(block)
+    let body = function.block_body_view(block)
     for index in 0..<(body.length() + 1) {
       let instruction = if index < body.length() {
         body[index]

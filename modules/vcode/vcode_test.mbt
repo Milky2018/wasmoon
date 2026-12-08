@@ -330,6 +330,14 @@ test "flat function access follows layout without collection snapshots" {
     function.value_index(function.block_parameter_at(exit, 0).unwrap()).unwrap(),
     content="1",
   )
+  let body = function.block_body_view(entry)
+  function.block_body(entry).clear()
+  inspect(body.length(), content="1")
+  assert_true(body[0] == function.block_instruction_at(entry, 0).unwrap())
+  assert_true(function.block_body_view(exit).is_empty())
+  assert_true(
+    function.block_body_view(build_test_function().entry_block()).is_empty(),
+  )
   inspect(function.block_instruction_count(entry), content="2")
   let jump = function.block_instruction_at(entry, 1).unwrap()
   inspect(function.instruction_index(jump).unwrap(), content="1")

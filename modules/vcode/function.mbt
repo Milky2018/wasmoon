@@ -285,6 +285,19 @@ pub fn[Inst] Function::block_body(
 }
 
 ///|
+/// Borrow the body instructions in layout order, excluding the terminator.
+pub fn[Inst] Function::block_body_view(
+  self : Function[Inst],
+  block : Block,
+) -> ArrayView[Instruction] {
+  if self.owns_block(block) {
+    self.blocks[block.id].body[:]
+  } else {
+    []
+  }
+}
+
+///|
 pub fn[Inst] Function::block_terminator(
   self : Function[Inst],
   block : Block,

@@ -543,6 +543,7 @@ pub fn[Inst] Function::allocation_value_type_at(Self[Inst], Int32) -> @native_ty
 pub fn[Inst] Function::before(Self[Inst], Instruction) -> ProgramPoint?
 pub fn[Inst] Function::block_at(Self[Inst], Int32) -> Block?
 pub fn[Inst] Function::block_body(Self[Inst], Block) -> Array[Instruction]
+pub fn[Inst] Function::block_body_view(Self[Inst], Block) -> ArrayView[Instruction]
 pub fn[Inst] Function::block_count(Self[Inst]) -> Int32
 pub fn[Inst] Function::block_index(Self[Inst], Block) -> Int32?
 pub fn[Inst] Function::block_instruction_at(Self[Inst], Block, Int32) -> Instruction?

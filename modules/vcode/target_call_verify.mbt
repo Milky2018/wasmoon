@@ -173,7 +173,7 @@ pub fn[Inst] verify_abi_materialization(
     }
   }
   for block in function.layout() {
-    let body = function.block_body(block)
+    let body = function.block_body_view(block)
     let consumed_results = Array::make(body.length(), false)
     for index, instruction in body {
       let call_results : (@native.Signature, ArrayView[CallResultLocation])? = match
@@ -235,7 +235,7 @@ pub fn[Inst] verify_abi_materialization(
   for block in function.layout() {
     let terminator = function.block_terminator(block).unwrap()
     if classify(function.instruction(terminator).unwrap()) is Return {
-      let body = function.block_body(block)
+      let body = function.block_body_view(block)
       let result_types = function.result_types()
       if body.length() < result_types.length() {
         raise InvalidInstruction(
