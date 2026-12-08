@@ -423,6 +423,9 @@ fn build_production_bundle_plan_from_range_edges(
     bundle_segments[bundle].push(segment.id)
   }
   for segment_ids in bundle_segments {
+    if segment_ids.length() < 2 {
+      continue
+    }
     segment_ids.sort_by((left, right) => {
       let by_end = segments[left].range.end.compare_with_order(
         segments[right].range.end,

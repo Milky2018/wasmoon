@@ -1208,3 +1208,29 @@ test "bundle queue preserves ordering hints and membership through repeated sift
   reused.push(0, context, 7)
   debug_inspect(reused.pop(), content="Some((0, 7))")
 }
+
+///|
+test "initial buckets and requeued bundles share priority and id ordering" {
+  let session = AllocationSession()
+  let context = AllocationContext::for_session([], session)
+  for priority in [2, 7, 2, 1, 2, 6] {
+    context.states.push(BundlePending)
+    context.priorities.push(priority)
+    context.weights.push(1)
+  }
+  let heap = BundleQueue::for_session(session, context.states.length())
+  let initial = InitialBundleQueue(heap, context)
+  debug_inspect(initial.pop(heap), content="Some((1, -1))")
+  context.priorities[1] = 2
+  heap.push(1, context, 42)
+  heap.push(2, context, 99)
+  let order = []
+  while initial.pop(heap) is Some(entry) {
+    order.push(entry)
+  }
+  debug_inspect(
+    order,
+    content="[(5, -1), (0, -1), (1, 42), (2, -1), (4, -1), (3, -1)]",
+  )
+  assert_eq(initial.remaining, 0)
+}

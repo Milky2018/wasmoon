@@ -37,24 +37,11 @@ fn propagate_live_sets(
   block_defs : Array[SparseVRegSet],
   live_in : Array[SparseVRegSet],
 ) -> Array[Array[Int32]] {
-  let live_out : Array[SparseVRegSet] = []
-  let dense_word_count = match live_in.get(0) {
-    Some(set) =>
-      match set.words {
-        Dense(words) => words.length()
-        _ => 0
-      }
-    None => 0
+  let width = match live_in.get(0) {
+    Some({ words: Dense(words), }) => Some(words.length())
+    _ => None
   }
-  for _ in 0..<num_blocks {
-    live_out.push(
-      if dense_word_count > 0 {
-        { words: Dense(Array::make(dense_word_count, 0UL)), }
-      } else {
-        SparseVRegSet()
-      },
-    )
-  }
+  let live_out = new_liveness_sets(num_blocks, width)
   let worklist = LivenessWorklist::LivenessWorklist(num_blocks)
   for i in 0..<num_blocks {
     worklist.push(i)
