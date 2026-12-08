@@ -445,19 +445,30 @@ fn bind_named_index(
 }
 
 ///|
-fn collect_dollar_atom_names(expr : SExpr, names : Array[String]) -> Unit {
-  if expr is Atom(name) {
-    if name.has_prefix("$") {
+fn collect_inline_type_refs(expr : SExpr, names : Array[String]) -> Unit {
+  match expr {
+    Atom(name) if name.has_prefix("$") =>
       if !names.contains(name) {
         names.push(name)
       }
+    List([Atom("core" | "resource"), ..]) => ()
+    List([Atom("instance" | "component"), ..] as items) => {
+      let start = if parse_optional_identifier(items, 1) is Some(_) {
+        2
+      } else {
+        1
+      }
+      if items[start:] is [List([Atom("type"), target])] {
+        collect_inline_type_refs(target, names)
+      } else {
+        names.append(collect_inline_ref_names(items, start))
+      }
     }
-    return
-  }
-  if expr is List(items) {
-    for item in items {
-      collect_dollar_atom_names(item, names)
-    }
+    List(items) =>
+      for item in items {
+        collect_inline_type_refs(item, names)
+      }
+    _ => ()
   }
 }
 
@@ -466,11 +477,40 @@ fn collect_inline_ref_names(
   desc : Array[SExpr],
   start : Int32,
 ) -> Array[String] {
-  let names : Array[String] = []
+  let free : Array[String] = []
+  let bound : Set[String] = Set([])
   for i in start..<desc.length() {
-    collect_dollar_atom_names(desc[i], names)
+    guard desc[i] is List(field) else { continue }
+    if field is [Atom("alias"), .., List([Atom("type"), Atom(name)])] {
+      bound.insert(name)
+      continue
+    }
+    let declaration = match field {
+      [Atom("type"), ..] => field
+      [Atom("export" | "import"), .., List(items)] => items
+      _ => continue
+    }
+    guard declaration is [Atom(kind), ..] else { continue }
+    let name = parse_optional_identifier(declaration, 1)
+    let body = if name is Some(_) { 2 } else { 1 }
+    let refs = []
+    if kind == "instance" || kind == "component" {
+      collect_inline_type_refs(List(declaration), refs)
+    } else if kind != "core" {
+      for item in declaration[body:] {
+        collect_inline_type_refs(item, refs)
+      }
+    }
+    for reference in refs {
+      if !bound.contains(reference) && !free.contains(reference) {
+        free.push(reference)
+      }
+    }
+    if kind == "type" && name is Some(name) {
+      bound.insert(name)
+    }
   }
-  names
+  free
 }
 
 ///|
@@ -527,21 +567,21 @@ fn parse_name_attributes(
     match kind {
       "implements" => {
         if has_implements {
-          raise Unsupported("duplicate `implements` attribute")
+          raise ParseError("duplicate `implements` attribute")
         }
         has_implements = true
         attributes.write_byte(0x00)
       }
       "versionsuffix" => {
         if has_version {
-          raise Unsupported("duplicate `versionsuffix` attribute")
+          raise ParseError("duplicate `versionsuffix` attribute")
         }
         has_version = true
         attributes.write_byte(0x01)
       }
       _ => {
         if has_external_id {
-          raise Unsupported("duplicate `external-id` attribute")
+          raise ParseError("duplicate `external-id` attribute")
         }
         has_external_id = true
         attributes.write_byte(0x02)
@@ -599,7 +639,7 @@ fn resolve_reference(
       if lookup_named_index(bindings, text) is Some(idx) {
         return idx
       }
-      raise Unsupported("unknown \{context} reference '\{text}'")
+      raise ParseError("unknown \{context} reference '\{text}'")
     }
     if parse_decimal_index(text) is Some(idx) {
       return idx
@@ -633,7 +673,7 @@ fn resolve_scoped_reference(
         return alias_index
       }
     }
-    raise Unsupported("unknown \{context} reference '\{name}'")
+    raise ParseError("unknown \{context} reference '\{name}'")
   }
   resolve_reference(expr, space.names, context)
 }
@@ -736,6 +776,7 @@ fn prim_type_opcode(name : String) -> Int32? {
     "f64" | "float64" => Some(0x75)
     "char" => Some(0x74)
     "string" | "str" => Some(0x73)
+    "error-context" => Some(0x64)
     _ => None
   }
 }
@@ -1395,6 +1436,7 @@ fn inline_externdesc_sort(
 fn parse_inline_alias_decl(
   field : Array[SExpr],
   state : ComponentBuildState,
+  ambient_type_names : Array[NamedBinding],
   local_type_names : Array[NamedBinding],
   local_instance_names : Array[NamedBinding],
   local_type_count : Int32,
@@ -1458,7 +1500,7 @@ fn parse_inline_alias_decl(
     let inferred_outer_count = if field[3] is Atom(target_name) &&
       target_name.has_prefix("$") {
       if is_type_alias {
-        if lookup_named_index(state.type_space.names, target_name) is Some(_) {
+        if lookup_named_index(ambient_type_names, target_name) is Some(_) {
           Some(1)
         } else {
           lookup_outer_depth(
@@ -1519,7 +1561,7 @@ fn parse_inline_alias_decl(
     let target_idx = if is_type_alias {
       if field[3] is Atom(target_name) && target_name.has_prefix("$") {
         if count == 1 &&
-          lookup_named_index(state.type_space.names, target_name) is Some(idx) {
+          lookup_named_index(ambient_type_names, target_name) is Some(idx) {
           idx
         } else if count > 1 &&
           count - 2 < state.outer_type_scopes.length() &&
@@ -1529,7 +1571,7 @@ fn parse_inline_alias_decl(
         } else if lookup_named_index(local_type_names, target_name) is Some(idx) {
           idx
         } else {
-          resolve_reference(field[3], state.type_space.names, "type")
+          resolve_reference(field[3], ambient_type_names, "type")
         }
       } else {
         resolve_reference(field[3], local_type_names, "type")
@@ -1640,38 +1682,27 @@ fn encode_inline_descriptor(
   let local_type_names : Array[NamedBinding] = []
   let local_instance_names : Array[NamedBinding] = []
   let mut local_instance_count = 0
-  let mut depth = state.outer_type_scopes.length()
-  while depth > 0 {
-    depth -= 1
-    for binding in state.outer_type_scopes[depth] {
-      if !ref_names.contains(binding.name) {
-        continue
-      }
-      decls.write_byte(0x02)
-      decls.write_bytes(encode_alias_outer_decl(Type, depth + 2, binding.idx))
-      count += 1
-      bind_named_index(local_type_names, Some(binding.name), local_type_count)
-      bind_named_index(
-        state.type_space.names,
-        Some(binding.name),
-        local_type_count,
+  for name in ref_names {
+    let (depth, idx) = if lookup_named_index(ambient_type_names, name)
+      is Some(idx) {
+      (1, idx)
+    } else if lookup_outer_depth(state.outer_type_scopes, name, first_depth=2)
+      is Some(depth) {
+      (
+        depth,
+        resolve_reference(
+          Atom(name),
+          state.outer_type_scopes[depth - 2],
+          "type",
+        ),
       )
-      local_type_count += 1
-    }
-  }
-  for binding in ambient_type_names {
-    if !ref_names.contains(binding.name) {
+    } else {
       continue
     }
     decls.write_byte(0x02)
-    decls.write_bytes(encode_alias_outer_decl(Type, 1, binding.idx))
+    decls.write_bytes(encode_alias_outer_decl(Type, depth, idx))
     count += 1
-    bind_named_index(local_type_names, Some(binding.name), local_type_count)
-    bind_named_index(
-      state.type_space.names,
-      Some(binding.name),
-      local_type_count,
-    )
+    bind_named_index(local_type_names, Some(name), local_type_count)
     local_type_count += 1
   }
   for i in start..<desc.length() {
@@ -1743,8 +1774,8 @@ fn encode_inline_descriptor(
         next_local_core_type_count,
         next_local_instance_count,
       ) = parse_inline_alias_decl(
-        field, state, local_type_names, local_instance_names, local_type_count, local_core_type_count,
-        local_instance_count,
+        field, state, ambient_type_names, local_type_names, local_instance_names,
+        local_type_count, local_core_type_count, local_instance_count,
       )
       local_type_count = next_local_type_count
       local_core_type_count = next_local_core_type_count
@@ -2727,18 +2758,6 @@ fn alias_space(
 }
 
 ///|
-fn bind_alias_name(
-  state : ComponentBuildState,
-  sort : @component.Sort,
-  name_opt : String?,
-  idx : Int32,
-) -> Unit {
-  if alias_space(state, sort) is Some((space, _)) {
-    bind_named_index(space.names, name_opt, idx)
-  }
-}
-
-///|
 fn allocate_alias_index(
   state : ComponentBuildState,
   sort : @component.Sort,
@@ -2754,21 +2773,30 @@ fn allocate_alias_index(
 }
 
 ///|
-fn parse_core_alias_binding(
+fn resolve_core_export(
+  state : ComponentBuildState,
+  kind : Int32,
+  instance_idx : Int32,
+  export_name : String,
+) -> Int32 raise ComponentTextError {
+  for binding in state.core_alias_bindings {
+    if binding.kind == kind &&
+      binding.instance_idx == instance_idx &&
+      binding.name == export_name {
+      return binding.idx
+    }
+  }
+  declare_core_export_alias(state, kind, instance_idx, export_name, None)
+}
+
+///|
+fn declare_core_export_alias(
   state : ComponentBuildState,
   kind : Int32,
   instance_idx : Int32,
   export_name : String,
   alias_name_opt : String?,
 ) -> Int32 raise ComponentTextError {
-  for binding in state.core_alias_bindings {
-    if binding.kind == kind &&
-      binding.instance_idx == instance_idx &&
-      binding.name == export_name {
-      bind_alias_name(state, Core(kind), alias_name_opt, binding.idx)
-      return binding.idx
-    }
-  }
   let idx = allocate_alias_index(state, Core(kind), alias_name_opt)
   let alias_decl = encode_alias_core_export_decl(
     kind, instance_idx, export_name,
@@ -2800,7 +2828,7 @@ fn parse_core_func_ref(
         "core instance",
       )
       let name = parse_name_text(export_, "core export name")
-      parse_core_alias_binding(state, 0x00, idx, name, None)
+      resolve_core_export(state, 0x00, idx, name)
     }
     _ =>
       raise Unsupported(
@@ -2855,7 +2883,7 @@ fn parse_canon_memory_option(
         "core instance",
       )
       let name = parse_name_text(export_, "memory export name")
-      parse_core_alias_binding(state, 0x02, idx, name, None)
+      resolve_core_export(state, 0x02, idx, name)
     }
     _ => raise Unsupported("memory option must be `(memory <memory-ref>)`")
   }
@@ -2888,7 +2916,7 @@ fn parse_canon_option(
             "core instance",
           )
           let export_name = parse_name_text(export_, "\{name} export name")
-          parse_core_alias_binding(state, 0x00, idx, export_name, None)
+          resolve_core_export(state, 0x00, idx, export_name)
         }
         _ =>
           raise Unsupported(
@@ -2990,6 +3018,7 @@ fn canon_prim_sleb(opcode : Int32) -> Int32 raise ComponentTextError {
     0x75 => -11
     0x74 => -12
     0x73 => -13
+    0x64 => -28
     _ => raise Unsupported("unsupported canonical result primitive type")
   }
 }
@@ -5001,13 +5030,7 @@ fn parse_core_sort_ref(
       let idx = if items[1] is Atom(ref_name) && ref_name.has_prefix("$") {
         if lookup_named_index(state.core_instance_space.names, ref_name)
           is Some(core_instance_idx) {
-          parse_core_alias_binding(
-            state,
-            0x11,
-            core_instance_idx,
-            export_name,
-            None,
-          )
+          resolve_core_export(state, 0x11, core_instance_idx, export_name)
         } else if lookup_named_index(state.instance_space.names, ref_name)
           is Some(instance_idx) {
           let alias_idx = allocate_alias_index(state, Core(0x11), None)
@@ -5024,13 +5047,7 @@ fn parse_core_sort_ref(
             state.core_instance_space.names,
             "core instance",
           )
-          parse_core_alias_binding(
-            state,
-            0x11,
-            core_instance_idx,
-            export_name,
-            None,
-          )
+          resolve_core_export(state, 0x11, core_instance_idx, export_name)
         }
       } else {
         let core_instance_idx = resolve_reference(
@@ -5038,13 +5055,7 @@ fn parse_core_sort_ref(
           state.core_instance_space.names,
           "core instance",
         )
-        parse_core_alias_binding(
-          state,
-          0x11,
-          core_instance_idx,
-          export_name,
-          None,
-        )
+        resolve_core_export(state, 0x11, core_instance_idx, export_name)
       }
       return { name: "", kind, idx, }
     }
@@ -5070,7 +5081,7 @@ fn parse_core_sort_ref(
         _ => "\{kind_name} export name"
       }
       let name = parse_name_text(export_, export_context)
-      parse_core_alias_binding(state, kind, instance_idx, name, None)
+      resolve_core_export(state, kind, instance_idx, name)
     }
     _ =>
       raise Unsupported(
@@ -5198,6 +5209,23 @@ fn parse_core_func_field(
   } else {
     raise Unsupported("core func body must be a canonical declaration list")
   }
+  if canon_items
+    is [Atom("alias"), Atom("core"), Atom("export"), instance, name] {
+    let idx = resolve_reference(
+      instance,
+      state.core_instance_space.names,
+      "core instance",
+    )
+    declare_core_export_alias(
+      state,
+      0,
+      idx,
+      parse_name_text(name, "core export name"),
+      name_opt,
+    )
+    |> ignore
+    return
+  }
   let (canon_decl, is_core_func_decl, _target_name_opt) = parse_canon_decl(
     canon_items, state, false,
   )
@@ -5262,7 +5290,7 @@ fn parse_alias_field(
     guard sort_spec.sort is Core(kind) else {
       raise Unsupported("`alias core export` expects a core sort descriptor")
     }
-    parse_core_alias_binding(
+    declare_core_export_alias(
       state,
       kind,
       core_instance_idx,

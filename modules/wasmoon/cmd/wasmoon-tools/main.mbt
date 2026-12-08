@@ -13,6 +13,21 @@ fn build_command() -> @argparse.Command {
     about="WebAssembly Utility Tools",
     subcommand_required=true,
     subcommands=[
+      Command(
+        "json-from-wast",
+        about="Convert component WAST to a self-contained component-test JSON script",
+        positionals=[
+          PositionArg("file", about="Component WAST script", num_args=required),
+        ],
+        options=[
+          OptionArg(
+            "output",
+            short='o',
+            long="output",
+            about="JSON output file (default: stdout)",
+          ),
+        ],
+      ),
       Command("validate", about="Validate a WebAssembly module", positionals=[
         PositionArg("file", about="Path to WASM or WAT file", num_args=required),
       ]),
@@ -125,6 +140,21 @@ fn main {
     }
   }
   match matches.subcommand {
+    Some(("json-from-wast", sub)) => {
+      let script = @text_parser.component_wast_to_json(
+        read_text_file(sub.values["file"][0]),
+      ) catch {
+        e => {
+          exit_error(e.to_string())
+          return
+        }
+      }
+      let output = script.stringify(indent=2)
+      match match_value(sub, "output") {
+        Some(path) => write_text_file(path, output + "\n")
+        None => println(output)
+      }
+    }
     Some(("validate", sub)) => cmd_validate(sub.values["file"][0])
     Some(("wit", sub)) =>
       cmd_wit(
