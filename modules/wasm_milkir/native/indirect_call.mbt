@@ -81,12 +81,13 @@ fn exact_table_target(
   let span = context.emit(Convert(I64ExtendI32(Unsigned)), [span], [I64])[0]
   heap_cast_guard(context, UnsignedLessThan, relative, span, slow)
   let positions = heap_load(context, registry, layout.positions, Ptr64)
-  let packed = heap_load(
-    context,
-    heap_index_wide(context, positions, relative, 2),
-    0,
-    I32,
-  )
+  // The span check bounds relative to an unsigned 32-bit index.
+  let slot = context.emit(Convert(I32WrapI64), [relative], [I32])[0]
+  let packed = context.emit(
+      LoadIndexed(LoadSpec(W32, None, I32, 0UL, Little, None), 2),
+      [positions, slot],
+      [I32],
+    )[0]
   let identity = context.emit(
       IntShiftImmediate(UnsignedShiftRight, 16),
       [packed],
@@ -102,24 +103,21 @@ fn exact_table_target(
     slow,
   )
   let types = heap_load(context, vmctx, layout.local_types, Ptr64)
-  let expected = heap_load(
-    context,
-    heap_index(context, types, i32_immediate(context, type_index), 2),
-    0,
-    I32,
-  )
+  let expected = context.emit(
+      Load(LoadSpec(W32, None, I32, type_index.to_uint64() << 2, Little, None)),
+      [types],
+      [I32],
+    )[0]
   heap_cast_guard(context, Equal, identity, expected, slow)
   // Publication reserves the miss identity for every hole, so an admitted
   // slot necessarily has a nonzero ordinal into the current pointer array.
   let ordinal = context.emit(IntBinaryImmediate(And, 0xffffUL), [packed], [I32])[0]
   let pointers = heap_load(context, registry, layout.pointers, Ptr64)
-  let address = heap_index(
-    context,
-    pointers,
-    heap_add(context, ordinal, -1, I32),
-    3,
-  )
-  let target = heap_load(context, address, 0, I64)
+  let target = context.emit(
+      LoadIndexed(LoadSpec(W64, None, I64, 0UL, Little, None), 3),
+      [pointers, heap_add(context, ordinal, -1, I32)],
+      [I64],
+    )[0]
   let biased = context.emit(IntBinaryImmediate(Sub, 1UL), [target], [I64])[0]
   view_guard_immediate(
     context,

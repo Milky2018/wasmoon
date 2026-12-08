@@ -166,17 +166,6 @@ fn heap_load(
   offset : Int32,
   type_ : @native_types.ValueType,
 ) -> @lowering.Value {
-  let (base, offset) = if offset < 0 {
-    let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [base], [I64])[0]
-    let bits = context.emit(
-        IntBinaryImmediate(Add, offset.to_int64().reinterpret_as_uint64()),
-        [bits],
-        [I64],
-      )[0]
-    (context.emit(Convert(Bitcast(I64, Ptr64)), [bits], [Ptr64])[0], 0)
-  } else {
-    (base, offset)
-  }
   context.emit(
     Load(
       LoadSpec(
@@ -187,7 +176,7 @@ fn heap_load(
         },
         None,
         type_,
-        offset.to_uint64(),
+        offset.to_int64().reinterpret_as_uint64(),
         Little,
         None,
       ),
