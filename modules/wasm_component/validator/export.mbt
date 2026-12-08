@@ -126,14 +126,8 @@ fn ComponentScope::validate_exported_instance_interface(
     self.iface.named_types.set(t, 1)
   }
 
-  let named_sigs = self.named_type_sigs(inst_named)
-  for (_, ext) in entry.exports.iter() {
-    if ext is Type(sig~, ..) &&
-      sig != Other &&
-      !typesig_contains(sig, named_sigs) {
-      named_sigs.push(sig)
-    }
-  }
+  let named_sigs = self.export_named_type_sigs(named_map=inst_named)
+  collect_extern_map_type_sigs(entry.exports, named_sigs)
 
   if entry.function_indices is Some(f_idxs) {
     for f in f_idxs {
@@ -232,10 +226,7 @@ fn ComponentScope::validate_exported_func_interface(
           self.iface.export_resources,
         )
       }
-      if !funcsig_valid_in_interface(
-          sig,
-          self.named_type_sigs(self.iface.named_types),
-        ) {
+      if !funcsig_valid_in_interface(sig, self.export_named_type_sigs()) {
         raise SectionParseError(11, "func not valid to be used as export")
       }
     }

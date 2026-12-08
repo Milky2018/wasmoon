@@ -1953,4 +1953,90 @@ test "validator checks imported-instance resource correspondences, nested compon
     ),
     content="SectionParseError(11, \"func not valid to be used as export\")",
   )
+
+  // Types named by imported and exported instances (including nested
+  // sub-instances) are visible when validating re-exported or imported
+  // functions even without an explicit `(alias export ... (type ...))`.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "api" (instance $i
+      #|      (export "r" (type $r (sub resource)))
+      #|      (export "f" (func (param "x" (own $r))))))
+      #|    (alias export $i "f" (func $f))
+      #|    (export "f" (func $f))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (import "api" (instance $i (export "r" (type (sub resource)))))
+      #|    (component $maker
+      #|      (import "api" (instance $mi (export "r" (type (sub resource)))))
+      #|      (alias export $mi "r" (type $mr))
+      #|      (type $sig (func (param "x" (own $mr))))
+      #|      (export "ft" (type $sig)))
+      #|    (instance $made (instantiate $maker (with "api" (instance $i))))
+      #|    (alias export $made "ft" (type $ft))
+      #|    (import "check" (func $f (type $ft)))
+      #|    (export "check" (func $f))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (component $maker
+      #|      (type $r0 (resource (rep i32)))
+      #|      (export $r "r" (type $r0))
+      #|      (core module $m (func (export "f") (param i32)))
+      #|      (core instance $mi (instantiate $m))
+      #|      (func $f (param "x" (own $r)) (canon lift (core func $mi "f")))
+      #|      (export "f" (func $f)))
+      #|    (instance $made (instantiate $maker))
+      #|    (export $api "api" (instance $made))
+      #|    (alias export $api "f" (func $f))
+      #|    (export "f" (func $f))))
+    ),
+  )
+
+  // Canonical ABI validation for `canon lift` and `canon lower` must resolve
+  // every nested type reference in its own defining scope and also check
+  // instance-aliased functions on `canon lower`.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type $word u32)
+      #|  (type $payload (tuple $word))
+      #|  (component $maker
+      #|    (type $unrelated string)
+      #|    (alias outer 1 $payload (type $payload))
+      #|    (type $sig (func (param "p" $payload)))
+      #|    (export "ft" (type $sig)))
+      #|  (instance $made (instantiate $maker))
+      #|  (alias export $made "ft" (type $ft))
+      #|  (import "imp" (func $imp (type $ft)))
+      #|  (core func (canon lower (func $imp)))
+      #|  (core module $m (func (export "f") (param i32)))
+      #|  (core instance $i (instantiate $m))
+      #|  (func (type $ft) (canon lift (core func $i "f"))))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "api" (instance $i
+        #|    (export "f" (func (param "s" string)))))
+        #|  (alias export $i "f" (func $f))
+        #|  (core func (canon lower (func $f))))
+      ),
+    ),
+    content="MissingCanonOption(\"memory\")",
+  )
 }

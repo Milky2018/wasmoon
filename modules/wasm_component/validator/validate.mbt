@@ -224,10 +224,7 @@ fn ComponentScope::validate_canons(
             self.items.func_sig_shapes.push(None)
           }
         }
-      _ =>
-        self.core.func_types.push(
-          core_functype_for_canon(c, self.types.table, self.core.memory_types),
-        )
+      _ => self.core.func_types.push(self.core_functype_for_canon(c))
     }
   }
 }

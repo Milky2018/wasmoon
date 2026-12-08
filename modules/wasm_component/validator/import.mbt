@@ -26,10 +26,7 @@ fn ComponentScope::validate_imported_func(
             self.iface.import_resources,
           )
         }
-        if !funcsig_valid_in_interface(
-            sig,
-            self.named_type_sigs(self.iface.import_named_types),
-          ) {
+        if !funcsig_valid_in_interface(sig, self.import_named_type_sigs()) {
           raise SectionParseError(10, "func not valid to be used as import")
         }
       } else {

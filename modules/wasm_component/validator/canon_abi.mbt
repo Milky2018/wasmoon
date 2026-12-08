@@ -41,20 +41,226 @@ fn core_functype_for_task_return(
 }
 
 ///|
-fn core_functype_for_canon(
+fn localize_typesig_for_abi(
+  sig : TypeSig,
+  out_types : Array[@component.TypeDef?],
+) -> @component.ValType {
+  fn push_td(td : @component.TypeDef?) -> @component.ValType {
+    let idx = out_types.length()
+    out_types.push(td)
+    TypeIdx(idx)
+  }
+
+  let loc = (child : TypeSig) => localize_typesig_for_abi(child, out_types)
+  match sig {
+    Prim(p) => Prim(p)
+    Tuple(items) => push_td(Some(Tuple(items.map(loc))))
+    Record(fields) =>
+      push_td(Some(Record(fields.map(f => { label: f.name, ty: loc(f.ty), }))))
+    Variant(cases) =>
+      push_td(
+        Some(
+          Variant(
+            cases.map(c => { label: c.name, ty: c.ty.map(loc), refines: None, }),
+          ),
+        ),
+      )
+    Option(inner) => push_td(Some(Option(loc(inner))))
+    Result(ok, err) => push_td(Some(Result(ok.map(loc), err.map(loc))))
+    List(inner) => push_td(Some(List(loc(inner))))
+    FixedList(inner, len) => push_td(Some(FixedList(loc(inner), len)))
+    MapType(k, v) => push_td(Some(MapType(loc(k), loc(v))))
+    Future(payload) => push_td(Some(Future(payload.map(loc))))
+    Stream(payload) => push_td(Some(Stream(payload.map(loc))))
+    Flags(labels) => push_td(Some(Flags(labels)))
+    Enum(labels) => push_td(Some(Enum(labels)))
+    Resource(_) => push_td(Some(ResourceType(-1, 0x7f, None, HostDefined)))
+    Own(_) => {
+      let r_idx = out_types.length()
+      out_types.push(Some(ResourceType(-1, 0x7f, None, HostDefined)))
+      push_td(Some(Own(r_idx)))
+    }
+    Borrow(_) => {
+      let r_idx = out_types.length()
+      out_types.push(Some(ResourceType(-1, 0x7f, None, HostDefined)))
+      push_td(Some(Borrow(r_idx)))
+    }
+    Other => push_td(None)
+  }
+}
+
+///|
+fn localize_funcsig_for_abi(
+  sig : FuncSigShape,
+) -> (@component.FuncType, Array[@component.TypeDef?]) {
+  let out_types : Array[@component.TypeDef?] = []
+  let ft : @component.FuncType = {
+    is_async: sig.is_async,
+    params: sig.params.map(p => {
+      label: p.name,
+      ty: localize_typesig_for_abi(p.ty, out_types),
+    }),
+    result: sig.result.map(r => localize_typesig_for_abi(r, out_types)),
+  }
+  (ft, out_types)
+}
+
+///|
+fn ComponentScope::localize_valtype_for_abi(
+  self : ComponentScope,
+  ty : @component.ValType,
+  scope_id : Int32,
+  out_types : Array[@component.TypeDef?],
+  memo : Map[(Int32, Int32), Int32],
+  visiting : Map[(Int32, Int32), Bool],
+) -> @component.ValType {
+  match ty {
+    Prim(p) => Prim(p)
+    TypeIdx(idx) =>
+      match self.types.slot_arena.get_slot(scope_id, idx) {
+        None => {
+          let out_idx = out_types.length()
+          out_types.push(None)
+          TypeIdx(out_idx)
+        }
+        Some(s) => {
+          let key = (s.defining_scope_id, s.defining_idx)
+          if memo.get(key) is Some(cached_idx) {
+            return TypeIdx(cached_idx)
+          }
+          if visiting.get(key) == Some(true) {
+            let out_idx = out_types.length()
+            out_types.push(None)
+            return TypeIdx(out_idx)
+          }
+          visiting.set(key, true)
+          let loc = (child : @component.ValType) => {
+            self.localize_valtype_for_abi(
+              child,
+              s.defining_scope_id,
+              out_types,
+              memo,
+              visiting,
+            )
+          }
+          let remapped : @component.TypeDef? = match (s.td, s.known_sig) {
+            (Some(td), _) =>
+              match td {
+                DefValType(_)
+                | ResourceType(_, _, _, _)
+                | Flags(_)
+                | Enum(_)
+                | InstanceTypeEmpty => Some(td)
+                Own(r_idx) =>
+                  if loc(TypeIdx(r_idx)) is TypeIdx(new_r) {
+                    Some(Own(new_r))
+                  } else {
+                    None
+                  }
+                Borrow(r_idx) =>
+                  if loc(TypeIdx(r_idx)) is TypeIdx(new_r) {
+                    Some(Borrow(new_r))
+                  } else {
+                    None
+                  }
+                Tuple(items) => Some(Tuple(items.map(loc)))
+                Record(fields) =>
+                  Some(
+                    Record(fields.map(f => { label: f.label, ty: loc(f.ty), })),
+                  )
+                Variant(cases) =>
+                  Some(
+                    Variant(
+                      cases.map(c => {
+                        label: c.label,
+                        ty: c.ty.map(loc),
+                        refines: None,
+                      }),
+                    ),
+                  )
+                Option(inner) => Some(Option(loc(inner)))
+                Result(ok, err) => Some(Result(ok.map(loc), err.map(loc)))
+                List(inner) => Some(List(loc(inner)))
+                FixedList(inner, len) => Some(FixedList(loc(inner), len))
+                MapType(k, v) => Some(MapType(loc(k), loc(v)))
+                Future(payload) => Some(Future(payload.map(loc)))
+                Stream(payload) => Some(Stream(payload.map(loc)))
+                FuncType(_) | ComponentType(_) | InstanceType(_) => None
+              }
+            (None, Some(sig)) =>
+              match localize_typesig_for_abi(sig, out_types) {
+                Prim(p) => Some(DefValType(p))
+                TypeIdx(built_idx) => {
+                  ignore(visiting.remove(key))
+                  memo.set(key, built_idx)
+                  return TypeIdx(built_idx)
+                }
+              }
+            (None, None) => None
+          }
+          ignore(visiting.remove(key))
+          let out_idx = out_types.length()
+          out_types.push(remapped)
+          memo.set(key, out_idx)
+          TypeIdx(out_idx)
+        }
+      }
+  }
+}
+
+///|
+fn ComponentScope::localize_functype_for_abi(
+  self : ComponentScope,
+  ft : @component.FuncType,
+  scope_id : Int32,
+) -> (@component.FuncType, Array[@component.TypeDef?]) {
+  let out_types : Array[@component.TypeDef?] = []
+  let memo : Map[(Int32, Int32), Int32] = Map([])
+  let visiting : Map[(Int32, Int32), Bool] = Map([])
+  let abi_ft : @component.FuncType = {
+    is_async: ft.is_async,
+    params: ft.params.map(p => {
+      label: p.label,
+      ty: self.localize_valtype_for_abi(
+        p.ty,
+        scope_id,
+        out_types,
+        memo,
+        visiting,
+      ),
+    }),
+    result: ft.result.map(r => {
+      self.localize_valtype_for_abi(r, scope_id, out_types, memo, visiting)
+    }),
+  }
+  (abi_ft, out_types)
+}
+
+///|
+fn ComponentScope::core_functype_for_canon(
+  self : ComponentScope,
   c : @component.Canon,
-  type_table : Array[@component.TypeDef?],
-  core_memory_types : Array[@types.MemoryType?],
 ) -> @types.FuncType? {
   match c {
     BackpressureInc | BackpressureDec | TaskCancel =>
       Some({ params: [], results: [], })
-    TaskReturn(result, opts) =>
+    TaskReturn(result, opts) => {
+      let abi_types : Array[@component.TypeDef?] = []
+      let abi_result = result.map(ty => {
+        self.localize_valtype_for_abi(
+          ty,
+          self.types.slot_scope_id,
+          abi_types,
+          Map([]),
+          Map([]),
+        )
+      })
       core_functype_for_task_return(
-        result,
-        type_table,
-        canon_address_type(opts, core_memory_types),
+        abi_result,
+        abi_types,
+        canon_address_type(opts, self.core.memory_types),
       )
+    }
     WaitableSetNew => Some({ params: [], results: [I32], })
     WaitableSetWait(_, _) | WaitableSetPoll(_, _) =>
       Some({ params: [I32, I32], results: [I32], })
@@ -216,8 +422,12 @@ fn ComponentScope::validate_canon_lift(
   check_typeidx(tyidx, type_table.length())
   match type_table[tyidx] {
     Some(FuncType(ft)) => {
-      let ft_types = self.defining_types_for_slot(self.get_local_slot(tyidx))
-      if options.is_async && !ft.is_async {
+      let def_scope_id = self
+        .get_local_slot(tyidx)
+        .map(s => s.defining_scope_id)
+        .unwrap_or(self.types.slot_scope_id)
+      let (abi_ft, ft_types) = self.localize_functype_for_abi(ft, def_scope_id)
+      if options.is_async && !abi_ft.is_async {
         raise CanonAsyncTypeMismatch(tyidx)
       }
       options.validate_realloc(core_memory_types, core_func_types)
@@ -235,14 +445,14 @@ fn ComponentScope::validate_canon_lift(
         }
       }
       let needs_memory = if options.is_async {
-        functype_async_lift_needs_memory(ft, ft_types)
+        functype_async_lift_needs_memory(abi_ft, ft_types)
       } else {
-        functype_needs_memory(ft, ft_types)
+        functype_needs_memory(abi_ft, ft_types)
       }
       if needs_memory && options.memory is None {
         raise MissingCanonOption("memory")
       }
-      if functype_needs_realloc_for_lift(ft, ft_types) &&
+      if functype_needs_realloc_for_lift(abi_ft, ft_types) &&
         options.realloc is None {
         raise MissingCanonOption("realloc")
       }
@@ -250,7 +460,7 @@ fn ComponentScope::validate_canon_lift(
         (
           core_func_types[core_func_idx],
           @component.canonical_lift_core_func_type(
-            ft,
+            abi_ft,
             ft_types,
             core_memory_address_type(options.memory, core_memory_types),
           ),
@@ -285,39 +495,53 @@ fn ComponentScope::validate_canon_lower(
   if func_idx < 0 || func_idx >= func_slots.length() {
     raise InvalidFuncIndex(func_idx)
   }
-  if func_slots[func_idx] is Some(slot) && slot.td is Some(FuncType(ft)) {
-    let ft_types = self.defining_types_for_slot(Some(slot))
-    if options.is_async && !ft.is_async {
+  let localized = match func_slots[func_idx] {
+    Some(slot) if slot.td is Some(FuncType(ft)) =>
+      Some(self.localize_functype_for_abi(ft, slot.defining_scope_id))
+    _ => self.func_sig_at(func_idx).map(localize_funcsig_for_abi)
+  }
+  if localized is Some((abi_ft, ft_types)) {
+    if options.is_async && !abi_ft.is_async {
       raise CanonAsyncTypeMismatch(func_idx)
     }
     options.validate_realloc(core_memory_types, core_func_types)
-    if functype_needs_memory(ft, ft_types) && options.memory is None {
+    if functype_needs_memory(abi_ft, ft_types) && options.memory is None {
       raise MissingCanonOption("memory")
     }
-    if functype_needs_realloc_for_lower(ft, ft_types) && options.realloc is None {
+    if functype_needs_realloc_for_lower(abi_ft, ft_types) &&
+      options.realloc is None {
       raise MissingCanonOption("realloc")
     }
   }
 }
 
 ///|
-fn validate_canon_task_return(
+fn ComponentScope::validate_canon_task_return(
+  self : ComponentScope,
   result : @component.ValType?,
   opts : Array[@component.CanonOpt],
-  type_table : Array[@component.TypeDef?],
-  core_memory_types : Array[@types.MemoryType?],
 ) -> Unit raise ComponentValidationError {
   let options = check_canon_options(opts)
   if result is Some(ty) {
-    validate_valtype(ty, type_table)
+    validate_valtype(ty, self.types.table)
   }
+  let abi_types : Array[@component.TypeDef?] = []
+  let abi_result = result.map(ty => {
+    self.localize_valtype_for_abi(
+      ty,
+      self.types.slot_scope_id,
+      abi_types,
+      Map([]),
+      Map([]),
+    )
+  })
   if options.memory is Some(memory) {
-    if memory < 0 || memory >= core_memory_types.length() {
+    if memory < 0 || memory >= self.core.memory_types.length() {
       raise InvalidCoreMemoryIndex(memory)
     }
   } else if functype_async_lift_needs_memory(
-      { is_async: true, params: [], result, },
-      type_table,
+      { is_async: true, params: [], result: abi_result, },
+      abi_types,
     ) {
     raise MissingCanonOption("memory")
   }
@@ -367,8 +591,7 @@ fn ComponentScope::validate_canon(
         Some(_) => raise SectionParseError(8, "not a resource type")
       }
     }
-    TaskReturn(result, opts) =>
-      validate_canon_task_return(result, opts, type_table, core_memory_types)
+    TaskReturn(result, opts) => self.validate_canon_task_return(result, opts)
     WaitableSetWait(_, mem) | WaitableSetPoll(_, mem) =>
       if mem < 0 || mem >= counts.core_memory {
         raise InvalidCoreMemoryIndex(mem)

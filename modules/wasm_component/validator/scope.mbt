@@ -364,18 +364,6 @@ fn ComponentScope::defining_types_and_rids(
 }
 
 ///|
-fn ComponentScope::defining_types_for_slot(
-  self : ComponentScope,
-  slot : ResolvedTypeSlot?,
-) -> Array[@component.TypeDef?] {
-  match slot {
-    Some(s) if s.defining_scope_id != self.types.slot_scope_id =>
-      self.defining_types_and_rids(s).0
-    _ => self.types.table
-  }
-}
-
-///|
 fn ComponentScope::slot_frame_ids(self : ComponentScope) -> Array[Int32] {
   [self.types.slot_scope_id, ..self.types.outer_slot_frame_ids]
 }
@@ -392,6 +380,23 @@ fn ComponentScope::slot_frame_ids_for_typeidx(
 }
 
 ///|
+fn collect_extern_map_type_sigs(
+  externs : Map[String, ExternSig],
+  out : Array[TypeSig],
+) -> Unit {
+  for (_, ext) in externs.iter() {
+    match ext {
+      Type(sig~, ..) =>
+        if sig != Other && !typesig_contains(sig, out) {
+          out.push(sig)
+        }
+      Instance(inst) => collect_extern_map_type_sigs(inst.exports, out)
+      _ => ()
+    }
+  }
+}
+
+///|
 fn ComponentScope::named_type_sigs(
   self : ComponentScope,
   named_map : Map[Int32, Int32],
@@ -403,6 +408,26 @@ fn ComponentScope::named_type_sigs(
       named_sigs.push(sig)
     }
   }
+  named_sigs
+}
+
+///|
+fn ComponentScope::import_named_type_sigs(
+  self : ComponentScope,
+) -> Array[TypeSig] {
+  let named_sigs = self.named_type_sigs(self.iface.import_named_types)
+  collect_extern_map_type_sigs(self.iface.imports, named_sigs)
+  named_sigs
+}
+
+///|
+fn ComponentScope::export_named_type_sigs(
+  self : ComponentScope,
+  named_map~ : Map[Int32, Int32] = self.iface.named_types,
+) -> Array[TypeSig] {
+  let named_sigs = self.named_type_sigs(named_map)
+  collect_extern_map_type_sigs(self.iface.imports, named_sigs)
+  collect_extern_map_type_sigs(self.iface.exports, named_sigs)
   named_sigs
 }
 
