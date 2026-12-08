@@ -26,17 +26,7 @@ pub fn[Inst] AllocationBuilder::for_selected_function(
 ) -> AllocationBuilder[Inst] {
   {
     function,
-    allocation: Allocation::for_function_with_storage(
-      function,
-      Array::make(function.value_count(), None),
-      Array::makei(function.instruction_count(), instruction => {
-        Array::make(
-          function.instructions[instruction].allocation_operand_count,
-          None,
-        )
-      }),
-      [],
-    ),
+    allocation: Allocation::with_operand_ranges(function, include_implicit=true),
   }
 }
 
@@ -88,22 +78,29 @@ pub fn[Inst] AllocationBuilder::assign_operand(
   operand : Int32,
   location : AllocationLocation,
 ) -> Bool {
-  if instruction < 0 || instruction >= self.function.instructions.length() {
+  if instruction < 0 || instruction >= self.allocation.operand_ranges.length() {
     return false
   }
-  let data = self.function.instructions[instruction]
-  if operand < 0 ||
-    operand >= self.allocation.operand_locations[instruction].length() {
+  let range = self.allocation.operand_ranges[instruction]
+  if operand < 0 || operand >= range.count {
     return false
   }
-  let value = self.function.operands[data.operand_start + operand].vreg.id
-  if !self.allocation.dense_location_matches(
-      location,
-      self.function.values[value].ty,
-    ) {
-    return false
+  let index = range.start + operand
+  let value = self.allocation.operand_values[index]
+  // A matching home already passed the type check and can share its location.
+  let home = self.allocation.value_locations[value]
+  self.allocation.operand_locations[index] = match home {
+    Some(assigned) if assigned == location => home
+    _ => {
+      if !self.allocation.dense_location_matches(
+          location,
+          self.allocation.value_types[value],
+        ) {
+        return false
+      }
+      Some(location)
+    }
   }
-  self.allocation.operand_locations[instruction][operand] = Some(location)
   true
 }
 
@@ -246,11 +243,9 @@ pub fn[Inst] AllocationBuilder::finish_selected(
       return None
     }
   }
-  for locations in self.allocation.operand_locations {
-    for location in locations {
-      if location is None {
-        return None
-      }
+  for location in self.allocation.operand_locations {
+    if location is None {
+      return None
     }
   }
   if !self.add_function_safepoint_roots() {

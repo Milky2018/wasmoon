@@ -1142,3 +1142,49 @@ test "borrowed results remain stable across appends and owned results are indepe
   assert_eq(function.value_type(first[1]), Some(I64))
   assert_true(function.instruction_results(inst) == [last])
 }
+
+///|
+test "allocation operand ranges keep implicit roots separate from the next instruction" {
+  let builder : @vcode.Builder[Unit] = Builder("operand_ranges", [GcRef64])
+  let entry = builder.entry_block()
+  let root = builder.parameter(0)
+  let (call, _) = builder.append_body(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([root]),
+  )
+  let ret = builder.set_terminator(
+    entry,
+    (),
+    [@vcode.Input::any(root)],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let function = builder.finish()
+  let home = @vcode.AllocationLocation::reg(PhysicalReg(0, Int))
+  let other = @vcode.AllocationLocation::reg(PhysicalReg(1, Int))
+  let explicit = @vcode.AllocationBuilder(function)
+  assert_false(explicit.assign_operand(0, 0, home))
+  assert_true(explicit.assign_operand(1, 0, other))
+  assert_true(explicit.finish().allocated_operand_location_at(0, 0) is None)
+  let selected = @vcode.AllocationBuilder::for_selected_function(function)
+  assert_true(selected.assign_operand(1, 0, other))
+  assert_true(selected.assign_value(0, home))
+  assert_false(
+    selected.assign_operand(0, 0, @vcode.AllocationLocation::spill(0)),
+  )
+  assert_true(selected.finish_selected() is None)
+  assert_true(selected.assign_operand(0, 0, home))
+  assert_false(selected.assign_operand(0, 1, other))
+  let output = selected.finish_selected().unwrap()
+  assert_eq(output.allocated_operand_location_at(0, 0), Some(home))
+  assert_true(output.operand_location(call, 0) is None)
+  assert_eq(
+    output.operand_location(ret, 0),
+    Some(Register(PhysicalReg(1, Int))),
+  )
+}

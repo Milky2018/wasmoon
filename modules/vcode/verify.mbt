@@ -273,20 +273,6 @@ fn is_power_of_two(value : Int32) -> Bool {
 }
 
 ///|
-fn Allocation::assignment_for(
-  self : Allocation,
-  instruction : Instruction,
-  operand_index : Int32,
-) -> AllocationLocation? {
-  if !self.owns_instruction(instruction) ||
-    operand_index < 0 ||
-    operand_index >= self.operand_counts[instruction.id] {
-    return None
-  }
-  self.operand_locations[instruction.id][operand_index]
-}
-
-///|
 fn Allocation::dense_location_class(
   self : Allocation,
   location : AllocationLocation,
