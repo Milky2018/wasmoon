@@ -240,6 +240,7 @@ fn parse_inline_externdesc_from_type_desc(
   local_core_type_count : Int32,
   local_type_names : Array[NamedBinding],
   local_core_type_names : Array[NamedBinding],
+  local_value_names : Array[NamedBinding],
 ) -> (@model.ExternDesc, Int32, Int32) raise ComponentTextError {
   if desc.is_empty() {
     raise Unsupported("empty type descriptor")
@@ -306,15 +307,21 @@ fn parse_inline_externdesc_from_type_desc(
     if bound_index + 1 != desc.length() {
       raise Unsupported("value descriptor expects `(value [$id] <valtype>)`")
     }
-    let (ty, next_type_count) = parse_inline_valtype(
-      desc[bound_index],
-      state,
-      decls,
-      type_count,
-      local_type_names,
-    )
-    type_count = next_type_count
-    return (Value(Type(ty)), type_count, core_type_count)
+    let val_bound : @model.ValueBound = if desc[bound_index]
+      is List([Atom("eq"), target]) {
+      Eq(resolve_reference(target, local_value_names, "value"))
+    } else {
+      let (ty, next_type_count) = parse_inline_valtype(
+        desc[bound_index],
+        state,
+        decls,
+        type_count,
+        local_type_names,
+      )
+      type_count = next_type_count
+      Type(ty)
+    }
+    return (Value(val_bound), type_count, core_type_count)
   }
 
   if desc[0] is Atom("component") || desc[0] is Atom("instance") {
@@ -512,6 +519,12 @@ fn collect_inline_free_type_refs(
           }
         } else if d is [Atom("core"), Atom("module"), ..] {
           ()
+        } else if d[0] is Atom("value") {
+          let d_name = parse_optional_identifier(d, 1)
+          let bound_idx = if d_name is Some(_) { 2 } else { 1 }
+          if bound_idx < d.length() && !(d[bound_idx] is List([Atom("eq"), _])) {
+            collect_dollar_atom_names(d[bound_idx], refs)
+          }
         } else {
           let d_name = parse_optional_identifier(d, 1)
           let body_idx = if d_name is Some(_) { 2 } else { 1 }
@@ -548,6 +561,8 @@ fn parse_inline_descriptor_typedef(
   let local_core_type_names : Array[NamedBinding] = []
   let local_instance_names : Array[NamedBinding] = []
   let mut local_instance_count = 0
+  let local_value_names : Array[NamedBinding] = []
+  let mut local_value_count = 0
   let type_kind = @model.Sort::Type.to_decl_alias_kind()
 
   let all_outer_type_scopes : Array[Array[NamedBinding]] = [
@@ -720,7 +735,7 @@ fn parse_inline_descriptor_typedef(
     let (desc_sort, desc_name_opt) = inline_externdesc_sort(field_desc)
     let (extern_desc, next_local_type_count, next_local_core_type_count) = parse_inline_externdesc_from_type_desc(
       field_desc, state, child_scopes, decls, local_type_count, local_core_type_count,
-      local_type_names, local_core_type_names,
+      local_type_names, local_core_type_names, local_value_names,
     )
     local_type_count = next_local_type_count
     local_core_type_count = next_local_core_type_count
@@ -729,6 +744,9 @@ fn parse_inline_descriptor_typedef(
         local_instance_names, desc_name_opt, local_instance_count,
       )
       local_instance_count += 1
+    } else if desc_sort is Value {
+      bind_named_index(local_value_names, desc_name_opt, local_value_count)
+      local_value_count += 1
     }
     if is_import {
       decls.push(Import(field_name, attributes, extern_desc))

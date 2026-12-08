@@ -155,14 +155,14 @@ fn parse_start_field(
   if field.length() < 2 {
     raise ParseError("start declaration requires a function reference")
   }
-  let func_idx = resolve_reference(field[1], state.func_space.names, "function")
+  let func_idx = parse_component_func_ref(field[1], state)
   let args : Array[Int32] = []
   let result_names : Array[String?] = []
   let mut saw_result = false
   for i in 2..<field.length() {
     match field[i] {
-      List([Atom("value"), arg_ref]) if !saw_result =>
-        args.push(resolve_reference(arg_ref, state.value_space.names, "value"))
+      List([Atom("value"), ..]) if !saw_result =>
+        args.push(parse_component_sort_ref(field[i], state).sortidx.idx)
       List([Atom("result"), ..] as res_items) => {
         saw_result = true
         if res_items.length() != 2 {

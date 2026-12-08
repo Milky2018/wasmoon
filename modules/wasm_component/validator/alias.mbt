@@ -172,16 +172,45 @@ fn ComponentScope::validate_non_type_alias(
       self.func_sig_shapes.push(new_sig)
     }
     Value => {
-      let val_sig = match a.target {
-        Outer(0, idx) => self.value_types.get(idx).bind(v => v)
-        Export(instance_idx, name) =>
-          self.instances
-          .get(instance_idx)
-          .bind(entry => entry.value_signatures)
-          .bind(map => map.get(name))
-        _ => None
+      let (val_sig, eq_id) = match a.target {
+        Outer(0, idx) =>
+          (
+            self.value_types.get(idx).bind(v => v),
+            self.value_eq_groups
+            .get(idx)
+            .unwrap_or_else(() => self.alloc_value_eq_id()),
+          )
+        Export(instance_idx, name) => {
+          let sig = self.instances
+            .get(instance_idx)
+            .bind(entry => entry.value_signatures)
+            .bind(map => map.get(name))
+          let id = match
+            self.instances
+            .get(instance_idx)
+            .bind(entry => entry.value_eq_ids)
+            .bind(map => map.get(name)) {
+            Some(existing_id) => existing_id
+            None =>
+              match
+                self.instance_export_value_eq_ids.get((instance_idx, name)) {
+                Some(cached_id) => cached_id
+                None => {
+                  let fresh = self.alloc_value_eq_id()
+                  self.instance_export_value_eq_ids.set(
+                    (instance_idx, name),
+                    fresh,
+                  )
+                  fresh
+                }
+              }
+          }
+          (sig, id)
+        }
+        _ => (None, self.alloc_value_eq_id())
       }
       self.value_types.push(val_sig)
+      self.value_eq_groups.push(eq_id)
     }
     Instance => {
       let entry = match a.target {

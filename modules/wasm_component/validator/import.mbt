@@ -277,7 +277,7 @@ fn ComponentScope::validate_imports(
       ComponentType(tyidx) => self.validate_imported_component(tyidx)
       Type(bound) => self.validate_imported_type(name_opt, bound)
       Value(bound) => {
-        let val_sig = match bound {
+        let (val_sig, eq_id) = match bound {
           Type(vt) => {
             if !valtype_valid_in_interface(
                 vt,
@@ -290,11 +290,18 @@ fn ComponentScope::validate_imports(
                 10, "value not valid to be used as import",
               )
             }
-            Some(self.valtype_sig(vt))
+            (Some(self.valtype_sig(vt)), self.alloc_value_eq_id())
           }
-          Eq(v) => self.value_types.get(v).bind(s => s)
+          Eq(v) =>
+            (
+              self.value_types.get(v).bind(s => s),
+              self.value_eq_groups
+              .get(v)
+              .unwrap_or_else(() => self.alloc_value_eq_id()),
+            )
         }
         self.value_types.push(val_sig)
+        self.value_eq_groups.push(eq_id)
         if name_opt is Some(name) && val_sig is Some(sig) {
           self.sig.import_value_sigs.set(name, sig)
         }

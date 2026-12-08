@@ -902,6 +902,7 @@ fn TypeValidationScope::validate_declarations(
   let outer_core_type_bounds = self.core_type_outers.map(scope => scope.length())
   let resource_ids : Array[Int32?] = []
   let named_types : Map[Int32, Int32] = Map([])
+  let mut local_value_count = 0
   let imports = TypeInterfaceNames()
   let exports = TypeInterfaceNames()
   for decl in decls {
@@ -981,7 +982,15 @@ fn TypeValidationScope::validate_declarations(
             }
           None => names.seen.set(key, name)
         }
-        validate_externdesc(desc, types, core_types.length())
+        validate_externdesc(
+          desc,
+          types,
+          core_types.length(),
+          value_bound=local_value_count,
+        )
+        if desc is Value(_) {
+          local_value_count += 1
+        }
         if desc is CoreModuleType(tyidx) && core_types[tyidx] is None {
           raise CoreTypeIndexNotModuleType(tyidx)
         }
@@ -1060,7 +1069,7 @@ fn validate_externdesc(
   desc : @component.ExternDesc,
   type_table : Array[@component.TypeDef?],
   core_type_bound : Int32,
-  value_bound~ : Int32 = -1,
+  value_bound~ : Int32,
 ) -> Unit raise ComponentValidationError {
   match desc {
     CoreModuleType(tyidx) => check_typeidx(tyidx, core_type_bound)
@@ -1092,10 +1101,7 @@ fn validate_externdesc(
       }
     Value(b) =>
       match b {
-        Eq(v) =>
-          if value_bound >= 0 && (v < 0 || v >= value_bound) {
-            raise InvalidValueIndex(v)
-          }
+        Eq(v) => if v < 0 || v >= value_bound { raise InvalidValueIndex(v) }
         Type(vt) => validate_valtype(vt, type_table)
       }
   }

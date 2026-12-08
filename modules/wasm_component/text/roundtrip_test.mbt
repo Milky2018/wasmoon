@@ -222,4 +222,35 @@ test "component text supports explicit value export type ascriptions" {
   )
   inspect(parsed_named.exports.length(), content="1")
   assert_eq(parsed_named.exports[0].desc, Some(Value(Type(TypeIdx(0)))))
+
+  let parsed_comp_ty_eq = assert_wat_roundtrip_and_valid(
+    (
+      #|(component
+      #|  (type $a string)
+      #|  (type (component
+      #|    (import "a" (value $a u32))
+      #|    (export "b" (value (eq $a))))))
+    ),
+  )
+  guard parsed_comp_ty_eq.types[1] is ComponentType(decls) else {
+    fail("expected ComponentType at index 1")
+  }
+  inspect(decls.length(), content="2")
+  assert_eq(decls[1], Export("b", [], Value(Eq(0))))
+
+  let parsed_start_shorthand = assert_wat_roundtrip_and_valid(
+    (
+      #|(component
+      #|  (import "i" (instance $i (export "v" (value u32))))
+      #|  (import "f" (func $f (param "v" u32)))
+      #|  (start $f (value $i "v")))
+    ),
+  )
+  assert_eq(parsed_start_shorthand.aliases, [
+    { sort: Value, target: Export(0, "v"), },
+  ])
+  assert_eq(
+    parsed_start_shorthand.start,
+    Some({ func_idx: 0, args: [0], results: 0, }),
+  )
 }

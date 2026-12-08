@@ -245,7 +245,11 @@ fn ComponentScope::record_export_alias(
       Value => {
         let new_val_idx = self.counts.value - 1
         let val_sig = self.value_types.get(idx).bind(v => v)
+        let eq_id = self.value_eq_groups
+          .get(idx)
+          .unwrap_or_else(() => self.alloc_value_eq_id())
         self.value_types.push(val_sig)
+        self.value_eq_groups.push(eq_id)
         self.used_values.set(new_val_idx, true)
       }
       Instance => {
@@ -444,6 +448,27 @@ fn ComponentScope::validate_exports(
       )
     }
     match (e.sortidx.sort, e.desc) {
+      (Func, Some(FuncType(tyidx))) => {
+        let expected_sig = self.func_sig_of_typeidx(tyidx)
+        let actual_sig = self.func_sig_at(e.sortidx.idx)
+        match (actual_sig, expected_sig) {
+          (Some(actual), Some(expected)) =>
+            if actual != expected {
+              raise AscribedExportTypeIncompatible
+            }
+          (_, None) => raise AscribedExportTypeIncompatible
+          _ => ()
+        }
+      }
+      (Type, Some(Type(Eq(tyidx)))) => {
+        let actual_sig = self.type_sig(e.sortidx.idx, use_known=true)
+        let expected_sig = self.type_sig(tyidx, use_known=true)
+        if actual_sig != Other &&
+          expected_sig != Other &&
+          actual_sig != expected_sig {
+          raise AscribedExportTypeIncompatible
+        }
+      }
       (Instance, Some(InstanceType(tyidx))) =>
         if tyidx >= 0 && tyidx < self.type_table.length() {
           let expected = instancetype_sig_of_global_idx(
@@ -505,7 +530,13 @@ fn ComponentScope::validate_exports(
             }
             Some(self.valtype_sig(vt))
           }
-          Eq(eq_idx) => self.value_types.get(eq_idx).bind(v => v)
+          Eq(eq_idx) => {
+            if self.value_eq_groups.get(e.sortidx.idx) !=
+              self.value_eq_groups.get(eq_idx) {
+              raise AscribedExportTypeIncompatible
+            }
+            self.value_types.get(eq_idx).bind(v => v)
+          }
         }
         let actual_sig = self.value_types.get(e.sortidx.idx).bind(v => v)
         if (actual_sig, expected_sig) is (Some(actual), Some(expected)) &&

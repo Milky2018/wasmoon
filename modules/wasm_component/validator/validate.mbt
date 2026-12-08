@@ -291,6 +291,7 @@ fn ComponentScope::validate_start(
   let result_sig = func_sig_opt.bind(sig => sig.result)
   for _ in 0..<start.results {
     self.value_types.push(result_sig)
+    self.value_eq_groups.push(self.alloc_value_eq_id())
   }
   self.counts.value += start.results
 }

@@ -571,6 +571,110 @@ test "validator preserves defining scope of outer-aliased function types and che
     ),
     content="AscribedExportTypeIncompatible",
   )
+
+  // Incompatible function export ascription must be rejected at the export
+  // declaration before registering the exported alias signature.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m (func (export "f")))
+        #|  (core instance $i (instantiate $m))
+        #|  (func $nof (canon lift (core func $i "f")))
+        #|  (type $ft (func (result u32)))
+        #|  (export $f "f" (func $nof) (func (type $ft)))
+        #|  (start $f (result (value)))
+        #|  (export "v" (value 0)))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  // `(eq $v)` value export bounds must check value identity, not only type.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "left" (value $left u32))
+        #|  (import "right" (value $right u32))
+        #|  (export "a" (value $left) (value (eq $right)))
+        #|  (export "b" (value $right)))
+      ),
+    ),
+    content="AscribedExportTypeIncompatible",
+  )
+
+  let same_val_identity = @text.parse_component_wat(
+    (
+      #|(component
+      #|  (import "left" (value $left u32))
+      #|  (import "right" (value $right (eq $left)))
+      #|  (export "a" (value $left) (value (eq $right)))
+      #|  (export "b" (value $right)))
+    ),
+  ) catch {
+    e => fail("unexpected WAT parse error: \{e}")
+  }
+  let parsed_same_val = @model.parse_component(same_val_identity) catch {
+    e => fail("unexpected binary parse error: \{e}")
+  }
+  @validator.validate_component(parsed_same_val) catch {
+    e => fail("values sharing an eq bound should pass export check, got \{e}")
+  }
+
+  // `future` and `stream` value types must preserve their structure and payload
+  // types when validating start arguments.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $t (future u32))
+        #|  (import "x" (value $v (type $t)))
+        #|  (import "f" (func $f (param "n" u32)))
+        #|  (start $f (value $v)))
+      ),
+    ),
+    content=(
+      #|SectionParseError(
+      #|  9,
+      #|  "value type mismatch for component start function argument 0",
+      #|)
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $t1 (future u32))
+        #|  (type $t2 (future string))
+        #|  (import "x" (value $v (type $t1)))
+        #|  (import "f" (func $f (param "n" (type $t2))))
+        #|  (start $f (value $v)))
+      ),
+    ),
+    content=(
+      #|SectionParseError(
+      #|  9,
+      #|  "value type mismatch for component start function argument 0",
+      #|)
+    ),
+  )
+
+  // Binary component/instance type descriptors must enforce local value bounds
+  // on `Value(Eq(idx))`.
+  debug_inspect(
+    expect_sections_invalid([
+      Type([ComponentType([Export("v", [], Value(Eq(99)))])]),
+    ]),
+    content="InvalidValueIndex(99)",
+  )
+  debug_inspect(
+    expect_sections_invalid([
+      Type([InstanceType([Export("v", [], Value(Eq(0)))])]),
+    ]),
+    content="InvalidValueIndex(0)",
+  )
 }
 
 ///|

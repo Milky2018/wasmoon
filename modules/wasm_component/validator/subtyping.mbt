@@ -88,6 +88,16 @@ fn type_sig_subst_resources(
       Result(ok2, err2)
     }
     List(v) => List(type_sig_subst_resources(v, subst))
+    FixedList(v, len) => FixedList(type_sig_subst_resources(v, subst), len)
+    MapType(k, v) =>
+      MapType(
+        type_sig_subst_resources(k, subst),
+        type_sig_subst_resources(v, subst),
+      )
+    Future(v) =>
+      Future(v.map(fn(inner) { type_sig_subst_resources(inner, subst) }))
+    Stream(v) =>
+      Stream(v.map(fn(inner) { type_sig_subst_resources(inner, subst) }))
     Flags(labels) => Flags(labels)
     Enum(labels) => Enum(labels)
     Resource(rid) =>
@@ -162,6 +172,13 @@ fn type_sig_has_resource_mismatch(expected : TypeSig, actual : TypeSig) -> Bool 
       })
     (Option(a), Option(b)) => a != b && type_sig_has_resource_mismatch(a, b)
     (List(a), List(b)) => a != b && type_sig_has_resource_mismatch(a, b)
+    (FixedList(a, len_a), FixedList(b, len_b)) =>
+      len_a == len_b && a != b && type_sig_has_resource_mismatch(a, b)
+    (MapType(ak, av), MapType(bk, bv)) =>
+      (ak != bk && type_sig_has_resource_mismatch(ak, bk)) ||
+      (av != bv && type_sig_has_resource_mismatch(av, bv))
+    (Future(Some(a)), Future(Some(b))) | (Stream(Some(a)), Stream(Some(b))) =>
+      a != b && type_sig_has_resource_mismatch(a, b)
     (Result(a1, a2), Result(b1, b2)) => {
       if a1 != b1 {
         match (a1, b1) {

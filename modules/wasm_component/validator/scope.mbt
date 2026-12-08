@@ -85,6 +85,7 @@ priv struct InstanceIndexEntry {
   type_signatures : Map[String, TypeSig]?
   function_signatures : Map[String, FuncSigShape]?
   value_signatures : Map[String, TypeSig]?
+  value_eq_ids : Map[String, Int32]?
   nested_type_signatures : Map[String, Map[String, TypeSig]]?
   nested_function_signatures : Map[String, Map[String, FuncSigShape]]?
   nested_instances : Map[String, InstanceIndexEntry]?
@@ -102,6 +103,7 @@ fn InstanceIndexEntry::unknown() -> InstanceIndexEntry {
     type_signatures: None,
     function_signatures: None,
     value_signatures: None,
+    value_eq_ids: None,
     nested_type_signatures: None,
     nested_function_signatures: None,
     nested_instances: None,
@@ -226,6 +228,9 @@ priv struct ComponentScope {
   func_sig_shapes : Array[FuncSigShape?]
   mut imported_funcs : Int32
   value_types : Array[TypeSig?]
+  value_eq_groups : Array[Int32]
+  mut next_value_eq_id : Int32
+  instance_export_value_eq_ids : Map[(Int32, String), Int32]
   used_values : Map[Int32, Bool]
   seen_import_names : Map[String, String]
   seen_export_names : Map[String, String]
@@ -302,6 +307,9 @@ fn ComponentScope::with_outers(
     func_sig_shapes: [],
     imported_funcs: 0,
     value_types: [],
+    value_eq_groups: [],
+    next_value_eq_id: 0,
+    instance_export_value_eq_ids: Map([]),
     used_values: Map([]),
     seen_import_names: Map([]),
     seen_export_names: Map([]),
@@ -368,6 +376,13 @@ fn ComponentScope::alloc_resource_id(self : ComponentScope) -> Int32 {
 fn ComponentScope::alloc_scope_id(self : ComponentScope) -> Int32 {
   let id = self.next_scope_id.val
   self.next_scope_id.val += 1
+  id
+}
+
+///|
+fn ComponentScope::alloc_value_eq_id(self : ComponentScope) -> Int32 {
+  let id = self.next_value_eq_id
+  self.next_value_eq_id += 1
   id
 }
 

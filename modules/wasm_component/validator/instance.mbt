@@ -242,6 +242,7 @@ fn ComponentScope::subst_instance_index_entry_resources(
     type_signatures,
     function_signatures,
     value_signatures,
+    value_eq_ids: None,
     nested_type_signatures,
     nested_function_signatures,
     nested_instances,
@@ -440,6 +441,7 @@ fn ComponentScope::validate_component_instantiate(
     type_signatures: inst_type_sig_map,
     function_signatures: inst_func_sig_map,
     value_signatures: inst_value_sig_map,
+    value_eq_ids: None,
     nested_type_signatures: inst_nested_type_sigs,
     nested_function_signatures: inst_nested_func_sigs,
     nested_instances: inst_nested_instances,
@@ -461,10 +463,12 @@ fn ComponentScope::validate_inline_instance_exports(
   let type_sig_map : Map[String, TypeSig] = Map([])
   let func_map : Map[String, FuncSigShape] = Map([])
   let val_map : Map[String, TypeSig] = Map([])
+  let val_eq_map : Map[String, Int32] = Map([])
   let nested_types : Map[String, Map[String, TypeSig]] = Map([])
   let nested_funcs : Map[String, Map[String, FuncSigShape]] = Map([])
   let nested_insts : Map[String, InstanceIndexEntry] = Map([])
   let mut any_vals = false
+  let mut any_val_eqs = false
   let mut any_nested_types = false
   let mut any_nested_funcs = false
   let mut any_nested_insts = false
@@ -503,11 +507,16 @@ fn ComponentScope::validate_inline_instance_exports(
           func_map.set(ex.name, s)
         }
       }
-      Value =>
+      Value => {
         if self.value_types.get(ex.sortidx.idx).bind(v => v) is Some(vs) {
           val_map.set(ex.name, vs)
           any_vals = true
         }
+        if self.value_eq_groups.get(ex.sortidx.idx) is Some(eq_id) {
+          val_eq_map.set(ex.name, eq_id)
+          any_val_eqs = true
+        }
+      }
       Instance =>
         if self.instances.get(ex.sortidx.idx) is Some(sub) {
           if sub.signature is Some(sig) {
@@ -544,6 +553,11 @@ fn ComponentScope::validate_inline_instance_exports(
     function_signatures: Some(func_map),
     value_signatures: if any_vals {
       Some(val_map)
+    } else {
+      None
+    },
+    value_eq_ids: if any_val_eqs {
+      Some(val_eq_map)
     } else {
       None
     },

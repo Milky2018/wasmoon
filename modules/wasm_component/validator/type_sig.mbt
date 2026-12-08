@@ -31,6 +31,10 @@ priv enum TypeSig {
   Option(TypeSig)
   Result(TypeSig?, TypeSig?)
   List(TypeSig)
+  FixedList(TypeSig, Int32)
+  MapType(TypeSig, TypeSig)
+  Future(TypeSig?)
+  Stream(TypeSig?)
   Flags(Array[String])
   Enum(Array[String])
   Resource(Int32)
@@ -197,6 +201,39 @@ fn typedef_of_typesig(
         Some(v) => Some(List(v))
         None => None
       }
+    FixedList(t, len) =>
+      match
+        valtype_of_typesig(t, type_table, resource_ids, preferred_named_types) {
+        Some(v) => Some(FixedList(v, len))
+        None => None
+      }
+    MapType(k, v) =>
+      match
+        (
+          valtype_of_typesig(k, type_table, resource_ids, preferred_named_types),
+          valtype_of_typesig(v, type_table, resource_ids, preferred_named_types),
+        ) {
+        (Some(kv), Some(vv)) => Some(MapType(kv, vv))
+        _ => None
+      }
+    Future(payload) =>
+      match payload {
+        None => Some(Future(None))
+        Some(t) =>
+          valtype_of_typesig(t, type_table, resource_ids, preferred_named_types).map(v => {
+              Future(Some(v))
+            },
+          )
+      }
+    Stream(payload) =>
+      match payload {
+        None => Some(Stream(None))
+        Some(t) =>
+          valtype_of_typesig(t, type_table, resource_ids, preferred_named_types).map(v => {
+              Stream(Some(v))
+            },
+          )
+      }
     Flags(labels) => Some(Flags(labels))
     Enum(labels) => Some(Enum(labels))
     Own(rid) =>
@@ -284,7 +321,15 @@ fn typesig_valid_in_interface(sig : TypeSig, named : Array[TypeSig]) -> Bool {
       }
       true
     }
-    List(t) => typesig_valid_in_interface(t, named)
+    List(t) | FixedList(t, _) => typesig_valid_in_interface(t, named)
+    MapType(k, v) =>
+      typesig_valid_in_interface(k, named) &&
+      typesig_valid_in_interface(v, named)
+    Future(payload) | Stream(payload) =>
+      match payload {
+        None => true
+        Some(t) => typesig_valid_in_interface(t, named)
+      }
   }
 }
 
@@ -373,6 +418,10 @@ fn TypeSigResolver::resolve_definition(
     Result(ok, err) =>
       Result(ok.map(ty => self.resolve(ty)), err.map(ty => self.resolve(ty)))
     List(v) => List(self.resolve(v))
+    FixedList(v, len) => FixedList(self.resolve(v), len)
+    MapType(k, v) => MapType(self.resolve(k), self.resolve(v))
+    Future(v) => Future(v.map(ty => self.resolve(ty)))
+    Stream(v) => Stream(v.map(ty => self.resolve(ty)))
     Flags(labels) => Flags(labels)
     Enum(labels) => Enum(labels)
     Own(idx) => {
@@ -595,6 +644,11 @@ fn SlotSigResolver::resolve_typedef(
         err.map(ty => self.resolve_valtype(ty, scope)),
       )
     List(v) => List(self.resolve_valtype(v, scope))
+    FixedList(v, len) => FixedList(self.resolve_valtype(v, scope), len)
+    MapType(k, v) =>
+      MapType(self.resolve_valtype(k, scope), self.resolve_valtype(v, scope))
+    Future(v) => Future(v.map(ty => self.resolve_valtype(ty, scope)))
+    Stream(v) => Stream(v.map(ty => self.resolve_valtype(ty, scope)))
     Flags(labels) => Flags(labels)
     Enum(labels) => Enum(labels)
     Own(idx) =>
