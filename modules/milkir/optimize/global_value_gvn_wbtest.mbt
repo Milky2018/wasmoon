@@ -170,6 +170,45 @@ test "GVN reuses a stable context global after the memory budget" {
 }
 
 ///|
+test "GVN reuses stable heap pointers beyond the memory budget" {
+  fn count_loads(
+    stability : @milkir.GlobalValueStability,
+    region : @milkir.AliasRegion,
+  ) -> Int32 raise {
+    let builder = @milkir.FunctionBuilder::FunctionBuilder("heap_pointer_reuse")
+    let context = builder.add_param(Ptr)
+    builder.add_result(Ptr)
+    let function = builder.get_function()
+    let global = function.declare_global_value(
+      @milkir.GlobalValueData::context_field(
+        ContextField("test", 0, [], Ptr),
+        stability,
+        region,
+      ),
+    )
+    let effect = function.declare_external_symbol("effect")
+    for _ in 0..<3 {
+      builder.global_value(global, context) |> ignore
+      builder.call_symbol(effect, None, []) |> ignore
+    }
+    builder.return_([builder.global_value(global, context)])
+    let stats = run_acyclic_optimization_with_budget_and_analysis(
+      function,
+      0,
+      FunctionAnalysis::build(function),
+    )
+    inspect(stats.budget_exhausted, content="true")
+    function.verify()
+    test_block_instructions(function, function.blocks[0])
+    .filter(inst => inst.opcode is GlobalValue(_))
+    .length()
+  }
+  inspect(count_loads(Stable, Heap(0)), content="1")
+  inspect(count_loads(Mutable, Heap(0)), content="4")
+  inspect(count_loads(Stable, Context), content="2")
+}
+
+///|
 test "GVN invalidates mutable context globals after the memory budget" {
   let (builder, context, global) = context_global_fixture(
     "mutable_global_after_memory_budget",
