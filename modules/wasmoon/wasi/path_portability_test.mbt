@@ -17,10 +17,6 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
   }
   defer @wasi.native_unlinkat(0, root + "/directory", @wasi.AT_REMOVEDIR)
     |> ignore
-  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
-    fail("could not create symbolic link")
-  }
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
   let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(root, "/")
     .build()
@@ -29,7 +25,7 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
   defer store.close()
   let mem = @runtime.Memory::Memory(1, None)
   store.alloc_mem(mem) |> ignore
-  for (path, expected) in [("link", 0), ("file", 28), ("missing", 44)] {
+  fn check_zero_readlink(path : String, expected : Int32) raise {
     for i, byte in @utf8.encode(path) {
       mem.write_byte(i, byte)
     }
@@ -45,6 +41,9 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
       mem.read_i32(200) == (if expected == 0 { 0 } else { -1 }),
       content="true",
     )
+  }
+  for (path, expected) in [("file", 28), ("missing", 44)] {
+    check_zero_readlink(path, expected)
   }
   mem.write_byte(100, b'x')
   for
@@ -66,6 +65,12 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
       content="true",
     )
   }
+  guard @test_fs.host_symlinks_available() else { return }
+  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
+    fail("could not create symbolic link")
+  }
+  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  check_zero_readlink("link", 0)
 }
 
 ///|
@@ -124,10 +129,6 @@ test "Preview 1 symlink metadata follows targets within its directory capability
   defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
   inspect(@wasi.native_mkdir(root + "/dir", 0o700), content="true")
   defer @wasi.native_unlinkat(0, root + "/dir", @wasi.AT_REMOVEDIR) |> ignore
-  inspect(@wasi.native_symlinkat("dir", 0, root + "/link"), content="true")
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
-  inspect(@wasi.native_symlinkat("..", 0, root + "/escape"), content="true")
-  defer @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
   let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(root, "/")
     .build()
@@ -136,18 +137,12 @@ test "Preview 1 symlink metadata follows targets within its directory capability
   defer store.close()
   let mem = @runtime.Memory::Memory(1, None)
   store.alloc_mem(mem) |> ignore
-  for
-    case in [
-      ("link", 0, 0, 7),
-      ("link", 1, 0, 3),
-      ("link/", 0, 0, 3),
-      ("escape", 0, 0, 7),
-      ("escape", 1, 63, 0),
-      ("escape/", 0, 63, 0),
-      ("link/../dir", 1, 0, 3),
-      ("dir/../../", 1, 63, 0),
-    ] {
-    let (path, flags, expected, kind) = case
+  fn check_metadata_case(
+    path : String,
+    flags : Int32,
+    expected : Int32,
+    kind : Int32,
+  ) raise {
     for i, byte in @utf8.encode(path) {
       mem.write_byte(i, byte)
     }
@@ -179,5 +174,24 @@ test "Preview 1 symlink metadata follows targets within its directory capability
       expected,
       content="true",
     )
+  }
+  check_metadata_case("dir/../../", 1, 63, 0)
+  guard @test_fs.host_symlinks_available() else { return }
+  inspect(@wasi.native_symlinkat("dir", 0, root + "/link"), content="true")
+  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  inspect(@wasi.native_symlinkat("..", 0, root + "/escape"), content="true")
+  defer @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
+  for
+    case in [
+      ("link", 0, 0, 7),
+      ("link", 1, 0, 3),
+      ("link/", 0, 0, 3),
+      ("escape", 0, 0, 7),
+      ("escape", 1, 63, 0),
+      ("escape/", 0, 63, 0),
+      ("link/../dir", 1, 0, 3),
+    ] {
+    let (path, flags, expected, kind) = case
+    check_metadata_case(path, flags, expected, kind)
   }
 }

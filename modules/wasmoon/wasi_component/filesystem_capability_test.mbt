@@ -35,11 +35,7 @@ fn remove_capability_fixture(root : String, outside : String) -> Unit {
 }
 
 ///|
-fn create_capability_fixture(
-  root : String,
-  outside : String,
-  reentry_target : String,
-) -> Bool {
+fn create_capability_fixture(root : String, outside : String) -> Bool {
   remove_capability_fixture(root, outside)
   @wasi.native_mkdir(root, 0o700) &&
   @wasi.native_mkdir(root + "/inside", 0o700) &&
@@ -48,7 +44,15 @@ fn create_capability_fixture(
   @wasi.native_mkdir(outside + "/deep", 0o700) &&
   create_capability_file(root + "/root-only") &&
   create_capability_file(root + "/not-dir") &&
-  create_capability_file(root + "/inside/nested-only") &&
+  create_capability_file(root + "/inside/nested-only")
+}
+
+///|
+fn create_capability_symlinks(
+  root : String,
+  outside : String,
+  reentry_target : String,
+) -> Bool {
   @wasi.native_symlinkat("inside/deep", 0, root + "/link") &&
   @wasi.native_symlinkat(outside + "/deep", 0, root + "/escape") &&
   @wasi.native_symlinkat(reentry_target, 0, root + "/reenter")
@@ -58,9 +62,7 @@ fn create_capability_fixture(
 test "Preview 2 capability paths resolve each filesystem step" {
   let root = @test_fs.temp_dir() + "/wasmoon-preview2-capability-path"
   let outside = @test_fs.temp_dir() + "/wasmoon-preview2-capability-outside"
-  guard create_capability_fixture(
-    root, outside, "../wasmoon-preview2-capability-outside/deep/../../wasmoon-preview2-capability-path",
-  ) else {
+  guard create_capability_fixture(root, outside) else {
     remove_capability_fixture(root, outside)
     fail("could not create Preview 2 capability fixture")
   }
@@ -88,20 +90,6 @@ test "Preview 2 capability paths resolve each filesystem step" {
       U32(1),
     ]),
     content="[Variant(1, Some(Variant(24, None)))]",
-  )
-  guard filesystem.call_exported_func("[method]descriptor.open-at", [
-      U32(directory),
-      U32(1),
-      String("link/../nested-only"),
-      U32(0),
-      U32(1),
-    ])
-    is [Variant(0, Some(U32(nested)))] else {
-    fail("Preview 2 did not resolve symlink parent traversal")
-  }
-  debug_inspect(
-    filesystem.call_exported_func("[method]descriptor.get-type", [U32(nested)]),
-    content="[Variant(0, Some(Variant(6, None)))]",
   )
   guard filesystem.call_exported_func("[method]descriptor.stat-at", [
       U32(directory),
@@ -164,12 +152,35 @@ test "Preview 2 capability paths resolve each filesystem step" {
     fail("Preview 2 rejected a directory path with a trailing slash")
   }
   debug_inspect(
+    filesystem.call_exported_func("[method]descriptor.stat-at", [
+      U32(directory),
+      U32(0),
+      String(".."),
+    ]),
+    content="[Variant(1, Some(Variant(31, None)))]",
+  )
+  guard @test_fs.host_symlinks_available() else { return }
+  guard create_capability_symlinks(
+    root, outside, "../wasmoon-preview2-capability-outside/deep/../../wasmoon-preview2-capability-path",
+  ) else {
+    fail("could not create Preview 2 capability symlinks")
+  }
+  guard filesystem.call_exported_func("[method]descriptor.open-at", [
+      U32(directory),
+      U32(1),
+      String("link/../nested-only"),
+      U32(0),
+      U32(1),
+    ])
+    is [Variant(0, Some(U32(nested)))] else {
+    fail("Preview 2 did not resolve symlink parent traversal")
+  }
+  debug_inspect(
+    filesystem.call_exported_func("[method]descriptor.get-type", [U32(nested)]),
+    content="[Variant(0, Some(Variant(6, None)))]",
+  )
+  debug_inspect(
     [
-      filesystem.call_exported_func("[method]descriptor.stat-at", [
-        U32(directory),
-        U32(0),
-        String(".."),
-      ]),
       filesystem.call_exported_func("[method]descriptor.open-at", [
         U32(directory),
         U32(1),
@@ -189,7 +200,6 @@ test "Preview 2 capability paths resolve each filesystem step" {
       #|[
       #|  [Variant(1, Some(Variant(31, None)))],
       #|  [Variant(1, Some(Variant(31, None)))],
-      #|  [Variant(1, Some(Variant(31, None)))],
       #|]
     ),
   )
@@ -199,9 +209,7 @@ test "Preview 2 capability paths resolve each filesystem step" {
 test "Preview 3 capability paths resolve each filesystem step" {
   let root = @test_fs.temp_dir() + "/wasmoon-preview3-capability-path"
   let outside = @test_fs.temp_dir() + "/wasmoon-preview3-capability-outside"
-  guard create_capability_fixture(
-    root, outside, "../wasmoon-preview3-capability-outside/deep/../../wasmoon-preview3-capability-path",
-  ) else {
+  guard create_capability_fixture(root, outside) else {
     remove_capability_fixture(root, outside)
     fail("could not create Preview 3 capability fixture")
   }
@@ -227,18 +235,6 @@ test "Preview 3 capability paths resolve each filesystem step" {
     ]),
     [Variant(1, Some(Variant(11, None)))],
   )
-  // A trailing slash requires a directory; unlink must not delete its symlink.
-  assert_eq(
-    filesystem.call_exported_func("[method]descriptor.unlink-file-at", [
-      U32(directory),
-      String("link/"),
-    ]),
-    [Variant(1, Some(Variant(13, None)))],
-  )
-  assert_eq(
-    @wasi.native_readlinkat(0, root + "/link", 128),
-    Some("inside/deep"),
-  )
   debug_inspect(
     filesystem.call_exported_func("[method]descriptor.open-at", [
       U32(directory),
@@ -248,20 +244,6 @@ test "Preview 3 capability paths resolve each filesystem step" {
       U32(1),
     ]),
     content="[Variant(1, Some(Variant(23, None)))]",
-  )
-  guard filesystem.call_exported_func("[method]descriptor.open-at", [
-      U32(directory),
-      U32(1),
-      String("link/../nested-only"),
-      U32(0),
-      U32(1),
-    ])
-    is [Variant(0, Some(U32(nested)))] else {
-    fail("Preview 3 did not resolve symlink parent traversal")
-  }
-  debug_inspect(
-    filesystem.call_exported_func("[method]descriptor.get-type", [U32(nested)]),
-    content="[Variant(0, Some(Variant(5, None)))]",
   )
   guard filesystem.call_exported_func("[method]descriptor.stat-at", [
       U32(directory),
@@ -324,12 +306,47 @@ test "Preview 3 capability paths resolve each filesystem step" {
     fail("Preview 3 rejected a directory path with a trailing slash")
   }
   debug_inspect(
+    filesystem.call_exported_func("[method]descriptor.stat-at", [
+      U32(directory),
+      U32(0),
+      String(".."),
+    ]),
+    content="[Variant(1, Some(Variant(30, None)))]",
+  )
+  guard @test_fs.host_symlinks_available() else { return }
+  guard create_capability_symlinks(
+    root, outside, "../wasmoon-preview3-capability-outside/deep/../../wasmoon-preview3-capability-path",
+  ) else {
+    fail("could not create Preview 3 capability symlinks")
+  }
+  // A trailing slash requires a directory; unlink must not delete its symlink.
+  assert_eq(
+    filesystem.call_exported_func("[method]descriptor.unlink-file-at", [
+      U32(directory),
+      String("link/"),
+    ]),
+    [Variant(1, Some(Variant(13, None)))],
+  )
+  assert_eq(
+    @wasi.native_readlinkat(0, root + "/link", 128),
+    Some("inside/deep"),
+  )
+  guard filesystem.call_exported_func("[method]descriptor.open-at", [
+      U32(directory),
+      U32(1),
+      String("link/../nested-only"),
+      U32(0),
+      U32(1),
+    ])
+    is [Variant(0, Some(U32(nested)))] else {
+    fail("Preview 3 did not resolve symlink parent traversal")
+  }
+  debug_inspect(
+    filesystem.call_exported_func("[method]descriptor.get-type", [U32(nested)]),
+    content="[Variant(0, Some(Variant(5, None)))]",
+  )
+  debug_inspect(
     [
-      filesystem.call_exported_func("[method]descriptor.stat-at", [
-        U32(directory),
-        U32(0),
-        String(".."),
-      ]),
       filesystem.call_exported_func("[method]descriptor.open-at", [
         U32(directory),
         U32(1),
@@ -347,7 +364,6 @@ test "Preview 3 capability paths resolve each filesystem step" {
     ],
     content=(
       #|[
-      #|  [Variant(1, Some(Variant(30, None)))],
       #|  [Variant(1, Some(Variant(30, None)))],
       #|  [Variant(1, Some(Variant(30, None)))],
       #|]

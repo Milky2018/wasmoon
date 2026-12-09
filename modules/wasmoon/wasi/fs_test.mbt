@@ -98,10 +98,13 @@ test "native readdir preserves directory entry file types" {
     fail("could not create readdir fixture subdirectory")
   }
   defer @wasi.native_unlinkat(0, directory, @wasi.AT_REMOVEDIR) |> ignore
-  guard @wasi.native_symlinkat("file", 0, symlink) else {
-    fail("could not create readdir fixture symlink")
+  let check_symlink = @test_fs.host_symlinks_available()
+  if check_symlink {
+    guard @wasi.native_symlinkat("file", 0, symlink) else {
+      fail("could not create readdir fixture symlink")
+    }
   }
-  defer @wasi.native_unlinkat(0, symlink, 0) |> ignore
+  defer (if check_symlink { @wasi.native_unlinkat(0, symlink, 0) |> ignore })
   guard @wasi.native_open(root, [ReadOnly], 0) is Some(directory_fd) else {
     fail("could not open fixture directory")
   }
@@ -120,7 +123,10 @@ test "native readdir preserves directory entry file types" {
       _ => ()
     }
   }
-  debug_inspect([file_type, directory_type, symlink_type], content="[4, 3, 7]")
+  debug_inspect([file_type, directory_type], content="[4, 3]")
+  if check_symlink {
+    debug_inspect(symlink_type, content="7")
+  }
 }
 
 ///|

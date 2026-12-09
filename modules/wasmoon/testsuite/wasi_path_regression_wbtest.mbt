@@ -1,5 +1,6 @@
 ///|
 test "wasi jit: readlink preserves UTF-8 bytes when truncated inside a character" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_symlink"
@@ -30,6 +31,7 @@ test "wasi jit: readlink preserves UTF-8 bytes when truncated inside a character
 
 ///|
 test "wasi jit: trailing slash cannot create or unlink a symlink leaf" {
+  guard @test_fs.host_symlinks_available() else { return }
   let source =
     #|(module
     #|  (import "wasi_snapshot_preview1" "path_symlink"
@@ -45,7 +47,7 @@ test "wasi jit: trailing slash cannot create or unlink a symlink leaf" {
     #|    (local.set $create (call $symlink (i32.const 0) (i32.const 7) (i32.const 3) (i32.const 32) (i32.const 17)))
     #|    (drop (call $unlink (i32.const 3) (i32.const 32) (i32.const 16)))
     #|    (if (call $symlink (i32.const 0) (i32.const 7) (i32.const 3) (i32.const 32) (i32.const 16))
-    #|      (then (return (i32.const 1))))
+    #|      (then (return (i32.const -1))))
     #|    (local.set $unlink_result (call $unlink (i32.const 3) (i32.const 32) (i32.const 17)))
     #|    (drop (call $unlink (i32.const 3) (i32.const 32) (i32.const 16)))
     #|    (i32.and (i32.ne (local.get $create) (i32.const 0)) (i32.ne (local.get $unlink_result) (i32.const 0)))))

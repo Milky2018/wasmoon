@@ -5,7 +5,11 @@ test "wasi readdir writes UTF-8 byte lengths and truncated names" {
   @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
   assert_true(@wasi.native_mkdir(root, 0o700))
   defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  assert_true(@wasi.native_symlinkat("missing", 0, root + "/Д"))
+  guard @wasi.native_open(root + "/Д", [WriteOnly, Create, Truncate], 0o600)
+    is Some(fd) else {
+    fail("could not create readdir UTF-8 fixture file")
+  }
+  @wasi.native_close(fd) |> ignore
   defer @wasi.native_unlinkat(0, root + "/Д", 0) |> ignore
   let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(root, "/")
