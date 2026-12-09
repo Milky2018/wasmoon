@@ -39,7 +39,4 @@ consumers check that state before awaiting another notification.
 
 `testsuite/native_event_loop` verifies native pipe readiness, timer delivery,
 async TCP progress, cancellation, context isolation, and normal termination.
-`scripts/test_wasi_http.mbtx` additionally runs a real HTTP command guest on both
-engines while a long native timer is pending, then cancels that timer after the
-HTTP exchange completes. CI runs both on Linux, macOS, and Windows. The native
-integration executable also runs under ASan/UBSan through the sanitizer harness.
+CI runs the native integration executable on Linux, macOS and Windows, and under ASan/UBSan through the sanitizer harness.

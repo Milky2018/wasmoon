@@ -462,7 +462,7 @@ fn Parser::parse_include_item(self : Parser) -> IncludeItem raise WitError {
     }
     self.bump_kw(RBrace)
     renames = Some(rs)
-    // wasm-tools accepts `include X with { ... }` without a trailing `;`.
+    // The trailing semicolon after an include with renames is optional.
     self.eat_kw(Semi)
   } else {
     self.bump_kw(Semi)

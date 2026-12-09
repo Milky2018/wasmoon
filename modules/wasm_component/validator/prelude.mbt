@@ -55,6 +55,7 @@ pub(all) suberror ComponentValidationError {
   AliasTargetMismatch(String)
   SectionParseError(Int32, String)
   UnsupportedSection(Int32, String)
+  MalformedSection(Int32, String)
   CoreModuleParseError(String)
   CoreModuleError(String)
 }
@@ -69,7 +70,7 @@ fn section_decode_error(
   if error.is_unsupported() {
     UnsupportedSection(section, message)
   } else {
-    SectionParseError(section, message)
+    MalformedSection(section, message)
   }
 }
 
@@ -91,7 +92,7 @@ pub impl Show for ComponentValidationError with fn output(self, logger) {
 ///
 /// This validator currently mixes:
 /// - generic component-model structural validation, and
-/// - wasm-tools' WIT-encoding-specific name rules (kebab-case / package names).
+/// - WIT-encoding-specific name rules (kebab-case / package names).
 ///
 /// Some upstream suites (e.g. wasmtime) use non-kebab import names like "I1".
 /// Keep this configurable so we can validate both suites.
@@ -987,13 +988,38 @@ fn CoreTypeReader::read_name(
 }
 
 ///|
-fn CoreTypeReader::skip_func_type(
+fn CoreTypeReader::read_func_type_header(
   self : CoreTypeReader,
 ) -> Unit raise ComponentValidationError {
   let form = self.read_u8()
-  if form != 0x60 {
-    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
+  if form == 0x60 {
+    return
   }
+  // Inside a module type, 0x50 starts a non-final subtype, not a module type.
+  if form is (0x50 | 0x4f) {
+    let supers = self.read_leb_u32()
+    for _ in 0..<supers {
+      self.read_leb_u32() |> ignore
+    }
+    match self.read_u8() {
+      0x60 if supers == 0 => return
+      0x60 | 0x5f | 0x5e | 0x5d | 0x65 | 0x4c | 0x4d =>
+        raise UnsupportedSection(3, "unsupported core subtype")
+      tag =>
+        raise MalformedSection(
+          3,
+          "invalid leading byte for core composite type: \{tag}",
+        )
+    }
+  }
+  raise UnsupportedSection(3, "unsupported core functype form: \{form}")
+}
+
+///|
+fn CoreTypeReader::skip_func_type(
+  self : CoreTypeReader,
+) -> Unit raise ComponentValidationError {
+  self.read_func_type_header()
   self.skip_func_type_body()
 }
 
@@ -1066,10 +1092,7 @@ fn CoreTypeReader::read_core_valtype(
 fn CoreTypeReader::read_core_functype(
   self : CoreTypeReader,
 ) -> @types.FuncType raise ComponentValidationError {
-  let form = self.read_u8()
-  if form != 0x60 {
-    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
-  }
+  self.read_func_type_header()
   let nparams = self.read_leb_u32()
   let params : Array[@types.ValueType] = []
   for _i in 0..<nparams {

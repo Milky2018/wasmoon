@@ -28,7 +28,6 @@ import {
   "Milky2018/wasmoon_jit/native_test_support",
   "moonbitlang/core/double",
   "moonbitlang/core/float",
-  "moonbitlang/x/fs",
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
 } for "test"

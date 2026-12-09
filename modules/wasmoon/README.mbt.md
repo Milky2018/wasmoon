@@ -195,6 +195,8 @@ wasmoon component path/to/command.component.wasm --run --no-jit
 wasmoon component --help
 
 # component-test
+wasmoon component-test path/to/component-tests.wast
+wasmoon-tools json-from-wast path/to/component-tests.wast -o path/to/component-tests.json
 wasmoon component-test path/to/component-tests.json
 wasmoon component-test path/to/component-tests.json --no-jit
 wasmoon component-test --help
@@ -270,20 +272,11 @@ their own compatible licenses. See `THIRD_PARTY_NOTICES.md`.
 
 ## Validation / CI-equivalent Checks
 
-Install the [wasm-tools 1.254.0 binary for your platform](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.254.0) on your PATH.
-
 ```bash
 moon check
 moon test
 ./install.sh
 moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec
-moonx scripts/check_component_snapshot.mbtx
-moonx scripts/run_component_wast.mbtx --suite stable-0.2
-moonx scripts/run_component_wast.mbtx --suite stable-0.2 --no-jit
-moonx scripts/run_component_wast.mbtx --suite async-0.3
-moonx scripts/run_component_wast.mbtx --suite async-0.3 --no-jit
-moonx scripts/run_component_wast.mbtx --suite future-gated
-moonx scripts/run_component_wast.mbtx --suite future-gated --no-jit
 ```
 
 The [WASI Preview 1 suite](https://github.com/Milky2018/wasmoon/blob/main/tests/wasi-p1/README.md)
@@ -295,14 +288,14 @@ moonx scripts/run_wasmtime_p1.mbtx --profile capabilities
 ```
 
 The pinned [Wasmtime misc_testsuite](https://github.com/Milky2018/wasmoon/blob/main/tests/upstream/wasmtime/misc/README.md)
-adds core Wasm and Component Model regression scripts:
+provides the Core Wasm regression scripts run by Wasmoon:
 
 ```bash
 moonx scripts/run_wasmtime_misc.mbtx --check
 moonx scripts/run_wasmtime_misc.mbtx
 ```
 
-Regular CI runs the full misc suite, including high-memory cases. Assertion-bearing
+Regular CI runs the Core misc suite, including high-memory cases. Assertion-bearing
 passes and successfully executed scripts without assertions are reported separately.
 The suite is pinned to Wasmtime 49.0.1.
 

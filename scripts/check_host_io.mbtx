@@ -92,8 +92,8 @@ async fn main {
     @fs.write_text(tmp + "/symlink.wat", guest)
     ignore(
       @process.run(
-        "wasm-tools",
-        ["parse", "symlink.wat", "-o", "symlink.wasm"],
+        @fs.realpath("./wasmoon-tools.exe"),
+        ["wat2wasm", "symlink.wat", "-o", "symlink.wasm"],
         cwd=tmp,
         accepted_exit_code=code => code == 0,
       ),
@@ -123,8 +123,7 @@ async fn main {
       @process.run(
         moon_exe,
         [
-          "test", "--target", "native", "--build-only", "-p",
-          "Milky2018/wasmoon_runtime/native/test_support/fs",
+          "test", "--target", "native", "--build-only", "-p", "Milky2018/wasmoon_runtime/native/test_support/fs",
         ],
         accepted_exit_code=code => code == 0,
       ),

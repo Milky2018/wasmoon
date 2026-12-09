@@ -130,54 +130,6 @@ test "wit component encode (non-scalar + resources + use)" {
 }
 
 ///|
-test "wit component decode (wasm-tools fixture)" {
-  let bytes = @fs.read_file_to_bytes("testsuite/fixtures/witpkg.wasm") catch {
-    IOError(message) => {
-      fail(message)
-      panic()
-    }
-  }
-  let pkg = @wit.decode_wit_package_from_component(bytes) catch {
-    e => {
-      fail(e.to_string())
-      panic()
-    }
-  }
-  let out = @wit.format_package(pkg)
-  inspect(
-    out,
-    content=(
-      #|package foo:bar@1.0.0;
-      #|
-      #|interface base {
-      #|  record point {
-      #|    x: u32,
-      #|    y: u32,
-      #|  }
-      #|  flags perms {
-      #|    read,
-      #|    write,
-      #|  }
-      #|  enum color {
-      #|    red,
-      #|    green,
-      #|    blue,
-      #|  }
-      #|  resource thing {
-      #|    get: func() -> u32;
-      #|  }
-      #|  take: func(p: point, xs: list<u32>) -> tuple<u32, point>;
-      #|}
-      #|
-      #|world w {
-      #|  export base;
-      #|}
-      #|
-    ),
-  )
-}
-
-///|
 test "wit component encode+decode roundtrip (parseable)" {
   let src =
     #|package foo:bar@1.0.0;

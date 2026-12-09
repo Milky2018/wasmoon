@@ -62,6 +62,7 @@ pub(all) suberror ComponentValidationError {
   AliasTargetMismatch(String)
   SectionParseError(Int32, String)
   UnsupportedSection(Int32, String)
+  MalformedSection(Int32, String)
   CoreModuleParseError(String)
   CoreModuleError(String)
 }

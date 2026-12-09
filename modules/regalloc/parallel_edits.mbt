@@ -17,71 +17,76 @@ fn move_source_is_pending(moves : Array[PlanMove], location : Location) -> Bool 
 }
 
 ///|
-fn safe_move_scratch(
-  environment : MachineEnv,
-  class : RegClass,
-  pending : Array[PlanMove],
-) -> PhysicalReg? {
-  for scratch in environment.scratch_regs {
-    if scratch.class != class {
-      continue
-    }
-    let location = reg_location(scratch)
-    let used = pending.any(transfer => {
-      move_aliases(transfer.from, location) ||
-      move_aliases(transfer.to, location)
-    })
-    if !used {
-      return Some(scratch)
-    }
-  }
-  None
-}
-
-///|
-fn emit_resolved_move(
-  result : Array[PlanMove],
-  transfer : PlanMove,
-  environment : MachineEnv,
-) -> Unit raise VerifyError {
-  if transfer.from.is_spill() && transfer.to.is_spill() {
-    guard safe_move_scratch(environment, transfer.value.class, [transfer])
-      is Some(reg) else {
-      raise ScratchRegisterUnavailable(
-        message="no scratch register for stack-to-stack transfer",
-      )
-    }
-    let temporary = reg_location(reg)
-    result.push({ ..transfer, to: temporary, })
-    result.push({ ..transfer, from: temporary, })
-  } else {
-    result.push(transfer)
-  }
-}
-
-///|
 fn resolve_plan_moves(
   moves : Array[PlanMove],
   environment : MachineEnv,
 ) -> Array[PlanMove] raise VerifyError {
   let pending : Array[PlanMove] = []
+  let deferred : Array[PlanMove] = []
+  let reserved : Array[Location] = []
   for transfer in moves {
-    if transfer.from != transfer.to && !pending.contains(transfer) {
-      pending.push(transfer)
+    if move_aliases(transfer.from, transfer.to) {
+      reserved.push(transfer.to)
+      continue
     }
+    // A final scratch operand can be loaded after the other moves if its
+    // source survives them. Keep that source live until the deferred load.
+    if transfer.to.register() is Some(reg) &&
+      environment.scratch_regs.contains(reg) &&
+      !moves.any(other => move_aliases(other.to, transfer.from)) {
+      if !deferred.contains(transfer) {
+        deferred.push(transfer)
+        reserved.push(transfer.from)
+      }
+    } else if !pending.contains(transfer) {
+      pending.push(transfer)
+      reserved.push(transfer.to)
+    }
+  }
+  fn safe_move_scratch(class : RegClass) -> PhysicalReg? {
+    for scratch in environment.scratch_regs {
+      let location = reg_location(scratch)
+      if scratch.class == class &&
+        !reserved.any(other => move_aliases(other, location)) &&
+        !move_source_is_pending(pending, location) {
+        return Some(scratch)
+      }
+    }
+    None
   }
   let result : Array[PlanMove] = []
   while !pending.is_empty() {
-    if pending.search_by(transfer => {
-        !move_source_is_pending(pending, transfer.to)
-      })
-      is Some(index) {
-      emit_resolved_move(result, pending.remove(index), environment)
+    let mut blocked_stack_copy = false
+    let ready = for index, transfer in pending {
+      if move_source_is_pending(pending, transfer.to) {
+        continue
+      }
+      if transfer.from.is_spill() && transfer.to.is_spill() {
+        guard safe_move_scratch(transfer.value.class) is Some(reg) else {
+          blocked_stack_copy = true
+          continue
+        }
+        let temporary = reg_location(reg)
+        result.push({ ..transfer, to: temporary, })
+        result.push({ ..transfer, from: temporary, })
+      } else {
+        result.push(transfer)
+      }
+      break Some(index)
+    } nobreak {
+      None
+    }
+    if ready is Some(index) {
+      pending.remove(index) |> ignore
       continue
     }
+    if blocked_stack_copy {
+      raise ScratchRegisterUnavailable(
+        message="no scratch register for stack-to-stack transfer",
+      )
+    }
     let cycle = pending[0]
-    guard safe_move_scratch(environment, cycle.value.class, pending)
-      is Some(scratch) else {
+    guard safe_move_scratch(cycle.value.class) is Some(scratch) else {
       raise ScratchRegisterUnavailable(
         message="no safe scratch register for parallel-transfer cycle",
       )
@@ -101,6 +106,7 @@ fn resolve_plan_moves(
       }
     }
   }
+  result.append(deferred)
   result
 }
 

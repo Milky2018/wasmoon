@@ -36,10 +36,7 @@ These examples require the `--dir` flag to grant filesystem access:
 
 ### Component Model Examples
 
-```bash
-# Run component-model example suite
-moonx scripts/run_component_wast.mbtx --dir examples/component-model --rec
-```
+See the [component WAST examples](component-model/README.md).
 
 ### Algorithm Benchmarks
 

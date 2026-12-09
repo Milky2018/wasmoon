@@ -97,19 +97,8 @@ The upstream W3C Community Contributor License notice is preserved in
 `wit/LICENSE.md`; see also the repository's third-party notices.
 
 ```sh
-moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --verify-wit --check
+moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --check
 moon test --target native modules/wasmoon/wasi_http
-moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon
 ```
 
-The real guests are encoded and validated by wasm-tools 1.254.0 from official
-WIT. The runner exercises both engines, observable middleware ordering, guest-visible
-request metadata, outgoing proxy requests, capability denial, large streaming
-bodies, duplicate trailers, concurrent requests, and 300 abandoned uploads per
-server configuration. Raw-socket cases verify incremental responses before
-upload EOF, case-insensitive Expect handling, absolute-form targets, valid and
-invalid chunk extensions, HEAD, OPTIONS, startup rejection of missing handler
-exports, occupied ports, and continued service after guest traps. Unit tests cover
-field/resource behavior, transmission receipts, cancellation, timeouts and TLS
-trust verification. CI runs native tests and the CLI suite on Linux, macOS,
-Windows Clang and Windows MSVC.
+The native tests cover field and resource handling, transmission receipts, cancellation, timeouts and TLS trust verification.

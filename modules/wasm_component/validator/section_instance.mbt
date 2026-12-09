@@ -58,7 +58,7 @@ fn validate_component_section_instance(
           match expected_imports {
             Some(map) =>
               match map.get(a.name) {
-                None => () // extra args are allowed (wasm-tools behavior)
+                None => () // extra args are allowed
                 Some(sort) =>
                   if sort != a.sortidx.sort {
                     raise ComponentImportTypeMismatch(a.name)
@@ -296,7 +296,7 @@ fn validate_component_section_instance(
         }
 
         // Track exported types so `(alias export $inst "t" (type $x))` can
-        // resolve resource identities (wasm-tools/resources.wast).
+        // resolve resource identities.
         if entry.export_type_sigs is Some(sig_map) {
           let out : Map[String, ExportedTypeInfo] = Map([])
           let sig_out : Map[String, TypeSig] = Map([])

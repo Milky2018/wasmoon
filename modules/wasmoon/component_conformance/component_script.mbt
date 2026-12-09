@@ -1,5 +1,5 @@
 ///|
-/// Run component-model WAST scripts encoded as JSON commands.
+/// Execute component WAST and JSON command scripts.
 
 ///|
 #derive(Debug)
@@ -42,6 +42,9 @@ priv struct JsonCommand {
   name : String?
   component : String?
   path : String?
+  wat : String?
+  binary : String?
+  quote : String?
   instantiate : Bool?
   instance : String?
   field : String?
@@ -54,6 +57,7 @@ priv struct JsonCommand {
 #derive(FromJson(fields(type_(rename="type"))))
 priv struct JsonValue {
   type_ : String
+  bits : String?
   value : String?
   items : Array[JsonValue]?
   label : String?
@@ -147,13 +151,15 @@ fn parse_int_string(s : String) -> (Bool, StringView, Int32) {
 ///|
 fn parse_signed_int(s : String) -> Int32 raise ComponentTestError {
   let (negative, digits, radix) = parse_int_string(s)
-  let n = @string.parse_int(digits, radix~) catch {
+  @string.parse_int(
+    if negative {
+      "-" + digits.to_owned()
+    } else {
+      digits.to_owned()
+    },
+    radix~,
+  ) catch {
     e => raise ParseError(e.to_string())
-  }
-  if negative {
-    -n
-  } else {
-    n
   }
 }
 
@@ -171,13 +177,15 @@ fn parse_unsigned_int(s : String) -> UInt32 raise ComponentTestError {
 ///|
 fn parse_signed_int64(s : String) -> Int64 raise ComponentTestError {
   let (negative, digits, radix) = parse_int_string(s)
-  let n = @string.parse_int64(digits, radix~) catch {
+  @string.parse_int64(
+    if negative {
+      "-" + digits.to_owned()
+    } else {
+      digits.to_owned()
+    },
+    radix~,
+  ) catch {
     e => raise ParseError(e.to_string())
-  }
-  if negative {
-    -n
-  } else {
-    n
   }
 }
 
@@ -368,6 +376,10 @@ fn parse_component_value(
           },
         ),
       )
+    "f32" if val.bits is Some(bits) =>
+      F32(Float::reinterpret_from_uint(parse_unsigned_int(bits)))
+    "f64" if val.bits is Some(bits) =>
+      F64(parse_unsigned_int64(bits).reinterpret_as_double())
     "f32" =>
       F32(
         Float::from_double(
@@ -703,14 +715,62 @@ fn parse_typed_results(
 }
 
 ///|
-fn load_component(
-  path : String,
-) -> @component_types.Component raise ComponentTestError {
-  let bytes = @fs.read_file_to_bytes(path) catch {
-    IOError(e) => raise ParseError(e)
+priv suberror ScriptSubjectError {
+  BadCommand(String)
+  MalformedSubject(String)
+  UnsupportedSubject(String)
+}
+
+///|
+impl Show for ScriptSubjectError with fn output(self, logger) {
+  match self {
+    BadCommand(s) | MalformedSubject(s) | UnsupportedSubject(s) =>
+      logger.write_string(s)
+  }
+}
+
+///|
+fn JsonCommand::read_subject(
+  cmd : JsonCommand,
+) -> @component_types.Component raise ScriptSubjectError {
+  let bytes = match (cmd.path, cmd.wat, cmd.binary, cmd.quote) {
+    (Some(path), None, None, None) =>
+      @fs.read_file_to_bytes(path) catch {
+        IOError(e) => raise BadCommand(e)
+      }
+    (None, None, Some(data), None) =>
+      @base64.decode(data) catch {
+        _ => raise BadCommand("invalid base64 component data")
+      }
+    (None, wat, None, quote) => {
+      let source = match (wat, quote) {
+        (Some(s), None) => s
+        (None, Some(q)) => {
+          let data = @base64.decode(q) catch {
+            _ => raise BadCommand("invalid base64 component data")
+          }
+          "(component " +
+          (@utf8.decode(data, ignore_bom=false) catch {
+            _ => raise MalformedSubject("invalid UTF-8 in quoted component")
+          }) +
+          ")"
+        }
+        _ => raise BadCommand("expected one component source")
+      }
+      @text.parse_component_wat(source) catch {
+        ParseError(s) => raise MalformedSubject(s)
+        Unsupported(s) => raise UnsupportedSubject(s)
+      }
+    }
+    _ => raise BadCommand("expected one component source")
   }
   @component_types.parse_component(bytes) catch {
-    e => raise ParseError(e.to_string())
+    e =>
+      if e.is_unsupported() {
+        raise UnsupportedSubject(e.to_string())
+      } else {
+        raise MalformedSubject(e.to_string())
+      }
   }
 }
 
@@ -856,7 +916,14 @@ fn run_component_script_impl(
       return 1
     }
   }
-  let json = @json.parse(contents) catch {
+  let is_wast = path.has_suffix(".wast")
+  let json = try {
+    if is_wast {
+      @text.component_wast_to_json(contents)
+    } else {
+      @json.parse(contents)
+    }
+  } catch {
     e => {
       if print_output {
         if error_format is Json {
@@ -864,7 +931,11 @@ fn run_component_script_impl(
             component_test_json(
               false,
               Some(CompTestScriptError),
-              "parse-json",
+              if is_wast {
+                "parse-wast"
+              } else {
+                "parse-json"
+              },
               e.to_string(),
               None,
             ),
@@ -901,6 +972,7 @@ fn run_component_script_impl(
   defer runtime.close()
   let components = runtime.definitions
   let instances = runtime.instances
+  let mut last_definition : @component_types.Component? = None
   let mut last_component : @component_types.Component? = None
   let mut last_component_name : String? = None
   let mut last_instance : @runtime_impl.ComponentInstance? = None
@@ -910,21 +982,7 @@ fn run_component_script_impl(
     runtime.release_unreferenced(last_instance)
     match cmd.type_ {
       "component_definition" => {
-        let name = match cmd.name {
-          Some(n) => n
-          None => {
-            result.add_failed("component_definition missing name")
-            continue
-          }
-        }
-        let path = match cmd.path {
-          Some(p) => p
-          None => {
-            result.add_failed("component_definition missing path")
-            continue
-          }
-        }
-        let component = load_component(path) catch {
+        let component = cmd.read_subject() catch {
           e => {
             result.add_failed("component_definition load failed: \{e}")
             continue
@@ -932,7 +990,10 @@ fn run_component_script_impl(
         }
         match component_import_evidence(component, component_implements~) {
           Ok(_) => {
-            components.set(name, component)
+            last_definition = Some(component)
+            if cmd.name is Some(name) {
+              components.set(name, component)
+            }
             result.add_passed()
           }
           Err(e) =>
@@ -940,14 +1001,7 @@ fn run_component_script_impl(
         }
       }
       "component" => {
-        let path = match cmd.path {
-          Some(p) => p
-          None => {
-            result.add_failed("component missing path")
-            continue
-          }
-        }
-        let component = load_component(path) catch {
+        let component = cmd.read_subject() catch {
           e => {
             result.add_failed("component load failed: \{e}")
             continue
@@ -957,6 +1011,7 @@ fn run_component_script_impl(
           Some(n) => components.set(n, component)
           None => ()
         }
+        last_definition = Some(component)
         last_component = Some(component)
         last_component_name = cmd.name
         let should_instantiate = match cmd.instantiate {
@@ -990,31 +1045,23 @@ fn run_component_script_impl(
         }
       }
       "component_instance" => {
-        let name = match cmd.name {
-          Some(n) => n
-          None => {
-            result.add_failed("component_instance missing name")
-            continue
-          }
+        let definition = match cmd.component {
+          Some(name) => components.get(name)
+          None => last_definition
         }
-        let comp_name = match cmd.component {
-          Some(n) => n
-          None => {
-            result.add_failed("component_instance missing component")
-            continue
-          }
-        }
-        match components.get(comp_name) {
+        match definition {
           Some(component) => {
             anon_count += 1
             // Script identifiers may be rebound. Keep the linker-facing
             // instantiation name unique so a later `(component instance $i …)`
             // creates fresh runtime state instead of resolving through the
             // previous `$i` binding.
-            let inst_name = "\{strip_identifier(name)}-\{anon_count}"
+            let inst_name = "\{cmd.name.map(strip_identifier).unwrap_or("component")}-\{anon_count}"
             match runtime.instantiate(inst_name, component) {
               Ok(instance) => {
-                instances.set(name, instance)
+                if cmd.name is Some(name) {
+                  instances.set(name, instance)
+                }
                 last_instance = Some(instance)
                 result.add_passed()
               }
@@ -1024,22 +1071,79 @@ fn run_component_script_impl(
                 )
             }
           }
-          None => result.add_failed("unknown component \{comp_name}")
+          None =>
+            result.add_failed(
+              "unknown component definition: " +
+              cmd.component.unwrap_or("(last)"),
+            )
         }
       }
-      "assert_unlinkable" => {
-        let path = match cmd.path {
-          Some(p) => p
-          None => {
-            result.add_failed("assert_unlinkable missing path")
+      "register" => {
+        let instance = match cmd.instance {
+          Some(id) => instances.get(id)
+          None => last_instance
+        }
+        if cmd.name is Some(name) && instance is Some(instance) {
+          instances.set(name, instance)
+          result.add_passed()
+        } else {
+          result.add_failed("register requires an instance and a name")
+        }
+      }
+      "assert_invalid" | "assert_malformed" => {
+        let subject = cmd.read_subject() catch {
+          MalformedSubject(_) if cmd.type_ == "assert_malformed" => {
+            result.add_passed()
+            continue
+          }
+          e => {
+            result.add_failed("\{cmd.type_}: \{e}")
             continue
           }
         }
-        let component = load_component(path) catch {
+        try
+          @component_model.validate_component_with_config(
+            subject,
+            ComponentValidationConfig(true, component_implements~),
+          )
+        catch {
+          UnsupportedCoreSort(_)
+          | UnsupportedComponentImport
+          | UnsupportedComponentExport
+          | UnsupportedSection(_, _) as e =>
+            result.add_failed("\{cmd.type_}: \{e}")
+          // Core type payloads are decoded during component validation. An
+          // assert_invalid may name the decoder diagnostic for such a payload.
+          MalformedSection(_, message) if cmd.type_ == "assert_invalid" &&
+            cmd.text is Some(expected) &&
+            !expected.is_empty() &&
+            message.contains(expected) => result.add_passed()
+          CoreModuleParseError(_) | MalformedSection(_, _) as e =>
+            if cmd.type_ == "assert_malformed" {
+              result.add_passed()
+            } else {
+              result.add_failed("\{cmd.type_}: \{e}")
+            }
+          e =>
+            if cmd.type_ == "assert_invalid" {
+              result.add_passed()
+            } else {
+              result.add_failed("\{cmd.type_}: \{e}")
+            }
+        } noraise {
+          _ => result.add_failed("\{cmd.type_} accepted the component")
+        }
+      }
+      "assert_uninstantiable" | "assert_unlinkable" => {
+        let component = cmd.read_subject() catch {
           e => {
             result.add_failed("assert_unlinkable load failed: \{e}")
             continue
           }
+        }
+        if component_import_evidence(component, component_implements~) is Err(e) {
+          result.add_failed("\{cmd.type_} requires a valid component: \{e}")
+          continue
         }
         anon_count += 1
         let name = "assert-unlinkable-\{anon_count}"

@@ -77,11 +77,25 @@ fn skip_limits(reader : Reader) -> Unit raise ComponentRuntimeError {
 }
 
 ///|
+fn Reader::read_func_type_form(
+  self : Reader,
+) -> Int32 raise ComponentRuntimeError {
+  let form = self.read_u8()
+  if form is (0x50 | 0x4f) {
+    guard self.read_leb_u32() == 0 else {
+      raise ComponentParseError("unsupported core supertype")
+    }
+    self.read_u8()
+  } else {
+    form
+  }
+}
+
+///|
 fn skip_core_functype_inline(
   reader : Reader,
 ) -> Unit raise ComponentRuntimeError {
-  let form = reader.read_u8()
-  if form != 0x60 {
+  if reader.read_func_type_form() != 0x60 {
     raise ComponentParseError("invalid core type section")
   }
   skip_core_functype_body(reader)

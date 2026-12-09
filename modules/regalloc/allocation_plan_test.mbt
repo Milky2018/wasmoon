@@ -1142,6 +1142,12 @@ test "backtracking borrows an allocatable register when spill temporaries are ex
       #|      position: Before(0),
       #|    },
       #|    {
+      #|      value: { id: 3, class: Int },
+      #|      from: Spill(2),
+      #|      to: Reg(p0:int),
+      #|      position: Before(0),
+      #|    },
+      #|    {
       #|      value: { id: 1, class: Int },
       #|      from: Spill(0),
       #|      to: Reg(p1:int),
@@ -1151,12 +1157,6 @@ test "backtracking borrows an allocatable register when spill temporaries are ex
       #|      value: { id: 2, class: Int },
       #|      from: Spill(1),
       #|      to: Reg(p2:int),
-      #|      position: Before(0),
-      #|    },
-      #|    {
-      #|      value: { id: 3, class: Int },
-      #|      from: Spill(2),
-      #|      to: Reg(p0:int),
       #|      position: Before(0),
       #|    },
       #|    {

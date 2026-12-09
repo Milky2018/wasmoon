@@ -49,7 +49,6 @@ int wmain(int argc, wchar_t **argv) {
         L"test",
         L"--target",
         L"native",
-        L"--no-parallelize",
         L"-p",
         L"Milky2018/wasmoon_runtime/native/test_support/fs",
         NULL};

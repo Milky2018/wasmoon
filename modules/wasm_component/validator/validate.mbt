@@ -209,7 +209,7 @@ fn validate_component_inner(
   let mut next_resource_id = 0
   let type_sizes : Array[Int32] = []
   let type_depths : Array[Int32] = []
-  // Approximate export-signature size (used for wasm-tools' very-nested.wast).
+  // Approximate export-signature size.
   let components : Array[ComponentIndexEntry] = []
   let mut export_size = 1
   // Type indices that have names in the current interface namespace (type imports/exports).
@@ -260,7 +260,7 @@ fn validate_component_inner(
         let core_mod = @parser.parse_module(s.payload) catch {
           e => raise CoreModuleParseError("parse core module: \{e}")
         }
-        // wasm-tools expects duplicate import names in core modules to be invalid.
+        // Reject duplicate import names in core modules.
         let seen_imports : Map[String, Int32] = Map([])
         for imp in core_mod.imports {
           let key = "\{imp.mod_name}:\{imp.name}"
@@ -429,7 +429,7 @@ fn validate_component_inner(
         )
         components.push(nested_info)
         // Nested component definitions contribute to the overall effective
-        // size of the component graph (wasm-tools/very-nested.wast).
+        // size of the component graph.
         export_size = add_type_size(export_size, nested_info.size)
         counts.component += 1
       }

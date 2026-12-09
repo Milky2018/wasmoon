@@ -54,6 +54,19 @@ fn integer_literal(
 }
 
 ///|
+/// Read an integer literal as a bit pattern at the requested WebAssembly width.
+pub fn parse_integer_bits(
+  s : String,
+  width~ : Int32,
+  signed~ : Bool,
+) -> Int64 raise WatError {
+  guard width is (8 | 16 | 32 | 64) else {
+    raise InvalidNumber(s, default_loc())
+  }
+  integer_literal(s, width, signed)
+}
+
+///|
 fn parse_int(s : String) -> Int32 raise WatError {
   integer_literal(s, 32, true).to_int()
 }
@@ -99,7 +112,7 @@ fn nan_payload(s : String, width : Int32) -> Int64 raise WatError {
 }
 
 ///|
-fn parse_float32(s : String) -> Float raise WatError {
+pub fn parse_float32(s : String) -> Float raise WatError {
   if s == "inf" || s == "+inf" {
     return (1.0 : Float) / (0.0 : Float) // positive infinity
   }
@@ -965,7 +978,7 @@ fn parse_hex_float_bits(
 }
 
 ///|
-fn parse_float64(s : String) -> Double raise WatError {
+pub fn parse_float64(s : String) -> Double raise WatError {
   if s == "inf" || s == "+inf" {
     return 1.0 / 0.0 // positive infinity
   }

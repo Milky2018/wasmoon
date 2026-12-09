@@ -57,18 +57,21 @@ test "component conformance parses typed named composite values" {
     ),
   ]
   let value : JsonValue = {
+    bits: None,
     type_: "record",
     value: None,
     label: None,
     labels: None,
     items: Some([
       {
+        bits: None,
         type_: "variant",
         value: Some("text"),
         label: Some("payload"),
         labels: None,
         items: Some([
           {
+            bits: None,
             type_: "str",
             value: Some("ok"),
             label: None,
@@ -78,6 +81,7 @@ test "component conformance parses typed named composite values" {
         ]),
       },
       {
+        bits: None,
         type_: "flags",
         value: None,
         label: Some("features"),
@@ -85,6 +89,7 @@ test "component conformance parses typed named composite values" {
         items: None,
       },
       {
+        bits: None,
         type_: "enum",
         value: Some("green"),
         label: Some("color"),

@@ -154,9 +154,14 @@ async fn main {
       "invalid value for --stage", "Usage: wasmoon",
     ]),
   )
+  let tools = if @async.platform is Windows {
+    "./wasmoon-tools.exe"
+  } else {
+    "./wasmoon-tools"
+  }
   let wasm = tmp + "/references.wasm"
   ignore(
-    @process.run("wasm-tools", ["parse", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
+    @process.run(tools, ["wat2wasm", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
       code == 0
     }),
   )
@@ -181,7 +186,7 @@ async fn main {
     let wasm = tmp + "/exit.wasm"
     @fs.write_text(file, src)
     ignore(
-      @process.run("wasm-tools", ["parse", file, "-o", wasm], accepted_exit_code=code => {
+      @process.run(tools, ["wat2wasm", file, "-o", wasm], accepted_exit_code=code => {
         code == 0
       }),
     )

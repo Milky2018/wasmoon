@@ -66,7 +66,7 @@ fn component_validation_error_code(
     | UnsupportedComponentImport
     | UnsupportedComponentExport
     | UnsupportedSection(_, _) => CompUnsupported
-    CoreModuleParseError(_) => CompParseError
+    CoreModuleParseError(_) | MalformedSection(_, _) => CompParseError
     _ => CompValidateError
   }
 }
