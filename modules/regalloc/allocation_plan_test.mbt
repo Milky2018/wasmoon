@@ -1415,3 +1415,33 @@ test "spill homes protect edge arguments through a late terminator definition" {
   )
   assert_true(plan.value_location(0) != plan.value_location(1))
 }
+
+///|
+test "a loop invariant materializes its spill home on the exit edge" {
+  let v = value(0)
+  let r = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 1,
+    blocks: [[0], [1], [2, 3]],
+    instructions: [
+      [@regalloc.Operand::def(v)],
+      [@regalloc.Operand::use_reg(v)],
+      [],
+      [@regalloc.Operand::use_reg(v)],
+    ],
+    clobbers: [[], [], [r], []],
+    successors: [[1], [1, 2], []],
+    entry_values: [],
+    parameters: [[], [], []],
+    edge_arguments: [[[]], [[], []], []],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r], [int_reg(1)]),
+    config=RegallocConfig(verify=true),
+  )
+  debug_inspect(
+    plan.edits().map(edit => edit.position),
+    content="[Before(3), Edge(source_block=1, successor_index=1)]",
+  )
+}

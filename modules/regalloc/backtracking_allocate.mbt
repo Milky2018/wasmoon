@@ -832,6 +832,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
   block_order~ : Array[Int32] = [],
+  loop_depths~ : Array[Int32] = [],
   session~ : AllocationSession = AllocationSession(),
 ) -> Unit raise VerifyError {
   if try_assign_home_operands(plan, function, segments) {
@@ -1274,8 +1275,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       }
     }
   }
-  remove_resident_reloads(
-    plan, function, environment, register_indexes, successors, has_predecessor,
+  place_split_transfers(
+    plan, function, environment, register_indexes, successors, has_predecessor, loop_depths,
   )
 }
 
@@ -1327,6 +1328,7 @@ fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
     segments_by_value,
     session~,
     block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
   )
   config.enter_phase(Some(EdgeTransfers))
   assign_edge_transfers(plan, function)

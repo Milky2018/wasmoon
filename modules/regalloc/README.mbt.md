@@ -9,7 +9,7 @@ The plan contains:
 - a stable home for every value;
 - a location for every instruction operand;
 - before/after edits for reloads, spills, fixed registers, and tied operands;
-- edge edits for block arguments;
+- edge edits for block arguments and live-through split values;
 - reusable spill-slot layouts.
 
 Allocation tables stay private. Consumers use checked location queries, spill-slot
@@ -27,10 +27,12 @@ stack maps never point at an ephemeral call-transfer location.
 
 ## Allocation
 
-The allocator builds allocation bundles from compatible SSA edge affinities,
-allocates each bundle atomically, splits
-bundles when pressure requires it, evicts cheaper residents, and reuses
-compatible non-overlapping spill slots. Fixed-register, soft-register, and
+The allocator orders reachable blocks in reverse postorder and weights uses by
+natural-loop depth. It builds bundles from compatible block arguments and tied
+operands, splits them under pressure, and reuses spill slots across disjoint
+lifetimes. At CFG joins it tracks which values reach each edge in registers.
+A split value can move directly between registers on an edge, and its spill
+store can move to a cold exit when only that block needs the stack copy. Fixed-register, soft-register, and
 cross-fragment hints all feed this implementation. There is no alternate
 allocation strategy; compile-time work belongs in the same verified allocator
 rather than a lower-quality fallback.

@@ -265,9 +265,8 @@ fn[S] add_use_transfer(
 }
 
 ///|
-/// Values keep one home for their complete live range, so live-through CFG
-/// edges need no transfer. Only SSA block arguments can change value identity
-/// and therefore location at an edge.
+/// Add parallel copies for SSA block arguments to the live-through transfers
+/// already placed during operand assignment.
 fn[F : FunctionView, S : AllocationSink] assign_edge_transfers(
   plan : AllocationWork[S],
   function : F,
