@@ -283,7 +283,7 @@ test "spill bundle is normalized before conflict probes" {
   occupied.insert(0, 0)
   let probe_conflicts : Array[Int32] = []
   let probe = BundleRegisterProbe(probe_conflicts)
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   probe_bundle_register(
     1,
     0,
@@ -339,7 +339,7 @@ test "long spillset can isolate three separate conflicts" {
     [0],
   )
   let split_points = [5, 15, 25]
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   let mut current_bundle = 0
   for index, instruction in split_points {
     inspect(
@@ -635,7 +635,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
   occupied.insert(0, 1)
   let probe_conflicts : Array[Int32] = []
   let probe = BundleRegisterProbe(probe_conflicts)
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   probe_bundle_register(
     2,
     0,
@@ -1070,6 +1070,7 @@ test "clobber index follows custom block order and fixed operands" {
     environment,
     [2, 0, 1],
     PhysicalRegisterIndex::for_session(session, environment.allocatable_regs),
+    index=session.clobber_index,
   )
   debug_inspect(
     (

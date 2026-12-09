@@ -76,12 +76,12 @@ this path before target emission.
 ## Production integration
 
 Wasmoon's AArch64 and x64 JIT pipelines lower MilkIR directly to target-owned
-VCode and expose that VCode directly through `FunctionView`. The adapter
-materializes the returned plan into Target VCode's separate `Allocation` side
-tables. The aggregate target pipeline verifies
-selected VCode before allocation and independently verifies the materialized
-VCode allocation afterward, without repeating the generic plan verifier's
-whole-function analysis.
+VCode and expose that VCode directly through `FunctionView`. The aggregate target
+pipeline verifies selected VCode before allocation. The adapter writes assignments
+directly into VCode's `Allocation` side tables.
+With `verify=true`, regalloc first checks whole-function value flow through
+the allocation sink. Once the side tables are finalized, VCode independently
+checks liveness, register interference, and value flow across the CFG.
 
 The production integration is complete. CI validates allocation correctness on
 both native targets; retired allocators and backends are not rebuilt as

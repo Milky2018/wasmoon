@@ -37,12 +37,11 @@ pub fn verification_block_order(
     }
   }
   postorder.rev_in_place()
-  if !include_unreachable {
-    return postorder
-  }
-  for block in 0..<visited.length() {
-    if !visited[block] {
-      postorder.push(block)
+  if include_unreachable {
+    for block in 0..<visited.length() {
+      if !visited[block] {
+        postorder.push(block)
+      }
     }
   }
   postorder

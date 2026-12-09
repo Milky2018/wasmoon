@@ -31,12 +31,11 @@ type AllocationSession
 pub fn AllocationSession::AllocationSession() -> Self
 pub fn[Inst] AllocationSession::allocate_selected_vcode(Self, @vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool, reads_value_homes? : (Inst) -> Bool) -> @vcode.Allocation raise VCodeAllocationError
 
-pub struct VCodeAllocationEnvironment {
-  allocatable_regs : Array[@allocation_types.PhysicalReg]
-  spill_scratch_regs : Array[@allocation_types.PhysicalReg]
-  fixed_operand_regs : Array[@allocation_types.PhysicalReg]
-}
+type VCodeAllocationEnvironment
 pub fn VCodeAllocationEnvironment::VCodeAllocationEnvironment(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
+pub fn VCodeAllocationEnvironment::allocatable_regs(Self) -> Array[@allocation_types.PhysicalReg]
+pub fn VCodeAllocationEnvironment::fixed_operand_regs(Self) -> Array[@allocation_types.PhysicalReg]
+pub fn VCodeAllocationEnvironment::spill_scratch_regs(Self) -> Array[@allocation_types.PhysicalReg]
 pub fn VCodeAllocationEnvironment::with_fixed_operand_regs(Self, Array[@allocation_types.PhysicalReg]) -> Self
 
 // Type aliases

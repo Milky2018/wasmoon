@@ -11,16 +11,12 @@ struct UnionFind {
 ///|
 /// Create a new UnionFind with n elements (0..n-1)
 pub fn UnionFind::UnionFind(n : Int32) -> UnionFind {
-  let parent : Array[Int32] = []
-  for i in 0..<n {
-    parent.push(i) // Each element is its own parent initially
-  }
-  { parent, }
+  { parent: Array::makei(n, i => i), }
 }
 
 ///|
 /// Find the root of the set containing x
-/// Uses path compression for amortized O(α(n)) time
+/// Directional linking with path compression takes O(log n) amortized time per operation.
 pub fn UnionFind::find(self : UnionFind, x : Int32) -> Int32 {
   let mut root = x
   while self.parent[root] != root {

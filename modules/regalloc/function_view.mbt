@@ -43,7 +43,7 @@ impl FunctionView with fn instruction_reads_value_homes(_self, _instruction) {
 /// restrict that subset when their emitter reserves scratch registers for local
 /// expansion. Fixed-operand registers are reserved from both scratch roles and become
 /// legal only when an instruction explicitly names one with `FixedReg`.
-pub struct MachineEnv {
+struct MachineEnv {
   allocatable_regs : Array[PhysicalReg]
   scratch_regs : Array[PhysicalReg]
   operand_scratch_regs : Array[PhysicalReg]

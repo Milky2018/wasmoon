@@ -1,4 +1,20 @@
 ///|
+test "allocation environment owns its register lists" {
+  let regs : Array[@vcode.PhysicalReg] = [PhysicalReg(0, Int)]
+  let environment = @vcode_regalloc.VCodeAllocationEnvironment(regs, regs).with_fixed_operand_regs(
+    regs,
+  )
+  regs.clear()
+  environment.allocatable_regs().clear()
+  environment.spill_scratch_regs().clear()
+  environment.fixed_operand_regs().clear()
+  let expected : Array[@vcode.PhysicalReg] = [PhysicalReg(0, Int)]
+  assert_eq(environment.allocatable_regs(), expected)
+  assert_eq(environment.spill_scratch_regs(), expected)
+  assert_eq(environment.fixed_operand_regs(), expected)
+}
+
+///|
 test "generic adapter allocates Target VCode without reading target instructions" {
   let builder : @vcode.Builder[Unit] = Builder("adapter", [I64])
   let entry = builder.entry_block()

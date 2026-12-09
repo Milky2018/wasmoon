@@ -122,7 +122,7 @@ jobs:
 
       - name: run native tests
         run: |
-          VCODE_REGALLOC_VALIDATION=1 \
+          VCODE_REGALLOC_VALIDATION=1 WASMOON_TEST_REQUIRE_SYMLINKS=1 \
             moon test --target native
 
       - name: test native and async event loop integration
@@ -332,6 +332,7 @@ jobs:
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         env:
           VCODE_REGALLOC_VALIDATION: "1"
+          WASMOON_TEST_REQUIRE_SYMLINKS: "1"
         timeout-minutes: 30
         run: |
           moon test --target native --jobs 2 --strip

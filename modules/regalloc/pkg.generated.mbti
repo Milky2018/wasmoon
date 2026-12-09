@@ -55,14 +55,14 @@ pub fn[F : FunctionView, S : AllocationSink] AllocationSession::allocate_into(Se
 
 #derive(Eq, @debug.Debug)
 pub struct BundleAllocationStatistics {
-  mut queue_pops : Int32
-  mut register_probes : Int32
-  mut occupied_segments_scanned : Int32
-  mut conflicts : Int32
-  mut evictions : Int32
-  mut bundle_splits : Int32
-  mut second_chance_attempts : Int32
-  mut max_queue_length : Int32
+  queue_pops : Int32
+  register_probes : Int32
+  occupied_segments_scanned : Int32
+  conflicts : Int32
+  evictions : Int32
+  bundle_splits : Int32
+  second_chance_attempts : Int32
+  max_queue_length : Int32
 }
 pub fn BundleAllocationStatistics::equal(Self, Self) -> Bool
 pub fn BundleAllocationStatistics::not_equal(Self, Self) -> Bool
@@ -80,12 +80,7 @@ pub fn EditPosition::hash_combine(Self, Hasher) -> Unit
 pub fn EditPosition::not_equal(Self, Self) -> Bool
 pub fn EditPosition::to_repr(Self) -> @debug.Repr
 
-pub struct MachineEnv {
-  allocatable_regs : Array[@allocation_types.PhysicalReg]
-  scratch_regs : Array[@allocation_types.PhysicalReg]
-  operand_scratch_regs : Array[@allocation_types.PhysicalReg]
-  fixed_operand_regs : Array[@allocation_types.PhysicalReg]
-}
+type MachineEnv
 pub fn MachineEnv::MachineEnv(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
 pub fn MachineEnv::allocatable_regs(Self) -> Array[@allocation_types.PhysicalReg]
 pub fn MachineEnv::fixed_operand_regs(Self) -> Array[@allocation_types.PhysicalReg]
