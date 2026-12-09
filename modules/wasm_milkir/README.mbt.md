@@ -7,15 +7,6 @@ builder helpers used with MilkIR. Frontends encode Wasm operations through
 typed `WasmOpcode` constructors, then a lowering adapter checks and decodes
 those extensions before machine lowering.
 
-`SafepointPoll` is an embedding operation, not a guest Wasm instruction. Its four
-signed byte offsets describe execution, controls, callback and countdown fields
-relative to the implicit execution environment. It stays effectful through
-semantic optimization and bounded leaf inlining; native lowering then expands
-the null checks, callback path and countdown. Inlining copies each poll rather
-than removing or combining it. Embeddings without the countdown layout retain
-their ordinary runtime call. Neither form permits a physical GC borrow to cross
-the safepoint.
-
 Typed Wasm builders only emit IR data; they do not attach validator closures to the MilkIR function. Generic MilkIR finalization checks the extension envelope and its explicit signature, while `verify_function` applies context-free schema contracts. Operations whose contracts depend on module or linker metadata must use an explicit `WasmValidationContext` and `verify_function_with_context`. Wasm lowering requires the same context and validates it immediately before instruction selection.
 
 Typed constructors, serialized opcode names, and immediate layouts are defined once in `wasm_opcodes.schema`. During development, `dev_build` runs the deterministic `tools/generate_wasm_opcodes.mbtx` generator to refresh the committed `dialect_generated.mbt` source. Published packages include that generated MoonBit source, so downstream builds neither load the schema at runtime nor execute development build rules.
@@ -53,6 +44,29 @@ The `frontend` package translates decoded `wasm_core` modules into MilkIR. Its
 runtime-layout descriptions; product-specific defaults belong to the runtime
 adapter that invokes the frontend. This keeps generated symbols and VM-context
 layouts configurable without making the reusable translator depend on Wasmoon.
+
+## Ownership of cancellation polls
+
+`SafepointPoll` is a compiler-inserted operation. It belongs in the Wasm
+dialect because the frontend, Wasm optimizer and native adapter share it.
+When an embedding enables cancellation, the frontend inserts a poll at
+function entry and at each reachable loop header. Keeping it as one effectful
+instruction lets the leaf inliner copy the callee's poll at the call site,
+even when the caller discards the result.
+Expanding the countdown branches in the frontend would prevent the scalar
+inliner from recognizing a single-block leaf. A poll can call back into the
+runtime and trigger collection, so a physical GC address must be obtained
+again before use after the poll.
+
+The poll has no operands, results or immediates. At lowering time, the
+[native adapter](native/safepoint.mbt) reads the embedding's countdown layout.
+[Wasmoon](../wasmoon_jit/native_wasm_lower.mbt) supplies the VM-context offset
+of a pointer to the active budget. Embeddings that use a chain of pointers
+supply four signed byte offsets. They locate the execution pointer relative to
+the VM context, the controls pointer within the execution state, and the
+callback and budget fields within the controls. An embedding that omits both
+layouts gets a direct call to its `CancelPoll` helper. All three paths consume
+the same MilkIR, including polls copied by inlining.
 
 ## Example: map Wasm reference types to MilkIR
 

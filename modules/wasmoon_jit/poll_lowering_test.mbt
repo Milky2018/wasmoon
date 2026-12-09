@@ -2,7 +2,7 @@
 test "native poll checks branch directly without boolean temporaries" {
   let b = @milkir.FunctionBuilder("direct_poll_checks")
   b.add_param(Ptr) |> ignore
-  b.emit_void_ext_inst(@wasm_milkir.encode(SafepointPoll(-8, 0, 16, 24)), [])
+  b.emit_void_ext_inst(@wasm_milkir.encode(SafepointPoll), [])
   b.return_([])
   for target in [@wasmoon_jit.NativeTarget::AArch64, X64] {
     let diagnostics = @wasmoon_jit.compile_wasm_body_diagnostics_for_target(

@@ -56,7 +56,7 @@ fn loop_has_read_only_context(
         (
           decode_projection(op) is Some(_) ||
           decode_cached_poll(op) is Some(_) ||
-          @wasm_milkir.decode(op) is Some(SafepointPoll(_, _, _, _))
+          @wasm_milkir.decode(op) is Some(SafepointPoll)
         ) {
         true
       } else {

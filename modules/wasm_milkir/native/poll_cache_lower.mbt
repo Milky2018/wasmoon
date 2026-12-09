@@ -11,18 +11,8 @@ fn require_poll_pointer(
 }
 
 ///|
-fn cached_poll_controls(
-  context : @adapter.InstructionContext,
-  execution : @lowering.Value,
-  layout : PollCacheLayout,
-) -> @lowering.Value {
-  heap_load(context, execution, layout.controls, Ptr64)
-}
-
-///|
 fn publish_cached_budget(
   context : @adapter.InstructionContext,
-  layout : PollCacheLayout,
   budget : @lowering.Value,
   environment : Environment,
 ) -> Unit {
@@ -34,9 +24,10 @@ fn publish_cached_budget(
     let address = load_poll_budget_address(context, vmctx, offset)
     heap_store(context, address, 0, budget, I32)
   } else {
-    let execution = heap_load(context, vmctx, layout.execution, Ptr64)
-    let controls = cached_poll_controls(context, execution, layout)
-    heap_store(context, controls, layout.budget, budget, I32)
+    let layout = environment.safepoint_poll_layout.unwrap()
+    let execution = heap_load(context, vmctx, layout.execution_offset, Ptr64)
+    let controls = heap_load(context, execution, layout.controls_offset, Ptr64)
+    heap_store(context, controls, layout.budget_offset, budget, I32)
   }
 }
 
@@ -47,7 +38,7 @@ fn lower_cached_poll(
   environment : Environment,
 ) -> Unit {
   match poll {
-    Publish(layout) => {
+    Publish => {
       let cached = context.operands()[0]
       let write = context.create_block([])
       let done = context.create_block([])
@@ -61,12 +52,12 @@ fn lower_cached_poll(
         [],
       )
       context.switch_to_block(write)
-      publish_cached_budget(context, layout, cached, environment)
+      publish_cached_budget(context, cached, environment)
       context.jump(done, [])
       context.switch_to_block(done)
       context.finish_void()
     }
-    Step(layout, fresh) => {
+    Step(fresh) => {
       let charge = context.create_block([I32])
       let slow = context.create_block([])
       let disabled = context.create_block([])
@@ -98,7 +89,7 @@ fn lower_cached_poll(
         context.switch_to_block(publish)
         // Let the original runtime poll charge the last unit. It may yield or
         // cancel, so no value from this cache survives its call.
-        publish_cached_budget(context, layout, cached, environment)
+        publish_cached_budget(context, cached, environment)
         context.jump(slow, [])
         context.switch_to_block(acquire)
       }
@@ -108,11 +99,22 @@ fn lower_cached_poll(
         require_poll_pointer(context, address, slow)
         heap_load(context, address, 0, I32)
       } else {
-        let execution = heap_load(context, vmctx, layout.execution, Ptr64)
+        let layout = environment.safepoint_poll_layout.unwrap()
+        let execution = heap_load(
+          context,
+          vmctx,
+          layout.execution_offset,
+          Ptr64,
+        )
         require_poll_pointer(context, execution, slow)
-        let controls = cached_poll_controls(context, execution, layout)
+        let controls = heap_load(
+          context,
+          execution,
+          layout.controls_offset,
+          Ptr64,
+        )
         require_poll_pointer(context, controls, slow)
-        let callback = heap_load(context, controls, layout.callback, I64)
+        let callback = heap_load(context, controls, layout.callback_offset, I64)
         let ready = context.create_block([])
         context.branch_int_compare_immediate(
           Equal,
@@ -124,7 +126,7 @@ fn lower_cached_poll(
           [],
         )
         context.switch_to_block(ready)
-        heap_load(context, controls, layout.budget, I32)
+        heap_load(context, controls, layout.budget_offset, I32)
       }
       let boundary = context.create_block([])
       context.branch_int_compare_immediate(

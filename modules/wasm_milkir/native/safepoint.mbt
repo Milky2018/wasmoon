@@ -1,17 +1,28 @@
 ///|
+/// Optional embedding protocol for an allocation-free safepoint countdown.
+/// A non-null callback always takes the runtime slow path.
+pub(all) struct SafepointPollLayout {
+  execution_offset : Int32
+  controls_offset : Int32
+  callback_offset : Int32
+  budget_offset : Int32
+}
+
+///|
 /// Expand only after semantic optimization and leaf inlining. A poll is an
 /// effectful boundary even when its countdown avoids the runtime call. The
 /// slow call uses the ordinary precise-root and conservative reentry contract.
 fn lower_safepoint_poll(
   context : @adapter.InstructionContext,
   environment : Environment,
-  execution_offset : Int32,
-  controls_offset : Int32,
-  callback_offset : Int32,
-  budget_offset : Int32,
 ) -> Unit {
   if environment.poll_budget_offset is Some(offset) {
     lower_bound_poll(context, environment, offset)
+    return
+  }
+  guard environment.safepoint_poll_layout is Some(layout) else {
+    emit_slow_poll(context, environment, context.environment()[0])
+    context.finish_void()
     return
   }
   let slow = context.create_block([])
@@ -22,7 +33,7 @@ fn lower_safepoint_poll(
   let has_controls = context.create_block([])
   let enabled = context.create_block([])
   let vmctx = context.environment()[0]
-  let execution = heap_load(context, vmctx, execution_offset, Ptr64)
+  let execution = heap_load(context, vmctx, layout.execution_offset, Ptr64)
   let execution_bits = context.emit(Convert(Bitcast(Ptr64, I64)), [execution], [
       I64,
     ])[0]
@@ -36,7 +47,7 @@ fn lower_safepoint_poll(
     [],
   )
   context.switch_to_block(has_execution)
-  let controls = heap_load(context, execution, controls_offset, Ptr64)
+  let controls = heap_load(context, execution, layout.controls_offset, Ptr64)
   let controls_bits = context.emit(Convert(Bitcast(Ptr64, I64)), [controls], [
       I64,
     ])[0]
@@ -50,7 +61,8 @@ fn lower_safepoint_poll(
     [],
   )
   context.switch_to_block(has_controls)
-  let callback = heap_load(context, controls, callback_offset, I64)
+  let callback = heap_load(context, controls, layout.callback_offset, I64)
+  let budget_offset = layout.budget_offset
   let budget = heap_load(context, controls, budget_offset, I32)
   context.branch_int_compare_immediate(
     NotEqual,

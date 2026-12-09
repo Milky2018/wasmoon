@@ -8,7 +8,7 @@ test "cached native polls cross a scalar latch and restore the source CFG" {
   let latch = b.create_block()
   let exit = b.create_block()
   b.jump(header, [])
-  let poll = @wasm_milkir.encode(SafepointPoll(-224, 64, 0, 16))
+  let poll = @wasm_milkir.encode(SafepointPoll)
   b.switch_to_block(header)
   b.emit_void_ext_inst(poll, [])
   b.branch(input, body, [], exit, [])
@@ -26,8 +26,8 @@ test "cached native polls cross a scalar latch and restore the source CFG" {
     guard prepare_poll_cache(function) is Some(edit) else {
       fail("the two polls are separated only by a scalar latch")
     }
-    assert_true(edit.operations.values().any(op => op is Step(_, true)))
-    assert_true(edit.operations.values().any(op => op is Step(_, false)))
+    assert_true(edit.operations.values().any(op => op is Step(true)))
+    assert_true(edit.operations.values().any(op => op is Step(false)))
     function.verify()
     (edit.restore)()
     function.verify()

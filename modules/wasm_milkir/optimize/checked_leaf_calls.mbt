@@ -47,7 +47,7 @@ fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
           return -1
         Scalar(_) => 1
         Ext(_, _) if @wasm_milkir.decode_opcode(inst.opcode)
-          is Some(SafepointPoll(_, _, _, _)) => 8
+          is Some(SafepointPoll) => 8
         _ => return -1
       }
     }

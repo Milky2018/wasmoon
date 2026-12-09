@@ -769,7 +769,7 @@ fn Translator::translate(
   self : Translator,
   instrs : ArrayView[@types.Instruction],
 ) -> Function {
-  self.func_env.emit_cancellation_safepoint(self.builder, self.vmctx)
+  self.func_env.emit_cancellation_safepoint(self.builder)
   // Initialize locals with default values in the default entry block.
   //
   // Cranelift alignment:
@@ -1382,7 +1382,7 @@ fn Translator::translate_loop(
   } else {
     // Dead loops must not introduce a second, detached poll CFG. Their local
     // values need not dominate new blocks because the region cannot execute.
-    self.func_env.emit_cancellation_safepoint(self.builder, self.vmctx)
+    self.func_env.emit_cancellation_safepoint(self.builder)
   }
 
   // Push header params onto stack

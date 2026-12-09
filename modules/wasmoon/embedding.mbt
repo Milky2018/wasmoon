@@ -30,12 +30,6 @@ pub fn wasm_frontend_embedding_environment(
       base_offset: memory.base_offset,
       current_length_offset: memory.current_length_offset,
     }),
-    safepoint_poll_layout=Some({
-      execution_offset: @wasmoon_jit.PollLayoutField::Execution.offset(),
-      controls_offset: @wasmoon_jit.PollLayoutField::Controls.offset(),
-      callback_offset: @wasmoon_jit.PollLayoutField::Callback.offset(),
-      budget_offset: @wasmoon_jit.PollLayoutField::Budget.offset(),
-    }),
     cancellation_safepoints~,
   )
 }
