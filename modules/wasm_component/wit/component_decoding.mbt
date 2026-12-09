@@ -232,6 +232,7 @@ fn build_instancetype_type_slots(
 fn decode_interface_from_componenttype(
   decls : Array[@component.ComponentDecl],
   export_short_name : String,
+  strict : Bool,
 ) -> (String, String?, Interface) raise WitError {
   // Find the exported instance under the full interface name.
   let mut exported : (String, Int32)? = None
@@ -287,6 +288,17 @@ fn decode_interface_from_componenttype(
   let (slots, idx_by_name, export_name_by_idx, resource_by_idx0) = build_instancetype_type_slots(
     inst_decls,
   )
+
+  if strict {
+    for slot in slots {
+      if slot is AliasOuter(depth, idx) &&
+        (depth != 1 || !alias_export_by_typeidx.contains(idx)) {
+        raise DecodeError(
+          "unsupported outer \{depth} \{idx} in interface `\{full}`",
+        )
+      }
+    }
+  }
 
   // Augment resource_by_idx: treat exported types that are eq to an outer resource as resources.
   let resource_by_idx : Map[Int32, String] = Map([])
@@ -581,11 +593,14 @@ pub fn decode_wit_package_from_component(
   let c = @component.parse_component(bytes) catch {
     e => raise DecodeError("parsing component: " + e.to_string())
   }
-  decode_wit_package(c)
+  decode_wit_package(c, strict=false)
 }
 
 ///|
-fn decode_wit_package(c : @component.Component) -> Package raise WitError {
+fn decode_wit_package(
+  c : @component.Component,
+  strict~ : Bool,
+) -> Package raise WitError {
   let top_type_slots : Array[@component.TypeDef?] = []
   for sec in c.sections {
     match sec {
@@ -641,7 +656,7 @@ fn decode_wit_package(c : @component.Component) -> Package raise WitError {
       }
       if has_instance_export && !has_component_export {
         let (pkg, ver, iface) = decode_interface_from_componenttype(
-          decls, short,
+          decls, short, strict,
         )
         if pkg_name is None {
           pkg_name = Some(pkg)

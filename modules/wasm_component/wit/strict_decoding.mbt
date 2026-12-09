@@ -53,6 +53,9 @@ pub fn decode_wit_package_from_component_strict(
         "wrapper `\{short}` has inconsistent qualified name `\{full}`",
       )
     }
+    if ver is Some(version) && !is_wit_package_version(version) {
+      raise DecodeError("expected a full SemVer package version in `\{full}`")
+    }
     if identity is Some(previous) && previous != (pkg, ver) {
       raise DecodeError("inconsistent package name or version in `\{full}`")
     }
@@ -61,10 +64,15 @@ pub fn decode_wit_package_from_component_strict(
   @validator.validate_component(c) catch {
     e => raise DecodeError("validating WIT package component: " + e.to_string())
   }
-  let pkg = decode_wit_package(c)
+  let pkg = decode_wit_package(c, strict=true)
   // Parsing the WIT spelling also rules out component-only names, such as
   // [static] resource functions, that the display decoder keeps verbatim.
-  let resolved = resolve_package(parse_package(format_package(pkg)), []) catch {
+  let resolved = try {
+    // The package version was checked above. Keep its original spelling,
+    // including numeric build identifiers with leading zeros.
+    let parsed = parse_package(format_package({ ..pkg, version: None, }))
+    resolve_package({ ..parsed, version: pkg.version, }, [])
+  } catch {
     e =>
       raise DecodeError("resolving the recovered WIT package: " + e.to_string())
   }
@@ -82,4 +90,27 @@ pub fn decode_wit_package_from_component_strict(
     raise DecodeError("recovered WIT package is missing wrapper declarations")
   }
   pkg
+}
+
+///|
+fn is_wit_package_version(version : String) -> Bool {
+  let (base, build) = match version.split_once("+") {
+    Some((base, build)) => (base, Some(build))
+    None => (version[:], None)
+  }
+  if build is Some(ids) && !(ids =~ re"^[0-9A-Za-z\-]+(\.[0-9A-Za-z\-]+)*$") {
+    return false
+  }
+  let core = match base.split_once("-") {
+    Some((core, prerelease)) => {
+      for id in prerelease.split(".") {
+        if !(id =~ re"^(0|[1-9][0-9]*|[0-9]*[A-Za-z\-][0-9A-Za-z\-]*)$") {
+          return false
+        }
+      }
+      core
+    }
+    None => base
+  }
+  core =~ re"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$"
 }

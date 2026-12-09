@@ -111,7 +111,7 @@ test "strict decoding rejects unresolved and opaque types while display decoding
   )
   for
     (section, reason) in [
-      (outer, "unknown type `other`"),
+      (outer, "outer 1 0"),
       (inline_variant, "validating WIT package component"),
     ] {
     let sections = [section, exp]
@@ -197,4 +197,77 @@ test "strict decoding rejects a static resource function displayed as a freestan
     @component.parse_component(@component.encode_component_sections(sections)),
   )
   rejects(sections, "recovered WIT package")
+}
+
+///|
+test "strict world imports and exports require every interface function" {
+  let file : @component.InstanceDecl = Export("file", [], Type(SubResource))
+  let api : @component.TypeDef = InstanceType([
+    file,
+    Type(Borrow(0)),
+    Type(
+      FuncType({
+        is_async: false,
+        params: [{ label: "self", ty: TypeIdx(1), }],
+        result: None,
+      }),
+    ),
+    Export("[method]file.read", [], FuncType(2)),
+    Type(FuncType({ is_async: false, params: [], result: None, })),
+    Export("ping", [], FuncType(3)),
+  ])
+  for
+    direction in [
+      @component.ComponentDecl::Import("example:pkg/api", [], InstanceType(0)),
+      Export("example:pkg/api", [], InstanceType(0)),
+    ] {
+    fn package_with_signature(
+      signature : @component.TypeDef,
+    ) -> Array[@component.ComponentSection] {
+      [
+        wrapper("example:pkg/api", ty=api),
+        wrapper_export(b"api", 0),
+        Type([
+          ComponentType([
+            Type(ComponentType([Type(signature), direction])),
+            Export("example:pkg/w", [], ComponentType(0)),
+          ]),
+        ]),
+        wrapper_export(b"w", 2),
+      ]
+    }
+    let complete = @component.encode_component_sections(
+      package_with_signature(api),
+    )
+    let decoded = @wit.decode_wit_package_from_component_strict(complete)
+    assert_eq(
+      @wit.format_package(decoded),
+      @wit.format_package(@wit.decode_wit_package_from_component(complete)),
+    )
+    rejects(package_with_signature(InstanceTypeEmpty), "wrapper `w`")
+    let missing_method : @component.TypeDef = InstanceType([
+      file,
+      Type(FuncType({ is_async: false, params: [], result: None, })),
+      Export("ping", [], FuncType(1)),
+    ])
+    rejects(package_with_signature(missing_method), "wrapper `w`")
+  }
+}
+
+///|
+test "strict package identity accepts only complete semantic versions" {
+  let exp = wrapper_export(b"a", 0)
+  for ver in ["1", "0.1", "01.2.3", "1.2.3-01", "1.2.3-rc..1", "1.2.3+"] {
+    rejects([wrapper("example:pkg/a@" + ver), exp], "version")
+  }
+  for ver in ["1.0.0", "1.2.3-rc.1+001"] {
+    let bytes = @component.encode_component_sections([
+      wrapper("example:pkg/a@" + ver),
+      exp,
+    ])
+    assert_eq(
+      @wit.decode_wit_package_from_component_strict(bytes).version,
+      Some(ver),
+    )
+  }
 }

@@ -639,6 +639,11 @@ fn build_interface_instancetype_full(
 }
 
 ///|
+fn Interface::declares_resource(self : Interface, name : String) -> Bool {
+  self.items.any(item => item is Resource(resource) && resource.name == name)
+}
+
+///|
 fn build_interface_instancetype_types_only(
   iface : Interface,
 ) -> @component.TypeDef raise WitError {
@@ -711,13 +716,9 @@ fn build_componenttype_wrapper_for_interface(
       decls.push(AliasInstanceExport(type_kind, dep_inst_idx, remote))
       let outer_ti = next_typeidx
       next_typeidx += 1
-      let mut is_res = false
-      for it2 in dep_iface.items {
-        if it2 is Resource(r) && r.name == remote {
-          is_res = true
-        }
-      }
-      imported_types.push((local_name, outer_ti, is_res))
+      imported_types.push(
+        (local_name, outer_ti, dep_iface.declares_resource(remote)),
+      )
     }
   }
 
@@ -735,24 +736,25 @@ fn build_componenttype_inner_for_world(
   iface_map : Map[String, Interface],
 ) -> @component.TypeDef raise WitError {
   let decls : Array[@component.ComponentDecl] = []
-  let pairs : Array[(Bool, Interface, String)] = []
+  let declared : Set[(String, Bool)] = Set([])
+  let entries : Array[(IfaceRef, Bool)] = []
   for wi in world.items {
     match wi {
-      Import(p) | Export(p) => {
-        let is_import = wi is Import(_)
-        let rkey = iface_ref_key(cur_pkg_key, p)
-        let iface = iface_map
-          .get(rkey)
-          .unwrap_or_else(() => {
-            raise EncodeError(
-              "unknown interface `" + p.raw + "` in world `" + world.name + "`",
-            )
-          })
-        let (pkg_key_opt, name, _) = split_use_path(p)
-        let pkg_key = pkg_key_opt.unwrap_or(cur_pkg_key)
-        let (pkg_name, pkg_ver) = split_pkg_key(pkg_key)
-        let full = iface_full_name(pkg_name, name, pkg_ver)
-        pairs.push((is_import, iface, full))
+      Import(path) | Export(path) => {
+        let ref_ = use_path_to_iface_ref(cur_pkg_key, path)
+        let importing = wi is Import(_)
+        let key = (iface_key(ref_), importing)
+        if declared.contains(key) {
+          raise EncodeError(
+            "duplicate interface `" +
+            path.raw +
+            "` in world `" +
+            world.name +
+            "`",
+          )
+        }
+        declared.insert(key)
+        entries.push((ref_, importing))
       }
       _ =>
         raise EncodeError(
@@ -762,17 +764,70 @@ fn build_componenttype_inner_for_world(
         )
     }
   }
-  let mut local_typeidx = 0
-  for (is_import, iface, full) in pairs {
-    decls.push(Type(build_interface_instancetype_types_only(iface)))
+  let instances : Map[(String, Bool), Int32] = Map([])
+  let visiting : Set[(String, Bool)] = Set([])
+  let mut next_type = 0
+  fn emit_instance(ref_ : IfaceRef, importing : Bool) -> Int32 raise WitError {
+    let key = (iface_key(ref_), importing)
+    if instances.get(key) is Some(idx) {
+      return idx
+    }
+    if visiting.contains(key) {
+      raise EncodeError(
+        "cyclic interface dependency in world `" + world.name + "`",
+      )
+    }
+    visiting.insert(key)
+    guard iface_map.get(ref_.pkg_key + "#" + ref_.name) is Some(iface) else {
+      raise EncodeError(
+        "unknown interface `" + key.0 + "` in world `" + world.name + "`",
+      )
+    }
+    let imported_types = []
+    for item in iface.items {
+      if item is Use(use_) {
+        let src = use_path_to_iface_ref(ref_.pkg_key, use_.path)
+        // An exported interface uses its exported dependencies when present.
+        // Imported interfaces always draw their types from imports.
+        let src_idx = emit_instance(
+          src,
+          importing || !declared.contains((iface_key(src), false)),
+        )
+        let src_iface = iface_map[src.pkg_key + "#" + src.name]
+        for (remote, rename) in use_.names {
+          let is_resource = src_iface.declares_resource(remote)
+          decls.push(
+            AliasInstanceExport(
+              @component.Sort::Type.to_decl_alias_kind(),
+              src_idx,
+              remote,
+            ),
+          )
+          imported_types.push(
+            (rename.unwrap_or(remote), next_type, is_resource),
+          )
+          next_type += 1
+        }
+      }
+    }
+    let (pkg, ver) = split_pkg_key(ref_.pkg_key)
+    let full = iface_full_name(pkg, ref_.name, ver)
+    decls.push(Type(build_interface_instancetype_full(iface, imported_types)))
     decls.push(
-      if is_import {
-        Import(full, [], InstanceType(local_typeidx))
+      if importing {
+        Import(full, [], InstanceType(next_type))
       } else {
-        Export(full, [], InstanceType(local_typeidx))
+        Export(full, [], InstanceType(next_type))
       },
     )
-    local_typeidx += 1
+    next_type += 1
+    let idx = instances.length()
+    instances.set(key, idx)
+    visiting.remove(key) |> ignore
+    idx
+  }
+  for (ref_, importing) in entries {
+    ignore(emit_instance(ref_, importing))
   }
   ComponentType(decls)
 }
@@ -808,14 +863,6 @@ fn split_pkg_key(key : String) -> (String, String?) {
     Some(i) if i > 0 && i + 1 < key.length() =>
       (slice_ascii(key, 0, i), Some(slice_ascii(key, i + 1, key.length())))
     _ => (key, None)
-  }
-}
-
-///|
-fn iface_ref_key(cur_pkg_key : String, p : UsePath) -> String {
-  match split_use_path(p) {
-    (None, name, _) => cur_pkg_key + "#" + name
-    (Some(k), name, _) => k + "#" + name
   }
 }
 

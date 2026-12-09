@@ -37,13 +37,15 @@ component type is followed by a single plain export referencing that wrapper
 at the next even type index, starting at zero. Each wrapper exports an instance
 type for an interface or a component type for a world under its qualified name.
 The short export names must be unique and the qualified names must agree on the
-package and optional version.
+package and optional full SemVer version.
 
 The decoder validates component references, resolves the recovered WIT without
 external packages, and checks that its encoder reconstructs every wrapper's
 type declarations, aliases, attributes, and import/export signatures. This
-admits local `use` declarations and resource methods. Even valid components can
-fall outside this subset, including those with custom sections, external
-dependencies, or a different arrangement of types inside a wrapper. The
+admits local `use` declarations and resource methods. Each world import or
+export must carry the full signature of its named interface, including its
+functions and resource methods. Even valid components can fall outside this
+subset, including those with custom sections, external dependencies, or a
+different arrangement of types inside a wrapper. The
 best-effort `wit.decode_wit_package_from_component(bytes)` remains available for
 displaying partial WIT.
