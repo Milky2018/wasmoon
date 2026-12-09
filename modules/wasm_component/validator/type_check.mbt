@@ -907,18 +907,17 @@ fn TypeValidationScope::validate_declarations(
   for decl in decls {
     match decl {
       CoreType(bytes) =>
-        core_types.push(
-          Some(
-            parse_single_component_core_type(
-              bytes,
-              core_types,
-              self.core_type_outers,
-              allow_prefixed=component,
-              check_outer_bounds=true,
-              raise_detail_error=true,
-            ),
-          ),
-        )
+        for
+          entry in parse_single_component_core_type(
+            bytes,
+            core_types,
+            self.core_type_outers,
+            allow_prefixed=component,
+            check_outer_bounds=true,
+            raise_detail_error=true,
+          ) {
+          core_types.push(Some(entry))
+        }
       AliasOuter(kind, count, idx) =>
         if kind == 0x03 {
           let outer = outer_type_of_alias(self.type_outers, count, idx)

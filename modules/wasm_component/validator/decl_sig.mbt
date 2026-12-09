@@ -117,36 +117,37 @@ fn DeclSigExtractor::on_core_type(
   bytes : Bytes,
   strict~ : Bool,
 ) -> Unit raise ComponentValidationError {
-  let parsed = if strict {
-    Some(
-      parse_single_component_core_type(
+  if strict {
+    for
+      entry in parse_single_component_core_type(
         bytes,
         self.local_core_types,
         self.core_type_outers,
         allow_prefixed=true,
         check_outer_bounds=false,
         raise_detail_error=true,
-      ),
-    )
+      ) {
+      self.local_core_types.push(Some(entry))
+    }
   } else {
     try
-      Some(
-        parse_single_component_core_type(
-          bytes,
-          self.local_core_types,
-          self.core_type_outers,
-          allow_prefixed=true,
-          check_outer_bounds=false,
-          raise_detail_error=false,
-        ),
+      parse_single_component_core_type(
+        bytes,
+        self.local_core_types,
+        self.core_type_outers,
+        allow_prefixed=true,
+        check_outer_bounds=false,
+        raise_detail_error=false,
       )
     catch {
-      _ => None
+      _ => self.local_core_types.push(None)
     } noraise {
-      v => v
+      group =>
+        for entry in group {
+          self.local_core_types.push(Some(entry))
+        }
     }
   }
-  self.local_core_types.push(parsed)
 }
 
 ///|

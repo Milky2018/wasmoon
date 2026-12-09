@@ -596,14 +596,23 @@ priv struct ResolvedTypeSlot {
 }
 
 ///|
+/// Rebinds top-level nominal value-type identity (`Record`, `Variant`, `Flags`,
+/// `Enum`) for equality-imported or exported type aliases while preserving the
+/// declaration-owner identity of `InstanceType` and `ComponentType` containers.
 fn slot_with_def_id(
   slot : ResolvedTypeSlot,
   def_id : Int32,
 ) -> ResolvedTypeSlot {
-  {
-    ..slot,
-    def_id,
-    known_sig: slot.known_sig.map(sig => typesig_with_top_def_id(sig, def_id)),
+  match slot.td {
+    Some(Record(_) | Variant(_) | Flags(_) | Enum(_)) | None =>
+      {
+        ..slot,
+        def_id,
+        known_sig: slot.known_sig.map(sig => {
+          typesig_with_top_def_id(sig, def_id)
+        }),
+      }
+    _ => slot
   }
 }
 

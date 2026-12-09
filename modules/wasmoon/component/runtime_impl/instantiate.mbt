@@ -166,11 +166,35 @@ fn run_component_sections(
         }
         for _i in 0..<n {
           let start = reader.pos
-          skip_core_typedef(reader) catch {
-            e => raise ComponentParseError(e.to_string())
+          if start < section.payload.length() &&
+            section.payload[start] == b'\x4e' {
+            reader.read_u8() |> ignore
+            let count = reader.read_leb_u32() catch {
+              e => raise ComponentParseError(e.to_string())
+            }
+            for _ in 0..<count {
+              let sub_start = reader.pos
+              skip_core_subtype_after_op(reader, reader.read_u8()) catch {
+                e => raise ComponentParseError(e.to_string())
+              }
+              let sub_end = reader.pos
+              let slice = bytes_sub(section.payload, sub_start, sub_end)
+              let tagged : FixedArray[Byte] = FixedArray::make(
+                slice.length() + 1,
+                b'\x4e',
+              )
+              for j in 0..<slice.length() {
+                tagged[j + 1] = slice[j]
+              }
+              state.core_types.push(Bytes::from_array(tagged))
+            }
+          } else {
+            skip_core_typedef(reader) catch {
+              e => raise ComponentParseError(e.to_string())
+            }
+            let end = reader.pos
+            state.core_types.push(bytes_sub(section.payload, start, end))
           }
-          let end = reader.pos
-          state.core_types.push(bytes_sub(section.payload, start, end))
         }
         if !reader.is_eof() {
           raise ComponentParseError("invalid core type section")

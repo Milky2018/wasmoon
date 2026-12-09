@@ -25,6 +25,7 @@ fn ComponentScope::validate_core_module(
   }
   let exports : Map[String, Int32] = Map([])
   let export_types : Map[String, CoreExternType] = Map([])
+  let module_subtypes = module_subtypes_table(core_mod)
   for ex in core_mod.exports {
     match ex.desc {
       Func(_) => exports.set(ex.name, 0x00)
@@ -33,7 +34,7 @@ fn ComponentScope::validate_core_module(
       Global(_) => exports.set(ex.name, 0x03)
       Tag(_) => exports.set(ex.name, 0x04)
     }
-    if core_export_type_of_module(core_mod, ex) is Some(t) {
+    if core_export_type_of_module(core_mod, ex, module_subtypes) is Some(t) {
       export_types.set(ex.name, t)
     }
   }
@@ -79,16 +80,18 @@ fn ComponentScope::validate_core_instances(
           }
         }
         match entry.definition {
-          Some(module_) =>
+          Some(module_) => {
+            let module_subtypes = module_subtypes_table(module_)
             for imp in module_.imports {
               check_core_module_provider(
                 imp.mod_name,
                 imp.name,
-                core_import_type_of_module(module_, imp.desc),
+                core_import_type_of_module(module_, imp.desc, module_subtypes),
                 providers,
                 self.core.instances,
               )
             }
+          }
           None =>
             if entry.import_types is Some(imports) {
               for imp in imports {
@@ -163,9 +166,9 @@ fn ComponentScope::validate_types(
       if idx < 0 || idx >= self.counts.core_func {
         raise SectionParseError(7, "function index out of bounds")
       }
-      if self.core.func_types.get(idx) is Some(Some(ft)) {
+      if self.core.func_types.get(idx) is Some(Some(fe)) {
         let expected : @types.FuncType = { params: [I32], results: [], }
-        if ft != expected {
+        if fe.ft != expected {
           raise SectionParseError(7, "wrong signature for a destructor")
         }
       }

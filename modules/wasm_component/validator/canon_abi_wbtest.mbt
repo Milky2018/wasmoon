@@ -107,7 +107,7 @@ test "memory64 canonical realloc requires an i64 address signature" {
   let scope = ComponentScope::root(ComponentValidationConfig::default())
   let func_tyidx = scope.push_type_slot(Some(FuncType(func_type)))
   scope.core.memory_types.push(Some(memory64))
-  scope.core.func_types.push(Some(invalid_realloc))
+  scope.core.func_types.push(Some({ ft: invalid_realloc, subtypes: [], }))
   scope.items.func_slots.push(scope.get_local_slot(func_tyidx))
   let result = try {
     scope.validate_canon(Lower(0, [Memory(0), Realloc(0)]))

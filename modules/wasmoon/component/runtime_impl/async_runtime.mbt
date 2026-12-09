@@ -391,7 +391,9 @@ fn step_task_once_impl(
       cb_opt,
       async_abi,
     ) => {
-      if func_type_needs_memory(func_type, types) && resources.mem_addr is None {
+      if !resources.gc_abi &&
+        func_type_needs_memory(func_type, types) &&
+        resources.mem_addr is None {
         raise MissingCanonMemory
       }
       let args_owner = task.args_owner_component_id
@@ -424,6 +426,8 @@ fn step_task_once_impl(
           store,
           callee_table,
           callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
       }
 
@@ -977,7 +981,8 @@ fn call_component_func_in_task_impl(
       // These are used by tests/upstream/component-model/upstream/async to test yield/wait behavior.
       match cb_opt {
         Some(cb) => {
-          if func_type_needs_memory(func_type, types) &&
+          if !resources.gc_abi &&
+            func_type_needs_memory(func_type, types) &&
             resources.mem_addr is None {
             raise MissingCanonMemory
           }
@@ -991,7 +996,15 @@ fn call_component_func_in_task_impl(
           )
           defer release_direct_borrow_lends(direct_borrow_lends)
           let core_args = component_args_to_core(
-            xargs, func_type, types, resources, store, callee_table, callee_table,
+            xargs,
+            func_type,
+            types,
+            resources,
+            store,
+            callee_table,
+            callee_table,
+            core_instance=core_func.instance,
+            core_func_type=core_func_ref_type(core_func),
           )
           // Create a dedicated task context so `canon task.return` has somewhere to put results.
           let task_id = alloc_task_id(async_state)
@@ -1090,7 +1103,8 @@ fn call_component_func_in_task_impl(
         None => ()
       }
       with_sync_lift_task(async_state, callee_table.id, func, fn() raise ComponentRuntimeError {
-        if func_type_needs_memory(func_type, types) &&
+        if !resources.gc_abi &&
+          func_type_needs_memory(func_type, types) &&
           resources.mem_addr is None {
           raise MissingCanonMemory
         }
@@ -1104,7 +1118,15 @@ fn call_component_func_in_task_impl(
         )
         defer release_direct_borrow_lends(direct_borrow_lends)
         let core_args = component_args_to_core(
-          xargs, func_type, types, resources, store, callee_table, callee_table,
+          xargs,
+          func_type,
+          types,
+          resources,
+          store,
+          callee_table,
+          callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
         let core_results = invoke_sync_lift_core(
           async_state, store, entry, core_func, core_args,

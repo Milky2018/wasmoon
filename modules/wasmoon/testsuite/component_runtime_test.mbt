@@ -1359,3 +1359,198 @@ test "Core engine entry rejects foreign Store instances and native session reuse
   }
   assert_true(closed)
 }
+
+///|
+fn assert_gc_canon_17_params_and_heap_values(
+  make_engine : () -> @runtime_impl.CoreExecutionEngine,
+) -> Unit raise {
+  let validated_17 = validated_wat(
+    (
+      #|(component
+      #|  (core module $m
+      #|    (func (export "last17")
+      #|      (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      #|      (result i32)
+      #|      local.get 16))
+      #|  (core instance $i (instantiate $m))
+      #|  (func (export "f")
+      #|    (param "a0" u32) (param "a1" u32) (param "a2" u32) (param "a3" u32)
+      #|    (param "a4" u32) (param "a5" u32) (param "a6" u32) (param "a7" u32)
+      #|    (param "a8" u32) (param "a9" u32) (param "a10" u32) (param "a11" u32)
+      #|    (param "a12" u32) (param "a13" u32) (param "a14" u32) (param "a15" u32)
+      #|    (param "a16" u32)
+      #|    (result u32)
+      #|    (canon lift (core func $i "last17") gc)))
+    ),
+  )
+  let args_17 : Array[@runtime_impl.ComponentValue] = [
+    for i in 0..<17 => U32(i)
+  ]
+  let engine1 = make_engine()
+  let linker1 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine1,
+  )
+  let inst1 = linker1.instantiate("gc_lift_17", validated_17)
+  debug_inspect(inst1.call_exported_func("f", args_17), content="[U32(16)]")
+  linker1.close()
+  engine1.close()
+
+  // End-to-end GC `canon lower ... gc (core-type $ct)` + `canon lift ... gc`
+  // roundtrip across two components with 17 u32 parameters and no memory.
+  let validated_composed_17 = validated_wat(
+    (
+      #|(component
+      #|  (component $callee
+      #|    (core module $m
+      #|      (func (export "sum17")
+      #|        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      #|        (result i32)
+      #|        (i32.add (local.get 0) (local.get 16))))
+      #|    (core instance $i (instantiate $m))
+      #|    (func (export "sum")
+      #|      (param "a0" u32) (param "a1" u32) (param "a2" u32) (param "a3" u32)
+      #|      (param "a4" u32) (param "a5" u32) (param "a6" u32) (param "a7" u32)
+      #|      (param "a8" u32) (param "a9" u32) (param "a10" u32) (param "a11" u32)
+      #|      (param "a12" u32) (param "a13" u32) (param "a14" u32) (param "a15" u32)
+      #|      (param "a16" u32)
+      #|      (result u32)
+      #|      (canon lift (core func $i "sum17") gc)))
+      #|  (instance $c (instantiate $callee))
+      #|  (alias export $c "sum" (func $sum))
+      #|  (core type $ct (func
+      #|    (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      #|    (result i32)))
+      #|  (core func $lowered (canon lower (func $sum) gc (core-type $ct)))
+      #|  (core module $caller
+      #|    (import "env" "sum" (func $sum
+      #|      (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      #|      (result i32)))
+      #|    (func (export "call")
+      #|      (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      #|      (result i32)
+      #|      (call $sum
+      #|        (local.get 0) (local.get 1) (local.get 2) (local.get 3)
+      #|        (local.get 4) (local.get 5) (local.get 6) (local.get 7)
+      #|        (local.get 8) (local.get 9) (local.get 10) (local.get 11)
+      #|        (local.get 12) (local.get 13) (local.get 14) (local.get 15)
+      #|        (local.get 16))))
+      #|  (core instance $env (export "sum" (func $lowered)))
+      #|  (core instance $ci (instantiate $caller (with "env" (instance $env))))
+      #|  (func (export "run")
+      #|    (param "a0" u32) (param "a1" u32) (param "a2" u32) (param "a3" u32)
+      #|    (param "a4" u32) (param "a5" u32) (param "a6" u32) (param "a7" u32)
+      #|    (param "a8" u32) (param "a9" u32) (param "a10" u32) (param "a11" u32)
+      #|    (param "a12" u32) (param "a13" u32) (param "a14" u32) (param "a15" u32)
+      #|    (param "a16" u32)
+      #|    (result u32)
+      #|    (canon lift (core func $ci "call") gc)))
+    ),
+  )
+  let args_shifted : Array[@runtime_impl.ComponentValue] = [
+    for i in 0..<17 => U32(i + 10)
+  ]
+  let engine2 = make_engine()
+  let linker2 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine2,
+  )
+  let inst2 = linker2.instantiate("gc_lower_lift_17", validated_composed_17)
+  debug_inspect(
+    inst2.call_exported_func("run", args_shifted),
+    content="[U32(36)]",
+  )
+  linker2.close()
+  engine2.close()
+
+  // End-to-end GC string + packed record roundtrip without linear memory.
+  let validated_gc_heap = validated_wat(
+    (
+      #|(component
+      #|  (type $item0 (record (field "tag" u8) (field "label" string)))
+      #|  (core module $m
+      #|    (type $str (array (mut i8)))
+      #|    (type $item (struct (field i8) (field (ref $str))))
+      #|    (func (export "bump") (param (ref $item)) (result (ref $item))
+      #|      (struct.new $item
+      #|        (i32.add (struct.get_u $item 0 (local.get 0)) (i32.const 1))
+      #|        (struct.get $item 1 (local.get 0)))))
+      #|  (core instance $i (instantiate $m))
+      #|  (export $item "item" (type $item0))
+      #|  (func (export "bump") (param "x" $item) (result $item)
+      #|    (canon lift (core func $i "bump") gc)))
+    ),
+  )
+  let engine3 = make_engine()
+  let linker3 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine3,
+  )
+  let inst3 = linker3.instantiate("gc_heap", validated_gc_heap)
+  debug_inspect(
+    inst3.call_exported_func("bump", [Tuple([U8(41), String("gc-ok")])]),
+    content="[([U8(42), String(\"gc-ok\")])]",
+  )
+  linker3.close()
+  engine3.close()
+
+  // End-to-end GC string + list<u16> `canon lower ... gc (core-type $ct)`
+  // across composed components without linear memory.
+  let validated_gc_lower_heap = validated_wat(
+    (
+      #|(component
+      #|  (component $callee
+      #|    (type $u16s (list u16))
+      #|    (core module $m
+      #|      (type $str (array i8))
+      #|      (type $nums (array i16))
+      #|      (func (export "measure") (param (ref $str) (ref $nums)) (result i32)
+      #|        (i32.add
+      #|          (array.len (local.get 0))
+      #|          (array.get_u $nums (local.get 1) (i32.const 0)))))
+      #|    (core instance $i (instantiate $m))
+      #|    (func (export "measure") (param "s" string) (param "xs" $u16s) (result u32)
+      #|      (canon lift (core func $i "measure") gc)))
+      #|  (instance $c (instantiate $callee))
+      #|  (alias export $c "measure" (func $measure))
+      #|  (core type $str (array i8))
+      #|  (core type $nums (array i16))
+      #|  (core type $ft (func (param (ref $str) (ref $nums)) (result i32)))
+      #|  (core func $lowered (canon lower (func $measure) gc (core-type $ft)))
+      #|  (core module $caller
+      #|    (type $dummy (func))
+      #|    (type $str (array i8))
+      #|    (type $nums (array i16))
+      #|    (import "env" "measure" (func $measure (param (ref $str) (ref $nums)) (result i32)))
+      #|    (func (export "call") (param (ref $str) (ref $nums)) (result i32)
+      #|      (call $measure (local.get 0) (local.get 1))))
+      #|  (core instance $env (export "measure" (func $lowered)))
+      #|  (core instance $ci (instantiate $caller (with "env" (instance $env))))
+      #|  (type $u16s (list u16))
+      #|  (func (export "run") (param "s" string) (param "xs" $u16s) (result u32)
+      #|    (canon lift (core func $ci "call") gc)))
+    ),
+  )
+  let engine4 = make_engine()
+  let linker4 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine4,
+  )
+  let inst4 = linker4.instantiate("gc_lower_heap", validated_gc_lower_heap)
+  debug_inspect(
+    inst4.call_exported_func("run", [String("hello"), List([U16(100)])]),
+    content="[U32(105)]",
+  )
+  linker4.close()
+  engine4.close()
+}
+
+///|
+test "component runtime: interpreter executes GC canonical ABI lifts and lowers without linear memory" {
+  assert_gc_canon_17_params_and_heap_values(() => {
+    @runtime_impl.interpreter_core_execution_engine()
+  })
+}
+
+///|
+test "component runtime: native JIT executes GC canonical ABI lifts and lowers without linear memory" {
+  assert_gc_canon_17_params_and_heap_values(() => {
+    @component_native.open_native_component_session(opt_level=0)
+  })
+}

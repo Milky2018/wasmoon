@@ -385,6 +385,520 @@ fn lift_component_value_from_flat(
 }
 
 ///|
+fn concrete_gc_type_idx(vt : @types.ValueType) -> Int32? {
+  match vt {
+    RefStruct(idx) | RefNullStruct(idx) | RefArray(idx) | RefNullArray(idx) =>
+      Some(idx)
+    _ => None
+  }
+}
+
+///|
+fn extract_component_string_text(
+  val : ComponentValue,
+) -> String raise ComponentRuntimeError {
+  match val {
+    String(s) | EncodedString(s, _, _) => s
+    GuestString(g) =>
+      read_string_from_memory_with_encoding(g.memory, g.ptr, g.len, g.encoding)
+    _ => raise HostCallError("argument type mismatch")
+  }
+}
+
+///|
+fn lower_component_value_to_gc(
+  val : ComponentValue,
+  ty : ValType,
+  types : Array[TypeDef?],
+  store : @runtime.Store,
+  tables : (ResourceTable, ResourceTable),
+  expected_storage : @types.StorageType?,
+  core_instance : @runtime.ModuleInstance?,
+) -> @types.Value raise ComponentRuntimeError {
+  let (caller_table, callee_table) = tables
+  match resolve_valtype(ty, types) {
+    Prim(p) =>
+      match (p, val) {
+        (Bool, Bool(b)) => I32(if b { 1 } else { 0 })
+        (S8, S8(n)) | (U8, U8(n)) =>
+          if expected_storage == Some(Packed(I8)) {
+            I32(n & 0xff)
+          } else {
+            I32(n)
+          }
+        (S16, S16(n)) | (U16, U16(n)) =>
+          if expected_storage == Some(Packed(I16)) {
+            I32(n & 0xffff)
+          } else {
+            I32(n)
+          }
+        (S32, S32(n)) | (U32, U32(n)) => I32(n)
+        (S64, S64(n)) | (U64, U64(n)) => I64(n)
+        (F32, F32(f)) => F32(f)
+        (F64, F64(f)) => F64(f)
+        (Char, Char(c)) => I32(c.to_int())
+        (ErrorContext, ErrorContext(message)) =>
+          ExternRef(callee_table.alloc_error_context(message))
+        (String, String(_) | EncodedString(_, _, _) | GuestString(_)) => {
+          guard expected_storage is Some(Val(vt)) &&
+            concrete_gc_type_idx(vt) is Some(arr_idx) else {
+            raise HostCallError("missing concrete GC array type for string")
+          }
+          let s = extract_component_string_text(val)
+          let utf8 = @utf8.encode(s)
+          let elems : Array[@types.Value] = [ for b in utf8 => I32(b.to_int()) ]
+          let ref_idx = store.alloc_array(
+            arr_idx,
+            elems,
+            instance?=core_instance,
+          ) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          ArrayRef(ref_idx)
+        }
+        _ => raise HostCallError("argument type mismatch")
+      }
+    TypeIdx(ti) =>
+      match types.get(ti) {
+        Some(Some(Flags(labels))) => {
+          let nbits = labels.length()
+          let raw = match val {
+            U32(n) | S32(n) => n.reinterpret_as_uint()
+            _ => raise HostCallError("argument type mismatch")
+          }
+          let masked = if nbits >= 32 {
+            raw
+          } else if nbits == 0 {
+            0U
+          } else {
+            raw & ((1U << nbits) - 1U)
+          }
+          I32(masked.reinterpret_as_int())
+        }
+        Some(Some(Enum(labels))) => {
+          let n = match val {
+            U32(n) | S32(n) => n
+            _ => raise HostCallError("argument type mismatch")
+          }
+          if n < 0 || n >= labels.length() {
+            raise HostCallError("invalid variant discriminant")
+          }
+          I32(n)
+        }
+        Some(Some(Borrow(resource_tyidx))) => {
+          let expected_type_id = match types.get(resource_tyidx) {
+            Some(Some(ResourceType(id, _, _, _))) => id
+            _ => raise HostCallError("unsupported param type")
+          }
+          let handle = match val {
+            U32(h) | S32(h) => h
+            ResourceValue(rep) => return ExternRef(rep)
+            _ => raise HostCallError("argument type mismatch")
+          }
+          match caller_table.get(handle) {
+            Some(entry) =>
+              if entry.type_id != expected_type_id {
+                raise CanonCallError(
+                  "handle index \{resource_handle_index_text(handle)} used with the wrong type",
+                )
+              } else if entry.impl_component_id == callee_table.id {
+                ExternRef(entry.rep)
+              } else {
+                ExternRef(handle)
+              }
+            None =>
+              raise CanonCallError(
+                "lower borrow: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
+              )
+          }
+        }
+        Some(Some(Own(resource_tyidx))) => {
+          let expected_type_id = match types.get(resource_tyidx) {
+            Some(Some(ResourceType(id, _, _, _))) => id
+            _ => raise HostCallError("unsupported param type")
+          }
+          let handle = match val {
+            U32(h) | S32(h) => h
+            _ => raise HostCallError("argument type mismatch")
+          }
+          if caller_table.id == callee_table.id {
+            ExternRef(handle)
+          } else {
+            let entry = match caller_table.get(handle) {
+              Some(e) => e
+              None =>
+                raise CanonCallError(
+                  "lower own: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
+                )
+            }
+            if entry.type_id != expected_type_id {
+              raise CanonCallError(
+                "handle index \{resource_handle_index_text(handle)} used with the wrong type",
+              )
+            }
+            caller_table.free(handle) |> ignore
+            ExternRef(callee_table.alloc(entry))
+          }
+        }
+        Some(Some(ResourceType(_, _, _, _)))
+        | Some(Some(Stream(_)))
+        | Some(Some(Future(_))) =>
+          match val {
+            U32(handle) | S32(handle) => ExternRef(handle)
+            _ => raise HostCallError("argument type mismatch")
+          }
+        Some(Some(List(elem_ty))) => {
+          guard val is List(items) else {
+            raise HostCallError("argument type mismatch")
+          }
+          guard expected_storage is Some(Val(vt)) &&
+            concrete_gc_type_idx(vt) is Some(arr_idx) else {
+            raise HostCallError("missing concrete GC array type for list")
+          }
+          let elem_storage = core_instance.bind(inst => {
+            if arr_idx >= 0 && arr_idx < inst.types.length() {
+              match inst.types[arr_idx].composite {
+                Array(a) => Some(a.element.storage_type)
+                _ => None
+              }
+            } else {
+              None
+            }
+          })
+          let elems : Array[@types.Value] = [
+            for item in items => {
+              lower_component_value_to_gc(
+                item, elem_ty, types, store, tables, elem_storage, core_instance,
+              )
+            }
+          ]
+          let ref_idx = store.alloc_array(
+            arr_idx,
+            elems,
+            instance?=core_instance,
+          ) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          ArrayRef(ref_idx)
+        }
+        Some(Some(FixedList(elem_ty, expected_len))) => {
+          guard val is List(items) && items.length() == expected_len else {
+            raise HostCallError("argument type mismatch")
+          }
+          guard expected_storage is Some(Val(vt)) &&
+            concrete_gc_type_idx(vt) is Some(arr_idx) else {
+            raise HostCallError("missing concrete GC array type for fixed-list")
+          }
+          let elem_storage = core_instance.bind(inst => {
+            if arr_idx >= 0 && arr_idx < inst.types.length() {
+              match inst.types[arr_idx].composite {
+                Array(a) => Some(a.element.storage_type)
+                _ => None
+              }
+            } else {
+              None
+            }
+          })
+          let elems : Array[@types.Value] = [
+            for item in items => {
+              lower_component_value_to_gc(
+                item, elem_ty, types, store, tables, elem_storage, core_instance,
+              )
+            }
+          ]
+          let ref_idx = store.alloc_array(
+            arr_idx,
+            elems,
+            instance?=core_instance,
+          ) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          ArrayRef(ref_idx)
+        }
+        Some(Some(Record(fields))) => {
+          guard val is Tuple(items) && items.length() == fields.length() else {
+            raise HostCallError("argument type mismatch")
+          }
+          guard expected_storage is Some(Val(vt)) &&
+            concrete_gc_type_idx(vt) is Some(struct_idx) else {
+            raise HostCallError("missing concrete GC struct type for record")
+          }
+          let struct_fields = core_instance.bind(inst => {
+            if struct_idx >= 0 && struct_idx < inst.types.length() {
+              match inst.types[struct_idx].composite {
+                Struct(s) => Some(s.fields)
+                _ => None
+              }
+            } else {
+              None
+            }
+          })
+          let field_vals : Array[@types.Value] = []
+          for i in 0..<fields.length() {
+            let f_storage = struct_fields.bind(fs => {
+              if i < fs.length() {
+                Some(fs[i].storage_type)
+              } else {
+                None
+              }
+            })
+            field_vals.push(
+              lower_component_value_to_gc(
+                items[i],
+                fields[i].ty,
+                types,
+                store,
+                tables,
+                f_storage,
+                core_instance,
+              ),
+            )
+          }
+          let ref_idx = store.alloc_struct(
+            struct_idx,
+            field_vals,
+            instance?=core_instance,
+          ) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          StructRef(ref_idx)
+        }
+        Some(Some(Tuple(tys))) => {
+          guard val is Tuple(items) && items.length() == tys.length() else {
+            raise HostCallError("argument type mismatch")
+          }
+          guard expected_storage is Some(Val(vt)) &&
+            concrete_gc_type_idx(vt) is Some(struct_idx) else {
+            raise HostCallError("missing concrete GC struct type for tuple")
+          }
+          let struct_fields = core_instance.bind(inst => {
+            if struct_idx >= 0 && struct_idx < inst.types.length() {
+              match inst.types[struct_idx].composite {
+                Struct(s) => Some(s.fields)
+                _ => None
+              }
+            } else {
+              None
+            }
+          })
+          let field_vals : Array[@types.Value] = []
+          for i in 0..<tys.length() {
+            let f_storage = struct_fields.bind(fs => {
+              if i < fs.length() {
+                Some(fs[i].storage_type)
+              } else {
+                None
+              }
+            })
+            field_vals.push(
+              lower_component_value_to_gc(
+                items[i],
+                tys[i],
+                types,
+                store,
+                tables,
+                f_storage,
+                core_instance,
+              ),
+            )
+          }
+          let ref_idx = store.alloc_struct(
+            struct_idx,
+            field_vals,
+            instance?=core_instance,
+          ) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          StructRef(ref_idx)
+        }
+        _ => raise HostCallError("unsupported GC canonical ABI value type")
+      }
+  }
+}
+
+///|
+fn lift_component_value_from_gc(
+  core_val : @types.Value,
+  ty : ValType,
+  types : Array[TypeDef?],
+  store : @runtime.Store,
+  resource_table : ResourceTable,
+) -> ComponentValue raise ComponentRuntimeError {
+  if core_val is Null {
+    raise CanonCallError("null GC reference passed across canonical boundary")
+  }
+  match resolve_valtype(ty, types) {
+    Prim(p) =>
+      match p {
+        String => {
+          guard core_val is ArrayRef(arr_idx) else {
+            raise HostCallError("type mismatch")
+          }
+          let len = store.array_len(arr_idx) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          let bytes : FixedArray[Byte] = FixedArray::make(len, b'\x00')
+          for i in 0..<len {
+            let elem = store.array_get(arr_idx, i) catch {
+              e => raise ComponentRuntimeError::from_core(e)
+            }
+            guard elem is I32(b) else { raise HostCallError("type mismatch") }
+            bytes[i] = (b & 0xff).to_byte()
+          }
+          let decoded = @utf8.decode(Bytes::from_array(bytes), ignore_bom=false) catch {
+            _ => raise CanonCallError("invalid utf-8")
+          }
+          String(decoded)
+        }
+        ErrorContext => {
+          guard core_val is ExternRef(handle) else {
+            raise HostCallError("type mismatch")
+          }
+          guard resource_table.error_contexts.get(handle) is Some(message) else {
+            raise CanonCallError("unknown handle index \{handle}")
+          }
+          ErrorContext(message)
+        }
+        _ =>
+          match (p, core_val) {
+            (Bool, I32(n)) => Bool(n != 0)
+            (S8, I32(n)) => S8(trunc_s8(n))
+            (U8, I32(n)) => U8(trunc_u8(n))
+            (S16, I32(n)) => S16(trunc_s16(n))
+            (U16, I32(n)) => U16(trunc_u16(n))
+            (S32, I32(n)) => S32(n)
+            (U32, I32(n)) => U32(trunc_u32(n))
+            (Char, I32(n)) => Char(char_from_canon_i32(n))
+            (S64, I64(n)) => S64(n)
+            (U64, I64(n)) => U64(n)
+            (F32, F32(f)) => F32(f)
+            (F64, F64(f)) => F64(f)
+            _ => raise HostCallError("type mismatch")
+          }
+      }
+    TypeIdx(ti) =>
+      match types.get(ti) {
+        Some(Some(Flags(labels))) => {
+          guard core_val is I32(n) else { raise HostCallError("type mismatch") }
+          let nbits = labels.length()
+          let raw = n.reinterpret_as_uint()
+          let masked = if nbits >= 32 {
+            raw
+          } else if nbits == 0 {
+            0U
+          } else {
+            raw & ((1U << nbits) - 1U)
+          }
+          U32(masked.reinterpret_as_int())
+        }
+        Some(Some(Enum(labels))) => {
+          guard core_val is I32(n) else { raise HostCallError("type mismatch") }
+          if n < 0 || n >= labels.length() {
+            raise CanonCallError("invalid variant discriminant")
+          }
+          U32(n)
+        }
+        Some(Some(Own(_)))
+        | Some(Some(Borrow(_)))
+        | Some(Some(ResourceType(_, _, _, _)))
+        | Some(Some(Stream(_)))
+        | Some(Some(Future(_))) => {
+          guard core_val is ExternRef(handle) else {
+            raise HostCallError("type mismatch")
+          }
+          U32(handle)
+        }
+        Some(Some(List(elem_ty))) => {
+          guard core_val is ArrayRef(arr_idx) else {
+            raise HostCallError("type mismatch")
+          }
+          let len = store.array_len(arr_idx) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          let items : Array[ComponentValue] = []
+          for i in 0..<len {
+            let elem = store.array_get(arr_idx, i) catch {
+              e => raise ComponentRuntimeError::from_core(e)
+            }
+            items.push(
+              lift_component_value_from_gc(
+                elem, elem_ty, types, store, resource_table,
+              ),
+            )
+          }
+          List(items)
+        }
+        Some(Some(FixedList(elem_ty, expected_len))) => {
+          guard core_val is ArrayRef(arr_idx) else {
+            raise HostCallError("type mismatch")
+          }
+          let len = store.array_len(arr_idx) catch {
+            e => raise ComponentRuntimeError::from_core(e)
+          }
+          if len != expected_len {
+            raise CanonCallError("fixed-list length mismatch")
+          }
+          let items : Array[ComponentValue] = []
+          for i in 0..<len {
+            let elem = store.array_get(arr_idx, i) catch {
+              e => raise ComponentRuntimeError::from_core(e)
+            }
+            items.push(
+              lift_component_value_from_gc(
+                elem, elem_ty, types, store, resource_table,
+              ),
+            )
+          }
+          List(items)
+        }
+        Some(Some(Record(fields))) => {
+          guard core_val is StructRef(struct_idx) else {
+            raise HostCallError("type mismatch")
+          }
+          let items : Array[ComponentValue] = []
+          for i in 0..<fields.length() {
+            let fv = store.struct_get(struct_idx, i) catch {
+              e => raise ComponentRuntimeError::from_core(e)
+            }
+            items.push(
+              lift_component_value_from_gc(
+                fv,
+                fields[i].ty,
+                types,
+                store,
+                resource_table,
+              ),
+            )
+          }
+          Tuple(items)
+        }
+        Some(Some(Tuple(tys))) => {
+          guard core_val is StructRef(struct_idx) else {
+            raise HostCallError("type mismatch")
+          }
+          let items : Array[ComponentValue] = []
+          for i in 0..<tys.length() {
+            let fv = store.struct_get(struct_idx, i) catch {
+              e => raise ComponentRuntimeError::from_core(e)
+            }
+            items.push(
+              lift_component_value_from_gc(
+                fv,
+                tys[i],
+                types,
+                store,
+                resource_table,
+              ),
+            )
+          }
+          Tuple(items)
+        }
+        _ => raise HostCallError("unsupported GC canonical ABI value type")
+      }
+  }
+}
+
+///|
 fn component_args_to_core(
   args : Array[ComponentValue],
   func_type : FuncType,
@@ -393,7 +907,38 @@ fn component_args_to_core(
   store : @runtime.Store,
   caller_table : ResourceTable,
   callee_table : ResourceTable,
+  core_instance? : @runtime.ModuleInstance,
+  core_func_type? : @types.FuncType,
 ) -> Array[@types.Value] raise ComponentRuntimeError {
+  if resources.gc_abi {
+    let out : Array[@types.Value] = []
+    for i, param in func_type.params {
+      let val = if i < args.length() {
+        args[i]
+      } else {
+        raise InvalidValueIndex(i)
+      }
+      let expected_storage = core_func_type.bind(ft => {
+        if i < ft.params.length() {
+          Some(@types.StorageType::Val(ft.params[i]))
+        } else {
+          None
+        }
+      })
+      out.push(
+        lower_component_value_to_gc(
+          val,
+          param.ty,
+          types,
+          store,
+          (caller_table, callee_table),
+          expected_storage,
+          core_instance,
+        ),
+      )
+    }
+    return out
+  }
   // Cache memory/realloc handles (if provided) for canonical ABI operations.
   let mut mem : @runtime.Memory? = None
   let mut mem_is_64 = false
@@ -565,6 +1110,39 @@ fn core_args_to_component(
     }
   }
 
+  if resources.gc_abi {
+    if args.length() != params.length() {
+      raise HostCallError("argument type mismatch")
+    }
+    let values : Array[ComponentValue] = []
+    for i, p in params {
+      let v = lift_component_value_from_gc(
+        args[i],
+        p.ty,
+        types,
+        store,
+        resource_table,
+      )
+      map_canonical_handles(p.ty, v, types, (definition, value) => {
+        match definition {
+          Own(resource_tyidx) | Borrow(resource_tyidx) => {
+            let (type_id, kind) = resource_type_info(resource_tyidx, types)
+            match value {
+              U32(handle) | S32(handle) =>
+                validate_resource_handle(handle, type_id, kind, resource_table)
+              _ => ()
+            }
+          }
+          _ => ()
+        }
+        value
+      })
+      |> ignore
+      values.push(v)
+    }
+    return values
+  }
+
   let mut mem_is_64 = false
   let mut mem : @runtime.Memory? = None
   if resources.mem_addr is Some(addr) {
@@ -677,10 +1255,32 @@ fn component_results_to_core(
   store : @runtime.Store,
   retptr : Int64?,
   resource_table : ResourceTable,
+  core_instance? : @runtime.ModuleInstance,
+  core_func_type? : @types.FuncType,
 ) -> Array[@types.Value] raise ComponentRuntimeError {
   guard func_type.result is Some(ty) else { return [] }
   guard results is [value] else {
     raise HostCallError("missing or excess result")
+  }
+  if resources.gc_abi {
+    let expected_storage = core_func_type.bind(ft => {
+      if ft.results.length() > 0 {
+        Some(@types.StorageType::Val(ft.results[0]))
+      } else {
+        None
+      }
+    })
+    return [
+      lower_component_value_to_gc(
+        value,
+        ty,
+        types,
+        store,
+        (resource_table, resource_table),
+        expected_storage,
+        core_instance,
+      ),
+    ]
   }
   let mem_is_64 = match resources.mem_addr {
     Some(_) => require_memory(resources, store).is_memory64()

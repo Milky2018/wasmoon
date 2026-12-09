@@ -2148,4 +2148,189 @@ test "validator checks imported-instance resource correspondences, nested compon
       #|    (export "f" (func $f))))
     ),
   )
+
+  // Re-exporting an `InstanceType` preserves the defining identity of its
+  // nested nominal declarations across both direct second-instance imports and
+  // outer-aliased maker components.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $it (instance
+      #|      (type $r0 (record (field "a" u32)))
+      #|      (export "rec" (type $r (eq $r0)))
+      #|      (export "f" (func (param "x" $r)))))
+      #|    (import "i1" (instance $i1 (type $it)))
+      #|    (export $exported_it "it" (type $it))
+      #|    (import "i2" (instance $i2 (type $exported_it)))
+      #|    (alias export $i2 "f" (func $f))
+      #|    (export "f" (func $f))))
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component
+      #|    (type $it (instance
+      #|      (type $r0 (record (field "a" u32)))
+      #|      (export "rec" (type $r (eq $r0)))
+      #|      (export "f" (func (param "x" $r)))))
+      #|    (import "i1" (instance $i1 (type $it)))
+      #|    (export $exported_it "it" (type $it))
+      #|    (type $mt (component
+      #|      (alias outer 1 $exported_it (type $it2))
+      #|      (export "i" (instance (type $it2)))))
+      #|    (import "maker" (component $maker (type $mt)))
+      #|    (instance $made (instantiate $maker))
+      #|    (alias export $made "i" (instance $mi))
+      #|    (alias export $mi "f" (func $f))
+      #|    (export "f" (func $f))))
+    ),
+  )
+
+  // GC canonical ABI signature validation for `canon lift` and `canon lower`.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m (func (export "f")))
+        #|  (core instance $i (instantiate $m))
+        #|  (func (export "f") (param "x" u32) (result u32)
+        #|    (canon lift (core func $i "f") gc)))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lift core signature mismatch\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "f" (func $f (param "x" u32) (result u32)))
+        #|  (core type $ct (func))
+        #|  (core func (canon lower (func $f) gc (core-type $ct))))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $s (struct))
+        #|  (import "f" (func $f))
+        #|  (core func (canon lower (func $f) gc (core-type $s))))
+      ),
+    ),
+    content=(
+      #|SectionParseError(
+      #|  8,
+      #|  "canonical option `core-type` must reference a core function type",
+      #|)
+    ),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type $r0 (record (field "b" bool) (field "n" u16) (field "s" string)))
+      #|  (import "r" (type $r (eq $r0)))
+      #|  (type $opt (option u32))
+      #|  (core type $str (array (mut i8)))
+      #|  (core type $u16s (array i16))
+      #|  (core type $rec (struct (field i8) (field i16) (field (ref $str))))
+      #|  (core type $empty (sub (struct)))
+      #|  (core type $ft (func
+      #|    (param (ref $str) (ref $u16s) (ref $rec) (ref $empty) externref)
+      #|    (result (ref null $str))))
+      #|  (import "res" (type $res (sub resource)))
+      #|  (type $own_res (own $res))
+      #|  (type $list_u16 (list u16))
+      #|  (import "g" (func $g
+      #|    (param "a" string)
+      #|    (param "b" $list_u16)
+      #|    (param "c" $r)
+      #|    (param "d" $opt)
+      #|    (param "e" $own_res)
+      #|    (result string)))
+      #|  (core func (canon lower (func $g) gc (core-type $ft)))
+      #|  (core module $m
+      #|    (type $str (array i8))
+      #|    (type $u16s (array (mut i16)))
+      #|    (type $rec (struct (field i8) (field i16) (field (ref $str))))
+      #|    (type $empty (struct))
+      #|    (func (export "f")
+      #|      (param (ref $str) (ref $u16s) (ref $rec) (ref $empty) (ref extern))
+      #|      (result (ref $str))
+      #|      local.get 0))
+      #|  (core instance $i (instantiate $m))
+      #|  (func (export "f")
+      #|    (param "a" string)
+      #|    (param "b" $list_u16)
+      #|    (param "c" $r)
+      #|    (param "d" $opt)
+      #|    (param "e" $own_res)
+      #|    (result string)
+      #|    (canon lift (core func $i "f") gc)))
+    ),
+  )
+
+  // GC strings require a concrete `(array i8)`, not `(array i32)` or abstract `(ref array)`.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $bad_arr (array i32))
+        #|  (core type $ft (func (param (ref $bad_arr))))
+        #|  (import "g" (func $g (param "s" string)))
+        #|  (core func (canon lower (func $g) gc (core-type $ft))))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core type $ft (func (param (ref array))))
+        #|  (import "g" (func $g (param "s" string)))
+        #|  (core func (canon lower (func $g) gc (core-type $ft))))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
+  )
+
+  // GC records require packed storage (`i8` for `u8`/`bool`, `i16` for `u16`),
+  // and GC options/results/variants require an empty `(struct)`.
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $r0 (record (field "b" u8)))
+        #|  (import "r" (type $r (eq $r0)))
+        #|  (core type $bad_rec (struct (field i32)))
+        #|  (core type $ft (func (param (ref $bad_rec))))
+        #|  (import "g" (func $g (param "x" $r)))
+        #|  (core func (canon lower (func $g) gc (core-type $ft))))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $opt (option u32))
+        #|  (core type $nonempty (struct (field i32)))
+        #|  (core type $ft (func (param (ref $nonempty))))
+        #|  (import "g" (func $g (param "x" $opt)))
+        #|  (core func (canon lower (func $g) gc (core-type $ft))))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
+  )
 }

@@ -1,6 +1,12 @@
 ///|
+priv struct CoreFuncEntry {
+  ft : @types.FuncType
+  subtypes : Array[@types.SubType?]
+}
+
+///|
 priv enum CoreExternType {
-  Func(@types.FuncType)
+  Func(CoreFuncEntry)
   Table(@types.TableType)
   Memory(@types.MemoryType)
   Global(@types.GlobalType)
@@ -124,14 +130,22 @@ fn core_tag_type_of_idx(m : @types.Module, tag_idx : Int32) -> @types.FuncType? 
 }
 
 ///|
+fn module_subtypes_table(m : @types.Module) -> Array[@types.SubType?] {
+  [
+    for st in m.types => Some(st)
+  ]
+}
+
+///|
 fn core_export_type_of_module(
   m : @types.Module,
   ex : @types.Export,
+  subtypes : Array[@types.SubType?],
 ) -> CoreExternType? {
   match ex.desc {
     Func(func_idx) =>
       match core_func_type_of_idx(m, func_idx) {
-        Some(ft) => Some(Func(ft))
+        Some(ft) => Some(Func({ ft, subtypes, }))
         None => None
       }
     Table(table_idx) =>
@@ -148,11 +162,12 @@ fn core_export_type_of_module(
 fn core_import_type_of_module(
   m : @types.Module,
   desc : @types.ImportDesc,
+  subtypes : Array[@types.SubType?],
 ) -> CoreExternType? {
   match desc {
     Func(tyidx) =>
       match m.func_type_at(tyidx) {
-        Some(ft) => Some(Func(ft))
+        Some(ft) => Some(Func({ ft, subtypes, }))
         None => None
       }
     Table(tt) => Some(Table(tt))
@@ -179,8 +194,9 @@ fn core_module_import_sig_of_module(
   m : @types.Module,
 ) -> Map[String, CoreExternType] {
   let out : Map[String, CoreExternType] = Map([])
+  let subtypes = module_subtypes_table(m)
   for imp in m.imports {
-    if core_import_type_of_module(m, imp.desc) is Some(ty) {
+    if core_import_type_of_module(m, imp.desc, subtypes) is Some(ty) {
       out.set("\{imp.mod_name}::\{imp.name}", ty)
     }
   }
@@ -310,10 +326,127 @@ fn CoreTypeReader::read_name(
 }
 
 ///|
-fn CoreTypeReader::read_core_valtype(
+fn concrete_ref_valtype(
+  idx : Int32,
+  nullable : Bool,
+  subtypes : Array[@types.SubType?],
+) -> @types.ValueType {
+  match subtypes.get(idx).bind(v => v) {
+    Some(st) =>
+      match st.composite {
+        Func(_) =>
+          if nullable {
+            RefNullFuncTyped(idx)
+          } else {
+            RefFuncTyped(idx)
+          }
+        Array(_) => if nullable { RefNullArray(idx) } else { RefArray(idx) }
+        Cont(_) =>
+          if nullable {
+            RefNullContTyped(idx)
+          } else {
+            RefContTyped(idx)
+          }
+        Struct(_) => if nullable { RefNullStruct(idx) } else { RefStruct(idx) }
+      }
+    None => if nullable { RefNullStruct(idx) } else { RefStruct(idx) }
+  }
+}
+
+///|
+fn fixup_concrete_valtype(
+  vt : @types.ValueType,
+  subtypes : Array[@types.SubType?],
+) -> @types.ValueType {
+  match vt {
+    RefStruct(idx) => concrete_ref_valtype(idx, false, subtypes)
+    RefNullStruct(idx) => concrete_ref_valtype(idx, true, subtypes)
+    _ => vt
+  }
+}
+
+///|
+fn fixup_concrete_fieldtype(
+  ft : @types.FieldType,
+  subtypes : Array[@types.SubType?],
+) -> @types.FieldType {
+  match ft.storage_type {
+    Val(vt) =>
+      {
+        storage_type: Val(fixup_concrete_valtype(vt, subtypes)),
+        mutable: ft.mutable,
+      }
+    Packed(_) => ft
+  }
+}
+
+///|
+fn fixup_concrete_subtype(
+  st : @types.SubType,
+  subtypes : Array[@types.SubType?],
+) -> @types.SubType {
+  let composite : @types.CompositeType = match st.composite {
+    Func(ft) =>
+      Func({
+        params: ReadOnlyArray::from_array(
+          [
+            for p in ft.params => fixup_concrete_valtype(p, subtypes)
+          ],
+        ),
+        results: ReadOnlyArray::from_array(
+          [
+            for r in ft.results => fixup_concrete_valtype(r, subtypes)
+          ],
+        ),
+      })
+    Struct(s) =>
+      Struct({
+        fields: ReadOnlyArray::from_array(
+          [
+            for f in s.fields => fixup_concrete_fieldtype(f, subtypes)
+          ],
+        ),
+      })
+    Array(a) =>
+      Array({ element: fixup_concrete_fieldtype(a.element, subtypes), })
+    Cont(idx) => Cont(idx)
+  }
+  { ..st, composite, }
+}
+
+///|
+fn CoreTypeReader::read_s33(
   self : CoreTypeReader,
+) -> Int64 raise ComponentValidationError {
+  let mut value = 0L
+  let mut shift = 0
+  while true {
+    let byte = self.read_u8()
+    let payload = byte & 0x7f
+    if shift == 28 && ((byte & 0x80) != 0 || (payload > 0x0f && payload < 0x70)) {
+      raise SectionParseError(3, "heap type LEB128 out of range")
+    }
+    value = value | (payload.to_int64() << shift)
+    shift += 7
+    if (byte & 0x80) == 0 {
+      if (byte & 0x40) != 0 {
+        value = value | (-1L << shift)
+      }
+      break
+    }
+  }
+  value
+}
+
+///|
+fn CoreTypeReader::read_core_valtype_with_op(
+  self : CoreTypeReader,
+  op : Int32,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  type_bound : Int32,
+  check_bounds : Bool,
 ) -> @types.ValueType raise ComponentValidationError {
-  let op = self.read_u8()
   fn abstract_ref(
     heap : Int32,
     nullable : Bool,
@@ -330,25 +463,27 @@ fn CoreTypeReader::read_core_valtype(
     0x7c => F64
     0x7b => V128
     0x63 | 0x64 => {
-      let mut heap = 0L
-      let mut shift = 0
-      while true {
-        let byte = self.read_u8()
-        let payload = byte & 0x7f
-        if shift == 28 &&
-          ((byte & 0x80) != 0 || (payload > 0x0f && payload < 0x70)) {
+      let heap = self.read_s33()
+      if heap >= 0L {
+        if heap > 0x7FFF_FFFFL {
           raise SectionParseError(3, "heap type LEB128 out of range")
         }
-        heap = heap | (payload.to_int64() << shift)
-        shift += 7
-        if (byte & 0x80) == 0 {
-          if (byte & 0x40) != 0 {
-            heap = heap | (-1L << shift)
-          }
-          break
+        let idx = heap.to_int()
+        if check_bounds && idx >= type_bound {
+          raise SectionParseError(
+            3,
+            "unknown type \{idx}: type index out of bounds",
+          )
         }
+        if idx < module_mask.length() && module_mask[idx] {
+          raise SectionParseError(
+            3,
+            "type index \{idx} is a module type, not a sub type",
+          )
+        }
+        return concrete_ref_valtype(idx, op == 0x63, subtypes)
       }
-      if heap >= 0L || heap < -64L {
+      if heap < -64L {
         raise UnsupportedSection(
           3,
           "unsupported concrete core heap type: \{heap}",
@@ -361,18 +496,66 @@ fn CoreTypeReader::read_core_valtype(
 }
 
 ///|
+fn CoreTypeReader::read_core_valtype(
+  self : CoreTypeReader,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  type_bound : Int32,
+  check_bounds : Bool,
+) -> @types.ValueType raise ComponentValidationError {
+  let op = self.read_u8()
+  self.read_core_valtype_with_op(
+    op, subtypes, module_mask, type_bound, check_bounds,
+  )
+}
+
+///|
+fn CoreTypeReader::read_core_fieldtype(
+  self : CoreTypeReader,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  type_bound : Int32,
+  check_bounds : Bool,
+) -> @types.FieldType raise ComponentValidationError {
+  let op = self.read_u8()
+  let storage_type : @types.StorageType = match op {
+    0x78 => Packed(I8)
+    0x77 => Packed(I16)
+    _ =>
+      Val(
+        self.read_core_valtype_with_op(
+          op, subtypes, module_mask, type_bound, check_bounds,
+        ),
+      )
+  }
+  let mut_byte = self.read_u8()
+  if mut_byte != 0x00 && mut_byte != 0x01 {
+    raise SectionParseError(3, "invalid field mutability: \{mut_byte}")
+  }
+  { storage_type, mutable: mut_byte != 0, }
+}
+
+///|
 fn CoreTypeReader::read_core_functype_body(
   self : CoreTypeReader,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  type_bound : Int32,
+  check_bounds : Bool,
 ) -> @types.FuncType raise ComponentValidationError {
   let nparams = self.read_leb_u32()
   let params : Array[@types.ValueType] = []
   for _i in 0..<nparams {
-    params.push(self.read_core_valtype())
+    params.push(
+      self.read_core_valtype(subtypes, module_mask, type_bound, check_bounds),
+    )
   }
   let nresults = self.read_leb_u32()
   let results : Array[@types.ValueType] = []
   for _i in 0..<nresults {
-    results.push(self.read_core_valtype())
+    results.push(
+      self.read_core_valtype(subtypes, module_mask, type_bound, check_bounds),
+    )
   }
   {
     params: ReadOnlyArray::from_array(params),
@@ -381,34 +564,147 @@ fn CoreTypeReader::read_core_functype_body(
 }
 
 ///|
-fn CoreTypeReader::read_core_functype(
+fn CoreTypeReader::read_core_composite_type(
   self : CoreTypeReader,
-) -> @types.FuncType raise ComponentValidationError {
-  let form = self.read_u8()
-  if form != 0x60 {
-    raise UnsupportedSection(3, "unsupported core functype form: \{form}")
+  op : Int32,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  type_bound : Int32,
+  check_bounds : Bool,
+) -> @types.CompositeType raise ComponentValidationError {
+  match op {
+    0x60 =>
+      Func(
+        self.read_core_functype_body(
+          subtypes, module_mask, type_bound, check_bounds,
+        ),
+      )
+    0x5f => {
+      let nfields = self.read_leb_u32()
+      let fields : Array[@types.FieldType] = []
+      for _ in 0..<nfields {
+        fields.push(
+          self.read_core_fieldtype(
+            subtypes, module_mask, type_bound, check_bounds,
+          ),
+        )
+      }
+      Struct({ fields: ReadOnlyArray::from_array(fields), })
+    }
+    0x5e =>
+      Array({
+        element: self.read_core_fieldtype(
+          subtypes, module_mask, type_bound, check_bounds,
+        ),
+      })
+    0x5d => {
+      let idx = self.read_s33()
+      if idx < 0L || idx > 0x7FFF_FFFFL {
+        raise SectionParseError(3, "invalid continuation type index")
+      }
+      let target = idx.to_int()
+      if check_bounds && target >= type_bound {
+        raise SectionParseError(
+          3,
+          "unknown type \{target}: type index out of bounds",
+        )
+      }
+      Cont(target)
+    }
+    _ => raise UnsupportedSection(3, "unsupported core composite opcode: \{op}")
   }
-  self.read_core_functype_body()
+}
+
+///|
+fn CoreTypeReader::read_core_subtype_after_op(
+  self : CoreTypeReader,
+  op : Int32,
+  subtypes : Array[@types.SubType?],
+  module_mask : Array[Bool],
+  self_idx : Int32,
+  type_bound : Int32,
+  check_bounds : Bool,
+) -> @types.SubType raise ComponentValidationError {
+  match op {
+    0x50 | 0x4f => {
+      let final_ = op == 0x4f
+      let supertype_count = self.read_leb_u32()
+      if supertype_count > 1 {
+        raise SectionParseError(3, "too many supertypes")
+      }
+      let supertypes : Array[Int32] = []
+      for _ in 0..<supertype_count {
+        let sup = self.read_leb_u32()
+        if check_bounds && (sup < 0 || sup >= self_idx) {
+          raise SectionParseError(
+            3,
+            "unknown type \{sup}: type index out of bounds",
+          )
+        }
+        if sup >= 0 && sup < module_mask.length() && module_mask[sup] {
+          raise SectionParseError(
+            3,
+            "type index \{sup} is a module type, not a sub type",
+          )
+        }
+        if subtypes.get(sup).bind(v => v) is Some(sup_st) && sup_st.final_ {
+          raise SectionParseError(3, "sub type cannot subtype a final type")
+        }
+        supertypes.push(sup)
+      }
+      let comp_op = self.read_u8()
+      let composite = self.read_core_composite_type(
+        comp_op, subtypes, module_mask, type_bound, check_bounds,
+      )
+      { final_, supertypes: ReadOnlyArray::from_array(supertypes), composite, }
+    }
+    _ => {
+      let composite = self.read_core_composite_type(
+        op, subtypes, module_mask, type_bound, check_bounds,
+      )
+      { final_: true, supertypes: [], composite, }
+    }
+  }
 }
 
 ///|
 fn CoreTypeReader::read_extern_type_sig(
   self : CoreTypeReader,
   kind : Int32,
-  func_types : Array[@types.FuncType?],
+  local_subtypes : Array[@types.SubType?],
+  local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?],
 ) -> CoreExternType? raise ComponentValidationError {
-  let func_type_bound = func_types.length()
+  let type_bound = local_entries.length()
+  let empty_mask : Array[Bool] = []
   match kind {
     0x00 => {
       let idx = self.read_leb_u32()
-      if idx < 0 || idx >= func_type_bound {
+      if idx < 0 || idx >= type_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      func_types[idx].map(ft => Func(ft))
+      match local_entries[idx] {
+        Some((st, override_subtypes)) =>
+          match st.composite {
+            Func(ft) =>
+              Some(
+                Func({
+                  ft,
+                  subtypes: override_subtypes.unwrap_or(local_subtypes),
+                }),
+              )
+            _ =>
+              raise SectionParseError(
+                3,
+                "type index \{idx} is not a function type",
+              )
+          }
+        None => None
+      }
     }
     0x01 => {
-      // tabletype: elemtype + limits
-      let elem_ty = self.read_core_valtype()
+      let elem_ty = self.read_core_valtype(
+        local_subtypes, empty_mask, type_bound, true,
+      )
       let flags = self.read_u8()
       let min = self.read_leb_u32()
       let max = if (flags & 0x01) != 0 {
@@ -423,7 +719,6 @@ fn CoreTypeReader::read_extern_type_sig(
       Some(Table({ elem_type: elem_ty, limits, is_table64: false, }))
     }
     0x02 => {
-      // memtype: flags + limits (track memory64 when present)
       let flags = self.read_u8()
       let min = self.read_leb_u32()
       if min > 65536 {
@@ -452,8 +747,9 @@ fn CoreTypeReader::read_extern_type_sig(
       )
     }
     0x03 => {
-      // globaltype: valtype + mut
-      let vt = self.read_core_valtype()
+      let vt = self.read_core_valtype(
+        local_subtypes, empty_mask, type_bound, true,
+      )
       let mutable = self.read_u8() != 0
       Some(Global({ value_type: vt, mutable, }))
     }
@@ -462,10 +758,21 @@ fn CoreTypeReader::read_extern_type_sig(
         raise SectionParseError(3, "invalid tag attribute")
       }
       let idx = self.read_leb_u32()
-      if idx < 0 || idx >= func_type_bound {
+      if idx < 0 || idx >= type_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      func_types[idx].map(ft => Tag(ft))
+      match local_entries[idx] {
+        Some((st, _)) =>
+          match st.composite {
+            Func(ft) => Some(Tag(ft))
+            _ =>
+              raise SectionParseError(
+                3,
+                "type index \{idx} is not a function type",
+              )
+          }
+        None => None
+      }
     }
     _ => raise SectionParseError(3, "unknown core extern kind: \{kind}")
   }
@@ -482,23 +789,23 @@ priv struct CoreModuleTypeSignature {
 ///|
 priv enum CoreTypeEntry {
   Module(CoreModuleTypeSignature)
-  Func(@types.FuncType)
+  Sub(@types.SubType, Array[@types.SubType?])
 }
 
 ///|
-fn resolve_aliased_core_func_type(
+fn resolve_aliased_core_subtype(
   depth : Int32,
   idx : Int32,
-  local_func_types : Array[@types.FuncType?],
+  local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?],
   current_core_types : Array[CoreTypeEntry?],
   outer_core_types : Array[Array[CoreTypeEntry?]],
   check_outer_bounds~ : Bool,
-) -> @types.FuncType? raise ComponentValidationError {
+) -> (@types.SubType, Array[@types.SubType?]?)? raise ComponentValidationError {
   if depth == 0 {
-    if check_outer_bounds && (idx < 0 || idx >= local_func_types.length()) {
+    if check_outer_bounds && (idx < 0 || idx >= local_entries.length()) {
       raise SectionParseError(3, "type index out of bounds")
     }
-    return local_func_types.get(idx).bind(v => v)
+    return local_entries.get(idx).bind(v => v)
   }
   let target_scope = if depth == 1 {
     Some(current_core_types)
@@ -511,7 +818,7 @@ fn resolve_aliased_core_func_type(
         raise SectionParseError(3, "type index out of bounds")
       }
       match scope.get(idx).bind(v => v) {
-        Some(Func(ft)) => Some(ft)
+        Some(Sub(st, subtypes)) => Some((st, Some(subtypes)))
         Some(Module(_)) =>
           raise UnsupportedSection(
             3, "aliasing core module types into a core module's types index space",
@@ -540,14 +847,16 @@ fn CoreTypeReader::read_module_type(
   let imports : Array[CoreModuleTypeImport] = []
   let export_types : Map[String, CoreExternType] = Map([])
   let export_kinds : Map[String, Int32] = Map([])
-  let func_types : Array[@types.FuncType?] = []
+  let local_subtypes : Array[@types.SubType?] = []
+  let local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?] = []
+  let empty_mask : Array[Bool] = []
   let mut detail_error = None
   let max_outer_depth = outer_core_types.length() + 1
 
   fn read_extern(
     kind : Int32,
   ) -> CoreExternType? raise ComponentValidationError {
-    let ty = r.read_extern_type_sig(kind, func_types)
+    let ty = r.read_extern_type_sig(kind, local_subtypes, local_entries)
     let detail = match ty {
       Some(Table(table)) =>
         match table.elem_type {
@@ -581,7 +890,52 @@ fn CoreTypeReader::read_module_type(
           imports.push({ mod_name, name, ty, })
         }
       }
-      0x01 => func_types.push(Some(r.read_core_functype()))
+      0x01 => {
+        let op = r.read_u8()
+        if op == 0x4e {
+          let rec_len = r.read_leb_u32()
+          let rec_start = local_subtypes.length()
+          let type_bound = rec_start + rec_len
+          for _ in 0..<rec_len {
+            local_subtypes.push(None)
+            local_entries.push(None)
+          }
+          for j in 0..<rec_len {
+            let st = r.read_core_subtype_after_op(
+              r.read_u8(),
+              local_subtypes,
+              empty_mask,
+              rec_start + j,
+              type_bound,
+              true,
+            )
+            local_subtypes[rec_start + j] = Some(st)
+          }
+          for j in 0..<rec_len {
+            if local_subtypes[rec_start + j] is Some(st) {
+              let fixed = fixup_concrete_subtype(st, local_subtypes)
+              local_subtypes[rec_start + j] = Some(fixed)
+              local_entries[rec_start + j] = Some((fixed, None))
+            }
+          }
+        } else {
+          let self_idx = local_subtypes.length()
+          local_subtypes.push(None)
+          local_entries.push(None)
+          let st = r.read_core_subtype_after_op(
+            op,
+            local_subtypes,
+            empty_mask,
+            self_idx,
+            self_idx + 1,
+            true,
+          )
+          local_subtypes[self_idx] = Some(st)
+          let fixed = fixup_concrete_subtype(st, local_subtypes)
+          local_subtypes[self_idx] = Some(fixed)
+          local_entries[self_idx] = Some((fixed, None))
+        }
+      }
       0x02 => {
         let sort = r.read_u8()
         let target_tag = r.read_u8()
@@ -593,16 +947,16 @@ fn CoreTypeReader::read_module_type(
               raise SectionParseError(3, "outer alias depth out of bounds")
             }
             if sort == 0x10 {
-              func_types.push(
-                resolve_aliased_core_func_type(
-                  depth,
-                  idx,
-                  func_types,
-                  current_core_types,
-                  outer_core_types,
-                  check_outer_bounds~,
-                ),
+              let resolved = resolve_aliased_core_subtype(
+                depth,
+                idx,
+                local_entries,
+                current_core_types,
+                outer_core_types,
+                check_outer_bounds~,
               )
+              local_subtypes.push(resolved.map(pair => pair.0))
+              local_entries.push(resolved)
             }
           }
           _ =>
@@ -631,43 +985,98 @@ fn CoreTypeReader::read_module_type(
 }
 
 ///|
-fn CoreTypeReader::read_prefixed_core_functype(
-  self : CoreTypeReader,
-) -> @types.FuncType raise ComponentValidationError {
-  if self.read_u8() != 0x50 {
-    raise SectionParseError(3, "invalid prefixed core subtype")
-  }
-  let supertype_count = self.read_leb_u32()
-  for _ in 0..<supertype_count {
-    self.read_leb_u32() |> ignore
-  }
-  if self.read_u8() != 0x60 {
-    raise UnsupportedSection(3, "unsupported core subtype")
-  }
-  self.read_core_functype_body()
-}
-
-///|
-fn CoreTypeReader::read_component_core_type(
+fn CoreTypeReader::read_component_core_type_group(
   r : CoreTypeReader,
   current_core_types : Array[CoreTypeEntry?],
   outer_core_types : Array[Array[CoreTypeEntry?]],
   allow_prefixed~ : Bool,
   check_outer_bounds~ : Bool,
-) -> CoreTypeEntry raise ComponentValidationError {
-  match r.read_u8() {
-    0x50 =>
+) -> Array[CoreTypeEntry] raise ComponentValidationError {
+  let op = r.read_u8()
+  if op == 0x50 {
+    return [
       Module(
         r.read_module_type(
           current_core_types,
           outer_core_types,
           check_outer_bounds~,
         ),
-      )
-    0x60 => Func(r.read_core_functype_body())
-    0x00 if allow_prefixed => Func(r.read_prefixed_core_functype())
-    op => raise UnsupportedSection(3, "unsupported core type opcode: \{op}")
+      ),
+    ]
   }
+  let local_subtypes : Array[@types.SubType?] = []
+  let module_mask : Array[Bool] = []
+  for entry in current_core_types {
+    match entry {
+      Some(Sub(st, _)) => {
+        local_subtypes.push(Some(st))
+        module_mask.push(false)
+      }
+      Some(Module(_)) => {
+        local_subtypes.push(None)
+        module_mask.push(true)
+      }
+      None => {
+        local_subtypes.push(None)
+        module_mask.push(false)
+      }
+    }
+  }
+  let rec_start = local_subtypes.length()
+  if op == 0x4e {
+    let rec_len = r.read_leb_u32()
+    let type_bound = rec_start + rec_len
+    for _ in 0..<rec_len {
+      local_subtypes.push(None)
+      module_mask.push(false)
+    }
+    for j in 0..<rec_len {
+      let st = r.read_core_subtype_after_op(
+        r.read_u8(),
+        local_subtypes,
+        module_mask,
+        rec_start + j,
+        type_bound,
+        check_outer_bounds,
+      )
+      local_subtypes[rec_start + j] = Some(st)
+    }
+    let out : Array[CoreTypeEntry] = []
+    for j in 0..<rec_len {
+      if local_subtypes[rec_start + j] is Some(st) {
+        let fixed = fixup_concrete_subtype(st, local_subtypes)
+        local_subtypes[rec_start + j] = Some(fixed)
+        out.push(Sub(fixed, local_subtypes))
+      }
+    }
+    return out
+  }
+  let sub_op = if op == 0x00 {
+    if !allow_prefixed {
+      raise UnsupportedSection(3, "unsupported core type opcode: 0")
+    }
+    let next_op = r.read_u8()
+    if next_op != 0x50 && next_op != 0x4f {
+      raise SectionParseError(3, "invalid prefixed core subtype")
+    }
+    next_op
+  } else {
+    op
+  }
+  local_subtypes.push(None)
+  module_mask.push(false)
+  let st = r.read_core_subtype_after_op(
+    sub_op,
+    local_subtypes,
+    module_mask,
+    rec_start,
+    rec_start + 1,
+    check_outer_bounds,
+  )
+  local_subtypes[rec_start] = Some(st)
+  let fixed = fixup_concrete_subtype(st, local_subtypes)
+  local_subtypes[rec_start] = Some(fixed)
+  [Sub(fixed, local_subtypes)]
 }
 
 ///|
@@ -681,16 +1090,17 @@ fn parse_core_type_section(
   let local_core_types : Array[CoreTypeEntry?] = [..existing_core_types]
   let entries : Array[CoreTypeEntry?] = []
   for _ in 0..<n {
-    let entry = Some(
-      r.read_component_core_type(
-        local_core_types,
-        outer_core_types,
-        allow_prefixed=true,
-        check_outer_bounds=true,
-      ),
+    let group = r.read_component_core_type_group(
+      local_core_types,
+      outer_core_types,
+      allow_prefixed=true,
+      check_outer_bounds=true,
     )
-    local_core_types.push(entry)
-    entries.push(entry)
+    for item in group {
+      let entry = Some(item)
+      local_core_types.push(entry)
+      entries.push(entry)
+    }
   }
   if !r.is_eof() {
     raise SectionParseError(3, "trailing bytes in core type section")
@@ -712,9 +1122,9 @@ fn parse_single_component_core_type(
   allow_prefixed~ : Bool,
   check_outer_bounds~ : Bool,
   raise_detail_error~ : Bool,
-) -> CoreTypeEntry raise ComponentValidationError {
+) -> Array[CoreTypeEntry] raise ComponentValidationError {
   let r = CoreTypeReader::CoreTypeReader(payload)
-  let entry = r.read_component_core_type(
+  let group = r.read_component_core_type_group(
     current_core_types,
     outer_core_types,
     allow_prefixed~,
@@ -723,8 +1133,12 @@ fn parse_single_component_core_type(
   if !r.is_eof() {
     raise SectionParseError(3, "trailing bytes in core type payload")
   }
-  if raise_detail_error && entry is Module(sig) && sig.detail_error is Some(err) {
-    raise err
+  if raise_detail_error {
+    for entry in group {
+      if entry is Module(sig) && sig.detail_error is Some(err) {
+        raise err
+      }
+    }
   }
-  entry
+  group
 }

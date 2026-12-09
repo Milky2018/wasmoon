@@ -315,6 +315,7 @@ fn parse_core_field(
   match field[1] {
     Atom("module") => parse_core_module_field(field, state)
     Atom("type") => parse_core_type_field(field, state)
+    Atom("rec") => parse_core_rec_field(field, state)
     Atom("instance") => parse_core_instance_field(field, state)
     Atom("func") => parse_core_func_field(field, state)
     _ => raise Unsupported("unsupported core declaration")

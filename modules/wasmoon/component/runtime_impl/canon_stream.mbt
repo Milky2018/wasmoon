@@ -168,6 +168,7 @@ fn progress_host_stream_sources(
           realloc: read.realloc,
           post_return: None,
           encoding: read.encoding,
+          gc_abi: false,
         }
         for i, value in values {
           store_host_stream_value(
@@ -818,6 +819,7 @@ fn instantiate_canon_stream_write(
                       realloc: pr0.realloc,
                       encoding: pr0.encoding,
                       post_return: None,
+                      gc_abi: false,
                     }
                     let (reader_size, _) = pr0.payload_type.layout(
                       reader_resources, store,

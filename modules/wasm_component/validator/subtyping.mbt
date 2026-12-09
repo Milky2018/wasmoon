@@ -122,12 +122,39 @@ fn limits_import_compatible(
 }
 
 ///|
+fn core_func_entry_compatible(
+  expected : CoreFuncEntry,
+  provided : CoreFuncEntry,
+) -> Bool {
+  if expected.ft == provided.ft &&
+    expected.subtypes.is_empty() &&
+    provided.subtypes.is_empty() {
+    return true
+  }
+  let dummy = @types.SubType::func([], [])
+  let provided_types : Array[@types.SubType] = [
+    for entry in provided.subtypes => entry.unwrap_or(dummy)
+  ]
+  let expected_types : Array[@types.SubType] = [
+    for entry in expected.subtypes => entry.unwrap_or(dummy)
+  ]
+  let provided_idx = provided_types.length()
+  provided_types.push(@types.SubType::from_func(provided.ft))
+  let expected_idx = expected_types.length()
+  expected_types.push(@types.SubType::from_func(expected.ft))
+  @types.SubtypingContext::cross_module(provided_types, expected_types).is_subtype(
+    provided_idx, expected_idx,
+  )
+}
+
+///|
 fn core_import_compatible(
   expected : CoreExternType,
   provided : CoreExternType,
 ) -> Bool {
   match (expected, provided) {
-    (Func(a), Func(b)) | (Tag(a), Tag(b)) => a == b
+    (Func(a), Func(b)) => core_func_entry_compatible(a, b)
+    (Tag(a), Tag(b)) => a == b
     (Global(a), Global(b)) => a == b
     (Table(a), Table(b)) =>
       a.elem_type == b.elem_type &&

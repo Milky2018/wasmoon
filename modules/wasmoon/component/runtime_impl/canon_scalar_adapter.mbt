@@ -47,6 +47,7 @@ fn invoke_sync_lift_core(
 
 ///|
 fn scalar_canon_resources(resources : CanonResources) -> Bool {
+  !resources.gc_abi &&
   resources.mem_addr is None &&
   resources.realloc is None &&
   resources.post_return is None

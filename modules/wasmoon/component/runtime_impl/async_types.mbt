@@ -78,6 +78,7 @@ struct CanonResources {
   realloc : CanonicalRealloc?
   post_return : CoreFuncRef?
   encoding : StringEncoding
+  gc_abi : Bool
 }
 
 ///|

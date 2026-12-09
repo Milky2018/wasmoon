@@ -71,7 +71,9 @@ fn instantiate_canon_lower(
   }
   let resources = resolve_canon_resources(opts, state)
   let is_async_lower = canon_opt_is_async(opts)
-  if func_type_needs_memory(func_type, func_types) && resources.mem_addr is None {
+  if !resources.gc_abi &&
+    func_type_needs_memory(func_type, func_types) &&
+    resources.mem_addr is None {
     raise MissingCanonMemory
   }
   let mem_is_64 = match resources.mem_addr {
@@ -402,10 +404,32 @@ fn instantiate_canon_lower(
       alloc_component_host_core_func(store, core_type, host),
     )
   } else {
-    let core_type = core_func_type_from_component(
-      func_type, func_types, mem_is_64,
-    )
-    let indirect_result = func_type.result is Some(result) &&
+    let mut gc_core_type_info : (Int32, Array[@types.SubType])? = None
+    let core_type = if resources.gc_abi {
+      let mut explicit_core_tyidx : Int32? = None
+      for opt in opts {
+        if opt is CoreType(idx) {
+          explicit_core_tyidx = Some(idx)
+          break
+        }
+      }
+      guard explicit_core_tyidx is Some(core_tyidx) &&
+        core_tyidx >= 0 &&
+        core_tyidx < state.core_types.length() else {
+        raise InvalidTypeDef(-1)
+      }
+      let subtypes = parse_runtime_core_subtypes(state.core_types)
+      guard subtypes[core_tyidx].composite is Func(ft) else {
+        raise InvalidTypeDef(core_tyidx)
+      }
+      gc_core_type_info = Some((core_tyidx, subtypes))
+      ft
+    } else {
+      core_func_type_from_component(func_type, func_types, mem_is_64)
+    }
+    let host_instance_ref : Ref[@runtime.ModuleInstance?] = Ref(None)
+    let indirect_result = !resources.gc_abi &&
+      func_type.result is Some(result) &&
       core_types_for_valtype(result, func_types, mem_is_64, max_flat=2).length() >
       1
     let host = fn(
@@ -601,7 +625,7 @@ fn instantiate_canon_lower(
           async_state.tasks.clear_sync_lower_states(outer_task_id)
 
           let mut out_ptr : Int64? = None
-          if func_type.result is Some(rty) {
+          if !resources.gc_abi && func_type.result is Some(rty) {
             let flat = core_types_for_valtype(
               rty,
               func_types,
@@ -623,7 +647,15 @@ fn instantiate_canon_lower(
             }
           }
           let out = component_results_to_core(
-            vals0, func_type, func_types, resources, store, out_ptr, caller_table,
+            vals0,
+            func_type,
+            func_types,
+            resources,
+            store,
+            out_ptr,
+            caller_table,
+            core_instance?=host_instance_ref.val,
+            core_func_type=core_type,
           ) catch {
             e => trap_canon(canon_err_message(e))
           }
@@ -661,7 +693,7 @@ fn instantiate_canon_lower(
             cleanup_sync_lower_task(st.task_id)
             let mut out_ptr : Int64? = None
             match func_type.result {
-              Some(rty) => {
+              Some(rty) if !resources.gc_abi => {
                 let flat = core_types_for_valtype(
                   rty,
                   func_types,
@@ -683,10 +715,18 @@ fn instantiate_canon_lower(
                   }
                 }
               }
-              None => ()
+              _ => ()
             }
             let out = component_results_to_core(
-              vals0, func_type, func_types, resources, store, out_ptr, caller_table,
+              vals0,
+              func_type,
+              func_types,
+              resources,
+              store,
+              out_ptr,
+              caller_table,
+              core_instance?=host_instance_ref.val,
+              core_func_type=core_type,
             ) catch {
               e => trap_canon(canon_err_message(e))
             }
@@ -723,7 +763,7 @@ fn instantiate_canon_lower(
         }
       }
       let mut out_ptr : Int64? = None
-      if func_type.result is Some(rty) {
+      if !resources.gc_abi && func_type.result is Some(rty) {
         let flat = core_types_for_valtype(
           rty,
           func_types,
@@ -746,18 +786,43 @@ fn instantiate_canon_lower(
         }
       }
       let out = component_results_to_core(
-        results, func_type, func_types, resources, store, out_ptr, caller_table,
+        results,
+        func_type,
+        func_types,
+        resources,
+        store,
+        out_ptr,
+        caller_table,
+        core_instance?=host_instance_ref.val,
+        core_func_type=core_type,
       ) catch {
         e => trap_canon(canon_err_message(e))
       }
       out
     }
-    let func_addr = store.alloc_host_func(host, func_type=core_type, type_idx=0) catch {
+    let host_type_idx = gc_core_type_info.map(info => info.0).unwrap_or(0)
+    let func_addr = store.alloc_host_func(
+      host,
+      func_type=core_type,
+      type_idx=host_type_idx,
+    ) catch {
       error => raise ComponentRuntimeError::from_core(error)
     }
-    let instance = store.host_call_instance(func_addr) catch {
-      error => raise ComponentRuntimeError::from_core(error)
+    let instance = match gc_core_type_info {
+      Some((core_tyidx, subtypes)) =>
+        store.host_call_instance(
+          func_addr,
+          types=ReadOnlyArray::from_array(subtypes),
+          type_idx=core_tyidx,
+        ) catch {
+          error => raise ComponentRuntimeError::from_core(error)
+        }
+      None =>
+        store.host_call_instance(func_addr) catch {
+          error => raise ComponentRuntimeError::from_core(error)
+        }
     }
+    host_instance_ref.val = Some(instance)
     state.core_funcs.push({
       instance,
       func_idx: 0,

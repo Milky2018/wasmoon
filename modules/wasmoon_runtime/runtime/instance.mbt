@@ -415,6 +415,9 @@ pub fn Store::new_instance(
 pub fn Store::host_call_instance(
   self : Store,
   address : Int32,
+  types? : ReadOnlyArray[@types.SubType],
+  type_rec_groups? : ReadOnlyArray[Int32],
+  type_idx? : Int32,
 ) -> ModuleInstance raise RuntimeError {
   self.ensure_open()
   guard self.get_func_inst(address)
@@ -422,15 +425,45 @@ pub fn Store::host_call_instance(
     raise TypeMismatch
   }
   let signature = self.get_func_type(address)
-  let instance = {
-    ..ModuleInstance(),
-    types: [@types.SubType::from_func(signature)],
-    canonical_type_indices: [0],
-    func_addrs: [address],
-    func_type_indices: [0],
+  match types {
+    None => {
+      let instance = {
+        ..ModuleInstance(),
+        types: [@types.SubType::from_func(signature)],
+        canonical_type_indices: [0],
+        func_addrs: [address],
+        func_type_indices: [0],
+      }
+      self.register_instance(instance) |> ignore
+      instance
+    }
+    Some(custom_types) => {
+      let tidx = type_idx.unwrap_or(0)
+      let rec_groups = type_rec_groups.unwrap_or([])
+      let canonical = ReadOnlyArray::from_array(
+        @types.compute_canonical_type_indices(
+          [..custom_types],
+          type_rec_groups=[..rec_groups],
+        ),
+      )
+      let instance = {
+        ..ModuleInstance(),
+        types: custom_types,
+        type_rec_groups: rec_groups,
+        canonical_type_indices: canonical,
+        func_addrs: [address],
+        func_type_indices: [tidx],
+      }
+      let inst_idx = self.register_instance(instance)
+      if address >= 0 && address < self.func_owners.length() {
+        self.func_owners[address] = Module(inst_idx)
+      }
+      if address >= 0 && address < self.func_type_indices.length() {
+        self.func_type_indices[address] = tidx
+      }
+      instance
+    }
   }
-  self.register_instance(instance) |> ignore
-  instance
 }
 
 ///|

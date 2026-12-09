@@ -714,7 +714,7 @@ pub fn Store::get_wasi_memory(Self) -> Memory raise RuntimeError
 pub fn Store::guest_exception(Self, Int32, ArrayView[RootedValue]) -> GuestException raise RuntimeError
 pub fn Store::has_c_heap(Self) -> Bool
 pub fn Store::has_guest_continuation(Self, Int64) -> Bool
-pub fn Store::host_call_instance(Self, Int32) -> ModuleInstance raise RuntimeError
+pub fn Store::host_call_instance(Self, Int32, types? : ReadOnlyArray[@types.SubType], type_rec_groups? : ReadOnlyArray[Int32], type_idx? : Int32) -> ModuleInstance raise RuntimeError
 pub fn Store::host_exports(Self, ArrayView[(String, ExternVal)]) -> ModuleInstance raise RuntimeError
 pub fn Store::identity(Self) -> StoreIdentity
 pub fn[T, E : Error] Store::in_execution_scope(Self, ExecutionScope?, () -> T raise E) -> T raise E

@@ -91,7 +91,13 @@ test "lowering a wrong resource type preserves the caller handle" {
       U32(handle),
       TypeIdx(1),
       [Some(ResourceType(2, 0x7f, None, GuestDefined)), Some(Own(0))],
-      { mem_addr: None, realloc: None, post_return: None, encoding: Utf8, },
+      {
+        mem_addr: None,
+        realloc: None,
+        post_return: None,
+        encoding: Utf8,
+        gc_abi: false,
+      },
       store,
       (source, target),
     )

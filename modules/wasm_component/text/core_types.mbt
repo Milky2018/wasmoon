@@ -75,6 +75,144 @@ fn parse_core_heap_type(
 }
 
 ///|
+fn parse_core_storage_type(
+  expr : SExpr,
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreStorageType raise ComponentTextError {
+  if expr is Atom("i8") {
+    return I8
+  }
+  if expr is Atom("i16") {
+    return I16
+  }
+  Val(parse_core_valtype(expr, core_type_names))
+}
+
+///|
+fn parse_core_field_type(
+  expr : SExpr,
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreFieldType raise ComponentTextError {
+  if expr is List([Atom("mut"), inner]) {
+    return {
+      storage: parse_core_storage_type(inner, core_type_names),
+      mutable: true,
+    }
+  }
+  { storage: parse_core_storage_type(expr, core_type_names), mutable: false, }
+}
+
+///|
+fn parse_core_composite_type(
+  body : Array[SExpr],
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreCompositeType raise ComponentTextError {
+  if body.is_empty() {
+    raise Unsupported("empty core composite type")
+  }
+  if body[0] is Atom("func") {
+    return Func(parse_core_func_type(body, core_type_names))
+  }
+  if body[0] is Atom("array") {
+    if body.length() != 2 {
+      raise Unsupported("core array type must be `(array <fieldtype>)`")
+    }
+    let elem = match body[1] {
+      List([Atom("field"), ..] as field_items) => {
+        let mut idx = 1
+        if idx < field_items.length() &&
+          field_items[idx] is Atom(name) &&
+          name.has_prefix("$") {
+          idx += 1
+        }
+        if idx + 1 != field_items.length() {
+          raise Unsupported("core array field must contain one storage type")
+        }
+        parse_core_field_type(field_items[idx], core_type_names)
+      }
+      other => parse_core_field_type(other, core_type_names)
+    }
+    return Array(elem)
+  }
+  if body[0] is Atom("struct") {
+    let fields : Array[@encoder.CoreFieldType] = []
+    for i in 1..<body.length() {
+      match body[i] {
+        List([Atom("field"), ..] as field_items) => {
+          let mut idx = 1
+          if idx < field_items.length() &&
+            field_items[idx] is Atom(name) &&
+            name.has_prefix("$") {
+            idx += 1
+          }
+          if idx >= field_items.length() {
+            raise Unsupported("core struct field is missing storage type")
+          }
+          for j in idx..<field_items.length() {
+            fields.push(parse_core_field_type(field_items[j], core_type_names))
+          }
+        }
+        other => fields.push(parse_core_field_type(other, core_type_names))
+      }
+    }
+    return Struct(fields)
+  }
+  raise Unsupported("unsupported core composite type")
+}
+
+///|
+fn parse_core_subtype(
+  body : Array[SExpr],
+  core_type_names : Array[NamedBinding],
+) -> @encoder.CoreSubType raise ComponentTextError {
+  if body.is_empty() {
+    raise Unsupported("empty core subtype")
+  }
+  if body[0] is Atom("sub") {
+    let mut idx = 1
+    let mut final_ = false
+    if idx < body.length() && body[idx] is Atom("final") {
+      final_ = true
+      idx += 1
+    }
+    let supertypes : Array[Int32] = []
+    while idx < body.length() {
+      match body[idx] {
+        List(comp_items) => {
+          if idx + 1 != body.length() {
+            raise Unsupported("trailing items in core `sub` declaration")
+          }
+          return {
+            final_,
+            supertypes,
+            composite: parse_core_composite_type(comp_items, core_type_names),
+          }
+        }
+        sup_expr => {
+          let sup_idx = if sup_expr is Atom(name) && name.has_prefix("$") {
+            match lookup_named_index(core_type_names, name) {
+              Some(found) => found
+              None =>
+                raise Unsupported("unknown core supertype reference '\{name}'")
+            }
+          } else {
+            parse_u32_literal(sup_expr, "core supertype index")
+          }
+          supertypes.push(sup_idx)
+          idx += 1
+        }
+      }
+    }
+    raise Unsupported("core `sub` declaration is missing composite type")
+  }
+  {
+    final_: true,
+    supertypes: [],
+    composite: parse_core_composite_type(body, core_type_names),
+  }
+}
+
+///|
 fn parse_core_valtype(
   expr : SExpr,
   core_type_names : Array[NamedBinding],
@@ -428,14 +566,42 @@ fn parse_core_module_typedef(
       } else {
         raise Unsupported("core module type body must be a list")
       }
-      if body.is_empty() || !(body[0] is Atom("func")) {
+      if body.is_empty() {
         raise Unsupported("unsupported core module type declaration")
       }
-      let ft = parse_core_func_type(body, func_type_names)
-      decls.push(Type(ft))
       let type_idx = func_type_count
       func_type_count += 1
       bind_named_index(func_type_names, name_opt, type_idx)
+      if body[0] is Atom("func") {
+        let ft = parse_core_func_type(body, func_type_names)
+        decls.push(Type(ft))
+      } else {
+        let st = parse_core_subtype(body, func_type_names)
+        decls.push(SubType(st))
+      }
+      continue
+    }
+    if field[0] is Atom("rec") {
+      let sub_bodies : Array[Array[SExpr]] = []
+      for j in 1..<field.length() {
+        guard field[j] is List([Atom("type"), ..] as sub_field) else {
+          raise Unsupported("core rec group must contain `(type ...)` entries")
+        }
+        let sub_name = parse_optional_identifier(sub_field, 1)
+        let sub_body_idx = if sub_name is Some(_) { 2 } else { 1 }
+        if sub_body_idx + 1 != sub_field.length() {
+          raise Unsupported("core rec type entry must have one body")
+        }
+        guard sub_field[sub_body_idx] is List(sub_body) else {
+          raise Unsupported("core rec type body must be a list")
+        }
+        let idx = func_type_count
+        func_type_count += 1
+        bind_named_index(func_type_names, sub_name, idx)
+        sub_bodies.push(sub_body)
+      }
+      let subtypes = sub_bodies.map(b => parse_core_subtype(b, func_type_names))
+      decls.push(Rec(subtypes))
       continue
     }
     if field[0] is Atom("export") {
@@ -506,13 +672,59 @@ fn parse_core_type_field(
   if body.is_empty() {
     raise Unsupported("core type declaration body is empty")
   }
-  let td : @encoder.CoreTypeDef = if body[0] is Atom("module") {
-    parse_core_module_typedef(body, 1, state)
-  } else if body[0] is Atom("func") {
-    Func(parse_core_func_type(body, state.core_type_space.names))
-  } else {
-    raise Unsupported("unsupported core type declaration")
+  if body[0] is Atom("module") {
+    let td = parse_core_module_typedef(body, 1, state)
+    let idx = ensure_core_typedef(state, td)
+    bind_named_index(state.core_type_space.names, name_opt, idx)
+    return
   }
-  let idx = ensure_core_typedef(state, td)
-  bind_named_index(state.core_type_space.names, name_opt, idx)
+  let scoped_names : Array[NamedBinding] = [..state.core_type_space.names]
+  bind_named_index(scoped_names, name_opt, state.core_type_space.next)
+  if body[0] is Atom("func") {
+    let td : @encoder.CoreTypeDef = Func(
+      parse_core_func_type(body, scoped_names),
+    )
+    let idx = ensure_core_typedef(state, td)
+    bind_named_index(state.core_type_space.names, name_opt, idx)
+    return
+  }
+  if body[0] is (Atom("struct") | Atom("array") | Atom("sub")) {
+    let st = parse_core_subtype(body, scoped_names)
+    let td : @encoder.CoreTypeDef = Sub(st)
+    let idx = state.core_type_space.register(name_opt)
+    state.core_type_indices.set(@encoder.encode_core_typedef(td), idx)
+    push_section(state, CoreType(@encoder.encode_core_type_section([td])))
+    return
+  }
+  raise Unsupported("unsupported core type declaration")
+}
+
+///|
+fn parse_core_rec_field(
+  field : Array[SExpr],
+  state : ComponentBuildState,
+) -> Unit raise ComponentTextError {
+  let sub_bodies : Array[Array[SExpr]] = []
+  for i in 2..<field.length() {
+    guard field[i] is List([Atom("type"), ..] as sub_field) else {
+      raise Unsupported("core rec group must contain `(type ...)` entries")
+    }
+    let name_opt = parse_optional_identifier(sub_field, 1)
+    let body_idx = if name_opt is Some(_) { 2 } else { 1 }
+    if body_idx + 1 != sub_field.length() {
+      raise Unsupported("core rec type entry must have one body")
+    }
+    guard sub_field[body_idx] is List(sub_body) else {
+      raise Unsupported("core rec type body must be a list")
+    }
+    ignore(state.core_type_space.register(name_opt))
+    sub_bodies.push(sub_body)
+  }
+  let subtypes = sub_bodies.map(b => {
+    parse_core_subtype(b, state.core_type_space.names)
+  })
+  push_section(
+    state,
+    CoreType(@encoder.encode_core_type_section([Rec(subtypes)])),
+  )
 }

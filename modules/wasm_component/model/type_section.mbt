@@ -205,15 +205,6 @@ fn skip_limits(reader : Reader) -> Unit raise ComponentParseError {
 }
 
 ///|
-fn skip_core_functype_inline(reader : Reader) -> Unit raise ComponentParseError {
-  let form = reader.read_u8()
-  if form != 0x60 {
-    raise InvalidTypeSection
-  }
-  skip_core_functype_body(reader)
-}
-
-///|
 fn skip_core_functype_body(reader : Reader) -> Unit raise ComponentParseError {
   let nparams = reader.read_count()
   for _i in 0..<nparams {
@@ -230,6 +221,67 @@ fn skip_core_valtype(reader : Reader) -> Unit raise ComponentParseError {
   let opcode = reader.read_u8()
   if opcode == 0x63 || opcode == 0x64 {
     reader.read_s33() |> ignore
+  }
+}
+
+///|
+fn skip_core_fieldtype(reader : Reader) -> Unit raise ComponentParseError {
+  let opcode = reader.read_u8()
+  if opcode == 0x63 || opcode == 0x64 {
+    reader.read_s33() |> ignore
+  }
+  let mutable = reader.read_u8()
+  if mutable != 0x00 && mutable != 0x01 {
+    raise InvalidTypeSection
+  }
+}
+
+///|
+fn skip_core_composite_type(
+  reader : Reader,
+  op : Int32,
+) -> Unit raise ComponentParseError {
+  match op {
+    0x60 => skip_core_functype_body(reader)
+    0x5f => {
+      let nfields = reader.read_count()
+      for _ in 0..<nfields {
+        skip_core_fieldtype(reader)
+      }
+    }
+    0x5e => skip_core_fieldtype(reader)
+    0x5d => reader.read_s33() |> ignore
+    _ => raise InvalidTypeSection
+  }
+}
+
+///|
+fn skip_core_subtype_after_op(
+  reader : Reader,
+  op : Int32,
+) -> Unit raise ComponentParseError {
+  match op {
+    0x50 | 0x4f => {
+      let supertype_count = reader.read_count()
+      for _ in 0..<supertype_count {
+        reader.read_leb_u32() |> ignore
+      }
+      skip_core_composite_type(reader, reader.read_u8())
+    }
+    _ => skip_core_composite_type(reader, op)
+  }
+}
+
+///|
+fn skip_core_rec_or_subtype(reader : Reader) -> Unit raise ComponentParseError {
+  let op = reader.read_u8()
+  if op == 0x4e {
+    let count = reader.read_count()
+    for _ in 0..<count {
+      skip_core_subtype_after_op(reader, reader.read_u8())
+    }
+  } else {
+    skip_core_subtype_after_op(reader, op)
   }
 }
 
@@ -271,7 +323,7 @@ fn skip_core_moduletype(reader : Reader) -> Unit raise ComponentParseError {
         let kind = reader.read_u8()
         skip_core_extern_type(reader, kind)
       }
-      0x01 => skip_core_functype_inline(reader)
+      0x01 => skip_core_rec_or_subtype(reader)
       0x02 => {
         // alias decl: sort + target + indices
         reader.read_u8() |> ignore
@@ -298,21 +350,20 @@ fn skip_core_typedef(reader : Reader) -> Unit raise ComponentParseError {
   let op = reader.read_u8()
   match op {
     0x50 => skip_core_moduletype(reader)
-    0x60 => skip_core_functype_body(reader)
     0x00 => {
-      if reader.read_u8() != 0x50 {
+      let sub_op = reader.read_u8()
+      if sub_op != 0x50 && sub_op != 0x4f {
         raise InvalidTypeSection
       }
-      let supertype_count = reader.read_count()
-      for _ in 0..<supertype_count {
-        reader.read_leb_u32() |> ignore
-      }
-      if reader.read_u8() != 0x60 {
-        raise InvalidTypeSection
-      }
-      skip_core_functype_body(reader)
+      skip_core_subtype_after_op(reader, sub_op)
     }
-    _ => raise InvalidTypeSection
+    0x4e => {
+      let count = reader.read_count()
+      for _ in 0..<count {
+        skip_core_subtype_after_op(reader, reader.read_u8())
+      }
+    }
+    _ => skip_core_subtype_after_op(reader, op)
   }
 }
 

@@ -61,9 +61,42 @@ pub(all) enum CoreExternDesc {
 
 ///|
 #derive(Debug, Eq)
+pub(all) enum CoreStorageType {
+  Val(CoreValType)
+  I8
+  I16
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct CoreFieldType {
+  storage : CoreStorageType
+  mutable : Bool
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) enum CoreCompositeType {
+  Func(CoreFuncType)
+  Struct(Array[CoreFieldType])
+  Array(CoreFieldType)
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct CoreSubType {
+  final_ : Bool
+  supertypes : Array[Int32]
+  composite : CoreCompositeType
+}
+
+///|
+#derive(Debug, Eq)
 pub(all) enum CoreModuleTypeDecl {
   Import(String, String, CoreExternDesc)
   Type(CoreFuncType)
+  SubType(CoreSubType)
+  Rec(Array[CoreSubType])
   OuterCoreTypeAlias(Int32, Int32)
   Export(String, CoreExternDesc)
 }
@@ -72,6 +105,8 @@ pub(all) enum CoreModuleTypeDecl {
 #derive(Debug, Eq)
 pub(all) enum CoreTypeDef {
   Func(CoreFuncType)
+  Sub(CoreSubType)
+  Rec(Array[CoreSubType])
   Module(Array[CoreModuleTypeDecl])
 }
 
@@ -181,6 +216,62 @@ fn write_core_externdesc(out : @binary.Writer, desc : CoreExternDesc) -> Unit {
 }
 
 ///|
+fn write_core_fieldtype(out : @binary.Writer, field : CoreFieldType) -> Unit {
+  match field.storage {
+    Val(vt) => write_core_valtype(out, vt)
+    I8 => out.write_byte(0x78)
+    I16 => out.write_byte(0x77)
+  }
+  out.write_byte(if field.mutable { 0x01 } else { 0x00 })
+}
+
+///|
+fn write_core_composite_type(
+  out : @binary.Writer,
+  composite : CoreCompositeType,
+) -> Unit {
+  match composite {
+    Func(ft) => write_core_functype(out, ft)
+    Struct(fields) => {
+      out.write_byte(0x5f)
+      out.write_u32(fields.length())
+      for field in fields {
+        write_core_fieldtype(out, field)
+      }
+    }
+    Array(elem) => {
+      out.write_byte(0x5e)
+      write_core_fieldtype(out, elem)
+    }
+  }
+}
+
+///|
+fn write_core_subtype(
+  out : @binary.Writer,
+  st : CoreSubType,
+  component_top_level~ : Bool,
+) -> Unit {
+  if st.final_ && st.supertypes.is_empty() {
+    write_core_composite_type(out, st.composite)
+    return
+  }
+  if st.final_ {
+    out.write_byte(0x4f)
+  } else {
+    if component_top_level {
+      out.write_byte(0x00)
+    }
+    out.write_byte(0x50)
+  }
+  out.write_u32(st.supertypes.length())
+  for sup in st.supertypes {
+    out.write_u32(sup)
+  }
+  write_core_composite_type(out, st.composite)
+}
+
+///|
 fn write_core_module_type_decl(
   out : @binary.Writer,
   decl : CoreModuleTypeDecl,
@@ -195,6 +286,18 @@ fn write_core_module_type_decl(
     Type(ft) => {
       out.write_byte(@model.CORE_MODULE_DECL_TYPE)
       write_core_functype(out, ft)
+    }
+    SubType(st) => {
+      out.write_byte(@model.CORE_MODULE_DECL_TYPE)
+      write_core_subtype(out, st, component_top_level=false)
+    }
+    Rec(subtypes) => {
+      out.write_byte(@model.CORE_MODULE_DECL_TYPE)
+      out.write_byte(0x4e)
+      out.write_u32(subtypes.length())
+      for st in subtypes {
+        write_core_subtype(out, st, component_top_level=false)
+      }
     }
     OuterCoreTypeAlias(count, idx) => {
       out.write_byte(@model.CORE_MODULE_DECL_ALIAS)
@@ -215,6 +318,14 @@ fn write_core_module_type_decl(
 fn write_core_typedef(out : @binary.Writer, td : CoreTypeDef) -> Unit {
   match td {
     Func(ft) => write_core_functype(out, ft)
+    Sub(st) => write_core_subtype(out, st, component_top_level=true)
+    Rec(subtypes) => {
+      out.write_byte(0x4e)
+      out.write_u32(subtypes.length())
+      for st in subtypes {
+        write_core_subtype(out, st, component_top_level=false)
+      }
+    }
     Module(decls) => {
       out.write_byte(@model.CORE_TYPE_MODULE)
       out.write_u32(decls.length())

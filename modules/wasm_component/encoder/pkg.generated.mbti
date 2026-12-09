@@ -28,12 +28,25 @@ pub fn write_preamble(@binary.Writer) -> Unit
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) enum CoreCompositeType {
+  Func(CoreFuncType)
+  Struct(Array[CoreFieldType])
+  Array(CoreFieldType)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CoreExternDesc {
   Func(Int32)
   Table(CoreValType, CoreLimits)
   Memory(CoreLimits)
   Global(CoreValType, Bool)
   Tag(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CoreFieldType {
+  storage : CoreStorageType
+  mutable : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -71,13 +84,31 @@ pub(all) struct CoreLimits {
 pub(all) enum CoreModuleTypeDecl {
   Import(String, String, CoreExternDesc)
   Type(CoreFuncType)
+  SubType(CoreSubType)
+  Rec(Array[CoreSubType])
   OuterCoreTypeAlias(Int32, Int32)
   Export(String, CoreExternDesc)
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum CoreStorageType {
+  Val(CoreValType)
+  I8
+  I16
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CoreSubType {
+  final_ : Bool
+  supertypes : Array[Int32]
+  composite : CoreCompositeType
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CoreTypeDef {
   Func(CoreFuncType)
+  Sub(CoreSubType)
+  Rec(Array[CoreSubType])
   Module(Array[CoreModuleTypeDecl])
 }
 

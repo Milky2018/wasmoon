@@ -181,7 +181,7 @@ priv struct ScopeOuters {
 priv struct ScopeCore {
   types : Array[CoreTypeEntry?]
   modules : Array[CoreModuleIndexEntry]
-  func_types : Array[@types.FuncType?]
+  func_types : Array[CoreFuncEntry?]
   instances : Array[CoreInstanceIndexEntry]
   memory_types : Array[@types.MemoryType?]
 }

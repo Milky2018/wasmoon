@@ -240,10 +240,11 @@ fn ComponentScope::localize_functype_for_abi(
 fn ComponentScope::core_functype_for_canon(
   self : ComponentScope,
   c : @component.Canon,
-) -> @types.FuncType? {
+) -> CoreFuncEntry? {
+  let plain = (ft : @types.FuncType) => Some({ ft, subtypes: [], })
   match c {
     BackpressureInc | BackpressureDec | TaskCancel =>
-      Some({ params: [], results: [], })
+      plain({ params: [], results: [], })
     TaskReturn(result, opts) => {
       let abi_types : Array[@component.TypeDef?] = []
       let abi_result = result.map(ty => {
@@ -259,27 +260,28 @@ fn ComponentScope::core_functype_for_canon(
         abi_result,
         abi_types,
         canon_address_type(opts, self.core.memory_types),
-      )
+      ).bind(plain)
     }
-    WaitableSetNew => Some({ params: [], results: [I32], })
+    WaitableSetNew => plain({ params: [], results: [I32], })
     WaitableSetWait(_, _) | WaitableSetPoll(_, _) =>
-      Some({ params: [I32, I32], results: [I32], })
-    WaitableSetDrop => Some({ params: [I32], results: [], })
-    WaitableJoin => Some({ params: [I32, I32], results: [], })
-    SubtaskDrop => Some({ params: [I32], results: [], })
-    SubtaskCancel(_) => Some({ params: [I32], results: [I32], })
-    ThreadYield(_) => Some({ params: [], results: [I32], })
+      plain({ params: [I32, I32], results: [I32], })
+    WaitableSetDrop => plain({ params: [I32], results: [], })
+    WaitableJoin => plain({ params: [I32, I32], results: [], })
+    SubtaskDrop => plain({ params: [I32], results: [], })
+    SubtaskCancel(_) => plain({ params: [I32], results: [I32], })
+    ThreadYield(_) => plain({ params: [], results: [I32], })
     ThreadSuspendThenResume(_)
     | ThreadYieldThenResume(_)
     | ThreadSuspendThenPromote(_)
-    | ThreadYieldThenPromote(_) => Some({ params: [I32], results: [I32], })
-    ContextGet(vt, _) => Some({ params: [], results: [vt], })
-    ContextSet(vt, _) => Some({ params: [vt], results: [], })
+    | ThreadYieldThenPromote(_) => plain({ params: [I32], results: [I32], })
+    ContextGet(vt, _) => plain({ params: [], results: [vt], })
+    ContextSet(vt, _) => plain({ params: [vt], results: [], })
     Lower(_, opts) => {
       for opt in opts {
         if opt is CoreType(core_tyidx) &&
-          self.core.types.get(core_tyidx) is Some(Some(Func(core_ft))) {
-          return Some(core_ft)
+          self.core.types.get(core_tyidx) is Some(Some(Sub(st, subtypes))) &&
+          st.composite is Func(core_ft) {
+          return Some({ ft: core_ft, subtypes, })
         }
       }
       None
@@ -412,20 +414,210 @@ fn ComponentScope::validate_canon_option_indices(
 }
 
 ///|
+fn gc_abi_concrete_subtype(
+  vt : @types.ValueType,
+  subtypes : Array[@types.SubType?],
+) -> @types.SubType? {
+  match vt {
+    RefStruct(idx)
+    | RefNullStruct(idx)
+    | RefArray(idx)
+    | RefNullArray(idx)
+    | RefFuncTyped(idx)
+    | RefNullFuncTyped(idx)
+    | RefContTyped(idx)
+    | RefNullContTyped(idx) => subtypes.get(idx).bind(v => v)
+    _ => None
+  }
+}
+
+///|
+fn gc_abi_storagetype_compatible(
+  ty : @component.ValType,
+  ft_types : Array[@component.TypeDef?],
+  storage : @types.StorageType,
+  subtypes : Array[@types.SubType?],
+) -> Bool {
+  let mut cur = ty
+  while cur is TypeIdx(idx) {
+    match ft_types.get(idx) {
+      Some(Some(DefValType(p))) => cur = Prim(p)
+      Some(None) => return true
+      _ => break
+    }
+  }
+  match cur {
+    Prim(Bool | S8 | U8) => storage == Packed(I8)
+    Prim(S16 | U16) => storage == Packed(I16)
+    other => {
+      guard storage is Val(vt) else { return false }
+      gc_abi_valtype_compatible(other, ft_types, vt, subtypes)
+    }
+  }
+}
+
+///|
+fn gc_abi_valtype_compatible(
+  ty : @component.ValType,
+  ft_types : Array[@component.TypeDef?],
+  vt : @types.ValueType,
+  subtypes : Array[@types.SubType?],
+) -> Bool {
+  match ty {
+    Prim(Bool | S8 | U8 | S16 | U16 | S32 | U32 | Char) => vt == I32
+    Prim(S64 | U64) => vt == I64
+    Prim(F32) => vt == F32
+    Prim(F64) => vt == F64
+    Prim(ErrorContext) => vt == ExternRef || vt == RefExtern
+    Prim(String) => {
+      guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+        st.composite is Array(arr) else {
+        return false
+      }
+      arr.element.storage_type == Packed(I8)
+    }
+    TypeIdx(idx) => {
+      guard ft_types.get(idx) is Some(entry) else { return false }
+      guard entry is Some(td) else { return true }
+      match td {
+        DefValType(p) =>
+          gc_abi_valtype_compatible(Prim(p), ft_types, vt, subtypes)
+        Flags(_) | Enum(_) => vt == I32
+        Own(_) | Borrow(_) | ResourceType(_, _, _, _) | Future(_) | Stream(_) =>
+          vt == ExternRef || vt == RefExtern
+        List(elem) | FixedList(elem, _) => {
+          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+            st.composite is Array(arr) else {
+            return false
+          }
+          gc_abi_storagetype_compatible(
+            elem,
+            ft_types,
+            arr.element.storage_type,
+            subtypes,
+          )
+        }
+        MapType(k, v) => {
+          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+            st.composite is Array(arr) &&
+            arr.element.storage_type is Val(elem_vt) &&
+            gc_abi_concrete_subtype(elem_vt, subtypes) is Some(elem_st) &&
+            elem_st.composite is Struct(s) else {
+            return false
+          }
+          s.fields.length() == 2 &&
+          gc_abi_storagetype_compatible(
+            k,
+            ft_types,
+            s.fields[0].storage_type,
+            subtypes,
+          ) &&
+          gc_abi_storagetype_compatible(
+            v,
+            ft_types,
+            s.fields[1].storage_type,
+            subtypes,
+          )
+        }
+        Record(fields) => {
+          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+            st.composite is Struct(s) &&
+            s.fields.length() == fields.length() else {
+            return false
+          }
+          for i in 0..<fields.length() {
+            if !gc_abi_storagetype_compatible(
+                fields[i].ty,
+                ft_types,
+                s.fields[i].storage_type,
+                subtypes,
+              ) {
+              return false
+            }
+          }
+          true
+        }
+        Tuple(items) => {
+          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+            st.composite is Struct(s) &&
+            s.fields.length() == items.length() else {
+            return false
+          }
+          for i in 0..<items.length() {
+            if !gc_abi_storagetype_compatible(
+                items[i],
+                ft_types,
+                s.fields[i].storage_type,
+                subtypes,
+              ) {
+              return false
+            }
+          }
+          true
+        }
+        Variant(_) | Option(_) | Result(_, _) => {
+          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
+            st.composite is Struct(s) else {
+            return false
+          }
+          s.fields.is_empty()
+        }
+        FuncType(_) | ComponentType(_) | InstanceTypeEmpty | InstanceType(_) =>
+          false
+      }
+    }
+  }
+}
+
+///|
+fn validate_gc_canon_signature(
+  abi_ft : @component.FuncType,
+  ft_types : Array[@component.TypeDef?],
+  core_ft : @types.FuncType,
+  subtypes : Array[@types.SubType?],
+  context : String,
+) -> Unit raise ComponentValidationError {
+  if core_ft.params.length() != abi_ft.params.length() {
+    raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
+  }
+  for i in 0..<abi_ft.params.length() {
+    if !gc_abi_valtype_compatible(
+        abi_ft.params[i].ty,
+        ft_types,
+        core_ft.params[i],
+        subtypes,
+      ) {
+      raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
+    }
+  }
+  match abi_ft.result {
+    None =>
+      if !core_ft.results.is_empty() {
+        raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
+      }
+    Some(rty) =>
+      if core_ft.results.length() != 1 ||
+        !gc_abi_valtype_compatible(rty, ft_types, core_ft.results[0], subtypes) {
+        raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
+      }
+  }
+}
+
+///|
 fn CheckedCanonOptions::validate_realloc(
   self : CheckedCanonOptions,
   core_memory_types : Array[@types.MemoryType?],
-  core_func_types : Array[@types.FuncType?],
+  core_func_types : Array[CoreFuncEntry?],
 ) -> Unit raise ComponentValidationError {
   if self.realloc is Some(idx) {
     guard self.memory is Some(_) else { raise MissingCanonOption("memory") }
-    if core_func_types[idx] is Some(core_ft) {
+    if core_func_types[idx] is Some(core_fe) {
       let addr = core_memory_address_type(self.memory, core_memory_types)
       let expected : @types.FuncType = {
         params: [addr, addr, addr, addr],
         results: [addr],
       }
-      if core_ft != expected {
+      if core_fe.ft != expected {
         raise CanonCoreFuncTypeMismatch(
           "canonical option `realloc` uses a core function with an incorrect signature",
         )
@@ -469,18 +661,28 @@ fn ComponentScope::validate_canon_lift(
       options.validate_realloc(core_memory_types, core_func_types)
       if options.post_return is Some(idx) &&
         (core_func_types[core_func_idx], core_func_types[idx])
-        is (Some(lifted_ft), Some(post_ft)) {
+        is (Some(lifted_fe), Some(post_fe)) {
         let expected : @types.FuncType = {
-          params: lifted_ft.results,
+          params: lifted_fe.ft.results,
           results: [],
         }
-        if post_ft != expected {
+        if post_fe.ft != expected {
           raise CanonCoreFuncTypeMismatch(
             "canonical option `post-return` uses a core function with an incorrect signature",
           )
         }
       }
-      if !options.is_gc {
+      if options.is_gc {
+        if core_func_types[core_func_idx] is Some(core_fe) {
+          validate_gc_canon_signature(
+            abi_ft,
+            ft_types,
+            core_fe.ft,
+            core_fe.subtypes,
+            "canon lift",
+          )
+        }
+      } else {
         let needs_memory = if options.is_async {
           functype_async_lift_needs_memory(abi_ft, ft_types)
         } else {
@@ -502,8 +704,8 @@ fn ComponentScope::validate_canon_lift(
               core_memory_address_type(options.memory, core_memory_types),
             ),
           )
-          is (Some(core_ft), Some(expected_core_ft)) &&
-          core_ft != expected_core_ft {
+          is (Some(core_fe), Some(expected_core_ft)) &&
+          core_fe.ft != expected_core_ft {
           raise CanonCoreFuncTypeMismatch("canon lift core signature mismatch")
         }
       }
@@ -534,10 +736,13 @@ fn ComponentScope::validate_canon_lower(
     guard options.core_type is Some(core_tyidx) else {
       raise MissingCanonOption("core-type")
     }
-    if self.core.types.get(core_tyidx) is Some(Some(Module(_))) {
-      raise SectionParseError(
-        8, "canonical option `core-type` must reference a core function type",
-      )
+    match self.core.types.get(core_tyidx).bind(v => v) {
+      Some(Sub(st, _)) if st.composite is Func(_) => ()
+      Some(_) =>
+        raise SectionParseError(
+          8, "canonical option `core-type` must reference a core function type",
+        )
+      None => ()
     }
   }
   if func_idx < 0 || func_idx >= func_slots.length() {
@@ -553,7 +758,15 @@ fn ComponentScope::validate_canon_lower(
       raise CanonAsyncTypeMismatch(func_idx)
     }
     options.validate_realloc(core_memory_types, core_func_types)
-    if !options.is_gc {
+    if options.is_gc {
+      if options.core_type is Some(core_tyidx) &&
+        self.core.types.get(core_tyidx).bind(v => v) is Some(Sub(st, subtypes)) &&
+        st.composite is Func(core_ft) {
+        validate_gc_canon_signature(
+          abi_ft, ft_types, core_ft, subtypes, "canon lower",
+        )
+      }
+    } else {
       if functype_needs_memory(abi_ft, ft_types) && options.memory is None {
         raise MissingCanonOption("memory")
       }
