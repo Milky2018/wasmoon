@@ -7,7 +7,7 @@ fn resolve_world_in_package(
   world : World,
   pkgs : Map[String, Package],
   local_worlds : Map[String, World],
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   iface_deps : Map[String, Array[IfaceRef]],
   resolved_worlds : Map[String, World],
   local_resolved_worlds : Map[String, World],
@@ -378,7 +378,7 @@ fn iface_ref_to_use_path(cur_pkg_key : String, r : IfaceRef) -> String {
 ///|
 fn validate_inline_interface_types(
   iface : InlineInterface,
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   pkgs : Map[String, Package],
   pkg_key : String,
 ) -> Unit raise WitError {
@@ -389,10 +389,7 @@ fn validate_inline_interface_types(
       scope.import_use(use_, pkg_key, pkgs, iface_type_exports) |> ignore
     }
   }
-  for item in iface.items {
-    validate_declaration_types(scope.types, item)
-  }
-  check_type_cycles(iface.items, scope.context)
+  scope.validate_items(iface.items)
 }
 
 ///|
@@ -400,7 +397,7 @@ fn validate_world_types(
   world_name : String,
   items : Array[WorldItem],
   pkg_key : String,
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   pkgs : Map[String, Package],
 ) -> Unit raise WitError {
   let declarations : Array[InterfaceItem] = []
@@ -419,24 +416,19 @@ fn validate_world_types(
   let exports = TypeNamespace("exports of world `" + world_name + "`")
   for item in items {
     match item {
-      ImportFunc(function_) => scope.add_name(function_.name, false)
-      ImportInlineInterface(name, _) => scope.add_name(name, false)
-      ExportFunc(function_) => exports.add_name(function_.name, false)
-      ExportInlineInterface(name, _) => exports.add_name(name, false)
+      ImportFunc(function_) => scope.add_name(function_.name)
+      ImportInlineInterface(name, _) => scope.add_name(name)
+      ExportFunc(function_) => exports.add_name(function_.name)
+      ExportInlineInterface(name, _) => exports.add_name(name)
       _ => ()
     }
   }
+  scope.validate_items(declarations)
   for item in items {
-    match item {
-      ImportFunc(function_) | ExportFunc(function_) =>
-        validate_func_sig(scope.types, function_)
-      _ =>
-        if item.interface_declaration() is Some(declaration) {
-          validate_declaration_types(scope.types, declaration)
-        }
+    if item is (ImportFunc(function_) | ExportFunc(function_)) {
+      scope.validate_func_sig(function_)
     }
   }
-  check_type_cycles(declarations, scope.context)
 }
 
 ///|

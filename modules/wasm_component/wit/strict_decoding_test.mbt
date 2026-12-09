@@ -360,3 +360,29 @@ test "strict decoding distinguishes owned handle aliases from resource aliases" 
     )
   }
 }
+
+///|
+test "strict decoding rejects handles nested in map values" {
+  for
+    payload in [
+      "file", "own<file>", "borrow<file>", "future<u32>", "stream<u32>", "s64",
+    ] {
+    let src =
+      #|package example:pkg;
+      #|interface base {
+      $|  resource file; variant cell { empty, data(\{payload}) } record entry { value: option<cell> }
+      #|}
+      #|interface api { use base.{entry as row}; type table = map<string, row>; }
+    let pkg = @wit.parse_package(src)
+    let bytes = @wit.encode_wit_component_wasm({ root: pkg, deps: [], })
+    if payload == "s64" {
+      let decoded = @wit.decode_wit_package_from_component_strict(bytes)
+      assert_eq(
+        @wit.encode_wit_component_wasm(@wit.resolve_package(decoded, [])),
+        bytes,
+      )
+    } else {
+      rejects(@component.parse_component(bytes).sections, "map value")
+    }
+  }
+}
