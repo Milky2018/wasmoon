@@ -718,7 +718,7 @@ fn TypeNamespace::type_contains_handle(
   match t {
     Id(n) =>
       if is_builtin_type(n) {
-        false
+        n == "error-context"
       } else {
         self.resolve_named_type(unescape_type_name(n))
       }
@@ -733,7 +733,7 @@ fn TypeNamespace::type_contains_handle(
       }
       if self.type_contains_handle(value) {
         raise ResolveError(
-          "a WIT map value cannot contain a handle, future, or stream",
+          "a WIT map value cannot contain a handle, future, stream, or error-context",
         )
       }
       false
@@ -767,7 +767,7 @@ fn TypeNamespace::types_contain_handle(
 
 ///|
 fn is_builtin_type(n : String) -> Bool {
-  is_map_key_type(n) || n == "_" || n == "f32" || n == "f64"
+  n == "_" || @component.PrimValType::from_name(n) is Some(_)
 }
 
 ///|

@@ -365,7 +365,8 @@ test "strict decoding distinguishes owned handle aliases from resource aliases" 
 test "strict decoding rejects handles nested in map values" {
   for
     payload in [
-      "file", "own<file>", "borrow<file>", "future<u32>", "stream<u32>", "s64",
+      "file", "own<file>", "borrow<file>", "future<u32>", "stream<u32>", "error-context",
+      "s64",
     ] {
     let src =
       #|package example:pkg;
@@ -385,4 +386,33 @@ test "strict decoding rejects handles nested in map values" {
       rejects(@component.parse_component(bytes).sections, "map value")
     }
   }
+}
+
+///|
+test "strict decoding preserves reserved WIT names and error-context types" {
+  let src =
+    #|package %from:example;
+    #|interface %map {
+    #|  type %error-context = u32;
+    #|  type %own = error-context;
+    #|  %static: func(%constructor: %error-context) -> %own;
+    #|}
+  let resolved = @wit.resolve_package(@wit.parse_package(src), [])
+  let bytes = @wit.encode_wit_component_wasm(resolved)
+  let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+  let formatted = @wit.format_package(pkg)
+  assert_eq(formatted, @wit.format_package(resolved.root))
+  for
+    expected in [
+      "package %from:example;", "interface %map {", "type %error-context = u32;",
+      "type %own = error-context;", "%static: func(%constructor: %error-context) -> %own;",
+    ] {
+    assert_true(formatted.contains(expected), msg=formatted)
+  }
+  assert_eq(
+    @wit.encode_wit_component_wasm(
+      @wit.resolve_package(@wit.parse_package(formatted), []),
+    ),
+    bytes,
+  )
 }

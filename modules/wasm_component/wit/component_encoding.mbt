@@ -60,15 +60,6 @@ fn TypeEnv::export_resource(self : TypeEnv, name : String) -> Int32 {
 }
 
 ///|
-fn wit_prim_from_id(name : String) -> @component.PrimValType? {
-  if name == "error-context" {
-    None
-  } else {
-    @component.PrimValType::from_name(name)
-  }
-}
-
-///|
 fn typeexpr_key_of_valtype(vt : @component.ValType) -> String {
   match vt {
     Prim(p) => "p:" + p.opcode().to_string()
@@ -102,7 +93,7 @@ fn lower_valtype_in_typedef(
       if n == "_" {
         raise EncodeError("wildcard `_` is only allowed in `result<_, E>`")
       } else {
-        match wit_prim_from_id(n) {
+        match @component.PrimValType::from_name(n) {
           Some(p) => Prim(p)
           None => {
             let n = unescape_type_name(n)
@@ -250,7 +241,7 @@ fn lower_valtype_in_value(
 ) -> @component.ValType raise WitError {
   match t {
     Id(n) =>
-      match wit_prim_from_id(n) {
+      match @component.PrimValType::from_name(n) {
         Some(p) => Prim(p)
         None => {
           let n = unescape_type_name(n)
@@ -323,7 +314,7 @@ fn encode_interface_instance(
   fn collect_deps(t : TypeExpr, deps : Set[String]) -> Unit {
     match t {
       Id(name) =>
-        if wit_prim_from_id(name) is None {
+        if @component.PrimValType::from_name(name) is None {
           let target = unescape_type_name(name)
           if local_types.contains(target) {
             deps.insert(target)
@@ -383,7 +374,7 @@ fn encode_interface_instance(
       Some(TypeAlias(t)) =>
         match t.ty {
           Id(rhs) =>
-            match wit_prim_from_id(rhs) {
+            match @component.PrimValType::from_name(rhs) {
               Some(p) => {
                 let base = env.alloc_type(DefValType(p))
                 env.export_type(t.name, Eq(base)) |> ignore
@@ -561,7 +552,7 @@ fn encode_interface_instance(
           }
         Some(TypeAlias(t)) =>
           if t.ty is Id(rhs) && !env.named_typeidx.contains(t.name) {
-            match wit_prim_from_id(rhs) {
+            match @component.PrimValType::from_name(rhs) {
               Some(p) => {
                 let base = env.alloc_type(DefValType(p))
                 env.export_type(t.name, Eq(base)) |> ignore
