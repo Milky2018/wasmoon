@@ -1062,7 +1062,7 @@ test "backtracking shares a spill home across a loop-carried SSA bundle" {
       #|  value_locations: [Some(Spill(0)), Some(Spill(0)), Some(Spill(0))],
       #|  operand_assignments: [
       #|    { instruction: 0, operand: 0, location: Reg(p0:int) },
-      #|    { instruction: 0, operand: 1, location: Reg(p1:int) },
+      #|    { instruction: 0, operand: 1, location: Reg(p0:int) },
       #|  ],
       #|  edits: [
       #|    {
@@ -1073,7 +1073,7 @@ test "backtracking shares a spill home across a loop-carried SSA bundle" {
       #|    },
       #|    {
       #|      value: { id: 1, class: Int },
-      #|      from: Reg(p1:int),
+      #|      from: Reg(p0:int),
       #|      to: Spill(0),
       #|      position: After(0),
       #|    },
@@ -1813,4 +1813,42 @@ test "fixed phase lets an early result stay in the fixed input register" {
     plan.edits().filter(edit => edit.value == value(1)).length(),
     content="0",
   )
+}
+
+///|
+test "late outputs reuse the register consumed by a late read" {
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  let input = @regalloc.Operand::use_reg(value(0)).with_timing(Late)
+  let output = @regalloc.Operand::def(value(1))
+  let fixed = @regalloc.Operand::def(value(2)).with_constraint(FixedReg(r0))
+  let next = [
+    @regalloc.Operand::use_reg(value(1)),
+    @regalloc.Operand::use_reg(value(2)),
+  ]
+  for
+    operands in [
+      [input, output, fixed],
+      [fixed, output, input],
+      [input, input.with_tie(0), output.with_tie(0), fixed],
+      [fixed, output.with_tie(0), input.with_tie(0), input],
+    ] {
+    let function = single_block(3, [operands, next], [[r0], []], entry_values=[
+      value(0),
+    ])
+    for env in [@regalloc.MachineEnv([r0], [r1]), MachineEnv([r0, r1], [])] {
+      let plan = @regalloc.allocate_function(
+        function,
+        env,
+        config=RegallocConfig(verify=true),
+      )
+      for index, op in operands {
+        let expected = if op.vreg == fixed.vreg { r0 } else { r1 }
+        assert_eq(
+          plan.operand_location(0, index),
+          Some(@regalloc.Location::reg(expected)),
+        )
+      }
+    }
+  }
 }

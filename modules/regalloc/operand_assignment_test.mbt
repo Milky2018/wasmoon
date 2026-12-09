@@ -522,3 +522,41 @@ test "a flexible late input stays in its spill when an early tie needs the survi
   assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r0)))
   assert_true(plan.operand_location(0, 2).unwrap().is_spill())
 }
+
+///|
+test "a tie borrows a register for a writeback between distinct spill homes" {
+  let reg = int_reg(0)
+  let occupant = @regalloc.Operand::use_reg(value(0)).with_constraint(
+    FixedReg(reg),
+  )
+  let input = value(1)
+  let result = value(2)
+  let preserve = @regalloc.Operand::use_reg(input)
+    .with_constraint(PreservedHome)
+    .with_timing(Late)
+  let read = @regalloc.Operand::use_reg(input)
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(result)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let consume = @regalloc.Operand::use_reg(result)
+    .with_constraint(PreservedHome)
+    .with_timing(Late)
+  for timing in [@regalloc.OperandTiming::Early, Late] {
+    let read = read.with_timing(timing)
+    let write = write.with_timing(timing)
+    for ops in [[read, write], [write, read]] {
+      let function = single_block(
+        3,
+        [[preserve], [occupant], ops, [occupant], [consume]],
+        [[reg], [], [], [], [reg]],
+        entry_values=[input, value(0)],
+      )
+      let plan = @regalloc.allocate_function(function, MachineEnv([reg], []))
+      assert_eq(plan.operand_location(2, 0), Some(@regalloc.Location::reg(reg)))
+      assert_eq(plan.operand_location(2, 1), plan.operand_location(2, 0))
+    }
+  }
+}

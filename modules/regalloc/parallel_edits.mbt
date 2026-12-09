@@ -85,23 +85,20 @@ fn resolve_plan_moves(
         message="no scratch register for stack-to-stack transfer",
       )
     }
-    let cycle = pending[0]
-    guard safe_move_scratch(cycle.value.class) is Some(scratch) else {
+    // Break a cycle by saving a source in its own register class. Two
+    // endpoints can name different typed views of the same physical register.
+    let (source, temporary) = for transfer in pending {
+      if safe_move_scratch(transfer.value.class) is Some(scratch) {
+        break (transfer, reg_location(scratch))
+      }
+    } nobreak {
       raise ScratchRegisterUnavailable(
         message="no safe scratch register for parallel-transfer cycle",
       )
     }
-    let temporary = reg_location(scratch)
-    let value = for transfer in pending {
-      if move_aliases(transfer.from, cycle.to) {
-        break transfer.value
-      }
-    } nobreak {
-      raise InvalidPlan(message="parallel-transfer cycle has no source owner")
-    }
-    result.push({ value, from: cycle.to, to: temporary, })
+    result.push({ ..source, to: temporary, })
     for index, transfer in pending {
-      if move_aliases(transfer.from, cycle.to) {
+      if move_aliases(transfer.from, source.from) {
         pending[index] = { ..transfer, from: temporary, }
       }
     }

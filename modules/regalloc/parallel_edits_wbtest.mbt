@@ -82,3 +82,52 @@ test "parallel stack swap reports insufficient scratch" {
   }
   assert_true(rejected)
 }
+
+///|
+test "parallel swaps use the saved value's view of an aliased register" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let x : VirtualReg = { id: 1, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let f2 : PhysicalReg = { id: 2, class: Float, }
+  let x0 : PhysicalReg = { id: 0, class: FpVector, }
+  let x1 : PhysicalReg = { id: 1, class: FpVector, }
+  let f1 : PhysicalReg = { id: 1, class: Float, }
+  let x2 : PhysicalReg = { id: 2, class: FpVector, }
+  let w : VirtualReg = { id: 2, class: Float, }
+  let y : VirtualReg = { id: 3, class: FpVector, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float, FpVector, Float, FpVector],
+    blocks: [[0, 1, 2, 3]],
+    successors: [[]],
+    clobbers: [[], [], [], []],
+    operands: [
+      [
+        Operand::def(v).with_constraint(FixedReg(f0)),
+        Operand::def(x).with_constraint(FixedReg(x1)),
+      ],
+      [
+        Operand::use_reg(v).with_constraint(FixedReg(f0)),
+        Operand::use_reg(x).with_constraint(FixedReg(x1)),
+      ],
+      [
+        Operand::use_reg(v).with_tie(0),
+        Operand::use_reg(x).with_tie(1),
+        Operand::def(w).with_constraint(FixedReg(f1)).with_tie(0),
+        Operand::def(y).with_constraint(FixedReg(x0)).with_tie(1),
+      ],
+      [Operand::use_reg(w), Operand::use_reg(y)],
+    ],
+  }
+  for scratch in [f2, x2] {
+    let plan = allocate_function(
+      function,
+      MachineEnv([f0, f1, x0, x1], [scratch]),
+    )
+    let edits = plan.edits()
+    assert_eq(edits.length(), 3)
+    for edit in edits {
+      assert_eq(edit.from.register_unchecked().class, edit.value.class)
+      assert_eq(edit.to.register_unchecked().class, edit.value.class)
+    }
+  }
+}

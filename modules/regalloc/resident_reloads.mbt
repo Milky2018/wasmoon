@@ -156,14 +156,18 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
                 (for i in 0..<function.block_parameter_count(block) {
                   let parameter = function.block_parameter_at(block, i)
                   if parameter == edit.value ||
-                    plan.sink.value_location(parameter.id) == Some(edit.to) {
+                    move_aliases(
+                      plan.sink.value_location(parameter.id).unwrap(),
+                      edit.to,
+                    ) {
                     break false
                   }
                 } nobreak {
                   true
                 }) &&
                 !plan.edits[first:next_edit].any(other => {
-                  other.position == position && other.from == edit.to
+                  other.position == position &&
+                  move_aliases(other.from, edit.to)
                 }) {
                 entry_reloads.push((block, i))
               }

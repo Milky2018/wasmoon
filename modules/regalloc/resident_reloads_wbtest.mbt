@@ -174,3 +174,31 @@ test "a shared physical register forwards the resident's typed register view" {
   assert_eq(plan.edits[0].from, reg_location(x0))
   assert_eq(plan.edits[0].to, reg_location(x1))
 }
+
+///|
+test "edge reloads preserve aliased sources of successor entry moves" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let x : VirtualReg = { id: 1, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let f2 : PhysicalReg = { id: 2, class: Float, }
+  let x0 : PhysicalReg = { id: 0, class: FpVector, }
+  let x1 : PhysicalReg = { id: 1, class: FpVector, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float, FpVector],
+    blocks: [[0, 1], [2, 3, 4]],
+    successors: [[1], []],
+    clobbers: [[], [], [], [x0, x1], []],
+    operands: [
+      [Operand::def(v).with_constraint(FixedReg(f0))],
+      [Operand::def(x).with_constraint(FixedReg(x1))],
+      [
+        Operand::use_reg(v).with_constraint(FixedReg(f2)),
+        Operand::use_reg(x).with_constraint(FixedReg(x0)).with_timing(Late),
+      ],
+      [],
+      [Operand::use_reg(x)],
+    ],
+  }
+  let env = MachineEnv([f0, x0, x1], []).with_fixed_operand_regs([f2])
+  allocate_function(function, env) |> ignore
+}
