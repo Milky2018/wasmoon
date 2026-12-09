@@ -143,7 +143,9 @@ fn redundant_reloads_at_block_entries(
   register_count : Int32,
   edit_count : Int32,
 ) -> Array[Bool] {
-  let order = reverse_postorder_from_roots(successors, has_predecessor)
+  let order = @allocation_types.verification_block_order(
+    successors, has_predecessor,
+  )
   let reachable = Array::make(successors.length(), false)
   for block in order {
     reachable[block] = true
