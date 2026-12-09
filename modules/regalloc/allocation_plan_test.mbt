@@ -406,6 +406,54 @@ test "backtracking reuses spill slots for disjoint values" {
 }
 
 ///|
+test "partially overlapping spill lifetimes reuse the first compatible slot" {
+  let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
+  let read = id => {
+    @regalloc.Operand::use_reg(value(id)).with_constraint(AnyLocation)
+  }
+  let function : TestFunction = {
+    value_count: 6,
+    block_parameters: [],
+    instructions: [
+      [def(0), def(2)],
+      [read(2)],
+      [def(1)],
+      [def(3)],
+      [read(0), read(3)],
+      [def(4), def(5)],
+      [read(1), read(4), read(5)],
+    ],
+  }
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
+  debug_inspect(
+    [
+      for id in 0..<6 => plan.value_location(id).unwrap().spill_index().unwrap()
+    ],
+    content="[0, 1, 1, 2, 0, 2]",
+  )
+}
+
+///|
+test "spill slots reuse the hole in a fragmented CFG lifetime" {
+  let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
+  let read = id => {
+    @regalloc.Operand::use_reg(value(id)).with_constraint(AnyLocation)
+  }
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0], [1], [2, 3]],
+    instructions: [[def(0)], [read(0)], [def(1)], [read(1)]],
+    clobbers: [[], [], [], []],
+    successors: [[1, 2], [], []],
+    entry_values: [],
+    parameters: [[], [], []],
+    edge_arguments: [[[], []], [], []],
+  }
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
+  assert_eq(plan.value_location(0), plan.value_location(1))
+}
+
+///|
 test "backtracking shares disjoint spill homes across CFG blocks" {
   let function : CfgTestFunction = {
     value_count: 4,

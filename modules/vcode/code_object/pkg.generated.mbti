@@ -74,7 +74,7 @@ pub fn RelocationKind::equal(Self, Self) -> Bool
 pub fn RelocationKind::not_equal(Self, Self) -> Bool
 pub fn RelocationKind::to_repr(Self) -> @debug.Repr
 
-#derive(Eq, @debug.Debug)
+#derive(Eq, Hash, @debug.Debug)
 pub(all) enum RelocationTarget {
   Code(@native_types.CodeSymbol)
   External(@native_types.ExternalSymbol)

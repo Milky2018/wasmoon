@@ -294,19 +294,6 @@ fn prepare_links(
 }
 
 ///|
-fn lookup_resolved_target(
-  resolved : Array[(@code_object.RelocationTarget, Int64)],
-  target : @code_object.RelocationTarget,
-) -> Int64? {
-  for entry in resolved {
-    if entry.0 == target {
-      return Some(entry.1)
-    }
-  }
-  None
-}
-
-///|
 fn target_kind_and_name(
   target : @code_object.RelocationTarget,
 ) -> (String, String) {
@@ -320,40 +307,46 @@ fn target_kind_and_name(
 ///|
 fn resolve_target_before_allocation(
   installer : JitCodeInstaller,
-  resolved : Array[(@code_object.RelocationTarget, Int64)],
+  resolved : Map[@code_object.RelocationTarget, Int64],
   target : @code_object.RelocationTarget,
-) -> Unit raise JitInstallError {
-  if lookup_resolved_target(resolved, target) is Some(_) {
-    return
+) -> Int64 raise JitInstallError {
+  if resolved.get(target) is Some(address) {
+    return address
   }
-  let (kind, name) = target_kind_and_name(target)
   let address = match (installer.resolver)(target) {
     Some(address) if address != 0L => address
-    _ => raise ResolutionFailed(kind~, name~)
+    _ => {
+      let (kind, name) = target_kind_and_name(target)
+      raise ResolutionFailed(kind~, name~)
+    }
   }
-  resolved.push((target, address))
+  resolved[target] = address
+  address
 }
 
 ///|
 fn resolve_static_targets(
   installer : JitCodeInstaller,
   loaded : LoadedArtifact,
-) -> Array[(@code_object.RelocationTarget, Int64)] raise JitInstallError {
-  let resolved : Array[(@code_object.RelocationTarget, Int64)] = []
+) -> Map[@code_object.RelocationTarget, Int64] raise JitInstallError {
+  let resolved : Map[@code_object.RelocationTarget, Int64] = Map([])
   let artifact = loaded.artifact
   for import_ in artifact.imports {
     let external_target = @code_object.RelocationTarget::External(
       import_.symbol,
     )
-    resolve_target_before_allocation(installer, resolved, external_target)
-    let address = lookup_resolved_target(resolved, external_target).unwrap()
-    resolved.push((Code(CodeSymbol(import_.symbol.name)), address))
+    let address = resolve_target_before_allocation(
+      installer, resolved, external_target,
+    )
+    resolved[Code(CodeSymbol(import_.symbol.name))] = address
   }
   for function in artifact.functions {
     for relocation in function.relocations {
       match relocation.target {
         Code(_) => ()
-        target => resolve_target_before_allocation(installer, resolved, target)
+        target =>
+          resolve_target_before_allocation(installer, resolved, target)
+          |> ignore
       }
     }
   }
@@ -379,12 +372,12 @@ fn first_function_index(artifact : @artifact.Artifact) -> Int32 {
 ///|
 fn build_installed_imports(
   artifact : @artifact.Artifact,
-  resolved : Array[(@code_object.RelocationTarget, Int64)],
+  resolved : Map[@code_object.RelocationTarget, Int64],
 ) -> Array[InstalledImport] raise JitInstallError {
   let imports : Array[InstalledImport] = []
   for import_ in artifact.imports {
     let target = @code_object.RelocationTarget::External(import_.symbol)
-    let address = match lookup_resolved_target(resolved, target) {
+    let address = match resolved.get(target) {
       Some(address) => address
       None => raise ResolutionFailed(kind="external", name=import_.symbol.name)
     }
@@ -465,7 +458,7 @@ fn install_artifact_with_failure(
     let address = base +
       offsets[index].to_int64() +
       source.entry_offset.to_int64()
-    resolved.push((Code(source.identity.symbol), address))
+    resolved[Code(source.identity.symbol)] = address
   }
   if failure == Some(Relocation) {
     raise RelocationFailed(function_index~, message="injected failure")
@@ -473,8 +466,8 @@ fn install_artifact_with_failure(
   let linked_code : Array[Array[Byte]] = []
   for index, plan in plans {
     let current_index = artifact.functions[index].identity.function_index
-    let bytes = plan.link(base + offsets[index].to_int64(), fn(target) {
-      lookup_resolved_target(resolved, target)
+    let bytes = plan.link(base + offsets[index].to_int64(), target => {
+      resolved.get(target)
     }) catch {
       RelocationFailed(function_index=_, message~) =>
         raise RelocationFailed(function_index=current_index, message~)
