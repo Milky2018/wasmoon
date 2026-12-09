@@ -97,7 +97,9 @@ test "explicit rooted aliases protect objects until close and then become stale"
 test "managed capacity and unsupported shared memory return reservations" {
   let budget = @runtime.ResourceBudget::new()
   try
-    @runtime.Memory(32768, None, is_memory64=true, resource_budget=Some(budget))
+    (
+      Memory(32768, None, is_memory64=true, resource_budget=Some(budget)) :
+      @runtime.Memory)
   catch {
     OutOfMemory => ()
     error => fail(error.to_string())
@@ -106,7 +108,9 @@ test "managed capacity and unsupported shared memory return reservations" {
   }
   assert_eq(budget.used(MemoryBytes), 0L)
   try
-    @runtime.Memory(1, Some(2), is_shared=true, resource_budget=Some(budget))
+    (
+      Memory(1, Some(2), is_shared=true, resource_budget=Some(budget)) :
+      @runtime.Memory)
   catch {
     UnsupportedHostCapability("shared memory") => ()
     error => fail(error.to_string())
