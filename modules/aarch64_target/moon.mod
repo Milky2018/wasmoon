@@ -1,6 +1,6 @@
 name = "Milky2018/aarch64_target"
 
-version = "0.21.0"
+version = "0.22.0"
 
 readme = "README.mbt.md"
 
@@ -13,9 +13,9 @@ keywords = [ "aarch64", "compiler", "codegen", "jit" ]
 description = "AArch64 direct MilkIR target pipeline to native code"
 
 import {
-  "Milky2018/milkir@0.21.0",
-  "Milky2018/vcode@0.21.0",
-  "Milky2018/vcode_regalloc@0.21.0",
+  "Milky2018/milkir@0.22.0",
+  "Milky2018/vcode@0.22.0",
+  "Milky2018/vcode_regalloc@0.22.0",
 }
 
 preferred_target = "wasm-gc"

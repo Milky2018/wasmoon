@@ -1,11 +1,11 @@
 name = "Milky2018/wasmoon_runtime"
 
-version = "0.21.0"
+version = "0.22.0"
 
 import {
   "moonbitlang/x@0.5.9",
-  "Milky2018/wasm_core@0.21.0",
-  "Milky2018/wasm_milkir@0.21.0",
+  "Milky2018/wasm_core@0.22.0",
+  "Milky2018/wasm_milkir@0.22.0",
 }
 
 readme = "README.md"
