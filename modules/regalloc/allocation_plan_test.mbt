@@ -1369,3 +1369,93 @@ test "allocation session resets scratch between serial functions" {
     content="true",
   )
 }
+
+///|
+test "fixed phase keeps a dying early input out of the fixed input register" {
+  let r0 = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0, 1]],
+    instructions: [
+      [@regalloc.Operand::def(value(1))],
+      [
+        @regalloc.Operand::use_reg(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::use_reg(value(1)),
+      ],
+    ],
+    clobbers: [[r0], []],
+    successors: [[]],
+    entry_values: [value(0)],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0], [int_reg(1)]),
+  )
+  inspect(
+    plan.operand_location(1, 0) != plan.operand_location(1, 1),
+    content="true",
+  )
+}
+
+///|
+test "fixed phase keeps a dead late output distinct from a spilled fixed output" {
+  let r0 = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0, 1, 2]],
+    instructions: [
+      [
+        @regalloc.Operand::def(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::def(value(1)),
+      ],
+      [],
+      [@regalloc.Operand::use_reg(value(0))],
+    ],
+    clobbers: [[], [r0], []],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0], [int_reg(1)]),
+  )
+  inspect(plan.value_location(0).unwrap().is_spill(), content="true")
+  inspect(
+    plan.operand_location(0, 0) != plan.operand_location(0, 1),
+    content="true",
+  )
+}
+
+///|
+test "fixed phase lets an early result stay in the fixed input register" {
+  let r0 = int_reg(0)
+  let function : TestFunction = {
+    value_count: 2,
+    block_parameters: [value(0)],
+    instructions: [
+      [
+        @regalloc.Operand::use_reg(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::def(value(1))
+        .with_constraint(FixedReg(r0))
+        .with_timing(Early),
+      ],
+      [
+        @regalloc.Operand::use_reg(value(0)),
+        @regalloc.Operand::use_reg(value(1)).with_constraint(FixedReg(r0)),
+      ],
+    ],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0, int_reg(1)], [int_reg(2)]),
+  )
+  inspect(plan.value_location(1) == plan.operand_location(0, 1), content="true")
+  inspect(
+    plan.edits().filter(edit => edit.value == value(1)).length(),
+    content="0",
+  )
+}
