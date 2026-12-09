@@ -45,7 +45,7 @@ moon install ./modules/wasmoon/cmd/wasmoon-tools --bin .
 moonx scripts/check_host_io.mbtx
 moonx scripts/run_windows_readiness.mbtx
 moonx scripts/run_all_wast.mbtx --rec --dump-failures
-moon test --target native --no-parallelize --jobs 2 --strip
+moon test --target native --jobs 2 --strip
 ```
 
 The `Check and Test` workflow runs the Windows build, native descriptor probes,
