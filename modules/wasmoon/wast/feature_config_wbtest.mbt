@@ -157,15 +157,21 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
     assert_eq((compatible.passed, compatible.failed), (1, 0))
     for
       source in [
-        "(assert_invalid (module) \"Stack switching feature not compatible with GC\")",
         (
           #|(assert_invalid
-          #|  (module
-          #|    quote "(module (func i32.const 0e))"
-          #|  )
+          #|  (module)
           #|  "Stack switching feature not compatible with GC")
         ),
-        "(assert_invalid " + module_ + " \"unrelated build error\")",
+        (
+          #|(assert_invalid
+          #|  (module quote "(module (func i32.const 0e))")
+          #|  "Stack switching feature not compatible with GC")
+        ),
+        (
+          #|(assert_invalid
+          $|  \{module_}
+          #|  "unrelated build error")
+        ),
       ] {
       let result = run_wast_commands(
         parse(source),
