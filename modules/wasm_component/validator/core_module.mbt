@@ -537,15 +537,22 @@ fn collect_subtype_direct_refs(st : @types.SubType, out : Array[Int32]) -> Unit 
 /// Interns a foreign `SubType` (and its transitive rec-group closure) into the
 /// auxiliary tail of `dst_subtypes` / `dst_rec_groups`, returning the remapped
 /// canonical index in `dst_subtypes`.
+fn placeholder_core_subtype() -> @types.SubType {
+  @types.SubType::func([], [])
+}
+
+///|
 fn intern_foreign_core_subtype(
   src_idx : Int32,
   src_subtypes : Array[@types.SubType?],
   src_rec_groups : Array[Int32],
   dst_subtypes : Array[@types.SubType?],
+  dst_dense_subtypes : Array[@types.SubType],
   dst_rec_groups : Array[Int32],
   next_rec_id : Ref[Int32],
   visiting_map : Map[Int32, Int32],
 ) -> Int32 {
+  let dummy = placeholder_core_subtype()
   if visiting_map.get(src_idx) is Some(mapped) {
     return mapped
   }
@@ -554,6 +561,7 @@ fn intern_foreign_core_subtype(
     let gid = next_rec_id.val
     next_rec_id.val += 1
     dst_subtypes.push(None)
+    dst_dense_subtypes.push(dummy)
     dst_rec_groups.push(gid)
     visiting_map.set(src_idx, idx)
     return idx
@@ -585,7 +593,9 @@ fn intern_foreign_core_subtype(
   let dst_group_indices : Array[Int32] = []
   for member_idx in group_members {
     let dst_idx = dst_subtypes.length()
-    dst_subtypes.push(src_subtypes[member_idx])
+    let entry = src_subtypes[member_idx]
+    dst_subtypes.push(entry)
+    dst_dense_subtypes.push(entry.unwrap_or(dummy))
     dst_rec_groups.push(new_gid)
     visiting_map.set(member_idx, dst_idx)
     dst_group_indices.push(dst_idx)
@@ -599,8 +609,8 @@ fn intern_foreign_core_subtype(
         if visiting_map.get(r_idx) is None {
           ignore(
             intern_foreign_core_subtype(
-              r_idx, src_subtypes, src_rec_groups, dst_subtypes, dst_rec_groups,
-              next_rec_id, visiting_map,
+              r_idx, src_subtypes, src_rec_groups, dst_subtypes, dst_dense_subtypes,
+              dst_rec_groups, next_rec_id, visiting_map,
             ),
           )
         }
@@ -610,9 +620,13 @@ fn intern_foreign_core_subtype(
   for k, member_idx in group_members {
     let dst_idx = dst_group_indices[k]
     if src_subtypes[member_idx] is Some(st) {
-      dst_subtypes[dst_idx] = Some(
-        fixup_concrete_subtype(st, dst_subtypes, index_map=visiting_map),
+      let fixed = fixup_concrete_subtype(
+        st,
+        dst_subtypes,
+        index_map=visiting_map,
       )
+      dst_subtypes[dst_idx] = Some(fixed)
+      dst_dense_subtypes[dst_idx] = fixed
     }
   }
   visiting_map.get(src_idx).unwrap_or(0)
@@ -623,17 +637,11 @@ fn validate_parsed_core_subtypes(
   start_idx : Int32,
   end_idx : Int32,
   subtypes : Array[@types.SubType?],
+  dense_subtypes : Array[@types.SubType],
   rec_groups : Array[Int32],
   module_mask : Array[Bool],
 ) -> Unit raise ComponentValidationError {
-  let dummy = @types.SubType::func([], [])
-  let dense : Array[@types.SubType] = [
-    for entry in subtypes => entry.unwrap_or(dummy)
-  ]
-  let ctx = @types.SubtypingContext::same_module(
-    dense[:],
-    rec_groups=rec_groups[:],
-  )
+  let mut ctx_opt : @types.SubtypingContext? = None
   for idx in start_idx..<end_idx {
     guard subtypes.get(idx).bind(v => v) is Some(st) else { continue }
     if st.composite is Cont(target) {
@@ -656,9 +664,22 @@ fn validate_parsed_core_subtypes(
         .bind(v => v)
         .bind(sup_st => sup_st.supertypes.get(0))
     }
-    for sup in st.supertypes {
-      if !ctx.validate_declared_subtype(idx, sup) {
-        raise SectionParseError(3, "sub type must match super type")
+    if !st.supertypes.is_empty() {
+      let ctx = match ctx_opt {
+        Some(c) => c
+        None => {
+          let c = @types.SubtypingContext::same_module(
+            dense_subtypes[:],
+            rec_groups=rec_groups[:],
+          )
+          ctx_opt = Some(c)
+          c
+        }
+      }
+      for sup in st.supertypes {
+        if !ctx.validate_declared_subtype(idx, sup) {
+          raise SectionParseError(3, "sub type must match super type")
+        }
       }
     }
   }
@@ -1193,8 +1214,11 @@ fn CoreTypeReader::read_module_type(
   // types right away, `local_subtypes.length()` would exceed `visible_count`!
   // Instead, store auxiliary closures in `local_subtypes` ONLY when finalizing,
   // OR even simpler: map visible slot `v_idx` -> `slot_idx_in_pool[v_idx]`!
+  let dummy = placeholder_core_subtype()
   let pool_subtypes : Array[@types.SubType?] = []
+  let pool_dense_subtypes : Array[@types.SubType] = []
   let pool_rec_groups : Array[Int32] = []
+  let visible_subtypes : Array[@types.SubType?] = []
   let visible_to_pool : Array[Int32] = []
   let canonical_idx_map : Map[Int32, Int32] = Map([])
   let next_rec_id : Ref[Int32] = Ref(1)
@@ -1214,12 +1238,6 @@ fn CoreTypeReader::read_module_type(
     let memo : Map[Int32, Int32] = Map([])
     foreign_memos.push((src_subtypes, memo))
     memo
-  }
-
-  fn visible_subtypes_snapshot() -> Array[@types.SubType?] {
-    [
-      for p_idx in visible_to_pool => pool_subtypes.get(p_idx).bind(v => v)
-    ]
   }
 
   fn read_extern(
@@ -1277,22 +1295,24 @@ fn CoreTypeReader::read_module_type(
           for j in 0..<rec_len {
             let p_idx = pool_start + j
             pool_subtypes.push(None)
+            pool_dense_subtypes.push(dummy)
             pool_rec_groups.push(gid)
+            visible_subtypes.push(None)
             visible_to_pool.push(p_idx)
             canonical_idx_map.set(vis_start + j, p_idx)
           }
-          let snap = visible_subtypes_snapshot()
           for j in 0..<rec_len {
             let st = r.read_core_subtype_after_op(
               r.read_u8(),
-              snap,
+              visible_subtypes,
               empty_mask,
               vis_start + j,
               vis_bound,
               true,
             )
-            snap[vis_start + j] = Some(st)
+            visible_subtypes[vis_start + j] = Some(st)
             pool_subtypes[pool_start + j] = Some(st)
+            pool_dense_subtypes[pool_start + j] = st
           }
           for j in 0..<rec_len {
             if pool_subtypes[pool_start + j] is Some(st) {
@@ -1302,12 +1322,15 @@ fn CoreTypeReader::read_module_type(
                 index_map=canonical_idx_map,
               )
               pool_subtypes[pool_start + j] = Some(fixed)
+              pool_dense_subtypes[pool_start + j] = fixed
+              visible_subtypes[vis_start + j] = Some(fixed)
             }
           }
           validate_parsed_core_subtypes(
             pool_start,
             pool_start + rec_len,
             pool_subtypes,
+            pool_dense_subtypes,
             pool_rec_groups,
             [],
           )
@@ -1317,13 +1340,14 @@ fn CoreTypeReader::read_module_type(
           let gid = next_rec_id.val
           next_rec_id.val += 1
           pool_subtypes.push(None)
+          pool_dense_subtypes.push(dummy)
           pool_rec_groups.push(gid)
+          visible_subtypes.push(None)
           visible_to_pool.push(p_idx)
           canonical_idx_map.set(vis_idx, p_idx)
-          let snap = visible_subtypes_snapshot()
           let st = r.read_core_subtype_after_op(
             op,
-            snap,
+            visible_subtypes,
             empty_mask,
             vis_idx,
             vis_idx + 1,
@@ -1335,10 +1359,13 @@ fn CoreTypeReader::read_module_type(
             index_map=canonical_idx_map,
           )
           pool_subtypes[p_idx] = Some(fixed)
+          pool_dense_subtypes[p_idx] = fixed
+          visible_subtypes[vis_idx] = Some(fixed)
           validate_parsed_core_subtypes(
             p_idx,
             p_idx + 1,
             pool_subtypes,
+            pool_dense_subtypes,
             pool_rec_groups,
             [],
           )
@@ -1362,6 +1389,7 @@ fn CoreTypeReader::read_module_type(
                   raise SectionParseError(3, "type index out of bounds")
                 }
                 let p_idx = canonical_idx_map.get(idx).unwrap_or(0)
+                visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
                 visible_to_pool.push(p_idx)
                 canonical_idx_map.set(vis_idx, p_idx)
               } else {
@@ -1383,6 +1411,7 @@ fn CoreTypeReader::read_module_type(
                       src_subtypes,
                       src_rec_groups,
                       pool_subtypes,
+                      pool_dense_subtypes,
                       pool_rec_groups,
                       next_rec_id,
                       foreign_memo_for(src_subtypes),
@@ -1392,10 +1421,12 @@ fn CoreTypeReader::read_module_type(
                     let gid = next_rec_id.val
                     next_rec_id.val += 1
                     pool_subtypes.push(None)
+                    pool_dense_subtypes.push(dummy)
                     pool_rec_groups.push(gid)
                     ph
                   }
                 }
+                visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
                 visible_to_pool.push(p_idx)
                 canonical_idx_map.set(vis_idx, p_idx)
               }
@@ -1433,6 +1464,7 @@ fn CoreTypeReader::read_module_type(
 /// declarations in the same scope validate in O(N) total time and space.
 priv struct CoreSubtypePool {
   subtypes : Array[@types.SubType?]
+  dense_subtypes : Array[@types.SubType]
   rec_groups : Array[Int32]
   visible_subtypes : Array[@types.SubType?]
   module_mask : Array[Bool]
@@ -1446,6 +1478,7 @@ priv struct CoreSubtypePool {
 fn CoreSubtypePool::new() -> CoreSubtypePool {
   {
     subtypes: [],
+    dense_subtypes: [],
     rec_groups: [],
     visible_subtypes: [],
     module_mask: [],
@@ -1476,6 +1509,7 @@ fn CoreSubtypePool::sync_with(
   self : CoreSubtypePool,
   current_core_types : Array[CoreTypeEntry?],
 ) -> Unit {
+  let dummy = placeholder_core_subtype()
   while self.synced_count < current_core_types.length() {
     let vis_idx = self.synced_count
     match current_core_types[vis_idx] {
@@ -1488,6 +1522,7 @@ fn CoreSubtypePool::sync_with(
             src_subtypes,
             src_rec_groups,
             self.subtypes,
+            self.dense_subtypes,
             self.rec_groups,
             self.next_rec_id,
             self.foreign_memo_for(src_subtypes),
@@ -1508,6 +1543,7 @@ fn CoreSubtypePool::sync_with(
         let gid = self.next_rec_id.val
         self.next_rec_id.val += 1
         self.subtypes.push(None)
+        self.dense_subtypes.push(dummy)
         self.rec_groups.push(gid)
         self.visible_subtypes.push(None)
         self.module_mask.push(false)
@@ -1540,7 +1576,9 @@ fn CoreTypeReader::read_component_core_type_group(
     ]
   }
   pool.sync_with(current_core_types)
+  let dummy = placeholder_core_subtype()
   let pool_subtypes = pool.subtypes
+  let pool_dense_subtypes = pool.dense_subtypes
   let pool_rec_groups = pool.rec_groups
   let visible_subtypes = pool.visible_subtypes
   let module_mask = pool.module_mask
@@ -1552,6 +1590,7 @@ fn CoreTypeReader::read_component_core_type_group(
   let mut added_vis = 0
   errdefer {
     pool_subtypes.truncate(saved_pool_len)
+    pool_dense_subtypes.truncate(saved_pool_len)
     pool_rec_groups.truncate(saved_pool_len)
     visible_subtypes.truncate(vis_start)
     module_mask.truncate(vis_start)
@@ -1570,6 +1609,7 @@ fn CoreTypeReader::read_component_core_type_group(
       visible_subtypes.push(None)
       module_mask.push(false)
       pool_subtypes.push(None)
+      pool_dense_subtypes.push(dummy)
       pool_rec_groups.push(gid)
       canonical_idx_map.set(vis_start + j, pool_start + j)
       added_vis += 1
@@ -1585,6 +1625,7 @@ fn CoreTypeReader::read_component_core_type_group(
       )
       visible_subtypes[vis_start + j] = Some(st)
       pool_subtypes[pool_start + j] = Some(st)
+      pool_dense_subtypes[pool_start + j] = st
     }
     let out : Array[CoreTypeEntry] = []
     for j in 0..<rec_len {
@@ -1596,6 +1637,7 @@ fn CoreTypeReader::read_component_core_type_group(
           index_map=canonical_idx_map,
         )
         pool_subtypes[p_idx] = Some(fixed)
+        pool_dense_subtypes[p_idx] = fixed
         out.push(Sub(fixed, p_idx, pool_subtypes, pool_rec_groups))
       }
     }
@@ -1604,6 +1646,7 @@ fn CoreTypeReader::read_component_core_type_group(
         pool_start,
         pool_start + rec_len,
         pool_subtypes,
+        pool_dense_subtypes,
         pool_rec_groups,
         [],
       )
@@ -1630,6 +1673,7 @@ fn CoreTypeReader::read_component_core_type_group(
   visible_subtypes.push(None)
   module_mask.push(false)
   pool_subtypes.push(None)
+  pool_dense_subtypes.push(dummy)
   pool_rec_groups.push(gid)
   canonical_idx_map.set(vis_start, p_idx)
   added_vis = 1
@@ -1647,11 +1691,13 @@ fn CoreTypeReader::read_component_core_type_group(
     index_map=canonical_idx_map,
   )
   pool_subtypes[p_idx] = Some(fixed)
+  pool_dense_subtypes[p_idx] = fixed
   if check_outer_bounds {
     validate_parsed_core_subtypes(
       p_idx,
       p_idx + 1,
       pool_subtypes,
+      pool_dense_subtypes,
       pool_rec_groups,
       [],
     )
@@ -1664,38 +1710,54 @@ fn CoreTypeReader::read_component_core_type_group(
 ///|
 fn parse_core_type_section(
   payload : Bytes,
-  existing_core_types : Array[CoreTypeEntry?],
+  target_core_types : Array[CoreTypeEntry?],
   outer_core_types : Array[Array[CoreTypeEntry?]],
   pool : CoreSubtypePool,
-) -> Array[CoreTypeEntry?] raise ComponentValidationError {
+) -> Int32 raise ComponentValidationError {
   let r = CoreTypeReader::CoreTypeReader(payload)
   let n = r.read_leb_u32()
-  let local_core_types : Array[CoreTypeEntry?] = [..existing_core_types]
-  let entries : Array[CoreTypeEntry?] = []
+  pool.sync_with(target_core_types)
+  let saved_core_len = target_core_types.length()
+  let saved_synced = pool.synced_count
+  let saved_pool_len = pool.subtypes.length()
+  let saved_vis_len = pool.visible_subtypes.length()
+  let saved_rec_id = pool.next_rec_id.val
+  errdefer {
+    target_core_types.truncate(saved_core_len)
+    pool.subtypes.truncate(saved_pool_len)
+    pool.dense_subtypes.truncate(saved_pool_len)
+    pool.rec_groups.truncate(saved_pool_len)
+    pool.visible_subtypes.truncate(saved_vis_len)
+    pool.module_mask.truncate(saved_vis_len)
+    for vis_i in saved_synced..<pool.synced_count {
+      ignore(pool.canonical_idx_map.remove(vis_i))
+    }
+    pool.synced_count = saved_synced
+    pool.next_rec_id.val = saved_rec_id
+  }
   for _ in 0..<n {
     let group = r.read_component_core_type_group(
-      local_core_types,
+      target_core_types,
       outer_core_types,
       pool,
       allow_prefixed=true,
       check_outer_bounds=true,
     )
     for item in group {
-      let entry = Some(item)
-      local_core_types.push(entry)
-      entries.push(entry)
+      target_core_types.push(Some(item))
     }
   }
   if !r.is_eof() {
     raise SectionParseError(3, "trailing bytes in core type section")
   }
   // Preserve structural-before-detail error ordering across the section.
-  for entry in entries {
-    if entry is Some(Module(sig)) && sig.detail_error is Some(error) {
+  for i in saved_core_len..<target_core_types.length() {
+    if target_core_types[i] is Some(Module(sig)) &&
+      sig.detail_error is Some(error) {
       raise error
     }
   }
-  entries
+  target_core_types.length() - saved_core_len
 }
 
 ///|

@@ -165,12 +165,47 @@ test "independent core type declarations share per-scope subtype storage" {
   inspect(idx0, content="0")
   inspect(shared_subtypes.length(), content="512")
   inspect(shared_recs.length(), content="512")
+  inspect(scope.core.subtype_pool.dense_subtypes.length(), content="512")
+  let dense_ref = scope.core.subtype_pool.dense_subtypes
   for i in 1..<count {
-    guard scope.core.types[i] is Some(Sub(_, idx, subtypes, recs)) else {
+    guard scope.core.types[i] is Some(Sub(st, idx, subtypes, recs)) else {
       fail("expected Sub entry at index \{i}")
     }
     assert_eq(idx, i)
     assert_true(physical_equal(subtypes, shared_subtypes))
     assert_true(physical_equal(recs, shared_recs))
+    assert_eq(dense_ref[i], st)
   }
+  // A failing 2-entry section (valid func followed by truncated bytes) must
+  // roll back in-place storage without leaving partial entries behind.
+  let bad_two_section = Bytes::from_array([
+    b'\x02', b'\x60', b'\x00', b'\x00', b'\x60',
+  ])
+  let failed = try {
+    scope.validate_core_types(bad_two_section)
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(failed)
+  inspect(scope.core.types.length(), content="512")
+  inspect(shared_subtypes.length(), content="512")
+  inspect(scope.core.subtype_pool.dense_subtypes.length(), content="512")
+
+  // Declared supertypes also reuse the incremental `dense_subtypes` array:
+  // `0x00 0x50` (prefixed non-final `sub`), `0` supertypes, `0x5f` (`struct`), `0` fields.
+  let base_struct_section = Bytes::from_array([
+    b'\x01', b'\x00', b'\x50', b'\x00', b'\x5f', b'\x00',
+  ])
+  scope.validate_core_types(base_struct_section)
+  // `0x00 0x4f` (`sub final`), `1` supertype (`512` = 0x80 0x04), `0x5f` (`struct`), `0` fields.
+  let sub_struct_section = Bytes::from_array([
+    b'\x01', b'\x00', b'\x4f', b'\x01', b'\x80', b'\x04', b'\x5f', b'\x00',
+  ])
+  for _ in 0..<128 {
+    scope.validate_core_types(sub_struct_section)
+  }
+  inspect(scope.core.types.length(), content="641")
+  inspect(scope.core.subtype_pool.dense_subtypes.length(), content="641")
+  assert_true(physical_equal(scope.core.subtype_pool.dense_subtypes, dense_ref))
 }

@@ -961,15 +961,30 @@ fn find_sum_cases_in_graph(
   preferred_local_supertype~ : Int32? = None,
   preferred_rec_group~ : Int32? = None,
 ) -> Array[(Int32, @types.StorageType?)]? {
-  fn match_candidates(
-    cands : Array[Int32],
+  let num_cases = case_payload_tys.length()
+  fn rec_group_end(start : Int32) -> Int32 {
+    let mut g_end = start + 1
+    if !rec_groups.is_empty() && start < rec_groups.length() {
+      let gid = rec_groups[start]
+      while g_end < subtypes.length() &&
+            g_end < rec_groups.length() &&
+            rec_groups[g_end] == gid {
+        g_end += 1
+      }
+    }
+    g_end
+  }
+
+  fn match_complete_group(
+    g_start : Int32,
+    g_end : Int32,
   ) -> Array[(Int32, @types.StorageType?)]? {
-    if cands.length() != case_payload_tys.length() {
+    if g_end - g_start != num_cases {
       return None
     }
     let out : Array[(Int32, @types.StorageType?)] = []
-    for c in 0..<cands.length() {
-      let tidx = cands[c]
+    for c in 0..<num_cases {
+      let tidx = g_start + c
       guard subtypes[tidx].composite is Struct(cs) else { return None }
       match case_payload_tys[c] {
         None => {
@@ -999,95 +1014,74 @@ fn find_sum_cases_in_graph(
   if preferred_local_supertype is Some(local_base_idx) {
     let mut i = 0
     while i < subtypes.length() {
-      let mut g_end = i + 1
-      if !rec_groups.is_empty() && i < rec_groups.length() {
-        let gid = rec_groups[i]
-        while g_end < subtypes.length() &&
-              g_end < rec_groups.length() &&
-              rec_groups[g_end] == gid {
-          g_end += 1
+      let g_end = rec_group_end(i)
+      if g_end - i == num_cases {
+        let mut all_sub = true
+        for t in i..<g_end {
+          if !subtypes[t].supertypes.contains(local_base_idx) {
+            all_sub = false
+            break
+          }
         }
-      }
-      let cands : Array[Int32] = []
-      for t in i..<g_end {
-        if subtypes[t].supertypes.contains(local_base_idx) {
-          cands.push(t)
+        if all_sub && match_complete_group(i, g_end) is Some(res) {
+          return Some(res)
         }
-      }
-      if match_candidates(cands) is Some(res) {
-        return Some(res)
       }
       i = g_end
     }
   }
 
   if preferred_rec_group is Some(target_gid) && !rec_groups.is_empty() {
-    let cands : Array[Int32] = []
-    for t in 0..<subtypes.length() {
-      if t < rec_groups.length() &&
-        rec_groups[t] == target_gid &&
-        t < canonical_ids.length() &&
-        is_strict_canonical_subtype(
-          canonical_ids[t],
-          base_canonical_id,
-          parents,
-        ) {
-        cands.push(t)
+    let mut i = 0
+    while i < subtypes.length() {
+      let g_end = rec_group_end(i)
+      if i < rec_groups.length() && rec_groups[i] == target_gid {
+        if g_end - i == num_cases {
+          let mut all_sub = true
+          for t in i..<g_end {
+            if t >= canonical_ids.length() ||
+              !is_strict_canonical_subtype(
+                canonical_ids[t],
+                base_canonical_id,
+                parents,
+              ) {
+              all_sub = false
+              break
+            }
+          }
+          if all_sub && match_complete_group(i, g_end) is Some(res) {
+            return Some(res)
+          }
+        }
+        break
       }
-    }
-    if match_candidates(cands) is Some(res) {
-      return Some(res)
+      i = g_end
     }
   }
 
   let mut i = 0
   while i < subtypes.length() {
-    let mut g_end = i + 1
-    if !rec_groups.is_empty() && i < rec_groups.length() {
-      let gid = rec_groups[i]
-      while g_end < subtypes.length() &&
-            g_end < rec_groups.length() &&
-            rec_groups[g_end] == gid {
-        g_end += 1
+    let g_end = rec_group_end(i)
+    if g_end - i == num_cases {
+      let mut all_sub = true
+      for t in i..<g_end {
+        if t >= canonical_ids.length() ||
+          !is_strict_canonical_subtype(
+            canonical_ids[t],
+            base_canonical_id,
+            parents,
+          ) {
+          all_sub = false
+          break
+        }
       }
-    }
-    let cands : Array[Int32] = []
-    for t in i..<g_end {
-      if t < canonical_ids.length() &&
-        is_strict_canonical_subtype(
-          canonical_ids[t],
-          base_canonical_id,
-          parents,
-        ) {
-        cands.push(t)
+      if all_sub && match_complete_group(i, g_end) is Some(res) {
+        return Some(res)
       }
-    }
-    if match_candidates(cands) is Some(res) {
-      return Some(res)
     }
     i = g_end
   }
-
-  let all_strict : Array[Int32] = []
-  let seen_cids : Map[Int32, Bool] = Map([])
-  let mut pairwise_distinct = true
-  for t in 0..<subtypes.length() {
-    if t < canonical_ids.length() &&
-      is_strict_canonical_subtype(canonical_ids[t], base_canonical_id, parents) {
-      let cid = canonical_ids[t]
-      if seen_cids.get(cid) == Some(true) {
-        pairwise_distinct = false
-        break
-      }
-      seen_cids.set(cid, true)
-      all_strict.push(t)
-    }
-  }
-  if pairwise_distinct {
-    match_candidates(all_strict)
-  } else {
-    None
-  }
+  None
 }
 
 ///|
@@ -1314,6 +1308,190 @@ fn synthesize_gc_sum_carrier(
 }
 
 ///|
+fn validate_discarded_gc_payload(
+  val : ComponentValue,
+  ty : ValType,
+  types : Array[TypeDef?],
+  tables : (ResourceTable, ResourceTable),
+) -> Unit raise ComponentRuntimeError {
+  let (caller_table, callee_table) = tables
+  match resolve_valtype(ty, types) {
+    Prim(p) =>
+      match (p, val) {
+        (Bool, Bool(_))
+        | (S8, S8(_))
+        | (U8, U8(_))
+        | (S16, S16(_))
+        | (U16, U16(_))
+        | (S32, S32(_))
+        | (U32, U32(_))
+        | (S64, S64(_))
+        | (U64, U64(_))
+        | (F32, F32(_))
+        | (F64, F64(_))
+        | (Char, Char(_)) => ()
+        (ErrorContext, ErrorContext(message)) =>
+          callee_table.alloc_error_context(message) |> ignore
+        (String, String(_) | EncodedString(_, _, _) | GuestString(_)) =>
+          extract_component_string_text(val) |> ignore
+        _ => raise HostCallError("argument type mismatch")
+      }
+    TypeIdx(ti) =>
+      match types.get(ti) {
+        Some(Some(Flags(_))) =>
+          match val {
+            U32(_) | S32(_) => ()
+            _ => raise HostCallError("argument type mismatch")
+          }
+        Some(Some(Enum(labels))) => {
+          let n = match val {
+            U32(n) | S32(n) => n
+            _ => raise HostCallError("argument type mismatch")
+          }
+          if n < 0 || n >= labels.length() {
+            raise HostCallError("invalid variant discriminant")
+          }
+        }
+        Some(Some(Borrow(resource_tyidx))) => {
+          let expected_type_id = match types.get(resource_tyidx) {
+            Some(Some(ResourceType(id, _, _, _))) => id
+            _ => raise HostCallError("unsupported param type")
+          }
+          let handle = match val {
+            U32(h) | S32(h) => h
+            _ => raise HostCallError("argument type mismatch")
+          }
+          match caller_table.get(handle) {
+            Some(entry) =>
+              if entry.type_id != expected_type_id {
+                raise CanonCallError(
+                  "handle index \{resource_handle_index_text(handle)} used with the wrong type",
+                )
+              }
+            None =>
+              raise CanonCallError(
+                "lower borrow: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
+              )
+          }
+        }
+        Some(Some(Own(resource_tyidx))) => {
+          let expected_type_id = match types.get(resource_tyidx) {
+            Some(Some(ResourceType(id, _, _, _))) => id
+            _ => raise HostCallError("unsupported param type")
+          }
+          let handle = match val {
+            U32(h) | S32(h) => h
+            _ => raise HostCallError("argument type mismatch")
+          }
+          let entry = match caller_table.get(handle) {
+            Some(e) => e
+            None =>
+              raise CanonCallError(
+                "lower own: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
+              )
+          }
+          if entry.type_id != expected_type_id {
+            raise CanonCallError(
+              "handle index \{resource_handle_index_text(handle)} used with the wrong type",
+            )
+          }
+          if !entry.own || entry.num_lends.val > 0 {
+            raise CanonCallError("cannot remove owned resource while borrowed")
+          }
+          if caller_table.id != callee_table.id {
+            caller_table.free(handle) |> ignore
+            callee_table.alloc(entry) |> ignore
+          }
+        }
+        Some(Some(ResourceType(_, _, _, _)))
+        | Some(Some(Stream(_)))
+        | Some(Some(Future(_))) =>
+          match val {
+            U32(_) | S32(_) => ()
+            _ => raise HostCallError("argument type mismatch")
+          }
+        Some(Some(List(elem_ty))) => {
+          guard val is List(items) else {
+            raise HostCallError("argument type mismatch")
+          }
+          for item in items {
+            validate_discarded_gc_payload(item, elem_ty, types, tables)
+          }
+        }
+        Some(Some(FixedList(elem_ty, expected_len))) => {
+          guard val is List(items) && items.length() == expected_len else {
+            raise HostCallError("argument type mismatch")
+          }
+          for item in items {
+            validate_discarded_gc_payload(item, elem_ty, types, tables)
+          }
+        }
+        Some(Some(Record(fields))) => {
+          guard val is Tuple(items) && items.length() == fields.length() else {
+            raise HostCallError("argument type mismatch")
+          }
+          for i in 0..<fields.length() {
+            validate_discarded_gc_payload(items[i], fields[i].ty, types, tables)
+          }
+        }
+        Some(Some(Tuple(tys))) => {
+          guard val is Tuple(items) && items.length() == tys.length() else {
+            raise HostCallError("argument type mismatch")
+          }
+          for i in 0..<tys.length() {
+            validate_discarded_gc_payload(items[i], tys[i], types, tables)
+          }
+        }
+        Some(Some(Option(payload_ty))) => {
+          guard val is Variant(tag, inner_opt) else {
+            raise HostCallError("argument type mismatch")
+          }
+          match (tag, inner_opt) {
+            (0, None) => ()
+            (1, Some(inner_val)) =>
+              validate_discarded_gc_payload(
+                inner_val, payload_ty, types, tables,
+              )
+            (0, Some(_)) | (1, None) =>
+              raise HostCallError("argument type mismatch")
+            _ => raise HostCallError("invalid variant discriminant")
+          }
+        }
+        Some(Some(Result(ok_ty, err_ty))) => {
+          guard val is Variant(tag, inner_opt) else {
+            raise HostCallError("argument type mismatch")
+          }
+          if tag != 0 && tag != 1 {
+            raise HostCallError("invalid variant discriminant")
+          }
+          let expected_pty = if tag == 0 { ok_ty } else { err_ty }
+          match (expected_pty, inner_opt) {
+            (None, None) => ()
+            (Some(pty), Some(inner_val)) =>
+              validate_discarded_gc_payload(inner_val, pty, types, tables)
+            _ => raise HostCallError("argument type mismatch")
+          }
+        }
+        Some(Some(Variant(vcases))) => {
+          guard val is Variant(tag, inner_opt) else {
+            raise HostCallError("argument type mismatch")
+          }
+          if tag < 0 || tag >= vcases.length() {
+            raise HostCallError("invalid variant discriminant")
+          }
+          match (vcases[tag].ty, inner_opt) {
+            (None, None) => ()
+            (Some(pty), Some(inner_val)) =>
+              validate_discarded_gc_payload(inner_val, pty, types, tables)
+            _ => raise HostCallError("argument type mismatch")
+          }
+        }
+        _ => raise HostCallError("unsupported GC canonical ABI value type")
+      }
+  }
+}
+
+///|
 fn lower_gc_sum_value(
   val : ComponentValue,
   case_payload_tys : Array[ValType?],
@@ -1389,36 +1567,7 @@ fn lower_gc_sum_value(
 
   if base_inst.types[base_idx].final_ {
     if (case_payload_tys[tag], payload_opt) is (Some(pty), Some(pval)) {
-      let builder_types : Array[@types.SubType] = []
-      let builder_groups : Array[Int32] = []
-      let next_gid : Ref[Int32] = Ref(0)
-      let st = append_synthesized_gc_storage_type(
-        pty, types, encoding, builder_types, builder_groups, next_gid,
-      )
-      let tmp_inst = if builder_types.is_empty() {
-        Some(base_inst)
-      } else {
-        Some(
-          store.type_carrier_instance(
-            ReadOnlyArray::from_array(builder_types),
-            type_rec_groups=ReadOnlyArray::from_array(builder_groups),
-          ) catch {
-            e => raise ComponentRuntimeError::from_core(e)
-          },
-        )
-      }
-      lower_component_value_to_gc(
-        pval,
-        pty,
-        types,
-        store,
-        tables,
-        Some(st),
-        tmp_inst,
-        encoding,
-        gc_leases,
-      )
-      |> ignore
+      validate_discarded_gc_payload(pval, pty, types, tables)
     }
     let ref_idx = store.alloc_struct(base_idx, [], instance=base_inst) catch {
       e => raise ComponentRuntimeError::from_core(e)

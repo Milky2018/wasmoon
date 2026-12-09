@@ -38,7 +38,8 @@ fn instantiate_canon_lift(
   let callback = resolve_canon_callback(opts, state)
   // The function type permits suspension; the canonical option selects whether
   // results arrive through task.return or the ordinary core return values.
-  let async_abi = canon_opt_is_async(opts)
+  // Under `gc`, lifted core functions return their GC result directly.
+  let async_abi = canon_opt_is_async(opts) && !resources.gc_abi
   state.funcs.push(
     Lifted(
       state.core_funcs[core_func_idx],
@@ -80,52 +81,29 @@ fn instantiate_canon_lower(
     Some(_) => require_memory(resources, store).is_memory64()
     None => false
   }
-  if is_async_lower {
-    // Async lowering: start a subtask and return a status code, writing
+  if is_async_lower && !resources.gc_abi {
+    // Flat async lowering: start a subtask and return a status code, writing
     // eventual results into the provided return pointer.
-    let mut gc_core_type_info : (Int32, Array[@types.SubType], Array[Int32])? = None
-    let core_type : @types.FuncType = if resources.gc_abi {
-      let mut explicit_core_tyidx : Int32? = None
-      for opt in opts {
-        if opt is CoreType(idx) {
-          explicit_core_tyidx = Some(idx)
-          break
-        }
-      }
-      guard explicit_core_tyidx is Some(core_tyidx) &&
-        core_tyidx >= 0 &&
-        core_tyidx < state.core_types.length() else {
-        raise InvalidTypeDef(-1)
-      }
-      let (subtypes, rec_groups, resolved_tyidx) = parse_runtime_core_subtypes_for_entry(
-        state.core_types,
-        core_tyidx,
+    let ptr_ty = if mem_is_64 { @types.ValueType::I64 } else { I32 }
+    let flat_params : Array[@types.ValueType] = []
+    for p in func_type.params {
+      flat_params.append(
+        core_types_for_valtype(p.ty, func_types, mem_is_64, max_flat=5),
       )
-      guard subtypes[resolved_tyidx].composite is Func(ft) else {
-        raise InvalidTypeDef(core_tyidx)
-      }
-      gc_core_type_info = Some((resolved_tyidx, subtypes, rec_groups))
-      ft
-    } else {
-      let ptr_ty = if mem_is_64 { @types.ValueType::I64 } else { I32 }
-      let flat_params : Array[@types.ValueType] = []
-      for p in func_type.params {
-        flat_params.append(
-          core_types_for_valtype(p.ty, func_types, mem_is_64, max_flat=5),
-        )
-      }
-      let lowered_params : Array[@types.ValueType] = if flat_params.length() > 4 {
-        [ptr_ty]
-      } else {
-        flat_params
-      }
-      let params : Array[@types.ValueType] = match func_type.result {
-        Some(_) => lowered_params + [ptr_ty]
-        None => lowered_params
-      }
-      { params: ReadOnlyArray::from_array(params), results: [I32], }
     }
-    let host_instance_ref : Ref[@runtime.ModuleInstance?] = Ref(None)
+    let lowered_params : Array[@types.ValueType] = if flat_params.length() > 4 {
+      [ptr_ty]
+    } else {
+      flat_params
+    }
+    let params : Array[@types.ValueType] = match func_type.result {
+      Some(_) => lowered_params + [ptr_ty]
+      None => lowered_params
+    }
+    let core_type : @types.FuncType = {
+      params: ReadOnlyArray::from_array(params),
+      results: [I32],
+    }
     let async_state = state.async_state
     let caller_table = state.resource_table
     let host = fn(
@@ -170,8 +148,6 @@ fn instantiate_canon_lower(
         live_caller_table,
         4,
         "async lower argument",
-        core_instance?=host_instance_ref.val,
-        expected_core_types=core_type.params[:],
       ) catch {
         e => trap_canon(canon_err_message(e))
       }
@@ -425,38 +401,9 @@ fn instantiate_canon_lower(
         finish_call([I32((sub_id << 4) | 0)]) // STARTING
       }
     }
-    match gc_core_type_info {
-      Some((core_tyidx, subtypes, rec_groups)) => {
-        let func_addr = store.alloc_host_func(
-          host,
-          func_type=core_type,
-          type_idx=core_tyidx,
-        ) catch {
-          error => raise ComponentRuntimeError::from_core(error)
-        }
-        let instance = store.host_call_instance(
-          func_addr,
-          types=ReadOnlyArray::from_array(subtypes),
-          type_rec_groups=ReadOnlyArray::from_array(rec_groups),
-          type_idx=core_tyidx,
-        ) catch {
-          error => raise ComponentRuntimeError::from_core(error)
-        }
-        host_instance_ref.val = Some(instance)
-        state.core_funcs.push({
-          instance,
-          func_idx: 0,
-          engine: interpreter_core_execution_engine(),
-          debug_name: None,
-          may_suspend: false,
-          native_eligible: true,
-        })
-      }
-      None =>
-        state.core_funcs.push(
-          alloc_component_host_core_func(store, core_type, host),
-        )
-    }
+    state.core_funcs.push(
+      alloc_component_host_core_func(store, core_type, host),
+    )
   } else {
     let mut gc_core_type_info : (Int32, Array[@types.SubType], Array[Int32])? = None
     let core_type = if resources.gc_abi {

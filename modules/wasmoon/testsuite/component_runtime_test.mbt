@@ -2113,6 +2113,175 @@ fn assert_gc_adversarial_regressions(
   )
   linker7.close()
   engine7.close()
+
+  // 5(d). Complete recursion-group matching: an earlier rec group containing
+  // `(none, some(i32), array i32)` must not match a 2-case `option<u32>`; the
+  // runtime must pick the complete 2-member `(none, some(i32))` group.
+  let validated_gc_complete_rec = validated_wat(
+    (
+      #|(component
+      #|  (type $opt (option u32))
+      #|  (core module $m
+      #|    (type $opt_base (sub (struct)))
+      #|    (rec
+      #|      (type $g1_none (sub final $opt_base (struct)))
+      #|      (type $g1_some (sub final $opt_base (struct (field i32))))
+      #|      (type $g1_arr (array i32)))
+      #|    (rec
+      #|      (type $g2_none (sub final $opt_base (struct)))
+      #|      (type $g2_some (sub final $opt_base (struct (field i32)))))
+      #|    (func (export "test_second_group") (param (ref $opt_base)) (result i32)
+      #|      (if (result i32) (ref.test (ref $g2_some) (local.get 0))
+      #|        (then
+      #|          (i32.add
+      #|            (i32.const 100)
+      #|            (struct.get $g2_some 0 (ref.cast (ref $g2_some) (local.get 0)))))
+      #|        (else (i32.const 0))))
+      #|    (func (export "bad_first_group") (result (ref $opt_base))
+      #|      (struct.new $g1_some (i32.const 9))))
+      #|  (core instance $mi (instantiate $m))
+      #|  (func (export "test-second-group") (param "x" $opt) (result u32)
+      #|    (canon lift (core func $mi "test_second_group") gc))
+      #|  (func (export "bad-first-group") (result $opt)
+      #|    (canon lift (core func $mi "bad_first_group") gc)))
+    ),
+  )
+  let engine8 = make_engine()
+  let linker8 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine8,
+  )
+  let inst8 = linker8.instantiate("gc_complete_rec", validated_gc_complete_rec)
+  debug_inspect(
+    inst8.call_exported_func("test-second-group", [Variant(1, Some(U32(9)))]),
+    content="[U32(109)]",
+  )
+  debug_inspect(
+    inst8.call_exported_func("test-second-group", [Variant(0, None)]),
+    content="[U32(0)]",
+  )
+  let trapped_wrong_rec_group = try {
+    ignore(inst8.call_exported_func("bad-first-group", []))
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(trapped_wrong_rec_group)
+  linker8.close()
+  engine8.close()
+
+  // 5(e). Repeated `some("ok")` calls against a final empty base struct (and
+  // against a non-final empty base struct without local subtypes) must not
+  // keep registering new Store type-carrier instances.
+  let validated_gc_opt_str_ignore = validated_wat(
+    (
+      #|(component
+      #|  (type $opt_s (option string))
+      #|  (core module $m
+      #|    (type $final_base (struct))
+      #|    (type $open_base (sub (struct)))
+      #|    (func (export "ignore_final") (param (ref $final_base)) (result i32)
+      #|      (i32.const 7))
+      #|    (func (export "ignore_open") (param (ref $open_base)) (result i32)
+      #|      (i32.const 8)))
+      #|  (core instance $mi (instantiate $m))
+      #|  (func (export "ignore-final") (param "x" $opt_s) (result u32)
+      #|    (canon lift (core func $mi "ignore_final") gc))
+      #|  (func (export "ignore-open") (param "x" $opt_s) (result u32)
+      #|    (canon lift (core func $mi "ignore_open") gc)))
+    ),
+  )
+  let engine9 = make_engine()
+  let linker9 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine9,
+  )
+  let inst9 = linker9.instantiate(
+    "gc_opt_str_ignore", validated_gc_opt_str_ignore,
+  )
+  let count_initial = linker9.get_store().instance_count()
+  debug_inspect(
+    inst9.call_exported_func("ignore-final", [Variant(1, Some(String("ok")))]),
+    content="[U32(7)]",
+  )
+  assert_eq(linker9.get_store().instance_count(), count_initial)
+  debug_inspect(
+    inst9.call_exported_func("ignore-final", [Variant(1, Some(String("ok")))]),
+    content="[U32(7)]",
+  )
+  assert_eq(linker9.get_store().instance_count(), count_initial)
+  debug_inspect(
+    inst9.call_exported_func("ignore-open", [Variant(1, Some(String("ok")))]),
+    content="[U32(8)]",
+  )
+  let count_after_first_open = linker9.get_store().instance_count()
+  debug_inspect(
+    inst9.call_exported_func("ignore-open", [Variant(1, Some(String("again")))]),
+    content="[U32(8)]",
+  )
+  assert_eq(linker9.get_store().instance_count(), count_after_first_open)
+  linker9.close()
+  engine9.close()
+
+  // 5(f). `canon lower ... async gc (core-type $ft)` honors the explicit GC
+  // core signature (no trailing `retptr` parameter) end to end.
+  let validated_gc_async_lower = validated_wat(
+    (
+      #|(component
+      #|  (import "fetch" (func $fetch async (result u32)))
+      #|  (import "decorate" (func $decorate async (param "s" string) (result string)))
+      #|  (core type $str (array i8))
+      #|  (core type $ft_fetch (func (result i32)))
+      #|  (core type $ft_dec (func (param (ref $str)) (result (ref $str))))
+      #|  (core func $low_fetch (canon lower (func $fetch) async gc (core-type $ft_fetch)))
+      #|  (core func $low_dec (canon lower (func $decorate) async gc (core-type $ft_dec)))
+      #|  (core module $m
+      #|    (type $str (array i8))
+      #|    (import "env" "fetch" (func $fetch (result i32)))
+      #|    (import "env" "decorate" (func $decorate (param (ref $str)) (result (ref $str))))
+      #|    (func (export "call_fetch") (result i32)
+      #|      (i32.add (call $fetch) (i32.const 5)))
+      #|    (func (export "call_decorate") (param (ref $str)) (result (ref $str))
+      #|      (call $decorate (local.get 0))))
+      #|  (core instance $env
+      #|    (export "fetch" (func $low_fetch))
+      #|    (export "decorate" (func $low_dec)))
+      #|  (core instance $mi (instantiate $m (with "env" (instance $env))))
+      #|  (func (export "run-fetch") async (result u32)
+      #|    (canon lift (core func $mi "call_fetch") async gc))
+      #|  (func (export "run-decorate") async (param "s" string) (result string)
+      #|    (canon lift (core func $mi "call_decorate") async gc)))
+    ),
+  )
+  let engine10 = make_engine()
+  let linker10 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine10,
+  )
+  linker10.add_func(
+    "fetch",
+    { is_async: true, params: [], result: Some(Prim(U32)), },
+    fn(_args) { [U32(37)] },
+  )
+  linker10.add_func(
+    "decorate",
+    {
+      is_async: true,
+      params: [{ label: "s", ty: Prim(String), }],
+      result: Some(Prim(String)),
+    },
+    fn(args) raise @runtime_impl.ComponentRuntimeError {
+      match args {
+        [String(s)] => [String("[" + s + "]")]
+        _ => raise HostCallError("unexpected args")
+      }
+    },
+  )
+  let inst10 = linker10.instantiate("gc_async_lower", validated_gc_async_lower)
+  debug_inspect(inst10.call_exported_func("run-fetch", []), content="[U32(42)]")
+  debug_inspect(
+    inst10.call_exported_func("run-decorate", [String("gc")]),
+    content="[String(\"[gc]\")]",
+  )
+  linker10.close()
+  engine10.close()
 }
 
 ///|

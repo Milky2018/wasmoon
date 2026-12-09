@@ -156,14 +156,13 @@ fn ComponentScope::validate_core_types(
   self : ComponentScope,
   payload : Bytes,
 ) -> Unit raise ComponentValidationError {
-  let entries = parse_core_type_section(
+  let added = parse_core_type_section(
     payload,
     self.core.types,
     self.outers.core_types,
     self.core.subtype_pool,
   )
-  self.core.types.append(entries)
-  self.counts.core_type += entries.length()
+  self.counts.core_type += added
 }
 
 ///|
