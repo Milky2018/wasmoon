@@ -700,6 +700,16 @@ fn validate_type_expr(
       if !is_builtin_ctor(name) {
         raise ResolveError("unknown type constructor `" + name + "`")
       }
+      if name == "map" {
+        guard args is [key, _] else {
+          raise ResolveError("map<K, V> requires key and value types")
+        }
+        guard key is Id(n) && is_map_key_type(n) else {
+          raise ResolveError(
+            "a WIT map key must be an integer, bool, char, or string",
+          )
+        }
+      }
       for a in args {
         validate_type_expr(visible_types, a)
       }
@@ -713,7 +723,11 @@ fn validate_type_expr(
 
 ///|
 fn is_builtin_type(n : String) -> Bool {
-  n == "_" ||
+  is_map_key_type(n) || n == "_" || n == "f32" || n == "f64"
+}
+
+///|
+fn is_map_key_type(n : String) -> Bool {
   n == "u8" ||
   n == "u16" ||
   n == "u32" ||
@@ -722,8 +736,6 @@ fn is_builtin_type(n : String) -> Bool {
   n == "s16" ||
   n == "s32" ||
   n == "s64" ||
-  n == "f32" ||
-  n == "f64" ||
   n == "char" ||
   n == "bool" ||
   n == "string"

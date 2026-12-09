@@ -298,3 +298,65 @@ test "strict decoding verifies either order of functions and resource methods" {
     )
   }
 }
+
+///|
+test "strict decoding validates WIT map keys" {
+  fn map_sections(
+    key : @component.PrimValType,
+  ) -> Array[@component.ComponentSection] {
+    [
+      wrapper(
+        "example:pkg/api",
+        ty=InstanceType([
+          Type(MapType(Prim(key), Prim(F32))),
+          Export("prices", [], Type(Eq(0))),
+        ]),
+      ),
+      wrapper_export(b"api", 0),
+    ]
+  }
+  let invalid_keys : Array[@component.PrimValType] = [F32, F64]
+  for key in invalid_keys {
+    rejects(map_sections(key), "map key")
+  }
+  let valid_keys : Array[@component.PrimValType] = [
+    Bool,
+    U8,
+    U16,
+    U32,
+    U64,
+    S8,
+    S16,
+    S32,
+    S64,
+    Char,
+    String,
+  ]
+  for key in valid_keys {
+    let bytes = @component.encode_component_sections(map_sections(key))
+    let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+    assert_eq(
+      @wit.encode_wit_component_wasm(@wit.resolve_package(pkg, [])),
+      bytes,
+    )
+  }
+}
+
+///|
+test "strict decoding distinguishes owned handle aliases from resource aliases" {
+  for rhs in ["own<file>", "file"] {
+    let decl = "type held = " + rhs + ";"
+    let src = "package example:pkg; interface api { resource file; " +
+      decl +
+      " send: func(x: held); }"
+    let bytes = @wit.encode_wit_component_wasm(
+      @wit.resolve_package(@wit.parse_package(src), []),
+    )
+    let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+    assert_true(@wit.format_package(pkg).contains(decl))
+    assert_eq(
+      @wit.encode_wit_component_wasm(@wit.resolve_package(pkg, [])),
+      bytes,
+    )
+  }
+}

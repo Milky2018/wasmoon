@@ -38,6 +38,8 @@ fn typeexpr_of_valtype(
             raise DecodeError("cyclic type reference")
           }
           match slots[i] {
+            // In value position a resource name is shorthand for its owned handle.
+            Def(Own(ti)) if resource_by_idx.get(ti) is Some(name) => Id(name)
             Def(td) => {
               visiting.set(i, true)
               let res = typeexpr_of_typedef(
@@ -104,11 +106,7 @@ fn typeexpr_of_typedef(
         (None, Some(e)) => Apply("result", [Id("_"), rec_val(e)])
         (Some(o), Some(e)) => Apply("result", [rec_val(o), rec_val(e)])
       }
-    Own(ti) =>
-      match resource_by_idx.get(ti) {
-        Some(name) => Id(name)
-        None => Apply("own", [Id("other")])
-      }
+    Own(ti) => Apply("own", [Id(resource_by_idx.get(ti).unwrap_or("other"))])
     Borrow(ti) =>
       match resource_by_idx.get(ti) {
         Some(name) => Apply("borrow", [Id(name)])
