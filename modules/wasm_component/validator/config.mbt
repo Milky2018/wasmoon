@@ -1,0 +1,45 @@
+///|
+/// Validation knobs for component-model validation.
+///
+/// This validator currently mixes:
+/// - generic component-model structural validation, and
+/// - WIT-encoding-specific name rules (kebab-case / package names).
+///
+/// Some upstream suites (e.g. wasmtime) use non-kebab import names like "I1".
+/// Keep this configurable so we can validate both suites.
+pub struct ComponentValidationConfig {
+  wit_names : Bool
+  component_implements : Bool
+}
+
+///|
+pub fn ComponentValidationConfig::ComponentValidationConfig(
+  wit_names : Bool,
+  component_implements~ : Bool = true,
+) -> ComponentValidationConfig {
+  { wit_names, component_implements, }
+}
+
+///|
+pub fn ComponentValidationConfig::default() -> ComponentValidationConfig {
+  ComponentValidationConfig(true)
+}
+
+///|
+/// Evidence that a component completed structural validation successfully.
+///
+/// The constructor is package-private. Runtime instantiation boundaries accept
+/// this type instead of a raw component so validation failure cannot be
+/// swallowed before execution.
+struct ValidatedComponent {
+  component_bytes : Bytes
+}
+
+///|
+/// Return the immutable binary snapshot covered by this validation evidence.
+///
+/// `Bytes` has no mutation interface, so returning the stored value cannot
+/// invalidate the evidence or affect later instantiations.
+pub fn ValidatedComponent::component_bytes(self : ValidatedComponent) -> Bytes {
+  self.component_bytes
+}

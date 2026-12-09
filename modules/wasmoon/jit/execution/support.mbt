@@ -1330,7 +1330,15 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           return HostcallTrap(8)
         }
       }
-      @executor.validate_call_results(store, instance, ft.results, results) catch {
+      let callee_type_instance = store
+        .get_func_owner(func_addr)
+        .unwrap_or(instance)
+      @executor.validate_call_results(
+        store,
+        callee_type_instance,
+        ft.results,
+        results,
+      ) catch {
         error => {
           if store.native_execution.current_invocation() is Some(id) {
             self.async_host_errors.set(id, error)

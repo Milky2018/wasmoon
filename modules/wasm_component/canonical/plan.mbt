@@ -59,7 +59,7 @@ pub fn canonical_value_contains_memory(
         visited.set(idx, ())
         match types.get(idx) {
           Some(Some(DefValType(p))) => contains(Prim(p))
-          Some(Some(List(_))) => true
+          Some(Some(List(_))) | Some(Some(MapType(_, _))) => true
           Some(Some(FixedList(element, _))) | Some(Some(Option(element))) =>
             contains(element)
           Some(Some(Tuple(items))) => items.any(contains)

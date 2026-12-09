@@ -40,6 +40,7 @@ test "canon convert: lower non-empty list stores elements" {
     }),
     post_return: None,
     encoding: Utf8,
+    gc_abi: false,
   }
   let func_type : FuncType = {
     is_async: false,
@@ -113,6 +114,7 @@ test "canon convert: lower indirect list result stores compound elements" {
     }),
     post_return: None,
     encoding: Utf8,
+    gc_abi: false,
   }
   let func_type : FuncType = {
     is_async: false,
@@ -196,6 +198,7 @@ test "typed host stream values lower strings into reader memory" {
     }),
     post_return: None,
     encoding: Utf8,
+    gc_abi: false,
   }
   let types : Array[TypeDef?] = [
     Some(Enum(["unknown", "directory", "file"])),
@@ -256,6 +259,7 @@ test "typed host future results lower enum error payloads" {
     realloc: None,
     post_return: None,
     encoding: Utf8,
+    gc_abi: false,
   }
   let types : Array[TypeDef?] = [
     Some(Enum(["io", "illegal-byte-sequence", "pipe"])),

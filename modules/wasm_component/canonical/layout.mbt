@@ -89,7 +89,12 @@ pub fn canonical_memory_layout(
             }
             (align_to(size, alignment), alignment)
           }
-          Some(Some(List(_))) => if mem_is_64 { (16, 8) } else { (8, 4) }
+          Some(Some(List(_))) | Some(Some(MapType(_, _))) =>
+            if mem_is_64 {
+              (16, 8)
+            } else {
+              (8, 4)
+            }
           Some(Some(Enum(labels))) =>
             canonical_discriminant_layout(labels.length())
           Some(Some(Flags(labels))) => {

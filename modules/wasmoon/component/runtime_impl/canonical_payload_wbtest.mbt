@@ -53,6 +53,7 @@ fn payload_test_resources(
     }),
     encoding,
     post_return: None,
+    gc_abi: false,
   }
 }
 
@@ -159,7 +160,13 @@ test "nested resource results validate handles before returning to the host" {
       [I32(123)],
       { is_async: false, params: [], result: Some(TypeIdx(2)), },
       types,
-      { mem_addr: None, realloc: None, post_return: None, encoding: Utf8, },
+      {
+        mem_addr: None,
+        realloc: None,
+        post_return: None,
+        encoding: Utf8,
+        gc_abi: false,
+      },
       store,
       ResourceTable(),
     )

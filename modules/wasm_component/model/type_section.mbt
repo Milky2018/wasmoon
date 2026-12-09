@@ -138,38 +138,17 @@ pub(all) struct VariantCase {
 ///|
 
 ///|
-fn parse_prim_valtype(op : Int32) -> PrimValType? {
-  match op {
-    0x7f => Some(Bool)
-    0x7e => Some(S8)
-    0x7d => Some(U8)
-    0x7c => Some(S16)
-    0x7b => Some(U16)
-    0x7a => Some(S32)
-    0x79 => Some(U32)
-    0x78 => Some(S64)
-    0x77 => Some(U64)
-    0x76 => Some(F32)
-    0x75 => Some(F64)
-    0x74 => Some(Char)
-    0x73 => Some(String)
-    0x64 => Some(ErrorContext)
-    _ => None
-  }
-}
-
-///|
 fn parse_valtype(
   reader : Reader,
   invalid~ : ComponentParseError = InvalidTypeSection,
 ) -> ValType raise ComponentParseError {
   let value = reader.read_s33()
-  if 0L <= value && value <= 0x7FFF_FFFFL {
-    return TypeIdx(value.to_int())
+  if 0L <= value && value <= 0xFFFF_FFFFL {
+    return TypeIdx(value.reinterpret_as_uint64().to_uint().reinterpret_as_int())
   }
   if -64L <= value &&
     value < 0L &&
-    parse_prim_valtype(value.to_int() & 0x7F) is Some(primitive) {
+    PrimValType::from_opcode(value.to_int() & 0x7F) is Some(primitive) {
     return Prim(primitive)
   }
   raise invalid
@@ -177,12 +156,10 @@ fn parse_valtype(
 
 ///|
 fn parse_resultlist(reader : Reader) -> ValType? raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => Some(parse_valtype(reader))
-    0x01 => {
-      let must_be_zero = reader.read_u8()
-      if must_be_zero != 0x00 {
+  match reader.read_u8() {
+    RESULTLIST_SINGLE => Some(parse_valtype(reader))
+    RESULTLIST_EMPTY => {
+      if reader.read_u8() != 0x00 {
         raise InvalidTypeSection
       }
       None
@@ -196,7 +173,7 @@ fn parse_functype(
   reader : Reader,
   op : Int32,
 ) -> FuncType raise ComponentParseError {
-  let is_async = op == 0x43
+  let is_async = op == TYPE_ASYNC_FUNC
   let params : Array[Param] = reader.read_vector(r => {
     label: r.read_name(),
     ty: parse_valtype(r),
@@ -208,7 +185,7 @@ fn parse_functype(
 ///|
 fn Sort::alias_kind(self : Sort) -> Int32 {
   match self {
-    Core(kind) => 0x100 + kind
+    Core(kind) => DECL_ALIAS_CORE_OFFSET + kind
     Func => 1
     Value => 2
     Type => 3
@@ -220,28 +197,20 @@ fn Sort::alias_kind(self : Sort) -> Int32 {
 ///|
 fn skip_limits(reader : Reader) -> Unit raise ComponentParseError {
   let flags = reader.read_u8()
-  reader.read_leb_u32() |> ignore
-  if (flags & 0x01) != 0 {
+  if (flags & 0x04) != 0 {
+    reader.read_leb_u64() |> ignore
+    if (flags & 0x01) != 0 {
+      reader.read_leb_u64() |> ignore
+    }
+  } else {
     reader.read_leb_u32() |> ignore
-  }
-}
-
-///|
-fn skip_core_functype_inline(reader : Reader) -> Unit raise ComponentParseError {
-  let prefix = reader.read_u8()
-  let form = if prefix is (0x50 | 0x4f) {
-    let supers = reader.read_count()
-    for _ in 0..<supers {
+    if (flags & 0x01) != 0 {
       reader.read_leb_u32() |> ignore
     }
-    reader.read_u8()
-  } else {
-    prefix
   }
-  if form != 0x60 {
-    raise InvalidTypeSection
+  if (flags & 0x08) != 0 {
+    reader.read_leb_u32() |> ignore
   }
-  skip_core_functype_body(reader)
 }
 
 ///|
@@ -261,6 +230,67 @@ fn skip_core_valtype(reader : Reader) -> Unit raise ComponentParseError {
   let opcode = reader.read_u8()
   if opcode == 0x63 || opcode == 0x64 {
     reader.read_s33() |> ignore
+  }
+}
+
+///|
+fn skip_core_fieldtype(reader : Reader) -> Unit raise ComponentParseError {
+  let opcode = reader.read_u8()
+  if opcode == 0x63 || opcode == 0x64 {
+    reader.read_s33() |> ignore
+  }
+  let mutable = reader.read_u8()
+  if mutable != 0x00 && mutable != 0x01 {
+    raise InvalidTypeSection
+  }
+}
+
+///|
+fn skip_core_composite_type(
+  reader : Reader,
+  op : Int32,
+) -> Unit raise ComponentParseError {
+  match op {
+    0x60 => skip_core_functype_body(reader)
+    0x5f => {
+      let nfields = reader.read_count()
+      for _ in 0..<nfields {
+        skip_core_fieldtype(reader)
+      }
+    }
+    0x5e => skip_core_fieldtype(reader)
+    0x5d => reader.read_s33() |> ignore
+    _ => raise InvalidTypeSection
+  }
+}
+
+///|
+fn skip_core_subtype_after_op(
+  reader : Reader,
+  op : Int32,
+) -> Unit raise ComponentParseError {
+  match op {
+    0x50 | 0x4f => {
+      let supertype_count = reader.read_count()
+      for _ in 0..<supertype_count {
+        reader.read_leb_u32() |> ignore
+      }
+      skip_core_composite_type(reader, reader.read_u8())
+    }
+    _ => skip_core_composite_type(reader, op)
+  }
+}
+
+///|
+fn skip_core_rec_or_subtype(reader : Reader) -> Unit raise ComponentParseError {
+  let op = reader.read_u8()
+  if op == 0x4e {
+    let count = reader.read_count()
+    for _ in 0..<count {
+      skip_core_subtype_after_op(reader, reader.read_u8())
+    }
+  } else {
+    skip_core_subtype_after_op(reader, op)
   }
 }
 
@@ -302,7 +332,7 @@ fn skip_core_moduletype(reader : Reader) -> Unit raise ComponentParseError {
         let kind = reader.read_u8()
         skip_core_extern_type(reader, kind)
       }
-      0x01 => skip_core_functype_inline(reader)
+      0x01 => skip_core_rec_or_subtype(reader)
       0x02 => {
         // alias decl: sort + target + indices
         guard reader.read_u8() == 0x10 else { raise InvalidTypeSection }
@@ -329,21 +359,20 @@ fn skip_core_typedef(reader : Reader) -> Unit raise ComponentParseError {
   let op = reader.read_u8()
   match op {
     0x50 => skip_core_moduletype(reader)
-    0x60 => skip_core_functype_body(reader)
     0x00 => {
-      if reader.read_u8() != 0x50 {
+      let sub_op = reader.read_u8()
+      if sub_op != 0x50 && sub_op != 0x4f {
         raise InvalidTypeSection
       }
-      let supertype_count = reader.read_count()
-      for _ in 0..<supertype_count {
-        reader.read_leb_u32() |> ignore
-      }
-      if reader.read_u8() != 0x60 {
-        raise InvalidTypeSection
-      }
-      skip_core_functype_body(reader)
+      skip_core_subtype_after_op(reader, sub_op)
     }
-    _ => raise InvalidTypeSection
+    0x4e => {
+      let count = reader.read_count()
+      for _ in 0..<count {
+        skip_core_subtype_after_op(reader, reader.read_u8())
+      }
+    }
+    _ => skip_core_subtype_after_op(reader, op)
   }
 }
 
@@ -405,61 +434,68 @@ fn parse_instancedecl(
 ///|
 fn parse_typedef(reader : Reader) -> TypeDef raise ComponentParseError {
   let op = reader.read_u8()
-  match op {
-    0x40 | 0x43 => FuncType(parse_functype(reader, op))
-    0x65 => Future(reader.read_optional(r => parse_valtype(r)))
-    0x66 => Stream(reader.read_optional(r => parse_valtype(r)))
-    0x68 => Borrow(reader.read_typeidx())
-    0x69 => Own(reader.read_typeidx())
-    0x6a =>
-      Result(
-        reader.read_optional(r => parse_valtype(r)),
-        reader.read_optional(r => parse_valtype(r)),
-      )
-    0x6b => Option(parse_valtype(reader))
-    0x6d => Enum(reader.read_vector(Reader::read_name))
-    0x6e => Flags(reader.read_vector(Reader::read_name))
-    0x6f => Tuple(reader.read_vector(r => parse_valtype(r)))
-    0x70 => List(parse_valtype(reader))
-    0x67 => {
-      let ty = parse_valtype(reader)
-      let len = reader.read_leb_u32()
-      FixedList(ty, len)
+  if op == TYPE_FUNC || op == TYPE_ASYNC_FUNC {
+    FuncType(parse_functype(reader, op))
+  } else if op == TYPE_FUTURE {
+    Future(reader.read_optional(r => parse_valtype(r)))
+  } else if op == TYPE_STREAM {
+    Stream(reader.read_optional(r => parse_valtype(r)))
+  } else if op == TYPE_BORROW {
+    Borrow(reader.read_typeidx())
+  } else if op == TYPE_OWN {
+    Own(reader.read_typeidx())
+  } else if op == TYPE_RESULT {
+    Result(
+      reader.read_optional(r => parse_valtype(r)),
+      reader.read_optional(r => parse_valtype(r)),
+    )
+  } else if op == TYPE_OPTION {
+    Option(parse_valtype(reader))
+  } else if op == TYPE_ENUM {
+    Enum(reader.read_vector(Reader::read_name))
+  } else if op == TYPE_FLAGS {
+    Flags(reader.read_vector(Reader::read_name))
+  } else if op == TYPE_TUPLE {
+    Tuple(reader.read_vector(r => parse_valtype(r)))
+  } else if op == TYPE_LIST {
+    List(parse_valtype(reader))
+  } else if op == TYPE_FIXED_LIST {
+    let ty = parse_valtype(reader)
+    let len = reader.read_leb_u32()
+    FixedList(ty, len)
+  } else if op == TYPE_MAP {
+    MapType(parse_valtype(reader), parse_valtype(reader))
+  } else if op == TYPE_VARIANT {
+    Variant(
+      reader.read_vector(r => {
+        let label = r.read_name()
+        let ty = r.read_optional(item => parse_valtype(item))
+        let refines = r.read_optional(Reader::read_leb_u32)
+        { label, ty, refines, }
+      }),
+    )
+  } else if op == TYPE_RECORD {
+    Record(
+      reader.read_vector(r => { label: r.read_name(), ty: parse_valtype(r), }),
+    )
+  } else if op == TYPE_RESOURCE {
+    let rep = reader.read_u8()
+    let dtor = reader.read_optional(Reader::read_leb_u32)
+    ResourceType(-1, rep, dtor, GuestDefined)
+  } else if op == TYPE_COMPONENT {
+    ComponentType(reader.read_vector(r => parse_type_declaration(r, true)))
+  } else if op == TYPE_INSTANCE {
+    let decls = reader.read_vector(parse_instancedecl)
+    if decls.is_empty() {
+      InstanceTypeEmpty
+    } else {
+      InstanceType(decls)
     }
-    0x63 => MapType(parse_valtype(reader), parse_valtype(reader))
-    0x71 =>
-      Variant(
-        reader.read_vector(r => {
-          let label = r.read_name()
-          let ty = r.read_optional(item => parse_valtype(item))
-          let refines = r.read_optional(Reader::read_leb_u32)
-          { label, ty, refines, }
-        }),
-      )
-    0x72 =>
-      Record(
-        reader.read_vector(r => { label: r.read_name(), ty: parse_valtype(r), }),
-      )
-    0x3f => {
-      let rep = reader.read_u8()
-      let dtor = reader.read_optional(Reader::read_leb_u32)
-      ResourceType(-1, rep, dtor, GuestDefined)
+  } else {
+    match PrimValType::from_opcode(op) {
+      Some(p) => DefValType(p)
+      None => raise InvalidTypeSection
     }
-    0x41 =>
-      ComponentType(reader.read_vector(r => parse_type_declaration(r, true)))
-    0x42 => {
-      let decls = reader.read_vector(parse_instancedecl)
-      if decls.is_empty() {
-        InstanceTypeEmpty
-      } else {
-        InstanceType(decls)
-      }
-    }
-    _ =>
-      match parse_prim_valtype(op) {
-        Some(p) => DefValType(p)
-        None => raise InvalidTypeSection
-      }
   }
 }
 

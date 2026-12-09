@@ -78,6 +78,7 @@ struct CanonResources {
   realloc : CanonicalRealloc?
   post_return : CoreFuncRef?
   encoding : StringEncoding
+  gc_abi : Bool
 }
 
 ///|
@@ -1164,6 +1165,8 @@ fn transfer_stream_future_value(
   async_state : AsyncState,
   from_component_id : Int32,
   to_component_id : Int32,
+  gc_abi~ : Bool = false,
+  gc_temp_borrows~ : Array[(ResourceTable, Int32)]? = None,
 ) -> ComponentValue raise ComponentRuntimeError {
   map_canonical_handles(ty, v, types, (definition, v) => {
     match definition {
@@ -1233,10 +1236,26 @@ fn transfer_stream_future_value(
                 "handle index \{handle} used with the wrong type",
               )
             }
-            if to_component_id == entry.impl_component_id {
+            if !gc_abi && to_component_id == entry.impl_component_id {
               ResourceValue(entry.rep)
             } else if from_component_id == to_component_id {
               v
+            } else if gc_abi {
+              let to_table = match
+                async_state.resource_tables.get(to_component_id) {
+                Some(table) => table
+                None => raise CanonCallError("unknown resource target instance")
+              }
+              let new_handle = to_table.alloc({
+                ..entry,
+                own: false,
+                borrow_scope: None,
+              })
+              if gc_temp_borrows is Some(temp) {
+                temp.push((to_table, new_handle))
+              }
+              async_state.resource_tables.set(to_component_id, to_table)
+              U32(new_handle)
             } else {
               let to_table = match
                 async_state.resource_tables.get(to_component_id) {
@@ -1307,6 +1326,7 @@ fn collect_direct_borrow_lends(
   from_component_id : Int32,
   to_component_id : Int32,
   lends : Array[Ref[Int32]],
+  gc_abi~ : Bool = false,
 ) -> Unit raise ComponentRuntimeError {
   map_canonical_handles(ty, v, types, (definition, v) => {
     match definition {
@@ -1325,7 +1345,7 @@ fn collect_direct_borrow_lends(
                   "transfer borrow: unknown handle index \{handle} in resource table \{from_component_id}",
                 )
             }
-            if to_component_id == entry.impl_component_id {
+            if gc_abi || to_component_id == entry.impl_component_id {
               entry.num_lends.val += 1
               lends.push(entry.num_lends)
             }

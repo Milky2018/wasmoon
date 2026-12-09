@@ -20,6 +20,7 @@ pub using @model {
   type ComponentBinary,
   type ComponentDecl,
   type ComponentParseError,
+  type ComponentSection,
   type CoreInlineExport,
   type CoreInstanceDecl,
   type CoreInstanceExpr,
@@ -63,3 +64,6 @@ pub using @canonical {
   canonical_value_contains_memory,
   type CanonicalAbiPlan,
 }
+
+///|
+pub using @encoder {encode_component, encode_component_sections}

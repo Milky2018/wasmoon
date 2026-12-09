@@ -9,6 +9,8 @@ fn transfer_args_if_needed(
   async_state : AsyncState,
   from_component_id : Int32,
   to_component_id : Int32,
+  gc_abi~ : Bool = false,
+  gc_temp_borrows~ : Array[(ResourceTable, Int32)]? = None,
 ) -> (Array[ComponentValue], Array[Ref[Int32]]) raise ComponentRuntimeError {
   let lends : Array[Ref[Int32]] = []
   for i, param in func_type.params {
@@ -21,11 +23,17 @@ fn transfer_args_if_needed(
       from_component_id,
       to_component_id,
       lends,
+      gc_abi~,
     )
   }
   let out : Array[ComponentValue] = []
   {
-    errdefer release_direct_borrow_lends(lends)
+    errdefer {
+      release_direct_borrow_lends(lends)
+      if gc_temp_borrows is Some(temp) {
+        release_gc_temp_borrows(temp)
+      }
+    }
     for i, param in func_type.params {
       let v = if i < args.length() {
         args[i]
@@ -39,11 +47,21 @@ fn transfer_args_if_needed(
         async_state,
         from_component_id,
         to_component_id,
+        gc_abi~,
+        gc_temp_borrows~,
       )
       out.push(transferred)
     }
   }
   (out, lends)
+}
+
+///|
+fn release_gc_temp_borrows(borrows : Array[(ResourceTable, Int32)]) -> Unit {
+  for pair in borrows {
+    let (tbl, handle) = pair
+    tbl.free(handle) |> ignore
+  }
 }
 
 ///|
@@ -391,7 +409,9 @@ fn step_task_once_impl(
       cb_opt,
       async_abi,
     ) => {
-      if func_type_needs_memory(func_type, types) && resources.mem_addr is None {
+      if !resources.gc_abi &&
+        func_type_needs_memory(func_type, types) &&
+        resources.mem_addr is None {
         raise MissingCanonMemory
       }
       let args_owner = task.args_owner_component_id
@@ -403,6 +423,7 @@ fn step_task_once_impl(
           async_state,
           args_owner,
           callee_table.id,
+          gc_abi=resources.gc_abi,
         )
         defer release_direct_borrow_lends(direct_borrow_lends)
         // Persist the renumbered handles so subsequent callback steps don't re-transfer.
@@ -411,7 +432,8 @@ fn step_task_once_impl(
         task.args_owner_component_id = callee_table.id
       }
       async_state.resource_tables.set(callee_table.id, callee_table)
-      let core_args : Array[@types.Value] = if cb_opt is Some(_) && task.started {
+      let core_args : Array[@types.Value] = if task.continuation is Some(_) ||
+        (cb_opt is Some(_) && task.started) {
         // Callback invocations receive only the event triple below. Re-lowering
         // the original component arguments would duplicate task-scoped borrows.
         []
@@ -424,6 +446,8 @@ fn step_task_once_impl(
           store,
           callee_table,
           callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
       }
 
@@ -644,7 +668,14 @@ fn step_task_once_impl(
           }
         }
         let vals = core_results_to_component(
-          core_results, func_type, types, resources, store, callee_table,
+          core_results,
+          func_type,
+          types,
+          resources,
+          store,
+          callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
         match func_type.result {
           Some(rty) =>
@@ -977,10 +1008,12 @@ fn call_component_func_in_task_impl(
       // These are used by the upstream async suite to test yield/wait behavior.
       match cb_opt {
         Some(cb) => {
-          if func_type_needs_memory(func_type, types) &&
+          if !resources.gc_abi &&
+            func_type_needs_memory(func_type, types) &&
             resources.mem_addr is None {
             raise MissingCanonMemory
           }
+          let gc_temp_borrows : Array[(ResourceTable, Int32)] = []
           let (xargs, direct_borrow_lends) = transfer_args_if_needed(
             args,
             func_type,
@@ -988,10 +1021,23 @@ fn call_component_func_in_task_impl(
             async_state,
             resource_table.id,
             callee_table.id,
+            gc_abi=resources.gc_abi,
+            gc_temp_borrows=Some(gc_temp_borrows),
           )
-          defer release_direct_borrow_lends(direct_borrow_lends)
+          defer {
+            release_direct_borrow_lends(direct_borrow_lends)
+            release_gc_temp_borrows(gc_temp_borrows)
+          }
           let core_args = component_args_to_core(
-            xargs, func_type, types, resources, store, callee_table, callee_table,
+            xargs,
+            func_type,
+            types,
+            resources,
+            store,
+            callee_table,
+            callee_table,
+            core_instance=core_func.instance,
+            core_func_type=core_func_ref_type(core_func),
           )
           // Create a dedicated task context so `canon task.return` has somewhere to put results.
           let task_id = alloc_task_id(async_state)
@@ -1083,6 +1129,14 @@ fn call_component_func_in_task_impl(
               resource_table.id,
             )
           }
+          if async_state.tasks.read_task_borrows(task_id) is Some(count) &&
+            count > 0 {
+            pop_task(async_state)
+            retire_task(async_state, task_id)
+            raise CanonCallError(
+              "borrow handles still remain at the end of the call",
+            )
+          }
           pop_task(async_state)
           retire_task(async_state, task_id)
           return out
@@ -1090,10 +1144,12 @@ fn call_component_func_in_task_impl(
         None => ()
       }
       with_sync_lift_task(async_state, callee_table.id, func, fn() raise ComponentRuntimeError {
-        if func_type_needs_memory(func_type, types) &&
+        if !resources.gc_abi &&
+          func_type_needs_memory(func_type, types) &&
           resources.mem_addr is None {
           raise MissingCanonMemory
         }
+        let gc_temp_borrows : Array[(ResourceTable, Int32)] = []
         let (xargs, direct_borrow_lends) = transfer_args_if_needed(
           args,
           func_type,
@@ -1101,10 +1157,23 @@ fn call_component_func_in_task_impl(
           async_state,
           resource_table.id,
           callee_table.id,
+          gc_abi=resources.gc_abi,
+          gc_temp_borrows=Some(gc_temp_borrows),
         )
-        defer release_direct_borrow_lends(direct_borrow_lends)
+        defer {
+          release_direct_borrow_lends(direct_borrow_lends)
+          release_gc_temp_borrows(gc_temp_borrows)
+        }
         let core_args = component_args_to_core(
-          xargs, func_type, types, resources, store, callee_table, callee_table,
+          xargs,
+          func_type,
+          types,
+          resources,
+          store,
+          callee_table,
+          callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
         let core_results = invoke_sync_lift_core(
           async_state, store, entry, core_func, core_args,
@@ -1119,7 +1188,14 @@ fn call_component_func_in_task_impl(
           )
         } else {
           core_results_to_component(
-            core_results, func_type, types, resources, store, callee_table,
+            core_results,
+            func_type,
+            types,
+            resources,
+            store,
+            callee_table,
+            core_instance=core_func.instance,
+            core_func_type=core_func_ref_type(core_func),
           )
         }
         // `canon lift` must validate stream/future handles at the point they are lifted

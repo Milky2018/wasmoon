@@ -22,6 +22,10 @@ pub fn canonical_memory_layout(@model.ValType, Array[@model.TypeDef?], Bool) -> 
 
 pub fn canonical_value_contains_memory(@model.ValType, Array[@model.TypeDef?]) -> Bool
 
+pub fn encode_component(@model.Component) -> Bytes
+
+pub fn encode_component_sections(ArrayView[@model.ComponentSection]) -> Bytes
+
 pub fn parse_alias_section(Bytes) -> Array[@model.Alias] raise @model.ComponentParseError
 
 pub fn parse_canon_section(Bytes) -> Array[@model.Canon] raise @model.ComponentParseError
@@ -68,6 +72,8 @@ pub using @model {type ComponentBinary}
 pub using @model {type ComponentDecl}
 
 pub using @model {type ComponentParseError}
+
+pub using @model {type ComponentSection}
 
 pub using @model {type CoreInlineExport}
 

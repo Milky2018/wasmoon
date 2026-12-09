@@ -17,7 +17,11 @@ fn[T] with_sync_lift_task(
     retire_task(state, task_id)
   }
   errdefer abort_task_children(state, task_id)
-  invoke()
+  let result = invoke()
+  if state.tasks.read_task_borrows(task_id) is Some(count) && count > 0 {
+    raise CanonCallError("borrow handles still remain at the end of the call")
+  }
+  result
 }
 
 ///|
@@ -47,6 +51,7 @@ fn invoke_sync_lift_core(
 
 ///|
 fn scalar_canon_resources(resources : CanonResources) -> Bool {
+  !resources.gc_abi &&
   resources.mem_addr is None &&
   resources.realloc is None &&
   resources.post_return is None
@@ -96,7 +101,14 @@ fn call_scalar_canon_adapter(
         // Preserve the ordinary diagnostics for custom core engines that
         // return an unexpected value without repeating the guest call.
         let values = core_results_to_component(
-          results, ty, types, lift_resources, store, callee_table,
+          results,
+          ty,
+          types,
+          lift_resources,
+          store,
+          callee_table,
+          core_instance=core.instance,
+          core_func_type=core_func_ref_type(core),
         )
         component_results_to_core(
           values,

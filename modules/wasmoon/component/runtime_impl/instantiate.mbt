@@ -80,6 +80,7 @@ fn run_component_sections(
   } = frame
   let state = build.instance
   let { name, store, async_state, .. } = state
+  let mut next_core_rec_group_id = 1
   for section in component.binary.sections {
     match section.id {
       1 => {
@@ -166,11 +167,30 @@ fn run_component_sections(
         }
         for _i in 0..<n {
           let start = reader.pos
-          skip_core_typedef(reader) catch {
-            e => raise ComponentParseError(e.to_string())
+          if start < section.payload.length() &&
+            section.payload[start] == b'\x4e' {
+            reader.read_u8() |> ignore
+            let count = reader.read_leb_u32() catch {
+              e => raise ComponentParseError(e.to_string())
+            }
+            let rg_id = next_core_rec_group_id
+            next_core_rec_group_id += 1
+            for _ in 0..<count {
+              let sub_start = reader.pos
+              skip_core_subtype_after_op(reader, reader.read_u8()) catch {
+                e => raise ComponentParseError(e.to_string())
+              }
+              let sub_end = reader.pos
+              let slice = bytes_sub(section.payload, sub_start, sub_end)
+              state.core_types.push(tag_rec_group_member_bytes(slice, rg_id))
+            }
+          } else {
+            skip_core_typedef(reader) catch {
+              e => raise ComponentParseError(e.to_string())
+            }
+            let end = reader.pos
+            state.core_types.push(bytes_sub(section.payload, start, end))
           }
-          let end = reader.pos
-          state.core_types.push(bytes_sub(section.payload, start, end))
         }
         if !reader.is_eof() {
           raise ComponentParseError("invalid core type section")
@@ -306,14 +326,19 @@ fn run_component_sections(
             Outer(ct, idx) => {
               let stack = extend_outer_stack(outer_stack, state.environment())
               let ext = resolve_outer_alias(stack, ct, alias_decl.sort, idx)
+              let target_inst = stack[stack.length() - 1 - ct]
               match ext {
                 Type(type_def) =>
                   Type(
                     clone_materialized_optional_type(
                       type_def,
-                      stack[stack.length() - 1 - ct].types,
+                      target_inst.types,
                       state.types,
                     ),
+                  )
+                CoreType(_) if ct > 0 =>
+                  CoreType(
+                    bundle_outer_core_type_closure(target_inst.core_types, idx),
                   )
                 _ => ext
               }

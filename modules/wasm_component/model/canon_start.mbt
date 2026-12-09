@@ -82,7 +82,8 @@ fn parse_context_core_valtype(
 ) -> @types.ValueType raise ComponentParseError {
   let b = reader.read_u8()
   match b {
-    0x7f => I32
+    CORE_VALTYPE_I32 => I32
+    CORE_VALTYPE_I64 => I64
     _ => raise InvalidCanonSection
   }
 }
@@ -91,12 +92,11 @@ fn parse_context_core_valtype(
 fn parse_canon_resultlist(
   reader : Reader,
 ) -> ValType? raise ComponentParseError {
-  let tag = reader.read_u8()
-  match tag {
-    0x00 => Some(parse_valtype(reader, invalid=InvalidCanonSection))
-    0x01 => {
-      let must_be_zero = reader.read_u8()
-      if must_be_zero != 0x00 {
+  match reader.read_u8() {
+    RESULTLIST_SINGLE =>
+      Some(parse_valtype(reader, invalid=InvalidCanonSection))
+    RESULTLIST_EMPTY => {
+      if reader.read_u8() != 0x00 {
         raise InvalidCanonSection
       }
       None
@@ -106,19 +106,28 @@ fn parse_canon_resultlist(
 }
 
 ///|
+fn parse_canon_bool_flag(reader : Reader) -> Bool raise ComponentParseError {
+  match reader.read_u8() {
+    0x00 => false
+    0x01 => true
+    _ => raise InvalidCanonSection
+  }
+}
+
+///|
 fn parse_opts(reader : Reader) -> Array[CanonOpt] raise ComponentParseError {
   reader.read_vector(reader => {
     match reader.read_u8() {
-      0x00 => StringEncoding(Utf8)
-      0x01 => StringEncoding(Utf16)
-      0x02 => StringEncoding(Latin1Utf16)
-      0x03 => Memory(reader.read_leb_u32())
-      0x04 => Realloc(reader.read_leb_u32())
-      0x05 => PostReturn(reader.read_leb_u32())
-      0x08 => CoreType(reader.read_leb_u32())
-      0x09 => Gc
-      0x06 => Async
-      0x07 => Callback(reader.read_leb_u32())
+      CANON_OPT_UTF8 => StringEncoding(Utf8)
+      CANON_OPT_UTF16 => StringEncoding(Utf16)
+      CANON_OPT_LATIN1_UTF16 => StringEncoding(Latin1Utf16)
+      CANON_OPT_MEMORY => Memory(reader.read_leb_u32())
+      CANON_OPT_REALLOC => Realloc(reader.read_leb_u32())
+      CANON_OPT_POST_RETURN => PostReturn(reader.read_leb_u32())
+      CANON_OPT_CORE_TYPE => CoreType(reader.read_leb_u32())
+      CANON_OPT_GC => Gc
+      CANON_OPT_ASYNC => Async
+      CANON_OPT_CALLBACK => Callback(reader.read_leb_u32())
       _ => raise InvalidCanonSection
     }
   })
@@ -128,10 +137,8 @@ fn parse_opts(reader : Reader) -> Array[CanonOpt] raise ComponentParseError {
 fn parse_canon(reader : Reader) -> Canon raise ComponentParseError {
   let tag = reader.read_u8()
   match tag {
-    0x00 => {
-      // 0x00 0x00 f:<core:funcidx> opts:<opts> ft:<typeidx>
-      let must_be_func = reader.read_u8()
-      if must_be_func != 0x00 {
+    CANON_LIFT => {
+      if reader.read_u8() != CORE_SORT_FUNC {
         raise InvalidCanonSection
       }
       let core_func = reader.read_leb_u32()
@@ -139,28 +146,20 @@ fn parse_canon(reader : Reader) -> Canon raise ComponentParseError {
       let ft = reader.read_typeidx()
       Lift(core_func, opts, ft)
     }
-    0x01 => {
-      // 0x01 0x00 f:<funcidx> opts:<opts>
-      let must_be_func = reader.read_u8()
-      if must_be_func != 0x00 {
+    CANON_LOWER => {
+      if reader.read_u8() != CORE_SORT_FUNC {
         raise InvalidCanonSection
       }
       let func = reader.read_leb_u32()
       let opts = parse_opts(reader)
       Lower(func, opts)
     }
-    0x05 => TaskCancel
-    0x06 => {
-      let async_flag = reader.read_u8()
-      if async_flag != 0x00 && async_flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      SubtaskCancel(async_flag == 0x01)
-    }
-    0x02 => ResourceNew(reader.read_typeidx())
-    0x03 => ResourceDrop(reader.read_typeidx())
-    0x04 => ResourceRep(reader.read_typeidx())
-    0x0a => {
+    CANON_TASK_CANCEL => TaskCancel
+    CANON_SUBTASK_CANCEL => SubtaskCancel(parse_canon_bool_flag(reader))
+    CANON_RESOURCE_NEW => ResourceNew(reader.read_typeidx())
+    CANON_RESOURCE_DROP => ResourceDrop(reader.read_typeidx())
+    CANON_RESOURCE_REP => ResourceRep(reader.read_typeidx())
+    CANON_CONTEXT_GET => {
       let vt = parse_context_core_valtype(reader)
       let idx = reader.read_leb_u32()
       if idx < 0 || idx >= 2 {
@@ -168,7 +167,7 @@ fn parse_canon(reader : Reader) -> Canon raise ComponentParseError {
       }
       ContextGet(vt, idx)
     }
-    0x0b => {
+    CANON_CONTEXT_SET => {
       let vt = parse_context_core_valtype(reader)
       let idx = reader.read_leb_u32()
       if idx < 0 || idx >= 2 {
@@ -176,147 +175,76 @@ fn parse_canon(reader : Reader) -> Canon raise ComponentParseError {
       }
       ContextSet(vt, idx)
     }
-    0x09 => {
+    CANON_TASK_RETURN => {
       let result = parse_canon_resultlist(reader)
       let opts = parse_opts(reader)
       TaskReturn(result, opts)
     }
-    0x0c => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadYield(flag == 0x01)
-    }
-    0x26 => ThreadIndex
-    0x27 => {
+    CANON_THREAD_YIELD => ThreadYield(parse_canon_bool_flag(reader))
+    CANON_THREAD_INDEX => ThreadIndex
+    CANON_THREAD_NEW_INDIRECT => {
       let ty = reader.read_leb_u32()
       let table = reader.read_leb_u32()
       ThreadNewIndirect(ty, table)
     }
-    0x28 => ThreadResumeLater
-    0x29 => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadSuspend(flag == 0x01)
-    }
-    0x2a => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadSuspendThenResume(flag == 0x01)
-    }
-    0x2b => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadYieldThenResume(flag == 0x01)
-    }
-    0x2c => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadSuspendThenPromote(flag == 0x01)
-    }
-    0x2d => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      ThreadYieldThenPromote(flag == 0x01)
-    }
-    0x0d => SubtaskDrop
-    0x0e => StreamNew(reader.read_typeidx())
-    0x0f => {
+    CANON_THREAD_RESUME_LATER => ThreadResumeLater
+    CANON_THREAD_SUSPEND => ThreadSuspend(parse_canon_bool_flag(reader))
+    CANON_THREAD_SUSPEND_THEN_RESUME =>
+      ThreadSuspendThenResume(parse_canon_bool_flag(reader))
+    CANON_THREAD_YIELD_THEN_RESUME =>
+      ThreadYieldThenResume(parse_canon_bool_flag(reader))
+    CANON_THREAD_SUSPEND_THEN_PROMOTE =>
+      ThreadSuspendThenPromote(parse_canon_bool_flag(reader))
+    CANON_THREAD_YIELD_THEN_PROMOTE =>
+      ThreadYieldThenPromote(parse_canon_bool_flag(reader))
+    CANON_SUBTASK_DROP => SubtaskDrop
+    CANON_STREAM_NEW => StreamNew(reader.read_typeidx())
+    CANON_STREAM_READ => {
       let ty = reader.read_typeidx()
       let opts = parse_opts(reader)
       StreamRead(ty, opts)
     }
-    0x10 => {
+    CANON_STREAM_WRITE => {
       let ty = reader.read_typeidx()
       let opts = parse_opts(reader)
       StreamWrite(ty, opts)
     }
-    0x11 => {
-      let ty = reader.read_typeidx()
-      let async_flag = reader.read_u8()
-      if async_flag != 0x00 && async_flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      StreamCancelRead(ty, async_flag == 0x01)
-    }
-    0x12 => {
-      let ty = reader.read_typeidx()
-      let async_flag = reader.read_u8()
-      if async_flag != 0x00 && async_flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      StreamCancelWrite(ty, async_flag == 0x01)
-    }
-    0x13 => StreamDropReadable(reader.read_typeidx())
-    0x14 => StreamDropWritable(reader.read_typeidx())
-    0x15 => FutureNew(reader.read_typeidx())
-    0x16 => {
+    CANON_STREAM_CANCEL_READ =>
+      StreamCancelRead(reader.read_typeidx(), parse_canon_bool_flag(reader))
+    CANON_STREAM_CANCEL_WRITE =>
+      StreamCancelWrite(reader.read_typeidx(), parse_canon_bool_flag(reader))
+    CANON_STREAM_DROP_READABLE => StreamDropReadable(reader.read_typeidx())
+    CANON_STREAM_DROP_WRITABLE => StreamDropWritable(reader.read_typeidx())
+    CANON_FUTURE_NEW => FutureNew(reader.read_typeidx())
+    CANON_FUTURE_READ => {
       let ty = reader.read_typeidx()
       let opts = parse_opts(reader)
       FutureRead(ty, opts)
     }
-    0x17 => {
+    CANON_FUTURE_WRITE => {
       let ty = reader.read_typeidx()
       let opts = parse_opts(reader)
       FutureWrite(ty, opts)
     }
-    0x18 => {
-      let ty = reader.read_typeidx()
-      let async_flag = reader.read_u8()
-      if async_flag != 0x00 && async_flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      FutureCancelRead(ty, async_flag == 0x01)
-    }
-    0x19 => {
-      let ty = reader.read_typeidx()
-      let async_flag = reader.read_u8()
-      if async_flag != 0x00 && async_flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      FutureCancelWrite(ty, async_flag == 0x01)
-    }
-    0x1a => FutureDropReadable(reader.read_typeidx())
-    0x1b => FutureDropWritable(reader.read_typeidx())
-    0x1c => {
-      let opts = parse_opts(reader)
-      ErrorContextNew(opts)
-    }
-    0x1d => {
-      let opts = parse_opts(reader)
-      ErrorContextDebugMessage(opts)
-    }
-    0x1e => ErrorContextDrop
-    0x1f => WaitableSetNew
-    0x20 => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      WaitableSetWait(flag == 0x01, reader.read_leb_u32())
-    }
-    0x21 => {
-      let flag = reader.read_u8()
-      if flag != 0x00 && flag != 0x01 {
-        raise InvalidCanonSection
-      }
-      WaitableSetPoll(flag == 0x01, reader.read_leb_u32())
-    }
-    0x22 => WaitableSetDrop
-    0x23 => WaitableJoin
-    0x24 => BackpressureInc
-    0x25 => BackpressureDec
+    CANON_FUTURE_CANCEL_READ =>
+      FutureCancelRead(reader.read_typeidx(), parse_canon_bool_flag(reader))
+    CANON_FUTURE_CANCEL_WRITE =>
+      FutureCancelWrite(reader.read_typeidx(), parse_canon_bool_flag(reader))
+    CANON_FUTURE_DROP_READABLE => FutureDropReadable(reader.read_typeidx())
+    CANON_FUTURE_DROP_WRITABLE => FutureDropWritable(reader.read_typeidx())
+    CANON_ERROR_CONTEXT_NEW => ErrorContextNew(parse_opts(reader))
+    CANON_ERROR_CONTEXT_DEBUG_MESSAGE =>
+      ErrorContextDebugMessage(parse_opts(reader))
+    CANON_ERROR_CONTEXT_DROP => ErrorContextDrop
+    CANON_WAITABLE_SET_NEW => WaitableSetNew
+    CANON_WAITABLE_SET_WAIT =>
+      WaitableSetWait(parse_canon_bool_flag(reader), reader.read_leb_u32())
+    CANON_WAITABLE_SET_POLL =>
+      WaitableSetPoll(parse_canon_bool_flag(reader), reader.read_leb_u32())
+    CANON_WAITABLE_SET_DROP => WaitableSetDrop
+    CANON_WAITABLE_JOIN => WaitableJoin
+    CANON_BACKPRESSURE_INC => BackpressureInc
+    CANON_BACKPRESSURE_DEC => BackpressureDec
     0x40 | 0x41 | 0x42 => raise UnsupportedCanonOpcode(tag)
     _ => raise InvalidCanonSection
   }

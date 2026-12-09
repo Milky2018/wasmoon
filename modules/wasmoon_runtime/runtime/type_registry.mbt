@@ -223,9 +223,13 @@ pub fn Store::native_callable_registry(
   for address in 0..<self.funcs.length() {
     let identity = self.get_func_canonical_type_idx(address)
     let reference = @native_bridge.encode_store_funcref(address)
-    if identity >= 0 &&
-      self.native_types.entries.get(reference) != Some(identity) {
-      self.native_types.entries[reference] = identity
+    if identity >= 0 {
+      if self.native_types.entries.get(reference) != Some(identity) {
+        self.native_types.entries[reference] = identity
+        changed = true
+      }
+    } else if self.native_types.entries.get(reference) is Some(_) {
+      self.native_types.entries.remove(reference)
       changed = true
     }
   }
@@ -292,6 +296,37 @@ fn StoreTypeRegistry::is_subtype(
     continue parent
   }
   false
+}
+
+///|
+#cfg(target="native")
+fn Store::gc_runtime_type_id(self : Store, reference : Int32) -> Int32 {
+  match self.references.native.c_heap {
+    Some(heap) => heap.runtime_type(reference)
+    None => self.native_types.heap_types.get(reference).unwrap_or(-1)
+  }
+}
+
+///|
+/// Return the defining type graph `(types, rec_groups, canonical_ids, type_idx)`
+/// for a live GC reference, if registered in the Store type universe.
+pub fn Store::gc_reference_type_graph(
+  self : Store,
+  reference : Int32,
+) -> (ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32], Int32)? {
+  let identity = self.gc_runtime_type_id(reference)
+  if identity >= 0 && identity < self.native_types.representatives.length() {
+    let (graph, index) = self.native_types.representatives[identity]
+    Some((graph.types, graph.groups, graph.mapping[:], index))
+  } else {
+    None
+  }
+}
+
+///|
+/// Return the number of registered module instances in this Store.
+pub fn Store::instance_count(self : Store) -> Int32 {
+  self.instances.length()
 }
 
 ///|

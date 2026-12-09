@@ -1,6 +1,10 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasm_component/wit"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
 pub fn decode_wit_package_from_component(Bytes) -> Package raise WitError
 
@@ -27,10 +31,18 @@ pub fn parse_package(String) -> Package raise WitError
 pub fn resolve_package(Package, Array[Package]) -> ResolveResult raise WitError
 
 // Errors
+#derive(Eq, @debug.Debug)
 pub(all) suberror WitError {
-  Error(String)
+  LexError(line~ : Int32, col~ : Int32, message~ : String)
+  ParseError(line~ : Int32?, col~ : Int32?, message~ : String)
+  ResolveError(String)
+  EncodeError(String)
+  DecodeError(String)
 }
+pub fn WitError::equal(Self, Self) -> Bool
+pub fn WitError::not_equal(Self, Self) -> Bool
 pub fn WitError::output(Self, &Logger) -> Unit
+pub fn WitError::to_repr(Self) -> @debug.Repr
 pub fn WitError::to_string(Self) -> String
 pub impl Show for WitError
 
@@ -97,52 +109,6 @@ pub(all) struct ResolveResult {
 pub(all) struct ResourceDecl {
   name : String
   methods : Array[FuncDecl]
-}
-
-pub(all) enum TokenKind {
-  Ident(String)
-  IntLit(Int32)
-  StrLit(String)
-  KwPackage
-  KwInterface
-  KwWorld
-  KwUse
-  KwAs
-  KwWith
-  KwInclude
-  KwType
-  KwFunc
-  KwImport
-  KwExport
-  KwRecord
-  KwResource
-  KwEnum
-  KwFlags
-  KwVariant
-  KwTuple
-  KwList
-  KwOption
-  KwResult
-  KwBorrow
-  KwFuture
-  KwStream
-  KwAsync
-  LBrace
-  RBrace
-  LParen
-  RParen
-  LAngle
-  RAngle
-  Colon
-  Semi
-  Comma
-  Dot
-  Slash
-  At
-  Dash
-  Plus
-  Eq
-  Arrow
 }
 
 pub(all) enum TopItem {

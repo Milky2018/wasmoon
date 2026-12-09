@@ -107,6 +107,7 @@ fn resolve_canon_resources(
   let mut realloc : CanonicalRealloc? = None
   let mut post_return : CoreFuncRef? = None
   let mut encoding = StringEncoding::Utf8
+  let mut gc_abi = false
   for opt in opts {
     match opt {
       Memory(idx) => {
@@ -132,10 +133,11 @@ fn resolve_canon_resources(
         post_return = Some(state.core_funcs[idx])
       }
       StringEncoding(enc) => encoding = enc
+      Gc => gc_abi = true
       _ => ()
     }
   }
-  { mem_addr: mem, realloc, post_return, encoding, }
+  { mem_addr: mem, realloc, post_return, encoding, gc_abi, }
 }
 
 ///|

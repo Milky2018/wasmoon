@@ -9,7 +9,8 @@ Wasmoon runtime integration packages. The main public packages are:
 | `Milky2018/wasm_core/types` | WebAssembly value, instruction, module, and type-system model. | `ValueType`, `Instruction`, `Module`, `FuncType`, `SubType`, type equality/subtyping helpers. |
 | `Milky2018/wasm_core/validator` | Target-portable core WebAssembly validation. | `validate_module`, `validate_module_with_context`, structured validation errors, and diagnostic formatting. |
 | `Milky2018/wasm_core/wat` | Target-portable WAT/WAST parsing and canonical WAT rendering. | `parse`, `parse_wast`, `render`, `render_function`, and structured text errors. |
-| `Milky2018/wasm_component` | Portable Component Model types, binary decoding, and canonical ABI modeling. | `parse_component`, component section types, and canonical ABI helpers. |
+| `Milky2018/wasm_component` | Portable Component Model types, binary decoding and encoding, and canonical ABI modeling. | `parse_component`, `encode_component`, component section types, and canonical ABI helpers. |
+| `Milky2018/wasm_component/encoder` | Binary encoders for Component Model types, canonical definitions, core types, and sections. | `encode_component`, `encode_component_sections`, `encode_typedef`, `encode_canon`, and `encode_core_typedef`. |
 | `Milky2018/wasm_component/validator` | Target-portable Component Model validation. | `validate_component`, instantiation validation evidence, configuration, and diagnostics. |
 | `Milky2018/wasm_component/text` | Component Model text parsing and encoding. | `parse_component_wat` and structured text errors. |
 | `Milky2018/wasm_component/wit` | Portable WIT parsing, resolution, formatting, and component encoding. | `parse_package`, `resolve_package`, `format_package`, and WIT component codecs. |

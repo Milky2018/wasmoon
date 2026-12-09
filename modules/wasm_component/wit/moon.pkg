@@ -1,9 +1,10 @@
 import {
   "moonbitlang/core/lexbuf",
-  "Milky2018/wasm_core/binary",
   "Milky2018/wasm_component" @component,
+  "moonbitlang/core/encoding/utf8",
 }
 
 import {
+  "Milky2018/wasm_component/validator",
   "moonbitlang/core/json",
 } for "test"

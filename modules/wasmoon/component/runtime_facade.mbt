@@ -439,7 +439,7 @@ pub fn ComponentRuntime::instantiate_component(
   name : String,
   component : Component,
 ) -> ComponentInstance raise ComponentRuntimeError {
-  self.instantiate(name, component.snapshot_bytes())
+  self.instantiate(name, @model.encode_component(component))
 }
 
 ///|

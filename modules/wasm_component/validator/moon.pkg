@@ -7,3 +7,9 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator" @core_validator,
 }
+
+import {
+  "Milky2018/wasm_component/encoder",
+  "Milky2018/wasm_component/model",
+  "Milky2018/wasm_component/text",
+} for "test"

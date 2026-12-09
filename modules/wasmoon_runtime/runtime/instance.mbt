@@ -415,6 +415,9 @@ pub fn Store::new_instance(
 pub fn Store::host_call_instance(
   self : Store,
   address : Int32,
+  types? : ReadOnlyArray[@types.SubType],
+  type_rec_groups? : ReadOnlyArray[Int32],
+  type_idx? : Int32,
 ) -> ModuleInstance raise RuntimeError {
   self.ensure_open()
   guard self.get_func_inst(address)
@@ -422,12 +425,92 @@ pub fn Store::host_call_instance(
     raise TypeMismatch
   }
   let signature = self.get_func_type(address)
+  match types {
+    None => {
+      let instance = {
+        ..ModuleInstance(),
+        types: [@types.SubType::from_func(signature)],
+        canonical_type_indices: [0],
+        func_addrs: [address],
+        func_type_indices: [0],
+      }
+      self.register_instance(instance) |> ignore
+      instance
+    }
+    Some(custom_types) => {
+      let tidx = type_idx.unwrap_or(0)
+      if tidx < 0 || tidx >= custom_types.length() {
+        raise TypeMismatch
+      }
+      guard custom_types[tidx].composite is Func(expected_sig) &&
+        expected_sig == signature else {
+        raise TypeMismatch
+      }
+      let rec_groups = type_rec_groups.unwrap_or([])
+      if !rec_groups.is_empty() && rec_groups.length() != custom_types.length() {
+        raise TypeMismatch
+      }
+      let canonical = ReadOnlyArray::from_array(
+        @types.compute_canonical_type_indices(
+          [..custom_types],
+          type_rec_groups=[..rec_groups],
+        ),
+      )
+      let instance = {
+        ..ModuleInstance(),
+        types: custom_types,
+        type_rec_groups: rec_groups,
+        canonical_type_indices: canonical,
+        func_addrs: [address],
+        func_type_indices: [tidx],
+      }
+      let inst_idx = self.register_instance(instance)
+      if address >= 0 && address < self.func_owners.length() {
+        let prev_owner = self.func_owners[address]
+        self.func_owners[address] = Module(inst_idx)
+        self.on_instantiation_rollback(fn() {
+          if address < self.func_owners.length() {
+            self.func_owners[address] = prev_owner
+          }
+        })
+      }
+      if address >= 0 && address < self.func_type_indices.length() {
+        let prev_tidx = self.func_type_indices[address]
+        self.func_type_indices[address] = tidx
+        self.on_instantiation_rollback(fn() {
+          if address < self.func_type_indices.length() {
+            self.func_type_indices[address] = prev_tidx
+          }
+        })
+      }
+      instance
+    }
+  }
+}
+
+///|
+/// Register a lightweight Store-owned type scope for synthesized GC types.
+pub fn Store::type_carrier_instance(
+  self : Store,
+  types : ReadOnlyArray[@types.SubType],
+  type_rec_groups? : ReadOnlyArray[Int32],
+) -> ModuleInstance raise RuntimeError {
+  self.ensure_open()
+  let rec_groups = type_rec_groups.unwrap_or([])
+  if !rec_groups.is_empty() && rec_groups.length() != types.length() {
+    raise TypeMismatch
+  }
+  let canonical = ReadOnlyArray::from_array(
+    @types.compute_canonical_type_indices(
+      [..types],
+      type_rec_groups=[..rec_groups],
+    ),
+  )
   let instance = {
     ..ModuleInstance(),
-    types: [@types.SubType::from_func(signature)],
-    canonical_type_indices: [0],
-    func_addrs: [address],
-    func_type_indices: [0],
+    types,
+    type_rec_groups: rec_groups,
+    canonical_type_indices: canonical,
   }
   self.register_instance(instance) |> ignore
   instance

@@ -17,7 +17,11 @@ fn ExecContext::exec_struct_new(
   // Pop field values from stack (in reverse order)
   let fields : Array[@types.Value] = Array::make(num_fields, I32(0))
   for i = num_fields - 1; i >= 0; i = i - 1 {
-    fields[i] = self.stack.pop()
+    fields[i] = extend_packed(
+      self.stack.pop(),
+      struct_type.fields[i].storage_type,
+      signed=false,
+    )
   }
 
   // Allocate struct in the store
@@ -149,10 +153,16 @@ fn ExecContext::exec_array_new(
 
   // Create array with fill value
   check_gc_array_length(len)
+  let array_type = self.instance.validated_array_type_at(type_idx)
+  let masked_fill = extend_packed(
+    fill_val,
+    array_type.element.storage_type,
+    signed=false,
+  )
   let ref_idx = self.store.alloc_array_repeated(
     type_idx,
     len,
-    fill_val,
+    masked_fill,
     instance=self.instance,
   )
   self.stack.push(ArrayRef(ref_idx))
@@ -201,9 +211,11 @@ fn ExecContext::exec_array_new_fixed(
     bytes.release()
     objects.release()
   })
+  let array_type = self.instance.validated_array_type_at(type_idx)
+  let elem_storage = array_type.element.storage_type
   let elements : Array[@types.Value] = Array::make(len, I32(0))
   for i = len - 1; i >= 0; i = i - 1 {
-    elements[i] = self.stack.pop()
+    elements[i] = extend_packed(self.stack.pop(), elem_storage, signed=false)
   }
 
   // Allocate array in the store
@@ -247,7 +259,7 @@ fn ExecContext::exec_array_get_packed(
 /// array.set: Set an element in an array
 fn ExecContext::exec_array_set(
   self : ExecContext,
-  _type_idx : Int32,
+  type_idx : Int32,
 ) -> Unit raise {
   let value = self.stack.pop()
   let idx_val = self.stack.pop()
@@ -257,7 +269,15 @@ fn ExecContext::exec_array_set(
     _ => raise @runtime.RuntimeError::TypeMismatch
   }
   match ref_val {
-    ArrayRef(ref_idx) => self.store.array_set(ref_idx, idx, value)
+    ArrayRef(ref_idx) => {
+      let array_type = self.instance.validated_array_type_at(type_idx)
+      let masked = extend_packed(
+        value,
+        array_type.element.storage_type,
+        signed=false,
+      )
+      self.store.array_set(ref_idx, idx, masked)
+    }
     Null => raise @runtime.RuntimeError::NullReference
     _ => raise @runtime.RuntimeError::TypeMismatch
   }
@@ -281,7 +301,7 @@ fn ExecContext::exec_array_len(self : ExecContext) -> Unit raise {
 /// array.fill: Fill array elements with a value
 fn ExecContext::exec_array_fill(
   self : ExecContext,
-  _type_idx : Int32,
+  type_idx : Int32,
 ) -> Unit raise {
   let count_val = self.stack.pop()
   let value = self.stack.pop()
@@ -296,7 +316,15 @@ fn ExecContext::exec_array_fill(
     _ => raise @runtime.RuntimeError::TypeMismatch
   }
   match ref_val {
-    ArrayRef(ref_idx) => self.store.array_fill(ref_idx, offset, value, count)
+    ArrayRef(ref_idx) => {
+      let array_type = self.instance.validated_array_type_at(type_idx)
+      let masked = extend_packed(
+        value,
+        array_type.element.storage_type,
+        signed=false,
+      )
+      self.store.array_fill(ref_idx, offset, masked, count)
+    }
     Null => raise @runtime.RuntimeError::NullReference
     _ => raise @runtime.RuntimeError::TypeMismatch
   }

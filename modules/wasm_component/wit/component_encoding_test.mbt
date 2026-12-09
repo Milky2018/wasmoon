@@ -32,7 +32,8 @@ test "resource handle constructors distinguish invalid arguments" {
         ),
       )
       try @wit.encode_wit_component_wasm({ root: pkg, deps: [], }) catch {
-        Error(message) => assert_eq(message, expected)
+        EncodeError(message) => assert_eq(message, expected)
+        err => fail(err.to_string())
       } noraise {
         _ => fail("accepted \{name}<\{args}>")
       }

@@ -182,9 +182,12 @@ fn ExecContext::invoke_host_func(
       return
     }
   }
+  let result_type_instance = self.store
+    .get_func_owner(store_addr)
+    .unwrap_or(caller_instance)
   check_call_values(
     self.store,
-    caller_instance,
+    result_type_instance,
     results,
     self.store.get_func_type(store_addr).results,
   )
@@ -220,9 +223,12 @@ fn ExecContext::invoke_async_host_func(
   match poll {
     AsyncHostThrown(tag, values) => raise ThrowException(tag, values)
     AsyncHostReady(results) => {
+      let result_type_instance = self.store
+        .get_func_owner(store_addr)
+        .unwrap_or(caller_instance)
       check_call_values(
         self.store,
-        caller_instance,
+        result_type_instance,
         results,
         self.store.get_func_type(store_addr).results,
       )
