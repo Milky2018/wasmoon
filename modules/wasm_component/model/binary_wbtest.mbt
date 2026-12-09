@@ -1,6 +1,6 @@
 ///|
 fn parse_type_index_for_test(bytes : Array[Byte]) -> String {
-  Reader::Reader(Bytes::from_array(bytes)).read_typeidx().to_string() catch {
+  Reader(Bytes::from_array(bytes)).read_typeidx().to_string() catch {
     error => error.to_string()
   }
 }

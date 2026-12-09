@@ -12,7 +12,7 @@ test "cooperative interpreter preserves completed work across instruction quanta
     #|  global.get $count))
   let module_ = @wat.parse(source)
   @validator.validate_module(module_)
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -54,17 +54,17 @@ fn cooperative_wait_module() -> @types.Module raise {
 ///|
 test "independent interpreter Stores resume notified waits and cancel parked waits" {
   let module_ = cooperative_wait_module()
-  let first = @runtime.Store::Store()
-  let second = @runtime.Store::Store()
+  let first = @runtime.Store()
+  let second = @runtime.Store()
   defer first.close()
   defer second.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(first)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(first)
   imports.add_memory("shared", "memory", first.alloc_mem(memory))
   let first_instance = @executor.instantiate_module_with_imports(
     first, module_, imports,
   )
-  let other_imports = @runtime.Imports::Imports(second)
+  let other_imports = @runtime.Imports(second)
   other_imports.add_memory("shared", "memory", second.alloc_shared_mem(memory))
   let second_instance = @executor.instantiate_module_with_imports(
     second, module_, other_imports,
@@ -105,10 +105,10 @@ test "independent interpreter Stores resume notified waits and cancel parked wai
 ///|
 test "synchronous interpreter wait is woken by a native notifier" {
   let module_ = cooperative_wait_module()
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(store)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(store)
   imports.add_memory("shared", "memory", store.alloc_mem(memory))
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -125,10 +125,10 @@ test "synchronous interpreter wait is woken by a native notifier" {
 ///|
 test "a consumed interpreter continuation cannot cancel its resumed waiter" {
   let module_ = cooperative_wait_module()
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(store)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(store)
   imports.add_memory("shared", "memory", store.alloc_mem(memory))
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,

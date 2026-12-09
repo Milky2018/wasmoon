@@ -63,9 +63,7 @@ test "opcode semantics classify optimizer-visible behavior" {
 
 ///|
 test "dead code preserves unused trapping and observable instructions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "preserve_semantic_effects",
-  )
+  let builder = @milkir.FunctionBuilder("preserve_semantic_effects")
   let lhs = builder.add_param(I32)
   let rhs = builder.add_param(I32)
   let float = builder.add_param(F64)

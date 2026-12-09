@@ -29,8 +29,15 @@ fn assert_export_error(
 fn check_tag_export_bounds(contextual~ : Bool) -> Unit raise {
   for
     source in [
-      "(module)", "(module (tag (param i32)))", "(module (import \"host\" \"tag\" (tag (param i32))))",
-      "(module (import \"host\" \"tag\" (tag (param i32))) (tag (param i32)))",
+      "(module)",
+      "(module (tag (param i32)))",
+      "(module (import \"host\" \"tag\" (tag (param i32))))",
+      (
+        #|(module
+        #|  (import "host" "tag" (tag (param i32)))
+        #|  (tag (param i32))
+        #|)
+      ),
     ] {
     let module_ = @wat.parse(source)
     let count = module_.tags.length() + module_.imports.length()
@@ -95,7 +102,12 @@ test "both validators reject unknown exports of every entity kind" {
 ///|
 test "both validators reject duplicate export names across entity kinds" {
   let module_ = @wat.parse(
-    "(module (func (export \"same\")) (tag (export \"same\") (param i32)))",
+    (
+      #|(module
+      #|  (func (export "same"))
+      #|  (tag (export "same") (param i32))
+      #|)
+    ),
   )
   try @validator.validate_module(module_) catch {
     DuplicateExportName(name) => assert_eq(name, "same")

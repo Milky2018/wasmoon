@@ -51,7 +51,7 @@ test "diagnostics own the guest call chain after repeated host suspension" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "pause", host)
   let module_ = @wat.parse(
     (
@@ -110,7 +110,12 @@ test "diagnostics own the guest call chain after repeated host suspension" {
 test "initial nested control traps have structural instruction paths and unnamed frames" {
   let (store, instance) = @executor.instantiate_module(
     @wat.parse(
-      "(module (func (block unreachable)) (func (export \"run\") call 0))",
+      (
+        #|(module
+        #|  (func (block unreachable))
+        #|  (func (export "run") call 0)
+        #|)
+      ),
     ),
   )
   defer store.close()
@@ -147,12 +152,18 @@ test "host failure and guest trap retain distinct diagnostic provenance" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "bad", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
     @wat.parse(
-      "(module (import \"h\" \"bad\" (func)) (func call 0) (func unreachable))",
+      (
+        #|(module
+        #|  (import "h" "bad" (func))
+        #|  (func call 0)
+        #|  (func unreachable)
+        #|)
+      ),
     ),
     imports,
   )
@@ -183,7 +194,13 @@ test "start trap diagnostics preserve Core publication semantics and Store reuse
   let store = @runtime.Store()
   defer store.close()
   let module_ = @wat.parse(
-    "(module (func $leaf unreachable) (func $start call $leaf) (start $start))",
+    (
+      #|(module
+      #|  (func $leaf unreachable)
+      #|  (func $start call $leaf)
+      #|  (start $start)
+      #|)
+    ),
   )
   let failure = interpreter_failure_from(() => {
     @executor.instantiate_module_with_diagnostics(
@@ -250,12 +267,17 @@ test "cross-module diagnostics report each function's owning instance" {
     @wat.parse("(module (func $leaf (export \"leaf\") unreachable))"),
     Imports(store),
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("first", "leaf", first.func_addrs[0])
   let second = @executor.instantiate_module_with_imports(
     store,
     @wat.parse(
-      "(module (import \"first\" \"leaf\" (func)) (func $entry call 0))",
+      (
+        #|(module
+        #|  (import "first" "leaf" (func))
+        #|  (func $entry call 0)
+        #|)
+      ),
     ),
     imports,
   )
@@ -461,7 +483,7 @@ test "guest body host errors preserve their cause and provenance" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   let instance = @executor.instantiate_module_with_imports(
     store,

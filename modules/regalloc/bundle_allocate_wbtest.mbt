@@ -170,7 +170,7 @@ fn test_allocation_context(
 
 ///|
 test "range split isolates the use-free gap and preserves spillset lineage" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   let live_range = bundle_test_range(0, Int, 0, 10, [])
   live_range.add_use(UsePosition(ProgramPoint(0, 0), LiveDef, AnyLocation))
   live_range.add_use(UsePosition(ProgramPoint(0, 10), LiveUse, AnyReg))
@@ -201,7 +201,7 @@ test "range split isolates the use-free gap and preserves spillset lineage" {
   debug_inspect(
     GapSplitSnapshot::{
       before: parts.before,
-      spill: parts.spill,
+      spill: parts.spill.unwrap(),
       after: parts.after,
       ranges: segments.map(segment => segment.range),
       owners,
@@ -267,7 +267,7 @@ test "spill bundle is normalized before conflict probes" {
   context.states[0] = BundleReg(r0)
   let owners = [0, -1, -1]
   let spill_sets : Array[SpillSet] = [
-    { hint: -1, spill_bundle: None, splits: 0, },
+    { hint: -1, spill_bundle: None, splits: 0, split_limit: 2, },
   ]
   add_to_spill_bundle(0, 1, context, owners, spill_sets, segments)
   add_to_spill_bundle(0, 2, context, owners, spill_sets, segments)
@@ -307,8 +307,8 @@ test "spill bundle is normalized before conflict probes" {
 }
 
 ///|
-test "spillset defers to second chance after two normal splits" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+test "long spillset can isolate three separate conflicts" {
+  let ranges = LiveRangeSet([0])
   let range = bundle_test_range(0, Int, 0, 30, [])
   for instruction in [0, 10, 20, 30] {
     range.add_use(UsePosition(ProgramPoint(0, instruction), LiveUse, AnyReg))
@@ -399,7 +399,7 @@ test "spillset defers to second chance after two normal splits" {
       deferred,
       context.states[current_bundle] is BundleDeferredSpill,
     ),
-    content="(2, 2, true, 2, true)",
+    content="(3, 4, true, 1, false)",
   )
   debug_inspect(
     context.segments[spill_bundle].map(segment_id => segments[segment_id].range),
@@ -407,6 +407,7 @@ test "spillset defers to second chance after two normal splits" {
       #|[
       #|  { start: { block: 0, inst: 1 }, end: { block: 0, inst: 9 } },
       #|  { start: { block: 0, inst: 11 }, end: { block: 0, inst: 19 } },
+      #|  { start: { block: 0, inst: 21 }, end: { block: 0, inst: 29 } },
       #|]
     ),
   )
@@ -414,7 +415,7 @@ test "spillset defers to second chance after two normal splits" {
 
 ///|
 test "production allocation assigns an SSA bundle atomically" {
-  let ranges = LiveRangeSet::LiveRangeSet([0, 1, 2])
+  let ranges = LiveRangeSet([0, 1, 2])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
   ranges.add_range(bundle_test_range(1, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(2, Int, 8, 10, []))
@@ -459,7 +460,7 @@ test "production allocation assigns an SSA bundle atomically" {
 ///|
 test "production allocation evicts then splits a cheaper long bundle" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, [(LiveUse, r0)]))
   ranges.add_range(bundle_test_range(1, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(2, Int, 4, 6, []))
@@ -1238,4 +1239,50 @@ test "initial buckets and requeued bundles share priority and id ordering" {
     content="[(5, -1), (0, -1), (1, 42), (2, -1), (4, -1), (3, -1)]",
   )
   assert_eq(initial.remaining, 0)
+}
+
+///|
+test "a conflict at a use cuts a cross-block segment in allocator order" {
+  let value : VirtualReg = { id: 0, class: Int, }
+  let read = Operand::use_reg(value)
+  let function : VerifierCfgView = {
+    value_count: 1,
+    blocks: [[0], [1], [2]],
+    operands: [[read], [read], [read]],
+    successors: [[2], [], [1]],
+    entry_values: [value],
+    parameters: [[], [], []],
+    edge_arguments: [[[]], [], [[]]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  let owners = [0]
+  let occupied = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    1,
+    segments,
+    owners,
+    [0],
+    ranges.block_order,
+  )
+  let parts = split_segment_around_gap(
+    0,
+    ProgramPoint(2, 0),
+    segments,
+    by_value,
+    owners,
+    [0],
+    occupied,
+    ranges,
+    [],
+    [],
+  ).unwrap()
+  assert_true(parts.spill is None)
+  let left = segments[parts.before.unwrap()].range
+  let right = segments[parts.after.unwrap()].range
+  assert_eq(left.end, ProgramPoint(2, -1))
+  assert_eq(right.start, ProgramPoint(2, 0))
+  assert_eq(right.end, ProgramPoint(1, 0))
 }

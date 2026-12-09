@@ -35,7 +35,7 @@ fn instantiate_component(
     linker.host_runtime_state().async_state
   }
   let store = linker.get_store()
-  let state = BuildState::BuildState(name, store, stream_table, async_state)
+  let state = BuildState(name, store, stream_table, async_state)
   let declared_types = count_component_type_slots(component)
   for _ in 0..<declared_types {
     state.instance.types.push(None)
@@ -161,7 +161,7 @@ fn run_component_sections(
       3 => {
         // Core type section payload is a vec of core typedefs; store each
         // typedef's raw bytes so core:typeidx references work correctly.
-        let reader = Reader::Reader(section.payload)
+        let reader = Reader(section.payload)
         let n = reader.read_leb_u32() catch {
           e => raise ComponentParseError(e.to_string())
         }

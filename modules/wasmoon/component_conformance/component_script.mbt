@@ -123,7 +123,7 @@ fn strip_identifier(name : String) -> String {
 
 ///|
 fn strip_underscores(s : String) -> String {
-  let buf = StringBuilder::StringBuilder()
+  let buf = StringBuilder()
   for c in s {
     if c != '_' {
       buf.write_char(c)
@@ -967,7 +967,7 @@ fn run_component_script_impl(
       return 1
     }
   }
-  let result = ScriptResult::ScriptResult()
+  let result = ScriptResult()
   let runtime = ComponentScriptRuntime(use_jit, formbt~, component_implements~)
   defer runtime.close()
   let components = runtime.definitions

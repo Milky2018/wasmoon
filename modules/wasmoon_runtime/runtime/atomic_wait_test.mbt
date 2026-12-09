@@ -1,7 +1,7 @@
 ///|
 test "atomic waits compare both widths and respect zero timeout" {
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let store = @runtime.Store::Store()
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
+  let store = @runtime.Store()
   defer store.close()
   store.alloc_mem(memory) |> ignore
   memory.atomic_store(0L, 8, 0x100000001L)
@@ -22,11 +22,11 @@ test "atomic waits compare both widths and respect zero timeout" {
 
 ///|
 test "atomic notification isolates memory addresses and shares wait widths" {
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let store = @runtime.Store::Store()
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
+  let store = @runtime.Store()
   defer store.close()
   store.alloc_mem(memory) |> ignore
-  let other = @runtime.Memory::Memory(1, Some(1), is_shared=true)
+  let other : @runtime.Memory = Memory(1, Some(1), is_shared=true)
   store.alloc_mem(other) |> ignore
   let first = memory.atomic_wait_begin(0L, 4, 0L, -1L)
   let second = memory.atomic_wait_begin(0L, 8, 0L, -1L)
@@ -52,8 +52,8 @@ test "atomic notification isolates memory addresses and shares wait widths" {
 
 ///|
 test "atomic wait registration retains memory after its Store closes" {
-  let store = @runtime.Store::Store()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
+  let store = @runtime.Store()
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
   store.alloc_mem(memory) |> ignore
   let waiter = memory.atomic_wait_begin(0L, 4, 0L, -1L)
   store.close()
@@ -64,8 +64,8 @@ test "atomic wait registration retains memory after its Store closes" {
 
 ///|
 test "expired atomic wait is not counted by a later notification" {
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let store = @runtime.Store::Store()
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
+  let store = @runtime.Store()
   defer store.close()
   store.alloc_mem(memory) |> ignore
   let waiter = memory.atomic_wait_begin(0L, 4, 0L, 1L)

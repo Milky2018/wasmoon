@@ -68,7 +68,7 @@ test "zero-length stream readiness completes only the writer until data arrives"
       component,
       ComponentValidationConfig(false),
     )
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     debug_inspect(instance.call_exported_func("run", []), content="[]")
@@ -104,7 +104,7 @@ test "payloadless streams bound element counts without allocating payload bytes"
     ComponentValidationConfig(false),
   )
   for count in [0x10000000U, 0xffffffffU, 0x0fffffffU] {
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     if count > 0x0fffffffU {

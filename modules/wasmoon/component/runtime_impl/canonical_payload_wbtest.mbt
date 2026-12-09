@@ -59,7 +59,7 @@ fn payload_test_resources(
 
 ///|
 test "payload transport converts nested values across type environments and memory widths" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let state = AsyncState(StreamTable())
   let source = ResourceTable()
@@ -123,7 +123,7 @@ test "payload transport converts nested values across type environments and memo
 
 ///|
 test "memory payloads are independent of the function flat-parameter limit" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let table = ResourceTable()
   let state = AsyncState(StreamTable())
@@ -148,7 +148,7 @@ test "memory payloads are independent of the function flat-parameter limit" {
 
 ///|
 test "nested resource results validate handles before returning to the host" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let types : Array[TypeDef?] = [
     Some(ResourceType(77, 0x7f, None, GuestDefined)),
@@ -180,7 +180,7 @@ test "nested resource results validate handles before returning to the host" {
 
 ///|
 test "asynchronous compound payload snapshots retain high memory64 addresses" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let state = AsyncState(StreamTable())
   let source = ResourceTable()
@@ -251,7 +251,7 @@ test "asynchronous compound payload snapshots retain high memory64 addresses" {
 
 ///|
 test "memory64 string and list bounds reject high bits before narrowing" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let memory = store.get_mem(store.alloc_mem(Memory(1, None, is_memory64=true)))
   let types : Array[TypeDef?] = [Some(List(Prim(U32)))]
@@ -297,7 +297,7 @@ test "memory64 string and list bounds reject high bits before narrowing" {
 
 ///|
 test "pending string payloads remain owned after the writer mutates memory" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let state = AsyncState(StreamTable())
   let table = ResourceTable()

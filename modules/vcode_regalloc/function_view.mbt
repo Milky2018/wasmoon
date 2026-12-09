@@ -2,13 +2,15 @@
 /// Thin non-owning adapter from selected VCode to generic register allocation.
 priv struct VCodeFunctionView[Inst] {
   function : @vcode.Function[Inst]
+  reads_value_homes : (Inst) -> Bool
 }
 
 ///|
 fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
+  reads_value_homes~ : (Inst) -> Bool = _ => true,
 ) -> VCodeFunctionView[Inst] {
-  { function, }
+  { function, reads_value_homes, }
 }
 
 ///|
@@ -175,4 +177,13 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instructio
   instruction,
 ) -> ArrayView[@regalloc.PhysicalReg] {
   self.function.allocation_instruction_clobbers(instruction)
+}
+
+///|
+impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instruction_reads_value_homes(
+  self,
+  instruction,
+) -> Bool {
+  let handle = self.function.instruction_at(instruction).unwrap()
+  (self.reads_value_homes)(self.function.instruction(handle).unwrap())
 }

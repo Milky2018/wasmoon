@@ -26,7 +26,7 @@ test "precise function frames survive collection and hidden-result direct and in
       store.collect_garbage() |> ignore
       []
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "collect", collect)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,
@@ -79,7 +79,7 @@ test "frame areas preserve independent maxima across calls results objects and t
         store.collect_garbage() |> ignore
         []
       })
-      let imports = @runtime.Imports::Imports(store)
+      let imports = @runtime.Imports(store)
       imports.add_func("h", "collect", collect)
       let instance = @executor.instantiate_module_with_imports(
         store, module_, imports,
@@ -140,7 +140,7 @@ test "dense initializer roots survive every nested collecting call through their
       store.collect_garbage() |> ignore
       []
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "collect", collect)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,

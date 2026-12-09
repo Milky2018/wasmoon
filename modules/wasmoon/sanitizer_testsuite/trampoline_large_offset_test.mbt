@@ -16,7 +16,11 @@ test "native entry trampolines retain large argument frames and overflow results
     let expected = Array::makei(results, i => "(i64.const \{i + first + 10})").join(
       " ",
     )
-    let source = "(module (func (export \"f\") (param \{params}) (result \{returns}) \{body})) (assert_return (invoke \"f\" \{arguments}) \{expected})"
+    let source =
+      #|(module
+      $|  (func (export "f") (param \{params}) (result \{returns}) \{body})
+      #|)
+      $|(assert_return (invoke "f" \{arguments}) \{expected})
     for opt_level in [0, 2] {
       let compiler = @wast.JITCompiler(fn(module_, instance, store) {
         Ok(build_gc_root_context(module_, instance, store, opt_level~)) catch {

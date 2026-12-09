@@ -33,7 +33,7 @@ test "explicit stack: ten thousand ordinary calls" {
 fn limited_count(
   limits : @runtime.InterpreterLimits,
 ) -> (@runtime.Store, @runtime.ModuleInstance) raise {
-  let store = @runtime.Store::Store(interpreter_limits=limits)
+  let store = @runtime.Store(interpreter_limits=limits)
   let instance = @executor.instantiate_module_with_imports(
     store,
     deep_call_module(),
@@ -105,7 +105,7 @@ test "explicit stack: tail calls replace the frame within a one-frame budget" {
     ],
     "tail",
   )
-  let store = @runtime.Store::Store(
+  let store = @runtime.Store(
     interpreter_limits=@runtime.InterpreterLimits::new(max_frames=1),
   )
   defer store.close()
@@ -181,7 +181,7 @@ fn deep_host_module() -> @types.Module {
 ///|
 test "explicit stack: deep host suspension and single-use resume" {
   let ready = Ref(false)
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let host = store.alloc_host_func_with_caller(
     fn(_, _) raise @runtime.RuntimeError {
@@ -193,7 +193,7 @@ test "explicit stack: deep host suspension and single-use resume" {
     func_type={ params: [], results: [I32], },
     type_idx=1,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "leaf", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -227,7 +227,7 @@ test "explicit stack: deep host suspension and single-use resume" {
 test "explicit stack: host reentry is bounded and recovers" {
   let instance_ref : Ref[@runtime.ModuleInstance?] = Ref(None)
   let reenter = Ref(true)
-  let store = @runtime.Store::Store(
+  let store = @runtime.Store(
     interpreter_limits=@runtime.InterpreterLimits::new(max_reentry_depth=4),
   )
   defer store.close()
@@ -247,7 +247,7 @@ test "explicit stack: host reentry is bounded and recovers" {
     func_type={ params: [], results: [I32], },
     type_idx=1,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "leaf", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -289,7 +289,7 @@ test "explicit stack: deep structured control and control budget" {
   assert_true(
     @executor.call_exported_func(store, instance, "nested", [])[0] is I32(42),
   )
-  let limited = @runtime.Store::Store(
+  let limited = @runtime.Store(
     interpreter_limits=@runtime.InterpreterLimits::new(max_controls=128),
   )
   defer limited.close()
@@ -393,7 +393,7 @@ test "explicit stack: deep frame roots survive host collection" {
     ],
     exports: [{ name: "run", desc: Func(2), }],
   }
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let host = store.alloc_host_func_with_caller(
     fn(_, _) {
@@ -403,7 +403,7 @@ test "explicit stack: deep frame roots survive host collection" {
     func_type={ params: [], results: [], },
     type_idx=1,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "collect", host)
   let instance = @executor.instantiate_module_with_imports(store, mod, imports)
   assert_true(
@@ -415,7 +415,7 @@ test "explicit stack: deep frame roots survive host collection" {
 async test "explicit stack: asynchronous host resumes deep guest frames" {
   let started = @async.Semaphore(1, initial_value=0)
   let finish = @async.Semaphore(1, initial_value=0)
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -472,7 +472,7 @@ test "explicit stack: frame storage exhaustion preserves call-stack classificati
       { locals: ReadOnlyArray::from_array(Array::make(32, I64)), body: [], },
     ],
   }
-  let store = @runtime.Store::Store(
+  let store = @runtime.Store(
     interpreter_limits=@runtime.InterpreterLimits::new(max_values=16),
   )
   defer store.close()
@@ -502,7 +502,7 @@ test "explicit stack: nested guest continuation boundaries are bounded" {
     codes: [{ locals: [], body: [RefFunc(0), ContNew(1), Resume(1, [])], }],
     exports: [{ name: "run", desc: Func(0), }],
   }
-  let store = @runtime.Store::Store(
+  let store = @runtime.Store(
     interpreter_limits=@runtime.InterpreterLimits::new(max_reentry_depth=4),
   )
   defer store.close()

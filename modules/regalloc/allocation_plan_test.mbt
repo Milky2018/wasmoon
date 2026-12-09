@@ -434,7 +434,27 @@ test "partially overlapping spill lifetimes reuse the first compatible slot" {
 }
 
 ///|
-test "backtracking keeps spill homes distinct across CFG blocks" {
+test "spill slots reuse the hole in a fragmented CFG lifetime" {
+  let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
+  let read = id => {
+    @regalloc.Operand::use_reg(value(id)).with_constraint(AnyLocation)
+  }
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0], [1], [2, 3]],
+    instructions: [[def(0)], [read(0)], [def(1)], [read(1)]],
+    clobbers: [[], [], [], []],
+    successors: [[1, 2], [], []],
+    entry_values: [],
+    parameters: [[], [], []],
+    edge_arguments: [[[], []], [], []],
+  }
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
+  assert_eq(plan.value_location(0), plan.value_location(1))
+}
+
+///|
+test "backtracking shares disjoint spill homes across CFG blocks" {
   let function : CfgTestFunction = {
     value_count: 4,
     blocks: [[0], [1, 2]],
@@ -462,7 +482,7 @@ test "backtracking keeps spill homes distinct across CFG blocks" {
     ),
     content=(
       #|{
-      #|  value_locations: [Some(Reg(p0:int)), Some(Spill(0)), Some(Reg(p0:int)), Some(Spill(1))],
+      #|  value_locations: [Some(Reg(p0:int)), Some(Spill(0)), Some(Reg(p0:int)), Some(Spill(0))],
       #|  operand_assignments: [
       #|    { instruction: 0, operand: 0, location: Reg(p0:int) },
       #|    { instruction: 0, operand: 1, location: Reg(p1:int) },
@@ -481,17 +501,17 @@ test "backtracking keeps spill homes distinct across CFG blocks" {
       #|    {
       #|      value: { id: 3, class: Int },
       #|      from: Reg(p1:int),
-      #|      to: Spill(1),
+      #|      to: Spill(0),
       #|      position: After(1),
       #|    },
       #|    {
       #|      value: { id: 3, class: Int },
-      #|      from: Spill(1),
+      #|      from: Spill(0),
       #|      to: Reg(p1:int),
       #|      position: Before(2),
       #|    },
       #|  ],
-      #|  spill_slots: [{ size: 8, alignment: 8 }, { size: 8, alignment: 8 }],
+      #|  spill_slots: [{ size: 8, alignment: 8 }],
       #|}
     ),
   )
@@ -1279,7 +1299,7 @@ test "backtracking keeps edit-only scratch registers out of instruction operands
 /// this drives the real path rather than a contrived one.
 test "a failed allocation still ends the observer's phase sequence" {
   let events : Array[String] = []
-  let config = @regalloc.RegallocConfig::RegallocConfig(
+  let config = @regalloc.RegallocConfig(
     observer=Some(phase => {
       events.push(
         match phase {
@@ -1322,7 +1342,7 @@ test "a failed allocation still ends the observer's phase sequence" {
 /// inside the preceding caller-owned phase.
 test "an input-validation rejection closes its attributed phase" {
   let events : Array[String] = []
-  let config = @regalloc.RegallocConfig::RegallocConfig(
+  let config = @regalloc.RegallocConfig(
     observer=Some(phase => {
       events.push(
         match phase {
@@ -1398,6 +1418,81 @@ test "allocation session resets scratch between serial functions" {
     session.allocate_function(larger, environment).to_string() ==
     expected_larger,
     content="true",
+  )
+}
+
+///|
+test "a value read by consecutive clobbering calls survives phase splits" {
+  let r0 = int_reg(0)
+  let read = @regalloc.Operand::use_reg(value(0))
+  let function : CfgTestFunction = {
+    value_count: 1,
+    blocks: [[0, 1, 2, 3]],
+    instructions: [[@regalloc.Operand::def(value(0))], [read], [read], [read]],
+    clobbers: [[], [r0], [r0], []],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0], [int_reg(1)]),
+    config=RegallocConfig(verify=true),
+  )
+  assert_true(plan.value_location(0).unwrap().is_spill())
+}
+
+///|
+test "spill homes protect edge arguments through a late terminator definition" {
+  let function : CfgTestFunction = {
+    value_count: 3,
+    blocks: [[], [0], [1]],
+    instructions: [
+      [@regalloc.Operand::def(value(1)).with_constraint(AnyLocation)],
+      [@regalloc.Operand::use_reg(value(2))],
+    ],
+    clobbers: [[], []],
+    successors: [[1], [2], []],
+    entry_values: [value(0)],
+    parameters: [[], [], [value(2)]],
+    edge_arguments: [[[]], [[value(0)]], []],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([], [int_reg(0)]),
+    config=RegallocConfig(verify=true),
+  )
+  assert_true(plan.value_location(0) != plan.value_location(1))
+}
+
+///|
+test "a loop invariant materializes its spill home on the exit edge" {
+  let v = value(0)
+  let r = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 1,
+    blocks: [[0], [1], [2, 3]],
+    instructions: [
+      [@regalloc.Operand::def(v)],
+      [@regalloc.Operand::use_reg(v)],
+      [],
+      [@regalloc.Operand::use_reg(v)],
+    ],
+    clobbers: [[], [], [r], []],
+    successors: [[1], [1, 2], []],
+    entry_values: [],
+    parameters: [[], [], []],
+    edge_arguments: [[[]], [[], []], []],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r], [int_reg(1)]),
+    config=RegallocConfig(verify=true),
+  )
+  debug_inspect(
+    plan.edits().map(edit => edit.position),
+    content="[Before(3), Edge(source_block=1, successor_index=1)]",
   )
 }
 

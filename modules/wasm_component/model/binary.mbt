@@ -256,7 +256,7 @@ pub fn parse_component_binary(
     bytes[3].to_int() != 0x6d {
     raise InvalidMagic
   }
-  let reader = Reader::Reader(bytes)
+  let reader = Reader(bytes)
   // Skip magic.
   reader.pos = 4
   let version = reader.read_u16_le()
@@ -277,7 +277,7 @@ pub fn parse_component_binary(
     let size = reader.read_leb_u32()
     let payload = reader.read_bytes(size)
     if id == 0 {
-      Reader::Reader(payload).read_name() |> ignore
+      Reader(payload).read_name() |> ignore
     }
     sections.push({ id, payload, })
   }

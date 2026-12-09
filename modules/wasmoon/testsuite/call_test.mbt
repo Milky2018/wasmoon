@@ -287,9 +287,19 @@ test "call: repeated mixed ABI transfers after a control-flow join" {
     let index = if i < 9 { 8 - i } else if i < 18 { 26 - i } else { i }
     "local.get \{index}"
   }).join(" ")
-  let selected = "(if (result \{types}) (i64.eqz (local.get 0)) (then \{reversed}) (else \{forwarded}))"
+  let selected =
+    #|(if
+    $|  (result \{types})
+    #|  (i64.eqz (local.get 0))
+    $|  (then \{reversed})
+    $|  (else \{forwarded}))
   let calls = Array::make(32, "call $identity").join(" ")
-  let source = "(module (func $identity (param \{types}) (result \{types}) \{forwarded}) (func (export \"run\") (param \{types}) (result \{types}) \{selected} \{calls}))"
+  let source =
+    #|(module
+    $|  (func $identity (param \{types}) (result \{types}) \{forwarded})
+    $|  (func (export "run") (param \{types}) (result \{types})
+    $|    \{selected} \{calls})
+    #|)
   let arguments : Array[@types.Value] = Array::makei(9, i => {
     I64(i.to_int64() + 17L)
   })

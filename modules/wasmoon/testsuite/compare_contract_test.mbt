@@ -39,7 +39,11 @@ test "success parity accepts successful execution with explicit expected values"
   inspect(result, content="matched")
   inspect(
     result.to_string(),
-    content="JIT: I32(42)\nInterpreter: I32(42)\nResult: MATCH",
+    content=(
+      #|JIT: I32(42)
+      #|Interpreter: I32(42)
+      #|Result: MATCH
+    ),
   )
   inspect(
     @testsuite.compare_result_errors_contain(result, "unreachable"),

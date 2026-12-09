@@ -1,6 +1,6 @@
 ///|
 test "canonical memory keeps compound variant stride separate from flat ABI" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let mem_addr = store.alloc_mem(Memory(1, None))
   let mem = store.get_mem(mem_addr) catch { _ => return fail("missing memory") }
   let types : Array[TypeDef?] = [

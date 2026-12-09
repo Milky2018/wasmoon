@@ -244,7 +244,7 @@ fn format_wat_atom(text : String) -> String {
   if !needs_quote {
     return text
   }
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string("$\"")
   for c in text[1:] {
     match c {
@@ -268,7 +268,7 @@ fn sexpr_to_wat(expr : SExpr) -> String {
     // byte escapes (and allow invalid escapes to disappear before validation).
     Str(_, spelling) => spelling
     List(items) => {
-      let out = StringBuilder::StringBuilder()
+      let out = StringBuilder()
       out.write_char('(')
       for i in 0..<items.length() {
         if i > 0 {

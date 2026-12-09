@@ -308,7 +308,7 @@ fn validate_name_attributes_string(
 
 ///|
 fn ascii_lower_key(s : String) -> String {
-  let buf = StringBuilder::StringBuilder()
+  let buf = StringBuilder()
   for c in s {
     let n = c.to_int()
     if n >= 0x41 && n <= 0x5A {

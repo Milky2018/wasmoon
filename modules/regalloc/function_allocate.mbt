@@ -291,9 +291,8 @@ fn[S] add_use_transfer(
 }
 
 ///|
-/// Values keep one home for their complete live range, so live-through CFG
-/// edges need no transfer. Only SSA block arguments can change value identity
-/// and therefore location at an edge.
+/// Add parallel copies for SSA block arguments to the live-through transfers
+/// already placed during operand assignment.
 fn[F : FunctionView, S : AllocationSink] assign_edge_transfers(
   plan : AllocationWork[S],
   function : F,
@@ -368,7 +367,7 @@ fn[F : FunctionView] allocate_segments_with_context(
   Array[Int32],
 ) raise VerifyError {
   config.enter_phase(Some(SegmentConstruction))
-  let loop_depths = compute_allocator_loop_depths(function)
+  let loop_depths = ranges.loop_depths
   let (segments, segments_by_value) = build_allocation_segments(
     ranges,
     loop_depths~,
@@ -447,6 +446,8 @@ fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
     segments,
     segments_by_value,
     session~,
+    block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
   )
   config.enter_phase(Some(EdgeTransfers))
   assign_edge_transfers(plan, function)

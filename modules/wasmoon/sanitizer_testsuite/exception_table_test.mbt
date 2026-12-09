@@ -1,7 +1,28 @@
 ///|
 test "exception table function payloads cross interpreter and JIT boundaries" {
   let module_ = @wat.parse(
-    "(module (type $t (func (result i32))) (func $target (type $t) i32.const 42) (elem declare func $target) (tag $e (param (ref $t))) (table 1 exnref) (func (export \"capture\") i32.const 0 (block $caught (result exnref) (try_table (catch_all_ref $caught) (throw $e (ref.func $target))) unreachable) table.set) (func (export \"read\") (result i32) (block $caught (result (ref $t)) (try_table (catch $e $caught) i32.const 0 table.get throw_ref) unreachable) call_ref $t))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (func $target (type $t) i32.const 42)
+      #|  (elem declare func $target)
+      #|  (tag $e (param (ref $t)))
+      #|  (table 1 exnref)
+      #|  (func (export "capture")
+      #|    i32.const 0
+      #|    (block $caught
+      #|      (result exnref)
+      #|      (try_table (catch_all_ref $caught) (throw $e (ref.func $target)))
+      #|      unreachable)
+      #|    table.set)
+      #|  (func (export "read") (result i32)
+      #|    (block $caught
+      #|      (result (ref $t))
+      #|      (try_table (catch $e $caught) i32.const 0 table.get throw_ref)
+      #|      unreachable)
+      #|    call_ref $t)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()

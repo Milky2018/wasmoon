@@ -81,7 +81,7 @@ test "plan Wasmoon JIT integration through a target-owned code object" {
 
 ///|
 test "native diagnostics stream MilkIR directly into both targets" {
-  let signature = @milkir.Signature::Signature([Ptr, I64, I64], [I64])
+  let signature = @milkir.Signature([Ptr, I64, I64], [I64])
   let function = @milkir.Function::with_signature("diagnostic_add64", signature)
   let lhs = function.param(1).unwrap()
   let rhs = function.param(2).unwrap()
@@ -110,7 +110,7 @@ test "native diagnostics stream MilkIR directly into both targets" {
 
 ///|
 test "JIT diagnostics return invalid Wasm dialect errors" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("invalid_wasm_dialect")
+  let builder = @milkir.FunctionBuilder("invalid_wasm_dialect")
   builder.add_param(Ptr) |> ignore
   @wasm_milkir.get_exception_tag(builder) |> ignore
   builder.emit_void_ext_inst(ExtOp("wasm", "typo", []), [])
@@ -143,7 +143,7 @@ test "JIT diagnostics return invalid Wasm dialect errors" {
 
 ///|
 test "plan MilkIR through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("add64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -167,7 +167,7 @@ test "plan MilkIR through reusable JIT pipeline" {
 
 ///|
 test "plan Wasm body MilkIR through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, I64, I64], [I64])
+  let signature = @milkir.Signature([Ptr, I64, I64], [I64])
   let milk = @milkir.Function::with_signature("wasm_body_add64", signature)
   let vmctx = milk.param(0).unwrap()
   let lhs = milk.param(1).unwrap()
@@ -197,7 +197,7 @@ test "plan Wasm body MilkIR through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR branch block params through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([], [I64])
+  let signature = @milkir.Signature([], [I64])
   let milk = @milkir.Function::with_signature("branch_block_params", signature)
   let cond = milk.new_value(I32)
   let true_value = milk.new_value(I64)
@@ -222,7 +222,7 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
       #|{
       #|  code: [
       #|    72,
-      #|    184,
+      #|    185,
       #|    1,
       #|    0,
       #|    0,
@@ -232,7 +232,7 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
       #|    0,
       #|    0,
       #|    72,
-      #|    185,
+      #|    184,
       #|    42,
       #|    0,
       #|    0,
@@ -252,7 +252,7 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
       #|    0,
       #|    0,
       #|    133,
-      #|    192,
+      #|    201,
       #|    15,
       #|    133,
       #|    4,
@@ -263,9 +263,6 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
       #|    137,
       #|    208,
       #|    195,
-      #|    72,
-      #|    137,
-      #|    200,
       #|    195,
       #|  ],
       #|  frame_size: 0,
@@ -278,7 +275,7 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR CallPtr through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, Ptr, I64], [I64])
+  let signature = @milkir.Signature([Ptr, Ptr, I64], [I64])
   let milk = @milkir.Function::with_signature("callptr64", signature)
   let callee = milk.param(0).unwrap()
   let vmctx = milk.param(1).unwrap()
@@ -752,7 +749,7 @@ test "entry trampolines support overflow result areas" {
 
 ///|
 test "plan MilkIR floating point through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64, F64], [F64])
+  let signature = @milkir.Signature([F64, F64], [F64])
   let milk = @milkir.Function::with_signature("fadd64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -776,7 +773,7 @@ test "plan MilkIR floating point through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR floating abs and neg through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64], [F64])
+  let signature = @milkir.Signature([F64], [F64])
   let milk = @milkir.Function::with_signature("fabs_fneg64", signature)
   let input = milk.param(0).unwrap()
   let neg = milk.new_value(F64)
@@ -803,7 +800,7 @@ test "plan MilkIR floating abs and neg through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR f64 const through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([], [F64])
+  let signature = @milkir.Signature([], [F64])
   let milk = @milkir.Function::with_signature("fconst64_x64", signature)
   let output = milk.new_value(F64)
   let entry = milk.new_block([])
@@ -823,7 +820,7 @@ test "plan MilkIR f64 const through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR f32 const through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([], [F32])
+  let signature = @milkir.Signature([], [F32])
   let milk = @milkir.Function::with_signature("fconst32_aarch64", signature)
   let output = milk.new_value(F32)
   let entry = milk.new_block([])
@@ -844,7 +841,7 @@ test "plan MilkIR f32 const through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float promote through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F32], [F64])
+  let signature = @milkir.Signature([F32], [F64])
   let milk = @milkir.Function::with_signature("fpromote_x64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(F64)
@@ -868,7 +865,7 @@ test "plan MilkIR float promote through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float demote through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64], [F32])
+  let signature = @milkir.Signature([F64], [F32])
   let milk = @milkir.Function::with_signature("fdemote_aarch64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(F32)
@@ -893,7 +890,7 @@ test "plan MilkIR float demote through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float ceil through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F32], [F32])
+  let signature = @milkir.Signature([F32], [F32])
   let milk = @milkir.Function::with_signature("fceil_x64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(F32)
@@ -916,7 +913,7 @@ test "plan MilkIR float ceil through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float nearest through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64], [F64])
+  let signature = @milkir.Signature([F64], [F64])
   let milk = @milkir.Function::with_signature("fnearest_aarch64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(F64)
@@ -941,7 +938,7 @@ test "plan MilkIR float nearest through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float compare through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64, F64], [I32])
+  let signature = @milkir.Signature([F64, F64], [I32])
   let milk = @milkir.Function::with_signature("fcmp_eq_x64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -971,7 +968,7 @@ test "plan MilkIR float compare through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR float compare through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F32, F32], [I32])
+  let signature = @milkir.Signature([F32, F32], [I32])
   let milk = @milkir.Function::with_signature("fcmp_lt_aarch64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1002,7 +999,7 @@ test "plan MilkIR float compare through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR generic memory through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, I32], [I32])
+  let signature = @milkir.Signature([Ptr, I32], [I32])
   let milk = @milkir.Function::with_signature("generic_mem_x64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1031,7 +1028,7 @@ test "plan MilkIR generic memory through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR narrow memory through reusable x64 JIT pipeline" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("narrow_mem_x64")
+  let builder = @milkir.FunctionBuilder("narrow_mem_x64")
   let ptr = builder.add_param(Ptr)
   let value = builder.add_param(I32)
   builder.add_result(I32)
@@ -1062,7 +1059,7 @@ test "plan MilkIR narrow memory through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR generic memory through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, I32], [I32])
+  let signature = @milkir.Signature([Ptr, I32], [I32])
   let milk = @milkir.Function::with_signature("generic_mem_aarch64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1092,7 +1089,7 @@ test "plan MilkIR generic memory through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR scalar float memory through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, F64], [F64])
+  let signature = @milkir.Signature([Ptr, F64], [F64])
   let milk = @milkir.Function::with_signature("float_mem_x64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1125,7 +1122,7 @@ test "plan MilkIR scalar float memory through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR scalar float memory through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, F64], [F64])
+  let signature = @milkir.Signature([Ptr, F64], [F64])
   let milk = @milkir.Function::with_signature("float_mem_aarch64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1156,7 +1153,7 @@ test "plan MilkIR scalar float memory through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR vector memory through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, V128], [])
+  let signature = @milkir.Signature([Ptr, V128], [])
   let milk = @milkir.Function::with_signature("vector_mem_x64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1191,7 +1188,7 @@ test "plan MilkIR vector memory through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR vector memory through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([Ptr, V128], [])
+  let signature = @milkir.Signature([Ptr, V128], [])
   let milk = @milkir.Function::with_signature("vector_mem_aarch64", signature)
   let ptr = milk.param(0).unwrap()
   let value = milk.param(1).unwrap()
@@ -1224,7 +1221,7 @@ test "plan MilkIR vector memory through reusable AArch64 JIT pipeline" {
 
 ///|
 test "emit VCode regalloc through reusable x64 pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("regalloc_x64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1277,7 +1274,7 @@ test "plan Wasm body return area through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR popcnt through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("popcnt_x64", signature)
   let value = milk.param(0).unwrap()
   let count = milk.new_value(I64)
@@ -1299,7 +1296,7 @@ test "plan MilkIR popcnt through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR bitcast through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [F64])
+  let signature = @milkir.Signature([I64], [F64])
   let milk = @milkir.Function::with_signature("bitcast_i64_f64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(F64)
@@ -1319,7 +1316,7 @@ test "plan MilkIR bitcast through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR bitcast through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([F64], [I64])
+  let signature = @milkir.Signature([F64], [I64])
   let milk = @milkir.Function::with_signature("bitcast_f64_i64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(I64)
@@ -1340,7 +1337,7 @@ test "plan MilkIR bitcast through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR sign-extension through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("sext8_x64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(I64)
@@ -1360,7 +1357,7 @@ test "plan MilkIR sign-extension through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR sign-extension through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("sext32_aarch64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(I64)
@@ -1385,7 +1382,7 @@ test "plan MilkIR sign-extension through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR unsigned extend through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I32], [I64])
+  let signature = @milkir.Signature([I32], [I64])
   let milk = @milkir.Function::with_signature("uextend_x64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(I64)
@@ -1407,7 +1404,7 @@ test "plan MilkIR unsigned extend through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR integer reduce through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I32])
+  let signature = @milkir.Signature([I64], [I32])
   let milk = @milkir.Function::with_signature("ireduce_aarch64", signature)
   let input = milk.param(0).unwrap()
   let output = milk.new_value(I32)
@@ -1435,7 +1432,7 @@ test "plan MilkIR integer reduce through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR integer select through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I32, I64, I64], [I64])
+  let signature = @milkir.Signature([I32, I64, I64], [I64])
   let milk = @milkir.Function::with_signature("select_x64", signature)
   let cond = milk.param(0).unwrap()
   let true_value = milk.param(1).unwrap()
@@ -1454,7 +1451,7 @@ test "plan MilkIR integer select through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR floating point select through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I32, F64, F64], [F64])
+  let signature = @milkir.Signature([I32, F64, F64], [F64])
   let milk = @milkir.Function::with_signature("select_f64_x64", signature)
   let cond = milk.param(0).unwrap()
   let true_value = milk.param(1).unwrap()
@@ -1500,7 +1497,7 @@ test "plan MilkIR floating point select through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR integer select through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I32, I64, I64], [I64])
+  let signature = @milkir.Signature([I32, I64, I64], [I64])
   let milk = @milkir.Function::with_signature("select_aarch64", signature)
   let cond = milk.param(0).unwrap()
   let true_value = milk.param(1).unwrap()
@@ -1519,7 +1516,7 @@ test "plan MilkIR integer select through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR floating point select through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I32, F64, F64], [F64])
+  let signature = @milkir.Signature([I32, F64, F64], [F64])
   let milk = @milkir.Function::with_signature("select_f64_aarch64", signature)
   let cond = milk.param(0).unwrap()
   let true_value = milk.param(1).unwrap()
@@ -1538,7 +1535,7 @@ test "plan MilkIR floating point select through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR signed integer division through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("sdiv64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1568,7 +1565,7 @@ test "plan MilkIR signed integer division through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR signed integer remainder through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("srem64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1598,7 +1595,7 @@ test "plan MilkIR signed integer remainder through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR signed multiply-high through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("smulh64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1621,7 +1618,7 @@ test "plan MilkIR signed multiply-high through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR integer not through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("bnot64", signature)
   let input = milk.param(0).unwrap()
   let inverted = milk.new_value(I64)
@@ -1641,7 +1638,7 @@ test "plan MilkIR integer not through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR integer compare through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I32])
+  let signature = @milkir.Signature([I64, I64], [I32])
   let milk = @milkir.Function::with_signature("icmp_slt64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1669,7 +1666,7 @@ test "plan MilkIR integer compare through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR integer shift through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("shl64", signature)
   let value = milk.param(0).unwrap()
   let count = milk.param(1).unwrap()
@@ -1692,7 +1689,7 @@ test "plan MilkIR integer shift through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR integer rotate through reusable JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("rotr64", signature)
   let value = milk.param(0).unwrap()
   let count = milk.param(1).unwrap()
@@ -1715,7 +1712,7 @@ test "plan MilkIR integer rotate through reusable JIT pipeline" {
 
 ///|
 test "plan MilkIR integer ctz through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("ctz64", signature)
   let value = milk.param(0).unwrap()
   let trailing = milk.new_value(I64)
@@ -1744,7 +1741,7 @@ test "plan MilkIR integer ctz through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR integer clz through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("clz64_x64", signature)
   let value = milk.param(0).unwrap()
   let leading = milk.new_value(I64)
@@ -1761,7 +1758,7 @@ test "plan MilkIR integer clz through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR integer ctz through reusable x64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64], [I64])
+  let signature = @milkir.Signature([I64], [I64])
   let milk = @milkir.Function::with_signature("ctz64_x64", signature)
   let value = milk.param(0).unwrap()
   let trailing = milk.new_value(I64)
@@ -1778,7 +1775,7 @@ test "plan MilkIR integer ctz through reusable x64 JIT pipeline" {
 
 ///|
 test "plan MilkIR unsigned multiply-high through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("umulh64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()
@@ -1804,7 +1801,7 @@ test "plan MilkIR unsigned multiply-high through reusable AArch64 JIT pipeline" 
 
 ///|
 test "plan MilkIR rotate-right through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("rotr64_aarch64", signature)
   let value = milk.param(0).unwrap()
   let count = milk.param(1).unwrap()
@@ -1830,7 +1827,7 @@ test "plan MilkIR rotate-right through reusable AArch64 JIT pipeline" {
 
 ///|
 test "plan MilkIR rotate-left through reusable AArch64 JIT pipeline" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("rotl64_aarch64", signature)
   let value = milk.param(0).unwrap()
   let count = milk.param(1).unwrap()

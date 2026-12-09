@@ -1,7 +1,16 @@
 ///|
 test "standalone indirect table initialization preserves callable entries" {
   let module_ = @wat.parse(
-    "(module (type $t (func (result i32))) (func $f (type $t) i32.const 42) (table 1 funcref) (func (export \"run\") (result i32) i32.const 0 call_indirect (type $t)))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (func $f (type $t) i32.const 42)
+      #|  (table 1 funcref)
+      #|  (func (export "run") (result i32)
+      #|    i32.const 0
+      #|    call_indirect (type $t))
+      #|)
+    ),
   )
   @validator.validate_module(module_)
   let (artifact, debug_db) = @commands.compile_module_to_jit(

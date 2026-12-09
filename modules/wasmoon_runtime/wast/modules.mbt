@@ -103,7 +103,7 @@ pub fn WastModules::build_imports(
   self : WastModules,
   store : @runtime.Store,
 ) -> @runtime.Imports {
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   for mod_name, instance in self.registered {
     imports.add_instance(mod_name, instance)
   }

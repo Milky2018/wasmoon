@@ -1,7 +1,7 @@
 ///|
 fn derive_wasm_output_path(file : String) -> String {
   if file.has_suffix(".wat") {
-    let sb = StringBuilder::StringBuilder()
+    let sb = StringBuilder()
     for index in 0..<(file.length() - 4) {
       sb.write_char(file.code_unit_at(index).unsafe_to_char())
     }

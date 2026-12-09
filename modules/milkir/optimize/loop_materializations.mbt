@@ -26,7 +26,7 @@ fn loop_materialization_opcode(opcode : @milkir.Opcode) -> Bool {
 /// Localize bounded total integer expressions at call-free memory-loop entry.
 /// This is the final placement step, after scalar commoning has finished.
 pub fn localize_loop_materializations(function : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if function.blocks.length() > 256 {
     return result
   }

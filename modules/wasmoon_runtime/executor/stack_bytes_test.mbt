@@ -188,9 +188,17 @@ test "cooperative and host suspension retain the stack byte reservation" {
     type_idx=0,
   )
   let module_ = @wat.parse(
-    "(module (import \"h\" \"pause\" (func)) (func (export \"run\") (result i32) call 0 call 0 i32.const 42))",
+    (
+      #|(module
+      #|  (import "h" "pause" (func))
+      #|  (func (export "run") (result i32)
+      #|    call 0
+      #|    call 0
+      #|    i32.const 42)
+      #|)
+    ),
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "pause", host)
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -239,12 +247,17 @@ test "host reentry has its own byte budget and count limits remain independent" 
     func_type={ params: [], results: [I32], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "leaf", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
     @wat.parse(
-      "(module (import \"h\" \"leaf\" (func (result i32))) (func (export \"run\") (result i32) call 0))",
+      (
+        #|(module
+        #|  (import "h" "leaf" (func (result i32)))
+        #|  (func (export "run") (result i32) call 0)
+        #|)
+      ),
     ),
     imports,
   )

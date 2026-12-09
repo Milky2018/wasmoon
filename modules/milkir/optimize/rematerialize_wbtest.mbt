@@ -26,7 +26,7 @@ test "cheap rematerialization accepts only one-lane integer constants" {
 
 ///|
 test "single-use materialization sinks without cloning multi-use values" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("sink_materialization")
+  let builder = @milkir.FunctionBuilder("sink_materialization")
   let condition = builder.add_param(I32)
   builder.add_result(I32)
   let use_block = builder.create_block()
@@ -66,9 +66,7 @@ test "single-use materialization sinks without cloning multi-use values" {
 
 ///|
 test "O2 keeps repeated cheap address recipes local" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "local_address_recipes",
-  )
+  let builder = @milkir.FunctionBuilder("local_address_recipes")
   builder.add_result(I64)
   builder.add_result(I64)
   let first = builder.uextend(I64, builder.iconst_i32(4))
@@ -94,7 +92,7 @@ test "O2 keeps repeated cheap address recipes local" {
 
 ///|
 test "materialization sinking preserves a loop invariant" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("loop_materialization")
+  let builder = @milkir.FunctionBuilder("loop_materialization")
   let bound = builder.add_param(I32)
   builder.add_result(I32)
   let initial = builder.iconst_i32(0)
@@ -119,7 +117,7 @@ test "materialization sinking preserves a loop invariant" {
 
 ///|
 test "short loop hoists invariant arithmetic and keeps a potentially trapping division" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("maybe_loop")
+  let builder = @milkir.FunctionBuilder("maybe_loop")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   let entry = builder.current_block()

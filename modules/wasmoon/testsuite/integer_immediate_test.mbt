@@ -96,7 +96,11 @@ test "JIT: immediate comparisons preserve signedness and both operand orders" {
       }
       let results = Array::make(20, "i32").join(" ")
       let body = comparisons.join("\n")
-      let source = "(module (func (export \"test\") (param $x \{width}) (result \{results}) \{body}))"
+      let source =
+        #|(module
+        $|  (func (export "test") (param $x \{width}) (result \{results})
+        $|    \{body})
+        #|)
       let inputs : Array[@types.Value] = if width == "i32" {
         [
           I32(0),

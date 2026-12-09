@@ -1,9 +1,9 @@
 ///|
 test "public context globals are function scoped and interned" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("context_global")
+  let builder = @milkir.FunctionBuilder("context_global")
   let context = builder.add_param(Ptr)
   builder.add_result(I64)
-  let field = @milkir.ContextField::ContextField("demo", 0, [7], I64)
+  let field : @milkir.ContextField = ContextField("demo", 0, [7], I64)
   let data = @milkir.GlobalValueData::context_field(field, Stable, Heap(7))
   let first = builder.get_function().declare_global_value(data)
   let second = builder.get_function().declare_global_value(data)
@@ -45,9 +45,9 @@ test "public context globals are function scoped and interned" {
 
 ///|
 test "public verifier rejects a foreign global value" {
-  let first = @milkir.FunctionBuilder::FunctionBuilder("first")
+  let first = @milkir.FunctionBuilder("first")
   let first_context = first.add_param(Ptr)
-  let field = @milkir.ContextField::ContextField("demo", 0, [0], I64)
+  let field : @milkir.ContextField = ContextField("demo", 0, [0], I64)
   let foreign = first
     .get_function()
     .declare_global_value(
@@ -55,7 +55,7 @@ test "public verifier rejects a foreign global value" {
     )
   first.global_value(foreign, first_context) |> ignore
   first.return_([])
-  let second = @milkir.FunctionBuilder::FunctionBuilder("second")
+  let second = @milkir.FunctionBuilder("second")
   let second_context = second.add_param(Ptr)
   second.global_value(foreign, second_context) |> ignore
   second.return_([])

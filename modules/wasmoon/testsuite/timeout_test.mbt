@@ -119,7 +119,7 @@ test "interpreter timeout includes a final blocking host call" {
       #|  (func (export "run") (result i32) call $slow))
     ),
   )
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let addr = store.alloc_host_func_with_caller(
     (_caller, _args) => {
@@ -134,7 +134,7 @@ test "interpreter timeout includes a final blocking host call" {
     func_type={ params: [], results: [I32], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "slow", addr)
   let instance = @executor.instantiate_module_with_imports(store, mod_, imports)
   let result = @executor.call_exported_func_with_options(

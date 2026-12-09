@@ -332,7 +332,7 @@ fn load_artifact_with_imports_using_registrar(
       message="failed to register GC safepoints",
     )
   }
-  let jit_module = JITModule::JITModule()
+  let jit_module = JITModule()
   errdefer jit_module.close()
   let import_targets = stage_artifact_imports(
     artifact,
@@ -1008,39 +1008,43 @@ fn JITModule::build_trap_report(
       }
       None => ()
     }
-    let content = "func_idx: \{func_idx}\n" +
-      "name: \{name}\n" +
-      "signal: \{details.signal}\n" +
-      "pc: \{@wasmoon_jit.format_u64_hex(details.pc)}\n" +
-      "lr: \{@wasmoon_jit.format_u64_hex(details.lr)}\n" +
-      "frame_lr: \{@wasmoon_jit.format_u64_hex(details.frame_lr)}\n" +
-      "fault_addr: \{@wasmoon_jit.format_u64_hex(details.fault_addr)}\n" +
-      "brk_imm: \{details.brk_imm}\n\n" +
-      "ctx_mem0_ptr: \{@wasmoon_jit.format_u64_hex(ctx_mem0_ptr)}\n" +
-      "ctx_mem0_size: \{ctx_mem0_size}\n\n" +
-      "x0: \{@wasmoon_jit.format_u64_hex(details.x0)}\n" +
-      "x1: \{@wasmoon_jit.format_u64_hex(details.x1)}\n" +
-      "x2: \{@wasmoon_jit.format_u64_hex(details.x2)}\n" +
-      "x3: \{@wasmoon_jit.format_u64_hex(details.x3)}\n" +
-      "x6: \{@wasmoon_jit.format_u64_hex(details.x6)}\n" +
-      "x7: \{@wasmoon_jit.format_u64_hex(details.x7)}\n" +
-      "x8: \{@wasmoon_jit.format_u64_hex(details.x8)}\n" +
-      "x9: \{@wasmoon_jit.format_u64_hex(details.x9)}\n" +
-      "x10: \{@wasmoon_jit.format_u64_hex(details.x10)}\n" +
-      "x11: \{@wasmoon_jit.format_u64_hex(details.x11)}\n" +
-      "x15: \{@wasmoon_jit.format_u64_hex(details.x15)}\n\n" +
-      "== MilkIR ==\n" +
-      dbg.ir +
-      "\n\n" +
-      "== Target VCode ==\n" +
-      dbg.target_vcode +
-      "\n\n" +
-      "== Allocated Target VCode ==\n" +
-      dbg.allocated_vcode +
-      "\n\n" +
-      "== Machine Code ==\n" +
-      dbg.machine_code +
-      "\n"
+    let content =
+      $|func_idx: \{func_idx}
+      $|name: \{name}
+      $|signal: \{details.signal}
+      $|pc: \{@wasmoon_jit.format_u64_hex(details.pc)}
+      $|lr: \{@wasmoon_jit.format_u64_hex(details.lr)}
+      $|frame_lr: \{@wasmoon_jit.format_u64_hex(details.frame_lr)}
+      $|fault_addr: \{@wasmoon_jit.format_u64_hex(details.fault_addr)}
+      $|brk_imm: \{details.brk_imm}
+      #|
+      $|ctx_mem0_ptr: \{@wasmoon_jit.format_u64_hex(ctx_mem0_ptr)}
+      $|ctx_mem0_size: \{ctx_mem0_size}
+      #|
+      $|x0: \{@wasmoon_jit.format_u64_hex(details.x0)}
+      $|x1: \{@wasmoon_jit.format_u64_hex(details.x1)}
+      $|x2: \{@wasmoon_jit.format_u64_hex(details.x2)}
+      $|x3: \{@wasmoon_jit.format_u64_hex(details.x3)}
+      $|x6: \{@wasmoon_jit.format_u64_hex(details.x6)}
+      $|x7: \{@wasmoon_jit.format_u64_hex(details.x7)}
+      $|x8: \{@wasmoon_jit.format_u64_hex(details.x8)}
+      $|x9: \{@wasmoon_jit.format_u64_hex(details.x9)}
+      $|x10: \{@wasmoon_jit.format_u64_hex(details.x10)}
+      $|x11: \{@wasmoon_jit.format_u64_hex(details.x11)}
+      $|x15: \{@wasmoon_jit.format_u64_hex(details.x15)}
+      #|
+      #|== MilkIR ==
+      $|\{dbg.ir}
+      #|
+      #|== Target VCode ==
+      $|\{dbg.target_vcode}
+      #|
+      #|== Allocated Target VCode ==
+      $|\{dbg.allocated_vcode}
+      #|
+      #|== Machine Code ==
+      $|\{dbg.machine_code}
+      #|
     let content = match caller_func_idx {
       Some(caller_idx) =>
         match db.get(caller_idx) {
@@ -1055,22 +1059,26 @@ fn JITModule::build_trap_report(
               0L
             }
             content +
-            "\n== Caller ==\n" +
-            "caller_func_idx: \{caller_idx}\n" +
-            "caller_name: \{caller_name}\n" +
-            "caller_pc: \{@wasmoon_jit.format_u64_hex(caller_pc)}\n\n" +
-            "== Caller MilkIR ==\n" +
-            cdbg.ir +
-            "\n\n" +
-            "== Caller Target VCode ==\n" +
-            cdbg.target_vcode +
-            "\n\n" +
-            "== Caller Allocated Target VCode ==\n" +
-            cdbg.allocated_vcode +
-            "\n\n" +
-            "== Caller Machine Code ==\n" +
-            cdbg.machine_code +
-            "\n"
+            (
+              #|
+              #|== Caller ==
+              $|caller_func_idx: \{caller_idx}
+              $|caller_name: \{caller_name}
+              $|caller_pc: \{@wasmoon_jit.format_u64_hex(caller_pc)}
+              #|
+              #|== Caller MilkIR ==
+              $|\{cdbg.ir}
+              #|
+              #|== Caller Target VCode ==
+              $|\{cdbg.target_vcode}
+              #|
+              #|== Caller Allocated Target VCode ==
+              $|\{cdbg.allocated_vcode}
+              #|
+              #|== Caller Machine Code ==
+              $|\{cdbg.machine_code}
+              #|
+            )
           }
           None => content
         }
@@ -1534,7 +1542,7 @@ pub fn JITModule::register_dwarf(
   self : JITModule,
   verbose~ : Bool = false,
 ) -> @wasmoon_jit.DWARFBuilder raise @wasmoon_jit.NativeSetupError {
-  let dwarf = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let dwarf = @wasmoon_jit.DWARFBuilder()
   for range in self.address_ranges {
     let func = self.functions[range.func_idx]
     dwarf.add_function(func.name, range.start, func.code_size, range.func_idx)

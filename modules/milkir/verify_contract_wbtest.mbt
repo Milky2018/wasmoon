@@ -202,7 +202,7 @@ test "verify rejects negative pointer call counts" {
 
 ///|
 test "builder finalize accepts i64 pointer carriers for call_ptr" {
-  let builder = FunctionBuilder::FunctionBuilder("i64_pointer_call")
+  let builder = FunctionBuilder("i64_pointer_call")
   let func_ptr = builder.add_param(I64)
   let callee_context = builder.add_param(I64)
   builder.call_pointer(func_ptr, [callee_context], []) |> ignore
@@ -250,7 +250,7 @@ test "verify rejects extension instructions that disagree with their contract" {
 test "verify_core rejects unresolved dialect operations" {
   let func = Function("dialect_is_not_core")
   let entry = func.new_block([])
-  let ext = ExtOp::ExtOp("wasm", "example", [])
+  let ext = ExtOp("wasm", "example", [])
   entry.append_inst(func.new_inst(Ext(ext, Signature([], [])), [], []))
   entry.set_terminator(Return([]))
   inspect(func.verify(), content="()")
@@ -269,7 +269,7 @@ test "verify_core rejects unresolved dialect operations" {
 ///|
 #warnings("-unused_try")
 test "builder finalize rejects unverified functions" {
-  let builder = FunctionBuilder::FunctionBuilder("invalid_finalized_function")
+  let builder = FunctionBuilder("invalid_finalized_function")
   try builder.finalize() catch {
     _ => ()
   } noraise {

@@ -45,7 +45,7 @@ test "host runtime acquired after guest instantiation shares task and event stat
     component,
     ComponentValidationConfig(false),
   )
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let guest = linker.instantiate("first", validated)
   let runtime = linker.host_runtime_state()
@@ -78,7 +78,7 @@ test "late task writes cannot resurrect a retired identity" {
 
 ///|
 test "linker close cancels an exported root host future exactly once" {
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   let cancelled = Ref(0)
   let polled = Ref(0)
   let builder = linker.host_instance_builder(
@@ -134,7 +134,7 @@ fn TaskRegistry::entries_sync_lower_states(
 ///|
 test "reentrant linker close cannot publish or repoll a host future" {
   for close_during_start in [false, true] {
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     let cancelled = Ref(0)
     let polled = Ref(0)
     let builder = linker.host_instance_builder(

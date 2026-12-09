@@ -47,7 +47,7 @@ fn build_resumable_lifecycle_context(
 ///|
 test "resumable JIT leaves GC state clear when execution admission is sealed" {
   let mod_ = @wat.parse("(module (func (export \"run\")))")
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let store = linker.get_store()
   store.enable_c_heap()
   let instance = @executor.instantiate_with_linker(linker, "test", mod_)
@@ -78,7 +78,7 @@ test "resumable JIT leaves GC state clear when execution admission is sealed" {
 ///|
 test "resumable JIT rejects inconsistent function metadata before admission" {
   let mod_ = @wat.parse("(module (func (export \"run\")))")
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let store = linker.get_store()
   store.enable_c_heap()
   let instance = @executor.instantiate_with_linker(linker, "test", mod_)

@@ -5,7 +5,7 @@ test "failed table instantiation releases only provisional native exception snap
       gc_objects=if existing { 3L } else { 2L },
       table_elements=1L,
     )
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
     let tag = store.alloc_tag({ params: [], results: [], })
     let exception = store.alloc_exn(tag, [])
@@ -20,10 +20,16 @@ test "failed table instantiation releases only provisional native exception snap
       GlobalInstance({ value_type: ExnRef, mutable: false, }, ExnRef(exception)),
     )
     let module_ = @wat.parse(
-      "(module (import \"host\" \"e\" (global exnref)) (table 1 exnref (global.get 0)) (table 1 funcref))",
+      (
+        #|(module
+        #|  (import "host" "e" (global exnref))
+        #|  (table 1 exnref (global.get 0))
+        #|  (table 1 funcref)
+        #|)
+      ),
     )
     @validator.validate_module(module_)
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_global("host", "e", global)
     let counts = store.counts()
     for _ in 0..<2 {
@@ -56,7 +62,7 @@ test "failed table instantiation releases only provisional native exception snap
 test "failed table instantiation rolls back nested snapshots without releasing existing children" {
   for existing_child in [false, true] {
     let budget = @runtime.ResourceBudget::new(gc_objects=4L, table_elements=1L)
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
     let child_tag = store.alloc_tag({ params: [], results: [], })
     let child = store.alloc_exn(child_tag, [])
@@ -68,7 +74,7 @@ test "failed table instantiation rolls back nested snapshots without releasing e
       None
     }
     let before = (budget.used(GcObjects), budget.used(GcBytes))
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_global(
       "host",
       "e",
@@ -77,7 +83,13 @@ test "failed table instantiation rolls back nested snapshots without releasing e
       ),
     )
     let module_ = @wat.parse(
-      "(module (import \"host\" \"e\" (global exnref)) (table 1 exnref (global.get 0)) (table 1 funcref))",
+      (
+        #|(module
+        #|  (import "host" "e" (global exnref))
+        #|  (table 1 exnref (global.get 0))
+        #|  (table 1 funcref)
+        #|)
+      ),
     )
     @validator.validate_module(module_)
     try
@@ -100,11 +112,11 @@ test "failed table instantiation rolls back nested snapshots without releasing e
 
 ///|
 test "outer rollback preserves snapshots in surviving imported tables" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let tag = store.alloc_tag({ params: [], results: [], })
   let exception = store.alloc_exn(tag, [])
-  let table = @runtime.Table::Table(ExnRef, 1, None)
+  let table = @runtime.Table(ExnRef, 1, None)
   store.alloc_table(table) |> ignore
   let linker = @runtime.Linker::with_store(store)
   defer linker.close()
@@ -117,7 +129,18 @@ test "outer rollback preserves snapshots in surviving imported tables" {
   let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
   let module_ = @wat.parse(
-    "(module (import \"host\" \"e\" (global exnref)) (import \"host\" \"t\" (table 1 exnref)) (func $start i32.const 0 global.get 0 table.set unreachable) (start $start))",
+    (
+      #|(module
+      #|  (import "host" "e" (global exnref))
+      #|  (import "host" "t" (table 1 exnref))
+      #|  (func $start
+      #|    i32.const 0
+      #|    global.get 0
+      #|    table.set
+      #|    unreachable)
+      #|  (start $start)
+      #|)
+    ),
   )
   @validator.validate_module(module_)
   try @executor.instantiate_with_linker(linker, "failing", module_) catch {
@@ -148,9 +171,25 @@ test "outer rollback retains nested snapshots held by native globals and heap fi
     let parent = store.alloc_exn(parent_tag, [ExnRef(child)])
     let module_ = @wat.parse(
       if in_heap {
-        "(module (type $box (struct (field (mut exnref)))) (global $box (ref $box) (struct.new $box (ref.null exn))) (func (export \"read\") (result i32) global.get $box struct.get $box 0 ref.is_null))"
+        (
+          #|(module
+          #|  (type $box (struct (field (mut exnref))))
+          #|  (global $box (ref $box) (struct.new $box (ref.null exn)))
+          #|  (func (export "read") (result i32)
+          #|    global.get $box
+          #|    struct.get $box 0
+          #|    ref.is_null)
+          #|)
+        )
       } else {
-        "(module (global $g (mut exnref) (ref.null exn)) (func (export \"read\") (result i32) global.get $g ref.is_null))"
+        (
+          #|(module
+          #|  (global $g (mut exnref) (ref.null exn))
+          #|  (func (export "read") (result i32)
+          #|    global.get $g
+          #|    ref.is_null)
+          #|)
+        )
       },
     )
     let instance = @executor.instantiate_module_with_imports(

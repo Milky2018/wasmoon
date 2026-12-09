@@ -1722,7 +1722,7 @@ fn parse_core_type_section(
   outer_core_types : Array[Array[CoreTypeEntry?]],
   pool : CoreSubtypePool,
 ) -> Int32 raise ComponentValidationError {
-  let r = CoreTypeReader::CoreTypeReader(payload)
+  let r = CoreTypeReader(payload)
   let n = r.read_leb_u32()
   pool.sync_with(target_core_types)
   let saved_core_len = target_core_types.length()
@@ -1778,7 +1778,7 @@ fn parse_single_component_core_type(
   check_outer_bounds~ : Bool,
   raise_detail_error~ : Bool,
 ) -> Array[CoreTypeEntry] raise ComponentValidationError {
-  let r = CoreTypeReader::CoreTypeReader(payload)
+  let r = CoreTypeReader(payload)
   let group = r.read_component_core_type_group(
     current_core_types,
     outer_core_types,

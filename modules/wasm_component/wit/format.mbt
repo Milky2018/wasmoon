@@ -1,6 +1,6 @@
 ///|
 pub fn format_package(pkg : Package) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   if pkg.name is Some(n) {
     sb.write_string("package ")
     format_wit_path(sb, n)
@@ -61,7 +61,7 @@ fn format_nested_package(sb : StringBuilder, pkg : Package) -> Unit {
   }
   sb.write_string(" {\n")
   for it in pkg.items {
-    let tmp = StringBuilder::StringBuilder()
+    let tmp = StringBuilder()
     match it {
       Interface(i) => format_interface(tmp, i)
       World(w) => format_world(tmp, w)
@@ -82,7 +82,7 @@ fn format_nested_package(sb : StringBuilder, pkg : Package) -> Unit {
   }
   for np in pkg.nested {
     sb.write_char('\n')
-    let tmp = StringBuilder::StringBuilder()
+    let tmp = StringBuilder()
     format_nested_package(tmp, np)
     sb.write_string(indent_lines(tmp.to_string(), "  "))
   }
@@ -91,7 +91,7 @@ fn format_nested_package(sb : StringBuilder, pkg : Package) -> Unit {
 
 ///|
 fn indent_lines(s : String, prefix : String) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   let mut at_line_start = true
   for c in s {
     if at_line_start {
@@ -130,7 +130,7 @@ fn format_wit_path(sb : StringBuilder, raw : String) -> Unit {
       )
     None => (raw, None)
   }
-  let seg = StringBuilder::StringBuilder()
+  let seg = StringBuilder()
   for c in path_part {
     if c == ':' || c == '/' {
       let s = seg.to_string()

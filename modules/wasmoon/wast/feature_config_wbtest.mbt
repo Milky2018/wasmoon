@@ -2,14 +2,79 @@
 test "bulk memory feature rejects instructions and passive segments" {
   for
     source in [
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable memory.init 0))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable data.drop 0))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable memory.copy))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable memory.fill))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable table.init 0))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable elem.drop 0))",
-      "(module (memory 1) (table 1 funcref) (data (i32.const 0) \"\") (func $f) (elem (i32.const 0) func $f) (func unreachable table.copy))",
-      "(module (memory 1) (data \"\"))", "(module (func $f) (elem func $f))", "(module (func $f) (elem declare func $f))",
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable memory.init 0)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable data.drop 0)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable memory.copy)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable memory.fill)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable table.init 0)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable elem.drop 0)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (memory 1)
+        #|  (table 1 funcref)
+        #|  (data (i32.const 0) "")
+        #|  (func $f)
+        #|  (elem (i32.const 0) func $f)
+        #|  (func unreachable table.copy)
+        #|)
+      ),
+      "(module (memory 1) (data \"\"))",
+      "(module (func $f) (elem func $f))",
+      "(module (func $f) (elem declare func $f))",
     ] {
     let mod_ = @wat.parse(source)
     @validator.validate_module(mod_)
@@ -70,9 +135,10 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
     #| (type $s (struct (field (ref null $c))))
     #| (func struct.new_default $s drop))
   @validator.validate_module(@wat.parse(module_), stack_switching=true)
-  let assertion = "(assert_invalid " +
-    module_ +
-    " \"Stack switching feature not compatible with GC\")"
+  let assertion =
+    #|(assert_invalid
+    $|  \{module_}
+    #|  "Stack switching feature not compatible with GC")
   for use_jit in [false, true] {
     let strict = run_wast_commands(
       parse(assertion),
@@ -91,9 +157,21 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
     assert_eq((compatible.passed, compatible.failed), (1, 0))
     for
       source in [
-        "(assert_invalid (module) \"Stack switching feature not compatible with GC\")",
-        "(assert_invalid (module quote \"(module (func i32.const 0e))\") \"Stack switching feature not compatible with GC\")",
-        "(assert_invalid " + module_ + " \"unrelated build error\")",
+        (
+          #|(assert_invalid
+          #|  (module)
+          #|  "Stack switching feature not compatible with GC")
+        ),
+        (
+          #|(assert_invalid
+          #|  (module quote "(module (func i32.const 0e))")
+          #|  "Stack switching feature not compatible with GC")
+        ),
+        (
+          #|(assert_invalid
+          $|  \{module_}
+          #|  "unrelated build error")
+        ),
       ] {
       let result = run_wast_commands(
         parse(source),

@@ -186,4 +186,5 @@ pub(open) trait FunctionView {
   fn edge_argument_at(Self, Int32, Int32, Int32) -> @allocation_types.VirtualReg
   fn instruction_operands(Self, Int32) -> ArrayView[@allocation_types.AllocationOperand]
   fn instruction_clobbers(Self, Int32) -> ArrayView[@allocation_types.PhysicalReg]
+  fn instruction_reads_value_homes(Self, Int32) -> Bool = _
 }

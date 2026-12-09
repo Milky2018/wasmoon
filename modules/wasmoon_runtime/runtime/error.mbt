@@ -263,7 +263,7 @@ pub fn RuntimeErrorContext::with_func_idx(
 ///|
 /// Format the runtime error with full context for display
 pub fn RuntimeErrorContext::format(self : RuntimeErrorContext) -> String {
-  let result = StringBuilder::StringBuilder()
+  let result = StringBuilder()
   result.write_string("runtime error: ")
   result.write_string(self.error.to_string())
   result.write_string("\n")
@@ -300,5 +300,5 @@ pub impl Show for RuntimeErrorContext with fn output(self, logger) {
 ///|
 /// Format a basic RuntimeError without context
 pub fn format_runtime_error(error : RuntimeError) -> String {
-  RuntimeErrorContext::RuntimeErrorContext(error).format()
+  RuntimeErrorContext(error).format()
 }

@@ -606,7 +606,7 @@ fn format_terminator(term : Terminator) -> String {
 ///|
 /// Print a basic block
 fn format_block(func : Function, block : Block) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   // Block header with parameters
   if block.params.length() > 0 {
     let params_str = block.params
@@ -635,7 +635,7 @@ fn format_block(func : Function, block : Block) -> String {
 ///|
 /// Print a function
 pub fn Function::print(self : Function) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   // Function signature
   let params_str = self.params
     .map(fn(p) {

@@ -1636,7 +1636,7 @@ pub fn Function::declare_external_symbol(
   self : Function,
   name : String,
 ) -> ExternalSymbol {
-  let symbol = ExternalSymbol::ExternalSymbol(name)
+  let symbol = ExternalSymbol(name)
   self.external_symbols.push(symbol)
   symbol
 }
@@ -1652,7 +1652,7 @@ pub fn Function::declare_global_value(
       return entry.0
     }
   }
-  let global_value = GlobalValue::GlobalValue(
+  let global_value : GlobalValue = GlobalValue(
     self.owner,
     self.next_global_value_id,
   )

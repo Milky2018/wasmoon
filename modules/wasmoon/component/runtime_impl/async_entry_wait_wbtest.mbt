@@ -74,23 +74,24 @@ test "async calls queue while a sibling call waits synchronously" {
         #|  (instance $reader (instantiate $Reader (with "host" (func $host))))
         #|  (instance $writer (instantiate $Writer (with "reader" (instance $reader))))
         #|  (export "run" (func $writer "run")))
+      let write =
+        #|local.get $pair i64.const 32 i64.shr_u i32.wrap_i64
+        #|i32.const 0 call $write if unreachable end
       let source = source.replace_all(
         old="WRITE",
-        new=if ready {
-          "local.get $pair i64.const 32 i64.shr_u i32.wrap_i64 i32.const 0 call $write if unreachable end"
-        } else {
-          ""
-        },
+        new=if ready { write } else { "" },
       )
       let source = source.replace_all(
         old="FINISH",
         new=if complete {
-          (if ready {
-            ""
-          } else {
-            "local.get $pair i64.const 32 i64.shr_u i32.wrap_i64 i32.const 0 call $write if unreachable end "
-          }) +
-          "call $set global.set $ws local.get $first global.get $ws call $join local.get $second i32.const 4 i32.shr_u global.get $ws call $join global.get $ws i32.const 4 i32.shl i32.const 2 i32.or"
+          let pending_write = if ready { "" } else { write }
+          (
+            $|\{pending_write}
+            #|call $set global.set $ws
+            #|local.get $first global.get $ws call $join
+            #|local.get $second i32.const 4 i32.shr_u global.get $ws call $join
+            #|global.get $ws i32.const 4 i32.shl i32.const 2 i32.or
+          )
         } else {
           "i32.const 42 call $return i32.const 0"
         },
@@ -102,7 +103,7 @@ test "async calls queue while a sibling call waits synchronously" {
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let host_calls = [0]
       linker.add_import(

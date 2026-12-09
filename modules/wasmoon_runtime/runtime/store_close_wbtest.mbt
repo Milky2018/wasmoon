@@ -1,7 +1,7 @@
 ///|
 test "Store close releases owned state and is idempotent" {
   let store = Store::with_c_heap()
-  let memory = Memory::Memory(1, None)
+  let memory : Memory = Memory(1, None)
   store.alloc_mem(memory) |> ignore
   store.alloc_mem(memory) |> ignore
   store.alloc_host_func(fn(_args) {
@@ -34,7 +34,7 @@ test "Store close releases owned state and is idempotent" {
 
 ///|
 test "Linker close releases its modules and store" {
-  let linker = Linker::Linker()
+  let linker = Linker()
   linker.register("empty", linker.get_store().host_exports([]))
   linker.close()
   linker.close()

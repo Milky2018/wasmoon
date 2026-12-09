@@ -8,7 +8,7 @@ test "exception-aware native entry preserves a rooted uncaught host exception" {
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -53,7 +53,7 @@ test "exception-aware entry distinguishes guest replacement from host failure an
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -207,11 +207,17 @@ async test "uncaught async host exception survives await and returns owned paylo
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
-    "(module (import \"h\" \"fail\" (func $f)) (import \"h\" \"tag\" (tag (param i32))) (func (export \"run\") call $f))",
+    (
+      #|(module
+      #|  (import "h" "fail" (func $f))
+      #|  (import "h" "tag" (tag (param i32)))
+      #|  (func (export "run") call $f)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -247,7 +253,12 @@ test "nested native entry delivers its own exception without replacing the outer
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let inner_module = @wat.parse(
-    "(module (tag (param i32)) (func (export \"run\") i32.const 7 throw 0))",
+    (
+      #|(module
+      #|  (tag (param i32))
+      #|  (func (export "run") i32.const 7 throw 0)
+      #|)
+    ),
   )
   let inner_instance = @executor.instantiate_module_with_imports(
     store,
@@ -274,11 +285,17 @@ test "nested native entry delivers its own exception without replacing the outer
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "call", host)
   imports.add_tag("h", "tag", outer_tag)
   let outer_module = @wat.parse(
-    "(module (import \"h\" \"call\" (func $f)) (import \"h\" \"tag\" (tag (param i32))) (func (export \"run\") call $f))",
+    (
+      #|(module
+      #|  (import "h" "call" (func $f))
+      #|  (import "h" "tag" (tag (param i32)))
+      #|  (func (export "run") call $f)
+      #|)
+    ),
   )
   let outer_instance = @executor.instantiate_module_with_imports(
     store, outer_module, imports,
@@ -310,7 +327,12 @@ test "uncaught delivery root admission failure preserves quota and leaves entry 
   let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
   defer store.close()
   let module_ = @wat.parse(
-    "(module (tag (param i32)) (func (export \"run\") i32.const 42 throw 0))",
+    (
+      #|(module
+      #|  (tag (param i32))
+      #|  (func (export "run") i32.const 42 throw 0)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -341,10 +363,18 @@ test "native exception delivery allocation failures stay traps and release trans
   defer store.close()
   defer runtime_fail_native_allocation(0)
   let host = store.alloc_host_func(_ => [])
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "hook", host)
   let module_ = @wat.parse(
-    "(module (import \"h\" \"hook\" (func $f)) (tag (param i32)) (func (export \"run\") (param exnref) call $f local.get 0 throw_ref))",
+    (
+      #|(module
+      #|  (import "h" "hook" (func $f))
+      #|  (tag (param i32))
+      #|  (func (export "run") (param exnref)
+      #|    call $f
+      #|    local.get 0 throw_ref)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -400,11 +430,18 @@ async test "exception-aware async cancellation retires the parked delivery and i
     blocked.acquire()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
-    "(module (import \"h\" \"fail\" (func $f)) (import \"h\" \"tag\" (tag (param i32))) (func (export \"run\") call $f) (func (export \"healthy\") (result i32) i32.const 42))",
+    (
+      #|(module
+      #|  (import "h" "fail" (func $f))
+      #|  (import "h" "tag" (tag (param i32)))
+      #|  (func (export "run") call $f)
+      #|  (func (export "healthy") (result i32) i32.const 42)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -449,7 +486,7 @@ test "exception-aware entry preserves matching and mismatching handler semantics
       defer exception.close()
       exception.throw_into_guest()
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "fail", host)
     imports.add_tag("h", "tag", tag)
     imports.add_tag("h", "other", other)

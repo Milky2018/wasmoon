@@ -24,7 +24,7 @@ test "aggregate memory budget covers growth and independent shared owners" {
   let budget = @runtime.ResourceBudget::new(memory_bytes=196608L)
   let source = @runtime.Store(resource_budget=Some(budget))
   let destination = @runtime.Store(resource_budget=Some(budget))
-  let memory = @runtime.Memory::Memory(
+  let memory = @runtime.Memory(
     1,
     Some(4),
     is_shared=true,
@@ -34,7 +34,7 @@ test "aggregate memory budget covers growth and independent shared owners" {
   source.alloc_mem(memory) |> ignore
   let shared = destination.get_mem(destination.alloc_shared_mem(memory))
   assert_eq(budget.used(MemoryBytes), 65536L)
-  let other = @runtime.Memory::Memory(1, Some(4), resource_budget=Some(budget))
+  let other = @runtime.Memory(1, Some(4), resource_budget=Some(budget))
   destination.alloc_mem(other) |> ignore
   assert_eq(shared.grow(1), 1)
   assert_eq(memory.grow(1), -1)
@@ -45,11 +45,7 @@ test "aggregate memory budget covers growth and independent shared owners" {
   assert_eq(shared.byte_len(), 131072L)
   destination.close()
   assert_eq(budget.used(MemoryBytes), 0L)
-  let replacement = @runtime.Memory::Memory(
-    3,
-    Some(3),
-    resource_budget=Some(budget),
-  )
+  let replacement = @runtime.Memory(3, Some(3), resource_budget=Some(budget))
   let replacement_store = @runtime.Store(resource_budget=Some(budget))
   replacement_store.alloc_mem(replacement) |> ignore
   replacement_store.close()
@@ -59,7 +55,7 @@ test "aggregate memory budget covers growth and independent shared owners" {
 ///|
 test "quota rejects initial memory and does not alter the remaining allowance" {
   let budget = @runtime.ResourceBudget::new(memory_bytes=65536L)
-  try @runtime.Memory::Memory(2, None, resource_budget=Some(budget)) catch {
+  try @runtime.Memory(2, None, resource_budget=Some(budget)) catch {
     ResourceLimitExceeded(MemoryBytes) => ()
     error => fail(error.to_string())
   } noraise {
@@ -77,18 +73,8 @@ test "quota rejects initial memory and does not alter the remaining allowance" {
 test "table quota covers native mirrors and interpreter growth" {
   let budget = @runtime.ResourceBudget::new(table_elements=4L)
   let store = @runtime.Store(resource_budget=Some(budget))
-  let first = @runtime.Table::Table(
-    FuncRef,
-    1,
-    None,
-    resource_budget=Some(budget),
-  )
-  let second = @runtime.Table::Table(
-    FuncRef,
-    1,
-    None,
-    resource_budget=Some(budget),
-  )
+  let first = @runtime.Table(FuncRef, 1, None, resource_budget=Some(budget))
+  let second = @runtime.Table(FuncRef, 1, None, resource_budget=Some(budget))
   let address = store.alloc_table(first)
   store.alloc_table(second) |> ignore
   assert_eq(first.grow(2, Null), 1)
@@ -327,7 +313,7 @@ test "an admission for a small AST cannot authorize a different validated module
   let budget = @runtime.ResourceBudget::new(compilation_units=8L, instances=1L)
   let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
-  let small = @types.Module::Module()
+  let small = @types.Module()
   let admission = store.reserve_instance(module_=small)
   let larger = @types.Module::simple([], [], [Nop], "run")
   for _ in 0..<20 {
@@ -380,7 +366,15 @@ test "Core initialization traps retain quota for functions published into an imp
   }
   assert_eq(budget.used(Instances), 1L)
   let reader = @wat.parse(
-    "(module (import \"host\" \"table\" (table 1 funcref)) (type (func (result i32))) (func (export \"run\") (result i32) i32.const 0 call_indirect (type 0)))",
+    (
+      #|(module
+      #|  (import "host" "table" (table 1 funcref))
+      #|  (type (func (result i32)))
+      #|  (func (export "run") (result i32)
+      #|    i32.const 0
+      #|    call_indirect (type 0))
+      #|)
+    ),
   )
   let reader = @executor.instantiate_module_with_imports(store, reader, imports)
   assert_eq(@executor.call_exported_func(store, reader, "run", []), [I32(7)])

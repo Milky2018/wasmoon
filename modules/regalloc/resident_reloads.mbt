@@ -6,35 +6,72 @@ priv enum ResidencyEffect {
 }
 
 ///|
+priv struct SpillWriteback {
+  edit : Int32
+  mut definitions : Int32
+  mut definition_block : Int32
+  mut read_block : Int32?
+  mut multiple_read_blocks : Bool
+}
+
+///|
+fn SpillWriteback::read_in(self : SpillWriteback, block : Int32) -> Unit {
+  if self.read_block is Some(previous) && previous != block {
+    self.multiple_read_blocks = true
+  }
+  self.read_block = Some(block)
+}
+
+///|
 /// Operand assignment starts each block independently. Once its choices are
-/// fixed, propagate the contents of reload destinations over the CFG. Removing
-/// a reload whose destination already contains its value preserves these facts.
-fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
+/// fixed, use predecessor register contents to forward reloads and place
+/// outstanding spill-home transfers on the edges that need them.
+fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   plan : AllocationWork[S],
   function : F,
   environment : MachineEnv,
   register_indexes : PhysicalRegisterIndex,
   successors : Array[Array[Int32]],
   has_predecessor : Array[Bool],
+  loop_depths : Array[Int32],
 ) -> Unit {
   if successors.length() <= 1 {
     return
   }
   let registers = environment.allocatable_regs
   let destinations : Array[Int32?] = Array::make(registers.length(), None)
-  let mut destination_count = 0
+  let tracked : Array[PhysicalReg] = []
   let values : Set[Int32] = Set([])
-  for edit in plan.edits {
+  let stores : Map[Int32, SpillWriteback] = Map([])
+  fn track(reg : PhysicalReg) -> Unit {
+    if register_indexes.find(registers, reg) is Some(index) &&
+      destinations[index] is None {
+      destinations[index] = Some(tracked.length())
+      tracked.push(reg)
+    }
+  }
+  for i, edit in plan.edits {
+    let value = edit.value.id
+    let home = plan.sink.value_location(value)
     if edit.position is Before(_) &&
       edit.from.is_spill() &&
-      edit.to.register() is Some(reg) &&
-      register_indexes.find(registers, reg) is Some(index) &&
-      plan.sink.value_location(edit.value.id) == Some(edit.from) {
-      if destinations[index] is None {
-        destinations[index] = Some(destination_count)
-        destination_count += 1
+      home == Some(edit.from) &&
+      edit.to.register() is Some(reg) {
+      track(reg)
+      values.insert(value)
+    } else if edit.position is After(_) &&
+      edit.to.is_spill() &&
+      home == Some(edit.to) &&
+      edit.from.register() is Some(reg) {
+      track(reg)
+      values.insert(value)
+      stores[value] = {
+        edit: i,
+        definitions: 0,
+        definition_block: -1,
+        read_block: None,
+        multiple_read_blocks: false,
       }
-      values.insert(edit.value.id)
     }
   }
   if values.is_empty() {
@@ -45,10 +82,16 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
   }
   let effects : Array[Array[ResidencyEffect]] = []
   let mut next_edit = 0
+  let blocks_of_edits = Array::make(plan.edits.length(), -1)
+  let entry_reloads : Array[(Int32, Int32)] = []
   for block in 0..<function.block_count() {
     let block_effects : Array[ResidencyEffect] = []
     effects.push(block_effects)
     fn record_definition(value : VirtualReg, location : Location) -> Unit {
+      if stores.get(value.id) is Some(store) {
+        store.definitions += 1
+        store.definition_block = block
+      }
       if values.contains(value.id) {
         block_effects.push(ForgetValue(value.id))
       }
@@ -58,6 +101,22 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
     }
     // Edge moves write parameter homes, and each parameter acquires a new
     // identity even when its incoming argument shares the same spill slot.
+    if block == 0 {
+      for i in 0..<function.entry_value_count() {
+        let value = function.entry_value_at(i)
+        if stores.get(value.id) is Some(store) {
+          store.definitions += 1
+        }
+      }
+    }
+    for succ in 0..<successors[block].length() {
+      for i in 0..<function.edge_argument_count(block, succ) {
+        if stores.get(function.edge_argument_at(block, succ, i).id)
+          is Some(store) {
+          store.read_in(block)
+        }
+      }
+    }
     for index in 0..<function.block_parameter_count(block) {
       let parameter = function.block_parameter_at(block, index)
       record_definition(
@@ -67,6 +126,7 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
     }
     for index in 0..<function.block_instruction_count(block) {
       let inst = function.block_instruction_at(block, index)
+      let reads_homes = function.instruction_reads_value_homes(inst)
       // Assignment appends all edits for an instruction together. Borrowed
       // register restores can precede operand reloads in this list.
       let first = next_edit
@@ -79,6 +139,7 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
       fn record_edits(position : EditPosition) -> Unit {
         for i in first..<next_edit {
           let edit = plan.edits[i]
+          blocks_of_edits[i] = block
           if edit.position == position &&
             edit.to.register() is Some(reg) &&
             destination(reg) is Some(register) {
@@ -87,6 +148,25 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
               edit.from.is_spill() &&
               plan.sink.value_location(value) == Some(edit.from) {
               block_effects.push(Reload(register~, value~, edit=i))
+              // At the first instruction the reload can move to incoming edges
+              // if no other parallel copy still needs the old destination.
+              if index == 0 &&
+                !reads_homes &&
+                block != 0 &&
+                (for i in 0..<function.block_parameter_count(block) {
+                  let parameter = function.block_parameter_at(block, i)
+                  if parameter == edit.value ||
+                    plan.sink.value_location(parameter.id) == Some(edit.to) {
+                    break false
+                  }
+                } nobreak {
+                  true
+                }) &&
+                !plan.edits[first:next_edit].any(other => {
+                  other.position == position && other.from == edit.to
+                }) {
+                entry_reloads.push((block, i))
+              }
             } else {
               block_effects.push(Write(register~, value~))
             }
@@ -96,6 +176,18 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
       record_edits(Before(inst))
       for timing in [OperandTiming::Early, Late] {
         for operand_index, operand in function.instruction_operands(inst) {
+          if operand.timing == timing &&
+            !(operand.role is Def) &&
+            stores.get(operand.vreg.id) is Some(store) &&
+            (
+              reads_homes ||
+              operand.constraint is PreservedHome ||
+              plan.sink.operand_location(inst, operand_index) ==
+              plan.sink.value_location(operand.vreg.id)
+            ) {
+            // ABI materialization and stack maps can read the canonical home.
+            store.read_in(block)
+          }
           if operand.timing == timing &&
             (operand.role is Def || operand.role is UseDef) {
             record_definition(
@@ -115,13 +207,101 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
       record_edits(After(inst))
     }
   }
-  let redundant = redundant_reloads_at_block_entries(
+  let (redundant, exits) = redundant_reloads_at_block_entries(
     effects,
     successors,
     has_predecessor,
-    destination_count,
+    tracked.length(),
     plan.edits.length(),
   )
+  let incoming_edges : Array[Array[(Int32, Int32)]] = Array::makei(
+    successors.length(),
+    _ => [],
+  )
+  for source, targets in successors {
+    for successor, target in targets {
+      incoming_edges[target].push((source, successor))
+    }
+  }
+  let transfers : Array[AllocationEdit] = []
+  for (block, i) in entry_reloads {
+    if redundant[i] {
+      continue
+    }
+    let edit = plan.edits[i]
+    let value = edit.value.id
+    let dest = destination(edit.to.register_unchecked()).unwrap()
+    let edges = incoming_edges[block]
+    // An edge copy buys something only if at least one path supplies the
+    // value in a register. All copies read the predecessor's pre-edge state.
+    if !edges.any(edge => exits[edge.0].contains(value)) {
+      continue
+    }
+    redundant[i] = true
+    for (source, successor) in edges {
+      if exits[source][dest] == value {
+        continue
+      }
+      let from = match exits[source].search(value) {
+        Some(index) => reg_location(tracked[index])
+        None => {
+          if stores.get(value) is Some(store) {
+            store.read_in(source)
+          }
+          edit.from
+        }
+      }
+      transfers.push({
+        ..edit,
+        from,
+        position: Edge(
+          source_block=function.block_id_at(source),
+          successor_index=successor,
+        ),
+      })
+    }
+  }
+  // After forwarding reloads, materialize a single-definition value only on
+  // entry to the block that actually reads its spill home. A loop header
+  // would repeat the store, so leave its dominating definition in place.
+  for i, edit in plan.edits {
+    if !redundant[i] &&
+      edit.from.is_spill() &&
+      plan.sink.value_location(edit.value.id) == Some(edit.from) &&
+      stores.get(edit.value.id) is Some(store) {
+      store.read_in(blocks_of_edits[i])
+    }
+  }
+  for value, store in stores {
+    if store.definitions != 1 || store.multiple_read_blocks {
+      continue
+    }
+    guard store.read_block is Some(block) else {
+      redundant[store.edit] = true
+      continue
+    }
+    let edges = incoming_edges[block]
+    if block == 0 ||
+      block == store.definition_block ||
+      edges.is_empty() ||
+      loop_depths.get(block) != Some(0) ||
+      !edges.all(edge => exits[edge.0].contains(value)) {
+      continue
+    }
+    redundant[store.edit] = true
+    let edit = plan.edits[store.edit]
+    for (source, successor) in edges {
+      let index = exits[source].search(value).unwrap()
+      transfers.push({
+        ..edit,
+        from: reg_location(tracked[index]),
+        position: Edge(
+          source_block=function.block_id_at(source),
+          successor_index=successor,
+        ),
+      })
+    }
+  }
   let mut kept = 0
   for i, edit in plan.edits {
     if !redundant[i] {
@@ -130,6 +310,7 @@ fn[F : FunctionView, S : AllocationSink] remove_resident_reloads(
     }
   }
   plan.edits.truncate(kept)
+  plan.edits.append(transfers)
 }
 
 ///|
@@ -142,7 +323,7 @@ fn redundant_reloads_at_block_entries(
   has_predecessor : Array[Bool],
   register_count : Int32,
   edit_count : Int32,
-) -> Array[Bool] {
+) -> (Array[Bool], Array[Array[Int32]]) {
   let order = @allocation_types.verification_block_order(
     successors,
     has_predecessor,
@@ -164,6 +345,7 @@ fn redundant_reloads_at_block_entries(
     }
   }
   let redundant = Array::make(edit_count, false)
+  let exits : Array[Array[Int32]] = Array::make(successors.length(), [])
   let mut changed = true
   while changed {
     changed = false
@@ -188,6 +370,7 @@ fn redundant_reloads_at_block_entries(
           }
         }
       }
+      exits[block] = resident
       for target in successors[block] {
         match incoming[target] {
           None => {
@@ -208,5 +391,5 @@ fn redundant_reloads_at_block_entries(
       }
     }
   }
-  redundant
+  (redundant, exits)
 }

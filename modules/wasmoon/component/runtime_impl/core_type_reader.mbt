@@ -555,13 +555,13 @@ fn bundle_outer_core_type_closure(
   }
   let mut limit = target_idx + 1
   if target_raw.length() >= 5 && target_raw[0] == b'\x4e' {
-    let rg_reader = Reader::Reader(target_raw)
+    let rg_reader = Reader(target_raw)
     rg_reader.read_u8() |> ignore
     let target_rg = rg_reader.read_u32_le()
     while limit < outer_entries.length() {
       let next_raw = outer_entries[limit]
       if next_raw.length() >= 5 && next_raw[0] == b'\x4e' {
-        let nr = Reader::Reader(next_raw)
+        let nr = Reader(next_raw)
         nr.read_u8() |> ignore
         if nr.read_u32_le() == target_rg {
           limit += 1
@@ -596,7 +596,7 @@ fn parse_runtime_core_subtypes_for_entry(
     target_idx < entries.length() &&
     entries[target_idx].length() >= 9 &&
     entries[target_idx][0] == b'\x4d' {
-    let bundle = Reader::Reader(entries[target_idx])
+    let bundle = Reader(entries[target_idx])
     bundle.read_u8() |> ignore
     let inner_target = bundle.read_u32_le()
     let count = bundle.read_u32_le()
@@ -617,7 +617,7 @@ fn parse_runtime_core_subtypes_for_entry(
       next_group += 1
       continue
     }
-    let reader = Reader::Reader(bytes)
+    let reader = Reader(bytes)
     let from_rec = bytes.length() >= 5 && bytes[0] == b'\x4e'
     if from_rec {
       reader.read_u8() |> ignore

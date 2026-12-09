@@ -3,7 +3,7 @@ test "repeated call clobbers grow storage geometrically and preserve instruction
   for unconstrained in [false, true] {
     let builder : Builder[Int32] = Builder("calls", [])
     let entry = builder.entry_block()
-    let clobbers = [PhysicalReg::PhysicalReg(0, Int), PhysicalReg(1, Int)]
+    let clobbers = [PhysicalReg(0, Int), PhysicalReg(1, Int)]
     let mut growths = 0
     for index in 0..<256 {
       let previous = builder.function.clobbers.capacity()
@@ -74,8 +74,8 @@ test "clobber duplicate detection agrees with ordered equality for every registe
       }
     }
   }
-  let second = PhysicalReg::PhysicalReg(0, Float)
-  let first = PhysicalReg::PhysicalReg(0, FpVector)
+  let second = PhysicalReg(0, Float)
+  let first = PhysicalReg(0, FpVector)
   assert_eq(
     first_duplicate_clobber([first, second, second, first][:]),
     Some(second),

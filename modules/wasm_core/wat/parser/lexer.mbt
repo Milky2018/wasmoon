@@ -293,7 +293,7 @@ fn Lexer::read_id_or_keyword(self : Lexer) -> String {
 fn Lexer::read_string(self : Lexer) -> String raise WatError {
   // Store bytes as code units; data and binary strings need not be UTF-8.
   // Text consumers decode explicitly, without Unicode normalization.
-  let buf = StringBuilder::StringBuilder()
+  let buf = StringBuilder()
   let start_loc = self.current_loc()
   // Skip opening quote
   self.advance_pos()
@@ -316,7 +316,7 @@ fn Lexer::read_string(self : Lexer) -> String raise WatError {
             // Unicode escape \u{xxxx}
             match self.next_char() {
               Some('{') => {
-                let hex_buf = StringBuilder::StringBuilder()
+                let hex_buf = StringBuilder()
                 while !self.is_eof() {
                   match self.peek_char() {
                     Some('}') => {

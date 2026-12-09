@@ -272,7 +272,7 @@ pub impl Show for Start with fn output(self, logger) {
 
 ///|
 pub fn parse_start_section(payload : Bytes) -> Start raise ComponentParseError {
-  let reader = Reader::Reader(payload)
+  let reader = Reader(payload)
   let func_idx = reader.read_leb_u32()
   let args = reader.read_vector(Reader::read_leb_u32)
   let results = reader.read_count()

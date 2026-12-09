@@ -58,7 +58,7 @@ test "async task return matches the lifted result and canonical options" {
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let instance = linker.instantiate("root", validated)
       if scenario == "valid" || scenario == "unused-lift-memory" {
@@ -112,7 +112,7 @@ test "async result can be returned by a child after the main thread exits" {
     component,
     ComponentValidationConfig(false),
   )
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let instance = linker.instantiate("root", validated)
   debug_inspect(instance.call_exported_func("run", []), content="[U32(55)]")
@@ -120,7 +120,7 @@ test "async result can be returned by a child after the main thread exits" {
 
 ///|
 test "guest handle binding preserves stable child identities and cancellation" {
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let state = AsyncState(StreamTable())
   let start = alloc_host_core_func(
@@ -201,7 +201,7 @@ test "task return preserves flat string and list descriptors for both memory wid
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let instance = linker.instantiate("root", validated)
       debug_inspect(

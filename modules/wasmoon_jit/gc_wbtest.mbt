@@ -36,7 +36,7 @@ test "gc: collect root args from reference-typed heap values" {
 
 ///|
 test "gc: unreachable objects are collected" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Allocate 3 structs, none are roots
   let _obj1 = heap.alloc_struct(0, [I32(1)])
@@ -57,7 +57,7 @@ test "gc: unreachable objects are collected" {
 
 ///|
 test "gc: rooted objects survive" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Allocate 3 structs
   let obj1 = heap.alloc_struct(0, [I32(1)])
@@ -82,7 +82,7 @@ test "gc: rooted objects survive" {
 
 ///|
 test "gc: reference chain keeps objects alive" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create chain: obj1 -> obj2 -> obj3
   // obj3 has no references
@@ -114,7 +114,7 @@ test "gc: reference chain keeps objects alive" {
 
 ///|
 test "gc: circular references without root are collected" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create two objects that will reference each other
   // First allocate with placeholder values
@@ -145,7 +145,7 @@ test "gc: circular references without root are collected" {
 
 ///|
 test "gc: array elements are traced" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create leaf objects
   let leaf1 = heap.alloc_struct(0, [I32(1)])
@@ -178,7 +178,7 @@ test "gc: array elements are traced" {
 
 ///|
 test "gc: multiple collection cycles" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // First cycle: create and collect
   let obj1 = heap.alloc_struct(0, [I32(1)])
@@ -207,7 +207,7 @@ test "gc: multiple collection cycles" {
 
 ///|
 test "gc: deep reference chain" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create a chain of 10 objects
   let mut prev = heap.alloc_struct(0, [I32(0)]) // leaf
@@ -235,7 +235,7 @@ test "gc: deep reference chain" {
 
 ///|
 test "gc: i31 values are not traced as references" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create struct with i31 value that looks like a valid gc_ref
   // i31 encoding: (value << 1) | 1
@@ -259,7 +259,7 @@ test "gc: i31 values are not traced as references" {
 
 ///|
 test "gc: heap size after allocation and collection" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let initial_size = heap.get_size()
   inspect(initial_size, content="0")
 
@@ -286,7 +286,7 @@ test "gc: heap size after allocation and collection" {
 
 ///|
 test "gc: field access after collection" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
 
   // Create objects with distinct values
   let leaf = heap.alloc_struct(0, [I32(42)])
@@ -313,7 +313,7 @@ test "gc: field access after collection" {
 
 ///|
 test "gc: heap verify succeeds on valid graph" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let leaf = heap.alloc_struct(0, [I32(7)])
   let root = heap.alloc_struct(0, [StructRef(leaf)])
   heap.collect([StructRef(root)]) |> ignore
@@ -322,7 +322,7 @@ test "gc: heap verify succeeds on valid graph" {
 
 ///|
 test "gc: heap verify allows non-reference immediates" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let obj = heap.alloc_struct(0, [I32(1)])
   // Large even i64 payload is a valid immediate value, not necessarily a GC ref.
   heap.struct_set(obj, 0, I64(2000000L))
@@ -331,7 +331,7 @@ test "gc: heap verify allows non-reference immediates" {
 
 ///|
 test "gc: barrier write counter tracks reference stores" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let object0 = heap.alloc_struct(0, [I32(10)])
   let object1 = heap.alloc_struct(0, [I32(20)])
   let array0 = heap.alloc_array(0, 2, I32(0))
@@ -360,7 +360,7 @@ test "gc: fault injection fails configured allocation attempt" {
 ///|
 test "gc: c_heap allocation fault is surfaced as OutOfMemory" {
   gc_debug_set_fail_alloc(1)
-  let heap = CHeap::CHeap(capacity=1024)
+  let heap = CHeap(capacity=1024)
   let failed = try heap.alloc_struct(0, [I32(123)]) catch {
     OutOfMemory => true
     _ => false
@@ -374,7 +374,7 @@ test "gc: c_heap allocation fault is surfaced as OutOfMemory" {
 
 ///|
 test "gc_setup: fail fast on inconsistent function table context" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   guard NativeJITContext::try_alloc(1) is Some(jit_ctx) else {
     fail("expected JIT context allocation")
   }
@@ -415,7 +415,7 @@ test "gc_setup: fail fast on inconsistent function table context" {
 
 ///|
 test "gc: collect_for_alloc keeps scratch roots alive" {
-  let heap = CHeap::CHeap(capacity=1024)
+  let heap = CHeap(capacity=1024)
   guard NativeJITContext::try_alloc(0) is Some(jit_ctx) else {
     fail("expected JIT context allocation")
   }
@@ -468,7 +468,7 @@ fn test_gc_pop_root_scope(context : NativeJITContext) -> Unit {
 
 ///|
 test "gc: copied caller-root scopes nest and pop" {
-  let heap = CHeap::CHeap(capacity=1024)
+  let heap = CHeap(capacity=1024)
   guard NativeJITContext::try_alloc(0) is Some(jit_ctx) else {
     fail("expected JIT context allocation")
   }
@@ -505,7 +505,7 @@ test "gc: copied caller-root scopes nest and pop" {
 
 ///|
 test "gc rollback: rooted transaction object is not reclaimed or reused" {
-  let heap = CHeap::CHeap(capacity=1024)
+  let heap = CHeap(capacity=1024)
   let escaped_root = Ref(-1)
   let rollback = heap.make_allocation_rollback(fn() {
     [StructRef(escaped_root.val)]
@@ -539,7 +539,7 @@ test "gc: repeated setup clears an omitted canonical mapping" {
   guard NativeJITContext::try_alloc(2) is Some(context) else {
     fail("context allocation failed")
   }
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let types = [@types.SubType::func([], []), @types.SubType::func([], [])]
   let canonical = [7, 7]
   context.setup_gc(heap, types, canonical, [0, 1])
@@ -579,7 +579,7 @@ extern "c" fn identity_bytes(heap : GCHeapHandle) -> Int64 = "wasmoon_test_gc_id
 
 ///|
 test "gc: dead identity pages release storage without recycling stale references" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   let first = heap.alloc_struct(0, [I32(42)])
   for _ in 0..<2048 {
     heap.alloc_struct(0, [I32(1)]) |> ignore
@@ -604,7 +604,7 @@ extern "c" fn mark_heap_object_for_collection_test(
 
 ///|
 test "gc: explicit native marks remain precise collection seeds" {
-  let heap = CHeap::CHeap()
+  let heap = CHeap()
   defer heap.free()
   defer heap.clear_root_visitor()
   let child = heap.alloc_struct(0, [I32(42)])

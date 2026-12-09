@@ -36,7 +36,7 @@ test "precise root plans retain six detached children at a collecting call" {
       reclaimed.val = store.collect_garbage()
       []
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "collect", collect)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,

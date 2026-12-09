@@ -491,7 +491,7 @@ fn read_stdin_all_bytes() -> Bytes {
 fn read_stdin_all_text() -> String {
   let bytes = read_stdin_all_bytes()
   // WIT inputs are assumed ASCII/UTF-8; this matches existing parser usage.
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   for i in 0..<bytes.length() {
     sb.write_char(bytes[i].to_int().unsafe_to_char())
   }
@@ -753,7 +753,7 @@ fn pkg_stem(pkg : @wit.Package) -> String {
 
 ///|
 fn slice_ascii(s : String, start : Int32, end : Int32) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   let mut i = start
   while i < end && i < s.length() {
     sb.write_char(s.code_unit_at(i).to_int().unsafe_to_char())

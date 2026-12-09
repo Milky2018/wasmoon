@@ -1,6 +1,6 @@
 ///|
 test "acyclic rewrite complements a comparison tested against zero" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("compare_boolean_zero")
+  let builder = @milkir.FunctionBuilder("compare_boolean_zero")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -26,7 +26,7 @@ test "acyclic rewrite complements a comparison tested against zero" {
 
 ///|
 test "acyclic rewrite removes a one-bit mask from a comparison" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("mask_boolean")
+  let builder = @milkir.FunctionBuilder("mask_boolean")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -52,9 +52,7 @@ test "acyclic rewrite removes a one-bit mask from a comparison" {
 
 ///|
 test "acyclic rewrite narrows a signed comparison through sign extension" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "compare_sign_extend_zero",
-  )
+  let builder = @milkir.FunctionBuilder("compare_sign_extend_zero")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let extended = builder.sextend(I64, value)
@@ -80,9 +78,7 @@ test "acyclic rewrite narrows a signed comparison through sign extension" {
 
 ///|
 test "acyclic rewrite proves the sign of a zero-extended value" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "compare_zero_extend_sign",
-  )
+  let builder = @milkir.FunctionBuilder("compare_zero_extend_sign")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let extended = builder.uextend(I64, value)
@@ -107,9 +103,7 @@ test "acyclic rewrite proves the sign of a zero-extended value" {
 
 ///|
 test "acyclic rewrite looks through an extended boolean comparison" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "compare_extended_boolean",
-  )
+  let builder = @milkir.FunctionBuilder("compare_extended_boolean")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -136,9 +130,7 @@ test "acyclic rewrite looks through an extended boolean comparison" {
 
 ///|
 test "acyclic rewrite cancels a common modular addend for equality" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "compare_common_addend",
-  )
+  let builder = @milkir.FunctionBuilder("compare_common_addend")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   let common = builder.add_param(I32)
@@ -165,9 +157,7 @@ test "acyclic rewrite cancels a common modular addend for equality" {
 
 ///|
 test "acyclic rewrite keeps a shared extension instead of duplicating work" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "shared_sign_extension",
-  )
+  let builder = @milkir.FunctionBuilder("shared_sign_extension")
   let value = builder.add_param(I32)
   builder.add_result(I64)
   builder.add_result(I32)
@@ -195,7 +185,7 @@ test "acyclic rewrite keeps a shared extension instead of duplicating work" {
 
 ///|
 test "acyclic rewrite canonicalizes a left constant before narrowing" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("compare_left_zero")
+  let builder = @milkir.FunctionBuilder("compare_left_zero")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let zero = builder.iconst_i64(0L)
@@ -221,9 +211,7 @@ test "acyclic rewrite canonicalizes a left constant before narrowing" {
 
 ///|
 test "acyclic rewrite canonicalizes unsigned comparison with zero" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "compare_unsigned_zero",
-  )
+  let builder = @milkir.FunctionBuilder("compare_unsigned_zero")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let zero = builder.iconst_i32(0)

@@ -383,7 +383,7 @@ test "PackedType equality" {
 
 ///|
 test "Module::func_type_at returns correct FuncType" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   mod_.types.push(SubType::func([I32, I32], [I32]))
   mod_.types.push(SubType::func([], [F64]))
   let ft0 = mod_.func_type_at(0).unwrap()
@@ -396,7 +396,7 @@ test "Module::func_type_at returns correct FuncType" {
 
 ///|
 test "Module::struct_type_at returns correct StructType" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   let struct_type : StructType = {
     fields: [
       { storage_type: Val(I32), mutable: false, },
@@ -412,7 +412,7 @@ test "Module::struct_type_at returns correct StructType" {
 
 ///|
 test "Module::array_type_at returns correct ArrayType" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   let array_type : ArrayType = {
     element: { storage_type: Packed(I8), mutable: true, },
   }
@@ -424,7 +424,7 @@ test "Module::array_type_at returns correct ArrayType" {
 
 ///|
 test "Module::is_func_type correctly identifies function types" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   let struct_type : StructType = { fields: [], }
   let array_type : ArrayType = {
     element: { storage_type: Val(I32), mutable: true, },
@@ -439,7 +439,7 @@ test "Module::is_func_type correctly identifies function types" {
 
 ///|
 test "Module::is_struct_type correctly identifies struct types" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   let struct_type : StructType = { fields: [], }
   let array_type : ArrayType = {
     element: { storage_type: Val(I32), mutable: true, },
@@ -454,7 +454,7 @@ test "Module::is_struct_type correctly identifies struct types" {
 
 ///|
 test "Module::is_array_type correctly identifies array types" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   let struct_type : StructType = { fields: [], }
   let array_type : ArrayType = {
     element: { storage_type: Val(I32), mutable: true, },
@@ -469,7 +469,7 @@ test "Module::is_array_type correctly identifies array types" {
 
 ///|
 test "Module with mixed type definitions" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   // Add various types
   mod_.types.push(SubType::func([], [])) // 0: void -> void
   mod_.types.push(SubType::func([I32, I32], [I32])) // 1: add signature
@@ -506,7 +506,7 @@ test "Module with mixed type definitions" {
 /// all. Neither is an error of this package's making, so neither belongs in
 /// a crash (ISS-396).
 test "type lookups answer None rather than aborting" {
-  let mod_ = Module::Module()
+  let mod_ = Module()
   mod_.types.push(SubType::func([], []))
   mod_.types.push(
     SubType::simple(

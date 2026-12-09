@@ -130,7 +130,7 @@ test "array regions end at host reentry and relocating collection" {
       },
       func_type={ params: [RefArray(0)], results: [], },
     )
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "collect", host)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,

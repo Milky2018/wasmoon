@@ -3,7 +3,7 @@ fn parked_host_call(
   ready : Ref[Bool],
   close_in_host~ : Bool = false,
 ) -> (@runtime.Store, @executor.ExecutionContinuation) raise {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   errdefer store.close()
   let host = store.alloc_host_func_with_caller(
     fn(_, _) raise @runtime.RuntimeError {
@@ -18,7 +18,7 @@ fn parked_host_call(
     func_type={ params: [], results: [I32], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "leaf", host)
   let module_ = @wat.parse(
     (
@@ -110,7 +110,7 @@ test "Store cancellation releases an atomic waiter before retained continuation 
     ),
   )
   let (store, instance) = @executor.instantiate_module(module_)
-  let observer = @runtime.Store::Store()
+  let observer = @runtime.Store()
   defer observer.close()
   let memory = observer.get_mem(observer.alloc_shared_mem(store.get_mem(0)))
   let outcome = @executor.call_func_by_index_resumable(
@@ -131,7 +131,7 @@ test "Store cancellation releases an atomic waiter before retained continuation 
 
 ///|
 test "Store suspended cleanup detaches registrations before reentrant callbacks" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let calls = Ref(0)
   store.register_suspended_execution(fn() {
     calls.val += 1
@@ -153,7 +153,7 @@ test "Store suspended cleanup detaches registrations before reentrant callbacks"
 
 ///|
 async test "Store close cancels a pending asynchronous interpreter host call" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let linker = @runtime.Linker::with_store(store)
   defer linker.close()
   let started = @async.Semaphore(1, initial_value=0)

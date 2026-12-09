@@ -371,7 +371,7 @@ fn build_production_bundle_plan_from_range_edges(
   verify~ : Bool = true,
 ) -> ProductionBundlePlan raise VerifyError {
   let facts = build_bundle_range_facts(ranges)
-  let union_find = @unionfind.UnionFind::UnionFind(facts.length())
+  let union_find = @unionfind.UnionFind(facts.length())
   let fixed_reg_cache : Array[PhysicalReg?] = []
   let fixed_conflict_cache : Array[Bool] = []
   let fixed_def_cache : Array[Bool] = []

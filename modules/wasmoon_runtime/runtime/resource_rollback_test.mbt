@@ -1,7 +1,7 @@
 ///|
 test "exception rollback releases quota and preserves healthy admission" {
   let budget = @runtime.ResourceBudget::new(gc_bytes=16L, gc_objects=1L)
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
   let tag = store.alloc_tag({ params: [], results: [], })
   for _ in 0..<3 {
@@ -33,7 +33,7 @@ test "exception rollback releases quota and preserves healthy admission" {
 ///|
 test "failed continuation preparation releases work and cancels once" {
   let budget = @runtime.ResourceBudget::new(pending_work=1L)
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
   let index = store.alloc_struct(0, [])
   let cancelled = Ref(0)

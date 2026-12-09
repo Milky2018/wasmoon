@@ -19,7 +19,16 @@ fn run_script_fixture(
 test "component conformance rejects a failing assertion" {
   inspect(
     run_script_fixture(
-      "component_test_fail", "{\"commands\":[{\"type\":\"component\",\"path\":\"testsuite/fixtures/minimal.component.wasm\",\"instantiate\":true},{\"type\":\"assert_return\",\"field\":\"missing\",\"args\":[],\"expected\":[]}]}",
+      "component_test_fail",
+      (
+        #|{
+        #|  "commands": [
+        #|    {"type": "component",
+        #|     "path": "testsuite/fixtures/minimal.component.wasm", "instantiate": true},
+        #|    {"type": "assert_return", "field": "missing", "args": [], "expected": []}
+        #|  ]
+        #|}
+      ),
     ),
     content="1",
   )
@@ -29,7 +38,16 @@ test "component conformance rejects a failing assertion" {
 test "component conformance rejects an unsupported command" {
   inspect(
     run_script_fixture(
-      "component_test_unsupported", "{\"commands\":[{\"type\":\"component\",\"path\":\"testsuite/fixtures/minimal.component.wasm\",\"instantiate\":true},{\"type\":\"assert_magic_typo\",\"field\":\"missing\",\"args\":[],\"expected\":[]}]}",
+      "component_test_unsupported",
+      (
+        #|{
+        #|  "commands": [
+        #|    {"type": "component",
+        #|     "path": "testsuite/fixtures/minimal.component.wasm", "instantiate": true},
+        #|    {"type": "assert_magic_typo", "field": "missing", "args": [], "expected": []}
+        #|  ]
+        #|}
+      ),
     ),
     content="1",
   )
@@ -47,7 +65,17 @@ test "component conformance rejects malformed script JSON" {
 test "component conformance supports definitions and named instances" {
   inspect(
     run_script_fixture(
-      "component_test_instance", "{\"commands\":[{\"type\":\"component_definition\",\"name\":\"$c\",\"path\":\"testsuite/fixtures/minimal.component.wasm\"},{\"type\":\"component_instance\",\"name\":\"$i\",\"component\":\"$c\"}]}",
+      "component_test_instance",
+      (
+        #|{
+        #|  "commands": [
+        #|    {"type": "component_definition", "name": "$c",
+        #|     "path": "testsuite/fixtures/minimal.component.wasm"},
+        #|    {"type": "component_instance", "name": "$i",
+        #|     "component": "$c"}
+        #|  ]
+        #|}
+      ),
     ),
     content="0",
   )

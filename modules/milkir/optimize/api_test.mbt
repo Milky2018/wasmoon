@@ -2,7 +2,7 @@
 fn build_constant_expression(
   name : String,
 ) -> @milkir.Function raise @milkir.VerifyError {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   builder.add_result(I32)
   let left = builder.iconst_i32(20)
   let right = builder.iconst_i32(22)
@@ -54,7 +54,7 @@ test "public integer optimization levels select complete pipelines" {
 
 ///|
 test "public O0 cleanup is mandatory for large functions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("large_dead_function")
+  let builder = @milkir.FunctionBuilder("large_dead_function")
   for i in 0..<300 {
     builder.iconst_i32(i) |> ignore
   }
@@ -78,7 +78,7 @@ test "public O0 cleanup is mandatory for large functions" {
 
 ///|
 test "public O1 folds a constant expression" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("fold")
+  let builder = @milkir.FunctionBuilder("fold")
   builder.add_result(I32)
   let left = builder.iconst_i32(20)
   let right = builder.iconst_i32(22)
@@ -104,7 +104,7 @@ test "public O1 folds a constant expression" {
 fn build_repeated_expression(
   name : String,
 ) -> @milkir.Function raise @milkir.VerifyError {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -152,7 +152,7 @@ test "public O1 and O2 select distinct optimization pipelines" {
 
 ///|
 test "public O2 eliminates a duplicate expression" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("common_subexpression")
+  let builder = @milkir.FunctionBuilder("common_subexpression")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -182,7 +182,7 @@ fn build_optimization_boundary_function(
   name : String,
   instruction_count : Int32,
 ) -> @milkir.Function raise @milkir.VerifyError {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let effect = builder.get_function().declare_external_symbol("effect")
@@ -211,7 +211,7 @@ test "public O2 optimization quality is continuous across 300 instructions" {
 
 ///|
 test "public O2 rewrites the complete reachable function" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("rewrite_fairness")
+  let builder = @milkir.FunctionBuilder("rewrite_fairness")
   let value = builder.add_param(I32)
   let results : Array[@milkir.Value] = []
   builder.add_result(I32)
@@ -237,7 +237,7 @@ test "public O2 rewrites the complete reachable function" {
 
 ///|
 test "public O2 preserves local rewrites across a region boundary" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("regional_context")
+  let builder = @milkir.FunctionBuilder("regional_context")
   let value = builder.add_param(I32)
   let results : Array[@milkir.Value] = []
   // 126 one-node definitions plus the constant and first shift put that shift
@@ -261,7 +261,7 @@ test "public O2 preserves local rewrites across a region boundary" {
 
 ///|
 test "public O3 derives power-of-two strength-reduction constants" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("strength_reduce")
+  let builder = @milkir.FunctionBuilder("strength_reduce")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I32)
@@ -294,7 +294,7 @@ test "public O3 derives power-of-two strength-reduction constants" {
 
 ///|
 test "public optimizer preserves observable and trapping operations" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("effects")
+  let builder = @milkir.FunctionBuilder("effects")
   let address = builder.add_param(Ptr)
   let value = builder.add_param(I32)
   let offset = builder.add_param(I64)

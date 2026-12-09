@@ -11,8 +11,8 @@ fn closed_store_result(
 
 ///|
 test "Store close is terminal for resource creation" {
-  let store = @runtime.Store::Store()
-  let memory = @runtime.Memory::Memory(1, None)
+  let store = @runtime.Store()
+  let memory : @runtime.Memory = Memory(1, None)
   let validated = @validator.ValidatedModule::new(
     @types.Module::simple([], [], [], "f"),
   )
@@ -61,7 +61,7 @@ test "Store close is terminal for resource creation" {
 
 ///|
 test "Store close is terminal for retained state mutation" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   store.close()
   let results = [
     closed_store_result(() => store.set_module_types([])),
@@ -92,8 +92,8 @@ test "Store close is terminal for retained state mutation" {
 
 ///|
 test "Linker close is terminal for registrations" {
-  let linker = @runtime.Linker::Linker()
-  let memory = @runtime.Memory::Memory(1, None)
+  let linker = @runtime.Linker()
+  let memory : @runtime.Memory = Memory(1, None)
   linker.close()
   let results = [
     closed_store_result(() => linker.register("module", ModuleInstance())),
@@ -134,7 +134,7 @@ test "Linker close is terminal for registrations" {
 
 ///|
 test "closing an aliased Store closes the Linker mutation boundary" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   linker.get_store().close()
   inspect(
     closed_store_result(() => linker.register("module", ModuleInstance())),
@@ -145,7 +145,7 @@ test "closing an aliased Store closes the Linker mutation boundary" {
 ///|
 #cfg(target="native")
 test "Store close seals previously borrowed native execution state" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let state = store.native_execution
   let releases = [0]
   store.close()
@@ -165,10 +165,10 @@ test "Store close seals previously borrowed native execution state" {
 
 ///|
 test "closed Store cannot recreate native callable registry" {
-  let unused = @runtime.Store::Store()
+  let unused = @runtime.Store()
   unused.close()
   assert_true(unused.native_callable_registry() is None)
-  let used = @runtime.Store::Store()
+  let used = @runtime.Store()
   assert_true(used.native_callable_registry() is Some(_))
   used.close()
   assert_true(used.native_callable_registry() is None)
@@ -177,7 +177,7 @@ test "closed Store cannot recreate native callable registry" {
 ///|
 #cfg(target="native")
 test "closed Store cannot enable native heap" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   store.close()
   inspect(
     closed_store_result(() => store.enable_c_heap()),

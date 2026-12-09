@@ -177,7 +177,7 @@ fn bundle_test_range(
   end : Int32,
   fixed_uses : Array[(UseKind, PhysicalReg)],
 ) -> LiveRange {
-  let range = LiveRange::LiveRange(id, { id, class, })
+  let range = LiveRange(id, { id, class, })
   range.add_range(ProgramRange(ProgramPoint(0, start), ProgramPoint(0, end)))
   for (kind, reg) in fixed_uses {
     range.add_use(UsePosition(ProgramPoint(0, start), kind, FixedReg(reg)))
@@ -189,8 +189,8 @@ fn bundle_test_range(
 test "segment metadata follows custom block order in one use pass" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
-  let ranges = LiveRangeSet::LiveRangeSet([1, 0])
-  let range = LiveRange::LiveRange(0, { id: 0, class: Int, })
+  let ranges = LiveRangeSet([1, 0])
+  let range = LiveRange(0, { id: 0, class: Int, })
   range.add_range(ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 1)))
   range.add_range(ProgramRange(ProgramPoint(1, 10), ProgramPoint(1, 11)))
   range.add_use(
@@ -223,7 +223,7 @@ test "segment metadata follows custom block order in one use pass" {
 
 ///|
 test "production bundle plan follows transitive SSA edge affinities" {
-  let ranges = LiveRangeSet::LiveRangeSet([0, 1, 2])
+  let ranges = LiveRangeSet([0, 1, 2])
   let first = bundle_test_range(0, Int, 0, 2, [])
   first.add_range(ProgramRange(ProgramPoint(0, 12), ProgramPoint(0, 14)))
   ranges.add_range(first)
@@ -254,7 +254,7 @@ test "production bundle plan follows transitive SSA edge affinities" {
 
 ///|
 test "spill-home groups follow spillset lineage after layout sorting" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(bundle_test_range(2, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
   ranges.add_range(bundle_test_range(1, Int, 8, 10, []))
@@ -273,6 +273,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
     hint: -1,
     spill_bundle: None,
     splits: 0,
+    split_limit: 2,
   })
   debug_inspect(
     build_spill_home_groups(
@@ -300,7 +301,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
 test "production bundle plan rejects incompatible range contracts" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
   ranges.add_range(bundle_test_range(1, Int, 1, 3, []))
   ranges.add_range(bundle_test_range(2, Float, 4, 6, []))
@@ -342,13 +343,13 @@ test "production bundle plan rejects incompatible range contracts" {
 
 ///|
 test "segment spill costs do not wrap for deeply nested hot uses" {
-  let range = LiveRange::LiveRange(0, { id: 0, class: Int, })
+  let range = LiveRange(0, { id: 0, class: Int, })
   let fragment = ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2))
   range.add_range(fragment)
   for point in 0..<3 {
     range.add_use(UsePosition(ProgramPoint(0, point), LiveUse, AnyReg))
   }
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(range)
   let metadata = segment_metadata(range, fragment, [10], ranges, [])
   assert_eq(metadata.weight, 1048577000)
@@ -356,7 +357,7 @@ test "segment spill costs do not wrap for deeply nested hot uses" {
 
 ///|
 test "an early definition conflicts with a use ending at the same point" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
   ranges.add_range(bundle_test_range(1, Int, 2, 4, []))
   let (segments, _) = build_allocation_segments(ranges)

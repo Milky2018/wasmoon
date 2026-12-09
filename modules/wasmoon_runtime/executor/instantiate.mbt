@@ -59,7 +59,7 @@ fn instantiate_fresh_module(
   setup : CoreInstanceSetup,
 ) -> (@runtime.Store, @runtime.ModuleInstance) raise @runtime.RuntimeError {
   let mod = validated.snapshot()
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   errdefer store.close()
   let admission = store.reserve_instance(module_=mod)
   defer admission.cancel()
@@ -74,7 +74,7 @@ fn instantiate_fresh_module(
     setup,
   )
   if setup is Initialize && mod.start is Some(start) {
-    let ctx = ExecContext::ExecContext(store, instance)
+    let ctx = ExecContext(store, instance)
     (ctx.call_func(start, []) catch {
       BranchWith(_, _) | Return => raise Unreachable
       error => raise normalize_runtime_error(error)
@@ -580,7 +580,7 @@ pub fn validate_imports_with_diagnostics(
   defer (if work is Some(lease) { lease.release() })
   let validated = validate_execution_module(mod)
   let mod = validated.snapshot()
-  let result = ImportDiagnosticsResult::ImportDiagnosticsResult()
+  let result = ImportDiagnosticsResult()
   for import_index, imp in mod.imports {
     let expected_kind = import_desc_kind(imp.desc)
     let resolved = imports.resolve(imp.mod_name, imp.name)
@@ -809,10 +809,7 @@ fn allocate_core_instance(
       store=Some(store),
       types=mod.types,
     )
-    let global = @runtime.GlobalInstance::GlobalInstance(
-      global.type_,
-      init_value,
-    )
+    let global = @runtime.GlobalInstance(global.type_, init_value)
     addresses.globals.push(store.alloc_global(global))
     globals.push(global)
   }
@@ -1086,7 +1083,7 @@ pub fn call_exported_func_with_options(
     Some(exp) =>
       match exp.desc {
         Func(func_idx) => {
-          let ctx = ExecContext::ExecContext(
+          let ctx = ExecContext(
             store,
             instance,
             cancel=if options.timeout_ms is Some(_) || options.cancel is Some(_) {
@@ -1179,7 +1176,7 @@ pub fn call_exported_func(
     Some(exp) =>
       match exp.desc {
         Func(func_idx) => {
-          let ctx = ExecContext::ExecContext(store, instance)
+          let ctx = ExecContext(store, instance)
           // Catch any leaked ControlSignal and convert to RuntimeError
           ctx.call_func(func_idx, args) catch {
             BranchWith(_, _) | Return => raise Unreachable
@@ -1200,7 +1197,7 @@ pub fn call_func_by_index(
   func_idx : Int32,
   args : Array[@types.Value],
 ) -> Array[@types.Value] raise @runtime.RuntimeError {
-  let ctx = ExecContext::ExecContext(store, instance)
+  let ctx = ExecContext(store, instance)
   // Catch any leaked ControlSignal and convert to RuntimeError
   ctx.call_func(func_idx, args) catch {
     BranchWith(_, _) | Return => raise Unreachable
@@ -1225,7 +1222,7 @@ pub fn call_func_by_index_with_exception(
   func_idx : Int32,
   args : Array[@types.Value],
 ) -> InvokeWithExceptionResult raise @runtime.RuntimeError {
-  let ctx = ExecContext::ExecContext(store, instance)
+  let ctx = ExecContext(store, instance)
   let results = ctx.call_func(func_idx, args) catch {
     ThrowException(tag_addr, values) => return Thrown(tag_addr, values)
     InvocationSignal::HostInvocation(error) =>

@@ -1,7 +1,12 @@
 ///|
 test "low-level indirect setter honors borrowed Store representation" {
   let module_ = @wat.parse(
-    "(module (func $f (export \"f\")) (table 1 funcref (ref.func $f)))",
+    (
+      #|(module
+      #|  (func $f (export "f"))
+      #|  (table 1 funcref (ref.func $f))
+      #|)
+    ),
   )
   @validator.validate_module(module_)
   let (store, instance) = @executor.instantiate_module(module_)

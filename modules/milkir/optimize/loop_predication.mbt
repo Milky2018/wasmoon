@@ -172,7 +172,7 @@ fn predication_aliases(
 /// Version a unit-step i32 loop when its entry values prove repeated
 /// signed and unsigned bounds checks. The original loop remains the complete fallback.
 pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if function.blocks.length() > 256 || function.next_block_id > 512 {
     return result
   }

@@ -18,7 +18,7 @@ fn UsePosition::with_preference(
 
 ///|
 test "live range lookup uses a direct per-class dense index" {
-  let ranges = LiveRangeSet::LiveRangeSet([])
+  let ranges = LiveRangeSet([])
   let int_reg : VirtualReg = { id: 4096, class: Int, }
   let float_reg : VirtualReg = { id: 4096, class: Float, }
   ranges.add_range(LiveRange(0, int_reg))
@@ -374,9 +374,9 @@ test "liveness coalesces contiguous cross-block fragments" {
     block_visits: Ref(0),
   }
   let range = build_function_live_ranges(function).get_by_vreg(value).unwrap()
-  inspect(range.range_count(), content="1")
+  inspect(range.ranges.length(), content="1")
   debug_inspect(
-    range.range_at(0),
+    range.ranges.get(0),
     content=(
       #|Some({ start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } })
     ),
@@ -641,7 +641,7 @@ test "plan verifier queries each block successor list once" {
 test "production fragments cache local allocation metadata" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
-  let range = LiveRange::LiveRange(0, { id: 0, class: Int, })
+  let range = LiveRange(0, { id: 0, class: Int, })
   range.add_range(ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)))
   range.add_range(ProgramRange(ProgramPoint(2, 0), ProgramPoint(2, 2)))
   range.add_use(
@@ -652,7 +652,7 @@ test "production fragments cache local allocation metadata" {
       Some(r0),
     ),
   )
-  let ranges = LiveRangeSet::LiveRangeSet([0, 1, 2])
+  let ranges = LiveRangeSet([0, 1, 2])
   ranges.add_range(range)
   let (segments, _) = build_allocation_segments(ranges, allocatable=[r0, r1])
   debug_inspect(
@@ -969,13 +969,12 @@ test "natural program points preserve signed ordering and inclusive bounds" {
   for i in 0..<points.length() {
     for j in 0..<points.length() {
       let expected = if i < j { -1 } else if i > j { 1 } else { 0 }
-      assert_eq(points[i].compare_natural(points[j]), expected)
       assert_eq(points[i].compare_with_order(points[j], []), expected)
     }
   }
   let range = ProgramRange(points[1], points[4])
   for i in 0..<points.length() {
-    assert_eq(range.contains_natural(points[i]), i >= 1 && i <= 4)
+    assert_eq(range.contains(points[i], []), i >= 1 && i <= 4)
   }
   // A caller-supplied block permutation must still override numeric order.
   inspect(
@@ -1106,4 +1105,24 @@ test "ordered segment identities retain a shallow allocation index" {
     assert_eq(index.roots[0], -1)
     assert_eq(index.seek(0, ProgramPoint(0, -1)), -1)
   }
+}
+
+///|
+test "allocator order follows CFG and only weights natural loop members" {
+  // The outer header 4 has two latches. Block 2 is an exit, and 3 loops
+  // back to itself inside the outer loop. Block 6 is unreachable.
+  let function : VerifierCfgView = {
+    value_count: 0,
+    blocks: [[], [], [], [], [], [], []],
+    operands: [],
+    successors: [[4], [4], [], [3, 5], [1, 2, 3], [4], [6]],
+    entry_values: [],
+    parameters: [[], [], [], [], [], [], []],
+    edge_arguments: [[[]], [[]], [], [[], []], [[], [], []], [[]], [[]]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let ranges = build_function_live_ranges(function)
+  assert_true(ranges.block_order[4] < ranges.block_order[1])
+  debug_inspect(ranges.loop_depths, content="[0, 1, 0, 2, 1, 1, 0]")
 }

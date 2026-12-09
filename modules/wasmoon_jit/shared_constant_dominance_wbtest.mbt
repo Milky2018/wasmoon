@@ -1,7 +1,7 @@
 ///|
 test "both target selectors verify shared sibling constants without an environment gate" {
   for bits in [42, 65537, 2147483647] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_siblings")
+    let builder = @milkir.FunctionBuilder("shared_siblings")
     builder.add_param(Ptr) |> ignore
     let input = builder.add_param(I32)
     let choose = builder.add_param(I32)

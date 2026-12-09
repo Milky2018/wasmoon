@@ -4,20 +4,24 @@ fn live_home_value_at(
   segments : Array[AllocationSegment],
   register_index : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> VirtualReg? {
   let home_segments = register_home_segments[register_index]
   let mut lo = 0
   let mut hi = home_segments.length()
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if segments[home_segments[mid]].range.end.compare_natural(point) < 0 {
+    if segments[home_segments[mid]].range.end.compare_with_order(
+        point, block_order,
+      ) <
+      0 {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
   if lo < home_segments.length() &&
-    segments[home_segments[lo]].range.contains_natural(point) {
+    segments[home_segments[lo]].range.contains(point, block_order) {
     return Some(segments[home_segments[lo]].value)
   }
   None
@@ -30,12 +34,15 @@ fn live_register_value_at(
   segments : Array[AllocationSegment],
   register_index : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> VirtualReg? {
   let resident = resident_by_register[register_index]
-  if resident >= 0 && segments[resident].range.contains_natural(point) {
+  if resident >= 0 && segments[resident].range.contains(point, block_order) {
     return Some(segments[resident].value)
   }
-  live_home_value_at(register_home_segments, segments, register_index, point)
+  live_home_value_at(
+    register_home_segments, segments, register_index, point, block_order,
+  )
 }
 
 ///|
@@ -49,6 +56,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   borrow_slots : Array[Int32?],
   instruction : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
   class : RegClass,
   used : Array[PhysicalReg],
 ) -> PhysicalReg? {
@@ -61,6 +69,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     match
       live_register_value_at(
         register_home_segments, resident_by_register, segments, register_index, point,
+        block_order,
       ) {
       None => return Some(reg)
       Some(value) =>
@@ -166,6 +175,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
   operands : ArrayView[Operand],
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
+  block_order : Array[Int32],
   assigned : Array[Location?],
   resident_operand_segments : Array[Int32?],
 ) -> Bool {
@@ -201,6 +211,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
       segments_by_value,
       operand.vreg,
       operand_program_point(block, instruction_index, operand.timing),
+      block_order,
     )
     if segment is Some(id) {
       guard segments[id].location is Some(SegmentReg(allocated)) &&
@@ -221,6 +232,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   environment : MachineEnv,
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
+  block_order~ : Array[Int32] = [],
+  loop_depths~ : Array[Int32] = [],
   session~ : AllocationSession = AllocationSession(),
 ) -> Unit raise VerifyError {
   if try_assign_home_operands(plan, function, segments) {
@@ -261,11 +274,14 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     home_segments.sort_by(fn(left, right) {
       let left_range = segments[left].range
       let right_range = segments[right].range
-      let end_order = left_range.end.compare_natural(right_range.end)
+      let end_order = left_range.end.compare_with_order(
+        right_range.end,
+        block_order,
+      )
       if end_order != 0 {
         end_order
       } else {
-        left_range.start.compare_natural(right_range.start)
+        left_range.start.compare_with_order(right_range.start, block_order)
       }
     })
   }
@@ -315,6 +331,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         operands,
         segments,
         segments_by_value,
+        block_order,
         assigned,
         resident_operand_segments,
       )
@@ -394,6 +411,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             segments_by_value,
             operand.vreg,
             operand_program_point(block, instruction_index, operand.timing),
+            block_order,
           )
           operand_segments.push(segment)
           let natural = match segment {
@@ -527,6 +545,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                           borrow_slots,
                           instruction,
                           point,
+                          block_order,
                           operand.vreg.class,
                           used_temps,
                         )
@@ -658,7 +677,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       }
     }
   }
-  remove_resident_reloads(
-    plan, function, environment, register_indexes, successors, has_predecessor,
+  place_split_transfers(
+    plan, function, environment, register_indexes, successors, has_predecessor, loop_depths,
   )
 }

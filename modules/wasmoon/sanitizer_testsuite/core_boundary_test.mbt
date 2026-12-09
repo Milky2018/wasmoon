@@ -33,7 +33,7 @@ test "Core boundary: instantiation owns its function code" {
 
 ///|
 test "Core boundary: malformed models are rejected before Store mutation" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let original = @wat.parse("(module (func (export \"f\")))")
   let invalid_type = original.snapshot()
@@ -66,9 +66,9 @@ test "Core boundary: malformed models are rejected before Store mutation" {
 
 ///|
 test "Core boundary: Imports retain their Store identity" {
-  let a = @runtime.Store::Store()
+  let a = @runtime.Store()
   defer a.close()
-  let b = @runtime.Store::Store()
+  let b = @runtime.Store()
   defer b.close()
   let module_ = @wat.parse("(module)")
   let rejected = try {
@@ -114,7 +114,7 @@ test "Core boundary: invalid function indices and argument shapes are typed erro
 
 ///|
 test "Core boundary: rollback cannot retarget retained instances or function handles" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   let store = linker.get_store()
   let transaction = @runtime.InstantiationTransaction()
@@ -155,7 +155,13 @@ test "Core boundary: rollback cannot retarget retained instances or function han
 ///|
 test "Core boundary: rooted references cannot cross Stores with identical addresses" {
   let module_ = @wat.parse(
-    "(module (func (export \"f\") (param funcref) (result i32) local.get 0 ref.is_null))",
+    (
+      #|(module
+      #|  (func (export "f") (param funcref) (result i32)
+      #|    local.get 0
+      #|    ref.is_null)
+      #|)
+    ),
   )
   let (a, ai) = @executor.instantiate_module(module_)
   defer a.close()
@@ -234,13 +240,17 @@ test "Core boundary: rooted guest results survive collection until released" {
 
 ///|
 test "Core boundary: host return shape cannot corrupt the guest operand stack" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_host_func("host", "bad", fn(_) { [F32(1.0)] }, func_type={
     params: [],
     results: [I32],
   })
-  let source = "(module (import \"host\" \"bad\" (func $bad (result i32))) (func (export \"f\") (result i32) call $bad))"
+  let source =
+    #|(module
+    #|  (import "host" "bad" (func $bad (result i32)))
+    #|  (func (export "f") (result i32) call $bad)
+    #|)
   let instance = @executor.instantiate_with_linker(
     linker,
     "guest",
@@ -259,7 +269,7 @@ test "Core boundary: host return shape cannot corrupt the guest operand stack" {
 
 ///|
 test "Core boundary: exception reads and GC initialization do not expose backing arrays" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let types = [
     @types.SubType::simple(
@@ -279,12 +289,12 @@ test "Core boundary: exception reads and GC initialization do not expose backing
 
 ///|
 test "Core boundary: Memory Table and Global cannot acquire a second Store owner" {
-  let a = @runtime.Store::Store()
+  let a = @runtime.Store()
   defer a.close()
-  let b = @runtime.Store::Store()
+  let b = @runtime.Store()
   defer b.close()
-  let memory = @runtime.Memory::Memory(1, Some(2))
-  let table = @runtime.Table::Table(FuncRef, 1, Some(2))
+  let memory = @runtime.Memory(1, Some(2))
+  let table = @runtime.Table(FuncRef, 1, Some(2))
   let global = @runtime.GlobalInstance(
     { value_type: I32, mutable: true, },
     I32(1),
@@ -334,13 +344,13 @@ test "Core boundary: Memory Table and Global cannot acquire a second Store owner
 
 ///|
 test "Core boundary: rolled back resource handles cannot be rebound" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   let store = linker.get_store()
   let transaction = @runtime.InstantiationTransaction()
   linker.register_rollback(transaction.registrar())
-  let memory = @runtime.Memory::Memory(0, None)
-  let table = @runtime.Table::Table(FuncRef, 1, None)
+  let memory = @runtime.Memory(0, None)
+  let table = @runtime.Table(FuncRef, 1, None)
   let global = @runtime.GlobalInstance(
     { value_type: I32, mutable: true, },
     I32(1),
@@ -368,11 +378,11 @@ test "Core boundary: rolled back resource handles cannot be rebound" {
 
 ///|
 test "Core boundary: explicit shared Memory imports preserve independent close" {
-  let a = @runtime.Store::Store()
+  let a = @runtime.Store()
   defer a.close()
-  let b = @runtime.Store::Store()
+  let b = @runtime.Store()
   defer b.close()
-  let memory = @runtime.Memory::Memory(1, Some(2), is_shared=true)
+  let memory = @runtime.Memory(1, Some(2), is_shared=true)
   a.alloc_mem(memory) |> ignore
   let imported = b.get_mem(b.alloc_shared_mem(memory))
   memory.store_i32_at(0L, 11)
@@ -393,7 +403,14 @@ fn drop_new_rooted_result(
 test "Core boundary: RC releases dropped reference results in a long-lived Store" {
   for native_heap in [false, true] {
     let module_ = @wat.parse(
-      "(module (type $T (struct (field i32))) (func (export \"make\") (result (ref $T)) i32.const 42 struct.new $T))",
+      (
+        #|(module
+        #|  (type $T (struct (field i32)))
+        #|  (func (export "make") (result (ref $T))
+        #|    i32.const 42
+        #|    struct.new $T)
+        #|)
+      ),
     )
     let store = if native_heap {
       @runtime.Store::with_c_heap()
@@ -425,7 +442,7 @@ test "Core boundary: native contexts freeze metadata and reject foreign or stale
   let module_ = @wat.parse(
     "(module (func (export \"f\") (result i32) i32.const 11))",
   )
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   let store = linker.get_store()
   let transaction = @runtime.InstantiationTransaction()
@@ -486,7 +503,7 @@ test "Core boundary: native contexts freeze metadata and reject foreign or stale
 ///|
 async test "Core boundary: async cancellation releases borrowed reference roots" {
   for native_heap in [false, true] {
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
     if native_heap {
@@ -540,9 +557,17 @@ async test "Core boundary: async cancellation releases borrowed reference roots"
 async test "Core boundary: host initialization cannot replace the validated start function" {
   for asynchronous in [false, true] {
     let module_ = @wat.parse(
-      "(module (import \"host\" \"g\" (global i32)) (global i32 (global.get 0)) (func $start) (func $bad unreachable) (start $start))",
+      (
+        #|(module
+        #|  (import "host" "g" (global i32))
+        #|  (global i32 (global.get 0))
+        #|  (func $start)
+        #|  (func $bad unreachable)
+        #|  (start $start)
+        #|)
+      ),
     )
-    let store = @runtime.Store::Store()
+    let store = @runtime.Store()
     defer store.close()
     let global = @runtime.GlobalInstance(
       { value_type: I32, mutable: false, },
@@ -558,7 +583,7 @@ async test "Core boundary: host initialization cannot replace the validated star
       write: fn(_) raise @runtime.RuntimeError { raise TypeMismatch },
       release: fn() { () },
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_global("host", "g", store.alloc_global(global))
     if asynchronous {
       @executor.instantiate_module_with_imports_async(store, module_, imports)
@@ -573,7 +598,7 @@ async test "Core boundary: host initialization cannot replace the validated star
 
 ///|
 test "Core boundary: rollback cannot retarget a host namespace function handle" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   let signature : @types.FuncType = { params: [], results: [I32], }
   linker.add_host_func(

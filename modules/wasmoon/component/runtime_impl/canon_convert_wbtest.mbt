@@ -1,6 +1,6 @@
 ///|
 test "canon convert: lower non-empty list stores elements" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let mem_addr = store.alloc_mem(Memory(1, None))
   let heap_ptr = [1024]
   let realloc = alloc_host_core_func(
@@ -82,7 +82,7 @@ test "canon convert: lower non-empty list stores elements" {
 
 ///|
 test "canon convert: lower indirect list result stores compound elements" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let mem_addr = store.alloc_mem(Memory(1, None))
   let heap_ptr = [1024]
   let realloc = alloc_host_core_func(
@@ -166,7 +166,7 @@ test "canon convert: lower indirect list result stores compound elements" {
 
 ///|
 test "typed host stream values lower strings into reader memory" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let mem_addr = store.alloc_mem(Memory(1, None))
   let heap_ptr = [1024]
   let realloc = alloc_host_core_func(
@@ -252,7 +252,7 @@ test "typed host stream values lower strings into reader memory" {
 
 ///|
 test "typed host future results lower enum error payloads" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let mem_addr = store.alloc_mem(Memory(1, None))
   let resources : CanonResources = {
     mem_addr: Some(mem_addr),

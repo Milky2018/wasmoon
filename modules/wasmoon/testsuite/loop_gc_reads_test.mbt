@@ -42,7 +42,11 @@ test "loop GC read motion preserves zero-trip nulls traps and alias mutation" {
         45,
       ),
     ] {
-    let wat = "(module (type $s (struct (field (mut i32)) (field (mut i32)))) (func (export \"test\") (result i32) \{body}))"
+    let wat =
+      #|(module
+      #|  (type $s (struct (field (mut i32)) (field (mut i32))))
+      $|  (func (export "test") (result i32) \{body})
+      #|)
     for level in [0, 2, 3] {
       let result = @testsuite.compare_jit_interp_with_opt_level(
         wat,

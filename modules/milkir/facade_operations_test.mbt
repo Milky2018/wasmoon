@@ -1,6 +1,6 @@
 ///|
 test "public scalar builders compose integer and floating operations" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("scalar_operations")
+  let builder = @milkir.FunctionBuilder("scalar_operations")
   let integer = builder.add_param(I32)
   let float = builder.add_param(F32)
   builder.add_result(I32)
@@ -31,7 +31,7 @@ test "public scalar builders compose integer and floating operations" {
 
 ///|
 test "public call builders support direct and pointer multi-value calls" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("calls")
+  let builder = @milkir.FunctionBuilder("calls")
   let argument = builder.add_param(I32)
   let function_pointer = builder.add_param(I64)
   builder.add_result(I32)
@@ -57,7 +57,7 @@ test "public call builders support direct and pointer multi-value calls" {
 
 ///|
 test "public memory builders cover full-width and narrow accesses" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("memory")
+  let builder = @milkir.FunctionBuilder("memory")
   let address = builder.add_param(Ptr)
   let value = builder.add_param(I32)
   let offset = builder.add_param(I64)
@@ -87,7 +87,7 @@ test "public memory builders cover full-width and narrow accesses" {
 
 ///|
 test "public vector builders cover lanes, bitwise ops, and memory" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("vectors")
+  let builder = @milkir.FunctionBuilder("vectors")
   let scalar = builder.add_param(I32)
   let address = builder.add_param(Ptr)
   builder.add_result(I32)
@@ -113,11 +113,11 @@ test "public vector builders cover lanes, bitwise ops, and memory" {
 
 ///|
 test "public extension builders preserve typed multi-value contracts" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("extension")
+  let builder = @milkir.FunctionBuilder("extension")
   let input = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I64)
-  let opcode = @milkir.ExtOp::ExtOp("demo", "split", [7])
+  let opcode = @milkir.ExtOp("demo", "split", [7])
   let results = builder.emit_multi_ext_inst([I32, I64], opcode, [input])
   builder.return_(results)
   let func = builder.finalize()
@@ -169,7 +169,7 @@ test "public extension descriptors support bounded immediate counts" {
     ),
   )
   let candidates = [
-    @milkir.ExtOp::ExtOp("demo", "range", []),
+    @milkir.ExtOp("demo", "range", []),
     ExtOp("demo", "range", [1]),
     ExtOp("demo", "range", [1, 2]),
     ExtOp("demo", "range", [1, 2, 3]),
@@ -201,7 +201,7 @@ test "public extension descriptors support bounded immediate counts" {
 
 ///|
 test "public andnot builder produces canonical vector bitwise IR" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("canonical_andnot")
+  let builder = @milkir.FunctionBuilder("canonical_andnot")
   let a = builder.add_param(V128)
   let b = builder.add_param(V128)
   builder.add_result(V128)

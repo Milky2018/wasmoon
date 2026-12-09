@@ -32,7 +32,11 @@ pub fn WasiCompareResult::to_string(self : WasiCompareResult) -> String {
     Err(e) => "Error: \{e}"
   }
   let match_str = if self.match_ { "MATCH" } else { "MISMATCH" }
-  "JIT: \{jit_str}, stdout=\{self.jit_stdout.length()}b\nInterpreter: \{interp_str}, stdout=\{self.interp_stdout.length()}b\nResult: \{match_str}"
+  (
+    $|JIT: \{jit_str}, stdout=\{self.jit_stdout.length()}b
+    $|Interpreter: \{interp_str}, stdout=\{self.interp_stdout.length()}b
+    $|Result: \{match_str}
+  )
 }
 
 ///|
@@ -192,11 +196,11 @@ fn run_wasi_interp_quiet(
   try {
     let stdout_buf : Array[Byte] = []
     let _stderr_buf : Array[Byte] = []
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
     // Register WASI with suppressed stdout/stderr
-    let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+    let wasi_builder = @wasi.WasiContextBuilder()
       .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
       .stderr(bytes => _stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
@@ -263,10 +267,10 @@ fn run_wasi_jit_quiet(
   try {
     let stdout_buf : Array[Byte] = []
     let stderr_buf : Array[Byte] = []
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
-    let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+    let wasi_builder = @wasi.WasiContextBuilder()
       .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
       .stderr(bytes => stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
@@ -358,7 +362,7 @@ fn run_wasi_jit_quiet(
     ]
     let module_types : Array[@types.SubType] = [..mod_.types]
     let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @wast.JITModuleContext::JITModuleContext(
+    let jit_context = @wast.JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
     )
@@ -3206,7 +3210,25 @@ test "wasi imports preserve readlink and symlink semantics in both engines" {
     count : Int32,
     first_byte : Int32,
   ) raise {
-    let source = "(module (import \"wasi_snapshot_preview1\" \"path_readlink\" (func $readlink (param i32 i32 i32 i32 i32 i32) (result i32))) (memory (export \"memory\") 1) (data (i32.const 0) \"\{path}\") (func (export \"test\") (result i32 i32 i32) (i32.store8 (i32.const 100) (i32.const 33)) (i32.store (i32.const 200) (i32.const -1)) (call $readlink (i32.const 3) (i32.const 0) (i32.const \{path.length()}) (i32.const 100) (i32.const \{length}) (i32.const 200)) (i32.load (i32.const 200)) (i32.load8_u (i32.const 100))))"
+    let source =
+      #|(module
+      #|  (import "wasi_snapshot_preview1" "path_readlink"
+      #|    (func $readlink (param i32 i32 i32 i32 i32 i32) (result i32)))
+      #|  (memory (export "memory") 1)
+      $|  (data (i32.const 0) "\{path}")
+      #|  (func (export "test") (result i32 i32 i32)
+      #|    (i32.store8 (i32.const 100) (i32.const 33))
+      #|    (i32.store (i32.const 200) (i32.const -1))
+      #|    (call $readlink
+      #|      (i32.const 3)
+      #|      (i32.const 0)
+      $|      (i32.const \{path.length()})
+      #|      (i32.const 100)
+      $|      (i32.const \{length})
+      #|      (i32.const 200))
+      #|    (i32.load (i32.const 200))
+      #|    (i32.load8_u (i32.const 100)))
+      #|)
     let result = compare_wasi_with_options(source, "test", preopens=[
       (root, "/"),
     ])
@@ -3235,7 +3257,21 @@ test "wasi imports preserve readlink and symlink semantics in both engines" {
     ] {
     let (path, portable_errno) = case
     let errno = if @host_io.is_windows() { 44 } else { portable_errno }
-    let source = "(module (import \"wasi_snapshot_preview1\" \"path_symlink\" (func $symlink (param i32 i32 i32 i32 i32) (result i32))) (memory (export \"memory\") 1) (data (i32.const 0) \"\{path}\") (data (i32.const 64) \"x\") (func (export \"test\") (result i32) (call $symlink (i32.const 64) (i32.const 1) (i32.const 3) (i32.const 0) (i32.const \{path.length()}))))"
+    let source =
+      #|(module
+      #|  (import "wasi_snapshot_preview1" "path_symlink"
+      #|    (func $symlink (param i32 i32 i32 i32 i32) (result i32)))
+      #|  (memory (export "memory") 1)
+      $|  (data (i32.const 0) "\{path}")
+      #|  (data (i32.const 64) "x")
+      #|  (func (export "test") (result i32)
+      #|    (call $symlink
+      #|      (i32.const 64)
+      #|      (i32.const 1)
+      #|      (i32.const 3)
+      #|      (i32.const 0)
+      $|      (i32.const \{path.length()})))
+      #|)
     let result = compare_wasi_with_options(source, "test", preopens=[
       (root, "/"),
     ])

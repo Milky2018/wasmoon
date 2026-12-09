@@ -126,7 +126,7 @@ test "managed table handles preserve pointer-array ABI and close aliases" {
 
 ///|
 test "managed DWARF builder preserves function lookup" {
-  let dwarf = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let dwarf = @wasmoon_jit.DWARFBuilder()
   defer dwarf.destroy()
   dwarf.add_function("typed_handle", 4096L, 32, 7)
   guard dwarf.lookup_address(4101L) is Some(info) else {
@@ -144,7 +144,7 @@ extern "c" fn active_dwarf_low_pc() -> UInt64 = "wasmoon_dwarf_get_low_pc"
 
 ///|
 fn retained_dwarf_lookup() -> () -> Bool {
-  let builder = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let builder = @wasmoon_jit.DWARFBuilder()
   builder.add_function("retained", 8192L, 16, 3)
   builder.register() |> ignore
   fn() { builder.lookup_address(8193L) is Some(_) }
@@ -167,7 +167,7 @@ test "DWARF finalizer runs after the last closure owner is released" {
 
 ///|
 test "DWARF close invalidates aliases without clearing another active builder" {
-  let first = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let first = @wasmoon_jit.DWARFBuilder()
   let retained = first
   first.add_function("first", 4096L, 16, 1)
   first.register() |> ignore
@@ -176,7 +176,7 @@ test "DWARF close invalidates aliases without clearing another active builder" {
   first.unregister()
   first.register() |> ignore
   assert_eq(active_dwarf_low_pc(), 4096UL)
-  let second = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let second = @wasmoon_jit.DWARFBuilder()
   second.add_function("second", 8192L, 16, 2)
   second.register() |> ignore
   first.destroy()
@@ -1119,14 +1119,14 @@ test "invalid native metadata is rejected before a valid replacement" {
 
 ///|
 test "DWARF allocation denial does not publish partial debugger metadata" {
-  let active = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let active = @wasmoon_jit.DWARFBuilder()
   defer active.destroy()
   active.add_function("existing", 4096L, 16, 0)
   assert_true(active.register())
   let mut rejected = 0
   let mut accepted = 0
   for attempt in 1..<=24 {
-    let builder = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+    let builder = @wasmoon_jit.DWARFBuilder()
     for index in 0..<40 {
       builder.add_function(
         "long_function_name_for_allocation_recovery_\{index}",
@@ -1202,7 +1202,7 @@ test "native binding layout rejection preserves the previous valid bindings" {
   let layout = @wasmoon_jit.ContextLayout::new(Module(1, 0, 0)).unwrap()
   let context = @wasmoon_jit.NativeJITContext::try_alloc(0, layout=Some(layout)).unwrap()
   let memory = @wasmoon_jit.alloc_memory_desc(1L, None, is_memory64=true)
-  let info = @wasmoon_jit.MemoryInfo::MemoryInfo(memory, 1L, None)
+  let info = @wasmoon_jit.MemoryInfo(memory, 1L, None)
   context.set_memory_pointers([info])
   let invalid = try {
     context.set_memory_pointers([info, info])
@@ -1282,11 +1282,11 @@ test "Windows fiber preparation failure returns to the host without running its 
 
 ///|
 test "DWARF function capacity denial does not register a truncated object" {
-  let active = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let active = @wasmoon_jit.DWARFBuilder()
   defer active.destroy()
   active.add_function("existing", 4096L, 16, 0)
   assert_true(active.register())
-  let builder = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let builder = @wasmoon_jit.DWARFBuilder()
   defer builder.destroy()
   for index in 0..<1025 {
     builder.add_function("function", 8192L + index.to_int64() * 16L, 16, index)

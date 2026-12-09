@@ -250,7 +250,7 @@ pub fn format_wit_component_wat(res : ResolveResult) -> String raise WitError {
   let c = @component.parse_component(bytes) catch {
     e => raise DecodeError("parsing encoded component: " + e.to_string())
   }
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string("(component\n")
   let mut running_type_idx = 0
   for sec in c.sections {

@@ -27,7 +27,12 @@ test "component validation accepts effective size limit and rejects its successo
     let fields = Array::make(primitive_count, "u32").join(" ")
     let component = @component.parse_component(
       parse_component_wat(
-        "(component (type (tuple \{base_fields})) (type (tuple \{references} \{fields})))",
+        (
+          #|(component
+          $|  (type (tuple \{base_fields}))
+          $|  (type (tuple \{references} \{fields}))
+          #|)
+        ),
       ),
     )
     try @component_model.validate_component(component) catch {

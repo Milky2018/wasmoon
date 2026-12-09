@@ -19,7 +19,7 @@ fn is_cheap_rematerializable_value(
 
 ///|
 fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if func.blocks.length() < 2 {
     return result
   }

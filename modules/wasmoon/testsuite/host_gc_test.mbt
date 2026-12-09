@@ -33,7 +33,12 @@ test "host collection retains live locals operands and arguments on both engines
         func_type={ params: [], results: [I32], },
       )
       let inner_module = @wat.parse(
-        "(module (import \"host\" \"gc\" (func $gc (result i32))) (func (export \"run\") (result i32) call $gc))",
+        (
+          #|(module
+          #|  (import "host" "gc" (func $gc (result i32)))
+          #|  (func (export "run") (result i32) call $gc)
+          #|)
+        ),
       )
       let inner_instance = @executor.instantiate_with_linker(
         inner_linker, "inner", inner_module,

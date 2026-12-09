@@ -64,14 +64,14 @@ pub fn InternalAbi::new(
   if context_argument < 0 || context_argument >= 16 {
     raise InvalidRegister(role="context argument", index=context_argument)
   }
-  let context = PhysicalReg::PhysicalReg(context_argument, Int)
+  let context = PhysicalReg(context_argument, Int)
   if result_area_argument < 0 || result_area_argument >= 16 {
     raise InvalidRegister(
       role="result area argument",
       index=result_area_argument,
     )
   }
-  let result_area = PhysicalReg::PhysicalReg(result_area_argument, Int)
+  let result_area = PhysicalReg(result_area_argument, Int)
   let integer_arguments = checked_registers(
     "integer argument",
     integer_arguments,

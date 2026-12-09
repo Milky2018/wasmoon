@@ -29,7 +29,7 @@ test "scheduler does not recursively poll an active subtask through its guest ha
     #|    (export "new" (func $new)) (export "join" (func $join))
     #|    (export "wait" (func $wait)) (export "drop" (func $drop))))))
     #|  (func (export "run") async (result u32) (canon lift (core func $m "run"))))
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let state = linker.host_runtime_state().async_state
   let store = linker.core_linker.get_store()

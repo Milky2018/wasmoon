@@ -25,7 +25,11 @@ fn first_gc_global(
 test "GC global initialization preserves repeated struct and array allocations" {
   let source = StringBuilder()
   source.write_string(
-    "(module (type $s (struct (field i32))) (type $a (array (mut (ref null $s))))",
+    (
+      #|(module
+      #|  (type $s (struct (field i32)))
+      #|  (type $a (array (mut (ref null $s))))
+    ),
   )
   for index in 0..<50 {
     source.write_string(
@@ -36,7 +40,14 @@ test "GC global initialization preserves repeated struct and array allocations" 
     )
   }
   source.write_string(
-    "(func (export \"run\") (result i32) global.get $a49 i32.const 0 array.get $a ref.as_non_null struct.get $s 0))",
+    (
+      #|(func (export "run") (result i32)
+      #|  global.get $a49
+      #|  i32.const 0
+      #|  array.get $a
+      #|  ref.as_non_null
+      #|  struct.get $s 0))
+    ),
   )
   let store = @runtime.Store()
   defer store.close()
@@ -181,7 +192,12 @@ test "nested host instantiation cannot replace outer GC type identities" {
   let store = @runtime.Store()
   defer store.close()
   let inner = @wat.parse(
-    "(module (type $s (struct (field i64))) (global (ref $s) (struct.new $s (i64.const 9))))",
+    (
+      #|(module
+      #|  (type $s (struct (field i64)))
+      #|  (global (ref $s) (struct.new $s (i64.const 9)))
+      #|)
+    ),
   )
   let nested : Ref[@runtime.ModuleInstance?] = Ref(None)
   let host = store.alloc_host_func(_ => {
@@ -270,10 +286,32 @@ test "GC fingerprints normalize external identities across shifted recursive gro
   let store = @runtime.Store()
   defer store.close()
   let first = instantiate_gc_types(
-    store, "(module (type $f (func (param i32))) (rec (type $s (struct (field (ref null $f)))) (type $a (array (mut (ref null $s))))) (global (ref $s) (struct.new $s (ref.null $f))))",
+    store,
+    (
+      #|(module
+      #|  (type $f (func (param i32)))
+      #|  (rec
+      #|    (type $s (struct (field (ref null $f))))
+      #|    (type $a (array (mut (ref null $s))))
+      #|  )
+      #|  (global (ref $s) (struct.new $s (ref.null $f)))
+      #|)
+    ),
   )
   let shifted = instantiate_gc_types(
-    store, "(module (type $padding (func (param i64))) (type $f0 (func (param i32))) (type $f (func (param i32))) (rec (type $s (struct (field (ref null $f)))) (type $a (array (mut (ref null $s))))) (global (ref $s) (struct.new $s (ref.null $f))))",
+    store,
+    (
+      #|(module
+      #|  (type $padding (func (param i64)))
+      #|  (type $f0 (func (param i32)))
+      #|  (type $f (func (param i32)))
+      #|  (rec
+      #|    (type $s (struct (field (ref null $f))))
+      #|    (type $a (array (mut (ref null $s))))
+      #|  )
+      #|  (global (ref $s) (struct.new $s (ref.null $f)))
+      #|)
+    ),
   )
   let a = store.native_type_indices(first)
   let b = store.native_type_indices(shifted)

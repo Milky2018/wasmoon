@@ -1,7 +1,7 @@
 ///|
 test "checked memory64 storage preserves overlap growth and quota rollback" {
   let budget = @runtime.ResourceBudget::new(memory_bytes=131072L)
-  let memory = @runtime.Memory::Memory(
+  let memory : @runtime.Memory = Memory(
     1,
     Some(2),
     is_memory64=true,
@@ -34,7 +34,7 @@ test "checked memory64 storage preserves overlap growth and quota rollback" {
 
 ///|
 test "memory32 high-bit addresses remain unsigned without wrapping" {
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory : @runtime.Memory = Memory(1, None)
   defer memory.close()
   memory.store_i32_at(0L, 42)
   for address in [-1, -2147483648] {
@@ -97,12 +97,9 @@ test "explicit rooted aliases protect objects until close and then become stale"
 test "managed capacity and unsupported shared memory return reservations" {
   let budget = @runtime.ResourceBudget::new()
   try
-    @runtime.Memory::Memory(
-      32768,
-      None,
-      is_memory64=true,
-      resource_budget=Some(budget),
-    )
+    (
+      Memory(32768, None, is_memory64=true, resource_budget=Some(budget)) :
+      @runtime.Memory)
   catch {
     OutOfMemory => ()
     error => fail(error.to_string())
@@ -111,12 +108,9 @@ test "managed capacity and unsupported shared memory return reservations" {
   }
   assert_eq(budget.used(MemoryBytes), 0L)
   try
-    @runtime.Memory::Memory(
-      1,
-      Some(2),
-      is_shared=true,
-      resource_budget=Some(budget),
-    )
+    (
+      Memory(1, Some(2), is_shared=true, resource_budget=Some(budget)) :
+      @runtime.Memory)
   catch {
     UnsupportedHostCapability("shared memory") => ()
     error => fail(error.to_string())
@@ -128,11 +122,11 @@ test "managed capacity and unsupported shared memory return reservations" {
 
 ///|
 test "Store close keeps retained Memory aliases terminal with the same error" {
-  let owner = @runtime.Store::Store()
-  let foreign = @runtime.Store::Store()
+  let owner = @runtime.Store()
+  let foreign = @runtime.Store()
   defer owner.close()
   defer foreign.close()
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory : @runtime.Memory = Memory(1, None)
   assert_eq(owner.alloc_mem(memory), owner.alloc_mem(memory))
   try foreign.alloc_mem(memory) catch {
     ForeignStore => ()

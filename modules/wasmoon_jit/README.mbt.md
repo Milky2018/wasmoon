@@ -53,7 +53,7 @@ also retired; active WASI reads use checked guest-memory ranges and buffered IO.
 ```moonbit check
 ///|
 test "compile a small MilkIR function for x64" {
-  let signature = @milkir.Signature::Signature([I64, I64], [I64])
+  let signature = @milkir.Signature([I64, I64], [I64])
   let milk = @milkir.Function::with_signature("add64", signature)
   let lhs = milk.param(0).unwrap()
   let rhs = milk.param(1).unwrap()

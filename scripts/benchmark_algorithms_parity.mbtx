@@ -80,7 +80,11 @@ async fn measure(
     let config = root + "/wasmtime-cache.toml"
     @fs.write_text(
       config,
-      "[cache]\ndirectory = " + Json(cache).stringify() + "\n",
+      (
+        #|[cache]
+        $|directory = \{Json(cache).stringify()}
+        #|
+      ),
     )
     args.append([
       "-C",

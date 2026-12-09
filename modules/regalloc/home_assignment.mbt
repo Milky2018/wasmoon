@@ -4,19 +4,24 @@ fn spill_homes_can_share(
   lhs : VirtualReg,
   rhs : VirtualReg,
 ) -> Bool {
-  // A value has one stable spill home. Fragment liveness alone does not prove
-  // the stored value across CFG edges, so compact only linear lifetimes in one
-  // block until cross-block spill-slot contents are modeled explicitly.
-  match (ranges.get_by_vreg(lhs), ranges.get_by_vreg(rhs)) {
-    (Some(left), Some(right)) => {
-      guard left.range_count() == 1 && right.range_count() == 1 else { false }
-      let left_range = left.range_at(0).unwrap()
-      let right_range = right.range_at(0).unwrap()
-      left_range.start.block == right_range.start.block &&
-      !left_range.overlaps(right_range, ranges.block_order)
-    }
-    _ => false
+  guard ranges.get_by_vreg(lhs) is Some(left) &&
+    ranges.get_by_vreg(rhs) is Some(right) else {
+    return false
   }
+  let mut i = 0
+  let mut j = 0
+  while i < left.ranges.length() && j < right.ranges.length() {
+    let a = left.ranges[i]
+    let b = right.ranges[j]
+    if a.end.compare_with_order(b.start, ranges.block_order) < 0 {
+      i += 1
+    } else if b.end.compare_with_order(a.start, ranges.block_order) < 0 {
+      j += 1
+    } else {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -125,14 +130,16 @@ fn spill_home_bounds(
   ranges : LiveRangeSet,
   vreg : VirtualReg,
 ) -> (Int64, Int64) {
-  if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r] {
+  // Overlap of any real fragment proves interference. Using the full span
+  // of a fragmented lifetime would incorrectly skip slots in its holes.
+  if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r, ..] {
     (
       ordered_program_point_key(r.start, ranges.block_order),
       ordered_program_point_key(r.end, ranges.block_order),
     )
   } else {
-    // Only affinity permits sharing a home with missing or fragmented liveness.
-    (@int64.MIN_VALUE, @int64.MAX_VALUE)
+    // Without a fragment the index cannot prove interference.
+    (@int64.MAX_VALUE, @int64.MIN_VALUE)
   }
 }
 
@@ -200,12 +207,33 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     let mut common : PhysicalReg? = None
     let mut split = false
     if value < segments_by_value.length() {
-      for segment_id in segments_by_value[value] {
-        match segments[segment_id].location {
+      let ids = segments_by_value[value]
+      for index, segment_id in ids {
+        let segment = segments[segment_id]
+        match segment.location {
           Some(SegmentReg(reg)) =>
             match common {
               None => common = Some(reg)
-              Some(previous) => if previous != reg { split = true }
+              Some(previous) =>
+                if previous != reg {
+                  split = true
+                } else if index > 0 {
+                  // A cut between Early and Late can leave both children in
+                  // the same caller-saved register on opposite sides of a call.
+                  let left = segments[ids[index - 1]].range.end
+                  let right = segment.range.start
+                  if left.block == right.block &&
+                    left.inst >= 0 &&
+                    left.inst % 2 == 0 &&
+                    right.inst == left.inst + 1 &&
+                    function
+                    .instruction_clobbers(
+                      function.block_instruction_at(left.block, left.inst / 2),
+                    )
+                    .contains(reg) {
+                    split = true
+                  }
+                }
             }
           Some(SegmentSpill) | None => split = true
         }
