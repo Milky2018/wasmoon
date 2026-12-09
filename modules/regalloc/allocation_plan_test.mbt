@@ -721,6 +721,76 @@ test "a tied output shares the surviving register of its late input" {
 }
 
 ///|
+test "tied late AnyLocation operands reuse a dying input spill in either order" {
+  let r0 = int_reg(0)
+  let read = @regalloc.Operand::use_reg(value(0))
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(value(1))
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  for operands in [[write, read], [read, write]] {
+    let function : CfgTestFunction = {
+      value_count: 2,
+      blocks: [[0, 1]],
+      instructions: [[@regalloc.Operand::def(value(0))], operands],
+      clobbers: [[], [r0]],
+      successors: [[]],
+      entry_values: [],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([r0], []))
+    let home = plan.value_location(0).unwrap()
+    assert_true(home.is_spill())
+    assert_eq(plan.operand_location(1, 0), Some(home))
+    assert_eq(plan.operand_location(1, 1), Some(home))
+    let live_through = {
+      ..function,
+      blocks: [[0, 1, 2]],
+      instructions: [
+        [@regalloc.Operand::def(value(0))],
+        operands,
+        [@regalloc.Operand::use_reg(value(0))],
+      ],
+      clobbers: [[], [r0], []],
+    }
+    let plan = @regalloc.allocate_function(
+      live_through,
+      MachineEnv([r0], [int_reg(1)]),
+    )
+    assert_not_eq(plan.operand_location(1, 0), plan.value_location(0))
+  }
+}
+
+///|
+test "early inputs leave a surviving scratch for late inputs" {
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0]],
+    instructions: [
+      [
+        @regalloc.Operand::use_reg(value(0)),
+        @regalloc.Operand::use_reg(value(1)).with_timing(Late),
+      ],
+    ],
+    clobbers: [[r1]],
+    successors: [[]],
+    entry_values: [value(0), value(1)],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  for scratch in [[r0, r1], [r1, r0]] {
+    let plan = @regalloc.allocate_function(function, MachineEnv([], scratch))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r1)))
+    assert_eq(plan.operand_location(0, 1), Some(@regalloc.Location::reg(r0)))
+  }
+}
+
+///|
 test "safepoint metadata keeps a live root at its value home" {
   let function : CfgTestFunction = {
     value_count: 1,

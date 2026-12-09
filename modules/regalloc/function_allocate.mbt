@@ -85,16 +85,31 @@ fn PhysicalRegisterIndex::for_session(
 }
 
 ///|
+fn same_physical_register(left : PhysicalReg, right : PhysicalReg) -> Bool {
+  left.id == right.id &&
+  physical_register_class_index(left.class) ==
+  physical_register_class_index(right.class)
+}
+
+///|
 fn register_index(
-  registers : Array[PhysicalReg],
+  registers : ArrayView[PhysicalReg],
   target : PhysicalReg,
 ) -> Int32? {
   for index, reg in registers {
-    if reg == target {
+    if same_physical_register(reg, target) {
       return Some(index)
     }
   }
   None
+}
+
+///|
+fn contains_physical_register(
+  registers : ArrayView[PhysicalReg],
+  target : PhysicalReg,
+) -> Bool {
+  register_index(registers, target) is Some(_)
 }
 
 ///|
@@ -265,7 +280,9 @@ fn find_scratch_reg(
   excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
   for reg in environment.operand_scratch_regs {
-    if reg.class == class && !used.contains(reg) && !excluded.contains(reg) {
+    if reg.class == class &&
+      !contains_physical_register(used, reg) &&
+      !contains_physical_register(excluded, reg) {
       return Some(reg)
     }
   }

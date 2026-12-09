@@ -177,7 +177,7 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   )
   let home_reg_is_forbidden = fn(value : Int32, reg : PhysicalReg) -> Bool {
     match forbidden_home_regs[value] {
-      Some(regs) => regs.contains(reg)
+      Some(regs) => contains_physical_register(regs, reg)
       None => false
     }
   }
@@ -187,7 +187,8 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
       for operand in function.instruction_operands(instruction) {
         if operand.constraint is PreservedHome || operand_reads_late(operand) {
           for clobber in function.instruction_clobbers(instruction) {
-            if clobber.class == operand.vreg.class &&
+            if physical_register_class_index(clobber.class) ==
+              physical_register_class_index(operand.vreg.class) &&
               !home_reg_is_forbidden(operand.vreg.id, clobber) {
               match forbidden_home_regs[operand.vreg.id] {
                 Some(regs) => regs.push(clobber)
@@ -226,11 +227,12 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
                     left.inst >= 0 &&
                     left.inst % 2 == 0 &&
                     right.inst == left.inst + 1 &&
-                    function
-                    .instruction_clobbers(
-                      function.block_instruction_at(left.block, left.inst / 2),
-                    )
-                    .contains(reg) {
+                    contains_physical_register(
+                      function.instruction_clobbers(
+                        function.block_instruction_at(left.block, left.inst / 2),
+                      ),
+                      reg,
+                    ) {
                     split = true
                   }
                 }

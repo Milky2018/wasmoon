@@ -900,6 +900,7 @@ test "two-fragment bundle keeps density eviction cost" {
 
 ///|
 priv struct ClobberIndexTestFunction {
+  class : RegClass
   blocks : Array[Array[Int32]]
   operands : Array[Array[Operand]]
   clobbers : Array[Array[PhysicalReg]]
@@ -911,11 +912,8 @@ impl FunctionView for ClobberIndexTestFunction with fn value_count(_self) -> Int
 }
 
 ///|
-impl FunctionView for ClobberIndexTestFunction with fn value_class(
-  _self,
-  _value,
-) -> RegClass {
-  Int
+impl FunctionView for ClobberIndexTestFunction with fn value_class(self, _value) -> RegClass {
+  self.class
 }
 
 ///|
@@ -1059,6 +1057,7 @@ test "clobber index follows custom block order and fixed operands" {
   let r2 : PhysicalReg = { id: 2, class: Int, }
   let value : VirtualReg = { id: 0, class: Int, }
   let function : ClobberIndexTestFunction = {
+    class: Int,
     blocks: [[0], [1], [2]],
     operands: [[], [Operand::use_reg(value).with_constraint(FixedReg(r1))], []],
     clobbers: [[r0], [], [r0]],
@@ -1086,6 +1085,28 @@ test "clobber index follows custom block order and fixed operands" {
       #|)
     ),
   )
+}
+
+///|
+test "late inputs avoid clobbered aliases in homes and scratch registers" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  for id in [0, 300] {
+    let reg : PhysicalReg = { id, class: Float, }
+    let scratch : PhysicalReg = { id: id + 1, class: Float, }
+    let safe : PhysicalReg = { id: id + 2, class: Float, }
+    let function : ClobberIndexTestFunction = {
+      class: Float,
+      blocks: [[0, 1]],
+      operands: [[Operand::def(v)], [Operand::use_reg(v).with_timing(Late)]],
+      clobbers: [
+        [],
+        [{ ..reg, class: FpVector, }, { ..scratch, class: FpVector, }],
+      ],
+    }
+    let plan = allocate_function(function, MachineEnv([reg], [scratch, safe]))
+    assert_true(plan.value_location(0).unwrap().is_spill())
+    assert_eq(plan.operand_location(1, 0), Some(Location::reg(safe)))
+  }
 }
 
 ///|

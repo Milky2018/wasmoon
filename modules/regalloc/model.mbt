@@ -34,13 +34,7 @@ fn spill_location(index : Int32) -> Location {
 
 ///|
 fn physical_reg_key(reg : PhysicalReg) -> (Int32, Int32) {
-  let class = match reg.class {
-    Int => 0
-    Float => 1
-    Vector => 2
-    FpVector => 1
-  }
-  (class, reg.id)
+  (physical_register_class_index(reg.class), reg.id)
 }
 
 ///|
