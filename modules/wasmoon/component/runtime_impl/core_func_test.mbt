@@ -1,6 +1,6 @@
 ///|
 test "host core function allocation preserves a closed Store error" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   store.close()
   try
     @runtime_impl.alloc_host_core_func(store, { params: [], results: [], }, fn(

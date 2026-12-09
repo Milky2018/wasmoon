@@ -179,7 +179,7 @@ pub fn run_wasm(
   let jit_status = if use_jit { "enabled" } else { "disabled" }
   @logger.debug("JIT: \{jit_status}")
   // Create linker for module linking
-  let linker = @runtime.Linker::Linker() catch {
+  let linker = @runtime.Linker() catch {
     error => {
       @logger.error("Failed to initialize runtime: \{error}")
       return 1
@@ -221,7 +221,7 @@ pub fn run_wasm(
   }
 
   // Build WASI context with directory mappings and environment variables
-  let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let wasi_builder = @wasi.WasiContextBuilder()
   // argv[0] is the basename of the wasm file (like wasmtime), followed by wasm_args
   let program_name = get_basename(wasm_path)
   let wasi_args = [program_name] + wasm_args
@@ -798,7 +798,7 @@ fn run_jit_cache_file(
 ///|
 fn cache_revision_file_tag(revision : String) -> String {
   let digits = "0123456789abcdef"
-  let output = StringBuilder::StringBuilder()
+  let output = StringBuilder()
   for index in 0..<revision.length() {
     let value = revision.code_unit_at(index).to_int()
     for shift in [12, 8, 4, 0] {
@@ -813,7 +813,7 @@ fn cache_revision_file_tag(revision : String) -> String {
 ///|
 fn digest_hex(bytes : Bytes) -> String {
   let digits = "0123456789abcdef"
-  let output = StringBuilder::StringBuilder()
+  let output = StringBuilder()
   for byte in bytes {
     let value = byte.to_int()
     output.write_char(digits.code_unit_at(value >> 4).to_int().unsafe_to_char())
@@ -1159,7 +1159,7 @@ fn run_with_jit(
           raise CommandFailure(1)
         }
       }
-      let jit_ctx = @core_jit.JITModuleContext::JITModuleContext(
+      let jit_ctx = @core_jit.JITModuleContext(
         jm,
         globals_ptr,
         instance.global_addrs,

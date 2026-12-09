@@ -28,14 +28,14 @@ test "Preview 1 datagrams preserve message boundaries, peek and truncation" {
     ),
     content="0",
   )
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder().build()
+  let ctx = @wasi.WasiContextBuilder().build()
   let sender = ctx.take_socket(left).unwrap()
   let receiver = ctx.take_socket(right).unwrap()
   defer ctx.close_fd(sender) |> ignore
   defer ctx.close_fd(receiver) |> ignore
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   mem.write_i32(0, 100)
   mem.write_i32(4, 2)
@@ -121,16 +121,16 @@ test "Preview 1 accepts streams with independent flags, waitall, EOF and rights"
     ),
     content="0",
   )
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder().build()
+  let ctx = @wasi.WasiContextBuilder().build()
   let listening_fd = ctx
     .take_socket(listener, rights_inheriting=0x18000042L)
     .unwrap()
   let sending_fd = ctx.take_socket(client).unwrap()
   defer ctx.close_fd(listening_fd) |> ignore
   defer ctx.close_fd(sending_fd) |> ignore
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   assert_true(@wasi.native_poll([listener], [1], 1000).unwrap().ready_count > 0)
   inspect(@wasi.sock_accept_impl(ctx, mem, listening_fd, 16, 100), content="28")
@@ -197,10 +197,10 @@ test "Preview 1 accepts streams with independent flags, waitall, EOF and rights"
 ///|
 test "Preview 1 unconnected datagram send reports the native destination error" {
   let socket = @wasi.native_socket_create(4, 2).unwrap()
-  let context = @wasi.WasiContextBuilder::WasiContextBuilder().build()
+  let context = @wasi.WasiContextBuilder().build()
   let fd = context.take_socket(socket).unwrap()
   defer context.close_fd(fd) |> ignore
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory = @runtime.Memory(1, None)
   memory.write_i32(0, 32)
   memory.write_i32(4, 1)
   // POSIX reports EDESTADDRREQ; Winsock can report ENOTCONN for send().
@@ -213,7 +213,7 @@ test "Preview 1 unconnected datagram send reports the native destination error" 
 test "UDP disconnect clears the peer and permits reconnect" {
   for family in [4, 6] {
     let socket = @wasi.native_socket_create(family, 2).unwrap()
-    let context = @wasi.WasiContextBuilder::WasiContextBuilder().build()
+    let context = @wasi.WasiContextBuilder().build()
     let fd = context.take_socket(socket).unwrap()
     defer context.close_fd(fd) |> ignore
     let address : @wasi.NativeSocketAddress = {

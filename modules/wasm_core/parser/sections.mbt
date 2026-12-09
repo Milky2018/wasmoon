@@ -67,7 +67,7 @@ fn parse_module_impl(
   if version != b"\x01\x00\x00\x00" {
     raise UnsupportedVersion
   }
-  let mod = @types.Module::Module()
+  let mod = @types.Module()
 
   // Track last seen non-custom section id for ordering check
   let mut last_section_id = 0

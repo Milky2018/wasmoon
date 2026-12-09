@@ -183,7 +183,7 @@ test "component runtime: host import canonical roundtrip" {
   let component = @component_types.parse_component(bytes) catch {
     e => return fail("parse component failed: \{e}")
   }
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let func_type : @component_types.FuncType = {
     is_async: false,
     params: [{ label: "", ty: Prim(S32), }],
@@ -237,7 +237,7 @@ test "component runtime: canon lift core func" {
   let component = @component_types.parse_component(bytes) catch {
     e => return fail("parse component failed: \{e}")
   }
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let validated = @component_model.validate_component_for_instantiation_with_config(
     component,
     ComponentValidationConfig(false),
@@ -262,9 +262,9 @@ test "component runtime: core trap names are isolated per Linker" {
     @component_types.parse_component(bytes),
     ComponentValidationConfig(false),
   )
-  let first_linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let first_linker = @runtime_impl.ComponentLinker()
   let first = first_linker.instantiate("first", validated)
-  let second_linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let second_linker = @runtime_impl.ComponentLinker()
   second_linker.instantiate("second", validated) |> ignore
   let message = try first.call_exported_func("f", []) catch {
     error => error.to_string()
@@ -369,7 +369,7 @@ test "component runtime: core execution crosses the configured engine seam" {
 test "component runtime: core call style is independent from backend policy" {
   debug_inspect(
     [
-      @runtime_impl.CoreExecutionRequest::CoreExecutionRequest(
+      @runtime_impl.CoreExecutionRequest(
         RunToCompletion,
         PreferNative,
         RunToReturn,
@@ -417,7 +417,7 @@ test "executor continuation resumes after the suspended instruction" {
   let module_ = @wat.parse(source) catch {
     error => return fail("parse wat failed: \{error}")
   }
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let attempts = [0]
   linker.add_host_func("host", "suspend", fn(
     _args,
@@ -469,7 +469,7 @@ test "executor continuation preserves nested calls and control frames" {
   let module_ = @wat.parse(source) catch {
     error => return fail("parse wat failed: \{error}")
   }
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let attempts = [0]
   linker.add_host_func("host", "suspend", fn(
     _args,
@@ -519,7 +519,7 @@ test "executor continuation resumes repeated loop suspensions" {
   let module_ = @wat.parse(source) catch {
     error => return fail("parse wat failed: \{error}")
   }
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let attempts = [0]
   linker.add_host_func("host", "suspend", fn(
     _args,
@@ -572,7 +572,7 @@ test "ordinary interpreter loops remain iterative" {
   let module_ = @wat.parse(source) catch {
     error => return fail("parse wat failed: \{error}")
   }
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let instance = @executor.instantiate_with_linker(
     linker, "iterative_loop", module_,
   )
@@ -599,7 +599,7 @@ test "component runtime: canon lower to core func" {
   let component = @component_types.parse_component(bytes) catch {
     e => return fail("parse component failed: \{e}")
   }
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let func_type : @component_types.FuncType = {
     is_async: false,
     params: [{ label: "", ty: Prim(S32), }],
@@ -665,7 +665,7 @@ test "linker close releases nested-component instance graphs" {
     component,
     ComponentValidationConfig(false),
   )
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let instance = linker.instantiate("nested", validated)
   // The self-cycle exists while the linker is open: the instance's nested
   // component closures carry the instance itself in their outer stacks.
@@ -720,7 +720,7 @@ test "component runtime: evidence survives raw component mutation" {
   // The evidence exposes only immutable bytes, so it has no mutation path
   // that can change what a later instantiation reads.
   inspect(validated.component_bytes() == bytes, content="true")
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let instance = linker.instantiate("mutated", validated)
   let results = instance.call_exported_func("f", [])
   debug_inspect(results, content="[U32(7)]")
@@ -896,7 +896,7 @@ test "component runtime: shared-Store reentry rolls back as one transaction" {
 /// instance graph into the closed linker.
 test "component runtime: closed linker refuses instantiation at entry" {
   let validated = validated_wat("(component)")
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   linker.close()
   let outcome = lifecycle_outcome(() => linker.instantiate("late", validated))
   debug_inspect(outcome, content="\"cancelled\"")
@@ -924,9 +924,9 @@ test "component runtime: closed linker refuses instantiation at entry" {
 /// the import table, never by touching their state.
 test "component runtime: close releases only owned instances" {
   let validated = validated_provider()
-  let linker_a = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker_a = @runtime_impl.ComponentLinker()
   let provider = linker_a.instantiate("provider", validated)
-  let linker_b = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker_b = @runtime_impl.ComponentLinker()
   linker_b.add_instance("a", provider)
   linker_b.close()
   // Linker A still owns the instance; its exports must be intact.
@@ -1013,12 +1013,12 @@ fn assert_escaped_gc_ref_is_not_reused(
 fn assert_start_trap_preserves_escaped_gc_ref(
   store : @runtime.Store,
 ) -> Unit raise {
-  let global = @runtime.GlobalInstance::GlobalInstance(
+  let global = @runtime.GlobalInstance(
     { value_type: AnyRef, mutable: true, },
     Null,
   )
   let global_addr = store.alloc_global(global)
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_global("host", "escaped", global_addr)
   let module_ = @wat.parse(
     (
@@ -1063,9 +1063,9 @@ test "component runtime: native heap rollback preserves escaped GC refs" {
 fn assert_start_trap_preserves_table_escaped_gc_ref(
   store : @runtime.Store,
 ) -> Unit raise {
-  let table = @runtime.Table::Table(AnyRef, 1, None)
+  let table = @runtime.Table(AnyRef, 1, None)
   let table_addr = store.alloc_table(table)
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_table("host", "escaped", table_addr)
   let module_ = @wat.parse(
     (
@@ -1143,7 +1143,7 @@ fn assert_failed_core_registration_returns_to_baseline(
   let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(engine)
   let store = linker.get_store()
   let wasi_linker = @runtime.Linker::with_store(store)
-  let wasi_ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let wasi_ctx = @wasi.WasiContextBuilder()
     .args(["wasmoon", "argument"])
     .build()
   @wasi.register_wasi(wasi_linker, wasi_ctx)
@@ -1235,7 +1235,7 @@ test "component runtime: engine registration errors roll back core state" {
 /// imported instance and the linker itself stay fully usable.
 test "component runtime: failed instantiation leaves open linker intact" {
   let inner_validated = validated_provider()
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   let provider = linker.instantiate("provider", inner_validated)
   linker.add_instance("a", provider)
   // The importing component processes a nested component definition (which
@@ -1309,7 +1309,7 @@ test "component runtime: failed instantiation leaves open linker intact" {
 /// mutation" above proves is unreachable from the caller's raw reference.
 test "component runtime: component import registration requires evidence" {
   let inner_validated = validated_provider()
-  let linker = @runtime_impl.ComponentLinker::ComponentLinker()
+  let linker = @runtime_impl.ComponentLinker()
   linker.add_component("inner", inner_validated)
   debug_inspect(
     linker.get_import("inner") is Some(Component(_)),
@@ -1325,7 +1325,7 @@ test "Core engine entry rejects foreign Store instances and native session reuse
   defer a.close()
   let (b, bi) = @executor.instantiate_module(module_)
   defer b.close()
-  let request = @runtime_impl.CoreExecutionRequest::CoreExecutionRequest(
+  let request = @runtime_impl.CoreExecutionRequest(
     RunToCompletion,
     PreferNative,
     RunToReturn,

@@ -1,6 +1,6 @@
 ///|
 pub fn package_to_json(pkg : Package) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   write_package_json(sb, pkg)
   sb.to_string()
 }

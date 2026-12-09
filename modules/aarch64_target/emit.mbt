@@ -438,7 +438,7 @@ fn scalar_memory_address(
   if offset % scale == 0UL && offset / scale <= 4095UL {
     return (address, (offset / scale).to_uint())
   }
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let scratch = @vcode.PhysicalReg(16, Int)
   emit_constant(buffer, W64, scratch, offset)
   buffer.emit_word(
     encode_three_register(0x8B000000U, scratch, address, scratch),
@@ -455,7 +455,7 @@ fn vector_structure_address(
   if offset == 0UL {
     return address
   }
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let scratch = @vcode.PhysicalReg(16, Int)
   emit_constant(buffer, W64, scratch, offset)
   buffer.emit_word(
     encode_three_register(0x8B000000U, scratch, address, scratch),
@@ -585,8 +585,8 @@ fn emit_atomic_rmw(
     )
     return offset
   }
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
-  let status = @vcode.PhysicalReg::PhysicalReg(17, Int)
+  let scratch = @vcode.PhysicalReg(16, Int)
+  let status = @vcode.PhysicalReg(17, Int)
   let loop_offset = buffer.position()
   buffer.emit_word(
     atomic_load_base(width, true) | (reg_bits(address) << 5) | reg_bits(result),
@@ -650,14 +650,14 @@ fn emit_atomic_compare_exchange(
     raise InvalidScalarMemoryAccess
   }
   let expected_value = if width == W8 || width == W16 {
-    let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+    let scratch = @vcode.PhysicalReg(16, Int)
     let base = if width == W8 { 0x53001C00U } else { 0x53003C00U }
     buffer.emit_word(base | (reg_bits(expected) << 5) | reg_bits(scratch))
     scratch
   } else {
     expected
   }
-  let status = @vcode.PhysicalReg::PhysicalReg(17, Int)
+  let status = @vcode.PhysicalReg(17, Int)
   let loop_offset = buffer.position()
   buffer.emit_word(
     atomic_load_base(width, true) | (reg_bits(address) << 5) | reg_bits(result),
@@ -1085,7 +1085,7 @@ fn emit_int_with_overflow(
       )
     }
     Mul(signedness) => {
-      let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+      let scratch = @vcode.PhysicalReg(16, Int)
       if width == W64 {
         buffer.emit_word(encode_int_binary(W64, Mul, result, left, right))
         let high_base = if signedness == Signed {
@@ -1146,7 +1146,7 @@ fn emit_vector_constant(
   low : UInt64,
   high : UInt64,
 ) -> Unit {
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let scratch = @vcode.PhysicalReg(16, Int)
   if low == high && low != 0UL {
     emit_constant(buffer, W64, scratch, low)
     emit_vector_splat(buffer, I64x2, scratch, destination)
@@ -1341,8 +1341,8 @@ fn emit_vector_shuffle(
       second_high = second_high | (second_index.to_uint64() << shift)
     }
   }
-  let first_indices = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-  let second_indices = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
+  let first_indices = @vcode.PhysicalReg(16, FpVector)
+  let second_indices = @vcode.PhysicalReg(17, FpVector)
   emit_vector_constant(buffer, first_indices, first_low, first_high)
   emit_vector_table_lookup(buffer, first, first_indices, first_indices)
   emit_vector_constant(buffer, second_indices, second_low, second_high)
@@ -1417,10 +1417,10 @@ fn emit_vector_int_binary(
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
   if operation == Mul && lane == I64x2 {
-    let left_copy = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-    let right_copy = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
-    let left_scalar = @vcode.PhysicalReg::PhysicalReg(16, Int)
-    let right_scalar = @vcode.PhysicalReg::PhysicalReg(17, Int)
+    let left_copy = @vcode.PhysicalReg(16, FpVector)
+    let right_copy = @vcode.PhysicalReg(17, FpVector)
+    let left_scalar = @vcode.PhysicalReg(16, Int)
+    let right_scalar = @vcode.PhysicalReg(17, Int)
     emit_move(buffer, V128, left_copy, left)
     emit_move(buffer, V128, right_copy, right)
     for index in 0..<2 {
@@ -1448,7 +1448,7 @@ fn emit_vector_int_binary(
     return
   }
   if lane == I64x2 && operation is Min(signedness) {
-    let mask = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+    let mask = @vcode.PhysicalReg(16, FpVector)
     emit_vector_int_compare(
       buffer,
       I64x2,
@@ -1461,7 +1461,7 @@ fn emit_vector_int_binary(
     return
   }
   if lane == I64x2 && operation is Max(signedness) {
-    let mask = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+    let mask = @vcode.PhysicalReg(16, FpVector)
     emit_vector_int_compare(
       buffer,
       I64x2,
@@ -1516,8 +1516,8 @@ fn emit_vector_int_binary(
       if lane != I32x4 {
         raise InvalidVectorInstruction
       }
-      let low = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-      let high = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
+      let low = @vcode.PhysicalReg(16, FpVector)
+      let high = @vcode.PhysicalReg(17, FpVector)
       buffer.emit_word(
         0x0E60C000U |
         (reg_bits(right) << 16) |
@@ -1642,7 +1642,7 @@ fn emit_vector_narrow(
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
   let high_source = if destination == high {
-    let scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+    let scratch = @vcode.PhysicalReg(16, FpVector)
     emit_move(buffer, V128, scratch, high)
     scratch
   } else {
@@ -1668,7 +1668,7 @@ fn emit_vector_conversion(
   source : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+  let scratch = @vcode.PhysicalReg(16, FpVector)
   match conversion {
     FloatToInt(F32x4, signedness) => {
       let base = if signedness is Signed { 0x4EA1B800U } else { 0x6EA1B800U }
@@ -1727,15 +1727,15 @@ fn emit_vector_predicate(
     emit_vector_bitmask(buffer, lane, source, destination)
     return
   }
-  let vector_scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-  let int_scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let vector_scratch = @vcode.PhysicalReg(16, FpVector)
+  let int_scratch = @vcode.PhysicalReg(16, Int)
   let reduction_base = match predicate {
     AnyTrue => 0x6E30A800U
     AllTrue(I8x16) => 0x6E31A800U
     AllTrue(I16x8) => 0x6E71A800U
     AllTrue(I32x4) => 0x6EB1A800U
     AllTrue(I64x2) => {
-      let second = @vcode.PhysicalReg::PhysicalReg(17, Int)
+      let second = @vcode.PhysicalReg(17, Int)
       emit_vector_extract_lane(buffer, I64x2, 0, None, source, int_scratch)
       emit_vector_extract_lane(buffer, I64x2, 1, None, source, second)
       buffer.emit_word(0xF100001FU | (reg_bits(int_scratch) << 5))
@@ -1765,10 +1765,10 @@ fn emit_vector_bitmask(
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
   if lane == I8x16 {
-    let weights = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-    let work = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
-    let low = @vcode.PhysicalReg::PhysicalReg(16, Int)
-    let high = @vcode.PhysicalReg::PhysicalReg(17, Int)
+    let weights = @vcode.PhysicalReg(16, FpVector)
+    let work = @vcode.PhysicalReg(17, FpVector)
+    let low = @vcode.PhysicalReg(16, Int)
+    let high = @vcode.PhysicalReg(17, Int)
     buffer.emit_word(0x6F090400U | (reg_bits(source) << 5) | reg_bits(work))
     emit_constant(buffer, W64, low, 0x8040201008040201UL)
     buffer.emit_word(0x9E670000U | (reg_bits(low) << 5) | reg_bits(weights))
@@ -1799,7 +1799,7 @@ fn emit_vector_bitmask(
     I64x2 => (2, 63U, 0xD340FC00U)
     I8x16 | F32x4 | F64x2 => raise InvalidVectorInstruction
   }
-  let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+  let scratch = @vcode.PhysicalReg(16, Int)
   for index in 0..<lane_count {
     let lane_result = if index == 0 { destination } else { scratch }
     emit_vector_extract_lane(buffer, lane, index, None, source, lane_result)
@@ -1837,8 +1837,8 @@ fn emit_vector_int_shift(
     I64x2 => 6
     F32x4 | F64x2 => raise InvalidVectorInstruction
   }
-  let int_scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
-  let vector_scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+  let int_scratch = @vcode.PhysicalReg(16, Int)
+  let vector_scratch = @vcode.PhysicalReg(16, FpVector)
   buffer.emit_word(
     0xD3400000U |
     ((width_bits - 1).reinterpret_as_uint() << 10) |
@@ -2001,7 +2001,7 @@ fn emit_vector_float_binary(
     emit_vector_binary(buffer, base, left, right, destination)
     return
   }
-  let mask = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+  let mask = @vcode.PhysicalReg(16, FpVector)
   let (first, second) = match operation {
     PseudoMin => (left, right)
     PseudoMax => (right, left)
@@ -2054,8 +2054,8 @@ fn emit_vector_float_ternary(
   addend : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
-  let left_copy = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-  let right_copy = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
+  let left_copy = @vcode.PhysicalReg(16, FpVector)
+  let right_copy = @vcode.PhysicalReg(17, FpVector)
   emit_move(buffer, V128, left_copy, left)
   emit_move(buffer, V128, right_copy, right)
   emit_move(buffer, V128, destination, addend)
@@ -2085,8 +2085,8 @@ fn emit_vector_relaxed_dot8_to16(
   right : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit {
-  let left_copy = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
-  let right_copy = @vcode.PhysicalReg::PhysicalReg(17, FpVector)
+  let left_copy = @vcode.PhysicalReg(16, FpVector)
+  let right_copy = @vcode.PhysicalReg(17, FpVector)
   emit_move(buffer, V128, left_copy, left)
   emit_move(buffer, V128, right_copy, right)
   emit_vector_binary(buffer, 0x0E20C000U, left_copy, right_copy, destination)
@@ -2184,8 +2184,8 @@ fn emit_float_copy_sign(
   sign : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise AArch64EmitError {
-  let int_scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
-  let fp_scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+  let int_scratch = @vcode.PhysicalReg(16, Int)
+  let fp_scratch = @vcode.PhysicalReg(16, FpVector)
   match ty {
     F32 => {
       emit_constant(buffer, W32, int_scratch, 0x80000000UL)
@@ -2428,8 +2428,8 @@ fn emit_prologue(
     // Establish the chain before large-frame probes can hit the guard page.
     buffer.emit_word(0xA9BF7BFDU) // STP X29, X30, [SP, #-16]!
     unwind.push(UnwindDirective(buffer.position(), StackAlloc(size=16)))
-    let fp = @vcode.PhysicalReg::PhysicalReg(29, Int)
-    let lr = @vcode.PhysicalReg::PhysicalReg(30, Int)
+    let fp = @vcode.PhysicalReg(29, Int)
+    let lr = @vcode.PhysicalReg(30, Int)
     record_saved_register_unwind(unwind, buffer.position(), 16, (fp, 0))
     record_saved_register_unwind(unwind, buffer.position(), 16, (lr, 8))
     buffer.emit_word(0x910003FDU) // MOV X29, SP
@@ -2610,7 +2610,7 @@ fn emit_tail_return_thunk(
   callee_args_size : Int32,
 ) -> Unit raise AArch64EmitError {
   if callee_args_size > frame.incoming_args_size() {
-    let return_address = @vcode.PhysicalReg::PhysicalReg(16, Int)
+    let return_address = @vcode.PhysicalReg(16, Int)
     emit_stack_access(buffer, true, I64, return_address, callee_args_size)
     emit_sp_adjust(buffer, false, callee_args_size + 16)
     buffer.emit_word(0xD61F0000U | (reg_bits(return_address) << 5))
@@ -2892,7 +2892,7 @@ fn emit_instruction(
         None => raise MissingStackObjectArea
       }
     LoadFloatConstant(ty, bits) => {
-      let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+      let scratch = @vcode.PhysicalReg(16, Int)
       if ty == F32 {
         emit_constant(buffer, W32, scratch, bits)
         buffer.emit_word(
@@ -3074,7 +3074,7 @@ fn emit_instruction(
         0x00400000U,
       )
     PopulationCount(width) => {
-      let scratch = @vcode.PhysicalReg::PhysicalReg(16, FpVector)
+      let scratch = @vcode.PhysicalReg(16, FpVector)
       let move_to_vector = if width == W32 { 0x1E270000U } else { 0x9E670000U }
       buffer.emit_word(
         move_to_vector | (reg_bits(reg(0)) << 5) | reg_bits(scratch),
@@ -3094,7 +3094,7 @@ fn emit_instruction(
         let base = if signedness == Signed { 0x9B407C00U } else { 0x9BC07C00U }
         buffer.emit_word(encode_three_register(base, reg(2), reg(0), reg(1)))
       } else {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(16, Int)
+        let scratch = @vcode.PhysicalReg(16, Int)
         let base = if signedness == Signed { 0x9B207C00U } else { 0x9BA07C00U }
         buffer.emit_word(encode_three_register(base, scratch, reg(0), reg(1)))
         buffer.emit_word(
@@ -3112,7 +3112,7 @@ fn emit_instruction(
         reg(3),
       )
     IntRemainder(width, signedness) => {
-      let quotient = @vcode.PhysicalReg::PhysicalReg(16, Int)
+      let quotient = @vcode.PhysicalReg(16, Int)
       let division = if signedness == Signed { Sdiv } else { Udiv }
       buffer.emit_word(
         encode_int_binary(width, division, quotient, reg(0), reg(1)),
@@ -3560,7 +3560,7 @@ fn emit_instruction(
       }
     }
     InternalCallIndirect(signature, plan) => {
-      let callee_register = @vcode.PhysicalReg::PhysicalReg(17, Int)
+      let callee_register = @vcode.PhysicalReg(17, Int)
       emit_call_arguments(
         buffer,
         allocation,
@@ -3609,7 +3609,7 @@ fn emit_instruction(
       emit_tail_return_thunk(buffer, frame, plan.stack_size)
     }
     TailCallIndirect(signature, plan) => {
-      let callee_register = @vcode.PhysicalReg::PhysicalReg(17, Int)
+      let callee_register = @vcode.PhysicalReg(17, Int)
       let result_area = plan
         .result_area_register()
         .map(destination => (signature.params.length() + 1, destination))

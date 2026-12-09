@@ -366,9 +366,9 @@ fn lower_direct_operation(
       UnsignedRem => IntRemainder(width, Unsigned)
       _ => abort("matched checked integer arithmetic above")
     }
-    let accumulator = @vcode.PhysicalReg::PhysicalReg(0, Int)
-    let high = @vcode.PhysicalReg::PhysicalReg(2, Int)
-    let divisor = @vcode.PhysicalReg::PhysicalReg(11, Int)
+    let accumulator = @vcode.PhysicalReg(0, Int)
+    let high = @vcode.PhysicalReg(2, Int)
+    let divisor = @vcode.PhysicalReg(11, Int)
     let inputs = [
       @vcode.Input::fixed(operands[0], accumulator),
       @vcode.Input::fixed(operands[1], divisor),
@@ -860,9 +860,9 @@ fn lower_direct_operation(
   ) catch {
     error => raise BuildFailure(cause=error)
   }
-  let accumulator = @vcode.PhysicalReg::PhysicalReg(0, Int)
-  let high = @vcode.PhysicalReg::PhysicalReg(2, Int)
-  let temp_reg = @vcode.PhysicalReg::PhysicalReg(11, Int)
+  let accumulator = @vcode.PhysicalReg(0, Int)
+  let high = @vcode.PhysicalReg(2, Int)
+  let temp_reg = @vcode.PhysicalReg(11, Int)
   let inputs = match selected {
     IntHighMultiply(_, _) =>
       [

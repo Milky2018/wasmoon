@@ -241,7 +241,7 @@ test "rollback retains new exception records escaping into managed tables" {
   let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
   defer store.close()
   let tag = store.alloc_tag({ params: [], results: [], })
-  let table = @runtime.Table::Table(ExnRef, 1, None)
+  let table = @runtime.Table(ExnRef, 1, None)
   store.alloc_table(table, use_jit=false) |> ignore
   store.with_instantiation(fn() -> Unit raise @runtime.RuntimeError {
     let exception = store.alloc_exn(tag, [])

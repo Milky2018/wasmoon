@@ -39,7 +39,7 @@ test "frontend validation context owns linked and module-local contracts" {
   )
   translation_context.tags[0] = { type_idx: 0, }
 
-  let direct = @milkir.FunctionBuilder::FunctionBuilder("linked_call")
+  let direct = @milkir.FunctionBuilder("linked_call")
   let direct_argument = direct.add_param(I32)
   direct.add_result(I64)
   let direct_results = @wasm_milkir.call_multi(direct, 10, [I64], [
@@ -51,7 +51,7 @@ test "frontend validation context owns linked and module-local contracts" {
     validation_context,
   )
 
-  let indirect = @milkir.FunctionBuilder::FunctionBuilder("table64_call")
+  let indirect = @milkir.FunctionBuilder("table64_call")
   let table_index = indirect.add_param(I64)
   let indirect_argument = indirect.add_param(I32)
   indirect.add_result(I64)
@@ -69,7 +69,7 @@ test "frontend validation context owns linked and module-local contracts" {
     validation_context,
   )
 
-  let aggregate = @milkir.FunctionBuilder::FunctionBuilder("aggregate")
+  let aggregate = @milkir.FunctionBuilder("aggregate")
   let reference = aggregate.add_param(Ref)
   aggregate.add_result(F64)
   let field = @wasm_milkir.struct_get(aggregate, 1, 0, reference, F64)
@@ -79,7 +79,7 @@ test "frontend validation context owns linked and module-local contracts" {
     validation_context,
   )
 
-  let thrown = @milkir.FunctionBuilder::FunctionBuilder("throw")
+  let thrown = @milkir.FunctionBuilder("throw")
   let integer = thrown.add_param(I32)
   let float = thrown.add_param(F64)
   @wasm_milkir.emit_throw(thrown, 0, [integer, float])

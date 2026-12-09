@@ -1,6 +1,6 @@
 ///|
 test "render element segments" {
-  let mod_ = @types.Module::Module()
+  let mod_ = @types.Module()
   mod_.elems.push({
     mode: Passive,
     type_: FuncRef,

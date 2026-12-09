@@ -1134,7 +1134,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
     let inst = store.get_func_inst(func_addr)
     match inst {
       HostFunc(_) | ThrowingHostFunc(_) => {
-        let caller = @runtime.Caller::Caller(store, caller_instance)
+        let caller = @runtime.Caller(store, caller_instance)
         match inst.invoke_sync_host(caller, args) {
           HostCallReturned(values) => ImportedReturned(values)
           HostCallThrown(tag, values, roots) =>
@@ -1151,7 +1151,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           self.async_host_errors.set(invocation_id, error)
           raise error
         }
-        let caller = @runtime.Caller::Caller(store, caller_instance)
+        let caller = @runtime.Caller(store, caller_instance)
         let polled = driver.poll(func_addr, f, caller, args)
         match polled {
           AsyncHostThrown(tag, values) => ImportedThrown(tag, values)

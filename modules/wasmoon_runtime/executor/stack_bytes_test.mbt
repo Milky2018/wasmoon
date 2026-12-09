@@ -198,7 +198,7 @@ test "cooperative and host suspension retain the stack byte reservation" {
       #|)
     ),
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "pause", host)
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -247,7 +247,7 @@ test "host reentry has its own byte budget and count limits remain independent" 
     func_type={ params: [], results: [I32], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "leaf", host)
   let instance = @executor.instantiate_module_with_imports(
     store,

@@ -408,7 +408,7 @@ test "compiled and interpreted reference mutations feed the same young collector
         collected.val = generation_collection(heap.get_ptr(), [])
         []
       })
-      let imports = @runtime.Imports::Imports(store)
+      let imports = @runtime.Imports(store)
       imports.add_func("h", "promote", promote)
       imports.add_func("h", "young", young)
       let instance = @executor.instantiate_module_with_imports(

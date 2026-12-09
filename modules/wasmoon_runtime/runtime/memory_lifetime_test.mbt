@@ -1,7 +1,7 @@
 ///|
 test "Store close invalidates retained Memory aliases" {
-  let store = @runtime.Store::Store()
-  let memory = @runtime.Memory::Memory(1, None)
+  let store = @runtime.Store()
+  let memory : @runtime.Memory = Memory(1, None)
   store.alloc_mem(memory) |> ignore
   store.close()
   debug_inspect(
@@ -12,9 +12,9 @@ test "Store close invalidates retained Memory aliases" {
 
 ///|
 test "Memory aliases retain one Store owner and are released exactly once" {
-  let first = @runtime.Store::Store()
-  let second = @runtime.Store::Store()
-  let memory = @runtime.Memory::Memory(1, None)
+  let first = @runtime.Store()
+  let second = @runtime.Store()
+  let memory : @runtime.Memory = Memory(1, None)
   first.alloc_mem(memory) |> ignore
   first.alloc_mem(memory) |> ignore
   try second.alloc_mem(memory) catch {
@@ -41,8 +41,8 @@ test "Memory aliases retain one Store owner and are released exactly once" {
 
 ///|
 test "raising Memory access reports a closed handle" {
-  let store = @runtime.Store::Store()
-  let memory = @runtime.Memory::Memory(1, None)
+  let store = @runtime.Store()
+  let memory : @runtime.Memory = Memory(1, None)
   store.alloc_mem(memory) |> ignore
   store.close()
   try memory.load_i32_at(0L) catch {
@@ -56,11 +56,11 @@ test "raising Memory access reports a closed handle" {
 test "independent shared memory owners survive either Store closing" {
   for source_closes_first in [false, true] {
     for memory64 in [false, true] {
-      let source = @runtime.Store::Store()
-      let destination = @runtime.Store::Store()
+      let source = @runtime.Store()
+      let destination = @runtime.Store()
       defer source.close()
       defer destination.close()
-      let original = @runtime.Memory::Memory(
+      let original : @runtime.Memory = Memory(
         1,
         Some(3),
         is_shared=true,
@@ -98,13 +98,13 @@ test "independent shared memory owners survive either Store closing" {
 
 ///|
 test "shared memory can be retained again after its original Store closes" {
-  let first = @runtime.Store::Store()
-  let second = @runtime.Store::Store()
-  let third = @runtime.Store::Store()
+  let first = @runtime.Store()
+  let second = @runtime.Store()
+  let third = @runtime.Store()
   defer first.close()
   defer second.close()
   defer third.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
   first.alloc_mem(memory) |> ignore
   let middle = second.get_mem(second.alloc_shared_mem(memory))
   first.close()
@@ -116,11 +116,11 @@ test "shared memory can be retained again after its original Store closes" {
 
 ///|
 test "shared memory import rejects ordinary and closed handles" {
-  let source = @runtime.Store::Store()
-  let destination = @runtime.Store::Store()
+  let source = @runtime.Store()
+  let destination = @runtime.Store()
   defer source.close()
   defer destination.close()
-  let ordinary = @runtime.Memory::Memory(1, Some(1))
+  let ordinary : @runtime.Memory = Memory(1, Some(1))
   source.alloc_mem(ordinary) |> ignore
   try destination.alloc_shared_mem(ordinary) catch {
     error =>
@@ -131,7 +131,7 @@ test "shared memory import rejects ordinary and closed handles" {
   } noraise {
     _ => fail("ordinary memory must not cross Store ownership")
   }
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
+  let memory : @runtime.Memory = Memory(1, Some(1), is_shared=true)
   source.alloc_mem(memory) |> ignore
   destination.close()
   try destination.alloc_shared_mem(memory) catch {
@@ -142,7 +142,7 @@ test "shared memory import rejects ordinary and closed handles" {
   memory.store_i32_at(0L, 7)
   inspect(memory.load_i32_at(0L), content="7")
   source.close()
-  let next = @runtime.Store::Store()
+  let next = @runtime.Store()
   defer next.close()
   try next.alloc_shared_mem(memory) catch {
     error => inspect(error, content="memory is closed")

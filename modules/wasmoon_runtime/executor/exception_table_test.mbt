@@ -36,14 +36,14 @@ test "interpreter function exception payloads survive table admission and mutati
   let tag = store.alloc_tag({ params: [RefFunc], results: [], })
   for function in [host, instance.func_addrs[0]] {
     let exception = store.alloc_exn(tag, [FuncRef(function)])
-    let initial = @runtime.Table::Table(
+    let initial : @runtime.Table = Table(
       ExnRef,
       1,
       None,
       init_value=ExnRef(exception),
     )
     store.alloc_table(initial) |> ignore
-    let mutated = @runtime.Table::Table(ExnRef, 1, None)
+    let mutated : @runtime.Table = Table(ExnRef, 1, None)
     store.alloc_table(mutated) |> ignore
     mutated.set(0, ExnRef(exception))
     for table in [initial, mutated] {

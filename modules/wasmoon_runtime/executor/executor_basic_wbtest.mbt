@@ -793,7 +793,7 @@ test "function call: call_indirect" {
 ///|
 test "host function: simple call" {
   // Create a store and add host function to it
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   let host_fn : (Array[@types.Value]) -> Array[@types.Value] raise @runtime.RuntimeError = args => {
     match args[0] {
       I32(n) => [I32(n * 2)]
@@ -828,7 +828,7 @@ test "host function: simple call" {
   }
 
   // Set up imports
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("env", "double", host_addr)
 
   // Instantiate with the existing store
@@ -842,7 +842,7 @@ test "host function: simple call" {
 
 ///|
 test "host function: caller can access exported memory" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
 
   // Host function writes 7 into caller-exported memory "mem" at address 0.
   let host_fn : (@runtime.Caller, Array[@types.Value]) -> Array[@types.Value] raise @runtime.RuntimeError = (
@@ -905,7 +905,7 @@ test "host function: caller can access exported memory" {
     tags: [],
     func_names: Map([]),
   }
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("env", "write_mem0", host_addr)
   let instance = instantiate_module_with_imports(store, mod, imports)
   let results = call_exported_func(store, instance, "main", [])
@@ -918,8 +918,8 @@ test "host function: caller can access exported memory" {
 ///|
 test "memory import: shared memory between modules" {
   // Create a store and allocate a shared memory
-  let store = @runtime.Store::Store()
-  let shared_mem = @runtime.Memory::Memory(1, None) // 1 page
+  let store = @runtime.Store()
+  let shared_mem : @runtime.Memory = Memory(1, None) // 1 page
   let mem_addr = store.alloc_mem(shared_mem)
 
   // Write a value to the shared memory
@@ -963,7 +963,7 @@ test "memory import: shared memory between modules" {
   }
 
   // Set up imports
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_memory("env", "memory", mem_addr)
 
   // Instantiate with the existing store
@@ -978,8 +978,8 @@ test "memory import: shared memory between modules" {
 ///|
 test "memory import: write to imported memory" {
   // Create a store and allocate a shared memory
-  let store = @runtime.Store::Store()
-  let shared_mem = @runtime.Memory::Memory(1, None)
+  let store = @runtime.Store()
+  let shared_mem : @runtime.Memory = Memory(1, None)
   let mem_addr = store.alloc_mem(shared_mem)
 
   // Create a module that imports this memory and writes to it
@@ -1016,7 +1016,7 @@ test "memory import: write to imported memory" {
     tags: [],
     func_names: Map([]),
   }
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_memory("env", "mem", mem_addr)
   let instance = instantiate_module_with_imports(store, mod, imports)
   call_exported_func(store, instance, "write", []) |> ignore
@@ -1032,7 +1032,7 @@ test "memory import: write to imported memory" {
 
 ///|
 test "import validation: missing import raises error" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
 
   // Create a module that requires an import but don't provide it
   let func : @types.FunctionCode = { locals: [], body: [I32Const(1)], }
@@ -1055,7 +1055,7 @@ test "import validation: missing import raises error" {
   }
 
   // Empty imports - should fail
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
 
   // Should raise UnknownImport
   inspect(

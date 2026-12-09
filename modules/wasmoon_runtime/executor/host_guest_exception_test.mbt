@@ -38,7 +38,7 @@ test "explicit host exceptions are catchable while ordinary errors and traps esc
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   imports.add_tag("h", "other", other)
@@ -184,7 +184,7 @@ test "host exception roots survive reentry and deliver a concrete reference payl
     store.collect_garbage() |> ignore
     selected.val.unwrap().throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   let module_ = @wat.parse(
     (
@@ -237,7 +237,7 @@ async test "async host exceptions preserve rooted payloads across await and comp
     store.collect_garbage() |> ignore
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   imports.add_tag("h", "other", other)
@@ -352,7 +352,7 @@ async test "cancelling an async host operation retires its prepared exception" {
     blocked.acquire()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "wait", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -414,7 +414,7 @@ async test "concurrent host exception completions keep invocation payloads separ
     },
     func_type={ params: [I32], results: [], },
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "e", tag)
   let instance = @executor.instantiate_module_with_imports(

@@ -1,6 +1,6 @@
 ///|
 test "public signature construction materializes canonical parameters" {
-  let signature = @milkir.Signature::Signature([I32, I64], [I64])
+  let signature = @milkir.Signature([I32, I64], [I64])
   let func = @milkir.Function::with_signature("signature", signature)
   debug_inspect(
     func.param(0),
@@ -24,7 +24,7 @@ test "public signature construction materializes canonical parameters" {
 
 ///|
 test "public builder finalizes and prints a scalar function" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("add_two")
+  let builder = @milkir.FunctionBuilder("add_two")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let two = builder.iconst_i32(2)
@@ -47,7 +47,7 @@ test "public builder finalizes and prints a scalar function" {
 
 ///|
 test "public builder passes values through block parameters" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("choose")
+  let builder = @milkir.FunctionBuilder("choose")
   let condition = builder.add_param(I32)
   let on_true = builder.add_param(I64)
   let on_false = builder.add_param(I64)
@@ -74,7 +74,7 @@ test "public builder passes values through block parameters" {
 
 ///|
 test "public builder derives block parameters from function parameters" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("forward_parameters")
+  let builder = @milkir.FunctionBuilder("forward_parameters")
   let first = builder.add_param(I32)
   let second = builder.add_param(I64)
   builder.add_result(I64)
@@ -107,7 +107,7 @@ test "public builder derives block parameters from function parameters" {
 
 ///|
 test "public builder exposes integer constants without inspecting instructions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("constant_lookup")
+  let builder = @milkir.FunctionBuilder("constant_lookup")
   builder.add_result(I32)
   let forty = builder.iconst_i32(40)
   let two = builder.iconst_i32(2)
@@ -152,7 +152,7 @@ test "public low-level construction retains instruction metadata" {
 
 ///|
 test "terminator replacement requires explicit provenance preservation" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("source")
+  let builder = @milkir.FunctionBuilder("source")
   builder.set_source_byte_offset(Some(42L)) |> ignore
   builder.trap(Unreachable, message="original")
   let block = builder.current_block()

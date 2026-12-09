@@ -1,11 +1,11 @@
 ///|
 test "P1 pointers use the upper half of wasm32 memory" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let memory = @runtime.Memory::Memory(32769, Some(32769))
+  let memory = @runtime.Memory(32769, Some(32769))
   store.alloc_mem(memory) |> ignore
   let output : Array[Bytes] = []
-  let context = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let context = @wasi.WasiContextBuilder()
     .args(["猫😀"])
     .stdout(bytes => output.push(bytes))
     .build()

@@ -1,6 +1,6 @@
 ///|
 test "F32 numeric constants preserve their value" {
-  let builder = FunctionBuilder::FunctionBuilder("f32_value")
+  let builder = FunctionBuilder("f32_value")
   builder.add_result(F32)
   let value = builder.fconst_f32(1.0)
   builder.return_([value])
@@ -10,7 +10,7 @@ test "F32 numeric constants preserve their value" {
 ///|
 test "floating constants preserve zero signs and NaN payloads" {
   let f32_bits : Array[UInt32] = [0U, 0x80000000U, 0x7FC00001U]
-  let f32_builder = FunctionBuilder::FunctionBuilder("f32_bits")
+  let f32_builder = FunctionBuilder("f32_bits")
   for bits in f32_bits {
     f32_builder.fconst_f32(Float::reinterpret_from_uint(bits)) |> ignore
   }
@@ -27,7 +27,7 @@ test "floating constants preserve zero signs and NaN payloads" {
   let f64_bits : Array[UInt64] = [
     0UL, 0x8000000000000000UL, 0x7FF8000000000001UL,
   ]
-  let f64_builder = FunctionBuilder::FunctionBuilder("f64_bits")
+  let f64_builder = FunctionBuilder("f64_bits")
   for bits in f64_bits {
     f64_builder.fconst_f64(bits.reinterpret_as_double()) |> ignore
   }

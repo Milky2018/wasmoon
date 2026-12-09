@@ -46,7 +46,7 @@ test "explicit resume rejects a runnable thread" {
       component,
       ComponentValidationConfig(false),
     )
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     let error = try {

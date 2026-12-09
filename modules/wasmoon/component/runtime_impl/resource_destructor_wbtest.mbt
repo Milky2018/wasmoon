@@ -6,7 +6,7 @@ test "resource destructor dispatch restores task context on return and trap" {
     init_task_meta(state, caller, 11, 0L)
     state.tasks.write_task_contexts(caller, Map([(0, I32(1234))]))
     push_task(state, caller, true)
-    let store = @runtime.Store::Store()
+    let store = @runtime.Store()
     defer store.close()
     let observed : Array[(Int32?, Bool, Bool)] = []
     let engine = CoreExecutionEngine(fn(_, _, _) { () }, fn(

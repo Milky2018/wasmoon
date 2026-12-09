@@ -205,8 +205,8 @@ fn scalar_memory_address(
   if displacement >= -0x80000000L && displacement <= 0x7FFFFFFFL {
     return (address, displacement.to_int())
   }
-  let immediate = @vcode.PhysicalReg::PhysicalReg(10, Int)
-  let scratch = @vcode.PhysicalReg::PhysicalReg(11, Int)
+  let immediate = @vcode.PhysicalReg(10, Int)
+  let scratch = @vcode.PhysicalReg(11, Int)
   emit_constant(buffer, W64, immediate, offset)
   buffer.encoder.x86_emit_gpr(Mov, R64, scratch.id, address.id)
   buffer.encoder.x86_emit_gpr(Add, R64, scratch.id, immediate.id)
@@ -299,7 +299,7 @@ fn emit_atomic_rmw(
       let working = if result == value {
         value
       } else {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+        let scratch = @vcode.PhysicalReg(10, Int)
         emit_move(
           buffer,
           if operation_width == W64 {
@@ -338,7 +338,7 @@ fn emit_atomic_rmw(
       offset
     }
     And | Or | Xor => {
-      let desired = @vcode.PhysicalReg::PhysicalReg(2, Int)
+      let desired = @vcode.PhysicalReg(2, Int)
       let offset = buffer.position()
       match width {
         W8 => buffer.encoder.x86_emit_movzx_r32_m8(result.id, address.id, 0)
@@ -468,7 +468,7 @@ fn emit_stack_address(
   if offset <= 0x7FFFFFFF {
     buffer.encoder.x86_emit_add_r_imm32(destination.id, offset)
   } else {
-    let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+    let scratch = @vcode.PhysicalReg(10, Int)
     emit_constant(buffer, W64, scratch, offset.to_uint64())
     buffer.encoder.x86_emit_gpr(Add, R64, destination.id, scratch.id)
   }
@@ -546,8 +546,8 @@ fn emit_reverse_bits(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> Unit {
-  let value = @vcode.PhysicalReg::PhysicalReg(10, Int)
-  let temporary = @vcode.PhysicalReg::PhysicalReg(11, Int)
+  let value = @vcode.PhysicalReg(10, Int)
+  let temporary = @vcode.PhysicalReg(11, Int)
   emit_move(buffer, integer_type(width), value, source)
   let stages : Array[(Int32, UInt64)] = if width == W32 {
     [
@@ -595,8 +595,8 @@ fn emit_population_count(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> Unit {
-  let value = @vcode.PhysicalReg::PhysicalReg(10, Int)
-  let temporary = @vcode.PhysicalReg::PhysicalReg(11, Int)
+  let value = @vcode.PhysicalReg(10, Int)
+  let temporary = @vcode.PhysicalReg(11, Int)
   emit_move(buffer, integer_type(width), value, source)
   emit_move(buffer, integer_type(width), temporary, value)
   if width == W32 {
@@ -676,8 +676,8 @@ fn emit_int_unary(
       }
     }
     Clz => {
-      let fallback = @vcode.PhysicalReg::PhysicalReg(10, Int)
-      let maximum = @vcode.PhysicalReg::PhysicalReg(11, Int)
+      let fallback = @vcode.PhysicalReg(10, Int)
+      let maximum = @vcode.PhysicalReg(11, Int)
       emit_constant(buffer, width, fallback, 0xFFFFFFFFFFFFFFFFUL)
       if width == W32 {
         buffer.encoder.x86_emit_bsr_r32_r32(destination.id, source.id)
@@ -732,7 +732,7 @@ fn emit_int_binary(
   if operation is (Lsl | Asr | Lsr | Ror) {
     let working = if destination.id == 1 ||
       (destination == right && destination != left) {
-      @vcode.PhysicalReg::PhysicalReg(10, Int)
+      @vcode.PhysicalReg(10, Int)
     } else {
       destination
     }
@@ -750,7 +750,7 @@ fn emit_int_binary(
     return
   }
   let working = if destination == right && destination != left {
-    @vcode.PhysicalReg::PhysicalReg(10, Int)
+    @vcode.PhysicalReg(10, Int)
   } else {
     destination
   }
@@ -782,7 +782,7 @@ fn emit_int_with_overflow(
   match operation {
     Add(signedness) => {
       let working = if result == right && result != left {
-        @vcode.PhysicalReg::PhysicalReg(10, Int)
+        @vcode.PhysicalReg(10, Int)
       } else {
         result
       }
@@ -805,7 +805,7 @@ fn emit_int_with_overflow(
     }
     Sub(signedness) => {
       let working = if result == right && result != left {
-        @vcode.PhysicalReg::PhysicalReg(10, Int)
+        @vcode.PhysicalReg(10, Int)
       } else {
         result
       }
@@ -853,7 +853,7 @@ fn emit_vector_constant(
   low : UInt64,
   high : UInt64,
 ) -> Unit {
-  let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+  let scratch = @vcode.PhysicalReg(10, Int)
   emit_constant(buffer, W64, scratch, low)
   buffer.encoder.x86_emit_movq_xmm_r64(destination.id, scratch.id)
   emit_constant(buffer, W64, scratch, high)
@@ -1084,8 +1084,8 @@ fn emit_vector_table_lookup(
   indices : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit {
-  let mask = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
-  let constant = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+  let mask = @vcode.PhysicalReg(15, FpVector)
+  let constant = @vcode.PhysicalReg(14, FpVector)
   emit_move(buffer, V128, destination, table)
   emit_move(buffer, V128, mask, indices)
   emit_vector_constant(
@@ -1120,8 +1120,8 @@ fn emit_vector_shuffle(
       second_high = second_high | (second_index.to_uint64() << shift)
     }
   }
-  let first_copy = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-  let second_copy = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+  let first_copy = @vcode.PhysicalReg(14, FpVector)
+  let second_copy = @vcode.PhysicalReg(15, FpVector)
   emit_move(buffer, V128, first_copy, first)
   emit_move(buffer, V128, second_copy, second)
   emit_vector_constant(buffer, destination, first_low, first_high)
@@ -1161,7 +1161,7 @@ fn emit_vector_int_unary(
         I16x8 => buffer.encoder.x86_emit_xmm(Pabsw, destination.id, source.id)
         I32x4 => buffer.encoder.x86_emit_xmm(Pabsd, destination.id, source.id)
         I64x2 => {
-          let sign = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let sign = @vcode.PhysicalReg(14, FpVector)
           emit_move(buffer, V128, destination, source)
           emit_move(buffer, V128, sign, source)
           buffer.encoder.x86_emit_psrad_xmm_imm8(sign.id, 31)
@@ -1173,7 +1173,7 @@ fn emit_vector_int_unary(
       }
     Negate => {
       let source_reg = if destination == source {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+        let scratch = @vcode.PhysicalReg(14, FpVector)
         emit_move(buffer, V128, scratch, source)
         scratch
       } else {
@@ -1190,8 +1190,8 @@ fn emit_vector_int_unary(
       if lane != I8x16 {
         raise InvalidVectorInstruction
       }
-      let source_copy = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-      let table = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+      let source_copy = @vcode.PhysicalReg(14, FpVector)
+      let table = @vcode.PhysicalReg(15, FpVector)
       emit_move(buffer, V128, source_copy, source)
       emit_vector_constant(
         buffer, destination, 0x0F0F0F0F0F0F0F0FUL, 0x0F0F0F0F0F0F0F0FUL,
@@ -1217,9 +1217,9 @@ fn emit_vector_int_unary(
     ExtendAddPairwise(signedness) =>
       match lane {
         I16x8 => {
-          let ones = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let ones = @vcode.PhysicalReg(14, FpVector)
           let input = if signedness == Signed && destination == source {
-            let preserved = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+            let preserved = @vcode.PhysicalReg(15, FpVector)
             emit_move(buffer, V128, preserved, source)
             preserved
           } else {
@@ -1237,7 +1237,7 @@ fn emit_vector_int_unary(
           }
         }
         I32x4 => {
-          let ones = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let ones = @vcode.PhysicalReg(14, FpVector)
           emit_move(buffer, V128, destination, source)
           if signedness == Unsigned {
             emit_vector_constant(
@@ -1257,8 +1257,8 @@ fn emit_vector_int_unary(
           }
         }
         I64x2 => {
-          let even = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-          let odd = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+          let even = @vcode.PhysicalReg(14, FpVector)
+          let odd = @vcode.PhysicalReg(15, FpVector)
           buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(even.id, source.id, 0x88)
           buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(odd.id, source.id, 0xDD)
           if signedness == Signed {
@@ -1305,8 +1305,8 @@ fn emit_vector_int_binary(
     }
     Mul =>
       if lane == I8x16 {
-        let right_copy = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-        let high = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+        let right_copy = @vcode.PhysicalReg(14, FpVector)
+        let high = @vcode.PhysicalReg(15, FpVector)
         emit_move(buffer, V128, destination, left)
         emit_move(buffer, V128, right_copy, right)
         emit_vector_constant(
@@ -1335,7 +1335,7 @@ fn emit_vector_int_binary(
         }
       } else if lane == I64x2 {
         let left_source = if destination == left {
-          let preserved = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let preserved = @vcode.PhysicalReg(14, FpVector)
           emit_move(buffer, V128, preserved, left)
           preserved
         } else {
@@ -1345,7 +1345,7 @@ fn emit_vector_int_binary(
           if right == left {
             left_source
           } else {
-            let preserved = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+            let preserved = @vcode.PhysicalReg(15, FpVector)
             emit_move(buffer, V128, preserved, right)
             preserved
           }
@@ -1382,7 +1382,7 @@ fn emit_vector_int_binary(
     Min(signedness) | Max(signedness) =>
       if lane == I64x2 {
         let left_source = if destination == left {
-          let preserved = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let preserved = @vcode.PhysicalReg(14, FpVector)
           emit_move(buffer, V128, preserved, left)
           preserved
         } else {
@@ -1392,7 +1392,7 @@ fn emit_vector_int_binary(
           if right == left {
             left_source
           } else {
-            let preserved = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+            let preserved = @vcode.PhysicalReg(15, FpVector)
             emit_move(buffer, V128, preserved, right)
             preserved
           }
@@ -1474,8 +1474,8 @@ fn emit_vector_int_binary(
       }
     }
     ExtendMultiply(half, signedness) => {
-      let first = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-      let second = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+      let first = @vcode.PhysicalReg(14, FpVector)
+      let second = @vcode.PhysicalReg(15, FpVector)
       emit_vector_extension(buffer, lane, half == High, signedness, left, first)
       emit_vector_extension(
         buffer,
@@ -1494,8 +1494,8 @@ fn emit_vector_int_binary(
     Q15MultiplyRoundedSaturating => {
       let source = prepare_xmm_two_operand(buffer, destination, left, right)
       buffer.encoder.x86_emit_xmm(Pmulhrsw, destination.id, source.id)
-      let minimum = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-      let mask = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+      let minimum = @vcode.PhysicalReg(14, FpVector)
+      let mask = @vcode.PhysicalReg(15, FpVector)
       emit_vector_constant(
         buffer, minimum, 0x8000800080008000UL, 0x8000800080008000UL,
       )
@@ -1581,8 +1581,8 @@ fn emit_vector_conversion(
   source : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let first = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-  let second = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+  let first = @vcode.PhysicalReg(14, FpVector)
+  let second = @vcode.PhysicalReg(15, FpVector)
   match conversion {
     FloatToInt(F32x4, signedness) =>
       if signedness == Signed {
@@ -1705,8 +1705,8 @@ fn emit_vector_predicate(
     emit_vector_bitmask(buffer, lane, source, destination)
     return
   }
-  let zero = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-  let work = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+  let zero = @vcode.PhysicalReg(14, FpVector)
+  let work = @vcode.PhysicalReg(15, FpVector)
   buffer.encoder.x86_emit_xmm(Pxor, zero.id, zero.id)
   emit_move(buffer, V128, work, source)
   match predicate {
@@ -1756,8 +1756,8 @@ fn emit_vector_bitmask(
     I32x4 => buffer.encoder.x86_emit_movmskps_r32_xmm(destination.id, source.id)
     I64x2 => buffer.encoder.x86_emit_movmskpd_r32_xmm(destination.id, source.id)
     I16x8 => {
-      let packed = @vcode.PhysicalReg::PhysicalReg(10, Int)
-      let bit = @vcode.PhysicalReg::PhysicalReg(11, Int)
+      let packed = @vcode.PhysicalReg(10, Int)
+      let bit = @vcode.PhysicalReg(11, Int)
       buffer.encoder.x86_emit_pmovmskb_r32_xmm(packed.id, source.id)
       emit_constant(buffer, W32, destination, 0UL)
       for index in 0..<8 {
@@ -1798,7 +1798,7 @@ fn emit_vector_int_shift(
   match operation {
     Left =>
       if lane == I8x16 {
-        let low = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+        let low = @vcode.PhysicalReg(14, FpVector)
         emit_move(buffer, V128, low, source)
         buffer.encoder.x86_emit_xmm(Pxor, 15, 15)
         buffer.encoder.x86_emit_xmm(Punpcklbw, low.id, 15)
@@ -1821,7 +1821,7 @@ fn emit_vector_int_shift(
       }
     Right(Unsigned) =>
       if lane == I8x16 {
-        let low = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+        let low = @vcode.PhysicalReg(14, FpVector)
         emit_move(buffer, V128, low, source)
         buffer.encoder.x86_emit_xmm(Pxor, 15, 15)
         buffer.encoder.x86_emit_xmm(Punpcklbw, low.id, 15)
@@ -1837,7 +1837,7 @@ fn emit_vector_int_shift(
     Right(Signed) =>
       match lane {
         I8x16 => {
-          let low = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let low = @vcode.PhysicalReg(14, FpVector)
           emit_move(buffer, V128, low, source)
           buffer.encoder.x86_emit_xmm(Punpcklbw, low.id, low.id)
           buffer.encoder.x86_emit_xmm(Punpckhbw, destination.id, destination.id)
@@ -1851,7 +1851,7 @@ fn emit_vector_int_shift(
         I16x8 | I32x4 =>
           buffer.encoder.x86_emit_psra_xmm_xmm(raw_lane, destination.id, 15)
         I64x2 => {
-          let sign = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+          let sign = @vcode.PhysicalReg(14, FpVector)
           emit_vector_constant(
             buffer, sign, 0x8000000000000000UL, 0x8000000000000000UL,
           )
@@ -1877,7 +1877,7 @@ fn emit_vector_int_compare(
   let raw_lane = raw_integer_lane(lane)
   if lane == I64x2 {
     let left_source = if destination == left {
-      let preserved = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let preserved = @vcode.PhysicalReg(14, FpVector)
       emit_move(buffer, V128, preserved, left)
       preserved
     } else {
@@ -1887,7 +1887,7 @@ fn emit_vector_int_compare(
       if right == left {
         left_source
       } else {
-        let preserved = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+        let preserved = @vcode.PhysicalReg(15, FpVector)
         emit_move(buffer, V128, preserved, right)
         preserved
       }
@@ -1925,7 +1925,7 @@ fn emit_vector_int_compare(
     let source = prepare_xmm_two_operand(buffer, destination, left, right)
     buffer.encoder.x86_emit_pcmpeq_xmm_xmm(raw_lane, destination.id, source.id)
     if comparison == NotEqual {
-      let ones = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let ones = @vcode.PhysicalReg(14, FpVector)
       buffer.encoder.x86_emit_xmm(Pcmpeqd, ones.id, ones.id)
       buffer.encoder.x86_emit_xmm(Pxor, destination.id, ones.id)
     }
@@ -1942,8 +1942,8 @@ fn emit_vector_int_compare(
     let source = prepare_xmm_two_operand(buffer, destination, first, second)
     buffer.encoder.x86_emit_pcmpgt_xmm_xmm(raw_lane, destination.id, source.id)
   } else {
-    let mask = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-    let second_copy = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+    let mask = @vcode.PhysicalReg(14, FpVector)
+    let second_copy = @vcode.PhysicalReg(15, FpVector)
     let pattern = match lane {
       I8x16 => 0x8080808080808080UL
       I16x8 => 0x8000800080008000UL
@@ -1962,7 +1962,7 @@ fn emit_vector_int_compare(
     )
   }
   if invert {
-    let ones = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+    let ones = @vcode.PhysicalReg(14, FpVector)
     buffer.encoder.x86_emit_xmm(Pcmpeqd, ones.id, ones.id)
     buffer.encoder.x86_emit_xmm(Pxor, destination.id, ones.id)
   }
@@ -1983,7 +1983,7 @@ fn emit_vector_float_unary(
   match operation {
     Absolute | Negate => {
       emit_move(buffer, V128, destination, source)
-      let mask = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let mask = @vcode.PhysicalReg(14, FpVector)
       buffer.encoder.x86_emit_xmm(Pcmpeqd, mask.id, mask.id)
       if operation == Absolute {
         if f32 {
@@ -2046,8 +2046,8 @@ fn emit_vector_float_binary(
     raise InvalidVectorInstruction
   }
   if operation == Min || operation == Max {
-    let first = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
-    let second = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+    let first = @vcode.PhysicalReg(14, FpVector)
+    let second = @vcode.PhysicalReg(15, FpVector)
     emit_move(buffer, V128, first, left)
     emit_move(buffer, V128, second, right)
     if operation == Min {
@@ -2188,14 +2188,14 @@ fn emit_vector_float_ternary(
     raise InvalidVectorInstruction
   }
   let right_reg = if destination == right {
-    let scratch = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+    let scratch = @vcode.PhysicalReg(14, FpVector)
     emit_move(buffer, V128, scratch, right)
     scratch
   } else {
     right
   }
   let addend_reg = if destination == addend {
-    let scratch = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+    let scratch = @vcode.PhysicalReg(15, FpVector)
     emit_move(buffer, V128, scratch, addend)
     scratch
   } else {
@@ -2235,7 +2235,7 @@ fn emit_vector_bitwise(
   match operation {
     Not => {
       emit_move(buffer, V128, destination, first)
-      let ones = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let ones = @vcode.PhysicalReg(14, FpVector)
       buffer.encoder.x86_emit_xmm(Pcmpeqd, ones.id, ones.id)
       buffer.encoder.x86_emit_xmm(Pxor, destination.id, ones.id)
     }
@@ -2249,14 +2249,14 @@ fn emit_vector_bitwise(
       }
     }
     AndNot => {
-      let scratch = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let scratch = @vcode.PhysicalReg(14, FpVector)
       emit_move(buffer, V128, scratch, second)
       buffer.encoder.x86_emit_xmm(Pandn, scratch.id, first.id)
       emit_move(buffer, V128, destination, scratch)
     }
     BitSelect => {
-      let second_copy = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
-      let mask_copy = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      let second_copy = @vcode.PhysicalReg(15, FpVector)
+      let mask_copy = @vcode.PhysicalReg(14, FpVector)
       emit_move(buffer, V128, second_copy, second)
       emit_move(buffer, V128, mask_copy, mask)
       emit_move(buffer, V128, destination, first)
@@ -2279,7 +2279,7 @@ fn prepare_xmm_two_operand(
   }
   if destination == right {
     let scratch = if left.id != 14 && right.id != 14 {
-      @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+      @vcode.PhysicalReg(14, FpVector)
     } else if left.id != 15 && right.id != 15 {
       PhysicalReg(15, FpVector)
     } else {
@@ -2300,7 +2300,7 @@ fn materialize_scalar_mask(
   bits : UInt64,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+  let scratch = @vcode.PhysicalReg(10, Int)
   match ty {
     F32 => {
       emit_constant(buffer, W32, scratch, bits)
@@ -2357,7 +2357,7 @@ fn emit_float_unary(
     }
     Negate | Absolute => {
       emit_move(buffer, ty, destination, source)
-      let mask = @vcode.PhysicalReg::PhysicalReg(
+      let mask = @vcode.PhysicalReg(
         if destination.id == 14 {
           15
         } else {
@@ -2397,7 +2397,7 @@ fn emit_scalar_min_max(
   right : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let scratch = @vcode.PhysicalReg::PhysicalReg(
+  let scratch = @vcode.PhysicalReg(
     if destination.id == 14 {
       15
     } else {
@@ -2494,8 +2494,8 @@ fn emit_float_copy_sign(
   sign : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let int_scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
-  let fp_scratch = @vcode.PhysicalReg::PhysicalReg(
+  let int_scratch = @vcode.PhysicalReg(10, Int)
+  let fp_scratch = @vcode.PhysicalReg(
     if destination.id == 14 {
       15
     } else {
@@ -2518,7 +2518,7 @@ fn emit_float_copy_sign(
   match ty {
     F32 => {
       buffer.encoder.x86_emit_xmm(Andps, fp_scratch.id, sign.id)
-      let clear = @vcode.PhysicalReg::PhysicalReg(
+      let clear = @vcode.PhysicalReg(
         if fp_scratch.id == 14 {
           15
         } else {
@@ -2532,7 +2532,7 @@ fn emit_float_copy_sign(
     }
     F64 => {
       buffer.encoder.x86_emit_xmm(Andpd, fp_scratch.id, sign.id)
-      let clear = @vcode.PhysicalReg::PhysicalReg(
+      let clear = @vcode.PhysicalReg(
         if fp_scratch.id == 14 {
           15
         } else {
@@ -2673,8 +2673,8 @@ fn emit_unchecked_float_to_int(
     }
   } else {
     let scalar_type : @native.ValueType = if float == F32 { F32 } else { F64 }
-    let threshold = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
-    let adjusted = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+    let threshold = @vcode.PhysicalReg(15, FpVector)
+    let adjusted = @vcode.PhysicalReg(14, FpVector)
     materialize_scalar_mask(
       buffer,
       scalar_type,
@@ -2747,7 +2747,7 @@ fn emit_saturating_float_to_int(
     buffer.encoder.x86_emit_xmm(Ucomisd, source.id, source.id)
   }
   let nan = buffer.emit_local_jcc(RawPs)
-  let threshold = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+  let threshold = @vcode.PhysicalReg(15, FpVector)
   materialize_scalar_mask(buffer, scalar_type, lower_bits, threshold)
   if float == F32 {
     buffer.encoder.x86_emit_xmm(Ucomiss, source.id, threshold.id)
@@ -2855,7 +2855,7 @@ fn emit_conversion(
         (I64, F64, Signed) =>
           buffer.encoder.x86_emit_cvtsi2sd_xmm_r64(destination.id, source.id)
         (I32, F32, Unsigned) => {
-          let zero_extended = @vcode.PhysicalReg::PhysicalReg(10, Int)
+          let zero_extended = @vcode.PhysicalReg(10, Int)
           buffer.encoder.x86_emit_gpr(Mov, R32, zero_extended.id, source.id)
           buffer.encoder.x86_emit_cvtsi2ss_xmm_r64(
             destination.id,
@@ -2863,7 +2863,7 @@ fn emit_conversion(
           )
         }
         (I32, F64, Unsigned) => {
-          let zero_extended = @vcode.PhysicalReg::PhysicalReg(10, Int)
+          let zero_extended = @vcode.PhysicalReg(10, Int)
           buffer.encoder.x86_emit_gpr(Mov, R32, zero_extended.id, source.id)
           buffer.encoder.x86_emit_cvtsi2sd_xmm_r64(
             destination.id,
@@ -2873,8 +2873,8 @@ fn emit_conversion(
         (I64, F32 | F64, Unsigned) => {
           buffer.encoder.x86_emit_gpr(Test, R64, source.id, source.id)
           let nonnegative = buffer.emit_local_jcc(RawPl)
-          let first = @vcode.PhysicalReg::PhysicalReg(10, Int)
-          let second = @vcode.PhysicalReg::PhysicalReg(11, Int)
+          let first = @vcode.PhysicalReg(10, Int)
+          let second = @vcode.PhysicalReg(11, Int)
           buffer.encoder.x86_emit_gpr(Mov, R64, first.id, source.id)
           buffer.encoder.x86_emit_gpr_shift_imm8(Shr, R64, first.id, 1)
           buffer.encoder.x86_emit_gpr(Mov, R64, second.id, source.id)
@@ -3194,7 +3194,7 @@ fn emit_function_outputs(
       value_home(function, allocation, output_instruction, 0) {
       Register(address) => address
       Stack(slot) => {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+        let scratch = @vcode.PhysicalReg(10, Int)
         emit_stack_access(
           buffer,
           true,
@@ -3213,7 +3213,7 @@ fn emit_function_outputs(
         } else {
           14
         }
-        let scratch = @vcode.PhysicalReg::PhysicalReg(
+        let scratch = @vcode.PhysicalReg(
           scratch_id,
           @vcode.reg_class_for_value_type(ty),
         )
@@ -3328,7 +3328,7 @@ fn emit_instruction(
         None => raise MissingStackObjectArea
       }
     LoadFloatConstant(ty, bits) => {
-      let scratch = @vcode.PhysicalReg::PhysicalReg(10, Int)
+      let scratch = @vcode.PhysicalReg(10, Int)
       if ty == F32 {
         emit_constant(buffer, W32, scratch, bits)
         buffer.encoder.x86_emit_movd_xmm_r32(reg(0).id, scratch.id)
@@ -3385,7 +3385,7 @@ fn emit_instruction(
       let scalar = if reg(1) == reg(2) && reg(0) != reg(2) {
         // A floating-point input may share the result's SIMD register. Save it
         // before the base-vector copy overwrites that register.
-        let saved = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+        let saved = @vcode.PhysicalReg(15, FpVector)
         emit_move(buffer, V128, saved, reg(1))
         saved
       } else {
@@ -3526,7 +3526,7 @@ fn emit_instruction(
         buffer.encoder.x86_emit_cmp_r_imm32(reg(1).id, -1)
       }
       let divisor_is_safe = buffer.emit_local_jcc(RawNe)
-      let minimum = @vcode.PhysicalReg::PhysicalReg(10, Int)
+      let minimum = @vcode.PhysicalReg(10, Int)
       emit_constant(
         buffer,
         width,
@@ -3605,14 +3605,14 @@ fn emit_instruction(
       }
     FloatTernary(ty, operation) => {
       let right = if reg(3) == reg(1) {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(14, FpVector)
+        let scratch = @vcode.PhysicalReg(14, FpVector)
         emit_move(buffer, ty, scratch, reg(1))
         scratch
       } else {
         reg(1)
       }
       let addend = if reg(3) == reg(2) {
-        let scratch = @vcode.PhysicalReg::PhysicalReg(15, FpVector)
+        let scratch = @vcode.PhysicalReg(15, FpVector)
         emit_move(buffer, ty, scratch, reg(2))
         scratch
       } else {
@@ -3919,7 +3919,7 @@ fn emit_instruction(
       )
     }
     InternalCallIndirect(_, plan) => {
-      let callee_register = @vcode.PhysicalReg::PhysicalReg(0, Int)
+      let callee_register = @vcode.PhysicalReg(0, Int)
       emit_call_arguments(
         buffer,
         allocation,
@@ -3958,7 +3958,7 @@ fn emit_instruction(
     }
     TailCallIndirect(_, plan) => {
       let tail_frame = frame.tail_call_plan(plan.stack_size)
-      let callee_register = @vcode.PhysicalReg::PhysicalReg(0, Int)
+      let callee_register = @vcode.PhysicalReg(0, Int)
       emit_call_arguments(
         buffer,
         allocation,

@@ -134,7 +134,7 @@ test "failed resource admission rolls back Core allocations and permits reuse" {
 
 ///|
 test "deadline and cancellation preflight prevent guest effects" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let effects = Ref(0)
   for deadline in [true, false] {

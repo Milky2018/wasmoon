@@ -18,7 +18,7 @@ fn UsePosition::with_preference(
 
 ///|
 test "live range lookup uses a direct per-class dense index" {
-  let ranges = LiveRangeSet::LiveRangeSet([])
+  let ranges = LiveRangeSet([])
   let int_reg : VirtualReg = { id: 4096, class: Int, }
   let float_reg : VirtualReg = { id: 4096, class: Float, }
   ranges.add_range(LiveRange(0, int_reg))
@@ -641,7 +641,7 @@ test "plan verifier queries each block successor list once" {
 test "production fragments cache local allocation metadata" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
-  let range = LiveRange::LiveRange(0, { id: 0, class: Int, })
+  let range = LiveRange(0, { id: 0, class: Int, })
   range.add_range(ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)))
   range.add_range(ProgramRange(ProgramPoint(2, 0), ProgramPoint(2, 2)))
   range.add_use(
@@ -652,7 +652,7 @@ test "production fragments cache local allocation metadata" {
       Some(r0),
     ),
   )
-  let ranges = LiveRangeSet::LiveRangeSet([0, 1, 2])
+  let ranges = LiveRangeSet([0, 1, 2])
   ranges.add_range(range)
   let (segments, _) = build_allocation_segments(ranges, allocatable=[r0, r1])
   debug_inspect(

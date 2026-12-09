@@ -146,7 +146,7 @@ async test "async host function suspends wasm without blocking the host task" {
   let events : Array[String] = []
   let host_started = @async.Semaphore(1, initial_value=0)
   let host_may_finish = @async.Semaphore(1, initial_value=0)
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -190,7 +190,7 @@ async test "async host function suspends wasm without blocking the host task" {
 
 ///|
 test "sync wasm call rejects an async host function" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -218,7 +218,7 @@ test "sync wasm call rejects an async host function" {
 
 ///|
 async test "async host function preserves its runtime error" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -299,7 +299,7 @@ async test "parked async host-call arguments remain GC roots" {
 
 ///|
 async test "resumable async calls preserve wasm exceptions after suspension" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -342,7 +342,7 @@ async test "resumable async calls preserve wasm exceptions after suspension" {
 
 ///|
 test "synchronous instantiation rejects an async start function" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -370,7 +370,7 @@ test "synchronous instantiation rejects an async start function" {
 ///|
 async test "asynchronous instantiation runs an async start exactly once" {
   let calls = [0]
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -465,7 +465,7 @@ async test "failed async host call releases interpreter GC roots" {
 
 ///|
 async test "one interpreter invocation can await multiple host calls" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -496,7 +496,7 @@ async test "one interpreter invocation can await multiple host calls" {
 ///|
 test "synchronous linker instantiation executes start exactly once" {
   let calls = [0]
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_host_func(
     "host",

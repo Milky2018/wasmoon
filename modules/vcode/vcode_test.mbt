@@ -503,7 +503,7 @@ test "Allocation checker requires indexed reload and spill edits" {
   let allocation = @vcode.Allocation::for_function(function)
   let parameter_slot = allocation.create_stack_slot(I64, 8, 8)
   let result_slot = allocation.create_stack_slot(I64, 8, 8)
-  let transfer_reg = @vcode.PhysicalReg::PhysicalReg(0, Int)
+  let transfer_reg = @vcode.PhysicalReg(0, Int)
   allocation.assign_value(parameter, Stack(parameter_slot)) |> ignore
   allocation.assign_value(results[0], Stack(result_slot)) |> ignore
   allocation.assign_operand(add, 0, transfer_reg) |> ignore
@@ -939,7 +939,7 @@ test "allocation verification preserves aliases of parallel block parameters" {
     )
     let function = builder.finish()
     let allocation = @vcode.Allocation::for_function(function)
-    let register = @vcode.PhysicalReg::PhysicalReg(0, Int)
+    let register = @vcode.PhysicalReg(0, Int)
     for
       value in [
         source,

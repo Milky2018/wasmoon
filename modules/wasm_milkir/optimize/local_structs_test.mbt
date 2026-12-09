@@ -47,7 +47,7 @@ fn remaining_struct_accesses(function : @milkir.Function) -> Int32 {
 ///|
 test "loop field forwarding retains observable stores and aliased writes" {
   for aliasing in [false, true] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("loop_field")
+    let b = @milkir.FunctionBuilder("loop_field")
     b.add_param(I64) |> ignore
     let object = b.add_param(Ref)
     let other = b.add_param(Ref)
@@ -94,7 +94,7 @@ test "loop field forwarding retains observable stores and aliased writes" {
 
 ///|
 test "private fields merge with existing block arguments and integer widths" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("private_branch")
+  let b = @milkir.FunctionBuilder("private_branch")
   let condition = b.add_param(I32)
   b.add_result(I64)
   let object = @wasm_milkir.struct_new(b, 1, [b.iconst_i64(7L)])
@@ -119,7 +119,7 @@ test "private fields merge with existing block arguments and integer widths" {
 ///|
 test "escaping fields remain observable through calls and returns" {
   for escape in ["call", "return"] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("escaped_\{escape}")
+    let b = @milkir.FunctionBuilder("escaped_\{escape}")
     let object = @wasm_milkir.struct_new(b, 0, [b.iconst_i32(7)])
     @wasm_milkir.struct_set(b, 0, 0, object, b.iconst_i32(42))
     @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
@@ -141,7 +141,7 @@ test "escaping fields remain observable through calls and returns" {
 ///|
 test "private scalar promotion respects O0 and O1" {
   for level in [@generic.OptLevel::O0, O1] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("private_unoptimized")
+    let b = @milkir.FunctionBuilder("private_unoptimized")
     let object = @wasm_milkir.struct_new(b, 0, [b.iconst_i32(7)])
     b.add_result(I32)
     b.return_([@wasm_milkir.struct_get(b, 0, 0, object, I32)])
@@ -154,7 +154,7 @@ test "private scalar promotion respects O0 and O1" {
 
 ///|
 test "loop allocations keep their separate dynamic field state" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("loop_box")
+  let b = @milkir.FunctionBuilder("loop_box")
   let condition = b.add_param(I32)
   let loop_ = b.create_block()
   let exit = b.create_block()
@@ -175,7 +175,7 @@ test "loop allocations keep their separate dynamic field state" {
 
 ///|
 test "private integer struct fields become loop-carried SSA without removing allocation" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("private_counter")
+  let b = @milkir.FunctionBuilder("private_counter")
   let limit = b.add_param(I32)
   b.add_result(I32)
   let object = @wasm_milkir.struct_new(b, 0, [b.iconst_i32(0)])

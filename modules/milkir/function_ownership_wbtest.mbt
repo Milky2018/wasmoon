@@ -1,7 +1,7 @@
 ///|
 test "builder rejects a block owned by another function" {
-  let first = FunctionBuilder::FunctionBuilder("first")
-  let second = FunctionBuilder::FunctionBuilder("second")
+  let first = FunctionBuilder("first")
+  let second = FunctionBuilder("second")
   let own_block = first.current_block()
   first.switch_to_block(second.current_block())
   inspect(physical_equal(first.current_block(), own_block), content="true")
@@ -14,9 +14,9 @@ test "builder rejects a block owned by another function" {
 
 ///|
 test "builder rejects a value owned by another function" {
-  let first = FunctionBuilder::FunctionBuilder("first")
+  let first = FunctionBuilder("first")
   let foreign = first.add_param(I32)
-  let second = FunctionBuilder::FunctionBuilder("second")
+  let second = FunctionBuilder("second")
   let own_value = second.add_param(I32)
   second.iadd(foreign, own_value) |> ignore
   inspect(second.current_block().instruction_count(), content="0")

@@ -25,11 +25,7 @@ fn validate_module_core(
   stack_switching~ : Bool,
   with_context~ : Bool,
 ) -> Unit raise ValidationError {
-  let ctx = ValidationContext::ValidationContext(
-    mod,
-    bulk_memory~,
-    stack_switching~,
-  )
+  let ctx = ValidationContext(mod, bulk_memory~, stack_switching~)
   validate_segment_features(mod, bulk_memory)
   validate_continuation_types(mod, stack_switching)
   validate_module_declarations(mod, ctx, stack_switching) catch {

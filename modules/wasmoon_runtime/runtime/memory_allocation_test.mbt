@@ -1,9 +1,9 @@
 ///|
 test "memory constructor capacity denial leaves Store allocation unchanged" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let rejected = try {
-    let memory = @runtime.Memory::Memory(65537, None)
+    let memory : @runtime.Memory = Memory(65537, None)
     store.alloc_mem(memory) |> ignore
     false
   } catch {

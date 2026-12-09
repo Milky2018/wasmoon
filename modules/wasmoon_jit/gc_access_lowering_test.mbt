@@ -21,7 +21,7 @@ test "both targets select explicit heap GC word helper contracts" {
     data_segment_exists: fn(_) { false },
     element_segment_type: fn(_) { None },
   })
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("planned_gc_access")
+  let builder = @milkir.FunctionBuilder("planned_gc_access")
   builder.add_param(Ptr) |> ignore
   let struct_ref = builder.add_param(Ref)
   let array_ref = builder.add_param(Ref)
@@ -78,7 +78,7 @@ test "both targets materialize one preheader view for an entire array loop" {
     element_segment_type: fn(_) { None },
   })
   for produced in [false, true] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("borrowed_array_loop")
+    let b = @milkir.FunctionBuilder("borrowed_array_loop")
     b.add_param(Ptr) |> ignore
     let argument = b.add_param(Ref)
     b.add_result(I32)
@@ -146,9 +146,7 @@ test "both targets reserve reference structs without removing the collecting fal
     element_segment_type: fn(_) { None },
   })
   for (default_, copies) in [(false, 1), (true, 1), (false, 12), (true, 12)] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder(
-      "reference_struct_allocation",
-    )
+    let b = @milkir.FunctionBuilder("reference_struct_allocation")
     b.add_param(Ptr) |> ignore
     let child = b.add_param(Ref)
     b.add_result(Ref)

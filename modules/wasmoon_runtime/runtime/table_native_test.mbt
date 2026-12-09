@@ -1,8 +1,8 @@
 ///|
 test "host and native table writes are immediately visible without a JIT boundary" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let table = @runtime.Table::Table(RefNullEq, 1, Some(4), init_value=I31(1))
+  let table : @runtime.Table = Table(RefNullEq, 1, Some(4), init_value=I31(1))
   let address = store.alloc_table(table)
   let native = store.get_jit_table(address).unwrap()
   table.set(0, I31(7))
@@ -17,9 +17,9 @@ test "host and native table writes are immediately visible without a JIT boundar
 ///|
 test "native growth is authoritative for runtime size limits copy and quota" {
   let budget = @runtime.ResourceBudget::new(table_elements=4L)
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
-  let table = @runtime.Table::Table(RefNullEq, 1, Some(4), init_value=I31(1))
+  let table : @runtime.Table = Table(RefNullEq, 1, Some(4), init_value=I31(1))
   let native = store.get_jit_table(store.alloc_table(table)).unwrap()
   assert_eq(native.raw_ptr().grow_value(2L, 19L, -1), 1L)
   assert_eq(table.size(), 3)
@@ -43,7 +43,7 @@ test "native external tables preserve wrapper identity and root it across collec
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let wrapped = store.wrap_as_extern(I31(7))
-  let table = @runtime.Table::Table(ExternRef, 1, None, init_value=wrapped)
+  let table : @runtime.Table = Table(ExternRef, 1, None, init_value=wrapped)
   let native = store.get_jit_table(store.alloc_table(table)).unwrap()
   assert_eq(table.get(0), wrapped)
   assert_eq(table.get(0), wrapped)
@@ -65,7 +65,7 @@ extern "c" fn shared_table_live_count() -> Int64 = "wasmoon_jit_debug_shared_ind
 
 ///|
 fn allocate_unretained_table_store() -> Unit raise {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   store.alloc_table(Table(FuncRef, 1, None)) |> ignore
 }
 
@@ -79,9 +79,9 @@ test "native table backing does not retain an otherwise unreferenced Store" {
 ///|
 test "late CHeap activation updates tables admitted before and after the switch" {
   for before_activation in [true, false] {
-    let store = @runtime.Store::Store()
+    let store = @runtime.Store()
     defer store.close()
-    let table = @runtime.Table::Table(RefNullEq, 2, None)
+    let table : @runtime.Table = Table(RefNullEq, 2, None)
     if before_activation {
       store.alloc_table(table) |> ignore
     }
@@ -103,9 +103,9 @@ test "late CHeap activation updates tables admitted before and after the switch"
 
 ///|
 test "late CHeap activation traces table roots and reclaims unrelated garbage" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let table = @runtime.Table::Table(RefNullEq, 1, None)
+  let table : @runtime.Table = Table(RefNullEq, 1, None)
   store.alloc_table(table) |> ignore
   store.enable_c_heap()
   let rooted = store.alloc_array(0, [I32(42)])
@@ -121,7 +121,7 @@ test "late CHeap activation traces table roots and reclaims unrelated garbage" {
 
 ///|
 test "late CHeap activation decodes native exception array payloads" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   store.enable_c_heap()
   let tag = store.alloc_tag({ params: [RefNullEq], results: [], })
@@ -144,10 +144,10 @@ test "null-backed external wrappers retain identity through native tables and GC
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let wrapped = store.wrap_as_extern(Null)
-  let initial = @runtime.Table::Table(RefExtern, 1, None, init_value=wrapped)
+  let initial : @runtime.Table = Table(RefExtern, 1, None, init_value=wrapped)
   store.alloc_table(initial) |> ignore
   assert_eq(initial.get(0), wrapped)
-  let mutated = @runtime.Table::Table(ExternRef, 2, None)
+  let mutated : @runtime.Table = Table(ExternRef, 2, None)
   store.alloc_table(mutated) |> ignore
   mutated.set(0, wrapped)
   mutated.copy_from(1, initial, 0, 1)
@@ -169,9 +169,9 @@ test "null-backed external wrappers retain identity through native tables and GC
 ///|
 test "zero table growth does not encode an unused exception initializer" {
   let budget = @runtime.ResourceBudget::new(gc_objects=1L)
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
-  let table = @runtime.Table::Table(ExnRef, 1, None)
+  let table : @runtime.Table = Table(ExnRef, 1, None)
   store.alloc_table(table) |> ignore
   let tag = store.alloc_tag({ params: [], results: [], })
   let exception = store.alloc_exn(tag, [])
@@ -186,9 +186,9 @@ test "rejected table growth leaves initializer and table quotas unchanged" {
       gc_objects=objects,
       table_elements=1L,
     )
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
-    let table = @runtime.Table::Table(ExnRef, 1, None)
+    let table : @runtime.Table = Table(ExnRef, 1, None)
     store.alloc_table(table) |> ignore
     let tag = store.alloc_tag({ params: [], results: [], })
     let exception = store.alloc_exn(tag, [])
@@ -209,9 +209,9 @@ test "failed native table growth rolls back snapshots and can be retried" {
   let mut successes = 0
   for attempt in 1..<9 {
     let budget = @runtime.ResourceBudget::new(gc_objects=4L, table_elements=2L)
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
-    let table = @runtime.Table::Table(ExnRef, 1, None)
+    let table : @runtime.Table = Table(ExnRef, 1, None)
     store.alloc_table(table) |> ignore
     let child_tag = store.alloc_tag({ params: [], results: [], })
     let child = store.alloc_exn(child_tag, [])

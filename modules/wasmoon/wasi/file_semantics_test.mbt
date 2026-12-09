@@ -4,7 +4,7 @@ test "Preview 1 allocation and positioned append preserve the logical cursor" {
     "/wasmoon-p1-file-\{@wasi.native_clock_gettime_monotonic()}"
   let native = @wasi.native_open(path, [ReadWrite, Create, Exclusive], 0o600).unwrap()
   defer @wasi.native_unlinkat(0, path, 0) |> ignore
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder().build()
+  let ctx = @wasi.WasiContextBuilder().build()
   let fd = ctx.alloc_fd({
     native_fd: native,
     file_type: RegularFile,
@@ -16,9 +16,9 @@ test "Preview 1 allocation and positioned append preserve the logical cursor" {
     rights_inheriting: 0L,
   })
   defer ctx.close_fd(fd) |> ignore
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   mem.write_i32(0, 100)
   mem.write_i32(4, 3)

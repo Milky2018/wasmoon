@@ -96,12 +96,12 @@ fn contextual_error_for(
 
 ///|
 test "contextual Wasm validation rejects forged call contracts" {
-  let direct = @milkir.FunctionBuilder::FunctionBuilder("bad_direct_call")
+  let direct = @milkir.FunctionBuilder("bad_direct_call")
   let direct_arg = direct.add_param(I32)
   @wasm_milkir.call_multi(direct, 7, [F64], [direct_arg]) |> ignore
   direct.return_([])
 
-  let indirect = @milkir.FunctionBuilder::FunctionBuilder("bad_indirect_call")
+  let indirect = @milkir.FunctionBuilder("bad_indirect_call")
   let table_index = indirect.add_param(I32)
   let indirect_arg = indirect.add_param(I64)
   @wasm_milkir.call_indirect_multi(indirect, 2, 1, [F32], table_index, [
@@ -110,7 +110,7 @@ test "contextual Wasm validation rejects forged call contracts" {
   |> ignore
   indirect.return_([])
 
-  let reference = @milkir.FunctionBuilder::FunctionBuilder("bad_call_ref")
+  let reference = @milkir.FunctionBuilder("bad_call_ref")
   let function_reference = reference.add_param(CallableRef)
   let reference_arg = reference.add_param(I32)
   @wasm_milkir.call_ref_multi(reference, 2, [F32], function_reference, [
@@ -119,7 +119,7 @@ test "contextual Wasm validation rejects forged call contracts" {
   |> ignore
   reference.return_([])
 
-  let tail = @milkir.FunctionBuilder::FunctionBuilder("bad_tail_call")
+  let tail = @milkir.FunctionBuilder("bad_tail_call")
   tail.add_result(F32)
   let tail_arg = tail.add_param(I32)
   let fallback_result = tail.add_param(F32)
@@ -146,24 +146,24 @@ test "contextual Wasm validation rejects forged call contracts" {
 
 ///|
 test "contextual Wasm validation rejects forged aggregate contracts" {
-  let get = @milkir.FunctionBuilder::FunctionBuilder("bad_struct_get")
+  let get = @milkir.FunctionBuilder("bad_struct_get")
   let struct_reference = get.add_param(Ref)
   @wasm_milkir.struct_get(get, 3, 0, struct_reference, F64) |> ignore
   get.return_([])
 
-  let packed = @milkir.FunctionBuilder::FunctionBuilder("bad_struct_packed_get")
+  let packed = @milkir.FunctionBuilder("bad_struct_packed_get")
   let packed_reference = packed.add_param(Ref)
   @wasm_milkir.struct_get_s(packed, 3, 1, packed_reference, 2) |> ignore
   packed.return_([])
 
-  let set = @milkir.FunctionBuilder::FunctionBuilder("bad_array_set")
+  let set = @milkir.FunctionBuilder("bad_array_set")
   let array_reference = set.add_param(Ref)
   let array_index = set.add_param(I32)
   let array_value = set.add_param(I32)
   @wasm_milkir.array_set(set, 4, array_reference, array_index, array_value)
   set.return_([])
 
-  let copy = @milkir.FunctionBuilder::FunctionBuilder("bad_array_copy")
+  let copy = @milkir.FunctionBuilder("bad_array_copy")
   let destination = copy.add_param(Ref)
   let destination_offset = copy.add_param(I32)
   let source = copy.add_param(Ref)
@@ -194,38 +194,34 @@ test "contextual Wasm validation rejects forged aggregate contracts" {
 
 ///|
 test "contextual Wasm validation rejects invalid indices and exception payloads" {
-  let memory = @milkir.FunctionBuilder::FunctionBuilder("bad_memory")
+  let memory = @milkir.FunctionBuilder("bad_memory")
   let vmctx = memory.add_param(I64)
   @wasm_milkir.load_mem_base(memory, vmctx, 4, Mutable) |> ignore
   memory.return_([])
 
-  let function_reference = @milkir.FunctionBuilder::FunctionBuilder(
-    "bad_function_reference",
-  )
+  let function_reference = @milkir.FunctionBuilder("bad_function_reference")
   @wasm_milkir.get_func_ref(function_reference, 99) |> ignore
   function_reference.return_([])
 
-  let segment = @milkir.FunctionBuilder::FunctionBuilder("bad_segment")
+  let segment = @milkir.FunctionBuilder("bad_segment")
   let offset = segment.add_param(I32)
   let length = segment.add_param(I32)
   @wasm_milkir.array_new_data(segment, 4, 8, offset, length) |> ignore
   segment.return_([])
 
-  let element = @milkir.FunctionBuilder::FunctionBuilder("bad_element_segment")
+  let element = @milkir.FunctionBuilder("bad_element_segment")
   let element_offset = element.add_param(I32)
   let element_length = element.add_param(I32)
   @wasm_milkir.array_new_elem(element, 4, 0, element_offset, element_length)
   |> ignore
   element.return_([])
 
-  let thrown = @milkir.FunctionBuilder::FunctionBuilder("bad_throw")
+  let thrown = @milkir.FunctionBuilder("bad_throw")
   let payload = thrown.add_param(I64)
   @wasm_milkir.emit_throw(thrown, 0, [payload])
   thrown.return_([])
 
-  let reference_type = @milkir.FunctionBuilder::FunctionBuilder(
-    "bad_reference_type",
-  )
+  let reference_type = @milkir.FunctionBuilder("bad_reference_type")
   let reference_value = reference_type.add_param(Ref)
   @wasm_milkir.ref_cast(reference_type, 99, false, reference_value, Ref)
   |> ignore
@@ -255,7 +251,7 @@ test "contextual Wasm validation rejects invalid indices and exception payloads"
 
 ///|
 test "contextual Wasm validation accepts built-in abstract heap types" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("abstract_ref_cast")
+  let builder = @milkir.FunctionBuilder("abstract_ref_cast")
   let reference = builder.add_param(Ref)
   builder.add_result(Ref)
   let cast = @wasm_milkir.ref_cast(builder, -1, true, reference, Ref)
@@ -268,7 +264,7 @@ test "contextual Wasm validation accepts built-in abstract heap types" {
 
 ///|
 test "contextual Wasm validation still rejects the invalid heap type marker" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("invalid_heap_marker")
+  let builder = @milkir.FunctionBuilder("invalid_heap_marker")
   let reference = builder.add_param(Ref)
   @wasm_milkir.ref_test(builder, -100, false, reference) |> ignore
   builder.return_([])

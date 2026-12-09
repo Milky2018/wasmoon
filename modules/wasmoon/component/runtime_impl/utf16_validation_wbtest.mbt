@@ -1,6 +1,6 @@
 ///|
 test "UTF-16 rejects unpaired surrogates and overflowing lengths" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let memory = store.get_mem(store.alloc_mem(Memory(1, None)))
   for unit in [0xd800, 0xdc00, 0xdbff, 0xdfff] {

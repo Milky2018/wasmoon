@@ -1,10 +1,10 @@
 ///|
 test "P1 argument and environment tables use UTF-8 byte sizes and offsets" {
-  let context = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let context = @wasi.WasiContextBuilder()
     .args(["猫😀", "é"])
     .env("名", "😀")
     .build()
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory = @runtime.Memory(1, None)
   inspect(@wasi.args_sizes_get(context, memory, 0, 4), content="0")
   inspect(memory.read_i32(0), content="2")
   inspect(memory.read_i32(4), content="11")
@@ -27,11 +27,9 @@ test "P1 argument and environment tables use UTF-8 byte sizes and offsets" {
 ///|
 test "P1 preopen directory names preserve UTF-8 without a terminator" {
   let root = @test_fs.temp_dir()
-  let context = @wasi.WasiContextBuilder::WasiContextBuilder()
-    .preopen_dir(root, "猫😀")
-    .build()
+  let context = @wasi.WasiContextBuilder().preopen_dir(root, "猫😀").build()
   defer context.close_fd(3) |> ignore
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory = @runtime.Memory(1, None)
   inspect(@wasi.fd_prestat_get(context, memory, 3, 0), content="0")
   inspect(memory.read_i32(4), content="7")
   inspect(@wasi.fd_prestat_dir_name(context, memory, 3, 32, 6), content="37")

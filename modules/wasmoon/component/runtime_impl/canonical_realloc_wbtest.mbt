@@ -35,7 +35,7 @@ test "canonical realloc uses fresh context and cannot leave its component" {
       component,
       ComponentValidationConfig(false),
     )
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     if invalid {

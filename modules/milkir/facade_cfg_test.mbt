@@ -1,6 +1,6 @@
 ///|
 fn build_public_diamond() -> @milkir.Function raise @milkir.VerifyError {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("diamond")
+  let builder = @milkir.FunctionBuilder("diamond")
   let condition = builder.add_param(I32)
   let left = builder.create_block()
   let right = builder.create_block()
@@ -111,7 +111,7 @@ test "public CFG renders graphviz edges" {
 
 ///|
 test "public CFG discovers a natural loop and its preheader" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("loop")
+  let builder = @milkir.FunctionBuilder("loop")
   let condition = builder.add_param(I32)
   let header = builder.create_block()
   let body = builder.create_block()
@@ -142,7 +142,7 @@ test "public CFG discovers a natural loop and its preheader" {
 
 ///|
 test "public CFG preserves discovery order for multiple natural loops" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("two_loops")
+  let builder = @milkir.FunctionBuilder("two_loops")
   let condition = builder.add_param(I32)
   let first_header = builder.create_block()
   let first_body = builder.create_block()

@@ -746,7 +746,7 @@ fn sexpr_to_wat(expr : SExpr) -> String {
     // byte escapes (and allow invalid escapes to disappear before validation).
     Str(_, spelling) => spelling
     List(items) => {
-      let out = StringBuilder::StringBuilder()
+      let out = StringBuilder()
       out.write_char('(')
       for i in 0..<items.length() {
         if i > 0 {
@@ -5490,7 +5490,7 @@ fn compile_component_expr_with_outer(
     }
   }
 
-  let state = ComponentBuildState::ComponentBuildState(
+  let state = ComponentBuildState(
     outer_type_scopes, outer_core_type_scopes, outer_component_scopes, outer_core_module_scopes,
   )
 
@@ -5645,7 +5645,7 @@ fn compile_component_expr(
 
 ///|
 pub fn parse_component_wat(input : String) -> Bytes raise ComponentTextError {
-  let reader = TextReader::TextReader(input)
+  let reader = TextReader(input)
   let root = parse_sexpr(reader)
   reader.skip_ws_and_comments()
   if !reader.is_eof() {

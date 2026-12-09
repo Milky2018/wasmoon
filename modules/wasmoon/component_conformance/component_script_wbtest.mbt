@@ -1,7 +1,7 @@
 ///|
 test "component conformance JSON roundtrips control characters" {
   let text = "\u{0000}\u{0001}\u{0008}\u{000C}\t\r\n\"\\😀"
-  let result = ScriptResult::ScriptResult()
+  let result = ScriptResult()
   result.add_failed(text)
   assert_eq(
     @json.parse(component_test_json(false, None, text, text, Some(result))),
@@ -21,7 +21,7 @@ test "component conformance JSON roundtrips control characters" {
 
 ///|
 test "component conformance JSON status fields remain stable" {
-  let result = ScriptResult::ScriptResult()
+  let result = ScriptResult()
   result.add_passed()
   result.add_failed("x")
   let json = component_test_json(

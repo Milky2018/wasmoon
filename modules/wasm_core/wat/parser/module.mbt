@@ -64,7 +64,7 @@ priv struct Parser {
 
 ///|
 fn Parser::Parser(input : String) -> Parser raise WatError {
-  let lexer = Lexer::Lexer(input)
+  let lexer = Lexer(input)
   let first_token = lexer.next_token()
   {
     lexer,
@@ -617,7 +617,7 @@ pub fn parse(
   implicit_module~ : Bool = false,
 ) -> @types.Module raise WatError {
   let input = if implicit_module {
-    let probe = Lexer::Lexer(input)
+    let probe = Lexer(input)
     if probe.next_token().token == LParen &&
       probe.next_token().token == Keyword("module") {
       input
@@ -631,7 +631,7 @@ pub fn parse(
   } else {
     input
   }
-  let parser = Parser::Parser(input)
+  let parser = Parser(input)
   let mod_ = parser.parse_module()
   if parser.current.token != Eof {
     raise UnexpectedToken("unexpected trailing tokens", parser.loc())
@@ -648,7 +648,7 @@ fn Parser::parse_module(self : Parser) -> @types.Module raise WatError {
   if self.current.token is Id(_) {
     self.advance()
   }
-  let mod_ = @types.Module::Module()
+  let mod_ = @types.Module()
 
   // First pass: collect all names (to support forward references)
   // Save lexer state

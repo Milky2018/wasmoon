@@ -126,7 +126,7 @@ pub fn ValidationErrorContext::with_instruction(
 ///|
 /// Format the validation error with full context for display
 pub fn ValidationErrorContext::format(self : ValidationErrorContext) -> String {
-  let result = StringBuilder::StringBuilder()
+  let result = StringBuilder()
   result.write_string("validation error: ")
   result.write_string(self.error_msg)
   result.write_string("\n")

@@ -1,6 +1,6 @@
 ///|
 test "funcref registration release preserves duplicate active owner" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let first = register_funcref_entries(store, [
     StoreFuncrefEntry(store_addr=0, func_ptr=100L),
@@ -16,7 +16,7 @@ test "funcref registration release preserves duplicate active owner" {
 
 ///|
 test "funcref registration release restores previous owner" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let previous = register_funcref_entries(store, [
     StoreFuncrefEntry(store_addr=0, func_ptr=100L),
@@ -39,15 +39,10 @@ fn register_funcref_entries(
 
 ///|
 test "shared table values remain Store-local when function registrations change" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let address = store.alloc_host_func(fn(_) { [] })
-  let table = @runtime.Table::Table(
-    FuncRef,
-    1,
-    Some(1),
-    init_value=FuncRef(address),
-  )
+  let table = @runtime.Table(FuncRef, 1, Some(1), init_value=FuncRef(address))
   let index = store.alloc_table(table)
   let native = store.get_jit_table(index).unwrap()
   let word = native.get_entry_value(0)
@@ -67,9 +62,9 @@ test "shared table values remain Store-local when function registrations change"
 
 ///|
 test "empty and failed runtime mutations preserve the shared descriptor" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let table = @runtime.Table::Table(FuncRef, 1, Some(1))
+  let table = @runtime.Table(FuncRef, 1, Some(1))
   let index = store.alloc_table(table)
   let native = store.get_jit_table(index).unwrap()
   let revision = native.raw_ptr().revision()

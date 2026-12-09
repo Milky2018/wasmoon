@@ -288,7 +288,7 @@ test "table.init preserves the actual subtype of an imported function" {
   )
   let original_context = build_gc_root_context(source, original, store)
   defer original_context.close()
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("a", "f", original.func_addrs[0])
   let module_ = @wat.parse(
     (

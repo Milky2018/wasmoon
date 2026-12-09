@@ -42,7 +42,7 @@ fn propagate_live_sets(
     _ => None
   }
   let live_out = new_liveness_sets(num_blocks, width)
-  let worklist = LivenessWorklist::LivenessWorklist(num_blocks)
+  let worklist = LivenessWorklist(num_blocks)
   for i in 0..<num_blocks {
     worklist.push(i)
   }

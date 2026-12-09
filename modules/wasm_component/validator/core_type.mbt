@@ -184,7 +184,7 @@ fn parse_core_type_section(
   base_core_type_bound : Int32,
   outer_core_type_bounds : Array[Int32],
 ) -> Array[CoreModuleTypeSignature?] raise ComponentValidationError {
-  let r = CoreTypeReader::CoreTypeReader(payload)
+  let r = CoreTypeReader(payload)
   let n = r.read_leb_u32()
   let signatures : Array[CoreModuleTypeSignature?] = []
   for i in 0..<n {
@@ -220,7 +220,7 @@ fn parse_single_component_core_type(
   projection : CoreTypeProjection,
   allow_prefixed~ : Bool,
 ) -> CoreModuleTypeSignature? raise ComponentValidationError {
-  let r = CoreTypeReader::CoreTypeReader(payload)
+  let r = CoreTypeReader(payload)
   let signature = r.read_component_core_type(
     max_outer_depth,
     current_core_type_bound,
@@ -401,7 +401,7 @@ fn validate_name_attributes_string(
 
 ///|
 fn ascii_lower_key(s : String) -> String {
-  let buf = StringBuilder::StringBuilder()
+  let buf = StringBuilder()
   for c in s {
     let n = c.to_int()
     if n >= 0x41 && n <= 0x5A {

@@ -86,9 +86,9 @@ test "parked JIT observes interpreter set fill copy and growth" {
   for operation in 0..<4 {
     let store = @runtime.Store::with_c_heap()
     defer store.close()
-    let table = @runtime.Table::Table(FuncRef, 4, Some(8))
+    let table = @runtime.Table(FuncRef, 4, Some(8))
     let table_addr = store.alloc_table(table)
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_table("shared", "table", table_addr)
     let module_ = cooperative_table_reader()
     let instance = @executor.instantiate_module_with_imports(
@@ -143,9 +143,9 @@ test "another JIT instance publishes every shared table write to a parked reader
   for operation, instructions in operations {
     let store = @runtime.Store::with_c_heap()
     defer store.close()
-    let table = @runtime.Table::Table(FuncRef, 4, Some(8))
+    let table = @runtime.Table(FuncRef, 4, Some(8))
     let table_addr = store.alloc_table(table)
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_table("shared", "table", table_addr)
     let reader = cooperative_table_reader()
     let instance = @executor.instantiate_module_with_imports(
@@ -270,7 +270,7 @@ test "native empty bulk operations and failed growth preserve the table revision
 test "host callbacks share table storage with an executing JIT call" {
   let store = @runtime.Store::with_c_heap()
   defer store.close()
-  let table = @runtime.Table::Table(RefNullEq, 1, Some(1))
+  let table = @runtime.Table(RefNullEq, 1, Some(1))
   let address = store.alloc_table(table)
   let seen = Ref(false)
   let host = store.alloc_host_func(_ => {
@@ -278,7 +278,7 @@ test "host callbacks share table storage with an executing JIT call" {
     table.set(0, I31(9))
     []
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "mutate", host)
   imports.add_table("host", "table", address)
   let module_ = @wat.parse(

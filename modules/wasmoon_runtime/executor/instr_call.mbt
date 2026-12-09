@@ -164,7 +164,7 @@ fn ExecContext::invoke_host_func(
   roots.append(args)
   let lease = self.store.pin_gc_roots(roots)
   defer lease.release()
-  let caller = @runtime.Caller::Caller(self.store, caller_instance)
+  let caller = @runtime.Caller(self.store, caller_instance)
   let results = match host_fn.invoke_sync_host(caller, args) {
     HostCallReturned(values) => values
     HostCallThrown(tag, values, roots) => {
@@ -213,7 +213,7 @@ fn ExecContext::invoke_async_host_func(
   roots.append(args)
   let lease = self.store.pin_gc_roots(roots)
   defer lease.release()
-  let caller = @runtime.Caller::Caller(self.store, caller_instance)
+  let caller = @runtime.Caller(self.store, caller_instance)
   let poll = driver.poll(store_addr, host_fn, caller, args) catch {
     error => raise InvocationSignal::HostInvocation(error)
   }

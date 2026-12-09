@@ -17,13 +17,11 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
   }
   defer @wasi.native_unlinkat(0, root + "/directory", @wasi.AT_REMOVEDIR)
     |> ignore
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
-    .preopen_dir(root, "/")
-    .build()
+  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   fn check_zero_readlink(path : String, expected : Int32) raise {
     for i, byte in @utf8.encode(path) {
@@ -81,15 +79,13 @@ test "Preview 1 path operations retain a renamed preopen capability" {
   let moved = root + "-moved"
   defer @wasi.native_unlinkat(0, moved, @wasi.AT_REMOVEDIR) |> ignore
   defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
-    .preopen_dir(root, "/")
-    .build()
+  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
   inspect(@wasi.native_renameat(0, root, 0, moved), content="true")
   inspect(@wasi.native_mkdir(root, 0o700), content="true")
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   for i, byte in b"child" {
     mem.write_byte(i, byte)
@@ -129,13 +125,11 @@ test "Preview 1 symlink metadata follows targets within its directory capability
   defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
   inspect(@wasi.native_mkdir(root + "/dir", 0o700), content="true")
   defer @wasi.native_unlinkat(0, root + "/dir", @wasi.AT_REMOVEDIR) |> ignore
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
-    .preopen_dir(root, "/")
-    .build()
+  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let mem = @runtime.Memory::Memory(1, None)
+  let mem = @runtime.Memory(1, None)
   store.alloc_mem(mem) |> ignore
   fn check_metadata_case(
     path : String,

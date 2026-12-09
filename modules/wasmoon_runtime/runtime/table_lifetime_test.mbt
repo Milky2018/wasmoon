@@ -1,7 +1,7 @@
 ///|
 test "standalone table close is terminal through aliases and Store adoption" {
   let budget = @runtime.ResourceBudget::new(table_elements=1L)
-  let table = @runtime.Table::Table(
+  let table : @runtime.Table = Table(
     FuncRef,
     1,
     None,
@@ -26,7 +26,7 @@ test "standalone table close is terminal through aliases and Store adoption" {
   } noraise {
     _ => fail("closed table accepted an empty write")
   }
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
   try store.alloc_table(retained) catch {
     InvalidHandle => ()
@@ -34,7 +34,7 @@ test "standalone table close is terminal through aliases and Store adoption" {
   } noraise {
     _ => fail("Store adopted a closed table")
   }
-  let healthy = @runtime.Table::Table(FuncRef, 1, None)
+  let healthy : @runtime.Table = Table(FuncRef, 1, None)
   store.alloc_table(healthy) |> ignore
   assert_eq(budget.used(TableElements), 1L)
   store.close()

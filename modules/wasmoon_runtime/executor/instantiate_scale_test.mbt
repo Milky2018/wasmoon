@@ -71,10 +71,10 @@ test "distinct type groups scale independently of allocating globals" {
 ///|
 test "identical modules share GC type identities across instances" {
   let count = 40
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let module_ = many_types_module(count)
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   let first = @executor.instantiate_module_with_imports(store, module_, imports)
   let second = @executor.instantiate_module_with_imports(
     store, module_, imports,

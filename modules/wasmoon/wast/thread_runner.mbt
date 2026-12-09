@@ -298,7 +298,7 @@ fn shared_thread_context(
   parent : WastContext,
   shared : String?,
 ) -> WastContext raise WastRunnerError {
-  let child = WastContext::WastContext(
+  let child = WastContext(
     parent.use_jit,
     bulk_memory=parent.bulk_memory,
     stack_switching=parent.stack_switching,

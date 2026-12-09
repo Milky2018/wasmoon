@@ -89,7 +89,7 @@ pub fn Linker::register(
 /// Build Imports from all registered modules
 /// This allows a new module to import from any previously registered module
 pub fn Linker::build_imports(self : Linker) -> Imports {
-  let imports = Imports::Imports(self.store)
+  let imports = Imports(self.store)
   for (mod_name, instance) in self.modules {
     imports.add_instance(mod_name, instance)
   }

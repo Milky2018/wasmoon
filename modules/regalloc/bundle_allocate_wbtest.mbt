@@ -170,7 +170,7 @@ fn test_allocation_context(
 
 ///|
 test "range split isolates the use-free gap and preserves spillset lineage" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   let live_range = bundle_test_range(0, Int, 0, 10, [])
   live_range.add_use(UsePosition(ProgramPoint(0, 0), LiveDef, AnyLocation))
   live_range.add_use(UsePosition(ProgramPoint(0, 10), LiveUse, AnyReg))
@@ -308,7 +308,7 @@ test "spill bundle is normalized before conflict probes" {
 
 ///|
 test "long spillset can isolate three separate conflicts" {
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   let range = bundle_test_range(0, Int, 0, 30, [])
   for instruction in [0, 10, 20, 30] {
     range.add_use(UsePosition(ProgramPoint(0, instruction), LiveUse, AnyReg))
@@ -415,7 +415,7 @@ test "long spillset can isolate three separate conflicts" {
 
 ///|
 test "production allocation assigns an SSA bundle atomically" {
-  let ranges = LiveRangeSet::LiveRangeSet([0, 1, 2])
+  let ranges = LiveRangeSet([0, 1, 2])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
   ranges.add_range(bundle_test_range(1, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(2, Int, 8, 10, []))
@@ -460,7 +460,7 @@ test "production allocation assigns an SSA bundle atomically" {
 ///|
 test "production allocation evicts then splits a cheaper long bundle" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
-  let ranges = LiveRangeSet::LiveRangeSet([0])
+  let ranges = LiveRangeSet([0])
   ranges.add_range(bundle_test_range(0, Int, 0, 2, [(LiveUse, r0)]))
   ranges.add_range(bundle_test_range(1, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(2, Int, 4, 6, []))

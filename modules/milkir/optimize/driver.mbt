@@ -106,7 +106,7 @@ fn run_acyclic_optimization_pass_with_analysis_at_level(
 
 ///|
 fn run_backend_mandatory_cleanup(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let dce_result = run_opt_pass(func, "dce", eliminate_dead_code)
   if dce_result.changed {
     result.mark_changed()
@@ -128,7 +128,7 @@ fn run_backend_mandatory_cleanup(func : @milkir.Function) -> OptResult {
 
 ///|
 fn run_optimized_mandatory_pre_cleanup(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let backend_result = run_backend_mandatory_cleanup(func)
   if backend_result.changed {
     result.mark_changed()
@@ -156,7 +156,7 @@ fn run_mandatory_final_cleanup_with_analysis(
   analysis : FunctionAnalysis,
   needs_dce : Bool,
 ) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let alias_result = run_opt_pass(func, "alias_canon", function => {
     canonicalize_aliases_with_analysis(function, Some(analysis))
   })
@@ -197,7 +197,7 @@ fn run_acyclic_pipeline_after_normalization(
   level : OptLevel,
   analysis : FunctionAnalysis,
 ) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let (rewrite_changed, gvn_result) = run_acyclic_optimization_pass_with_analysis_at_level(
     func, analysis, level,
   )
@@ -222,7 +222,7 @@ fn run_acyclic_pipeline_after_normalization(
 
 ///|
 fn optimize_o2_pipeline(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   // Mandatory passes are independent of function size and run before budgets
   // are selected, so dead and aliased IR does not consume expensive work.
   let pre_cleanup = run_optimized_mandatory_pre_cleanup(func)
@@ -291,7 +291,7 @@ pub fn optimize(func : @milkir.Function) -> OptResult {
 ///|
 /// O3: Aggressive optimizations including loop optimizations
 fn optimize_o3(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   // Normalize once so loop transforms do not spend work on dead or aliased
   // input. The full acyclic rewrite/GVN pipeline runs only after structural
   // loop transforms have exposed their final expression graph.

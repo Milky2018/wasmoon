@@ -114,7 +114,7 @@ test "cooperative boundaries poll cancellation without resetting scope budgets" 
 ///|
 test "host suspension preserves the unfinished cooperative quantum" {
   let ready = Ref(false)
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let nested = @executor.instantiate_module_with_imports(
     store,
@@ -160,7 +160,7 @@ test "host suspension preserves the unfinished cooperative quantum" {
       #|)
     ),
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "pause", host)
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,

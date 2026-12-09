@@ -354,7 +354,7 @@ test "Linker rollback preserves escaped typed objects when root discovery fails"
     store.set_module_types(module_.types, rec_groups=module_.type_rec_groups)
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
-    let global = @runtime.GlobalInstance::GlobalInstance(
+    let global = @runtime.GlobalInstance(
       { value_type: AnyRef, mutable: true, },
       Null,
     )

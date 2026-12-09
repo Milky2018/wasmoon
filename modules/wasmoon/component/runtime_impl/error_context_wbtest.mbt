@@ -5,7 +5,7 @@ test "error-context ABI is a memory-independent i32 handle on both memory widths
     debug_inspect(plan.flat, content="[I32]")
     debug_inspect(plan.layout, content="Some((4, 4))")
     inspect(plan.contains_memory, content="false")
-    let store = @runtime.Store::Store()
+    let store = @runtime.Store()
     defer store.close()
     let memory = store.get_mem(
       store.alloc_mem(Memory(1, None, is_memory64=memory64)),
@@ -35,7 +35,7 @@ test "error-context ABI is a memory-independent i32 handle on both memory widths
 
 ///|
 test "error-context payload snapshots survive source drops and use the destination table" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let state = AsyncState(StreamTable())
   let source = ResourceTable()
@@ -71,7 +71,7 @@ test "error-context payload snapshots survive source drops and use the destinati
 
 ///|
 test "lowering a wrong resource type preserves the caller handle" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let source = ResourceTable()
   let target = ResourceTable()

@@ -8,7 +8,7 @@ test "canonical string lowering preserves allocation sequence and encoded bytes"
     (EncodedString("é", Utf16, 1), Utf8, [1, 3, 2]),
   ]
   for (value, encoding, sizes) in cases {
-    let store = @runtime.Store::Store()
+    let store = @runtime.Store()
     defer store.close()
     let memory = store.get_mem(store.alloc_mem(Memory(1, None)))
     let seen : Array[Int32] = []
@@ -56,7 +56,7 @@ test "canonical string lowering preserves allocation sequence and encoded bytes"
 
 ///|
 test "host calls receive plain strings recursively" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let observed : Ref[Array[ComponentValue]] = Ref([])
   let func = ComponentFunc::Host(

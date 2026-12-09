@@ -185,8 +185,8 @@ test "fixed operands are instruction-point constraints rather than value homes" 
 
 ///|
 test "fixed-only operands do not become allocator scratch registers" {
-  let home = @vcode.PhysicalReg::PhysicalReg(0, Int)
-  let fixed_only = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let home = @vcode.PhysicalReg(0, Int)
+  let fixed_only = @vcode.PhysicalReg(2, Int)
   let builder : @vcode.Builder[Unit] = Builder("fixed_only_operand", [I64])
   let entry = builder.entry_block()
   builder.set_terminator(

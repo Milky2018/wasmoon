@@ -214,8 +214,8 @@ fn synthesize_trivial_instance_import(
     name : String,
     exports : Map[String, ComponentExtern],
   ) -> ComponentInstance {
-    let stream_table = StreamTable::StreamTable()
-    let async_state = AsyncState::AsyncState(stream_table)
+    let stream_table = StreamTable()
+    let async_state = AsyncState(stream_table)
     {
       name,
       types: [],

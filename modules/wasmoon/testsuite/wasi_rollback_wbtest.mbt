@@ -1,7 +1,7 @@
 ///|
 fn wasi_memory_selection_fixture() -> (@runtime.Linker, @runtime.ModuleInstance) raise {
-  let linker = @runtime.Linker::Linker()
-  let wasi_ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let linker = @runtime.Linker()
+  let wasi_ctx = @wasi.WasiContextBuilder()
     .args(["wasmoon", "argument"])
     .build()
   @wasi.register_wasi(linker, wasi_ctx)

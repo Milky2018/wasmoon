@@ -75,7 +75,7 @@ test "future strings cross memories and encodings in both rendezvous orders" {
       component,
       ComponentValidationConfig(false),
     )
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     debug_inspect(

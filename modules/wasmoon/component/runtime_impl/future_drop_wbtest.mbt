@@ -37,7 +37,7 @@ test "future drops reject unknown handles and the opposite endpoint" {
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let instance = linker.instantiate("root", validated)
       let error = try {

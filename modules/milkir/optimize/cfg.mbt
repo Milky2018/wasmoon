@@ -233,7 +233,7 @@ fn retain_block_parameters(
 /// Removes block parameters that always take the same value across all incoming edges.
 /// This mirrors Cranelift's constant-phi removal, but operates on IR block params.
 fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if func.blocks.length() == 0 {
     return result
   }
@@ -444,7 +444,7 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
 /// Removes block parameters that are never used
 /// This is crucial for eliminating unused locals that get SSA-converted to block params
 fn eliminate_dead_block_params(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
 
   if !func.blocks.any(block => !block.params.is_empty()) {
     return result
@@ -591,7 +591,7 @@ fn compute_used_block_params(
 /// Branch Simplification
 /// Simplifies conditional branches when the condition is a known constant
 fn simplify_branches(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   for block in func.blocks {
     let jump : @milkir.Terminator = match block.terminator {
       Some(Brz(cond, yes, no) | Brnz(cond, yes, no) as branch) => {
@@ -628,7 +628,7 @@ fn simplify_branches(func : @milkir.Function) -> OptResult {
 /// Unreachable Code Elimination
 /// Removes blocks that cannot be reached from the entry block
 fn eliminate_unreachable_code(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if func.blocks.length() == 0 {
     return result
   }
@@ -670,7 +670,7 @@ fn eliminate_unreachable_code(func : @milkir.Function) -> OptResult {
 /// Basic Block Merging
 /// Merges a block with its unique predecessor if the predecessor has only one successor
 fn merge_blocks(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if func.blocks.length() <= 1 {
     return result
   }
@@ -870,7 +870,7 @@ fn resolve_jump_target_with_args(
 /// Jump Threading
 /// Bypasses blocks that only contain an unconditional jump
 fn thread_jumps(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let block_idx : @hashmap.HashMap[Int32, Int32] = HashMap([])
   for i, block in func.blocks {
     block_idx.set(block.id, i)

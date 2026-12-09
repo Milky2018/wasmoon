@@ -286,14 +286,14 @@ fn Translator::Translator(
   memory_mins~ : Array[Int64] = [],
 ) -> Translator {
   type_rec_groups |> ignore // Reserved for future canonical type indices
-  let builder = FunctionBuilder::FunctionBuilder(name)
+  let builder = FunctionBuilder(name)
   // Note: add vmctx as explicit param (Cranelift-style special param)
   // - params[0] = vmctx (X0)
   // This is referenced for desugaring global/table/memory operations
   let vmctx = builder.add_param(I64)
 
   // Create function environment for desugaring Wasm operations
-  let func_env = FuncEnvironment::FuncEnvironment(
+  let func_env = FuncEnvironment(
     embedding_env,
     global_types,
     global_constants~,
@@ -396,7 +396,7 @@ pub fn translate_function_body(
   body : ArrayView[@types.Instruction],
   instruction_sources~ : Array[@types.InstructionSource] = [],
 ) -> Function {
-  let translator = Translator::Translator(
+  let translator = Translator(
     name,
     func_type,
     locals,

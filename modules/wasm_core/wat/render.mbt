@@ -174,7 +174,7 @@ fn render_defined_function(
   }
   let code = mod_.codes[local_index]
   let outer_indent = "  ".repeat(indent)
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string(outer_indent)
   sb.write_string("(func (;\{function_index};) (type \{type_index})")
   for param in func_type.params {
@@ -213,7 +213,7 @@ pub fn render_function(
 /// Render a complete WebAssembly module as deterministic WAT text.
 pub fn render(mod_ : @types.Module) -> String raise WatPrintError {
   validate_module_shape(mod_)
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string("(module\n")
 
   // Types section
@@ -456,7 +456,7 @@ pub fn render(mod_ : @types.Module) -> String raise WatPrintError {
 
 ///|
 fn escape_wat_bytes(data : Bytes) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   for b in data {
     let c = b.to_int()
     if c >= 32 && c < 127 && c != 0x22 && c != 0x5c {
@@ -535,7 +535,7 @@ fn memory_page_size_to_wat(memory : @types.MemoryType) -> String {
 
 ///|
 fn composite_type_to_wat(composite : @types.CompositeType) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   match composite {
     Cont(index) => sb.write_string("(cont \{index})")
     Func(func_type) => {
@@ -583,7 +583,7 @@ fn subtype_to_wat(subtype : @types.SubType) -> String {
   if subtype.final_ && subtype.supertypes.is_empty() {
     return composite_type_to_wat(subtype.composite)
   }
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string("(sub")
   if subtype.final_ {
     sb.write_string(" final")
@@ -766,7 +766,7 @@ fn mem_instr(
   offset : Int64,
   _natural_align : Int32,
 ) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string(name)
   if mem != 0 {
     sb.write_string(" \{mem}")
@@ -794,7 +794,7 @@ fn instrs_to_wat(
   instrs : ArrayView[@types.Instruction],
   indent : Int32,
 ) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   let indent_str = "  ".repeat(indent)
   for instr in instrs {
     sb.write_string(indent_str)
@@ -890,7 +890,7 @@ fn instr_to_wat(instr : @types.Instruction) -> String {
       "resume_throw_ref \{index}\{resume_handlers_to_wat(handlers)}"
     Switch(index, tag) => "switch \{index} \{tag}"
     TryTable(bt, handlers, _) => {
-      let sb = StringBuilder::StringBuilder()
+      let sb = StringBuilder()
       sb.write_string("try_table\{block_type_to_wat(bt)}")
       for handler in handlers {
         sb.write_string(catch_handler_to_wat(handler))

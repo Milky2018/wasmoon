@@ -1,11 +1,11 @@
 ///|
 test "tiny integer callees inline without retaining a call or root boundary" {
-  let callee = @milkir.FunctionBuilder::FunctionBuilder("extend")
+  let callee = @milkir.FunctionBuilder("extend")
   callee.add_param(I64) |> ignore // Frontend execution environment.
   let value = callee.add_param(I32)
   callee.add_result(I64)
   callee.return_([callee.sextend(I64, value)])
-  let b = @milkir.FunctionBuilder::FunctionBuilder("caller")
+  let b = @milkir.FunctionBuilder("caller")
   let arg = b.add_param(I32)
   b.add_result(I64)
   b.return_([@wasm_milkir.call_multi(b, 0, [I64], [arg])[0]])
@@ -67,7 +67,7 @@ test "integer inlining excludes effectful callees and preserves O0 O1" {
       (false, O0),
       (false, O1),
     ] {
-    let callee = @milkir.FunctionBuilder::FunctionBuilder("conversion")
+    let callee = @milkir.FunctionBuilder("conversion")
     callee.add_param(I64) |> ignore
     let argument = callee.add_param(I32)
     callee.add_result(I64)
@@ -76,7 +76,7 @@ test "integer inlining excludes effectful callees and preserves O0 O1" {
       callee.call_symbol(symbol, None, []) |> ignore
     }
     callee.return_([callee.sextend(I64, argument)])
-    let b = @milkir.FunctionBuilder::FunctionBuilder("effect_caller")
+    let b = @milkir.FunctionBuilder("effect_caller")
     let input = b.add_param(I32)
     b.add_result(I64)
     b.return_([@wasm_milkir.call_multi(b, 0, [I64], [input])[0]])
@@ -103,8 +103,8 @@ test "integer inlining excludes effectful callees and preserves O0 O1" {
 
 ///|
 test "invalid callee IR is rejected before rewriting the caller" {
-  let invalid = @milkir.FunctionBuilder::FunctionBuilder("missing_return")
-  let b = @milkir.FunctionBuilder::FunctionBuilder("valid_caller")
+  let invalid = @milkir.FunctionBuilder("missing_return")
+  let b = @milkir.FunctionBuilder("valid_caller")
   let input = b.add_param(I32)
   b.add_result(I64)
   b.return_([@wasm_milkir.call_multi(b, 0, [I64], [input])[0]])
@@ -138,7 +138,7 @@ test "invalid callee IR is rejected before rewriting the caller" {
 ///|
 test "small GC read and constructor callees inline while retaining allocation effects" {
   for construct in [false, true] {
-    let callee = @milkir.FunctionBuilder::FunctionBuilder("gc_leaf")
+    let callee = @milkir.FunctionBuilder("gc_leaf")
     callee.add_param(I64) |> ignore
     let argument = callee.add_param(if construct { I32 } else { Ref })
     callee.add_result(if construct { Ref } else { I32 })
@@ -149,7 +149,7 @@ test "small GC read and constructor callees inline while retaining allocation ef
         @wasm_milkir.struct_get(callee, 0, 0, argument, I32)
       },
     ])
-    let b = @milkir.FunctionBuilder::FunctionBuilder("gc_leaf_caller")
+    let b = @milkir.FunctionBuilder("gc_leaf_caller")
     let input = b.add_param(if construct { I32 } else { Ref })
     b.add_result(if construct { Ref } else { I32 })
     b.return_([
@@ -193,12 +193,12 @@ test "small GC read and constructor callees inline while retaining allocation ef
 
 ///|
 test "invalid GC leaf contract is rejected before rewriting its caller" {
-  let callee = @milkir.FunctionBuilder::FunctionBuilder("invalid_gc_leaf")
+  let callee = @milkir.FunctionBuilder("invalid_gc_leaf")
   callee.add_param(I64) |> ignore
   let reference = callee.add_param(Ref)
   callee.add_result(I32)
   callee.return_([@wasm_milkir.struct_get(callee, 0, 1, reference, I32)])
-  let caller = @milkir.FunctionBuilder::FunctionBuilder("gc_contract_caller")
+  let caller = @milkir.FunctionBuilder("gc_contract_caller")
   let argument = caller.add_param(Ref)
   caller.add_result(I32)
   caller.return_([@wasm_milkir.call_multi(caller, 0, [I32], [argument])[0]])
@@ -282,12 +282,12 @@ test "leaf inlining retains entry polls even when its result is unused" {
 
 ///|
 test "reference inlining guards one exact scalar target and retains the indirect miss" {
-  let callee = @milkir.FunctionBuilder::FunctionBuilder("extend")
+  let callee = @milkir.FunctionBuilder("extend")
   callee.add_param(I64) |> ignore
   let input = callee.add_param(I32)
   callee.add_result(I64)
   callee.return_([callee.sextend(I64, input)])
-  let b = @milkir.FunctionBuilder::FunctionBuilder("guarded")
+  let b = @milkir.FunctionBuilder("guarded")
   b.add_param(I64) |> ignore
   let reference = b.add_param(CallableRef)
   let argument = b.add_param(I32)

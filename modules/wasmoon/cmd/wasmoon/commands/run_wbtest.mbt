@@ -387,7 +387,7 @@ test "CLI JIT table binding preserves authoritative GC and function entries" {
       #| (table 1 funcref (ref.func $f)))
     ),
   )
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   store.enable_c_heap()
   let instance = @executor.instantiate_module_with_imports(

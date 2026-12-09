@@ -8,7 +8,7 @@ fn test_block_instructions(func : Function, block : Block) -> Array[Inst] {
 
 ///|
 test "block layout keeps stable instruction arena IDs after deletion" {
-  let builder = FunctionBuilder::FunctionBuilder("stable_layout_ids")
+  let builder = FunctionBuilder("stable_layout_ids")
   builder.add_result(I32)
   builder.iconst_i32(1) |> ignore
   let live = builder.iconst_i32(2)

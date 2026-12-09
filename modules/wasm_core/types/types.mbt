@@ -1108,7 +1108,7 @@ fn should_emit_show_space(last_sig : Char?, next_char : Char) -> Bool {
 
 ///|
 pub fn compact_show_repr(text : String) -> String {
-  let out = StringBuilder::StringBuilder()
+  let out = StringBuilder()
   let mut in_string = false
   let mut escaped = false
   let mut pending_space = false
@@ -1414,7 +1414,7 @@ pub fn Module::is_array_type(self : Module, idx : Int32) -> Bool {
 
 ///|
 test "parse empty module" {
-  let mod = Module::Module()
+  let mod = Module()
   inspect(mod.types.length(), content="0")
   inspect(mod.funcs.length(), content="0")
   inspect(@debug.to_string(mod.start), content="None")

@@ -8,7 +8,7 @@ pub type OperandTiming = @allocation_types.OperandTiming
 pub type OperandRole = @allocation_types.OperandRole
 
 ///|
-pub type PhysicalReg = @allocation_types.PhysicalReg
+pub using @allocation_types {type PhysicalReg}
 
 ///|
 pub type AllocationConstraint = @allocation_types.AllocationConstraint
