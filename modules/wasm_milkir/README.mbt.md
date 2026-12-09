@@ -58,17 +58,15 @@ inliner from recognizing a single-block leaf. A poll can call back into the
 runtime and trigger collection, so a physical GC address must be obtained
 again before use after the poll.
 
-The embedding owns the concrete layout. The four signed byte offsets in
-[`SafepointPollLayout`](frontend/embedding/types.mbt) locate the execution
-pointer relative to the implicit VM context, the controls pointer within the
-execution state, and the callback and 32-bit countdown within the controls.
-[Wasmoon supplies these offsets](../wasmoon/embedding.mbt) from its runtime
-ABI. An embedding that enables cancellation and omits the layout gets a direct
-runtime poll call. With the layout, the [native adapter](native/safepoint.mbt)
-can expand the countdown after inlining, routing a missing execution or controls
-pointer, a registered callback, or the last budget unit to the runtime poll.
-Generic MilkIR carries the extension without interpreting its offsets or
-depending on Wasmoon runtime types.
+The poll has no operands, results or immediates. At lowering time, the
+[native adapter](native/safepoint.mbt) reads the embedding's countdown layout.
+[Wasmoon](../wasmoon_jit/native_wasm_lower.mbt) supplies the VM-context offset
+of a pointer to the active budget. Embeddings that use a chain of pointers
+supply four signed byte offsets. They locate the execution pointer relative to
+the VM context, the controls pointer within the execution state, and the
+callback and budget fields within the controls. An embedding that omits both
+layouts gets a direct call to its `CancelPoll` helper. All three paths consume
+the same MilkIR, including polls copied by inlining.
 
 ## Example: map Wasm reference types to MilkIR
 

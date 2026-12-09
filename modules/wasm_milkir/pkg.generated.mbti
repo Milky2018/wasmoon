@@ -268,7 +268,7 @@ pub(all) enum WasmOpcode {
   ContSuspend(Int32)
   ContResume(Int32, Int32, Int32, Int32)
   ContSwitch(Int32, Int32)
-  SafepointPoll(Int32, Int32, Int32, Int32)
+  SafepointPoll
   ExecutableFuncRefEq
 }
 pub fn WasmOpcode::equal(Self, Self) -> Bool

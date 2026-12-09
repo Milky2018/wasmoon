@@ -58,7 +58,7 @@ test "logical reads still expire after alias writes and reentrant polls" {
     b.add_result(I64)
     let first = @wasm_milkir.struct_get(b, 0, 0, object, I64)
     if poll {
-      b.emit_void_ext_inst(@wasm_milkir.encode(SafepointPoll(-8, 0, 16, 24)), [])
+      b.emit_void_ext_inst(@wasm_milkir.encode(SafepointPoll), [])
     } else {
       @wasm_milkir.struct_set(b, 0, 0, other, initial)
     }

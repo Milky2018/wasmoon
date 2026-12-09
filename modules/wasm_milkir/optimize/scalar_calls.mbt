@@ -37,7 +37,7 @@ fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
         match @wasm_milkir.decode_opcode(inst.opcode) {
           // The late expansion has seven side/continuation blocks. Charge it
           // against both the leaf and per-caller budgets despite its compact IR.
-          Some(SafepointPoll(_, _, _, _)) => 8
+          Some(SafepointPoll) => 8
           Some(
             StructNew(_)
             | StructGet(_, _)
@@ -53,7 +53,7 @@ fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
       _ => return None
     }
     let poll = inst.results.is_empty() &&
-      @wasm_milkir.decode_opcode(inst.opcode) is Some(SafepointPoll(_, _, _, _))
+      @wasm_milkir.decode_opcode(inst.opcode) is Some(SafepointPoll)
     if (!(inst.results is [_]) && !poll) ||
       (
         !(inst.opcode is GlobalValue(_)) &&

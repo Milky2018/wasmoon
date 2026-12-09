@@ -16,8 +16,7 @@ priv struct FuncEnvironment {
   runtime_layout : @embedding.RuntimeLayout
   memory_descriptor_layout : @embedding.MemoryDescriptorLayout
   runtime_symbols : @wasm_milkir.RuntimeSymbols
-  cancellation_symbol : @milkir.ExternalSymbol?
-  safepoint_poll_layout : @embedding.SafepointPollLayout?
+  cancellation_safepoints : Bool
   // Global variable types (for determining load/store width)
   global_types : Array[@types.GlobalType]
   global_constants : Array[@milkir.ScalarOp?]
@@ -67,16 +66,7 @@ fn FuncEnvironment::FuncEnvironment(
     runtime_layout,
     memory_descriptor_layout,
     runtime_symbols: embedding_env.wasm_runtime_symbols,
-    safepoint_poll_layout: embedding_env.safepoint_poll_layout,
-    cancellation_symbol: if embedding_env.cancellation_safepoints {
-      Some(
-        ExternalSymbol(
-          embedding_env.wasm_runtime_symbols.symbol_name(CancelPoll),
-        ),
-      )
-    } else {
-      None
-    },
+    cancellation_safepoints: embedding_env.cancellation_safepoints,
     global_types,
     global_constants,
     memory_mins,
@@ -94,26 +84,9 @@ fn FuncEnvironment::FuncEnvironment(
 fn FuncEnvironment::emit_cancellation_safepoint(
   self : FuncEnvironment,
   builder : FunctionBuilder,
-  vmctx : Value,
 ) -> Unit {
-  if self.cancellation_symbol is Some(symbol) {
-    match self.safepoint_poll_layout {
-      None => builder.call_symbol(symbol, None, [vmctx]) |> ignore
-      // Keep the poll semantic until native lowering, so its fast-path CFG
-      // does not prevent leaf inlining. Every cloned poll remains effectful.
-      Some(layout) =>
-        builder.emit_void_ext_inst(
-          @wasm_milkir.encode(
-            SafepointPoll(
-              layout.execution_offset,
-              layout.controls_offset,
-              layout.callback_offset,
-              layout.budget_offset,
-            ),
-          ),
-          [],
-        )
-    }
+  if self.cancellation_safepoints {
+    builder.emit_void_ext_inst(@wasm_milkir.encode(SafepointPoll), [])
   }
 }
 

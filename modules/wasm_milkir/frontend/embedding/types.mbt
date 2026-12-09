@@ -25,17 +25,6 @@ pub(all) struct MemoryDescriptorLayout {
 }
 
 ///|
-/// Optional embedding protocol for an allocation-free safepoint countdown.
-/// A non-null callback always takes the runtime slow path.
-#derive(Debug, Eq)
-pub(all) struct SafepointPollLayout {
-  execution_offset : Int32
-  controls_offset : Int32
-  callback_offset : Int32
-  budget_offset : Int32
-}
-
-///|
 #derive(Debug)
 pub(all) struct EmbeddingEnvironment {
   runtime_symbol_prefix : String
@@ -44,7 +33,6 @@ pub(all) struct EmbeddingEnvironment {
   memory_descriptor_layout : MemoryDescriptorLayout?
   wasm_runtime_symbols : @wasm_milkir.RuntimeSymbols
   cancellation_safepoints : Bool
-  safepoint_poll_layout : SafepointPollLayout?
 }
 
 ///|
@@ -55,7 +43,6 @@ pub fn EmbeddingEnvironment::EmbeddingEnvironment(
   memory_descriptor_layout~ : MemoryDescriptorLayout? = None,
   wasm_runtime_symbols~ : @wasm_milkir.RuntimeSymbols? = None,
   cancellation_safepoints~ : Bool = false,
-  safepoint_poll_layout~ : SafepointPollLayout? = None,
 ) -> EmbeddingEnvironment {
   let wasm_runtime_symbols = wasm_runtime_symbols.unwrap_or(
     RuntimeSymbols(runtime_symbol_prefix + ".runtime"),
@@ -67,6 +54,5 @@ pub fn EmbeddingEnvironment::EmbeddingEnvironment(
     memory_descriptor_layout,
     wasm_runtime_symbols,
     cancellation_safepoints,
-    safepoint_poll_layout,
   }
 }

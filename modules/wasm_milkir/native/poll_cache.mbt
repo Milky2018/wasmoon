@@ -1,66 +1,32 @@
 ///|
 #derive(Eq)
-priv struct PollCacheLayout {
-  execution : Int32
-  controls : Int32
-  callback : Int32
-  budget : Int32
-}
-
-///|
-#derive(Eq)
 priv enum CachedPoll {
-  Step(PollCacheLayout, Bool)
-  Publish(PollCacheLayout)
+  Step(Bool)
+  Publish
 }
 
 ///|
 fn CachedPoll::opcode(self : CachedPoll) -> @milkir.ExtOp {
-  let (name, layout) = match self {
-    Step(layout, fresh) =>
-      (
-        if fresh {
-          "native_acquire_poll_budget"
-        } else {
-          "native_cached_poll"
-        },
-        layout,
-      )
-    Publish(layout) => ("native_publish_poll_budget", layout)
+  let name = match self {
+    Step(true) => "native_acquire_poll_budget"
+    Step(false) => "native_cached_poll"
+    Publish => "native_publish_poll_budget"
   }
-  ExtOp(@wasm_milkir.WASM_DIALECT, name, [
-    layout.execution,
-    layout.controls,
-    layout.callback,
-    layout.budget,
-  ])
+  ExtOp(@wasm_milkir.WASM_DIALECT, name, [])
 }
 
 ///|
 fn decode_cached_poll(op : @milkir.ExtOp) -> CachedPoll? {
-  guard op.immediates is [execution, controls, callback, budget] && budget >= 0 else {
-    return None
-  }
-  let layout = { execution, controls, callback, budget, }
   let poll : CachedPoll = match op.opcode {
-    "native_cached_poll" => Step(layout, false)
-    "native_acquire_poll_budget" => Step(layout, true)
-    "native_publish_poll_budget" => Publish(layout)
+    "native_cached_poll" => Step(false)
+    "native_acquire_poll_budget" => Step(true)
+    "native_publish_poll_budget" => Publish
     _ => return None
   }
   if op == poll.opcode() {
     Some(poll)
   } else {
     None
-  }
-}
-
-///|
-fn cached_poll_source(opcode : @milkir.Opcode) -> PollCacheLayout? {
-  match @wasm_milkir.decode_opcode(opcode) {
-    Some(SafepointPoll(execution, controls, callback, budget)) if budget >= 0 =>
-      Some({ execution, controls, callback, budget, })
-    _ => None
   }
 }
 
@@ -109,7 +75,7 @@ fn find_poll_cache_loop(
   function : @milkir.Function,
   cfg : @milkir.CFG,
   blocks : Map[Int32, @milkir.Block],
-) -> (@milkir.Loop, PollCacheLayout)? {
+) -> @milkir.Loop? {
   let loops = cfg.find_loops()
   for loop_ in loops {
     if loop_.header == function.blocks[0].id ||
@@ -119,7 +85,6 @@ fn find_poll_cache_loop(
       }) {
       continue
     }
-    let mut layout : PollCacheLayout? = None
     let mut size = 0
     let mut barriers = false
     let mut reused = false
@@ -146,29 +111,21 @@ fn find_poll_cache_loop(
       for inst_id in function.block_instruction_ids(block) {
         let opcode = function.instruction_by_id(inst_id).unwrap().opcode
         size += 1
-        match cached_poll_source(opcode) {
-          Some(poll) => {
-            if layout is Some(previous) && previous != poll {
-              eligible = false
-            }
-            layout = Some(poll)
-            if before_barrier {
-              prefix.insert(id)
-            }
-            reused = reused || after_poll
-            after_poll = true
+        if @wasm_milkir.decode_opcode(opcode) is Some(SafepointPoll) {
+          if before_barrier {
+            prefix.insert(id)
           }
-          None =>
-            if !poll_cache_transparent(opcode) {
-              // Keep control-changing dialect instructions in the original path.
-              if opcode is Ext(_, _) &&
-                !(@wasm_milkir.decode_opcode(opcode) is Some(WasmCall(_))) {
-                eligible = false
-              }
-              before_barrier = false
-              after_poll = false
-              barriers = true
-            }
+          reused = reused || after_poll
+          after_poll = true
+        } else if !poll_cache_transparent(opcode) {
+          // Keep control-changing dialect instructions in the original path.
+          if opcode is Ext(_, _) &&
+            !(@wasm_milkir.decode_opcode(opcode) is Some(WasmCall(_))) {
+            eligible = false
+          }
+          before_barrier = false
+          after_poll = false
+          barriers = true
         }
       }
       if after_poll {
@@ -177,7 +134,7 @@ fn find_poll_cache_loop(
         transparent.insert(id)
       }
     }
-    if !eligible || !barriers || size > 80 || layout is None {
+    if !eligible || !barriers || size > 80 {
       continue
     }
     // A latch may only update the induction variable before jumping to the
@@ -196,7 +153,7 @@ fn find_poll_cache_loop(
       }
     }
     if reused {
-      return Some((loop_, layout.unwrap()))
+      return Some(loop_)
     }
   }
   None
@@ -211,7 +168,7 @@ fn emit_cached_poll(
   budget : @milkir.Value,
   results : Array[@milkir.Value],
 ) -> @milkir.Inst {
-  let args = if poll is Step(_, true) { [] } else { [budget] }
+  let args = if poll is Step(true) { [] } else { [budget] }
   let inst = function.new_inst(
     Ext(
       poll.opcode(),
@@ -269,7 +226,7 @@ fn verify_poll_cache_loop(
         return false
       }
       match operation {
-        Some(Step(_, fresh)) => {
+        Some(Step(fresh)) => {
           let args = if fresh { [] } else { [budget] }
           if fresh != (budget == zero) ||
             inst.args != args ||
@@ -278,7 +235,7 @@ fn verify_poll_cache_loop(
           }
           budget = inst.results[0]
         }
-        Some(Publish(_)) => {
+        Some(Publish) => {
           if inst.args != [budget] || !inst.results.is_empty() {
             return false
           }
@@ -316,9 +273,9 @@ fn verify_poll_cache_loop(
     let inst = function
       .instruction_by_id(function.block_instruction_ids(block)[0])
       .unwrap()
-    if !(operations.get(inst.id) is Some(Publish(layout)) &&
+    if !(operations.get(inst.id) is Some(Publish) &&
       inst.opcode is Ext(extension, _) &&
-      decode_cached_poll(extension) == Some(Publish(layout))) ||
+      decode_cached_poll(extension) == Some(Publish)) ||
       inst.args != [budget] ||
       !inst.results.is_empty() ||
       !(block.terminator is Some(Jump(target, args)) &&
@@ -364,8 +321,10 @@ fn prepare_poll_cache(
       function
       .block_instruction_ids(block)
       .any(id => {
-        cached_poll_source(function.instruction_by_id(id).unwrap().opcode)
-        is Some(_)
+        @wasm_milkir.decode_opcode(
+          function.instruction_by_id(id).unwrap().opcode,
+        )
+        is Some(SafepointPoll)
       })
     }) {
     return None
@@ -376,7 +335,7 @@ fn prepare_poll_cache(
   for block in sources {
     blocks[block.id] = block
   }
-  guard find_poll_cache_loop(function, cfg, blocks) is Some((loop_, layout)) else {
+  guard find_poll_cache_loop(function, cfg, blocks) is Some(loop_) else {
     return None
   }
   let operations : Map[Int32, CachedPoll] = Map([])
@@ -452,13 +411,13 @@ fn prepare_poll_cache(
     block.clear_instructions_for_move()
     for id in instructions {
       let inst = function.instruction_by_id(id).unwrap()
-      if cached_poll_source(inst.opcode) is Some(_) {
+      if @wasm_milkir.decode_opcode(inst.opcode) is Some(SafepointPoll) {
         let next = function.new_value(I32)
         let step = emit_cached_poll(
           function,
           block,
           operations,
-          Step(layout, budget == zero),
+          Step(budget == zero),
           budget,
           [next],
         )
@@ -469,14 +428,7 @@ fn prepare_poll_cache(
         budget = next
       } else {
         if budget != zero && !poll_cache_transparent(inst.opcode) {
-          emit_cached_poll(
-            function,
-            block,
-            operations,
-            Publish(layout),
-            budget,
-            [],
-          )
+          emit_cached_poll(function, block, operations, Publish, budget, [])
           |> ignore
           budget = zero
         }
@@ -484,7 +436,7 @@ fn prepare_poll_cache(
       }
     }
     if term.targets().is_empty() && budget != zero {
-      emit_cached_poll(function, block, operations, Publish(layout), budget, [])
+      emit_cached_poll(function, block, operations, Publish, budget, [])
       |> ignore
       budget = zero
     }
@@ -504,14 +456,7 @@ fn prepare_poll_cache(
                 function.append_block_param(exit, p.1)
               })
               let remaining = function.append_block_param(exit, I32)
-              emit_cached_poll(
-                function,
-                exit,
-                operations,
-                Publish(layout),
-                remaining,
-                [],
-              )
+              emit_cached_poll(function, exit, operations, Publish, remaining, [])
               |> ignore
               exit.set_terminator(Jump(target, forwarded))
               exit_for_target[target] = exit

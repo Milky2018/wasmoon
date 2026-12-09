@@ -26,6 +26,7 @@ struct Environment {
   checked_struct_sites : Map[Int32, Bool]
   debit_bound_counter : Bool
   exclusive_poll_controls : Bool
+  safepoint_poll_layout : SafepointPollLayout?
   poll_budget_offset : Int32?
   gc_array_regions : Bool
   prepared_arrays : Bool
@@ -53,7 +54,9 @@ struct Environment {
 /// countdown storage cannot change during guest-only code except at its polls.
 /// Reentry/suspension expires that permission. The native seam can then create
 /// independently budget-verified loop regions; other embeddings keep full polls.
-/// `poll_budget_offset` binds a nullable pointer to the current activation's
+/// `safepoint_poll_layout` supplies the controls-chain offsets for countdown polls.
+/// With neither layout, each poll calls the embedding's CancelPoll helper.
+/// When supplied, `poll_budget_offset` takes precedence and binds a nullable pointer to the current activation's
 /// callback-free countdown. A null pointer always selects the runtime poll.
 pub fn Environment::Environment(
   function_symbol : (Int32) -> @native_types.CodeSymbol,
@@ -67,6 +70,7 @@ pub fn Environment::Environment(
   gc_array_regions~ : Bool = false,
   debit_bound_counter~ : Bool = false,
   exclusive_poll_controls~ : Bool = false,
+  safepoint_poll_layout~ : SafepointPollLayout? = None,
   poll_budget_offset~ : Int32? = None,
   prepared_arrays~ : Bool = false,
   inline_heap~ : InlineHeapLayout? = None,
@@ -86,6 +90,7 @@ pub fn Environment::Environment(
     ordinary_view_publication,
     debit_bound_counter,
     exclusive_poll_controls,
+    safepoint_poll_layout,
     poll_budget_offset,
     prepared_arrays,
     projection_budget: 8,
@@ -1533,10 +1538,8 @@ fn lower_extension(
     None => return Some("Wasm extension changed after successful validation")
   }
   match opcode {
-    SafepointPoll(execution, controls, callback, budget) => {
-      lower_safepoint_poll(
-        context, environment, execution, controls, callback, budget,
-      )
+    SafepointPoll => {
+      lower_safepoint_poll(context, environment)
       None
     }
     GetFuncRef(function_index) => {
@@ -1903,6 +1906,13 @@ pub fn lower_to_sink(
     }
   }
   let poll_cache = if environment.exclusive_poll_controls &&
+    (
+      environment.poll_budget_offset is Some(_) ||
+      (
+        environment.safepoint_poll_layout is Some(layout) &&
+        layout.budget_offset >= 0
+      )
+    ) &&
     environment.gc_array_regions &&
     environment.gc_heap_field is Some(_) {
     prepare_poll_cache(function) catch {
@@ -2040,12 +2050,11 @@ pub fn lower_to_sink(
     }
     if !cached_polls.is_empty() && decode_cached_poll(view.op) is Some(poll) {
       if (match poll {
-          Step(_, true) =>
+          Step(true) =>
             view.operand_types.is_empty() && view.result_types is [I32]
-          Step(_, false) =>
+          Step(false) =>
             view.operand_types is [I32] && view.result_types is [I32]
-          Publish(_) =>
-            view.operand_types is [I32] && view.result_types.is_empty()
+          Publish => view.operand_types is [I32] && view.result_types.is_empty()
         }) {
         return None
       }
@@ -2150,7 +2159,7 @@ pub fn lower_to_sink(
       !cached_polls.is_empty() ||
       !admitted.is_empty(),
     root_free_extension=op => {
-      decode_cached_poll(op) is Some(Publish(_)) ||
+      decode_cached_poll(op) is Some(Publish) ||
       decode_allocation_admission(op) is Some(Acquire(_)) ||
       (
         @wasm_milkir.decode(op) is Some(WasmCall(index)) &&
@@ -2158,8 +2167,8 @@ pub fn lower_to_sink(
       )
     },
     prefer_scoped_root_site=op => {
-      decode_cached_poll(op) is Some(Step(_, _)) ||
-      @wasm_milkir.decode(op) is Some(SafepointPoll(_, _, _, _)) ||
+      decode_cached_poll(op) is Some(Step(_)) ||
+      @wasm_milkir.decode(op) is Some(SafepointPoll) ||
       (op.effects is Some(effects) && !effects.invalidates_addresses)
     },
     on_event~,

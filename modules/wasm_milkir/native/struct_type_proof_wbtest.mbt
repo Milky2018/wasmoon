@@ -134,15 +134,9 @@ test "cached poll slow paths revoke struct type facts" {
     let b = @milkir.FunctionBuilder("cached_poll_type_epoch")
     let object = b.add_param(Ref)
     b.emit_ext_inst(Ptr, projection_opcode(StructData(0)), [object]) |> ignore
-    let layout : PollCacheLayout = {
-      execution: -224,
-      controls: 64,
-      callback: 0,
-      budget: 16,
-    }
     b.emit_ext_inst(
       I32,
-      CachedPoll::Step(layout, fresh).opcode(),
+      CachedPoll::Step(fresh).opcode(),
       if fresh {
         []
       } else {

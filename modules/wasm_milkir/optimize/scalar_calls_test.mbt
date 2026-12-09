@@ -239,7 +239,7 @@ test "leaf inlining retains entry polls even when its result is unused" {
   callee.add_param(I64) |> ignore
   let input = callee.add_param(I32)
   callee.add_result(I64)
-  let poll = @wasm_milkir.encode(SafepointPoll(-8, 0, 16, 24))
+  let poll = @wasm_milkir.encode(SafepointPoll)
   callee.emit_void_ext_inst(poll, [])
   callee.return_([callee.sextend(I64, input)])
   let caller = @milkir.FunctionBuilder("polled_caller")
@@ -272,7 +272,7 @@ test "leaf inlining retains entry polls even when its result is unused" {
     for id in function.block_instruction_ids(block) {
       let opcode = function.instruction_by_id(id).unwrap().opcode
       assert_false(@wasm_milkir.decode_opcode(opcode) is Some(WasmCall(_)))
-      if @wasm_milkir.decode_opcode(opcode) is Some(SafepointPoll(_, _, _, _)) {
+      if @wasm_milkir.decode_opcode(opcode) is Some(SafepointPoll) {
         polls += 1
       }
     }

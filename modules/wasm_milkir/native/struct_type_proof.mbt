@@ -66,7 +66,7 @@ fn checked_struct_projection_sites(
       (
         decode_projection(extension) is Some(_) ||
         decode_allocation_admission(extension) is Some(_) ||
-        decode_cached_poll(extension) is Some(Publish(_))
+        decode_cached_poll(extension) is Some(Publish)
       ) {
       return true
     }
