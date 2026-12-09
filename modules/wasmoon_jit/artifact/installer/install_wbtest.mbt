@@ -112,6 +112,24 @@ test "artifact installer rolls every failed phase back before publication" {
 }
 
 ///|
+test "resolve same-named data and external targets once per kind" {
+  let mut calls = 0L
+  let installer = JitCodeInstaller(_ => {
+    calls += 1
+    Some(calls)
+  })
+  let resolved = Map([])
+  let external = @code_object.RelocationTarget::External(
+    ExternalSymbol("shared"),
+  )
+  let data = @code_object.RelocationTarget::Data(DataSymbol("shared"))
+  let first = resolve_target_before_allocation(installer, resolved, external)
+  let second = resolve_target_before_allocation(installer, resolved, data)
+  let cached = resolve_target_before_allocation(installer, resolved, external)
+  debug_inspect((first, second, cached, calls), content="(1, 2, 1, 2)")
+}
+
+///|
 test "artifact installer reports real resolution and registration failures" {
   let artifact = loader_artifact()
   let compatibility = loader_compatibility(artifact)

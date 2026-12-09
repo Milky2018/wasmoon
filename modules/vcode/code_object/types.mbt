@@ -43,7 +43,7 @@ pub fn UnwindDirective::UnwindDirective(
 }
 
 ///|
-#derive(Eq, Debug)
+#derive(Eq, Debug, Hash)
 pub(all) enum RelocationTarget {
   Code(@native.CodeSymbol)
   External(@native.ExternalSymbol)
