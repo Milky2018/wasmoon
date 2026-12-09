@@ -2176,16 +2176,21 @@ fn assert_gc_adversarial_regressions(
     (
       #|(component
       #|  (type $opt_s (option string))
+      #|  (type $opt_ec (option error-context))
       #|  (core module $m
       #|    (type $final_base (struct))
       #|    (type $open_base (sub (struct)))
       #|    (func (export "ignore_final") (param (ref $final_base)) (result i32)
+      #|      (i32.const 7))
+      #|    (func (export "ignore_errctx") (param (ref $final_base)) (result i32)
       #|      (i32.const 7))
       #|    (func (export "ignore_open") (param (ref $open_base)) (result i32)
       #|      (i32.const 8)))
       #|  (core instance $mi (instantiate $m))
       #|  (func (export "ignore-final") (param "x" $opt_s) (result u32)
       #|    (canon lift (core func $mi "ignore_final") gc))
+      #|  (func (export "ignore-errctx") (param "x" $opt_ec) (result u32)
+      #|    (canon lift (core func $mi "ignore_errctx") gc))
       #|  (func (export "ignore-open") (param "x" $opt_s) (result u32)
       #|    (canon lift (core func $mi "ignore_open") gc)))
     ),
@@ -2203,10 +2208,42 @@ fn assert_gc_adversarial_regressions(
     content="[U32(7)]",
   )
   assert_eq(linker9.get_store().instance_count(), count_initial)
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
+  debug_inspect(
+    inst9.call_exported_func("ignore-errctx", [
+      Variant(1, Some(ErrorContext("message"))),
+    ]),
+    content="[U32(7)]",
+  )
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
+  debug_inspect(
+    inst9.call_exported_func("ignore-errctx", [
+      Variant(1, Some(ErrorContext("message"))),
+    ]),
+    content="[U32(7)]",
+  )
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
+  assert_eq(linker9.get_store().instance_count(), count_initial)
   debug_inspect(
     inst9.call_exported_func("ignore-final", [Variant(1, Some(String("ok")))]),
     content="[U32(7)]",
   )
+  assert_eq(linker9.get_store().instance_count(), count_initial)
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
+  debug_inspect(
+    inst9.call_exported_func("ignore-errctx", [
+      Variant(1, Some(ErrorContext("message"))),
+    ]),
+    content="[U32(7)]",
+  )
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
+  debug_inspect(
+    inst9.call_exported_func("ignore-errctx", [
+      Variant(1, Some(ErrorContext("message"))),
+    ]),
+    content="[U32(7)]",
+  )
+  assert_eq(inst9.resource_table.error_contexts.length(), 0)
   assert_eq(linker9.get_store().instance_count(), count_initial)
   debug_inspect(
     inst9.call_exported_func("ignore-open", [Variant(1, Some(String("ok")))]),
@@ -2231,20 +2268,31 @@ fn assert_gc_adversarial_regressions(
       #|  (core type $str (array i8))
       #|  (core type $ft_fetch (func (result i32)))
       #|  (core type $ft_dec (func (param (ref $str)) (result (ref $str))))
+      #|  (core type $ft_tr (func (param i32)))
       #|  (core func $low_fetch (canon lower (func $fetch) async gc (core-type $ft_fetch)))
       #|  (core func $low_dec (canon lower (func $decorate) async gc (core-type $ft_dec)))
+      #|  (core func $task_ret (canon task.return (result u32) gc (core-type $ft_tr)))
       #|  (core module $m
       #|    (type $str (array i8))
       #|    (import "env" "fetch" (func $fetch (result i32)))
       #|    (import "env" "decorate" (func $decorate (param (ref $str)) (result (ref $str))))
+      #|    (import "env" "task_ret" (func $task_ret (param i32)))
+      #|    (func (export "cb") (param i32 i32 i32) (result i32)
+      #|      (i32.const 0))
+      #|    (func (export "call_cb") (result i32)
+      #|      (call $task_ret (i32.const 7))
+      #|      (i32.const 0))
       #|    (func (export "call_fetch") (result i32)
       #|      (i32.add (call $fetch) (i32.const 5)))
       #|    (func (export "call_decorate") (param (ref $str)) (result (ref $str))
       #|      (call $decorate (local.get 0))))
       #|  (core instance $env
       #|    (export "fetch" (func $low_fetch))
-      #|    (export "decorate" (func $low_dec)))
+      #|    (export "decorate" (func $low_dec))
+      #|    (export "task_ret" (func $task_ret)))
       #|  (core instance $mi (instantiate $m (with "env" (instance $env))))
+      #|  (func (export "run-cb") async (result u32)
+      #|    (canon lift (core func $mi "call_cb") async (callback (func $mi "cb")) gc))
       #|  (func (export "run-fetch") async (result u32)
       #|    (canon lift (core func $mi "call_fetch") async gc))
       #|  (func (export "run-decorate") async (param "s" string) (result string)
@@ -2275,6 +2323,7 @@ fn assert_gc_adversarial_regressions(
     },
   )
   let inst10 = linker10.instantiate("gc_async_lower", validated_gc_async_lower)
+  debug_inspect(inst10.call_exported_func("run-cb", []), content="[U32(7)]")
   debug_inspect(inst10.call_exported_func("run-fetch", []), content="[U32(42)]")
   debug_inspect(
     inst10.call_exported_func("run-decorate", [String("gc")]),

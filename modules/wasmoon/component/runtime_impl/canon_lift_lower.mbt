@@ -38,8 +38,11 @@ fn instantiate_canon_lift(
   let callback = resolve_canon_callback(opts, state)
   // The function type permits suspension; the canonical option selects whether
   // results arrive through task.return or the ordinary core return values.
-  // Under `gc`, lifted core functions return their GC result directly.
-  let async_abi = canon_opt_is_async(opts) && !resources.gc_abi
+  // Under `gc` without `callback`, lifted core functions return their GC result
+  // directly; with `callback`, the core return value is the i32 callback code
+  // and results still arrive through `task.return`.
+  let async_abi = canon_opt_is_async(opts) &&
+    (!resources.gc_abi || callback is Some(_))
   state.funcs.push(
     Lifted(
       state.core_funcs[core_func_idx],

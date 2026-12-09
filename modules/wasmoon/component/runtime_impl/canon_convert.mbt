@@ -1329,9 +1329,8 @@ fn validate_discarded_gc_payload(
         | (U64, U64(_))
         | (F32, F32(_))
         | (F64, F64(_))
-        | (Char, Char(_)) => ()
-        (ErrorContext, ErrorContext(message)) =>
-          callee_table.alloc_error_context(message) |> ignore
+        | (Char, Char(_))
+        | (ErrorContext, ErrorContext(_)) => ()
         (String, String(_) | EncodedString(_, _, _) | GuestString(_)) =>
           extract_component_string_text(val) |> ignore
         _ => raise HostCallError("argument type mismatch")
