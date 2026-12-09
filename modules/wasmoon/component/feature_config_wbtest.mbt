@@ -1,7 +1,12 @@
 ///|
 test "embedding rejects disabled implements before instantiation" {
   let bytes = @component_text.parse_component_wat(
-    "(component (instance $i) (export \"a\" (implements \"a:b/c\") (instance $i)))",
+    (
+      #|(component
+      #|  (instance $i)
+      #|  (export "a" (implements "a:b/c") (instance $i))
+      #|)
+    ),
   )
   for engine in [interpreter_component_engine(), native_component_engine()] {
     let enabled = ComponentRuntime(engine~)

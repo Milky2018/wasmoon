@@ -5,16 +5,36 @@ test "data segment allocation reaches the collecting watermark without losing lo
       ("i32.const 25 i32.const 3 array.new $a", 25),
       ("i32.const 0 i32.const 3 array.new_data $a $data", 42),
     ] {
-    let source = "(module (type $a (array (mut i32))) (type $s (struct (field i32))) " +
-      "(data $data \"\\2a\\00\\00\\00\\2a\\00\\00\\00\\2a\\00\\00\\00\") " +
-      "(func (export \"probe\") (result i32) (local $i i32) " +
-      "(local $keep (ref $s)) (local $last (ref null $a)) " +
-      "i32.const 17 struct.new $s local.set $keep " +
-      "loop " +
-      allocation_expr +
-      " local.set $last " +
-      "local.get $i i32.const 1 i32.add local.tee $i i32.const 1024 i32.lt_u br_if 0 end " +
-      "local.get $keep struct.get $s 0 local.get $last i32.const 0 array.get $a i32.add))"
+    let source =
+      #|(module
+      #|  (type $a (array (mut i32)))
+      #|  (type $s (struct (field i32)))
+      #|  (data $data "\2a\00\00\00\2a\00\00\00\2a\00\00\00")
+      #|  (func (export "probe") (result i32)
+      #|    (local $i i32)
+      #|    (local $keep (ref $s))
+      #|    (local $last (ref null $a))
+      #|    i32.const 17
+      #|    struct.new $s
+      #|    local.set $keep
+      #|    loop
+      $|      \{allocation_expr}
+      #|      local.set $last
+      #|      local.get $i
+      #|      i32.const 1
+      #|      i32.add
+      #|      local.tee $i
+      #|      i32.const 1024
+      #|      i32.lt_u
+      #|      br_if 0
+      #|    end
+      #|    local.get $keep
+      #|    struct.get $s 0
+      #|    local.get $last
+      #|    i32.const 0
+      #|    array.get $a
+      #|    i32.add)
+      #|)
     let module_ = @wat.parse(source)
     @validator.validate_module(module_)
     let store = @runtime.Store::with_c_heap()

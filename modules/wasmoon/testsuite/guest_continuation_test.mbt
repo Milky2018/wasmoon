@@ -115,11 +115,20 @@ test "guest continuation interpreter: parked locals root GC values until complet
 
 ///|
 test "guest continuation GC capability: unused storage types remain valid" {
-  let types = "(type $f (func)) (type $c (cont $f)) (type $s (struct (field (ref null $c))))"
-  let unused = "(module " +
-    types +
-    " (func (export \"run\") (result i32) i32.const 42))"
-  let used = "(module " + types + " (func struct.new_default $s drop))"
+  let types =
+    #|(type $f (func))
+    #|(type $c (cont $f))
+    #|(type $s (struct (field (ref null $c))))
+  let unused =
+    #|(module
+    $|  \{types}
+    #|  (func (export "run") (result i32) i32.const 42)
+    #|)
+  let used =
+    #|(module
+    $|  \{types}
+    #|  (func struct.new_default $s drop)
+    #|)
   // The module is valid WebAssembly; the restriction belongs to the engine.
   let used_module = @wat.parse(used)
   @validator.validate_module(used_module, stack_switching=true)
@@ -137,11 +146,10 @@ test "guest continuation GC capability: unused storage types remain valid" {
   } noraise {
     _ => fail("engine admitted unsupported continuation storage")
   }
-  let script = unused +
-    "(assert_return (invoke \"run\") (i32.const 42))" +
-    "(assert_invalid " +
-    used +
-    " \"Stack switching feature not compatible with GC\")"
+  let script =
+    $|\{unused}
+    #|(assert_return (invoke "run") (i32.const 42))
+    $|(assert_invalid \{used} "Stack switching feature not compatible with GC")
   let result = @wast.run_wast_commands(
     @wast.parse(script),
     use_jit=false,

@@ -118,11 +118,10 @@ async fn main {
       }
       if !ok {
         println(
-          "Failed: " +
-          args.join(" ") +
-          "\n" +
-          result.stdout_text() +
-          result.stderr_text(),
+          (
+            $|Failed: \{args.join(" ")}
+            $|\{result.stdout_text()}\{result.stderr_text()}
+          ),
         )
         failures += 1
       }

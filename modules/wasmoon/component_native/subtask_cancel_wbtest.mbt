@@ -243,7 +243,12 @@ test "async cancellation resumes only cancellable suspension points" {
           new=if initially_cancellable {
             ""
           } else {
-            "call $new local.set $ws local.get $task local.get $ws call $join local.get $ws i32.const 16 call $wait i32.const 1 i32.ne if unreachable end i32.const 20 i32.load i32.const 4 i32.ne if unreachable end"
+            (
+              #|call $new local.set $ws
+              #|local.get $task local.get $ws call $join
+              #|local.get $ws i32.const 16 call $wait i32.const 1 i32.ne if unreachable end
+              #|i32.const 20 i32.load i32.const 4 i32.ne if unreachable end
+            )
           },
         )
       let validated = @component_validator.validate_component_for_instantiation_with_config(

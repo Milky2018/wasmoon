@@ -20,14 +20,16 @@ fn code_object_diagnostic_text(
   }
   let code = object.code()
   let bytes = code.map(byte => @types.to_hex_byte(byte.to_int())).join(" ")
-  "code-object \{architecture}\n" +
-  "  code-size: \{code.length()}\n" +
-  "  relocations: \{Repr(object.relocations())}\n" +
-  "  sources: \{Repr(object.sources())}\n" +
-  "  traps: \{Repr(object.traps())}\n" +
-  "  safepoints: \{Repr(object.safepoints())}\n" +
-  "  unwind: \{Repr(object.unwind())}\n" +
-  "  bytes: \{bytes}"
+  (
+    $|code-object \{architecture}
+    $|  code-size: \{code.length()}
+    $|  relocations: \{Repr(object.relocations())}
+    $|  sources: \{Repr(object.sources())}
+    $|  traps: \{Repr(object.traps())}
+    $|  safepoints: \{Repr(object.safepoints())}
+    $|  unwind: \{Repr(object.unwind())}
+    $|  bytes: \{bytes}
+  )
 }
 
 ///|

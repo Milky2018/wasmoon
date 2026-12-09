@@ -2,9 +2,26 @@
 test "table initializer global scope is validated identically for text and binary" {
   for
     source in [
-      "(module (global $g funcref (ref.null func)) (table 1 funcref (global.get $g)))",
-      "(module (table 1 funcref (global.get 0)))", "(module (import \"m\" \"g\" (global $g (mut funcref))) (table 1 funcref (global.get $g)))",
-      "(module (import \"m\" \"g\" (global funcref)) (global $g funcref (ref.null func)) (table 1 funcref (global.get $g)))",
+      (
+        #|(module
+        #|  (global $g funcref (ref.null func))
+        #|  (table 1 funcref (global.get $g))
+        #|)
+      ),
+      "(module (table 1 funcref (global.get 0)))",
+      (
+        #|(module
+        #|  (import "m" "g" (global $g (mut funcref)))
+        #|  (table 1 funcref (global.get $g))
+        #|)
+      ),
+      (
+        #|(module
+        #|  (import "m" "g" (global funcref))
+        #|  (global $g funcref (ref.null func))
+        #|  (table 1 funcref (global.get $g))
+        #|)
+      ),
     ] {
     let text = @wat.parse(source)
     let binary = @parser.parse_module(
@@ -26,7 +43,12 @@ test "table initializer global scope is validated identically for text and binar
     }
   }
   let valid = @wat.parse(
-    "(module (import \"m\" \"g\" (global $g funcref)) (table 1 funcref (global.get $g)))",
+    (
+      #|(module
+      #|  (import "m" "g" (global $g funcref))
+      #|  (table 1 funcref (global.get $g))
+      #|)
+    ),
   )
   @validator.validate_module(valid)
   @validator.validate_module_with_context(valid)

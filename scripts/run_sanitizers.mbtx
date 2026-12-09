@@ -34,7 +34,10 @@ async fn copy_tree(source : String, dest : String, instrument : Bool) -> Unit {
             @fs.write_text(
               output,
               before.to_owned() +
-              "options(\n  link: { \"native\": { \"stub-cc\": \"clang\", \"stub-cc-flags\": \"-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer\" } }," +
+              (
+                #|options(
+                #|  link: { "native": { "stub-cc": "clang", "stub-cc-flags": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" } },
+              ) +
               after.to_owned(),
             )
             continue
@@ -133,7 +136,10 @@ async fn main {
   @fs.write_text(
     pkg + "/moon.mod",
     before.to_owned() +
-    "import {\n  \"Milky2018/wasmoon@\{version}\"," +
+    (
+      #|import {
+      $|  "Milky2018/wasmoon@\{version}",
+    ) +
     after.to_owned(),
   )
   let graph = @process.run(
@@ -200,10 +206,10 @@ async fn main {
         @fs.write_binary(dir + "/" + log + ".log", @fs.read_binary(path))
       }
       fail(
-        "unexpected \{command[0]} exit \{r.exit_code}: " +
-        path +
-        "\n" +
-        @fs.read_text(path),
+        (
+          $|unexpected \{command[0]} exit \{r.exit_code}: \{path}
+          $|\{@fs.read_text(path)}
+        ),
       )
     }
   }
@@ -217,7 +223,15 @@ async fn main {
   let event = sources + "/wasmoon/testsuite/native_event_loop"
   @fs.write_text(
     event + "/moon.pkg",
-    "\noptions(link: { \"native\": { \"cc\": \"clang\", \"cc-flags\": \"-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer\", \"cc-link-flags\": \"-fsanitize=address,undefined\" } })\n",
+    (
+      #|
+      #|options(link: { "native": {
+      #|  "cc": "clang",
+      #|  "cc-flags": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+      #|  "cc-link-flags": "-fsanitize=address,undefined"
+      #|} })
+      #|
+    ),
     append=true,
   )
   execute(

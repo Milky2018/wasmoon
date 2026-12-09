@@ -31,7 +31,11 @@ test "spectest imports invoke the linked host function with typed arguments" {
     ("print_char", "i32", "i32.const 65", [I32], [I32(65)]),
   ]
   for (name, params, operands, types, expected) in cases {
-    let source = "(module (import \"spectest\" \"\{name}\" (func $host (param \{params}))) (func (export \"run\") \{operands} call $host))"
+    let source =
+      #|(module
+      $|  (import "spectest" "\{name}" (func $host (param \{params})))
+      $|  (func (export "run") \{operands} call $host)
+      #|)
     let module_ = @wat.parse(source)
     @validator.validate_module(module_)
     for native in [false, true] {
@@ -89,7 +93,14 @@ test "builtin-named overrides preserve mixed stack arguments and overflow result
   let wrappers = Array::makei(calls.length(), i => {
     "(func (export \"call\{i}\") (type $sig) \{arguments} \{calls[i]})"
   }).join(" ")
-  let source = "(module (type $sig (func (param \{signature}) (result \{signature}))) (import \"spectest\" \"print_i32\" (func $host (type $sig))) (table 1 funcref) (elem (i32.const 0) $host) \{wrappers})"
+  let source =
+    #|(module
+    $|  (type $sig (func (param \{signature}) (result \{signature})))
+    #|  (import "spectest" "print_i32" (func $host (type $sig)))
+    #|  (table 1 funcref)
+    #|  (elem (i32.const 0) $host)
+    $|  \{wrappers}
+    #|)
   let module_ = @wat.parse(source)
   @validator.validate_module(module_)
   for native in [false, true] {

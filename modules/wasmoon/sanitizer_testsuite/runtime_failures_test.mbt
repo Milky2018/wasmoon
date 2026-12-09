@@ -424,7 +424,13 @@ test "native table allocation denial does not publish a Store address" {
 ///|
 test "failed capacity instantiation rolls back explicit transactions and permits reuse" {
   let invalid = @wat.parse(
-    "(module (func) (memory 1) (memory i64 281474976710656))",
+    (
+      #|(module
+      #|  (func)
+      #|  (memory 1)
+      #|  (memory i64 281474976710656)
+      #|)
+    ),
   )
   let valid = @wat.parse(
     "(module (func (export \"run\") (result i32) i32.const 42))",
@@ -577,7 +583,14 @@ test "staged exception allocation denial runs cleanup and permits the next call"
 ///|
 test "a host callback may clear its registration before returning host exit" {
   let module_ = @wat.parse(
-    "(module (import \"host\" \"callback\" (func $callback)) (func (export \"run\") (result i32) call $callback i32.const 42))",
+    (
+      #|(module
+      #|  (import "host" "callback" (func $callback))
+      #|  (func (export "run") (result i32)
+      #|    call $callback
+      #|    i32.const 42)
+      #|)
+    ),
   )
   @validator.validate_module(module_)
   let store = @runtime.Store::with_c_heap()
@@ -614,7 +627,12 @@ test "a host callback may clear its registration before returning host exit" {
 ///|
 test "an imported exception preserves a Store tag absent from the caller module" {
   let callee = @wat.parse(
-    "(module (tag (export \"e\") (param i32)) (func (export \"throw\") i32.const 37 throw 0))",
+    (
+      #|(module
+      #|  (tag (export "e") (param i32))
+      #|  (func (export "throw") i32.const 37 throw 0)
+      #|)
+    ),
   )
   let caller_source =
     #|(module (import "callee" "throw" (func $throw)) (tag $unrelated)

@@ -61,7 +61,11 @@ fn create_script_host(
   let echo_u32 = make_echo_u32_func()
   try! linker.add_import("host-return-two", Func(return_two))
   try! linker.add_import("host-echo-u32", Func(echo_u32))
-  let simple_module_wat = "(module (func (export \"f\") (result i32) i32.const 101) (global (export \"g\") i32 (i32.const 100)))"
+  let simple_module_wat =
+    #|(module
+    #|  (func (export "f") (result i32) i32.const 101)
+    #|  (global (export "g") i32 (i32.const 100))
+    #|)
   let simple_module = try! @wat.parse(simple_module_wat)
   let nested_exports : Map[String, @runtime_impl.ComponentExtern] = Map([])
   nested_exports.set("return-four", Func(return_four))

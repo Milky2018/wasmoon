@@ -152,7 +152,16 @@ test "progress reentry cannot replace a snapshotted compilation body" {
     #| (func $leaf (param (ref $n)) (result i64)
     #|  local.get 0 struct.get $n 0 i64.const 3 i64.div_s i64.const 5 i64.div_s))
   let replacement = @core_wat.parse(
-    "(module (type $n (struct (field i64) (field i64))) (func (param (ref $n)) (result i64) i64.const 99 i64.const 7 struct.new $n struct.get $n 0))",
+    (
+      #|(module
+      #|  (type $n (struct (field i64) (field i64)))
+      #|  (func (param (ref $n)) (result i64)
+      #|    i64.const 99
+      #|    i64.const 7
+      #|    struct.new $n
+      #|    struct.get $n 0)
+      #|)
+    ),
   )
   let module_ = @core_wat.parse(source)
   let (control, _) = compile_module_to_jit(
@@ -185,7 +194,12 @@ test "progress reentry cannot replace a snapshotted compilation body" {
 ///|
 test "progress reentry cannot mutate the admitted native compilation mask" {
   let module_ = @core_wat.parse(
-    "(module (func i32.const 1 drop) (func i32.const 2 drop))",
+    (
+      #|(module
+      #|  (func i32.const 1 drop)
+      #|  (func i32.const 2 drop)
+      #|)
+    ),
   )
   let mask = [true, true]
   let changed = Ref(false)

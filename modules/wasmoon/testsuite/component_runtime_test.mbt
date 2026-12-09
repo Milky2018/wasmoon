@@ -209,7 +209,13 @@ test "component runtime: host import canonical roundtrip" {
 
 ///|
 test "component runtime: canon lift core func" {
-  let wat = "(module (func (export \"inc\") (param i32) (result i32) local.get 0 i32.const 1 i32.add))"
+  let wat =
+    #|(module
+    #|  (func (export "inc") (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 1
+    #|    i32.add)
+    #|)
   let mod_ = @wat.parse(wat) catch {
     e => return fail("parse wat failed: \{e}")
   }
@@ -272,7 +278,13 @@ test "component runtime: core trap names are isolated per Linker" {
 
 ///|
 test "component runtime: core execution crosses the configured engine seam" {
-  let wat = "(module (func (export \"inc\") (param i32) (result i32) local.get 0 i32.const 1 i32.add))"
+  let wat =
+    #|(module
+    #|  (func (export "inc") (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 1
+    #|    i32.add)
+    #|)
   let mod_ = @wat.parse(wat) catch {
     e => return fail("parse wat failed: \{e}")
   }

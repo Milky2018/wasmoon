@@ -49,9 +49,12 @@ test "text alignment decodes unsigned powers of two through bit 63" {
   for alignment in ["0", "3", "0x1_0000_0000_0000_0000"] {
     try
       parse(
-        "(module (memory 1) (func i32.const 0 i32.load align=" +
-        alignment +
-        " drop))",
+        (
+          #|(module
+          #|  (memory 1)
+          $|  (func i32.const 0 i32.load align=\{alignment} drop)
+          #|)
+        ),
       )
     catch {
       _ => ()

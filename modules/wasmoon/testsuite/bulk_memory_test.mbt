@@ -174,7 +174,11 @@ test "bulk memory: memory64 addresses and lengths are not truncated" {
       "i64.const 4294967296 i64.const 0 i64.const 0 memory.copy", "i64.const 0 i64.const 4294967296 i64.const 0 memory.copy",
       "i64.const 0 i64.const 0 i64.const 4294967296 memory.copy",
     ] {
-    let source = "(module (memory i64 1) (func (export \"test\") \{operation}))"
+    let source =
+      #|(module
+      #|  (memory i64 1)
+      $|  (func (export "test") \{operation})
+      #|)
     @validator.validate_module(@wat.parse(source))
     inspect(
       @testsuite.compare_result_errors_contain(
@@ -189,7 +193,17 @@ test "bulk memory: memory64 addresses and lengths are not truncated" {
 ///|
 test "bulk memory: dropped data still checks both zero-length offsets" {
   for (dst, src) in [(0, 0), (65536, 0), (65537, 0), (0, 1)] {
-    let source = "(module (memory 1) (data $d \"x\") (func (export \"test\") data.drop $d i32.const \{dst} i32.const \{src} i32.const 0 memory.init $d))"
+    let source =
+      #|(module
+      #|  (memory 1)
+      #|  (data $d "x")
+      #|  (func (export "test")
+      #|    data.drop $d
+      $|    i32.const \{dst}
+      $|    i32.const \{src}
+      #|    i32.const 0
+      #|    memory.init $d)
+      #|)
     @validator.validate_module(@wat.parse(source))
     let result = @testsuite.compare_jit_interp(source, "test", [])
     if dst > 65536 || src > 0 {
@@ -217,10 +231,18 @@ test "fixed-width memory copy preserves both directions of unaligned overlap" {
     #|    local.get $dst i32.load8_u offset=15 i32.const 8 i32.shl i32.or))
   inspect(
     @testsuite.compare_jit_interp(source, "copy", [I32(1), I32(0)]).to_string(),
-    content="JIT: I32(3840)\nInterpreter: I32(3840)\nResult: MATCH",
+    content=(
+      #|JIT: I32(3840)
+      #|Interpreter: I32(3840)
+      #|Result: MATCH
+    ),
   )
   inspect(
     @testsuite.compare_jit_interp(source, "copy", [I32(0), I32(1)]).to_string(),
-    content="JIT: I32(4097)\nInterpreter: I32(4097)\nResult: MATCH",
+    content=(
+      #|JIT: I32(4097)
+      #|Interpreter: I32(4097)
+      #|Result: MATCH
+    ),
   )
 }

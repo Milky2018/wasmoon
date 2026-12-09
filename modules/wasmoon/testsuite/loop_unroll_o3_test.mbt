@@ -112,9 +112,15 @@ fn generated_counted_loop_wat(
   continue_on_true~ : Bool = false,
 ) -> String {
   let compare_operands = if reverse_compare {
-    "        __TYPE__.const __BOUND__\n        local.get $i"
+    (
+      #|        __TYPE__.const __BOUND__
+      #|        local.get $i
+    )
   } else {
-    "        local.get $i\n        __TYPE__.const __BOUND__"
+    (
+      #|        local.get $i
+      #|        __TYPE__.const __BOUND__
+    )
   }
   let continue_block = if continue_on_true {
     "      block $continue\n"
@@ -122,7 +128,12 @@ fn generated_counted_loop_wat(
     ""
   }
   let branch = if continue_on_true {
-    "        br_if $continue\n        br $exit\n      end\n"
+    (
+      #|        br_if $continue
+      #|        br $exit
+      #|      end
+      #|
+    )
   } else {
     "        br_if $exit\n"
   }

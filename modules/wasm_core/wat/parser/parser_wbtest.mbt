@@ -272,7 +272,11 @@ test "parse WAT: multiple inline exports on func" {
 ///|
 test "parse WAT: forward reference global export" {
   // Export references a global defined later
-  let wat = "(module (export \"a\" (global $g)) (global $g i32 (i32.const 0)))"
+  let wat =
+    #|(module
+    #|  (export "a" (global $g))
+    #|  (global $g i32 (i32.const 0))
+    #|)
   let mod = parse(wat) catch { e => fail("Parse error: \{e}") }
   inspect(mod.exports.length(), content="1")
   inspect(mod.exports[0].name, content="a")
@@ -302,7 +306,11 @@ test "parse WAT: forward reference func" {
 ///|
 test "parse WAT: forward reference memory" {
   // Export references a memory defined later
-  let wat = "(module (export \"m\" (memory $m)) (memory $m 1))"
+  let wat =
+    #|(module
+    #|  (export "m" (memory $m))
+    #|  (memory $m 1)
+    #|)
   let mod = parse(wat) catch { e => fail("Parse error: \{e}") }
   inspect(mod.exports.length(), content="1")
   inspect(mod.exports[0].name, content="m")
@@ -312,7 +320,11 @@ test "parse WAT: forward reference memory" {
 ///|
 test "parse WAT: forward reference table" {
   // Export references a table defined later
-  let wat = "(module (export \"t\" (table $t)) (table $t 1 funcref))"
+  let wat =
+    #|(module
+    #|  (export "t" (table $t))
+    #|  (table $t 1 funcref)
+    #|)
   let mod = parse(wat) catch { e => fail("Parse error: \{e}") }
   inspect(mod.exports.length(), content="1")
   inspect(mod.exports[0].name, content="t")
@@ -1019,7 +1031,13 @@ test "parse WAST: module definition and instance" {
 
 ///|
 test "error location after speculative memory annotation" {
-  guard parse_wat_error("(module\n  (memory 1\n    (bogus)))")
+  guard parse_wat_error(
+      (
+        #|(module
+        #|  (memory 1
+        #|    (bogus)))
+      ),
+    )
     is Some(UnexpectedToken(_, loc)) else {
     fail("expected an unexpected token")
   }
@@ -1046,7 +1064,14 @@ test "WAST commands retain their column after an inline module" {
     (source, line, column) in [
       ("(module (func)) (bogus)", 1, 18),
       ("(module (func (;😀;) nop)) (bogus)", 1, 28),
-      ("(module\n  (func nop nop)) (bogus)", 2, 20),
+      (
+        (
+          #|(module
+          #|  (func nop nop)) (bogus)
+        ),
+        2,
+        20,
+      ),
     ] {
     try parse_wast(source) catch {
       UnexpectedToken(_, loc) =>

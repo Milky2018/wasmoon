@@ -219,13 +219,21 @@ fn check_native_table_write_identity(
     "(table 1 2 funcref) "
   }
   let module_ = @wat.parse(
-    "(module (type $result (func (result i32))) " +
-    table +
-    "(func $two (type $result) i32.const 2) (elem $values func $two) " +
-    "(func (export \"write\") (result i32) " +
-    instructions +
-    " i32.const \{index} call_indirect (type $result)) " +
-    "(func (export \"read\") (result i32) i32.const \{index} call_indirect (type $result)))",
+    (
+      #|(module
+      #|  (type $result (func (result i32)))
+      $|  \{table}
+      #|  (func $two (type $result) i32.const 2)
+      #|  (elem $values func $two)
+      #|  (func (export "write") (result i32)
+      $|    \{instructions}
+      $|    i32.const \{index}
+      #|    call_indirect (type $result))
+      #|  (func (export "read") (result i32)
+      $|    i32.const \{index}
+      #|    call_indirect (type $result))
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -265,8 +273,9 @@ test "table.grow writes Store callable identities before an immediate indirect c
 
 ///|
 test "table.init preserves the actual subtype of an imported function" {
-  let types = "(type $base (sub (func (result (ref null any))))) " +
-    "(type $child (sub $base (func (result (ref null eq))))) "
+  let types =
+    #|(type $base (sub (func (result (ref null any)))))
+    #|(type $child (sub $base (func (result (ref null eq)))))
   let source = @wat.parse(
     "(module " + types + "(func (export \"f\") (type $child) ref.null eq))",
   )
@@ -282,15 +291,30 @@ test "table.init preserves the actual subtype of an imported function" {
   let imports = @runtime.Imports::Imports(store)
   imports.add_func("a", "f", original.func_addrs[0])
   let module_ = @wat.parse(
-    "(module " +
-    types +
-    "(import \"a\" \"f\" (func $f (type $base))) " +
-    "(table 1 2 funcref) (elem $values func $f) " +
-    "(func (export \"run\") (result i32) " +
-    "i32.const 0 i32.const 0 i32.const 1 table.init $values " +
-    "i32.const 0 call_indirect (type $child) ref.is_null) " +
-    "(func (export \"grow\") (result i32) ref.func $f i32.const 1 table.grow drop " +
-    "i32.const 1 call_indirect (type $child) ref.is_null))",
+    (
+      #|(module
+      $|  \{types}
+      #|  (import "a" "f" (func $f (type $base)))
+      #|  (table 1 2 funcref)
+      #|  (elem $values func $f)
+      #|  (func (export "run") (result i32)
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 1
+      #|    table.init $values
+      #|    i32.const 0
+      #|    call_indirect (type $child)
+      #|    ref.is_null)
+      #|  (func (export "grow") (result i32)
+      #|    ref.func $f
+      #|    i32.const 1
+      #|    table.grow
+      #|    drop
+      #|    i32.const 1
+      #|    call_indirect (type $child)
+      #|    ref.is_null)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,

@@ -380,7 +380,15 @@ test "Core initialization traps retain quota for functions published into an imp
   }
   assert_eq(budget.used(Instances), 1L)
   let reader = @wat.parse(
-    "(module (import \"host\" \"table\" (table 1 funcref)) (type (func (result i32))) (func (export \"run\") (result i32) i32.const 0 call_indirect (type 0)))",
+    (
+      #|(module
+      #|  (import "host" "table" (table 1 funcref))
+      #|  (type (func (result i32)))
+      #|  (func (export "run") (result i32)
+      #|    i32.const 0
+      #|    call_indirect (type 0))
+      #|)
+    ),
   )
   let reader = @executor.instantiate_module_with_imports(store, reader, imports)
   assert_eq(@executor.call_exported_func(store, reader, "run", []), [I32(7)])

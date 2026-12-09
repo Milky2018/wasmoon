@@ -143,58 +143,45 @@ fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
   )
   // Generate function sections with columns
   for i, func in funcs {
-    let id = "func-\{i}"
-    sb.write_string("      <section class=\"func-section\" id=\"\{id}\">\n")
-    sb.write_string("        <div class=\"func-header\">")
-    sb.write_string(html_escape(func.name))
-    sb.write_string(" <span class=\"func-sig\">")
-    sb.write_string(html_escape(func.type_str))
-    sb.write_string("</span></div>\n")
-    sb.write_string("        <div class=\"columns\">\n")
-    // WAT Source column
     sb.write_string(
-      "          <div class=\"column stage-source\"><div class=\"column-header\">WAT Source</div><div class=\"column-content\"><pre>",
+      (
+        $|      <section class="func-section" id="func-\{i}">
+        $|        <div class="func-header">\{html_escape(func.name)} <span class="func-sig">\{html_escape(func.type_str)}</span></div>
+        #|        <div class="columns">
+        #|          <div class="column stage-source">
+        #|            <div class="column-header">WAT Source</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.source)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-ir hidden">
+        #|            <div class="column-header">IR (SSA)</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.ir)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-opt hidden">
+        #|            <div class="column-header">Optimized IR</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.ir_opt)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-vcode">
+        #|            <div class="column-header">Target VCode</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.vcode)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-reg hidden">
+        #|            <div class="column-header">Allocated VCode</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.regalloc)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-object hidden">
+        #|            <div class="column-header">Unlinked Code Object</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.code_object)}</pre></div>
+        #|          </div>
+        #|          <div class="column stage-mc">
+        #|            <div class="column-header">Machine Code</div>
+        $|            <div class="column-content"><pre>\{html_escape(func.mc)}</pre></div>
+        #|          </div>
+        #|        </div>
+        #|      </section>
+        #|
+        #|
+      ),
     )
-    sb.write_string(html_escape(func.source))
-    sb.write_string("</pre></div></div>\n")
-    // IR column (hidden by default)
-    sb.write_string(
-      "          <div class=\"column stage-ir hidden\"><div class=\"column-header\">IR (SSA)</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.ir))
-    sb.write_string("</pre></div></div>\n")
-    // Optimized IR column (hidden by default)
-    sb.write_string(
-      "          <div class=\"column stage-opt hidden\"><div class=\"column-header\">Optimized IR</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.ir_opt))
-    sb.write_string("</pre></div></div>\n")
-    // Target VCode column
-    sb.write_string(
-      "          <div class=\"column stage-vcode\"><div class=\"column-header\">Target VCode</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.vcode))
-    sb.write_string("</pre></div></div>\n")
-    // Register Allocation column (hidden by default)
-    sb.write_string(
-      "          <div class=\"column stage-reg hidden\"><div class=\"column-header\">Allocated VCode</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.regalloc))
-    sb.write_string("</pre></div></div>\n")
-    // Unlinked Code Object column (hidden by default)
-    sb.write_string(
-      "          <div class=\"column stage-object hidden\"><div class=\"column-header\">Unlinked Code Object</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.code_object))
-    sb.write_string("</pre></div></div>\n")
-    // Machine Code column
-    sb.write_string(
-      "          <div class=\"column stage-mc\"><div class=\"column-header\">Machine Code</div><div class=\"column-content\"><pre>",
-    )
-    sb.write_string(html_escape(func.mc))
-    sb.write_string("</pre></div></div>\n")
-    sb.write_string("        </div>\n")
-    sb.write_string("      </section>\n\n")
   }
   // Close main, add sidebar
   sb.write_string(
@@ -218,11 +205,12 @@ fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
   )
   // Generate sidebar links
   for i, func in funcs {
-    sb.write_string("        <li><a href=\"#func-\{i}\">")
-    sb.write_string(html_escape(func.name))
-    sb.write_string("<span class=\"func-sig\">")
-    sb.write_string(html_escape(func.type_str))
-    sb.write_string("</span></a></li>\n")
+    sb.write_string(
+      (
+        $|        <li><a href="#func-\{i}">\{html_escape(func.name)}<span class="func-sig">\{html_escape(func.type_str)}</span></a></li>
+        #|
+      ),
+    )
   }
   // Footer with JavaScript
   sb.write_string(

@@ -260,7 +260,13 @@ test "nested native modules keep separate owned caller reports" {
     []
   })
   let module_ = @wat.parse(
-    "(module (import \"h\" \"nested\" (func)) (func (export \"leaf-parent\") call 0 unreachable) (func (export \"run-parent\") call 1 nop))",
+    (
+      #|(module
+      #|  (import "h" "nested" (func))
+      #|  (func (export "leaf-parent") call 0 unreachable)
+      #|  (func (export "run-parent") call 1 nop)
+      #|)
+    ),
   )
   let imports = @runtime.Imports(store)
   imports.add_func("h", "nested", host)

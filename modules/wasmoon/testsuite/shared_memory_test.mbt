@@ -78,7 +78,14 @@ test "shared memory: unsigned memory32 page limits remain positive" {
 test "atomics: alignment must equal the natural alignment" {
   for alignment in [1, 2, 8] {
     let module_ = @wat.parse(
-      "(module (memory 1 1 shared) (func (result i32) i32.const 0 i32.atomic.load align=\{alignment}))",
+      (
+        #|(module
+        #|  (memory 1 1 shared)
+        #|  (func (result i32)
+        #|    i32.const 0
+        $|    i32.atomic.load align=\{alignment})
+        #|)
+      ),
     )
     let accepted = try {
       @validator.validate_module(module_)
@@ -91,7 +98,14 @@ test "atomics: alignment must equal the natural alignment" {
   for alignment in [0, 3] {
     let parsed = try {
       @wat.parse(
-        "(module (memory 1 1 shared) (func (result i32) i32.const 0 i32.atomic.load align=\{alignment}))",
+        (
+          #|(module
+          #|  (memory 1 1 shared)
+          #|  (func (result i32)
+          #|    i32.const 0
+          $|    i32.atomic.load align=\{alignment})
+          #|)
+        ),
       )
       |> ignore
       true

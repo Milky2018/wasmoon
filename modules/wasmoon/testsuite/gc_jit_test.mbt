@@ -256,10 +256,12 @@ test "gc jit: ref.eq null refs" {
 
 ///|
 test "gc jit: ref.func + struct.new with deep live stack values" {
-  let lines : Array[String] = [
-    "(module", "  (type $closure (struct (field (ref func))))", "  (type $arr (array (ref $closure)))",
-    "  (type $out (struct (field (ref $arr)) (field i32)))",
-  ]
+  let prefix =
+    #|(module
+    #|  (type $closure (struct (field (ref func))))
+    #|  (type $arr (array (ref $closure)))
+    #|  (type $out (struct (field (ref $arr)) (field i32)))
+  let lines = [prefix]
   for i in 0..<128 {
     lines.push("  (func $f\{i} (result i32) i32.const \{i})")
   }

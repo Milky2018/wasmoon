@@ -4,7 +4,16 @@ test "context-bound callable entries share compact immutable storage" {
     "\n",
   )
   let module_ = @wat.parse(
-    "(module (type $t (func (result i32))) \{functions} (table 64 funcref) (func (export \"dispatch\") (param i32) (result i32) local.get 0 call_indirect (type $t)))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      $|  \{functions}
+      #|  (table 64 funcref)
+      #|  (func (export "dispatch") (param i32) (result i32)
+      #|    local.get 0
+      #|    call_indirect (type $t))
+      #|)
+    ),
   )
   @validator.validate_module(module_)
   let (artifact, debug_db) = @commands.compile_module_to_jit(

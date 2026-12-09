@@ -23,7 +23,15 @@ test "contextual module validation checks global initializer types" {
 test "try_table catch references require an exception reference label type" {
   for handler in ["catch_ref $tag", "catch_all_ref"] {
     let module_ = @wat.parse(
-      "(module (tag $tag) (func (result i32) (block $exit (result i32) (try_table (result i32) (\{handler} $exit) i32.const 1))))",
+      (
+        #|(module
+        #|  (tag $tag)
+        #|  (func (result i32)
+        #|    (block $exit
+        #|      (result i32)
+        $|      (try_table (result i32) (\{handler} $exit) i32.const 1)))
+        #|)
+      ),
     )
     try @validator.validate_module(module_) catch {
       TypeMismatch(message) =>

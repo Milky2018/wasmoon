@@ -7,9 +7,14 @@ test "JIT floating lane replacement preserves aliased scalar inputs" {
   for (lane_type, lane_count) in [("f32x4", 4), ("f64x2", 2)] {
     for destination in 0..<lane_count {
       for source_lane in 0..<lane_count {
-        let source = "(module (func (export \"run\") (param v128 v128) (result v128) " +
-          "(\{lane_type}.replace_lane \{destination} (local.get 0) " +
-          "(\{lane_type}.extract_lane \{source_lane} (local.get 1)))))"
+        let source =
+          #|(module
+          #|  (func (export "run") (param v128 v128) (result v128)
+          $|    (\{lane_type}.replace_lane
+          $|      \{destination}
+          #|      (local.get 0)
+          $|      (\{lane_type}.extract_lane \{source_lane} (local.get 1))))
+          #|)
         let comparison = @testsuite.compare_jit_interp(source, "run", args)
         assert_true(@testsuite.compare_result_is_match(comparison))
         let module_ = @wat.parse(source)

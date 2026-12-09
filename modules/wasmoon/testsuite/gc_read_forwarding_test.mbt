@@ -48,11 +48,19 @@ test "optimized unused GC reads retain null and array bounds traps" {
     (body, trap) in [
       ("(drop (struct.get $s 0 (ref.null $s))) (i32.const 42)", "null"),
       (
-        "(drop (array.get $a (array.new $a (i32.const 0) (i32.const 0)) (i32.const 0))) (i32.const 42)",
+        (
+          #|(drop (array.get $a (array.new $a (i32.const 0) (i32.const 0)) (i32.const 0)))
+          #|(i32.const 42)
+        ),
         "out of bounds",
       ),
     ] {
-    let wat = "(module (type $s (struct (field i32))) (type $a (array (mut i32))) (func (export \"test\") (result i32) \{body}))"
+    let wat =
+      #|(module
+      #|  (type $s (struct (field i32)))
+      #|  (type $a (array (mut i32)))
+      $|  (func (export "test") (result i32) \{body})
+      #|)
     let result = @testsuite.compare_jit_interp_with_opt_level(
       wat,
       "test",
