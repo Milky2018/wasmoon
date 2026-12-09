@@ -77,7 +77,7 @@ fn CompilationSession::compile_selected_function(
   }
   on_event(FramePlanningFinished)
   on_event(EmissionStarted)
-  let object = emit_with_branch_fallback(
+  let compiled = emit_with_branch_fallback(
     function,
     allocation,
     frame,
@@ -91,7 +91,7 @@ fn CompilationSession::compile_selected_function(
     let selected_text = function.summary()
     observe(selected_text, selected_text + allocation.summary())
   }
-  (object, frame.frame_size() + frame.transient_call_size)
+  compiled
 }
 
 ///|

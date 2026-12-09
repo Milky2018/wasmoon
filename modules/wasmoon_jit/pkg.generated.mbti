@@ -28,7 +28,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-63"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-65"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -147,8 +147,6 @@ pub fn is_exception_ref(Int64) -> Bool
 pub fn is_funcref_ptr(Int64) -> Bool
 
 pub fn is_jit_supported_module(String) -> Bool
-
-pub fn is_moonbit_array_length(@types.Module, Int32, @types.FunctionCode) -> Bool
 
 pub fn is_null(Int64) -> Bool
 
@@ -409,9 +407,9 @@ pub fn NativeCallableBatch::release(Self) -> Unit
 type NativeCompiler
 pub fn NativeCompiler::NativeCompiler(NativeTarget, context_shape? : @layout.ContextShape) -> Self
 pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError
-pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, save_poll_arguments? : Bool, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode raise JitPipelineError
+pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode raise JitPipelineError
 pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
-pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, save_poll_arguments? : Bool, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
+pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
 pub fn NativeCompiler::for_manifest(@artifact.CompatibilityManifest) -> Self
 
 type NativeFiber

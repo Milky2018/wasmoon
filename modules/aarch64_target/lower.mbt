@@ -164,7 +164,7 @@ fn lower_call(
   operands : Array[@vcode.Value],
   result_types : Array[@native.ValueType],
   metadata : @vcode.InstructionMetadata,
-  save_argument_pair_for~ : @native.ExternalSymbol? = None,
+  preserve_live_for~ : @native.ExternalSymbol? = None,
 ) -> Array[@vcode.Value] raise AArch64LowerError {
   let (instruction, inputs, clobbers, locations) : (
     AArch64Inst,
@@ -193,16 +193,16 @@ fn lower_call(
       ) catch {
         error => raise BuildFailure(cause=error)
       }
-      if save_argument_pair_for == Some(target) &&
+      if preserve_live_for == Some(target) &&
         !call.behavior.returns_twice &&
         call.signature.params is [Ptr64] &&
         call.signature.results.is_empty() &&
         metadata.live_gc_roots.is_empty() &&
         metadata.stack_map is None {
         (
-          SaveArgumentPairCall(target),
+          PreserveLiveCall(target),
           [@vcode.Input::any(operands[0]).with_preference(int_physical(0))],
-          platform_call_clobbers_from(2),
+          preserving_call_clobbers,
           [],
         )
       } else {
