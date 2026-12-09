@@ -229,55 +229,12 @@ fn build_allocation_segments(
 }
 
 ///|
-fn segment_has_use(range : LiveRange, fragment : ProgramRange) -> Bool {
-  range.uses.any(use_position => fragment.contains_natural(use_position.point))
-}
-
-///|
-fn[F : FunctionView] compute_allocator_loop_depths(
-  function : F,
-) -> Array[Int32] {
-  let block_count = function.block_count()
-  let backedge_in = Array::make(block_count, 0)
-  let backedge_out = Array::make(block_count, 0)
-  for block in 0..<block_count {
-    for successor_index in 0..<function.block_successor_count(block) {
-      let successor = function.block_successor_at(block, successor_index)
-      if successor >= 0 && successor < block_count && successor <= block {
-        backedge_in[successor] = backedge_in[successor] + 1
-        backedge_out[block] = backedge_out[block] + 1
-      }
-    }
-  }
-  let depths : Array[Int32] = []
-  let backedge_stack : Array[Int32] = []
-  let mut current_depth = 0
-  for block in 0..<block_count {
-    if backedge_in[block] > 0 {
-      current_depth = current_depth + 1
-      backedge_stack.push(backedge_in[block])
-    }
-    depths.push(current_depth)
-    let mut outgoing = backedge_out[block]
-    while !backedge_stack.is_empty() && outgoing > 0 {
-      outgoing = outgoing - 1
-      let last = backedge_stack.length() - 1
-      backedge_stack[last] = backedge_stack[last] - 1
-      if backedge_stack[last] == 0 {
-        current_depth = current_depth - 1
-        backedge_stack.pop() |> ignore
-      }
-    }
-  }
-  depths
-}
-
-///|
 fn segment_at(
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
   value : VirtualReg,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> Int32? {
   if value.id < 0 || value.id >= segments_by_value.length() {
     return None
@@ -287,14 +244,17 @@ fn segment_at(
   let mut hi = value_segments.length()
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if segments[value_segments[mid]].range.end.compare_natural(point) < 0 {
+    if segments[value_segments[mid]].range.end.compare_with_order(
+        point, block_order,
+      ) <
+      0 {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
   if lo < value_segments.length() &&
-    segments[value_segments[lo]].range.contains_natural(point) {
+    segments[value_segments[lo]].range.contains(point, block_order) {
     Some(value_segments[lo])
   } else {
     None

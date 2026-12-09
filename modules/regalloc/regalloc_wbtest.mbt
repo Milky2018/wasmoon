@@ -374,9 +374,9 @@ test "liveness coalesces contiguous cross-block fragments" {
     block_visits: Ref(0),
   }
   let range = build_function_live_ranges(function).get_by_vreg(value).unwrap()
-  inspect(range.range_count(), content="1")
+  inspect(range.ranges.length(), content="1")
   debug_inspect(
-    range.range_at(0),
+    range.ranges.get(0),
     content=(
       #|Some({ start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } })
     ),
@@ -969,13 +969,12 @@ test "natural program points preserve signed ordering and inclusive bounds" {
   for i in 0..<points.length() {
     for j in 0..<points.length() {
       let expected = if i < j { -1 } else if i > j { 1 } else { 0 }
-      assert_eq(points[i].compare_natural(points[j]), expected)
       assert_eq(points[i].compare_with_order(points[j], []), expected)
     }
   }
   let range = ProgramRange(points[1], points[4])
   for i in 0..<points.length() {
-    assert_eq(range.contains_natural(points[i]), i >= 1 && i <= 4)
+    assert_eq(range.contains(points[i], []), i >= 1 && i <= 4)
   }
   // A caller-supplied block permutation must still override numeric order.
   inspect(
@@ -1106,4 +1105,24 @@ test "ordered segment identities retain a shallow allocation index" {
     assert_eq(index.roots[0], -1)
     assert_eq(index.seek(0, ProgramPoint(0, -1)), -1)
   }
+}
+
+///|
+test "allocator order follows CFG and only weights natural loop members" {
+  // The outer header 4 has two latches. Block 2 is an exit, and 3 loops
+  // back to itself inside the outer loop. Block 6 is unreachable.
+  let function : VerifierCfgView = {
+    value_count: 0,
+    blocks: [[], [], [], [], [], [], []],
+    operands: [],
+    successors: [[4], [4], [], [3, 5], [1, 2, 3], [4], [6]],
+    entry_values: [],
+    parameters: [[], [], [], [], [], [], []],
+    edge_arguments: [[[]], [[]], [], [[], []], [[], [], []], [[]], [[]]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let ranges = build_function_live_ranges(function)
+  assert_true(ranges.block_order[4] < ranges.block_order[1])
+  debug_inspect(ranges.loop_depths, content="[0, 1, 0, 2, 1, 1, 0]")
 }

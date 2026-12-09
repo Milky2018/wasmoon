@@ -12,11 +12,9 @@ priv enum AllocationBundleState {
 priv struct SpillSet {
   mut hint : Int32
   mut spill_bundle : Int32?
+  split_limit : Int32
   mut splits : Int32
 }
-
-///|
-const MAX_NORMAL_SPLITS_PER_SPILL_SET : Int32 = 2
 
 ///|
 priv struct AllocationContext {
@@ -406,7 +404,9 @@ fn build_allocation_context(
   for bundle, segment_ids in context.segments {
     let spill_set = spill_sets.length()
     context.add_bundle(segment_ids, segments, spill_set, ranges~) |> ignore
-    spill_sets.push({ hint: -1, spill_bundle: None, splits: 0, })
+    // Allow more cuts on long lifetimes while bounding repeated conflict probes.
+    let split_limit = (32 - context.priorities[bundle].clz()).max(2)
+    spill_sets.push({ hint: -1, spill_bundle: None, splits: 0, split_limit, })
     for segment_id in segment_ids {
       segment_owner[segment_id] = bundle
       segment_spill_set[segment_id] = spill_set
@@ -825,7 +825,7 @@ fn enqueue_child_bundle(
 ///|
 priv struct SegmentGapSplit {
   before : Int32?
-  spill : Int32
+  spill : Int32?
   after : Int32?
 }
 
@@ -887,110 +887,83 @@ fn split_segment_around_gap(
   guard ranges.get_by_vreg(segment.value) is Some(live_range) else {
     return None
   }
-  let mut previous_use : Int32? = None
-  let mut next_use : Int32? = None
-  for use_position in live_range.uses {
-    if use_position.point.block != point.block ||
-      !segment.range.contains(use_position.point, ranges.block_order) {
-      continue
-    }
-    if use_position.point.inst == point.inst {
-      return None
-    }
-    if use_position.point.inst < point.inst &&
-      (previous_use is None || use_position.point.inst > previous_use.unwrap()) {
-      previous_use = Some(use_position.point.inst)
-    }
-    if use_position.point.inst > point.inst &&
-      (next_use is None || use_position.point.inst < next_use.unwrap()) {
-      next_use = Some(use_position.point.inst)
-    }
-  }
-  let block_start = if segment.range.start.block == point.block {
+  let mut gap_start = if segment.range.start.block == point.block {
     segment.range.start.inst
   } else {
     -1
   }
-  let block_end = if segment.range.end.block == point.block {
+  let mut gap_end = if segment.range.end.block == point.block {
     segment.range.end.inst
   } else {
     ranges.block_ends[point.block]
   }
-  let gap_start = previous_use.map_or(block_start, previous => previous + 1)
-  let gap_end = next_use.map_or(block_end, next => next - 1)
-  if gap_start > point.inst || gap_end < point.inst || gap_start > gap_end {
-    return None
+  let mut at_use = false
+  for use_ in live_range.uses {
+    if use_.point.block != point.block {
+      continue
+    }
+    if use_.point.inst == point.inst {
+      at_use = true
+      break
+    } else if use_.point.inst < point.inst {
+      gap_start = gap_start.max(use_.point.inst + 1)
+    } else {
+      gap_end = gap_end.min(use_.point.inst - 1)
+    }
   }
-  let original_range = segment.range
-  let spill_range = ProgramRange(
-    ProgramPoint(point.block, gap_start),
-    ProgramPoint(point.block, gap_end),
-  )
-  let mut before : Int32? = None
-  if original_range.start.compare_with_order(
-      spill_range.start,
-      ranges.block_order,
-    ) <
-    0 {
-    segments[segment_id] = segment.with_range(
-      ProgramRange(
-        original_range.start,
-        ProgramPoint(point.block, gap_start - 1),
-      ),
-      live_range,
-      loop_depths,
-      ranges,
-      allocatable,
-    )
-    before = Some(segment_id)
-  } else {
-    segments[segment_id] = segment.with_range(
-      spill_range, live_range, loop_depths, ranges, allocatable,
-    )
+  // Keep a conflicting use in an allocatable child. Either child can then
+  // select a different register without spilling the entire live range.
+  if at_use {
+    if point == segment.range.start {
+      return None
+    }
+    gap_start = point.inst
   }
-  occupied.refresh_segment(segment_id)
-  let spill = if before is Some(_) {
-    append_split_segment(
-      segment_id,
-      ProgramRange(
-        ProgramPoint(point.block, gap_start),
-        ProgramPoint(point.block, gap_end),
-      ),
-      segments,
-      segments_by_value,
-      segment_owner,
-      segment_spill_set,
-      occupied,
-      live_range,
-      loop_depths,
-      ranges,
-      allocatable,
-    )
-  } else {
-    segment_id
-  }
-  let after = if spill_range.end.compare_with_order(
-      original_range.end,
-      ranges.block_order,
-    ) <
-    0 {
-    Some(
+  let mut first = true
+  fn partition(start : ProgramPoint, end : ProgramPoint) -> Int32 {
+    let range = ProgramRange(start, end)
+    if first {
+      first = false
+      segments[segment_id] = segment.with_range(
+        range, live_range, loop_depths, ranges, allocatable,
+      )
+      occupied.refresh_segment(segment_id)
+      segment_id
+    } else {
       append_split_segment(
-        segment_id,
-        ProgramRange(ProgramPoint(point.block, gap_end + 1), original_range.end),
-        segments,
-        segments_by_value,
-        segment_owner,
-        segment_spill_set,
-        occupied,
-        live_range,
-        loop_depths,
-        ranges,
-        allocatable,
-      ),
-    )
-  } else {
+        segment_id, range, segments, segments_by_value, segment_owner, segment_spill_set,
+        occupied, live_range, loop_depths, ranges, allocatable,
+      )
+    }
+  }
+  let start = ProgramPoint(point.block, gap_start)
+  let end = ProgramPoint(point.block, gap_end)
+  let before = if start == segment.range.start {
     None
+  } else {
+    let previous = if gap_start == -1 {
+      let block = ranges.blocks_by_order[ranges.block_order[point.block] - 1]
+      ProgramPoint(block, ranges.block_ends[block])
+    } else {
+      ProgramPoint(point.block, gap_start - 1)
+    }
+    Some(partition(segment.range.start, previous))
+  }
+  let spill = if at_use { None } else { Some(partition(start, end)) }
+  let after = if at_use {
+    Some(partition(point, segment.range.end))
+  } else if end == segment.range.end {
+    None
+  } else {
+    let next = if gap_end == ranges.block_ends[point.block] {
+      ProgramPoint(
+        ranges.blocks_by_order[ranges.block_order[point.block] + 1],
+        -1,
+      )
+    } else {
+      ProgramPoint(point.block, gap_end + 1)
+    }
+    Some(partition(next, segment.range.end))
   }
   Some({ before, spill, after, })
 }
@@ -1001,7 +974,10 @@ fn segment_carries_no_use(
   ranges : LiveRangeSet,
 ) -> Bool {
   match ranges.get_by_vreg(segment.value) {
-    Some(live_range) => !segment_has_use(live_range, segment.range)
+    Some(live_range) =>
+      !live_range.uses.any(use_ => {
+        segment.range.contains(use_.point, ranges.block_order)
+      })
     None => false
   }
 }
@@ -1030,7 +1006,7 @@ fn split_bundle_at_conflict(
     return false
   }
   let spill_set = context.spill_sets[bundle]
-  if spill_sets[spill_set].splits >= MAX_NORMAL_SPLITS_PER_SPILL_SET {
+  if spill_sets[spill_set].splits >= spill_sets[spill_set].split_limit {
     context.states[bundle] = BundleDeferredSpill
     return true
   }
@@ -1059,7 +1035,9 @@ fn split_bundle_at_conflict(
       if parts.before is Some(left) {
         before.push(left)
       }
-      spill.push(parts.spill)
+      if parts.spill is Some(gap) {
+        spill.push(gap)
+      }
       if parts.after is Some(right) {
         after.push(right)
       }

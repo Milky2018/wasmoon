@@ -25,6 +25,14 @@ pub(open) trait FunctionView {
   fn edge_argument_at(Self, Int32, Int32, Int32) -> VirtualReg
   fn instruction_operands(Self, Int32) -> ArrayView[Operand]
   fn instruction_clobbers(Self, Int32) -> ArrayView[PhysicalReg]
+  fn instruction_reads_value_homes(Self, Int32) -> Bool = _
+}
+
+///|
+/// Most instructions read their assigned operands. Embeddings that emit a
+/// group of parallel transfers from canonical homes declare those extra reads.
+impl FunctionView with fn instruction_reads_value_homes(_self, _instruction) {
+  false
 }
 
 ///|

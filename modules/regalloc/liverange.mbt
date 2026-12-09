@@ -66,16 +66,6 @@ fn ProgramRange::ProgramRange(
 }
 
 ///|
-fn ProgramRange::overlaps(
-  self : ProgramRange,
-  other : ProgramRange,
-  block_order : Array[Int32],
-) -> Bool {
-  self.start.compare_with_order(other.end, block_order) <= 0 &&
-  other.start.compare_with_order(self.end, block_order) <= 0
-}
-
-///|
 fn ProgramRange::contains(
   self : ProgramRange,
   point : ProgramPoint,
@@ -164,16 +154,6 @@ fn LiveRange::LiveRange(id : Int32, vreg : VirtualReg) -> LiveRange {
 }
 
 ///|
-fn LiveRange::range_count(self : LiveRange) -> Int32 {
-  self.ranges.length()
-}
-
-///|
-fn LiveRange::range_at(self : LiveRange, index : Int32) -> ProgramRange? {
-  self.ranges.get(index)
-}
-
-///|
 fn LiveRange::add_range(self : LiveRange, range : ProgramRange) -> Unit {
   self.ranges.push(range)
 }
@@ -245,6 +225,8 @@ priv struct LiveRangeSet {
   ranges : Array[LiveRange]
   block_order : Array[Int32]
   block_ends : Array[Int32]
+  blocks_by_order : Array[Int32]
+  loop_depths : Array[Int32]
   block_offsets : Array[Int64]
   int_ranges_by_id : Array[LiveRange?]
   float_ranges_by_id : Array[LiveRange?]
@@ -257,6 +239,8 @@ fn LiveRangeSet::LiveRangeSet(block_order : Array[Int32]) -> LiveRangeSet {
     ranges: [],
     block_order,
     block_ends: Array::make(block_order.length(), -1),
+    blocks_by_order: [],
+    loop_depths: [],
     block_offsets: Array::make(block_order.length(), 0L),
     int_ranges_by_id: [],
     float_ranges_by_id: [],
@@ -273,14 +257,8 @@ fn LiveRangeSet::record_block_ends(
   self.block_ends.append(block_ends)
   self.block_offsets.clear()
   self.block_offsets.resize(block_ends.length(), 0L)
-  let blocks_by_order = Array::make(block_ends.length(), -1)
-  for block, order in self.block_order {
-    if order >= 0 && order < blocks_by_order.length() {
-      blocks_by_order[order] = block
-    }
-  }
   let mut offset = 0L
-  for block in blocks_by_order {
+  for block in self.blocks_by_order {
     if block >= 0 {
       self.block_offsets[block] = offset
       offset = offset + self.block_ends[block].to_int64() + 2L
@@ -387,20 +365,4 @@ fn add_live_range_fragment(
   end : ProgramPoint,
 ) -> Unit {
   find_or_create_live_range(ranges, vreg).add_range(ProgramRange(start, end))
-}
-
-///|
-fn ProgramPoint::compare_natural(
-  self : ProgramPoint,
-  other : ProgramPoint,
-) -> Int32 {
-  compare_program_positions(self.block, self.inst, other.block, other.inst)
-}
-
-///|
-fn ProgramRange::contains_natural(
-  self : ProgramRange,
-  point : ProgramPoint,
-) -> Bool {
-  self.start.compare_natural(point) <= 0 && point.compare_natural(self.end) <= 0
 }

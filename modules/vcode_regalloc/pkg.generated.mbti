@@ -29,7 +29,7 @@ pub impl Show for VCodeAllocationError
 // Types and methods
 type AllocationSession
 pub fn AllocationSession::AllocationSession() -> Self
-pub fn[Inst] AllocationSession::allocate_selected_vcode(Self, @vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool) -> @vcode.Allocation raise VCodeAllocationError
+pub fn[Inst] AllocationSession::allocate_selected_vcode(Self, @vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool, reads_value_homes? : (Inst) -> Bool) -> @vcode.Allocation raise VCodeAllocationError
 
 type VCodeAllocationEnvironment
 pub fn VCodeAllocationEnvironment::VCodeAllocationEnvironment(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
