@@ -50,7 +50,8 @@ fn[F : FunctionView] collect_function_liveness(
     let instruction_count = function.block_instruction_count(block)
     for instruction_index in 0..<instruction_count {
       let instruction = function.block_instruction_at(block, instruction_index)
-      for operand in function.instruction_operands(instruction) {
+      let operands = function.instruction_operands(instruction)
+      for operand in operands {
         let point = operand_program_point(
           block,
           instruction_index,
@@ -62,13 +63,20 @@ fn[F : FunctionView] collect_function_liveness(
           constraint: UseConstraint::from_operand(operand.constraint),
           preference: UsePreference::from_option(operand.preference),
         })
-        if operand.role is Use {
-          if !definitions.contains(operand.vreg.id) {
+      }
+      // Reads precede writes at each phase, including the read of a UseDef.
+      for timing in [OperandTiming::Early, Late] {
+        for operand in operands {
+          if operand.timing == timing &&
+            !(operand.role is Def) &&
+            !definitions.contains(operand.vreg.id) {
             uses.set(operand.vreg.id, true)
           }
         }
-        if operand.role is Def || operand.role is UseDef {
-          definitions.set(operand.vreg.id, true)
+        for operand in operands {
+          if operand.timing == timing && !(operand.role is Use) {
+            definitions.set(operand.vreg.id, true)
+          }
         }
       }
     }
@@ -89,12 +97,23 @@ fn[F : FunctionView] collect_function_liveness(
       }
     }
   }
-  propagate_live_sets(
-    block_count,
-    { preds: predecessors, succs: successors, },
-    block_defs,
-    live_in,
+  let cfg = DenseCfgEdges::{ preds: predecessors, succs: successors, }
+  let reachable = reverse_postorder_from_roots(
+    successors,
+    Array::make(block_count, true),
   )
+  for order, block in reachable {
+    ranges.block_order[block] = order
+  }
+  ranges.loop_depths.append(cfg.loop_depths(reachable, ranges.block_order))
+  ranges.blocks_by_order.append(reachable)
+  for block, order in ranges.block_order {
+    if order < 0 {
+      ranges.block_order[block] = ranges.blocks_by_order.length()
+      ranges.blocks_by_order.push(block)
+    }
+  }
+  propagate_live_sets(block_count, cfg, block_defs, live_in)
 }
 
 ///|
@@ -117,17 +136,16 @@ fn[F : FunctionView] build_function_range_fragments(
       }
       open_ends[value] = some_program_point(block_end)
     }
-    if instruction_count > 0 {
-      let edge_point = ProgramPoint(block, (instruction_count - 1) * 2)
-      for successor in 0..<function.block_successor_count(block) {
-        for argument_index in 0..<function.edge_argument_count(block, successor) {
-          let argument = function.edge_argument_at(
-            block, successor, argument_index,
-          )
-          if !open_ends[argument.id].present {
-            open_values.push(argument.id)
-            open_ends[argument.id] = some_program_point(edge_point)
-          }
+    // Parallel edge copies read arguments after every instruction in the block,
+    // including its terminator. Empty forwarding blocks have edge uses too.
+    for successor in 0..<function.block_successor_count(block) {
+      for argument_index in 0..<function.edge_argument_count(block, successor) {
+        let argument = function.edge_argument_at(
+          block, successor, argument_index,
+        )
+        if !open_ends[argument.id].present {
+          open_values.push(argument.id)
+          open_ends[argument.id] = some_program_point(block_end)
         }
       }
     }
@@ -215,6 +233,9 @@ fn[F : FunctionView] build_function_range_fragments(
   }
   ranges.record_block_ends(block_ends)
   for range in ranges.ranges {
+    range.uses.sort_by((a, b) => {
+      a.point.compare_with_order(b.point, ranges.block_order)
+    })
     range.sort_ranges(ranges.block_order)
     range.coalesce_contiguous_ranges(ranges.block_order, block_ends)
   }
@@ -222,11 +243,9 @@ fn[F : FunctionView] build_function_range_fragments(
 
 ///|
 fn[F : FunctionView] build_function_live_ranges(function : F) -> LiveRangeSet {
-  let block_order = Array::make(function.block_count(), 0)
-  for block in 0..<function.block_count() {
-    block_order[block] = block
-  }
-  let ranges = LiveRangeSet::LiveRangeSet(block_order)
+  let ranges = LiveRangeSet::LiveRangeSet(
+    Array::make(function.block_count(), -1),
+  )
   let live_out = collect_function_liveness(function, ranges)
   build_function_range_fragments(ranges, function, live_out)
   ranges.ranges.sort_by(fn(a, b) {

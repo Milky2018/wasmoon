@@ -229,50 +229,6 @@ fn build_allocation_segments(
 }
 
 ///|
-fn segment_has_use(range : LiveRange, fragment : ProgramRange) -> Bool {
-  range.uses.any(use_position => fragment.contains_natural(use_position.point))
-}
-
-///|
-fn[F : FunctionView] compute_allocator_loop_depths(
-  function : F,
-) -> Array[Int32] {
-  let block_count = function.block_count()
-  let backedge_in = Array::make(block_count, 0)
-  let backedge_out = Array::make(block_count, 0)
-  for block in 0..<block_count {
-    for successor_index in 0..<function.block_successor_count(block) {
-      let successor = function.block_successor_at(block, successor_index)
-      if successor >= 0 && successor < block_count && successor <= block {
-        backedge_in[successor] = backedge_in[successor] + 1
-        backedge_out[block] = backedge_out[block] + 1
-      }
-    }
-  }
-  let depths : Array[Int32] = []
-  let backedge_stack : Array[Int32] = []
-  let mut current_depth = 0
-  for block in 0..<block_count {
-    if backedge_in[block] > 0 {
-      current_depth = current_depth + 1
-      backedge_stack.push(backedge_in[block])
-    }
-    depths.push(current_depth)
-    let mut outgoing = backedge_out[block]
-    while !backedge_stack.is_empty() && outgoing > 0 {
-      outgoing = outgoing - 1
-      let last = backedge_stack.length() - 1
-      backedge_stack[last] = backedge_stack[last] - 1
-      if backedge_stack[last] == 0 {
-        current_depth = current_depth - 1
-        backedge_stack.pop() |> ignore
-      }
-    }
-  }
-  depths
-}
-
-///|
 fn register_index(
   registers : Array[PhysicalReg],
   target : PhysicalReg,
@@ -301,7 +257,7 @@ fn[F : FunctionView] allocate_segments_with_context(
   Array[Int32],
 ) raise VerifyError {
   config.enter_phase(Some(SegmentConstruction))
-  let loop_depths = compute_allocator_loop_depths(function)
+  let loop_depths = ranges.loop_depths
   let (segments, segments_by_value) = build_allocation_segments(
     ranges,
     loop_depths~,
@@ -339,19 +295,24 @@ fn spill_homes_can_share(
   lhs : VirtualReg,
   rhs : VirtualReg,
 ) -> Bool {
-  // A value has one stable spill home. Fragment liveness alone does not prove
-  // the stored value across CFG edges, so compact only linear lifetimes in one
-  // block until cross-block spill-slot contents are modeled explicitly.
-  match (ranges.get_by_vreg(lhs), ranges.get_by_vreg(rhs)) {
-    (Some(left), Some(right)) => {
-      guard left.range_count() == 1 && right.range_count() == 1 else { false }
-      let left_range = left.range_at(0).unwrap()
-      let right_range = right.range_at(0).unwrap()
-      left_range.start.block == right_range.start.block &&
-      !left_range.overlaps(right_range, ranges.block_order)
-    }
-    _ => false
+  guard ranges.get_by_vreg(lhs) is Some(left) &&
+    ranges.get_by_vreg(rhs) is Some(right) else {
+    return false
   }
+  let mut i = 0
+  let mut j = 0
+  while i < left.ranges.length() && j < right.ranges.length() {
+    let a = left.ranges[i]
+    let b = right.ranges[j]
+    if a.end.compare_with_order(b.start, ranges.block_order) < 0 {
+      i += 1
+    } else if b.end.compare_with_order(a.start, ranges.block_order) < 0 {
+      j += 1
+    } else {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -494,12 +455,33 @@ fn[F : FunctionView, S : AllocationSink] assign_backtracking_homes(
     let mut common : PhysicalReg? = None
     let mut split = false
     if value < segments_by_value.length() {
-      for segment_id in segments_by_value[value] {
-        match segments[segment_id].location {
+      let ids = segments_by_value[value]
+      for index, segment_id in ids {
+        let segment = segments[segment_id]
+        match segment.location {
           Some(SegmentReg(reg)) =>
             match common {
               None => common = Some(reg)
-              Some(previous) => if previous != reg { split = true }
+              Some(previous) =>
+                if previous != reg {
+                  split = true
+                } else if index > 0 {
+                  // A cut between Early and Late can leave both children in
+                  // the same caller-saved register on opposite sides of a call.
+                  let left = segments[ids[index - 1]].range.end
+                  let right = segment.range.start
+                  if left.block == right.block &&
+                    left.inst >= 0 &&
+                    left.inst % 2 == 0 &&
+                    right.inst == left.inst + 1 &&
+                    function
+                    .instruction_clobbers(
+                      function.block_instruction_at(left.block, left.inst / 2),
+                    )
+                    .contains(reg) {
+                    split = true
+                  }
+                }
             }
           Some(SegmentSpill) | None => split = true
         }
@@ -588,6 +570,7 @@ fn segment_at(
   segments_by_value : Array[Array[Int32]],
   value : VirtualReg,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> Int32? {
   if value.id < 0 || value.id >= segments_by_value.length() {
     return None
@@ -597,14 +580,17 @@ fn segment_at(
   let mut hi = value_segments.length()
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if segments[value_segments[mid]].range.end.compare_natural(point) < 0 {
+    if segments[value_segments[mid]].range.end.compare_with_order(
+        point, block_order,
+      ) <
+      0 {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
   if lo < value_segments.length() &&
-    segments[value_segments[lo]].range.contains_natural(point) {
+    segments[value_segments[lo]].range.contains(point, block_order) {
     Some(value_segments[lo])
   } else {
     None
@@ -617,20 +603,24 @@ fn live_home_value_at(
   segments : Array[AllocationSegment],
   register_index : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> VirtualReg? {
   let home_segments = register_home_segments[register_index]
   let mut lo = 0
   let mut hi = home_segments.length()
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if segments[home_segments[mid]].range.end.compare_natural(point) < 0 {
+    if segments[home_segments[mid]].range.end.compare_with_order(
+        point, block_order,
+      ) <
+      0 {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
   if lo < home_segments.length() &&
-    segments[home_segments[lo]].range.contains_natural(point) {
+    segments[home_segments[lo]].range.contains(point, block_order) {
     return Some(segments[home_segments[lo]].value)
   }
   None
@@ -643,12 +633,15 @@ fn live_register_value_at(
   segments : Array[AllocationSegment],
   register_index : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
 ) -> VirtualReg? {
   let resident = resident_by_register[register_index]
-  if resident >= 0 && segments[resident].range.contains_natural(point) {
+  if resident >= 0 && segments[resident].range.contains(point, block_order) {
     return Some(segments[resident].value)
   }
-  live_home_value_at(register_home_segments, segments, register_index, point)
+  live_home_value_at(
+    register_home_segments, segments, register_index, point, block_order,
+  )
 }
 
 ///|
@@ -662,6 +655,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   borrow_slots : Array[Int32?],
   instruction : Int32,
   point : ProgramPoint,
+  block_order : Array[Int32],
   class : RegClass,
   used : Array[PhysicalReg],
 ) -> PhysicalReg? {
@@ -674,6 +668,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     match
       live_register_value_at(
         register_home_segments, resident_by_register, segments, register_index, point,
+        block_order,
       ) {
       None => return Some(reg)
       Some(value) =>
@@ -779,6 +774,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
   operands : ArrayView[Operand],
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
+  block_order : Array[Int32],
   assigned : Array[Location?],
   resident_operand_segments : Array[Int32?],
 ) -> Bool {
@@ -814,6 +810,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
       segments_by_value,
       operand.vreg,
       operand_program_point(block, instruction_index, operand.timing),
+      block_order,
     )
     if segment is Some(id) {
       guard segments[id].location is Some(SegmentReg(allocated)) &&
@@ -834,6 +831,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   environment : MachineEnv,
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
+  block_order~ : Array[Int32] = [],
   session~ : AllocationSession = AllocationSession(),
 ) -> Unit raise VerifyError {
   if try_assign_home_operands(plan, function, segments) {
@@ -874,11 +872,14 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     home_segments.sort_by(fn(left, right) {
       let left_range = segments[left].range
       let right_range = segments[right].range
-      let end_order = left_range.end.compare_natural(right_range.end)
+      let end_order = left_range.end.compare_with_order(
+        right_range.end,
+        block_order,
+      )
       if end_order != 0 {
         end_order
       } else {
-        left_range.start.compare_natural(right_range.start)
+        left_range.start.compare_with_order(right_range.start, block_order)
       }
     })
   }
@@ -927,6 +928,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         operands,
         segments,
         segments_by_value,
+        block_order,
         assigned,
         resident_operand_segments,
       )
@@ -1006,6 +1008,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             segments_by_value,
             operand.vreg,
             operand_program_point(block, instruction_index, operand.timing),
+            block_order,
           )
           operand_segments.push(segment)
           let natural = match segment {
@@ -1139,6 +1142,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                           borrow_slots,
                           instruction,
                           point,
+                          block_order,
                           operand.vreg.class,
                           used_temps,
                         )
@@ -1322,6 +1326,7 @@ fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
     segments,
     segments_by_value,
     session~,
+    block_order=ranges.block_order,
   )
   config.enter_phase(Some(EdgeTransfers))
   assign_edge_transfers(plan, function)

@@ -273,6 +273,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
     hint: -1,
     spill_bundle: None,
     splits: 0,
+    split_limit: 2,
   })
   debug_inspect(
     build_spill_home_groups(
