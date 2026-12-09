@@ -879,8 +879,10 @@ test "resolved WIT world binds and invokes a typed interface export" {
     (
       #|package test:demo;
       #|
+      #|interface numbers { type %string = u32; }
       #|interface math {
-      #|  increment: func(value: u32) -> u32;
+      #|  use numbers.{%string};
+      #|  increment: func(value: %string) -> u32;
       #|}
       #|
       #|world demo {

@@ -29,7 +29,7 @@ fn typeexpr_of_valtype(
     Prim(p) => Id(p.name())
     TypeIdx(i) =>
       match export_name_by_idx.get(i) {
-        Some(n) => Id(n)
+        Some(n) => named_type_ref(n)
         None => {
           if i < 0 || i >= slots.length() {
             raise DecodeError("type index out of bounds")
@@ -39,7 +39,8 @@ fn typeexpr_of_valtype(
           }
           match slots[i] {
             // In value position a resource name is shorthand for its owned handle.
-            Def(Own(ti)) if resource_by_idx.get(ti) is Some(name) => Id(name)
+            Def(Own(ti)) if resource_by_idx.get(ti) is Some(name) =>
+              named_type_ref(name)
             Def(td) => {
               visiting.set(i, true)
               let res = typeexpr_of_typedef(
@@ -57,8 +58,8 @@ fn typeexpr_of_valtype(
               Id("other")
             ExportedType(n, bound) =>
               match bound {
-                SubResource => Id(n) // resources are value-level via own/borrow, see below
-                Eq(_ti) => Id(n)
+                SubResource => named_type_ref(n) // resources are value-level via own/borrow, see below
+                Eq(_ti) => named_type_ref(n)
               }
           }
         }
@@ -106,10 +107,11 @@ fn typeexpr_of_typedef(
         (None, Some(e)) => Apply("result", [Id("_"), rec_val(e)])
         (Some(o), Some(e)) => Apply("result", [rec_val(o), rec_val(e)])
       }
-    Own(ti) => Apply("own", [Id(resource_by_idx.get(ti).unwrap_or("other"))])
+    Own(ti) =>
+      Apply("own", [named_type_ref(resource_by_idx.get(ti).unwrap_or("other"))])
     Borrow(ti) =>
       match resource_by_idx.get(ti) {
-        Some(name) => Apply("borrow", [Id(name)])
+        Some(name) => Apply("borrow", [named_type_ref(name)])
         None => Apply("borrow", [Id("other")])
       }
     Future(t) =>
@@ -359,7 +361,9 @@ fn decode_interface_from_componenttype(
           idx_by_name.get(tname) is Some(exp_idx) {
           resource_by_idx.set(exp_idx, tname)
         }
-        type_items.push(TypeAlias({ name: tname, ty: Id(target_name), }))
+        type_items.push(
+          TypeAlias({ name: tname, ty: named_type_ref(target_name), }),
+        )
         continue
       }
       let definition : @component.TypeDef? = match slot_ti {

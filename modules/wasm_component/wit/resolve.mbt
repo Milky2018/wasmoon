@@ -716,7 +716,12 @@ fn TypeNamespace::type_contains_handle(
   t : TypeExpr,
 ) -> Bool raise WitError {
   match t {
-    Id(n) => if is_builtin_type(n) { false } else { self.resolve_named_type(n) }
+    Id(n) =>
+      if is_builtin_type(n) {
+        false
+      } else {
+        self.resolve_named_type(unescape_type_name(n))
+      }
     Apply("map", args) => {
       guard args is [key, value] else {
         raise ResolveError("map<K, V> requires key and value types")

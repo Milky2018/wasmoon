@@ -104,7 +104,8 @@ fn lower_valtype_in_typedef(
       } else {
         match wit_prim_from_id(n) {
           Some(p) => Prim(p)
-          None =>
+          None => {
+            let n = unescape_type_name(n)
             if env.resources.get(n) is Some(true) {
               let ridx = env.named_typeidx
                 .get(n)
@@ -121,6 +122,7 @@ fn lower_valtype_in_typedef(
                   )
               }
             }
+          }
         }
       }
     Record(fields) => {
@@ -218,7 +220,8 @@ fn lower_valtype_in_typedef(
         "borrow" | "own" =>
           match args {
             [Id(resource)] => {
-              guard env.named_typeidx.get(resource) is Some(ridx) else {
+              guard env.named_typeidx.get(unescape_type_name(resource))
+                is Some(ridx) else {
                 raise EncodeError("unknown type `\{resource}` in \{name}<>")
               }
               let typedef : @component.TypeDef = if name == "borrow" {
@@ -249,7 +252,8 @@ fn lower_valtype_in_value(
     Id(n) =>
       match wit_prim_from_id(n) {
         Some(p) => Prim(p)
-        None =>
+        None => {
+          let n = unescape_type_name(n)
           if env.resources.get(n) is Some(true) {
             let ridx = env.named_typeidx
               .get(n)
@@ -267,6 +271,7 @@ fn lower_valtype_in_value(
                 )
             }
           }
+        }
       }
     _ => lower_valtype_in_typedef(env, t)
   }
@@ -318,8 +323,11 @@ fn encode_interface_instance(
   fn collect_deps(t : TypeExpr, deps : Set[String]) -> Unit {
     match t {
       Id(name) =>
-        if wit_prim_from_id(name) is None && local_types.contains(name) {
-          deps.insert(name)
+        if wit_prim_from_id(name) is None {
+          let target = unescape_type_name(name)
+          if local_types.contains(target) {
+            deps.insert(target)
+          }
         }
       Apply(_, args) =>
         for arg in args {
@@ -381,6 +389,7 @@ fn encode_interface_instance(
                 env.export_type(t.name, Eq(base)) |> ignore
               }
               None => {
+                let rhs = unescape_type_name(rhs)
                 let target = env.named_typeidx
                   .get(rhs)
                   .unwrap_or_else(() => {
@@ -466,7 +475,8 @@ fn encode_interface_instance(
               "borrow" | "own" =>
                 match args {
                   [Id(resource)] => {
-                    guard env.named_typeidx.get(resource) is Some(ridx) else {
+                    guard env.named_typeidx.get(unescape_type_name(resource))
+                      is Some(ridx) else {
                       raise EncodeError("unknown type `\{resource}` in \{nm}<>")
                     }
                     if nm == "borrow" {
@@ -557,6 +567,7 @@ fn encode_interface_instance(
                 env.export_type(t.name, Eq(base)) |> ignore
               }
               None => {
+                let rhs = unescape_type_name(rhs)
                 let target = env.named_typeidx
                   .get(rhs)
                   .unwrap_or_else(() => {
@@ -610,7 +621,7 @@ fn encode_interface_instance(
         for m in r.methods {
           let self_ty = lower_valtype_in_value(
             env,
-            Apply("borrow", [Id(r.name)]),
+            Apply("borrow", [named_type_ref(r.name)]),
           )
           let params : Array[@component.Param] = [
             { label: "self", ty: self_ty, },
