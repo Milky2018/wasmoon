@@ -1559,6 +1559,7 @@ test "wasi: path_filestat_set_times rejects unknown lookupflags bits with EINVAL
 
 ///|
 test "wasi: path_open trailing slash can open symlinked directory with nofollow" {
+  guard @test_fs.host_symlinks_available() else { return }
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()
@@ -1668,6 +1669,7 @@ test "wasi: path_open with invalid UTF-8 returns EILSEQ" {
 
 ///|
 test "wasi: path_open rejects symlink escape outside preopen" {
+  guard @test_fs.host_symlinks_available() else { return }
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()
@@ -1742,6 +1744,7 @@ test "wasi: path_open rejects symlink escape outside preopen" {
 
 ///|
 test "wasi: path_unlink_file can remove escaped symlink entry" {
+  guard @test_fs.host_symlinks_available() else { return }
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()
@@ -1775,6 +1778,7 @@ test "wasi: path_unlink_file can remove escaped symlink entry" {
 
 ///|
 test "wasi: path_open respects dirflags symlink follow bit" {
+  guard @test_fs.host_symlinks_available() else { return }
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()
@@ -2961,6 +2965,7 @@ test "wasi: fd_fdstat_set_flags checks descriptor before setting DSYNC" {
 
 ///|
 test "wasi: path_symlink and path_readlink" {
+  guard @test_fs.host_symlinks_available() else { return }
   let ctx = WasiContextBuilder::WasiContextBuilder()
     .preopen_dir(@test_fs.temp_dir(), "/")
     .build()

@@ -1,4 +1,7 @@
 ///|
+pub using @runtime_test_fs {host_symlinks_available}
+
+///|
 extern "c" fn c_is_windows() -> Bool = "wasmoon_test_fs_is_windows"
 
 ///|
