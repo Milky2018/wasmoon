@@ -1,10 +1,10 @@
 ///|
-/// Reverse postorder over every CFG root, starting with the entry block.
+/// Reverse postorder from the seeded roots, then unvisited blocks in ID order.
 ///
 /// The verifier seeds block 0 and every predecessor-free block separately,
 /// so unreachable rooted components remain verifiable. The explicit stack
 /// keeps input-controlled CFG depth off the native call stack.
-fn reverse_postorder_from_roots(
+pub fn verification_block_order(
   successors : Array[Array[Int32]],
   has_predecessor : Array[Bool],
 ) -> Array[Int32] {
@@ -36,5 +36,10 @@ fn reverse_postorder_from_roots(
     }
   }
   postorder.rev_in_place()
+  for block in 0..<visited.length() {
+    if !visited[block] {
+      postorder.push(block)
+    }
+  }
   postorder
 }

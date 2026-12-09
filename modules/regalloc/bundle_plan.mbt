@@ -191,9 +191,9 @@ fn bundle_spans_conflict(
     } else {
       right.start
     }
-    if compare_bundle_span_point(left_start, right.end) >= 0 {
+    if compare_bundle_span_point(left_start, right.end) > 0 {
       rhs_index += 1
-    } else if compare_bundle_span_point(right_start, left.end) >= 0 {
+    } else if compare_bundle_span_point(right_start, left.end) > 0 {
       lhs_index += 1
     } else {
       return true

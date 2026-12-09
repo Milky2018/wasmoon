@@ -118,7 +118,6 @@ pub fn Edit::edge_move(
 }
 
 ///|
-#derive(Eq)
 priv struct SafepointRootLocation {
   instruction : Instruction
   value : Value
