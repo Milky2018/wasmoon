@@ -58,19 +58,24 @@ fn[Inst] process_allocation_operand_phase(
   instruction : Instruction,
   timing : OperandTiming,
 ) -> Unit raise AllocationVerifyError {
-  for operand_index, operand in function.instruction_operands(instruction) {
-    if operand.timing != timing {
-      continue
-    }
-    let location = allocation
-      .allocated_operand_location_at(instruction.id, operand_index)
-      .unwrap()
-    if operand.role is Use || operand.role is UseDef {
+  let operands = function.instruction_operands(instruction)
+  for operand_index, operand in operands {
+    if operand.timing == timing &&
+      (operand.role is Use || operand.role is UseDef) {
+      let location = allocation
+        .allocated_operand_location_at(instruction.id, operand_index)
+        .unwrap()
       if !state.contains(operand.value, location) {
         raise MissingReload(instruction~, operand=operand_index)
       }
     }
-    if operand.role is Def || operand.role is UseDef {
+  }
+  for operand_index, operand in operands {
+    if operand.timing == timing &&
+      (operand.role is Def || operand.role is UseDef) {
+      let location = allocation
+        .allocated_operand_location_at(instruction.id, operand_index)
+        .unwrap()
       state.remove_value(operand.value)
       state.set(operand.value, location)
     }

@@ -694,25 +694,30 @@ test "late reads survive the instruction's own clobbers" {
 test "a tied output shares the surviving register of its late input" {
   let r0 = int_reg(0)
   let r1 = int_reg(1)
-  let function : CfgTestFunction = {
-    value_count: 2,
-    blocks: [[0, 1]],
-    instructions: [
-      [@regalloc.Operand::def(value(0))],
-      [
-        @regalloc.Operand::use_reg(value(0)).with_timing(Late).with_tie(0),
-        @regalloc.Operand::def(value(1)).with_tie(0),
+  for (clobbers, expected) in [([], r0), ([r0], r1)] {
+    let function : CfgTestFunction = {
+      value_count: 2,
+      blocks: [[0, 1]],
+      instructions: [
+        [@regalloc.Operand::def(value(0))],
+        [
+          @regalloc.Operand::def(value(1)).with_tie(0),
+          @regalloc.Operand::use_reg(value(0)).with_timing(Late).with_tie(0),
+        ],
       ],
-    ],
-    clobbers: [[], [r0]],
-    successors: [[]],
-    entry_values: [],
-    parameters: [[]],
-    edge_arguments: [[]],
+      clobbers: [[], clobbers],
+      successors: [[]],
+      entry_values: [],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([r0], [r1]))
+    assert_eq(
+      plan.operand_location(1, 0),
+      Some(@regalloc.Location::reg(expected)),
+    )
+    assert_eq(plan.operand_location(1, 1), plan.operand_location(1, 0))
   }
-  let plan = @regalloc.allocate_function(function, MachineEnv([r0], [r1]))
-  assert_eq(plan.operand_location(1, 0), Some(@regalloc.Location::reg(r1)))
-  assert_eq(plan.operand_location(1, 1), plan.operand_location(1, 0))
 }
 
 ///|

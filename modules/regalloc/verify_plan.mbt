@@ -144,7 +144,9 @@ fn[F : FunctionView, S : AllocationSink] process_operand_phase(
   instruction : Int32,
   timing : OperandTiming,
 ) -> Unit raise VerifyError {
-  for operand_index, operand in function.instruction_operands(instruction) {
+  let operands = function.instruction_operands(instruction)
+  // Every read observes the state at phase entry, including the read of a UseDef.
+  for operand_index, operand in operands {
     if operand.timing != timing {
       continue
     }
@@ -170,7 +172,11 @@ fn[F : FunctionView, S : AllocationSink] process_operand_phase(
     if operand.role is Use || operand.role is UseDef {
       require_value_at(state, operand.vreg, location)
     }
-    if operand.role is Def || operand.role is UseDef {
+  }
+  for operand_index, operand in operands {
+    if operand.timing == timing &&
+      (operand.role is Def || operand.role is UseDef) {
+      let location = plan.operand_location(instruction, operand_index).unwrap()
       state.remove_value(operand.vreg)
       state.set(operand.vreg, location)
     }
