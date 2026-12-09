@@ -1188,3 +1188,60 @@ test "allocation operand ranges keep implicit roots separate from the next instr
     Some(Register(PhysicalReg(1, Int))),
   )
 }
+
+///|
+test "safepoint root membership includes the instruction, value and home" {
+  let builder : @vcode.Builder[Unit] = Builder("roots", [GcRef64, GcRef64])
+  let entry = builder.entry_block()
+  let x = builder.parameter(0)
+  let y = builder.parameter(1)
+  let (first, _) = builder.append_body(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([x, y]),
+  )
+  let last = builder.set_terminator(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([x]),
+  )
+  let function = builder.finish()
+  let allocation = @vcode.Allocation::for_function(function)
+  let a = @vcode.Location::Register(PhysicalReg(0, Int))
+  let b = @vcode.Location::Register(PhysicalReg(1, Int))
+  allocation.assign_value(x, a) |> ignore
+  allocation.assign_value(y, b) |> ignore
+  allocation.add_safepoint_root(first, y, b) |> ignore
+  allocation.add_safepoint_root(first, x, a) |> ignore
+  allocation.add_safepoint_root(last, x, b) |> ignore
+  try @vcode.verify_allocated(function, allocation) catch {
+    MissingSafepointRoot(instruction~, value~) => {
+      assert_eq(instruction, last)
+      assert_eq(value, x)
+    }
+    error => fail("\{error}")
+  } noraise {
+    _ => fail("expected a missing root at the last instruction")
+  }
+  allocation.add_safepoint_root(last, x, a) |> ignore
+  @vcode.verify_allocated(function, allocation)
+  allocation.add_safepoint_root(last, y, b) |> ignore
+  try @vcode.verify_allocated(function, allocation) catch {
+    UnexpectedSafepointRoot(instruction~, value~) => {
+      assert_eq(instruction, last)
+      assert_eq(value, y)
+    }
+    error => fail("\{error}")
+  } noraise {
+    _ =>
+      fail(
+        "expected a root declared only at the first instruction to be rejected",
+      )
+  }
+}

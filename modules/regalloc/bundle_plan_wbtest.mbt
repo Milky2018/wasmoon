@@ -315,7 +315,7 @@ test "production bundle plan rejects incompatible range contracts" {
   ranges.add_range(bundle_test_range(8, Int, 23, 25, [(LiveDef, r0)]))
   ranges.add_range(bundle_test_range(9, Int, 26, 28, [(LiveUse, r0)]))
   ranges.add_range(bundle_test_range(10, Int, 30, 32, [(LiveUse, r0)]))
-  ranges.add_range(bundle_test_range(11, Int, 34, 37, []))
+  ranges.add_range(bundle_test_range(11, Int, 34, 36, []))
   ranges.add_range(bundle_test_range(12, Int, 37, 39, []))
   let (segments, _) = build_allocation_segments(ranges)
   debug_inspect(
@@ -353,4 +353,18 @@ test "segment spill costs do not wrap for deeply nested hot uses" {
   ranges.add_range(range)
   let metadata = segment_metadata(range, fragment, [10], ranges, [])
   assert_eq(metadata.weight, 1048577000)
+}
+
+///|
+test "an early definition conflicts with a use ending at the same point" {
+  let ranges = LiveRangeSet::LiveRangeSet([0])
+  ranges.add_range(bundle_test_range(0, Int, 0, 2, []))
+  ranges.add_range(bundle_test_range(1, Int, 2, 4, []))
+  let (segments, _) = build_allocation_segments(ranges)
+  for edge in [(0, 1), (1, 0)] {
+    let plan = build_production_bundle_plan_from_range_edges(ranges, segments, [
+      edge,
+    ])
+    assert_not_eq(plan.range_to_bundle[0], plan.range_to_bundle[1])
+  }
 }

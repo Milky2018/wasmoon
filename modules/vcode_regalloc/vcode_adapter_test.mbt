@@ -156,13 +156,12 @@ test "fixed operands are instruction-point constraints rather than value homes" 
       #|allocation fixed_point
       #|  v0:i64 -> p0:int
       #|  v1:i64 -> p1:int
-      #|  v2:i64 -> p1:int
+      #|  v2:i64 -> p0:int
       #|  i0 operand0 -> p0:int
       #|  i0 operand1 -> p2:int
       #|  i0 operand2 -> p0:int
-      #|  i1 operand0 -> p1:int
+      #|  i1 operand0 -> p0:int
       #|  before(i0): move v1 p1:int -> p2:int
-      #|  after(i0): move v2 p0:int -> p1:int
       #|
     ),
   )
@@ -307,4 +306,51 @@ test "forced integer and vector spills retain byte sizes and alignments" {
   assert_eq(allocation.stack_slot_alignment(integer_slot), Some(8))
   assert_eq(allocation.stack_slot_size(vector_slot), Some(16))
   assert_eq(allocation.stack_slot_alignment(vector_slot), Some(16))
+}
+
+///|
+test "loop backedge keeps an unused parameter distinct at block entry" {
+  let builder : @vcode.Builder[Unit] = Builder("backedge", [I64, I64])
+  let header = builder.create_block([I64, I64])
+  let preheader = builder.create_block([])
+  let unused = builder.block_parameter(header, 0)
+  let live = builder.block_parameter(header, 1)
+  let metadata = @vcode.InstructionMetadata::empty()
+  builder.set_terminator(
+    builder.entry_block(),
+    (),
+    [],
+    [Edge(preheader, [])],
+    [],
+    metadata,
+  )
+  |> ignore
+  builder.set_terminator(
+    preheader,
+    (),
+    [],
+    [Edge(header, [builder.parameter(0), builder.parameter(1)])],
+    [],
+    metadata,
+  )
+  |> ignore
+  builder.set_terminator(
+    header,
+    (),
+    [@vcode.Input::any(live)],
+    [Edge(header, [live, live])],
+    [],
+    metadata,
+  )
+  |> ignore
+  let allocation = @vcode_regalloc.allocate_vcode(
+    builder.finish(),
+    VCodeAllocationEnvironment([PhysicalReg(0, Int), PhysicalReg(1, Int)], [
+      PhysicalReg(2, Int),
+    ]),
+  )
+  assert_not_eq(
+    allocation.value_location(unused),
+    allocation.value_location(live),
+  )
 }

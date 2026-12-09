@@ -98,9 +98,10 @@ fn[F : FunctionView] collect_function_liveness(
     }
   }
   let cfg = DenseCfgEdges::{ preds: predecessors, succs: successors, }
-  let reachable = reverse_postorder_from_roots(
+  let reachable = @allocation_types.verification_block_order(
     successors,
     Array::make(block_count, true),
+    include_unreachable=false,
   )
   for order, block in reachable {
     ranges.block_order[block] = order
