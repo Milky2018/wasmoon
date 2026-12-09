@@ -1307,3 +1307,44 @@ test "a conflict at a use cuts a cross-block segment in allocator order" {
   assert_eq(right.start, ProgramPoint(2, 0))
   assert_eq(right.end, ProgramPoint(1, 0))
 }
+
+///|
+test "evicting a bundle clears its FpVector allocation slot" {
+  let float_reg : PhysicalReg = { id: 0, class: Float, }
+  let vector_reg : PhysicalReg = { id: 0, class: FpVector, }
+  let segments : Array[AllocationSegment] = [
+    {
+      id: 0,
+      value: { id: 0, class: FpVector, },
+      range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 4)),
+      weight: 4,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: Some(SegmentReg(vector_reg)),
+    },
+  ]
+  let context = test_allocation_context([[0]], segments, [0])
+  context.states[0] = BundleReg(vector_reg)
+  let occupied = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    2,
+    segments,
+    [0],
+    [0],
+    [0],
+  )
+  occupied.insert(1, 0)
+  let queue = BundleQueue::for_session(AllocationSession(), 1)
+  evict_bundle_conflicts(
+    [0],
+    context,
+    MachineEnv([float_reg, vector_reg], []),
+    segments,
+    occupied,
+    queue,
+    BundleAllocationCounters(),
+  )
+  assert_eq(queue.pop(), Some((0, 1)))
+  assert_eq(occupied.roots[1], -1)
+}

@@ -92,7 +92,7 @@ fn same_physical_register(left : PhysicalReg, right : PhysicalReg) -> Bool {
 }
 
 ///|
-fn register_index(
+fn alias_register_index(
   registers : ArrayView[PhysicalReg],
   target : PhysicalReg,
 ) -> Int32? {
@@ -109,7 +109,7 @@ fn contains_physical_register(
   registers : ArrayView[PhysicalReg],
   target : PhysicalReg,
 ) -> Bool {
-  register_index(registers, target) is Some(_)
+  alias_register_index(registers, target) is Some(_)
 }
 
 ///|
@@ -127,7 +127,7 @@ fn PhysicalRegisterIndex::find(
     }
     return None
   }
-  register_index(registers, register)
+  alias_register_index(registers, register)
 }
 
 ///|

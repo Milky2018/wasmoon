@@ -227,3 +227,71 @@ test "preloading a late tie preserves an unrelated early input" {
     }
   }
 }
+
+///|
+test "forwarded late input survives another early output" {
+  let v = value(0)
+  let loc = @regalloc.OperandConstraint::AnyLocation
+  let produce = @regalloc.Operand::def(v)
+    .with_timing(Early)
+    .with_constraint(loc)
+  let read = @regalloc.Operand::use_reg(v)
+    .with_timing(Late)
+    .with_constraint(loc)
+  let other = @regalloc.Operand::def(value(1))
+    .with_timing(Early)
+    .with_constraint(FixedReg(int_reg(0)))
+  for
+    (ops, writer, reader, fixed) in [
+      ([produce, read, other], 0, 1, 2),
+      ([other, read, produce], 2, 1, 0),
+    ] {
+    let function = single_block(
+      2,
+      [ops, [@regalloc.Operand::use_reg(v).with_constraint(loc)]],
+      [[], []],
+    )
+    let plan = @regalloc.allocate_function(
+      function,
+      MachineEnv([int_reg(0)], [int_reg(1)]),
+    )
+    assert_eq(
+      plan.operand_location(0, writer),
+      plan.operand_location(0, reader),
+    )
+    assert_not_eq(
+      plan.operand_location(0, reader),
+      plan.operand_location(0, fixed),
+    )
+  }
+}
+
+///|
+test "a fixed tied preload preserves the unrelated early input" {
+  let r0 = int_reg(0)
+  let a = value(0)
+  let b = value(1)
+  let c = value(2)
+  let read = @regalloc.Operand::use_reg(a)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(c)
+    .with_constraint(FixedReg(r0))
+    .with_tie(0)
+  let extra = @regalloc.Operand::use_reg(b).with_constraint(AnyLocation)
+  let next = [
+    @regalloc.Operand::use_reg(c).with_constraint(AnyLocation),
+    @regalloc.Operand::use_reg(a).with_constraint(AnyLocation),
+  ]
+  for (ops, other) in [([write, read, extra], 2), ([extra, read, write], 0)] {
+    let function = single_block(3, [ops, next], [[], []], entry_values=[a, b])
+    let plan = @regalloc.allocate_function(
+      function,
+      MachineEnv([r0, int_reg(1)], [int_reg(2)]),
+    )
+    assert_not_eq(
+      plan.operand_location(0, other),
+      Some(@regalloc.Location::reg(r0)),
+    )
+  }
+}

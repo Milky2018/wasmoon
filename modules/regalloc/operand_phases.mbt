@@ -162,3 +162,31 @@ fn link_internal_reads(
   }
   linked[:]
 }
+
+///|
+/// Before edits load a tie's incoming value. Its late read, including a
+/// forwarded early result, must survive every other early write.
+priv struct TiedReads {
+  mut incoming : VirtualReg?
+  mut late : VirtualReg?
+}
+
+///|
+fn TiedReads::conflicts(
+  self : TiedReads,
+  other : Operand,
+  forwarded : Bool,
+) -> Bool {
+  (
+    self.incoming is Some(input) &&
+    other.vreg != input &&
+    !(other.role is Def) &&
+    !forwarded
+  ) ||
+  (
+    self.late is Some(value) &&
+    other.vreg != value &&
+    other.timing is Early &&
+    !(other.role is Use)
+  )
+}

@@ -643,23 +643,6 @@ fn bundle_register_candidate(
 }
 
 ///|
-fn remove_bundle_allocation(
-  bundle : Int32,
-  context : AllocationContext,
-  environment : MachineEnv,
-  segments : Array[AllocationSegment],
-  occupied : RegisterAllocationIndex,
-) -> Unit {
-  guard context.states[bundle] is BundleReg(reg) else { return }
-  let register = register_index(environment.allocatable_regs, reg).unwrap()
-  for segment_id in context.segments[bundle] {
-    occupied.remove(register, segment_id)
-    segments[segment_id].location = None
-  }
-  context.states[bundle] = BundlePending
-}
-
-///|
 fn evict_bundle_conflicts(
   conflicts : Array[Int32],
   context : AllocationContext,
@@ -671,11 +654,18 @@ fn evict_bundle_conflicts(
 ) -> Unit {
   for conflict in conflicts {
     let hint = match context.states[conflict] {
-      BundleReg(reg) =>
-        register_index(environment.allocatable_regs, reg).unwrap()
+      BundleReg(reg) => {
+        // Occupancy is indexed by the allocated register's exact table slot.
+        let slot = environment.allocatable_regs.search(reg).unwrap()
+        for segment_id in context.segments[conflict] {
+          occupied.remove(slot, segment_id)
+          segments[segment_id].location = None
+        }
+        context.states[conflict] = BundlePending
+        slot
+      }
       _ => -1
     }
-    remove_bundle_allocation(conflict, context, environment, segments, occupied)
     queue.push(conflict, context, hint)
     statistics.evictions = statistics.evictions + 1
   }

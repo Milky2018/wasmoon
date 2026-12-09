@@ -306,7 +306,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let tied_crosses_clobber : Array[Bool] = []
   let tied_constraints : Array[OperandConstraint?] = []
   let tied_locations : Array[Location?] = []
-  let tied_inputs : Array[VirtualReg?] = []
+  let tied_reads : Array[TiedReads] = []
   let protected_tied_homes : Array[(Int32, Location)] = []
   let resident_operand_segments : Array[Int32?] = []
   let has_predecessor = Array::make(function.block_count(), false)
@@ -373,7 +373,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         operand_tie_slots.clear()
         tied_constraints.clear()
         tied_locations.clear()
-        tied_inputs.clear()
+        tied_reads.clear()
         protected_tied_homes.clear()
         crosses_clobber.clear()
         tied_crosses_clobber.clear()
@@ -406,7 +406,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 tied_crosses_clobber.push(false)
                 tied_constraints.push(None)
                 tied_locations.push(None)
-                tied_inputs.push(None)
+                tied_reads.push({ incoming: None, late: None, })
                 Some(slot)
               }
             }
@@ -415,7 +415,10 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           if tie_slot is Some(slot) {
             if !(operand.role is Def) &&
               (forwarded.is_empty() || !forwarded[operand_index]) {
-              tied_inputs[slot] = Some(operand.vreg)
+              tied_reads[slot].incoming = Some(operand.vreg)
+            }
+            if operand_reads_late(operand) {
+              tied_reads[slot].late = Some(operand.vreg)
             }
             if crosses {
               tied_crosses_clobber[slot] = true
@@ -553,17 +556,53 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             assignment_order.push(operand_index)
           }
         }
-        // A tied output's location may be free at Late but still needed by
-        // an unrelated input when the group's preload runs before Early.
-        fn preload_overwrites_input(slot : Int32, location : Location) -> Bool {
-          guard tied_inputs[slot] is Some(input) else { return false }
-          for index, other in operands {
-            if operand_tie_slots[index] != Some(slot) &&
-              other.vreg != input &&
-              !(other.role is Def) &&
-              (forwarded.is_empty() || !forwarded[index]) &&
-              candidates[index] is Some(other_location) &&
-              move_aliases(other_location, location) {
+        fn conflicts_with_tie(slot : Int32, index : Int32) -> Bool {
+          operand_tie_slots[index] != Some(slot) &&
+          tied_reads[slot].conflicts(
+            operands[index],
+            !forwarded.is_empty() && forwarded[index],
+          )
+        }
+        // A mandated tie cannot move. Relocate flexible operands whose
+        // candidate would be overwritten by its preload or an early write.
+        for slot, constraint in tied_constraints {
+          let required = match constraint {
+            Some(FixedReg(reg)) => reg_location(reg)
+            Some(PreservedHome) => tied_locations[slot].unwrap()
+            _ => continue
+          }
+          for index, operand in operands {
+            if candidates[index] is Some(location) &&
+              move_aliases(location, required) &&
+              conflicts_with_tie(slot, index) {
+              let constraint = match operand_tie_slots[index] {
+                Some(other) => tied_constraints[other].unwrap()
+                None => operand.constraint
+              }
+              if constraint is FixedReg(_) || constraint is PreservedHome {
+                raise InvalidPlan(
+                  message="overlapping operands require the same location",
+                )
+              }
+              let home = plan.sink.value_location(operand.vreg.id).unwrap()
+              candidates[index] = if constraint is AnyLocation &&
+                home.is_spill() &&
+                !move_aliases(home, required) {
+                Some(home)
+              } else {
+                None
+              }
+            }
+          }
+        }
+        fn conflicts_with_other_operands(
+          slot : Int32,
+          location : Location,
+        ) -> Bool {
+          for index in 0..<operands.length() {
+            if candidates[index] is Some(other) &&
+              move_aliases(other, location) &&
+              conflicts_with_tie(slot, index) {
               return true
             }
           }
@@ -578,7 +617,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             let conflicts = protected_tied_homes.any(entry => {
                 entry.0 == slot && move_aliases(entry.1, location)
               }) ||
-              preload_overwrites_input(slot, location)
+              conflicts_with_other_operands(slot, location)
             if conflicts {
               candidates[index] = None
               candidate = None
