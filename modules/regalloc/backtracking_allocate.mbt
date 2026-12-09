@@ -894,14 +894,13 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let tied_locations : Array[Location?] = []
   let resident_operand_segments : Array[Int32?] = []
   let has_predecessor = Array::make(function.block_count(), false)
-  for block in 0..<function.block_count() {
-    for successor_index in 0..<function.block_successor_count(block) {
-      let successor = function.block_successor_at(block, successor_index)
-      if successor >= 0 && successor < function.block_count() {
-        has_predecessor[successor] = true
-      }
-    }
-  }
+  let successors = Array::makei(function.block_count(), block => {
+    Array::makei(function.block_successor_count(block), index => {
+      let target = function.block_successor_at(block, index)
+      has_predecessor[target] = true
+      target
+    })
+  })
   for block in 0..<function.block_count() {
     let resident_by_register = Array::make(
       environment.allocatable_regs.length(),
@@ -1271,6 +1270,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       }
     }
   }
+  remove_resident_reloads(
+    plan, function, environment, register_indexes, successors, has_predecessor,
+  )
 }
 
 ///|

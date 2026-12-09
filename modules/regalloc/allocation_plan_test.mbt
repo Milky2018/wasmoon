@@ -1070,9 +1070,10 @@ test "backtracking preserves tied and fixed operands across a clobber" {
       plan.operand_location(1, 0),
     ),
     content=(
-      #|(Some(Reg(p0:int)), Some(Reg(p0:int)), Some(Reg(p1:int)))
+      #|(Some(Reg(p1:int)), Some(Reg(p1:int)), Some(Reg(p1:int)))
     ),
   )
+  inspect(plan.edits().length(), content="0")
 }
 
 ///|
