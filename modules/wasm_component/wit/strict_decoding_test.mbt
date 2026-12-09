@@ -271,3 +271,30 @@ test "strict package identity accepts only complete semantic versions" {
     )
   }
 }
+
+///|
+test "strict decoding verifies either order of functions and resource methods" {
+  let resource = "resource file { read: func(); }"
+  let func = "ping: func();"
+  for
+    body in [
+      func + resource,
+      resource + func,
+      "resource empty;" +
+      func +
+      resource +
+      "resource tail; resource dir { open: func(); }",
+    ] {
+    let src = "package example:pkg; interface api { " +
+      body +
+      " } world w { export api; }"
+    let bytes = @wit.encode_wit_component_wasm(
+      @wit.resolve_package(@wit.parse_package(src), []),
+    )
+    let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+    assert_eq(
+      @wit.encode_wit_component_wasm(@wit.resolve_package(pkg, [])),
+      bytes,
+    )
+  }
+}
