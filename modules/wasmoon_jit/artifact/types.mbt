@@ -52,7 +52,7 @@ pub(all) struct Digest {
 ///|
 pub impl Debug for Digest with fn to_repr(self) {
   let hex = "0123456789abcdef"
-  let text = StringBuilder::StringBuilder()
+  let text = StringBuilder()
   text.write_string("sha256:")
   for byte in self.bytes {
     let value = byte.to_int()

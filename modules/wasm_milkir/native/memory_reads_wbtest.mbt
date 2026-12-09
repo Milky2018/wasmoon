@@ -73,7 +73,7 @@ fn gc_read_count(
 
 ///|
 test "GC reads forward through distinct field writes and array mutation" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("gc_reads")
+  let b = @milkir.FunctionBuilder("gc_reads")
   let object = b.add_param(Ref)
   let array = b.add_param(Ref)
   let value = b.add_param(I32)
@@ -90,7 +90,7 @@ test "GC reads forward through distinct field writes and array mutation" {
 
 ///|
 test "GC writes invalidate aliases while preserving each checked read" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("aliases")
+  let b = @milkir.FunctionBuilder("aliases")
   let left = b.add_param(Ref)
   let right = b.add_param(Ref)
   let value = b.add_param(I32)
@@ -106,7 +106,7 @@ test "GC writes invalidate aliases while preserving each checked read" {
 
 ///|
 test "packed reads keep signedness and truncate intervening writes" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("packed")
+  let b = @milkir.FunctionBuilder("packed")
   let object = b.add_param(Ref)
   let value = b.add_param(I32)
   @wasm_milkir.struct_get_s(b, 0, 2, object, 1) |> ignore
@@ -123,7 +123,7 @@ test "packed reads keep signedness and truncate intervening writes" {
 
 ///|
 test "array length forwarding survives element writes" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("array_length")
+  let b = @milkir.FunctionBuilder("array_length")
   let array = b.add_param(Ref)
   @wasm_milkir.array_len(b, array) |> ignore
   @wasm_milkir.array_set(b, 1, array, b.iconst_i32(0), b.iconst_i32(42))
@@ -136,7 +136,7 @@ test "array length forwarding survives element writes" {
 
 ///|
 test "allocation preserves logical GC reads without retaining physical views" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("allocation_barrier")
+  let b = @milkir.FunctionBuilder("allocation_barrier")
   let object = b.add_param(Ref)
   @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
   @wasm_milkir.struct_new_default(b, 0) |> ignore
@@ -149,7 +149,7 @@ test "allocation preserves logical GC reads without retaining physical views" {
 
 ///|
 test "dominating reads survive unmodified control flow merges" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("merge")
+  let b = @milkir.FunctionBuilder("merge")
   let object = b.add_param(Ref)
   let condition = b.add_param(I32)
   let left = b.create_block()
@@ -174,7 +174,7 @@ test "dominating reads survive unmodified control flow merges" {
 ///|
 test "GC forwarding leaves O0 and O1 reads unchanged" {
   for level in [@generic.OptLevel::O0, O1] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("unoptimized")
+    let b = @milkir.FunctionBuilder("unoptimized")
     let object = b.add_param(Ref)
     @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
     @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
@@ -187,7 +187,7 @@ test "GC forwarding leaves O0 and O1 reads unchanged" {
 
 ///|
 test "context validation precedes removal of redundant malformed reads" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("forged_read")
+  let b = @milkir.FunctionBuilder("forged_read")
   let object = b.add_param(Ref)
   @wasm_milkir.struct_set(b, 0, 2, object, b.iconst_i32(511))
   // A plain get of a packed field is invalid. Forwarding the stored I32
@@ -208,7 +208,7 @@ test "context validation precedes removal of redundant malformed reads" {
 
 ///|
 test "unknown calls invalidate GC read facts" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("call_barrier")
+  let b = @milkir.FunctionBuilder("call_barrier")
   let object = b.add_param(Ref)
   @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
   let symbol = b.get_function().declare_external_symbol("mutate_gc_object")
@@ -222,7 +222,7 @@ test "unknown calls invalidate GC read facts" {
 
 ///|
 test "prechecked stable loop reads reuse the preheader value" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("loop")
+  let b = @milkir.FunctionBuilder("loop")
   let object = b.add_param(Ref)
   let condition = b.add_param(I32)
   let header = b.create_block()
@@ -242,7 +242,7 @@ test "prechecked stable loop reads reuse the preheader value" {
 
 ///|
 test "forwarded references preserve their GC carrier" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("reference")
+  let b = @milkir.FunctionBuilder("reference")
   let object = b.add_param(Ref)
   let first = @wasm_milkir.struct_get(b, 0, 3, object, Ref)
   let second = @wasm_milkir.struct_get(b, 0, 3, object, Ref)
@@ -258,7 +258,7 @@ test "forwarded references preserve their GC carrier" {
 
 ///|
 test "large extended regions and long copy chains remain well formed" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("large_region")
+  let b = @milkir.FunctionBuilder("large_region")
   let objects = Array::makei(192, _ => b.add_param(Ref))
   let mut sum = b.iconst_i32(0)
   for index, object in objects {

@@ -1,6 +1,6 @@
 ///|
 test "table bulk operations check bounds before 32-bit addition can wrap" {
-  let table = @runtime.Table::Table(FuncRef, 1, None)
+  let table : @runtime.Table = Table(FuncRef, 1, None)
   let fill = try {
     table.fill(0x7FFF_FFFF, Null, 0x7FFF_FFFF)
     "returned"

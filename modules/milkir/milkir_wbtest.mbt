@@ -70,7 +70,7 @@ test "signature construction materializes canonical function parameters" {
 
 ///|
 test "builder prints generic SSA function" {
-  let builder = FunctionBuilder::FunctionBuilder("add")
+  let builder = FunctionBuilder("add")
   let p0 = builder.add_param(I32)
   let p1 = builder.add_param(I32)
   builder.add_result(I32)
@@ -92,7 +92,7 @@ test "builder prints generic SSA function" {
 
 ///|
 test "builder prints pointer operations" {
-  let builder = FunctionBuilder::FunctionBuilder("load_store")
+  let builder = FunctionBuilder("load_store")
   let addr = builder.add_param(Ptr)
   builder.add_result(I32)
   let offset0 = builder.iconst_i64(0L)
@@ -122,7 +122,7 @@ test "builder prints pointer operations" {
 
 ///|
 test "builder prints narrow pointer operations" {
-  let builder = FunctionBuilder::FunctionBuilder("narrow_mem")
+  let builder = FunctionBuilder("narrow_mem")
   let addr = builder.add_param(Ptr)
   builder.add_result(I32)
   let load_offset = builder.iconst_i64(2L)
@@ -149,7 +149,7 @@ test "builder prints narrow pointer operations" {
 
 ///|
 test "builder and CFG support branches and block params" {
-  let builder = FunctionBuilder::FunctionBuilder("loop_sum")
+  let builder = FunctionBuilder("loop_sum")
   let n = builder.add_param(I32)
   builder.add_result(I32)
   let loop_header = builder.create_block()
@@ -285,7 +285,7 @@ test "verify checks jump arguments against block parameters" {
 
 ///|
 test "memory operations use the semantic opcode family" {
-  let builder = FunctionBuilder::FunctionBuilder("memory_family")
+  let builder = FunctionBuilder("memory_family")
   let address = builder.add_param(Ptr)
   let value = builder.add_param(I32)
   builder.add_result(I32)
@@ -302,7 +302,7 @@ test "memory operations use the semantic opcode family" {
 
 ///|
 test "vector operations use the semantic opcode family" {
-  let builder = FunctionBuilder::FunctionBuilder("vector_family")
+  let builder = FunctionBuilder("vector_family")
   let scalar = builder.add_param(I32)
   builder.add_result(V128)
   let vector = builder.v128_splat32(scalar)
@@ -315,7 +315,7 @@ test "vector operations use the semantic opcode family" {
 
 ///|
 test "scalar operations use typed semantic families" {
-  let builder = FunctionBuilder::FunctionBuilder("scalar_family")
+  let builder = FunctionBuilder("scalar_family")
   let lhs = builder.add_param(I64)
   let rhs = builder.add_param(I64)
   builder.add_result(I32)
@@ -391,7 +391,7 @@ test "normalized vector families preserve textual spelling" {
 
 ///|
 test "vector memory operations discard Wasm memory arguments" {
-  let builder = FunctionBuilder::FunctionBuilder("vector_memory_family")
+  let builder = FunctionBuilder("vector_memory_family")
   let address = builder.add_param(Ptr)
   builder.add_result(V128)
   let loaded = builder.v128_load_with_addr(LoadExtend(I8, Signed), address)

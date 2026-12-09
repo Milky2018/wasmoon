@@ -15,7 +15,7 @@ roots and release them on completion or cancellation.
 
 ## Configuration
 
-Pass `interpreter_limits=InterpreterLimits::new(...)` to `Store::Store` or
+Pass `interpreter_limits=InterpreterLimits::new(...)` to `Store(...)` or
 `Store::with_c_heap`. Omitted limits use these defaults:
 
 | Limit | Default | Exhaustion |

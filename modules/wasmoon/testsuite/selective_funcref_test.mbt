@@ -108,7 +108,7 @@ test "stable function table identities survive executable registration withdrawa
   defer other_context.close()
   let address = instance.func_addrs[0]
   let entries = [
-    @runtime.StoreFuncrefEntry::StoreFuncrefEntry(
+    @runtime.StoreFuncrefEntry(
       store_addr=address,
       func_ptr=other_context.jit_module.get_func_ptr(0),
     ),

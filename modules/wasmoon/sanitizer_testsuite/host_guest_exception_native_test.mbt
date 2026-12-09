@@ -31,7 +31,7 @@ async test "native async exception reference payload survives await and completi
     store.collect_garbage() |> ignore
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   let module_ = @wat.parse(
     (
@@ -76,7 +76,7 @@ test "actual JIT catches explicit host exceptions without converting ordinary fa
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   imports.add_tag("h", "other", other)
@@ -126,7 +126,7 @@ test "native host exception handoff roots mixed payloads through dispatch hooks 
   let host = store.alloc_throwing_host_func(fn(_) raise {
     selected.val.unwrap().throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   let module_ = @wat.parse(
     (
@@ -219,7 +219,7 @@ async test "actual JIT async host exceptions and cancellation retire completion 
     store.collect_garbage() |> ignore
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   imports.add_tag("h", "other", other)

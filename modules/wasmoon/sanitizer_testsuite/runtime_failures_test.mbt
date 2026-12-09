@@ -164,7 +164,7 @@ test "both instantiation entry points preserve table capacity failures" {
 test "memory and table constructors reject invalid host arguments without aborting" {
   for page_size in [-1, 31] {
     let rejected = try {
-      @runtime.Memory::Memory(0, None, page_size_log2=page_size) |> ignore
+      @runtime.Memory(0, None, page_size_log2=page_size) |> ignore
       false
     } catch {
       InvalidMemoryType(_) => true
@@ -173,7 +173,7 @@ test "memory and table constructors reject invalid host arguments without aborti
     inspect(rejected, content="true")
   }
   let shared_rejected = try {
-    @runtime.Memory::Memory(0, None, is_shared=true) |> ignore
+    @runtime.Memory(0, None, is_shared=true) |> ignore
     false
   } catch {
     InvalidMemoryType(_) => true
@@ -181,7 +181,7 @@ test "memory and table constructors reject invalid host arguments without aborti
   }
   inspect(shared_rejected, content="true")
   let memory_rejected = try {
-    @runtime.Memory::Memory(2, Some(1)) |> ignore
+    @runtime.Memory(2, Some(1)) |> ignore
     false
   } catch {
     InvalidMemoryType(_) => true
@@ -189,14 +189,14 @@ test "memory and table constructors reject invalid host arguments without aborti
   }
   inspect(memory_rejected, content="true")
   let table_rejected = try {
-    @runtime.Table::Table(FuncRef, 2, Some(1)) |> ignore
+    @runtime.Table(FuncRef, 2, Some(1)) |> ignore
     false
   } catch {
     InvalidTableType(_) => true
     _ => false
   }
   inspect(table_rejected, content="true")
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let missing = try {
     store.get_memory(0) |> ignore
@@ -206,23 +206,23 @@ test "memory and table constructors reject invalid host arguments without aborti
     _ => false
   }
   inspect(missing, content="true")
-  let memory = @runtime.Memory::Memory(0, Some(1))
+  let memory = @runtime.Memory(0, Some(1))
   let address = store.alloc_mem(memory)
   inspect(store.get_memory(address).byte_len(), content="0")
 }
 
 ///|
 test "growth denial preserves existing memory and table contents" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(2))
+  let memory = @runtime.Memory(1, Some(2))
   store.alloc_mem(memory) |> ignore
   memory.store_byte_at(0L, b'Q')
   inspect(memory.grow(2), content="-1")
   inspect(memory.load_byte_at(0L).to_int(), content="81")
   inspect(memory.grow(1), content="1")
   inspect(memory.load_byte_at(0L).to_int(), content="81")
-  let table = @runtime.Table::Table(FuncRef, 1, Some(2))
+  let table = @runtime.Table(FuncRef, 1, Some(2))
   table.set(0, FuncRef(17))
   inspect(table.grow(2, Null), content="-1")
   debug_inspect(table.get(0), content="FuncRef(17)")
@@ -351,7 +351,7 @@ test "component runtime preparation denial is typed and releases partial owners"
   for attempt in 1..<=64 {
     runtime_fail_native_allocation(attempt)
     let denied = try {
-      let runtime = @component.ComponentRuntime::ComponentRuntime()
+      let runtime = @component.ComponentRuntime()
       runtime.close()
       false
     } catch {
@@ -363,7 +363,7 @@ test "component runtime preparation denial is typed and releases partial owners"
       break
     }
     denied_count += 1
-    let runtime = @component.ComponentRuntime::ComponentRuntime()
+    let runtime = @component.ComponentRuntime()
     defer runtime.close()
     let instance = runtime.instantiate(
       "recovered",
@@ -379,19 +379,19 @@ test "component runtime preparation denial is typed and releases partial owners"
 
 ///|
 test "native memory allocation and growth denial leave the Store reusable" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   runtime_fail_native_allocation(1)
   defer runtime_fail_native_allocation(0)
   let denied = try {
-    @runtime.Memory::Memory(1, Some(2), is_memory64=true) |> ignore
+    @runtime.Memory(1, Some(2), is_memory64=true) |> ignore
     false
   } catch {
     OutOfMemory => true
     _ => false
   }
   inspect(denied, content="true")
-  let memory = @runtime.Memory::Memory(1, Some(2), is_memory64=true)
+  let memory = @runtime.Memory(1, Some(2), is_memory64=true)
   inspect(store.alloc_mem(memory), content="0")
   memory.store_byte_at(0L, b'Q')
   runtime_fail_native_allocation(1)
@@ -404,9 +404,9 @@ test "native memory allocation and growth denial leave the Store reusable" {
 
 ///|
 test "native table allocation denial does not publish a Store address" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
-  let table = @runtime.Table::Table(FuncRef, 1, None)
+  let table = @runtime.Table(FuncRef, 1, None)
   runtime_fail_native_allocation(1)
   defer runtime_fail_native_allocation(0)
   let denied = try {
@@ -665,7 +665,7 @@ test "component native preparation denial rolls back and preserves its resource 
   let bytes = component_runtime_facade_fixture()
   let mut rejected = 0
   for attempt in 1..<=24 {
-    let runtime = @component.ComponentRuntime::ComponentRuntime()
+    let runtime = @component.ComponentRuntime()
     defer runtime.close()
     runtime_fail_native_allocation(attempt)
     let result = try {
@@ -692,7 +692,7 @@ test "component native preparation denial rolls back and preserves its resource 
 
 ///|
 test "closed JIT module preparation returns errors instead of reporting no-op success" {
-  let module_ = @jit.JITModule::JITModule()
+  let module_ = @jit.JITModule()
   module_.close()
   let operations : Array[() -> Unit raise @wasmoon_jit.NativeSetupError] = [
     () => module_.set_memory_pointers([]),

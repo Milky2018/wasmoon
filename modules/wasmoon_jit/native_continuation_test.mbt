@@ -488,7 +488,7 @@ test "suspended nested continuation restores the outer exception handler" {
 
 ///|
 test "suspended nested continuation restores the outer precise GC roots" {
-  let heap = @wasmoon_jit.CHeap::CHeap(capacity=1024)
+  let heap = @wasmoon_jit.CHeap(capacity=1024)
   let context = native_continuation_test_context()
   context.set_gc_heap(heap)
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
@@ -577,7 +577,7 @@ test "fiber guard fault after resume becomes a structured stack trap" {
   )
   debug_inspect(continuation.continue_with(), content="NativeJITTrapped(2)")
   let details = @wasmoon_jit.get_last_trap_details()
-  let dwarf = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let dwarf = @wasmoon_jit.DWARFBuilder()
   let frames = dwarf.capture_backtrace()
   dwarf.destroy()
   debug_inspect(
@@ -657,7 +657,7 @@ test "parked native trap activations do not overwrite each other" {
 
 ///|
 test "parked native continuation keeps its precise GC root alive" {
-  let heap = @wasmoon_jit.CHeap::CHeap(capacity=1024)
+  let heap = @wasmoon_jit.CHeap(capacity=1024)
   let context = native_continuation_test_context()
   context.set_gc_heap(heap)
   context.set_hostcall_callback(fn() { HostcallSuspended })
@@ -699,7 +699,7 @@ test "parked native continuation keeps its precise GC root alive" {
 
 ///|
 test "multiple parked continuations unregister GC roots independently" {
-  let heap = @wasmoon_jit.CHeap::CHeap(capacity=1024)
+  let heap = @wasmoon_jit.CHeap(capacity=1024)
   let first_context = native_continuation_test_context()
   let second_context = native_continuation_test_context()
   first_context.set_gc_heap(heap)

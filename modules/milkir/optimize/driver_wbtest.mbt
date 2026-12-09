@@ -1,6 +1,6 @@
 ///|
 fn dead_constant_function(name : String, count : Int32) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   for i in 0..<count {
     builder.iconst_i32(i) |> ignore
   }
@@ -10,7 +10,7 @@ fn dead_constant_function(name : String, count : Int32) -> @milkir.Function {
 
 ///|
 fn copy_chain_function(name : String, count : Int32) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let mut value = input
@@ -23,7 +23,7 @@ fn copy_chain_function(name : String, count : Int32) -> @milkir.Function {
 
 ///|
 fn foldable_chain_function(name : String, count : Int32) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   builder.add_result(I32)
   let zero = builder.iconst_i32(0)
   let mut value = builder.iconst_i32(1)
@@ -39,7 +39,7 @@ fn duplicate_expression_function(
   name : String,
   count : Int32,
 ) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let lhs = builder.add_param(I32)
   let rhs = builder.add_param(I32)
   builder.add_result(I32)
@@ -95,7 +95,7 @@ test "O0 O1 and O2 mandatory cleanup cross size boundaries" {
 
 ///|
 test "mandatory cleanup preserves effects above size boundaries" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("effectful_600")
+  let builder = @milkir.FunctionBuilder("effectful_600")
   for i in 0..<600 {
     builder.iconst_i32(i) |> ignore
   }
@@ -139,7 +139,7 @@ test "GVN memory budget does not stop cheap expression numbering" {
 
 ///|
 test "GVN early termination preserves external effects" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("gvn_partial_effect")
+  let builder = @milkir.FunctionBuilder("gvn_partial_effect")
   let lhs = builder.add_param(I32)
   let rhs = builder.add_param(I32)
   builder.add_result(I32)
@@ -191,9 +191,7 @@ test "O3 receives a larger but bounded memory-analysis budget" {
 
 ///|
 test "GVN retains memory forwarding in a large function budget prefix" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "gvn_large_memory_prefix",
-  )
+  let builder = @milkir.FunctionBuilder("gvn_large_memory_prefix")
   let pointer = builder.add_param(Ptr)
   let stored = builder.add_param(I32)
   builder.add_result(I32)
@@ -221,7 +219,7 @@ test "GVN retains memory forwarding in a large function budget prefix" {
 
 ///|
 test "rewrite insertion preserves cross-block memory versions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("rewrite_before_store")
+  let builder = @milkir.FunctionBuilder("rewrite_before_store")
   let pointer = builder.add_param(Ptr)
   let input = builder.add_param(I32)
   builder.add_result(I32)
@@ -252,7 +250,7 @@ test "rewrite insertion preserves cross-block memory versions" {
 ///|
 test "bounded memory GVN keeps unknown block entries conservative" {
   let build = fn(name : String, trailing : Int32) -> @milkir.Function {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+    let builder = @milkir.FunctionBuilder(name)
     let pointer = builder.add_param(Ptr)
     let stored = builder.add_param(I32)
     builder.add_result(I32)
@@ -297,7 +295,7 @@ test "bounded memory GVN keeps unknown block entries conservative" {
 
 ///|
 test "GVN metrics count only instructions visited in reachable blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("gvn_reachable_work")
+  let builder = @milkir.FunctionBuilder("gvn_reachable_work")
   builder.iconst_i32(1) |> ignore
   builder.return_([])
   let dead_block = builder.create_block()
@@ -398,7 +396,7 @@ test "O3 runs one acyclic pipeline after structural loop transforms" {
 /// A single straight-line chain of `count` blocks, each jumping to the next.
 /// The dominator tree is one long spine, so optimizer walks must be iterative.
 fn deep_block_chain_function(name : String, count : Int32) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let zero = builder.iconst_i32(0)
@@ -421,7 +419,7 @@ fn deep_empty_block_chain_function(
   name : String,
   count : Int32,
 ) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let input = builder.add_param(I32)
   builder.add_result(I32)
   // The entry block carries the only instructions. Nothing below it spends
@@ -455,7 +453,7 @@ fn deep_operand_chain_function(
   name : String,
   count : Int32,
 ) -> @milkir.Function {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let one = builder.iconst_i32(1)
@@ -502,7 +500,7 @@ test "acyclic optimization survives a deep operand chain" {
 
 ///|
 test "acyclic rewrite creates a strength-reduced MilkIR form" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("rewrite_mul_pow2")
+  let builder = @milkir.FunctionBuilder("rewrite_mul_pow2")
   let x = builder.add_param(I32)
   builder.add_result(I32)
   let eight = builder.iconst_i32(8)
@@ -523,7 +521,7 @@ test "acyclic rewrite creates a strength-reduced MilkIR form" {
 
 ///|
 test "acyclic extraction keeps equal-cost integer addition" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("keep_equal_cost_add")
+  let builder = @milkir.FunctionBuilder("keep_equal_cost_add")
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let doubled = builder.iadd(input, input)
@@ -543,9 +541,7 @@ test "acyclic extraction keeps equal-cost integer addition" {
 
 ///|
 test "acyclic rewrite reduces integer constants to the result width" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "reduce_constant_width",
-  )
+  let builder = @milkir.FunctionBuilder("reduce_constant_width")
   builder.add_result(I32)
   let wide = builder.iconst_i64(0x100000000L)
   let reduced = builder.ireduce(I32, wide)
@@ -566,7 +562,7 @@ test "acyclic rewrite reduces integer constants to the result width" {
 
 ///|
 test "acyclic rewrite dispatch is linear in reachable instructions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("effect_heavy_rewrite")
+  let builder = @milkir.FunctionBuilder("effect_heavy_rewrite")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let effect = builder.get_function().declare_external_symbol("effect")
@@ -593,7 +589,7 @@ test "acyclic rewrite dispatch is linear in reachable instructions" {
 
 ///|
 test "acyclic rewrite does not expand a shared definition" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_definition")
+  let builder = @milkir.FunctionBuilder("shared_definition")
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let one = builder.iconst_i32(1)

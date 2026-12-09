@@ -197,7 +197,7 @@ fn validate_component_inner(
   core_type_outers : Array[Array[CoreModuleTypeSignature?]],
   component_outers : Array[Array[ComponentIndexEntry]],
 ) -> ComponentIndexEntry raise ComponentValidationError {
-  let counts = Counts::Counts()
+  let counts = Counts()
   let type_table : Array[@component.TypeDef?] = []
   let known_type_sigs : Map[Int32, TypeSig] = Map([])
   // Track which type indices correspond to resource types defined in the

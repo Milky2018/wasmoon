@@ -8,7 +8,7 @@ test "exception-aware native entry preserves a rooted uncaught host exception" {
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -53,7 +53,7 @@ test "exception-aware entry distinguishes guest replacement from host failure an
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -207,7 +207,7 @@ async test "uncaught async host exception survives await and returns owned paylo
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -285,7 +285,7 @@ test "nested native entry delivers its own exception without replacing the outer
     defer exception.close()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "call", host)
   imports.add_tag("h", "tag", outer_tag)
   let outer_module = @wat.parse(
@@ -363,7 +363,7 @@ test "native exception delivery allocation failures stay traps and release trans
   defer store.close()
   defer runtime_fail_native_allocation(0)
   let host = store.alloc_host_func(_ => [])
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "hook", host)
   let module_ = @wat.parse(
     (
@@ -430,7 +430,7 @@ async test "exception-aware async cancellation retires the parked delivery and i
     blocked.acquire()
     exception.throw_into_guest()
   })
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   imports.add_tag("h", "tag", tag)
   let module_ = @wat.parse(
@@ -486,7 +486,7 @@ test "exception-aware entry preserves matching and mismatching handler semantics
       defer exception.close()
       exception.throw_into_guest()
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "fail", host)
     imports.add_tag("h", "tag", tag)
     imports.add_tag("h", "other", other)

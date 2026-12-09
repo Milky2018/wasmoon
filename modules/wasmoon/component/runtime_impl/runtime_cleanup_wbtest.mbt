@@ -262,7 +262,7 @@ test "failed component instantiation withdraws core linker registrations" {
     component,
     ComponentValidationConfig(false),
   )
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   linker.instantiate("provider", provider_validated) |> ignore
   for root_name in ["first", "second"] {
     try linker.instantiate(root_name, validated) catch {

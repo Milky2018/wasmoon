@@ -27,7 +27,7 @@ test "acyclic object reads keep scoped roots through collection and precise quan
         reclaimed.push(store.collect_garbage())
         []
       })
-      let imports = @runtime.Imports::Imports(store)
+      let imports = @runtime.Imports(store)
       imports.add_func("h", "collect", collect)
       let instance = @executor.instantiate_module_with_imports(
         store, module_, imports,
@@ -92,7 +92,7 @@ test "scoped acyclic roots retain a detached child across host collection" {
       reclaimed.push(store.collect_garbage())
       []
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "collect", collect)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,

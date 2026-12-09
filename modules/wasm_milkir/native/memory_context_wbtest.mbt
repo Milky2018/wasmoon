@@ -28,7 +28,7 @@ test "unchanged GC-free preparation validates each call contract once" {
     data_segment_exists: fn(_) { false },
     element_segment_type: fn(_) { None },
   })
-  let b = @milkir.FunctionBuilder::FunctionBuilder("ordinary_call")
+  let b = @milkir.FunctionBuilder("ordinary_call")
   b.add_param(Ptr) |> ignore
   let argument = b.add_param(I32)
   b.add_result(I32)

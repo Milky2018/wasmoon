@@ -780,7 +780,7 @@ fn unroll_counted_loops(
   func : @milkir.Function,
   analysis~ : (@milkir.CFG, Array[@milkir.Loop], Array[Int32])? = None,
 ) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let (cfg, loops, definitions) = match analysis {
     Some(facts) => facts
     None => {

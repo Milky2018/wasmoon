@@ -35,7 +35,7 @@ fn make_canonical_i32_loop(
   bound_value : Int32,
   step_value : Int32,
 ) -> CanonicalI32LoopFixture {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("canonical_i32_loop")
+  let builder = @milkir.FunctionBuilder("canonical_i32_loop")
   let preheader = builder.current_block()
   let initial_value = builder.iconst_i32(initial)
   let bound = builder.iconst_i32(bound_value)
@@ -73,7 +73,7 @@ fn make_canonical_i32_loop(
 
 ///|
 fn make_carried_effect_loop(bound_value : Int32) -> CarriedEffectLoopFixture {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("carried_effect_loop")
+  let builder = @milkir.FunctionBuilder("carried_effect_loop")
   let address = builder.add_param(Ptr)
   let preheader = builder.current_block()
   let initial = builder.iconst_i32(0)
@@ -152,7 +152,7 @@ fn make_counted_loop(
   reversed_operands : Bool,
   polarity : TestBranchPolarity,
 ) -> CountedLoopFixture {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("counted_loop")
+  let builder = @milkir.FunctionBuilder("counted_loop")
   let initial = builder.emit_inst(ty, Scalar(IntConst(initial_raw)), [])
   let bound = builder.emit_inst(ty, Scalar(IntConst(bound_raw)), [])
   let step = builder.emit_inst(ty, Scalar(IntConst(step_raw)), [])
@@ -361,9 +361,7 @@ test "full unrolling clones dependent pure instructions with fresh ids" {
 
 ///|
 test "counted loops preserve direct branch arguments on the exit edge" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "branch_exit_arguments",
-  )
+  let builder = @milkir.FunctionBuilder("branch_exit_arguments")
   builder.add_result(I32)
   let initial = builder.iconst_i32(0)
   let bound = builder.iconst_i32(3)

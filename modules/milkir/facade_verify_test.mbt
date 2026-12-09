@@ -1,6 +1,6 @@
 ///|
 test "public finalize rejects a missing terminator" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("missing_terminator")
+  let builder = @milkir.FunctionBuilder("missing_terminator")
   try builder.finalize() catch {
     err =>
       inspect(
@@ -16,7 +16,7 @@ test "public finalize rejects a missing terminator" {
 
 ///|
 test "public finalize rejects a return type mismatch" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("bad_return")
+  let builder = @milkir.FunctionBuilder("bad_return")
   builder.add_result(I64)
   let value = builder.iconst_i32(1)
   builder.return_([value])
@@ -35,7 +35,7 @@ test "public finalize rejects a return type mismatch" {
 
 ///|
 test "public finalize leaves extension semantics to an adapter" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("unknown_dialect")
+  let builder = @milkir.FunctionBuilder("unknown_dialect")
   builder.emit_void_ext_inst(ExtOp("demo", "effect", []), [])
   builder.return_([])
   builder.finalize() |> ignore
@@ -43,7 +43,7 @@ test "public finalize leaves extension semantics to an adapter" {
 
 ///|
 test "public finalize rejects missing jump arguments" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("bad_jump")
+  let builder = @milkir.FunctionBuilder("bad_jump")
   let target = builder.create_block()
   builder.add_block_param(target, I32) |> ignore
   builder.jump(target, [])
@@ -64,8 +64,8 @@ test "public finalize rejects missing jump arguments" {
 
 ///|
 test "public builder records a foreign block error" {
-  let first = @milkir.FunctionBuilder::FunctionBuilder("first")
-  let second = @milkir.FunctionBuilder::FunctionBuilder("second")
+  let first = @milkir.FunctionBuilder("first")
+  let second = @milkir.FunctionBuilder("second")
   first.switch_to_block(second.current_block())
   first.trap(Unreachable, message="finish own block")
   try first.finalize() catch {
@@ -83,9 +83,9 @@ test "public builder records a foreign block error" {
 
 ///|
 test "public builder records a foreign value error" {
-  let first = @milkir.FunctionBuilder::FunctionBuilder("first")
+  let first = @milkir.FunctionBuilder("first")
   let foreign = first.add_param(I32)
-  let second = @milkir.FunctionBuilder::FunctionBuilder("second")
+  let second = @milkir.FunctionBuilder("second")
   let own = second.add_param(I32)
   second.iadd(foreign, own) |> ignore
   second.return_([])
@@ -104,7 +104,7 @@ test "public builder records a foreign value error" {
 
 ///|
 test "public vector constant rejects a payload with the wrong width" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("bad_vector_constant")
+  let builder = @milkir.FunctionBuilder("bad_vector_constant")
   builder.add_result(V128)
   let value = builder.v128_const(b"too short")
   builder.return_([value])
@@ -123,7 +123,7 @@ test "public vector constant rejects a payload with the wrong width" {
 
 ///|
 test "extension validators receive the complete read-only instruction shape" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("extension_view")
+  let builder = @milkir.FunctionBuilder("extension_view")
   let input = builder.add_param(I64)
   builder.add_result(I32)
   let views : Array[@milkir.ExtensionInstView] = []
@@ -154,7 +154,7 @@ test "extension validators receive the complete read-only instruction shape" {
 
 ///|
 test "adapter validation rejects extensions owned by another dialect" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("foreign_dialect")
+  let builder = @milkir.FunctionBuilder("foreign_dialect")
   builder.emit_void_ext_inst(ExtOp("demo", "effect", []), [])
   builder.return_([])
   let func = builder.finalize()

@@ -401,7 +401,7 @@ fn run_interp(
 ) -> Result[Array[@types.Value], String] {
   try {
     // Convert module to binary for parser - need to use the binary encoder
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
@@ -491,7 +491,7 @@ fn run_jit_with_opt_level(
     ]
     let module_types : Array[@types.SubType] = [..mod_.types]
     let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @wast.JITModuleContext::JITModuleContext(
+    let jit_context = @wast.JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
     )
@@ -571,7 +571,7 @@ pub fn run_interp_only(
     let mod_ = @wat.parse(source) catch {
       e => return Err("Failed to parse WAT: \{e}")
     }
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     let store = linker.get_store()
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
     let result = @executor.call_exported_func(store, instance, func_name, args)

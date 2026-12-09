@@ -1,6 +1,6 @@
 ///|
 test "DCE removes a dead chain across forward-ordered blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("dce_block_chain")
+  let builder = @milkir.FunctionBuilder("dce_block_chain")
   let mut value = builder.iconst_i32(0)
   for _ in 0..<512 {
     let next = builder.create_block()

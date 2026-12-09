@@ -3,7 +3,7 @@
 /// header retains its condition, so dynamic bounds and early exits need no
 /// trip-count speculation. Callers apply this step once per prepared body.
 pub fn unroll_dynamic_memory_loop(function : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if function.blocks.length() > 256 {
     return result
   }

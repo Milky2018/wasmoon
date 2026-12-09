@@ -59,7 +59,7 @@ pub fn WastContext::WastContext(
   }
 
   // Create WASI context with default configuration for tests
-  let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let wasi_builder = @wasi.WasiContextBuilder()
   wasi_builder.inherit_stdin() |> ignore
   wasi_builder.inherit_stdout() |> ignore
   wasi_builder.inherit_stderr() |> ignore
@@ -172,8 +172,8 @@ pub fn run_wast_commands(
   register_named_modules~ : Bool = false,
   wasmtime_validation~ : Bool = false,
 ) -> WastResult {
-  let result = WastResult::WastResult()
-  let ctx = WastContext::WastContext(
+  let result = WastResult()
+  let ctx = WastContext(
     use_jit,
     bulk_memory~,
     stack_switching~,

@@ -64,7 +64,7 @@ async test "JIT async host function parks and resumes its native fiber" {
   let gate_first_async_call = Ref(true)
   let host_started = @async.Semaphore(1, initial_value=0)
   let host_may_finish = @async.Semaphore(1, initial_value=0)
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",
@@ -184,7 +184,7 @@ async test "JIT async host function parks and resumes its native fiber" {
 ///|
 async test "JIT propagates async suspension through an imported wasm function" {
   let func_type : @types.FuncType = { params: [I32], results: [I32], }
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   defer linker.close()
   linker.add_async_host_func(
     "host",

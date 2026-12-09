@@ -51,7 +51,7 @@ test "diagnostics own the guest call chain after repeated host suspension" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("host", "pause", host)
   let module_ = @wat.parse(
     (
@@ -152,7 +152,7 @@ test "host failure and guest trap retain distinct diagnostic provenance" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "bad", host)
   let instance = @executor.instantiate_module_with_imports(
     store,
@@ -267,7 +267,7 @@ test "cross-module diagnostics report each function's owning instance" {
     @wat.parse("(module (func $leaf (export \"leaf\") unreachable))"),
     Imports(store),
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("first", "leaf", first.func_addrs[0])
   let second = @executor.instantiate_module_with_imports(
     store,
@@ -483,7 +483,7 @@ test "guest body host errors preserve their cause and provenance" {
     func_type={ params: [], results: [], },
     type_idx=0,
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "fail", host)
   let instance = @executor.instantiate_module_with_imports(
     store,

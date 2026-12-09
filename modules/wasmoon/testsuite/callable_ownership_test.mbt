@@ -1,6 +1,6 @@
 ///|
 test "native function references retain closed owner code until Store retirement" {
-  let linker = @runtime.Linker::Linker()
+  let linker = @runtime.Linker()
   let store = linker.get_store()
   store.enable_c_heap()
   let owner_module = @wat.parse(

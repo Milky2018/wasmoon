@@ -11,10 +11,8 @@ test "wasi readdir writes UTF-8 byte lengths and truncated names" {
   }
   @wasi.native_close(fd) |> ignore
   defer @wasi.native_unlinkat(0, root + "/Д", 0) |> ignore
-  let ctx = @wasi.WasiContextBuilder::WasiContextBuilder()
-    .preopen_dir(root, "/")
-    .build()
-  let mem = @runtime.Memory::Memory(1, None)
+  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
+  let mem = @runtime.Memory(1, None)
   // Cookie 2 skips the synthetic dot entries. Buffer holds one byte of name.
   inspect(@wasi.fd_readdir(ctx, mem, 3, 0, 25, 2L, 100), content="0")
   inspect(mem.read_i32(100), content="25")

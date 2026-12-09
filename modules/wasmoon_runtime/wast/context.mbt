@@ -12,7 +12,7 @@ pub struct CoreWastContext {
 pub fn CoreWastContext::new(
   stack_switching~ : Bool = false,
 ) -> CoreWastContext raise @runtime.RuntimeError {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   errdefer store.close()
   let spectest = @spectest.create_spectest_module(store, print_char=c => {
     if c >= 0 && c <= 0x7f {
@@ -166,7 +166,7 @@ pub fn run_script(
   let script = @wat.parse_wast(source)
   let ctx = CoreWastContext::new(stack_switching~)
   defer ctx.close()
-  let result = WastResult::WastResult()
+  let result = WastResult()
   for command in script.commands {
     if command.0 is Thread(_, _, _) || command.0 is Wait(_) {
       result.unsupported.push("thread directives require a concurrent host")

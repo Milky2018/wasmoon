@@ -49,7 +49,7 @@ test "component context slots are isolated across exports and component instance
     component,
     ComponentValidationConfig(false),
   )
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let instance = linker.instantiate("root", validated)
   debug_inspect(instance.call_exported_func("run", []), content="[U32(33)]")

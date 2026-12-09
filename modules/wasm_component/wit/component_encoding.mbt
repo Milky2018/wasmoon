@@ -621,7 +621,7 @@ fn encode_interface_instancetype_full(
   imported_types : Array[(String, Int32, Bool)],
 ) -> Bytes raise WitError {
   // imported_types: (local_name, outer_typeidx, is_resource)
-  let env = TypeEnv::TypeEnv()
+  let env = TypeEnv()
 
   // Re-export imported types/resources via alias outer + type export.
   for (local_name, outer_ti, is_res) in imported_types {
@@ -1238,7 +1238,7 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
 
 ///|
 fn bytes_to_ascii(b : Bytes) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   for i in 0..<b.length() {
     sb.write_char(b[i].to_int().unsafe_to_char())
   }
@@ -1488,7 +1488,7 @@ pub fn format_wit_component_wat(res : ResolveResult) -> String raise WitError {
   let c = @component.parse_component(bytes) catch {
     e => raise Error("parsing encoded component: " + e.to_string())
   }
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   sb.write_string("(component\n")
   // Type section.
   let mut i = 0

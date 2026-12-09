@@ -5,7 +5,7 @@
 /// information and registering JIT code with debuggers like LLDB.
 ///
 /// Usage:
-///   let dwarf = DWARFBuilder::DWARFBuilder()
+///   let dwarf = DWARFBuilder()
 ///   dwarf.add_function("func_0", addr, size, 0)
 ///   dwarf.add_function("func_1", addr, size, 1)
 ///   dwarf.register()  // Register with LLDB
@@ -164,7 +164,7 @@ pub fn DWARFBuilder::format_backtrace(
   _self : DWARFBuilder,
   frames : Array[BacktraceFrame],
 ) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   for i, frame in frames {
     if frame.func_idx >= 0 {
       sb.write_string("  #\{i} 0x")

@@ -1,12 +1,12 @@
 ///|
 test "failed direct table admission preserves snapshots and quota" {
   let budget = @runtime.ResourceBudget::new(gc_objects=3L)
-  let store = @runtime.Store::Store(resource_budget=Some(budget))
+  let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
   let tag = store.alloc_tag({ params: [], results: [], })
   let first = store.alloc_exn(tag, [])
   let second = store.alloc_exn(tag, [])
-  let table = @runtime.Table::Table(ExnRef, 2, None)
+  let table = @runtime.Table(ExnRef, 2, None)
   table.set(0, ExnRef(first))
   table.set(1, ExnRef(second))
   try store.alloc_table(table) catch {
@@ -35,7 +35,7 @@ test "failed admission batch retains earlier cache entries and can be retried" {
     let budget = @runtime.ResourceBudget::new(
       gc_objects=if cached { 5L } else { 3L },
     )
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
     let tag = store.alloc_tag({ params: [], results: [], })
     let count = if cached { 3 } else { 2 }
@@ -50,7 +50,7 @@ test "failed admission batch retains earlier cache entries and can be retried" {
       budget.used(GcBytes),
       budget.used(TableElements),
     )
-    let table = @runtime.Table::Table(ExnRef, count, None)
+    let table = @runtime.Table(ExnRef, count, None)
     for i, exception in exceptions {
       table.set(i, ExnRef(exception))
     }
@@ -91,7 +91,7 @@ test "failed admission batch retains earlier cache entries and can be retried" {
 test "failed admission undoes complete nested snapshots from earlier elements" {
   for cached_child in [false, true] {
     let budget = @runtime.ResourceBudget::new(gc_objects=5L)
-    let store = @runtime.Store::Store(resource_budget=Some(budget))
+    let store = @runtime.Store(resource_budget=Some(budget))
     defer store.close()
     let tag = store.alloc_tag({ params: [], results: [], })
     let child = store.alloc_exn(tag, [])
@@ -104,7 +104,7 @@ test "failed admission undoes complete nested snapshots from earlier elements" {
       None
     }
     let before = (budget.used(GcObjects), budget.used(GcBytes))
-    let table = @runtime.Table::Table(ExnRef, 2, None)
+    let table = @runtime.Table(ExnRef, 2, None)
     table.set(0, ExnRef(parent))
     table.set(1, ExnRef(other))
     try store.alloc_table(table) catch {

@@ -49,7 +49,7 @@ pub fn hoist_loop_invariants(
   func : @milkir.Function,
   guard_entries~ : Bool = false,
 ) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   // Rebuild only when an entry guard changes the CFG. Re-running a complete
   // scalar pipeline between placements can sink the same cheap constants
   // back into the loop and make instruction motion oscillate indefinitely.
@@ -84,7 +84,7 @@ fn hoist_loop_invariants_once(
   value_to_block : Array[Int32],
   guard_entries~ : Bool,
 ) -> (OptResult, Bool) {
-  let result = OptResult::OptResult()
+  let result = OptResult()
 
   // Process each loop
   for loop_ in loops {
@@ -309,7 +309,7 @@ fn hoist_from_loop(
 /// Replaces expensive operations with cheaper equivalents
 /// Examples: multiplication by power of 2 -> shift, division by power of 2 -> shift
 fn reduce_strength(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
 
   // Build constant map
   let constants : @hashmap.HashMap[Int32, ConstValue] = HashMap([])

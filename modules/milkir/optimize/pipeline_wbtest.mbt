@@ -14,7 +14,7 @@ test "optimizer preserves external calls with unused results" {
 
 ///|
 test "optimizer folds integer constants" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("const_add")
+  let builder = @milkir.FunctionBuilder("const_add")
   builder.add_result(I32)
   let lhs = builder.iconst_i32(10)
   let rhs = builder.iconst_i32(20)
@@ -39,7 +39,7 @@ test "optimizer folds integer constants" {
 
 ///|
 test "optimizer leaves trap-prone division unfused" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("no_fold_div")
+  let builder = @milkir.FunctionBuilder("no_fold_div")
   builder.add_result(I32)
   let entry = builder.current_block()
   let lhs = builder.iconst_i32(10)
@@ -71,7 +71,7 @@ test "optimizer leaves trap-prone division unfused" {
 
 ///|
 test "optimizer O0 does not rewrite constants" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("o0")
+  let builder = @milkir.FunctionBuilder("o0")
   builder.add_result(I32)
   let lhs = builder.iconst_i32(1)
   let rhs = builder.iconst_i32(2)
@@ -97,7 +97,7 @@ test "optimizer O0 does not rewrite constants" {
 
 ///|
 test "optimizer O2 removes dead pure instructions after folding" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("o2_dce")
+  let builder = @milkir.FunctionBuilder("o2_dce")
   builder.add_result(I32)
   let lhs = builder.iconst_i32(1)
   let rhs = builder.iconst_i32(2)
@@ -122,7 +122,7 @@ test "optimizer O2 removes dead pure instructions after folding" {
 
 ///|
 test "dead code pass keeps unused loads without alias metadata" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("keep_load")
+  let builder = @milkir.FunctionBuilder("keep_load")
   let ptr = builder.add_param(Ptr)
   builder.add_result(I32)
   let offset = builder.iconst_i64(0L)
@@ -137,7 +137,7 @@ test "dead code pass keeps unused loads without alias metadata" {
 
 ///|
 test "strength reduction derives shift amounts and remainder masks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("strength_reduce_pow2")
+  let builder = @milkir.FunctionBuilder("strength_reduce_pow2")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I32)
@@ -172,9 +172,7 @@ test "strength reduction derives shift amounts and remainder masks" {
 
 ///|
 test "O3 derives power-of-two constants in a large function" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "o3_large_strength_reduce",
-  )
+  let builder = @milkir.FunctionBuilder("o3_large_strength_reduce")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I32)
@@ -205,7 +203,7 @@ test "O3 derives power-of-two constants in a large function" {
 
 ///|
 test "O3 does not duplicate loop side effects without a safe unroll proof" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("o3_loop_side_effect")
+  let builder = @milkir.FunctionBuilder("o3_loop_side_effect")
   let condition = builder.add_param(I32)
   let header = builder.create_block()
   let body = builder.create_block()
@@ -237,7 +235,7 @@ test "O3 does not duplicate loop side effects without a safe unroll proof" {
 
 ///|
 test "optimizer CSE replaces duplicate pure expression with copy" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("cse_local")
+  let builder = @milkir.FunctionBuilder("cse_local")
   let lhs = builder.add_param(I32)
   let rhs = builder.add_param(I32)
   builder.add_result(I32)
@@ -262,7 +260,7 @@ test "optimizer CSE replaces duplicate pure expression with copy" {
 
 ///|
 test "GVN reuses float constants with identical NaN bits" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("gvn_nan_bits")
+  let builder = @milkir.FunctionBuilder("gvn_nan_bits")
   builder.add_result(F64)
   let nan = 0x7FF8000000000001UL.reinterpret_as_double()
   let _first = builder.fconst_f64(nan)
@@ -284,7 +282,7 @@ test "GVN reuses float constants with identical NaN bits" {
 
 ///|
 test "GVN does not conflate integer constants with different widths" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("gvn_integer_widths")
+  let builder = @milkir.FunctionBuilder("gvn_integer_widths")
   builder.add_result(I64)
   let _narrow = builder.iconst_i32(1)
   let wide = builder.iconst_i64(1L)
@@ -313,7 +311,7 @@ test "GVN does not conflate integer constants with different widths" {
 
 ///|
 test "optimizer CSE reuses expressions from dominating blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("cse_global")
+  let builder = @milkir.FunctionBuilder("cse_global")
   let lhs = builder.add_param(I32)
   let rhs = builder.add_param(I32)
   let cond = builder.add_param(I32)
@@ -349,7 +347,7 @@ test "optimizer CSE reuses expressions from dominating blocks" {
 
 ///|
 test "optimizer propagates local copies" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("copy_prop")
+  let builder = @milkir.FunctionBuilder("copy_prop")
   let param = builder.add_param(I32)
   builder.add_result(I32)
   let copy = builder.copy(param)
@@ -377,9 +375,7 @@ test "optimizer propagates local copies" {
 
 ///|
 test "optimizer canonicalizes aliases through dominating blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "alias_canon_copy_chain",
-  )
+  let builder = @milkir.FunctionBuilder("alias_canon_copy_chain")
   let param = builder.add_param(I32)
   builder.add_result(I32)
   let body = builder.create_block()
@@ -416,9 +412,7 @@ test "optimizer canonicalizes aliases through dominating blocks" {
 
 ///|
 test "optimizer canonicalizes branch args without crossing sibling dominance" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "alias_canon_branch_args",
-  )
+  let builder = @milkir.FunctionBuilder("alias_canon_branch_args")
   let value = builder.add_param(I32)
   let cond = builder.add_param(I32)
   builder.add_result(I32)
@@ -471,7 +465,7 @@ test "optimizer canonicalizes branch args without crossing sibling dominance" {
 
 ///|
 test "optimizer removes unused block params and jump args" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("dead_block_params")
+  let builder = @milkir.FunctionBuilder("dead_block_params")
   builder.add_result(I32)
   let target = builder.create_block()
   let used_arg = builder.iconst_i32(1)
@@ -503,9 +497,7 @@ test "optimizer removes unused block params and jump args" {
 
 ///|
 test "optimizer keeps block params forwarded through jump args" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "forwarded_block_params",
-  )
+  let builder = @milkir.FunctionBuilder("forwarded_block_params")
   builder.add_result(I32)
   let middle = builder.create_block()
   let exit = builder.create_block()
@@ -525,7 +517,7 @@ test "optimizer keeps block params forwarded through jump args" {
 
 ///|
 test "optimizer removes dead branch arguments with their block parameters" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("dead_branch_params")
+  let builder = @milkir.FunctionBuilder("dead_branch_params")
   let cond = builder.add_param(I32)
   builder.add_result(I32)
   let join = builder.create_block()
@@ -557,7 +549,7 @@ test "optimizer removes dead branch arguments with their block parameters" {
 
 ///|
 test "optimizer removes constant block params and rewrites uses" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("const_block_params")
+  let builder = @milkir.FunctionBuilder("const_block_params")
   builder.add_result(I32)
   let target = builder.create_block()
   let arg = builder.iconst_i32(7)
@@ -586,9 +578,7 @@ test "optimizer removes constant block params and rewrites uses" {
 
 ///|
 test "optimizer removes constant branch block params" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "branch_const_block_params",
-  )
+  let builder = @milkir.FunctionBuilder("branch_const_block_params")
   builder.add_result(I32)
   let join = builder.create_block()
   let cond = builder.iconst_i32(1)
@@ -626,9 +616,7 @@ test "optimizer removes constant branch block params" {
 
 ///|
 test "optimizer keeps varying branch block params" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "branch_varying_block_params",
-  )
+  let builder = @milkir.FunctionBuilder("branch_varying_block_params")
   builder.add_result(I32)
   let join = builder.create_block()
   let cond = builder.iconst_i32(1)
@@ -647,7 +635,7 @@ test "optimizer keeps varying branch block params" {
 
 ///|
 test "optimizer removes unreachable blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("unreachable")
+  let builder = @milkir.FunctionBuilder("unreachable")
   builder.add_result(I32)
   let exit = builder.create_block()
   let dead = builder.create_block()
@@ -679,7 +667,7 @@ test "optimizer removes unreachable blocks" {
 
 ///|
 test "optimizer simplifies constant brz" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("branch_simp_brz")
+  let builder = @milkir.FunctionBuilder("branch_simp_brz")
   builder.add_result(I32)
   let then_block = builder.create_block()
   let else_block = builder.create_block()
@@ -716,7 +704,7 @@ test "optimizer simplifies constant brz" {
 
 ///|
 test "optimizer simplifies constant branch with block arguments" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("branch_simp_args")
+  let builder = @milkir.FunctionBuilder("branch_simp_args")
   builder.add_result(I32)
   let target = builder.create_block()
   let condition = builder.iconst_i32(1)
@@ -748,7 +736,7 @@ test "optimizer simplifies constant branch with block arguments" {
 
 ///|
 test "optimizer simplifies constant br_table" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("branch_simp_table")
+  let builder = @milkir.FunctionBuilder("branch_simp_table")
   let target0 = builder.create_block()
   let target1 = builder.create_block()
   let default_target = builder.create_block()
@@ -785,7 +773,7 @@ test "optimizer simplifies constant br_table" {
 
 ///|
 test "optimizer threads trivial jump blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("thread_jump")
+  let builder = @milkir.FunctionBuilder("thread_jump")
   let middle = builder.create_block()
   let exit = builder.create_block()
   builder.jump(middle, [])
@@ -813,7 +801,7 @@ test "optimizer threads trivial jump blocks" {
 
 ///|
 test "optimizer threads jump args through block params" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("thread_jump_args")
+  let builder = @milkir.FunctionBuilder("thread_jump_args")
   builder.add_result(I32)
   let middle = builder.create_block()
   let exit = builder.create_block()
@@ -852,7 +840,7 @@ test "optimizer threads jump args through block params" {
 
 ///|
 test "optimizer threads branch args through block params" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("thread_branch_args")
+  let builder = @milkir.FunctionBuilder("thread_branch_args")
   let condition = builder.add_param(I32)
   builder.add_result(I32)
   let middle = builder.create_block()
@@ -891,9 +879,7 @@ test "optimizer threads branch args through block params" {
 
 ///|
 test "optimizer removes unreachable trampoline with dominating free value" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "thread_jump_free_value",
-  )
+  let builder = @milkir.FunctionBuilder("thread_jump_free_value")
   builder.add_result(I32)
   let defining = builder.create_block()
   let left = builder.create_block()
@@ -942,9 +928,7 @@ test "optimizer removes unreachable trampoline with dominating free value" {
 
 ///|
 test "jump threading keeps trampoline parameters used by descendants" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "thread_jump_live_param",
-  )
+  let builder = @milkir.FunctionBuilder("thread_jump_live_param")
   builder.add_result(I32)
   let left = builder.create_block()
   let right = builder.create_block()
@@ -971,7 +955,7 @@ test "jump threading keeps trampoline parameters used by descendants" {
 
 ///|
 test "optimizer merges straight line blocks" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("merge_blocks")
+  let builder = @milkir.FunctionBuilder("merge_blocks")
   builder.add_result(I32)
   let exit = builder.create_block()
   builder.jump(exit, [])
@@ -997,7 +981,7 @@ test "optimizer merges straight line blocks" {
 
 ///|
 test "optimizer merges a complete straight-line chain in one pass" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("merge_block_chain")
+  let builder = @milkir.FunctionBuilder("merge_block_chain")
   let first = builder.create_block()
   let second = builder.create_block()
   let exit = builder.create_block()
@@ -1016,7 +1000,7 @@ test "optimizer merges a complete straight-line chain in one pass" {
 
 ///|
 test "optimizer does not merge block with params" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("merge_skip_params")
+  let builder = @milkir.FunctionBuilder("merge_skip_params")
   builder.add_result(I32)
   let exit = builder.create_block()
   let arg = builder.iconst_i32(7)
@@ -1032,7 +1016,7 @@ test "optimizer does not merge block with params" {
 
 ///|
 test "CSE reuses an identical dominating load without speculating its first trap" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("dominating_load_cse")
+  let builder = @milkir.FunctionBuilder("dominating_load_cse")
   let ptr = builder.add_param(Ptr)
   builder.add_result(I32)
   let offset = builder.iconst_i64(0L)

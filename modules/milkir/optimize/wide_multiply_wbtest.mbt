@@ -5,7 +5,7 @@ fn limb_multiply_function(
   signed~ : Bool = false,
   cross~ : Bool = false,
 ) -> @milkir.Function {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("limb_multiply")
+  let b = @milkir.FunctionBuilder("limb_multiply")
   let a = b.add_param(I64)
   let c = b.add_param(I64)
   let extra = if cross { Some(b.add_param(I64)) } else { None }

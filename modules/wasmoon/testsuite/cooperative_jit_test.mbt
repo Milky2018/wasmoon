@@ -52,8 +52,8 @@ test "cooperative JIT wait is notified by interpreter and cancellation dequeues"
   let module_ = cooperative_wait_module()
   let store = @runtime.Store::with_c_heap()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(store)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(store)
   imports.add_memory("shared", "memory", store.alloc_mem(memory))
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -91,8 +91,8 @@ test "synchronous JIT wait is woken by a native notifier" {
   let module_ = cooperative_wait_module()
   let store = @runtime.Store::with_c_heap()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(store)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(store)
   imports.add_memory("shared", "memory", store.alloc_mem(memory))
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -113,8 +113,8 @@ test "controlled JIT cancellation releases an indefinitely blocked atomic wait" 
   let module_ = cooperative_wait_module()
   let store = @runtime.Store::with_c_heap()
   defer store.close()
-  let memory = @runtime.Memory::Memory(1, Some(1), is_shared=true)
-  let imports = @runtime.Imports::Imports(store)
+  let memory = @runtime.Memory(1, Some(1), is_shared=true)
+  let imports = @runtime.Imports(store)
   imports.add_memory("shared", "memory", store.alloc_mem(memory))
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,

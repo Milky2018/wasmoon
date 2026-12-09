@@ -966,7 +966,7 @@ fn CoreTypeReader::read_bytes(
 
 ///|
 fn ascii_bytes_to_string(bytes : Bytes) -> String? {
-  let buf = StringBuilder::StringBuilder()
+  let buf = StringBuilder()
   for b in bytes {
     let n = b.to_int()
     if n >= 0x80 {

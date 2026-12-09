@@ -1,6 +1,6 @@
 ///|
 test "canonical payload budget is shared across nested list elements" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let memory = store.get_mem(store.alloc_mem(Memory(1, None)))
   memory.store_i32_at(0L, 64)
@@ -46,7 +46,7 @@ test "canonical payload budget is shared across nested list elements" {
 
 ///|
 test "canonical budget cannot replace a guest memory bounds error" {
-  let store = @runtime.Store::Store()
+  let store = @runtime.Store()
   defer store.close()
   let memory = store.get_mem(store.alloc_mem(Memory(1, None)))
   let error = try {

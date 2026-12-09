@@ -233,7 +233,7 @@ fn core_imports_from_args(
   state : ComponentInstance,
   store : @runtime.Store,
 ) -> @runtime.Imports raise ComponentRuntimeError {
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   for arg in args {
     match resolve_sortidx(arg.sortidx, state) {
       CoreInstance(inst) => {

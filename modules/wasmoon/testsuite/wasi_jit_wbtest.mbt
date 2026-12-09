@@ -196,11 +196,11 @@ fn run_wasi_interp_quiet(
   try {
     let stdout_buf : Array[Byte] = []
     let _stderr_buf : Array[Byte] = []
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
     // Register WASI with suppressed stdout/stderr
-    let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+    let wasi_builder = @wasi.WasiContextBuilder()
       .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
       .stderr(bytes => _stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
@@ -267,10 +267,10 @@ fn run_wasi_jit_quiet(
   try {
     let stdout_buf : Array[Byte] = []
     let stderr_buf : Array[Byte] = []
-    let linker = @runtime.Linker::Linker()
+    let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
-    let wasi_builder = @wasi.WasiContextBuilder::WasiContextBuilder()
+    let wasi_builder = @wasi.WasiContextBuilder()
       .stdout(bytes => stdout_buf.push_iter(bytes.iter()))
       .stderr(bytes => stderr_buf.push_iter(bytes.iter()))
     for (host, guest) in preopens {
@@ -362,7 +362,7 @@ fn run_wasi_jit_quiet(
     ]
     let module_types : Array[@types.SubType] = [..mod_.types]
     let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @wast.JITModuleContext::JITModuleContext(
+    let jit_context = @wast.JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
     )

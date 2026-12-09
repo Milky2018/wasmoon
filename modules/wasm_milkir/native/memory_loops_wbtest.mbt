@@ -20,7 +20,7 @@ fn loop_read_context() -> @wasm_milkir.WasmValidationContext {
 
 ///|
 test "a checked object read leaves the loop without speculating its null check" {
-  let b = @milkir.FunctionBuilder::FunctionBuilder("checked_loop_read")
+  let b = @milkir.FunctionBuilder("checked_loop_read")
   let object = b.add_param(Ref)
   let count = b.add_param(I32)
   b.add_result(I32)
@@ -62,7 +62,7 @@ test "a checked object read leaves the loop without speculating its null check" 
 ///|
 test "loop read motion respects barriers and guards an initially unchecked read" {
   for mode in ["alias", "call", "allocate", "unchecked", "intervening_call"] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("loop_barrier_\{mode}")
+    let b = @milkir.FunctionBuilder("loop_barrier_\{mode}")
     let object = b.add_param(Ref)
     let other = b.add_param(Ref)
     let condition = b.add_param(I32)

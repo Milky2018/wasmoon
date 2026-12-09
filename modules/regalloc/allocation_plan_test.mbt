@@ -1299,7 +1299,7 @@ test "backtracking keeps edit-only scratch registers out of instruction operands
 /// this drives the real path rather than a contrived one.
 test "a failed allocation still ends the observer's phase sequence" {
   let events : Array[String] = []
-  let config = @regalloc.RegallocConfig::RegallocConfig(
+  let config = @regalloc.RegallocConfig(
     observer=Some(phase => {
       events.push(
         match phase {
@@ -1342,7 +1342,7 @@ test "a failed allocation still ends the observer's phase sequence" {
 /// inside the preceding caller-owned phase.
 test "an input-validation rejection closes its attributed phase" {
   let events : Array[String] = []
-  let config = @regalloc.RegallocConfig::RegallocConfig(
+  let config = @regalloc.RegallocConfig(
     observer=Some(phase => {
       events.push(
         match phase {

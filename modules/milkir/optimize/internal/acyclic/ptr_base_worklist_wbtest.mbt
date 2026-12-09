@@ -1,6 +1,6 @@
 ///|
 test "pointer-base inference follows dependencies against block storage order" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("ptr_base_block_chain")
+  let builder = @milkir.FunctionBuilder("ptr_base_block_chain")
   let context = builder.add_param(Ptr)
   let global = builder
     .get_function()
@@ -28,7 +28,7 @@ test "pointer-base inference follows dependencies against block storage order" {
 
 ///|
 test "bounded read facts follow out-of-order copies without widening the view" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("bounded_read_chain")
+  let builder = @milkir.FunctionBuilder("bounded_read_chain")
   let object = builder.add_param(Ref)
   let mut pointer = builder.emit_ext_inst(
     Ptr,

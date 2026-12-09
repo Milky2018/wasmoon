@@ -244,9 +244,7 @@ fn[F : FunctionView] build_function_range_fragments(
 
 ///|
 fn[F : FunctionView] build_function_live_ranges(function : F) -> LiveRangeSet {
-  let ranges = LiveRangeSet::LiveRangeSet(
-    Array::make(function.block_count(), -1),
-  )
+  let ranges = LiveRangeSet(Array::make(function.block_count(), -1))
   let live_out = collect_function_liveness(function, ranges)
   build_function_range_fragments(ranges, function, live_out)
   ranges.ranges.sort_by(fn(a, b) {

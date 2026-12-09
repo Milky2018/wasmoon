@@ -332,7 +332,7 @@ fn load_artifact_with_imports_using_registrar(
       message="failed to register GC safepoints",
     )
   }
-  let jit_module = JITModule::JITModule()
+  let jit_module = JITModule()
   errdefer jit_module.close()
   let import_targets = stage_artifact_imports(
     artifact,
@@ -1542,7 +1542,7 @@ pub fn JITModule::register_dwarf(
   self : JITModule,
   verbose~ : Bool = false,
 ) -> @wasmoon_jit.DWARFBuilder raise @wasmoon_jit.NativeSetupError {
-  let dwarf = @wasmoon_jit.DWARFBuilder::DWARFBuilder()
+  let dwarf = @wasmoon_jit.DWARFBuilder()
   for range in self.address_ranges {
     let func = self.functions[range.func_idx]
     dwarf.add_function(func.name, range.start, func.code_size, range.func_idx)

@@ -229,9 +229,9 @@ fn integer_type(width : GprWidth) -> @native.ValueType {
 /// cannot be lost by a special-case lowering path that bypasses the generic
 /// instruction-selection code.
 fn X64Inst::mandatory_clobbers(self : X64Inst) -> Array[@vcode.PhysicalReg] {
-  let rax = @vcode.PhysicalReg::PhysicalReg(0, Int)
-  let rcx = @vcode.PhysicalReg::PhysicalReg(1, Int)
-  let rdx = @vcode.PhysicalReg::PhysicalReg(2, Int)
+  let rax = @vcode.PhysicalReg(0, Int)
+  let rcx = @vcode.PhysicalReg(1, Int)
+  let rdx = @vcode.PhysicalReg(2, Int)
   match self {
     IntBinary(_, Lsl | Asr | Lsr | Ror) => [rcx]
     IntBinary(_, Sdiv | Udiv) => [rdx]

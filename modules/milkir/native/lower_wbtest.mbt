@@ -1,6 +1,6 @@
 ///|
 test "trusted core lowering skips redundant input validation" {
-  let function_builder = @milkir.FunctionBuilder::FunctionBuilder("trusted")
+  let function_builder = @milkir.FunctionBuilder("trusted")
   function_builder.return_([])
   let function = function_builder.finalize()
   let next_value = Ref(0)
@@ -40,7 +40,7 @@ test "trusted core lowering skips redundant input validation" {
 ///|
 test "GC-free functions skip reference liveness while unknown calls retain it" {
   for call in [false, true] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("reference_liveness")
+    let b = @milkir.FunctionBuilder("reference_liveness")
     let reference = b.add_param(Ref)
     b.add_result(Ref)
     if call {

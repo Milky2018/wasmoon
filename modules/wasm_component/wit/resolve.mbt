@@ -1414,7 +1414,7 @@ fn find_last_code_unit(s : String, cu : Int32) -> Int32? {
 
 ///|
 fn slice_ascii(s : String, start : Int32, end : Int32) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   let mut i = start
   while i < end && i < s.length() {
     sb.write_char(s.code_unit_at(i).to_int().unsafe_to_char())

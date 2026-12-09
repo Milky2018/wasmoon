@@ -66,15 +66,15 @@ pub fn create_spectest_module(
   )
 
   // Allocate memory: (memory 1 2) - min 1 page, max 2 pages
-  let memory = @runtime.Memory::Memory(1, Some(2))
+  let memory : @runtime.Memory = Memory(1, Some(2))
   let memory_addr = store.alloc_mem(memory)
 
   // Allocate table: (table 10 20 funcref)
-  let table = @runtime.Table::Table(FuncRef, 10, Some(20))
+  let table : @runtime.Table = Table(FuncRef, 10, Some(20))
   let table_addr = store.alloc_table(table)
 
   // Allocate table64: (table i64 10 20 funcref)
-  let table64 = @runtime.Table::Table(FuncRef, 10, Some(20), is_table64=true)
+  let table64 : @runtime.Table = Table(FuncRef, 10, Some(20), is_table64=true)
   let table64_addr = store.alloc_table(table64)
 
   // Allocate globals

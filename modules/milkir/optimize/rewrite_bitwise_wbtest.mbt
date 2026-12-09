@@ -1,6 +1,6 @@
 ///|
 test "acyclic rewrite recognizes a value and its complement" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("xor_complement")
+  let builder = @milkir.FunctionBuilder("xor_complement")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let complement = builder.bnot(value)
@@ -24,7 +24,7 @@ test "acyclic rewrite recognizes a value and its complement" {
 
 ///|
 test "acyclic rewrite applies bitwise absorption" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("bitwise_absorption")
+  let builder = @milkir.FunctionBuilder("bitwise_absorption")
   let left = builder.add_param(I64)
   let right = builder.add_param(I64)
   builder.add_result(I64)
@@ -48,7 +48,7 @@ test "acyclic rewrite applies bitwise absorption" {
 
 ///|
 test "acyclic rewrite cancels a nested xor operand" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("xor_cancel")
+  let builder = @milkir.FunctionBuilder("xor_cancel")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -72,7 +72,7 @@ test "acyclic rewrite cancels a nested xor operand" {
 
 ///|
 test "acyclic rewrite cancels opposite rotations" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("rotate_cancel")
+  let builder = @milkir.FunctionBuilder("rotate_cancel")
   let value = builder.add_param(I64)
   let amount = builder.add_param(I64)
   builder.add_result(I64)
@@ -96,7 +96,7 @@ test "acyclic rewrite cancels opposite rotations" {
 
 ///|
 test "acyclic rewrite combines constant rotations" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("rotate_combine")
+  let builder = @milkir.FunctionBuilder("rotate_combine")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let five = builder.iconst_i32(5)
@@ -123,7 +123,7 @@ test "acyclic rewrite combines constant rotations" {
 
 ///|
 test "acyclic rewrite folds overflowing constant shifts" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shift_overflow")
+  let builder = @milkir.FunctionBuilder("shift_overflow")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let twenty = builder.iconst_i32(20)
@@ -148,7 +148,7 @@ test "acyclic rewrite folds overflowing constant shifts" {
 
 ///|
 test "acyclic rewrite replaces a shift round trip with a mask" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shift_mask")
+  let builder = @milkir.FunctionBuilder("shift_mask")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let eight = builder.iconst_i32(8)
@@ -174,7 +174,7 @@ test "acyclic rewrite replaces a shift round trip with a mask" {
 
 ///|
 test "acyclic rewrite masks high bits after a left-shift round trip" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shift_low_mask")
+  let builder = @milkir.FunctionBuilder("shift_low_mask")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let eight = builder.iconst_i32(8)
@@ -200,7 +200,7 @@ test "acyclic rewrite masks high bits after a left-shift round trip" {
 
 ///|
 test "acyclic rewrite saturates combined signed shifts at the sign bit" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("signed_shift_combine")
+  let builder = @milkir.FunctionBuilder("signed_shift_combine")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   let twenty = builder.iconst_i32(20)

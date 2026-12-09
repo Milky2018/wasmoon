@@ -103,7 +103,7 @@ test "async calls queue while a sibling call waits synchronously" {
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let host_calls = [0]
       linker.add_import(

@@ -40,7 +40,7 @@ test "sync lower accepts an async callee that publishes a result immediately" {
       component,
       ComponentValidationConfig(false),
     )
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let instance = linker.instantiate("root", validated)
     debug_inspect(instance.call_exported_func("run", []), content="[U32(42)]")
@@ -66,7 +66,7 @@ test "sync lower polls a host result before rejecting a pending call and cancels
     ComponentValidationConfig(false),
   )
   for ready in [false, true] {
-    let linker = ComponentLinker::ComponentLinker()
+    let linker = ComponentLinker()
     defer linker.close()
     let cancelled = [0]
     let polled = [0]
@@ -131,7 +131,7 @@ test "core start rejects sync lowering of async imports before invoking the host
     component,
     ComponentValidationConfig(false),
   )
-  let linker = ComponentLinker::ComponentLinker()
+  let linker = ComponentLinker()
   defer linker.close()
   let invoked = [0]
   linker.add_import(

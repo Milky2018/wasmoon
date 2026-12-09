@@ -34,7 +34,7 @@ fn count_component_type_slots(
   for section in component.binary.sections {
     try {
       match section.id {
-        7 => count += Reader::Reader(section.payload).read_leb_u32()
+        7 => count += Reader(section.payload).read_leb_u32()
         6 =>
           for alias_decl in parse_alias_section(section.payload) {
             if alias_decl.sort is Type {

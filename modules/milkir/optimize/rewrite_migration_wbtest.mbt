@@ -88,7 +88,7 @@ fn migration_equivalence(
   build : (@milkir.FunctionBuilder, @milkir.Value, @milkir.Value) -> @milkir.Value,
 ) -> Unit raise {
   for ty in ([I32, I64] : Array[@milkir.Type]) {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("migration")
+    let builder = @milkir.FunctionBuilder("migration")
     let a = builder.add_param(ty)
     let b = builder.add_param(ty)
     let result = build(builder, a, b)
@@ -315,7 +315,7 @@ fn migration_return_opcode(func : @milkir.Function) -> @milkir.Opcode {
 
 ///|
 test "migration select and min bound eliminate operations exactly" {
-  let f = @milkir.FunctionBuilder::FunctionBuilder("select_bound")
+  let f = @milkir.FunctionBuilder("select_bound")
   let a = f.add_param(I32)
   let b = f.add_param(I32)
   let min = f.select(f.icmp_slt(a, b), a, b)
@@ -367,7 +367,7 @@ test "migration vector constant splats retain all six lane widths" {
     ],
   ]
   for i, lane in lanes {
-    let f = @milkir.FunctionBuilder::FunctionBuilder("splat")
+    let f = @milkir.FunctionBuilder("splat")
     let value = match lane {
       I8 | I16 | I32 => f.iconst_i32(0x55667788)
       I64 => f.iconst_i64(0x1122334455667788L)
@@ -388,7 +388,7 @@ test "migration vector constant splats retain all six lane widths" {
 test "migration splat lifting respects lane agreement and sharing" {
   for shared in [false, true] {
     for matching in [false, true] {
-      let f = @milkir.FunctionBuilder::FunctionBuilder("splat_lift")
+      let f = @milkir.FunctionBuilder("splat_lift")
       let a = f.add_param(I32)
       let b = f.add_param(I32)
       let av = f.v128_splat8(a)
@@ -427,7 +427,7 @@ test "migration float folds preserve NaN payloads signed zero and ties to even" 
     (Nearest, 0x4004000000000000UL, 0x4000000000000000UL),
   ]
   for (op, input, expected) in cases {
-    let f = @milkir.FunctionBuilder::FunctionBuilder("float_fold")
+    let f = @milkir.FunctionBuilder("float_fold")
     let a = f.emit_inst(F64, Scalar(FloatConst64(input)), [])
     let result = f.emit_inst(F64, Scalar(FloatUnary(op)), [a])
     f.add_result(F64)
@@ -437,7 +437,7 @@ test "migration float folds preserve NaN payloads signed zero and ties to even" 
     assert_eq(migration_return_opcode(func), Scalar(FloatConst64(expected)))
   }
   for op in ([Min, Max] : Array[@milkir.FloatBinaryOp]) {
-    let f = @milkir.FunctionBuilder::FunctionBuilder("signed_zero")
+    let f = @milkir.FunctionBuilder("signed_zero")
     let a = f.emit_inst(F32, Scalar(FloatConst32(0x80000000U)), [])
     let b = f.emit_inst(F32, Scalar(FloatConst32(0U)), [])
     let result = f.emit_inst(F32, Scalar(FloatBinary(op)), [a, b])

@@ -1,6 +1,6 @@
 ///|
 test "CPU clocks expose positive resolution and monotonic consumed CPU time" {
-  let memory = @runtime.Memory::Memory(1, None)
+  let memory = @runtime.Memory(1, None)
   for clock in [2, 3] {
     inspect(@wasi.clock_res_get(memory, clock, 0), content="0")
     assert_true(memory.read_i64(0) > 0L)
@@ -16,7 +16,7 @@ test "CPU clocks expose positive resolution and monotonic consumed CPU time" {
 test "signal policy denies by default and never sees invalid tags" {
   inspect(@wasi.proc_raise_impl(15), content="58")
   let observed : Array[Int32] = []
-  let context = @wasi.WasiContextBuilder::WasiContextBuilder()
+  let context = @wasi.WasiContextBuilder()
     .signal_handler(signal => {
       observed.push(signal)
       if signal == 0 {

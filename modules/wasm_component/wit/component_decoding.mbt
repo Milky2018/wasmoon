@@ -590,7 +590,7 @@ pub fn decode_wit_package_from_component(
     }
     let short = match e.name {
       Plain(b) | WithVersion(b, _) => {
-        let sb = StringBuilder::StringBuilder()
+        let sb = StringBuilder()
         for i in 0..<b.length() {
           sb.write_char(b[i].to_int().unsafe_to_char())
         }

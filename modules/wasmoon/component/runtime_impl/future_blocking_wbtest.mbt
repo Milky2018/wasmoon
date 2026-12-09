@@ -40,7 +40,7 @@ test "synchronous future operations reject their first wait but accept a ready p
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let instance = linker.instantiate("root", validated)
       if ready {

@@ -36,7 +36,7 @@ test "generated Wasm opcode codec round-trips every schema row" {
 test "every generated schema row decodes to a typed opcode" {
   for spec in wasm_opcode_specs {
     let immediates = valid_immediates(spec)
-    let ext = @milkir.ExtOp::ExtOp(WASM_DIALECT, spec.wire_name, immediates)
+    let ext = @milkir.ExtOp(WASM_DIALECT, spec.wire_name, immediates)
     assert_true(decode_error(ext) is None)
     assert_true(decode(ext) is Some(_))
   }
@@ -46,7 +46,7 @@ test "every generated schema row decodes to a typed opcode" {
 test "generated schema validates every immediate layout" {
   for spec in wasm_opcode_specs {
     let wrong_count = FixedArray::make(spec.immediate_kinds.length() + 1, 0)
-    let malformed_count = @milkir.ExtOp::ExtOp(
+    let malformed_count = @milkir.ExtOp(
       WASM_DIALECT,
       spec.wire_name,
       wrong_count,
@@ -63,7 +63,7 @@ test "generated schema validates every immediate layout" {
           spec.immediate_kinds.length(),
           i => if i == immediate_index { invalid_value } else { 1 },
         )
-        let malformed = @milkir.ExtOp::ExtOp(
+        let malformed = @milkir.ExtOp(
           WASM_DIALECT,
           spec.wire_name,
           invalid_immediate,
@@ -78,9 +78,7 @@ test "generated schema validates every immediate layout" {
 test "every schema row enforces its non-contextual minimum shape" {
   let rejected : Array[String] = []
   for spec in wasm_opcode_specs {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder(
-      "schema_contract_\{spec.wire_name}",
-    )
+    let builder = @milkir.FunctionBuilder("schema_contract_\{spec.wire_name}")
     builder.emit_void_ext_inst(
       ExtOp(WASM_DIALECT, spec.wire_name, valid_immediates(spec)),
       [],
@@ -150,7 +148,7 @@ test "every schema row enforces its non-contextual minimum shape" {
 ///|
 test "immediate-dependent operand counts are enforced" {
   let rejected : Array[@milkir.VerifyError] = []
-  let fixed = @milkir.FunctionBuilder::FunctionBuilder("array_new_fixed_count")
+  let fixed = @milkir.FunctionBuilder("array_new_fixed_count")
   fixed.emit_ext_inst(Ref, encode(ArrayNewFixed(0, 2)), []) |> ignore
   fixed.return_([])
   try verify_function(fixed.get_function()) catch {
@@ -159,7 +157,7 @@ test "immediate-dependent operand counts are enforced" {
     _ => fail("expected array.new_fixed count mismatch to be rejected")
   }
 
-  let spill = @milkir.FunctionBuilder::FunctionBuilder("spill_local_count")
+  let spill = @milkir.FunctionBuilder("spill_local_count")
   spill.emit_void_ext_inst(encode(SpillLocalsForThrow(2)), [])
   spill.return_([])
   try verify_function(spill.get_function()) catch {

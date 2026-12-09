@@ -1,6 +1,6 @@
 ///|
 test "directional union find preserves groups and target representatives" {
-  let uf = @unionfind.UnionFind::UnionFind(5)
+  let uf = @unionfind.UnionFind(5)
   fn roots() -> Array[Int32] {
     Array::makei(5, i => uf.find(i))
   }

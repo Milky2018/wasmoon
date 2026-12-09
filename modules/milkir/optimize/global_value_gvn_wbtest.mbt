@@ -4,9 +4,9 @@ fn context_global_fixture(
   stability : @milkir.GlobalValueStability,
   memidx : Int32,
 ) -> (@milkir.FunctionBuilder, @milkir.Value, @milkir.GlobalValue) {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(name)
+  let builder = @milkir.FunctionBuilder(name)
   let context = builder.add_param(Ptr)
-  let field = @milkir.ContextField::ContextField("test", 0, [memidx], I64)
+  let field : @milkir.ContextField = ContextField("test", 0, [memidx], I64)
   let global = builder
     .get_function()
     .declare_global_value(
@@ -175,7 +175,7 @@ test "GVN reuses stable heap pointers beyond the memory budget" {
     stability : @milkir.GlobalValueStability,
     region : @milkir.AliasRegion,
   ) -> Int32 raise {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("heap_pointer_reuse")
+    let builder = @milkir.FunctionBuilder("heap_pointer_reuse")
     let context = builder.add_param(Ptr)
     builder.add_result(Ptr)
     let function = builder.get_function()
@@ -318,7 +318,7 @@ test "GVN probes one scoped value candidate after each invalidation" {
 
 ///|
 test "GVN does not merge distinct context globals" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("distinct_globals")
+  let builder = @milkir.FunctionBuilder("distinct_globals")
   let context = builder.add_param(Ptr)
   builder.add_result(I64)
   let memory0 = builder

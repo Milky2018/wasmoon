@@ -25,7 +25,7 @@ fn OptResult::mark_changed(self : OptResult) -> Unit {
 /// Dead Code Elimination (DCE)
 /// Removes instructions whose results are never used
 fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   let use_counts = compute_use_counts(func)
   let dead_insts = Array::make(func.next_inst_id, false)
   let worklist : Array[@milkir.Inst] = []
@@ -73,7 +73,7 @@ fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
 /// Constant Folding
 /// Evaluates constant expressions at compile time
 fn fold_constants(func : @milkir.Function) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   // Map from value id to constant value (if known)
   let constants : Array[ConstValue?] = Array::make(func.next_value_id, None)
   for block in func.blocks {
@@ -513,7 +513,7 @@ fn canonicalize_aliases_with_analysis(
   func : @milkir.Function,
   known_analysis : FunctionAnalysis?,
 ) -> OptResult {
-  let result = OptResult::OptResult()
+  let result = OptResult()
   if !func.blocks.any(block => {
       block
       .instruction_ids()

@@ -23,7 +23,7 @@ pub fn RuntimeSymbolResolver::RuntimeSymbolResolver() -> RuntimeSymbolResolver {
 
 ///|
 pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolResolver {
-  let resolver = RuntimeSymbolResolver::RuntimeSymbolResolver()
+  let resolver = RuntimeSymbolResolver()
   let names = wasm_runtime_symbols()
   fn add(helper : @wasm_milkir.WasmRuntimeHelper, address : Int64) {
     resolver.add_symbol(names.symbol_name(helper), address)

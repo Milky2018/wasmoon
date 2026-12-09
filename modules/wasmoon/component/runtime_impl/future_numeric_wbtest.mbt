@@ -50,7 +50,7 @@ test "numeric future payloads preserve 32-bit 64-bit and floating-point values" 
         component,
         ComponentValidationConfig(false),
       )
-      let linker = ComponentLinker::ComponentLinker()
+      let linker = ComponentLinker()
       defer linker.close()
       let instance = linker.instantiate("root", validated)
       results.push(instance.call_exported_func("run", []))

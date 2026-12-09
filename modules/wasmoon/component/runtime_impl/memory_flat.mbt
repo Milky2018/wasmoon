@@ -22,7 +22,7 @@ fn read_string_from_memory_with_encoding(
     }
     if encoding == Latin1Utf16 {
       // Latin1 is a byte-for-codepoint mapping.
-      let buf = StringBuilder::StringBuilder()
+      let buf = StringBuilder()
       for b in bytes {
         buf.write_char(b.to_int().unsafe_to_char())
       }
@@ -32,7 +32,7 @@ fn read_string_from_memory_with_encoding(
     }
   } else {
     // UTF-16LE decode.
-    let buf = StringBuilder::StringBuilder()
+    let buf = StringBuilder()
     let mut i = 0
     while i < byte_len {
       let b0 = mem.load_byte_at(ptr + i.to_int64()) catch {

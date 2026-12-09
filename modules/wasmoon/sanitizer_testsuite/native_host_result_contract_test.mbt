@@ -19,7 +19,7 @@ test "native host results are admitted before reentering a typed guest" {
       params: [],
       results: [RefArray(0)],
     })
-    let imports = @runtime.Imports::Imports(store)
+    let imports = @runtime.Imports(store)
     imports.add_func("h", "make", host)
     let instance = @executor.instantiate_module_with_imports(
       store, module_, imports,
@@ -83,7 +83,7 @@ test "native host results stay rooted across completion-hook collection" {
     },
     func_type={ params: [], results: [RefArray(0)], },
   )
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "make", host)
   let instance = @executor.instantiate_module_with_imports(
     store, module_, imports,
@@ -113,7 +113,7 @@ test "scalar host completions do not consume a GC root lease" {
   let budget = @runtime.ResourceBudget::new(pending_work=1L)
   let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
   defer store.close()
-  let imports = @runtime.Imports::Imports(store)
+  let imports = @runtime.Imports(store)
   imports.add_func("h", "empty", store.alloc_host_func(fn(_) { [] }))
   imports.add_func(
     "h",

@@ -59,7 +59,7 @@ fn trace_lowering(
 
 ///|
 test "native demand selection fuses integer multiply and shift arithmetic" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("composite_arithmetic")
+  let builder = @milkir.FunctionBuilder("composite_arithmetic")
   let accumulator = builder.add_param(I32)
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
@@ -109,7 +109,7 @@ test "native demand selection fuses integer multiply and shift arithmetic" {
 
 ///|
 test "native demand selection leaves high multiply constants materialized" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("high_multiply")
+  let builder = @milkir.FunctionBuilder("high_multiply")
   let input = builder.add_param(I64)
   builder.add_result(I64)
   let constant = builder.iconst_i64(17L)
@@ -128,7 +128,7 @@ test "native demand selection leaves high multiply constants materialized" {
 
 ///|
 test "native demand selection removes constants selected by every use" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_immediate")
+  let builder = @milkir.FunctionBuilder("shared_immediate")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
   builder.add_result(I32)
@@ -159,7 +159,7 @@ test "native demand selection removes constants selected by every use" {
 
 ///|
 test "native demand selection fuses compare into branch terminators" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("compare_branch")
+  let builder = @milkir.FunctionBuilder("compare_branch")
   let input = builder.add_param(I32)
   let when_true = builder.create_block()
   let when_false = builder.create_block()
@@ -188,7 +188,7 @@ test "native demand selection fuses compare into branch terminators" {
 
 ///|
 test "native demand selection leaves reference comparisons semantic" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("reference_branch")
+  let builder = @milkir.FunctionBuilder("reference_branch")
   let left = builder.add_param(Ref)
   let right = builder.add_param(Ref)
   let when_true = builder.create_block()
@@ -212,7 +212,7 @@ test "native demand selection leaves reference comparisons semantic" {
 
 ///|
 test "native demand selection folds canonical addresses at the load" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("indexed_memory")
+  let builder = @milkir.FunctionBuilder("indexed_memory")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   builder.add_result(I32)
@@ -252,7 +252,7 @@ test "indexed load folds a displacement after widening the wasm index" {
 
 ///|
 test "native demand selection shares zero-cost pointer bitcasts" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_base_bits")
+  let builder = @milkir.FunctionBuilder("shared_base_bits")
   let base = builder.add_param(Ptr)
   let first_index = builder.add_param(I32)
   let second_index = builder.add_param(I32)
@@ -285,7 +285,7 @@ test "native demand selection shares zero-cost pointer bitcasts" {
 
 ///|
 test "native demand selection shares zero-extended memory indices" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_uxtw_index")
+  let builder = @milkir.FunctionBuilder("shared_uxtw_index")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   builder.add_result(I32)
@@ -323,7 +323,7 @@ test "native demand selection shares zero-extended memory indices" {
 
 ///|
 test "native demand selection preserves shared indices for other targets" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_x64_index")
+  let builder = @milkir.FunctionBuilder("shared_x64_index")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   builder.add_result(I32)
@@ -355,7 +355,7 @@ test "native demand selection preserves shared indices for other targets" {
 
 ///|
 test "native demand selection retains shared zero extension for arithmetic" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("mixed_uxtw_index")
+  let builder = @milkir.FunctionBuilder("mixed_uxtw_index")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   builder.add_result(I32)
@@ -388,7 +388,7 @@ test "native demand selection retains shared zero extension for arithmetic" {
 
 ///|
 test "native demand selection preserves shared address definitions" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_address")
+  let builder = @milkir.FunctionBuilder("shared_address")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   builder.add_result(I32)
@@ -413,9 +413,7 @@ test "native demand selection preserves shared address definitions" {
 
 ///|
 test "native demand selection keeps shared addresses in their dominator" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder(
-    "shared_address_across_branches",
-  )
+  let builder = @milkir.FunctionBuilder("shared_address_across_branches")
   let base = builder.add_param(Ptr)
   let index = builder.add_param(I32)
   let condition = builder.add_param(I32)
@@ -461,7 +459,7 @@ test "native demand selection keeps shared addresses in their dominator" {
 ///|
 test "native vector and-not selection preserves operand order in both canonical forms" {
   for commuted in [false, true] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("andnot")
+    let builder = @milkir.FunctionBuilder("andnot")
     let a = builder.add_param(V128)
     let b = builder.add_param(V128)
     builder.add_result(V128)
@@ -483,7 +481,7 @@ test "native vector and-not selection preserves operand order in both canonical 
 ///|
 test "native vector and-not selection absorbs shared negations only when fully consumed" {
   for returned in [false, true] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("shared_not")
+    let builder = @milkir.FunctionBuilder("shared_not")
     let a = builder.add_param(V128)
     let b = builder.add_param(V128)
     let c = builder.add_param(V128)
@@ -528,7 +526,7 @@ test "native vector and-not selection absorbs shared negations only when fully c
 ///|
 test "native vector and-not selection retains the other negation and identical operands" {
   for identical in [false, true] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("two_nots")
+    let builder = @milkir.FunctionBuilder("two_nots")
     let a = builder.add_param(V128)
     let b = builder.add_param(V128)
     builder.add_result(V128)
@@ -560,9 +558,7 @@ test "native vector and-not selection retains the other negation and identical o
 test "native comparison selection respects target eligibility and shared constants" {
   for enabled in [false, true] {
     for returned in [false, true] {
-      let builder = @milkir.FunctionBuilder::FunctionBuilder(
-        "compare_constants",
-      )
+      let builder = @milkir.FunctionBuilder("compare_constants")
       let input = builder.add_param(I32)
       builder.add_result(I32)
       builder.add_result(I32)
@@ -597,7 +593,7 @@ test "native comparison selection respects target eligibility and shared constan
       )
     }
   }
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("ineligible_constant")
+  let builder = @milkir.FunctionBuilder("ineligible_constant")
   let input = builder.add_param(I32)
   builder.add_result(I32)
   let constant = builder.iconst_i32(43)
@@ -610,9 +606,7 @@ test "native comparison selection respects target eligibility and shared constan
 ///|
 test "branch comparison sharing preserves constant-left fallback" {
   for enabled in [false, true] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder(
-      "branch_constant_left",
-    )
+    let builder = @milkir.FunctionBuilder("branch_constant_left")
     let input = builder.add_param(I64)
     builder.add_result(I64)
     let constant = builder.iconst_i64(4097L)
@@ -646,7 +640,7 @@ test "branch comparison sharing preserves constant-left fallback" {
 
 ///|
 test "terminator arguments do not absorb comparisons or shared constants" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("sibling_comparisons")
+  let builder = @milkir.FunctionBuilder("sibling_comparisons")
   let input = builder.add_param(I32)
   let choose = builder.add_param(I32)
   builder.add_result(I32)
@@ -866,7 +860,7 @@ test "memory selection retains a constant used as both base and offset" {
 
 ///|
 test "trap lowering preserves the typed reason independently of its message" {
-  let builder = @milkir.FunctionBuilder::FunctionBuilder("typed_trap")
+  let builder = @milkir.FunctionBuilder("typed_trap")
   builder.trap(NullReference, message="unreachable reference path")
   let trace = trace_lowering(builder.finalize())
   assert_true(trace.terminators is [Trap(NullReference)])
@@ -875,7 +869,7 @@ test "trap lowering preserves the typed reason independently of its message" {
 ///|
 test "compare select accepts wider arms and retains a shared condition" {
   for share in [false, true] {
-    let builder = @milkir.FunctionBuilder::FunctionBuilder("compare_select")
+    let builder = @milkir.FunctionBuilder("compare_select")
     let left = builder.add_param(I32)
     let right = builder.add_param(I32)
     let yes = builder.add_param(I64)
@@ -951,7 +945,7 @@ test "an indexed load and a return can share the same widened value" {
 ///|
 test "XOR consumes only its selected single-use constant rotation" {
   for ty in [@milkir.Type::I32, I64] {
-    let b = @milkir.FunctionBuilder::FunctionBuilder("xor_rotate")
+    let b = @milkir.FunctionBuilder("xor_rotate")
     let x = b.add_param(ty)
     let y = b.add_param(ty)
     let amount = if ty is I32 { b.iconst_i32(33) } else { b.iconst_i64(65L) }

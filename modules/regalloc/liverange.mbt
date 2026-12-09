@@ -350,7 +350,7 @@ fn find_or_create_live_range(
   match ranges.get_by_vreg(vreg) {
     Some(range) => range
     None => {
-      let range = LiveRange::LiveRange(ranges.ranges.length(), vreg)
+      let range = LiveRange(ranges.ranges.length(), vreg)
       ranges.add_range(range)
       range
     }

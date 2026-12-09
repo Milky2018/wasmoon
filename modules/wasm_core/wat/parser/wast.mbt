@@ -1,7 +1,7 @@
 ///|
 /// Parse a WAST script (sequence of commands)
 pub fn parse_wast(input : String) -> WastScript raise WatError {
-  let parser = Parser::Parser(input)
+  let parser = Parser(input)
   let commands : Array[(WastCommand, Int32)] = []
 
   // Check for inline module (module fields without explicit (module ...) wrapper)
