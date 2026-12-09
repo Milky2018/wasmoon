@@ -1,7 +1,7 @@
 ///|
 /// Generate HTML report for explore command with multiple functions
 fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
-  let sb = StringBuilder::StringBuilder()
+  let sb = StringBuilder()
   // HTML header with 3-column layout
   sb <+
     #|<!DOCTYPE html>
@@ -232,7 +232,7 @@ fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
 
 ///|
 fn html_escape(s : String) -> String {
-  let result = StringBuilder::StringBuilder()
+  let result = StringBuilder()
   for c in s {
     match c {
       '<' => result <+ "&lt;"
