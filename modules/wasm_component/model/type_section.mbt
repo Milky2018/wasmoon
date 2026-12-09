@@ -183,15 +183,14 @@ fn parse_functype(
 }
 
 ///|
-fn parse_alias_kind(reader : Reader) -> Int32 raise ComponentParseError {
-  // Alias kinds use the same encoding as Sort in the import/export sections:
-  // 0x00 <core_sort> for core items, or a single-byte tag for component items.
-  let tag = reader.read_u8()
-  if tag == SORT_CORE {
-    let core_sort = reader.read_u8()
-    DECL_ALIAS_CORE_OFFSET + core_sort
-  } else {
-    tag
+fn Sort::alias_kind(self : Sort) -> Int32 {
+  match self {
+    Core(kind) => DECL_ALIAS_CORE_OFFSET + kind
+    Func => 1
+    Value => 2
+    Type => 3
+    Component => 4
+    Instance => 5
   }
 }
 
@@ -336,7 +335,7 @@ fn skip_core_moduletype(reader : Reader) -> Unit raise ComponentParseError {
       0x01 => skip_core_rec_or_subtype(reader)
       0x02 => {
         // alias decl: sort + target + indices
-        reader.read_u8() |> ignore
+        guard reader.read_u8() == 0x10 else { raise InvalidTypeSection }
         let target = reader.read_u8()
         if target == 0x01 {
           reader.read_leb_u32() |> ignore
@@ -390,12 +389,12 @@ fn parse_type_declaration(
     }
     1 => Type(parse_typedef(reader))
     2 => {
-      let kind = parse_alias_kind(reader)
-      match reader.read_u8() {
-        0 =>
-          AliasInstanceExport(kind, reader.read_leb_u32(), reader.read_name())
-        2 => AliasOuter(kind, reader.read_leb_u32(), reader.read_leb_u32())
-        _ => raise InvalidTypeSection
+      let decl = parse_alias(reader)
+      let kind = decl.sort.alias_kind()
+      match decl.target {
+        Export(idx, name) => AliasInstanceExport(kind, idx, name)
+        Outer(depth, idx) => AliasOuter(kind, depth, idx)
+        CoreExport(_, _) => raise InvalidTypeSection
       }
     }
     3 if allow_import => {
@@ -414,7 +413,7 @@ fn parse_type_declaration(
       )
       Export(name, attrs, parse_externdesc(reader))
     }
-    tag => raise UnsupportedTypeOpcode(tag)
+    _ => raise InvalidTypeSection
   }
 }
 
@@ -495,7 +494,7 @@ fn parse_typedef(reader : Reader) -> TypeDef raise ComponentParseError {
   } else {
     match PrimValType::from_opcode(op) {
       Some(p) => DefValType(p)
-      None => raise UnsupportedTypeOpcode(op)
+      None => raise InvalidTypeSection
     }
   }
 }

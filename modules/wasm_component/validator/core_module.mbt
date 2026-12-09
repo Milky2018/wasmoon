@@ -695,7 +695,7 @@ fn CoreTypeReader::read_s33(
     let byte = self.read_u8()
     let payload = byte & 0x7f
     if shift == 28 && ((byte & 0x80) != 0 || (payload > 0x0f && payload < 0x70)) {
-      raise SectionParseError(3, "heap type LEB128 out of range")
+      raise MalformedSection(3, "heap type LEB128 out of range")
     }
     value = value | (payload.to_int64() << shift)
     shift += 7
@@ -724,7 +724,7 @@ fn CoreTypeReader::read_core_valtype_with_op(
   ) -> @types.ValueType raise ComponentValidationError {
     match @types.ValueType::from_abstract_heap_type(heap, nullable) {
       Some(value) => value
-      None => raise UnsupportedSection(3, "unsupported core heap type: \{heap}")
+      None => raise MalformedSection(3, "invalid core heap type: \{heap}")
     }
   }
   match op {
@@ -801,7 +801,7 @@ fn CoreTypeReader::read_core_fieldtype(
   }
   let mut_byte = self.read_u8()
   if mut_byte != 0x00 && mut_byte != 0x01 {
-    raise SectionParseError(3, "invalid field mutability: \{mut_byte}")
+    raise MalformedSection(3, "invalid field mutability: \{mut_byte}")
   }
   { storage_type, mutable: mut_byte != 0, }
 }
@@ -842,6 +842,7 @@ fn CoreTypeReader::read_core_composite_type(
   module_mask : Array[Bool],
   type_bound : Int32,
   check_bounds : Bool,
+  after_sub_prefix~ : Bool = false,
 ) -> @types.CompositeType raise ComponentValidationError {
   match op {
     0x60 =>
@@ -882,7 +883,17 @@ fn CoreTypeReader::read_core_composite_type(
       }
       Cont(target)
     }
-    _ => raise UnsupportedSection(3, "unsupported core composite opcode: \{op}")
+    0x65 | 0x4c | 0x4d =>
+      raise UnsupportedSection(3, "unsupported core composite opcode: \{op}")
+    _ =>
+      if after_sub_prefix {
+        raise MalformedSection(
+          3,
+          "invalid leading byte for core composite type: \{op}",
+        )
+      } else {
+        raise UnsupportedSection(3, "unsupported core composite opcode: \{op}")
+      }
   }
 }
 
@@ -925,7 +936,12 @@ fn CoreTypeReader::read_core_subtype_after_op(
       }
       let comp_op = self.read_u8()
       let composite = self.read_core_composite_type(
-        comp_op, subtypes, module_mask, type_bound, check_bounds,
+        comp_op,
+        subtypes,
+        module_mask,
+        type_bound,
+        check_bounds,
+        after_sub_prefix=true,
       )
       { final_, supertypes: ReadOnlyArray::from_array(supertypes), composite, }
     }
@@ -1128,7 +1144,7 @@ fn CoreTypeReader::read_extern_type_sig(
         None => None
       }
     }
-    _ => raise SectionParseError(3, "unknown core extern kind: \{kind}")
+    _ => raise MalformedSection(3, "unknown core extern kind: \{kind}")
   }
 }
 
@@ -1373,72 +1389,64 @@ fn CoreTypeReader::read_module_type(
       }
       0x02 => {
         let sort = r.read_u8()
+        if sort != 0x10 {
+          raise MalformedSection(3, "invalid module outer alias kind")
+        }
         let target_tag = r.read_u8()
-        match target_tag {
-          0x01 => {
-            let depth = r.read_leb_u32()
-            let idx = r.read_leb_u32()
-            if check_outer_bounds && (depth < 0 || depth > max_outer_depth) {
-              raise SectionParseError(3, "outer alias depth out of bounds")
-            }
-            if sort == 0x10 || sort == 0x05 {
-              let vis_idx = visible_to_pool.length()
-              if depth == 0 {
-                if check_outer_bounds &&
-                  (idx < 0 || idx >= visible_to_pool.length()) {
-                  raise SectionParseError(3, "type index out of bounds")
-                }
-                let p_idx = canonical_idx_map.get(idx).unwrap_or(0)
-                visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
-                visible_to_pool.push(p_idx)
-                canonical_idx_map.set(vis_idx, p_idx)
-              } else {
-                let resolved = resolve_aliased_core_subtype(
-                  depth,
-                  idx,
-                  visible_to_pool.length(),
-                  pool_subtypes,
-                  pool_rec_groups,
-                  canonical_idx_map,
-                  current_core_types,
-                  outer_core_types,
-                  check_outer_bounds~,
-                )
-                let p_idx = match resolved {
-                  Some((src_idx, src_subtypes, src_rec_groups)) =>
-                    intern_foreign_core_subtype(
-                      src_idx,
-                      src_subtypes,
-                      src_rec_groups,
-                      pool_subtypes,
-                      pool_dense_subtypes,
-                      pool_rec_groups,
-                      next_rec_id,
-                      foreign_memo_for(src_subtypes),
-                    )
-                  None => {
-                    let ph = pool_subtypes.length()
-                    let gid = next_rec_id.val
-                    next_rec_id.val += 1
-                    pool_subtypes.push(None)
-                    pool_dense_subtypes.push(dummy)
-                    pool_rec_groups.push(gid)
-                    ph
-                  }
-                }
-                visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
-                visible_to_pool.push(p_idx)
-                canonical_idx_map.set(vis_idx, p_idx)
-              }
-            } else {
-              raise SectionParseError(3, "invalid module type alias sort")
+        if target_tag != 0x01 {
+          raise MalformedSection(3, "invalid module outer alias target")
+        }
+        let depth = r.read_leb_u32()
+        let idx = r.read_leb_u32()
+        if check_outer_bounds && (depth < 0 || depth > max_outer_depth) {
+          raise SectionParseError(3, "outer alias depth out of bounds")
+        }
+        let vis_idx = visible_to_pool.length()
+        if depth == 0 {
+          if check_outer_bounds && (idx < 0 || idx >= visible_to_pool.length()) {
+            raise SectionParseError(3, "type index out of bounds")
+          }
+          let p_idx = canonical_idx_map.get(idx).unwrap_or(0)
+          visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
+          visible_to_pool.push(p_idx)
+          canonical_idx_map.set(vis_idx, p_idx)
+        } else {
+          let resolved = resolve_aliased_core_subtype(
+            depth,
+            idx,
+            visible_to_pool.length(),
+            pool_subtypes,
+            pool_rec_groups,
+            canonical_idx_map,
+            current_core_types,
+            outer_core_types,
+            check_outer_bounds~,
+          )
+          let p_idx = match resolved {
+            Some((src_idx, src_subtypes, src_rec_groups)) =>
+              intern_foreign_core_subtype(
+                src_idx,
+                src_subtypes,
+                src_rec_groups,
+                pool_subtypes,
+                pool_dense_subtypes,
+                pool_rec_groups,
+                next_rec_id,
+                foreign_memo_for(src_subtypes),
+              )
+            None => {
+              let ph = pool_subtypes.length()
+              let gid = next_rec_id.val
+              next_rec_id.val += 1
+              pool_subtypes.push(None)
+              pool_dense_subtypes.push(dummy)
+              pool_rec_groups.push(gid)
+              ph
             }
           }
-          _ =>
-            raise SectionParseError(
-              3,
-              "unknown module alias target: \{target_tag}",
-            )
+          visible_subtypes.push(pool_subtypes.get(p_idx).bind(v => v))
+          visible_to_pool.push(p_idx)
+          canonical_idx_map.set(vis_idx, p_idx)
         }
       }
       0x03 => {
@@ -1453,7 +1461,7 @@ fn CoreTypeReader::read_module_type(
           export_types.set(name, signature)
         }
       }
-      _ => raise SectionParseError(3, "unknown module type decl tag: \{tag}")
+      _ => raise MalformedSection(3, "unknown module type decl tag: \{tag}")
     }
   }
   { imports, export_kinds, export_types, detail_error, }
@@ -1657,11 +1665,11 @@ fn CoreTypeReader::read_component_core_type_group(
   }
   let sub_op = if op == 0x00 {
     if !allow_prefixed {
-      raise UnsupportedSection(3, "unsupported core type opcode: 0")
+      raise MalformedSection(3, "unexpected prefixed core type opcode: 0")
     }
     let next_op = r.read_u8()
     if next_op != 0x50 && next_op != 0x4f {
-      raise SectionParseError(3, "invalid prefixed core subtype")
+      raise MalformedSection(3, "invalid prefixed core subtype")
     }
     next_op
   } else {
@@ -1748,7 +1756,7 @@ fn parse_core_type_section(
     }
   }
   if !r.is_eof() {
-    raise SectionParseError(3, "trailing bytes in core type section")
+    raise MalformedSection(3, "trailing bytes in core type section")
   }
   // Preserve structural-before-detail error ordering across the section.
   for i in saved_core_len..<target_core_types.length() {
@@ -1779,7 +1787,7 @@ fn parse_single_component_core_type(
     check_outer_bounds~,
   )
   if !r.is_eof() {
-    raise SectionParseError(3, "trailing bytes in core type payload")
+    raise MalformedSection(3, "trailing bytes in core type payload")
   }
   if raise_detail_error {
     for entry in group {

@@ -21,6 +21,5 @@ fi
 echo "[pre-commit] moon check --target native --warn-list +73 --deny-warn"
 moon check --target native --warn-list +73 --deny-warn
 
-echo "[pre-commit] module boundaries and component snapshot"
+echo "[pre-commit] module boundaries"
 moonx scripts/audit_module_boundaries.mbtx
-moonx scripts/check_component_snapshot.mbtx

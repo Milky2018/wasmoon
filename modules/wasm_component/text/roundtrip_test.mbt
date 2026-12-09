@@ -153,6 +153,10 @@ test "component text error diagnostics distinguish parse errors and unsupported 
     ("(component \"unterminated)", "unterminated string literal"),
     ("(component) (component)", "trailing tokens"),
     ("(module)", "expected (component ...)"),
+    (
+      "(component (import \"a\" (implements \"x\") (implements \"y\") (instance)))",
+      "duplicate `implements`",
+    ),
   ]
   for item in parse_cases {
     let (src, needle) = item
@@ -170,10 +174,6 @@ test "component text error diagnostics distinguish parse errors and unsupported 
   let unsupported_cases = [
     ("(component (unknown-decl))", "unsupported component field"),
     ("(component (type (func (result u32) (result u32))))", "multiple result"),
-    (
-      "(component (import \"a\" (implements \"x\") (implements \"y\") (instance)))",
-      "duplicate `implements`",
-    ),
     (
       "(component (import \"f\" (func $f (result u32))) (start $f (result bogus)))",
       "start result must be `(result (value [$id]))`",

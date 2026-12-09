@@ -13,7 +13,7 @@ pub fn format_package(pkg : Package) -> String {
   let mut prev_world = false
   for i, it in pkg.items {
     let cur_world = it is World(_)
-    // wasm-tools does not insert an extra blank line between consecutive worlds.
+    // Keep consecutive worlds together.
     if i > 0 && !(prev_world && cur_world) {
       sb.write_char('\n')
     }

@@ -52,7 +52,7 @@ fn lower_direct_operation(
   stack_map : @native.StackMapMetadata?,
   stack_object : (@native.StackObject) -> X64StackObject,
   scratch : DirectLoweringScratch,
-) -> Array[@vcode.Value] raise X64LowerError {
+) -> ArrayView[@vcode.Value] raise X64LowerError {
   let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
@@ -1026,17 +1026,20 @@ fn DirectLoweringSession::emit(
   source : @native.SourceLocation?,
   root_ids : Array[Int32],
   stack_map : @native.StackMapMetadata?,
+  result_ids : Array[Int32],
 ) -> Array[Int32] {
   let block = self.state.block(block_id)
   if operation is Convert(Bitcast(from, to)) &&
     self.state.alias_word_bitcast(operand_ids, result_types, from, to)
     is Some(id) {
-    return [id]
+    result_ids.clear()
+    result_ids.push(id)
+    return result_ids
   }
   let (operands, operand_types, roots) = self.state.instruction_operands(
     operand_ids, root_ids,
   )
-  let results = if self.state.first_error() is Some(_) {
+  let results : ArrayView[@vcode.Value] = if self.state.first_error() is Some(_) {
     result_types.map(ty => append_placeholder(self.state.builder, block, ty))
   } else {
     lower_direct_operation(
@@ -1064,7 +1067,7 @@ fn DirectLoweringSession::emit(
       }
     }
   }
-  self.state.record_results(results, result_types)
+  self.state.record_result_view(results, result_types, result_ids)
 }
 
 ///|
@@ -1324,6 +1327,7 @@ fn DirectLoweringSession::terminate(
 pub fn DirectLoweringSession::sink(
   self : DirectLoweringSession,
 ) -> @lowering.TargetSink {
+  let result_ids = []
   TargetSink(
     fn() { Array::makei(self.state.signature.params.length(), index => index) },
     fn() { 0 },
@@ -1331,12 +1335,16 @@ pub fn DirectLoweringSession::sink(
     fn(size, alignment) { self.state.create_stack_object(size, alignment) },
     fn(block) { self.state.switch_to_block(block) },
     fn(block, operation, operands, results, source, roots, stack_map) {
-      self.emit(block, operation, operands, results, source, roots, stack_map)
+      self.emit(
+        block, operation, operands, results, source, roots, stack_map, result_ids,
+      )
     },
     fn(block, terminator, metadata) {
       self.terminate(block, terminator, metadata)
     },
     fn() { self.state.finish_construction(error => BuildFailure(cause=error)) },
+    borrows_emit_ids=true,
+    borrows_result_types=true,
     folds_unsigned_index_into_memory=false,
     supports_int_binary_immediate=fn(_, _, _) { false },
   )

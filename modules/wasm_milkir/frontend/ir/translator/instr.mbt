@@ -36,6 +36,9 @@ fn Translator::translate_instruction_impl(
       Loop(block_type, body) => self.translate_loop(block_type, body)
       If(block_type, then_body, else_body) =>
         self.translate_if(block_type, then_body, else_body)
+      // A dead try_table skips its entire instruction subtree.
+      TryTable(_, _, _) =>
+        self.region_cursor = self.local_regions[self.region_cursor].subtree_end
       // All other instructions are dead code, skip them
       _ => return
     }

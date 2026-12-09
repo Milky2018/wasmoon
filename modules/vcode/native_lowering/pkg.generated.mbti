@@ -99,6 +99,8 @@ pub fn DirectBuilder::branch_int_compare_immediate(Self, IntComparison, Value, U
 pub fn DirectBuilder::create_block(Self, Array[@native_types.ValueType]) -> Block
 pub fn DirectBuilder::create_stack_object(Self, Int32, Int32) -> @native_types.StackObject
 pub fn DirectBuilder::define_function_root(Self, Value) -> Unit
+pub fn DirectBuilder::emit_effect(Self, Operation, ArrayView[Value], @native_types.SourceLocation?) -> Unit
+pub fn DirectBuilder::emit_value(Self, Operation, ArrayView[Value], @native_types.ValueType, @native_types.SourceLocation?) -> Value
 pub fn DirectBuilder::emit_with_metadata(Self, Operation, Array[Value], Array[@native_types.ValueType], InstructionMetadata) -> Array[Value]
 pub fn DirectBuilder::entry_block(Self) -> Block
 pub fn DirectBuilder::finish(Self) -> Unit raise DirectLoweringError
@@ -396,7 +398,7 @@ pub fn SwitchCase::not_equal(Self, Self) -> Bool
 pub fn SwitchCase::to_repr(Self) -> @debug.Repr
 
 type TargetSink
-pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
+pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
 pub fn TargetSink::folds_unsigned_index_into_memory(Self) -> Bool
 pub fn TargetSink::supports_int_binary_immediate(Self, IntBinaryOp, @native_types.ValueType, UInt64) -> Bool
 pub fn TargetSink::supports_int_compare_immediate(Self, @native_types.ValueType, UInt64) -> Bool

@@ -5,6 +5,8 @@
 /// Translator state for converting a single WASM function to IR
 priv struct Translator {
   builder : FunctionBuilder
+  local_regions : Array[LocalRegion]
+  mut region_cursor : Int32
   mut source_cursor : Int32
   mut instruction_sources : Array[@types.InstructionSource]
   // Value stack - simulates WASM's operand stack
@@ -263,6 +265,7 @@ fn Translator::Translator(
   name : String,
   func_type : @types.FuncType,
   locals : ArrayView[@types.ValueType],
+  body : ArrayView[@types.Instruction],
   func_types : Array[@types.FuncType],
   func_type_indices : Array[Int32],
   num_imports : Int32,
@@ -331,6 +334,8 @@ fn Translator::Translator(
   {
     builder,
     source_cursor: 0,
+    local_regions: plan_local_regions(body, local_values.length()),
+    region_cursor: 1,
     instruction_sources: [],
     value_stack: [],
     locals: local_values,
@@ -395,6 +400,7 @@ pub fn translate_function_body(
     name,
     func_type,
     locals,
+    body,
     ctx.func_types,
     ctx.func_type_indices,
     ctx.num_imports,
@@ -1220,11 +1226,7 @@ fn Translator::translate_simd_store_lane(
 ///|
 /// Translate a block construct
 ///
-/// For proper SSA form, the locals the body writes -- nested regions included
-/// -- are threaded through the continuation block as parameters, so a value
-/// modified inside the block reaches the code after it as a phi. Locals the
-/// body never writes hold the same value on every edge into the continuation
-/// and get no parameter; `region_local_params` states the invariant.
+/// Carry a written local through the continuation when its value is live there.
 fn Translator::translate_block(
   self : Translator,
   block_type : @types.BlockType,
@@ -1252,8 +1254,8 @@ fn Translator::translate_block(
     self.builder.add_block_param(continuation, ty) |> ignore
   }
 
-  // Add block parameters for the locals the body can redefine
-  let local_params = self.region_local_params([body])
+  // Add the live local parameters after the explicit Wasm results.
+  let local_params = self.region_local_params()
   let local_param_start = result_types.length()
   self.add_local_block_params(continuation, local_params)
 
@@ -1331,10 +1333,7 @@ fn Translator::translate_block(
 ///|
 /// Translate a loop construct
 ///
-/// For proper SSA form, the locals the body writes are threaded through the
-/// loop header as parameters, which is what makes them loop-carried. A local
-/// the body never writes has the same value on the entry edge and every back
-/// edge, so it needs no parameter; see `region_local_params`.
+/// Loop parameters carry values live at the header across back edges.
 fn Translator::translate_loop(
   self : Translator,
   block_type : @types.BlockType,
@@ -1352,9 +1351,8 @@ fn Translator::translate_loop(
     self.builder.add_block_param(loop_header, ty) |> ignore
   }
 
-  // Add loop header parameters for the locals the body can redefine, which are
-  // exactly the ones a back edge can disagree with the entry edge about
-  let local_params = self.region_local_params([body])
+  // Add the live loop-carried locals after the explicit Wasm parameters.
+  let local_params = self.region_local_params()
   let local_param_start = param_types.length()
   self.add_local_block_params(loop_header, local_params)
 

@@ -1,0 +1,664 @@
+///|
+fn live_home_value_at(
+  register_home_segments : Array[Array[Int32]],
+  segments : Array[AllocationSegment],
+  register_index : Int32,
+  point : ProgramPoint,
+) -> VirtualReg? {
+  let home_segments = register_home_segments[register_index]
+  let mut lo = 0
+  let mut hi = home_segments.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if segments[home_segments[mid]].range.end.compare_natural(point) < 0 {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  if lo < home_segments.length() &&
+    segments[home_segments[lo]].range.contains_natural(point) {
+    return Some(segments[home_segments[lo]].value)
+  }
+  None
+}
+
+///|
+fn live_register_value_at(
+  register_home_segments : Array[Array[Int32]],
+  resident_by_register : Array[Int32],
+  segments : Array[AllocationSegment],
+  register_index : Int32,
+  point : ProgramPoint,
+) -> VirtualReg? {
+  let resident = resident_by_register[register_index]
+  if resident >= 0 && segments[resident].range.contains_natural(point) {
+    return Some(segments[resident].value)
+  }
+  live_home_value_at(register_home_segments, segments, register_index, point)
+}
+
+///|
+fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
+  plan : AllocationWork[S],
+  function : F,
+  environment : MachineEnv,
+  register_home_segments : Array[Array[Int32]],
+  resident_by_register : Array[Int32],
+  segments : Array[AllocationSegment],
+  borrow_slots : Array[Int32?],
+  instruction : Int32,
+  point : ProgramPoint,
+  class : RegClass,
+  used : Array[PhysicalReg],
+) -> PhysicalReg? {
+  let clobbers = function.instruction_clobbers(instruction)
+  let mut occupied_candidate : (PhysicalReg, VirtualReg)? = None
+  for register_index, reg in environment.allocatable_regs {
+    if reg.class != class || used.contains(reg) || clobbers.contains(reg) {
+      continue
+    }
+    match
+      live_register_value_at(
+        register_home_segments, resident_by_register, segments, register_index, point,
+      ) {
+      None => return Some(reg)
+      Some(value) =>
+        if occupied_candidate is None {
+          occupied_candidate = Some((reg, value))
+        }
+    }
+  }
+  guard occupied_candidate is Some((reg, occupant)) else { return None }
+  let slot = match borrow_slots[occupant.id] {
+    Some(slot) => slot
+    None => {
+      let slot = plan.sink.create_spill_slot(
+        occupant.id,
+        function.value_spill_size(occupant.id),
+        function.value_spill_alignment(occupant.id),
+      )
+      borrow_slots[occupant.id] = Some(slot)
+      slot
+    }
+  }
+  plan.edits.push({
+    value: occupant,
+    from: reg_location(reg),
+    to: spill_location(slot),
+    position: Before(instruction),
+  })
+  plan.edits.push({
+    value: occupant,
+    from: spill_location(slot),
+    to: reg_location(reg),
+    position: After(instruction),
+  })
+  Some(reg)
+}
+
+///|
+/// An all-home register assignment cannot require an operand transfer.
+/// Check the complete function before changing the sink so a complex
+/// instruction can still use the general assignment path.
+fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
+  plan : AllocationWork[S],
+  function : F,
+  segments : Array[AllocationSegment],
+) -> Bool {
+  for segment in segments {
+    guard segment.location is Some(SegmentReg(reg)) &&
+      plan.sink.value_location(segment.value.id) is Some(home) &&
+      home == reg_location(reg) else {
+      return false
+    }
+  }
+  let block_count = function.block_count()
+  for block in 0..<block_count {
+    for index in 0..<function.block_instruction_count(block) {
+      let instruction = function.block_instruction_at(block, index)
+      let mut early_def = false
+      let mut late_use = false
+      for operand in function.instruction_operands(instruction) {
+        guard operand.tie_id < 0 &&
+          plan.sink.value_location(operand.vreg.id) is Some(home) &&
+          home.is_register() else {
+          return false
+        }
+        let reg = home.register_unchecked()
+        if operand.constraint is FixedReg(required) && required != reg {
+          return false
+        }
+        if operand.timing is Early && !(operand.role is Use) {
+          early_def = true
+        }
+        if operand.timing is Late && !(operand.role is Def) {
+          late_use = true
+        }
+      }
+      if early_def && late_use {
+        return false
+      }
+    }
+  }
+  for block in 0..<block_count {
+    for index in 0..<function.block_instruction_count(block) {
+      let instruction = function.block_instruction_at(block, index)
+      for operand_index, operand in function.instruction_operands(instruction) {
+        plan.sink.assign_operand(
+          instruction,
+          operand_index,
+          plan.sink.value_location(operand.vreg.id).unwrap(),
+        )
+      }
+    }
+  }
+  true
+}
+
+///|
+/// Prepare transfer-free operands without changing the sink. The caller still
+/// applies the shared residency and clobber updates after assigning them.
+fn[S : AllocationSink] prepare_instruction_home_operands(
+  sink : S,
+  block : Int32,
+  instruction_index : Int32,
+  operands : ArrayView[Operand],
+  segments : Array[AllocationSegment],
+  segments_by_value : Array[Array[Int32]],
+  assigned : Array[Location?],
+  resident_operand_segments : Array[Int32?],
+) -> Bool {
+  assigned.clear()
+  resident_operand_segments.clear()
+  let mut early_def = false
+  let mut late_use = false
+  for operand in operands {
+    if operand.tie_id >= 0 {
+      return false
+    }
+    if operand.timing is Early && !(operand.role is Use) {
+      early_def = true
+    }
+    if operand.timing is Late && !(operand.role is Def) {
+      late_use = true
+    }
+  }
+  if early_def && late_use {
+    return false
+  }
+  for operand in operands {
+    guard sink.value_location(operand.vreg.id) is Some(home) &&
+      home.is_register() else {
+      return false
+    }
+    let reg = home.register_unchecked()
+    if operand.constraint is FixedReg(required) && required != reg {
+      return false
+    }
+    let segment = segment_at(
+      segments,
+      segments_by_value,
+      operand.vreg,
+      operand_program_point(block, instruction_index, operand.timing),
+    )
+    if segment is Some(id) {
+      guard segments[id].location is Some(SegmentReg(allocated)) &&
+        allocated == reg else {
+        return false
+      }
+    }
+    assigned.push(Some(home))
+    resident_operand_segments.push(segment)
+  }
+  true
+}
+
+///|
+fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
+  plan : AllocationWork[S],
+  function : F,
+  environment : MachineEnv,
+  segments : Array[AllocationSegment],
+  segments_by_value : Array[Array[Int32]],
+  session~ : AllocationSession = AllocationSession(),
+) -> Unit raise VerifyError {
+  if try_assign_home_operands(plan, function, segments) {
+    return
+  }
+  let borrow_slots : Array[Int32?] = Array::make(function.value_count(), None)
+  let register_indexes = PhysicalRegisterIndex::for_session(
+    session,
+    environment.allocatable_regs,
+  )
+  let register_home_segments : Array[Array[Int32]] = [
+    for _ in environment.allocatable_regs => []
+  ]
+  let block_entry_segments : Array[Array[Int32]] = []
+  for _ in 0..<function.block_count() {
+    block_entry_segments.push([])
+  }
+  for segment in segments {
+    if segment.location is Some(_) &&
+      plan.sink.value_location(segment.value.id) is Some(home) &&
+      home.is_register() &&
+      register_indexes.find(
+        environment.allocatable_regs,
+        home.register_unchecked(),
+      )
+      is Some(index) {
+      register_home_segments[index].push(segment.id)
+    }
+    if segment.range.start.inst == -1 &&
+      segment.range.start.block >= 0 &&
+      segment.range.start.block < function.block_count() &&
+      segment.location is Some(SegmentReg(reg)) &&
+      plan.sink.value_location(segment.value.id) == Some(reg_location(reg)) {
+      block_entry_segments[segment.range.start.block].push(segment.id)
+    }
+  }
+  for home_segments in register_home_segments {
+    home_segments.sort_by(fn(left, right) {
+      let left_range = segments[left].range
+      let right_range = segments[right].range
+      let end_order = left_range.end.compare_natural(right_range.end)
+      if end_order != 0 {
+        end_order
+      } else {
+        left_range.start.compare_natural(right_range.start)
+      }
+    })
+  }
+  let assigned : Array[Location?] = []
+  let natural_locations : Array[Location] = []
+  let reserved_registers : Array[SegmentLocation] = []
+  let operand_segments : Array[Int32?] = []
+  let used_temps : Array[PhysicalReg] = []
+  let borrowed_temps : Array[PhysicalReg] = []
+  let tie_slot_by_id : Map[Int32, Int32] = Map([])
+  let operand_tie_slots : Array[Int32?] = []
+  let tied_constraints : Array[OperandConstraint?] = []
+  let tied_locations : Array[Location?] = []
+  let resident_operand_segments : Array[Int32?] = []
+  let has_predecessor = Array::make(function.block_count(), false)
+  let successors = Array::makei(function.block_count(), block => {
+    Array::makei(function.block_successor_count(block), index => {
+      let target = function.block_successor_at(block, index)
+      has_predecessor[target] = true
+      target
+    })
+  })
+  let resident_by_register = Array::make(
+    environment.allocatable_regs.length(),
+    -1,
+  )
+  for block in 0..<function.block_count() {
+    resident_by_register.fill(-1)
+    if has_predecessor[block] {
+      for segment_id in block_entry_segments[block] {
+        guard segments[segment_id].location is Some(SegmentReg(reg)) else {
+          continue
+        }
+        if register_indexes.find(environment.allocatable_regs, reg)
+          is Some(index) {
+          resident_by_register[index] = segment_id
+        }
+      }
+    }
+    for instruction_index in 0..<function.block_instruction_count(block) {
+      let instruction = function.block_instruction_at(block, instruction_index)
+      let operands = function.instruction_operands(instruction)
+      let register_homes_only = prepare_instruction_home_operands(
+        plan.sink,
+        block,
+        instruction_index,
+        operands,
+        segments,
+        segments_by_value,
+        assigned,
+        resident_operand_segments,
+      )
+      if register_homes_only {
+        borrowed_temps.clear()
+        for operand in 0..<operands.length() {
+          plan.sink.assign_operand(
+            instruction,
+            operand,
+            assigned[operand].unwrap(),
+          )
+        }
+      } else {
+        assigned.clear()
+        natural_locations.clear()
+        reserved_registers.clear()
+        operand_segments.clear()
+        used_temps.clear()
+        borrowed_temps.clear()
+        tie_slot_by_id.clear()
+        operand_tie_slots.clear()
+        tied_constraints.clear()
+        tied_locations.clear()
+        resident_operand_segments.clear()
+        let mut phase_mask = 0
+        for operand in operands {
+          if operand.timing is Early &&
+            (operand.role is Def || operand.role is UseDef) {
+            phase_mask = phase_mask | 1
+          }
+          if operand.timing is Late &&
+            (operand.role is Use || operand.role is UseDef) {
+            phase_mask = phase_mask | 2
+          }
+          assigned.push(None)
+          let tie_slot = if operand.tie_id < 0 {
+            None
+          } else {
+            match tie_slot_by_id.get(operand.tie_id) {
+              Some(slot) => Some(slot)
+              None => {
+                let slot = tied_constraints.length()
+                tie_slot_by_id[operand.tie_id] = slot
+                tied_constraints.push(None)
+                tied_locations.push(None)
+                Some(slot)
+              }
+            }
+          }
+          operand_tie_slots.push(tie_slot)
+          if tie_slot is Some(slot) {
+            let constraint = match tied_constraints[slot] {
+              None => operand.constraint
+              Some(FixedReg(required)) =>
+                match operand.constraint {
+                  FixedReg(other) if other != required =>
+                    raise InvalidPlan(
+                      message="tied operands require different fixed registers",
+                    )
+                  _ => FixedReg(required)
+                }
+              Some(AnyReg) =>
+                match operand.constraint {
+                  FixedReg(required) => FixedReg(required)
+                  _ => AnyReg
+                }
+              Some(AnyLocation) => operand.constraint
+              Some(PreservedHome) => PreservedHome
+            }
+            tied_constraints[slot] = Some(constraint)
+          }
+        }
+        for operand_index, operand in operands {
+          let home = plan.sink.value_location(operand.vreg.id).unwrap()
+          let segment = segment_at(
+            segments,
+            segments_by_value,
+            operand.vreg,
+            operand_program_point(block, instruction_index, operand.timing),
+          )
+          operand_segments.push(segment)
+          let natural = match segment {
+            Some(segment) =>
+              match segments[segment].location {
+                Some(SegmentReg(reg)) => reg_location(reg)
+                Some(SegmentSpill) | None => home
+              }
+            None => home
+          }
+          natural_locations.push(natural)
+          let any_location = if operand.role is Def { home } else { natural }
+          let tie_slot = operand_tie_slots[operand_index]
+          let constraint = match tie_slot {
+            Some(slot) => tied_constraints[slot].unwrap_or(operand.constraint)
+            None => operand.constraint
+          }
+          let reserved_location = match constraint {
+            FixedReg(reg) => reg_location(reg)
+            AnyLocation => any_location
+            AnyReg => natural
+            PreservedHome => home
+          }
+          let reserved = if reserved_location.is_register() {
+            SegmentReg(reserved_location.register_unchecked())
+          } else {
+            SegmentSpill
+          }
+          reserved_registers.push(reserved)
+          if tie_slot is Some(slot) &&
+            constraint is AnyReg &&
+            reserved is SegmentReg(reg) &&
+            tied_locations[slot] is None {
+            tied_locations[slot] = Some(reg_location(reg))
+          }
+          if reserved is SegmentReg(reg) && !used_temps.contains(reg) {
+            used_temps.push(reg)
+          }
+        }
+        for operand_index, operand in operands {
+          let home = plan.sink.value_location(operand.vreg.id).unwrap()
+          let tie_slot = operand_tie_slots[operand_index]
+          let tied_location : Location? = match tie_slot {
+            Some(slot) => tied_locations[slot]
+            None => None
+          }
+          // Split segments can put a late read and an early definition in the
+          // same natural register. Reloads execute before the whole instruction,
+          // so their local assignments must remain distinct across both phases.
+          // Keep fixed/tied readers in place and move the unconstrained operand.
+          let mut phase_conflict = false
+          if phase_mask == 3 &&
+            tie_slot is None &&
+            (operand.constraint is AnyReg || operand.constraint is AnyLocation) &&
+            reserved_registers[operand_index] is SegmentReg(reg) {
+            for other_index, other in operands {
+              if other.vreg == operand.vreg ||
+                reserved_registers[other_index] != SegmentReg(reg) {
+                continue
+              }
+              let early_definition = other.timing is Early &&
+                (other.role is Def || other.role is UseDef)
+              let fixed_late_read = other.timing is Late &&
+                (other.role is Use || other.role is UseDef) &&
+                (
+                  other.tie_id >= 0 ||
+                  !(other.constraint is AnyReg ||
+                  other.constraint is AnyLocation)
+                )
+              if (
+                  operand.timing is Late &&
+                  (operand.role is Use || operand.role is UseDef) &&
+                  early_definition
+                ) ||
+                (
+                  operand.timing is Early &&
+                  (operand.role is Def || operand.role is UseDef) &&
+                  fixed_late_read
+                ) {
+                phase_conflict = true
+                break
+              }
+            }
+          }
+          let selected = match tied_location {
+            Some(location) => location
+            None =>
+              match
+                (match tie_slot {
+                  Some(slot) =>
+                    tied_constraints[slot].unwrap_or(operand.constraint)
+                  None => operand.constraint
+                }) {
+                FixedReg(reg) => reg_location(reg)
+                PreservedHome => home
+                AnyLocation if !phase_conflict || home.is_spill() =>
+                  if operand.role is Def {
+                    home
+                  } else if phase_conflict {
+                    home
+                  } else {
+                    natural_locations[operand_index]
+                  }
+                AnyReg | AnyLocation =>
+                  if natural_locations[operand_index].is_register() &&
+                    !phase_conflict {
+                    reg_location(
+                      natural_locations[operand_index].register_unchecked(),
+                    )
+                  } else {
+                    let point = operand_program_point(
+                      block,
+                      instruction_index,
+                      operand.timing,
+                    )
+                    let temporary = match
+                      find_scratch_reg(
+                        environment,
+                        operand.vreg.class,
+                        used_temps,
+                      ) {
+                      Some(reg) => Some(reg)
+                      None => {
+                        let borrowed = borrow_allocatable_register(
+                          plan,
+                          function,
+                          environment,
+                          register_home_segments,
+                          resident_by_register,
+                          segments,
+                          borrow_slots,
+                          instruction,
+                          point,
+                          operand.vreg.class,
+                          used_temps,
+                        )
+                        if borrowed is Some(reg) {
+                          borrowed_temps.push(reg)
+                        }
+                        borrowed
+                      }
+                    }
+                    guard temporary is Some(reg) else {
+                      raise ScratchRegisterUnavailable(
+                        message="no register for spilled operand",
+                      )
+                    }
+                    used_temps.push(reg)
+                    reg_location(reg)
+                  }
+              }
+          }
+          assigned[operand_index] = Some(selected)
+          if tie_slot is Some(slot) {
+            tied_locations[slot] = Some(selected)
+          }
+          resident_operand_segments.push(
+            match operand_segments[operand_index] {
+              Some(segment) if natural_locations[operand_index] == selected =>
+                Some(segment)
+              _ => None
+            },
+          )
+          plan.sink.assign_operand(instruction, operand_index, selected)
+        }
+      }
+      for timing in [OperandTiming::Early, Late] {
+        for operand_index, operand in operands {
+          if operand.timing != timing {
+            continue
+          }
+          let selected = assigned[operand_index].unwrap()
+          let home = if register_homes_only {
+            selected
+          } else {
+            plan.sink.value_location(operand.vreg.id).unwrap()
+          }
+          if operand.role is Use || operand.role is UseDef {
+            match resident_operand_segments[operand_index] {
+              Some(segment) => {
+                let register = if selected.is_register() {
+                  register_indexes.find(
+                    environment.allocatable_regs,
+                    selected.register_unchecked(),
+                  )
+                } else {
+                  None
+                }
+                match register {
+                  Some(index) if resident_by_register[index] != segment => {
+                    add_use_transfer(plan, instruction, operand, home, selected)
+                    resident_by_register[index] = segment
+                  }
+                  None =>
+                    add_use_transfer(plan, instruction, operand, home, selected)
+                  _ => ()
+                }
+              }
+              None => {
+                add_use_transfer(plan, instruction, operand, home, selected)
+                if selected.is_register() &&
+                  !borrowed_temps.contains(selected.register_unchecked()) {
+                  if register_indexes.find(
+                      environment.allocatable_regs,
+                      selected.register_unchecked(),
+                    )
+                    is Some(index) {
+                    resident_by_register[index] = -1
+                  }
+                }
+              }
+            }
+          }
+        }
+        for operand_index, operand in operands {
+          if operand.timing != timing ||
+            !(operand.role is Def || operand.role is UseDef) {
+            continue
+          }
+          let selected = assigned[operand_index].unwrap()
+          let home = if register_homes_only {
+            selected
+          } else {
+            plan.sink.value_location(operand.vreg.id).unwrap()
+          }
+          if home != selected {
+            plan.edits.push({
+              value: operand.vreg,
+              from: selected,
+              to: home,
+              position: After(instruction),
+            })
+          }
+          if resident_operand_segments[operand_index] is Some(segment) &&
+            selected.is_register() {
+            if register_indexes.find(
+                environment.allocatable_regs,
+                selected.register_unchecked(),
+              )
+              is Some(index) {
+              resident_by_register[index] = segment
+            }
+          } else if selected.is_register() &&
+            !borrowed_temps.contains(selected.register_unchecked()) {
+            if register_indexes.find(
+                environment.allocatable_regs,
+                selected.register_unchecked(),
+              )
+              is Some(index) {
+              resident_by_register[index] = -1
+            }
+          }
+        }
+        if timing == Early {
+          for clobber in function.instruction_clobbers(instruction) {
+            if register_indexes.find(environment.allocatable_regs, clobber)
+              is Some(index) {
+              resident_by_register[index] = -1
+            }
+          }
+        }
+      }
+    }
+  }
+  remove_resident_reloads(
+    plan, function, environment, register_indexes, successors, has_predecessor,
+  )
+}

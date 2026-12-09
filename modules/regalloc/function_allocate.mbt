@@ -1,6 +1,20 @@
 ///|
+#valtype
+priv enum RegisterReservation {
+  InstructionClobber
+  FixedOperand(Int32)
+}
+
+///|
+#valtype
+priv struct RegisterEvent {
+  point : ProgramPoint
+  reservation : RegisterReservation
+}
+
+///|
 priv struct RegisterClobberPoints {
-  points : Array[ProgramPoint]
+  events : Array[RegisterEvent]
   keys : Array[Int64]
 }
 
@@ -71,6 +85,19 @@ fn PhysicalRegisterIndex::for_session(
 }
 
 ///|
+fn register_index(
+  registers : Array[PhysicalReg],
+  target : PhysicalReg,
+) -> Int32? {
+  for index, reg in registers {
+    if reg == target {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
 fn PhysicalRegisterIndex::find(
   self : PhysicalRegisterIndex,
   registers : Array[PhysicalReg],
@@ -94,7 +121,7 @@ fn RegisterClobberIndex::RegisterClobberIndex(
 ) -> RegisterClobberIndex {
   let by_register : Array[RegisterClobberPoints] = []
   for _ in 0..<register_count {
-    by_register.push({ points: [], keys: [], })
+    by_register.push({ events: [], keys: [], })
   }
   { by_register, }
 }
@@ -105,10 +132,10 @@ fn RegisterClobberIndex::reset(
   register_count : Int32,
 ) -> Unit {
   while self.by_register.length() < register_count {
-    self.by_register.push({ points: [], keys: [], })
+    self.by_register.push({ events: [], keys: [], })
   }
   for register in self.by_register {
-    register.points.clear()
+    register.events.clear()
     register.keys.clear()
   }
 }
@@ -119,59 +146,47 @@ fn[F : FunctionView] build_register_clobber_index(
   environment : MachineEnv,
   block_order : Array[Int32],
   register_indexes : PhysicalRegisterIndex,
-  index~ : RegisterClobberIndex = RegisterClobberIndex(0),
+  index~ : RegisterClobberIndex,
 ) -> RegisterClobberIndex {
   index.reset(environment.allocatable_regs.length())
-  fn record(
-    index : RegisterClobberIndex,
-    register_indexes : PhysicalRegisterIndex,
-    registers : Array[PhysicalReg],
-    reg : PhysicalReg,
-    point : ProgramPoint,
-  ) -> Unit {
-    if register_indexes.find(registers, reg) is Some(register) {
-      index.by_register[register].points.push(point)
-    }
-  }
+  let timings : FixedArray[OperandTiming] = [Early, Late]
   for block in 0..<function.block_count() {
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
-      // A clobber happens after Early operands and before Late operands. Place
-      // it at the Early boundary: ranges ending in an Early use may occupy the
-      // register, Late definitions start after it, and live-through ranges
-      // cross it. Recording the clobber at the Late point made a split spill
-      // gap end exactly on an open intersection boundary and allowed the gap
-      // to be recolored into the clobbered register.
-      let point = ProgramPoint(block, instruction_index * 2)
+      let early = ProgramPoint(block, instruction_index * 2)
       for clobber in function.instruction_clobbers(instruction) {
-        record(
-          index,
-          register_indexes,
-          environment.allocatable_regs,
-          clobber,
-          point,
-        )
-      }
-      for operand in function.instruction_operands(instruction) {
-        if operand.timing is Early && operand.constraint is FixedReg(reg) {
-          record(
-            index,
-            register_indexes,
-            environment.allocatable_regs,
-            reg,
-            operand_program_point(block, instruction_index, operand.timing),
-          )
+        if register_indexes.find(environment.allocatable_regs, clobber)
+          is Some(register) {
+          index.by_register[register].events.push({
+            point: early,
+            reservation: InstructionClobber,
+          })
         }
       }
-      for operand in function.instruction_operands(instruction) {
-        if operand.timing is Late && operand.constraint is FixedReg(reg) {
-          record(
-            index,
-            register_indexes,
-            environment.allocatable_regs,
-            reg,
-            operand_program_point(block, instruction_index, operand.timing),
-          )
+      let operands = function.instruction_operands(instruction)
+      for timing in timings {
+        let point = operand_program_point(block, instruction_index, timing)
+        for operand in operands {
+          guard operand.timing == timing &&
+            operand.constraint is FixedReg(reg) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(register) else {
+            continue
+          }
+          let events = index.by_register[register].events
+          let event = { point, reservation: FixedOperand(operand.vreg.id), }
+          // A fixed read and write can hand off the same register in one phase.
+          // Reserve the home for the result so the input can be copied in before
+          // the instruction, even when the input is still live afterwards.
+          if events.last() is Some(previous) &&
+            previous.point == point &&
+            previous.reservation is FixedOperand(_) {
+            if operand.role != Use {
+              events[events.length() - 1] = event
+            }
+          } else {
+            events.push(event)
+          }
         }
       }
     }
@@ -186,12 +201,12 @@ fn[F : FunctionView] build_register_clobber_index(
   }
   for clobbers in index.by_register {
     if !block_order_is_monotonic {
-      clobbers.points.sort_by(fn(left, right) {
-        left.compare_with_order(right, block_order)
+      clobbers.events.sort_by(fn(left, right) {
+        left.point.compare_with_order(right.point, block_order)
       })
     }
-    for point in clobbers.points {
-      clobbers.keys.push(ordered_program_point_key(point, block_order))
+    for event in clobbers.events {
+      clobbers.keys.push(ordered_program_point_key(event.point, block_order))
     }
   }
   index
@@ -202,31 +217,42 @@ fn RegisterClobberIndex::first_intersection(
   self : RegisterClobberIndex,
   register : Int32,
   segment_ids : Array[Int32],
-  segments : RegisterAllocationIndex,
+  occupied : RegisterAllocationIndex,
 ) -> OptionalProgramPoint {
   guard !segment_ids.is_empty() else { return no_program_point() }
   let clobbers = self.by_register[register]
   let mut lo = 0
-  let mut hi = clobbers.points.length()
+  let mut hi = clobbers.events.length()
   let first_segment = segment_ids[0]
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if clobbers.keys[mid] < segments.starts[first_segment] {
+    if clobbers.keys[mid] < occupied.starts[first_segment] {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
   let mut segment_index = 0
-  while lo < clobbers.points.length() && segment_index < segment_ids.length() {
+  while lo < clobbers.events.length() && segment_index < segment_ids.length() {
     let segment = segment_ids[segment_index]
-    if clobbers.keys[lo] < segments.starts[segment] {
-      lo = lo + 1
-    } else if clobbers.keys[lo] < segments.ends[segment] {
-      return some_program_point(clobbers.points[lo])
-    } else {
-      segment_index = segment_index + 1
+    let key = clobbers.keys[lo]
+    if key > occupied.ends[segment] {
+      segment_index += 1
+      continue
     }
+    if key >= occupied.starts[segment] {
+      let event = clobbers.events[lo]
+      let conflicts = match event.reservation {
+        // Clobbers occur after Early reads. A dying input may occupy the register.
+        InstructionClobber => key < occupied.ends[segment]
+        // Fixed operands occupy the phase itself, including singleton live ranges.
+        FixedOperand(owner) => owner != occupied.segments[segment].value.id
+      }
+      if conflicts {
+        return some_program_point(event.point)
+      }
+    }
+    lo += 1
   }
   no_program_point()
 }
@@ -324,6 +350,107 @@ fn[F : FunctionView] verify_operand_preferences(
       }
     }
   }
+}
+
+///|
+fn[F : FunctionView] allocate_segments_with_context(
+  function : F,
+  environment : MachineEnv,
+  ranges : LiveRangeSet,
+  session : AllocationSession,
+  config~ : RegallocConfig = RegallocConfig(),
+) -> (
+  Array[AllocationSegment],
+  Array[Array[Int32]],
+  AllocationContext,
+  Array[Int32],
+  Array[SpillSet],
+  Array[Int32],
+) raise VerifyError {
+  config.enter_phase(Some(SegmentConstruction))
+  let loop_depths = compute_allocator_loop_depths(function)
+  let (segments, segments_by_value) = build_allocation_segments(
+    ranges,
+    loop_depths~,
+    allocatable=environment.allocatable_regs,
+    preordered=true,
+  )
+  config.enter_phase(Some(BundleFormation))
+  let bundle_plan = build_production_bundle_plan(
+    function,
+    ranges,
+    segments,
+    verify=config.verify,
+  )
+  config.enter_phase(Some(BundleAllocation))
+  let (context, segment_owner, spill_sets, segment_spill_set, statistics) = allocate_bundles(
+    function,
+    environment,
+    ranges,
+    segments,
+    segments_by_value,
+    loop_depths,
+    bundle_plan,
+    session,
+    verify=config.verify,
+  )
+  config.report_bundle_statistics(statistics)
+  (
+    segments, segments_by_value, context, segment_owner, spill_sets, segment_spill_set,
+  )
+}
+
+///|
+fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
+  function : F,
+  environment : MachineEnv,
+  session : AllocationSession,
+  config : RegallocConfig,
+  sink : S,
+) -> AllocationWork[S] raise VerifyError {
+  config.enter_phase(Some(LiveRanges))
+  let ranges = build_function_live_ranges(function)
+  let (segments, segments_by_value, _, _, spill_sets, segment_spill_set) = allocate_segments_with_context(
+    function,
+    environment,
+    ranges,
+    session,
+    config~,
+  )
+  for value_segments in segments_by_value {
+    if value_segments.length() < 2 {
+      continue
+    }
+    value_segments.sort_by(fn(left, right) {
+      let by_start = segments[left].range.start.compare_with_order(
+        segments[right].range.start,
+        ranges.block_order,
+      )
+      if by_start != 0 {
+        by_start
+      } else {
+        left - right
+      }
+    })
+  }
+  let plan : AllocationWork[S] = { sink, edits: [], }
+  config.enter_phase(Some(HomeAssignment))
+  assign_value_homes(
+    plan, function, environment, ranges, segments, segments_by_value, spill_sets,
+    segment_spill_set,
+  )
+  config.enter_phase(Some(OperandAssignment))
+  assign_segment_operands(
+    plan,
+    function,
+    environment,
+    segments,
+    segments_by_value,
+    session~,
+  )
+  config.enter_phase(Some(EdgeTransfers))
+  assign_edge_transfers(plan, function)
+  plan
 }
 
 ///|

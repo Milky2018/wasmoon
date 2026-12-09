@@ -350,6 +350,7 @@ pub fn sniff_binary_kind(Bytes) -> BinaryKind?
 // Errors
 pub suberror ComponentParseError {
   InvalidMagic
+  InvalidSectionId(Int32)
   UnexpectedEndOfInput
   Leb128TooLarge
   NotAComponent

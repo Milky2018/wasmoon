@@ -143,3 +143,21 @@ test "public layout replacement never infers deletion from layout length" {
     func.verify()
   }
 }
+
+///|
+test "retaining block parameters reindexes kept definitions and clears removed ones" {
+  let func = @milkir.Function("retain_params")
+  func.add_result(I32)
+  let entry = func.new_block0()
+  let removed = func.append_block_param(entry, I32)
+  let kept = func.append_block_param(entry, I32)
+  func.retain_block_params(entry, [1])
+  entry.set_terminator(Return([removed]))
+  try func.verify() catch {
+    error => debug_inspect(error, content="UndefinedValue(value_id=0)")
+  } noraise {
+    _ => fail("expected the removed block parameter to have no definition")
+  }
+  entry.set_terminator(Return([kept]))
+  func.verify()
+}

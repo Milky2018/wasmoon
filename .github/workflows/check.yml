@@ -88,13 +88,10 @@ jobs:
             | bash -s "$MOONBIT_TOOLCHAIN_VERSION"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
-      - uses: ./.github/actions/install-wasm-tools
-
       - name: report toolchain
         run: |
           moon version --all
           moon update
-          wasm-tools --version
           uname -a
 
       - name: compile native C with strict warnings
@@ -115,19 +112,18 @@ jobs:
           moonx scripts/audit_module_boundaries.mbtx
           moonx scripts/run_wasmtime_p1.mbtx --check
           moonx scripts/run_wasmtime_misc.mbtx --check
-          moonx scripts/check_component_snapshot.mbtx
           moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
             modules/wasmoon/wasi_component/wit \
             modules/wasmoon/wasi_component/wit_contracts_generated.mbt \
-            --verify-wit --check
+            --check
 
-      - name: verify HTTP WIT contracts
-        run: moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --verify-wit --check
+      - name: check generated HTTP contract tables
+        run: moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx http modules/wasmoon/wasi_http/wit modules/wasmoon/wasi_http/contracts_generated.mbt --shared modules/wasmoon/wasi_component/wit/preview3.contracts.json --check
 
       - name: run native tests
         run: |
-          VCODE_REGALLOC_VALIDATION=1 \
-            moon test --target native --no-parallelize
+          VCODE_REGALLOC_VALIDATION=1 WASMOON_TEST_REQUIRE_SYMLINKS=1 \
+            moon test --target native
 
       - name: test native and async event loop integration
         timeout-minutes: 2
@@ -148,18 +144,7 @@ jobs:
         run: |
           moonx scripts/test_packaged_install.mbtx
 
-      - name: test HTTP services, middleware and clients on both engines
-        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon --output "$RUNNER_TEMP/http-results"
-
-      - name: upload HTTP command evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: http-command-${{ matrix.os }}
-          path: ${{ runner.temp }}/http-results
-          if-no-files-found: ignore
-
-      - name: run complete Wasmtime misc suite
+      - name: run Wasmtime misc Core suite
         run: |
           moonx scripts/run_wasmtime_misc.mbtx \
             --include-high-memory --timeout 120 \
@@ -223,36 +208,6 @@ jobs:
       - name: run WASI Preview 1 tests
         run: moonx tests/wasi/p1/wasi_test.mbtx
 
-      - name: run stable Component Model 0.2
-        timeout-minutes: 20
-        run: |
-          status=0
-          moonx scripts/run_component_wast.mbtx \
-            --suite stable-0.2 --dump-failures || status=$?
-          moonx scripts/run_component_wast.mbtx \
-            --suite stable-0.2 --dump-failures --no-jit || status=$?
-          exit "$status"
-
-      - name: run Component Model 0.3 async
-        timeout-minutes: 20
-        run: |
-          status=0
-          moonx scripts/run_component_wast.mbtx \
-            --suite async-0.3 --dump-failures || status=$?
-          moonx scripts/run_component_wast.mbtx \
-            --suite async-0.3 --dump-failures --no-jit || status=$?
-          exit "$status"
-
-      - name: run future-gated Component Model features
-        timeout-minutes: 20
-        run: |
-          status=0
-          moonx scripts/run_component_wast.mbtx \
-            --suite future-gated --dump-failures || status=$?
-          moonx scripts/run_component_wast.mbtx \
-            --suite future-gated --dump-failures --no-jit || status=$?
-          exit "$status"
-
   windows-native:
     if: ${{ inputs.sanitizers_only != true }}
     name: Windows AMD64 (${{ matrix.compiler }})
@@ -291,8 +246,6 @@ jobs:
           moonx scripts/msvc/generate_guest_bridges.mbtx --check --test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           moon update
-      - uses: ./.github/actions/install-wasm-tools
-
       - name: compile Windows C with strict warnings
         run: moonx scripts/check_native_c.mbtx
 
@@ -316,18 +269,6 @@ jobs:
       - name: test Windows native and async event loop integration
         timeout-minutes: 2
         run: moon run modules/wasmoon/testsuite/native_event_loop --target native
-
-      - name: test Windows HTTP services, middleware and clients on both engines
-        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        run: moonx scripts/test_wasi_http.mbtx --wasmoon ./wasmoon.exe --output "$env:RUNNER_TEMP/http-results"
-
-      - name: upload Windows HTTP command evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: http-command-windows-${{ matrix.compiler }}
-          path: ${{ runner.temp }}/http-results
-          if-no-files-found: ignore
 
       - name: verify Windows CLI behavior
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
@@ -363,18 +304,7 @@ jobs:
       - name: run Windows readiness guests
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: moonx scripts/run_windows_readiness.mbtx --output "$env:RUNNER_TEMP/windows-readiness.json"
-      - name: run Windows component suites
-        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
-        run: |
-          $failed = $false
-          foreach ($suite in @("stable-0.2", "async-0.3", "future-gated")) {
-            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures
-            if ($LASTEXITCODE -ne 0) { $failed = $true }
-            moonx scripts/run_component_wast.mbtx --suite $suite --dump-failures --no-jit
-            if ($LASTEXITCODE -ne 0) { $failed = $true }
-          }
-          if ($failed) { exit 1 }
-      - name: run Windows Wasmtime misc suite
+      - name: run Windows Wasmtime misc Core suite
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: |
           moonx scripts/run_wasmtime_misc.mbtx --include-high-memory --timeout 120 --output "$env:RUNNER_TEMP/windows-misc"
@@ -402,9 +332,10 @@ jobs:
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         env:
           VCODE_REGALLOC_VALIDATION: "1"
+          WASMOON_TEST_REQUIRE_SYMLINKS: "1"
         timeout-minutes: 30
         run: |
-          moon test --target native --no-parallelize --jobs 2 --strip
+          moon test --target native --jobs 2 --strip
           exit $LASTEXITCODE
 
   sanitizers:

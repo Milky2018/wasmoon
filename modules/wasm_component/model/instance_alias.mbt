@@ -129,6 +129,9 @@ fn parse_aliastarget(reader : Reader) -> AliasTarget raise ComponentParseError {
 fn parse_alias(reader : Reader) -> Alias raise ComponentParseError {
   let sort = parse_sort(reader)
   let target = parse_aliastarget(reader)
+  if target is Outer(_, _) && !(sort is (Core(0x10 | 0x11) | Type | Component)) {
+    raise InvalidAliasSection
+  }
   { sort, target, }
 }
 

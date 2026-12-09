@@ -637,6 +637,23 @@ fn parse_core_func_field(
   } else {
     raise Unsupported("core func body must be a canonical declaration list")
   }
+  if canon_items
+    is [Atom("alias"), Atom("core"), Atom("export"), instance, name] {
+    let idx = resolve_reference(
+      instance,
+      state.core_instance_space.names,
+      "core instance",
+    )
+    declare_core_export_alias(
+      state,
+      @model.CORE_SORT_FUNC,
+      idx,
+      parse_name_text(name, "core export name"),
+      name_opt,
+    )
+    |> ignore
+    return
+  }
   let (canon, _target_name_opt) = parse_canon_decl(canon_items, state, false)
   push_section(state, Canon([canon]))
   state.core_func_space.register(name_opt) |> ignore

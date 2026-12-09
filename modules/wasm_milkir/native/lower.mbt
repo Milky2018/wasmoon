@@ -340,7 +340,7 @@ fn lower_indirect_call(
 ) -> Unit {
   let source_index = context.operands()[0]
   let index = if context.operand_types()[0] == I32 {
-    context.emit(Convert(I64ExtendI32(Unsigned)), [source_index], [I64])[0]
+    context.emit_value(Convert(I64ExtendI32(Unsigned)), [source_index], I64)
   } else {
     source_index
   }
@@ -407,7 +407,7 @@ fn i32_immediate(
   context : @adapter.InstructionContext,
   value : Int32,
 ) -> @lowering.Value {
-  context.emit(I32Const(value.reinterpret_as_uint()), [], [I32])[0]
+  context.emit_value(I32Const(value.reinterpret_as_uint()), [], I32)
 }
 
 ///|

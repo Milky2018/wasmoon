@@ -92,8 +92,8 @@ async fn main {
     @fs.write_text(tmp + "/symlink.wat", guest)
     ignore(
       @process.run(
-        "wasm-tools",
-        ["parse", "symlink.wat", "-o", "symlink.wasm"],
+        @fs.realpath("./wasmoon-tools.exe"),
+        ["wat2wasm", "symlink.wat", "-o", "symlink.wasm"],
         cwd=tmp,
         accepted_exit_code=code => code == 0,
       ),
@@ -116,6 +116,84 @@ async fn main {
         "developer_mode": mode,
         "passed": passed,
         "returncode": result.exit_code,
+      })
+    }
+    let moon_exe = moon_home + "/bin/moon.exe"
+    ignore(
+      @process.run(
+        moon_exe,
+        [
+          "test", "--target", "native", "--build-only", "-p", "Milky2018/wasmoon_runtime/native/test_support/fs",
+        ],
+        accepted_exit_code=code => code == 0,
+      ),
+    )
+    if mode == "0" {
+      let probe_default = @async.with_timeout(60000, () => {
+        @process.run(
+          helper,
+          ["probe", moon_exe],
+          extra_env={
+            "WASMOON_TEST_EXPECT_HOST_SYMLINKS": "false",
+            "WASMOON_TEST_REQUIRE_SYMLINKS": "",
+          },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let default_passed = probe_default.exit_code == 0
+      all_passed = all_passed && default_passed
+      rows.push({
+        "check": "probe_default_unprivileged",
+        "developer_mode": mode,
+        "passed": default_passed,
+        "returncode": probe_default.exit_code,
+      })
+      let probe_required = @async.with_timeout(60000, () => {
+        @process.run(
+          helper,
+          ["probe", moon_exe],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={
+            "WASMOON_TEST_EXPECT_HOST_SYMLINKS": "false",
+            "WASMOON_TEST_REQUIRE_SYMLINKS": "1",
+          },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let required_output = probe_required.stdout_text() +
+        "\n" +
+        probe_required.stderr_text()
+      let required_passed = probe_required.exit_code != 0 &&
+        required_output.contains(
+          "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
+        )
+      all_passed = all_passed && required_passed
+      rows.push({
+        "check": "probe_required_unprivileged",
+        "developer_mode": mode,
+        "passed": required_passed,
+        "returncode": probe_required.exit_code,
+      })
+    } else {
+      let probe_enabled = @async.with_timeout(60000, () => {
+        @process.run(
+          helper,
+          ["probe", moon_exe],
+          extra_env={
+            "WASMOON_TEST_EXPECT_HOST_SYMLINKS": "true",
+            "WASMOON_TEST_REQUIRE_SYMLINKS": "1",
+          },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let enabled_passed = probe_enabled.exit_code == 0
+      all_passed = all_passed && enabled_passed
+      rows.push({
+        "check": "probe_developer_mode_enabled",
+        "developer_mode": mode,
+        "passed": enabled_passed,
+        "returncode": probe_enabled.exit_code,
       })
     }
     println(Json(rows).stringify())

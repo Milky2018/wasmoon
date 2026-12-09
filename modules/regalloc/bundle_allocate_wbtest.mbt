@@ -283,7 +283,7 @@ test "spill bundle is normalized before conflict probes" {
   occupied.insert(0, 0)
   let probe_conflicts : Array[Int32] = []
   let probe = BundleRegisterProbe(probe_conflicts)
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   probe_bundle_register(
     1,
     0,
@@ -339,7 +339,7 @@ test "spillset defers to second chance after two normal splits" {
     [0],
   )
   let split_points = [5, 15, 25]
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   let mut current_bundle = 0
   for index, instruction in split_points {
     inspect(
@@ -634,7 +634,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
   occupied.insert(0, 1)
   let probe_conflicts : Array[Int32] = []
   let probe = BundleRegisterProbe(probe_conflicts)
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   probe_bundle_register(
     2,
     0,
@@ -1069,12 +1069,13 @@ test "clobber index follows custom block order and fixed operands" {
     environment,
     [2, 0, 1],
     PhysicalRegisterIndex::for_session(session, environment.allocatable_regs),
+    index=session.clobber_index,
   )
   debug_inspect(
     (
-      index.by_register[0].points,
-      index.by_register[1].points,
-      index.by_register[2].points,
+      index.by_register[0].events.map(event => event.point),
+      index.by_register[1].events.map(event => event.point),
+      index.by_register[2].events.map(event => event.point),
     ),
     content=(
       #|(
@@ -1091,7 +1092,10 @@ test "clobber intersection includes starts and excludes ends" {
   let index = RegisterClobberIndex(1)
   let points = index.by_register[0]
   for instruction in [1, 3, 5, 7, 9] {
-    points.points.push(ProgramPoint(0, instruction))
+    points.events.push({
+      point: ProgramPoint(0, instruction),
+      reservation: InstructionClobber,
+    })
     points.keys.push(
       ordered_program_point_key(ProgramPoint(0, instruction), [0]),
     )
@@ -1110,7 +1114,7 @@ test "clobber intersection includes starts and excludes ends" {
     {
       id: 1,
       value: { id: 0, class: Int, },
-      range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 9)),
+      range: ProgramRange(ProgramPoint(0, 8), ProgramPoint(0, 9)),
       weight: 1,
       has_fixed_constraint: false,
       fixed_hint: None,
@@ -1132,6 +1136,7 @@ test "clobber intersection includes starts and excludes ends" {
     ),
     content="Some({ block: 0, inst: 1 })",
   )
+  inspect(index.first_intersection(0, [1], occupied).present, content="false")
 }
 
 ///|
@@ -1207,4 +1212,30 @@ test "bundle queue preserves ordering hints and membership through repeated sift
   inspect(reused.pop() is None, content="true")
   reused.push(0, context, 7)
   debug_inspect(reused.pop(), content="Some((0, 7))")
+}
+
+///|
+test "initial buckets and requeued bundles share priority and id ordering" {
+  let session = AllocationSession()
+  let context = AllocationContext::for_session([], session)
+  for priority in [2, 7, 2, 1, 2, 6] {
+    context.states.push(BundlePending)
+    context.priorities.push(priority)
+    context.weights.push(1)
+  }
+  let heap = BundleQueue::for_session(session, context.states.length())
+  let initial = InitialBundleQueue(heap, context)
+  debug_inspect(initial.pop(heap), content="Some((1, -1))")
+  context.priorities[1] = 2
+  heap.push(1, context, 42)
+  heap.push(2, context, 99)
+  let order = []
+  while initial.pop(heap) is Some(entry) {
+    order.push(entry)
+  }
+  debug_inspect(
+    order,
+    content="[(5, -1), (0, -1), (1, 42), (2, -1), (4, -1), (3, -1)]",
+  )
+  assert_eq(initial.remaining, 0)
 }

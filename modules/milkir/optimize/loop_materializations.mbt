@@ -46,7 +46,12 @@ pub fn localize_loop_materializations(function : @milkir.Function) -> OptResult 
     for block in body {
       for id in function.block_instruction_ids(block) {
         match function.instruction_by_id(id).unwrap().opcode {
-          Memory(Load(_) | LoadNarrow(_, _, _)) => loads = true
+          Memory(
+            Load(_)
+            | LoadNarrow(_, _, _)
+            | LoadAt(_, _)
+            | LoadNarrowAt(_, _, _, _),
+          ) => loads = true
           Call(_) | Ext(_, _) => has_boundary = true
           _ => ()
         }

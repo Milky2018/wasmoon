@@ -34,7 +34,7 @@ retains separate evidence artifacts.
 For the Clang configuration, use the commands below. After an MSVC build, skip
 the `MOON_CC` assignment and use the same install and test commands.
 
-Use PowerShell in the x64 developer environment, with `moon`, `clang`, and `wasm-tools` 1.254.0 on `PATH`:
+Use PowerShell in the x64 developer environment, with `moon` and `clang` on `PATH`:
 
 ```powershell
 $env:MOON_CC = "clang"
@@ -45,17 +45,27 @@ moon install ./modules/wasmoon/cmd/wasmoon-tools --bin .
 moonx scripts/check_host_io.mbtx
 moonx scripts/run_windows_readiness.mbtx
 moonx scripts/run_all_wast.mbtx --rec --dump-failures
-moon test --target native --no-parallelize --jobs 2 --strip
+moon test --target native --jobs 2 --strip
 ```
 
+Native tests whose fixtures need host symbolic links first probe whether the
+process may create one. Without Developer Mode or `SeCreateSymbolicLinkPrivilege`,
+those tests, or their symlink portions, return early instead of failing. Enable
+Developer Mode to run them locally. CI sets `WASMOON_TEST_REQUIRE_SYMLINKS=1`,
+which turns an unavailable probe into a test failure rather than a skip. The
+`check_host_io.mbtx --symlinks` matrix separately verifies guest permission
+errors and exercises the test probe (`false` by default, raising when
+`WASMOON_TEST_REQUIRE_SYMLINKS=1`) under a restricted token with Developer Mode
+disabled.
+
 The `Check and Test` workflow runs the Windows build, native descriptor probes,
-actual readiness guests, both core engines, all three component suites in both
-engines, native package tests, the complete misc suite, and WASIp1 tests.
+readiness guests, Core WAST on both engines, native package tests, the Core
+misc suite, and WASIp1 tests.
 `windows_only=true` selects the Windows diagnostic job. A final acceptance run
 must also pass Linux AMD64 and macOS ARM64. Evidence is uploaded even when a
 Windows test step fails. The Windows native test step has a 30-minute deadline.
 
-The pinned upstream corpora and component corrections use Git `-text`
+The pinned upstream corpora use Git `-text`
 attributes. Their exact bytes must survive `core.autocrlf`; do not change
 snapshot hashes to accommodate checkout conversion.
 

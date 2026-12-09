@@ -349,10 +349,15 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
     }
     // Guarded LICM and loop cloning use explicit exit arguments for varying
     // live-outs. Preserve LCSSA when simplifying aliases within a loop body.
-    for loop_ in cfg.find_loops() {
+    // A block can belong to nested loops. Stamp membership for each exit scan.
+    let loop_membership = FixedArray::make(func.next_block_id, -1)
+    for loop_index, loop_ in cfg.find_loops() {
+      for block in loop_.blocks {
+        loop_membership[block] = loop_index
+      }
       for block in loop_.blocks {
         for target in cfg.get_successors(block) {
-          if !loop_.contains(target) {
+          if loop_membership[target] != loop_index {
             loop_exits[target] = true
           }
         }

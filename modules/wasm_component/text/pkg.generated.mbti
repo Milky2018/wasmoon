@@ -1,7 +1,13 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasm_component/text"
 
+import {
+  "moonbitlang/core/json",
+}
+
 // Values
+pub fn component_wast_to_json(String) -> @json.Json raise ComponentTextError
+
 pub fn is_component_wat(String) -> Bool raise ComponentTextError
 
 pub fn parse_component_wat(String) -> Bytes raise ComponentTextError

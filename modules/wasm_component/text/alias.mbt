@@ -72,6 +72,24 @@ fn allocate_alias_index(
 }
 
 ///|
+fn declare_core_export_alias(
+  state : ComponentBuildState,
+  kind : Int32,
+  instance_idx : Int32,
+  export_name : String,
+  alias_name_opt : String?,
+) -> Int32 raise ComponentTextError {
+  let sort : @model.Sort = Core(kind)
+  let idx = allocate_alias_index(state, sort, alias_name_opt)
+  push_section(
+    state,
+    Alias([{ sort, target: CoreExport(instance_idx, export_name), }]),
+  )
+  state.core_alias_bindings.push({ kind, instance_idx, name: export_name, idx, })
+  idx
+}
+
+///|
 fn parse_core_alias_binding(
   state : ComponentBuildState,
   kind : Int32,
@@ -88,13 +106,9 @@ fn parse_core_alias_binding(
       return binding.idx
     }
   }
-  let idx = allocate_alias_index(state, sort, alias_name_opt)
-  push_section(
-    state,
-    Alias([{ sort, target: CoreExport(instance_idx, export_name), }]),
+  declare_core_export_alias(
+    state, kind, instance_idx, export_name, alias_name_opt,
   )
-  state.core_alias_bindings.push({ kind, instance_idx, name: export_name, idx, })
-  idx
 }
 
 ///|
@@ -255,22 +269,14 @@ fn parse_alias_field(
     guard sort_spec.sort is Core(kind) else {
       raise Unsupported("`alias core export` expects a core sort descriptor")
     }
-    let idx = allocate_alias_index(state, sort_spec.sort, sort_spec.name_opt)
-    push_section(
+    declare_core_export_alias(
       state,
-      Alias([
-        {
-          sort: sort_spec.sort,
-          target: CoreExport(core_instance_idx, export_name),
-        },
-      ]),
-    )
-    state.core_alias_bindings.push({
       kind,
-      instance_idx: core_instance_idx,
-      name: export_name,
-      idx,
-    })
+      core_instance_idx,
+      export_name,
+      sort_spec.name_opt,
+    )
+    |> ignore
     return
   }
   if field.length() == 5 && field[1] is Atom("export") {

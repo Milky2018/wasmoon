@@ -2,6 +2,8 @@
 package "Milky2018/wasmoon_jit/native_test_support/fs"
 
 // Values
+pub fn host_symlinks_available() -> Bool raise
+
 pub fn null_device() -> String
 
 pub fn temp_dir() -> String

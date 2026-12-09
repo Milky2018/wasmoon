@@ -48,6 +48,7 @@ pub(all) suberror ComponentValidationError {
   AliasTargetMismatch(String)
   SectionParseError(Int32, String)
   UnsupportedSection(Int32, String)
+  MalformedSection(Int32, String)
   CoreModuleParseError(String)
   CoreModuleError(String)
 }
@@ -62,7 +63,7 @@ fn section_decode_error(
   if error.is_unsupported() {
     UnsupportedSection(section, message)
   } else {
-    SectionParseError(section, message)
+    MalformedSection(section, message)
   }
 }
 

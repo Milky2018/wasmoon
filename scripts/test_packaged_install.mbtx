@@ -133,7 +133,6 @@ async fn main {
         product + "/sanitizer_testsuite/trap_source_offset_native_test.mbt",
         "--target",
         "native",
-        "--no-parallelize",
         "--target-dir",
         build,
         "--warn-list",

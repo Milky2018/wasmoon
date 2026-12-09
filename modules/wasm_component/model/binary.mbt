@@ -60,6 +60,7 @@ pub struct ComponentBinary {
 ///|
 pub suberror ComponentParseError {
   InvalidMagic
+  InvalidSectionId(Int32)
   UnexpectedEndOfInput
   Leb128TooLarge
   NotAComponent
@@ -76,15 +77,13 @@ pub suberror ComponentParseError {
 
 ///|
 pub fn ComponentParseError::is_unsupported(self : ComponentParseError) -> Bool {
-  self
-  is (UnsupportedComponentPreamble(_, _)
-  | UnsupportedCanonOpcode(_)
-  | UnsupportedTypeOpcode(_))
+  self is (UnsupportedCanonOpcode(_) | UnsupportedTypeOpcode(_))
 }
 
 ///|
 pub fn ComponentParseError::to_string(self : ComponentParseError) -> String {
   match self {
+    InvalidSectionId(id) => "invalid component section id: \{id}"
     InvalidMagic => "invalid wasm magic"
     UnexpectedEndOfInput => "unexpected end of input"
     Leb128TooLarge => "leb128 value too large"
@@ -155,8 +154,10 @@ fn Reader::read_bytes(
 }
 
 ///|
-fn Reader::read_blob(self : Reader) -> Bytes raise ComponentParseError {
-  self.read_bytes(self.read_leb_u32())
+fn Reader::read_name_bytes(self : Reader) -> Bytes raise ComponentParseError {
+  let bytes = self.read_view(self.read_leb_u32())
+  let _ = @utf8.decode(bytes, ignore_bom=false) catch { _ => raise InvalidUtf8 }
+  bytes.to_owned()
 }
 
 ///|
@@ -270,8 +271,14 @@ pub fn parse_component_binary(
   let sections : Array[Section] = []
   while !reader.is_eof() {
     let id = reader.read_u8()
+    if id > 11 {
+      raise InvalidSectionId(id)
+    }
     let size = reader.read_leb_u32()
     let payload = reader.read_bytes(size)
+    if id == 0 {
+      Reader::Reader(payload).read_name() |> ignore
+    }
     sections.push({ id, payload, })
   }
   { version, layer, sections, }

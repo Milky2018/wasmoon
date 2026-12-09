@@ -62,15 +62,11 @@ are preserved in Git history. Cite the legacy ID when filing a follow-up.
 
 - Prefer `inspect`; do not use `println` in tests or batch `moon test --update`.
 - Use `compare_jit_interp(wat_string)` for JIT/interpreter regressions.
-- Component tests require `wasm-tools` 1.254.0.
 - Useful runners:
 
 ```bash
 ./install.sh
 moonx scripts/run_all_wast.mbtx --rec
-moonx scripts/run_component_wast.mbtx --suite stable-0.2
-moonx scripts/run_component_wast.mbtx --suite async-0.3
-moonx scripts/run_component_wast.mbtx --suite future-gated
 moonx scripts/benchmark_algorithms_parity.mbtx  # Cold caches; one serial compile per engine and workload
 ```
 

@@ -99,9 +99,9 @@ pub(all) struct Export {
 ///|
 fn parse_attribute(reader : Reader) -> NameAttribute raise ComponentParseError {
   match reader.read_u8() {
-    NAME_ATTR_IMPLEMENTS => Implements(reader.read_blob())
-    NAME_ATTR_VERSION_SUFFIX => VersionSuffix(reader.read_blob())
-    NAME_ATTR_EXTERNAL_ID => ExternalId(reader.read_blob())
+    NAME_ATTR_IMPLEMENTS => Implements(reader.read_name_bytes())
+    NAME_ATTR_VERSION_SUFFIX => VersionSuffix(reader.read_name_bytes())
+    NAME_ATTR_EXTERNAL_ID => ExternalId(reader.read_name_bytes())
     _ => raise InvalidTypeSection
   }
 }
@@ -190,7 +190,7 @@ pub fn parse_import_section(
     reader => {
       let (name, attributes) = parse_annotated_name(
         reader,
-        Reader::read_blob,
+        Reader::read_name_bytes,
         InvalidTypeSection,
       )
       { name: Plain(name), attributes, desc: parse_externdesc(reader), }
@@ -208,7 +208,7 @@ pub fn parse_export_section(
     reader => {
       let (name, attributes) = parse_annotated_name(
         reader,
-        Reader::read_blob,
+        Reader::read_name_bytes,
         InvalidTypeSection,
       )
       let sortidx = parse_sortidx(reader)

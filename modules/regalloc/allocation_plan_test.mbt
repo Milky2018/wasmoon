@@ -406,6 +406,34 @@ test "backtracking reuses spill slots for disjoint values" {
 }
 
 ///|
+test "partially overlapping spill lifetimes reuse the first compatible slot" {
+  let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
+  let read = id => {
+    @regalloc.Operand::use_reg(value(id)).with_constraint(AnyLocation)
+  }
+  let function : TestFunction = {
+    value_count: 6,
+    block_parameters: [],
+    instructions: [
+      [def(0), def(2)],
+      [read(2)],
+      [def(1)],
+      [def(3)],
+      [read(0), read(3)],
+      [def(4), def(5)],
+      [read(1), read(4), read(5)],
+    ],
+  }
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
+  debug_inspect(
+    [
+      for id in 0..<6 => plan.value_location(id).unwrap().spill_index().unwrap()
+    ],
+    content="[0, 1, 1, 2, 0, 2]",
+  )
+}
+
+///|
 test "backtracking keeps spill homes distinct across CFG blocks" {
   let function : CfgTestFunction = {
     value_count: 4,
@@ -575,10 +603,9 @@ test "backtracking spills a value defined before a same-block clobber" {
     parameters: [[]],
     edge_arguments: [[]],
   }
-  let plan = @regalloc.allocate_function(
-    function,
-    MachineEnv([int_reg(0)], [int_reg(1)]),
-  )
+  let session = @regalloc.AllocationSession()
+  let environment = @regalloc.MachineEnv([int_reg(0)], [int_reg(1)])
+  let plan = session.allocate_function(function, environment)
   debug_inspect(
     (plan.value_location(0), plan.edits()),
     content=(
@@ -601,6 +628,9 @@ test "backtracking spills a value defined before a same-block clobber" {
       #|)
     ),
   )
+  let unclobbered = { ..function, clobbers: [[], [], []], }
+  let next = session.allocate_function(unclobbered, environment)
+  debug_inspect(next.value_location(0), content="Some(Reg(p0:int))")
 }
 
 ///|
@@ -1070,9 +1100,10 @@ test "backtracking preserves tied and fixed operands across a clobber" {
       plan.operand_location(1, 0),
     ),
     content=(
-      #|(Some(Reg(p0:int)), Some(Reg(p0:int)), Some(Reg(p1:int)))
+      #|(Some(Reg(p1:int)), Some(Reg(p1:int)), Some(Reg(p1:int)))
     ),
   )
+  inspect(plan.edits().length(), content="0")
 }
 
 ///|
@@ -1142,6 +1173,12 @@ test "backtracking borrows an allocatable register when spill temporaries are ex
       #|      position: Before(0),
       #|    },
       #|    {
+      #|      value: { id: 3, class: Int },
+      #|      from: Spill(2),
+      #|      to: Reg(p0:int),
+      #|      position: Before(0),
+      #|    },
+      #|    {
       #|      value: { id: 1, class: Int },
       #|      from: Spill(0),
       #|      to: Reg(p1:int),
@@ -1151,12 +1188,6 @@ test "backtracking borrows an allocatable register when spill temporaries are ex
       #|      value: { id: 2, class: Int },
       #|      from: Spill(1),
       #|      to: Reg(p2:int),
-      #|      position: Before(0),
-      #|    },
-      #|    {
-      #|      value: { id: 3, class: Int },
-      #|      from: Spill(2),
-      #|      to: Reg(p0:int),
       #|      position: Before(0),
       #|    },
       #|    {
@@ -1367,5 +1398,95 @@ test "allocation session resets scratch between serial functions" {
     session.allocate_function(larger, environment).to_string() ==
     expected_larger,
     content="true",
+  )
+}
+
+///|
+test "fixed phase keeps a dying early input out of the fixed input register" {
+  let r0 = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0, 1]],
+    instructions: [
+      [@regalloc.Operand::def(value(1))],
+      [
+        @regalloc.Operand::use_reg(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::use_reg(value(1)),
+      ],
+    ],
+    clobbers: [[r0], []],
+    successors: [[]],
+    entry_values: [value(0)],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0], [int_reg(1)]),
+  )
+  inspect(
+    plan.operand_location(1, 0) != plan.operand_location(1, 1),
+    content="true",
+  )
+}
+
+///|
+test "fixed phase keeps a dead late output distinct from a spilled fixed output" {
+  let r0 = int_reg(0)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0, 1, 2]],
+    instructions: [
+      [
+        @regalloc.Operand::def(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::def(value(1)),
+      ],
+      [],
+      [@regalloc.Operand::use_reg(value(0))],
+    ],
+    clobbers: [[], [r0], []],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0], [int_reg(1)]),
+  )
+  inspect(plan.value_location(0).unwrap().is_spill(), content="true")
+  inspect(
+    plan.operand_location(0, 0) != plan.operand_location(0, 1),
+    content="true",
+  )
+}
+
+///|
+test "fixed phase lets an early result stay in the fixed input register" {
+  let r0 = int_reg(0)
+  let function : TestFunction = {
+    value_count: 2,
+    block_parameters: [value(0)],
+    instructions: [
+      [
+        @regalloc.Operand::use_reg(value(0)).with_constraint(FixedReg(r0)),
+        @regalloc.Operand::def(value(1))
+        .with_constraint(FixedReg(r0))
+        .with_timing(Early),
+      ],
+      [
+        @regalloc.Operand::use_reg(value(0)),
+        @regalloc.Operand::use_reg(value(1)).with_constraint(FixedReg(r0)),
+      ],
+    ],
+  }
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([r0, int_reg(1)], [int_reg(2)]),
+  )
+  inspect(plan.value_location(1) == plan.operand_location(0, 1), content="true")
+  inspect(
+    plan.edits().filter(edit => edit.value == value(1)).length(),
+    content="0",
   )
 }

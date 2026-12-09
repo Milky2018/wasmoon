@@ -15,8 +15,8 @@ test "component: parse instance + alias sections (minimal instantiate + outer al
      0x06, 0x05,
     // vec length=1
      0x01,
-    // sort=func
-     0x01,
+    // sort=type
+     0x03,
     // aliastarget=outer ct=0 idx=0
      0x02, 0x00, 0x00,
   ]
@@ -40,14 +40,14 @@ test "component: parse instance + alias sections (minimal instantiate + outer al
   inspect(instances.length(), content="1")
   inspect(instances[0].expr, content="Instantiate(0, [])")
   inspect(aliases.length(), content="1")
-  inspect(aliases[0], content="{sort: Func, target: Outer(0, 0)}")
+  inspect(aliases[0], content="{sort: Type, target: Outer(0, 0)}")
 }
 
 ///|
 test "component: parse_component collects instances + aliases" {
   let bytes : Array[Byte] = [
     0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x05, 0x04, 0x01, 0x00, 0x00,
-    0x00, 0x06, 0x05, 0x01, 0x01, 0x02, 0x00, 0x00,
+    0x00, 0x06, 0x05, 0x01, 0x03, 0x02, 0x00, 0x00,
   ]
   let parsed = @component_types.parse_component(Bytes::from_array(bytes)) catch {
     e => return fail("parse failed: \{e}")

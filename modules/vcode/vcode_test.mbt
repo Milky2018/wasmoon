@@ -330,6 +330,14 @@ test "flat function access follows layout without collection snapshots" {
     function.value_index(function.block_parameter_at(exit, 0).unwrap()).unwrap(),
     content="1",
   )
+  let body = function.block_body_view(entry)
+  function.block_body(entry).clear()
+  inspect(body.length(), content="1")
+  assert_true(body[0] == function.block_instruction_at(entry, 0).unwrap())
+  assert_true(function.block_body_view(exit).is_empty())
+  assert_true(
+    function.block_body_view(build_test_function().entry_block()).is_empty(),
+  )
   inspect(function.block_instruction_count(entry), content="2")
   let jump = function.block_instruction_at(entry, 1).unwrap()
   inspect(function.instruction_index(jump).unwrap(), content="1")
@@ -1099,4 +1107,141 @@ test "read-only emission annotations preserve ownership and snapshot isolation" 
   assert_true(detached.safepoint() is None)
   assert_true(detached.stack_map() is None)
   @vcode.verify_selected(function)
+}
+
+///|
+test "borrowed results remain stable across appends and owned results are independent" {
+  let builder : @vcode.CheckedBuilder[TestInst] = CheckedBuilder("results", [])
+  let block = builder.entry_block()
+  let metadata = @vcode.InstructionMetadata::empty()
+  let first = builder.append_unconstrained_results(
+    block,
+    Add,
+    [],
+    [I32, I64],
+    metadata,
+  )
+  for _ in 0..<16 {
+    builder.append_unconstrained_results(block, Add, [], [I32], metadata)
+    |> ignore
+  }
+  let (inst, owned) = builder.append_body_unconstrained(
+    block,
+    Add,
+    [],
+    [I64],
+    [],
+    metadata,
+  )
+  let last = owned[0]
+  owned.clear()
+  builder.set_terminator(block, Return, [], [], [], metadata) |> ignore
+  let function = builder.finish()
+  assert_eq(first.length(), 2)
+  assert_eq(function.value_type(first[0]), Some(I32))
+  assert_eq(function.value_type(first[1]), Some(I64))
+  assert_true(function.instruction_results(inst) == [last])
+}
+
+///|
+test "allocation operand ranges keep implicit roots separate from the next instruction" {
+  let builder : @vcode.Builder[Unit] = Builder("operand_ranges", [GcRef64])
+  let entry = builder.entry_block()
+  let root = builder.parameter(0)
+  let (call, _) = builder.append_body(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([root]),
+  )
+  let ret = builder.set_terminator(
+    entry,
+    (),
+    [@vcode.Input::any(root)],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let function = builder.finish()
+  let home = @vcode.AllocationLocation::reg(PhysicalReg(0, Int))
+  let other = @vcode.AllocationLocation::reg(PhysicalReg(1, Int))
+  let explicit = @vcode.AllocationBuilder(function)
+  assert_false(explicit.assign_operand(0, 0, home))
+  assert_true(explicit.assign_operand(1, 0, other))
+  assert_true(explicit.finish().allocated_operand_location_at(0, 0) is None)
+  let selected = @vcode.AllocationBuilder::for_selected_function(function)
+  assert_true(selected.assign_operand(1, 0, other))
+  assert_true(selected.assign_value(0, home))
+  assert_false(
+    selected.assign_operand(0, 0, @vcode.AllocationLocation::spill(0)),
+  )
+  assert_true(selected.finish_selected() is None)
+  assert_true(selected.assign_operand(0, 0, home))
+  assert_false(selected.assign_operand(0, 1, other))
+  let output = selected.finish_selected().unwrap()
+  assert_eq(output.allocated_operand_location_at(0, 0), Some(home))
+  assert_true(output.operand_location(call, 0) is None)
+  assert_eq(
+    output.operand_location(ret, 0),
+    Some(Register(PhysicalReg(1, Int))),
+  )
+}
+
+///|
+test "safepoint root membership includes the instruction, value and home" {
+  let builder : @vcode.Builder[Unit] = Builder("roots", [GcRef64, GcRef64])
+  let entry = builder.entry_block()
+  let x = builder.parameter(0)
+  let y = builder.parameter(1)
+  let (first, _) = builder.append_body(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([x, y]),
+  )
+  let last = builder.set_terminator(
+    entry,
+    (),
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::safepoint([x]),
+  )
+  let function = builder.finish()
+  let allocation = @vcode.Allocation::for_function(function)
+  let a = @vcode.Location::Register(PhysicalReg(0, Int))
+  let b = @vcode.Location::Register(PhysicalReg(1, Int))
+  allocation.assign_value(x, a) |> ignore
+  allocation.assign_value(y, b) |> ignore
+  allocation.add_safepoint_root(first, y, b) |> ignore
+  allocation.add_safepoint_root(first, x, a) |> ignore
+  allocation.add_safepoint_root(last, x, b) |> ignore
+  try @vcode.verify_allocated(function, allocation) catch {
+    MissingSafepointRoot(instruction~, value~) => {
+      assert_eq(instruction, last)
+      assert_eq(value, x)
+    }
+    error => fail("\{error}")
+  } noraise {
+    _ => fail("expected a missing root at the last instruction")
+  }
+  allocation.add_safepoint_root(last, x, a) |> ignore
+  @vcode.verify_allocated(function, allocation)
+  allocation.add_safepoint_root(last, y, b) |> ignore
+  try @vcode.verify_allocated(function, allocation) catch {
+    UnexpectedSafepointRoot(instruction~, value~) => {
+      assert_eq(instruction, last)
+      assert_eq(value, y)
+    }
+    error => fail("\{error}")
+  } noraise {
+    _ =>
+      fail(
+        "expected a root declared only at the first instruction to be rejected",
+      )
+  }
 }

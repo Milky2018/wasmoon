@@ -56,7 +56,7 @@ fn resolve_inline_type_ref(
           return idx
         }
       }
-      raise Unsupported("unknown type reference '\{name}'")
+      raise ParseError("unknown type reference '\{name}'")
     }
     if parse_decimal_index(name) is Some(idx) {
       return idx

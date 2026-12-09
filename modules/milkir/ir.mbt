@@ -17,8 +17,10 @@ priv struct FunctionOwnerContext {
 /// The authoritative SSA definition for a value. Instruction placement is
 /// deliberately absent: definitions belong to the DFG while placement belongs
 /// to block layout.
+#valtype
 #derive(Eq)
 priv enum ValueDefinition {
+  Undefined
   FunctionParameter(Int32)
   BlockParameter(Int32, Int32)
   InstructionResult(InstId, Int32)
@@ -27,7 +29,7 @@ priv enum ValueDefinition {
 ///|
 priv struct ValueData {
   ty : Type
-  mut definition : ValueDefinition?
+  mut definition : ValueDefinition
 }
 
 ///|
@@ -779,7 +781,9 @@ pub fn Inst::first_result(self : Inst) -> Value? {
 }
 
 ///|
-/// Generic memory semantics over an explicit address and offset operand.
+/// Scalar accesses take a base, followed by the stored value for stores.
+/// The final i64 operand supplies the byte offset unless the opcode carries
+/// an immediate displacement (the At variants). Both use 64-bit address arithmetic.
 #derive(Debug, Eq, Hash)
 pub(all) enum MemoryOp {
   Atomic(AtomicMemoryOp)
@@ -787,7 +791,34 @@ pub(all) enum MemoryOp {
   Store(Type)
   LoadNarrow(Type, Int32, Bool)
   StoreNarrow(Int32)
+  LoadAt(Type, Int64)
+  StoreAt(Type, Int64)
+  LoadNarrowAt(Type, Int32, Bool, Int64)
+  StoreNarrowAt(Int32, Int64)
   Vector(VectorMemoryOp)
+}
+
+///|
+/// The byte offset used by a scalar memory access.
+pub(all) enum ScalarMemoryOffset {
+  Immediate(Int64)
+  Operand(Value)
+}
+
+///|
+pub fn Inst::scalar_memory_offset(self : Inst) -> ScalarMemoryOffset? {
+  match self.opcode {
+    Memory(
+      LoadAt(_, d)
+      | StoreAt(_, d)
+      | LoadNarrowAt(_, _, _, d)
+      | StoreNarrowAt(_, d),
+    ) => Some(Immediate(d))
+    Memory(Load(_) | LoadNarrow(_, _, _)) =>
+      self.args.get(1).map(v => Operand(v))
+    Memory(Store(_) | StoreNarrow(_)) => self.args.get(2).map(v => Operand(v))
+    _ => None
+  }
 }
 
 ///|
@@ -1321,7 +1352,7 @@ pub fn Function::signature(self : Function) -> Signature {
 pub fn Function::new_value(self : Function, ty : Type) -> Value {
   let id = self.next_value_id
   self.next_value_id = self.next_value_id + 1
-  self.values.push({ ty, definition: None, })
+  self.values.push({ ty, definition: Undefined, })
   Value(self.owner, id, ty)
 }
 
@@ -1339,11 +1370,11 @@ fn Function::define_value(
     self.record_construction_error(UndefinedValue(value_id=value.id))
     return
   }
-  if self.values[value.id].definition is Some(_) {
+  if self.values[value.id].definition != Undefined {
     self.record_construction_error(DuplicateValueDefinition(value_id=value.id))
     return
   }
-  self.values[value.id].definition = Some(definition)
+  self.values[value.id].definition = definition
 }
 
 ///|
@@ -1404,8 +1435,7 @@ pub fn Function::retain_block_params(
     let (value, _) = item
     if value.id < 0 ||
       value.id >= self.values.length() ||
-      self.values[value.id].definition !=
-      Some(BlockParameter(block.id, old_index)) {
+      self.values[value.id].definition != BlockParameter(block.id, old_index) {
       self.record_construction_error(
         DuplicateValueDefinition(value_id=value.id),
       )
@@ -1413,15 +1443,13 @@ pub fn Function::retain_block_params(
     }
   }
   for item in old_params {
-    self.values[item.0.id].definition = None
+    self.values[item.0.id].definition = Undefined
   }
   block.params.clear()
   for new_index, old_index in keep {
     let item = old_params[old_index]
     block.params.push(item)
-    self.values[item.0.id].definition = Some(
-      BlockParameter(block.id, new_index),
-    )
+    self.values[item.0.id].definition = BlockParameter(block.id, new_index)
   }
 }
 
@@ -1565,7 +1593,7 @@ pub fn Function::defining_inst(self : Function, value : Value) -> Inst? {
   if !self.owns_value(value) || value.id < 0 || value.id >= self.values.length() {
     return None
   }
-  guard self.values[value.id].definition is Some(InstructionResult(inst_id, _)) else {
+  guard self.values[value.id].definition is InstructionResult(inst_id, _) else {
     return None
   }
   self.instruction_by_id(inst_id)

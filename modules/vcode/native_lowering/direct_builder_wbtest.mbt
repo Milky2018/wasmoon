@@ -3,11 +3,13 @@ priv struct SinkTrace {
   operations : Array[Operation]
   operation_blocks : Array[Int32]
   operands : Array[Array[Int32]]
+  result_types : Array[Array[@native.ValueType]]
   roots : Array[Array[Int32]]
   stack_maps : Array[@native.StackMapMetadata?]
   stack_objects : Array[(Int32, Int32)]
   terminated_blocks : Array[Int32]
   terminators : Array[TargetTerminator]
+  terminator_sources : Array[@native.SourceLocation?]
   mut next_block : Int32
   mut next_value : Int32
   mut finished : Bool
@@ -22,11 +24,13 @@ fn traced_sink(
     operations: [],
     operation_blocks: [],
     operands: [],
+    result_types: [],
     roots: [],
     stack_maps: [],
     stack_objects: [],
     terminated_blocks: [],
     terminators: [],
+    terminator_sources: [],
     next_block: 701,
     next_value: 1001,
     finished: false,
@@ -53,8 +57,9 @@ fn traced_sink(
     fn(block, operation, operands, result_types, _, roots, stack_map) {
       trace.operations.push(operation)
       trace.operation_blocks.push(block)
-      trace.operands.push(operands.copy())
-      trace.roots.push(roots.copy())
+      trace.result_types.push(result_types)
+      trace.operands.push(operands)
+      trace.roots.push(roots)
       trace.stack_maps.push(stack_map)
       result_types.map(_ => {
         let value = trace.next_value
@@ -62,7 +67,8 @@ fn traced_sink(
         value
       })
     },
-    fn(block, terminator, _) {
+    fn(block, terminator, metadata) {
+      trace.terminator_sources.push(metadata.source)
       trace.terminated_blocks.push(block)
       trace.terminators.push(terminator)
     },
@@ -97,21 +103,43 @@ test "direct builder maps transient handles to non-dense target ids" {
   let (sink, trace) = traced_sink([101, 303], 509)
   let builder = DirectBuilder::new([I64, I64], sink)
   let parameters = builder.parameters()
-  let result = builder.emit_with_metadata(
-      IntBinary(Add),
-      parameters,
-      [I64],
-      InstructionMetadata::empty(),
-    )[0]
+  let result = builder.emit_value(IntBinary(Add), parameters, I64, None)
+  builder.emit_effect(AtomicFence, [], None)
   builder.return_([result])
   builder.finish()
-  debug_inspect(trace.operands, content="[[101, 303]]")
+  debug_inspect(trace.operands, content="[[101, 303], []]")
+  debug_inspect(trace.result_types, content="[[I64], []]")
   debug_inspect(trace.terminated_blocks, content="[509]")
   guard trace.terminators[0] is Return(returned) else {
     fail("expected return terminator")
   }
   debug_inspect(returned, content="[1001]")
   inspect(trace.finished, content="true")
+}
+
+///|
+test "switch snapshots arguments and accepts a source before the block is flushed" {
+  let (sink, trace) = traced_sink([101, 303], 509)
+  let builder = DirectBuilder::new([I32, I32], sink)
+  let parameters = builder.parameters()
+  let target = builder.create_block([I32])
+  let arguments = [parameters[0]]
+  builder.switch(parameters[1], [(7UL, target, arguments)], target, arguments)
+  arguments[0] = parameters[1]
+  let source = @native.SourceLocation("switch.wat", 5, 2)
+  builder.set_terminator_source(source)
+  assert_true(trace.terminators.is_empty())
+  builder.switch_to_block(target)
+  guard trace.terminators[0] is Switch(303, [arm], 701, default_args) else {
+    fail("expected a switch with mapped target ids")
+  }
+  assert_eq(arm.bits, 7UL)
+  assert_eq(arm.target, 701)
+  debug_inspect(arm.arguments, content="[101]")
+  debug_inspect(default_args, content="[101]")
+  assert_true(trace.terminator_sources[0] == Some(source))
+  builder.return_([])
+  builder.finish()
 }
 
 ///|
@@ -219,12 +247,7 @@ test "direct builder assigns hidden allocation stack maps monotonically" {
       [GcRef64],
       InstructionMetadata::empty(),
     )[0]
-  let second = builder.emit_with_metadata(
-      Call(call),
-      parameters,
-      [GcRef64],
-      InstructionMetadata::empty(),
-    )[0]
+  let second = builder.emit_value(Call(call), parameters, GcRef64, None)
   builder.return_([first, second])
   builder.finish()
   inspect(trace.operations.length(), content="4")

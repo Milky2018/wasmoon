@@ -4,7 +4,6 @@ This document tracks `unsupported` paths in Wasmoon component-model code and cla
 
 ## Method
 
-- Wasmtime-side parser behavior checked with `wasm-tools parse` (same text format accepted by Wasmtime component toolchain).
 - Wasmoon-side behavior checked with `moon run cmd/wasmoon-tools -- wat2wasm`.
 - Runtime/validator notes are mapped to source-level constraints and tested via existing component tests.
 
@@ -26,7 +25,6 @@ This document tracks `unsupported` paths in Wasmoon component-model code and cla
 | Runtime stream payload narrowing | `component/runtime_impl/type_mapping.mbt:21` | stream payload as unsupported valtype | Reject/Trap | Reject (`HostCallError`) | Structured Reject ✅ |
 | Runtime unsupported param/result conversion | `component/runtime_impl/canon_convert.mbt:685` | canonical conversion with non-flattenable unsupported shape | Reject/Trap | Reject (`HostCallError`) | Structured Reject ✅ |
 | CLI component-test unknown command | `component_conformance/component_script.mbt` | `{ "type": "assert_magic_typo", ... }` | N/A | Fail with `COMP_TEST_UNSUPPORTED_COMMAND` | Structured Reject ✅ |
-| Runner unsupported masking guard | `scripts/run_component_wast.mbtx:742` | `assert_invalid` / `assert_malformed` parse error with `unsupported` | N/A | Now hard-fail (no pass masking) | Structured Reject ✅ |
 
 ## Remaining sweep buckets
 

@@ -1,4 +1,7 @@
 import {
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "Milky2018/wasm_component/text",
   "Milky2018/wasm_component" @component_types,
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/component_native",

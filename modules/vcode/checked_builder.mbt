@@ -89,12 +89,12 @@ pub fn[Inst] CheckedBuilder::value_type(
 ///|
 fn[Inst] CheckedBuilder::validate_local_facts(
   self : CheckedBuilder[Inst],
-  successors : Array[Edge],
-  clobbers : Array[PhysicalReg],
+  successors : ArrayView[Edge],
+  clobbers : ArrayView[PhysicalReg],
   metadata : InstructionMetadata,
 ) -> Int32? raise VCodeBuildError {
   let function = self.builder.function
-  if first_duplicate_clobber(clobbers[:]) is Some(reg) {
+  if first_duplicate_clobber(clobbers) is Some(reg) {
     raise DuplicateClobber(reg~)
   }
   for edge in successors {
@@ -158,20 +158,53 @@ pub fn[Inst] CheckedBuilder::append_body(
   clobbers : Array[PhysicalReg],
   metadata : InstructionMetadata,
 ) -> (Instruction, Array[Value]) raise VCodeBuildError {
+  let instruction = self.append_instruction(
+    block, inst, inputs, outputs, clobbers, metadata,
+  )
+  (instruction, self.builder.function.result_view(instruction).to_owned())
+}
+
+///|
+/// Append a constrained body instruction and borrow its results from the function.
+pub fn[Inst] CheckedBuilder::append_body_results(
+  self : CheckedBuilder[Inst],
+  block : Block,
+  inst : Inst,
+  inputs : Array[Input],
+  outputs : Array[Output],
+  clobbers : ArrayView[PhysicalReg],
+  metadata : InstructionMetadata,
+) -> ArrayView[Value] raise VCodeBuildError {
+  let instruction = self.append_instruction(
+    block, inst, inputs, outputs, clobbers, metadata,
+  )
+  self.builder.function.result_view(instruction)
+}
+
+///|
+fn[Inst] CheckedBuilder::append_instruction(
+  self : CheckedBuilder[Inst],
+  block : Block,
+  inst : Inst,
+  inputs : Array[Input],
+  outputs : Array[Output],
+  clobbers : ArrayView[PhysicalReg],
+  metadata : InstructionMetadata,
+) -> Instruction raise VCodeBuildError {
   self.builder.require_body_open(block)
   let input_tie_ids = self.builder.validate_instruction(
     inputs,
-    outputs,
+    outputs[:],
     [],
     metadata,
   )
   let stack_map_id = self.validate_local_facts([], clobbers, metadata)
-  let result = self.builder.commit_instruction(
+  let instruction = self.builder.commit_instruction(
     block,
     inst,
     Body,
     inputs,
-    outputs,
+    outputs[:],
     [],
     clobbers,
     metadata,
@@ -179,7 +212,7 @@ pub fn[Inst] CheckedBuilder::append_body(
     true,
   )
   self.record_stack_map(stack_map_id)
-  result
+  instruction
 }
 
 ///|
@@ -195,6 +228,43 @@ pub fn[Inst] CheckedBuilder::append_body_unconstrained(
   clobbers : Array[PhysicalReg],
   metadata : InstructionMetadata,
 ) -> (Instruction, Array[Value]) raise VCodeBuildError {
+  let instruction = self.append_unconstrained_instruction(
+    block, inst, inputs, output_types, clobbers, metadata,
+  )
+  (instruction, self.builder.function.result_view(instruction).to_owned())
+}
+
+///|
+/// Append a selected instruction and borrow its results from the function's result pool.
+pub fn[Inst] CheckedBuilder::append_unconstrained_results(
+  self : CheckedBuilder[Inst],
+  block : Block,
+  inst : Inst,
+  inputs : Array[Value],
+  output_types : Array[ValueType],
+  metadata : InstructionMetadata,
+) -> ArrayView[Value] raise VCodeBuildError {
+  let instruction = self.append_unconstrained_instruction(
+    block,
+    inst,
+    inputs,
+    output_types,
+    [],
+    metadata,
+  )
+  self.builder.function.result_view(instruction)
+}
+
+///|
+fn[Inst] CheckedBuilder::append_unconstrained_instruction(
+  self : CheckedBuilder[Inst],
+  block : Block,
+  inst : Inst,
+  inputs : Array[Value],
+  output_types : Array[ValueType],
+  clobbers : ArrayView[PhysicalReg],
+  metadata : InstructionMetadata,
+) -> Instruction raise VCodeBuildError {
   self.builder.require_body_open(block)
   self.builder.validate_unconstrained_inputs(inputs, metadata)
   let stack_map_id = self.validate_local_facts([], clobbers, metadata)
@@ -219,22 +289,26 @@ pub fn[Inst] CheckedBuilder::set_terminator(
   let input_tie_ids = self.builder.validate_instruction(
     inputs,
     [],
-    successors,
+    successors[:],
     metadata,
   )
-  let stack_map_id = self.validate_local_facts(successors, clobbers, metadata)
+  let stack_map_id = self.validate_local_facts(
+    successors[:],
+    clobbers,
+    metadata,
+  )
   let instruction = self.builder.commit_instruction(
-      block,
-      inst,
-      Terminator,
-      inputs,
-      [],
-      successors,
-      clobbers,
-      metadata,
-      input_tie_ids,
-      true,
-    ).0
+    block,
+    inst,
+    Terminator,
+    inputs,
+    [],
+    successors[:],
+    clobbers,
+    metadata,
+    input_tie_ids,
+    true,
+  )
   self.record_stack_map(stack_map_id)
   instruction
 }

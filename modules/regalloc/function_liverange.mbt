@@ -18,22 +18,18 @@ fn[F : FunctionView] collect_function_liveness(
 ) -> Array[Array[Int32]] {
   let word_count = (function.value_count() + 63) / 64
   let block_count = function.block_count()
-  let use_dense = block_count == 0 || word_count <= 262144 / block_count
-  let block_defs : Array[SparseVRegSet] = []
-  let live_in : Array[SparseVRegSet] = []
-  let successors : Array[Array[Int32]] = []
-  let block_ids : Array[Int32] = []
-  for block in 0..<function.block_count() {
-    let definitions = if use_dense {
-      SparseVRegSet::dense(function.value_count())
-    } else {
-      SparseVRegSet()
-    }
-    let uses = if use_dense {
-      SparseVRegSet::dense(function.value_count())
-    } else {
-      SparseVRegSet()
-    }
+  let width = if block_count == 0 || word_count <= 262144 / block_count {
+    Some(word_count)
+  } else {
+    None
+  }
+  let block_defs = new_liveness_sets(block_count, width)
+  let live_in = new_liveness_sets(block_count, width)
+  let predecessors : Array[Array[Int32]] = Array::makei(block_count, _ => [])
+  let successors : Array[Array[Int32]] = Array::makei(block_count, _ => [])
+  for block in 0..<block_count {
+    let definitions = block_defs[block]
+    let uses = live_in[block]
     let block_start = ProgramPoint(block, -1)
     for parameter in 0..<function.block_parameter_count(block) {
       let value = function.block_parameter_at(block, parameter)
@@ -78,6 +74,11 @@ fn[F : FunctionView] collect_function_liveness(
     }
     let successor_count = function.block_successor_count(block)
     for successor in 0..<successor_count {
+      let target = function.block_successor_at(block, successor)
+      if target >= 0 && target < block_count {
+        successors[block].push(target)
+        predecessors[target].push(block)
+      }
       for argument_index in 0..<function.edge_argument_count(block, successor) {
         let argument = function.edge_argument_at(
           block, successor, argument_index,
@@ -87,18 +88,10 @@ fn[F : FunctionView] collect_function_liveness(
         }
       }
     }
-    block_defs.push(definitions)
-    live_in.push(uses)
-    block_ids.push(block)
-    successors.push(
-      Array::makei(successor_count, successor => {
-        function.block_successor_at(block, successor)
-      }),
-    )
   }
   propagate_live_sets(
-    function.block_count(),
-    build_dense_successor_edges(block_ids, successors),
+    block_count,
+    { preds: predecessors, succs: successors, },
     block_defs,
     live_in,
   )

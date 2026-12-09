@@ -245,7 +245,8 @@ fn parse_canon(reader : Reader) -> Canon raise ComponentParseError {
     CANON_WAITABLE_JOIN => WaitableJoin
     CANON_BACKPRESSURE_INC => BackpressureInc
     CANON_BACKPRESSURE_DEC => BackpressureDec
-    _ => raise UnsupportedCanonOpcode(tag)
+    0x40 | 0x41 | 0x42 => raise UnsupportedCanonOpcode(tag)
+    _ => raise InvalidCanonSection
   }
 }
 

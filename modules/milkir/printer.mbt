@@ -474,6 +474,13 @@ fn format_opcode(opcode : Opcode, operands : Array[Value]) -> String {
           let sign_str = if signed { "s" } else { "u" }
           "load\{bits}_\{sign_str}.\{result_ty} \{ops}"
         }
+        LoadAt(ty, disp) => "load.\{ty} \{ops}, offset=\{disp}"
+        StoreAt(ty, disp) => "store.\{ty} \{ops}, offset=\{disp}"
+        LoadNarrowAt(ty, bits, signed, disp) => {
+          let sign = if signed { "s" } else { "u" }
+          "load\{bits}_\{sign}.\{ty} \{ops}, offset=\{disp}"
+        }
+        StoreNarrowAt(bits, disp) => "store\{bits} \{ops}, offset=\{disp}"
         StoreNarrow(bits) => "store\{bits} \{ops}"
         Vector(opcode) => format_vector_memory_opcode(opcode, operands)
       }

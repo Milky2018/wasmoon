@@ -194,7 +194,8 @@ pub fn Allocation::summary(self : Allocation) -> String {
       None => ()
     }
   }
-  for instruction_index, locations in self.operand_locations {
+  for instruction_index, range in self.operand_ranges {
+    let locations = self.operand_locations[range.start:range.start + range.count]
     for operand_index, location in locations {
       match location {
         Some(location) =>

@@ -270,7 +270,6 @@ test "encoder round-trips sections, core module types with exception tags, and n
         desc: Some(FuncType(0)),
       },
     ]),
-    Value(b"\x00"),
   ]
 
   let bytes = @encoder.encode_component_sections(sections)

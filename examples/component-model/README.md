@@ -3,12 +3,6 @@
 This directory contains focused component-model `.wast` examples for validating
 Wasmoon behavior.
 
-## Run All Examples
-
-```bash
-moonx scripts/run_component_wast.mbtx --dir examples/component-model --rec
-```
-
 ## Example List
 
 1. `01-hello-component.wast`

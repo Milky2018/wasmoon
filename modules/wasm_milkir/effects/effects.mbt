@@ -86,8 +86,12 @@ pub fn analyze(opcode : @milkir.Opcode) -> Effects {
       Effects(may_trap=true)
     Scalar(_) | Vector(_) => Effects()
     GlobalValue(_) => Effects(read=Some(Unknown))
-    Memory(Load(_) | LoadNarrow(_, _, _)) =>
-      Effects(read=Some(Unknown), may_trap=true)
+    Memory(
+      Load(_)
+      | LoadNarrow(_, _, _)
+      | LoadAt(_, _)
+      | LoadNarrowAt(_, _, _, _),
+    ) => Effects(read=Some(Unknown), may_trap=true)
     Memory(_) | Call(_) => unknown()
     Ext(extension, _) =>
       match @wasm_milkir.decode(extension) {

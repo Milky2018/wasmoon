@@ -12,5 +12,8 @@ pub using @parser {
   format_wat_error,
   parse,
   parse_wast,
+  parse_float32,
+  parse_float64,
+  parse_integer_bits,
   parse_string_literal,
 }

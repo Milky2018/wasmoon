@@ -8,11 +8,6 @@ on:
         description: Suite-relative WAST path glob
         default: '*'
         type: string
-      lane:
-        description: Test lane
-        default: all
-        type: choice
-        options: [all, core, component]
       mode:
         description: Execution mode
         default: both
@@ -36,7 +31,6 @@ jobs:
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s latest
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/install-wasm-tools
       - name: Build Wasmoon
         run: ./install.sh
       - name: Check the corpus and runner
@@ -45,11 +39,10 @@ jobs:
       - name: Run misc testsuite
         env:
           MISC_FILTER: ${{ inputs.filter }}
-          MISC_LANE: ${{ inputs.lane }}
           MISC_MODE: ${{ inputs.mode }}
         run: |
           moonx scripts/run_wasmtime_misc.mbtx \
-            --filter "$MISC_FILTER" --lane "$MISC_LANE" --mode "$MISC_MODE" \
+            --filter "$MISC_FILTER" --mode "$MISC_MODE" \
             --output "$RUNNER_TEMP/wasmtime-misc-ci"
       - uses: actions/upload-artifact@v4
         if: always()

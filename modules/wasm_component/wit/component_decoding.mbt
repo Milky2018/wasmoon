@@ -2,8 +2,7 @@
 /// Minimal decoder for wasm-encoded WIT packages.
 ///
 /// This is intended to support `wasmoon-tools wit <component.wasm>` by extracting a
-/// best-effort WIT document from a component binary produced by `wasm-tools component wit`
-/// or `wasmoon-tools wit --wasm`.
+/// best-effort WIT document from a binary WIT package.
 ///
 /// This currently focuses on the "type-only" shape of WIT package components:
 /// top-level type exports for interfaces/worlds where each exported type is a

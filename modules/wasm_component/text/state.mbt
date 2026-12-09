@@ -266,19 +266,19 @@ fn parse_name_attributes(
     )
     if kind == "implements" {
       if has_implements {
-        raise Unsupported("duplicate `implements` attribute")
+        raise ParseError("duplicate `implements` attribute")
       }
       has_implements = true
       attributes.push(Implements(value_bytes))
     } else if kind == "versionsuffix" {
       if has_version {
-        raise Unsupported("duplicate `versionsuffix` attribute")
+        raise ParseError("duplicate `versionsuffix` attribute")
       }
       has_version = true
       attributes.push(VersionSuffix(value_bytes))
     } else {
       if has_external_id {
-        raise Unsupported("duplicate `external-id` attribute")
+        raise ParseError("duplicate `external-id` attribute")
       }
       has_external_id = true
       attributes.push(ExternalId(value_bytes))
@@ -394,7 +394,7 @@ fn resolve_reference(
       if lookup_named_index(bindings, text) is Some(idx) {
         return idx
       }
-      raise Unsupported("unknown \{context} reference '\{text}'")
+      raise ParseError("unknown \{context} reference '\{text}'")
     }
     if parse_decimal_index(text) is Some(idx) {
       return idx
@@ -427,7 +427,7 @@ fn resolve_scoped_reference(
         return alias_index
       }
     }
-    raise Unsupported("unknown \{context} reference '\{name}'")
+    raise ParseError("unknown \{context} reference '\{name}'")
   }
   resolve_reference(expr, space.names, context)
 }

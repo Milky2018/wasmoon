@@ -110,18 +110,10 @@ fn append_body(
   inputs : Array[@vcode.Input],
   outputs : Array[@vcode.Output],
   metadata : @vcode.InstructionMetadata,
-) -> Array[@vcode.Value] raise AArch64LowerError {
-  let (_, results) = builder.append_body(
-    block,
-    instruction,
-    inputs,
-    outputs,
-    [],
-    metadata,
-  ) catch {
+) -> ArrayView[@vcode.Value] raise AArch64LowerError {
+  builder.append_body_results(block, instruction, inputs, outputs, [], metadata) catch {
     error => raise BuildFailure(cause=error)
   }
-  results
 }
 
 ///|
@@ -132,18 +124,12 @@ fn append_unconstrained_body(
   inputs : Array[@vcode.Value],
   output_types : Array[@native.ValueType],
   metadata : @vcode.InstructionMetadata,
-) -> Array[@vcode.Value] raise AArch64LowerError {
-  let (_, results) = builder.append_body_unconstrained(
-    block,
-    instruction,
-    inputs,
-    output_types,
-    [],
-    metadata,
+) -> ArrayView[@vcode.Value] raise AArch64LowerError {
+  builder.append_unconstrained_results(
+    block, instruction, inputs, output_types, metadata,
   ) catch {
     error => raise BuildFailure(cause=error)
   }
-  results
 }
 
 ///|

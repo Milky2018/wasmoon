@@ -794,6 +794,24 @@ test "Store executable ordinal index follows replacement sparse fallback and cle
 }
 
 ///|
+test "partial Store ordinal indexes preserve lookups outside the indexed run" {
+  let registry = @wasmoon_jit.NativeCallableRegistry()
+  let context = @jit_ffi.JITContext::new(0)
+  context.bind_callable_registry(registry, [], [])
+  let keys = [0, 7, 54, 55, 56, 57]
+  let refs = keys.map(@wasmoon_jit.encode_store_funcref)
+  registry.replace([-1], refs.map(ref_ => (ref_, 0)))
+  registry.replace_functions(keys.map(key => (key, key.to_int64() + 16L)), [])
+  for i, ref_ in refs {
+    assert_eq(@native_test_support.callable_lookup(registry, ref_), 0)
+    assert_eq(
+      @native_test_support.context_callable_native_reference(context, ref_),
+      (keys[i].to_int64() + 16L) | 0x2000000000000000L,
+    )
+  }
+}
+
+///|
 test "callable batches preserve empty slots and release only their own installation" {
   let context = @wasmoon_jit.NativeJITContext::try_alloc(0).unwrap()
   for targets in [[], [0L, 0L]] {

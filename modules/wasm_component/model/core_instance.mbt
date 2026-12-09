@@ -47,6 +47,7 @@ fn parse_core_instanceexpr(
       let module_idx = reader.read_leb_u32()
       let args = reader.read_vector(r => {
         let (name, sortidx) = parse_core_named_index(r)
+        guard sortidx.sort is Core(0x12) else { raise InvalidInstanceSection }
         ({ name, sortidx, } : CoreInstantiateArg)
       })
       Instantiate(module_idx, args)

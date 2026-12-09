@@ -161,6 +161,17 @@ pub fn InstructionContext::emit(
 }
 
 ///|
+/// Emit a rootless operation that produces one value.
+pub fn InstructionContext::emit_value(
+  self : InstructionContext,
+  operation : @lowering.Operation,
+  operands : ArrayView[@lowering.Value],
+  result_type : @native.ValueType,
+) -> @lowering.Value {
+  self.builder.emit_value(operation, operands, result_type, self.source)
+}
+
+///|
 pub fn InstructionContext::finish_operation(
   self : InstructionContext,
   operation : @lowering.Operation,

@@ -119,7 +119,7 @@ fn parse_limits_u32(
 fn parse_core_functype(
   reader : Reader,
 ) -> @types.FuncType raise ComponentRuntimeError {
-  let form = reader.read_u8() catch {
+  let form = reader.read_func_type_form() catch {
     e => raise ComponentParseError(e.to_string())
   }
   if form != 0x60 {

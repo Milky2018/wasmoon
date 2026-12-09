@@ -6,8 +6,7 @@ pub(all) struct ResolveResult {
 
 ///|
 /// Apply file-scoped `toplevel-use` aliases to all paths within this document and
-/// remove all `toplevel-use` items. This matches wasm-tools behavior where the
-/// resolved output does not contain `toplevel-use` directives.
+/// remove the resolved `toplevel-use` items.
 pub fn desugar_toplevel_use(doc : Package) -> Package raise WitError {
   let aliases = collect_toplevel_aliases(doc)
   let items : Array[TopItem] = []
@@ -102,14 +101,13 @@ pub fn resolve_package(
 }
 
 // ============================================================
-// wasm-tools Parity Helpers (Partial)
+// World import helpers
 // ============================================================
 
 ///|
 /// "Importize" a world: drop all original imports and convert exports into imports.
 ///
-/// This mirrors the `wasm-tools component wit --importize-world` behavior:
-/// the resulting world describes the interface needed to *import* a component
+/// The resulting world describes the interface needed to *import* a component
 /// that implements the original world's exports.
 pub fn importize_world(world : World, out_name : String) -> World {
   let items : Array[WorldItem] = []

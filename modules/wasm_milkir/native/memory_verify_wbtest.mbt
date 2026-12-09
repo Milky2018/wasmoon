@@ -199,3 +199,37 @@ test "array element payload preserves its admitted width" {
     assert_eq(verify_gc_borrows(b.finalize()), width == 1)
   }
 }
+
+///|
+test "immediate field accesses respect projected extent and reference barriers" {
+  for
+    (bytes, writing, reference, allowed) in [
+      (0L, false, false, true),
+      (8L, false, false, false),
+      (0L, true, false, true),
+      (0L, true, true, false),
+      (0L, false, true, true),
+    ] {
+    let b = @milkir.FunctionBuilder("field_access")
+    let object = b.add_param(Ref)
+    let ty : @milkir.Type = if reference { Ref } else { I64 }
+    let value = b.add_param(ty)
+    let data = b.emit_ext_inst(Ptr, projection_opcode(StructData(0)), [object])
+    let field = b.emit_ext_inst(
+      Ptr,
+      projection_opcode(
+        FieldData(0, 0, 8, if reference { 1 } else { 0 }, !writing),
+      ),
+      [data],
+    )
+    if writing {
+      b.store_ptr_at(ty, field, value, bytes)
+    } else {
+      b.load_ptr_at(ty, field, bytes) |> ignore
+    }
+    b.return_([])
+    let function = b.finalize()
+    function.verify()
+    assert_eq(verify_gc_borrows(function), allowed)
+  }
+}

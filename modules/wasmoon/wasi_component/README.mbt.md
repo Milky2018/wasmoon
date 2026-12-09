@@ -48,8 +48,7 @@ directory ancestry before a native operation can mutate the filesystem.
 
 The WIT snapshots, normalized contracts, generator, and upstream provenance
 are under `wit/`. Normal package builds consume committed generated MoonBit
-source; the CI drift check uses the pinned public `wasm-tools` release to
-verify that the normalized contracts still match the WIT inputs.
+source. CI checks the generated tables against the checked-in contracts and WIT source digests.
 
 ## Async ownership
 

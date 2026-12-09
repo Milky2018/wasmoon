@@ -22,6 +22,11 @@ async fn main {
     OptionArg("output", long="output"),
   ]).parse()
   let binary = @fs.realpath(args.values["wasmoon"][0])
+  let tools = if @async.platform is Windows {
+    "./wasmoon-tools.exe"
+  } else {
+    "./wasmoon-tools"
+  }
   let tmp = @fs.tmpdir(prefix="wasmoon-readiness-")
   defer @fs.remove(tmp, recursive=true)
   let data = b"x\r\n\x1a"
@@ -96,7 +101,7 @@ async fn main {
     let file = tmp + "/guest.wasm"
     @fs.write_text(tmp + "/guest.wat", wat)
     ignore(
-      @process.run("wasm-tools", ["parse", tmp + "/guest.wat", "-o", file], accepted_exit_code=code => {
+      @process.run(tools, ["wat2wasm", tmp + "/guest.wat", "-o", file], accepted_exit_code=code => {
         code == 0
       }),
     )

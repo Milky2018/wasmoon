@@ -118,11 +118,19 @@ pub fn Edit::edge_move(
 }
 
 ///|
-#derive(Eq)
 priv struct SafepointRootLocation {
   instruction : Instruction
   value : Value
   location : AllocationLocation
+}
+
+///|
+/// The explicit prefix is followed by any implicit GC-root operands.
+#valtype
+priv struct AllocationOperandRange {
+  start : Int32
+  explicit_count : Int32
+  count : Int32
 }
 
 ///|
@@ -134,10 +142,10 @@ struct Allocation {
   source_block_count : Int32
   source_instruction_count : Int32
   value_types : Array[ValueType]
-  operand_counts : Array[Int32]
-  operand_values : Array[Array[Int32]]
+  operand_ranges : Array[AllocationOperandRange]
+  operand_values : Array[Int32]
   value_locations : Array[AllocationLocation?]
-  operand_locations : Array[Array[AllocationLocation?]]
+  operand_locations : Array[AllocationLocation?]
   stack_slots : Array[StackSlotData]
   edits : Array[Edit]
   before_edits : Array[Array[Edit]?]
@@ -148,22 +156,23 @@ struct Allocation {
 }
 
 ///|
-fn[Inst] Allocation::for_function_with_storage(
+fn[Inst] Allocation::with_operand_ranges(
   function : Function[Inst],
-  value_locations : Array[AllocationLocation?],
-  operand_locations : Array[Array[AllocationLocation?]],
-  stack_slots : Array[StackSlotData],
+  include_implicit~ : Bool,
 ) -> Allocation {
-  let operand_counts : Array[Int32] = []
-  let operand_values : Array[Array[Int32]] = []
-  for data in function.instructions {
-    operand_counts.push(data.operand_count)
-    operand_values.push(
-      Array::makei(data.operand_count, operand_index => {
-        function.operands[data.operand_start + operand_index].vreg.id
-      }),
-    )
-  }
+  let operand_values : Array[Int32] = Array(capacity=function.operands.length())
+  let operand_ranges = function.instructions.map(data => {
+    let start = operand_values.length()
+    let count = if include_implicit {
+      data.allocation_operand_count
+    } else {
+      data.operand_count
+    }
+    for index in 0..<count {
+      operand_values.push(function.operands[data.operand_start + index].vreg.id)
+    }
+    { start, explicit_count: data.operand_count, count, }
+  })
   let value_types = function.values.map(value => value.ty)
   {
     source_owner: function.owner,
@@ -173,11 +182,11 @@ fn[Inst] Allocation::for_function_with_storage(
     source_block_count: function.block_count(),
     source_instruction_count: function.instruction_count(),
     value_types,
-    operand_counts,
+    operand_ranges,
     operand_values,
-    value_locations,
-    operand_locations,
-    stack_slots,
+    value_locations: Array::make(function.value_count(), None),
+    operand_locations: Array::make(operand_values.length(), None),
+    stack_slots: [],
     edits: [],
     before_edits: Array::make(function.instruction_count(), None),
     after_edits: Array::make(function.instruction_count(), None),
@@ -189,15 +198,7 @@ fn[Inst] Allocation::for_function_with_storage(
 
 ///|
 pub fn[Inst] Allocation::for_function(function : Function[Inst]) -> Allocation {
-  Allocation::for_function_with_storage(
-    function,
-    Array::make(function.value_count(), None),
-    Array::makei(function.instruction_count(), instruction => {
-      let data = function.instructions[instruction]
-      Array::make(data.operand_count, None)
-    }),
-    [],
-  )
+  Allocation::with_operand_ranges(function, include_implicit=false)
 }
 
 ///|
@@ -411,15 +412,16 @@ pub fn Allocation::assign_operand_location(
 ) -> Bool {
   if !self.owns_instruction(instruction) ||
     operand_index < 0 ||
-    operand_index >= self.operand_counts[instruction.id] {
+    operand_index >= self.operand_ranges[instruction.id].explicit_count {
     return false
   }
-  let value = self.operand_values[instruction.id][operand_index]
+  let index = self.operand_ranges[instruction.id].start + operand_index
+  let value = self.operand_values[index]
   guard self.import_location(location) is Some(dense) else { return false }
   if !self.dense_location_matches(dense, self.value_types[value]) {
     return false
   }
-  self.operand_locations[instruction.id][operand_index] = Some(dense)
+  self.operand_locations[index] = Some(dense)
   true
 }
 
@@ -434,19 +436,29 @@ pub fn Allocation::assign_operand(
 }
 
 ///|
+fn Allocation::assignment_for(
+  self : Allocation,
+  instruction : Instruction,
+  operand_index : Int32,
+) -> AllocationLocation? {
+  if !self.owns_instruction(instruction) ||
+    operand_index < 0 ||
+    operand_index >= self.operand_ranges[instruction.id].explicit_count {
+    return None
+  }
+  let index = self.operand_ranges[instruction.id].start + operand_index
+  self.operand_locations[index]
+}
+
+///|
 pub fn Allocation::operand_location(
   self : Allocation,
   instruction : Instruction,
   operand_index : Int32,
 ) -> Location? {
-  if !self.owns_instruction(instruction) ||
-    operand_index < 0 ||
-    operand_index >= self.operand_counts[instruction.id] {
-    return None
-  }
-  self.operand_locations[instruction.id][operand_index].bind(location => {
-    self.export_location(location)
-  })
+  self
+  .assignment_for(instruction, operand_index)
+  .bind(location => self.export_location(location))
 }
 
 ///|
@@ -457,12 +469,12 @@ pub fn Allocation::allocated_operand_location_at(
   instruction : Int32,
   operand : Int32,
 ) -> AllocationLocation? {
-  if instruction < 0 || instruction >= self.operand_locations.length() {
+  if instruction < 0 || instruction >= self.operand_ranges.length() {
     return None
   }
-  let locations = self.operand_locations[instruction]
-  if operand >= 0 && operand < locations.length() {
-    locations[operand]
+  let range = self.operand_ranges[instruction]
+  if operand >= 0 && operand < range.count {
+    self.operand_locations[range.start + operand]
   } else {
     None
   }

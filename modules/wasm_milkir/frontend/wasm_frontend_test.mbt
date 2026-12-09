@@ -694,9 +694,9 @@ test "lower memory operations through native MilkIR memory ops" {
       [
         I32Const(0),
         I32Const(42),
-        I32Store(0, 2, 0),
+        I32Store(0, 2, 12),
         I32Const(0),
-        I32Load(0, 2, 0),
+        I32Load(0, 2, 12),
       ],
       "memory_roundtrip",
     ),
@@ -715,6 +715,8 @@ test "lower memory operations through native MilkIR memory ops" {
   inspect(text.contains("context_field wasm:0[0]"), content="true")
   inspect(text.contains("load.i32"), content="true")
   inspect(text.contains("store.i32"), content="true")
+  inspect(text.contains("offset=12"), content="true")
+  inspect(text.contains("iconst 12"), content="false")
   @wasm_milkir.verify_function(func)
 }
 

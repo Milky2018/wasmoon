@@ -16,8 +16,7 @@ native leak sanitizers cannot detect entries retained in a reachable `Map`.
 
 The current lanes do not prove memory safety, termination, side-channel
 resistance, host capability confinement, or conformance for every Component
-Model proposal. The stable 0.2, current 0.3 async, and future-gated conformance
-suites remain separate evidence.
+Model proposal.
 
 ## Continuous integration
 
@@ -27,10 +26,6 @@ is accepted, and the next value is rejected. Logical resource release is
 exercised by `runtime_cleanup_wbtest.mbt`: repeated stream/future operations
 return tables to baseline, cancellation/destructor callbacks run, and failed
 instantiation rolls registration back. These tests run in the native suite.
-
-The Linux AMD64 and macOS ARM64 jobs each run the stable 0.2, current 0.3
-async, and future-gated suites through both JIT and interpreter execution, in
-one platform job rather than separate Component Model jobs.
 
 A separate Linux ASan/UBSan job runs `scripts/run_sanitizers.mbtx`. Its selected
 test closure includes `wasmoon_jit/native_handles_test.mbt`, covering retained

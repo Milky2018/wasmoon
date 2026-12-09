@@ -367,8 +367,7 @@ fn validate_extern_name_string(
     return
   }
   // Component type section names are decoded as UTF-8 strings by the parser.
-  // For now we only validate ASCII-compatible names to match the wasm-tools
-  // component-spec suite.
+  // Only ASCII-compatible names are checked here.
   let bytes : Array[Byte] = []
   for c in name {
     let cp = c.to_int()
