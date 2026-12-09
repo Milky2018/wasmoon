@@ -185,7 +185,7 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
       for operand in function.instruction_operands(instruction) {
-        if operand.constraint is PreservedHome {
+        if operand.constraint is PreservedHome || operand_reads_late(operand) {
           for clobber in function.instruction_clobbers(instruction) {
             if clobber.class == operand.vreg.class &&
               !home_reg_is_forbidden(operand.vreg.id, clobber) {

@@ -385,48 +385,55 @@ fn[Inst] Function::allocation_block_live_out(
 ) -> Array[Array[UInt64]] {
   let value_count = self.value_count()
   let block_count = self.block_count()
-  let live_in = Array::makei(block_count, _ => value_bitset(value_count))
   let live_out = Array::makei(block_count, _ => value_bitset(value_count))
-  let mut changed = true
-  while changed {
-    changed = false
-    for reverse_index in 0..<block_count {
-      let block_index = block_count - reverse_index - 1
-      let next_out = value_bitset(value_count)
-      let terminator = self.blocks[block_index].terminator.unwrap()
-      for edge in self.instructions[terminator.id].successors {
-        for word in 0..<next_out.length() {
-          next_out[word] = next_out[word] | live_in[edge.target.id][word]
-        }
-        for argument in edge.arguments {
-          value_bitset_set(next_out, argument.id)
+  let predecessors = self.predecessors()
+  for block_index, block in self.blocks {
+    for edge in self.instructions[block.terminator.unwrap().id].successors {
+      for argument in edge.arguments {
+        value_bitset_set(live_out[block_index], argument.id)
+      }
+    }
+  }
+  let pending = Array::make(block_count, true)
+  let worklist = Array::makei(block_count, i => i)
+  while worklist.pop() is Some(block_index) {
+    pending[block_index] = false
+    let live_in = live_out[block_index].copy()
+    let block = self.blocks[block_index]
+    for i = block.body.length(); i >= 0; i = i - 1 {
+      let instruction = if i == block.body.length() {
+        block.terminator.unwrap()
+      } else {
+        block.body[i]
+      }
+      for result in self.result_view(instruction) {
+        value_bitset_clear(live_in, result.id)
+      }
+      for operand in self.instruction_operands(instruction) {
+        if operand.role is Use || operand.role is UseDef {
+          value_bitset_set(live_in, operand.value.id)
         }
       }
-      let next_in = next_out.copy()
-      let instructions = self.blocks[block_index].body.copy()
-      instructions.push(terminator)
-      for reverse_inst in 0..<instructions.length() {
-        let instruction = instructions[instructions.length() - reverse_inst - 1]
-        let data = self.instructions[instruction.id]
-        for result in self.result_view(instruction) {
-          value_bitset_clear(next_in, result.id)
-        }
-        for operand in self.instruction_operands(instruction) {
-          if operand.role is Use || operand.role is UseDef {
-            value_bitset_set(next_in, operand.value.id)
-          }
-        }
-        for root in data.metadata.live_gc_roots {
-          value_bitset_set(next_in, root.id)
+      for root in self.instructions[instruction.id].metadata.live_gc_roots {
+        value_bitset_set(live_in, root.id)
+      }
+    }
+    for parameter in block.parameters {
+      value_bitset_clear(live_in, parameter.id)
+    }
+    for pred in predecessors[block_index] {
+      let out = live_out[pred]
+      let mut changed = false
+      for word, live in live_in {
+        let merged = out[word] | live
+        if out[word] != merged {
+          out[word] = merged
+          changed = true
         }
       }
-      for parameter in self.blocks[block_index].parameters {
-        value_bitset_clear(next_in, parameter.id)
-      }
-      if next_out != live_out[block_index] || next_in != live_in[block_index] {
-        live_out[block_index] = next_out
-        live_in[block_index] = next_in
-        changed = true
+      if changed && !pending[pred] {
+        worklist.push(pred)
+        pending[pred] = true
       }
     }
   }

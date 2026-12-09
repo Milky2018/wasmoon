@@ -370,3 +370,44 @@ test "loop backedge keeps an unused parameter distinct at block entry" {
     allocation.value_location(live),
   )
 }
+
+///|
+test "both stateless entry points forward the home-read classifier" {
+  let b : @vcode.Builder[Bool] = Builder("home_reads", [])
+  let entry = b.entry_block()
+  let header = b.create_block([])
+  let exit = b.create_block([])
+  let r0 = @vcode.PhysicalReg(0, Int)
+  let meta = @vcode.InstructionMetadata::empty()
+  let (def, values) = b.append_body(
+    entry,
+    false,
+    [],
+    [@vcode.Output::any(I64)],
+    [],
+    meta,
+  )
+  let read = @vcode.Input::any(values[0])
+  b.set_terminator(entry, false, [], [Edge(header, [])], [], meta) |> ignore
+  b.set_terminator(
+    header,
+    false,
+    [read],
+    [Edge(header, []), Edge(exit, [])],
+    [],
+    meta,
+  )
+  |> ignore
+  b.append_body(exit, false, [], [], [r0], meta) |> ignore
+  b.set_terminator(exit, true, [read], [], [], meta) |> ignore
+  let function = b.finish()
+  let environment = @vcode_regalloc.VCodeAllocationEnvironment([r0], [
+    PhysicalReg(1, Int),
+  ])
+  let conservative = @vcode_regalloc.allocate_vcode(function, environment)
+  assert_eq(conservative.edits_at(def, After).length(), 1)
+  let allocation = @vcode_regalloc.allocate_vcode(function, environment, reads_value_homes=inst =>
+    inst)
+  assert_eq(allocation.edits_at(def, After).length(), 0)
+  assert_eq(allocation.edge_edits_at(header, 1).length(), 1)
+}

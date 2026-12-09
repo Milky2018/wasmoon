@@ -262,9 +262,10 @@ fn find_scratch_reg(
   environment : MachineEnv,
   class : RegClass,
   used : Array[PhysicalReg],
+  excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
   for reg in environment.operand_scratch_regs {
-    if reg.class == class && !used.contains(reg) {
+    if reg.class == class && !used.contains(reg) && !excluded.contains(reg) {
       return Some(reg)
     }
   }

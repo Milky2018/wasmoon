@@ -107,6 +107,11 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
 }
 
 ///|
+fn operand_reads_late(operand : Operand) -> Bool {
+  operand.timing is Late && !(operand.role is Def)
+}
+
+///|
 /// An all-home register assignment cannot require an operand transfer.
 /// Check the complete function before changing the sink so a complex
 /// instruction can still use the general assignment path.
@@ -141,7 +146,7 @@ fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
         if operand.timing is Early && !(operand.role is Use) {
           early_def = true
         }
-        if operand.timing is Late && !(operand.role is Def) {
+        if operand_reads_late(operand) {
           late_use = true
         }
       }
@@ -190,7 +195,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
     if operand.timing is Early && !(operand.role is Use) {
       early_def = true
     }
-    if operand.timing is Late && !(operand.role is Def) {
+    if operand_reads_late(operand) {
       late_use = true
     }
   }
@@ -293,6 +298,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let borrowed_temps : Array[PhysicalReg] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
+  let late_read_ties : Set[Int32] = Set([])
   let tied_constraints : Array[OperandConstraint?] = []
   let tied_locations : Array[Location?] = []
   let resident_operand_segments : Array[Int32?] = []
@@ -355,6 +361,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         operand_tie_slots.clear()
         tied_constraints.clear()
         tied_locations.clear()
+        late_read_ties.clear()
+        let clobbers = function.instruction_clobbers(instruction)
         resident_operand_segments.clear()
         let mut phase_mask = 0
         for operand in operands {
@@ -362,8 +370,10 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             (operand.role is Def || operand.role is UseDef) {
             phase_mask = phase_mask | 1
           }
-          if operand.timing is Late &&
-            (operand.role is Use || operand.role is UseDef) {
+          if operand_reads_late(operand) {
+            if operand.tie_id >= 0 && !clobbers.is_empty() {
+              late_read_ties.insert(operand.tie_id)
+            }
             phase_mask = phase_mask | 2
           }
           assigned.push(None)
@@ -404,6 +414,16 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             tied_constraints[slot] = Some(constraint)
           }
         }
+        // Reloads run before the instruction. The location of a late input,
+        // including one shared by a tied output, must survive its clobbers.
+        fn excluded_registers(operand : Operand) -> ArrayView[PhysicalReg] {
+          if operand_reads_late(operand) ||
+            (operand.tie_id >= 0 && late_read_ties.contains(operand.tie_id)) {
+            clobbers
+          } else {
+            []
+          }
+        }
         for operand_index, operand in operands {
           let home = plan.sink.value_location(operand.vreg.id).unwrap()
           let segment = segment_at(
@@ -430,13 +450,21 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             None => operand.constraint
           }
           let reserved_location = match constraint {
-            FixedReg(reg) => reg_location(reg)
+            FixedReg(reg) => {
+              if excluded_registers(operand).contains(reg) {
+                raise InvalidPlan(
+                  message="late input requires a clobbered fixed register",
+                )
+              }
+              reg_location(reg)
+            }
             AnyLocation => any_location
             AnyReg => natural
             PreservedHome => home
           }
-          let reserved = if reserved_location.is_register() {
-            SegmentReg(reserved_location.register_unchecked())
+          let reserved = if reserved_location.register() is Some(reg) &&
+            !excluded_registers(operand).contains(reg) {
+            SegmentReg(reg)
           } else {
             SegmentSpill
           }
@@ -507,62 +535,53 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 }) {
                 FixedReg(reg) => reg_location(reg)
                 PreservedHome => home
-                AnyLocation if !phase_conflict || home.is_spill() =>
-                  if operand.role is Def {
-                    home
-                  } else if phase_conflict {
-                    home
-                  } else {
-                    natural_locations[operand_index]
-                  }
-                AnyReg | AnyLocation =>
-                  if natural_locations[operand_index].is_register() &&
-                    !phase_conflict {
-                    reg_location(
-                      natural_locations[operand_index].register_unchecked(),
-                    )
-                  } else {
-                    let point = operand_program_point(
-                      block,
-                      instruction_index,
-                      operand.timing,
-                    )
-                    let temporary = match
-                      find_scratch_reg(
+                AnyReg | AnyLocation if !phase_conflict &&
+                  reserved_registers[operand_index] is SegmentReg(reg) =>
+                  reg_location(reg)
+                AnyLocation if home.is_spill() => home
+                AnyReg | AnyLocation => {
+                  let point = operand_program_point(
+                    block,
+                    instruction_index,
+                    operand.timing,
+                  )
+                  let temporary = match
+                    find_scratch_reg(
+                      environment,
+                      operand.vreg.class,
+                      used_temps,
+                      excluded_registers(operand),
+                    ) {
+                    Some(reg) => Some(reg)
+                    None => {
+                      let borrowed = borrow_allocatable_register(
+                        plan,
+                        function,
                         environment,
+                        register_home_segments,
+                        resident_by_register,
+                        segments,
+                        borrow_slots,
+                        instruction,
+                        point,
+                        block_order,
                         operand.vreg.class,
                         used_temps,
-                      ) {
-                      Some(reg) => Some(reg)
-                      None => {
-                        let borrowed = borrow_allocatable_register(
-                          plan,
-                          function,
-                          environment,
-                          register_home_segments,
-                          resident_by_register,
-                          segments,
-                          borrow_slots,
-                          instruction,
-                          point,
-                          block_order,
-                          operand.vreg.class,
-                          used_temps,
-                        )
-                        if borrowed is Some(reg) {
-                          borrowed_temps.push(reg)
-                        }
-                        borrowed
-                      }
-                    }
-                    guard temporary is Some(reg) else {
-                      raise ScratchRegisterUnavailable(
-                        message="no register for spilled operand",
                       )
+                      if borrowed is Some(reg) {
+                        borrowed_temps.push(reg)
+                      }
+                      borrowed
                     }
-                    used_temps.push(reg)
-                    reg_location(reg)
                   }
+                  guard temporary is Some(reg) else {
+                    raise ScratchRegisterUnavailable(
+                      message="no register for spilled operand",
+                    )
+                  }
+                  used_temps.push(reg)
+                  reg_location(reg)
+                }
               }
           }
           assigned[operand_index] = Some(selected)
