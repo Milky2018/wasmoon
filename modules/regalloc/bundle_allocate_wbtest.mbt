@@ -1348,3 +1348,25 @@ test "evicting a bundle clears its FpVector allocation slot" {
   assert_eq(queue.pop(), Some((0, 1)))
   assert_eq(occupied.roots[1], -1)
 }
+
+///|
+test "a live-through value survives clobbers of every register alias" {
+  let value : VirtualReg = { id: 0, class: FpVector, }
+  let scratch : PhysicalReg = { id: 1, class: FpVector, }
+  for id in [256, 0] {
+    let fp : PhysicalReg = { id, class: Float, }
+    let vec : PhysicalReg = { id, class: FpVector, }
+    for registers in [[fp, vec], [vec, fp]] {
+      for clobber in [fp, vec] {
+        let function : ClobberIndexTestFunction = {
+          class: FpVector,
+          blocks: [[0, 1, 2]],
+          operands: [[Operand::def(value)], [], [Operand::use_reg(value)]],
+          clobbers: [[], [clobber], []],
+        }
+        let plan = allocate_function(function, MachineEnv(registers, [scratch]))
+        assert_true(plan.value_location(0).unwrap().is_spill())
+      }
+    }
+  }
+}

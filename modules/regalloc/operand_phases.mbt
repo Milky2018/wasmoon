@@ -164,16 +164,19 @@ fn link_internal_reads(
 }
 
 ///|
-/// Before edits load a tie's incoming value. Its late read, including a
-/// forwarded early result, must survive every other early write.
-priv struct TiedReads {
+/// Values a tied location must hold at instruction entry, at its late read,
+/// and after each phase writes its results.
+priv struct TiedOperandPhases {
   mut incoming : VirtualReg?
   mut late : VirtualReg?
+  mut early_def : VirtualReg?
+  mut late_def : VirtualReg?
+  mut early_live_out : Bool
 }
 
 ///|
-fn TiedReads::conflicts(
-  self : TiedReads,
+fn TiedOperandPhases::conflicts(
+  self : TiedOperandPhases,
   other : Operand,
   forwarded : Bool,
 ) -> Bool {
@@ -189,4 +192,22 @@ fn TiedReads::conflicts(
     other.timing is Early &&
     !(other.role is Use)
   )
+}
+
+///|
+fn TiedOperandPhases::interferes(
+  self : TiedOperandPhases,
+  other : TiedOperandPhases,
+) -> Bool {
+  fn different(a : VirtualReg?, b : VirtualReg?) -> Bool {
+    a is Some(left) && b is Some(right) && left != right
+  }
+  // Sharing an incoming value does not make two simultaneous outputs interchangeable.
+  different(self.incoming, other.incoming) ||
+  different(self.late, other.early_def) ||
+  different(other.late, self.early_def) ||
+  different(self.early_def, other.early_def) ||
+  different(self.late_def, other.late_def) ||
+  (self.early_live_out && different(self.early_def, other.late_def)) ||
+  (other.early_live_out && different(other.early_def, self.late_def))
 }

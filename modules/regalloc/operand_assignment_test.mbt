@@ -295,3 +295,138 @@ test "a fixed tied preload preserves the unrelated early input" {
     )
   }
 }
+
+///|
+test "two tied groups reading the same input keep both outputs" {
+  let a = value(0)
+  let c = value(1)
+  let d = value(2)
+  let read = @regalloc.Operand::use_reg(a).with_constraint(AnyLocation)
+  let write_c = @regalloc.Operand::def(c)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let write_d = @regalloc.Operand::def(d)
+    .with_constraint(AnyLocation)
+    .with_tie(1)
+  let next = [
+    @regalloc.Operand::use_reg(c).with_constraint(AnyLocation),
+    @regalloc.Operand::use_reg(d).with_constraint(AnyLocation),
+  ]
+  for
+    ops in [
+      [write_d, read.with_tie(1), write_c, read.with_tie(0)],
+      [read.with_tie(0), write_c, read.with_tie(1), write_d],
+    ] {
+    let function = single_block(3, [ops, next], [[], []], entry_values=[a])
+    for scratch in [[int_reg(2)], []] {
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv([int_reg(0), int_reg(1)], scratch),
+      )
+      assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+      assert_eq(plan.operand_location(0, 2), plan.operand_location(0, 3))
+      assert_not_eq(plan.operand_location(0, 0), plan.operand_location(0, 2))
+    }
+  }
+  let fixed = @regalloc.OperandConstraint::FixedReg(int_reg(0))
+  let impossible = single_block(
+    3,
+    [
+      [
+        write_d.with_constraint(fixed),
+        read.with_tie(1),
+        write_c.with_constraint(fixed),
+        read.with_tie(0),
+      ],
+      next,
+    ],
+    [[], []],
+    entry_values=[a],
+  )
+  let result = Ok(
+    @regalloc.allocate_function(
+      impossible,
+      MachineEnv([int_reg(0), int_reg(1)], []),
+      config=RegallocConfig(verify=false),
+    ),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(InvalidPlan(message=_)))
+}
+
+///|
+test "independent tied groups preload distinct incoming values" {
+  let a = value(0)
+  let c = value(1)
+  let d = value(2)
+  let b = value(3)
+  let read_a = @regalloc.Operand::use_reg(a)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let read_b = @regalloc.Operand::use_reg(b)
+    .with_constraint(AnyLocation)
+    .with_tie(1)
+  let write_c = @regalloc.Operand::def(c)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let write_d = @regalloc.Operand::def(d)
+    .with_timing(Early)
+    .with_constraint(AnyLocation)
+    .with_tie(1)
+  let next = [c, a, b].map(v => {
+    @regalloc.Operand::use_reg(v).with_constraint(AnyLocation)
+  })
+  for
+    ops in [
+      [read_a, write_c, read_b, write_d],
+      [write_d, read_b, write_c, read_a],
+    ] {
+    let function = single_block(4, [ops, next], [[], []], entry_values=[a, b])
+    for scratch in [[int_reg(2)], []] {
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv([int_reg(0), int_reg(1)], scratch),
+      )
+      assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+      assert_eq(plan.operand_location(0, 2), plan.operand_location(0, 3))
+      assert_not_eq(plan.operand_location(0, 0), plan.operand_location(0, 2))
+    }
+  }
+}
+
+///|
+test "two tied groups can borrow without restoring a dead input" {
+  let a = value(0)
+  let b = value(1)
+  let c = value(2)
+  let d = value(3)
+  let late_read = @regalloc.Operand::use_reg(a)
+    .with_timing(Late)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let late_def = @regalloc.Operand::def(c)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let early_read = @regalloc.Operand::use_reg(b).with_tie(1)
+  let early_def = @regalloc.Operand::def(d)
+    .with_timing(Early)
+    .with_constraint(AnyLocation)
+    .with_tie(1)
+  let uses = [c, a].map(v => {
+    @regalloc.Operand::use_reg(v).with_constraint(AnyLocation)
+  })
+  let function = single_block(
+    4,
+    [[late_def, early_def, early_read, late_read], uses],
+    [[], []],
+    entry_values=[a, b],
+  )
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([int_reg(0), int_reg(1)], []),
+  )
+  assert_false(
+    plan.edits().any(edit => edit.value == b && edit.position is After(0)),
+  )
+}

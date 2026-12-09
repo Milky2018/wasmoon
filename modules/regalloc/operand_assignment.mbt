@@ -53,15 +53,19 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   register_home_segments : Array[Array[Int32]],
   resident_by_register : Array[Int32],
   segments : Array[AllocationSegment],
+  segments_by_value : Array[Array[Int32]],
   borrow_slots : Array[Int32?],
-  instruction : Int32,
-  point : ProgramPoint,
+  restored_residents : Array[(Int32, Int32)],
+  block : Int32,
+  instruction_index : Int32,
   block_order : Array[Int32],
   class : RegClass,
   used : Array[PhysicalReg],
 ) -> PhysicalReg? {
+  let instruction = function.block_instruction_at(block, instruction_index)
+  let point = operand_program_point(block, instruction_index, Early)
   let clobbers = function.instruction_clobbers(instruction)
-  let mut occupied_candidate : (PhysicalReg, VirtualReg)? = None
+  let mut occupied_candidate : (Int32, VirtualReg)? = None
   for register_index, reg in environment.allocatable_regs {
     if reg.class != class ||
       contains_physical_register(used, reg) ||
@@ -75,12 +79,23 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
       ) {
       None => return Some(reg)
       Some(value) =>
-        if occupied_candidate is None {
-          occupied_candidate = Some((reg, value))
+        if function
+          .instruction_operands(instruction)
+          .any(op => op.vreg == value && !(op.role is Use)) ||
+          !value_live_after_instruction(
+            function, block, instruction_index, value, segments, segments_by_value,
+            block_order,
+          ) {
+          // A restore is needed only for an incoming value that survives the instruction.
+          return Some(reg)
+        } else if occupied_candidate is None {
+          occupied_candidate = Some((register_index, value))
         }
     }
   }
-  guard occupied_candidate is Some((reg, occupant)) else { return None }
+  guard occupied_candidate is Some((index, occupant)) else { return None }
+  let reg = environment.allocatable_regs[index]
+  restored_residents.push((index, resident_by_register[index]))
   let slot = match borrow_slots[occupant.id] {
     Some(slot) => slot
     None => {
@@ -299,14 +314,14 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
   let used_temps : Array[PhysicalReg] = []
-  let borrowed_temps : Array[PhysicalReg] = []
+  let restored_residents : Array[(Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
   let crosses_clobber : Array[Bool] = []
   let tied_crosses_clobber : Array[Bool] = []
   let tied_constraints : Array[OperandConstraint?] = []
   let tied_locations : Array[Location?] = []
-  let tied_reads : Array[TiedReads] = []
+  let tied_phases : Array[TiedOperandPhases] = []
   let protected_tied_homes : Array[(Int32, Location)] = []
   let resident_operand_segments : Array[Int32?] = []
   let has_predecessor = Array::make(function.block_count(), false)
@@ -353,7 +368,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         resident_operand_segments,
       )
       if register_homes_only {
-        borrowed_temps.clear()
+        restored_residents.clear()
         for operand in 0..<operands.length() {
           plan.sink.assign_operand(
             instruction,
@@ -368,12 +383,12 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         candidates.clear()
         operand_segments.clear()
         used_temps.clear()
-        borrowed_temps.clear()
+        restored_residents.clear()
         tie_slot_by_id.clear()
         operand_tie_slots.clear()
         tied_constraints.clear()
         tied_locations.clear()
-        tied_reads.clear()
+        tied_phases.clear()
         protected_tied_homes.clear()
         crosses_clobber.clear()
         tied_crosses_clobber.clear()
@@ -406,7 +421,13 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 tied_crosses_clobber.push(false)
                 tied_constraints.push(None)
                 tied_locations.push(None)
-                tied_reads.push({ incoming: None, late: None, })
+                tied_phases.push({
+                  incoming: None,
+                  late: None,
+                  early_def: None,
+                  late_def: None,
+                  early_live_out: false,
+                })
                 Some(slot)
               }
             }
@@ -415,10 +436,16 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           if tie_slot is Some(slot) {
             if !(operand.role is Def) &&
               (forwarded.is_empty() || !forwarded[operand_index]) {
-              tied_reads[slot].incoming = Some(operand.vreg)
+              tied_phases[slot].incoming = Some(operand.vreg)
             }
             if operand_reads_late(operand) {
-              tied_reads[slot].late = Some(operand.vreg)
+              tied_phases[slot].late = Some(operand.vreg)
+            }
+            if !(operand.role is Use) {
+              match operand.timing {
+                Early => tied_phases[slot].early_def = Some(operand.vreg)
+                Late => tied_phases[slot].late_def = Some(operand.vreg)
+              }
             }
             if crosses {
               tied_crosses_clobber[slot] = true
@@ -484,6 +511,16 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                     None => PreservedHome
                   },
                 )
+            }
+          }
+        }
+        if tied_phases.length() > 1 {
+          for group in tied_phases {
+            if group.early_def is Some(value) && group.late_def != Some(value) {
+              group.early_live_out = value_live_after_instruction(
+                function, block, instruction_index, value, segments, segments_by_value,
+                block_order,
+              )
             }
           }
         }
@@ -558,7 +595,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         }
         fn conflicts_with_tie(slot : Int32, index : Int32) -> Bool {
           operand_tie_slots[index] != Some(slot) &&
-          tied_reads[slot].conflicts(
+          tied_phases[slot].conflicts(
             operands[index],
             !forwarded.is_empty() && forwarded[index],
           )
@@ -571,6 +608,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             Some(PreservedHome) => tied_locations[slot].unwrap()
             _ => continue
           }
+          tied_locations[slot] = Some(required)
           for index, operand in operands {
             if candidates[index] is Some(location) &&
               move_aliases(location, required) &&
@@ -599,7 +637,19 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           slot : Int32,
           location : Location,
         ) -> Bool {
+          for other, selected in tied_locations {
+            if other != slot &&
+              selected is Some(used) &&
+              move_aliases(used, location) &&
+              tied_phases[slot].interferes(tied_phases[other]) {
+              return true
+            }
+          }
           for index in 0..<operands.length() {
+            if operand_tie_slots[index] is Some(peer) &&
+              tied_locations[peer] is Some(_) {
+              continue
+            }
             if candidates[index] is Some(other) &&
               move_aliases(other, location) &&
               conflicts_with_tie(slot, index) {
@@ -608,25 +658,49 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           }
           false
         }
-        for index, operand in operands {
-          let mut candidate = candidates[index]
-          if operand_tie_slots[index] is Some(slot) &&
-            tied_constraints[slot] is Some(constraint) &&
-            (constraint is AnyReg || constraint is AnyLocation) &&
-            candidate is Some(location) {
-            let conflicts = protected_tied_homes.any(entry => {
+        // Commit one location per group so later ties see its actual reads
+        // and writes, regardless of the order of the instruction's operands.
+        for slot, constraint in tied_constraints {
+          if !(constraint is Some(AnyReg) || constraint is Some(AnyLocation)) {
+            if tied_locations[slot] is Some(location) &&
+              conflicts_with_other_operands(slot, location) {
+              raise InvalidPlan(
+                message="overlapping operands require the same location",
+              )
+            }
+            continue
+          }
+          for index, operand in operands {
+            guard operand_tie_slots[index] == Some(slot) &&
+              candidates[index] is Some(location) else {
+              continue
+            }
+            if location.is_spill() &&
+              tied_phases[slot].incoming is Some(input) &&
+              plan.sink.value_location(input.id) is Some(source) &&
+              source.is_spill() &&
+              source != location &&
+              !environment.scratch_regs.any(reg => reg.class == input.class) {
+              // A preload between two spill slots needs a move scratch register.
+              candidates[index] = None
+              continue
+            }
+            if protected_tied_homes.any(entry => {
                 entry.0 == slot && move_aliases(entry.1, location)
               }) ||
-              conflicts_with_other_operands(slot, location)
-            if conflicts {
+              conflicts_with_other_operands(slot, location) {
               candidates[index] = None
-              candidate = None
             } else if tied_locations[slot] is None ||
-              (constraint is AnyLocation && operand.role is Use) {
+              (constraint is Some(AnyLocation) && operand.role is Use) {
               tied_locations[slot] = Some(location)
             }
           }
-          if candidate is Some(location) &&
+        }
+        for index in 0..<operands.length() {
+          if operand_tie_slots[index] is Some(slot) {
+            candidates[index] = tied_locations[slot]
+          }
+          if candidates[index] is Some(location) &&
             location.register() is Some(reg) &&
             !contains_physical_register(used_temps, reg) {
             used_temps.push(reg)
@@ -704,11 +778,6 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                   candidates[operand_index] is Some(location) => location
                 AnyLocation if phase_conflict && home.is_spill() => home
                 AnyReg | AnyLocation => {
-                  let point = operand_program_point(
-                    block,
-                    instruction_index,
-                    operand.timing,
-                  )
                   let temporary = match
                     find_scratch_reg(
                       environment,
@@ -717,26 +786,23 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                       excluded_registers(operand_index),
                     ) {
                     Some(reg) => Some(reg)
-                    None => {
-                      let borrowed = borrow_allocatable_register(
+                    None =>
+                      borrow_allocatable_register(
                         plan,
                         function,
                         environment,
                         register_home_segments,
                         resident_by_register,
                         segments,
+                        segments_by_value,
                         borrow_slots,
-                        instruction,
-                        point,
+                        restored_residents,
+                        block,
+                        instruction_index,
                         block_order,
                         operand.vreg.class,
                         used_temps,
                       )
-                      if borrowed is Some(reg) {
-                        borrowed_temps.push(reg)
-                      }
-                      borrowed
-                    }
                   }
                   guard temporary is Some(reg) else {
                     raise ScratchRegisterUnavailable(
@@ -802,11 +868,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               }
               None => {
                 add_use_transfer(plan, instruction, operand, home, selected)
-                if selected.is_register() &&
-                  !contains_physical_register(
-                    borrowed_temps,
-                    selected.register_unchecked(),
-                  ) {
+                if selected.is_register() {
                   if register_indexes.find(
                       environment.allocatable_regs,
                       selected.register_unchecked(),
@@ -866,11 +928,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               is Some(index) {
               resident_by_register[index] = segment
             }
-          } else if selected.is_register() &&
-            !contains_physical_register(
-              borrowed_temps,
-              selected.register_unchecked(),
-            ) {
+          } else if selected.is_register() {
             if register_indexes.find(
                 environment.allocatable_regs,
                 selected.register_unchecked(),
@@ -888,6 +946,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             }
           }
         }
+      }
+      for (register, resident) in restored_residents {
+        resident_by_register[register] = resident
       }
     }
   }
