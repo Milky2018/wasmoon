@@ -209,8 +209,7 @@ async fn main {
   }
   execute(
     [
-      "moon", "test", ".", "--target", "native", "--no-parallelize", "--target-dir",
-      build,
+      "moon", "test", ".", "--target", "native", "--target-dir", build,
     ],
     "tests",
     None,

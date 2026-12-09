@@ -123,7 +123,7 @@ jobs:
       - name: run native tests
         run: |
           VCODE_REGALLOC_VALIDATION=1 \
-            moon test --target native --no-parallelize
+            moon test --target native
 
       - name: test native and async event loop integration
         timeout-minutes: 2
@@ -334,7 +334,7 @@ jobs:
           VCODE_REGALLOC_VALIDATION: "1"
         timeout-minutes: 30
         run: |
-          moon test --target native --no-parallelize --jobs 2 --strip
+          moon test --target native --jobs 2 --strip
           exit $LASTEXITCODE
 
   sanitizers:
