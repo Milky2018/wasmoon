@@ -447,6 +447,47 @@ fn[F : FunctionView] spill_home_candidates_can_share(
 }
 
 ///|
+/// At one-based index i, the bounds summarize the first occupant of each
+/// slot in [i, i + lowbit(i)). Those occupants stay even when slots are reused.
+priv struct SpillHomeSlot {
+  occupants : Array[VirtualReg]
+  mut latest_start : Int64
+  mut earliest_end : Int64
+}
+
+///|
+fn spill_home_bounds(
+  ranges : LiveRangeSet,
+  vreg : VirtualReg,
+) -> (Int64, Int64) {
+  if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r] {
+    (
+      ordered_program_point_key(r.start, ranges.block_order),
+      ordered_program_point_key(r.end, ranges.block_order),
+    )
+  } else {
+    // Only affinity permits sharing a home with missing or fragmented liveness.
+    (@int64.MIN_VALUE, @int64.MAX_VALUE)
+  }
+}
+
+///|
+fn append_spill_home_slot(
+  slots : Array[SpillHomeSlot],
+  start : Int64,
+  end : Int64,
+) -> Unit {
+  slots.push({ occupants: [], latest_start: start, earliest_end: end, })
+  // Clearing the lowest set bit visits exactly the enclosing slot ranges.
+  let index = slots.length()
+  for parent = index & (index - 1); parent > 0; parent = parent & (parent - 1) {
+    let node = slots[parent - 1]
+    node.latest_start = node.latest_start.max(start)
+    node.earliest_end = node.earliest_end.min(end)
+  }
+}
+
+///|
 fn[F : FunctionView, S : AllocationSink] assign_backtracking_homes(
   plan : AllocationWork[S],
   function : F,
@@ -526,7 +567,7 @@ fn[F : FunctionView, S : AllocationSink] assign_backtracking_homes(
     }
   }
 
-  let slot_values : Array[Array[VirtualReg]] = []
+  let slots : Array[SpillHomeSlot] = []
   let (group_by_value, spill_home_groups) = build_spill_home_groups(
     function, segments, spill_sets, segment_spill_set, needs_spill,
   )
@@ -548,35 +589,46 @@ fn[F : FunctionView, S : AllocationSink] assign_backtracking_homes(
       -1
     }
     if selected < 0 {
-      for slot, occupants in slot_values {
-        if occupants.is_empty() {
+      let (start, end) = spill_home_bounds(ranges, vreg)
+      let mut slot = 0
+      while slot < slots.length() {
+        let node = slots[slot]
+        // An ungrouped value conflicts with every slot whose first occupant
+        // overlaps it. Jump to the next range, keeping first-fit order.
+        if group < 0 && start <= node.earliest_end && node.latest_start <= end {
+          slot = slot | (slot + 1)
           continue
         }
         if spill_home_candidates_can_share(
-            function, ranges, group_by_value, candidates, occupants,
+            function,
+            ranges,
+            group_by_value,
+            candidates,
+            node.occupants,
           ) {
           selected = slot
           break
         }
+        slot += 1
       }
-    }
-    if selected < 0 {
-      selected = plan.sink.create_spill_slot(
-        value,
-        function.value_spill_size(value),
-        function.value_spill_alignment(value),
-      )
-      slot_values.push([])
+      if selected < 0 {
+        selected = plan.sink.create_spill_slot(
+          value,
+          function.value_spill_size(value),
+          function.value_spill_alignment(value),
+        )
+        append_spill_home_slot(slots, start, end)
+      }
     }
     if group >= 0 {
       if group_slots[group] is None {
         group_slots[group] = Some(selected)
         for grouped_value in candidates {
-          slot_values[selected].push(grouped_value)
+          slots[selected].occupants.push(grouped_value)
         }
       }
     } else {
-      slot_values[selected].push(vreg)
+      slots[selected].occupants.push(vreg)
     }
     plan.sink.assign_value(vreg, spill_location(selected))
   }
