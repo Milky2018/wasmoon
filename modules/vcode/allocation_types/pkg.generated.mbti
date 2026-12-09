@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn verification_block_order(Array[Array[Int32]], Array[Bool]) -> Array[Int32]
+pub fn verification_block_order(Array[Array[Int32]], Array[Bool], include_unreachable? : Bool) -> Array[Int32]
 
 // Errors
 

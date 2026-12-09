@@ -1,5 +1,5 @@
 ///|
-pub struct VCodeAllocationEnvironment {
+struct VCodeAllocationEnvironment {
   allocatable_regs : Array[@vcode.PhysicalReg]
   spill_scratch_regs : Array[@vcode.PhysicalReg]
   fixed_operand_regs : Array[@vcode.PhysicalReg]
@@ -25,6 +25,27 @@ pub fn VCodeAllocationEnvironment::with_fixed_operand_regs(
   fixed_operand_regs : Array[@vcode.PhysicalReg],
 ) -> VCodeAllocationEnvironment {
   { ..self, fixed_operand_regs: fixed_operand_regs.copy(), }
+}
+
+///|
+pub fn VCodeAllocationEnvironment::allocatable_regs(
+  self : VCodeAllocationEnvironment,
+) -> Array[@vcode.PhysicalReg] {
+  self.allocatable_regs.copy()
+}
+
+///|
+pub fn VCodeAllocationEnvironment::spill_scratch_regs(
+  self : VCodeAllocationEnvironment,
+) -> Array[@vcode.PhysicalReg] {
+  self.spill_scratch_regs.copy()
+}
+
+///|
+pub fn VCodeAllocationEnvironment::fixed_operand_regs(
+  self : VCodeAllocationEnvironment,
+) -> Array[@vcode.PhysicalReg] {
+  self.fixed_operand_regs.copy()
 }
 
 ///|

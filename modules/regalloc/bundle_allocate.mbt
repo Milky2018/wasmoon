@@ -75,6 +75,7 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
     register_order: [],
     register_order_marks: [],
     physical_register_indexes: [],
+    clobber_index: RegisterClobberIndex(0),
     queue_items: [],
     queue_in_queue: [],
   }
@@ -451,7 +452,7 @@ fn probe_bundle_register(
   probe_id : Int32,
   conflicts : Array[Int32],
   result : BundleRegisterProbe,
-  statistics : BundleAllocationStatistics,
+  statistics : BundleAllocationCounters,
   conflict_policy~ : BundleProbeConflictPolicy,
 ) -> Unit {
   statistics.register_probes = statistics.register_probes + 1
@@ -666,7 +667,7 @@ fn evict_bundle_conflicts(
   segments : Array[AllocationSegment],
   occupied : RegisterAllocationIndex,
   queue : BundleQueue,
-  statistics : BundleAllocationStatistics,
+  statistics : BundleAllocationCounters,
 ) -> Unit {
   for conflict in conflicts {
     let hint = match context.states[conflict] {
@@ -1023,7 +1024,7 @@ fn split_bundle_at_conflict(
   ranges : LiveRangeSet,
   loop_depths : Array[Int32],
   allocatable : Array[PhysicalReg],
-  statistics : BundleAllocationStatistics,
+  statistics : BundleAllocationCounters,
 ) -> Bool {
   if context.minimals[bundle] {
     return false
@@ -1296,9 +1297,9 @@ fn[F : FunctionView] allocate_bundles(
   Array[Int32],
   Array[SpillSet],
   Array[Int32],
-  BundleAllocationStatistics,
+  BundleAllocationCounters,
 ) raise VerifyError {
-  let statistics = BundleAllocationStatistics()
+  let statistics = BundleAllocationCounters()
   let (context, segment_owner, spill_sets, segment_spill_set) = build_allocation_context(
     bundle_plan,
     segments,
@@ -1324,6 +1325,7 @@ fn[F : FunctionView] allocate_bundles(
     environment,
     ranges.block_order,
     register_indexes,
+    index=session.clobber_index,
   )
   let preferred_by_value = session.preferred_by_value
   reset_dense_array(preferred_by_value, function.value_count(), -1)

@@ -18,3 +18,21 @@ test "plan verifier CFG order handles a 100000-block chain" {
     content="(100000, 0, 99999)",
   )
 }
+
+///|
+test "residency analysis can distinguish an unvisited cycle from seeded blocks" {
+  let successors = [[1], [], [3], [2]]
+  let has_predecessor = [false, true, true, true]
+  debug_inspect(
+    verification_block_order(
+      successors,
+      has_predecessor,
+      include_unreachable=false,
+    ),
+    content="[0, 1]",
+  )
+  debug_inspect(
+    verification_block_order(successors, has_predecessor),
+    content="[0, 1, 2, 3]",
+  )
+}

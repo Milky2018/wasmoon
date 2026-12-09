@@ -603,10 +603,9 @@ test "backtracking spills a value defined before a same-block clobber" {
     parameters: [[]],
     edge_arguments: [[]],
   }
-  let plan = @regalloc.allocate_function(
-    function,
-    MachineEnv([int_reg(0)], [int_reg(1)]),
-  )
+  let session = @regalloc.AllocationSession()
+  let environment = @regalloc.MachineEnv([int_reg(0)], [int_reg(1)])
+  let plan = session.allocate_function(function, environment)
   debug_inspect(
     (plan.value_location(0), plan.edits()),
     content=(
@@ -629,6 +628,9 @@ test "backtracking spills a value defined before a same-block clobber" {
       #|)
     ),
   )
+  let unclobbered = { ..function, clobbers: [[], [], []], }
+  let next = session.allocate_function(unclobbered, environment)
+  debug_inspect(next.value_location(0), content="Some(Reg(p0:int))")
 }
 
 ///|

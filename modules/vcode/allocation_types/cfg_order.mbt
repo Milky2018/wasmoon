@@ -1,5 +1,5 @@
 ///|
-/// Reverse postorder from the seeded roots, then unvisited blocks in ID order.
+/// Reverse postorder from the seeded roots, optionally followed by unvisited blocks in ID order.
 ///
 /// The verifier seeds block 0 and every predecessor-free block separately,
 /// so unreachable rooted components remain verifiable. The explicit stack
@@ -7,6 +7,7 @@
 pub fn verification_block_order(
   successors : Array[Array[Int32]],
   has_predecessor : Array[Bool],
+  include_unreachable~ : Bool = true,
 ) -> Array[Int32] {
   let postorder : Array[Int32] = []
   let visited = Array::make(successors.length(), false)
@@ -36,9 +37,11 @@ pub fn verification_block_order(
     }
   }
   postorder.rev_in_place()
-  for block in 0..<visited.length() {
-    if !visited[block] {
-      postorder.push(block)
+  if include_unreachable {
+    for block in 0..<visited.length() {
+      if !visited[block] {
+        postorder.push(block)
+      }
     }
   }
   postorder

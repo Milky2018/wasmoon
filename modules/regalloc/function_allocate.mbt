@@ -85,6 +85,19 @@ fn PhysicalRegisterIndex::for_session(
 }
 
 ///|
+fn register_index(
+  registers : Array[PhysicalReg],
+  target : PhysicalReg,
+) -> Int32? {
+  for index, reg in registers {
+    if reg == target {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
 fn PhysicalRegisterIndex::find(
   self : PhysicalRegisterIndex,
   registers : Array[PhysicalReg],
@@ -133,7 +146,7 @@ fn[F : FunctionView] build_register_clobber_index(
   environment : MachineEnv,
   block_order : Array[Int32],
   register_indexes : PhysicalRegisterIndex,
-  index~ : RegisterClobberIndex = RegisterClobberIndex(0),
+  index~ : RegisterClobberIndex,
 ) -> RegisterClobberIndex {
   index.reset(environment.allocatable_regs.length())
   let timings : FixedArray[OperandTiming] = [Early, Late]
@@ -337,6 +350,107 @@ fn[F : FunctionView] verify_operand_preferences(
       }
     }
   }
+}
+
+///|
+fn[F : FunctionView] allocate_segments_with_context(
+  function : F,
+  environment : MachineEnv,
+  ranges : LiveRangeSet,
+  session : AllocationSession,
+  config~ : RegallocConfig = RegallocConfig(),
+) -> (
+  Array[AllocationSegment],
+  Array[Array[Int32]],
+  AllocationContext,
+  Array[Int32],
+  Array[SpillSet],
+  Array[Int32],
+) raise VerifyError {
+  config.enter_phase(Some(SegmentConstruction))
+  let loop_depths = compute_allocator_loop_depths(function)
+  let (segments, segments_by_value) = build_allocation_segments(
+    ranges,
+    loop_depths~,
+    allocatable=environment.allocatable_regs,
+    preordered=true,
+  )
+  config.enter_phase(Some(BundleFormation))
+  let bundle_plan = build_production_bundle_plan(
+    function,
+    ranges,
+    segments,
+    verify=config.verify,
+  )
+  config.enter_phase(Some(BundleAllocation))
+  let (context, segment_owner, spill_sets, segment_spill_set, statistics) = allocate_bundles(
+    function,
+    environment,
+    ranges,
+    segments,
+    segments_by_value,
+    loop_depths,
+    bundle_plan,
+    session,
+    verify=config.verify,
+  )
+  config.report_bundle_statistics(statistics)
+  (
+    segments, segments_by_value, context, segment_owner, spill_sets, segment_spill_set,
+  )
+}
+
+///|
+fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
+  function : F,
+  environment : MachineEnv,
+  session : AllocationSession,
+  config : RegallocConfig,
+  sink : S,
+) -> AllocationWork[S] raise VerifyError {
+  config.enter_phase(Some(LiveRanges))
+  let ranges = build_function_live_ranges(function)
+  let (segments, segments_by_value, _, _, spill_sets, segment_spill_set) = allocate_segments_with_context(
+    function,
+    environment,
+    ranges,
+    session,
+    config~,
+  )
+  for value_segments in segments_by_value {
+    if value_segments.length() < 2 {
+      continue
+    }
+    value_segments.sort_by(fn(left, right) {
+      let by_start = segments[left].range.start.compare_with_order(
+        segments[right].range.start,
+        ranges.block_order,
+      )
+      if by_start != 0 {
+        by_start
+      } else {
+        left - right
+      }
+    })
+  }
+  let plan : AllocationWork[S] = { sink, edits: [], }
+  config.enter_phase(Some(HomeAssignment))
+  assign_value_homes(
+    plan, function, environment, ranges, segments, segments_by_value, spill_sets,
+    segment_spill_set,
+  )
+  config.enter_phase(Some(OperandAssignment))
+  assign_segment_operands(
+    plan,
+    function,
+    environment,
+    segments,
+    segments_by_value,
+    session~,
+  )
+  config.enter_phase(Some(EdgeTransfers))
+  assign_edge_transfers(plan, function)
+  plan
 }
 
 ///|
