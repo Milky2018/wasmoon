@@ -42,39 +42,33 @@ fn[S : AllocationSink] require_plan_location(
 fn[S : AllocationSink] operand_location_is_legal(
   environment : MachineEnv,
   plan : S,
-  operand : Operand,
+  operands : ArrayView[Operand],
+  operand_index : Int32,
   location : Location,
 ) -> Bool {
+  let operand = operands[operand_index]
   if operand.constraint is PreservedHome {
     return plan.value_location(operand.vreg.id) == Some(location)
   }
   if plan_location_is_legal(environment, plan, operand.vreg, location) {
     return true
   }
-  match operand.constraint {
-    FixedReg(_) =>
-      match location.register() {
-        Some(reg) =>
-          reg.class == operand.vreg.class &&
-          environment.fixed_operand_regs.contains(reg)
-        None => false
-      }
-    AnyReg | AnyLocation | PreservedHome => false
+  guard location.register() is Some(reg) &&
+    reg.class == operand.vreg.class &&
+    environment.fixed_operand_regs.contains(reg) else {
+    return false
   }
-}
-
-///|
-fn[S : AllocationSink] require_operand_location(
-  environment : MachineEnv,
-  plan : S,
-  operand : Operand,
-  location : Location,
-) -> Unit raise VerifyError {
-  if !operand_location_is_legal(environment, plan, operand, location) {
-    raise InvalidPlan(
-      message="illegal operand allocation location for v\{operand.vreg.id}",
-    )
+  if operand.constraint is FixedReg(_) {
+    return true
   }
+  // A fixed operand also fixes the location of its tied peers, including
+  // a late reader linked to the value produced in the early phase.
+  let linked = link_internal_reads(operands, [])
+  let tie = linked[operand_index].tie_id
+  tie >= 0 &&
+  linked.any(op => {
+    op.tie_id == tie && op.constraint is FixedReg(required) && required == reg
+  })
 }
 
 ///|
@@ -155,7 +149,13 @@ fn[F : FunctionView, S : AllocationSink] process_operand_phase(
         message="missing allocation for instruction \{instruction} operand \{operand_index}",
       )
     }
-    require_operand_location(environment, plan, operand, location)
+    if !operand_location_is_legal(
+        environment, plan, operands, operand_index, location,
+      ) {
+      raise InvalidPlan(
+        message="illegal operand allocation location for v\{operand.vreg.id}",
+      )
+    }
     if operand.constraint is AnyReg && location.is_spill() {
       raise InvalidPlan(
         message="register-constrained operand allocated outside a register",

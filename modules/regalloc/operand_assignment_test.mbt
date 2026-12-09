@@ -69,6 +69,20 @@ test "late reads consume the early definition in its assigned location" {
       assert_false(plan.edits().any(edit => edit.position is Before(_)))
     }
   }
+  let reserved = int_reg(3)
+  let forwarded = single_block(
+    1,
+    [[reader, producer.with_constraint(FixedReg(reserved))]],
+    [[]],
+  )
+  let plan = @regalloc.allocate_function(
+    forwarded,
+    @regalloc.MachineEnv([int_reg(0)], []).with_fixed_operand_regs([reserved]),
+  )
+  assert_eq(
+    plan.operand_location(0, 0),
+    Some(@regalloc.Location::reg(reserved)),
+  )
   let meta = reader.with_constraint(PreservedHome)
   for
     ops in [
@@ -557,6 +571,93 @@ test "a tie borrows a register for a writeback between distinct spill homes" {
       let plan = @regalloc.allocate_function(function, MachineEnv([reg], []))
       assert_eq(plan.operand_location(2, 0), Some(@regalloc.Location::reg(reg)))
       assert_eq(plan.operand_location(2, 1), plan.operand_location(2, 0))
+    }
+  }
+}
+
+///|
+test "a destructive tie cannot overwrite a live preserved home" {
+  let input = value(0)
+  let read = @regalloc.Operand::use_reg(input)
+    .with_constraint(PreservedHome)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(value(1))
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  for env in [@regalloc.MachineEnv([int_reg(0)], []), MachineEnv([], [])] {
+    for ops in [[read, write], [write, read]] {
+      let next = @regalloc.Operand::use_reg(input).with_constraint(AnyLocation)
+      let f = single_block(2, [ops, [next]], [[], []], entry_values=[input])
+      let result = Ok(
+        @regalloc.allocate_function(f, env, config=RegallocConfig(verify=false)),
+      ) catch {
+        e => Err(e)
+      }
+      assert_true(result is Err(InvalidPlan(message=_)))
+      let last = single_block(2, [ops], [[]], entry_values=[input])
+      let plan = @regalloc.allocate_function(last, env)
+      assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+    }
+  }
+}
+
+///|
+test "an untied late definition preserves a live early result" {
+  let early : @regalloc.Operand = {
+    ..@regalloc.Operand::use_reg(value(0)),
+    role: UseDef,
+    timing: Early,
+  }
+  let late = @regalloc.Operand::def(value(1)).with_constraint(AnyLocation)
+  let read = @regalloc.Operand::use_reg(value(1)).with_constraint(AnyLocation)
+  let next = [
+    @regalloc.Operand::use_reg(value(0)).with_timing(Late),
+    { ..read, role: UseDef, timing: Early, },
+  ]
+  for
+    (a, b) in [
+      (early, late),
+      (early.with_constraint(FixedReg(int_reg(1))), late),
+      (early, late.with_constraint(FixedReg(int_reg(1)))),
+    ] {
+    for ops in [[a, b], [b, a]] {
+      let f = single_block(
+        2,
+        [ops, [read.with_timing(Late)], next],
+        [[int_reg(0)], [int_reg(0)], []],
+        entry_values=[value(0)],
+      )
+      let p = @regalloc.allocate_function(
+        f,
+        MachineEnv([int_reg(0), int_reg(1)], [int_reg(2), int_reg(3)]),
+      )
+      assert_not_eq(p.operand_location(0, 0), p.operand_location(0, 1))
+    }
+  }
+}
+
+///|
+test "untied outputs cannot require the same register in one phase" {
+  let fixed = @regalloc.OperandConstraint::FixedReg(int_reg(0))
+  let a = @regalloc.Operand::def(value(0)).with_constraint(fixed)
+  let b = @regalloc.Operand::def(value(1)).with_constraint(fixed)
+  for timing in [@regalloc.OperandTiming::Early, Late] {
+    for
+      ops in [
+        [a.with_timing(timing), b.with_timing(timing)],
+        [b.with_timing(timing), a.with_timing(timing)],
+      ] {
+      let f = single_block(2, [ops], [[]])
+      let result = Ok(
+        @regalloc.allocate_function(
+          f,
+          MachineEnv([int_reg(0)], [int_reg(1)]),
+          config=RegallocConfig(verify=false),
+        ),
+      ) catch {
+        e => Err(e)
+      }
+      assert_true(result is Err(InvalidPlan(message=_)))
     }
   }
 }

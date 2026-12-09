@@ -400,15 +400,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         crosses_clobber.clear()
         let late = operand_program_point(block, instruction_index, Late)
         resident_operand_segments.clear()
-        let mut phase_mask = 0
         for operand_index, operand in operands {
-          if operand.timing is Early &&
-            (operand.role is Def || operand.role is UseDef) {
-            phase_mask = phase_mask | 1
-          }
-          if operand_reads_late(operand) {
-            phase_mask = phase_mask | 2
-          }
           let crosses = !clobbers.is_empty() &&
             operand_crosses_clobber(
               operand, operands, late, segments, segments_by_value, block_order,
@@ -675,6 +667,11 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           }
           false
         }
+        fn overwrites_live_input(slot : Int32, location : Location) -> Bool {
+          protected_tied_homes.any(entry => {
+            entry.0 == slot && move_aliases(entry.1, location)
+          })
+        }
         fn different_spill_home(
           value : VirtualReg?,
           location : Location,
@@ -688,6 +685,18 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         // and writes, regardless of the order of the instruction's operands.
         for slot, group in ties {
           if !(group.constraint is AnyReg || group.constraint is AnyLocation) {
+            if group.location is Some(location) &&
+              overwrites_live_input(slot, location) &&
+              group.phases.incoming is Some(input) &&
+              !operands.any(op => op.vreg == input && !(op.role is Use)) &&
+              value_live_after_instruction(
+                function, block, instruction_index, input, segments, segments_by_value,
+                block_order,
+              ) {
+              raise InvalidPlan(
+                message="tied output overwrites a live input home",
+              )
+            }
             if group.location is Some(location) &&
               conflicts_with_other_operands(slot, location) {
               raise InvalidPlan(
@@ -717,9 +726,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               candidates[index] = None
               continue
             }
-            if protected_tied_homes.any(entry => {
-                entry.0 == slot && move_aliases(entry.1, location)
-              }) ||
+            if overwrites_live_input(slot, location) ||
               conflicts_with_other_operands(slot, location) {
               candidates[index] = None
             } else if group.location is None ||
@@ -757,6 +764,30 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             early_result_live_out(v),
           }
         }
+        fn peer_location(
+          index : Int32,
+          include_candidates : Bool,
+        ) -> Location? {
+          match (operand_tie_slots[index], assigned[index]) {
+            (Some(slot), _) => ties[slot].location
+            (None, Some(_) as placed) => placed
+            (None, None) if include_candidates ||
+              operands[index].constraint is FixedReg(_) ||
+              operands[index].constraint is PreservedHome => candidates[index]
+            _ => None
+          }
+        }
+        fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
+          for other in 0..<operands.length() {
+            if other != index &&
+              peer_location(other, false) is Some(used) &&
+              move_aliases(used, location) &&
+              operand_phases(index).interferes(operand_phases(other)) {
+              return true
+            }
+          }
+          false
+        }
         // Reserve surviving scratch registers before assigning the other operands.
         if assignment_order.length() < operands.length() {
           for operand_index in 0..<operands.length() {
@@ -773,45 +804,25 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             Some(slot) => ties[slot].location
             None => None
           }
-          // Split segments can put a late read and an early definition in the
-          // same natural register. Reloads execute before the whole instruction,
-          // so their local assignments must remain distinct across both phases.
-          // Keep fixed/tied readers in place and move the unconstrained operand.
-          let mut phase_conflict = false
-          if phase_mask == 3 &&
-            tie_slot is None &&
-            (operand.constraint is AnyReg || operand.constraint is AnyLocation) &&
+          // A candidate can overlap another operand when segment splitting
+          // or a fixed constraint changes the location used by this instruction.
+          // Keep mandated locations and already placed operands.
+          if tie_slot is None &&
             candidates[operand_index] is Some(candidate) &&
-            candidate.register() is Some(reg) {
-            for other_index, other in operands {
-              guard other.vreg != operand.vreg &&
-                candidates[other_index] is Some(other_location) &&
-                other_location.register() is Some(other_reg) &&
-                same_physical_register(other_reg, reg) else {
-                continue
-              }
-              let early_definition = other.timing is Early &&
-                (other.role is Def || other.role is UseDef)
-              let fixed_late_read = other.timing is Late &&
-                (other.role is Use || other.role is UseDef) &&
-                (
-                  other.tie_id >= 0 ||
-                  !(other.constraint is AnyReg ||
-                  other.constraint is AnyLocation)
-                )
-              if (
-                  operand.timing is Late &&
-                  (operand.role is Use || operand.role is UseDef) &&
-                  early_definition
-                ) ||
-                (
-                  operand.timing is Early &&
-                  (operand.role is Def || operand.role is UseDef) &&
-                  fixed_late_read
-                ) {
-                phase_conflict = true
-                break
-              }
+            conflicts_with_placed(operand_index, candidate) {
+            if !(operand.constraint is AnyReg ||
+              operand.constraint is AnyLocation) {
+              raise InvalidPlan(
+                message="overlapping operands require the same location",
+              )
+            }
+            candidates[operand_index] = if operand.constraint is AnyLocation &&
+              home.is_spill() &&
+              home != candidate &&
+              !conflicts_with_placed(operand_index, home) {
+              Some(home)
+            } else {
+              None
             }
           }
           let selected = match tied_location {
@@ -824,9 +835,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 }) {
                 FixedReg(reg) => reg_location(reg)
                 PreservedHome => home
-                AnyReg | AnyLocation if !phase_conflict &&
-                  candidates[operand_index] is Some(location) => location
-                AnyLocation if phase_conflict && home.is_spill() => home
+                AnyReg | AnyLocation if candidates[operand_index]
+                  is Some(location) => location
                 AnyReg | AnyLocation => {
                   // A temporary can reuse a read's register once that phase's
                   // reads have finished. Check the whole tie for each location.
@@ -838,12 +848,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                       (tie_slot is Some(_) && peer == tie_slot) {
                       continue
                     }
-                    let location = match (peer, assigned[other]) {
-                      (Some(slot), _) => ties[slot].location
-                      (None, Some(_) as chosen) => chosen
-                      (None, None) => candidates[other]
-                    }
-                    if location is Some(loc) &&
+                    if peer_location(other, true) is Some(loc) &&
                       loc.register() is Some(reg) &&
                       phases.interferes(operand_phases(other)) {
                       blocked_temps.push(reg)

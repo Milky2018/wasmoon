@@ -1852,3 +1852,29 @@ test "late outputs reuse the register consumed by a late read" {
     }
   }
 }
+
+///|
+test "splitting a UseDef range preserves a live entry register" {
+  let a = @regalloc.Operand::use_reg(value(0))
+  let b = @regalloc.Operand::use_reg(value(1))
+  let c = @regalloc.Operand::use_reg(value(2)).with_timing(Late)
+  let late_a = a.with_timing(Late).with_constraint(AnyLocation)
+  let late_b = b.with_timing(Late).with_constraint(AnyLocation)
+  let f = single_block(
+    3,
+    [
+      [a, b],
+      [c],
+      [{ ..late_a, role: UseDef, }, { ..late_b, role: UseDef, }],
+      [late_a, late_b],
+    ],
+    [[], [], [], [int_reg(0)]],
+    entry_values=[value(0), value(1), value(2)],
+  )
+  let env = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [
+    int_reg(2),
+    int_reg(3),
+  ])
+  @regalloc.allocate_function(f, env, config=RegallocConfig(verify=true))
+  |> ignore
+}

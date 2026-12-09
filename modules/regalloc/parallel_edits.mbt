@@ -85,13 +85,20 @@ fn resolve_plan_moves(
         message="no scratch register for stack-to-stack transfer",
       )
     }
-    // Break a cycle by saving a source in its own register class. Two
-    // endpoints can name different typed views of the same physical register.
-    let (source, temporary) = for transfer in pending {
-      if safe_move_scratch(transfer.value.class) is Some(scratch) {
-        break (transfer, reg_location(scratch))
+    // Saving a stack copy's source turns it into a register-to-stack move.
+    // Saving another source first could consume the only scratch it needs.
+    let mut source_with_scratch = None
+    for transfer in pending {
+      let stack_copy = transfer.from.is_spill() && transfer.to.is_spill()
+      if (stack_copy || source_with_scratch is None) &&
+        safe_move_scratch(transfer.value.class) is Some(scratch) {
+        source_with_scratch = Some((transfer, reg_location(scratch)))
+        if stack_copy {
+          break
+        }
       }
-    } nobreak {
+    }
+    guard source_with_scratch is Some((source, temporary)) else {
       raise ScratchRegisterUnavailable(
         message="no safe scratch register for parallel-transfer cycle",
       )

@@ -411,3 +411,40 @@ test "both stateless entry points forward the home-read classifier" {
   assert_eq(allocation.edits_at(def, After).length(), 0)
   assert_eq(allocation.edge_edits_at(header, 1).length(), 1)
 }
+
+///|
+test "a tied output inherits its input's fixed-only register" {
+  let home = @vcode.PhysicalReg(0, Int)
+  let fixed = @vcode.PhysicalReg(2, Int)
+  let builder : @vcode.Builder[Unit] = Builder("fixed_tie", [I64])
+  let entry = builder.entry_block()
+  let (inst, results) = builder.append_body(
+    entry,
+    (),
+    [@vcode.Input::fixed(builder.parameter(0), fixed)],
+    [@vcode.Output::tied(I64, 0)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  builder.set_terminator(
+    entry,
+    (),
+    [@vcode.Input::any(results[0])],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore
+  let allocation = @vcode_regalloc.allocate_vcode(
+    builder.finish(),
+    @vcode_regalloc.VCodeAllocationEnvironment([home], []).with_fixed_operand_regs([
+        fixed,
+      ],
+    ),
+  )
+  assert_eq(allocation.operand_location(inst, 0), Some(Register(fixed)))
+  assert_eq(
+    allocation.operand_location(inst, 1),
+    allocation.operand_location(inst, 0),
+  )
+}
