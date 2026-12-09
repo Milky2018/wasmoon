@@ -45,12 +45,6 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
   for (path, expected) in [("file", 28), ("missing", 44)] {
     check_zero_readlink(path, expected)
   }
-  guard @test_fs.host_symlinks_available() else { return }
-  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
-    fail("could not create symbolic link")
-  }
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
-  check_zero_readlink("link", 0)
   mem.write_byte(100, b'x')
   for
     case in [
@@ -71,6 +65,12 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
       content="true",
     )
   }
+  guard @test_fs.host_symlinks_available() else { return }
+  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
+    fail("could not create symbolic link")
+  }
+  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  check_zero_readlink("link", 0)
 }
 
 ///|
