@@ -45,6 +45,11 @@ pub fn Store::gc_type_is_subtype(
 }
 
 ///|
+fn Store::gc_runtime_type_id(self : Store, reference : Int32) -> Int32 {
+  self.native_types.heap_types.get(reference).unwrap_or(-1)
+}
+
+///|
 fn Store::prepare_native_gc_layouts(_self : Store) -> Bool {
   true
 }

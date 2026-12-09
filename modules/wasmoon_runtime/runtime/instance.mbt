@@ -489,6 +489,34 @@ pub fn Store::host_call_instance(
 }
 
 ///|
+/// Register a lightweight Store-owned type scope for synthesized GC types.
+pub fn Store::type_carrier_instance(
+  self : Store,
+  types : ReadOnlyArray[@types.SubType],
+  type_rec_groups? : ReadOnlyArray[Int32],
+) -> ModuleInstance raise RuntimeError {
+  self.ensure_open()
+  let rec_groups = type_rec_groups.unwrap_or([])
+  if !rec_groups.is_empty() && rec_groups.length() != types.length() {
+    raise TypeMismatch
+  }
+  let canonical = ReadOnlyArray::from_array(
+    @types.compute_canonical_type_indices(
+      [..types],
+      type_rec_groups=[..rec_groups],
+    ),
+  )
+  let instance = {
+    ..ModuleInstance(),
+    types,
+    type_rec_groups: rec_groups,
+    canonical_type_indices: canonical,
+  }
+  self.register_instance(instance) |> ignore
+  instance
+}
+
+///|
 /// Publish a checked namespace of host exports in this Store.
 pub fn Store::host_exports(
   self : Store,

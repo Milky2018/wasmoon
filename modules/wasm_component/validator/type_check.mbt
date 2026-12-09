@@ -1384,6 +1384,7 @@ fn TypeValidationScope::validate_declarations(
   let mut local_value_count = 0
   let imports = TypeInterfaceNames()
   let exports = TypeInterfaceNames()
+  let core_subtype_pool = CoreSubtypePool::new()
   for decl in decls {
     match decl {
       CoreType(bytes) =>
@@ -1392,6 +1393,7 @@ fn TypeValidationScope::validate_declarations(
             bytes,
             core_types,
             self.core_type_outers,
+            core_subtype_pool,
             allow_prefixed=component,
             check_outer_bounds=true,
             raise_detail_error=true,

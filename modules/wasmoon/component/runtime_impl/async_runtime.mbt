@@ -668,7 +668,14 @@ fn step_task_once_impl(
           }
         }
         let vals = core_results_to_component(
-          core_results, func_type, types, resources, store, callee_table,
+          core_results,
+          func_type,
+          types,
+          resources,
+          store,
+          callee_table,
+          core_instance=core_func.instance,
+          core_func_type=core_func_ref_type(core_func),
         )
         match func_type.result {
           Some(rty) =>
@@ -1181,7 +1188,14 @@ fn call_component_func_in_task_impl(
           )
         } else {
           core_results_to_component(
-            core_results, func_type, types, resources, store, callee_table,
+            core_results,
+            func_type,
+            types,
+            resources,
+            store,
+            callee_table,
+            core_instance=core_func.instance,
+            core_func_type=core_func_ref_type(core_func),
           )
         }
         // `canon lift` must validate stream/future handles at the point they are lifted

@@ -300,6 +300,37 @@ fn StoreTypeRegistry::is_subtype(
 
 ///|
 #cfg(target="native")
+fn Store::gc_runtime_type_id(self : Store, reference : Int32) -> Int32 {
+  match self.references.native.c_heap {
+    Some(heap) => heap.runtime_type(reference)
+    None => self.native_types.heap_types.get(reference).unwrap_or(-1)
+  }
+}
+
+///|
+/// Return the defining type graph `(types, rec_groups, canonical_ids, type_idx)`
+/// for a live GC reference, if registered in the Store type universe.
+pub fn Store::gc_reference_type_graph(
+  self : Store,
+  reference : Int32,
+) -> (ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32], Int32)? {
+  let identity = self.gc_runtime_type_id(reference)
+  if identity >= 0 && identity < self.native_types.representatives.length() {
+    let (graph, index) = self.native_types.representatives[identity]
+    Some((graph.types, graph.groups, graph.mapping[:], index))
+  } else {
+    None
+  }
+}
+
+///|
+/// Return the number of registered module instances in this Store.
+pub fn Store::instance_count(self : Store) -> Int32 {
+  self.instances.length()
+}
+
+///|
+#cfg(target="native")
 fn Store::gc_type_definition(
   self : Store,
   reference : Int32,

@@ -101,7 +101,14 @@ fn call_scalar_canon_adapter(
         // Preserve the ordinary diagnostics for custom core engines that
         // return an unexpected value without repeating the guest call.
         let values = core_results_to_component(
-          results, ty, types, lift_resources, store, callee_table,
+          results,
+          ty,
+          types,
+          lift_resources,
+          store,
+          callee_table,
+          core_instance=core.instance,
+          core_func_type=core_func_ref_type(core),
         )
         component_results_to_core(
           values,

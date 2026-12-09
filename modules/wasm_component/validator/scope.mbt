@@ -182,6 +182,7 @@ priv struct ScopeOuters {
 ///|
 priv struct ScopeCore {
   types : Array[CoreTypeEntry?]
+  subtype_pool : CoreSubtypePool
   modules : Array[CoreModuleIndexEntry]
   func_types : Array[CoreFuncEntry?]
   table_types : Array[CoreTableEntry?]
@@ -284,6 +285,7 @@ fn ComponentScope::with_outers(
     outers,
     core: {
       types: slot_arena.core_scopes[slot_scope_id],
+      subtype_pool: CoreSubtypePool::new(),
       modules: [],
       func_types: [],
       table_types: [],

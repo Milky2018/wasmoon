@@ -12,6 +12,7 @@ priv struct DeclSigExtractor {
   child_outer_frame_ids : Array[Int32]
   core_type_outers : Array[Array[CoreTypeEntry?]]
   local_core_types : Array[CoreTypeEntry?]
+  core_subtype_pool : CoreSubtypePool
   local_instances : Array[InstanceIndexEntry]
   local_values : Array[(TypeSig, Int32)]
   resolver : SlotSigResolver
@@ -39,6 +40,7 @@ fn DeclSigExtractor::new(
     child_outer_frame_ids: [local_scope_id, ..outer_frame_ids],
     core_type_outers: arena.core_outers_for_frames(outer_frame_ids),
     local_core_types: arena.core_scopes[local_scope_id],
+    core_subtype_pool: CoreSubtypePool::new(),
     local_instances: [],
     local_values: [],
     resolver: SlotSigResolver::new(arena),
@@ -123,6 +125,7 @@ fn DeclSigExtractor::on_core_type(
         bytes,
         self.local_core_types,
         self.core_type_outers,
+        self.core_subtype_pool,
         allow_prefixed=true,
         check_outer_bounds=false,
         raise_detail_error=true,
@@ -135,6 +138,7 @@ fn DeclSigExtractor::on_core_type(
         bytes,
         self.local_core_types,
         self.core_type_outers,
+        self.core_subtype_pool,
         allow_prefixed=true,
         check_outer_bounds=false,
         raise_detail_error=false,

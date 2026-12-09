@@ -148,3 +148,29 @@ test "task return validates descriptor memory and result type" {
     )
   }
 }
+
+///|
+test "independent core type declarations share per-scope subtype storage" {
+  let scope = ComponentScope::root(ComponentValidationConfig::default())
+  // 1-entry core type section encoding `(core type (func))`: count=1, 0x60, 0 params, 0 results.
+  let one_func_section = Bytes::from_array([b'\x01', b'\x60', b'\x00', b'\x00'])
+  let count = 512
+  for _ in 0..<count {
+    scope.validate_core_types(one_func_section)
+  }
+  inspect(scope.core.types.length(), content="512")
+  guard scope.core.types[0] is Some(Sub(_, idx0, shared_subtypes, shared_recs)) else {
+    fail("expected Sub entry at index 0")
+  }
+  inspect(idx0, content="0")
+  inspect(shared_subtypes.length(), content="512")
+  inspect(shared_recs.length(), content="512")
+  for i in 1..<count {
+    guard scope.core.types[i] is Some(Sub(_, idx, subtypes, recs)) else {
+      fail("expected Sub entry at index \{i}")
+    }
+    assert_eq(idx, i)
+    assert_true(physical_equal(subtypes, shared_subtypes))
+    assert_true(physical_equal(recs, shared_recs))
+  }
+}

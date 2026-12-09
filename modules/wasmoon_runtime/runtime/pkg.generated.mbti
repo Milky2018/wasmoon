@@ -686,6 +686,7 @@ pub fn Store::enter_interpreter_boundary(Self) -> Unit raise RuntimeError
 pub fn Store::execution_scope(Self) -> ExecutionScope?
 pub fn Store::func_type_is_subtype(Self, Int32, ModuleInstance, Int32) -> Bool
 pub fn Store::function_identity(Self, Int32) -> FunctionIdentity raise RuntimeError
+pub fn Store::gc_reference_type_graph(Self, Int32) -> (ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32], Int32)?
 pub fn Store::gc_type_is_subtype(Self, Int32, ModuleInstance, Int32) -> Bool
 pub fn Store::get_c_heap_ptr(Self) -> @ffi.GCHeapHandle
 pub fn Store::get_exn(Self, Int32) -> ExnInstance raise RuntimeError
@@ -718,6 +719,7 @@ pub fn Store::host_call_instance(Self, Int32, types? : ReadOnlyArray[@types.SubT
 pub fn Store::host_exports(Self, ArrayView[(String, ExternVal)]) -> ModuleInstance raise RuntimeError
 pub fn Store::identity(Self) -> StoreIdentity
 pub fn[T, E : Error] Store::in_execution_scope(Self, ExecutionScope?, () -> T raise E) -> T raise E
+pub fn Store::instance_count(Self) -> Int32
 pub fn Store::is_array_reference(Self, Int32) -> Bool
 pub fn Store::is_closed(Self) -> Bool
 pub fn Store::is_gc_valid(Self, Int32) -> Bool
@@ -755,6 +757,7 @@ pub fn Store::tag_type_matches(Self, Int32, @types.Module, Int32, @types.FuncTyp
 pub fn Store::take_guest_continuation(Self, Int64) -> GuestContinuationBody raise RuntimeError
 pub fn Store::take_guest_exception(Self, GuestException) -> (Int32, Array[@types.Value], GcRootLease) raise RuntimeError
 pub fn Store::to_repr(Self) -> @debug.Repr
+pub fn Store::type_carrier_instance(Self, ReadOnlyArray[@types.SubType], type_rec_groups? : ReadOnlyArray[Int32]) -> ModuleInstance raise RuntimeError
 pub fn Store::unwrap_extern(Self, @types.Value) -> @types.Value raise RuntimeError
 pub async fn[T, E : Error] Store::with_async_instantiation(Self, async () -> T raise E) -> T raise E
 pub fn Store::with_c_heap(nan_canonicalization? : Bool, interpreter_limits? : InterpreterLimits, resource_budget? : ResourceBudget?) -> Self raise RuntimeError

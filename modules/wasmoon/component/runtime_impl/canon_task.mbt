@@ -10,6 +10,8 @@ fn lift_task_return_value(
   types : Array[TypeDef?],
   resource_table : ResourceTable,
   store : @runtime.Store,
+  core_instance? : @runtime.ModuleInstance,
+  expected_core_types? : ArrayView[@types.ValueType],
 ) -> ComponentValue raise ComponentRuntimeError {
   let result_param : @component.Param = { label: "", ty: result, }
   match
@@ -22,6 +24,8 @@ fn lift_task_return_value(
       resource_table,
       16,
       "task.return result",
+      core_instance?,
+      expected_core_types?,
     ) {
     [value] => value
     _ => raise HostCallError("task.return argument type mismatch")
@@ -108,6 +112,7 @@ fn instantiate_canon_task_return(
   let async_state = state.async_state
   let owner_component_id = state.resource_table.id
   let types = state.types
+  let host_instance_ref : Ref[@runtime.ModuleInstance?] = Ref(None)
   let host = fn(
     args : Array[@types.Value],
   ) -> Array[@types.Value] raise @runtime.RuntimeError {
@@ -156,6 +161,8 @@ fn instantiate_canon_task_return(
           types,
           state.resource_table,
           store,
+          core_instance?=host_instance_ref.val,
+          expected_core_types=core_type.params[:],
         ) catch {
           e => trap_canon(canon_err_message(e))
         }
@@ -190,6 +197,7 @@ fn instantiate_canon_task_return(
       ) catch {
         error => raise ComponentRuntimeError::from_core(error)
       }
+      host_instance_ref.val = Some(instance)
       state.core_funcs.push({
         instance,
         func_idx: 0,

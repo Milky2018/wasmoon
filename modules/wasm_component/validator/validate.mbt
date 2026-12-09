@@ -160,6 +160,7 @@ fn ComponentScope::validate_core_types(
     payload,
     self.core.types,
     self.outers.core_types,
+    self.core.subtype_pool,
   )
   self.core.types.append(entries)
   self.counts.core_type += entries.length()

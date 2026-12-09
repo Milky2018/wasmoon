@@ -1837,6 +1837,282 @@ fn assert_gc_adversarial_regressions(
   debug_inspect(inst4.call_exported_func("run", [U32(99)]), content="[U32(99)]")
   linker4.close()
   engine4.close()
+
+  // 5. GC `option`, `result`, and `variant` parameter & result conversions:
+  //    (a) Minimal final `(struct)` base when the core function ignores its
+  //        `option<u32>` argument and returns `7`.
+  let validated_opt_ignore = validated_wat(
+    (
+      #|(component
+      #|  (type $opt (option u32))
+      #|  (core module $m
+      #|    (type $opt_s (struct))
+      #|    (func (export "ignore_opt") (param (ref $opt_s)) (result i32)
+      #|      (i32.const 7)))
+      #|  (core instance $mi (instantiate $m))
+      #|  (func (export "ignore-opt") (param "x" $opt) (result u32)
+      #|    (canon lift (core func $mi "ignore_opt") gc)))
+    ),
+  )
+  let engine5 = make_engine()
+  let linker5 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine5,
+  )
+  let inst5 = linker5.instantiate("gc_opt_ignore", validated_opt_ignore)
+  debug_inspect(
+    inst5.call_exported_func("ignore-opt", [Variant(0, None)]),
+    content="[U32(7)]",
+  )
+  debug_inspect(
+    inst5.call_exported_func("ignore-opt", [Variant(1, Some(U32(42)))]),
+    content="[U32(7)]",
+  )
+  linker5.close()
+  engine5.close()
+
+  //    (b) End-to-end parameter and result conversion for `option<u32>`,
+  //        `result<string, u8>`, and a 3-case `variant` (with two identically
+  //        shaped `u32` cases discriminated by rec-group order) across both
+  //        `canon lift ... gc` and `canon lower ... gc (core-type ...)`, plus
+  //        trap verification when returning an unspecialized base `(struct)`.
+  let validated_gc_sums = validated_wat(
+    (
+      #|(component
+      #|  (type $var0 (variant (case "empty") (case "first" u32) (case "second" u32)))
+      #|  (export $var "var" (type $var0))
+      #|  (component $callee
+      #|    (alias outer 1 $var (type $v_outer))
+      #|    (import "var" (type $var (eq $v_outer)))
+      #|    (type $opt (option u32))
+      #|    (type $res (result string (error u8)))
+      #|    (core module $m
+      #|      (type $str (array i8))
+      #|      (type $opt_base (sub (struct)))
+      #|      (rec
+      #|        (type $opt_none (sub final $opt_base (struct)))
+      #|        (type $opt_some (sub final $opt_base (struct (field i32)))))
+      #|      (type $res_base (sub (struct)))
+      #|      (rec
+      #|        (type $res_ok (sub final $res_base (struct (field (ref $str)))))
+      #|        (type $res_err (sub final $res_base (struct (field i8)))))
+      #|      (type $var_base (sub (struct)))
+      #|      (rec
+      #|        (type $var_empty (sub final $var_base (struct)))
+      #|        (type $var_first (sub final $var_base (struct (field i32))))
+      #|        (type $var_second (sub final $var_base (struct (field i32)))))
+      #|      (func (export "step_opt") (param (ref $opt_base)) (result (ref $opt_base))
+      #|        (local $n i32)
+      #|        (if (result (ref $opt_base)) (ref.test (ref $opt_some) (local.get 0))
+      #|          (then
+      #|            (local.set $n (struct.get $opt_some 0 (ref.cast (ref $opt_some) (local.get 0))))
+      #|            (if (result (ref $opt_base)) (i32.eqz (local.get $n))
+      #|              (then (struct.new $opt_none))
+      #|              (else (struct.new $opt_some (i32.add (local.get $n) (i32.const 10))))))
+      #|          (else (struct.new $opt_some (i32.const 10)))))
+      #|      (func (export "step_res") (param (ref $res_base)) (result (ref $res_base))
+      #|        (local $s (ref $str))
+      #|        (if (result (ref $res_base)) (ref.test (ref $res_ok) (local.get 0))
+      #|          (then
+      #|            (local.set $s (struct.get $res_ok 0 (ref.cast (ref $res_ok) (local.get 0))))
+      #|            (if (result (ref $res_base)) (i32.eqz (array.len (local.get $s)))
+      #|              (then (struct.new $res_err (i32.const 9)))
+      #|              (else (struct.new $res_ok (local.get $s)))))
+      #|          (else
+      #|            (struct.new $res_err
+      #|              (i32.add
+      #|                (struct.get_u $res_err 0 (ref.cast (ref $res_err) (local.get 0)))
+      #|                (i32.const 1))))))
+      #|      (func (export "step_var") (param (ref $var_base)) (result (ref $var_base))
+      #|        (if (result (ref $var_base)) (ref.test (ref $var_first) (local.get 0))
+      #|          (then
+      #|            (struct.new $var_second
+      #|              (i32.add
+      #|                (struct.get $var_first 0 (ref.cast (ref $var_first) (local.get 0)))
+      #|                (i32.const 100))))
+      #|          (else
+      #|            (if (result (ref $var_base)) (ref.test (ref $var_second) (local.get 0))
+      #|              (then (struct.new $var_empty))
+      #|              (else (struct.new $var_first (i32.const 5)))))))
+      #|      (func (export "bad_opt") (result (ref $opt_base))
+      #|        (struct.new $opt_base)))
+      #|    (core instance $mi (instantiate $m))
+      #|    (func (export "step-opt") (param "x" $opt) (result $opt)
+      #|      (canon lift (core func $mi "step_opt") gc))
+      #|    (func (export "step-res") (param "x" $res) (result $res)
+      #|      (canon lift (core func $mi "step_res") gc))
+      #|    (func (export "step-var") (param "x" $var) (result $var)
+      #|      (canon lift (core func $mi "step_var") gc))
+      #|    (func (export "bad-opt") (result $opt)
+      #|      (canon lift (core func $mi "bad_opt") gc)))
+      #|  (instance $c (instantiate $callee (with "var" (type $var))))
+      #|  (alias export $c "step-opt" (func $step_opt))
+      #|  (alias export $c "step-res" (func $step_res))
+      #|  (alias export $c "step-var" (func $step_var))
+      #|  (alias export $c "bad-opt" (func $bad_opt))
+      #|  (core type $opt_b (sub (struct)))
+      #|  (core type $res_b (sub (struct)))
+      #|  (core type $var_b (sub (struct)))
+      #|  (core type $ft_opt (func (param (ref $opt_b)) (result (ref $opt_b))))
+      #|  (core type $ft_res (func (param (ref $res_b)) (result (ref $res_b))))
+      #|  (core type $ft_var (func (param (ref $var_b)) (result (ref $var_b))))
+      #|  (core func $low_opt (canon lower (func $step_opt) gc (core-type $ft_opt)))
+      #|  (core func $low_res (canon lower (func $step_res) gc (core-type $ft_res)))
+      #|  (core func $low_var (canon lower (func $step_var) gc (core-type $ft_var)))
+      #|  (core module $caller
+      #|    (type $str (array i8))
+      #|    (type $opt_b (sub (struct)))
+      #|    (rec
+      #|      (type $opt_none (sub final $opt_b (struct)))
+      #|      (type $opt_some (sub final $opt_b (struct (field i32)))))
+      #|    (type $res_b (sub (struct)))
+      #|    (rec
+      #|      (type $res_ok (sub final $res_b (struct (field (ref $str)))))
+      #|      (type $res_err (sub final $res_b (struct (field i8)))))
+      #|    (type $var_b (sub (struct)))
+      #|    (rec
+      #|      (type $var_empty (sub final $var_b (struct)))
+      #|      (type $var_first (sub final $var_b (struct (field i32))))
+      #|      (type $var_second (sub final $var_b (struct (field i32)))))
+      #|    (import "env" "opt" (func $opt (param (ref $opt_b)) (result (ref $opt_b))))
+      #|    (import "env" "res" (func $res (param (ref $res_b)) (result (ref $res_b))))
+      #|    (import "env" "var" (func $var (param (ref $var_b)) (result (ref $var_b))))
+      #|    (func (export "call_opt") (param (ref $opt_b)) (result (ref $opt_b))
+      #|      (call $opt (local.get 0)))
+      #|    (func (export "call_res") (param (ref $res_b)) (result (ref $res_b))
+      #|      (call $res (local.get 0)))
+      #|    (func (export "call_var") (param (ref $var_b)) (result (ref $var_b))
+      #|      (call $var (local.get 0))))
+      #|  (core instance $env
+      #|    (export "opt" (func $low_opt))
+      #|    (export "res" (func $low_res))
+      #|    (export "var" (func $low_var)))
+      #|  (core instance $ci (instantiate $caller (with "env" (instance $env))))
+      #|  (type $opt (option u32))
+      #|  (type $res (result string (error u8)))
+      #|  (func (export "run-opt") (param "x" $opt) (result $opt)
+      #|    (canon lift (core func $ci "call_opt") gc))
+      #|  (func (export "run-res") (param "x" $res) (result $res)
+      #|    (canon lift (core func $ci "call_res") gc))
+      #|  (func (export "run-var") (param "x" $var) (result $var)
+      #|    (canon lift (core func $ci "call_var") gc))
+      #|  (export "bad-opt" (func $bad_opt)))
+    ),
+  )
+  let engine6 = make_engine()
+  let linker6 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine6,
+  )
+  let inst6 = linker6.instantiate("gc_sums", validated_gc_sums)
+  debug_inspect(
+    inst6.call_exported_func("run-opt", [Variant(0, None)]),
+    content="[Variant(1, Some(U32(10)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-opt", [Variant(1, Some(U32(32)))]),
+    content="[Variant(1, Some(U32(42)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-opt", [Variant(1, Some(U32(0)))]),
+    content="[Variant(0, None)]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-res", [Variant(0, Some(String("ok!")))]),
+    content="[Variant(0, Some(String(\"ok!\")))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-res", [Variant(0, Some(String("")))]),
+    content="[Variant(1, Some(U8(9)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-res", [Variant(1, Some(U8(9)))]),
+    content="[Variant(1, Some(U8(10)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-var", [Variant(0, None)]),
+    content="[Variant(1, Some(U32(5)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-var", [Variant(1, Some(U32(5)))]),
+    content="[Variant(2, Some(U32(105)))]",
+  )
+  debug_inspect(
+    inst6.call_exported_func("run-var", [Variant(2, Some(U32(105)))]),
+    content="[Variant(0, None)]",
+  )
+  let trapped_bad_base = try {
+    ignore(inst6.call_exported_func("bad-opt", []))
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(trapped_bad_base)
+  linker6.close()
+  engine6.close()
+
+  // 5(c). Nested GC sums (`option<result<u32, u8>>`) with non-final case structs
+  // and mutable fields, plus multiple `(sub (struct))` bases in one module.
+  let validated_gc_nested_sums = validated_wat(
+    (
+      #|(component
+      #|  (type $inner_res (result u32 (error u8)))
+      #|  (type $outer_opt (option $inner_res))
+      #|  (core module $m
+      #|    (type $decoy_base (sub (struct)))
+      #|    (rec
+      #|      (type $decoy_none (sub $decoy_base (struct)))
+      #|      (type $decoy_some (sub $decoy_base (struct (field i32)))))
+      #|    (type $res_base (sub (struct)))
+      #|    (rec
+      #|      (type $res_ok (sub $res_base (struct (field (mut i32)))))
+      #|      (type $res_err (sub $res_base (struct (field (mut i8))))))
+      #|    (type $opt_base (sub (struct)))
+      #|    (rec
+      #|      (type $opt_none (sub $opt_base (struct)))
+      #|      (type $opt_some (sub $opt_base (struct (field (mut (ref $res_base)))))))
+      #|    (func (export "flip") (param (ref $opt_base)) (result (ref $opt_base))
+      #|      (local $r (ref $res_base))
+      #|      (if (result (ref $opt_base)) (ref.test (ref $opt_some) (local.get 0))
+      #|        (then
+      #|          (local.set $r (struct.get $opt_some 0 (ref.cast (ref $opt_some) (local.get 0))))
+      #|          (if (result (ref $opt_base)) (ref.test (ref $res_ok) (local.get $r))
+      #|            (then
+      #|              (struct.new $opt_some
+      #|                (struct.new $res_err
+      #|                  (struct.get $res_ok 0 (ref.cast (ref $res_ok) (local.get $r))))))
+      #|            (else
+      #|              (struct.new $opt_some
+      #|                (struct.new $res_ok
+      #|                  (struct.get_u $res_err 0 (ref.cast (ref $res_err) (local.get $r))))))))
+      #|        (else
+      #|          (struct.new $opt_some (struct.new $res_ok (i32.const 99)))))))
+      #|  (core instance $mi (instantiate $m))
+      #|  (func (export "flip") (param "x" $outer_opt) (result $outer_opt)
+      #|    (canon lift (core func $mi "flip") gc)))
+    ),
+  )
+  let engine7 = make_engine()
+  let linker7 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine7,
+  )
+  let inst7 = linker7.instantiate("gc_nested_sums", validated_gc_nested_sums)
+  debug_inspect(
+    inst7.call_exported_func("flip", [Variant(0, None)]),
+    content="[Variant(1, Some(Variant(0, Some(U32(99)))))]",
+  )
+  debug_inspect(
+    inst7.call_exported_func("flip", [
+      Variant(1, Some(Variant(0, Some(U32(7))))),
+    ]),
+    content="[Variant(1, Some(Variant(1, Some(U8(7)))))]",
+  )
+  debug_inspect(
+    inst7.call_exported_func("flip", [
+      Variant(1, Some(Variant(1, Some(U8(200))))),
+    ]),
+    content="[Variant(1, Some(Variant(0, Some(U32(200)))))]",
+  )
+  linker7.close()
+  engine7.close()
 }
 
 ///|
