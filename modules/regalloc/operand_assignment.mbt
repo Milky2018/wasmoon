@@ -318,6 +318,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
   let blocked_temps : Array[PhysicalReg] = []
+  let non_home_read_peers : Array[Int32] = []
   let restored_residents : Array[(Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
@@ -430,10 +431,22 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           operand_tie_slots.push(tie_slot)
           if tie_slot is Some(slot) {
             let group = ties[slot]
-            group.phases = group.phases.with_operand(
-              operand,
-              !forwarded.is_empty() && forwarded[operand_index],
+            let internal_read = !forwarded.is_empty() &&
+              forwarded[operand_index]
+            let phases = OperandPhases::empty().with_operand(
+              operand, internal_read,
             )
+            let live_out = phases.early_def is Some(value) &&
+              early_result_live_out(value)
+            if group.phases.interferes({ ..phases, early_live_out: live_out, }) {
+              raise InvalidPlan(
+                message="tied operands have overlapping phase lifetimes",
+              )
+            }
+            group.phases = {
+              ..group.phases.with_operand(operand, internal_read),
+              early_live_out: group.phases.early_live_out || live_out,
+            }
             if crosses {
               group.crosses_clobber = true
             }
@@ -494,14 +507,6 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                   Some(reg) => FixedReg(reg)
                   None => PreservedHome
                 }
-            }
-          }
-        }
-        for group in ties {
-          if group.phases.early_def is Some(value) {
-            group.phases = {
-              ..group.phases,
-              early_live_out: early_result_live_out(value),
             }
           }
         }
@@ -777,12 +782,30 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             _ => None
           }
         }
+        // Distinct incoming values read at their own homes are already kept
+        // apart by liveness. A safepoint can have many such metadata operands.
+        non_home_read_peers.clear()
+        for i, op in operands {
+          if operand_tie_slots[i] is Some(_) ||
+            !(op.role is Use) ||
+            candidates[i] != plan.sink.value_location(op.vreg.id) {
+            non_home_read_peers.push(i)
+          }
+        }
         fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
+          fn conflicts(other : Int32) -> Bool {
+            other != index &&
+            peer_location(other, false) is Some(used) &&
+            move_aliases(used, location) &&
+            operand_phases(index).interferes(operand_phases(other))
+          }
+          let op = operands[index]
+          if op.role is Use &&
+            plan.sink.value_location(op.vreg.id) == Some(location) {
+            return non_home_read_peers.any(conflicts)
+          }
           for other in 0..<operands.length() {
-            if other != index &&
-              peer_location(other, false) is Some(used) &&
-              move_aliases(used, location) &&
-              operand_phases(index).interferes(operand_phases(other)) {
+            if conflicts(other) {
               return true
             }
           }
@@ -815,6 +838,10 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               raise InvalidPlan(
                 message="overlapping operands require the same location",
               )
+            }
+            if operand.role is Use && candidate == home {
+              // Later home reads must account for this operand's new location.
+              non_home_read_peers.push(operand_index)
             }
             candidates[operand_index] = if operand.constraint is AnyLocation &&
               home.is_spill() &&

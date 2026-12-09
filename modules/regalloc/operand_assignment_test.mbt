@@ -661,3 +661,49 @@ test "untied outputs cannot require the same register in one phase" {
     }
   }
 }
+
+///|
+test "a tied location must satisfy its own phase lifetimes" {
+  let input = value(0)
+  let result = value(1)
+  let read = @regalloc.Operand::use_reg(input).with_tie(0)
+  let write = @regalloc.Operand::def(result).with_tie(0)
+  let update = { ..read, role: UseDef, }
+  let next = [@regalloc.Operand::use_reg(input)]
+  let env = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)])
+  for
+    (first, second, live_out) in [
+      (read.with_timing(Late), write.with_timing(Early), false),
+      (
+        read.with_timing(Late).with_constraint(PreservedHome),
+        write.with_timing(Early),
+        false,
+      ),
+      (read, @regalloc.Operand::use_reg(result).with_tie(0), false),
+      (@regalloc.Operand::def(input).with_tie(0), write, false),
+      (update, write, true),
+    ] {
+    for ops in [[first, second], [second, first]] {
+      let f = single_block(
+        2,
+        [ops, if live_out { next } else { [] }],
+        [[], []],
+        entry_values=[input, result],
+      )
+      let plan = Ok(
+        @regalloc.allocate_function(f, env, config=RegallocConfig(verify=false)),
+      ) catch {
+        e => Err(e)
+      }
+      assert_true(plan is Err(InvalidPlan(message=_)))
+    }
+  }
+  // Both the read-before-write handoff and the dead early result fit one register.
+  for (first, second) in [(read.with_timing(Late), write), (update, write)] {
+    for ops in [[first, second], [second, first]] {
+      let f = single_block(2, [ops], [[]], entry_values=[input])
+      let plan = @regalloc.allocate_function(f, env)
+      assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+    }
+  }
+}
