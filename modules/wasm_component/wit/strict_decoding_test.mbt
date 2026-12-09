@@ -1,0 +1,200 @@
+///|
+fn wrapper(
+  full : String,
+  ty~ : @component.TypeDef = InstanceTypeEmpty,
+) -> @component.ComponentSection {
+  Type([ComponentType([Type(ty), Export(full, [], InstanceType(0))])])
+}
+
+///|
+fn wrapper_export(name : Bytes, idx : Int32) -> @component.ComponentSection {
+  Export([
+    {
+      name: Plain(name),
+      attributes: [],
+      sortidx: { sort: Type, idx, },
+      desc: None,
+    },
+  ])
+}
+
+///|
+fn rejects(
+  sections : Array[@component.ComponentSection],
+  reason : String,
+) -> Unit raise {
+  let bytes = @component.encode_component_sections(sections)
+  try @wit.decode_wit_package_from_component_strict(bytes) catch {
+    DecodeError(message) => assert_true(message.contains(reason), msg=message)
+    err => fail("expected DecodeError, got \{err}")
+  } noraise {
+    _ => fail("expected strict decoding to reject this component")
+  }
+}
+
+///|
+test "strict decoding requires a type export for each wrapper in index order" {
+  let a = wrapper("example:pkg/a")
+  let b = wrapper("example:pkg/b")
+  let first = wrapper_export(b"a", 0)
+  rejects([], "at least one")
+  rejects([a], "plain type export")
+  for idx in [0, 1, 4, 99] {
+    rejects([a, first, b, wrapper_export(b"b", idx)], "expected wrapper type 2")
+  }
+  rejects([a, b, first], "plain type export")
+  rejects([Type([DefValType(U32)]), first], "single WIT package wrapper")
+  let non_type : @component.ComponentSection = Export([
+    {
+      name: Plain(b"f"),
+      attributes: [],
+      sortidx: { sort: Func, idx: 0, },
+      desc: None,
+    },
+  ])
+  rejects([a, first, b, non_type], "plain type export")
+  rejects([a, first, Custom(b"\x01x")], "single WIT package wrapper")
+  rejects([Type([ComponentType([])]), first], "named instance or component")
+  let partial = @wit.decode_wit_package_from_component(
+    @component.encode_component_sections([a, first, b, wrapper_export(b"b", 99)]),
+  )
+  inspect(partial.items.length(), content="1")
+}
+
+///|
+test "strict decoding requires unique qualified declarations with a single identity" {
+  let first = wrapper_export(b"a", 0)
+  let second = wrapper_export(b"b", 2)
+  let a = wrapper("example:pkg/a")
+  rejects([wrapper("a"), first], "qualified name")
+  rejects([wrapper("example:pkg/b"), first], "qualified name")
+  rejects([a, first, a, wrapper_export(b"a", 2)], "duplicate")
+  for full in ["example:other/b", "example:pkg/b@1.0.0"] {
+    rejects([a, first, wrapper(full), second], "package name or version")
+  }
+  rejects(
+    [
+      wrapper("example:pkg/a@1.0.0"),
+      first,
+      wrapper("example:pkg/b@2.0.0"),
+      second,
+    ],
+    "package name or version",
+  )
+}
+
+///|
+test "strict decoding rejects unresolved and opaque types while display decoding preserves its placeholder" {
+  let full = "example:pkg/a"
+  let exp = wrapper_export(b"a", 0)
+  let unresolved = wrapper(
+    full,
+    ty=InstanceType([Export("broken", [], FuncType(2))]),
+  )
+  rejects([unresolved, exp], "validating WIT package component")
+  let outer : @component.ComponentSection = Type([
+    ComponentType([
+      Type(DefValType(U32)),
+      Type(
+        InstanceType([AliasOuter(0x03, 1, 0), Export("number", [], Type(Eq(0)))]),
+      ),
+      Export(full, [], InstanceType(1)),
+    ]),
+  ])
+  let inline_variant = wrapper(
+    full,
+    ty=InstanceType([
+      Type(Variant([{ label: "x", ty: None, refines: None, }])),
+      Type(List(TypeIdx(0))),
+      Export("values", [], Type(Eq(1))),
+    ]),
+  )
+  for
+    (section, reason) in [
+      (outer, "unknown type `other`"),
+      (inline_variant, "validating WIT package component"),
+    ] {
+    let sections = [section, exp]
+    let recovered = @wit.decode_wit_package_from_component(
+      @component.encode_component_sections(sections),
+    )
+    assert_true(@wit.format_package(recovered).contains("other"))
+    rejects(sections, reason)
+  }
+}
+
+///|
+test "strict decoding compares world interface signatures against the recovered declarations" {
+  let a = wrapper("example:pkg/a")
+  let w : @component.ComponentSection = Type([
+    ComponentType([
+      Type(
+        ComponentType([
+          Type(InstanceType([Export("ghost", [], Type(SubResource))])),
+          Export("example:pkg/a", [], InstanceType(0)),
+        ]),
+      ),
+      Export("example:pkg/w", [], ComponentType(0)),
+    ]),
+  ])
+  let sections = [a, wrapper_export(b"a", 0), w, wrapper_export(b"w", 2)]
+  @validator.validate_component(
+    @component.parse_component(@component.encode_component_sections(sections)),
+  )
+  rejects(sections, "wrapper `w`")
+}
+
+///|
+test "strict decoding accepts real types named other and preserves top-level wrapper order" {
+  let b = wrapper(
+    "example:pkg/b",
+    ty=InstanceType([Type(DefValType(U32)), Export("other", [], Type(Eq(0)))]),
+  )
+  let bytes = @component.encode_component_sections([
+    b,
+    wrapper_export(b"b", 0),
+    wrapper("example:pkg/a"),
+    wrapper_export(b"a", 2),
+  ])
+  let strict = @wit.decode_wit_package_from_component_strict(bytes)
+  let display = @wit.decode_wit_package_from_component(bytes)
+  assert_eq(@wit.format_package(strict), @wit.format_package(display))
+  assert_true(@wit.format_package(strict).contains("type other = u32"))
+}
+
+///|
+test "strict decoding rejects interface dependencies absent from the binary package" {
+  let root = @wit.parse_package(
+    (
+      #|package example:app;
+      #|interface api { use dep:base/types@1.0.0.{counter}; }
+    ),
+  )
+  let dep = @wit.parse_package(
+    (
+      #|package dep:base@1.0.0;
+      #|interface types { type counter = u32; }
+    ),
+  )
+  let bytes = @wit.encode_wit_component_wasm(@wit.resolve_package(root, [dep]))
+  let component = @component.parse_component(bytes)
+  @validator.validate_component(component)
+  rejects(component.sections, "dep:base")
+}
+
+///|
+test "strict decoding rejects a static resource function displayed as a freestanding function" {
+  let api = wrapper(
+    "example:pkg/api",
+    ty=InstanceType([
+      Export("stream", [], Type(SubResource)),
+      Type(FuncType({ is_async: false, params: [], result: None, })),
+      Export("[static]stream.reset", [], FuncType(1)),
+    ]),
+  )
+  let sections = [api, wrapper_export(b"api", 0)]
+  @validator.validate_component(
+    @component.parse_component(@component.encode_component_sections(sections)),
+  )
+  rejects(sections, "recovered WIT package")
+}

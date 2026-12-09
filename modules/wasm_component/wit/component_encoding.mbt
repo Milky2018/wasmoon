@@ -846,7 +846,9 @@ fn make_wit_type_export(name : String, typeidx : Int32) -> @component.Export {
 }
 
 ///|
-pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
+fn build_wit_package_wrappers(
+  res : ResolveResult,
+) -> Array[(String, @component.TypeDef)] raise WitError {
   let root_key = pkg_key_of(res.root)
   let (root_pkg_name, root_pkg_ver) = split_pkg_key(root_key)
   let iface_map : Map[String, Interface] = Map([])
@@ -875,23 +877,29 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
   root_ifaces.sort_by((a, b) => a.name.compare(b.name))
   root_worlds.sort_by((a, b) => a.name.compare(b.name))
 
-  let sections : Array[@component.ComponentSection] = []
-  let mut export_typeidx = 0
+  let wrappers = []
   for iface in root_ifaces {
     let wrapper = build_componenttype_wrapper_for_interface(
       iface, root_key, root_pkg_name, root_pkg_ver, iface_map,
     )
-    sections.push(Type([wrapper]))
-    sections.push(Export([make_wit_type_export(iface.name, export_typeidx)]))
-    export_typeidx += 2
+    wrappers.push((iface.name, wrapper))
   }
   for world in root_worlds {
     let wrapper = build_componenttype_wrapper_for_world(
       world, root_key, root_pkg_name, root_pkg_ver, iface_map,
     )
+    wrappers.push((world.name, wrapper))
+  }
+  wrappers
+}
+
+///|
+pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
+  let sections : Array[@component.ComponentSection] = []
+  for i, pair in build_wit_package_wrappers(res) {
+    let (name, wrapper) = pair
     sections.push(Type([wrapper]))
-    sections.push(Export([make_wit_type_export(world.name, export_typeidx)]))
-    export_typeidx += 2
+    sections.push(Export([make_wit_type_export(name, 2 * i)]))
   }
   @component.encode_component_sections(sections)
 }

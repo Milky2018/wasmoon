@@ -581,6 +581,11 @@ pub fn decode_wit_package_from_component(
   let c = @component.parse_component(bytes) catch {
     e => raise DecodeError("parsing component: " + e.to_string())
   }
+  decode_wit_package(c)
+}
+
+///|
+fn decode_wit_package(c : @component.Component) -> Package raise WitError {
   let top_type_slots : Array[@component.TypeDef?] = []
   for sec in c.sections {
     match sec {
