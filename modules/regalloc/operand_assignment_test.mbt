@@ -1,0 +1,229 @@
+///|
+fn single_block(
+  value_count : Int32,
+  instructions : Array[Array[@regalloc.Operand]],
+  clobbers : Array[Array[@regalloc.PhysicalReg]],
+  entry_values~ : Array[@regalloc.VirtualReg] = [],
+) -> CfgTestFunction {
+  {
+    value_count,
+    instructions,
+    clobbers,
+    entry_values,
+    blocks: [Array::makei(instructions.length(), i => i)],
+    successors: [[]],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+}
+
+///|
+test "an early tied write preserves the old value for a late read" {
+  let input = value(0)
+  let result = value(1)
+  let read = @regalloc.Operand::use_reg(input)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(result)
+    .with_constraint(AnyLocation)
+    .with_timing(Early)
+    .with_tie(0)
+  let late = @regalloc.Operand::use_reg(input)
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+  for ops in [[write, read, late], [read, write, late]] {
+    let function = single_block(
+      2,
+      [ops, [@regalloc.Operand::use_reg(result)]],
+      [[], []],
+      entry_values=[input],
+    )
+    let plan = @regalloc.allocate_function(
+      function,
+      MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)]),
+    )
+    assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+    assert_not_eq(plan.operand_location(0, 0), plan.operand_location(0, 2))
+  }
+}
+
+///|
+test "late reads consume the early definition in its assigned location" {
+  let v = value(0)
+  let producer = @regalloc.Operand::def(v).with_timing(Early)
+  let reader = @regalloc.Operand::use_reg(v).with_timing(Late)
+  let fixed = @regalloc.OperandConstraint::FixedReg(int_reg(1))
+  for
+    (def, read) in [
+      (producer, reader),
+      (producer, reader.with_constraint(fixed)),
+      (producer.with_constraint(fixed), reader.with_constraint(fixed)),
+    ] {
+    for ops in [[def, read], [read, def]] {
+      let function = single_block(1, [ops], [[int_reg(2)]])
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv([], [int_reg(0), int_reg(1)]),
+      )
+      assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+      assert_false(plan.edits().any(edit => edit.position is Before(_)))
+    }
+  }
+  let meta = reader.with_constraint(PreservedHome)
+  for
+    ops in [
+      [producer.with_constraint(AnyLocation), meta],
+      [meta, producer.with_constraint(AnyLocation)],
+    ] {
+    let function = single_block(1, [ops], [[]])
+    let plan = @regalloc.allocate_function(function, MachineEnv([], []))
+    assert_eq(plan.operand_location(0, 0), plan.value_location(0))
+    assert_eq(plan.operand_location(0, 1), plan.value_location(0))
+  }
+  for ops in [[producer, meta], [meta, producer]] {
+    let function = single_block(1, [ops], [[]])
+    let result = Ok(
+      @regalloc.allocate_function(
+        function,
+        MachineEnv([], [int_reg(0)]),
+        config=RegallocConfig(verify=false),
+      ),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(InvalidPlan(message=_)))
+  }
+  let input = value(1)
+  let output = value(2)
+  let chained = [
+    @regalloc.Operand::use_reg(input).with_tie(7),
+    producer.with_tie(7),
+    reader.with_tie(9),
+    @regalloc.Operand::def(output)
+    .with_tie(9)
+    .with_constraint(FixedReg(int_reg(0))),
+  ]
+  let later = [
+    @regalloc.Operand::use_reg(input).with_constraint(AnyLocation),
+    @regalloc.Operand::use_reg(output).with_constraint(AnyLocation),
+  ]
+  let function = single_block(3, [chained, later], [[], []], entry_values=[
+    input,
+  ])
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([int_reg(0)], [int_reg(1)]),
+  )
+  for slot in 0..<chained.length() {
+    assert_eq(
+      plan.operand_location(0, slot),
+      Some(@regalloc.Location::reg(int_reg(0))),
+    )
+  }
+}
+
+///|
+test "a dead early definition needs no writeback after a late overwrite" {
+  let reg = int_reg(0)
+  let early = @regalloc.Operand::def(value(0))
+    .with_timing(Early)
+    .with_constraint(FixedReg(reg))
+  let late = @regalloc.Operand::def(value(1)).with_constraint(FixedReg(reg))
+  let function = single_block(
+    2,
+    [
+      [early, late],
+      [@regalloc.Operand::use_reg(value(1)).with_constraint(AnyLocation)],
+    ],
+    [[int_reg(2)], []],
+  )
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [reg]))
+  assert_false(plan.edits().any(edit => edit.value == value(0)))
+}
+
+///|
+test "a fixed tied output preserves its live input" {
+  let reg = int_reg(0)
+  let read = @regalloc.Operand::use_reg(value(0)).with_timing(Late).with_tie(0)
+  let write = @regalloc.Operand::def(value(1))
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let both = [
+    @regalloc.Operand::use_reg(value(0)).with_constraint(AnyLocation),
+    @regalloc.Operand::use_reg(value(1)).with_constraint(AnyLocation),
+  ]
+  for
+    ops in [
+      [read.with_constraint(FixedReg(reg)), write],
+      [write.with_constraint(FixedReg(reg)), read],
+    ] {
+    let linear = single_block(2, [ops, both], [[], []], entry_values=[value(0)])
+    let across_edge = {
+      ..linear,
+      blocks: [[0], [1]],
+      successors: [[1], []],
+      parameters: [[], []],
+      edge_arguments: [[[]], []],
+    }
+    for function in [linear, across_edge] {
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv([reg], [int_reg(1)]),
+      )
+      assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(reg)))
+      assert_not_eq(plan.operand_location(0, 0), plan.value_location(0))
+    }
+  }
+}
+
+///|
+test "a new early definition releases the old tied input spill" {
+  let reg = int_reg(0)
+  let old = value(0)
+  let read = @regalloc.Operand::use_reg(old)
+    .with_timing(Late)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(value(1))
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let redefine = @regalloc.Operand::def(old)
+    .with_timing(Early)
+    .with_constraint(AnyLocation)
+  let function = single_block(
+    2,
+    [[@regalloc.Operand::def(old)], [read, write], [redefine]],
+    [[], [reg], []],
+  )
+  let plan = @regalloc.allocate_function(function, MachineEnv([reg], []))
+  assert_eq(plan.operand_location(1, 0), plan.value_location(0))
+}
+
+///|
+test "preloading a late tie preserves an unrelated early input" {
+  let a = value(0)
+  let b = value(1)
+  let result = value(2)
+  let early = @regalloc.Operand::use_reg(b).with_constraint(AnyLocation)
+  let read = @regalloc.Operand::use_reg(a)
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(result)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let both = [
+    @regalloc.Operand::use_reg(a).with_constraint(AnyLocation),
+    @regalloc.Operand::use_reg(result).with_constraint(AnyLocation),
+  ]
+  for ops in [[early, read, write], [early, write, read]] {
+    let function = single_block(3, [ops, both], [[], []], entry_values=[a, b])
+    for regs in [[], [int_reg(0), int_reg(1)]] {
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv(regs, [int_reg(2), int_reg(3)]),
+      )
+      assert_not_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+    }
+  }
+}
