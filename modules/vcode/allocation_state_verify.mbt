@@ -65,12 +65,12 @@ fn[Inst] process_allocation_operand_phase(
     let location = allocation
       .allocated_operand_location_at(instruction.id, operand_index)
       .unwrap()
-    if operand.role is Use {
+    if operand.role is Use || operand.role is UseDef {
       if !state.contains(operand.value, location) {
         raise MissingReload(instruction~, operand=operand_index)
       }
     }
-    if operand.role is Def {
+    if operand.role is Def || operand.role is UseDef {
       state.remove_value(operand.value)
       state.set(operand.value, location)
     }
@@ -179,14 +179,33 @@ fn[Inst] verify_allocation_state(
   function : Function[Inst],
   allocation : Allocation,
 ) -> Unit raise AllocationVerifyError {
-  let predecessors = function.predecessors()
-  let incoming : Array[AllocationState?] = Array::make(
-    function.block_count(),
-    None,
+  let block_count = function.block_count()
+  let has_predecessor = Array::make(block_count, false)
+  let successors = function.blocks.map(block => {
+    function.instructions[block.terminator.unwrap().id].successors.map(edge => {
+      has_predecessor[edge.target.id] = true
+      edge.target.id
+    })
+  })
+  let order = @allocation_types.verification_block_order(
+    successors, has_predecessor,
   )
-  let worklist : Array[Int32] = []
-  for block_id in 0..<function.block_count() {
-    if block_id == 0 || predecessors[block_id].is_empty() {
+  let rank = Array::make(block_count, 0)
+  for index, block in order {
+    rank[block] = index
+  }
+  let incoming : Array[AllocationState?] = Array::make(block_count, None)
+  let pending = Array::make(block_count, false)
+  let worklist : @priority_queue.PriorityQueue[Int32] = PriorityQueue([])
+  fn enqueue(block : Int32) -> Unit {
+    if !pending[block] {
+      pending[block] = true
+      // The max heap visits the smallest reverse-postorder rank first.
+      worklist.push(-rank[block])
+    }
+  }
+  for block_id in 0..<block_count {
+    if block_id == 0 || !has_predecessor[block_id] {
       let state = AllocationState::AllocationContents()
       if block_id == 0 {
         for parameter in function.parameters {
@@ -199,12 +218,14 @@ fn[Inst] verify_allocation_state(
       let block = function.block_at(block_id).unwrap()
       initialize_allocation_block_parameters(state, function, allocation, block)
       incoming[block_id] = Some(state)
-      worklist.push(block_id)
+      enqueue(block_id)
     }
   }
   let mut next_unreachable_root = 0
   while true {
-    while worklist.pop() is Some(block_id) {
+    while worklist.pop() is Some(priority) {
+      let block_id = order[-priority]
+      pending[block_id] = false
       let block = function.block_at(block_id).unwrap()
       let output = process_allocation_block(
         incoming[block_id].unwrap(),
@@ -221,30 +242,30 @@ fn[Inst] verify_allocation_state(
         match incoming[target] {
           None => {
             incoming[target] = Some(next)
-            worklist.push(target)
+            enqueue(target)
           }
           Some(previous) => {
             let merged = previous.copy()
             merged.meet_with(next)
             if !merged.equals(previous) {
               incoming[target] = Some(merged)
-              worklist.push(target)
+              enqueue(target)
             }
           }
         }
       }
     }
-    while next_unreachable_root < function.block_count() &&
+    while next_unreachable_root < block_count &&
           incoming[next_unreachable_root] is Some(_) {
       next_unreachable_root = next_unreachable_root + 1
     }
-    if next_unreachable_root >= function.block_count() {
+    if next_unreachable_root >= block_count {
       break
     }
     let block = function.block_at(next_unreachable_root).unwrap()
     let state = AllocationState::AllocationContents()
     initialize_allocation_block_parameters(state, function, allocation, block)
     incoming[next_unreachable_root] = Some(state)
-    worklist.push(next_unreachable_root)
+    enqueue(next_unreachable_root)
   }
 }

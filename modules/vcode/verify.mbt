@@ -136,7 +136,7 @@ fn[Inst] Function::verify_instruction(
         raise InvalidTie(instruction~, operand=index, tied_to~)
       }
     }
-    if operand.role == Use &&
+    if (operand.role is Use || operand.role is UseDef) &&
       !self.definition_dominates(
         operand.value,
         instruction,
@@ -412,7 +412,7 @@ fn[Inst] Function::allocation_block_live_out(
           value_bitset_clear(next_in, result.id)
         }
         for operand in self.instruction_operands(instruction) {
-          if operand.role == Use {
+          if operand.role is Use || operand.role is UseDef {
             value_bitset_set(next_in, operand.value.id)
           }
         }
@@ -704,25 +704,39 @@ pub fn[Inst] verify_allocation_invariants(
   let block_live_out = function.allocation_block_live_out()
   verify_allocation_interference(function, allocation, block_live_out)
   verify_allocation_state(function, allocation)
-  for instruction_index in 0..<function.instruction_count() {
+  let declared = Array::make(allocation.safepoint_roots.length(), false)
+  for instruction_index, data in function.instructions {
+    let expected = data.metadata.live_gc_roots
+    if expected.is_empty() {
+      continue
+    }
     let instruction = function.instruction_at(instruction_index).unwrap()
-    let metadata = function.instructions[instruction_index].metadata
-    for root in metadata.live_gc_roots {
-      let expected = allocation.value_locations[root.id].unwrap()
-      if !allocation.safepoint_roots.contains({
-          instruction,
-          value: root,
-          location: expected,
-        }) {
-        raise MissingSafepointRoot(instruction~, value=root)
+    let found : Map[Int32, Bool] = Map([])
+    for value in expected {
+      found[value.id] = false
+    }
+    if allocation.safepoint_roots_by_instruction.get(instruction_index)
+      is Some(indices) {
+      for index in indices {
+        let root = allocation.safepoint_roots[index]
+        if root.instruction == instruction &&
+          function.owns_value(root.value) &&
+          found.contains(root.value.id) {
+          declared[index] = true
+          if allocation.value_locations[root.value.id] == Some(root.location) {
+            found[root.value.id] = true
+          }
+        }
+      }
+    }
+    for value in expected {
+      if !found[value.id] {
+        raise MissingSafepointRoot(instruction~, value~)
       }
     }
   }
-  for root in allocation.safepoint_roots {
-    if !function.owns_instruction(root.instruction) ||
-      !function.instructions[root.instruction.id].metadata.live_gc_roots.contains(
-        root.value,
-      ) {
+  for index, root in allocation.safepoint_roots {
+    if !declared[index] {
       raise UnexpectedSafepointRoot(
         instruction=root.instruction,
         value=root.value,

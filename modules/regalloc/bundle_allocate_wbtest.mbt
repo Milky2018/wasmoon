@@ -1073,9 +1073,9 @@ test "clobber index follows custom block order and fixed operands" {
   )
   debug_inspect(
     (
-      index.by_register[0].points,
-      index.by_register[1].points,
-      index.by_register[2].points,
+      index.by_register[0].events.map(event => event.point),
+      index.by_register[1].events.map(event => event.point),
+      index.by_register[2].events.map(event => event.point),
     ),
     content=(
       #|(
@@ -1092,7 +1092,10 @@ test "clobber intersection includes starts and excludes ends" {
   let index = RegisterClobberIndex(1)
   let points = index.by_register[0]
   for instruction in [1, 3, 5, 7, 9] {
-    points.points.push(ProgramPoint(0, instruction))
+    points.events.push({
+      point: ProgramPoint(0, instruction),
+      reservation: InstructionClobber,
+    })
     points.keys.push(
       ordered_program_point_key(ProgramPoint(0, instruction), [0]),
     )
@@ -1111,7 +1114,7 @@ test "clobber intersection includes starts and excludes ends" {
     {
       id: 1,
       value: { id: 0, class: Int, },
-      range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 9)),
+      range: ProgramRange(ProgramPoint(0, 8), ProgramPoint(0, 9)),
       weight: 1,
       has_fixed_constraint: false,
       fixed_hint: None,
@@ -1133,6 +1136,7 @@ test "clobber intersection includes starts and excludes ends" {
     ),
     content="Some({ block: 0, inst: 1 })",
   )
+  inspect(index.first_intersection(0, [1], occupied).present, content="false")
 }
 
 ///|

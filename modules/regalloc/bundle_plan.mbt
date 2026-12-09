@@ -191,9 +191,9 @@ fn bundle_spans_conflict(
     } else {
       right.start
     }
-    if compare_bundle_span_point(left_start, right.end) >= 0 {
+    if compare_bundle_span_point(left_start, right.end) > 0 {
       rhs_index += 1
-    } else if compare_bundle_span_point(right_start, left.end) >= 0 {
+    } else if compare_bundle_span_point(right_start, left.end) > 0 {
       lhs_index += 1
     } else {
       return true
@@ -456,7 +456,29 @@ fn[F : FunctionView] collect_production_bundle_edges(
   ranges : LiveRangeSet,
 ) -> Array[(Int32, Int32)] {
   let edges : Array[(Int32, Int32)] = []
+  fn add_edge(target : VirtualReg, source : VirtualReg) -> Unit {
+    if target != source &&
+      ranges.get_by_vreg(target) is Some(target_range) &&
+      ranges.get_by_vreg(source) is Some(source_range) {
+      edges.push((target_range.id, source_range.id))
+    }
+  }
   for block in 0..<function.block_count() {
+    for index in 0..<function.block_instruction_count(block) {
+      let operands = function.instruction_operands(
+        function.block_instruction_at(block, index),
+      )
+      for def in operands {
+        if def.tie_id >= 0 && (def.role is Def || def.role is UseDef) {
+          for use_ in operands {
+            if use_.tie_id == def.tie_id &&
+              (use_.role is Use || use_.role is UseDef) {
+              add_edge(def.vreg, use_.vreg)
+            }
+          }
+        }
+      }
+    }
     for successor_index in 0..<function.block_successor_count(block) {
       let target = function.block_successor_at(block, successor_index)
       let count = function
@@ -465,15 +487,7 @@ fn[F : FunctionView] collect_production_bundle_edges(
       for index in 0..<count {
         let argument = function.edge_argument_at(block, successor_index, index)
         let parameter = function.block_parameter_at(target, index)
-        match (ranges.get_by_vreg(parameter), ranges.get_by_vreg(argument)) {
-          (Some(target_range), Some(source_range)) => {
-            let edge = (target_range.id, source_range.id)
-            if target_range.id != source_range.id {
-              edges.push(edge)
-            }
-          }
-          _ => ()
-        }
+        add_edge(parameter, argument)
       }
     }
   }
