@@ -622,8 +622,11 @@ pub fn parse(
       probe.next_token().token == Keyword("module") {
       input
     } else {
-      // A trailing line comment must not consume the synthetic closing token.
-      "(module " + input + "\n)"
+      (
+        // A trailing line comment must not consume the synthetic closing token.
+        $|(module \{input}
+        #|)
+      )
     }
   } else {
     input

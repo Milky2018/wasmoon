@@ -1,7 +1,25 @@
 ///|
 test "interpreter exceptions carrying Wasm functions can be stored in tables" {
   let module_ = @wat.parse(
-    "(module (type $t (func)) (func $dummy) (elem declare func $dummy) (tag $e (param (ref $t))) (table 1 exnref) (func (export \"run\") (result i32) i32.const 0 (block $caught (result exnref) (try_table (catch_all_ref $caught) (throw $e (ref.func $dummy))) unreachable) table.set i32.const 0 table.get ref.is_null))",
+    (
+      #|(module
+      #|  (type $t (func))
+      #|  (func $dummy)
+      #|  (elem declare func $dummy)
+      #|  (tag $e (param (ref $t)))
+      #|  (table 1 exnref)
+      #|  (func (export "run") (result i32)
+      #|    i32.const 0
+      #|    (block $caught
+      #|      (result exnref)
+      #|      (try_table (catch_all_ref $caught) (throw $e (ref.func $dummy)))
+      #|      unreachable)
+      #|    table.set
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.is_null)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()

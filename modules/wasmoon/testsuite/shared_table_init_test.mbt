@@ -2,7 +2,17 @@
 test "public shared-table initialization preserves Store references and roots" {
   for selective in [false, true] {
     let mod_ = @wat.parse(
-      "(module (func $a) (func $b) (table 1 funcref (ref.func $a)) (func (export \"read\") (result i32) i32.const 0 table.get ref.is_null))",
+      (
+        #|(module
+        #|  (func $a)
+        #|  (func $b)
+        #|  (table 1 funcref (ref.func $a))
+        #|  (func (export "read") (result i32)
+        #|    i32.const 0
+        #|    table.get
+        #|    ref.is_null)
+        #|)
+      ),
     )
     let (store, instance) = @executor.instantiate_module(mod_)
     defer store.close()

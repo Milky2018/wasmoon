@@ -171,7 +171,17 @@ test "numeric segment init keeps legacy wide strides and conservative barriers" 
     }
     let offset = if packed { 1 } else { 0 }
     let count = 4
-    let source = "(module (type $a (array (mut \{element}))) (data $d \"\{bytes}\") (func (param (ref $a)) local.get 0 i32.const \{offset} i32.const 0 i32.const \{count} array.init_data $a $d))"
+    let source =
+      #|(module
+      $|  (type $a (array (mut \{element})))
+      $|  (data $d "\{bytes}")
+      #|  (func (param (ref $a))
+      #|    local.get 0
+      $|    i32.const \{offset}
+      #|    i32.const 0
+      $|    i32.const \{count}
+      #|    array.init_data $a $d)
+      #|)
     let module_ = @wat.parse(source)
     @validator.validate_module(module_)
     for opt_level in [0, 2, 3] {
@@ -251,7 +261,23 @@ test "numeric segment ranges preserve all widths bits sentinels and nonreference
   ]
   for (element, pattern, lo, hi) in cases {
     let data = "\\ff" + pattern.repeat(17)
-    let source = "(module (type $a (array (mut \{element}))) (data $d \"\{data}\") (global $out (ref $a) (array.new_default $a (i32.const 19))) (func (export \"new\") (result (ref $a)) i32.const 1 i32.const 17 array.new_data $a $d) (func (export \"init\") (result (ref $a)) global.get $out i32.const 1 i32.const 1 i32.const 17 array.init_data $a $d global.get $out))"
+    let source =
+      #|(module
+      $|  (type $a (array (mut \{element})))
+      $|  (data $d "\{data}")
+      #|  (global $out (ref $a) (array.new_default $a (i32.const 19)))
+      #|  (func (export "new") (result (ref $a))
+      #|    i32.const 1
+      #|    i32.const 17
+      #|    array.new_data $a $d)
+      #|  (func (export "init") (result (ref $a))
+      #|    global.get $out
+      #|    i32.const 1
+      #|    i32.const 1
+      #|    i32.const 17
+      #|    array.init_data $a $d
+      #|    global.get $out)
+      #|)
     let module_ = @wat.parse(source)
     @validator.validate_module(module_)
     for opt_level in [0, 2, 3] {

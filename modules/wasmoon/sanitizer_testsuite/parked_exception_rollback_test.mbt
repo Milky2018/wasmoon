@@ -95,7 +95,13 @@ fn check_parked_exception_rollback(
     let transaction = @runtime.InstantiationTransaction()
     linker.register_rollback(transaction.registrar())
     let failing = @wat.parse(
-      "(module (import \"host\" \"park\" (func $park)) (func $start call $park unreachable) (start $start))",
+      (
+        #|(module
+        #|  (import "host" "park" (func $park))
+        #|  (func $start call $park unreachable)
+        #|  (start $start)
+        #|)
+      ),
     )
     try @executor.instantiate_with_linker(linker, "failing", failing) catch {
       Unreachable => ()
@@ -198,7 +204,14 @@ test "reentrant rollback retains exception snapshots held by active native calls
     func_type={ params: [], results: [], },
   )
   let worker = @wat.parse(
-    "(module (import \"host\" \"rollback\" (func $rollback)) (func (export \"run\") (param $e exnref) (result exnref) call $rollback local.get $e))",
+    (
+      #|(module
+      #|  (import "host" "rollback" (func $rollback))
+      #|  (func (export "run") (param $e exnref) (result exnref)
+      #|    call $rollback
+      #|    local.get $e)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_with_linker(linker, "worker", worker)
   let context = build_gc_root_context(worker, instance, store)

@@ -39,15 +39,21 @@ test "component text parser: nested component import func" {
 
 ///|
 test "component text parser: core module and canon lift" {
-  let text = "(component " +
-    "(core module $M " +
-    "(memory (export \"mem\") 1) " +
-    "(func (export \"f\") (result i32) (i32.const 0))" +
-    "(func (export \"realloc\") (param i32 i32 i32 i32) (result i32) (i32.const 0))" +
-    ") " +
-    "(core instance $m (instantiate $M)) " +
-    "(func (export \"f\") (result string) (canon lift (core func $m \"f\") (memory $m \"mem\") (realloc (core func $m \"realloc\"))))" +
-    ")"
+  let text =
+    #|(component
+    #|  (core module $M
+    #|    (memory (export "mem") 1)
+    #|    (func (export "f") (result i32) (i32.const 0))
+    #|    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+    #|      (i32.const 0))
+    #|  )
+    #|  (core instance $m (instantiate $M))
+    #|  (func (export "f") (result string)
+    #|    (canon lift
+    #|      (core func $m "f")
+    #|      (memory $m "mem")
+    #|      (realloc (core func $m "realloc"))))
+    #|)
   let bytes = parse_component_wat(text) catch {
     e => {
       inspect(e)
@@ -367,9 +373,26 @@ test "component thread resumption opcodes round trip" {
 ///|
 test "implements feature configuration reaches nested name attributes" {
   let cases = [
-    "(component (import \"a\" (implements \"a:b/c\") (instance)))", "(component (instance $i) (export \"a\" (implements \"a:b/c\") (instance $i)))",
-    "(component (component (import \"a\" (implements \"a:b/c\") (instance))))", "(component (type $I (instance)) (type (instance (export \"a\" (implements \"a:b/c\") (instance (type $I))))))",
-    "(component (type $I (instance)) (type (component (import \"a\" (implements \"a:b/c\") (instance (type $I))))))",
+    "(component (import \"a\" (implements \"a:b/c\") (instance)))",
+    (
+      #|(component
+      #|  (instance $i)
+      #|  (export "a" (implements "a:b/c") (instance $i))
+      #|)
+    ),
+    "(component (component (import \"a\" (implements \"a:b/c\") (instance))))",
+    (
+      #|(component
+      #|  (type $I (instance))
+      #|  (type (instance (export "a" (implements "a:b/c") (instance (type $I)))))
+      #|)
+    ),
+    (
+      #|(component
+      #|  (type $I (instance))
+      #|  (type (component (import "a" (implements "a:b/c") (instance (type $I)))))
+      #|)
+    ),
   ]
   for text in cases {
     let component = @component.parse_component(parse_component_wat(text))
@@ -454,7 +477,12 @@ test "embedded core modules preserve byte string spellings" {
 test "component text rejects a decimal type index that wraps to zero" {
   try
     parse_component_wat(
-      "(component (type $t u32) (export \"t\" (type 4294967296)))",
+      (
+        #|(component
+        #|  (type $t u32)
+        #|  (export "t" (type 4294967296))
+        #|)
+      ),
     )
   catch {
     Unsupported(message) => assert_true(message.contains("type reference"))
@@ -491,13 +519,27 @@ test "canonical options distinguish malformed function references from invalid o
 test "wat2wasm recognizes component forms past comments" {
   for
     input in [
-      ";; header\n(component)", "(; outer (; inner ;) ;) ( (; head ;) component)",
-      "(component;; inline\n)",
+      (
+        #|;; header
+        #|(component)
+      ),
+      "(; outer (; inner ;) ;) ( (; head ;) component)",
+      (
+        #|(component;; inline
+        #|)
+      ),
     ] {
     assert_true(is_component_wat(input))
     assert_eq(parse_component_wat(input), b"\x00asm\x0d\x00\x01\x00")
   }
-  for input in [";; (component)\n(module)", "(component-extra)"] {
+  for
+    input in [
+      (
+        #|;; (component)
+        #|(module)
+      ),
+      "(component-extra)",
+    ] {
     assert_false(is_component_wat(input))
   }
 }
@@ -515,24 +557,11 @@ test "projected exports allocate the same aliases as explicit paths" {
   for
     (sort, name) in [("instance", "empty"), ("type", "t"), ("core module", "m")] {
     for (start, end) in [("", ")"), ("(instance ", "))")] {
-      let shorthand = start +
-        "(export \"found\" (" +
-        sort +
-        " $outer \"inner\" \"" +
-        name +
-        "\"))" +
-        end
-      let explicit = "(alias export $outer \"inner\" (instance $parent))" +
-        "(alias export $parent \"" +
-        name +
-        "\" (" +
-        sort +
-        " $leaf))" +
-        start +
-        "(export \"found\" (" +
-        sort +
-        " $leaf))" +
-        end
+      let shorthand = "\{start}(export \"found\" (\{sort} $outer \"inner\" \"\{name}\"))\{end}"
+      let explicit =
+        #|(alias export $outer "inner" (instance $parent))
+        $|(alias export $parent "\{name}" (\{sort} $leaf))
+        $|\{start}(export "found" (\{sort} $leaf))\{end}
       assert_eq(
         parse_component_wat(prefix + shorthand),
         parse_component_wat(prefix + explicit),

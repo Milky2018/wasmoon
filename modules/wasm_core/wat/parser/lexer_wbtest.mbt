@@ -71,7 +71,13 @@ test "LocatedToken: keyword position tracking" {
 
 ///|
 test "LocatedToken: multiline position tracking" {
-  let lexer = Lexer::Lexer("(\n  module\n)")
+  let lexer = Lexer::Lexer(
+    (
+      #|(
+      #|  module
+      #|)
+    ),
+  )
   let lparen = lexer.next_token() catch { _ => fail("unexpected error") }
   inspect(lparen.span.start_line, content="1")
   inspect(lparen.span.start_column, content="1")
@@ -183,7 +189,13 @@ test "annotation: annotation with string id" {
 
 ///|
 test "annotation: annotation spanning multiple lines" {
-  let lexer = Lexer::Lexer("(@a\n  content\n) module")
+  let lexer = Lexer::Lexer(
+    (
+      #|(@a
+      #|  content
+      #|) module
+    ),
+  )
   let tok = lexer.next_token() catch { _ => fail("unexpected error") }
   inspect(tok.token, content="Keyword(\"module\")")
   inspect(tok.span.start_line, content="3")

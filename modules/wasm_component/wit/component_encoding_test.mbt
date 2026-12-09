@@ -23,7 +23,13 @@ test "resource handle constructors distinguish invalid arguments" {
         ("missing", "unknown type `missing` in \{name}<>"),
       ] {
       let pkg = @wit.parse_package(
-        "package test:handles; interface handles { resource file; f: func(x: \{name}<\{args}>); }",
+        (
+          #|package test:handles;
+          #|interface handles {
+          #|  resource file;
+          $|  f: func(x: \{name}<\{args}>);
+          #|}
+        ),
       )
       try @wit.encode_wit_component_wasm({ root: pkg, deps: [], }) catch {
         Error(message) => assert_eq(message, expected)

@@ -15,7 +15,15 @@ test "mixed stack reference tail calls cross compile on both native targets" {
       "(func (export \"call\{i}\") (type $sig) \{arguments} \{calls[i]})"
     }).join(" ")
     let module_ = @core_wat.parse(
-      "(module (type $sig (func (param \{signature}) (result \{signature}))) (import \"host\" \"f\" (func $host (type $sig))) (table 1 funcref) (elem (i32.const 0) $host) \{wrappers})",
+      (
+        #|(module
+        $|  (type $sig (func (param \{signature}) (result \{signature})))
+        #|  (import "host" "f" (func $host (type $sig)))
+        #|  (table 1 funcref)
+        #|  (elem (i32.const 0) $host)
+        $|  \{wrappers}
+        #|)
+      ),
     )
     @validator.validate_module(module_)
     for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {

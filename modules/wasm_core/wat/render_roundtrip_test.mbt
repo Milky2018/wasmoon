@@ -23,7 +23,13 @@ fn assert_render_roundtrip(source : String) -> Unit raise {
   let expected = @wat.parse(source)
   let rendered = @wat.render(expected)
   let actual = @wat.parse(rendered) catch {
-    error => fail("rendered WAT did not parse: \{error}\n\{rendered}")
+    error =>
+      fail(
+        (
+          $|rendered WAT did not parse: \{error}
+          $|\{rendered}
+        ),
+      )
   }
   assert_module_shape_eq(expected, actual)
 }

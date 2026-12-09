@@ -19,7 +19,11 @@ test "repeated direct accessor calls observe intervening aliasing stores" {
   let result = @testsuite.compare_jit_interp(source, "sum", [I32(3)])
   inspect(
     result.to_string(),
-    content="JIT: I32(11)\nInterpreter: I32(11)\nResult: MATCH",
+    content=(
+      #|JIT: I32(11)
+      #|Interpreter: I32(11)
+      #|Result: MATCH
+    ),
   )
 }
 

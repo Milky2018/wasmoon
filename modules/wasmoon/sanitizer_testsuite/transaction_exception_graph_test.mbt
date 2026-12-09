@@ -106,7 +106,13 @@ fn check_transaction_exception_graph(
     let transaction = @runtime.InstantiationTransaction()
     linker.register_rollback(transaction.registrar())
     let failing = @wat.parse(
-      "(module (import \"host\" \"park\" (func $park)) (func $start call $park unreachable) (start $start))",
+      (
+        #|(module
+        #|  (import "host" "park" (func $park))
+        #|  (func $start call $park unreachable)
+        #|  (start $start)
+        #|)
+      ),
     )
     try @executor.instantiate_with_linker(linker, "failing", failing) catch {
       Unreachable => ()

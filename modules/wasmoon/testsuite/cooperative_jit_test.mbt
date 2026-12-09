@@ -220,9 +220,17 @@ test "typed native layouts preserve packed signed loads and subtype prefixes in 
 ///|
 test "instrumented loop translations preserve dominance" {
   let bodies = [
-    "(local.set 0 (i32.add (local.get 0) (loop (result i32) (loop (result i32) (br 1)))))",
+    (
+      #|(local.set 0
+      #|  (i32.add (local.get 0) (loop (result i32) (loop (result i32) (br 1)))))
+    ),
     "(local.set 0 (i32.add (local.get 0) (loop (result i32) (i32.ctz (br 0)))))",
-    "(local.set 0 (i32.add (local.get 0) (loop (result i32) (i32.ctz (loop (result i32) (br 1))))))",
+    (
+      #|(local.set 0
+      #|  (i32.add
+      #|    (local.get 0)
+      #|    (loop (result i32) (i32.ctz (loop (result i32) (br 1))))))
+    ),
   ]
   for mask in 1..<8 {
     let selected : Array[String] = []
@@ -231,7 +239,13 @@ test "instrumented loop translations preserve dominance" {
         selected.push(body)
       }
     }
-    let source = "(module (func (export \"run\") (result i32) (local i32) \{selected.join(" ")} (local.get 0)))"
+    let source =
+      #|(module
+      #|  (func (export "run") (result i32)
+      #|    (local i32)
+      $|    \{selected.join(" ")}
+      #|    (local.get 0))
+      #|)
     let module_ = @wat.parse(source)
     let ir = @wasm_frontend.translate_function(
       @wasmoon.wasm_frontend_embedding_environment(cancellation_safepoints=true),

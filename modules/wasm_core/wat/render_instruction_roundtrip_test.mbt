@@ -1,28 +1,40 @@
 ///|
 fn assert_instruction_roundtrip(body : String) -> Unit raise {
-  let source = "(module\n" +
-    "  (type (func))\n" +
-    "  (type (struct (field (mut i32))))\n" +
-    "  (type (array (mut i32)))\n" +
-    "  (tag (type 0))\n" +
-    "  (table 2 funcref)\n" +
-    "  (table 2 funcref)\n" +
-    "  (memory 1)\n" +
-    "  (memory 1)\n" +
-    "  (global (mut i32) (i32.const 0))\n" +
-    "  (func (type 0)\n" +
-    body +
-    "\n  )\n" +
-    "  (elem funcref)\n" +
-    "  (data)\n" +
-    ")"
+  let source =
+    #|(module
+    #|  (type (func))
+    #|  (type (struct (field (mut i32))))
+    #|  (type (array (mut i32)))
+    #|  (tag (type 0))
+    #|  (table 2 funcref)
+    #|  (table 2 funcref)
+    #|  (memory 1)
+    #|  (memory 1)
+    #|  (global (mut i32) (i32.const 0))
+    #|  (func (type 0)
+    $|\{body}
+    #|  )
+    #|  (elem funcref)
+    #|  (data)
+    #|)
   let expected = @wat.parse(source) catch {
-    error => fail("instruction fixture did not parse: \{error}\n\{source}")
+    error =>
+      fail(
+        (
+          $|instruction fixture did not parse: \{error}
+          $|\{source}
+        ),
+      )
   }
   let rendered = @wat.render(expected)
   let actual = @wat.parse(rendered) catch {
     error =>
-      fail("rendered instruction fixture did not parse: \{error}\n\{rendered}")
+      fail(
+        (
+          $|rendered instruction fixture did not parse: \{error}
+          $|\{rendered}
+        ),
+      )
   }
   assert_eq(actual.codes, expected.codes)
 }

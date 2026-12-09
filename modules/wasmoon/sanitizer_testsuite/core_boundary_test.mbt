@@ -155,7 +155,13 @@ test "Core boundary: rollback cannot retarget retained instances or function han
 ///|
 test "Core boundary: rooted references cannot cross Stores with identical addresses" {
   let module_ = @wat.parse(
-    "(module (func (export \"f\") (param funcref) (result i32) local.get 0 ref.is_null))",
+    (
+      #|(module
+      #|  (func (export "f") (param funcref) (result i32)
+      #|    local.get 0
+      #|    ref.is_null)
+      #|)
+    ),
   )
   let (a, ai) = @executor.instantiate_module(module_)
   defer a.close()
@@ -240,7 +246,11 @@ test "Core boundary: host return shape cannot corrupt the guest operand stack" {
     params: [],
     results: [I32],
   })
-  let source = "(module (import \"host\" \"bad\" (func $bad (result i32))) (func (export \"f\") (result i32) call $bad))"
+  let source =
+    #|(module
+    #|  (import "host" "bad" (func $bad (result i32)))
+    #|  (func (export "f") (result i32) call $bad)
+    #|)
   let instance = @executor.instantiate_with_linker(
     linker,
     "guest",
@@ -393,7 +403,14 @@ fn drop_new_rooted_result(
 test "Core boundary: RC releases dropped reference results in a long-lived Store" {
   for native_heap in [false, true] {
     let module_ = @wat.parse(
-      "(module (type $T (struct (field i32))) (func (export \"make\") (result (ref $T)) i32.const 42 struct.new $T))",
+      (
+        #|(module
+        #|  (type $T (struct (field i32)))
+        #|  (func (export "make") (result (ref $T))
+        #|    i32.const 42
+        #|    struct.new $T)
+        #|)
+      ),
     )
     let store = if native_heap {
       @runtime.Store::with_c_heap()
@@ -540,7 +557,15 @@ async test "Core boundary: async cancellation releases borrowed reference roots"
 async test "Core boundary: host initialization cannot replace the validated start function" {
   for asynchronous in [false, true] {
     let module_ = @wat.parse(
-      "(module (import \"host\" \"g\" (global i32)) (global i32 (global.get 0)) (func $start) (func $bad unreachable) (start $start))",
+      (
+        #|(module
+        #|  (import "host" "g" (global i32))
+        #|  (global i32 (global.get 0))
+        #|  (func $start)
+        #|  (func $bad unreachable)
+        #|  (start $start)
+        #|)
+      ),
     )
     let store = @runtime.Store::Store()
     defer store.close()

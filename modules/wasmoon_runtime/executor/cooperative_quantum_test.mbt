@@ -147,7 +147,18 @@ test "host suspension preserves the unfinished cooperative quantum" {
     type_idx=0,
   )
   let module_ = @wat.parse(
-    "(module (import \"host\" \"pause\" (func)) (func (export \"run\") (result i32) nop nop call 0 nop nop i32.const 42))",
+    (
+      #|(module
+      #|  (import "host" "pause" (func))
+      #|  (func (export "run") (result i32)
+      #|    nop
+      #|    nop
+      #|    call 0
+      #|    nop
+      #|    nop
+      #|    i32.const 42)
+      #|)
+    ),
   )
   let imports = @runtime.Imports::Imports(store)
   imports.add_func("host", "pause", host)
@@ -232,7 +243,15 @@ test "different quanta preserve parked GC roots and independent invocation fairn
 test "cooperative scheduling preserves nested last-unit scopes and charged exhaustion" {
   let (store, instance) = @executor.instantiate_module(
     @wat.parse(
-      "(module (func (export \"straight\") (result i32) nop nop i32.const 42) (func call 0 drop))",
+      (
+        #|(module
+        #|  (func (export "straight") (result i32)
+        #|    nop
+        #|    nop
+        #|    i32.const 42)
+        #|  (func call 0 drop)
+        #|)
+      ),
     ),
   )
   defer store.close()

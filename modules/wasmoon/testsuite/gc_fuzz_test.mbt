@@ -43,10 +43,16 @@ fn generate_gc_fuzz_case(seed : Int32) -> String {
   let array_len = array_len_raw + 1
 
   lines.push(
-    "    (local.set $node (struct.new $node (i32.const \{first_value}) (ref.null $node)))",
+    (
+      #|    (local.set $node
+      $|      (struct.new $node (i32.const \{first_value}) (ref.null $node)))
+    ),
   )
   lines.push(
-    "    (local.set $array (array.new $arr (i32.const \{fill_value}) (i32.const \{array_len})))",
+    (
+      #|    (local.set $array
+      $|      (array.new $arr (i32.const \{fill_value}) (i32.const \{array_len})))
+    ),
   )
   lines.push("    (local.set $sum (i32.const 0))")
 
@@ -63,7 +69,12 @@ fn generate_gc_fuzz_case(seed : Int32) -> String {
     lines.push("    (array.set $arr)")
 
     lines.push(
-      "    (local.set $sum (i32.add (local.get $sum) (array.get $arr (local.get $array) (i32.const \{index_raw}))))",
+      (
+        #|    (local.set $sum
+        #|      (i32.add
+        #|        (local.get $sum)
+        $|        (array.get $arr (local.get $array) (i32.const \{index_raw}))))
+      ),
     )
 
     if step % 2 == 0 {
@@ -93,7 +104,13 @@ fn generate_gc_fuzz_case(seed : Int32) -> String {
   }
 
   lines.push(
-    "    (i32.add (i32.add (struct.get $node 0 (local.get $node)) (array.len (local.get $array))) (local.get $sum))",
+    (
+      #|    (i32.add
+      #|      (i32.add
+      #|        (struct.get $node 0 (local.get $node))
+      #|        (array.len (local.get $array)))
+      #|      (local.get $sum))
+    ),
   )
   lines.push("  )")
   lines.push(")")
@@ -184,7 +201,10 @@ fn generate_gc_cycle_mix_case(seed : Int32) -> String {
   lines.push("      (array.set $arr)")
   lines.push("      (table.set $nodes (local.get $i) (local.get $tmp))")
   lines.push(
-    "      (local.set $sum (i32.add (local.get $sum) (struct.get $node 0 (local.get $tmp))))",
+    (
+      #|      (local.set $sum
+      #|        (i32.add (local.get $sum) (struct.get $node 0 (local.get $tmp))))
+    ),
   )
   lines.push("      (local.set $i (i32.add (local.get $i) (i32.const 1)))")
   lines.push("      (br_if $build (i32.lt_s (local.get $i) (i32.const 16)))")
@@ -199,17 +219,32 @@ fn generate_gc_cycle_mix_case(seed : Int32) -> String {
   let (seed1, table_idx_raw) = fuzz_next_in_range(seed, 16)
   let (_, array_idx_raw) = fuzz_next_in_range(seed1, 8)
   lines.push(
-    "    (local.set $sum (i32.add (local.get $sum) (struct.get $node 0 (table.get $nodes (i32.const \{table_idx_raw})))))",
+    (
+      #|    (local.set $sum
+      #|      (i32.add
+      #|        (local.get $sum)
+      $|        (struct.get $node 0 (table.get $nodes (i32.const \{table_idx_raw})))))
+    ),
   )
   lines.push(
-    "    (local.set $sum (i32.add (local.get $sum) (struct.get $node 0 (array.get $arr (local.get $array) (i32.const \{array_idx_raw})))))",
+    (
+      #|    (local.set $sum
+      #|      (i32.add
+      #|        (local.get $sum)
+      #|        (struct.get $node 0
+      $|          (array.get $arr (local.get $array) (i32.const \{array_idx_raw})))))
+    ),
   )
   lines.push("    (local.set $sum")
   lines.push("      (i32.add")
   lines.push("        (local.get $sum)")
   lines.push("        (if (result i32)")
   lines.push(
-    "          (ref.eq (table.get $nodes (i32.const \{table_idx_raw})) (array.get $arr (local.get $array) (i32.const \{array_idx_raw})))",
+    (
+      #|          (ref.eq
+      $|            (table.get $nodes (i32.const \{table_idx_raw}))
+      $|            (array.get $arr (local.get $array) (i32.const \{array_idx_raw})))
+    ),
   )
   lines.push("          (then (i32.const 29))")
   lines.push("          (else (i32.const 7))")

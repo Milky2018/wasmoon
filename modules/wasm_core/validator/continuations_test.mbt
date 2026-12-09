@@ -70,10 +70,40 @@ test "continuation frontend: feature gate and hierarchy isolation" {
   }
   for
     source in [
-      "(module (type $f (func)) (type $c (cont $f)) (func (result (ref null $c)) ref.null none))",
-      "(module (type $f (func)) (type $c (cont $f)) (func (result anyref) ref.null $c))",
-      "(module (type $f (func)) (type $c (cont $f)) (func (result (ref $c)) ref.null $c))",
-      "(module (type $s (struct)) (type $c (cont $s)))", "(module (type $f (func)) (type $c (cont $f)) (func cont.new $f drop))",
+      (
+        #|(module
+        #|  (type $f (func))
+        #|  (type $c (cont $f))
+        #|  (func (result (ref null $c)) ref.null none)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (type $f (func))
+        #|  (type $c (cont $f))
+        #|  (func (result anyref) ref.null $c)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (type $f (func))
+        #|  (type $c (cont $f))
+        #|  (func (result (ref $c)) ref.null $c)
+        #|)
+      ),
+      (
+        #|(module
+        #|  (type $s (struct))
+        #|  (type $c (cont $s))
+        #|)
+      ),
+      (
+        #|(module
+        #|  (type $f (func))
+        #|  (type $c (cont $f))
+        #|  (func cont.new $f drop)
+        #|)
+      ),
     ] {
     let invalid = @wat.parse(source)
     try @validator.validate_module(invalid, stack_switching=true) catch {

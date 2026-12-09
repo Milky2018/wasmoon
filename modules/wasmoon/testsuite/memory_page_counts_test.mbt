@@ -17,7 +17,11 @@ test "single-byte memory64 pages retain size growth and declared maximum" {
     )
     inspect(
       result.to_string(),
-      content="JIT: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)\nInterpreter: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)\nResult: MATCH",
+      content=(
+        #|JIT: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
+        #|Interpreter: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
+        #|Result: MATCH
+      ),
     )
   }
 }
@@ -35,6 +39,10 @@ test "single-byte memory32 caps growth below the failure sentinel" {
   let result = @testsuite.compare_jit_interp(source, "test", [])
   inspect(
     result.to_string(),
-    content="JIT: I32(-2), I32(-2), I32(-1), I32(-2)\nInterpreter: I32(-2), I32(-2), I32(-1), I32(-2)\nResult: MATCH",
+    content=(
+      #|JIT: I32(-2), I32(-2), I32(-1), I32(-2)
+      #|Interpreter: I32(-2), I32(-2), I32(-1), I32(-2)
+      #|Result: MATCH
+    ),
   )
 }

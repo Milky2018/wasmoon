@@ -5,10 +5,12 @@ test "WASI component contracts pin the reviewed WIT snapshots" {
       @wasi_component.preview2_wit_sha256(),
       @wasi_component.preview3_wit_sha256(),
     ],
-    content="[\n" +
-      "  \"b349a9c4d0b68e5e0943d355a9b8c282d9f320ce90a084a4ee44435feb276f8f\",\n" +
-      "  \"40406e7432b7e3213b083d0bcb308676927c97fc488acaaf6c179f1a9e64124b\",\n" +
-      "]",
+    content=(
+      #|[
+      #|  "b349a9c4d0b68e5e0943d355a9b8c282d9f320ce90a084a4ee44435feb276f8f",
+      #|  "40406e7432b7e3213b083d0bcb308676927c97fc488acaaf6c179f1a9e64124b",
+      #|]
+    ),
   )
 }
 
@@ -416,12 +418,14 @@ test "Preview 2 filesystem remains rooted at configured preopens" {
       U64(4L),
       U64(0L),
     ]),
-    content="[\n" +
-      "  Variant(\n" +
-      "    0,\n" +
-      "    Some(([List([U8(100), U8(97), U8(116), U8(97)]), Bool(true)])),\n" +
-      "  ),\n" +
-      "]",
+    content=(
+      #|[
+      #|  Variant(
+      #|    0,
+      #|    Some(([List([U8(100), U8(97), U8(116), U8(97)]), Bool(true)])),
+      #|  ),
+      #|]
+    ),
   )
   guard filesystem.call_exported_func("[method]descriptor.read-via-stream", [
       U32(file),
@@ -447,10 +451,12 @@ test "Preview 2 filesystem remains rooted at configured preopens" {
         U64(2L),
       ]),
     ],
-    content="[\n" +
-      "  [Variant(0, Some(List([U8(100), U8(97)])))],\n" +
-      "  [Variant(0, Some(List([U8(116), U8(97)])))],\n" +
-      "]",
+    content=(
+      #|[
+      #|  [Variant(0, Some(List([U8(100), U8(97)])))],
+      #|  [Variant(0, Some(List([U8(116), U8(97)])))],
+      #|]
+    ),
   )
   debug_inspect(
     filesystem.call_exported_func("[method]descriptor.open-at", [
@@ -694,12 +700,14 @@ test "Preview 2 TCP loopback capability completes a polled connection" {
       tcp.call_exported_func("[method]tcp-socket.start-listen", [U32(listener)]),
       tcp.call_exported_func("[method]tcp-socket.finish-listen", [U32(listener)]),
     ],
-    content="[\n" +
-      "  [Variant(0, None)],\n" +
-      "  [Variant(0, None)],\n" +
-      "  [Variant(0, None)],\n" +
-      "  [Variant(0, None)],\n" +
-      "]",
+    content=(
+      #|[
+      #|  [Variant(0, None)],
+      #|  [Variant(0, None)],
+      #|  [Variant(0, None)],
+      #|  [Variant(0, None)],
+      #|]
+    ),
   )
   guard tcp.call_exported_func("[method]tcp-socket.local-address", [
       U32(listener),

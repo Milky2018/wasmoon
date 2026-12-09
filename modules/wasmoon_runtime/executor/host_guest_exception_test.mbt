@@ -140,7 +140,14 @@ test "host exception creation validates payload ownership and tag lifetime" {
   let foreign_instance = @executor.instantiate_module_with_imports(
     foreign,
     @wat.parse(
-      "(module (type $s (struct (field i32))) (func (export \"make\") (result (ref $s)) i32.const 42 struct.new $s))",
+      (
+        #|(module
+        #|  (type $s (struct (field i32)))
+        #|  (func (export "make") (result (ref $s))
+        #|    i32.const 42
+        #|    struct.new $s)
+        #|)
+      ),
     ),
     Imports(foreign),
   )
@@ -350,7 +357,13 @@ async test "cancelling an async host operation retires its prepared exception" {
   let instance = @executor.instantiate_module_with_imports(
     store,
     @wat.parse(
-      "(module (import \"h\" \"wait\" (func)) (func (export \"run\") call 0) (func (export \"healthy\") (result i32) i32.const 42))",
+      (
+        #|(module
+        #|  (import "h" "wait" (func))
+        #|  (func (export "run") call 0)
+        #|  (func (export "healthy") (result i32) i32.const 42)
+        #|)
+      ),
     ),
     imports,
   )

@@ -46,7 +46,11 @@ async fn check(
     out_has.iter().all(s => out.contains(s)) &&
     err_has.iter().all(s => err.contains(s)) else {
     fail(
-      "\{args.join(" ")}: exit \{result.exit_code}\nstdout: \{out}\nstderr: \{err}",
+      (
+        $|\{args.join(" ")}: exit \{result.exit_code}
+        $|stdout: \{out}
+        $|stderr: \{err}
+      ),
     )
   }
   out

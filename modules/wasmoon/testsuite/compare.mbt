@@ -538,7 +538,11 @@ pub fn CompareResult::to_string(self : CompareResult) -> String {
     Err(e) => "Error: \{e}"
   }
   let match_str = if self.match_ { "MATCH" } else { "MISMATCH" }
-  "JIT: \{jit_str}\nInterpreter: \{interp_str}\nResult: \{match_str}"
+  (
+    $|JIT: \{jit_str}
+    $|Interpreter: \{interp_str}
+    $|Result: \{match_str}
+  )
 }
 
 ///|

@@ -1,7 +1,36 @@
 ///|
 test "selectively uncompiled functions preserve reference identity and type" {
   let mod_ = @wat.parse(
-    "(module (type $t (func (result i32))) (func $target (type $t) i32.const 42) (elem declare func $target) (table 1 (ref null $t) (ref.func $target)) (func (export \"read\") (result i32) i32.const 0 table.get ref.is_null) (func (export \"get\") (result funcref) i32.const 0 table.get) (func (export \"typed\") (result i32) i32.const 0 table.get ref.cast (ref $t) ref.is_null) (func (export \"call\") (result i32) i32.const 0 table.get ref.as_non_null call_ref $t) (func (export \"tail\") (result i32) i32.const 0 table.get ref.as_non_null return_call_ref $t) (func (export \"direct\") (result funcref) ref.func $target))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (func $target (type $t) i32.const 42)
+      #|  (elem declare func $target)
+      #|  (table 1 (ref null $t) (ref.func $target))
+      #|  (func (export "read") (result i32)
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.is_null)
+      #|  (func (export "get") (result funcref)
+      #|    i32.const 0
+      #|    table.get)
+      #|  (func (export "typed") (result i32)
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.cast
+      #|    (ref $t)
+      #|    ref.is_null)
+      #|  (func (export "call") (result i32)
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.as_non_null call_ref $t)
+      #|  (func (export "tail") (result i32)
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.as_non_null return_call_ref $t)
+      #|  (func (export "direct") (result funcref) ref.func $target)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(mod_)
   defer store.close()
@@ -44,7 +73,17 @@ test "selectively uncompiled functions preserve reference identity and type" {
 ///|
 test "stable function table identities survive executable registration withdrawal" {
   let mod_ = @wat.parse(
-    "(module (type $t (func (result i32))) (func $target (type $t) i32.const 42) (table 1 (ref null $t) (ref.func $target)) (func (export \"call\") (result i32) i32.const 0 table.get ref.as_non_null call_ref $t))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (func $target (type $t) i32.const 42)
+      #|  (table 1 (ref null $t) (ref.func $target))
+      #|  (func (export "call") (result i32)
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.as_non_null call_ref $t)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(mod_)
   defer store.close()
@@ -91,7 +130,21 @@ test "stable function table identities survive executable registration withdrawa
 ///|
 test "stable function references round trip through native heap slots" {
   let mod_ = @wat.parse(
-    "(module (type $t (func (result i32))) (type $a (array (mut (ref $t)))) (func $target (type $t) i32.const 42) (elem declare func $target) (func (export \"make\") (result (ref $a)) ref.func $target array.new_fixed $a 1) (func (export \"call\") (param (ref $a)) (result i32) local.get 0 i32.const 0 array.get $a call_ref $t))",
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (type $a (array (mut (ref $t))))
+      #|  (func $target (type $t) i32.const 42)
+      #|  (elem declare func $target)
+      #|  (func (export "make") (result (ref $a))
+      #|    ref.func $target
+      #|    array.new_fixed $a 1)
+      #|  (func (export "call") (param (ref $a)) (result i32)
+      #|    local.get 0
+      #|    i32.const 0
+      #|    array.get $a call_ref $t)
+      #|)
+    ),
   )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
@@ -127,7 +180,21 @@ test "stable function references round trip through native heap slots" {
 ///|
 test "selective passive table initialization retains uncompiled Store identities" {
   let module_ = @wat.parse(
-    "(module (func $target) (table 1 funcref) (elem $payload func $target) (func (export \"init\") (result i32) i32.const 0 i32.const 0 i32.const 1 table.init $payload i32.const 0 table.get ref.is_null))",
+    (
+      #|(module
+      #|  (func $target)
+      #|  (table 1 funcref)
+      #|  (elem $payload func $target)
+      #|  (func (export "init") (result i32)
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 1
+      #|    table.init $payload
+      #|    i32.const 0
+      #|    table.get
+      #|    ref.is_null)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()
@@ -149,7 +216,15 @@ test "selective passive table initialization retains uncompiled Store identities
 ///|
 test "stable function identities survive native global binding reads" {
   let module_ = @wat.parse(
-    "(module (func $target) (table 1 funcref (ref.func $target)) (global $g (mut funcref) (ref.null func)) (func (export \"set\") i32.const 0 table.get global.set $g) (func (export \"get\") (result funcref) global.get $g))",
+    (
+      #|(module
+      #|  (func $target)
+      #|  (table 1 funcref (ref.func $target))
+      #|  (global $g (mut funcref) (ref.null func))
+      #|  (func (export "set") i32.const 0 table.get global.set $g)
+      #|  (func (export "get") (result funcref) global.get $g)
+      #|)
+    ),
   )
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()

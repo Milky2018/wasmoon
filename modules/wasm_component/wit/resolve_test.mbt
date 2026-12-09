@@ -9,15 +9,21 @@ fn[T] wit_succeeds(body : () -> T raise) -> Bool {
 
 ///|
 test "wit: resolve use from dependency interface" {
-  let dep_src = "package dep:types@1.0.0;\n\n" +
-    "interface t {\n" +
-    "  type a = u32;\n" +
-    "}\n"
-  let root_src = "package root:pkg@0.1.0;\n\n" +
-    "interface i {\n" +
-    "  use dep:types/t@1.0.0.{a};\n" +
-    "  f: func(x: a);\n" +
-    "}\n"
+  let dep_src =
+    #|package dep:types@1.0.0;
+    #|
+    #|interface t {
+    #|  type a = u32;
+    #|}
+    #|
+  let root_src =
+    #|package root:pkg@0.1.0;
+    #|
+    #|interface i {
+    #|  use dep:types/t@1.0.0.{a};
+    #|  f: func(x: a);
+    #|}
+    #|
   let dep = @wit.parse_package(dep_src) catch { _ => panic() }
   let root = @wit.parse_package(root_src) catch { _ => panic() }
   (@wit.resolve_package(root, [dep]) catch { _ => panic() }) |> ignore
@@ -25,16 +31,23 @@ test "wit: resolve use from dependency interface" {
 
 ///|
 test "wit: toplevel-use alias participates in resolve" {
-  let dep_src = "package dep:types@1.0.0;\n\n" +
-    "interface t {\n" +
-    "  type a = u32;\n" +
-    "}\n"
-  let root_src = "package root:pkg@0.1.0;\n\n" +
-    "use dep:types/t@1.0.0;\n\n" +
-    "interface i {\n" +
-    "  use t.{a};\n" +
-    "  f: func(x: a);\n" +
-    "}\n"
+  let dep_src =
+    #|package dep:types@1.0.0;
+    #|
+    #|interface t {
+    #|  type a = u32;
+    #|}
+    #|
+  let root_src =
+    #|package root:pkg@0.1.0;
+    #|
+    #|use dep:types/t@1.0.0;
+    #|
+    #|interface i {
+    #|  use t.{a};
+    #|  f: func(x: a);
+    #|}
+    #|
   let dep = @wit.parse_package(dep_src) catch { _ => panic() }
   let root = @wit.parse_package(root_src) catch { _ => panic() }
   (@wit.resolve_package(root, [dep]) catch { _ => panic() }) |> ignore
@@ -42,11 +55,14 @@ test "wit: toplevel-use alias participates in resolve" {
 
 ///|
 test "wit: resolve fails when dependency package missing" {
-  let root_src = "package root:pkg@0.1.0;\n\n" +
-    "interface i {\n" +
-    "  use dep:types/t@1.0.0.{a};\n" +
-    "  f: func(x: a);\n" +
-    "}\n"
+  let root_src =
+    #|package root:pkg@0.1.0;
+    #|
+    #|interface i {
+    #|  use dep:types/t@1.0.0.{a};
+    #|  f: func(x: a);
+    #|}
+    #|
   let root = @wit.parse_package(root_src) catch { _ => panic() }
   if wit_succeeds(() => @wit.resolve_package(root, [])) {
     fail("expected resolve failure")
@@ -55,19 +71,29 @@ test "wit: resolve fails when dependency package missing" {
 
 ///|
 test "wit: toplevel-use is file-scoped (no leakage across merged docs)" {
-  let dep_src = "package dep:types@1.0.0;\n\n" +
-    "interface t {\n" +
-    "  type x = u32;\n" +
-    "}\n"
-  let a_src = "package root:pkg@0.1.0;\n\n" +
-    "use dep:types/t@1.0.0;\n\n" +
-    "interface a {\n" +
-    "  use t.{x};\n" +
-    "}\n"
-  let b_src = "package root:pkg@0.1.0;\n\n" +
-    "interface b {\n" +
-    "  use t.{x};\n" +
-    "}\n"
+  let dep_src =
+    #|package dep:types@1.0.0;
+    #|
+    #|interface t {
+    #|  type x = u32;
+    #|}
+    #|
+  let a_src =
+    #|package root:pkg@0.1.0;
+    #|
+    #|use dep:types/t@1.0.0;
+    #|
+    #|interface a {
+    #|  use t.{x};
+    #|}
+    #|
+  let b_src =
+    #|package root:pkg@0.1.0;
+    #|
+    #|interface b {
+    #|  use t.{x};
+    #|}
+    #|
   let dep = @wit.parse_package(dep_src) catch { _ => panic() }
   let a = @wit.parse_package(a_src) catch { _ => panic() }
   let b = @wit.parse_package(b_src) catch { _ => panic() }
@@ -79,20 +105,26 @@ test "wit: toplevel-use is file-scoped (no leakage across merged docs)" {
 
 ///|
 test "wit: resolve flattens world include + adds transitive interface imports" {
-  let src = "package local:demo;\n\n" +
-    "interface a {\n" +
-    "  resource r;\n" +
-    "}\n\n" +
-    "interface b {\n" +
-    "  use a.{r};\n" +
-    "  foo: func() -> r;\n" +
-    "}\n\n" +
-    "world w1 {\n" +
-    "  export b;\n" +
-    "}\n\n" +
-    "world w2 {\n" +
-    "  include w1;\n" +
-    "}\n"
+  let src =
+    #|package local:demo;
+    #|
+    #|interface a {
+    #|  resource r;
+    #|}
+    #|
+    #|interface b {
+    #|  use a.{r};
+    #|  foo: func() -> r;
+    #|}
+    #|
+    #|world w1 {
+    #|  export b;
+    #|}
+    #|
+    #|world w2 {
+    #|  include w1;
+    #|}
+    #|
   let pkg = @wit.parse_package(src) catch { _ => panic() }
   let res = @wit.resolve_package(pkg, []) catch { _ => panic() }
   let out_pkg : @wit.Package = {
@@ -103,22 +135,31 @@ test "wit: resolve flattens world include + adds transitive interface imports" {
   }
   inspect(
     @wit.format_package(out_pkg),
-    content="package local:demo;\n\n" +
-      "interface a {\n" +
-      "  resource r;\n" +
-      "}\n\n" +
-      "interface b {\n" +
-      "  use a.{r};\n\n" +
-      "  foo: func() -> r;\n" +
-      "}\n\n" +
-      "world w1 {\n" +
-      "  import a;\n\n" +
-      "  export b;\n" +
-      "}\n" +
-      "world w2 {\n" +
-      "  import a;\n\n" +
-      "  export b;\n" +
-      "}\n",
+    content=(
+      #|package local:demo;
+      #|
+      #|interface a {
+      #|  resource r;
+      #|}
+      #|
+      #|interface b {
+      #|  use a.{r};
+      #|
+      #|  foo: func() -> r;
+      #|}
+      #|
+      #|world w1 {
+      #|  import a;
+      #|
+      #|  export b;
+      #|}
+      #|world w2 {
+      #|  import a;
+      #|
+      #|  export b;
+      #|}
+      #|
+    ),
   )
 }
 
@@ -133,8 +174,16 @@ test "wit: inline interfaces and worlds enforce declaration namespaces" {
     assert_false(wit_succeeds(() => @wit.resolve_package(package_, [])))
   }
   let valid = @wit.parse_package(
-    "package sample:namespace; world w { export x: interface { " +
-    "type t = u32; type u = u64; f: func(a: t) -> u; } }",
+    (
+      #|package sample:namespace;
+      #|world w {
+      #|  export x: interface {
+      #|    type t = u32;
+      #|    type u = u64;
+      #|    f: func(a: t) -> u;
+      #|  }
+      #|}
+    ),
   )
   @wit.resolve_package(valid, []) |> ignore
 }

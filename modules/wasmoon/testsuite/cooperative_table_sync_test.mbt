@@ -128,9 +128,17 @@ test "parked JIT observes interpreter set fill copy and growth" {
 ///|
 test "another JIT instance publishes every shared table write to a parked reader" {
   let operations = [
-    "i32.const 0 ref.func $two table.set", "i32.const 0 ref.func $two i32.const 4 table.fill",
-    "i32.const 3 ref.func $two table.set i32.const 0 i32.const 3 i32.const 1 table.copy",
-    "i32.const 0 i32.const 0 i32.const 1 table.init $values", "ref.func $two i32.const 1 table.grow drop i32.const 0 i32.const 4 i32.const 1 table.copy",
+    "i32.const 0 ref.func $two table.set",
+    "i32.const 0 ref.func $two i32.const 4 table.fill",
+    (
+      #|i32.const 3 ref.func $two table.set
+      #|i32.const 0 i32.const 3 i32.const 1 table.copy
+    ),
+    "i32.const 0 i32.const 0 i32.const 1 table.init $values",
+    (
+      #|ref.func $two i32.const 1 table.grow drop
+      #|i32.const 0 i32.const 4 i32.const 1 table.copy
+    ),
   ]
   for operation, instructions in operations {
     let store = @runtime.Store::with_c_heap()
@@ -151,11 +159,15 @@ test "another JIT instance publishes every shared table write to a parked reader
     )
     defer context.close()
     let writer = @wat.parse(
-      "(module (import \"shared\" \"table\" (table 4 8 funcref)) " +
-      "(type (func (param i64))) (func $two (result i32) i32.const 2) (elem $values func $two) " +
-      "(func (export \"mutate\") " +
-      instructions +
-      "))",
+      (
+        #|(module
+        #|  (import "shared" "table" (table 4 8 funcref))
+        #|  (type (func (param i64)))
+        #|  (func $two (result i32) i32.const 2)
+        #|  (elem $values func $two)
+        $|  (func (export "mutate") \{instructions})
+        #|)
+      ),
     )
     let other = @executor.instantiate_module_with_imports(
       store, writer, imports,
@@ -295,7 +307,12 @@ test "runtime table close invalidates already bound native contexts" {
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let module_ = @wat.parse(
-    "(module (table 1 eqref) (func (export \"read\") (result eqref) i32.const 0 table.get))",
+    (
+      #|(module
+      #|  (table 1 eqref)
+      #|  (func (export "read") (result eqref) i32.const 0 table.get)
+      #|)
+    ),
   )
   let instance = @executor.instantiate_module_with_imports(
     store,

@@ -13,22 +13,30 @@ test "large sparse function masks clear dead roots across sibling paths" {
     parts.push("(param $r\{index} (ref null $s))")
   }
   parts.push(
-    "(result i32) (local $left (ref $s)) (local $right (ref $s)) (local $sum i32)\n" +
-    "(local.set $left (struct.new $s (i32.const 42)))\n" +
-    "(local.set $right (struct.new $s (i32.const 43)))\n" +
-    "call $gc drop",
+    (
+      #|(result i32) (local $left (ref $s)) (local $right (ref $s)) (local $sum i32)
+      #|(local.set $left (struct.new $s (i32.const 42)))
+      #|(local.set $right (struct.new $s (i32.const 43)))
+      #|call $gc drop
+    ),
   )
   // Keep all parameter roots live through the first collection, then leave
   // only the branch-selected, guest-allocated object live at the second one.
   for index in 0..<count {
     parts.push(
-      "(local.set $sum (i32.add (local.get $sum) (ref.is_null (local.get $r\{index}))))",
+      (
+        #|(local.set $sum
+        $|  (i32.add (local.get $sum) (ref.is_null (local.get $r\{index}))))
+      ),
     )
   }
   parts.push(
-    "(i32.add (local.get $sum) (if (result i32) (local.get $side) " +
-    "(then (call $observe (local.get $left))) " +
-    "(else (call $observe (local.get $right)))))))",
+    (
+      #|(i32.add (local.get $sum)
+      #|  (if (result i32) (local.get $side)
+      #|    (then (call $observe (local.get $left)))
+      #|    (else (call $observe (local.get $right)))))))
+    ),
   )
   let module_ = @wat.parse(parts.join("\n"))
   @validator.validate_module(module_)
@@ -155,14 +163,18 @@ test "repeated mixed mask words retain alternating live payloads exactly" {
     " ",
   )
   let load = Array::makei(count, i => {
-    "i32.const \{i} table.get $roots local.set $r\{i}\n" +
-    "i32.const \{i} ref.null $node table.set $roots"
+    (
+      $|i32.const \{i} table.get $roots local.set $r\{i}
+      $|i32.const \{i} ref.null $node table.set $roots
+    )
   }).join("\n")
   let consume = fn(parity : Int32) -> String {
     Array::makei(count / 2, index => {
       let i = index * 2 + parity
-      "local.get $sum local.get $r\{i} struct.get $node 0 i32.add local.set $sum\n" +
-      "ref.null $node local.set $r\{i}"
+      (
+        $|local.get $sum local.get $r\{i} struct.get $node 0 i32.add local.set $sum
+        $|ref.null $node local.set $r\{i}
+      )
     }).join("\n")
   }
   let source =

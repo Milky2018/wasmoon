@@ -1,7 +1,19 @@
 ///|
 fn native_bulk_types() -> @types.Module raise {
   @wat.parse(
-    "(module (type (array (mut i8))) (type (array (mut i16))) (type (array (mut i32))) (type (array (mut i64))) (type (array (mut f32))) (type (array (mut f64))) (type (array (mut v128))) (type (array (mut anyref))) (type (struct (field i32))))",
+    (
+      #|(module
+      #|  (type (array (mut i8)))
+      #|  (type (array (mut i16)))
+      #|  (type (array (mut i32)))
+      #|  (type (array (mut i64)))
+      #|  (type (array (mut f32)))
+      #|  (type (array (mut f64)))
+      #|  (type (array (mut v128)))
+      #|  (type (array (mut anyref)))
+      #|  (type (struct (field i32)))
+      #|)
+    ),
   )
 }
 

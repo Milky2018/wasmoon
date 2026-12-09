@@ -1,7 +1,14 @@
 ///|
 test "DWARF lookup matches installed guest ranges through callable wrappers" {
   let module_ = @wat.parse(
-    "(module (import \"h\" \"f\" (func)) (memory 1) (func (export \"leaf\") i32.const 65536 i32.load drop) (func (export \"run\") call 1))",
+    (
+      #|(module
+      #|  (import "h" "f" (func))
+      #|  (memory 1)
+      #|  (func (export "leaf") i32.const 65536 i32.load drop)
+      #|  (func (export "run") call 1)
+      #|)
+    ),
   )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
