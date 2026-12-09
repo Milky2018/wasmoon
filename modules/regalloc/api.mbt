@@ -43,6 +43,18 @@ pub impl Show for RegallocPhase with fn output(self, logger) {
 /// compare runs without making this reusable module own a clock.
 #derive(Eq, Debug)
 pub struct BundleAllocationStatistics {
+  queue_pops : Int32
+  register_probes : Int32
+  occupied_segments_scanned : Int32
+  conflicts : Int32
+  evictions : Int32
+  bundle_splits : Int32
+  second_chance_attempts : Int32
+  max_queue_length : Int32
+}
+
+///|
+priv struct BundleAllocationCounters {
   mut queue_pops : Int32
   mut register_probes : Int32
   mut occupied_segments_scanned : Int32
@@ -54,7 +66,7 @@ pub struct BundleAllocationStatistics {
 }
 
 ///|
-fn BundleAllocationStatistics::BundleAllocationStatistics() -> BundleAllocationStatistics {
+fn BundleAllocationCounters::BundleAllocationCounters() -> BundleAllocationCounters {
   {
     queue_pops: 0,
     register_probes: 0,
@@ -108,6 +120,7 @@ struct AllocationSession {
   register_order : Array[Int32]
   register_order_marks : Array[Bool]
   physical_register_indexes : Array[Int32]
+  clobber_index : RegisterClobberIndex
   queue_items : Array[BundleQueueEntry]
   queue_in_queue : Array[Bool]
 }
@@ -124,10 +137,19 @@ pub fn RegallocConfig::RegallocConfig(
 ///|
 fn RegallocConfig::report_bundle_statistics(
   self : RegallocConfig,
-  statistics : BundleAllocationStatistics,
+  counters : BundleAllocationCounters,
 ) -> Unit {
   if self.statistics_observer is Some(notify) {
-    notify(statistics)
+    notify({
+      queue_pops: counters.queue_pops,
+      register_probes: counters.register_probes,
+      occupied_segments_scanned: counters.occupied_segments_scanned,
+      conflicts: counters.conflicts,
+      evictions: counters.evictions,
+      bundle_splits: counters.bundle_splits,
+      second_chance_attempts: counters.second_chance_attempts,
+      max_queue_length: counters.max_queue_length,
+    })
   }
 }
 
