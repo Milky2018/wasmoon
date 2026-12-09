@@ -320,3 +320,31 @@ test "component text supports explicit value export type ascriptions" {
   assert_eq(parsed_bare_val_type.exports[1].desc, Some(Value(Type(TypeIdx(0)))))
   assert_eq(parsed_bare_val_type.exports[2].desc, Some(Value(Type(TypeIdx(0)))))
 }
+
+///|
+test "WAT round-trip: fixed lists, maps, inline core rec groups, GC shorthands, 3-item callback, and distinct core types" {
+  let wat =
+    #|(component
+    #|  (core type $cf0 (func))
+    #|  (core type $cf1 (func))
+    #|  (core rec
+    #|    (type $node (struct (field (ref null $bytes)) (field anyref) (field i31ref) (field eqref)))
+    #|    (type $bytes (array (mut i8))))
+    #|  (type $fixed (list u32 4))
+    #|  (export $fixed_out "fixed" (type $fixed))
+    #|  (type $dict (map string $fixed_out))
+    #|  (export $dict_out "dict" (type $dict))
+    #|  (type $afn (func async (param "x" u32) (result u32)))
+    #|  (core module $m
+    #|    (func (export "start") (param i32) (result i32) (i32.const 0))
+    #|    (func (export "cb") (param i32 i32 i32) (result i32) (i32.const 0)))
+    #|  (core instance $mi (instantiate $m))
+    #|  (canon lift (core func $mi "start") async (callback $mi "cb") (func $lifted (type $afn)))
+    #|  (export "run" (func $lifted)))
+  let parsed = assert_wat_roundtrip_and_valid(wat)
+  // Explicit `(core type ...)` declarations are never silently deduplicated:
+  // 2 standalone core func types + 1 rec group = 3 core type entries.
+  inspect(parsed.core_types.length(), content="3")
+  inspect(parsed.canons.length(), content="1")
+  inspect(parsed.exports.length(), content="3")
+}

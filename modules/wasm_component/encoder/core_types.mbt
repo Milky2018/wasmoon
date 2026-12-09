@@ -147,7 +147,13 @@ fn write_core_valtype(out : @binary.Writer, vt : CoreValType) -> Unit {
           @model.CORE_TYPE_REF
         },
       )
-      out.write_s32(core_heap_type_sleb(ht))
+      match ht {
+        Concrete(idx) =>
+          out.write_s64(
+            idx.reinterpret_as_uint().to_uint64().reinterpret_as_int64(),
+          )
+        _ => out.write_s32(core_heap_type_sleb(ht))
+      }
     }
   }
 }

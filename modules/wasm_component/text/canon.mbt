@@ -59,7 +59,11 @@ fn parse_core_reference(
     raise Unsupported("unsupported core reference kind \{expected_kind}")
   }
   if expr is Atom(_) {
-    return resolve_reference(expr, space.names, context)
+    return match expected_kind {
+      @model.CORE_SORT_TYPE => resolve_core_type_reference(expr, state)
+      @model.CORE_SORT_MODULE => resolve_core_module_reference(expr, state)
+      _ => resolve_reference(expr, space.names, context)
+    }
   }
   let sort_ref = parse_core_sort_ref(expr, state)
   if sort_ref.sortidx.sort != Core(expected_kind) {
@@ -217,10 +221,28 @@ fn parse_canon_option(
     return PostReturn(func_idx)
   }
   if option_items[0] is Atom("callback") {
-    if option_items.length() != 2 {
+    if option_items.length() != 2 &&
+      !(option_items.length() == 3 && option_items[2] is Str(_, _)) {
       raise Unsupported("callback option must be `(callback <core-func-ref>)`")
     }
-    return Callback(parse_core_func_ref_expr(option_items[1], state))
+    let func_idx = if option_items.length() == 2 {
+      parse_core_func_ref_expr(option_items[1], state)
+    } else {
+      let instance_idx = resolve_reference(
+        option_items[1],
+        state.core_instance_space.names,
+        "core instance",
+      )
+      let export_name = parse_name_text(option_items[2], "callback export name")
+      parse_core_alias_binding(
+        state,
+        @model.CORE_SORT_FUNC,
+        instance_idx,
+        export_name,
+        None,
+      )
+    }
+    return Callback(func_idx)
   }
   if option_items[0] is Atom("core-type") {
     if option_items.length() != 2 {
@@ -309,12 +331,19 @@ fn parse_canon_result(
 }
 
 ///|
-fn parse_canon_bool_flag(expr : SExpr) -> Bool raise ComponentTextError {
-  if expr is Atom(flag_name) &&
-    (flag_name == "async" || flag_name == "cancellable") {
+fn parse_canon_cancellable_flag(expr : SExpr) -> Bool raise ComponentTextError {
+  if expr is Atom("cancellable") {
     return true
   }
-  raise Unsupported("canonical flag must be `async` or `cancellable`")
+  raise Unsupported("canonical flag must be `cancellable`")
+}
+
+///|
+fn parse_canon_async_flag(expr : SExpr) -> Bool raise ComponentTextError {
+  if expr is Atom("async") {
+    return true
+  }
+  raise Unsupported("canonical flag must be `async`")
 }
 
 ///|
@@ -358,7 +387,7 @@ fn parse_canon_waitable_set_op(
   for i in 2..<decl_end {
     let arg = canon_items[i]
     if arg is Atom(_) {
-      cancellable = parse_canon_bool_flag(arg)
+      cancellable = parse_canon_cancellable_flag(arg)
       continue
     }
     let arg_items = if arg is List(items) {
@@ -389,7 +418,7 @@ fn parse_canon_thread_flag_op(
   decl_end : Int32,
 ) -> @model.Canon raise ComponentTextError {
   let flag = if decl_end == 3 {
-    parse_canon_bool_flag(canon_items[2])
+    parse_canon_cancellable_flag(canon_items[2])
   } else if decl_end == 2 {
     false
   } else {
@@ -474,7 +503,7 @@ fn parse_canon_decl(
     }
     "subtask.cancel" => {
       let is_async = if decl_end == 3 {
-        parse_canon_bool_flag(canon_items[2])
+        parse_canon_async_flag(canon_items[2])
       } else if decl_end == 2 {
         false
       } else {
@@ -572,7 +601,7 @@ fn parse_canon_decl(
       }
       let type_idx = parse_component_type_ref(canon_items[2], state)
       let is_async = if decl_end == 4 {
-        parse_canon_bool_flag(canon_items[3])
+        parse_canon_async_flag(canon_items[3])
       } else {
         false
       }
@@ -627,18 +656,14 @@ fn parse_canon_field(
     if func_desc.is_empty() || !(func_desc[0] is Atom("func")) {
       raise Unsupported("`canon lift` must end with a function descriptor")
     }
-    let type_idx = ensure_func_type(state, parse_func_sig(func_desc, state))
+    let (func_name_opt, type_idx) = parse_import_func_desc(func_desc, state)
     let canon_items : Array[SExpr] = []
     for i in 0..<(field.length() - 1) {
       canon_items.push(field[i])
     }
     push_section(state, Canon([parse_canon_lift(canon_items, state, type_idx)]))
     let idx = state.func_space.reserve()
-    bind_named_index(
-      state.func_space.names,
-      parse_optional_identifier(func_desc, 1),
-      idx,
-    )
+    bind_named_index(state.func_space.names, func_name_opt, idx)
     return
   }
   let (canon, target_name_opt) = parse_canon_decl(field, state, true)

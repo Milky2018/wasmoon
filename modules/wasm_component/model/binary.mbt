@@ -228,6 +228,11 @@ fn Reader::read_leb_u32(self : Reader) -> Int32 raise ComponentParseError {
 }
 
 ///|
+fn Reader::read_leb_u64(self : Reader) -> Int64 raise ComponentParseError {
+  @binary.read_u64(self, Reader::read_u8, () => Leb128TooLarge)
+}
+
+///|
 fn Reader::read_s33(self : Reader) -> Int64 raise ComponentParseError {
   @binary.read_s33(self, Reader::read_u8, () => Leb128TooLarge)
 }

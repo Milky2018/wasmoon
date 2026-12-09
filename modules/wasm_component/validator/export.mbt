@@ -29,17 +29,28 @@ fn ComponentScope::validate_exported_type_interface(
   self : ComponentScope,
   idx : Int32,
 ) -> Unit raise ComponentValidationError {
+  let is_foreign = match self.get_local_slot(idx) {
+    Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+    None => false
+  }
   let had = self.iface.named_types.get(idx) is Some(_)
   if !had {
     self.iface.named_types.set(idx, 1)
   }
-  let valid = valtype_valid_for_type_import_export(
-    TypeIdx(idx),
-    self.types.table,
-    self.types.resource_ids,
-    self.iface.named_types,
-    Map([]),
-  )
+  let valid = if is_foreign {
+    typesig_valid_in_interface(
+      self.type_sig(idx, use_known=true),
+      self.export_named_type_sigs(),
+    )
+  } else {
+    valtype_valid_for_type_import_export(
+      TypeIdx(idx),
+      self.types.table,
+      self.types.resource_ids,
+      self.iface.named_types,
+      Map([]),
+    )
+  }
   if !had {
     ignore(self.iface.named_types.remove(idx))
   }
@@ -50,10 +61,12 @@ fn ComponentScope::validate_exported_type_interface(
       self.types.table.get(idx).bind(v => v) is Some(InstanceType(_)) ||
       self.types.table.get(idx).bind(v => v) is Some(InstanceTypeEmpty)
     ) &&
-    !instancetype_valid_for_use_as_interface(
+    !self.instancetype_idx_valid_in_interface(
       idx,
-      self.types.table,
-      self.outers.types,
+      idx,
+      self.iface.named_types,
+      is_import=false,
+      as_instance=false,
     ) {
     raise SectionParseError(11, "type not valid to be used as export")
   }
@@ -73,61 +86,54 @@ fn ComponentScope::collect_instance_exported_type_idxs(
     }
   }
 
-  if entry.type_indices is Some(t_idxs) {
-    for t in t_idxs {
-      push_unique(t)
-    }
-  }
-  for (_, ext) in entry.exports.iter() {
-    if ext is Type(sig~, exported_info~, ..) {
-      if exported_info is Some(Existing(t)) {
-        push_unique(t)
-      }
-      if self.find_type_idx_by_sig(sig) is Some(t) {
+  fn walk(inst : InstanceIndexEntry) -> Unit {
+    if inst.type_indices is Some(t_idxs) {
+      for t in t_idxs {
         push_unique(t)
       }
     }
+    for (_, ext) in inst.exports.iter() {
+      match ext {
+        Type(sig~, exported_info~, ..) => {
+          if exported_info is Some(Existing(t)) {
+            push_unique(t)
+          }
+          if self.find_type_idx_by_sig(sig) is Some(t) {
+            push_unique(t)
+          }
+        }
+        Instance(sub) => walk(sub)
+        _ => ()
+      }
+    }
   }
+
+  walk(entry)
   exported_type_idxs
 }
 
 ///|
-fn ComponentScope::validate_exported_instance_interface(
+fn ComponentScope::validate_instance_entry_interface(
   self : ComponentScope,
-  inst_idx : Int32,
+  entry : InstanceIndexEntry,
+  inst_named : Map[Int32, Int32],
+  named_sigs : Array[TypeSig],
 ) -> Unit raise ComponentValidationError {
-  if inst_idx < 0 || inst_idx >= self.counts.instance {
-    return
-  }
-  let entry = self.items.instances
-    .get(inst_idx)
-    .unwrap_or_else(InstanceIndexEntry::unknown)
-  let exported_type_idxs = self.collect_instance_exported_type_idxs(entry)
-  let inst_named : Map[Int32, Int32] = Map([])
-  for (k, v) in self.iface.named_types.iter() {
-    inst_named.set(k, v)
-  }
-  for t in exported_type_idxs {
-    inst_named.set(t, 1)
-  }
-  for t in exported_type_idxs {
-    if !valtype_valid_in_interface(
-        TypeIdx(t),
-        self.types.table,
-        self.types.resource_ids,
-        inst_named,
-        Map([]),
-      ) {
-      raise SectionParseError(11, "instance not valid to be used as export")
+  for (_, ext) in entry.exports.iter() {
+    match ext {
+      Type(sig~, ..) =>
+        if !typesig_valid_in_interface(sig, named_sigs) {
+          raise SectionParseError(11, "instance not valid to be used as export")
+        }
+      Value(sig=Some(vsig), ..) =>
+        if !typesig_valid_in_interface(vsig, named_sigs) {
+          raise SectionParseError(11, "instance not valid to be used as export")
+        }
+      Instance(sub) =>
+        self.validate_instance_entry_interface(sub, inst_named, named_sigs)
+      _ => ()
     }
   }
-  for t in exported_type_idxs {
-    self.iface.named_types.set(t, 1)
-  }
-
-  let named_sigs = self.export_named_type_sigs(named_map=inst_named)
-  collect_extern_map_type_sigs(entry.exports, named_sigs)
-
   if entry.function_indices is Some(f_idxs) {
     for f in f_idxs {
       match self.items.func_slots.get(f).bind(v => v) {
@@ -165,6 +171,50 @@ fn ComponentScope::validate_exported_instance_interface(
       _ => ()
     }
   }
+}
+
+///|
+fn ComponentScope::validate_exported_instance_interface(
+  self : ComponentScope,
+  inst_idx : Int32,
+) -> Unit raise ComponentValidationError {
+  if inst_idx < 0 || inst_idx >= self.counts.instance {
+    return
+  }
+  let entry = self.items.instances
+    .get(inst_idx)
+    .unwrap_or_else(InstanceIndexEntry::unknown)
+  let exported_type_idxs = self.collect_instance_exported_type_idxs(entry)
+  let inst_named : Map[Int32, Int32] = Map([])
+  for (k, v) in self.iface.named_types.iter() {
+    inst_named.set(k, v)
+  }
+  for t in exported_type_idxs {
+    inst_named.set(t, 1)
+  }
+  for t in exported_type_idxs {
+    let is_foreign = match self.get_local_slot(t) {
+      Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+      None => false
+    }
+    if !is_foreign &&
+      !valtype_valid_in_interface(
+        TypeIdx(t),
+        self.types.table,
+        self.types.resource_ids,
+        inst_named,
+        Map([]),
+      ) {
+      raise SectionParseError(11, "instance not valid to be used as export")
+    }
+  }
+  for t in exported_type_idxs {
+    self.iface.named_types.set(t, 1)
+  }
+
+  let named_sigs = self.export_named_type_sigs(named_map=inst_named)
+  collect_extern_map_type_sigs(entry.exports, named_sigs)
+  self.validate_instance_entry_interface(entry, inst_named, named_sigs)
 }
 
 ///|
@@ -272,15 +322,38 @@ fn ComponentScope::validate_export_ascription(
     (Type, Some(Type(Eq(tyidx)))) => {
       let actual_sig = self.type_sig(e.sortidx.idx, use_known=true)
       let expected_sig = self.type_sig(tyidx, use_known=true)
-      if actual_sig != Other &&
-        expected_sig != Other &&
-        actual_sig != expected_sig {
-        raise AscribedExportTypeIncompatible
+      if actual_sig != Other && expected_sig != Other {
+        if actual_sig != expected_sig {
+          raise AscribedExportTypeIncompatible
+        }
+      } else {
+        check_type_slot_subtype(
+          "type",
+          self.get_local_slot(e.sortidx.idx),
+          actual_sig,
+          self.get_local_slot(tyidx),
+          expected_sig,
+          Map([]),
+          Map([]),
+          Some(self.types.slot_arena),
+          Some(() => self.alloc_resource_id()),
+          Some(() => self.alloc_value_eq_id()),
+          ExportAscription,
+        )
       }
     }
     (Instance, Some(InstanceType(tyidx))) => {
       guard tyidx >= 0 && tyidx < self.types.table.length() else {
         raise AscribedExportTypeIncompatible
+      }
+      if !self.instancetype_idx_valid_in_interface(
+          tyidx,
+          tyidx,
+          self.iface.named_types,
+          is_import=false,
+          as_instance=true,
+        ) {
+        raise SectionParseError(11, "instance not valid to be used as export")
       }
       let actual_entry_opt = self.items.instances.get(e.sortidx.idx)
       let actual_size = actual_entry_opt.map(entry => entry.size).unwrap_or(1)
@@ -320,6 +393,9 @@ fn ComponentScope::validate_export_ascription(
             }
           },
           ExportAscription,
+          arena=Some(self.types.slot_arena),
+          alloc_rid=Some(() => self.alloc_resource_id()),
+          alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
         )
       }
       ascribed_instance = Some(expected_entry)
@@ -339,7 +415,14 @@ fn ComponentScope::validate_export_ascription(
         size=actual_size,
       )
       if self.items.components.get(e.sortidx.idx) is Some(actual_comp) {
-        check_component_subtype(actual_comp, expected_comp, ExportAscription)
+        check_component_subtype(
+          actual_comp,
+          expected_comp,
+          ExportAscription,
+          arena=Some(self.types.slot_arena),
+          alloc_rid=Some(() => self.alloc_resource_id()),
+          alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
+        )
       }
       ascribed_component = Some(expected_comp)
     }
@@ -409,6 +492,43 @@ fn ComponentScope::validate_export_ascription(
 }
 
 ///|
+fn mark_owned_resources_in_extern_map(
+  exports : Map[String, ExternSig],
+  owned_resource_ids : Map[Int32, Bool],
+) -> Map[String, ExternSig] {
+  if owned_resource_ids.is_empty() {
+    return exports
+  }
+  let out : Map[String, ExternSig] = Map([])
+  for (k, ext) in exports.iter() {
+    let updated : ExternSig = match ext {
+      Type(sig=Resource(rid, def_id~), is_sub_resource~, exported_info~, slot~) =>
+        if !is_sub_resource && owned_resource_ids.get(rid) == Some(true) {
+          Type(
+            sig=Resource(rid, def_id~),
+            is_sub_resource=true,
+            exported_info~,
+            slot~,
+          )
+        } else {
+          ext
+        }
+      Instance(sub) =>
+        Instance({
+          ..sub,
+          exports: mark_owned_resources_in_extern_map(
+            sub.exports,
+            owned_resource_ids,
+          ),
+        })
+      _ => ext
+    }
+    out.set(k, updated)
+  }
+  out
+}
+
+///|
 fn ComponentScope::build_export_extern_sig(
   self : ComponentScope,
   e : @component.Export,
@@ -417,22 +537,26 @@ fn ComponentScope::build_export_extern_sig(
   let idx = e.sortidx.idx
   match e.sortidx.sort {
     Type => {
-      let base_sig = self.type_sig(idx, use_known=true)
+      let effective_idx = match e.desc {
+        Some(Type(Eq(ascribed_tyidx))) => ascribed_tyidx
+        _ => idx
+      }
+      let base_sig = self.type_sig(effective_idx, use_known=true)
       let sig = match (res.ascribed_resource_id, res.exported_type_def_id) {
-        (Some(rid), _) => TypeSig::Resource(rid)
+        (Some(rid), _) => TypeSig::Resource(rid, def_id=rid)
         (None, Some(fid)) => typesig_with_top_def_id(base_sig, fid)
         (None, None) => base_sig
       }
       let is_sub_resource = res.ascribed_resource_id is Some(_) ||
         (
-          sig is Resource(rid) &&
+          sig is Resource(rid, def_id=_) &&
           self.types.owned_resource_ids.get(rid) == Some(true)
         )
       let slot = match (res.ascribed_resource_id, res.exported_type_def_id) {
         (Some(_), _) => None
         (None, Some(fid)) =>
-          self.get_local_slot(idx).map(s => slot_with_def_id(s, fid))
-        (None, None) => self.get_local_slot(idx)
+          self.get_local_slot(effective_idx).map(s => slot_with_def_id(s, fid))
+        (None, None) => self.get_local_slot(effective_idx)
       }
       Type(sig~, is_sub_resource~, exported_info=None, slot~)
     }
@@ -452,7 +576,13 @@ fn ComponentScope::build_export_extern_sig(
         let role = if base.interface_role is Import { Import } else { Export }
         { ..base, interface_role: role, }
       })
-      Instance(inst)
+      Instance({
+        ..inst,
+        exports: mark_owned_resources_in_extern_map(
+          inst.exports,
+          self.types.owned_resource_ids,
+        ),
+      })
     }
     Component => {
       let comp = res.ascribed_component.unwrap_or_else(() => {
@@ -486,15 +616,20 @@ fn ComponentScope::record_export_alias(
           Some(ResourceType(-1, 0x7f, None, HostDefined)),
           resource_id=Some(rid),
         )
-      None =>
+      None => {
+        let effective_idx = match e.desc {
+          Some(Type(Eq(ascribed_tyidx))) => ascribed_tyidx
+          _ => e.sortidx.idx
+        }
         self.clone_type_slot(
-          e.sortidx.idx,
+          effective_idx,
           fresh_def_id=res.exported_type_def_id,
         )
+      }
     }
     self.iface.named_types.set(alias_idx, 1)
     if name_opt is Some(name) &&
-      self.type_sig(alias_idx, use_known=true) is Resource(_) {
+      self.type_sig(alias_idx, use_known=true) is Resource(_, def_id=_) {
       self.iface.export_resources.set(name, alias_idx)
     }
   } else {
@@ -521,6 +656,17 @@ fn ComponentScope::record_export_alias(
         self.values.used.set(new_val_idx, true)
       }
       Instance => {
+        if e.desc is Some(InstanceType(ascribed_tyidx)) {
+          self.iface.named_types.set(ascribed_tyidx, 1)
+        }
+        if res.ascribed_instance is None &&
+          idx >= 0 &&
+          idx < self.items.instances.length() {
+          let orig = self.items.instances[idx]
+          if orig.interface_role is Local {
+            self.items.instances[idx] = { ..orig, interface_role: Export, }
+          }
+        }
         let source = res.ascribed_instance.unwrap_or_else(() => {
           self.items.instances
           .get(idx)
@@ -541,9 +687,21 @@ fn ComponentScope::record_export_alias(
         self.core.func_types.push(
           self.core.func_types.get(idx).bind(value => value),
         )
+      Core(0x01) =>
+        self.core.table_types.push(
+          self.core.table_types.get(idx).bind(value => value),
+        )
       Core(0x02) =>
         self.core.memory_types.push(
           self.core.memory_types.get(idx).bind(value => value),
+        )
+      Core(0x03) =>
+        self.core.global_types.push(
+          self.core.global_types.get(idx).bind(value => value),
+        )
+      Core(0x04) =>
+        self.core.tag_types.push(
+          self.core.tag_types.get(idx).bind(value => value),
         )
       Core(0x11) =>
         self.core.modules.push(
@@ -614,9 +772,12 @@ fn ComponentScope::validate_one_export(
       raise SectionParseError(11, "is not a func")
     }
   }
+  if e.sortidx.sort is Core(core_sort) && core_sort != 0x11 {
+    raise SectionParseError(11, "unsupported component export sort")
+  }
   if self.is_root &&
     e.sortidx.sort is Func &&
-    e.sortidx.idx < self.items.imported_funcs {
+    self.items.imported_func_indices.get(e.sortidx.idx) == Some(true) {
     raise ExportedImportedFunc(e.sortidx.idx)
   }
   self.check_sortidx(e.sortidx)
@@ -637,7 +798,7 @@ fn ComponentScope::validate_one_export(
 
   let ascribed_resource_id = if e.sortidx.sort is Type &&
     e.desc is Some(Type(SubResource)) {
-    if !(self.type_sig(e.sortidx.idx, use_known=true) is Resource(_)) {
+    if !(self.type_sig(e.sortidx.idx, use_known=true) is Resource(_, def_id=_)) {
       raise AscribedExportTypeIncompatible
     }
     let rid = self.alloc_resource_id()
@@ -666,9 +827,24 @@ fn ComponentScope::validate_one_export(
   }
 
   match e.sortidx.sort {
-    Type => self.validate_exported_type_interface(e.sortidx.idx)
+    Type => {
+      let check_idx = match e.desc {
+        Some(Type(Eq(ascribed_tyidx))) => ascribed_tyidx
+        _ => e.sortidx.idx
+      }
+      self.validate_exported_type_interface(check_idx)
+    }
     Func => self.validate_exported_func_interface(e, name_opt)
-    Instance => self.validate_exported_instance_interface(e.sortidx.idx)
+    Instance =>
+      if e.desc is None {
+        self.validate_exported_instance_interface(e.sortidx.idx)
+      }
+    Value =>
+      if e.desc is None &&
+        self.values.types.get(e.sortidx.idx).bind(v => v) is Some(vsig) &&
+        !typesig_valid_in_interface(vsig, self.export_named_type_sigs()) {
+        raise SectionParseError(11, "value not valid to be used as export")
+      }
     _ => ()
   }
 

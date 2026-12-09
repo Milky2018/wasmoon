@@ -689,7 +689,7 @@ fn Parser::parse_type(self : Parser) -> TypeExpr raise WitError {
                 break
               }
               // If this is list<T, N>, consume N and exit.
-              if name == "list" {
+              if name == "list" && self.i < self.toks.length() {
                 match self.toks[self.i].kind {
                   IntLit(_) => {
                     self.i = self.i + 1

@@ -3,7 +3,7 @@ pub fn format_package(pkg : Package) -> String {
   let sb = StringBuilder::StringBuilder()
   if pkg.name is Some(n) {
     sb.write_string("package ")
-    sb.write_string(n)
+    format_wit_path(sb, n)
     if pkg.version is Some(v) {
       sb.write_char('@')
       sb.write_string(v)
@@ -23,11 +23,11 @@ pub fn format_package(pkg : Package) -> String {
       World(w) => format_world(sb, w)
       ToplevelUse(u) => {
         sb.write_string("use ")
-        sb.write_string(u.path.raw)
+        format_wit_path(sb, u.path.raw)
         match u.as_name {
           Some(n) => {
             sb.write_string(" as ")
-            sb.write_string(n)
+            format_ident(sb, n)
           }
           None => ()
         }
@@ -54,7 +54,7 @@ fn format_nested_package(sb : StringBuilder, pkg : Package) -> Unit {
   // Nested package notation: `package name@ver { ... }`
   let name = pkg.name.unwrap_or_else(fn() { "<unknown>" })
   sb.write_string("package ")
-  sb.write_string(name)
+  format_wit_path(sb, name)
   if pkg.version is Some(v) {
     sb.write_char('@')
     sb.write_string(v)
@@ -67,11 +67,11 @@ fn format_nested_package(sb : StringBuilder, pkg : Package) -> Unit {
       World(w) => format_world(tmp, w)
       ToplevelUse(u) => {
         tmp.write_string("use ")
-        tmp.write_string(u.path.raw)
+        format_wit_path(tmp, u.path.raw)
         match u.as_name {
           Some(n) => {
             tmp.write_string(" as ")
-            tmp.write_string(n)
+            format_ident(tmp, n)
           }
           None => ()
         }
@@ -107,9 +107,55 @@ fn indent_lines(s : String, prefix : String) -> String {
 }
 
 ///|
+fn format_ident(sb : StringBuilder, name : String) -> Unit {
+  if !name.has_prefix("[") &&
+    !name.has_prefix("%") &&
+    !(keyword_or_ident(name[:]) is Ident(_)) {
+    sb.write_char('%')
+  }
+  sb.write_string(name)
+}
+
+///|
+fn format_wit_path(sb : StringBuilder, raw : String) -> Unit {
+  if raw == "<unknown>" {
+    sb.write_string(raw)
+    return
+  }
+  let (path_part, ver_part) = match raw.find("@") {
+    Some(at_idx) =>
+      (
+        slice_ascii(raw, 0, at_idx),
+        Some(slice_ascii(raw, at_idx, raw.length())),
+      )
+    None => (raw, None)
+  }
+  let seg = StringBuilder::StringBuilder()
+  for c in path_part {
+    if c == ':' || c == '/' {
+      let s = seg.to_string()
+      if s.length() > 0 {
+        format_ident(sb, s)
+      }
+      seg.reset()
+      sb.write_char(c)
+    } else {
+      seg.write_char(c)
+    }
+  }
+  let last = seg.to_string()
+  if last.length() > 0 {
+    format_ident(sb, last)
+  }
+  if ver_part is Some(ver) {
+    sb.write_string(ver)
+  }
+}
+
+///|
 fn format_interface(sb : StringBuilder, it : Interface) -> Unit {
   sb.write_string("interface ")
-  sb.write_string(it.name)
+  format_ident(sb, it.name)
   sb.write_string(" {\n")
   let mut has_use = false
   let mut has_other = false
@@ -150,35 +196,35 @@ fn format_interface_item(
     Func(f) => format_func_decl(sb, f, "", first_result_only~)
     Use(u) => {
       sb.write_string("use ")
-      sb.write_string(u.path.raw)
+      format_wit_path(sb, u.path.raw)
       sb.write_string(".{")
       for i in 0..<u.names.length() {
         if i > 0 {
           sb.write_string(", ")
         }
         let (name, renamed) = u.names[i]
-        sb.write_string(name)
+        format_ident(sb, name)
         if renamed is Some(name) {
           sb.write_string(" as ")
-          sb.write_string(name)
+          format_ident(sb, name)
         }
       }
       sb.write_string("};\n")
     }
     TypeAlias(t) => {
       sb.write_string("type ")
-      sb.write_string(t.name)
+      format_ident(sb, t.name)
       sb.write_string(" = ")
       format_type(sb, t.ty)
       sb.write_string(";\n")
     }
     Record(r) => {
       sb.write_string("record ")
-      sb.write_string(r.name)
+      format_ident(sb, r.name)
       sb.write_string(" {\n")
       for (n, t) in r.fields {
         sb.write_string(child_indent)
-        sb.write_string(n)
+        format_ident(sb, n)
         sb.write_string(": ")
         format_type(sb, t)
         sb.write_string(",\n")
@@ -188,7 +234,7 @@ fn format_interface_item(
     }
     Resource(r) => {
       sb.write_string("resource ")
-      sb.write_string(r.name)
+      format_ident(sb, r.name)
       if r.methods.length() == 0 {
         sb.write_string(";\n")
       } else {
@@ -202,11 +248,11 @@ fn format_interface_item(
     }
     Variant(v) => {
       sb.write_string("variant ")
-      sb.write_string(v.name)
+      format_ident(sb, v.name)
       sb.write_string(" {\n")
       for c in v.cases {
         sb.write_string(child_indent)
-        sb.write_string(c.name)
+        format_ident(sb, c.name)
         match c.payload {
           Some(t) => {
             sb.write_char('(')
@@ -222,11 +268,11 @@ fn format_interface_item(
     }
     Flags(f) => {
       sb.write_string("flags ")
-      sb.write_string(f.name)
+      format_ident(sb, f.name)
       sb.write_string(" {\n")
       for n in f.flags {
         sb.write_string(child_indent)
-        sb.write_string(n)
+        format_ident(sb, n)
         sb.write_string(",\n")
       }
       sb.write_string(indent)
@@ -234,11 +280,11 @@ fn format_interface_item(
     }
     Enum(e) => {
       sb.write_string("enum ")
-      sb.write_string(e.name)
+      format_ident(sb, e.name)
       sb.write_string(" {\n")
       for n in e.cases {
         sb.write_string(child_indent)
-        sb.write_string(n)
+        format_ident(sb, n)
         sb.write_string(",\n")
       }
       sb.write_string(indent)
@@ -255,7 +301,7 @@ fn format_func_decl(
   first_result_only~ : Bool = false,
 ) -> Unit {
   sb.write_string(prefix)
-  sb.write_string(func.name)
+  format_ident(sb, func.name)
   sb.write_string(": ")
   if func.is_async {
     sb.write_string("async ")
@@ -266,7 +312,7 @@ fn format_func_decl(
       sb.write_string(", ")
     }
     let (name, ty) = param
-    sb.write_string(name)
+    format_ident(sb, name)
     sb.write_string(": ")
     format_type(sb, ty)
   }
@@ -284,7 +330,7 @@ fn format_func_decl(
         }
         let (name, ty) = result
         if name is Some(name) {
-          sb.write_string(name)
+          format_ident(sb, name)
           sb.write_string(": ")
         }
         format_type(sb, ty)
@@ -303,7 +349,7 @@ fn format_inline_interface(
   iface : InlineInterface,
 ) -> Unit {
   sb.write_string(prefix)
-  sb.write_string(name)
+  format_ident(sb, name)
   sb.write_string(": interface {\n")
   for item in iface.items {
     format_interface_item(sb, item, "    ", first_result_only=true)
@@ -314,7 +360,7 @@ fn format_inline_interface(
 ///|
 fn format_world(sb : StringBuilder, w : World) -> Unit {
   sb.write_string("world ")
-  sb.write_string(w.name)
+  format_ident(sb, w.name)
   sb.write_string(" {\n")
   fn is_export_item(it : WorldItem) -> Bool {
     match it {
@@ -336,12 +382,12 @@ fn format_world(sb : StringBuilder, w : World) -> Unit {
     match it {
       Import(p) => {
         sb.write_string("  import ")
-        sb.write_string(p.raw)
+        format_wit_path(sb, p.raw)
         sb.write_string(";\n")
       }
       Export(p) => {
         sb.write_string("  export ")
-        sb.write_string(p.raw)
+        format_wit_path(sb, p.raw)
         sb.write_string(";\n")
       }
       ImportFunc(f) => format_func_decl(sb, f, "  import ")
@@ -352,7 +398,7 @@ fn format_world(sb : StringBuilder, w : World) -> Unit {
         format_inline_interface(sb, "  export ", name, iface)
       Include(inc) => {
         sb.write_string("  include ")
-        sb.write_string(inc.path.raw)
+        format_wit_path(sb, inc.path.raw)
         match inc.renames {
           Some(rs) => {
             sb.write_string(" with { ")
@@ -361,9 +407,9 @@ fn format_world(sb : StringBuilder, w : World) -> Unit {
                 sb.write_string(", ")
               }
               let (from, to) = rs[i]
-              sb.write_string(from)
+              format_ident(sb, from)
               sb.write_string(" as ")
-              sb.write_string(to)
+              format_ident(sb, to)
             }
             sb.write_string(" }")
           }
@@ -404,17 +450,24 @@ fn format_world(sb : StringBuilder, w : World) -> Unit {
 ///|
 fn format_type(sb : StringBuilder, t : TypeExpr) -> Unit {
   match t {
-    Id(n) => sb.write_string(n)
+    Id(n) =>
+      if is_builtin_type(n) {
+        sb.write_string(n)
+      } else {
+        format_ident(sb, n)
+      }
     Apply(n, args) => {
       sb.write_string(n)
-      sb.write_char('<')
-      for i in 0..<args.length() {
-        if i > 0 {
-          sb.write_string(", ")
+      if !(args.is_empty() && (n == "result" || n == "future" || n == "stream")) {
+        sb.write_char('<')
+        for i in 0..<args.length() {
+          if i > 0 {
+            sb.write_string(", ")
+          }
+          format_type(sb, args[i])
         }
-        format_type(sb, args[i])
+        sb.write_char('>')
       }
-      sb.write_char('>')
     }
     Record(fields) => {
       sb.write_string("record { ")
@@ -423,7 +476,7 @@ fn format_type(sb : StringBuilder, t : TypeExpr) -> Unit {
           sb.write_string(", ")
         }
         let (field_name, ft) = fields[i]
-        sb.write_string(field_name)
+        format_ident(sb, field_name)
         sb.write_string(": ")
         format_type(sb, ft)
       }

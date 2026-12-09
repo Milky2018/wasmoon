@@ -63,7 +63,7 @@ fn ComponentScope::validate_imported_func(
       }
     }
   }
-  self.items.imported_funcs += 1
+  self.items.imported_func_indices.set(self.counts.func, true)
 }
 
 ///|
@@ -73,14 +73,18 @@ fn ComponentScope::validate_imported_instance(
   tyidx : Int32,
 ) -> Unit raise ComponentValidationError {
   if self.types.table[tyidx] is Some(_) &&
-    !instancetype_valid_for_use_as_interface(
+    !self.instancetype_idx_valid_in_interface(
       tyidx,
-      self.types.table,
-      self.outers.types,
+      tyidx,
+      self.iface.import_named_types,
+      is_import=true,
+      as_instance=true,
     ) {
     raise SectionParseError(10, "instance not valid to be used as import")
   }
   let entry = self.extract_instance_type_at(tyidx, interface_role=Import)
+  self.iface.named_types.set(tyidx, 1)
+  self.iface.import_named_types.set(tyidx, 1)
   if name_opt is Some(name) {
     self.iface.imports.set(name, Instance(entry))
   }
@@ -124,16 +128,16 @@ fn ComponentScope::validate_imported_type(
   if name_opt is Some(name) {
     let slot = self.get_local_slot(new_idx)
     match bound {
-      Eq(_) =>
+      Eq(_) => {
+        let sig = self.type_sig(new_idx, use_known=true)
+        if sig is Resource(_, def_id=_) {
+          self.iface.import_resources.set(name, new_idx)
+        }
         self.iface.imports.set(
           name,
-          Type(
-            sig=self.type_sig(new_idx, use_known=true),
-            is_sub_resource=false,
-            exported_info=None,
-            slot~,
-          ),
+          Type(sig~, is_sub_resource=false, exported_info=None, slot~),
         )
+      }
       SubResource => {
         self.iface.import_resources.set(name, new_idx)
         self.iface.imports.set(
@@ -148,7 +152,18 @@ fn ComponentScope::validate_imported_type(
       }
     }
   }
-  if !valtype_valid_for_type_import_export(
+  let is_foreign_type = match self.get_local_slot(new_idx) {
+    Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+    None => false
+  }
+  if is_foreign_type {
+    if !typesig_valid_in_interface(
+        self.type_sig(new_idx, use_known=true),
+        self.import_named_type_sigs(),
+      ) {
+      raise SectionParseError(10, "type not valid to be used as import")
+    }
+  } else if !valtype_valid_for_type_import_export(
       TypeIdx(new_idx),
       self.types.table,
       self.types.resource_ids,
@@ -161,10 +176,15 @@ fn ComponentScope::validate_imported_type(
       self.types.table[new_idx] is Some(InstanceType(_)) ||
       self.types.table[new_idx] is Some(InstanceTypeEmpty)
     ) &&
-    !instancetype_valid_for_use_as_interface(
+    !self.instancetype_idx_valid_in_interface(
       new_idx,
-      self.types.table,
-      self.outers.types,
+      match bound {
+        Eq(src_idx) => src_idx
+        SubResource => new_idx
+      },
+      self.iface.import_named_types,
+      is_import=true,
+      as_instance=false,
     ) {
     raise SectionParseError(10, "type not valid to be used as import")
   }
@@ -178,13 +198,29 @@ fn ComponentScope::validate_imported_value(
 ) -> Unit raise ComponentValidationError {
   let (val_sig, eq_id) = match bound {
     Type(vt) => {
-      if !valtype_valid_in_interface(
+      let is_foreign_vt = match vt {
+        TypeIdx(vidx) =>
+          match self.get_local_slot(vidx) {
+            Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+            None => false
+          }
+        Prim(_) => false
+      }
+      let vt_valid = if is_foreign_vt {
+        typesig_valid_in_interface(
+          self.valtype_sig(vt),
+          self.import_named_type_sigs(),
+        )
+      } else {
+        valtype_valid_in_interface(
           vt,
           self.types.table,
           self.types.resource_ids,
           self.iface.import_named_types,
           Map([]),
-        ) {
+        )
+      }
+      if !vt_valid {
         raise SectionParseError(10, "value not valid to be used as import")
       }
       (Some(self.valtype_sig(vt)), self.alloc_value_eq_id())

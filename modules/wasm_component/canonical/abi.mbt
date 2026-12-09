@@ -194,7 +194,8 @@ pub fn canonical_flat_types(
           | Some(ResourceType(_, _, _, _))
           | Some(Stream(_))
           | Some(Future(_)) => Some([I32])
-          Some(List(_)) => Some([pointer_type, pointer_type])
+          Some(List(_)) | Some(MapType(_, _)) =>
+            Some([pointer_type, pointer_type])
           _ => None
         }
         visiting.remove(idx)

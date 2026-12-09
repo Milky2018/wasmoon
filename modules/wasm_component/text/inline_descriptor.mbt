@@ -33,33 +33,69 @@ fn InlineDescriptorScopes::push(
 fn resolve_inline_type_ref(
   expr : SExpr,
   state : ComponentBuildState,
-  local_type_names : Array[NamedBinding],
+  inline_scopes : InlineDescriptorScopes,
+  env : InlineDeclEnv,
 ) -> Int32 raise ComponentTextError {
   if expr is Atom(name) {
     if name.has_prefix("$") {
-      if lookup_named_index(local_type_names, name) is Some(idx) {
+      if lookup_named_index(env.type_names, name) is Some(idx) {
         return idx
       }
-      return resolve_type_reference(expr, state)
+      let all_outer_type_scopes : Array[Array[NamedBinding]] = [
+        ..inline_scopes.type_scopes,
+        state.type_space.names,
+        ..state.outer_type_scopes,
+      ]
+      for depth, scope in all_outer_type_scopes {
+        if lookup_named_index(scope, name) is Some(outer_idx) {
+          let type_kind = @model.Sort::Type.to_decl_alias_kind()
+          env.decls.push(AliasOuter(type_kind, depth + 1, outer_idx))
+          let idx = env.type_count
+          bind_named_index(env.type_names, Some(name), idx)
+          env.type_count += 1
+          return idx
+        }
+      }
+      raise Unsupported("unknown type reference '\{name}'")
     }
     if parse_decimal_index(name) is Some(idx) {
       return idx
     }
     raise Unsupported("unsupported type reference '\{name}'")
   }
-  resolve_type_reference(expr, state)
+  match expr {
+    List([Atom("type"), inner]) =>
+      resolve_inline_type_ref(inner, state, inline_scopes, env)
+    List([Atom("type"), ..] as items) if items.length() >= 3 => {
+      let (idx, inst_c, type_c) = project_inline_export_chain(
+        items,
+        1,
+        Type,
+        "type",
+        env.inst_names,
+        env.decls,
+        env.inst_count,
+        env.type_count,
+      )
+      env.inst_count = inst_c
+      env.type_count = type_c
+      idx
+    }
+    _ => raise Unsupported("unsupported inline type reference")
+  }
 }
 
 ///|
 fn parse_type_use_inline(
   field : Array[SExpr],
   state : ComponentBuildState,
-  local_type_names : Array[NamedBinding],
+  inline_scopes : InlineDescriptorScopes,
+  env : InlineDeclEnv,
 ) -> Int32 raise ComponentTextError {
   if field.length() != 2 {
     raise Unsupported("type use must be `(type <index-or-id>)`")
   }
-  resolve_inline_type_ref(field[1], state, local_type_names)
+  resolve_inline_type_ref(field[1], state, inline_scopes, env)
 }
 
 ///|
@@ -113,37 +149,12 @@ fn project_inline_export_chain(
 fn parse_type_bound_inline(
   bound_expr : SExpr,
   state : ComponentBuildState,
-  local_type_names : Array[NamedBinding],
-  local_instance_names : Array[NamedBinding],
-  decls : Array[@model.ComponentDecl],
-  local_type_count : Int32,
-  local_instance_count : Int32,
-) -> (@model.TypeBound, Int32, Int32) raise ComponentTextError {
-  let mut next_type_count = local_type_count
-  let mut next_inst_count = local_instance_count
-  let bound = parse_type_bound_with(bound_expr, expr => {
-    match expr {
-      List([Atom("type"), inner]) =>
-        resolve_inline_type_ref(inner, state, local_type_names)
-      List([Atom("type"), ..] as items) if items.length() >= 3 => {
-        let (idx, inst_c, type_c) = project_inline_export_chain(
-          items,
-          1,
-          Type,
-          "type",
-          local_instance_names,
-          decls,
-          next_inst_count,
-          next_type_count,
-        )
-        next_inst_count = inst_c
-        next_type_count = type_c
-        idx
-      }
-      _ => resolve_inline_type_ref(expr, state, local_type_names)
-    }
+  inline_scopes : InlineDescriptorScopes,
+  env : InlineDeclEnv,
+) -> @model.TypeBound raise ComponentTextError {
+  parse_type_bound_with(bound_expr, expr => {
+    resolve_inline_type_ref(expr, state, inline_scopes, env)
   })
-  (bound, next_type_count, next_inst_count)
 }
 
 ///|
@@ -186,58 +197,44 @@ fn resolve_inline_value_ref(
 fn parse_inline_valtype(
   expr : SExpr,
   state : ComponentBuildState,
-  decls : Array[@model.ComponentDecl],
-  local_type_count : Int32,
-  local_type_names : Array[NamedBinding],
-) -> (@model.ValType, Int32) raise ComponentTextError {
+  inline_scopes : InlineDescriptorScopes,
+  env : InlineDeclEnv,
+) -> @model.ValType raise ComponentTextError {
   if expr is Atom(name) {
     if parse_prim_valtype(name) is Some(prim) {
-      return (Prim(prim), local_type_count)
+      return Prim(prim)
     }
     if name.has_prefix("$") || parse_decimal_index(name) is Some(_) {
-      return (
-        TypeIdx(resolve_inline_type_ref(expr, state, local_type_names)),
-        local_type_count,
-      )
+      return TypeIdx(resolve_inline_type_ref(expr, state, inline_scopes, env))
     }
     raise Unsupported("unsupported value type '\{name}'")
   }
   if expr is List(items) {
-    if items.length() == 2 && items[0] is Atom("type") {
-      return (
-        TypeIdx(resolve_inline_type_ref(items[1], state, local_type_names)),
-        local_type_count,
-      )
+    if items.length() >= 2 && items[0] is Atom("type") {
+      return TypeIdx(resolve_inline_type_ref(expr, state, inline_scopes, env))
     }
     if items is [Atom(head), ..] {
-      let mut next_type_count = local_type_count
       let parse_value = fn(
         value : SExpr,
       ) -> @model.ValType raise ComponentTextError {
-        let (ty, next) = parse_inline_valtype(
-          value, state, decls, next_type_count, local_type_names,
-        )
-        next_type_count = next
-        ty
+        parse_inline_valtype(value, state, inline_scopes, env)
       }
       let td_opt : @model.TypeDef? = if items
         is [Atom("own" | "borrow"), target] {
         Some(
           make_handle_typedef(
             head,
-            resolve_inline_type_ref(
-              unwrap_sort_index_expr(target, "type"),
-              state,
-              local_type_names,
-            ),
+            resolve_inline_type_ref(target, state, inline_scopes, env),
           ),
         )
       } else {
         parse_structural_typedef(head, items, InlineValue, parse_value)
       }
       if td_opt is Some(td) {
-        decls.push(Type(td))
-        return (TypeIdx(next_type_count), next_type_count + 1)
+        env.decls.push(Type(td))
+        let idx = env.type_count
+        env.type_count += 1
+        return TypeIdx(idx)
       }
     }
   }
@@ -248,34 +245,26 @@ fn parse_inline_valtype(
 fn parse_inline_func_sig(
   desc : Array[SExpr],
   state : ComponentBuildState,
-  decls : Array[@model.ComponentDecl],
-  local_type_count : Int32,
-  local_type_names : Array[NamedBinding],
-) -> (@model.FuncType, Int32) raise ComponentTextError {
-  let mut next = local_type_count
-  let signature = parse_func_fields(desc, value => {
-    let (ty, next_index) = parse_inline_valtype(
-      value, state, decls, next, local_type_names,
-    )
-    next = next_index
-    ty
+  inline_scopes : InlineDescriptorScopes,
+  env : InlineDeclEnv,
+) -> @model.FuncType raise ComponentTextError {
+  parse_func_fields(desc, value => {
+    parse_inline_valtype(value, state, inline_scopes, env)
   })
-  (signature, next)
 }
 
 ///|
 fn parse_inline_type_decl(
   field : Array[SExpr],
   state : ComponentBuildState,
+  inline_scopes : InlineDescriptorScopes,
   child_scopes : InlineDescriptorScopes,
-  local_type_names : Array[NamedBinding],
-  decls : Array[@model.ComponentDecl],
-  local_type_count : Int32,
-) -> (String?, @model.TypeDef, Int32) raise ComponentTextError {
+  env : InlineDeclEnv,
+) -> (String?, @model.TypeDef) raise ComponentTextError {
   let name_opt = parse_optional_identifier(field, 1)
   let body_index = if name_opt is Some(_) { 2 } else { 1 }
-  if body_index >= field.length() {
-    raise Unsupported("type declaration is missing a body")
+  if body_index >= field.length() || body_index + 1 != field.length() {
+    raise Unsupported("type declaration must define one body")
   }
   let td : @model.TypeDef = match field[body_index] {
     Atom(name) =>
@@ -284,12 +273,8 @@ fn parse_inline_type_decl(
         None => raise Unsupported("unsupported type declaration")
       }
     List([]) => raise Unsupported("type declaration body is empty")
-    List([Atom("func"), ..] as items) => {
-      let (sig, next) = parse_inline_func_sig(
-        items, state, decls, local_type_count, local_type_names,
-      )
-      return (name_opt, FuncType(sig), next)
-    }
+    List([Atom("func"), ..] as items) =>
+      FuncType(parse_inline_func_sig(items, state, inline_scopes, env))
     List([Atom("own" | "borrow" as head), ..] as items) => {
       if items.length() != 2 {
         raise Unsupported(
@@ -298,11 +283,7 @@ fn parse_inline_type_decl(
       }
       make_handle_typedef(
         head,
-        resolve_inline_type_ref(
-          unwrap_sort_index_expr(items[1], "type"),
-          state,
-          local_type_names,
-        ),
+        resolve_inline_type_ref(items[1], state, inline_scopes, env),
       )
     }
     List([Atom("resource"), ..] as items) =>
@@ -326,25 +307,21 @@ fn parse_inline_type_decl(
         inline_scopes=child_scopes,
       )
     List([Atom(head), ..] as items) => {
-      let mut next_type_count = local_type_count
       let parse_value = fn(
         value : SExpr,
       ) -> @model.ValType raise ComponentTextError {
-        let (ty, next) = parse_inline_valtype(
-          value, state, decls, next_type_count, local_type_names,
-        )
-        next_type_count = next
-        ty
+        parse_inline_valtype(value, state, inline_scopes, env)
       }
       if parse_structural_typedef(head, items, Declaration, parse_value)
         is Some(td) {
-        return (name_opt, td, next_type_count)
+        td
+      } else {
+        raise Unsupported("unsupported type declaration")
       }
-      raise Unsupported("unsupported type declaration")
     }
     _ => raise Unsupported("unsupported type declaration")
   }
-  (name_opt, td, local_type_count)
+  (name_opt, td)
 }
 
 ///|
@@ -379,6 +356,7 @@ fn InlineDeclEnv::new() -> InlineDeclEnv {
 fn parse_inline_func_externdesc(
   desc : Array[SExpr],
   state : ComponentBuildState,
+  inline_scopes : InlineDescriptorScopes,
   env : InlineDeclEnv,
 ) -> @model.ExternDesc raise ComponentTextError {
   let mut type_use : Int32? = None
@@ -394,22 +372,17 @@ fn parse_inline_func_externdesc(
       if items.length() != 2 {
         raise Unsupported("type use must be `(type <index-or-id>)`")
       }
-      type_use = Some(parse_type_use_inline(items, state, env.type_names))
+      type_use = Some(parse_type_use_inline(items, state, inline_scopes, env))
       continue
     }
     filtered.push(item)
   }
-  let type_idx = if type_use is Some(idx) && filtered.length() == 1 {
+  let sig_expected_empty = if start == 2 { 2 } else { 1 }
+  let type_idx = if type_use is Some(idx) &&
+    filtered.length() == sig_expected_empty {
     idx
   } else {
-    let (sig, next_type_count) = parse_inline_func_sig(
-      filtered,
-      state,
-      env.decls,
-      env.type_count,
-      env.type_names,
-    )
-    env.type_count = next_type_count
+    let sig = parse_inline_func_sig(filtered, state, inline_scopes, env)
     env.decls.push(Type(FuncType(sig)))
     let idx = env.type_count
     env.type_count += 1
@@ -494,6 +467,7 @@ fn parse_inline_core_module_externdesc(
 fn parse_inline_externdesc_from_type_desc(
   desc : Array[SExpr],
   state : ComponentBuildState,
+  inline_scopes : InlineDescriptorScopes,
   child_scopes : InlineDescriptorScopes,
   env : InlineDeclEnv,
 ) -> @model.ExternDesc raise ComponentTextError {
@@ -501,7 +475,7 @@ fn parse_inline_externdesc_from_type_desc(
     raise Unsupported("empty type descriptor")
   }
   if desc[0] is Atom("func") {
-    return parse_inline_func_externdesc(desc, state, env)
+    return parse_inline_func_externdesc(desc, state, inline_scopes, env)
   }
   if desc[0] is Atom("type") {
     let name_opt = parse_optional_identifier(desc, 1)
@@ -512,17 +486,12 @@ fn parse_inline_externdesc_from_type_desc(
     if bound_index + 1 != desc.length() {
       raise Unsupported("type descriptor currently supports one bound")
     }
-    let (bound, next_type_count, next_inst_count) = parse_type_bound_inline(
+    let bound = parse_type_bound_inline(
       desc[bound_index],
       state,
-      env.type_names,
-      env.inst_names,
-      env.decls,
-      env.type_count,
-      env.inst_count,
+      inline_scopes,
+      env,
     )
-    env.type_count = next_type_count
-    env.inst_count = next_inst_count
     bind_named_index(env.type_names, name_opt, env.type_count)
     env.type_count += 1
     return Type(bound)
@@ -546,14 +515,12 @@ fn parse_inline_externdesc_from_type_desc(
       env.val_count = next_val_count
       Eq(idx)
     } else {
-      let (ty, next_type_count) = parse_inline_valtype(
+      let ty = parse_inline_valtype(
         desc[bound_index],
         state,
-        env.decls,
-        env.type_count,
-        env.type_names,
+        inline_scopes,
+        env,
       )
-      env.type_count = next_type_count
       Type(ty)
     }
     return Value(val_bound)
@@ -583,7 +550,7 @@ fn parse_inline_externdesc_from_type_desc(
         env.type_count += 1
         idx
       } else {
-        parse_type_use_inline(type_field, state, env.type_names)
+        parse_type_use_inline(type_field, state, inline_scopes, env)
       }
     } else {
       env.decls.push(
@@ -635,127 +602,43 @@ fn inline_externdesc_sort(
 }
 
 ///|
-fn collect_inline_free_type_refs(
-  desc : Array[SExpr],
-  start : Int32,
-) -> Array[String] {
-  let local_defs : Array[String] = []
-  let refs : Array[String] = []
-  for i in start..<desc.length() {
-    if desc[i] is List(field) && !field.is_empty() {
-      if field[0] is Atom("type") {
-        let name_opt = parse_optional_identifier(field, 1)
-        if name_opt is Some(name) {
-          local_defs.push(name)
-        }
-        let body_idx = if name_opt is Some(_) { 2 } else { 1 }
-        if body_idx < field.length() &&
-          !(field[body_idx] is List([Atom("component" | "instance"), ..])) {
-          for j in body_idx..<field.length() {
-            collect_dollar_atom_names(field[j], refs)
-          }
-        }
-      } else if field[0] is Atom("alias") {
-        if field.length() == 5 &&
-          field[4] is List(sort_items) &&
-          !sort_items.is_empty() &&
-          sort_items[0] is Atom("type") &&
-          parse_optional_identifier(sort_items, 1) is Some(name) {
-          local_defs.push(name)
-        }
-      } else if field[0] is Atom("core") {
-        ()
-      } else if (field[0] is Atom("import") || field[0] is Atom("export")) &&
-        field.length() >= 3 &&
-        field[field.length() - 1] is List(d) &&
-        !d.is_empty() {
-        if d[0] is Atom("type") {
-          let d_name = parse_optional_identifier(d, 1)
-          if d_name is Some(name) {
-            local_defs.push(name)
-          }
-          let bound_idx = if d_name is Some(_) { 2 } else { 1 }
-          for j in bound_idx..<d.length() {
-            collect_dollar_atom_names(d[j], refs)
-          }
-        } else if d[0] is Atom("component" | "instance") {
-          let d_name = parse_optional_identifier(d, 1)
-          let idx = if d_name is Some(_) { 2 } else { 1 }
-          if idx + 1 == d.length() && d[idx] is List([Atom("type"), target]) {
-            collect_dollar_atom_names(target, refs)
-          }
-        } else if d is [Atom("core"), Atom("module"), ..] {
-          ()
-        } else if d[0] is Atom("value") {
-          let (_, bound_idx) = parse_value_desc_optional_id(d)
-          if bound_idx < d.length() && !(d[bound_idx] is List([Atom("eq"), _])) {
-            collect_dollar_atom_names(d[bound_idx], refs)
-          }
-        } else {
-          let d_name = parse_optional_identifier(d, 1)
-          let body_idx = if d_name is Some(_) { 2 } else { 1 }
-          for j in body_idx..<d.length() {
-            collect_dollar_atom_names(d[j], refs)
-          }
-        }
-      }
-    }
-  }
-  let free_refs : Array[String] = []
-  for name in refs {
-    if !local_defs.contains(name) {
-      free_refs.push(name)
-    }
-  }
-  free_refs
-}
-
-///|
-fn emit_captured_outer_type_aliases(
-  ref_names : Array[String],
-  state : ComponentBuildState,
-  inline_scopes : InlineDescriptorScopes,
-  env : InlineDeclEnv,
-) -> Unit {
-  let type_kind = @model.Sort::Type.to_decl_alias_kind()
-  let all_outer_type_scopes : Array[Array[NamedBinding]] = [
-    ..inline_scopes.type_scopes,
-    state.type_space.names,
-    ..state.outer_type_scopes,
-  ]
-  let mut depth = all_outer_type_scopes.length()
-  while depth > 0 {
-    depth -= 1
-    for binding in all_outer_type_scopes[depth] {
-      if !ref_names.contains(binding.name) {
-        continue
-      }
-      let mut shadowed = false
-      for closer in 0..<depth {
-        if lookup_named_index(all_outer_type_scopes[closer], binding.name)
-          is Some(_) {
-          shadowed = true
-          break
-        }
-      }
-      if shadowed || lookup_named_index(env.type_names, binding.name) is Some(_) {
-        continue
-      }
-      env.decls.push(AliasOuter(type_kind, depth + 1, binding.idx))
-      bind_named_index(env.type_names, Some(binding.name), env.type_count)
-      env.type_count += 1
-    }
-  }
-}
-
-///|
 fn parse_inline_core_type_decl(
   field : Array[SExpr],
   state : ComponentBuildState,
   is_component : Bool,
+  inline_scopes : InlineDescriptorScopes,
   child_scopes : InlineDescriptorScopes,
   env : InlineDeclEnv,
 ) -> Unit raise ComponentTextError {
+  if field.length() >= 2 && field[1] is Atom("rec") {
+    let sub_bodies : Array[Array[SExpr]] = []
+    let rec_names : Array[String?] = []
+    let base_idx = env.core_type_count
+    let scoped_names : Array[NamedBinding] = [..env.core_type_names]
+    for i in 2..<field.length() {
+      guard field[i] is List([Atom("type"), ..] as sub_field) else {
+        raise Unsupported("core rec group must contain `(type ...)` entries")
+      }
+      let name_opt = parse_optional_identifier(sub_field, 1)
+      let body_idx = if name_opt is Some(_) { 2 } else { 1 }
+      if body_idx + 1 != sub_field.length() {
+        raise Unsupported("core rec type entry must have one body")
+      }
+      guard sub_field[body_idx] is List(sub_body) else {
+        raise Unsupported("core rec type body must be a list")
+      }
+      rec_names.push(name_opt)
+      bind_named_index(scoped_names, name_opt, base_idx + (i - 2))
+      sub_bodies.push(sub_body)
+    }
+    let subtypes = sub_bodies.map(b => parse_core_subtype(b, scoped_names))
+    env.decls.push(CoreType(@encoder.encode_core_typedef(Rec(subtypes))))
+    for k, name_opt in rec_names {
+      bind_named_index(env.core_type_names, name_opt, base_idx + k)
+    }
+    env.core_type_count += subtypes.length()
+    return
+  }
   if field.length() < 3 || !(field[1] is Atom("type")) {
     raise Unsupported(
       if is_component {
@@ -778,20 +661,52 @@ fn parse_inline_core_type_decl(
   if body.is_empty() {
     raise Unsupported("inline core type declaration body is empty")
   }
-  let core_td : @encoder.CoreTypeDef = if body[0] is Atom("module") {
-    parse_core_module_typedef(
+  if body[0] is Atom("module") {
+    let core_td = parse_core_module_typedef(
       body,
       1,
       state,
       extra_outer_names=child_scopes.scope_names,
       extra_outer_core_types=child_scopes.core_type_scopes,
     )
-  } else if body[0] is Atom("func") {
-    let func_lookup : Array[NamedBinding] = [
-      ..env.core_type_names,
-      ..state.core_type_space.names,
-    ]
-    Func(parse_core_func_type(body, func_lookup))
+    env.decls.push(CoreType(@encoder.encode_core_typedef(core_td)))
+    bind_named_index(env.core_type_names, core_name_opt, env.core_type_count)
+    env.core_type_count += 1
+    return
+  }
+  // Auto-alias any free `$id` references that match enclosing core type scopes.
+  let body_dollar_refs : Array[String] = []
+  collect_dollar_atom_names(List(body), body_dollar_refs)
+  let all_outer_core_scopes : Array[Array[NamedBinding]] = [
+    ..inline_scopes.core_type_scopes,
+    state.core_type_space.names,
+    ..state.outer_core_type_scopes,
+  ]
+  for ref_name in body_dollar_refs {
+    if Some(ref_name) == core_name_opt ||
+      lookup_named_index(env.core_type_names, ref_name) is Some(_) {
+      continue
+    }
+    for depth, scope in all_outer_core_scopes {
+      if lookup_named_index(scope, ref_name) is Some(outer_idx) {
+        let kind = @model.Sort::Core(@model.CORE_SORT_TYPE).to_decl_alias_kind()
+        env.decls.push(AliasOuter(kind, depth + 1, outer_idx))
+        bind_named_index(
+          env.core_type_names,
+          Some(ref_name),
+          env.core_type_count,
+        )
+        env.core_type_count += 1
+        break
+      }
+    }
+  }
+  let scoped_names : Array[NamedBinding] = [..env.core_type_names]
+  bind_named_index(scoped_names, core_name_opt, env.core_type_count)
+  let core_td : @encoder.CoreTypeDef = if body[0] is Atom("func") {
+    Func(parse_core_func_type(body, scoped_names))
+  } else if body[0] is (Atom("struct") | Atom("array") | Atom("sub")) {
+    Sub(parse_core_subtype(body, scoped_names))
   } else {
     raise Unsupported("unsupported inline core type declaration")
   }
@@ -833,9 +748,7 @@ fn parse_inline_descriptor_typedef(
   scope_name~ : String? = None,
   inline_scopes~ : InlineDescriptorScopes = InlineDescriptorScopes::empty(),
 ) -> @model.TypeDef raise ComponentTextError {
-  let ref_names = collect_inline_free_type_refs(desc, start)
   let env = InlineDeclEnv::new()
-  emit_captured_outer_type_aliases(ref_names, state, inline_scopes, env)
   let child_scopes = inline_scopes.push(
     scope_name,
     env.type_names,
@@ -855,22 +768,18 @@ fn parse_inline_descriptor_typedef(
       )
     }
     if !field.is_empty() && field[0] is Atom("type") {
-      let (type_name_opt, td, next_type_count) = parse_inline_type_decl(
-        field,
-        state,
-        child_scopes,
-        env.type_names,
-        env.decls,
-        env.type_count,
+      let (type_name_opt, td) = parse_inline_type_decl(
+        field, state, inline_scopes, child_scopes, env,
       )
-      env.type_count = next_type_count
       env.decls.push(Type(td))
       bind_named_index(env.type_names, type_name_opt, env.type_count)
       env.type_count += 1
       continue
     }
     if !field.is_empty() && field[0] is Atom("core") {
-      parse_inline_core_type_decl(field, state, is_component, child_scopes, env)
+      parse_inline_core_type_decl(
+        field, state, is_component, inline_scopes, child_scopes, env,
+      )
       continue
     }
     if !field.is_empty() && field[0] is Atom("alias") {
@@ -929,7 +838,7 @@ fn parse_inline_descriptor_typedef(
     }
     let (desc_sort, desc_name_opt) = inline_externdesc_sort(field_desc)
     let extern_desc = parse_inline_externdesc_from_type_desc(
-      field_desc, state, child_scopes, env,
+      field_desc, state, inline_scopes, child_scopes, env,
     )
     if desc_sort is Instance {
       bind_named_index(env.inst_names, desc_name_opt, env.inst_count)

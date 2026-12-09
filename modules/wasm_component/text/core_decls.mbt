@@ -8,22 +8,42 @@ fn parse_core_module_field(
   state : ComponentBuildState,
 ) -> Unit raise ComponentTextError {
   let name_opt = parse_optional_identifier(field, 2)
-  let start = if name_opt is Some(_) { 3 } else { 2 }
-  if start < field.length() && start + 1 == field.length() {
-    let single = if field[start] is List(items) { items } else { [] }
-    if single.length() == 2 && single[0] is Atom("import") {
-      let desc : Array[SExpr] = [Atom("core"), Atom("module")]
-      if name_opt is Some(name) {
-        desc.push(Atom(name))
-      }
-      parse_import([Atom("import"), single[1], List(desc)], state)
-      return
+  let mut cursor = if name_opt is Some(_) { 3 } else { 2 }
+  let export_names : Array[String] = []
+  while cursor < field.length() {
+    if field[cursor] is List([Atom("export"), export_expr]) {
+      export_names.push(parse_name_text(export_expr, "core module export name"))
+      cursor += 1
+      continue
     }
+    break
+  }
+  if cursor < field.length() &&
+    field[cursor] is List([Atom("import"), import_name]) {
+    let desc : Array[SExpr] = [Atom("core"), Atom("module")]
+    if name_opt is Some(name) {
+      desc.push(Atom(name))
+    }
+    for i in (cursor + 1)..<field.length() {
+      desc.push(field[i])
+    }
+    let idx = state.core_module_space.next
+    parse_import([Atom("import"), import_name, List(desc)], state)
+    let mod_sort : @model.Sort = Core(@model.CORE_SORT_MODULE)
+    for export_name in export_names {
+      push_export_decl(state, {
+        name: Plain(@utf8.encode(export_name)),
+        attributes: [],
+        sortidx: { sort: mod_sort, idx, },
+        desc: None,
+      })
+      finalize_export(state, mod_sort, None)
+    }
+    return
   }
 
   let module_items : Array[SExpr] = [Atom("module")]
-  let export_names : Array[String] = []
-  for i in start..<field.length() {
+  for i in cursor..<field.length() {
     let item = field[i]
     if item is List(items) && items.length() == 2 && items[0] is Atom("export") {
       export_names.push(parse_name_text(items[1], "core module export name"))
@@ -179,7 +199,11 @@ fn parse_core_sort_ref(
     raise Unsupported("unsupported core sort reference '\{kind_name}'")
   }
   if items.length() == 2 {
-    let idx = resolve_reference(items[1], space.names, context)
+    let idx = if kind == @model.CORE_SORT_TYPE {
+      resolve_core_type_reference(items[1], state)
+    } else {
+      resolve_reference(items[1], space.names, context)
+    }
     return { sortidx: { sort, idx, }, }
   }
   if items.length() == 3 {

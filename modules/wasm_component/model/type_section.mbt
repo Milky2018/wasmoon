@@ -143,8 +143,8 @@ fn parse_valtype(
   invalid~ : ComponentParseError = InvalidTypeSection,
 ) -> ValType raise ComponentParseError {
   let value = reader.read_s33()
-  if 0L <= value && value <= 0x7FFF_FFFFL {
-    return TypeIdx(value.to_int())
+  if 0L <= value && value <= 0xFFFF_FFFFL {
+    return TypeIdx(value.reinterpret_as_uint64().to_uint().reinterpret_as_int())
   }
   if -64L <= value &&
     value < 0L &&
@@ -198,8 +198,18 @@ fn parse_alias_kind(reader : Reader) -> Int32 raise ComponentParseError {
 ///|
 fn skip_limits(reader : Reader) -> Unit raise ComponentParseError {
   let flags = reader.read_u8()
-  reader.read_leb_u32() |> ignore
-  if (flags & 0x01) != 0 {
+  if (flags & 0x04) != 0 {
+    reader.read_leb_u64() |> ignore
+    if (flags & 0x01) != 0 {
+      reader.read_leb_u64() |> ignore
+    }
+  } else {
+    reader.read_leb_u32() |> ignore
+    if (flags & 0x01) != 0 {
+      reader.read_leb_u32() |> ignore
+    }
+  }
+  if (flags & 0x08) != 0 {
     reader.read_leb_u32() |> ignore
   }
 }

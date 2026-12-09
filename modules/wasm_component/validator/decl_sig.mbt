@@ -261,7 +261,7 @@ fn DeclSigExtractor::eval_externdesc(
       }
       slots.push(slot)
       Type(
-        sig=Resource(rid),
+        sig=Resource(rid, def_id=rid),
         is_sub_resource=true,
         exported_info=Some(Resource(rid)),
         slot=Some(slot),

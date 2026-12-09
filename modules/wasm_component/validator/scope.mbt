@@ -161,6 +161,7 @@ priv struct ScopeTypes {
   outer_slot_frame_ids : Array[Int32]
   known_sigs : Map[Int32, TypeSig]
   owned_resource_ids : Map[Int32, Bool]
+  defined_resource_ids : Map[Int32, Bool]
   local_resources : Array[Bool]
   resource_ids : Array[Int32?]
   sizes : Array[Int32]
@@ -170,6 +171,7 @@ priv struct ScopeTypes {
 ///|
 priv struct ScopeOuters {
   types : Array[Array[@component.TypeDef?]]
+  type_sizes : Array[Array[Int32]]
   resource_ids : Array[Array[Int32?]]
   type_depths : Array[Int32]
   core_types : Array[Array[CoreTypeEntry?]]
@@ -182,8 +184,12 @@ priv struct ScopeCore {
   types : Array[CoreTypeEntry?]
   modules : Array[CoreModuleIndexEntry]
   func_types : Array[CoreFuncEntry?]
-  instances : Array[CoreInstanceIndexEntry]
+  table_types : Array[CoreTableEntry?]
   memory_types : Array[@types.MemoryType?]
+  global_types : Array[CoreGlobalEntry?]
+  tag_types : Array[CoreFuncEntry?]
+  instances : Array[CoreInstanceIndexEntry]
+  mut context_type : @types.ValueType?
 }
 
 ///|
@@ -201,7 +207,7 @@ priv struct ScopeItems {
   instances : Array[InstanceIndexEntry]
   func_slots : Array[ResolvedTypeSlot?]
   func_sig_shapes : Array[FuncSigShape?]
-  mut imported_funcs : Int32
+  imported_func_indices : Map[Int32, Bool]
 }
 
 ///|
@@ -234,8 +240,9 @@ priv struct ComponentScope {
 
 ///|
 fn ComponentScope::root(cfg : ComponentValidationConfig) -> ComponentScope {
-  ComponentScope::with_outers(true, cfg, 0, Ref(0), SlotArena::new(), [], {
+  ComponentScope::with_outers(true, cfg, 0, Ref(1), SlotArena::new(), [], {
     types: [],
+    type_sizes: [],
     resource_ids: [],
     type_depths: [],
     core_types: [],
@@ -268,6 +275,7 @@ fn ComponentScope::with_outers(
       outer_slot_frame_ids,
       known_sigs: Map([]),
       owned_resource_ids: Map([]),
+      defined_resource_ids: Map([]),
       local_resources: [],
       resource_ids: [],
       sizes: [],
@@ -278,8 +286,12 @@ fn ComponentScope::with_outers(
       types: slot_arena.core_scopes[slot_scope_id],
       modules: [],
       func_types: [],
-      instances: [],
+      table_types: [],
       memory_types: [],
+      global_types: [],
+      tag_types: [],
+      instances: [],
+      context_type: None,
     },
     values: {
       types: [],
@@ -293,7 +305,7 @@ fn ComponentScope::with_outers(
       instances: [],
       func_slots: [],
       func_sig_shapes: [],
-      imported_funcs: 0,
+      imported_func_indices: Map([]),
     },
     iface: {
       export_size: 1,
@@ -320,6 +332,7 @@ fn ComponentScope::nested_scope(self : ComponentScope) -> ComponentScope {
     [self.types.slot_scope_id, ..self.types.outer_slot_frame_ids],
     {
       types: [self.types.table, ..self.outers.types],
+      type_sizes: [self.types.sizes, ..self.outers.type_sizes],
       resource_ids: [self.types.resource_ids, ..self.outers.resource_ids],
       type_depths: [self.depth, ..self.outers.type_depths],
       core_types: [self.core.types, ..self.outers.core_types],
@@ -349,17 +362,6 @@ fn ComponentScope::get_outer_slot(
     .bind(frame_id => self.types.slot_arena.get_slot(frame_id, idx))
   } else {
     None
-  }
-}
-
-///|
-fn ComponentScope::defining_types_and_rids(
-  self : ComponentScope,
-  slot : ResolvedTypeSlot,
-) -> (Array[@component.TypeDef?], Array[Int32?]) {
-  match self.types.slot_arena.scope_slots(slot.defining_scope_id) {
-    Some(slots) => (slots.map(s => s.td), slots.map(s => s.resource_id))
-    None => (self.types.table, self.types.resource_ids)
   }
 }
 
@@ -409,6 +411,103 @@ fn ComponentScope::named_type_sigs(
     }
   }
   named_sigs
+}
+
+///|
+fn check_instance_entry_sigs_valid_in_interface(
+  entry : InstanceIndexEntry,
+  enclosing_sigs : Array[TypeSig],
+  as_instance~ : Bool,
+  effective_as_instance~ : Bool,
+) -> Bool {
+  let local_sigs = enclosing_sigs.copy()
+  for (_, ext) in entry.exports.iter() {
+    if ext is Type(sig~, is_sub_resource~, ..) {
+      if is_sub_resource {
+        if as_instance &&
+          sig != Other &&
+          !typesig_named_in_interface(sig, local_sigs) {
+          local_sigs.push(sig)
+        }
+      } else {
+        let with_self = local_sigs.copy()
+        if sig != Other && !typesig_named_in_interface(sig, with_self) {
+          with_self.push(sig)
+        }
+        if !typesig_valid_in_interface(sig, with_self) {
+          return false
+        }
+        if effective_as_instance &&
+          sig != Other &&
+          !typesig_named_in_interface(sig, local_sigs) {
+          local_sigs.push(sig)
+        }
+      }
+    }
+  }
+  for (_, ext) in entry.exports.iter() {
+    match ext {
+      Func(Some(fsig)) =>
+        if !funcsig_valid_in_interface(fsig, local_sigs) {
+          return false
+        }
+      Func(None) => return false
+      Value(sig=Some(vsig), ..) =>
+        if !typesig_valid_in_interface(vsig, local_sigs) {
+          return false
+        }
+      Instance(sub) =>
+        if !check_instance_entry_sigs_valid_in_interface(
+            sub,
+            local_sigs,
+            as_instance=effective_as_instance,
+            effective_as_instance~,
+          ) {
+          return false
+        }
+      _ => ()
+    }
+  }
+  true
+}
+
+///|
+fn ComponentScope::instancetype_idx_valid_in_interface(
+  self : ComponentScope,
+  tyidx : Int32,
+  check_named_idx : Int32,
+  named_map : Map[Int32, Int32],
+  is_import~ : Bool,
+  as_instance~ : Bool,
+) -> Bool {
+  let is_foreign = match self.get_local_slot(tyidx) {
+    Some(slot) => slot.defining_scope_id != self.types.slot_scope_id
+    None => false
+  }
+  if is_foreign {
+    let effective_as_instance = as_instance ||
+      named_map.get(check_named_idx) is Some(_)
+    let entry = self.extract_instance_type_at(tyidx)
+    let named_sigs = if is_import {
+      self.import_named_type_sigs()
+    } else {
+      self.export_named_type_sigs(named_map~)
+    }
+    return check_instance_entry_sigs_valid_in_interface(
+      entry,
+      named_sigs,
+      as_instance~,
+      effective_as_instance~,
+    )
+  }
+  instancetype_valid_for_use_as_interface(
+    tyidx,
+    self.types.table,
+    [self.types.table, ..self.outers.types],
+    enclosing_named_types=named_map,
+    as_instance~,
+    named_check_idx=check_named_idx,
+  )
 }
 
 ///|
@@ -752,6 +851,170 @@ fn ComponentScope::check_sortidx(
 }
 
 ///|
+
+///|
+fn collect_slot_resource_ids(
+  slot : ResolvedTypeSlot,
+  arena : SlotArena,
+  alloc_rid : () -> Int32,
+  alloc_val_eq_id : () -> Int32,
+  out : Map[Int32, Bool],
+  visiting : Map[(Int32, Int32), Bool],
+) -> Unit {
+  let key = (slot.defining_scope_id, slot.defining_idx)
+  if visiting.get(key) == Some(true) {
+    return
+  }
+  let resolver = SlotSigResolver::new(arena)
+  let sig = resolver.resolve_slot(slot)
+  if !(sig is Other) {
+    typesig_collect_resource_ids(sig, out)
+    return
+  }
+  visiting.set(key, true)
+  match slot.td {
+    Some(FuncType(_)) =>
+      if resolver.resolve_func_slot(slot) is Some(fsig) {
+        for p in fsig.params {
+          typesig_collect_resource_ids(p.ty, out)
+        }
+        if fsig.result is Some(r) {
+          typesig_collect_resource_ids(r, out)
+        }
+      }
+    Some(InstanceType(decls)) => {
+      let entry = extract_instancetype_entry(
+        decls,
+        slot.def_id,
+        slot.outer_frame_ids_for_children,
+        arena,
+        alloc_rid,
+        alloc_val_eq_id,
+        Map([]),
+      )
+      let exports = if slot.rid_subst.is_empty() {
+        entry.exports
+      } else {
+        extern_map_subst_resources(entry.exports, slot.rid_subst)
+      }
+      collect_extern_map_resource_ids(
+        exports, arena, alloc_rid, alloc_val_eq_id, out, visiting,
+      )
+    }
+    Some(ComponentType(decls)) =>
+      try
+        extract_componenttype_entry(
+          decls,
+          slot.def_id,
+          slot.outer_frame_ids_for_children,
+          arena,
+          alloc_rid,
+          alloc_val_eq_id,
+          Map([]),
+        )
+      catch {
+        _ => ()
+      } noraise {
+        raw_comp => {
+          let comp = component_entry_subst_resources(raw_comp, slot.rid_subst)
+          collect_extern_map_resource_ids(
+            comp.imports,
+            arena,
+            alloc_rid,
+            alloc_val_eq_id,
+            out,
+            visiting,
+          )
+          collect_extern_map_resource_ids(
+            comp.exports,
+            arena,
+            alloc_rid,
+            alloc_val_eq_id,
+            out,
+            visiting,
+          )
+        }
+      }
+    _ => ()
+  }
+  ignore(visiting.remove(key))
+}
+
+///|
+fn collect_extern_map_resource_ids(
+  externs : Map[String, ExternSig],
+  arena : SlotArena,
+  alloc_rid : () -> Int32,
+  alloc_val_eq_id : () -> Int32,
+  out : Map[Int32, Bool],
+  visiting : Map[(Int32, Int32), Bool],
+) -> Unit {
+  for (_, ext) in externs.iter() {
+    match ext {
+      Type(sig~, slot~, ..) => {
+        typesig_collect_resource_ids(sig, out)
+        if sig is Other && slot is Some(s) {
+          collect_slot_resource_ids(
+            s, arena, alloc_rid, alloc_val_eq_id, out, visiting,
+          )
+        }
+      }
+      Func(Some(fsig)) => {
+        for p in fsig.params {
+          typesig_collect_resource_ids(p.ty, out)
+        }
+        if fsig.result is Some(r) {
+          typesig_collect_resource_ids(r, out)
+        }
+      }
+      Value(sig=Some(vsig), ..) => typesig_collect_resource_ids(vsig, out)
+      Instance(inst) =>
+        collect_extern_map_resource_ids(
+          inst.exports,
+          arena,
+          alloc_rid,
+          alloc_val_eq_id,
+          out,
+          visiting,
+        )
+      Component(comp) => {
+        collect_extern_map_resource_ids(
+          comp.imports,
+          arena,
+          alloc_rid,
+          alloc_val_eq_id,
+          out,
+          visiting,
+        )
+        collect_extern_map_resource_ids(
+          comp.exports,
+          arena,
+          alloc_rid,
+          alloc_val_eq_id,
+          out,
+          visiting,
+        )
+      }
+      _ => ()
+    }
+  }
+}
+
+///|
+fn collect_exported_resource_defs(
+  externs : Map[String, ExternSig],
+  out : Map[Int32, Bool],
+) -> Unit {
+  for (_, ext) in externs.iter() {
+    match ext {
+      Type(sig=Resource(rid, def_id=_), ..) => out.set(rid, true)
+      Instance(inst) => collect_exported_resource_defs(inst.exports, out)
+      _ => ()
+    }
+  }
+}
+
+///|
 fn ComponentScope::finish(
   self : ComponentScope,
 ) -> ComponentIndexEntry raise ComponentValidationError {
@@ -764,6 +1027,41 @@ fn ComponentScope::finish(
         11,
         "value index \{idx} was not used as part of an instantiation, start function, or export",
       )
+    }
+  }
+  if !self.types.owned_resource_ids.is_empty() {
+    let import_rids : Map[Int32, Bool] = Map([])
+    collect_extern_map_resource_ids(
+      self.iface.imports,
+      self.types.slot_arena,
+      () => self.alloc_resource_id(),
+      () => self.alloc_value_eq_id(),
+      import_rids,
+      Map([]),
+    )
+    for (rid, _) in import_rids.iter() {
+      if self.types.owned_resource_ids.get(rid) == Some(true) {
+        raise SectionParseError(10, "local resource type found in imports")
+      }
+    }
+    let exported_res_defs : Map[Int32, Bool] = Map([])
+    collect_exported_resource_defs(self.iface.exports, exported_res_defs)
+    let export_rids : Map[Int32, Bool] = Map([])
+    collect_extern_map_resource_ids(
+      self.iface.exports,
+      self.types.slot_arena,
+      () => self.alloc_resource_id(),
+      () => self.alloc_value_eq_id(),
+      export_rids,
+      Map([]),
+    )
+    for (rid, _) in export_rids.iter() {
+      if self.types.owned_resource_ids.get(rid) == Some(true) &&
+        exported_res_defs.get(rid) != Some(true) {
+        raise SectionParseError(
+          11, "local resource type found in export but not exported itself",
+        )
+      }
     }
   }
   {

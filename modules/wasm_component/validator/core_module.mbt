@@ -1,16 +1,37 @@
 ///|
 priv struct CoreFuncEntry {
   ft : @types.FuncType
+  type_idx : Int32?
   subtypes : Array[@types.SubType?]
+  rec_groups : Array[Int32]
+}
+
+///|
+fn CoreFuncEntry::plain(ft : @types.FuncType) -> CoreFuncEntry {
+  { ft, type_idx: None, subtypes: [], rec_groups: [], }
+}
+
+///|
+priv struct CoreTableEntry {
+  tt : @types.TableType
+  subtypes : Array[@types.SubType?]
+  rec_groups : Array[Int32]
+}
+
+///|
+priv struct CoreGlobalEntry {
+  gt : @types.GlobalType
+  subtypes : Array[@types.SubType?]
+  rec_groups : Array[Int32]
 }
 
 ///|
 priv enum CoreExternType {
   Func(CoreFuncEntry)
-  Table(@types.TableType)
+  Table(CoreTableEntry)
   Memory(@types.MemoryType)
-  Global(@types.GlobalType)
-  Tag(@types.FuncType)
+  Global(CoreGlobalEntry)
+  Tag(CoreFuncEntry)
 }
 
 ///|
@@ -22,20 +43,15 @@ priv struct CoreModuleTypeImport {
 }
 
 ///|
-/// Returns None when the index is out of bounds or for kinds we don't model yet.
-fn core_func_type_of_idx(
+fn core_func_type_and_idx_of_func(
   m : @types.Module,
   func_idx : Int32,
-) -> @types.FuncType? {
-  // The module here has not been validated -- this is what decides whether
-  // it will be -- so a type index naming a struct is an answer of `None`,
-  // not a crash (ISS-396). The `None` return was already the way to say
-  // "cannot model this"; a wrong-kind index is one more of those.
+) -> (@types.FuncType, Int32)? {
   let mut imported = 0
   for imp in m.imports {
     if imp.desc is Func(tyidx) {
       if imported == func_idx {
-        return m.func_type_at(tyidx)
+        return m.func_type_at(tyidx).map(ft => (ft, tyidx))
       }
       imported += 1
     }
@@ -45,7 +61,7 @@ fn core_func_type_of_idx(
     return None
   }
   let tyidx = m.funcs[local_idx]
-  m.func_type_at(tyidx)
+  m.func_type_at(tyidx).map(ft => (ft, tyidx))
 }
 
 ///|
@@ -112,12 +128,15 @@ fn core_global_type_of_idx(
 }
 
 ///|
-fn core_tag_type_of_idx(m : @types.Module, tag_idx : Int32) -> @types.FuncType? {
+fn core_tag_type_and_idx_of_tag(
+  m : @types.Module,
+  tag_idx : Int32,
+) -> (@types.FuncType, Int32)? {
   let mut imported = 0
   for imp in m.imports {
     if imp.desc is Tag(type_idx) {
       if imported == tag_idx {
-        return m.func_type_at(type_idx)
+        return m.func_type_at(type_idx).map(ft => (ft, type_idx))
       }
       imported += 1
     }
@@ -126,7 +145,8 @@ fn core_tag_type_of_idx(m : @types.Module, tag_idx : Int32) -> @types.FuncType? 
   if local_idx < 0 || local_idx >= m.tags.length() {
     return None
   }
-  m.func_type_at(m.tags[local_idx].type_idx)
+  let type_idx = m.tags[local_idx].type_idx
+  m.func_type_at(type_idx).map(ft => (ft, type_idx))
 }
 
 ///|
@@ -142,19 +162,28 @@ fn core_export_type_of_module(
   ex : @types.Export,
   subtypes : Array[@types.SubType?],
 ) -> CoreExternType? {
+  let rec_groups = m.type_rec_groups
   match ex.desc {
     Func(func_idx) =>
-      match core_func_type_of_idx(m, func_idx) {
-        Some(ft) => Some(Func({ ft, subtypes, }))
+      match core_func_type_and_idx_of_func(m, func_idx) {
+        Some((ft, tyidx)) =>
+          Some(Func({ ft, type_idx: Some(tyidx), subtypes, rec_groups, }))
         None => None
       }
     Table(table_idx) =>
-      core_table_type_of_idx(m, table_idx).map(fn(tt) { Table(tt) })
+      core_table_type_of_idx(m, table_idx).map(fn(tt) {
+        Table({ tt, subtypes, rec_groups, })
+      })
     Memory(mem_idx) =>
       core_memory_type_of_idx(m, mem_idx).map(fn(mt) { Memory(mt) })
     Global(global_idx) =>
-      core_global_type_of_idx(m, global_idx).map(fn(gt) { Global(gt) })
-    Tag(tag_idx) => core_tag_type_of_idx(m, tag_idx).map(ft => Tag(ft))
+      core_global_type_of_idx(m, global_idx).map(fn(gt) {
+        Global({ gt, subtypes, rec_groups, })
+      })
+    Tag(tag_idx) =>
+      core_tag_type_and_idx_of_tag(m, tag_idx).map(pair => {
+        Tag({ ft: pair.0, type_idx: Some(pair.1), subtypes, rec_groups, })
+      })
   }
 }
 
@@ -164,16 +193,21 @@ fn core_import_type_of_module(
   desc : @types.ImportDesc,
   subtypes : Array[@types.SubType?],
 ) -> CoreExternType? {
+  let rec_groups = m.type_rec_groups
   match desc {
     Func(tyidx) =>
       match m.func_type_at(tyidx) {
-        Some(ft) => Some(Func({ ft, subtypes, }))
+        Some(ft) =>
+          Some(Func({ ft, type_idx: Some(tyidx), subtypes, rec_groups, }))
         None => None
       }
-    Table(tt) => Some(Table(tt))
+    Table(tt) => Some(Table({ tt, subtypes, rec_groups, }))
     Memory(mt) => Some(Memory(mt))
-    Global(gt) => Some(Global(gt))
-    Tag(type_idx) => m.func_type_at(type_idx).map(ft => Tag(ft))
+    Global(gt) => Some(Global({ gt, subtypes, rec_groups, }))
+    Tag(type_idx) =>
+      m
+      .func_type_at(type_idx)
+      .map(ft => Tag({ ft, type_idx: Some(type_idx), subtypes, rec_groups, }))
   }
 }
 
@@ -303,6 +337,29 @@ fn CoreTypeReader::read_leb_u32(
 }
 
 ///|
+fn CoreTypeReader::read_leb_u64(
+  self : CoreTypeReader,
+) -> Int64 raise ComponentValidationError {
+  let mut result = 0UL
+  let mut shift = 0
+  while true {
+    let byte = self.read_u8()
+    if shift == 63 && byte > 1 {
+      raise SectionParseError(3, "leb128 too large")
+    }
+    result = result | ((byte & 0x7f).to_uint64() << shift)
+    if (byte & 0x80) == 0 {
+      return result.reinterpret_as_int64()
+    }
+    shift += 7
+    if shift > 63 {
+      raise SectionParseError(3, "leb128 too large")
+    }
+  }
+  0L
+}
+
+///|
 fn CoreTypeReader::read_bytes(
   self : CoreTypeReader,
   n : Int32,
@@ -357,10 +414,17 @@ fn concrete_ref_valtype(
 fn fixup_concrete_valtype(
   vt : @types.ValueType,
   subtypes : Array[@types.SubType?],
+  index_map~ : Map[Int32, Int32] = Map([]),
 ) -> @types.ValueType {
+  let map_idx = (i : Int32) => index_map.get(i).unwrap_or(i)
   match vt {
-    RefStruct(idx) => concrete_ref_valtype(idx, false, subtypes)
-    RefNullStruct(idx) => concrete_ref_valtype(idx, true, subtypes)
+    RefStruct(idx) | RefArray(idx) | RefFuncTyped(idx) | RefContTyped(idx) =>
+      concrete_ref_valtype(map_idx(idx), false, subtypes)
+    RefNullStruct(idx)
+    | RefNullArray(idx)
+    | RefNullFuncTyped(idx)
+    | RefNullContTyped(idx) =>
+      concrete_ref_valtype(map_idx(idx), true, subtypes)
     _ => vt
   }
 }
@@ -369,11 +433,12 @@ fn fixup_concrete_valtype(
 fn fixup_concrete_fieldtype(
   ft : @types.FieldType,
   subtypes : Array[@types.SubType?],
+  index_map~ : Map[Int32, Int32] = Map([]),
 ) -> @types.FieldType {
   match ft.storage_type {
     Val(vt) =>
       {
-        storage_type: Val(fixup_concrete_valtype(vt, subtypes)),
+        storage_type: Val(fixup_concrete_valtype(vt, subtypes, index_map~)),
         mutable: ft.mutable,
       }
     Packed(_) => ft
@@ -384,18 +449,24 @@ fn fixup_concrete_fieldtype(
 fn fixup_concrete_subtype(
   st : @types.SubType,
   subtypes : Array[@types.SubType?],
+  index_map~ : Map[Int32, Int32] = Map([]),
 ) -> @types.SubType {
+  let map_idx = (i : Int32) => index_map.get(i).unwrap_or(i)
   let composite : @types.CompositeType = match st.composite {
     Func(ft) =>
       Func({
         params: ReadOnlyArray::from_array(
           [
-            for p in ft.params => fixup_concrete_valtype(p, subtypes)
+            for p in ft.params => {
+              fixup_concrete_valtype(p, subtypes, index_map~)
+            }
           ],
         ),
         results: ReadOnlyArray::from_array(
           [
-            for r in ft.results => fixup_concrete_valtype(r, subtypes)
+            for r in ft.results => {
+              fixup_concrete_valtype(r, subtypes, index_map~)
+            }
           ],
         ),
       })
@@ -403,15 +474,183 @@ fn fixup_concrete_subtype(
       Struct({
         fields: ReadOnlyArray::from_array(
           [
-            for f in s.fields => fixup_concrete_fieldtype(f, subtypes)
+            for f in s.fields => {
+              fixup_concrete_fieldtype(f, subtypes, index_map~)
+            }
           ],
         ),
       })
     Array(a) =>
-      Array({ element: fixup_concrete_fieldtype(a.element, subtypes), })
-    Cont(idx) => Cont(idx)
+      Array({
+        element: fixup_concrete_fieldtype(a.element, subtypes, index_map~),
+      })
+    Cont(idx) => Cont(map_idx(idx))
   }
-  { ..st, composite, }
+  let supertypes = if index_map.is_empty() {
+    st.supertypes
+  } else {
+    ReadOnlyArray::from_array([ for sup in st.supertypes => map_idx(sup) ])
+  }
+  { final_: st.final_, supertypes, composite, }
+}
+
+///|
+fn collect_subtype_direct_refs(st : @types.SubType, out : Array[Int32]) -> Unit {
+  for sup in st.supertypes {
+    out.push(sup)
+  }
+  fn add_vt(vt : @types.ValueType) -> Unit {
+    match vt {
+      RefStruct(i)
+      | RefNullStruct(i)
+      | RefArray(i)
+      | RefNullArray(i)
+      | RefFuncTyped(i)
+      | RefNullFuncTyped(i)
+      | RefContTyped(i)
+      | RefNullContTyped(i) => out.push(i)
+      _ => ()
+    }
+  }
+
+  match st.composite {
+    Func(ft) => {
+      for p in ft.params {
+        add_vt(p)
+      }
+      for r in ft.results {
+        add_vt(r)
+      }
+    }
+    Struct(s) =>
+      for f in s.fields {
+        if f.storage_type is Val(vt) {
+          add_vt(vt)
+        }
+      }
+    Array(a) => if a.element.storage_type is Val(vt) { add_vt(vt) }
+    Cont(i) => out.push(i)
+  }
+}
+
+///|
+/// Interns a foreign `SubType` (and its transitive rec-group closure) into the
+/// auxiliary tail of `dst_subtypes` / `dst_rec_groups`, returning the remapped
+/// canonical index in `dst_subtypes`.
+fn intern_foreign_core_subtype(
+  src_idx : Int32,
+  src_subtypes : Array[@types.SubType?],
+  src_rec_groups : Array[Int32],
+  dst_subtypes : Array[@types.SubType?],
+  dst_rec_groups : Array[Int32],
+  next_rec_id : Ref[Int32],
+  visiting_map : Map[Int32, Int32],
+) -> Int32 {
+  if visiting_map.get(src_idx) is Some(mapped) {
+    return mapped
+  }
+  if src_idx < 0 || src_idx >= src_subtypes.length() {
+    let idx = dst_subtypes.length()
+    let gid = next_rec_id.val
+    next_rec_id.val += 1
+    dst_subtypes.push(None)
+    dst_rec_groups.push(gid)
+    visiting_map.set(src_idx, idx)
+    return idx
+  }
+  let group_members : Array[Int32] = []
+  if src_idx < src_rec_groups.length() {
+    let gid = src_rec_groups[src_idx]
+    for k in 0..<src_subtypes.length() {
+      if k < src_rec_groups.length() && src_rec_groups[k] == gid {
+        group_members.push(k)
+      }
+    }
+  } else {
+    group_members.push(src_idx)
+  }
+  let new_gid = next_rec_id.val
+  next_rec_id.val += 1
+  let dst_group_indices : Array[Int32] = []
+  for member_idx in group_members {
+    let dst_idx = dst_subtypes.length()
+    dst_subtypes.push(src_subtypes[member_idx])
+    dst_rec_groups.push(new_gid)
+    visiting_map.set(member_idx, dst_idx)
+    dst_group_indices.push(dst_idx)
+  }
+  // Recursively intern all referenced indices outside this group, then fix up.
+  for member_idx in group_members {
+    if src_subtypes[member_idx] is Some(st) {
+      let refs : Array[Int32] = []
+      collect_subtype_direct_refs(st, refs)
+      for r_idx in refs {
+        if visiting_map.get(r_idx) is None {
+          ignore(
+            intern_foreign_core_subtype(
+              r_idx, src_subtypes, src_rec_groups, dst_subtypes, dst_rec_groups,
+              next_rec_id, visiting_map,
+            ),
+          )
+        }
+      }
+    }
+  }
+  for k, member_idx in group_members {
+    let dst_idx = dst_group_indices[k]
+    if src_subtypes[member_idx] is Some(st) {
+      dst_subtypes[dst_idx] = Some(
+        fixup_concrete_subtype(st, dst_subtypes, index_map=visiting_map),
+      )
+    }
+  }
+  visiting_map.get(src_idx).unwrap_or(0)
+}
+
+///|
+fn validate_parsed_core_subtypes(
+  start_idx : Int32,
+  end_idx : Int32,
+  subtypes : Array[@types.SubType?],
+  rec_groups : Array[Int32],
+  module_mask : Array[Bool],
+) -> Unit raise ComponentValidationError {
+  let dummy = @types.SubType::func([], [])
+  let dense : Array[@types.SubType] = [
+    for entry in subtypes => entry.unwrap_or(dummy)
+  ]
+  let ctx = @types.SubtypingContext::same_module(
+    dense[:],
+    rec_groups=rec_groups[:],
+  )
+  for idx in start_idx..<end_idx {
+    guard subtypes.get(idx).bind(v => v) is Some(st) else { continue }
+    if st.composite is Cont(target) {
+      if (target < module_mask.length() && module_mask[target]) ||
+        !(subtypes.get(target).bind(v => v) is Some({ composite: Func(_), .. })) {
+        raise SectionParseError(
+          3, "continuation target must be a function type",
+        )
+      }
+    }
+    let mut depth = 0
+    let mut cur_opt : Int32? = st.supertypes.get(0)
+    while cur_opt is Some(sup_idx) {
+      depth += 1
+      if depth > 63 {
+        raise SectionParseError(3, "sub typing depth exceeds maximum of 63")
+      }
+      cur_opt = subtypes
+        .get(sup_idx)
+        .bind(v => v)
+        .bind(sup_st => sup_st.supertypes.get(0))
+    }
+    for sup in st.supertypes {
+      if !ctx.validate_declared_subtype(idx, sup) {
+        raise SectionParseError(3, "sub type must match super type")
+      }
+    }
+  }
 }
 
 ///|
@@ -672,24 +911,28 @@ fn CoreTypeReader::read_extern_type_sig(
   self : CoreTypeReader,
   kind : Int32,
   local_subtypes : Array[@types.SubType?],
-  local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?],
+  local_rec_groups : Array[Int32],
+  visible_bound : Int32,
+  canonical_idx_map : Map[Int32, Int32],
 ) -> CoreExternType? raise ComponentValidationError {
-  let type_bound = local_entries.length()
   let empty_mask : Array[Bool] = []
   match kind {
     0x00 => {
       let idx = self.read_leb_u32()
-      if idx < 0 || idx >= type_bound {
+      if idx < 0 || idx >= visible_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      match local_entries[idx] {
-        Some((st, override_subtypes)) =>
+      let canon_idx = canonical_idx_map.get(idx).unwrap_or(idx)
+      match local_subtypes.get(canon_idx).bind(v => v) {
+        Some(st) =>
           match st.composite {
             Func(ft) =>
               Some(
                 Func({
                   ft,
-                  subtypes: override_subtypes.unwrap_or(local_subtypes),
+                  type_idx: Some(canon_idx),
+                  subtypes: local_subtypes,
+                  rec_groups: local_rec_groups,
                 }),
               )
             _ =>
@@ -702,69 +945,148 @@ fn CoreTypeReader::read_extern_type_sig(
       }
     }
     0x01 => {
-      let elem_ty = self.read_core_valtype(
-        local_subtypes, empty_mask, type_bound, true,
+      let raw_elem_ty = self.read_core_valtype(
+        local_subtypes, empty_mask, visible_bound, true,
+      )
+      let elem_ty = fixup_concrete_valtype(
+        raw_elem_ty,
+        local_subtypes,
+        index_map=canonical_idx_map,
       )
       let flags = self.read_u8()
-      let min = self.read_leb_u32()
-      let max = if (flags & 0x01) != 0 {
-        Some(self.read_leb_u32())
+      if (flags & 0xfa) != 0 {
+        raise SectionParseError(3, "invalid table limits flags")
+      }
+      let is_table64 = (flags & 0x04) != 0
+      let min = if is_table64 {
+        self.read_leb_u64()
       } else {
-        None
-      }
-      let limits : @types.Limits = {
-        min: min.to_int64(),
-        max: max.map(v => v.to_int64()),
-      }
-      Some(Table({ elem_type: elem_ty, limits, is_table64: false, }))
-    }
-    0x02 => {
-      let flags = self.read_u8()
-      let min = self.read_leb_u32()
-      if min > 65536 {
-        raise SectionParseError(3, "memory size out of bounds")
+        self.read_leb_u32().reinterpret_as_uint().to_int64()
       }
       let max = if (flags & 0x01) != 0 {
-        let maxv = self.read_leb_u32()
-        if maxv > 65536 || maxv < min {
-          raise SectionParseError(3, "memory size out of bounds")
+        let m = if is_table64 {
+          self.read_leb_u64()
+        } else {
+          self.read_leb_u32().reinterpret_as_uint().to_int64()
         }
-        Some(maxv)
+        if m.reinterpret_as_uint64() < min.reinterpret_as_uint64() {
+          raise SectionParseError(
+            3, "table size minimum must not be greater than maximum",
+          )
+        }
+        Some(m)
       } else {
         None
       }
-      let limits : @types.Limits = {
-        min: min.to_int64(),
-        max: max.map(v => v.to_int64()),
-      }
+      let limits : @types.Limits = { min, max, }
       Some(
-        Memory({
-          limits,
-          is_memory64: (flags & 0x04) != 0,
-          is_shared: (flags & 0x02) != 0,
-          page_size_log2: 16,
+        Table({
+          tt: { elem_type: elem_ty, limits, is_table64, },
+          subtypes: local_subtypes,
+          rec_groups: local_rec_groups,
         }),
       )
     }
+    0x02 => {
+      let flags = self.read_u8()
+      if (flags & 0xf0) != 0 {
+        raise SectionParseError(3, "invalid memory limits flags")
+      }
+      let is_shared = (flags & 0x02) != 0
+      let has_max = (flags & 0x01) != 0
+      if is_shared && !has_max {
+        raise SectionParseError(3, "shared memory must have a maximum size")
+      }
+      let is_memory64 = (flags & 0x04) != 0
+      let min = if is_memory64 {
+        self.read_leb_u64()
+      } else {
+        self.read_leb_u32().reinterpret_as_uint().to_int64()
+      }
+      let max = if has_max {
+        Some(
+          if is_memory64 {
+            self.read_leb_u64()
+          } else {
+            self.read_leb_u32().reinterpret_as_uint().to_int64()
+          },
+        )
+      } else {
+        None
+      }
+      let page_size_log2 = if (flags & 0x08) != 0 {
+        let ps = self.read_leb_u32()
+        if ps != 0 && ps != 16 {
+          raise SectionParseError(3, "invalid custom page size")
+        }
+        ps
+      } else {
+        16
+      }
+      let max_pages : UInt64 = if is_memory64 {
+        if page_size_log2 == 0 {
+          0xFFFF_FFFF_FFFF_FFFFUL
+        } else {
+          1UL << (64 - page_size_log2)
+        }
+      } else {
+        1UL << (32 - page_size_log2)
+      }
+      if min.reinterpret_as_uint64() > max_pages {
+        raise SectionParseError(3, "memory size out of bounds")
+      }
+      if max is Some(maxv) &&
+        (
+          maxv.reinterpret_as_uint64() > max_pages ||
+          maxv.reinterpret_as_uint64() < min.reinterpret_as_uint64()
+        ) {
+        raise SectionParseError(3, "memory size out of bounds")
+      }
+      let limits : @types.Limits = { min, max, }
+      Some(Memory({ limits, is_memory64, is_shared, page_size_log2, }))
+    }
     0x03 => {
-      let vt = self.read_core_valtype(
-        local_subtypes, empty_mask, type_bound, true,
+      let raw_vt = self.read_core_valtype(
+        local_subtypes, empty_mask, visible_bound, true,
       )
-      let mutable = self.read_u8() != 0
-      Some(Global({ value_type: vt, mutable, }))
+      let vt = fixup_concrete_valtype(
+        raw_vt,
+        local_subtypes,
+        index_map=canonical_idx_map,
+      )
+      let mut_byte = self.read_u8()
+      if mut_byte != 0x00 && mut_byte != 0x01 {
+        raise SectionParseError(3, "invalid global mutability")
+      }
+      Some(
+        Global({
+          gt: { value_type: vt, mutable: mut_byte != 0, },
+          subtypes: local_subtypes,
+          rec_groups: local_rec_groups,
+        }),
+      )
     }
     0x04 => {
       if self.read_u8() != 0 {
         raise SectionParseError(3, "invalid tag attribute")
       }
       let idx = self.read_leb_u32()
-      if idx < 0 || idx >= type_bound {
+      if idx < 0 || idx >= visible_bound {
         raise SectionParseError(3, "type index out of bounds")
       }
-      match local_entries[idx] {
-        Some((st, _)) =>
+      let canon_idx = canonical_idx_map.get(idx).unwrap_or(idx)
+      match local_subtypes.get(canon_idx).bind(v => v) {
+        Some(st) =>
           match st.composite {
-            Func(ft) => Some(Tag(ft))
+            Func(ft) =>
+              Some(
+                Tag({
+                  ft,
+                  type_idx: Some(canon_idx),
+                  subtypes: local_subtypes,
+                  rec_groups: local_rec_groups,
+                }),
+              )
             _ =>
               raise SectionParseError(
                 3,
@@ -789,23 +1111,27 @@ priv struct CoreModuleTypeSignature {
 ///|
 priv enum CoreTypeEntry {
   Module(CoreModuleTypeSignature)
-  Sub(@types.SubType, Array[@types.SubType?])
+  Sub(@types.SubType, Int32, Array[@types.SubType?], Array[Int32])
 }
 
 ///|
 fn resolve_aliased_core_subtype(
   depth : Int32,
   idx : Int32,
-  local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?],
+  visible_bound : Int32,
+  local_subtypes : Array[@types.SubType?],
+  local_rec_groups : Array[Int32],
+  canonical_idx_map : Map[Int32, Int32],
   current_core_types : Array[CoreTypeEntry?],
   outer_core_types : Array[Array[CoreTypeEntry?]],
   check_outer_bounds~ : Bool,
-) -> (@types.SubType, Array[@types.SubType?]?)? raise ComponentValidationError {
+) -> (Int32, Array[@types.SubType?], Array[Int32])? raise ComponentValidationError {
   if depth == 0 {
-    if check_outer_bounds && (idx < 0 || idx >= local_entries.length()) {
+    if check_outer_bounds && (idx < 0 || idx >= visible_bound) {
       raise SectionParseError(3, "type index out of bounds")
     }
-    return local_entries.get(idx).bind(v => v)
+    let canon = canonical_idx_map.get(idx).unwrap_or(idx)
+    return Some((canon, local_subtypes, local_rec_groups))
   }
   let target_scope = if depth == 1 {
     Some(current_core_types)
@@ -818,7 +1144,8 @@ fn resolve_aliased_core_subtype(
         raise SectionParseError(3, "type index out of bounds")
       }
       match scope.get(idx).bind(v => v) {
-        Some(Sub(st, subtypes)) => Some((st, Some(subtypes)))
+        Some(Sub(_, src_idx, src_subtypes, src_rec_groups)) =>
+          Some((src_idx, src_subtypes, src_rec_groups))
         Some(Module(_)) =>
           raise UnsupportedSection(
             3, "aliasing core module types into a core module's types index space",
@@ -847,24 +1174,47 @@ fn CoreTypeReader::read_module_type(
   let imports : Array[CoreModuleTypeImport] = []
   let export_types : Map[String, CoreExternType] = Map([])
   let export_kinds : Map[String, Int32] = Map([])
-  let local_subtypes : Array[@types.SubType?] = []
-  let local_entries : Array[(@types.SubType, Array[@types.SubType?]?)?] = []
+  // First store visible slots in `visible_slots`; any auxiliary interned
+  // closures from outer aliases are appended after all declarations, or
+  // dynamically via `aux_subtypes`! Wait: since `read_module_type` reads types
+  // and imports/exports interleaved, if we keep `local_subtypes` where indices
+  // `0..<visible_count` are visible, and if an outer alias appends auxiliary
+  // types right away, `local_subtypes.length()` would exceed `visible_count`!
+  // Instead, store auxiliary closures in `local_subtypes` ONLY when finalizing,
+  // OR even simpler: map visible slot `v_idx` -> `slot_idx_in_pool[v_idx]`!
+  let pool_subtypes : Array[@types.SubType?] = []
+  let pool_rec_groups : Array[Int32] = []
+  let visible_to_pool : Array[Int32] = []
+  let canonical_idx_map : Map[Int32, Int32] = Map([])
+  let next_rec_id : Ref[Int32] = Ref(1)
   let empty_mask : Array[Bool] = []
   let mut detail_error = None
   let max_outer_depth = outer_core_types.length() + 1
 
+  fn visible_subtypes_snapshot() -> Array[@types.SubType?] {
+    [
+      for p_idx in visible_to_pool => pool_subtypes.get(p_idx).bind(v => v)
+    ]
+  }
+
   fn read_extern(
     kind : Int32,
   ) -> CoreExternType? raise ComponentValidationError {
-    let ty = r.read_extern_type_sig(kind, local_subtypes, local_entries)
+    let ty = r.read_extern_type_sig(
+      kind,
+      pool_subtypes,
+      pool_rec_groups,
+      visible_to_pool.length(),
+      canonical_idx_map,
+    )
     let detail = match ty {
       Some(Table(table)) =>
-        match table.elem_type {
+        match table.tt.elem_type {
           I32 | I64 | F32 | F64 | V128 =>
             Some(SectionParseError(3, "table element type must be a reference"))
           _ => None
         }
-      Some(Tag(ft)) if !ft.results.is_empty() =>
+      Some(Tag(fe)) if !fe.ft.results.is_empty() =>
         Some(SectionParseError(3, "tag type must not return values"))
       _ => None
     }
@@ -894,46 +1244,79 @@ fn CoreTypeReader::read_module_type(
         let op = r.read_u8()
         if op == 0x4e {
           let rec_len = r.read_leb_u32()
-          let rec_start = local_subtypes.length()
-          let type_bound = rec_start + rec_len
-          for _ in 0..<rec_len {
-            local_subtypes.push(None)
-            local_entries.push(None)
+          let vis_start = visible_to_pool.length()
+          let vis_bound = vis_start + rec_len
+          let pool_start = pool_subtypes.length()
+          let gid = next_rec_id.val
+          next_rec_id.val += 1
+          for j in 0..<rec_len {
+            let p_idx = pool_start + j
+            pool_subtypes.push(None)
+            pool_rec_groups.push(gid)
+            visible_to_pool.push(p_idx)
+            canonical_idx_map.set(vis_start + j, p_idx)
           }
+          let snap = visible_subtypes_snapshot()
           for j in 0..<rec_len {
             let st = r.read_core_subtype_after_op(
               r.read_u8(),
-              local_subtypes,
+              snap,
               empty_mask,
-              rec_start + j,
-              type_bound,
+              vis_start + j,
+              vis_bound,
               true,
             )
-            local_subtypes[rec_start + j] = Some(st)
+            snap[vis_start + j] = Some(st)
+            pool_subtypes[pool_start + j] = Some(st)
           }
           for j in 0..<rec_len {
-            if local_subtypes[rec_start + j] is Some(st) {
-              let fixed = fixup_concrete_subtype(st, local_subtypes)
-              local_subtypes[rec_start + j] = Some(fixed)
-              local_entries[rec_start + j] = Some((fixed, None))
+            if pool_subtypes[pool_start + j] is Some(st) {
+              let fixed = fixup_concrete_subtype(
+                st,
+                pool_subtypes,
+                index_map=canonical_idx_map,
+              )
+              pool_subtypes[pool_start + j] = Some(fixed)
             }
           }
+          validate_parsed_core_subtypes(
+            pool_start,
+            pool_start + rec_len,
+            pool_subtypes,
+            pool_rec_groups,
+            [],
+          )
         } else {
-          let self_idx = local_subtypes.length()
-          local_subtypes.push(None)
-          local_entries.push(None)
+          let vis_idx = visible_to_pool.length()
+          let p_idx = pool_subtypes.length()
+          let gid = next_rec_id.val
+          next_rec_id.val += 1
+          pool_subtypes.push(None)
+          pool_rec_groups.push(gid)
+          visible_to_pool.push(p_idx)
+          canonical_idx_map.set(vis_idx, p_idx)
+          let snap = visible_subtypes_snapshot()
           let st = r.read_core_subtype_after_op(
             op,
-            local_subtypes,
+            snap,
             empty_mask,
-            self_idx,
-            self_idx + 1,
+            vis_idx,
+            vis_idx + 1,
             true,
           )
-          local_subtypes[self_idx] = Some(st)
-          let fixed = fixup_concrete_subtype(st, local_subtypes)
-          local_subtypes[self_idx] = Some(fixed)
-          local_entries[self_idx] = Some((fixed, None))
+          let fixed = fixup_concrete_subtype(
+            st,
+            pool_subtypes,
+            index_map=canonical_idx_map,
+          )
+          pool_subtypes[p_idx] = Some(fixed)
+          validate_parsed_core_subtypes(
+            p_idx,
+            p_idx + 1,
+            pool_subtypes,
+            pool_rec_groups,
+            [],
+          )
         }
       }
       0x02 => {
@@ -946,17 +1329,53 @@ fn CoreTypeReader::read_module_type(
             if check_outer_bounds && (depth < 0 || depth > max_outer_depth) {
               raise SectionParseError(3, "outer alias depth out of bounds")
             }
-            if sort == 0x10 {
-              let resolved = resolve_aliased_core_subtype(
-                depth,
-                idx,
-                local_entries,
-                current_core_types,
-                outer_core_types,
-                check_outer_bounds~,
-              )
-              local_subtypes.push(resolved.map(pair => pair.0))
-              local_entries.push(resolved)
+            if sort == 0x10 || sort == 0x05 {
+              let vis_idx = visible_to_pool.length()
+              if depth == 0 {
+                if check_outer_bounds &&
+                  (idx < 0 || idx >= visible_to_pool.length()) {
+                  raise SectionParseError(3, "type index out of bounds")
+                }
+                let p_idx = canonical_idx_map.get(idx).unwrap_or(0)
+                visible_to_pool.push(p_idx)
+                canonical_idx_map.set(vis_idx, p_idx)
+              } else {
+                let resolved = resolve_aliased_core_subtype(
+                  depth,
+                  idx,
+                  visible_to_pool.length(),
+                  pool_subtypes,
+                  pool_rec_groups,
+                  canonical_idx_map,
+                  current_core_types,
+                  outer_core_types,
+                  check_outer_bounds~,
+                )
+                let p_idx = match resolved {
+                  Some((src_idx, src_subtypes, src_rec_groups)) =>
+                    intern_foreign_core_subtype(
+                      src_idx,
+                      src_subtypes,
+                      src_rec_groups,
+                      pool_subtypes,
+                      pool_rec_groups,
+                      next_rec_id,
+                      Map([]),
+                    )
+                  None => {
+                    let ph = pool_subtypes.length()
+                    let gid = next_rec_id.val
+                    next_rec_id.val += 1
+                    pool_subtypes.push(None)
+                    pool_rec_groups.push(gid)
+                    ph
+                  }
+                }
+                visible_to_pool.push(p_idx)
+                canonical_idx_map.set(vis_idx, p_idx)
+              }
+            } else {
+              raise SectionParseError(3, "invalid module type alias sort")
             }
           }
           _ =>
@@ -1004,50 +1423,97 @@ fn CoreTypeReader::read_component_core_type_group(
       ),
     ]
   }
-  let local_subtypes : Array[@types.SubType?] = []
+  let pool_subtypes : Array[@types.SubType?] = []
+  let pool_rec_groups : Array[Int32] = []
+  let visible_subtypes : Array[@types.SubType?] = []
   let module_mask : Array[Bool] = []
-  for entry in current_core_types {
+  let canonical_idx_map : Map[Int32, Int32] = Map([])
+  let next_rec_id : Ref[Int32] = Ref(1)
+  // Intern every existing core type entry into a unified pool so outer-aliased
+  // entries never have dangling concrete indices into foreign subtype arrays.
+  let shared_pool_memo : Map[(Int32, Int32), Int32] = Map([])
+  ignore(shared_pool_memo)
+  for vis_idx, entry in current_core_types {
     match entry {
-      Some(Sub(st, _)) => {
-        local_subtypes.push(Some(st))
+      Some(Sub(st, src_idx, src_subtypes, src_rec_groups)) => {
+        let p_idx = intern_foreign_core_subtype(
+          src_idx,
+          src_subtypes,
+          src_rec_groups,
+          pool_subtypes,
+          pool_rec_groups,
+          next_rec_id,
+          Map([]),
+        )
+        visible_subtypes.push(
+          Some(pool_subtypes.get(p_idx).bind(v => v).unwrap_or(st)),
+        )
         module_mask.push(false)
+        canonical_idx_map.set(vis_idx, p_idx)
       }
       Some(Module(_)) => {
-        local_subtypes.push(None)
+        visible_subtypes.push(None)
         module_mask.push(true)
       }
       None => {
-        local_subtypes.push(None)
+        let p_idx = pool_subtypes.length()
+        let gid = next_rec_id.val
+        next_rec_id.val += 1
+        pool_subtypes.push(None)
+        pool_rec_groups.push(gid)
+        visible_subtypes.push(None)
         module_mask.push(false)
+        canonical_idx_map.set(vis_idx, p_idx)
       }
     }
   }
-  let rec_start = local_subtypes.length()
+  let vis_start = visible_subtypes.length()
   if op == 0x4e {
     let rec_len = r.read_leb_u32()
-    let type_bound = rec_start + rec_len
-    for _ in 0..<rec_len {
-      local_subtypes.push(None)
+    let vis_bound = vis_start + rec_len
+    let pool_start = pool_subtypes.length()
+    let gid = next_rec_id.val
+    next_rec_id.val += 1
+    for j in 0..<rec_len {
+      visible_subtypes.push(None)
       module_mask.push(false)
+      pool_subtypes.push(None)
+      pool_rec_groups.push(gid)
+      canonical_idx_map.set(vis_start + j, pool_start + j)
     }
     for j in 0..<rec_len {
       let st = r.read_core_subtype_after_op(
         r.read_u8(),
-        local_subtypes,
+        visible_subtypes,
         module_mask,
-        rec_start + j,
-        type_bound,
+        vis_start + j,
+        vis_bound,
         check_outer_bounds,
       )
-      local_subtypes[rec_start + j] = Some(st)
+      visible_subtypes[vis_start + j] = Some(st)
+      pool_subtypes[pool_start + j] = Some(st)
     }
     let out : Array[CoreTypeEntry] = []
     for j in 0..<rec_len {
-      if local_subtypes[rec_start + j] is Some(st) {
-        let fixed = fixup_concrete_subtype(st, local_subtypes)
-        local_subtypes[rec_start + j] = Some(fixed)
-        out.push(Sub(fixed, local_subtypes))
+      let p_idx = pool_start + j
+      if pool_subtypes[p_idx] is Some(st) {
+        let fixed = fixup_concrete_subtype(
+          st,
+          pool_subtypes,
+          index_map=canonical_idx_map,
+        )
+        pool_subtypes[p_idx] = Some(fixed)
+        out.push(Sub(fixed, p_idx, pool_subtypes, pool_rec_groups))
       }
+    }
+    if check_outer_bounds {
+      validate_parsed_core_subtypes(
+        pool_start,
+        pool_start + rec_len,
+        pool_subtypes,
+        pool_rec_groups,
+        [],
+      )
     }
     return out
   }
@@ -1063,20 +1529,38 @@ fn CoreTypeReader::read_component_core_type_group(
   } else {
     op
   }
-  local_subtypes.push(None)
+  let p_idx = pool_subtypes.length()
+  let gid = next_rec_id.val
+  next_rec_id.val += 1
+  visible_subtypes.push(None)
   module_mask.push(false)
+  pool_subtypes.push(None)
+  pool_rec_groups.push(gid)
+  canonical_idx_map.set(vis_start, p_idx)
   let st = r.read_core_subtype_after_op(
     sub_op,
-    local_subtypes,
+    visible_subtypes,
     module_mask,
-    rec_start,
-    rec_start + 1,
+    vis_start,
+    vis_start + 1,
     check_outer_bounds,
   )
-  local_subtypes[rec_start] = Some(st)
-  let fixed = fixup_concrete_subtype(st, local_subtypes)
-  local_subtypes[rec_start] = Some(fixed)
-  [Sub(fixed, local_subtypes)]
+  let fixed = fixup_concrete_subtype(
+    st,
+    pool_subtypes,
+    index_map=canonical_idx_map,
+  )
+  pool_subtypes[p_idx] = Some(fixed)
+  if check_outer_bounds {
+    validate_parsed_core_subtypes(
+      p_idx,
+      p_idx + 1,
+      pool_subtypes,
+      pool_rec_groups,
+      [],
+    )
+  }
+  [Sub(fixed, p_idx, pool_subtypes, pool_rec_groups)]
 }
 
 ///|

@@ -735,8 +735,10 @@ fn is_builtin_type(n : String) -> Bool {
 fn is_builtin_ctor(n : String) -> Bool {
   n == "tuple" ||
   n == "list" ||
+  n == "map" ||
   n == "option" ||
   n == "result" ||
+  n == "own" ||
   n == "borrow" ||
   n == "future" ||
   n == "stream"

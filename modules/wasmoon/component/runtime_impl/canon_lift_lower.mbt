@@ -404,7 +404,7 @@ fn instantiate_canon_lower(
       alloc_component_host_core_func(store, core_type, host),
     )
   } else {
-    let mut gc_core_type_info : (Int32, Array[@types.SubType])? = None
+    let mut gc_core_type_info : (Int32, Array[@types.SubType], Array[Int32])? = None
     let core_type = if resources.gc_abi {
       let mut explicit_core_tyidx : Int32? = None
       for opt in opts {
@@ -418,11 +418,14 @@ fn instantiate_canon_lower(
         core_tyidx < state.core_types.length() else {
         raise InvalidTypeDef(-1)
       }
-      let subtypes = parse_runtime_core_subtypes(state.core_types)
-      guard subtypes[core_tyidx].composite is Func(ft) else {
+      let (subtypes, rec_groups, resolved_tyidx) = parse_runtime_core_subtypes_for_entry(
+        state.core_types,
+        core_tyidx,
+      )
+      guard subtypes[resolved_tyidx].composite is Func(ft) else {
         raise InvalidTypeDef(core_tyidx)
       }
-      gc_core_type_info = Some((core_tyidx, subtypes))
+      gc_core_type_info = Some((resolved_tyidx, subtypes, rec_groups))
       ft
     } else {
       core_func_type_from_component(func_type, func_types, mem_is_64)
@@ -809,10 +812,11 @@ fn instantiate_canon_lower(
       error => raise ComponentRuntimeError::from_core(error)
     }
     let instance = match gc_core_type_info {
-      Some((core_tyidx, subtypes)) =>
+      Some((core_tyidx, subtypes, rec_groups)) =>
         store.host_call_instance(
           func_addr,
           types=ReadOnlyArray::from_array(subtypes),
+          type_rec_groups=ReadOnlyArray::from_array(rec_groups),
           type_idx=core_tyidx,
         ) catch {
           error => raise ComponentRuntimeError::from_core(error)

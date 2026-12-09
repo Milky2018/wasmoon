@@ -22,7 +22,7 @@ fn pp_valtype(v : @component.ValType) -> String {
 
 ///|
 fn pp_functype(sb : StringBuilder, ft : @component.FuncType) -> Unit {
-  sb.write_string("(func")
+  sb.write_string(if ft.is_async { "(func async" } else { "(func" })
   for p in ft.params {
     sb.write_string(" (param \"" + p.label + "\" " + pp_valtype(p.ty) + ")")
   }
@@ -104,8 +104,14 @@ fn pp_typedef(sb : StringBuilder, td : @component.TypeDef) -> Unit {
         None => sb.write_string("(stream)")
         Some(v) => sb.write_string("(stream " + pp_valtype(v) + ")")
       }
-    ResourceType(_, rep, _, _) =>
-      sb.write_string("(resource (rep 0x" + rep.to_string() + "))")
+    ResourceType(_, rep, _, _) => {
+      let rep_str = match rep {
+        0x7f => "i32"
+        0x7e => "i64"
+        _ => rep.to_string()
+      }
+      sb.write_string("(resource (rep " + rep_str + "))")
+    }
     InstanceTypeEmpty => sb.write_string("(instance)")
     InstanceType(decls) => {
       sb.write_string("(instance\n")
@@ -246,28 +252,51 @@ pub fn format_wit_component_wat(res : ResolveResult) -> String raise WitError {
   }
   let sb = StringBuilder::StringBuilder()
   sb.write_string("(component\n")
-  for i, td in c.types {
-    sb.write_string("  (type (;")
-    sb.write_string(i.to_string())
-    sb.write_string(";) ")
-    pp_typedef(sb, td)
-    sb.write_string(")\n")
-  }
-  for e in c.exports {
-    let name = export_name_to_string(e.name)
-    match e.sortidx.sort {
-      Type =>
-        sb.write_string(
-          "  (export \"" +
-          name +
-          "\" (type " +
-          e.sortidx.idx.to_string() +
-          "))\n",
-        )
-      _ =>
-        sb.write_string(
-          "  (; export \"" + name + "\" of non-type sort omitted ;)\n",
-        )
+  let mut running_type_idx = 0
+  for sec in c.sections {
+    match sec {
+      Type(defs) =>
+        for td in defs {
+          sb.write_string("  (type (;")
+          sb.write_string(running_type_idx.to_string())
+          sb.write_string(";) ")
+          pp_typedef(sb, td)
+          sb.write_string(")\n")
+          running_type_idx += 1
+        }
+      Import(imps) =>
+        for imp in imps {
+          if imp.desc is Type(_) {
+            running_type_idx += 1
+          }
+        }
+      Alias(aliases) =>
+        for a in aliases {
+          if a.sort is Type {
+            running_type_idx += 1
+          }
+        }
+      Export(exps) =>
+        for e in exps {
+          let name = export_name_to_string(e.name)
+          match e.sortidx.sort {
+            Type => {
+              sb.write_string(
+                "  (export \"" +
+                name +
+                "\" (type " +
+                e.sortidx.idx.to_string() +
+                "))\n",
+              )
+              running_type_idx += 1
+            }
+            _ =>
+              sb.write_string(
+                "  (; export \"" + name + "\" of non-type sort omitted ;)\n",
+              )
+          }
+        }
+      _ => ()
     }
   }
   sb.write_string(")\n")

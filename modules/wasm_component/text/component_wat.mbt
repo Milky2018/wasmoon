@@ -67,14 +67,25 @@ fn compile_component_expr_with_outer(
           break
         }
         if nested_start < field.length() &&
-          export_names.is_empty() &&
-          nested_start + 1 == field.length() &&
           field[nested_start] is List([Atom("import"), import_name]) {
           let desc : Array[SExpr] = [Atom("component")]
           if name_opt is Some(name) {
             desc.push(Atom(name))
           }
+          for i in (nested_start + 1)..<field.length() {
+            desc.push(field[i])
+          }
+          let component_idx = state.component_space.next
           parse_import([Atom("import"), import_name, List(desc)], state)
+          for export_name in export_names {
+            push_export_decl(state, {
+              name: Plain(@utf8.encode(export_name)),
+              attributes: [],
+              sortidx: { sort: Component, idx: component_idx, },
+              desc: None,
+            })
+            finalize_export(state, Component, None)
+          }
           continue
         }
         let next_outer_names : Array[String?] = [

@@ -226,6 +226,16 @@ fn parse_core_valtype(
       "v128" => V128
       "funcref" => FuncRef
       "externref" => ExternRef
+      "anyref" => Ref(true, Any)
+      "eqref" => Ref(true, Eq)
+      "i31ref" => Ref(true, I31)
+      "structref" => Ref(true, Struct)
+      "arrayref" => Ref(true, Array)
+      "nullref" => Ref(true, None_)
+      "nullfuncref" => Ref(true, NoFunc)
+      "nullexternref" => Ref(true, NoExtern)
+      "exnref" => Ref(true, Exn)
+      "nullexnref" => Ref(true, NoExn)
       _ => raise Unsupported("unsupported core value type '\{name}'")
     }
   }
@@ -359,14 +369,10 @@ fn parse_core_extern_type_for_module_type(
         "core table type must be `(table <min> [<max>] <elemtype>)`",
       )
     }
-    let elem_ty : @encoder.CoreValType = match
-      parse_core_valtype_opcode(desc[desc.length() - 1]) {
-      @model.CORE_VALTYPE_FUNCREF => FuncRef
-      @model.CORE_VALTYPE_EXTERNREF => ExternRef
-      _ =>
-        raise Unsupported(
-          "core table elemtype must be `funcref` or `externref`",
-        )
+    let elem_ty = parse_core_valtype(desc[desc.length() - 1], func_type_names)
+    match elem_ty {
+      FuncRef | ExternRef | Ref(_, _) => ()
+      _ => raise Unsupported("core table elemtype must be a reference type")
     }
     let nlimits = desc.length() - start - 1
     let min = parse_u32_literal(desc[start], "table minimum")
@@ -632,6 +638,21 @@ fn parse_core_module_typedef(
 }
 
 ///|
+fn add_core_typedef_entry(
+  state : ComponentBuildState,
+  td : @encoder.CoreTypeDef,
+  name_opt : String?,
+) -> Int32 {
+  let type_bytes = @encoder.encode_core_typedef(td)
+  let idx = state.core_type_space.register(name_opt)
+  if !state.core_type_indices.contains(type_bytes) {
+    state.core_type_indices.set(type_bytes, idx)
+  }
+  push_section(state, CoreType(@encoder.encode_core_type_section([td])))
+  idx
+}
+
+///|
 fn ensure_core_typedef(
   state : ComponentBuildState,
   td : @encoder.CoreTypeDef,
@@ -640,10 +661,7 @@ fn ensure_core_typedef(
   if state.core_type_indices.get(type_bytes) is Some(index) {
     return index
   }
-  let idx = state.core_type_space.reserve()
-  state.core_type_indices.set(type_bytes, idx)
-  push_section(state, CoreType(@encoder.encode_core_type_section([td])))
-  idx
+  add_core_typedef_entry(state, td, None)
 }
 
 ///|
@@ -664,6 +682,9 @@ fn parse_core_type_field(
   if body_index >= field.length() {
     raise Unsupported("core type declaration is missing a body")
   }
+  if body_index + 1 != field.length() {
+    raise Unsupported("core type declaration must define one body")
+  }
   let body = if field[body_index] is List(items) {
     items
   } else {
@@ -674,8 +695,7 @@ fn parse_core_type_field(
   }
   if body[0] is Atom("module") {
     let td = parse_core_module_typedef(body, 1, state)
-    let idx = ensure_core_typedef(state, td)
-    bind_named_index(state.core_type_space.names, name_opt, idx)
+    ignore(add_core_typedef_entry(state, td, name_opt))
     return
   }
   let scoped_names : Array[NamedBinding] = [..state.core_type_space.names]
@@ -684,16 +704,13 @@ fn parse_core_type_field(
     let td : @encoder.CoreTypeDef = Func(
       parse_core_func_type(body, scoped_names),
     )
-    let idx = ensure_core_typedef(state, td)
-    bind_named_index(state.core_type_space.names, name_opt, idx)
+    ignore(add_core_typedef_entry(state, td, name_opt))
     return
   }
   if body[0] is (Atom("struct") | Atom("array") | Atom("sub")) {
     let st = parse_core_subtype(body, scoped_names)
     let td : @encoder.CoreTypeDef = Sub(st)
-    let idx = state.core_type_space.register(name_opt)
-    state.core_type_indices.set(@encoder.encode_core_typedef(td), idx)
-    push_section(state, CoreType(@encoder.encode_core_type_section([td])))
+    ignore(add_core_typedef_entry(state, td, name_opt))
     return
   }
   raise Unsupported("unsupported core type declaration")

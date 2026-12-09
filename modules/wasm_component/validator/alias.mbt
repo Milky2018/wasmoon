@@ -8,6 +8,9 @@ fn ComponentScope::validate_alias_target(
 ) -> Unit raise ComponentValidationError {
   match a.target {
     Export(instance_idx, name) => {
+      if a.sort is Core(core_sort) && core_sort != 0x11 {
+        raise SectionParseError(6, "invalid sort for component export alias")
+      }
       if instance_idx < 0 || instance_idx >= self.counts.instance {
         raise InvalidInstanceIndex(instance_idx)
       }
@@ -22,6 +25,10 @@ fn ComponentScope::validate_alias_target(
       }
     }
     CoreExport(core_instance_idx, name) => {
+      match a.sort {
+        Core(0x00..<=0x04) => ()
+        _ => raise SectionParseError(6, "invalid sort for core export alias")
+      }
       if core_instance_idx < 0 || core_instance_idx >= self.counts.core_instance {
         raise InvalidCoreInstanceIndex(core_instance_idx)
       }
@@ -40,6 +47,10 @@ fn ComponentScope::validate_alias_target(
       }
     }
     Outer(ct, idx) => {
+      match a.sort {
+        Type | Component | Core(0x10) | Core(0x05) | Core(0x11) => ()
+        _ => raise SectionParseError(6, "invalid sort for outer alias")
+      }
       if ct < 0 || ct > self.outers.types.length() {
         raise SectionParseError(6, "invalid outer alias count of \{ct}")
       }
@@ -65,12 +76,25 @@ fn ComponentScope::validate_type_alias(
     }
     Outer(ct, idx) => {
       let outer_td = outer_type_of_alias(self.outers.types, ct, idx)
-      let defining_types = match self.get_outer_slot(ct, idx) {
-        Some(slot) => self.defining_types_and_rids(slot).0
-        None => self.outers.types[ct - 1]
+      let outer_slot_opt = self.get_outer_slot(ct, idx)
+      let refers_res = match outer_slot_opt {
+        Some(slot) => {
+          let rids : Map[Int32, Bool] = Map([])
+          collect_slot_resource_ids(
+            slot,
+            self.types.slot_arena,
+            () => self.alloc_resource_id(),
+            () => self.alloc_value_eq_id(),
+            rids,
+            Map([]),
+          )
+          !rids.is_empty()
+        }
+        None =>
+          outer_td is Some(td) &&
+          typedef_refers_to_resource(td, self.outers.types[ct - 1], Map([]))
       }
-      if outer_td is Some(td) &&
-        typedef_refers_to_resource(td, defining_types, Map([])) {
+      if refers_res {
         raise SectionParseError(
           6, "refers to resources not defined in the current component",
         )
@@ -90,11 +114,19 @@ fn ComponentScope::validate_type_alias(
                   }
                   self.clone_type_slot(idx)
                 }
-                Some(Resource(rid)) =>
+                Some(Resource(rid)) => {
+                  let res_def_id = match sig {
+                    Resource(_, def_id~) if def_id != 0 => Some(def_id)
+                    _ => None
+                  }
                   self.push_type_slot(
                     Some(ResourceType(-1, 0x7f, None, HostDefined)),
+                    is_local_resource=self.types.defined_resource_ids.get(rid) ==
+                      Some(true),
                     resource_id=Some(rid),
+                    def_id=res_def_id,
                   )
+                }
                 Some(Opaque) => {
                   let new_td = typedef_of_typesig(
                     sig,
@@ -310,6 +342,21 @@ fn ComponentScope::validate_non_type_alias(
       }
       self.core.func_types.push(core_ft)
     }
+    Core(0x01) => {
+      let core_tt = match a.target {
+        CoreExport(core_instance_idx, name) =>
+          match
+            self.core.instances
+            .get(core_instance_idx)
+            .bind(entry => entry.export_types)
+            .bind(map => map.get(name)) {
+            Some(Table(tt)) => Some(tt)
+            _ => None
+          }
+        _ => None
+      }
+      self.core.table_types.push(core_tt)
+    }
     Core(0x02) => {
       let core_mt = match a.target {
         CoreExport(core_instance_idx, name) =>
@@ -324,6 +371,36 @@ fn ComponentScope::validate_non_type_alias(
         _ => None
       }
       self.core.memory_types.push(core_mt)
+    }
+    Core(0x03) => {
+      let core_gt = match a.target {
+        CoreExport(core_instance_idx, name) =>
+          match
+            self.core.instances
+            .get(core_instance_idx)
+            .bind(entry => entry.export_types)
+            .bind(map => map.get(name)) {
+            Some(Global(gt)) => Some(gt)
+            _ => None
+          }
+        _ => None
+      }
+      self.core.global_types.push(core_gt)
+    }
+    Core(0x04) => {
+      let core_tag = match a.target {
+        CoreExport(core_instance_idx, name) =>
+          match
+            self.core.instances
+            .get(core_instance_idx)
+            .bind(entry => entry.export_types)
+            .bind(map => map.get(name)) {
+            Some(Tag(te)) => Some(te)
+            _ => None
+          }
+        _ => None
+      }
+      self.core.tag_types.push(core_tag)
     }
     _ => ()
   }

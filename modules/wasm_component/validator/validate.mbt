@@ -77,6 +77,10 @@ fn ComponentScope::validate_core_instances(
           seen_arg_names.set(a.name, 1)
           if a.sortidx.sort is Core(0x12) {
             providers.set(a.name, a.sortidx.idx)
+          } else {
+            raise SectionParseError(
+              2, "expected core instance in module instantiation argument",
+            )
           }
         }
         match entry.definition {
@@ -114,15 +118,28 @@ fn ComponentScope::validate_core_instances(
           if map.get(ex.name) is Some(_) {
             raise DuplicateExportName(ex.name)
           }
-          if ex.sortidx.sort is Core(core_sort) {
+          if ex.sortidx.sort is Core(core_sort) &&
+            core_sort >= 0x00 &&
+            core_sort <= 0x04 {
             map.set(ex.name, core_sort)
             if core_sort == 0x00 &&
               self.core.func_types.get(ex.sortidx.idx) is Some(Some(ft)) {
               type_map.set(ex.name, Func(ft))
+            } else if core_sort == 0x01 &&
+              self.core.table_types.get(ex.sortidx.idx) is Some(Some(tt)) {
+              type_map.set(ex.name, Table(tt))
             } else if core_sort == 0x02 &&
               self.core.memory_types.get(ex.sortidx.idx) is Some(Some(mt)) {
               type_map.set(ex.name, Memory(mt))
+            } else if core_sort == 0x03 &&
+              self.core.global_types.get(ex.sortidx.idx) is Some(Some(gt)) {
+              type_map.set(ex.name, Global(gt))
+            } else if core_sort == 0x04 &&
+              self.core.tag_types.get(ex.sortidx.idx) is Some(Some(te)) {
+              type_map.set(ex.name, Tag(te))
             }
+          } else {
+            raise SectionParseError(2, "invalid sort in core inline instance")
           }
         }
         export_map = Some(map)
@@ -157,8 +174,13 @@ fn ComponentScope::validate_types(
     cfg: self.cfg,
     type_outers: [self.types.table, ..self.outers.types],
     type_outer_depths: [self.depth, ..self.outers.type_depths],
+    size_outers: [self.types.sizes, ..self.outers.type_sizes],
     component_depth: self.depth,
     core_type_outers: [self.core.types, ..self.outers.core_types],
+    slot_arena: Some(self.types.slot_arena),
+    slot_scope_id: self.types.slot_scope_id,
+    borrow_aliases: Map([]),
+    borrow_outers: [],
   }
   for d in defs {
     type_scope.validate_typedef(d, allow_resource_defs=true)
@@ -173,7 +195,11 @@ fn ComponentScope::validate_types(
         }
       }
     }
-    let size = effective_typedef_size(d, self.types.sizes)
+    let size = effective_typedef_size(
+      d,
+      self.types.sizes,
+      outer_sizes=self.outers.type_sizes,
+    )
     if size > 100000 {
       raise SectionParseError(7, "effective type size exceeds the limit")
     }
@@ -185,6 +211,7 @@ fn ComponentScope::validate_types(
     let resource_id = if is_local_resource {
       let rid = self.alloc_resource_id()
       self.types.owned_resource_ids.set(rid, true)
+      self.types.defined_resource_ids.set(rid, true)
       Some(rid)
     } else {
       None
@@ -290,10 +317,44 @@ fn ComponentScope::validate_start(
 }
 
 ///|
+fn validate_custom_section_payload(
+  payload : Bytes,
+) -> Unit raise ComponentValidationError {
+  let mut pos = 0
+  let mut shift = 0
+  let mut name_len : UInt64 = 0UL
+  let mut found_end = false
+  while pos < payload.length() && shift < 35 {
+    let byte = payload[pos].to_int()
+    pos += 1
+    if shift == 28 && (byte & 0x70) != 0 {
+      raise SectionParseError(0, "integer representation too long")
+    }
+    name_len = name_len | ((byte & 0x7f).to_uint64() << shift)
+    shift += 7
+    if (byte & 0x80) == 0 {
+      found_end = true
+      break
+    }
+  }
+  if !found_end {
+    raise SectionParseError(0, "unexpected end-of-file")
+  }
+  let end_pos = pos.to_uint64() + name_len
+  if end_pos > payload.length().to_uint64() {
+    raise SectionParseError(0, "unexpected end-of-file")
+  }
+  ignore(@utf8.decode(payload[pos:end_pos.to_int()], ignore_bom=false)) catch {
+    _ => raise SectionParseError(0, "malformed UTF-8 encoding")
+  }
+}
+
+///|
 fn validate_component_with_scope(
   component : @component.Component,
   scope : ComponentScope,
 ) -> ComponentIndexEntry raise ComponentValidationError {
+  let mut saw_start = false
   for section in component.sections {
     match section {
       CoreModule(payload) => scope.validate_core_module(payload)
@@ -315,10 +376,19 @@ fn validate_component_with_scope(
       Alias(aliases) => scope.validate_aliases(aliases)
       Type(defs) => scope.validate_types(defs)
       Canon(canons) => scope.validate_canons(canons)
-      Start(start) => scope.validate_start(start)
+      Start(start) => {
+        if saw_start {
+          raise SectionParseError(9, "multiple start sections are not allowed")
+        }
+        saw_start = true
+        scope.validate_start(start)
+      }
       Import(imports) => scope.validate_imports(imports)
       Export(exports) => scope.validate_exports(exports)
-      Custom(_) | Value(_) | Unknown(_, _) => ()
+      Custom(payload) => validate_custom_section_payload(payload)
+      Value(_) =>
+        raise SectionParseError(12, "component value section is not supported")
+      Unknown(id, _) => raise SectionParseError(id, "malformed section id")
     }
   }
   scope.finish()

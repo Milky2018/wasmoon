@@ -577,12 +577,34 @@ test "component runtime: canon lower to core func" {
   let type_payload : Array[Byte] = [0x01, 0x40, 0x01, 0x00, 0x7a, 0x00, 0x7a]
   let import_payload = vec_payload([import_entry_func(name_inc, 0)])
   let canon_payload = vec_payload([canon_lower_entry(0)])
+  // Directly exporting a core func (0x00 0x00) from a component export section
+  // is rejected by Component Model validation.
   let export_payload = vec_payload([export_entry_core_func(name_core, 0)])
-  let bytes = build_component([
+  let invalid_bytes = build_component([
     (7, type_payload),
     (10, import_payload),
     (8, canon_payload),
     (11, export_payload),
+  ])
+  let invalid_component = @component_types.parse_component(invalid_bytes) catch {
+    e => return fail("parse invalid component failed: \{e}")
+  }
+  try
+    @component_model.validate_component_with_config(
+      invalid_component,
+      ComponentValidationConfig(false),
+    )
+  catch {
+    SectionParseError(11, _) => ()
+    e => return fail("expected SectionParseError(11, _), got \{e}")
+  } noraise {
+    _ => return fail("expected core func component export to fail validation")
+  }
+
+  let bytes = build_component([
+    (7, type_payload),
+    (10, import_payload),
+    (8, canon_payload),
   ])
   let component = @component_types.parse_component(bytes) catch {
     e => return fail("parse component failed: \{e}")
@@ -607,11 +629,10 @@ test "component runtime: canon lower to core func" {
     ComponentValidationConfig(false),
   )
   let instance = linker.instantiate("canon_lower", validated)
-  let exported = instance.get_export("core")
-  let core_func = match exported {
-    Some(CoreFunc(f)) => f
-    _ => return fail("missing core func export")
+  if instance.core_funcs.length() != 1 {
+    return fail("missing lowered core func")
   }
+  let core_func = instance.core_funcs[0]
   let store = linker.get_store()
   let results = @executor.call_func_by_index(
     store,
@@ -1551,6 +1572,283 @@ test "component runtime: interpreter executes GC canonical ABI lifts and lowers 
 ///|
 test "component runtime: native JIT executes GC canonical ABI lifts and lowers without linear memory" {
   assert_gc_canon_17_params_and_heap_values(() => {
+    @component_native.open_native_component_session(opt_level=0)
+  })
+}
+
+///|
+fn assert_gc_adversarial_regressions(
+  make_engine : () -> @runtime_impl.CoreExecutionEngine,
+) -> Unit raise {
+  // 1. Packed GC `i8` fields/arrays mask writes to 8 bits on both interpreter
+  //    and native JIT: `256` stored in `(field i8)` / `(array i8)` reads back
+  //    as `0` (`Bool(false)`), while scalar `i32` `256` lifts as `Bool(true)`.
+  let validated_packed_bool = validated_wat(
+    (
+      #|(component
+      #|  (type $flag_rec0 (record (field "flag" bool)))
+      #|  (type $bools (list bool))
+      #|  (core module $m
+      #|    (type $rec (struct (field i8)))
+      #|    (type $arr (array i8))
+      #|    (func (export "mk_rec") (result (ref $rec))
+      #|      (struct.new $rec (i32.const 256)))
+      #|    (func (export "mk_list") (result (ref $arr))
+      #|      (array.new_fixed $arr 2 (i32.const 256) (i32.const 257)))
+      #|    (func (export "mk_scalar") (result i32)
+      #|      (i32.const 256)))
+      #|  (core instance $i (instantiate $m))
+      #|  (export $flag_rec "flag-rec" (type $flag_rec0))
+      #|  (func (export "get-rec") (result $flag_rec)
+      #|    (canon lift (core func $i "mk_rec") gc))
+      #|  (func (export "get-list") (result $bools)
+      #|    (canon lift (core func $i "mk_list") gc))
+      #|  (func (export "get-scalar") (result bool)
+      #|    (canon lift (core func $i "mk_scalar") gc)))
+    ),
+  )
+  let engine1 = make_engine()
+  let linker1 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine1,
+  )
+  let inst1 = linker1.instantiate("packed_bool", validated_packed_bool)
+  debug_inspect(
+    inst1.call_exported_func("get-rec", []),
+    content="[([Bool(false)])]",
+  )
+  debug_inspect(
+    inst1.call_exported_func("get-list", []),
+    content="[List([Bool(false), Bool(true)])]",
+  )
+  debug_inspect(
+    inst1.call_exported_func("get-scalar", []),
+    content="[Bool(true)]",
+  )
+  linker1.close()
+  engine1.close()
+
+  // 2. GC `string-encoding=utf16` (`(array i16)`) lift & lower round-trip
+  //    with non-BMP surrogate pairs, plus lone-surrogate trap verification.
+  let validated_utf16 = validated_wat(
+    (
+      #|(component
+      #|  (component $callee
+      #|    (core module $m
+      #|      (type $s16 (array (mut i16)))
+      #|      (func (export "echo") (param (ref $s16)) (result (ref $s16))
+      #|        (local.get 0))
+      #|      (func (export "bad") (result (ref $s16))
+      #|        (array.new_fixed $s16 1 (i32.const 0xD800))))
+      #|    (core instance $i (instantiate $m))
+      #|    (func (export "echo") (param "s" string) (result string)
+      #|      (canon lift (core func $i "echo") gc string-encoding=utf16))
+      #|    (func (export "bad") (result string)
+      #|      (canon lift (core func $i "bad") gc string-encoding=utf16)))
+      #|  (instance $c (instantiate $callee))
+      #|  (alias export $c "echo" (func $echo))
+      #|  (alias export $c "bad" (func $bad))
+      #|  (core type $s16 (array i16))
+      #|  (core type $ft (func (param (ref $s16)) (result (ref $s16))))
+      #|  (core func $lowered_echo
+      #|    (canon lower (func $echo) gc string-encoding=utf16 (core-type $ft)))
+      #|  (core module $caller
+      #|    (type $s16 (array i16))
+      #|    (import "env" "echo" (func $echo (param (ref $s16)) (result (ref $s16))))
+      #|    (func (export "run") (param (ref $s16)) (result (ref $s16))
+      #|      (call $echo (local.get 0))))
+      #|  (core instance $env (export "echo" (func $lowered_echo)))
+      #|  (core instance $ci (instantiate $caller (with "env" (instance $env))))
+      #|  (func (export "run") (param "s" string) (result string)
+      #|    (canon lift (core func $ci "run") gc string-encoding=utf16))
+      #|  (export "bad" (func $bad)))
+    ),
+  )
+  let engine2 = make_engine()
+  let linker2 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine2,
+  )
+  let inst2 = linker2.instantiate("gc_utf16", validated_utf16)
+  debug_inspect(
+    inst2.call_exported_func("run", [String("Hi 😀!")]),
+    content="[String(\"Hi 😀!\")]",
+  )
+  let trapped_bad_utf16 = try {
+    ignore(inst2.call_exported_func("bad", []))
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(trapped_bad_utf16)
+  linker2.close()
+  engine2.close()
+
+  // 3. GC `borrow<R>` with negative guest `rep` (`-7`) across a GC middle
+  //    component (`externref` handles): verifies positive handle isolation
+  //    (no collision with negative `Store.wrapped_externs` keys), cleanup on
+  //    return, and trapping if `own<R>` is consumed while borrowed.
+  let validated_gc_borrow = validated_wat(
+    (
+      #|(component
+      #|  (component $def
+      #|    (type $r0 (resource (rep i32)))
+      #|    (export $r "r" (type $r0))
+      #|    (core func $new (canon resource.new $r0))
+      #|    (core func $rep (canon resource.rep $r0))
+      #|    (core func $drop (canon resource.drop $r0))
+      #|    (core module $m
+      #|      (import "c" "new" (func $new (param i32) (result i32)))
+      #|      (import "c" "rep" (func $rep (param i32) (result i32)))
+      #|      (import "c" "drop" (func $drop (param i32)))
+      #|      (func (export "make") (result i32)
+      #|        (call $new (i32.const -7)))
+      #|      (func (export "peek") (param i32) (result i32)
+      #|        (local.get 0))
+      #|      (func (export "consume") (param i32) (result i32)
+      #|        (local $v i32)
+      #|        (local.set $v (call $rep (local.get 0)))
+      #|        (call $drop (local.get 0))
+      #|        (local.get $v)))
+      #|    (core instance $ci (export "new" (func $new)) (export "rep" (func $rep)) (export "drop" (func $drop)))
+      #|    (core instance $mi (instantiate $m (with "c" (instance $ci))))
+      #|    (type $own_r (own $r))
+      #|    (type $bor_r (borrow $r))
+      #|    (func (export "make") (result $own_r) (canon lift (core func $mi "make")))
+      #|    (func (export "peek") (param "h" $bor_r) (result s32) (canon lift (core func $mi "peek")))
+      #|    (func (export "consume") (param "h" $own_r) (result s32) (canon lift (core func $mi "consume"))))
+      #|  (instance $d (instantiate $def))
+      #|  (alias export $d "r" (type $r))
+      #|  (alias export $d "make" (func $make))
+      #|  (alias export $d "peek" (func $peek))
+      #|  (alias export $d "consume" (func $consume))
+      #|  (core type $ft_make (func (result externref)))
+      #|  (core type $ft_peek (func (param externref) (result i32)))
+      #|  (core type $ft_consume (func (param externref) (result i32)))
+      #|  (core func $mk_gc (canon lower (func $make) gc (core-type $ft_make)))
+      #|  (core func $pk_gc (canon lower (func $peek) gc (core-type $ft_peek)))
+      #|  (core func $cs_gc (canon lower (func $consume) gc (core-type $ft_consume)))
+      #|  (core module $gc_user
+      #|    (import "env" "make" (func $make (result externref)))
+      #|    (import "env" "peek" (func $peek (param externref) (result i32)))
+      #|    (import "env" "consume" (func $consume (param externref) (result i32)))
+      #|    (global $stash (mut externref) (ref.null noextern))
+      #|    (func (export "roundtrip") (result i32)
+      #|      (local $h externref)
+      #|      (local $p i32)
+      #|      (local.set $h (call $make))
+      #|      (local.set $p (call $peek (local.get $h)))
+      #|      (i32.add (local.get $p) (call $consume (local.get $h))))
+      #|    (func (export "prep_steal") (result externref)
+      #|      (local $h externref)
+      #|      (local.set $h (call $make))
+      #|      (global.set $stash (local.get $h))
+      #|      (local.get $h))
+      #|    (func (export "steal_while_borrowed") (param externref) (result i32)
+      #|      (call $consume (global.get $stash))))
+      #|  (core instance $env
+      #|    (export "make" (func $mk_gc))
+      #|    (export "peek" (func $pk_gc))
+      #|    (export "consume" (func $cs_gc)))
+      #|  (core instance $gu (instantiate $gc_user (with "env" (instance $env))))
+      #|  (type $bor_r (borrow $r))
+      #|  (func $steal_lifted (param "b" $bor_r) (result s32)
+      #|    (canon lift (core func $gu "steal_while_borrowed") gc))
+      #|  (core func $steal_lowered (canon lower (func $steal_lifted) gc (core-type $ft_peek)))
+      #|  (alias core export $gu "prep_steal" (core func $prep_fn))
+      #|  (core module $stealer
+      #|    (import "u" "prep" (func $prep (result externref)))
+      #|    (import "u" "steal" (func $steal (param externref) (result i32)))
+      #|    (func (export "bad") (result i32)
+      #|      (call $steal (call $prep))))
+      #|  (core instance $su (export "prep" (func $prep_fn)) (export "steal" (func $steal_lowered)))
+      #|  (core instance $si (instantiate $stealer (with "u" (instance $su))))
+      #|  (func (export "roundtrip") (result s32)
+      #|    (canon lift (core func $gu "roundtrip") gc))
+      #|  (func (export "bad") (result s32)
+      #|    (canon lift (core func $si "bad") gc)))
+    ),
+  )
+  let engine3 = make_engine()
+  let linker3 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine3,
+  )
+  let inst3 = linker3.instantiate("gc_borrow_neg_rep", validated_gc_borrow)
+  debug_inspect(inst3.call_exported_func("roundtrip", []), content="[S32(-14)]")
+  let trapped_steal = try {
+    ignore(inst3.call_exported_func("bad", []))
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(trapped_steal)
+  linker3.close()
+  engine3.close()
+
+  // 4. Multi-type `(core rec ...)` outer-aliased into a child component for
+  //    `canon lower ... gc (core-type $cf_in)` preserves rec-group structure at
+  //    runtime instantiation.
+  let validated_outer_rec = validated_wat(
+    (
+      #|(component
+      #|  (core rec
+      #|    (type $rec_struct (struct (field i32)))
+      #|    (type $cf (func (param (ref $rec_struct)) (result i32))))
+      #|  (type $r0 (record (field "x" u32)))
+      #|  (export $r "r" (type $r0))
+      #|  (component $callee
+      #|    (import "r" (type $ri (eq $r)))
+      #|    (core module $m
+      #|      (rec
+      #|        (type $rec_struct (struct (field i32)))
+      #|        (type $cf (func (param (ref $rec_struct)) (result i32))))
+      #|      (func (export "get_x") (type $cf) (param (ref $rec_struct)) (result i32)
+      #|        (struct.get $rec_struct 0 (local.get 0))))
+      #|    (core instance $mi (instantiate $m))
+      #|    (func (export "get-x") (param "v" $ri) (result u32)
+      #|      (canon lift (core func $mi "get_x") gc)))
+      #|  (instance $c (instantiate $callee (with "r" (type $r))))
+      #|  (alias export $c "get-x" (func $get_x))
+      #|  (component $caller_comp
+      #|    (alias outer 1 $r (type $r_in))
+      #|    (import "r" (type $r_imp (eq $r_in)))
+      #|    (alias outer 1 $cf (core type $cf_in))
+      #|    (import "get-x" (func $gx (param "v" $r_imp) (result u32)))
+      #|    (core func $lowered (canon lower (func $gx) gc (core-type $cf_in)))
+      #|    (core module $cm
+      #|      (rec
+      #|        (type $rec_struct (struct (field i32)))
+      #|        (type $cf (func (param (ref $rec_struct)) (result i32))))
+      #|      (import "env" "gx" (func $gx (type $cf)))
+      #|      (func (export "run") (param i32) (result i32)
+      #|        (call $gx (struct.new $rec_struct (local.get 0)))))
+      #|    (core instance $env (export "gx" (func $lowered)))
+      #|    (core instance $ci (instantiate $cm (with "env" (instance $env))))
+      #|    (func (export "run") (param "n" u32) (result u32)
+      #|      (canon lift (core func $ci "run") gc)))
+      #|  (instance $cc (instantiate $caller_comp (with "r" (type $r)) (with "get-x" (func $get_x))))
+      #|  (alias export $cc "run" (func $run))
+      #|  (export "run" (func $run)))
+    ),
+  )
+  let engine4 = make_engine()
+  let linker4 = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine4,
+  )
+  let inst4 = linker4.instantiate("gc_outer_rec", validated_outer_rec)
+  debug_inspect(inst4.call_exported_func("run", [U32(99)]), content="[U32(99)]")
+  linker4.close()
+  engine4.close()
+}
+
+///|
+test "component runtime: interpreter passes GC adversarial regressions" {
+  assert_gc_adversarial_regressions(() => {
+    @runtime_impl.interpreter_core_execution_engine()
+  })
+}
+
+///|
+test "component runtime: native JIT passes GC adversarial regressions" {
+  assert_gc_adversarial_regressions(() => {
     @component_native.open_native_component_session(opt_level=0)
   })
 }

@@ -64,24 +64,46 @@ fn instantiate_canon_task_return(
     }
     None => false
   }
-  let core_params : Array[@types.ValueType] = match result {
-    Some(vt) => {
-      let flat = core_types_for_valtype(vt, state.types, mem_is_64)
-      if flat.length() > 16 {
-        if mem_is_64 {
-          [I64]
-        } else {
-          [I32]
-        }
-      } else {
-        flat
+  let mut gc_core_type_info : (Int32, Array[@types.SubType], Array[Int32])? = None
+  let core_type : @types.FuncType = if resources.gc_abi {
+    let mut explicit_core_tyidx : Int32? = None
+    for opt in opts {
+      if opt is CoreType(idx) {
+        explicit_core_tyidx = Some(idx)
+        break
       }
     }
-    None => []
-  }
-  let core_type : @types.FuncType = {
-    params: ReadOnlyArray::from_array(core_params),
-    results: [],
+    guard explicit_core_tyidx is Some(core_tyidx) &&
+      core_tyidx >= 0 &&
+      core_tyidx < state.core_types.length() else {
+      raise InvalidTypeDef(-1)
+    }
+    let (subtypes, rec_groups, resolved_tyidx) = parse_runtime_core_subtypes_for_entry(
+      state.core_types,
+      core_tyidx,
+    )
+    guard subtypes[resolved_tyidx].composite is Func(ft) else {
+      raise InvalidTypeDef(core_tyidx)
+    }
+    gc_core_type_info = Some((resolved_tyidx, subtypes, rec_groups))
+    ft
+  } else {
+    let core_params : Array[@types.ValueType] = match result {
+      Some(vt) => {
+        let flat = core_types_for_valtype(vt, state.types, mem_is_64)
+        if flat.length() > 16 {
+          if mem_is_64 {
+            [I64]
+          } else {
+            [I32]
+          }
+        } else {
+          flat
+        }
+      }
+      None => []
+    }
+    { params: ReadOnlyArray::from_array(core_params), results: [], }
   }
   let async_state = state.async_state
   let owner_component_id = state.resource_table.id
@@ -111,6 +133,7 @@ fn instantiate_canon_task_return(
         resources.mem_addr is None ||
         contract.resources.mem_addr == resources.mem_addr
       ) &&
+      contract.resources.gc_abi == resources.gc_abi &&
       contract.resources.encoding == resources.encoding else {
       trap_canon(
         "invalid `task.return` signature and/or options for current task",
@@ -150,7 +173,37 @@ fn instantiate_canon_task_return(
     []
   }
   // Stash as a core func.
-  state.core_funcs.push(alloc_component_host_core_func(store, core_type, host))
+  match gc_core_type_info {
+    Some((core_tyidx, subtypes, rec_groups)) => {
+      let func_addr = store.alloc_host_func(
+        host,
+        func_type=core_type,
+        type_idx=core_tyidx,
+      ) catch {
+        error => raise ComponentRuntimeError::from_core(error)
+      }
+      let instance = store.host_call_instance(
+        func_addr,
+        types=ReadOnlyArray::from_array(subtypes),
+        type_rec_groups=ReadOnlyArray::from_array(rec_groups),
+        type_idx=core_tyidx,
+      ) catch {
+        error => raise ComponentRuntimeError::from_core(error)
+      }
+      state.core_funcs.push({
+        instance,
+        func_idx: 0,
+        engine: interpreter_core_execution_engine(),
+        debug_name: None,
+        may_suspend: false,
+        native_eligible: true,
+      })
+    }
+    None =>
+      state.core_funcs.push(
+        alloc_component_host_core_func(store, core_type, host),
+      )
+  }
 }
 
 ///|

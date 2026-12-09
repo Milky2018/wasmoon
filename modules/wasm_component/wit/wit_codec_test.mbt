@@ -115,3 +115,58 @@ test "WIT -> Component WASM -> validate -> WIT -> format round-trips resources, 
   let re_wasm = @wit.encode_wit_component_wasm(re_resolved)
   assert_eq(re_wasm, wasm)
 }
+
+///|
+test "WIT %-escaped keywords, bare resource handles, topological type aliases, and unit results" {
+  let src =
+    #|package demo:%use@0.1.0;
+    #|
+    #|interface %interface {
+    #|  resource %resource {
+    #|    %type: func() -> result<_, string>;
+    #|  }
+    #|
+    #|  type top-alias = mid-alias;
+    #|  type mid-alias = list<u32>;
+    #|
+    #|  record %record {
+    #|    %flags: top-alias,
+    #|    owned: %resource,
+    #|  }
+    #|
+    #|  bounce: func(%in: %resource) -> result<%record>;
+    #|  ping: func() -> result;
+    #|}
+    #|
+    #|world %world {
+    #|  export %interface;
+    #|}
+  let resolved = @wit.resolve_package(@wit.parse_package(src), [])
+  let wasm = @wit.encode_wit_component_wasm(resolved)
+  let comp = @component.parse_component(wasm) catch {
+    e => fail("encoded WIT component failed binary parse: \{e}")
+  }
+  @validator.validate_component(comp) catch {
+    e => fail("encoded WIT component failed validation: \{e}")
+  }
+
+  let decoded = @wit.decode_wit_package_from_component(wasm)
+  let formatted = @wit.format_package(decoded)
+  assert_true(formatted.contains("%resource"))
+  assert_true(formatted.contains("%record"))
+  let re_resolved = @wit.resolve_package(@wit.parse_package(formatted), [])
+  let re_wasm = @wit.encode_wit_component_wasm(re_resolved)
+  let re_comp = @component.parse_component(re_wasm)
+  @validator.validate_component(re_comp)
+
+  // Cyclic type aliases must fail cleanly with ResolveError.
+  let cyclic_pkg = @wit.parse_package(
+    "package a:b;\ninterface i { type a = b; type b = a; }",
+  )
+  try @wit.resolve_package(cyclic_pkg, []) catch {
+    ResolveError(msg) => assert_true(msg.contains("recursive type definition"))
+    err => fail("expected ResolveError on cyclic alias, got \{err}")
+  } noraise {
+    _ => fail("expected ResolveError on cyclic alias")
+  }
+}

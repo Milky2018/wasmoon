@@ -72,6 +72,7 @@ fn lex_tokens(src : String) -> Array[Token] raise WitError {
       re"^/\*([^*]|\*+[^*/])*\*+/" => None
       re"^/\*" =>
         raise LexError(line~, col~, message="unterminated block comment")
+      re"^%[A-Za-z_][A-Za-z_0-9\-]*" as raw => Some(Ident(raw[1:].to_owned()))
       re"^[A-Za-z_][A-Za-z_0-9\-]*" as name => Some(keyword_or_ident(name))
       re"^[0-9]+" as digits => {
         let mut value = 0

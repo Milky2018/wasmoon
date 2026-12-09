@@ -3,10 +3,32 @@
 /// lexical type resolution.
 
 ///|
-#derive(Eq)
+fn kebab_labels_eq(a : String, b : String) -> Bool {
+  a == b || ascii_lower_key(a) == ascii_lower_key(b)
+}
+
+///|
+fn kebab_label_arrays_eq(xs : Array[String], ys : Array[String]) -> Bool {
+  if xs.length() != ys.length() {
+    return false
+  }
+  for i in 0..<xs.length() {
+    if !kebab_labels_eq(xs[i], ys[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 priv struct ParamShape {
   name : String
   ty : TypeSig
+}
+
+///|
+impl Eq for ParamShape with fn equal(self, other) {
+  kebab_labels_eq(self.name, other.name) && self.ty == other.ty
 }
 
 ///|
@@ -43,9 +65,9 @@ priv enum TypeSig {
   Stream(TypeSig?)
   Flags(def_id~ : Int32, Array[String])
   Enum(def_id~ : Int32, Array[String])
-  Resource(Int32)
-  Own(Int32)
-  Borrow(Int32)
+  Resource(Int32, def_id~ : Int32)
+  Own(Int32, def_id~ : Int32)
+  Borrow(Int32, def_id~ : Int32)
   Other
 }
 
@@ -63,11 +85,11 @@ impl Eq for TypeSig with fn equal(self, other) {
     (MapType(ka, va), MapType(kb, vb)) => ka == kb && va == vb
     (Future(a), Future(b)) => a == b
     (Stream(a), Stream(b)) => a == b
-    (Flags(a, def_id=_), Flags(b, def_id=_)) => a == b
-    (Enum(a, def_id=_), Enum(b, def_id=_)) => a == b
-    (Resource(a), Resource(b)) => a == b
-    (Own(a), Own(b)) => a == b
-    (Borrow(a), Borrow(b)) => a == b
+    (Flags(a, def_id=_), Flags(b, def_id=_)) => kebab_label_arrays_eq(a, b)
+    (Enum(a, def_id=_), Enum(b, def_id=_)) => kebab_label_arrays_eq(a, b)
+    (Resource(a, def_id=_), Resource(b, def_id=_)) => a == b
+    (Own(a, def_id=_), Own(b, def_id=_)) => a == b
+    (Borrow(a, def_id=_), Borrow(b, def_id=_)) => a == b
     (Other, Other) => true
     _ => false
   }
@@ -80,6 +102,7 @@ fn typesig_with_top_def_id(sig : TypeSig, def_id : Int32) -> TypeSig {
     Variant(cases, def_id=_) => Variant(def_id~, cases)
     Flags(labels, def_id=_) => Flags(def_id~, labels)
     Enum(labels, def_id=_) => Enum(def_id~, labels)
+    Resource(rid, def_id=_) => Resource(rid, def_id~)
     _ => sig
   }
 }
@@ -106,7 +129,7 @@ fn typesig_same_defined_type(a : TypeSig, b : TypeSig) -> Bool {
       ({
         let mut ok = true
         for i in 0..<fa.length() {
-          if fa[i].name != fb[i].name ||
+          if !kebab_labels_eq(fa[i].name, fb[i].name) ||
             !typesig_same_defined_type(fa[i].ty, fb[i].ty) {
             ok = false
             break
@@ -125,7 +148,7 @@ fn typesig_same_defined_type(a : TypeSig, b : TypeSig) -> Bool {
             (Some(ta), Some(tb)) => typesig_same_defined_type(ta, tb)
             _ => false
           }
-          if ca[i].name != cb[i].name || !payload_same {
+          if !kebab_labels_eq(ca[i].name, cb[i].name) || !payload_same {
             ok = false
             break
           }
@@ -155,28 +178,43 @@ fn typesig_same_defined_type(a : TypeSig, b : TypeSig) -> Bool {
         (Some(x), Some(y)) => typesig_same_defined_type(x, y)
         _ => false
       }
-    (Flags(la, def_id=da), Flags(lb, def_id=db)) => da == db && la == lb
-    (Enum(la, def_id=da), Enum(lb, def_id=db)) => da == db && la == lb
-    (Resource(ra), Resource(rb)) => ra == rb
-    (Own(ra), Own(rb)) => ra == rb
-    (Borrow(ra), Borrow(rb)) => ra == rb
+    (Flags(la, def_id=da), Flags(lb, def_id=db)) =>
+      da == db && kebab_label_arrays_eq(la, lb)
+    (Enum(la, def_id=da), Enum(lb, def_id=db)) =>
+      da == db && kebab_label_arrays_eq(la, lb)
+    (Resource(ra, def_id=da), Resource(rb, def_id=db)) =>
+      ra == rb && (da == 0 || db == 0 || da == db)
+    (Own(ra, def_id=da), Own(rb, def_id=db)) =>
+      ra == rb && (da == 0 || db == 0 || da == db)
+    (Borrow(ra, def_id=da), Borrow(rb, def_id=db)) =>
+      ra == rb && (da == 0 || db == 0 || da == db)
     (Other, Other) => true
     _ => false
   }
 }
 
 ///|
-#derive(Debug, Eq)
+#derive(Debug)
 priv struct TypeFieldSig {
   name : String
   ty : TypeSig
 }
 
 ///|
-#derive(Debug, Eq)
+impl Eq for TypeFieldSig with fn equal(self, other) {
+  kebab_labels_eq(self.name, other.name) && self.ty == other.ty
+}
+
+///|
+#derive(Debug)
 priv struct TypeCaseSig {
   name : String
   ty : TypeSig?
+}
+
+///|
+impl Eq for TypeCaseSig with fn equal(self, other) {
+  kebab_labels_eq(self.name, other.name) && self.ty == other.ty
 }
 
 ///|
@@ -189,7 +227,10 @@ fn typeidx_of_typesig(
     return None
   }
   for i in 0..<type_table.length() {
-    if type_sig_of_typeidx(i, type_table, resource_ids) == sig {
+    if typesig_same_defined_type(
+        type_sig_of_typeidx(i, type_table, resource_ids),
+        sig,
+      ) {
       return Some(i)
     }
   }
@@ -210,7 +251,10 @@ fn typeidx_of_typesig_prefer_named(
     for (idx, _) in named_types.iter() {
       if idx >= 0 &&
         idx < type_table.length() &&
-        type_sig_of_typeidx(idx, type_table, resource_ids) == sig {
+        typesig_same_defined_type(
+          type_sig_of_typeidx(idx, type_table, resource_ids),
+          sig,
+        ) {
         return Some(idx)
       }
     }
@@ -307,16 +351,16 @@ fn typedef_of_typesig(
     Stream(payload) => resolve_opt_vt(payload).map(v => Stream(v))
     Flags(labels, def_id=_) => Some(Flags(labels))
     Enum(labels, def_id=_) => Some(Enum(labels))
-    Own(rid) =>
+    Own(rid, def_id~) =>
       typeidx_of_typesig_prefer_named(
-        Resource(rid),
+        Resource(rid, def_id~),
         type_table,
         resource_ids,
         preferred_named_types,
       ).map(idx => Own(idx))
-    Borrow(rid) =>
+    Borrow(rid, def_id~) =>
       typeidx_of_typesig_prefer_named(
-        Resource(rid),
+        Resource(rid, def_id~),
         type_table,
         resource_ids,
         preferred_named_types,
@@ -334,9 +378,10 @@ fn typesig_named_in_interface(sig : TypeSig, hay : Array[TypeSig]) -> Bool {
 fn typesig_valid_in_interface(sig : TypeSig, named : Array[TypeSig]) -> Bool {
   match sig {
     Prim(_) | Other => true
-    Resource(_) | Flags(_, def_id=_) | Enum(_, def_id=_) =>
+    Resource(_, def_id=_) | Flags(_, def_id=_) | Enum(_, def_id=_) =>
       typesig_named_in_interface(sig, named)
-    Own(rid) | Borrow(rid) => typesig_named_in_interface(Resource(rid), named)
+    Own(rid, def_id~) | Borrow(rid, def_id~) =>
+      typesig_named_in_interface(Resource(rid, def_id~), named)
     Record(fields, def_id=_) =>
       typesig_named_in_interface(sig, named) &&
       fields.all(f => typesig_valid_in_interface(f.ty, named))
@@ -415,12 +460,12 @@ fn resolve_typedef_with(
     Enum(labels) => Enum(def_id~, labels)
     Own(idx) =>
       match resolve(TypeIdx(idx)) {
-        Resource(rid) => Own(rid)
+        Resource(rid, def_id~) => Own(rid, def_id~)
         _ => Other
       }
     Borrow(idx) =>
       match resolve(TypeIdx(idx)) {
-        Resource(rid) => Borrow(rid)
+        Resource(rid, def_id~) => Borrow(rid, def_id~)
         _ => Other
       }
     _ => Other
@@ -468,7 +513,7 @@ fn TypeSigResolver::resolve(
       self.visiting.set(idx, 1)
       let signature = if definition is ResourceType(_, _, _, _) {
         let rid = self.global_resource_ids.get(idx).bind(v => v)
-        TypeSig::Resource(rid.unwrap_or(-1))
+        TypeSig::Resource(rid.unwrap_or(-1), def_id=-(idx + 1))
       } else {
         resolve_typedef_with(definition, -(idx + 1), v => self.resolve(v))
       }
@@ -567,14 +612,6 @@ fn SlotArena::core_outers_for_frames(
 }
 
 ///|
-fn SlotArena::scope_slots(
-  self : SlotArena,
-  scope_id : Int32,
-) -> Array[ResolvedTypeSlot]? {
-  self.scopes.get(scope_id)
-}
-
-///|
 fn SlotArena::get_slot(
   self : SlotArena,
   scope_id : Int32,
@@ -604,7 +641,8 @@ fn slot_with_def_id(
   def_id : Int32,
 ) -> ResolvedTypeSlot {
   match slot.td {
-    Some(Record(_) | Variant(_) | Flags(_) | Enum(_)) | None =>
+    Some(Record(_) | Variant(_) | Flags(_) | Enum(_) | ResourceType(_, _, _, _))
+    | None =>
       {
         ..slot,
         def_id,
@@ -647,7 +685,8 @@ fn SlotSigResolver::resolve_slot(
   }
   self.visiting.set(visit_key, true)
   let raw_sig : TypeSig = match slot.td {
-    Some(ResourceType(_, _, _, _)) => Resource(slot.resource_id.unwrap_or(-1))
+    Some(ResourceType(_, _, _, _)) =>
+      Resource(slot.resource_id.unwrap_or(-1), def_id=slot.def_id)
     Some(td) =>
       resolve_typedef_with(td, slot.def_id, v => {
         self.resolve_valtype(v, slot.defining_scope_id)
@@ -721,6 +760,62 @@ fn resolve_outer_slot_alias(
     .bind(frame_id => arena.get_slot(frame_id, idx))
   } else {
     None
+  }
+}
+
+///|
+fn typesig_contains_borrow(sig : TypeSig) -> Bool {
+  match sig {
+    Borrow(_, def_id=_) => true
+    Tuple(xs) => xs.any(typesig_contains_borrow)
+    Record(fields, def_id=_) => fields.any(f => typesig_contains_borrow(f.ty))
+    Variant(cases, def_id=_) =>
+      cases.any(c => c.ty is Some(t) && typesig_contains_borrow(t))
+    Option(v) | List(v) | FixedList(v, _) => typesig_contains_borrow(v)
+    MapType(k, v) => typesig_contains_borrow(k) || typesig_contains_borrow(v)
+    Result(ok, err) =>
+      (ok is Some(v) && typesig_contains_borrow(v)) ||
+      (err is Some(e) && typesig_contains_borrow(e))
+    Future(Some(v)) | Stream(Some(v)) => typesig_contains_borrow(v)
+    _ => false
+  }
+}
+
+///|
+fn typesig_collect_resource_ids(sig : TypeSig, out : Map[Int32, Bool]) -> Unit {
+  match sig {
+    Resource(rid, def_id=_) | Own(rid, def_id=_) | Borrow(rid, def_id=_) =>
+      out.set(rid, true)
+    Tuple(xs) =>
+      for x in xs {
+        typesig_collect_resource_ids(x, out)
+      }
+    Record(fields, def_id=_) =>
+      for f in fields {
+        typesig_collect_resource_ids(f.ty, out)
+      }
+    Variant(cases, def_id=_) =>
+      for c in cases {
+        if c.ty is Some(t) {
+          typesig_collect_resource_ids(t, out)
+        }
+      }
+    Option(v) | List(v) | FixedList(v, _) =>
+      typesig_collect_resource_ids(v, out)
+    MapType(k, v) => {
+      typesig_collect_resource_ids(k, out)
+      typesig_collect_resource_ids(v, out)
+    }
+    Result(ok, err) => {
+      if ok is Some(v) {
+        typesig_collect_resource_ids(v, out)
+      }
+      if err is Some(e) {
+        typesig_collect_resource_ids(e, out)
+      }
+    }
+    Future(Some(v)) | Stream(Some(v)) => typesig_collect_resource_ids(v, out)
+    _ => ()
   }
 }
 

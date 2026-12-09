@@ -187,9 +187,12 @@ fn externdesc_type_size(
   local_sizes : Array[Int32],
 ) -> Int32 {
   match desc {
-    ComponentType(tyidx) | InstanceType(tyidx) =>
-      local_type_size_of(tyidx, local_sizes)
-    FuncType(_) | CoreModuleType(_) | Type(_) | Value(_) => 1
+    ComponentType(tyidx)
+    | InstanceType(tyidx)
+    | FuncType(tyidx)
+    | Type(Eq(tyidx)) => local_type_size_of(tyidx, local_sizes)
+    Value(Type(TypeIdx(tyidx))) => local_type_size_of(tyidx, local_sizes)
+    CoreModuleType(_) | Type(SubResource) | Value(_) => 1
   }
 }
 
@@ -198,12 +201,14 @@ fn record_outer_type_alias_size(
   kind : Int32,
   count : Int32,
   idx : Int32,
-  outer_sizes : Array[Int32],
+  size_outers : Array[Array[Int32]],
   local_sizes : Array[Int32],
 ) -> Unit {
   if kind == 0x03 {
-    let s = if count == 1 && idx >= 0 && idx < outer_sizes.length() {
-      outer_sizes[idx]
+    let s = if count == 0 {
+      local_type_size_of(idx, local_sizes)
+    } else if count >= 1 && count <= size_outers.length() {
+      local_type_size_of(idx, size_outers[count - 1])
     } else {
       1
     }
@@ -214,20 +219,25 @@ fn record_outer_type_alias_size(
 ///|
 fn effective_component_decls_size(
   decls : Array[@component.ComponentDecl],
-  outer_sizes : Array[Int32],
+  size_outers : Array[Array[Int32]],
 ) -> Int32 {
   let local_sizes : Array[Int32] = []
+  let child_outers : Array[Array[Int32]] = [local_sizes, ..size_outers]
   let mut total = 1
   for d in decls {
     match d {
-      Type(t) => local_sizes.push(effective_typedef_size(t, outer_sizes))
+      Type(t) =>
+        local_sizes.push(
+          effective_typedef_size_with_outers(t, local_sizes, child_outers),
+        )
       AliasOuter(kind, count, idx) =>
-        record_outer_type_alias_size(kind, count, idx, outer_sizes, local_sizes)
+        record_outer_type_alias_size(kind, count, idx, size_outers, local_sizes)
       AliasInstanceExport(0x03, _, _) => local_sizes.push(1)
       Import(_, _, desc) | Export(_, _, desc) => {
-        total = add_type_size(total, externdesc_type_size(desc, local_sizes))
+        let s = externdesc_type_size(desc, local_sizes)
+        total = add_type_size(total, s)
         if desc is Type(_) {
-          local_sizes.push(1)
+          local_sizes.push(s)
         }
       }
       _ => ()
@@ -242,20 +252,25 @@ fn effective_component_decls_size(
 ///|
 fn effective_instance_decls_size(
   decls : Array[@component.InstanceDecl],
-  outer_sizes : Array[Int32],
+  size_outers : Array[Array[Int32]],
 ) -> Int32 {
   let local_sizes : Array[Int32] = []
+  let child_outers : Array[Array[Int32]] = [local_sizes, ..size_outers]
   let mut total = 1
   for d in decls {
     match d {
-      Type(t) => local_sizes.push(effective_typedef_size(t, outer_sizes))
+      Type(t) =>
+        local_sizes.push(
+          effective_typedef_size_with_outers(t, local_sizes, child_outers),
+        )
       AliasOuter(kind, count, idx) =>
-        record_outer_type_alias_size(kind, count, idx, outer_sizes, local_sizes)
+        record_outer_type_alias_size(kind, count, idx, size_outers, local_sizes)
       AliasInstanceExport(0x03, _, _) => local_sizes.push(1)
       Export(_, _, desc) => {
-        total = add_type_size(total, externdesc_type_size(desc, local_sizes))
+        let s = externdesc_type_size(desc, local_sizes)
+        total = add_type_size(total, s)
         if desc is Type(_) {
-          local_sizes.push(1)
+          local_sizes.push(s)
         }
       }
       _ => ()
@@ -270,18 +285,32 @@ fn effective_instance_decls_size(
 ///|
 fn effective_typedef_size(
   td : @component.TypeDef,
-  outer_sizes : Array[Int32],
+  local_sizes : Array[Int32],
+  outer_sizes~ : Array[Array[Int32]] = [],
+) -> Int32 {
+  effective_typedef_size_with_outers(
+    td,
+    local_sizes,
+    [local_sizes, ..outer_sizes],
+  )
+}
+
+///|
+fn effective_typedef_size_with_outers(
+  td : @component.TypeDef,
+  local_sizes : Array[Int32],
+  size_outers : Array[Array[Int32]],
 ) -> Int32 {
   fn valtype_size(ty : @component.ValType) -> Int32 {
     match ty {
       Prim(_) => 1
-      TypeIdx(idx) => local_type_size_of(idx, outer_sizes)
+      TypeIdx(idx) => local_type_size_of(idx, local_sizes)
     }
   }
 
   match td {
-    ComponentType(decls) => effective_component_decls_size(decls, outer_sizes)
-    InstanceType(decls) => effective_instance_decls_size(decls, outer_sizes)
+    ComponentType(decls) => effective_component_decls_size(decls, size_outers)
+    InstanceType(decls) => effective_instance_decls_size(decls, size_outers)
     DefValType(_) => 1
     FuncType(ft) => {
       let mut total = 1
@@ -328,7 +357,10 @@ fn effective_typedef_size(
       }
       total
     }
-    Option(v) | List(v) => add_type_size(1, valtype_size(v))
+    Option(v) | List(v) | FixedList(v, _) => add_type_size(1, valtype_size(v))
+    MapType(k, v) =>
+      add_type_size(add_type_size(1, valtype_size(k)), valtype_size(v))
+    Future(Some(v)) | Stream(Some(v)) => add_type_size(1, valtype_size(v))
     Result(ok, err) => {
       let mut total = 1
       if ok is Some(v) {
@@ -368,7 +400,13 @@ fn effective_typedef_depth(
 ) -> Int32 {
   match td {
     DefValType(_) | FuncType(_) => 1
-    List(v) | Option(v) => 1 + valtype_nesting_depth(v, type_depths)
+    List(v) | FixedList(v, _) | Option(v) | Future(Some(v)) | Stream(Some(v)) =>
+      1 + valtype_nesting_depth(v, type_depths)
+    MapType(k, v) => {
+      let kd = valtype_nesting_depth(k, type_depths)
+      let vd = valtype_nesting_depth(v, type_depths)
+      1 + (if vd > kd { vd } else { kd })
+    }
     Result(ok, err) => {
       let ok_d = match ok {
         Some(v) => valtype_nesting_depth(v, type_depths)

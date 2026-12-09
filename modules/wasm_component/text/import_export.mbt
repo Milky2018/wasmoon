@@ -334,7 +334,17 @@ fn parse_func_field(
     for i in start..<sig_items.length() {
       desc.push(sig_items[i])
     }
+    let func_idx = state.func_space.next
     parse_import([Atom("import"), import_name, List(desc)], state)
+    for export_name in exports {
+      push_export_decl(state, {
+        name: Plain(@utf8.encode(export_name)),
+        attributes: [],
+        sortidx: { sort: Func, idx: func_idx, },
+        desc: None,
+      })
+      state.func_space.reserve() |> ignore
+    }
     return
   }
 

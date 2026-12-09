@@ -368,9 +368,7 @@ fn validate_core_import_args(
           supplied_core_func_for_import(imp.mod_name, imp.name, args, state) {
           Some(f) => {
             let actual = core_func_ref_type(f)
-            let compatible = if actual == expected {
-              true
-            } else if f.func_idx >= 0 &&
+            let compatible = if f.func_idx >= 0 &&
               f.func_idx < f.instance.func_type_indices.length() {
               @types.SubtypingContext::cross_module(
                 [..f.instance.types],
@@ -379,7 +377,7 @@ fn validate_core_import_args(
                 rec_groups2=module_.type_rec_groups,
               ).is_subtype(f.instance.func_type_indices[f.func_idx], tyidx)
             } else {
-              false
+              actual == expected
             }
             if !compatible {
               raise ImportTypeMismatch(

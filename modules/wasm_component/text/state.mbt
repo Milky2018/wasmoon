@@ -527,18 +527,7 @@ fn resolve_outer_alias_target(
           match matched_depth {
             Some(depth) => depth
             None =>
-              if target_expr is Atom(target_name) && target_name.has_prefix("$") {
-                let mut found : Int32? = None
-                for d, scope in outer_scopes {
-                  if lookup_named_index(scope, target_name) is Some(_) {
-                    found = Some(d + 1)
-                    break
-                  }
-                }
-                found.unwrap_or(0)
-              } else {
-                0
-              }
+              raise ParseError("unknown outer scope identifier '\{count_atom}'")
           }
         }
       } else {
@@ -548,23 +537,23 @@ fn resolve_outer_alias_target(
   }
   let target_idx = if target_expr is Atom(target_name) &&
     target_name.has_prefix("$") {
-    if count == 0 &&
-      lookup_named_index(current_bindings, target_name) is Some(i) {
-      i
-    } else if count > 0 &&
-      count <= outer_scopes.length() &&
-      lookup_named_index(outer_scopes[count - 1], target_name) is Some(i) {
-      i
-    } else if lookup_named_index(current_bindings, target_name) is Some(i) {
-      i
-    } else if !outer_scopes.is_empty() &&
-      lookup_named_index(outer_scopes[0], target_name) is Some(i) {
-      i
+    if count == 0 {
+      match lookup_named_index(current_bindings, target_name) {
+        Some(i) => i
+        None =>
+          raise Unsupported("unknown \{context} reference '\{target_name}'")
+      }
+    } else if count > 0 && count <= outer_scopes.length() {
+      match lookup_named_index(outer_scopes[count - 1], target_name) {
+        Some(i) => i
+        None =>
+          raise Unsupported("unknown \{context} reference '\{target_name}'")
+      }
     } else {
       raise Unsupported("unknown \{context} reference '\{target_name}'")
     }
   } else {
-    resolve_reference(target_expr, current_bindings, context)
+    parse_u32_literal(target_expr, "\{context} index")
   }
   (count, target_idx)
 }

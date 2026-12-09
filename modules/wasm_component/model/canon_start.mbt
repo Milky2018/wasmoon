@@ -83,6 +83,7 @@ fn parse_context_core_valtype(
   let b = reader.read_u8()
   match b {
     CORE_VALTYPE_I32 => I32
+    CORE_VALTYPE_I64 => I64
     _ => raise InvalidCanonSection
   }
 }

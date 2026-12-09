@@ -2334,3 +2334,271 @@ test "validator checks imported-instance resource correspondences, nested compon
     content="CanonCoreFuncTypeMismatch(\"canon lower core signature mismatch\")",
   )
 }
+
+///|
+test "differential & adversarial regressions: InstanceType as-type vs as-instance, closed ComponentType, resource def_id, core rec, GC UTF-16, and context i64" {
+  // 1. InstanceType exporting a local record `(eq $r0)` is valid as an
+  //    `instance` import/export, invalid when imported/exported directly as a
+  //    `type` before `$r0` is named, and becomes valid as a `type` export once
+  //    an instance of `$it` has been imported.
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $it (instance
+        #|    (type $r0 (record (field "a" u32)))
+        #|    (export "r" (type $re (eq $r0)))
+        #|    (export "f" (func (param "x" $re)))))
+        #|  (export "it" (type $it)))
+      ),
+    )
+    is SectionParseError(11, _),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type $it (instance
+      #|    (type $r0 (record (field "a" u32)))
+      #|    (export "r" (type $re (eq $r0)))
+      #|    (export "f" (func (param "x" $re)))))
+      #|  (import "i" (instance (type $it)))
+      #|  (export "it" (type $it)))
+    ),
+  )
+
+  // Generative `(sub resource)` inside an InstanceType is NEVER valid when the
+  // InstanceType itself is exported as a `type`, even after importing an
+  // instance of that InstanceType.
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (type $it (instance
+        #|    (export "res" (type $r (sub resource)))
+        #|    (type $own_r (own $r))
+        #|    (export "f" (func (param "x" $own_r)))))
+        #|  (import "i" (instance (type $it)))
+        #|  (export "it" (type $it)))
+      ),
+    )
+    is SectionParseError(11, _),
+  )
+
+  // 2. Closed ComponentType rejects outer-aliased compound nominal types unless
+  //    rebuilt from types imported/exported by the ComponentType itself.
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (import "r" (type $r (sub resource)))
+        #|  (type $own_r (own $r))
+        #|  (type $ct (component
+        #|    (alias outer 1 $own_r (type $outer_own))
+        #|    (export "f" (func (result $outer_own))))))
+      ),
+    )
+    is SectionParseError(7, _),
+  )
+
+  // 3. Nominal resource `def_id`: exporting `(export $r_exp "r" (type $r0))`
+  //    names `$r_exp`, NOT the unexported local `$r0`. Instantiating `$maker`
+  //    with `$r0` produces a function whose signature references an unexported
+  //    defined resource type, whereas instantiating with `$r_exp` is valid.
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $maker
+        #|    (import "r" (type $ri (sub resource)))
+        #|    (type $own_ri (own $ri))
+        #|    (import "mk" (func $mk (result $own_ri)))
+        #|    (export "out" (func $mk)))
+        #|  (core module $m (func (export "mk") (result i32) (i32.const 1)))
+        #|  (core instance $mi (instantiate $m))
+        #|  (type $r0 (resource (rep i32)))
+        #|  (export $r_exp "r" (type $r0))
+        #|  (type $own_r0 (own $r0))
+        #|  (func $mk0 (result $own_r0) (canon lift (core func $mi "mk")))
+        #|  (instance $inst (instantiate $maker
+        #|    (with "r" (type $r0))
+        #|    (with "mk" (func $mk0))))
+        #|  (alias export $inst "out" (func $out))
+        #|  (export "out" (func $out)))
+      ),
+    )
+    is SectionParseError(11, _),
+  )
+
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (component $maker
+      #|    (import "r" (type $ri (sub resource)))
+      #|    (type $own_ri (own $ri))
+      #|    (import "mk" (func $mk (result $own_ri)))
+      #|    (export "out" (func $mk)))
+      #|  (core module $m (func (export "mk") (result i32) (i32.const 1)))
+      #|  (core instance $mi (instantiate $m))
+      #|  (type $r0 (resource (rep i32)))
+      #|  (export $r_exp "r" (type $r0))
+      #|  (type $own_rexp (own $r_exp))
+      #|  (func $mk_exp (result $own_rexp) (canon lift (core func $mi "mk")))
+      #|  (instance $inst (instantiate $maker
+      #|    (with "r" (type $r_exp))
+      #|    (with "mk" (func $mk_exp))))
+      #|  (alias export $inst "out" (func $out))
+      #|  (export "out" (func $out)))
+    ),
+  )
+
+  // 4. Multi-type `(core rec ...)` outer alias preserves exact rec-group
+  //    identity across module boundaries (matching rec group passes; swapped
+  //    member order fails).
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core module $def
+      #|    (rec
+      #|      (type $a (struct (field i32)))
+      #|      (type $b (struct (field i64))))
+      #|    (func (export "make") (result (ref $a))
+      #|      (struct.new $a (i32.const 7))))
+      #|  (core instance $di (instantiate $def))
+      #|  (core module $use_ok
+      #|    (rec
+      #|      (type $a (struct (field i32)))
+      #|      (type $b (struct (field i64))))
+      #|    (import "env" "make" (func (result (ref $a)))))
+      #|  (core instance (instantiate $use_ok (with "env" (instance $di)))))
+    ),
+  )
+
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $def
+        #|    (rec
+        #|      (type $a (struct (field i32)))
+        #|      (type $b (struct (field i64))))
+        #|    (func (export "make") (result (ref $a))
+        #|      (struct.new $a (i32.const 7))))
+        #|  (core instance $di (instantiate $def))
+        #|  (core module $use_bad
+        #|    (rec
+        #|      (type $b (struct (field i64)))
+        #|      (type $a (struct (field i32))))
+        #|    (import "env" "make" (func (result (ref $a)))))
+        #|  (core instance (instantiate $use_bad (with "env" (instance $di)))))
+      ),
+    )
+    is CoreModuleError(_),
+  )
+
+  // 5. GC `string-encoding=utf16` requires `(array (mut? i16))`, rejecting `(array i8)`.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core module $m
+      #|    (type $s16 (array i16))
+      #|    (func (export "len") (param (ref $s16)) (result i32)
+      #|      (array.len (local.get 0))))
+      #|  (core instance $i (instantiate $m))
+      #|  (func (export "len") (param "s" string) (result u32)
+      #|    (canon lift (core func $i "len") gc string-encoding=utf16)))
+    ),
+  )
+
+  debug_inspect(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m
+        #|    (type $s8 (array i8))
+        #|    (func (export "len") (param (ref $s8)) (result i32)
+        #|      (array.len (local.get 0))))
+        #|  (core instance $i (instantiate $m))
+        #|  (func (export "len") (param "s" string) (result u32)
+        #|    (canon lift (core func $i "len") gc string-encoding=utf16)))
+      ),
+    ),
+    content="CanonCoreFuncTypeMismatch(\"canon lift core signature mismatch\")",
+  )
+
+  // 6. Component-wide `context.get` / `context.set` allows `i64` when uniform
+  //    and rejects mixing `i32` and `i64` in the same component.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (core func (canon context.get i64 0))
+      #|  (core func (canon context.set i64 0)))
+    ),
+  )
+
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core func (canon context.get i32 0))
+        #|  (core func (canon context.set i64 0)))
+      ),
+    )
+    is SectionParseError(8, _),
+  )
+
+  // 7. Shared linear memory is rejected for canonical ABI `memory` options.
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (core module $m
+        #|    (memory (export "mem") 1 1 shared)
+        #|    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))
+        #|    (func (export "f") (param i32 i32) (nop)))
+        #|  (core instance $i (instantiate $m))
+        #|  (func (export "f") (param "s" string)
+        #|    (canon lift (core func $i "f") (memory $i "mem") (realloc (core func $i "realloc")))))
+      ),
+    )
+    is SectionParseError(8, _),
+  )
+
+  // 8. Local resource threaded through a child component's `with` argument
+  //    retains `is_local_resource` for `canon resource.rep`, whereas a fresh
+  //    resource defined inside the child component does not.
+  expect_wat_valid(
+    (
+      #|(component
+      #|  (type $R (resource (rep i32)))
+      #|  (component $C
+      #|    (import "x" (type $x (sub resource)))
+      #|    (export "y" (type $x)))
+      #|  (instance $c (instantiate $C (with "x" (type $R))))
+      #|  (alias export $c "y" (type $R2))
+      #|  (core func (canon resource.rep $R2)))
+    ),
+  )
+
+  assert_true(
+    expect_wat_invalid(
+      (
+        #|(component
+        #|  (component $C
+        #|    (type $R (resource (rep i32)))
+        #|    (export "r" (type $R)))
+        #|  (instance $c (instantiate $C))
+        #|  (alias export $c "r" (type $R))
+        #|  (core func (canon resource.rep $R)))
+      ),
+    )
+    is SectionParseError(8, _),
+  )
+
+  // 9. Gated nested package namespaces (`foo:bar:baz/qux`) are rejected under
+  //    standard Component Model extern-name validation.
+  assert_true(
+    expect_wat_invalid("(component (import \"foo:bar:baz/qux\" (func)))")
+    is InvalidKebabName(_),
+  )
+}

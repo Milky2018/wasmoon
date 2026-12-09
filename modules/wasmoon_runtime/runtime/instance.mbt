@@ -439,7 +439,17 @@ pub fn Store::host_call_instance(
     }
     Some(custom_types) => {
       let tidx = type_idx.unwrap_or(0)
+      if tidx < 0 || tidx >= custom_types.length() {
+        raise TypeMismatch
+      }
+      guard custom_types[tidx].composite is Func(expected_sig) &&
+        expected_sig == signature else {
+        raise TypeMismatch
+      }
       let rec_groups = type_rec_groups.unwrap_or([])
+      if !rec_groups.is_empty() && rec_groups.length() != custom_types.length() {
+        raise TypeMismatch
+      }
       let canonical = ReadOnlyArray::from_array(
         @types.compute_canonical_type_indices(
           [..custom_types],
@@ -456,10 +466,22 @@ pub fn Store::host_call_instance(
       }
       let inst_idx = self.register_instance(instance)
       if address >= 0 && address < self.func_owners.length() {
+        let prev_owner = self.func_owners[address]
         self.func_owners[address] = Module(inst_idx)
+        self.on_instantiation_rollback(fn() {
+          if address < self.func_owners.length() {
+            self.func_owners[address] = prev_owner
+          }
+        })
       }
       if address >= 0 && address < self.func_type_indices.length() {
+        let prev_tidx = self.func_type_indices[address]
         self.func_type_indices[address] = tidx
+        self.on_instantiation_rollback(fn() {
+          if address < self.func_type_indices.length() {
+            self.func_type_indices[address] = prev_tidx
+          }
+        })
       }
       instance
     }

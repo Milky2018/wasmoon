@@ -406,6 +406,41 @@ fn extract_component_string_text(
 }
 
 ///|
+fn gc_array_elem_storage(
+  arr_idx : Int32,
+  core_instance : @runtime.ModuleInstance?,
+) -> @types.StorageType? {
+  core_instance.bind(inst => {
+    if arr_idx >= 0 && arr_idx < inst.types.length() {
+      match inst.types[arr_idx].composite {
+        Array(a) => Some(a.element.storage_type)
+        _ => None
+      }
+    } else {
+      None
+    }
+  })
+}
+
+///|
+fn pin_gc_temp_value(
+  store : @runtime.Store,
+  v : @types.Value,
+  gc_leases : Array[@runtime.GcRootLease],
+) -> @types.Value raise ComponentRuntimeError {
+  match v {
+    ArrayRef(_) | StructRef(_) => {
+      let lease = store.pin_gc_roots([v]) catch {
+        e => raise ComponentRuntimeError::from_core(e)
+      }
+      gc_leases.push(lease)
+      v
+    }
+    _ => v
+  }
+}
+
+///|
 fn lower_component_value_to_gc(
   val : ComponentValue,
   ty : ValType,
@@ -414,6 +449,8 @@ fn lower_component_value_to_gc(
   tables : (ResourceTable, ResourceTable),
   expected_storage : @types.StorageType?,
   core_instance : @runtime.ModuleInstance?,
+  encoding : StringEncoding,
+  gc_leases : Array[@runtime.GcRootLease],
 ) -> @types.Value raise ComponentRuntimeError {
   let (caller_table, callee_table) = tables
   match resolve_valtype(ty, types) {
@@ -445,8 +482,20 @@ fn lower_component_value_to_gc(
             raise HostCallError("missing concrete GC array type for string")
           }
           let s = extract_component_string_text(val)
-          let utf8 = @utf8.encode(s)
-          let elems : Array[@types.Value] = [ for b in utf8 => I32(b.to_int()) ]
+          let elem_storage = gc_array_elem_storage(arr_idx, core_instance)
+          let use_utf16 = encoding == Utf16 || elem_storage == Some(Packed(I16))
+          let elems : Array[@types.Value] = if use_utf16 {
+            [
+              for i in 0..<s.length() => {
+                I32(s.code_unit_at(i).to_int() & 0xffff)
+              }
+            ]
+          } else {
+            let utf8 = @utf8.encode(s)
+            [
+              for b in utf8 => I32(b.to_int())
+            ]
+          }
           let ref_idx = store.alloc_array(
             arr_idx,
             elems,
@@ -454,7 +503,7 @@ fn lower_component_value_to_gc(
           ) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          ArrayRef(ref_idx)
+          pin_gc_temp_value(store, ArrayRef(ref_idx), gc_leases)
         }
         _ => raise HostCallError("argument type mismatch")
       }
@@ -492,7 +541,6 @@ fn lower_component_value_to_gc(
           }
           let handle = match val {
             U32(h) | S32(h) => h
-            ResourceValue(rep) => return ExternRef(rep)
             _ => raise HostCallError("argument type mismatch")
           }
           match caller_table.get(handle) {
@@ -501,8 +549,6 @@ fn lower_component_value_to_gc(
                 raise CanonCallError(
                   "handle index \{resource_handle_index_text(handle)} used with the wrong type",
                 )
-              } else if entry.impl_component_id == callee_table.id {
-                ExternRef(entry.rep)
               } else {
                 ExternRef(handle)
               }
@@ -521,21 +567,24 @@ fn lower_component_value_to_gc(
             U32(h) | S32(h) => h
             _ => raise HostCallError("argument type mismatch")
           }
+          let entry = match caller_table.get(handle) {
+            Some(e) => e
+            None =>
+              raise CanonCallError(
+                "lower own: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
+              )
+          }
+          if entry.type_id != expected_type_id {
+            raise CanonCallError(
+              "handle index \{resource_handle_index_text(handle)} used with the wrong type",
+            )
+          }
+          if !entry.own || entry.num_lends.val > 0 {
+            raise CanonCallError("cannot remove owned resource while borrowed")
+          }
           if caller_table.id == callee_table.id {
             ExternRef(handle)
           } else {
-            let entry = match caller_table.get(handle) {
-              Some(e) => e
-              None =>
-                raise CanonCallError(
-                  "lower own: unknown handle index \{resource_handle_index_text(handle)} in resource table \{caller_table.id}",
-                )
-            }
-            if entry.type_id != expected_type_id {
-              raise CanonCallError(
-                "handle index \{resource_handle_index_text(handle)} used with the wrong type",
-              )
-            }
             caller_table.free(handle) |> ignore
             ExternRef(callee_table.alloc(entry))
           }
@@ -569,6 +618,7 @@ fn lower_component_value_to_gc(
             for item in items => {
               lower_component_value_to_gc(
                 item, elem_ty, types, store, tables, elem_storage, core_instance,
+                encoding, gc_leases,
               )
             }
           ]
@@ -579,7 +629,7 @@ fn lower_component_value_to_gc(
           ) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          ArrayRef(ref_idx)
+          pin_gc_temp_value(store, ArrayRef(ref_idx), gc_leases)
         }
         Some(Some(FixedList(elem_ty, expected_len))) => {
           guard val is List(items) && items.length() == expected_len else {
@@ -603,6 +653,7 @@ fn lower_component_value_to_gc(
             for item in items => {
               lower_component_value_to_gc(
                 item, elem_ty, types, store, tables, elem_storage, core_instance,
+                encoding, gc_leases,
               )
             }
           ]
@@ -613,7 +664,7 @@ fn lower_component_value_to_gc(
           ) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          ArrayRef(ref_idx)
+          pin_gc_temp_value(store, ArrayRef(ref_idx), gc_leases)
         }
         Some(Some(Record(fields))) => {
           guard val is Tuple(items) && items.length() == fields.length() else {
@@ -651,6 +702,8 @@ fn lower_component_value_to_gc(
                 tables,
                 f_storage,
                 core_instance,
+                encoding,
+                gc_leases,
               ),
             )
           }
@@ -661,7 +714,7 @@ fn lower_component_value_to_gc(
           ) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          StructRef(ref_idx)
+          pin_gc_temp_value(store, StructRef(ref_idx), gc_leases)
         }
         Some(Some(Tuple(tys))) => {
           guard val is Tuple(items) && items.length() == tys.length() else {
@@ -699,6 +752,8 @@ fn lower_component_value_to_gc(
                 tables,
                 f_storage,
                 core_instance,
+                encoding,
+                gc_leases,
               ),
             )
           }
@@ -709,11 +764,56 @@ fn lower_component_value_to_gc(
           ) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          StructRef(ref_idx)
+          pin_gc_temp_value(store, StructRef(ref_idx), gc_leases)
         }
         _ => raise HostCallError("unsupported GC canonical ABI value type")
       }
   }
+}
+
+///|
+fn decode_utf16_gc_array(
+  store : @runtime.Store,
+  arr_idx : Int32,
+  len : Int32,
+) -> String raise ComponentRuntimeError {
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < len {
+    let elem = store.array_get(arr_idx, i) catch {
+      e => raise ComponentRuntimeError::from_core(e)
+    }
+    guard elem is I32(raw) else { raise HostCallError("type mismatch") }
+    let u = raw & 0xffff
+    i += 1
+    if u >= 0xD800 && u <= 0xDBFF {
+      if i >= len {
+        raise CanonCallError("invalid utf-16")
+      }
+      let next_elem = store.array_get(arr_idx, i) catch {
+        e => raise ComponentRuntimeError::from_core(e)
+      }
+      guard next_elem is I32(raw2) else { raise HostCallError("type mismatch") }
+      let u2 = raw2 & 0xffff
+      if u2 < 0xDC00 || u2 > 0xDFFF {
+        raise CanonCallError("invalid utf-16")
+      }
+      i += 1
+      let cp = 0x10000 + ((u - 0xD800) << 10) + (u2 - 0xDC00)
+      match cp.to_char() {
+        Some(ch) => sb.write_char(ch)
+        None => raise CanonCallError("invalid utf-16")
+      }
+    } else if u >= 0xDC00 && u <= 0xDFFF {
+      raise CanonCallError("invalid utf-16")
+    } else {
+      match u.to_char() {
+        Some(ch) => sb.write_char(ch)
+        None => raise CanonCallError("invalid utf-16")
+      }
+    }
+  }
+  sb.to_string()
 }
 
 ///|
@@ -723,6 +823,8 @@ fn lift_component_value_from_gc(
   types : Array[TypeDef?],
   store : @runtime.Store,
   resource_table : ResourceTable,
+  encoding : StringEncoding,
+  budget : CanonicalCopyBudget,
 ) -> ComponentValue raise ComponentRuntimeError {
   if core_val is Null {
     raise CanonCallError("null GC reference passed across canonical boundary")
@@ -737,18 +839,27 @@ fn lift_component_value_from_gc(
           let len = store.array_len(arr_idx) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
-          let bytes : FixedArray[Byte] = FixedArray::make(len, b'\x00')
-          for i in 0..<len {
-            let elem = store.array_get(arr_idx, i) catch {
-              e => raise ComponentRuntimeError::from_core(e)
+          if encoding == Utf16 {
+            budget.consume(len, 2)
+            String(decode_utf16_gc_array(store, arr_idx, len))
+          } else {
+            budget.consume(len, 1)
+            let bytes : FixedArray[Byte] = FixedArray::make(len, b'\x00')
+            for i in 0..<len {
+              let elem = store.array_get(arr_idx, i) catch {
+                e => raise ComponentRuntimeError::from_core(e)
+              }
+              guard elem is I32(b) else { raise HostCallError("type mismatch") }
+              bytes[i] = (b & 0xff).to_byte()
             }
-            guard elem is I32(b) else { raise HostCallError("type mismatch") }
-            bytes[i] = (b & 0xff).to_byte()
+            let decoded = @utf8.decode(
+              Bytes::from_array(bytes),
+              ignore_bom=false,
+            ) catch {
+              _ => raise CanonCallError("invalid utf-8")
+            }
+            String(decoded)
           }
-          let decoded = @utf8.decode(Bytes::from_array(bytes), ignore_bom=false) catch {
-            _ => raise CanonCallError("invalid utf-8")
-          }
-          String(decoded)
         }
         ErrorContext => {
           guard core_val is ExternRef(handle) else {
@@ -815,6 +926,7 @@ fn lift_component_value_from_gc(
           let len = store.array_len(arr_idx) catch {
             e => raise ComponentRuntimeError::from_core(e)
           }
+          budget.consume(len, 32)
           let items : Array[ComponentValue] = []
           for i in 0..<len {
             let elem = store.array_get(arr_idx, i) catch {
@@ -822,7 +934,7 @@ fn lift_component_value_from_gc(
             }
             items.push(
               lift_component_value_from_gc(
-                elem, elem_ty, types, store, resource_table,
+                elem, elem_ty, types, store, resource_table, encoding, budget,
               ),
             )
           }
@@ -838,6 +950,7 @@ fn lift_component_value_from_gc(
           if len != expected_len {
             raise CanonCallError("fixed-list length mismatch")
           }
+          budget.consume(len, 32)
           let items : Array[ComponentValue] = []
           for i in 0..<len {
             let elem = store.array_get(arr_idx, i) catch {
@@ -845,7 +958,7 @@ fn lift_component_value_from_gc(
             }
             items.push(
               lift_component_value_from_gc(
-                elem, elem_ty, types, store, resource_table,
+                elem, elem_ty, types, store, resource_table, encoding, budget,
               ),
             )
           }
@@ -855,6 +968,7 @@ fn lift_component_value_from_gc(
           guard core_val is StructRef(struct_idx) else {
             raise HostCallError("type mismatch")
           }
+          budget.consume(fields.length(), 32)
           let items : Array[ComponentValue] = []
           for i in 0..<fields.length() {
             let fv = store.struct_get(struct_idx, i) catch {
@@ -867,6 +981,8 @@ fn lift_component_value_from_gc(
                 types,
                 store,
                 resource_table,
+                encoding,
+                budget,
               ),
             )
           }
@@ -876,6 +992,7 @@ fn lift_component_value_from_gc(
           guard core_val is StructRef(struct_idx) else {
             raise HostCallError("type mismatch")
           }
+          budget.consume(tys.length(), 32)
           let items : Array[ComponentValue] = []
           for i in 0..<tys.length() {
             let fv = store.struct_get(struct_idx, i) catch {
@@ -888,6 +1005,8 @@ fn lift_component_value_from_gc(
                 types,
                 store,
                 resource_table,
+                encoding,
+                budget,
               ),
             )
           }
@@ -911,6 +1030,10 @@ fn component_args_to_core(
   core_func_type? : @types.FuncType,
 ) -> Array[@types.Value] raise ComponentRuntimeError {
   if resources.gc_abi {
+    let gc_leases : Array[@runtime.GcRootLease] = []
+    defer (for l in gc_leases {
+      l.release()
+    })
     let out : Array[@types.Value] = []
     for i, param in func_type.params {
       let val = if i < args.length() {
@@ -934,6 +1057,8 @@ fn component_args_to_core(
           (caller_table, callee_table),
           expected_storage,
           core_instance,
+          resources.encoding,
+          gc_leases,
         ),
       )
     }
@@ -1114,6 +1239,7 @@ fn core_args_to_component(
     if args.length() != params.length() {
       raise HostCallError("argument type mismatch")
     }
+    let budget = CanonicalCopyBudget()
     let values : Array[ComponentValue] = []
     for i, p in params {
       let v = lift_component_value_from_gc(
@@ -1122,10 +1248,27 @@ fn core_args_to_component(
         types,
         store,
         resource_table,
+        resources.encoding,
+        budget,
       )
       map_canonical_handles(p.ty, v, types, (definition, value) => {
         match definition {
-          Own(resource_tyidx) | Borrow(resource_tyidx) => {
+          Own(resource_tyidx) => {
+            let (type_id, kind) = resource_type_info(resource_tyidx, types)
+            match value {
+              U32(handle) | S32(handle) => {
+                validate_resource_handle(handle, type_id, kind, resource_table)
+                if resource_table.get(handle) is Some(entry) &&
+                  (!entry.own || entry.num_lends.val > 0) {
+                  raise CanonCallError(
+                    "cannot remove owned resource while borrowed",
+                  )
+                }
+              }
+              _ => ()
+            }
+          }
+          Borrow(resource_tyidx) => {
             let (type_id, kind) = resource_type_info(resource_tyidx, types)
             match value {
               U32(handle) | S32(handle) =>
@@ -1263,6 +1406,10 @@ fn component_results_to_core(
     raise HostCallError("missing or excess result")
   }
   if resources.gc_abi {
+    let gc_leases : Array[@runtime.GcRootLease] = []
+    defer (for l in gc_leases {
+      l.release()
+    })
     let expected_storage = core_func_type.bind(ft => {
       if ft.results.length() > 0 {
         Some(@types.StorageType::Val(ft.results[0]))
@@ -1279,6 +1426,8 @@ fn component_results_to_core(
         (resource_table, resource_table),
         expected_storage,
         core_instance,
+        resources.encoding,
+        gc_leases,
       ),
     ]
   }

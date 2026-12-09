@@ -223,9 +223,13 @@ pub fn Store::native_callable_registry(
   for address in 0..<self.funcs.length() {
     let identity = self.get_func_canonical_type_idx(address)
     let reference = @native_bridge.encode_store_funcref(address)
-    if identity >= 0 &&
-      self.native_types.entries.get(reference) != Some(identity) {
-      self.native_types.entries[reference] = identity
+    if identity >= 0 {
+      if self.native_types.entries.get(reference) != Some(identity) {
+        self.native_types.entries[reference] = identity
+        changed = true
+      }
+    } else if self.native_types.entries.get(reference) is Some(_) {
+      self.native_types.entries.remove(reference)
       changed = true
     }
   }

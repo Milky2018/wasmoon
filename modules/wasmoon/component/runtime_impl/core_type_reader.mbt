@@ -68,6 +68,27 @@ fn Reader::read_leb_u32(self : Reader) -> Int32 raise ComponentRuntimeError {
 }
 
 ///|
+fn Reader::read_leb_u64(self : Reader) -> UInt64 raise ComponentRuntimeError {
+  let mut result = 0UL
+  let mut shift = 0
+  while true {
+    let byte = self.read_u8()
+    if shift == 63 && byte > 0x01 {
+      raise ComponentParseError("invalid u64 leb128")
+    }
+    result = result | ((byte & 0x7f).reinterpret_as_uint().to_uint64() << shift)
+    if (byte & 0x80) == 0 {
+      break
+    }
+    shift += 7
+    if shift > 63 {
+      raise ComponentParseError("invalid u64 leb128")
+    }
+  }
+  result
+}
+
+///|
 fn Reader::read_s33(self : Reader) -> Int64 raise ComponentRuntimeError {
   let mut value = 0L
   let mut shift = 0
@@ -92,9 +113,12 @@ fn Reader::read_s33(self : Reader) -> Int64 raise ComponentRuntimeError {
 ///|
 fn skip_limits(reader : Reader) -> Unit raise ComponentRuntimeError {
   let flags = reader.read_u8()
-  reader.read_leb_u32() |> ignore
+  reader.read_leb_u64() |> ignore
   if (flags & 0x01) != 0 {
-    reader.read_leb_u32() |> ignore
+    reader.read_leb_u64() |> ignore
+  }
+  if (flags & 0x08) != 0 {
+    reader.read_leb_u64() |> ignore
   }
 }
 
@@ -473,26 +497,134 @@ fn Reader::read_runtime_core_subtype_entry(
 }
 
 ///|
-/// Decodes stored component `core_types` entries into a `SubType` table aligned
-/// 1:1 with the component's core type index space (using dummy `func ()` slots
-/// for non-subtype module types).
-/// Entries pushed from a `0x4e` rec group carry a leading `0x4e` marker byte on
-/// the raw slice so non-final `0x50` subtypes inside `rec` are distinguished
-/// from top-level `0x50` module types.
-fn parse_runtime_core_subtypes(
+
+///|
+fn write_u32_le_bytes(out : Array[Byte], v : Int32) -> Unit {
+  let u = v.reinterpret_as_uint()
+  out.push((u & 0xffU).to_byte())
+  out.push(((u >> 8) & 0xffU).to_byte())
+  out.push(((u >> 16) & 0xffU).to_byte())
+  out.push(((u >> 24) & 0xffU).to_byte())
+}
+
+///|
+fn Reader::read_u32_le(self : Reader) -> Int32 raise ComponentRuntimeError {
+  let b0 = self.read_u8().reinterpret_as_uint()
+  let b1 = self.read_u8().reinterpret_as_uint()
+  let b2 = self.read_u8().reinterpret_as_uint()
+  let b3 = self.read_u8().reinterpret_as_uint()
+  (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)).reinterpret_as_int()
+}
+
+///|
+fn tag_rec_group_member_bytes(slice : Bytes, rec_group_id : Int32) -> Bytes {
+  let out : Array[Byte] = [b'\x4e']
+  write_u32_le_bytes(out, rec_group_id)
+  for i in 0..<slice.length() {
+    out.push(slice[i])
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn bundle_outer_core_type_closure(
+  outer_entries : Array[Bytes],
+  target_idx : Int32,
+) -> Bytes raise ComponentRuntimeError {
+  if target_idx < 0 || target_idx >= outer_entries.length() {
+    raise InvalidCoreTypeIndex(target_idx)
+  }
+  let target_raw = outer_entries[target_idx]
+  if target_raw.length() > 0 && target_raw[0] == b'\x4d' {
+    return target_raw
+  }
+  let mut limit = target_idx + 1
+  if target_raw.length() >= 5 && target_raw[0] == b'\x4e' {
+    let rg_reader = Reader::Reader(target_raw)
+    rg_reader.read_u8() |> ignore
+    let target_rg = rg_reader.read_u32_le()
+    while limit < outer_entries.length() {
+      let next_raw = outer_entries[limit]
+      if next_raw.length() >= 5 && next_raw[0] == b'\x4e' {
+        let nr = Reader::Reader(next_raw)
+        nr.read_u8() |> ignore
+        if nr.read_u32_le() == target_rg {
+          limit += 1
+          continue
+        }
+      }
+      break
+    }
+  }
+  let out : Array[Byte] = [b'\x4d']
+  write_u32_le_bytes(out, target_idx)
+  write_u32_le_bytes(out, limit)
+  for i in 0..<limit {
+    let entry = outer_entries[i]
+    write_u32_le_bytes(out, entry.length())
+    for j in 0..<entry.length() {
+      out.push(entry[j])
+    }
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Decodes stored component `core_types` entries into `(subtypes, rec_groups)`
+/// aligned 1:1 with the component's core type index space (or unpacks an
+/// outer-aliased `0x4d` core-type closure bundle for `target_idx`).
+fn parse_runtime_core_subtypes_for_entry(
   entries : Array[Bytes],
-) -> Array[@types.SubType] raise ComponentRuntimeError {
+  target_idx : Int32,
+) -> (Array[@types.SubType], Array[Int32], Int32) raise ComponentRuntimeError {
+  if target_idx >= 0 &&
+    target_idx < entries.length() &&
+    entries[target_idx].length() >= 9 &&
+    entries[target_idx][0] == b'\x4d' {
+    let bundle = Reader::Reader(entries[target_idx])
+    bundle.read_u8() |> ignore
+    let inner_target = bundle.read_u32_le()
+    let count = bundle.read_u32_le()
+    let unpacked : Array[Bytes] = []
+    for _ in 0..<count {
+      let len = bundle.read_u32_le()
+      unpacked.push(bundle.read_bytes(len))
+    }
+    return parse_runtime_core_subtypes_for_entry(unpacked, inner_target)
+  }
   let raw : Array[@types.SubType?] = Array::make(entries.length(), None)
+  let rec_groups : Array[Int32] = Array::make(entries.length(), 0)
+  let rg_canon : Map[Int32, Int32] = Map([])
+  let mut next_group = 0
   for i, bytes in entries {
+    if bytes.length() > 0 && bytes[0] == b'\x4d' {
+      rec_groups[i] = next_group
+      next_group += 1
+      continue
+    }
     let reader = Reader::Reader(bytes)
-    let from_rec = bytes.length() > 0 && bytes[0] == b'\x4e'
+    let from_rec = bytes.length() >= 5 && bytes[0] == b'\x4e'
     if from_rec {
       reader.read_u8() |> ignore
+      let raw_rg = reader.read_u32_le()
+      let gid = match rg_canon.get(raw_rg) {
+        Some(existing) => existing
+        None => {
+          let g = next_group
+          next_group += 1
+          rg_canon.set(raw_rg, g)
+          g
+        }
+      }
+      rec_groups[i] = gid
+    } else {
+      rec_groups[i] = next_group
+      next_group += 1
     }
     raw[i] = reader.read_runtime_core_subtype_entry(raw, from_rec~)
   }
   let dummy = @types.SubType::func([], [])
-  [
+  let subtypes : Array[@types.SubType] = [
     for entry in raw => {
       match entry {
         Some(st) => runtime_fixup_subtype(st, raw)
@@ -500,4 +632,5 @@ fn parse_runtime_core_subtypes(
       }
     }
   ]
+  (subtypes, rec_groups, target_idx)
 }

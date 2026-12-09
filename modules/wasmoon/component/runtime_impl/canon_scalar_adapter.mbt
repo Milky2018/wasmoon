@@ -17,7 +17,11 @@ fn[T] with_sync_lift_task(
     retire_task(state, task_id)
   }
   errdefer abort_task_children(state, task_id)
-  invoke()
+  let result = invoke()
+  if state.tasks.read_task_borrows(task_id) is Some(count) && count > 0 {
+    raise CanonCallError("borrow handles still remain at the end of the call")
+  }
+  result
 }
 
 ///|

@@ -74,13 +74,14 @@ fn localize_typesig_for_abi(
     Stream(payload) => push_td(Some(Stream(payload.map(loc))))
     Flags(labels, def_id=_) => push_td(Some(Flags(labels)))
     Enum(labels, def_id=_) => push_td(Some(Enum(labels)))
-    Resource(_) => push_td(Some(ResourceType(-1, 0x7f, None, HostDefined)))
-    Own(_) => {
+    Resource(_, def_id=_) =>
+      push_td(Some(ResourceType(-1, 0x7f, None, HostDefined)))
+    Own(_, def_id=_) => {
       let r_idx = out_types.length()
       out_types.push(Some(ResourceType(-1, 0x7f, None, HostDefined)))
       push_td(Some(Own(r_idx)))
     }
-    Borrow(_) => {
+    Borrow(_, def_id=_) => {
       let r_idx = out_types.length()
       out_types.push(Some(ResourceType(-1, 0x7f, None, HostDefined)))
       push_td(Some(Borrow(r_idx)))
@@ -237,15 +238,163 @@ fn ComponentScope::localize_functype_for_abi(
 }
 
 ///|
+fn canonical_async_lift_core_func_type(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+  pointer_type : @types.ValueType,
+  has_callback : Bool,
+) -> @types.FuncType? {
+  let flat_params : Array[@types.ValueType] = []
+  let mut indirect_params = false
+  for p in ft.params {
+    match
+      @component.canonical_flat_types(
+        p.ty,
+        type_table,
+        pointer_type,
+        max_flat=17,
+      ) {
+      Some(ts) =>
+        if !indirect_params {
+          if flat_params.length() + ts.length() > 16 {
+            indirect_params = true
+          } else {
+            for t in ts {
+              flat_params.push(t)
+            }
+          }
+        }
+      None => return None
+    }
+  }
+  let params : Array[@types.ValueType] = if indirect_params {
+    [pointer_type]
+  } else {
+    flat_params
+  }
+  let results : Array[@types.ValueType] = if has_callback { [I32] } else { [] }
+  Some({
+    params: ReadOnlyArray::from_array(params),
+    results: ReadOnlyArray::from_array(results),
+  })
+}
+
+///|
+fn canonical_sync_lower_core_func_type(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+  pointer_type : @types.ValueType,
+) -> @types.FuncType? {
+  let flat_params : Array[@types.ValueType] = []
+  let mut indirect_params = false
+  for p in ft.params {
+    match
+      @component.canonical_flat_types(
+        p.ty,
+        type_table,
+        pointer_type,
+        max_flat=17,
+      ) {
+      Some(ts) =>
+        if !indirect_params {
+          if flat_params.length() + ts.length() > 16 {
+            indirect_params = true
+          } else {
+            for t in ts {
+              flat_params.push(t)
+            }
+          }
+        }
+      None => return None
+    }
+  }
+  let params : Array[@types.ValueType] = if indirect_params {
+    [pointer_type]
+  } else {
+    flat_params
+  }
+  let results : Array[@types.ValueType] = []
+  if ft.result is Some(rty) {
+    match
+      @component.canonical_flat_types(rty, type_table, pointer_type, max_flat=2) {
+      Some(ts) =>
+        if ts.length() == 1 {
+          results.push(ts[0])
+        } else if ts.length() > 1 {
+          params.push(pointer_type)
+        }
+      None => return None
+    }
+  }
+  Some({
+    params: ReadOnlyArray::from_array(params),
+    results: ReadOnlyArray::from_array(results),
+  })
+}
+
+///|
+fn canonical_async_lower_core_func_type(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+  pointer_type : @types.ValueType,
+) -> @types.FuncType? {
+  let flat_params : Array[@types.ValueType] = []
+  let mut indirect_params = false
+  for p in ft.params {
+    match
+      @component.canonical_flat_types(
+        p.ty,
+        type_table,
+        pointer_type,
+        max_flat=5,
+      ) {
+      Some(ts) =>
+        if !indirect_params {
+          if flat_params.length() + ts.length() > 4 {
+            indirect_params = true
+          } else {
+            for t in ts {
+              flat_params.push(t)
+            }
+          }
+        }
+      None => return None
+    }
+  }
+  let params : Array[@types.ValueType] = if indirect_params {
+    [pointer_type]
+  } else {
+    flat_params
+  }
+  if ft.result is Some(_) {
+    params.push(I32)
+  }
+  Some({ params: ReadOnlyArray::from_array(params), results: [I32], })
+}
+
+///|
 fn ComponentScope::core_functype_for_canon(
   self : ComponentScope,
   c : @component.Canon,
 ) -> CoreFuncEntry? {
-  let plain = (ft : @types.FuncType) => Some({ ft, subtypes: [], })
+  let plain = (ft : @types.FuncType) => Some(CoreFuncEntry::plain(ft))
   match c {
     BackpressureInc | BackpressureDec | TaskCancel =>
       plain({ params: [], results: [], })
     TaskReturn(result, opts) => {
+      for opt in opts {
+        if opt is CoreType(core_tyidx) &&
+          self.core.types.get(core_tyidx)
+          is Some(Some(Sub(st, type_idx, subtypes, rec_groups))) &&
+          st.composite is Func(core_ft) {
+          return Some({
+            ft: core_ft,
+            type_idx: Some(type_idx),
+            subtypes,
+            rec_groups,
+          })
+        }
+      }
       let abi_types : Array[@component.TypeDef?] = []
       let abi_result = result.map(ty => {
         self.localize_valtype_for_abi(
@@ -262,8 +411,27 @@ fn ComponentScope::core_functype_for_canon(
         canon_address_type(opts, self.core.memory_types),
       ).bind(plain)
     }
-    WaitableSetNew => plain({ params: [], results: [I32], })
-    WaitableSetWait(_, _) | WaitableSetPoll(_, _) =>
+    ResourceNew(_) | ResourceRep(_) => plain({ params: [I32], results: [I32], })
+    ResourceDrop(_) | ErrorContextDrop | ThreadResumeLater =>
+      plain({ params: [I32], results: [], })
+    ErrorContextNew(_) => plain({ params: [I32, I32], results: [I32], })
+    ErrorContextDebugMessage(_) => plain({ params: [I32, I32], results: [], })
+    StreamNew(_) | FutureNew(_) => plain({ params: [], results: [I64], })
+    StreamDropReadable(_)
+    | StreamDropWritable(_)
+    | FutureDropReadable(_)
+    | FutureDropWritable(_) => plain({ params: [I32], results: [], })
+    StreamCancelRead(_, _)
+    | StreamCancelWrite(_, _)
+    | FutureCancelRead(_, _)
+    | FutureCancelWrite(_, _) => plain({ params: [I32], results: [I32], })
+    StreamRead(_, _) | StreamWrite(_, _) =>
+      plain({ params: [I32, I32, I32], results: [I32], })
+    FutureRead(_, _) | FutureWrite(_, _) =>
+      plain({ params: [I32, I32], results: [I32], })
+    WaitableSetNew | ThreadIndex | ThreadSuspend(_) =>
+      plain({ params: [], results: [I32], })
+    WaitableSetWait(_, _) | WaitableSetPoll(_, _) | ThreadNewIndirect(_, _) =>
       plain({ params: [I32, I32], results: [I32], })
     WaitableSetDrop => plain({ params: [I32], results: [], })
     WaitableJoin => plain({ params: [I32, I32], results: [], })
@@ -276,17 +444,38 @@ fn ComponentScope::core_functype_for_canon(
     | ThreadYieldThenPromote(_) => plain({ params: [I32], results: [I32], })
     ContextGet(vt, _) => plain({ params: [], results: [vt], })
     ContextSet(vt, _) => plain({ params: [vt], results: [], })
-    Lower(_, opts) => {
+    Lower(func_idx, opts) => {
+      let mut is_async = false
       for opt in opts {
+        if opt is Async {
+          is_async = true
+        }
         if opt is CoreType(core_tyidx) &&
-          self.core.types.get(core_tyidx) is Some(Some(Sub(st, subtypes))) &&
+          self.core.types.get(core_tyidx)
+          is Some(Some(Sub(st, type_idx, subtypes, rec_groups))) &&
           st.composite is Func(core_ft) {
-          return Some({ ft: core_ft, subtypes, })
+          return Some({
+            ft: core_ft,
+            type_idx: Some(type_idx),
+            subtypes,
+            rec_groups,
+          })
         }
       }
-      None
+      let localized = match self.items.func_slots.get(func_idx).bind(v => v) {
+        Some(slot) if slot.td is Some(FuncType(ft)) =>
+          Some(self.localize_functype_for_abi(ft, slot.defining_scope_id))
+        _ => self.func_sig_at(func_idx).map(localize_funcsig_for_abi)
+      }
+      guard localized is Some((abi_ft, ft_types)) else { return None }
+      let addr = canon_address_type(opts, self.core.memory_types)
+      if is_async {
+        canonical_async_lower_core_func_type(abi_ft, ft_types, addr).bind(plain)
+      } else {
+        canonical_sync_lower_core_func_type(abi_ft, ft_types, addr).bind(plain)
+      }
     }
-    _ => None
+    Lift(_, _, _) => None
   }
 }
 
@@ -322,6 +511,7 @@ priv struct CheckedCanonOptions {
   post_return : Int32?
   core_type : Int32?
   callback : Int32?
+  string_encoding : @component.StringEncoding
   is_gc : Bool
   is_async : Bool
 }
@@ -336,11 +526,15 @@ fn check_canon_options(
   let mut post_return = None
   let mut core_type = None
   let mut callback = None
+  let mut string_encoding : @component.StringEncoding = Utf8
   let mut is_gc = false
   let mut is_async = false
   for opt in opts {
     let (kind, name) = match opt {
-      StringEncoding(_) => (0, "string-encoding")
+      StringEncoding(enc) => {
+        string_encoding = enc
+        (0, "string-encoding")
+      }
       Memory(idx) => {
         memory = Some(idx)
         (1, "memory")
@@ -376,7 +570,16 @@ fn check_canon_options(
     }
     seen = seen | bit
   }
-  { memory, realloc, post_return, core_type, callback, is_gc, is_async, }
+  {
+    memory,
+    realloc,
+    post_return,
+    core_type,
+    callback,
+    string_encoding,
+    is_gc,
+    is_async,
+  }
 }
 
 ///|
@@ -391,8 +594,13 @@ fn ComponentScope::validate_canon_option_indices(
   } else {
     self.core.types.length()
   }
-  if options.memory is Some(idx) && (idx < 0 || idx >= memory_count) {
-    raise InvalidCoreMemoryIndex(idx)
+  if options.memory is Some(idx) {
+    if idx < 0 || idx >= memory_count {
+      raise InvalidCoreMemoryIndex(idx)
+    }
+    if self.core.memory_types[idx] is Some(mt) && mt.is_shared {
+      raise SectionParseError(8, "canonical memory cannot be shared")
+    }
   }
   if options.realloc is Some(idx) && (idx < 0 || idx >= function_count) {
     raise InvalidCoreFuncIndex(idx)
@@ -437,7 +645,8 @@ fn gc_abi_storagetype_compatible(
   ft_types : Array[@component.TypeDef?],
   storage : @types.StorageType,
   subtypes : Array[@types.SubType?],
-) -> Bool {
+  string_encoding : @component.StringEncoding,
+) -> Bool raise ComponentValidationError {
   let mut cur = ty
   while cur is TypeIdx(idx) {
     match ft_types.get(idx) {
@@ -451,7 +660,7 @@ fn gc_abi_storagetype_compatible(
     Prim(S16 | U16) => storage == Packed(I16)
     other => {
       guard storage is Val(vt) else { return false }
-      gc_abi_valtype_compatible(other, ft_types, vt, subtypes)
+      gc_abi_valtype_compatible(other, ft_types, vt, subtypes, string_encoding)
     }
   }
 }
@@ -462,7 +671,8 @@ fn gc_abi_valtype_compatible(
   ft_types : Array[@component.TypeDef?],
   vt : @types.ValueType,
   subtypes : Array[@types.SubType?],
-) -> Bool {
+  string_encoding : @component.StringEncoding,
+) -> Bool raise ComponentValidationError {
   match ty {
     Prim(Bool | S8 | U8 | S16 | U16 | S32 | U32 | Char) => vt == I32
     Prim(S64 | U64) => vt == I64
@@ -474,14 +684,24 @@ fn gc_abi_valtype_compatible(
         st.composite is Array(arr) else {
         return false
       }
-      arr.element.storage_type == Packed(I8)
+      let expected_elem : @types.StorageType = match string_encoding {
+        Utf16 => Packed(I16)
+        Utf8 | Latin1Utf16 => Packed(I8)
+      }
+      arr.element.storage_type == expected_elem
     }
     TypeIdx(idx) => {
       guard ft_types.get(idx) is Some(entry) else { return false }
       guard entry is Some(td) else { return true }
       match td {
         DefValType(p) =>
-          gc_abi_valtype_compatible(Prim(p), ft_types, vt, subtypes)
+          gc_abi_valtype_compatible(
+            Prim(p),
+            ft_types,
+            vt,
+            subtypes,
+            string_encoding,
+          )
         Flags(_) | Enum(_) => vt == I32
         Own(_) | Borrow(_) | ResourceType(_, _, _, _) | Future(_) | Stream(_) =>
           vt == ExternRef || vt == RefExtern
@@ -495,30 +715,13 @@ fn gc_abi_valtype_compatible(
             ft_types,
             arr.element.storage_type,
             subtypes,
+            string_encoding,
           )
         }
-        MapType(k, v) => {
-          guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
-            st.composite is Array(arr) &&
-            arr.element.storage_type is Val(elem_vt) &&
-            gc_abi_concrete_subtype(elem_vt, subtypes) is Some(elem_st) &&
-            elem_st.composite is Struct(s) else {
-            return false
-          }
-          s.fields.length() == 2 &&
-          gc_abi_storagetype_compatible(
-            k,
-            ft_types,
-            s.fields[0].storage_type,
-            subtypes,
-          ) &&
-          gc_abi_storagetype_compatible(
-            v,
-            ft_types,
-            s.fields[1].storage_type,
-            subtypes,
+        MapType(_, _) =>
+          raise SectionParseError(
+            8, "GC lowering for component `map` type is not yet implemented",
           )
-        }
         Record(fields) => {
           guard gc_abi_concrete_subtype(vt, subtypes) is Some(st) &&
             st.composite is Struct(s) &&
@@ -531,6 +734,7 @@ fn gc_abi_valtype_compatible(
                 ft_types,
                 s.fields[i].storage_type,
                 subtypes,
+                string_encoding,
               ) {
               return false
             }
@@ -549,6 +753,7 @@ fn gc_abi_valtype_compatible(
                 ft_types,
                 s.fields[i].storage_type,
                 subtypes,
+                string_encoding,
               ) {
               return false
             }
@@ -575,6 +780,7 @@ fn validate_gc_canon_signature(
   ft_types : Array[@component.TypeDef?],
   core_ft : @types.FuncType,
   subtypes : Array[@types.SubType?],
+  string_encoding : @component.StringEncoding,
   context : String,
 ) -> Unit raise ComponentValidationError {
   if core_ft.params.length() != abi_ft.params.length() {
@@ -586,6 +792,7 @@ fn validate_gc_canon_signature(
         ft_types,
         core_ft.params[i],
         subtypes,
+        string_encoding,
       ) {
       raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
     }
@@ -597,7 +804,13 @@ fn validate_gc_canon_signature(
       }
     Some(rty) =>
       if core_ft.results.length() != 1 ||
-        !gc_abi_valtype_compatible(rty, ft_types, core_ft.results[0], subtypes) {
+        !gc_abi_valtype_compatible(
+          rty,
+          ft_types,
+          core_ft.results[0],
+          subtypes,
+          string_encoding,
+        ) {
         raise CanonCoreFuncTypeMismatch("\{context} core signature mismatch")
       }
   }
@@ -640,10 +853,24 @@ fn ComponentScope::validate_canon_lift(
   if options.callback is Some(_) && !options.is_async {
     raise CanonOptionNotAllowed("callback")
   }
+  if options.is_async && options.post_return is Some(_) {
+    raise CanonOptionNotAllowed("post-return")
+  }
   if options.core_type is Some(_) {
     raise CanonOptionNotAllowed("core-type")
   }
   self.validate_canon_option_indices(options)
+  if options.callback is Some(cb_idx) && core_func_types[cb_idx] is Some(cb_fe) {
+    let expected_cb : @types.FuncType = {
+      params: [I32, I32, I32],
+      results: [I32],
+    }
+    if cb_fe.ft != expected_cb {
+      raise CanonCoreFuncTypeMismatch(
+        "canonical option `callback` uses a core function with an incorrect signature",
+      )
+    }
+  }
   if core_func_idx < 0 || core_func_idx >= core_func_types.length() {
     raise InvalidCoreFuncIndex(core_func_idx)
   }
@@ -679,12 +906,13 @@ fn ComponentScope::validate_canon_lift(
             ft_types,
             core_fe.ft,
             core_fe.subtypes,
+            options.string_encoding,
             "canon lift",
           )
         }
       } else {
         let needs_memory = if options.is_async {
-          functype_async_lift_needs_memory(abi_ft, ft_types)
+          functype_params_need_memory(abi_ft, ft_types)
         } else {
           functype_needs_memory(abi_ft, ft_types)
         }
@@ -695,15 +923,18 @@ fn ComponentScope::validate_canon_lift(
           options.realloc is None {
           raise MissingCanonOption("realloc")
         }
-        if !options.is_async &&
-          (
-            core_func_types[core_func_idx],
-            @component.canonical_lift_core_func_type(
-              abi_ft,
-              ft_types,
-              core_memory_address_type(options.memory, core_memory_types),
-            ),
+        let addr = core_memory_address_type(options.memory, core_memory_types)
+        let expected_core_ft_opt = if options.is_async {
+          canonical_async_lift_core_func_type(
+            abi_ft,
+            ft_types,
+            addr,
+            options.callback is Some(_),
           )
+        } else {
+          @component.canonical_lift_core_func_type(abi_ft, ft_types, addr)
+        }
+        if (core_func_types[core_func_idx], expected_core_ft_opt)
           is (Some(core_fe), Some(expected_core_ft)) &&
           core_fe.ft != expected_core_ft {
           raise CanonCoreFuncTypeMismatch("canon lift core signature mismatch")
@@ -737,7 +968,7 @@ fn ComponentScope::validate_canon_lower(
       raise MissingCanonOption("core-type")
     }
     match self.core.types.get(core_tyidx).bind(v => v) {
-      Some(Sub(st, _)) if st.composite is Func(_) => ()
+      Some(Sub(st, _, _, _)) if st.composite is Func(_) => ()
       Some(_) =>
         raise SectionParseError(
           8, "canonical option `core-type` must reference a core function type",
@@ -760,14 +991,25 @@ fn ComponentScope::validate_canon_lower(
     options.validate_realloc(core_memory_types, core_func_types)
     if options.is_gc {
       if options.core_type is Some(core_tyidx) &&
-        self.core.types.get(core_tyidx).bind(v => v) is Some(Sub(st, subtypes)) &&
+        self.core.types.get(core_tyidx).bind(v => v)
+        is Some(Sub(st, _, subtypes, _)) &&
         st.composite is Func(core_ft) {
         validate_gc_canon_signature(
-          abi_ft, ft_types, core_ft, subtypes, "canon lower",
+          abi_ft,
+          ft_types,
+          core_ft,
+          subtypes,
+          options.string_encoding,
+          "canon lower",
         )
       }
     } else {
-      if functype_needs_memory(abi_ft, ft_types) && options.memory is None {
+      let needs_mem = if options.is_async {
+        functype_async_lower_needs_memory(abi_ft, ft_types)
+      } else {
+        functype_needs_memory(abi_ft, ft_types)
+      }
+      if needs_mem && options.memory is None {
         raise MissingCanonOption("memory")
       }
       if functype_needs_realloc_for_lower(abi_ft, ft_types) &&
@@ -779,12 +1021,45 @@ fn ComponentScope::validate_canon_lower(
 }
 
 ///|
+fn functype_async_lower_needs_memory(
+  ft : @component.FuncType,
+  type_table : Array[@component.TypeDef?],
+) -> Bool {
+  if ft.result is Some(_) {
+    return true
+  }
+  let mut param_count = 0
+  for p in ft.params {
+    match core_valtypes_for_component_valtype(p.ty, type_table) {
+      Some(ts) => {
+        param_count += ts.length()
+        if param_count > 4 {
+          return true
+        }
+      }
+      None => return true
+    }
+  }
+  false
+}
+
+///|
 fn ComponentScope::validate_canon_task_return(
   self : ComponentScope,
   result : @component.ValType?,
   opts : Array[@component.CanonOpt],
 ) -> Unit raise ComponentValidationError {
   let options = check_canon_options(opts)
+  for opt in opts {
+    match opt {
+      Async => raise CanonOptionNotAllowed("async")
+      Callback(_) => raise CanonOptionNotAllowed("callback")
+      PostReturn(_) => raise CanonOptionNotAllowed("post-return")
+      Realloc(_) => raise CanonOptionNotAllowed("realloc")
+      _ => ()
+    }
+  }
+  self.validate_canon_option_indices(options)
   if result is Some(ty) {
     validate_valtype(ty, self.types.table)
   }
@@ -798,24 +1073,48 @@ fn ComponentScope::validate_canon_task_return(
       Map([]),
     )
   })
-  if options.memory is Some(memory) {
-    if memory < 0 || memory >= self.core.memory_types.length() {
-      raise InvalidCoreMemoryIndex(memory)
+  if options.is_gc {
+    guard options.core_type is Some(core_tyidx) else {
+      raise MissingCanonOption("core-type")
     }
-  } else if functype_async_lift_needs_memory(
+    match self.core.types.get(core_tyidx).bind(v => v) {
+      Some(Sub(st, _, subtypes, _)) =>
+        match st.composite {
+          Func(core_ft) => {
+            let synthetic_ft : @component.FuncType = {
+              is_async: false,
+              params: match abi_result {
+                Some(r) => [{ label: "result", ty: r, }]
+                None => []
+              },
+              result: None,
+            }
+            validate_gc_canon_signature(
+              synthetic_ft,
+              abi_types,
+              core_ft,
+              subtypes,
+              options.string_encoding,
+              "canon task.return",
+            )
+          }
+          _ =>
+            raise SectionParseError(
+              8, "canonical option `core-type` must reference a core function type",
+            )
+        }
+      Some(Module(_)) =>
+        raise SectionParseError(
+          8, "canonical option `core-type` must reference a core function type",
+        )
+      None => ()
+    }
+  } else if options.memory is None &&
+    functype_async_lift_needs_memory(
       { is_async: true, params: [], result: abi_result, },
       abi_types,
     ) {
     raise MissingCanonOption("memory")
-  }
-  for opt in opts {
-    match opt {
-      Async => raise CanonOptionNotAllowed("async")
-      Callback(_) => raise CanonOptionNotAllowed("callback")
-      PostReturn(_) => raise CanonOptionNotAllowed("post-return")
-      Realloc(_) => raise CanonOptionNotAllowed("realloc")
-      _ => ()
-    }
   }
 }
 
@@ -853,39 +1152,180 @@ fn ComponentScope::validate_canon(
       }
     }
     TaskReturn(result, opts) => self.validate_canon_task_return(result, opts)
-    WaitableSetWait(_, mem) | WaitableSetPoll(_, mem) =>
+    WaitableSetWait(_, mem) | WaitableSetPoll(_, mem) => {
       if mem < 0 || mem >= counts.core_memory {
         raise InvalidCoreMemoryIndex(mem)
       }
+      if self.core.memory_types.get(mem).bind(v => v) is Some(mt) &&
+        mt.is_shared {
+        raise SectionParseError(8, "canonical memory cannot be shared")
+      }
+    }
     ThreadNewIndirect(ty, tbl) => {
       if ty < 0 || ty >= counts.core_type {
         raise InvalidCoreTypeIndex(ty)
       }
+      if self.core.types.get(ty).bind(v => v) is Some(entry) {
+        let expected_start : @types.FuncType = { params: [I32], results: [], }
+        match entry {
+          Sub(st, _, _, _) if st.composite is Func(ft) && ft == expected_start =>
+            ()
+          _ =>
+            raise SectionParseError(
+              8, "start function must take a single `i32` argument",
+            )
+        }
+      }
       if tbl < 0 || tbl >= counts.core_table {
         raise InvalidCoreTableIndex(tbl)
       }
+      if self.core.table_types.get(tbl).bind(v => v) is Some(te) {
+        let is_funcref = match te.tt.elem_type {
+          FuncRef => true
+          _ => false
+        }
+        if te.tt.is_table64 || !is_funcref {
+          raise SectionParseError(
+            8, "table is not a 32-bit table of (ref null (func))",
+          )
+        }
+      }
     }
-    ErrorContextNew(opts) | ErrorContextDebugMessage(opts) => {
+    ErrorContextNew(opts) => {
       let options = check_canon_options(opts)
+      for opt in opts {
+        match opt {
+          Memory(_) | Realloc(_) | StringEncoding(_) => ()
+          Async => raise CanonOptionNotAllowed("async")
+          Callback(_) => raise CanonOptionNotAllowed("callback")
+          PostReturn(_) => raise CanonOptionNotAllowed("post-return")
+          Gc => raise CanonOptionNotAllowed("gc")
+          CoreType(_) => raise CanonOptionNotAllowed("core-type")
+        }
+      }
       self.validate_canon_option_indices(options)
+      if options.memory is None {
+        raise MissingCanonOption("memory")
+      }
+      options.validate_realloc(self.core.memory_types, self.core.func_types)
+    }
+    ErrorContextDebugMessage(opts) => {
+      let options = check_canon_options(opts)
+      for opt in opts {
+        match opt {
+          Memory(_) | Realloc(_) | StringEncoding(_) => ()
+          Async => raise CanonOptionNotAllowed("async")
+          Callback(_) => raise CanonOptionNotAllowed("callback")
+          PostReturn(_) => raise CanonOptionNotAllowed("post-return")
+          Gc => raise CanonOptionNotAllowed("gc")
+          CoreType(_) => raise CanonOptionNotAllowed("core-type")
+        }
+      }
+      self.validate_canon_option_indices(options)
+      if options.memory is None {
+        raise MissingCanonOption("memory")
+      }
+      if options.realloc is None {
+        raise MissingCanonOption("realloc")
+      }
+      options.validate_realloc(self.core.memory_types, self.core.func_types)
     }
     StreamNew(ty)
     | StreamDropReadable(ty)
     | StreamDropWritable(ty)
     | StreamCancelRead(ty, _)
-    | StreamCancelWrite(ty, _)
-    | FutureNew(ty)
+    | StreamCancelWrite(ty, _) => {
+      check_typeidx(ty, type_bound)
+      match type_table[ty] {
+        Some(Stream(_)) | None => ()
+        Some(_) => raise SectionParseError(8, "not a `stream` type")
+      }
+    }
+    FutureNew(ty)
     | FutureDropReadable(ty)
     | FutureDropWritable(ty)
     | FutureCancelRead(ty, _)
-    | FutureCancelWrite(ty, _) => check_typeidx(ty, type_bound)
+    | FutureCancelWrite(ty, _) => {
+      check_typeidx(ty, type_bound)
+      match type_table[ty] {
+        Some(Future(_)) | None => ()
+        Some(_) => raise SectionParseError(8, "not a `future` type")
+      }
+    }
     StreamRead(ty, opts)
     | StreamWrite(ty, opts)
     | FutureRead(ty, opts)
     | FutureWrite(ty, opts) => {
       check_typeidx(ty, type_bound)
+      let is_stream = c is StreamRead(_, _) || c is StreamWrite(_, _)
+      let is_read = c is StreamRead(_, _) || c is FutureRead(_, _)
+      let payload_opt : @component.ValType?? = match
+        (is_stream, type_table[ty]) {
+        (true, Some(Stream(elem))) => Some(elem)
+        (false, Some(Future(elem))) => Some(elem)
+        (_, None) => None
+        (true, Some(_)) => raise SectionParseError(8, "not a `stream` type")
+        (false, Some(_)) => raise SectionParseError(8, "not a `future` type")
+      }
       let options = check_canon_options(opts)
+      for opt in opts {
+        match opt {
+          Memory(_) | Realloc(_) | StringEncoding(_) | Async => ()
+          Callback(_) => raise CanonOptionNotAllowed("callback")
+          PostReturn(_) => raise CanonOptionNotAllowed("post-return")
+          Gc => raise CanonOptionNotAllowed("gc")
+          CoreType(_) => raise CanonOptionNotAllowed("core-type")
+        }
+      }
       self.validate_canon_option_indices(options)
+      options.validate_realloc(self.core.memory_types, self.core.func_types)
+      if payload_opt is Some(Some(elem_ty)) {
+        if options.memory is None {
+          raise MissingCanonOption("memory")
+        }
+        if is_read {
+          let def_scope_id = self
+            .get_local_slot(ty)
+            .map(s => s.defining_scope_id)
+            .unwrap_or(self.types.slot_scope_id)
+          let abi_types : Array[@component.TypeDef?] = []
+          let loc_elem = self.localize_valtype_for_abi(
+            elem_ty,
+            def_scope_id,
+            abi_types,
+            Map([]),
+            Map([]),
+          )
+          if valtype_contains_list_or_string(loc_elem, abi_types, Map([])) &&
+            options.realloc is None {
+            raise MissingCanonOption("realloc")
+          }
+        }
+      }
+    }
+    ContextGet(vt, idx) | ContextSet(vt, idx) => {
+      match vt {
+        I32 | I64 => ()
+        _ =>
+          raise SectionParseError(
+            8, "`context` canonical builtins only support `i32` or `i64`",
+          )
+      }
+      if idx != 0 && idx != 1 {
+        raise SectionParseError(
+          8,
+          "`context` immediate must be zero or one: \{idx}",
+        )
+      }
+      match self.core.context_type {
+        None => self.core.context_type = Some(vt)
+        Some(prev) =>
+          if prev != vt {
+            raise SectionParseError(
+              8, "`context` type must match previous context type",
+            )
+          }
+      }
     }
     _ => ()
   }

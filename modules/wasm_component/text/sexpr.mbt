@@ -135,8 +135,11 @@ fn TextReader::read_string(self : TextReader) -> Bytes raise ComponentTextError 
 ///|
 fn TextReader::read_atom(self : TextReader) -> String raise ComponentTextError {
   lexmatch self.input[self.pos:] with longest {
-    (re"^[^(); \t\r\n]+" as atom, after=_) => {
+    (re"^[^\"(); \t\r\n]+" as atom, after=_) => {
       self.pos += atom.length()
+      if atom == "$" {
+        raise ParseError("empty identifier")
+      }
       atom.to_owned()
     }
     _ => raise ParseError("expected atom")
@@ -182,6 +185,17 @@ fn parse_sexpr(reader : TextReader) -> SExpr raise ComponentTextError {
   if first == Some(')') {
     raise ParseError("unexpected ')'")
   }
+  if first == Some('$') && reader.peek_next_unit() == Some('"') {
+    reader.next_unit() |> ignore
+    let bytes = reader.read_string()
+    if bytes.is_empty() {
+      raise ParseError("empty identifier")
+    }
+    let decoded = @utf8.decode(bytes, ignore_bom=false) catch {
+      _ => raise ParseError("quoted identifier must be valid UTF-8")
+    }
+    return Atom("$" + decoded)
+  }
   if first == Some('"') {
     let start = reader.pos
     let text = reader.read_string()
@@ -200,9 +214,56 @@ fn expr_head_atom(expr : SExpr) -> String? {
 }
 
 ///|
+fn is_bare_wat_idchar(c : Char) -> Bool {
+  let code = c.to_int()
+  code >= 0x21 &&
+  code <= 0x7e &&
+  c != '"' &&
+  c != '(' &&
+  c != ')' &&
+  c != ';' &&
+  c != ',' &&
+  c != '[' &&
+  c != ']' &&
+  c != '{' &&
+  c != '}'
+}
+
+///|
+fn format_wat_atom(text : String) -> String {
+  if !text.has_prefix("$") {
+    return text
+  }
+  let mut needs_quote = text.length() <= 1
+  for c in text[1:] {
+    if !is_bare_wat_idchar(c) {
+      needs_quote = true
+      break
+    }
+  }
+  if !needs_quote {
+    return text
+  }
+  let sb = StringBuilder::StringBuilder()
+  sb.write_string("$\"")
+  for c in text[1:] {
+    match c {
+      '"' => sb.write_string("\\\"")
+      '\\' => sb.write_string("\\\\")
+      '\n' => sb.write_string("\\n")
+      '\r' => sb.write_string("\\r")
+      '\t' => sb.write_string("\\t")
+      _ => sb.write_char(c)
+    }
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+///|
 fn sexpr_to_wat(expr : SExpr) -> String {
   match expr {
-    Atom(text) => text
+    Atom(text) => format_wat_atom(text)
     // Core strings are byte strings. Re-emitting decoded text would change
     // byte escapes (and allow invalid escapes to disappear before validation).
     Str(_, spelling) => spelling

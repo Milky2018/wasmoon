@@ -99,14 +99,29 @@ fn lower_valtype_in_typedef(
 ) -> @component.ValType raise WitError {
   match t {
     Id(n) =>
-      match wit_prim_from_id(n) {
-        Some(p) => Prim(p)
-        None =>
-          match env.named_typeidx.get(n) {
-            Some(i) => TypeIdx(i)
-            None =>
-              raise EncodeError("unknown type `" + n + "` in type definition")
-          }
+      if n == "_" {
+        raise EncodeError("wildcard `_` is only allowed in `result<_, E>`")
+      } else {
+        match wit_prim_from_id(n) {
+          Some(p) => Prim(p)
+          None =>
+            if env.resources.get(n) is Some(true) {
+              let ridx = env.named_typeidx
+                .get(n)
+                .unwrap_or_else(() => {
+                  raise EncodeError("unknown resource `" + n + "`")
+                })
+              TypeIdx(ensure_compound_type(env, "own:\{ridx}", Own(ridx)))
+            } else {
+              match env.named_typeidx.get(n) {
+                Some(i) => TypeIdx(i)
+                None =>
+                  raise EncodeError(
+                    "unknown type `" + n + "` in type definition",
+                  )
+              }
+            }
+        }
       }
     Record(fields) => {
       let lowered : Array[@component.RecordField] = []
@@ -145,14 +160,32 @@ fn lower_valtype_in_typedef(
           let key = "option:" + typeexpr_key_of_valtype(inner)
           TypeIdx(ensure_compound_type(env, key, Option(inner)))
         }
+        "map" => {
+          if args.length() != 2 {
+            raise EncodeError("map<K, V> requires key and value types")
+          }
+          let k = lower_valtype_in_typedef(env, args[0])
+          let v = lower_valtype_in_typedef(env, args[1])
+          let key = "map:" +
+            typeexpr_key_of_valtype(k) +
+            "," +
+            typeexpr_key_of_valtype(v)
+          TypeIdx(ensure_compound_type(env, key, MapType(k, v)))
+        }
         "result" => {
           let ok = if args.length() >= 1 {
-            Some(lower_valtype_in_typedef(env, args[0]))
+            match args[0] {
+              Id("_") => None
+              other => Some(lower_valtype_in_typedef(env, other))
+            }
           } else {
             None
           }
           let err = if args.length() >= 2 {
-            Some(lower_valtype_in_typedef(env, args[1]))
+            match args[1] {
+              Id("_") => None
+              other => Some(lower_valtype_in_typedef(env, other))
+            }
           } else {
             None
           }
@@ -275,6 +308,7 @@ fn build_interface_instancetype_full(
       Variant(v) => v.name
       Flags(f) => f.name
       Enum(e) => e.name
+      Resource(r) => r.name
       _ => continue
     }
     local_types.set(name, item)
@@ -300,8 +334,9 @@ fn build_interface_instancetype_full(
   let roots : Array[String] = []
   let deps_map : Map[String, Array[String]] = Map([])
   for (name, item) in local_types {
-    // A bare alias is emitted first only when reachable from another definition.
-    if item is TypeAlias({ ty: Id(_), .. }) {
+    // Bare aliases and local resources are emitted early only when reachable
+    // from another type definition; otherwise they keep their WIT section position.
+    if item is TypeAlias({ ty: Id(_), .. }) || item is Resource(_) {
       let deps : Set[String] = Set([])
       if item is TypeAlias(t) {
         collect_deps(t.ty, deps)
@@ -351,6 +386,9 @@ fn build_interface_instancetype_full(
                     raise EncodeError("unknown type `" + rhs + "`")
                   })
                 env.export_type(t.name, Eq(target)) |> ignore
+                if env.resources.get(rhs) is Some(true) {
+                  env.resources.set(t.name, true)
+                }
               }
             }
           Record(fields) => {
@@ -370,6 +408,15 @@ fn build_interface_instancetype_full(
                 }
                 List(lower_valtype_in_typedef(env, args[0]))
               }
+              "map" => {
+                if args.length() != 2 {
+                  raise EncodeError("map<K, V> requires key and value types")
+                }
+                MapType(
+                  lower_valtype_in_typedef(env, args[0]),
+                  lower_valtype_in_typedef(env, args[1]),
+                )
+              }
               "tuple" =>
                 Tuple([ for a in args => lower_valtype_in_typedef(env, a) ])
               "option" => {
@@ -382,12 +429,18 @@ fn build_interface_instancetype_full(
               }
               "result" => {
                 let ok = if args.length() >= 1 {
-                  Some(lower_valtype_in_typedef(env, args[0]))
+                  match args[0] {
+                    Id("_") => None
+                    other => Some(lower_valtype_in_typedef(env, other))
+                  }
                 } else {
                   None
                 }
                 let err = if args.length() >= 2 {
-                  Some(lower_valtype_in_typedef(env, args[1]))
+                  match args[1] {
+                    Id("_") => None
+                    other => Some(lower_valtype_in_typedef(env, other))
+                  }
                 } else {
                   None
                 }
@@ -409,6 +462,24 @@ fn build_interface_instancetype_full(
                 }
                 Stream(payload)
               }
+              "borrow" | "own" =>
+                match args {
+                  [Id(resource)] => {
+                    guard env.named_typeidx.get(resource) is Some(ridx) else {
+                      raise EncodeError("unknown type `\{resource}` in \{nm}<>")
+                    }
+                    if nm == "borrow" {
+                      Borrow(ridx)
+                    } else {
+                      Own(ridx)
+                    }
+                  }
+                  [_] => raise EncodeError("\{nm}<> expects a type identifier")
+                  _ =>
+                    raise EncodeError(
+                      "\{nm}<T> requires exactly one type argument",
+                    )
+                }
               _ =>
                 raise EncodeError(
                   "unsupported type alias RHS for `" + t.name + "`",
@@ -447,34 +518,63 @@ fn build_interface_instancetype_full(
         let base = env.alloc_type(Enum(e.cases))
         env.export_type(e.name, Eq(base)) |> ignore
       }
+      Some(Resource(r)) =>
+        if !env.named_typeidx.contains(r.name) {
+          env.export_resource(r.name) |> ignore
+        }
       _ => ()
     }
   }
 
-  // Emit any remaining pure `type a = b` aliases not already emitted by `order`.
+  // Emit any remaining pure `type a = b` aliases (topologically ordered) and resources.
+  let bare_roots : Array[String] = []
   for it in iface.items {
     if it is TypeAlias(t) &&
-      t.ty is Id(rhs) &&
+      t.ty is Id(_) &&
       !env.named_typeidx.contains(t.name) {
-      match wit_prim_from_id(rhs) {
-        Some(p) => {
-          let base = env.alloc_type(DefValType(p))
-          env.export_type(t.name, Eq(base)) |> ignore
-        }
-        None => {
-          let target = env.named_typeidx
-            .get(rhs)
-            .unwrap_or_else(() => {
-              raise EncodeError("unknown type `" + rhs + "`")
-            })
-          env.export_type(t.name, Eq(target)) |> ignore
-        }
+      bare_roots.push(t.name)
+    }
+  }
+  if !bare_roots.is_empty() {
+    let bare_order = topo_sort_graph(
+      bare_roots,
+      deps_map,
+      name => "cycle in interface types at `" + name + "`",
+      make_error=msg => EncodeError(msg),
+    )
+    for name in bare_order {
+      match local_types.get(name) {
+        Some(Resource(r)) =>
+          if !env.named_typeidx.contains(r.name) {
+            env.export_resource(r.name) |> ignore
+          }
+        Some(TypeAlias(t)) =>
+          if t.ty is Id(rhs) && !env.named_typeidx.contains(t.name) {
+            match wit_prim_from_id(rhs) {
+              Some(p) => {
+                let base = env.alloc_type(DefValType(p))
+                env.export_type(t.name, Eq(base)) |> ignore
+              }
+              None => {
+                let target = env.named_typeidx
+                  .get(rhs)
+                  .unwrap_or_else(() => {
+                    raise EncodeError("unknown type `" + rhs + "`")
+                  })
+                env.export_type(t.name, Eq(target)) |> ignore
+                if env.resources.get(rhs) is Some(true) {
+                  env.resources.set(t.name, true)
+                }
+              }
+            }
+          }
+        _ => ()
       }
     }
   }
 
   for it in iface.items {
-    if it is Resource(r) {
+    if it is Resource(r) && !env.named_typeidx.contains(r.name) {
       env.export_resource(r.name) |> ignore
     }
   }

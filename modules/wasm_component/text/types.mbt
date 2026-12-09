@@ -108,16 +108,7 @@ fn parse_type_bound(
   state : ComponentBuildState,
 ) -> @model.TypeBound raise ComponentTextError {
   parse_type_bound_with(bound_expr, expr => {
-    match expr {
-      List([Atom("type"), ..]) => {
-        let sort_ref = parse_component_sort_ref(expr, state)
-        guard sort_ref.sortidx.sort is Type else {
-          raise Unsupported("expected type reference")
-        }
-        sort_ref.sortidx.idx
-      }
-      _ => resolve_reference(expr, state.type_space.names, "type")
-    }
+    parse_component_type_ref(expr, state)
   })
 }
 
@@ -394,9 +385,17 @@ fn parse_structural_typedef(
     "flags" if !(position is InlineValue) => Some(Flags(parse_case_names(body)))
     "enum" if !(position is InlineValue) => Some(Enum(parse_case_names(body)))
     "result" => Some(parse_result_typedef(body, parse_value))
+    "map" => {
+      if body.length() != 3 {
+        raise Unsupported("map type must be `(map <key> <value>)`")
+      }
+      let key_ty = parse_value(body[1])
+      let val_ty = parse_value(body[2])
+      Some(MapType(key_ty, val_ty))
+    }
     "list" | "option" => {
       let fixed_list = head == "list" && body.length() == 3
-      if body.length() != 2 && !(position is Declaration && fixed_list) {
+      if body.length() != 2 && !fixed_list {
         if position is Declaration {
           raise Unsupported(
             if head == "list" {
@@ -516,14 +515,7 @@ fn parse_type_field(
       if items.length() != 2 {
         raise Unsupported("\{head} type must be `(\{head} <type>)`")
       }
-      make_handle_typedef(
-        head,
-        resolve_reference(
-          unwrap_sort_index_expr(items[1], "type"),
-          state.type_space.names,
-          "type",
-        ),
-      )
+      make_handle_typedef(head, parse_component_type_ref(items[1], state))
     }
     List([Atom("resource"), ..] as items) =>
       parse_resource_typedef(items, state)

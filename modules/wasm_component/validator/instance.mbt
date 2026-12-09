@@ -25,9 +25,20 @@ fn ComponentScope::collect_instantiate_resource_subst(
           act_inst, exp_inst, rid_subst,
         )
       }
-      (Type, Type(sig=Resource(expected_rid), is_sub_resource=true, ..)) =>
-        if self.type_sig(a.sortidx.idx, use_known=true) is Resource(actual_rid) {
+      (
+        Type,
+        Type(
+          sig=Resource(expected_rid, def_id=expected_def_id),
+          is_sub_resource=true,
+          ..
+        ),
+      ) =>
+        if self.type_sig(a.sortidx.idx, use_known=true)
+          is Resource(actual_rid, def_id=actual_def_id) {
           rid_subst.set(expected_rid, actual_rid)
+          if expected_def_id != 0 && actual_def_id != 0 {
+            rid_subst.set(res_def_subst_key(expected_def_id), actual_def_id)
+          }
         } else {
           raise SectionParseError(5, "expected resource, found defined type")
         }
@@ -67,12 +78,19 @@ fn ComponentScope::seed_fresh_instantiation_resources(
 ) -> Unit {
   for (_, ext) in exports0.iter() {
     match ext {
-      Type(sig=Resource(rid), is_sub_resource=true, ..) =>
+      Type(sig=Resource(rid, def_id~), is_sub_resource=true, ..) => {
         if rid_subst.get(rid) is None {
           let fresh = self.alloc_resource_id()
           self.types.owned_resource_ids.set(fresh, true)
           rid_subst.set(rid, fresh)
         }
+        if def_id != 0 && def_id != rid {
+          let def_key = res_def_subst_key(def_id)
+          if rid_subst.get(def_key) is None {
+            rid_subst.set(def_key, self.alloc_resource_id())
+          }
+        }
+      }
       Instance(sub_inst) =>
         self.seed_fresh_instantiation_resources(sub_inst.exports, rid_subst)
       _ => ()
@@ -92,25 +110,19 @@ fn ComponentScope::subst_extern_map_for_instantiation(
     let mapped : ExternSig = match ext {
       Type(sig=sig0, slot=slot0, ..) => {
         let substituted = type_sig_subst_resources(sig0, rid_subst)
-        let info : ExportedTypeInfo = match sig0 {
-          Resource(rid0) => {
-            let actual_rid = rid_subst.get(rid0).unwrap_or(rid0)
-            match self.find_type_idx_by_sig(Resource(actual_rid)) {
+        let info : ExportedTypeInfo = match substituted {
+          Resource(actual_rid, def_id=_) =>
+            match self.find_type_idx_by_sig(substituted) {
               Some(idx) => Existing(idx)
               None => Resource(actual_rid)
             }
-          }
           _ =>
             match self.find_type_idx_by_sig(substituted) {
               Some(idx) => Existing(idx)
               None => Opaque
             }
         }
-        let slot = if sig0 is Other {
-          slot0.map(s => slot_subst_resources(s, rid_subst))
-        } else {
-          None
-        }
+        let slot = slot0.map(s => slot_subst_resources(s, rid_subst))
         Type(
           sig=substituted,
           is_sub_resource=false,
@@ -189,7 +201,7 @@ fn ComponentScope::validate_instantiate_typed_args(
           sig=self.type_sig(idx, use_known=true),
           is_sub_resource=false,
           exported_info=None,
-          slot=None,
+          slot=self.get_local_slot(idx),
         )
         check_extern_subtype(
           a.name,
@@ -199,6 +211,9 @@ fn ComponentScope::validate_instantiate_typed_args(
           rid_subst,
           bind_val_eq,
           InstantiateArg,
+          arena=Some(self.types.slot_arena),
+          alloc_rid=Some(() => self.alloc_resource_id()),
+          alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
         )
       }
       (Func, Func(_)) =>
@@ -210,6 +225,9 @@ fn ComponentScope::validate_instantiate_typed_args(
           rid_subst,
           bind_val_eq,
           InstantiateArg,
+          arena=Some(self.types.slot_arena),
+          alloc_rid=Some(() => self.alloc_resource_id()),
+          alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
         )
       (Instance, Instance(exp_inst)) =>
         if self.items.instances.get(idx) is Some(act_inst) {
@@ -220,6 +238,9 @@ fn ComponentScope::validate_instantiate_typed_args(
             rid_subst,
             bind_val_eq,
             InstantiateArg,
+            arena=Some(self.types.slot_arena),
+            alloc_rid=Some(() => self.alloc_resource_id()),
+            alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
           )
         }
       (Value, Value(..)) => {
@@ -235,6 +256,9 @@ fn ComponentScope::validate_instantiate_typed_args(
           rid_subst,
           bind_val_eq,
           InstantiateArg,
+          arena=Some(self.types.slot_arena),
+          alloc_rid=Some(() => self.alloc_resource_id()),
+          alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
         )
       }
       (Component, Component(exp_comp)) =>
@@ -244,6 +268,9 @@ fn ComponentScope::validate_instantiate_typed_args(
             exp_comp,
             ExportAscription,
             exp_outer_subst=rid_subst,
+            arena=Some(self.types.slot_arena),
+            alloc_rid=Some(() => self.alloc_resource_id()),
+            alloc_val_eq_id=Some(() => self.alloc_value_eq_id()),
           ) catch {
             AscribedExportTypeIncompatible =>
               raise ComponentImportTypeMismatch(a.name)
@@ -270,6 +297,9 @@ fn ComponentScope::validate_component_instantiate(
   let seen_args : Map[String, Int32] = Map([])
 
   for a in args {
+    if a.sortidx.sort is Core(core_sort) && core_sort != 0x11 {
+      raise SectionParseError(5, "unsupported component instantiate arg sort")
+    }
     self.check_sortidx(a.sortidx)
     if a.sortidx.sort is Value {
       self.consume_value(a.sortidx.idx, 5)
@@ -342,7 +372,7 @@ fn ComponentScope::inline_export_extern_sig(
     Type => {
       t_idxs.push(idx)
       let sig = self.type_sig(idx, use_known=true)
-      let is_sub_resource = sig is Resource(rid) &&
+      let is_sub_resource = sig is Resource(rid, def_id=_) &&
         self.types.owned_resource_ids.get(rid) == Some(true)
       (
         Type(
@@ -398,7 +428,11 @@ fn ComponentScope::validate_inline_instance_exports(
   let t_idxs : Array[Int32] = []
   let f_idxs : Array[Int32] = []
 
+  let seen_exports : Map[String, String] = Map([])
   for ex in inline_exports {
+    if ex.sortidx.sort is Core(core_sort) && core_sort != 0x11 {
+      raise SectionParseError(5, "unsupported component inline export sort")
+    }
     self.check_sortidx(ex.sortidx)
     if ex.sortidx.sort is Value {
       self.consume_value(ex.sortidx.idx, 5)
@@ -416,8 +450,22 @@ fn ComponentScope::validate_inline_instance_exports(
       )
     }
     validate_extern_name_string(ex.name, self.cfg)
-    if exports.get(ex.name) is Some(_) {
-      raise DuplicateExportName(ex.name)
+    let key = if self.cfg.wit_names {
+      wit_conflict_key(ex.name)
+    } else {
+      ex.name
+    }
+    match seen_exports.get(key) {
+      Some(prev) =>
+        if prev == ex.name {
+          raise DuplicateExportName(ex.name)
+        } else {
+          raise SectionParseError(
+            5,
+            "export name `\{ex.name}` conflicts with previous name `\{prev}`",
+          )
+        }
+      None => seen_exports.set(key, ex.name)
     }
     let (ext_sig, delta) = self.inline_export_extern_sig(
       ex.sortidx,

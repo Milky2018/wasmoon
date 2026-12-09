@@ -1,7 +1,4 @@
 ///|
-const LOWER_KEBAB = reb"[a-z][a-z0-9]*(-[a-z0-9]+)*"
-
-///|
 /// Each segment uses a single letter case. Only the first must start with a letter.
 const KEBAB = reb"([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(-([a-z0-9]+|[A-Z0-9]+))*"
 
@@ -10,6 +7,15 @@ const CANON_VERSION = reb"[1-9][0-9]*|0\.[1-9][0-9]*|0\.0\.(0|[1-9][0-9]*)"
 
 ///|
 const SEMVER = reb"[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?(\+[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?"
+
+///|
+const STRICT_SEMVER = reb"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?(\+[0-9a-zA-Z\-]+(\.[0-9a-zA-Z\-]+)*)?"
+
+///|
+const PKG_PATH = reb"[a-z][a-z0-9]*(-[a-z0-9]+)*:[a-z][a-z0-9]*(-[a-z0-9]+)*/([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(-([a-z0-9]+|[A-Z0-9]+))*"
+
+///|
+const DEP_PKG_ID = reb"[a-z][a-z0-9]*(-[a-z0-9]+)*:[a-z][a-z0-9]*(-[a-z0-9]+)*(/([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(-([a-z0-9]+|[A-Z0-9]+))*)?"
 
 ///|
 const DIGEST = reb"sha(256|384|512)-[a-zA-Z0-9+/?]+={0,2}"
@@ -22,8 +28,9 @@ fn is_kebab_case(name : Bytes) -> Bool {
 ///|
 fn is_package_name(name : Bytes) -> Bool {
   lexmatch name with longest {
-    (reb"^" + LOWER_KEBAB + reb":" + LOWER_KEBAB + reb"/" + KEBAB, after=tail) =>
-      tail.is_empty() || tail =~ (reb"^@" + (SEMVER | CANON_VERSION) + reb"$")
+    (reb"^" + PKG_PATH, after=tail) =>
+      tail.is_empty() ||
+      tail =~ (reb"^@" + (STRICT_SEMVER | CANON_VERSION) + reb"$")
     _ => false
   }
 }
@@ -55,7 +62,7 @@ fn is_dependency_range(range : BytesView) -> Bool {
 ///|
 fn is_unlocked_dep_name(name : Bytes) -> Bool {
   lexmatch name with longest {
-    (reb"^unlocked-dep=<" + LOWER_KEBAB + reb":" + LOWER_KEBAB, after=tail) =>
+    (reb"^unlocked-dep=<" + DEP_PKG_ID, after=tail) =>
       match tail {
         b">" | b"@*>" => true
         _ =>
@@ -99,8 +106,8 @@ fn is_url_name(name : Bytes) -> Bool {
 
 ///|
 fn is_locked_dep_name(name : Bytes) -> Bool {
-  lexmatch name {
-    (reb"^locked-dep=<" + LOWER_KEBAB + reb":" + LOWER_KEBAB, after=tail) =>
+  lexmatch name with longest {
+    (reb"^locked-dep=<" + DEP_PKG_ID, after=tail) =>
       lexmatch tail {
         (reb"^>", after=suffix) => has_optional_integrity(suffix)
         (reb"^@" + SEMVER + reb">", after=suffix) =>
@@ -113,6 +120,9 @@ fn is_locked_dep_name(name : Bytes) -> Bool {
 
 ///|
 fn validate_name_bytes(name : Bytes) -> Unit raise ComponentValidationError {
+  ignore(@utf8.decode(name, ignore_bom=false)) catch {
+    _ => raise InvalidKebabName(name.to_string())
+  }
   if !is_kebab_case(name) &&
     !is_package_name(name) &&
     !is_bracket_resource_name(name) {
@@ -124,6 +134,9 @@ fn validate_name_bytes(name : Bytes) -> Unit raise ComponentValidationError {
 fn validate_import_name_bytes(
   name : Bytes,
 ) -> Unit raise ComponentValidationError {
+  ignore(@utf8.decode(name, ignore_bom=false)) catch {
+    _ => raise InvalidKebabName(name.to_string())
+  }
   // Component imports allow WIT dependency specifiers like `locked-dep=...`,
   // `unlocked-dep=...`, `url=...`, and `integrity=...`.
   if !is_kebab_case(name) &&
@@ -252,12 +265,17 @@ fn validate_name_attributes(
           )
         }
         has_version = true
+        if !(sort is Instance) {
+          raise SectionParseError(
+            section, "only instances can have an `versionsuffix`",
+          )
+        }
         guard name.rev_find(b"@") is Some(at) else {
           raise SectionParseError(section, "invalid version suffix")
         }
         let base = name[at + 1:]
         if !(base =~ (reb"^" + CANON_VERSION + reb"$")) ||
-          !((base.to_owned() + version) =~ (reb"^" + SEMVER + reb"$")) {
+          !((base.to_owned() + version) =~ (reb"^" + STRICT_SEMVER + reb"$")) {
           raise SectionParseError(section, "invalid version suffix")
         }
       }
@@ -307,8 +325,21 @@ fn ascii_lower_key(s : String) -> String {
 ///|
 fn wit_name_conflict_base(name : String) -> String {
   lexmatch name {
-    (re"^\[(method|static)\][^.]*\.", after=suffix) =>
-      suffix.replace_all(old=".", new="").to_owned()
+    (re"^\[(method|static)\]", after=rest) =>
+      match rest.split_once(".") {
+        Some((res_view, member_view)) => {
+          let res = ascii_lower_key(res_view.to_owned())
+          let member_clean = ascii_lower_key(
+            member_view.replace_all(old=".", new="").to_owned(),
+          )
+          if res == member_clean {
+            res
+          } else {
+            "[member]" + res + "." + member_clean
+          }
+        }
+        None => name
+      }
     _ => name
   }
 }
@@ -466,6 +497,9 @@ fn validate_bracketed_func_name(
   }
   match info.kind {
     Constructor => {
+      if ft.is_async {
+        raise SectionParseError(section, "constructor function cannot be async")
+      }
       guard ft.result is Some(r) else {
         raise SectionParseError(section, "constructor must return a value")
       }
@@ -509,12 +543,16 @@ fn validate_bracketed_func_sig(
   let expected_sig = scope.type_sig(expected_tyidx, use_known=true)
   match info.kind {
     Constructor => {
+      if sig.is_async {
+        raise SectionParseError(section, "constructor function cannot be async")
+      }
       guard sig.result is Some(r) else {
         raise SectionParseError(section, "constructor must return a value")
       }
       let ok = match r {
-        Own(rid) => TypeSig::Resource(rid) == expected_sig
-        Result(Some(Own(rid)), _) => TypeSig::Resource(rid) == expected_sig
+        Own(rid, def_id=_) => TypeSig::Resource(rid, def_id=0) == expected_sig
+        Result(Some(Own(rid, def_id=_)), _) =>
+          TypeSig::Resource(rid, def_id=0) == expected_sig
         _ => false
       }
       if !ok {
@@ -525,10 +563,10 @@ fn validate_bracketed_func_sig(
       if sig.params.is_empty() || sig.params[0].name != "self" {
         raise SectionParseError(section, "method must take `self`")
       }
-      guard sig.params[0].ty is Borrow(rid) else {
+      guard sig.params[0].ty is Borrow(rid, def_id=_) else {
         raise SectionParseError(section, "method must take `borrow`")
       }
-      if TypeSig::Resource(rid) != expected_sig {
+      if TypeSig::Resource(rid, def_id=0) != expected_sig {
         raise SectionParseError(section, "method does not match resource")
       }
     }

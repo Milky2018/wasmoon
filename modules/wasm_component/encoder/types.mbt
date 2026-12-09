@@ -100,7 +100,10 @@ fn write_annotated_blob_name(
 fn write_valtype(out : @binary.Writer, vt : @model.ValType) -> Unit {
   match vt {
     Prim(p) => out.write_byte(p.opcode())
-    TypeIdx(idx) => out.write_s32(idx)
+    TypeIdx(idx) =>
+      out.write_s64(
+        idx.reinterpret_as_uint().to_uint64().reinterpret_as_int64(),
+      )
   }
 }
 
