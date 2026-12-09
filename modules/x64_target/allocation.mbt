@@ -44,10 +44,14 @@ priv enum AllocationRegisterRole {
 }
 
 ///|
+/// SysV caller-saved homes first, followed by RBX and R12-R14.
+let int_value_home_order : Array[Int32] = [0, 1, 2, 6, 7, 8, 9, 3, 12, 13, 14]
+
+///|
 fn allocation_register_role(reg : @vcode.PhysicalReg) -> AllocationRegisterRole {
   match reg.class {
     Int =>
-      if [0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14].contains(reg.id) {
+      if int_value_home_order.contains(reg.id) {
         ValueHome
       } else if reg.id == 10 {
         SpillEditFixedOperand
@@ -116,11 +120,8 @@ fn is_allocatable(reg : @vcode.PhysicalReg) -> Bool {
 ///|
 fn allocatable_physical_regs() -> Array[@vcode.PhysicalReg] {
   let regs : Array[@vcode.PhysicalReg] = []
-  for index in 0..<16 {
-    let reg = int_physical(index)
-    if allocation_register_role(reg).allows_value_home() {
-      regs.push(reg)
-    }
+  for index in int_value_home_order {
+    regs.push(int_physical(index))
   }
   for index in 0..<16 {
     let reg = fp_physical(index)
