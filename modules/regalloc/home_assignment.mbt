@@ -184,9 +184,23 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   for block in 0..<function.block_count() {
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
-      for operand in function.instruction_operands(instruction) {
-        if operand.constraint is PreservedHome || operand_reads_late(operand) {
-          for clobber in function.instruction_clobbers(instruction) {
+      let clobbers = function.instruction_clobbers(instruction)
+      if clobbers.is_empty() {
+        continue
+      }
+      let late = operand_program_point(block, instruction_index, Late)
+      let operands = function.instruction_operands(instruction)
+      for operand in operands {
+        if operand.constraint is PreservedHome ||
+          operand_crosses_clobber(
+            operand,
+            operands,
+            late,
+            segments,
+            segments_by_value,
+            ranges.block_order,
+          ) {
+          for clobber in clobbers {
             if physical_register_class_index(clobber.class) ==
               physical_register_class_index(operand.vreg.class) &&
               !home_reg_is_forbidden(operand.vreg.id, clobber) {

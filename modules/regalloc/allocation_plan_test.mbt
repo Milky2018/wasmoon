@@ -765,6 +765,98 @@ test "tied late AnyLocation operands reuse a dying input spill in either order" 
 }
 
 ///|
+test "a tied result preserves an input that the next instruction still reads" {
+  let input = value(0)
+  let result = value(1)
+  for constraint in [@regalloc.OperandConstraint::AnyLocation, AnyReg] {
+    let read = @regalloc.Operand::use_reg(input)
+      .with_timing(Late)
+      .with_constraint(constraint)
+      .with_tie(0)
+    let write = @regalloc.Operand::def(result)
+      .with_constraint(constraint)
+      .with_tie(0)
+    for operands in [[read, write], [write, read]] {
+      let function : CfgTestFunction = {
+        value_count: 2,
+        blocks: [[0, 1]],
+        entry_values: [input],
+        instructions: [
+          operands,
+          [
+            @regalloc.Operand::use_reg(input).with_constraint(AnyLocation),
+            @regalloc.Operand::use_reg(result).with_constraint(AnyLocation),
+          ],
+        ],
+        clobbers: [[], []],
+        successors: [[]],
+        parameters: [[]],
+        edge_arguments: [[]],
+      }
+      for regs in [[], [int_reg(0)]] {
+        let plan = @regalloc.allocate_function(
+          function,
+          MachineEnv(regs, [int_reg(1)]),
+        )
+        assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+      }
+    }
+  }
+}
+
+///|
+test "early results survive the clobber until their spill writeback" {
+  let v = value(0)
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  for role in [@regalloc.OperandRole::Def, UseDef] {
+    let write = @regalloc.Operand::def(v).with_timing(Early)
+    let function : CfgTestFunction = {
+      value_count: 1,
+      blocks: [[0, 1]],
+      entry_values: if role is UseDef {
+        [v]
+      } else {
+        []
+      },
+      instructions: [
+        [{ ..write, role, }],
+        [@regalloc.Operand::use_reg(v).with_constraint(AnyLocation)],
+      ],
+      clobbers: [[r0], []],
+      successors: [[]],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([], [r0, r1]))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r1)))
+  }
+}
+
+///|
+test "a clobbered dead early definition needs no writeback" {
+  let v = value(0)
+  let r0 = int_reg(0)
+  let write = @regalloc.Operand::def(v).with_constraint(FixedReg(r0))
+  let early = write.with_timing(Early)
+  for defs in [[early], [early, write]] {
+    let function : CfgTestFunction = {
+      value_count: 1,
+      blocks: [[0]],
+      entry_values: [],
+      instructions: [defs],
+      clobbers: [[r0]],
+      successors: [[]],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([], [r0]))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r0)))
+    assert_eq(plan.edits().length(), defs.length() - 1)
+  }
+}
+
+///|
 test "early inputs leave a surviving scratch for late inputs" {
   let r0 = int_reg(0)
   let r1 = int_reg(1)
