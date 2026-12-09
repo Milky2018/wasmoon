@@ -320,20 +320,9 @@ fn[F : FunctionView, S : AllocationSink] verify_function_allocation(
   // loops add one pass per refinement round. Blocks unreachable from any
   // root keep their index order at the end, matching the staged seeding
   // below.
-  let priority = Array::make(block_count, block_count)
-  let order = reverse_postorder_from_roots(successors, has_predecessor)
-  for index, block in order {
-    priority[block] = index
-  }
-  let order = Array::makei(block_count, block => block)
-  order.sort_by((left, right) => {
-    let by_priority = priority[left] - priority[right]
-    if by_priority != 0 {
-      by_priority
-    } else {
-      left - right
-    }
-  })
+  let order = @allocation_types.verification_block_order(
+    successors, has_predecessor,
+  )
   let incoming : Array[PlanState?] = Array::make(block_count, None)
   let pending = Array::make(block_count, false)
   for block in 0..<block_count {
