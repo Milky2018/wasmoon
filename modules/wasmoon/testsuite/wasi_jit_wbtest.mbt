@@ -3182,7 +3182,6 @@ test "wasi jit: sock_send nonzero siflags still returns ENOTSOCK (57)" {
 
 ///|
 test "wasi imports preserve readlink and symlink semantics in both engines" {
-  guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() +
     "/wasmoon-wasi-import-paths-\{@wasi.native_clock_gettime_monotonic()}"
   guard @wasi.native_mkdir(root, 0o700) else {
@@ -3200,19 +3199,13 @@ test "wasi imports preserve readlink and symlink semantics in both engines" {
   }
   defer @wasi.native_unlinkat(0, root + "/directory", @wasi.AT_REMOVEDIR)
     |> ignore
-  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
-    fail("could not create link")
-  }
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
-  for
-    case in [
-      ("link", 0, 0, 0, 33),
-      ("file", 0, 28, -1, 33),
-      ("missing", 0, 44, -1, 33),
-      ("link", 1, 0, 1, 102),
-      ("link", 8, 0, 4, 102),
-    ] {
-    let (path, length, errno, count, first_byte) = case
+  fn check_readlink_case(
+    path : String,
+    length : Int32,
+    errno : Int32,
+    count : Int32,
+    first_byte : Int32,
+  ) raise {
     let source = "(module (import \"wasi_snapshot_preview1\" \"path_readlink\" (func $readlink (param i32 i32 i32 i32 i32 i32) (result i32))) (memory (export \"memory\") 1) (data (i32.const 0) \"\{path}\") (func (export \"test\") (result i32 i32 i32) (i32.store8 (i32.const 100) (i32.const 33)) (i32.store (i32.const 200) (i32.const -1)) (call $readlink (i32.const 3) (i32.const 0) (i32.const \{path.length()}) (i32.const 100) (i32.const \{length}) (i32.const 200)) (i32.load (i32.const 200)) (i32.load8_u (i32.const 100))))"
     let result = compare_wasi_with_options(source, "test", preopens=[
       (root, "/"),
@@ -3227,6 +3220,24 @@ test "wasi imports preserve readlink and symlink semantics in both engines" {
     }
     inspect(values_array_equal(interp, expected), content="true")
     inspect(values_array_equal(jit, expected), content="true")
+  }
+  for case in [("file", 0, 28, -1, 33), ("missing", 0, 44, -1, 33)] {
+    let (path, length, errno, count, first_byte) = case
+    check_readlink_case(path, length, errno, count, first_byte)
+  }
+  guard @test_fs.host_symlinks_available() else { return }
+  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
+    fail("could not create link")
+  }
+  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  for
+    case in [
+      ("link", 0, 0, 0, 33),
+      ("link", 1, 0, 1, 102),
+      ("link", 8, 0, 4, 102),
+    ] {
+    let (path, length, errno, count, first_byte) = case
+    check_readlink_case(path, length, errno, count, first_byte)
   }
   for
     case in [

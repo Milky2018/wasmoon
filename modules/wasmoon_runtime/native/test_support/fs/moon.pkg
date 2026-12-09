@@ -1,3 +1,11 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/env",
+} for "test"
+
 options(
   "native-stub": [ "symlink_probe.c" ],
 )

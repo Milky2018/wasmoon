@@ -41,6 +41,20 @@ int wmain(int argc, wchar_t **argv) {
         NULL};
     return (int)_wspawnv(_P_WAIT, argv[2], args);
   }
+  if (!wcscmp(argv[1], L"probe")) {
+    assert(argc == 3);
+    remove_process_privilege();
+    const wchar_t *args[] = {
+        L"moon",
+        L"test",
+        L"--target",
+        L"native",
+        L"--no-parallelize",
+        L"-p",
+        L"Milky2018/wasmoon_runtime/native/test_support/fs",
+        NULL};
+    return (int)_wspawnv(_P_WAIT, argv[2], args);
+  }
   assert(argc == 2);
   int enabled = !wcscmp(argv[1], L"1");
   int root = wasmoon_windows_open(".", WASMOON_O_DIRECTORY, 0);
