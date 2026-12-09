@@ -14,6 +14,7 @@ priv struct RegisterAllocationIndex {
   owner_run_count : Array[Int32]
   block_order : Array[Int32]
   roots : Array[Int32]
+  root_by_slot : Array[Int32]
   left : Array[Int32]
   right : Array[Int32]
   parent : Array[Int32]
@@ -61,6 +62,7 @@ fn RegisterAllocationIndex::for_session(
   segment_owner : Array[Int32],
   owner_run_count : Array[Int32],
   block_order : Array[Int32],
+  aliases~ : Array[(Int32, Int32)] = [],
 ) -> RegisterAllocationIndex {
   session.occupied_block_order.clear()
   session.occupied_block_order.append(block_order)
@@ -72,12 +74,23 @@ fn RegisterAllocationIndex::for_session(
   reset_dense_array(session.occupied_next, segments.length(), -1)
   reset_dense_array(session.occupied_starts, segments.length(), 0L)
   reset_dense_array(session.occupied_ends, segments.length(), 0L)
+  // Typed registers that alias must probe and update the same occupancy tree.
+  let root_by_slot = if aliases.is_empty() {
+    []
+  } else {
+    let owners = Array::makei(register_count, i => i)
+    for (slot, owner) in aliases {
+      owners[slot] = owner
+    }
+    owners
+  }
   let index : RegisterAllocationIndex = {
     segments,
     segment_owner,
     owner_run_count,
     block_order: session.occupied_block_order,
     roots: session.occupied_roots,
+    root_by_slot,
     left: session.occupied_left,
     right: session.occupied_right,
     parent: session.occupied_parent,
@@ -90,6 +103,18 @@ fn RegisterAllocationIndex::for_session(
     index.refresh_segment(segment.id)
   }
   index
+}
+
+///|
+fn RegisterAllocationIndex::root_slot(
+  self : RegisterAllocationIndex,
+  typed_slot : Int32,
+) -> Int32 {
+  if self.root_by_slot.is_empty() {
+    typed_slot
+  } else {
+    self.root_by_slot[typed_slot]
+  }
 }
 
 ///|
@@ -213,9 +238,10 @@ fn RegisterAllocationIndex::rotate_right(
 ///|
 fn RegisterAllocationIndex::insert(
   self : RegisterAllocationIndex,
-  register : Int32,
+  typed_slot : Int32,
   segment : Int32,
 ) -> Unit {
+  let register = self.root_slot(typed_slot)
   let owner = self.segment_owner[segment]
   while self.owner_run_count.length() <= owner {
     self.owner_run_count.push(0)
@@ -288,9 +314,10 @@ fn RegisterAllocationIndex::insert(
 ///|
 fn RegisterAllocationIndex::remove(
   self : RegisterAllocationIndex,
-  register : Int32,
+  typed_slot : Int32,
   segment : Int32,
 ) -> Unit {
+  let register = self.root_slot(typed_slot)
   let previous = self.previous_order[segment]
   let next = self.next_order[segment]
   let owner = self.segment_owner[segment]
@@ -343,9 +370,10 @@ fn RegisterAllocationIndex::seek(
 ///|
 fn RegisterAllocationIndex::seek_key(
   self : RegisterAllocationIndex,
-  register : Int32,
+  typed_slot : Int32,
   point_key : Int64,
 ) -> Int32 {
+  let register = self.root_slot(typed_slot)
   let mut current = self.roots[register]
   let mut candidate = -1
   while current >= 0 {

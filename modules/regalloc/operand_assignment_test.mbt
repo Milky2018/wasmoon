@@ -430,3 +430,95 @@ test "two tied groups can borrow without restoring a dead input" {
     plan.edits().any(edit => edit.value == b && edit.position is After(0)),
   )
 }
+
+///|
+test "a tied output and an independent output keep both results" {
+  let a = value(0)
+  let c = value(1)
+  let d = value(2)
+  let r0 = int_reg(0)
+  let read = @regalloc.Operand::use_reg(a)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let tied = @regalloc.Operand::def(c).with_constraint(AnyLocation).with_tie(0)
+  let independent = @regalloc.Operand::def(d).with_constraint(AnyLocation)
+  let next = [c, d].map(v => {
+    @regalloc.Operand::use_reg(v).with_constraint(AnyLocation)
+  })
+  let timings : Array[(@regalloc.OperandTiming, @regalloc.OperandTiming)] = [
+    (Late, Late),
+    (Early, Early),
+    (Early, Late),
+    (Late, Early),
+  ]
+  for
+    (first, second) in [
+      (tied, independent.with_constraint(FixedReg(r0))),
+      (tied.with_constraint(FixedReg(r0)), independent),
+    ] {
+    for (t1, t2) in timings {
+      let group_def = first.with_timing(t1)
+      let single_def = second.with_timing(t2)
+      for ops in [[group_def, read, single_def], [single_def, read, group_def]] {
+        let f = single_block(3, [ops, next], [[], []], entry_values=[a])
+        let plan = @regalloc.allocate_function(
+          f,
+          MachineEnv([r0], [int_reg(1), int_reg(2)]),
+        )
+        assert_not_eq(plan.operand_location(0, 0), plan.operand_location(0, 2))
+      }
+    }
+  }
+}
+
+///|
+test "a dead early output can hand off its fixed location to a late output" {
+  let a = value(0)
+  let c = value(1)
+  let d = value(2)
+  let r0 = int_reg(0)
+  let old = @regalloc.Operand::use_reg(a)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let first = @regalloc.Operand::def(c)
+    .with_constraint(FixedReg(r0))
+    .with_tie(0)
+  let second = @regalloc.Operand::def(d).with_constraint(FixedReg(r0))
+  for
+    (group_def, single_def, result) in [
+      (first.with_timing(Early), second, d),
+      (first, second.with_timing(Early), c),
+    ] {
+    let f = single_block(
+      3,
+      [[old, group_def, single_def], [@regalloc.Operand::use_reg(result)]],
+      [[], []],
+      entry_values=[a],
+    )
+    let plan = @regalloc.allocate_function(f, MachineEnv([r0], [int_reg(1)]))
+    assert_eq(plan.operand_location(0, 1), plan.operand_location(0, 2))
+  }
+}
+
+///|
+test "a flexible late input stays in its spill when an early tie needs the surviving register" {
+  let old = value(0)
+  let result = value(2)
+  let r0 = int_reg(0)
+  let scratch = int_reg(1)
+  let write = @regalloc.Operand::def(result).with_timing(Early).with_tie(0)
+  let read = @regalloc.Operand::use_reg(old)
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  let late = @regalloc.Operand::use_reg(old)
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+  let next = @regalloc.Operand::use_reg(result).with_constraint(AnyLocation)
+  let f = single_block(3, [[write, read, late], [next]], [[scratch], []], entry_values=[
+    old,
+    value(1),
+  ])
+  let plan = @regalloc.allocate_function(f, MachineEnv([r0], [scratch]))
+  assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r0)))
+  assert_true(plan.operand_location(0, 2).unwrap().is_spill())
+}

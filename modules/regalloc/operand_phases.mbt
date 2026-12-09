@@ -164,50 +164,93 @@ fn link_internal_reads(
 }
 
 ///|
-/// Values a tied location must hold at instruction entry, at its late read,
-/// and after each phase writes its results.
-priv struct TiedOperandPhases {
-  mut incoming : VirtualReg?
-  mut late : VirtualReg?
-  mut early_def : VirtualReg?
-  mut late_def : VirtualReg?
-  mut early_live_out : Bool
+/// Constraints, selection and phase lifetimes of operands sharing one location.
+priv struct OperandTie {
+  mut constraint : OperandConstraint
+  mut preserved_home : Location?
+  mut location : Location?
+  mut crosses_clobber : Bool
+  mut phases : OperandPhases
 }
 
 ///|
-fn TiedOperandPhases::conflicts(
-  self : TiedOperandPhases,
-  other : Operand,
-  forwarded : Bool,
-) -> Bool {
-  (
-    self.incoming is Some(input) &&
-    other.vreg != input &&
-    !(other.role is Def) &&
-    !forwarded
-  ) ||
-  (
-    self.late is Some(value) &&
-    other.vreg != value &&
-    other.timing is Early &&
-    !(other.role is Use)
-  )
+/// Reads and writes that must share one physical location. An untied operand
+/// contributes one set of requirements and a tie combines those of its members.
+#valtype
+priv struct OperandPhases {
+  incoming : VirtualReg?
+  late : VirtualReg?
+  early_def : VirtualReg?
+  late_def : VirtualReg?
+  early_live_out : Bool
 }
 
 ///|
-fn TiedOperandPhases::interferes(
-  self : TiedOperandPhases,
-  other : TiedOperandPhases,
-) -> Bool {
-  fn different(a : VirtualReg?, b : VirtualReg?) -> Bool {
-    a is Some(left) && b is Some(right) && left != right
+fn OperandPhases::empty() -> OperandPhases {
+  {
+    incoming: None,
+    late: None,
+    early_def: None,
+    late_def: None,
+    early_live_out: false,
   }
+}
+
+///|
+fn OperandPhases::with_operand(
+  self : OperandPhases,
+  op : Operand,
+  forwarded : Bool,
+) -> OperandPhases {
+  {
+    incoming: if !(op.role is Def) && !forwarded {
+      Some(op.vreg)
+    } else {
+      self.incoming
+    },
+    late: if operand_reads_late(op) {
+      Some(op.vreg)
+    } else {
+      self.late
+    },
+    early_def: if op.timing is Early && !(op.role is Use) {
+      Some(op.vreg)
+    } else {
+      self.early_def
+    },
+    late_def: if op.timing is Late && !(op.role is Use) {
+      Some(op.vreg)
+    } else {
+      self.late_def
+    },
+    early_live_out: self.early_live_out,
+  }
+}
+
+///|
+fn different_values(a : VirtualReg?, b : VirtualReg?) -> Bool {
+  a is Some(left) && b is Some(right) && left != right
+}
+
+///|
+fn OperandPhases::reads_conflict(
+  self : OperandPhases,
+  other : OperandPhases,
+) -> Bool {
+  different_values(self.incoming, other.incoming) ||
+  different_values(self.late, other.early_def)
+}
+
+///|
+fn OperandPhases::interferes(
+  self : OperandPhases,
+  other : OperandPhases,
+) -> Bool {
   // Sharing an incoming value does not make two simultaneous outputs interchangeable.
-  different(self.incoming, other.incoming) ||
-  different(self.late, other.early_def) ||
-  different(other.late, self.early_def) ||
-  different(self.early_def, other.early_def) ||
-  different(self.late_def, other.late_def) ||
-  (self.early_live_out && different(self.early_def, other.late_def)) ||
-  (other.early_live_out && different(other.early_def, self.late_def))
+  self.reads_conflict(other) ||
+  different_values(other.late, self.early_def) ||
+  different_values(self.early_def, other.early_def) ||
+  different_values(self.late_def, other.late_def) ||
+  (self.early_live_out && different_values(self.early_def, other.late_def)) ||
+  (other.early_live_out && different_values(other.early_def, self.late_def))
 }

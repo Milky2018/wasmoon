@@ -560,12 +560,17 @@ fn push_bundle_register_candidates(
   registers : Array[PhysicalReg],
   candidate : PhysicalReg?,
 ) -> Unit {
-  if candidate is Some(reg) &&
-    register_indexes.find(registers, reg) is Some(index) &&
-    !order_marks[index] {
-    order_marks[index] = true
-    order.push(index)
+  guard candidate is Some(reg) &&
+    register_indexes.find(registers, reg) is Some(owner) else {
+    return
   }
+  let index = if registers[owner] == reg {
+    owner
+  } else {
+    guard registers.search(reg) is Some(typed_slot) else { return }
+    typed_slot
+  }
+  push_bundle_register_index(order, order_marks, index)
 }
 
 ///|
@@ -655,7 +660,7 @@ fn evict_bundle_conflicts(
   for conflict in conflicts {
     let hint = match context.states[conflict] {
       BundleReg(reg) => {
-        // Occupancy is indexed by the allocated register's exact table slot.
+        // Keep the typed slot for requeueing. Occupancy resolves its physical owner.
         let slot = environment.allocatable_regs.search(reg).unwrap()
         for segment_id in context.segments[conflict] {
           occupied.remove(slot, segment_id)
@@ -1276,6 +1281,10 @@ fn[F : FunctionView] allocate_bundles(
   )
   let owner_run_count = session.owner_run_count
   reset_dense_array(owner_run_count, context.states.length(), 0)
+  let register_indexes = PhysicalRegisterIndex::for_session(
+    session,
+    environment.allocatable_regs,
+  )
   let occupied = RegisterAllocationIndex::for_session(
     session,
     environment.allocatable_regs.length(),
@@ -1283,10 +1292,7 @@ fn[F : FunctionView] allocate_bundles(
     segment_owner,
     owner_run_count,
     ranges.block_order,
-  )
-  let register_indexes = PhysicalRegisterIndex::for_session(
-    session,
-    environment.allocatable_regs,
+    aliases=register_indexes.aliases,
   )
   let clobbers = build_register_clobber_index(
     function,

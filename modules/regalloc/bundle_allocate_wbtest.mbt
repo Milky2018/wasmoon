@@ -900,20 +900,21 @@ test "two-fragment bundle keeps density eviction cost" {
 
 ///|
 priv struct ClobberIndexTestFunction {
-  class : RegClass
+  successors : Array[Array[Int32]]
+  classes : Array[RegClass]
   blocks : Array[Array[Int32]]
   operands : Array[Array[Operand]]
   clobbers : Array[Array[PhysicalReg]]
 }
 
 ///|
-impl FunctionView for ClobberIndexTestFunction with fn value_count(_self) -> Int32 {
-  1
+impl FunctionView for ClobberIndexTestFunction with fn value_count(self) -> Int32 {
+  self.classes.length()
 }
 
 ///|
-impl FunctionView for ClobberIndexTestFunction with fn value_class(self, _value) -> RegClass {
-  self.class
+impl FunctionView for ClobberIndexTestFunction with fn value_class(self, value) -> RegClass {
+  self.classes[value]
 }
 
 ///|
@@ -1000,19 +1001,19 @@ impl FunctionView for ClobberIndexTestFunction with fn block_instruction_at(
 
 ///|
 impl FunctionView for ClobberIndexTestFunction with fn block_successor_count(
-  _self,
-  _block,
+  self,
+  block,
 ) -> Int32 {
-  0
+  self.successors[block].length()
 }
 
 ///|
 impl FunctionView for ClobberIndexTestFunction with fn block_successor_at(
-  _self,
-  _block,
-  _successor,
+  self,
+  block,
+  successor,
 ) -> Int32 {
-  abort("invalid block successor index")
+  self.successors[block][successor]
 }
 
 ///|
@@ -1057,7 +1058,8 @@ test "clobber index follows custom block order and fixed operands" {
   let r2 : PhysicalReg = { id: 2, class: Int, }
   let value : VirtualReg = { id: 0, class: Int, }
   let function : ClobberIndexTestFunction = {
-    class: Int,
+    successors: [[], [], []],
+    classes: [Int],
     blocks: [[0], [1], [2]],
     operands: [[], [Operand::use_reg(value).with_constraint(FixedReg(r1))], []],
     clobbers: [[r0], [], [r0]],
@@ -1095,7 +1097,8 @@ test "late inputs avoid clobbered aliases in homes and scratch registers" {
     let scratch : PhysicalReg = { id: id + 1, class: Float, }
     let safe : PhysicalReg = { id: id + 2, class: Float, }
     let function : ClobberIndexTestFunction = {
-      class: Float,
+      successors: [[]],
+      classes: [Float],
       blocks: [[0, 1]],
       operands: [[Operand::def(v)], [Operand::use_reg(v).with_timing(Late)]],
       clobbers: [
@@ -1359,7 +1362,8 @@ test "a live-through value survives clobbers of every register alias" {
     for registers in [[fp, vec], [vec, fp]] {
       for clobber in [fp, vec] {
         let function : ClobberIndexTestFunction = {
-          class: FpVector,
+          successors: [[]],
+          classes: [FpVector],
           blocks: [[0, 1, 2]],
           operands: [[Operand::def(value)], [], [Operand::use_reg(value)]],
           clobbers: [[], [clobber], []],
@@ -1368,5 +1372,93 @@ test "a live-through value survives clobbers of every register alias" {
         assert_true(plan.value_location(0).unwrap().is_spill())
       }
     }
+  }
+}
+
+///|
+test "overlapping Float and FpVector values use distinct physical registers" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let w : VirtualReg = { id: 1, class: FpVector, }
+  let function : ClobberIndexTestFunction = {
+    successors: [[]],
+    classes: [Float, FpVector],
+    blocks: [[0, 1, 2]],
+    operands: [
+      [Operand::def(v)],
+      [Operand::def(w)],
+      [Operand::use_reg(v), Operand::use_reg(w)],
+    ],
+    clobbers: [[], [], []],
+  }
+  for id in [0, 256] {
+    let f : PhysicalReg = { id, class: Float, }
+    let x : PhysicalReg = { id, class: FpVector, }
+    for registers in [[f, x], [x, f]] {
+      let plan = allocate_function(
+        function,
+        MachineEnv(registers, [{ ..f, id: 1, }, { ..x, id: 2, }]),
+      )
+      let a = plan.operand_location(2, 0).unwrap().register_unchecked()
+      let b = plan.operand_location(2, 1).unwrap().register_unchecked()
+      assert_false(same_physical_register(a, b))
+    }
+  }
+}
+
+///|
+test "borrowing an aliased slot saves its resident in the resident's register class" {
+  let b : VirtualReg = { id: 1, class: FpVector, }
+  let v0 : PhysicalReg = { id: 0, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let v1 : PhysicalReg = { id: 1, class: FpVector, }
+  for a_reg in [f0, v0] {
+    let a : VirtualReg = { id: 0, class: a_reg.class, }
+    let read_a = Operand::use_reg(a).with_constraint(FixedReg(a_reg))
+    let function : ClobberIndexTestFunction = {
+      successors: [[]],
+      classes: [a.class, b.class],
+      blocks: [[0, 1, 2, 3, 4]],
+      clobbers: [[], [], [], [v1], []],
+      operands: [
+        [Operand::def(a).with_constraint(FixedReg(a_reg))],
+        [Operand::def(b).with_constraint(FixedReg(v1))],
+        [read_a],
+        [Operand::use_reg(b).with_timing(Late)],
+        [read_a],
+      ],
+    }
+    for regs in [[v0, f0, v1], [f0, v0, v1]] {
+      let plan = allocate_function(function, MachineEnv(regs, []))
+      assert_eq(plan.operand_location(3, 0), Some(Location::reg(v0)))
+      for edit in plan.edits() {
+        if edit.value == a {
+          if edit.from.register() is Some(reg) {
+            assert_eq(reg.class, a.class)
+          }
+          if edit.to.register() is Some(reg) {
+            assert_eq(reg.class, a.class)
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+test "a register preference selects its typed view of a physical alias" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let reg : PhysicalReg = { id: 1, class: Float, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float],
+    blocks: [[0]],
+    successors: [[]],
+    clobbers: [[]],
+    operands: [[Operand::def(v).with_preference(reg)]],
+  }
+  let vector_view = { ..reg, class: FpVector, }
+  let other = { ..reg, id: 0, }
+  for regs in [[other, reg, vector_view], [other, vector_view, reg]] {
+    let plan = allocate_function(function, MachineEnv(regs, []))
+    assert_eq(plan.value_location(v.id), Some(reg_location(reg)))
   }
 }
