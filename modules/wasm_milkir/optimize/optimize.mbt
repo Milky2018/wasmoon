@@ -34,10 +34,14 @@ pub fn optimize_with_level(
     optimize_calls &&
     context.has_single_unshared_memory() &&
     simplify_counted_bounds(function)
-  if bounds_changed {
+  let versioned = expand_checked_leaves &&
+    optimize_calls &&
+    context.has_single_unshared_memory() &&
+    @generic.predicate_counted_loop_bounds(function, readonly_lengths=true).changed
+  if bounds_changed || versioned {
     @generic.simplify_cfg(function) |> ignore
   }
-  if direct || bounds_changed {
+  if direct || bounds_changed || versioned {
     @wasm_milkir.verify_function_with_context(function, context)
     // A newly inlined body exposes expressions and loads to folding and GVN.
     let cleanup : @generic.OptLevel = if scalar_budget.val <
@@ -61,7 +65,11 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return direct || calls_changed || bounds_changed || generic_result.changed
+    return versioned ||
+      direct ||
+      calls_changed ||
+      bounds_changed ||
+      generic_result.changed
   }
   let local_changed = promote_local_structs(function)
   if local_changed {
@@ -85,6 +93,7 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
     @generic.optimize_with_level(function, level) |> ignore
   }
+  versioned ||
   direct ||
   calls_changed ||
   bounds_changed ||

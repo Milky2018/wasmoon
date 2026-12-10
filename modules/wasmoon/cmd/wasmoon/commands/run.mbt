@@ -648,7 +648,7 @@ fn jit_semantic_feature_bytes(
   }
   // Keep the default cache identity byte-for-byte compatible.
   if formbt {
-    bytes.push(if closed_table { 4 } else { 3 }) // Standalone table proofs require a distinct artifact.
+    bytes.push(if closed_table { 6 } else { 5 }) // Standalone table proofs require a distinct artifact.
   }
   Bytes::from_array(bytes)
 }

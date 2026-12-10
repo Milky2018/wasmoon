@@ -169,11 +169,85 @@ fn predication_aliases(
 }
 
 ///|
+fn predication_edges(
+  block : @milkir.Block,
+  compact : Bool,
+) -> (@milkir.Value, Int32, Array[@milkir.Value], Int32, Array[@milkir.Value])? {
+  match block.terminator {
+    Some(Branch(c, a, aa, b, ba)) => Some((c, a, aa, b, ba))
+    Some(Brnz(c, a, b)) if compact => Some((c, a, [], b, []))
+    Some(Brz(c, a, b)) if compact => Some((c, b, [], a, []))
+    _ => None
+  }
+}
+
+///|
+fn same_address_expression(
+  f : @milkir.Function,
+  a : @milkir.Value,
+  b : @milkir.Value,
+  depth : Int32,
+) -> Bool {
+  if a == b {
+    return true
+  }
+  guard depth > 0 &&
+    a.ty == b.ty &&
+    f.defining_inst(a) is Some(x) &&
+    f.defining_inst(b) is Some(y) &&
+    x.opcode == y.opcode &&
+    x.opcode
+    is Scalar(
+      IntConst(_)
+      | IntBinary(Add | Sub)
+      | Convert(UnsignedExtend | Bitcast),
+    ) &&
+    x.args.length() == y.args.length() else {
+    return false
+  }
+  for i, v in x.args {
+    if !same_address_expression(f, v, y.args[i], depth - 1) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn predication_readonly(op : @milkir.Opcode) -> Bool {
+  op is (Scalar(_) | GlobalValue(_) | Memory(Load(_) | LoadAt(_, _)))
+}
+
+///|
 /// Version a unit-step i32 loop when its entry values prove repeated
 /// signed and unsigned bounds checks. The original loop remains the complete fallback.
-pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
+/// For readonly_lengths the caller must guarantee unshared memory. This mode
+/// only versions zero-based read-only loops with two preloaded bounds.
+pub fn predicate_counted_loop_bounds(
+  function : @milkir.Function,
+  readonly_lengths~ : Bool = false,
+) -> OptResult {
   let result = OptResult()
   if function.blocks.length() > 256 || function.next_block_id > 512 {
+    return result
+  }
+  // Skip CFG and dominance construction for functions without a possible
+  // preheader containing two i32 reads.
+  if readonly_lengths &&
+    !function.blocks.any(block => {
+      guard block.terminator is Some(Jump(_, _)) else { return false }
+      let mut count = 0
+      for id in block.instruction_ids() {
+        if function.instruction_by_id(id).unwrap().opcode
+          is Memory(Load(I32) | LoadAt(I32, _)) {
+          count += 1
+          if count == 2 {
+            return true
+          }
+        }
+      }
+      false
+    }) {
     return result
   }
   let cfg = @milkir.CFG::build(function)
@@ -204,9 +278,10 @@ pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
       }) {
       continue
     }
-    let (condition, body_entry) = match header.terminator {
-      Some(Branch(condition, yes, _, no, _)) if loop_.contains(yes) &&
-        !loop_.contains(no) => (condition, yes)
+    let (condition, body_entry, loop_exit) = match
+      predication_edges(header, readonly_lengths) {
+      Some((condition, yes, _, no, _)) if loop_.contains(yes) &&
+        !loop_.contains(no) => (condition, yes, no)
       _ => continue
     }
     guard function.defining_inst(condition) is Some(comparison) &&
@@ -270,20 +345,87 @@ pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
     let lengths : Map[Int32, @milkir.Value] = Map([])
     let secondaries : Map[Int32, @milkir.Value] = Map([])
     let decreasing_bounds : Array[(@milkir.Value, Int32, @milkir.Value)] = []
+    let reloads : Map[Int32, @milkir.Value] = Map([])
+    let available : Array[@milkir.Inst] = []
+    if readonly_lengths {
+      if !increasing ||
+        !(function.defining_inst(start)
+        is Some({ opcode: Scalar(IntConst(0L)), .. })) ||
+        preheader.instruction_count() > 160 ||
+        body.any(block => {
+          block
+          .instruction_ids()
+          .any(id => {
+            !predication_readonly(
+              function.instruction_by_id(id).unwrap().opcode,
+            )
+          })
+        }) {
+        continue
+      }
+      for id in preheader.instruction_ids() {
+        let inst = function.instruction_by_id(id).unwrap()
+        if !predication_readonly(inst.opcode) {
+          available.clear()
+        } else if inst.opcode is Memory(Load(I32) | LoadAt(I32, _)) {
+          available.push(inst)
+        }
+      }
+      if available.length() < 2 {
+        continue
+      }
+    }
     let mut bounds_count = 0
     for block in body {
       if !provisional.contains(block.id) ||
         !dominance.dominates(body_entry, block.id) {
         continue
       }
-      guard block.terminator is Some(Branch(bounds_condition, yes, aa, _, _)) &&
+      guard predication_edges(block, readonly_lengths)
+        is Some((bounds_condition, yes, aa, _, _)) &&
         function.defining_inst(bounds_condition) is Some(check) &&
-        check.opcode is Scalar(IntCompare(Ult | Slt)) &&
-        check.args is [index, raw_length] &&
+        check.opcode is Scalar(IntCompare(pred)) &&
+        check.args is [index, rhs] &&
         bounds_count < 4 else {
         continue
       }
-      let length = predication_resolve(raw_length, aliases)
+      if readonly_lengths && index != primary {
+        continue
+      }
+      let raw_length = match pred {
+        Slt | Ult => rhs
+        Sge if readonly_lengths &&
+          index == primary &&
+          function.defining_inst(rhs)
+          is Some({ opcode: Scalar(IntConst(0L)), .. }) => {
+          guards[block.id] = (yes, aa)
+          continue
+        }
+        Sle if readonly_lengths &&
+          function.defining_inst(rhs)
+          is Some({ opcode: Scalar(IntBinary(Sub)), args: [len, one], .. }) &&
+          function.defining_inst(one)
+          is Some({ opcode: Scalar(IntConst(1L)), .. }) => len
+        _ => continue
+      }
+      let mut length = predication_resolve(raw_length, aliases)
+      if readonly_lengths &&
+        loop_.contains(definitions[length.id]) &&
+        function.defining_inst(length) is Some(load) &&
+        load.args is [addr] {
+        for previous in available {
+          if previous.opcode == load.opcode &&
+            previous.args is [before] &&
+            same_address_expression(function, before, addr, 6) {
+            length = previous.results[0]
+            reloads[load.id] = length
+            break
+          }
+        }
+      }
+      if readonly_lengths && !available.any(load => load.results[0] == length) {
+        continue
+      }
       if length.ty == I32 &&
         bounds_induction(function, index, inductions, increasing)
         is Some((initial_index, offset)) &&
@@ -304,12 +446,21 @@ pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
         }
       }
     }
-    if bounds_count < 2 {
+    if bounds_count < 2 || (readonly_lengths && lengths.length() < 2) {
       continue
+    }
+    let return_exit = if readonly_lengths &&
+      find_unroll_block(function, loop_exit) is Some(exit_block) &&
+      exit_block.instruction_count() == 0 &&
+      exit_block.terminator is Some(Return(_)) {
+      Some(exit_block)
+    } else {
+      None
     }
     let mut valid = true
     for block in sources {
-      if loop_.contains(block.id) {
+      if loop_.contains(block.id) ||
+        (return_exit is Some(e) && e.id == block.id) {
         continue
       }
       let used : Array[@milkir.Value] = []
@@ -349,13 +500,30 @@ pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
       }) {
       continue
     }
-    let copies = clone_region(function, fast_body, select_terminator=block => {
-      predication_term(block, guards)
-    })
-    let zero = predication_value(function, preheader, IntConst(0L), [])
-    let checks = [
-      predication_value(function, preheader, IntCompare(Sge), [start, zero]),
-    ]
+    if return_exit is Some(exit_block) {
+      fast_body.push(exit_block)
+    }
+    let copies = clone_region(
+      function,
+      fast_body,
+      replace_instruction=inst => {
+        match reloads.get(inst.id) {
+          Some(value) => Some((Scalar(Copy), [value]))
+          None => None
+        }
+      },
+      select_terminator=block => predication_term(block, guards),
+    )
+    let checks : Array[@milkir.Value] = []
+    let zero = if readonly_lengths {
+      start
+    } else {
+      let zero = predication_value(function, preheader, IntConst(0L), [])
+      checks.push(
+        predication_value(function, preheader, IntCompare(Sge), [start, zero]),
+      )
+      zero
+    }
     for id, condition in invariant_guards {
       if reached.contains(id) {
         checks.push(condition)
@@ -363,12 +531,24 @@ pub fn predicate_counted_loop_bounds(function : @milkir.Function) -> OptResult {
     }
     // Signed guards can share the same proof only in the nonnegative domain.
     // Every rejected domain retains the complete original loop.
-    for _, length in lengths {
-      checks.push(
-        predication_value(function, preheader, IntCompare(Sge), [length, zero]),
-      )
+    if !readonly_lengths {
+      for _, length in lengths {
+        checks.push(
+          predication_value(function, preheader, IntCompare(Sge), [length, zero]),
+        )
+      }
     }
-    if increasing {
+    if readonly_lengths {
+      // On entry to any iteration 0 <= i < limit, so length >= limit
+      // implies length - 1 cannot wrap. A negative limit runs zero iterations.
+      for _, length in lengths {
+        checks.push(
+          predication_value(function, preheader, IntCompare(Sle), [
+            limit, length,
+          ]),
+        )
+      }
+    } else if increasing {
       checks.push(
         predication_value(function, preheader, IntCompare(Sge), [limit, zero]),
       )

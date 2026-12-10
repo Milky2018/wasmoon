@@ -32,6 +32,7 @@ import {
 }
 
 import {
+  "Milky2018/milkir",
   "Milky2018/wasm_milkir",
   "Milky2018/wasmoon_jit/native_test_support/fs" @test_fs,
 } for "wbtest"
