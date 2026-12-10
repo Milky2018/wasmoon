@@ -1149,22 +1149,24 @@ priv enum DeclInstanceAlias {
 }
 
 ///|
-priv struct DeclExportScope {
-  types : Array[@component.TypeDef?]
-  borrows : Map[Int32, Bool]
-  instance_aliases : Map[Int32, DeclInstanceAlias]
-  slots : (SlotArena, Int32)?
+priv enum DeclExportScope {
+  Concrete(SlotArena, Int32)
+  Declarations(
+    Array[@component.TypeDef?],
+    Map[Int32, Bool],
+    Map[Int32, DeclInstanceAlias],
+  )
 }
 
 ///|
-fn DeclExportScope::slot_signature(
+fn DeclExportScope::type_at(
   self : DeclExportScope,
   idx : Int32,
-) -> TypeSig? {
-  guard self.slots is Some((arena, scope_id)) else { return None }
-  arena
-  .get_slot(scope_id, idx)
-  .map(slot => SlotSigResolver::new(arena).resolve_slot(slot))
+) -> @component.TypeDef? {
+  match self {
+    Concrete(arena, id) => arena.get_slot(id, idx).bind(slot => slot.td)
+    Declarations(types, _, _) => types.get(idx).bind(td => td)
+  }
 }
 
 ///|
@@ -1172,12 +1174,15 @@ fn DeclExportScope::contains_borrow(
   self : DeclExportScope,
   ty : @component.ValType,
 ) -> Bool {
-  guard ty is TypeIdx(idx) else { return false }
-  // A concrete component slot retains the defining scope of an aliased type.
-  if self.slot_signature(idx) is Some(sig) {
-    return typesig_contains_borrow(sig)
+  guard ty is TypeIdx(_) else { return false }
+  match self {
+    Concrete(arena, id) =>
+      typesig_contains_borrow(
+        SlotSigResolver::new(arena).resolve_valtype(ty, id),
+      )
+    Declarations(types, borrows, _) =>
+      valtype_contains_borrow(ty, types, Map([]), borrow_aliases=borrows)
   }
-  valtype_contains_borrow(ty, self.types, Map([]), borrow_aliases=self.borrows)
 }
 
 ///|
@@ -1188,8 +1193,11 @@ fn DeclExportScope::is_char(
   match ty {
     Prim(p) => p is Char
     TypeIdx(idx) =>
-      self.types.get(idx) is Some(Some(DefValType(Char))) ||
-      self.slot_signature(idx) is Some(Prim(Char))
+      self.type_at(idx) is Some(DefValType(Char)) ||
+      (
+        self is Concrete(arena, id) &&
+        SlotSigResolver::new(arena).resolve_valtype(ty, id) is Prim(Char)
+      )
   }
 }
 
@@ -1199,16 +1207,29 @@ fn extract_decl_local_instance_exports(
   scopes : ArrayView[DeclExportScope],
   next_rid : Ref[Int32],
 ) -> Map[String, DeclLocalInstanceExport]? {
-  let owner = scopes[0]
-  // An aliased instance body interprets all of its outer indices at its
-  // definition site, even when the instance is exported from another scope.
-  match owner.instance_aliases.get(idx) {
-    Some(Outer(depth, src)) =>
-      return extract_decl_local_instance_exports(src, scopes[depth:], next_rid)
-    Some(FromExport(exports)) => return Some(exports)
-    None => ()
+  let (inst_td, outer_scopes) = match scopes[0] {
+    Concrete(arena, id) => {
+      guard arena.get_slot(id, idx) is Some(slot) else { return None }
+      // A concrete alias keeps the original instance body's lexical frames.
+      let frames = slot.outer_frame_ids_for_children.map(id => {
+        DeclExportScope::Concrete(arena, id)
+      })
+      (slot.td, frames[:])
+    }
+    Declarations(types, _, aliases) => {
+      match aliases.get(idx) {
+        Some(Outer(depth, src)) =>
+          return extract_decl_local_instance_exports(
+            src,
+            scopes[depth:],
+            next_rid,
+          )
+        Some(FromExport(exports)) => return Some(exports)
+        None => ()
+      }
+      (types.get(idx).bind(td => td), scopes)
+    }
   }
-  let inst_td = owner.types.get(idx).bind(v => v)
   match inst_td {
     Some(InstanceTypeEmpty) => Some(Map([]))
     Some(InstanceType(decls)) => {
@@ -1219,13 +1240,8 @@ fn extract_decl_local_instance_exports(
       let local_borrows : Map[Int32, Bool] = Map([])
       let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
       let child_scopes : Array[DeclExportScope] = [
-        {
-          types: local_types,
-          borrows: local_borrows,
-          instance_aliases,
-          slots: None,
-        },
-        ..scopes,
+        Declarations(local_types, local_borrows, instance_aliases),
+        ..outer_scopes,
       ]
       for d in decls {
         match d {
@@ -1240,7 +1256,7 @@ fn extract_decl_local_instance_exports(
                 let contains_borrow = owner.contains_borrow(TypeIdx(idx))
                 let local_idx = local_types.length()
                 local_borrows.set(local_idx, contains_borrow)
-                let td = owner.types.get(idx).bind(v => v)
+                let td = owner.type_at(idx)
                 if td is Some(InstanceType(_) | InstanceTypeEmpty) {
                   instance_aliases.set(local_idx, Outer(count, idx))
                 }
@@ -1390,7 +1406,7 @@ fn TypeValidationScope::validate_declarations(
   let local_borrow_aliases : Map[Int32, Bool] = Map([])
   let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
   let child_export_scopes : Array[DeclExportScope] = [
-    { types, borrows: local_borrow_aliases, instance_aliases, slots: None, },
+    Declarations(types, local_borrow_aliases, instance_aliases),
     ..self.export_scopes,
   ]
   let nested_scope : TypeValidationScope = {

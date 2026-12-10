@@ -2682,3 +2682,32 @@ test "async payloads resolve composite outer aliases in the defining component" 
     )
   }
 }
+
+///|
+test "instance types aliased across concrete components keep their outer scope" {
+  let wat =
+    #|(component
+    #|  (type $dummy u8)
+    #|  (type $scalar u32)
+    #|  (type $inner (instance
+    #|    (alias outer 1 $scalar (type $t))
+    #|    (export "x" (type (eq $t)))))
+    #|  (component
+    #|    (type $r (resource (rep i32)))
+    #|    (type $loan (borrow $r))
+    #|    (alias outer 1 $inner (type $aliased))
+    #|    (type (instance
+    #|      (alias outer 1 $aliased (type $nested))
+    #|      (export "p" (instance $p (type $nested)))
+    #|      (alias export $p "x" (type $x))
+    #|      (type $payload (future $x))
+    #|      (export "read" (func (result $payload)))))))
+  expect_wat_valid(wat)
+  let char_stream = wat
+    .replace(old="$scalar u32", new="$scalar char")
+    .replace(old="future $x", new="stream $x")
+  assert_true(
+    expect_wat_invalid(char_stream)
+    is SectionParseError(7, "`stream<char>` is not valid"),
+  )
+}
