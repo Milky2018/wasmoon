@@ -2642,3 +2642,43 @@ test "a re-exported instance resolves outer type aliases at its definition" {
     )
   }
 }
+
+///|
+test "async payloads resolve composite outer aliases in the defining component" {
+  for
+    payload_use in [
+      (
+        #|(type $f (future $aliased))
+        #|(type (func (result $f)))
+      ),
+      (
+        #|(type (component
+        #|  (alias outer 1 $aliased (type $t))
+        #|  (type $s (stream $t))
+        #|  (type (func (result $s)))))
+      ),
+    ] {
+    let wat =
+      #|(component
+      #|  (type $dummy u8)
+      #|  (type $scalar u32)
+      #|  (type $maybe (option $scalar))
+      #|  (component
+      #|    (type $r (resource (rep i32)))
+      #|    (type $loan (borrow $r))
+      #|    (alias outer 1 $maybe (type $aliased))
+      $|    \{payload_use}))
+    expect_wat_valid(wat)
+    let borrowed = wat.replace(
+      old="(alias outer 1 $maybe (type $aliased))",
+      new="(type $aliased (option $loan))",
+    )
+    assert_true(
+      expect_wat_invalid(borrowed)
+      is SectionParseError(
+        7,
+        "future or stream payload cannot contain a borrow",
+      ),
+    )
+  }
+}

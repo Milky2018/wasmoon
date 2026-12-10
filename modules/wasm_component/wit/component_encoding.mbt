@@ -60,6 +60,28 @@ fn TypeEnv::export_resource(self : TypeEnv, name : String) -> Int32 {
 }
 
 ///|
+fn TypeEnv::export_type_alias(
+  self : TypeEnv,
+  name : String,
+  rhs : String,
+) -> Unit raise WitError {
+  let target = match @component.PrimValType::from_name(rhs) {
+    Some(p) => self.alloc_type(DefValType(p))
+    None => {
+      let source = unescape_type_name(rhs)
+      guard self.named_typeidx.get(source) is Some(idx) else {
+        raise EncodeError("unknown type `\{source}`")
+      }
+      if self.resources.contains(source) {
+        self.resources.set(name, true)
+      }
+      idx
+    }
+  }
+  self.export_type(name, Eq(target)) |> ignore
+}
+
+///|
 fn typeexpr_key_of_valtype(vt : @component.ValType) -> String {
   match vt {
     Prim(p) => "p:" + p.opcode().to_string()
@@ -373,25 +395,7 @@ fn encode_interface_instance(
     match local_types.get(name) {
       Some(TypeAlias(t)) =>
         match t.ty {
-          Id(rhs) =>
-            match @component.PrimValType::from_name(rhs) {
-              Some(p) => {
-                let base = env.alloc_type(DefValType(p))
-                env.export_type(t.name, Eq(base)) |> ignore
-              }
-              None => {
-                let rhs = unescape_type_name(rhs)
-                let target = env.named_typeidx
-                  .get(rhs)
-                  .unwrap_or_else(() => {
-                    raise EncodeError("unknown type `" + rhs + "`")
-                  })
-                env.export_type(t.name, Eq(target)) |> ignore
-                if env.resources.get(rhs) is Some(true) {
-                  env.resources.set(t.name, true)
-                }
-              }
-            }
+          Id(rhs) => env.export_type_alias(t.name, rhs)
           Record(fields) => {
             let lowered : Array[@component.RecordField] = [
               for (label, ty) in fields => {
@@ -552,24 +556,7 @@ fn encode_interface_instance(
           }
         Some(TypeAlias(t)) =>
           if t.ty is Id(rhs) && !env.named_typeidx.contains(t.name) {
-            match @component.PrimValType::from_name(rhs) {
-              Some(p) => {
-                let base = env.alloc_type(DefValType(p))
-                env.export_type(t.name, Eq(base)) |> ignore
-              }
-              None => {
-                let rhs = unescape_type_name(rhs)
-                let target = env.named_typeidx
-                  .get(rhs)
-                  .unwrap_or_else(() => {
-                    raise EncodeError("unknown type `" + rhs + "`")
-                  })
-                env.export_type(t.name, Eq(target)) |> ignore
-                if env.resources.get(rhs) is Some(true) {
-                  env.resources.set(t.name, true)
-                }
-              }
-            }
+            env.export_type_alias(t.name, rhs)
           }
         _ => ()
       }

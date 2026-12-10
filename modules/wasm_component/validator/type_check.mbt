@@ -890,30 +890,6 @@ fn valtype_contains_borrow(
 }
 
 ///|
-fn valtype_is_char(
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-  visiting : Map[Int32, Int32],
-) -> Bool {
-  match ty {
-    Prim(Char) => true
-    Prim(_) => false
-    TypeIdx(idx) =>
-      if idx < 0 || idx >= type_table.length() || visiting.get(idx) is Some(_) {
-        false
-      } else {
-        visiting.set(idx, 1)
-        let is_c = match type_table[idx] {
-          Some(DefValType(Char)) => true
-          _ => false
-        }
-        ignore(visiting.remove(idx))
-        is_c
-      }
-  }
-}
-
-///|
 priv struct TypeValidationScope {
   cfg : ComponentValidationConfig
   type_outers : Array[Array[@component.TypeDef?]]
@@ -921,50 +897,7 @@ priv struct TypeValidationScope {
   size_outers : Array[Array[Int32]]
   component_depth : Int32
   core_type_outers : Array[Array[CoreTypeEntry?]]
-  slot_arena : SlotArena?
-  slot_scope_id : Int32
   export_scopes : Array[DeclExportScope]
-}
-
-///|
-fn TypeValidationScope::valtype_is_char_in_scope(
-  self : TypeValidationScope,
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-) -> Bool {
-  if valtype_is_char(ty, type_table, Map([])) {
-    return true
-  }
-  if ty is TypeIdx(idx) &&
-    self.slot_arena is Some(arena) &&
-    arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-    SlotSigResolver::new(arena).resolve_slot(slot) is Prim(Char) {
-    return true
-  }
-  false
-}
-
-///|
-fn TypeValidationScope::valtype_contains_borrow_in_scope(
-  self : TypeValidationScope,
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-) -> Bool {
-  if valtype_contains_borrow(
-      ty,
-      type_table,
-      Map([]),
-      borrow_aliases=self.export_scopes[0].borrows,
-    ) {
-    return true
-  }
-  if ty is TypeIdx(idx) &&
-    self.slot_arena is Some(arena) &&
-    arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-    typesig_contains_borrow(SlotSigResolver::new(arena).resolve_slot(slot)) {
-    return true
-  }
-  false
 }
 
 ///|
@@ -1122,10 +1055,10 @@ fn TypeValidationScope::validate_typedef(
     Stream(payload) | Future(payload) =>
       if payload is Some(ty) {
         validate_valtype(ty, type_table)
-        if td is Stream(_) && self.valtype_is_char_in_scope(ty, type_table) {
+        if td is Stream(_) && self.export_scopes[0].is_char(ty) {
           raise SectionParseError(7, "`stream<char>` is not valid")
         }
-        if self.valtype_contains_borrow_in_scope(ty, type_table) {
+        if self.export_scopes[0].contains_borrow(ty) {
           raise SectionParseError(
             7, "future or stream payload cannot contain a borrow",
           )
@@ -1163,7 +1096,7 @@ fn TypeValidationScope::validate_typedef(
       match ft.result {
         Some(r) => {
           validate_valtype(r, type_table)
-          if self.valtype_contains_borrow_in_scope(r, type_table) {
+          if self.export_scopes[0].contains_borrow(r) {
             raise SectionParseError(
               7, "function result cannot contain a `borrow` type",
             )
@@ -1220,6 +1153,44 @@ priv struct DeclExportScope {
   types : Array[@component.TypeDef?]
   borrows : Map[Int32, Bool]
   instance_aliases : Map[Int32, DeclInstanceAlias]
+  slots : (SlotArena, Int32)?
+}
+
+///|
+fn DeclExportScope::slot_signature(
+  self : DeclExportScope,
+  idx : Int32,
+) -> TypeSig? {
+  guard self.slots is Some((arena, scope_id)) else { return None }
+  arena
+  .get_slot(scope_id, idx)
+  .map(slot => SlotSigResolver::new(arena).resolve_slot(slot))
+}
+
+///|
+fn DeclExportScope::contains_borrow(
+  self : DeclExportScope,
+  ty : @component.ValType,
+) -> Bool {
+  guard ty is TypeIdx(idx) else { return false }
+  // A concrete component slot retains the defining scope of an aliased type.
+  if self.slot_signature(idx) is Some(sig) {
+    return typesig_contains_borrow(sig)
+  }
+  valtype_contains_borrow(ty, self.types, Map([]), borrow_aliases=self.borrows)
+}
+
+///|
+fn DeclExportScope::is_char(
+  self : DeclExportScope,
+  ty : @component.ValType,
+) -> Bool {
+  match ty {
+    Prim(p) => p is Char
+    TypeIdx(idx) =>
+      self.types.get(idx) is Some(Some(DefValType(Char))) ||
+      self.slot_signature(idx) is Some(Prim(Char))
+  }
 }
 
 ///|
@@ -1248,7 +1219,12 @@ fn extract_decl_local_instance_exports(
       let local_borrows : Map[Int32, Bool] = Map([])
       let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
       let child_scopes : Array[DeclExportScope] = [
-        { types: local_types, borrows: local_borrows, instance_aliases, },
+        {
+          types: local_types,
+          borrows: local_borrows,
+          instance_aliases,
+          slots: None,
+        },
         ..scopes,
       ]
       for d in decls {
@@ -1261,12 +1237,7 @@ fn extract_decl_local_instance_exports(
             let td = child_scopes
               .get(count)
               .bind(owner => {
-                let contains_borrow = valtype_contains_borrow(
-                  TypeIdx(idx),
-                  owner.types,
-                  Map([]),
-                  borrow_aliases=owner.borrows,
-                )
+                let contains_borrow = owner.contains_borrow(TypeIdx(idx))
                 let local_idx = local_types.length()
                 local_borrows.set(local_idx, contains_borrow)
                 let td = owner.types.get(idx).bind(v => v)
@@ -1330,11 +1301,8 @@ fn extract_decl_local_instance_exports(
               Type(Eq(src)) => {
                 let td = local_types.get(src).bind(v => v)
                 let rid = local_rids.get(src).bind(v => v)
-                let contains_borrow = valtype_contains_borrow(
+                let contains_borrow = child_scopes[0].contains_borrow(
                   TypeIdx(src),
-                  local_types,
-                  Map([]),
-                  borrow_aliases=local_borrows,
                 )
                 local_borrows.set(local_types.length(), contains_borrow)
                 let sub_exports = if td
@@ -1422,7 +1390,7 @@ fn TypeValidationScope::validate_declarations(
   let local_borrow_aliases : Map[Int32, Bool] = Map([])
   let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
   let child_export_scopes : Array[DeclExportScope] = [
-    { types, borrows: local_borrow_aliases, instance_aliases, },
+    { types, borrows: local_borrow_aliases, instance_aliases, slots: None, },
     ..self.export_scopes,
   ]
   let nested_scope : TypeValidationScope = {
@@ -1432,8 +1400,6 @@ fn TypeValidationScope::validate_declarations(
     size_outers: child_size_outers,
     component_depth: self.component_depth,
     core_type_outers: [core_types] + self.core_type_outers,
-    slot_arena: None,
-    slot_scope_id: -1,
     export_scopes: child_export_scopes,
   }
   let resource_ids : Array[Int32?] = []
@@ -1502,31 +1468,11 @@ fn TypeValidationScope::validate_declarations(
               raise SectionParseError(7, "transitively refers to resources")
             }
             let local_idx = types.length()
-            let outer_borrows = self.export_scopes[count - 1].borrows
-            let has_borrow = valtype_contains_borrow(
-                TypeIdx(idx),
-                outer_tbl,
-                Map([]),
-                borrow_aliases=outer_borrows,
-              ) ||
-              (
-                count == 1 &&
-                self.slot_arena is Some(arena) &&
-                arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-                typesig_contains_borrow(
-                  SlotSigResolver::new(arena).resolve_slot(slot),
-                )
-              )
-            if has_borrow {
+            let owner = self.export_scopes[count - 1]
+            if owner.contains_borrow(TypeIdx(idx)) {
               local_borrow_aliases.set(local_idx, true)
             }
-            let is_char = valtype_is_char(TypeIdx(idx), outer_tbl, Map([])) ||
-              (
-                count == 1 &&
-                self.slot_arena is Some(arena) &&
-                arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-                SlotSigResolver::new(arena).resolve_slot(slot) is Prim(Char)
-              )
+            let is_char = owner.is_char(TypeIdx(idx))
             let outer_rid = if outer is Some(ResourceType(_, _, _, _)) {
               let rid = next_decl_rid.val
               next_decl_rid.val += 1

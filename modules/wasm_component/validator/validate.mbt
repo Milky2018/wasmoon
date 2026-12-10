@@ -171,6 +171,7 @@ fn ComponentScope::validate_types(
   defs : Array[@component.TypeDef],
 ) -> Unit raise ComponentValidationError {
   let type_outers = [self.types.table, ..self.outers.types]
+  let frame_ids = self.slot_frame_ids()
   let type_scope : TypeValidationScope = {
     cfg: self.cfg,
     type_outers,
@@ -178,12 +179,11 @@ fn ComponentScope::validate_types(
     size_outers: [self.types.sizes, ..self.outers.type_sizes],
     component_depth: self.depth,
     core_type_outers: [self.core.types, ..self.outers.core_types],
-    slot_arena: Some(self.types.slot_arena),
-    slot_scope_id: self.types.slot_scope_id,
-    export_scopes: type_outers.map(types => {
+    export_scopes: type_outers.mapi((i, types) => {
       types,
       borrows: Map([]),
       instance_aliases: Map([]),
+      slots: Some((self.types.slot_arena, frame_ids[i])),
     }),
   }
   for d in defs {
