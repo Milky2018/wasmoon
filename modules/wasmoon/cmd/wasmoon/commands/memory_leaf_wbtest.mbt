@@ -40,7 +40,7 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     let write = m.get_func(2).unwrap()
     let read = m.get_func(3).unwrap()
     assert_true(m.set_cooperative_scheduling(true, quantum=1))
-    let mut outcome = m.start_continuation_call(write, [8L, 16L, 258L, 2L])
+    let mut outcome = m.start_continuation_call(write, [8L, 16L, 258L, 5L])
     let mut yields = 0
     while outcome is JITSuspended(CooperativeYield, continuation) {
       errdefer continuation.cancel()
@@ -50,7 +50,7 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     assert_true(outcome is JITReturned([]))
     assert_eq(yields, 2)
     assert_true(m.set_cooperative_scheduling(false))
-    assert_eq(m.call_with_context(read, [8L, 16L, 3L]), [263L])
+    assert_eq(m.call_with_context(read, [8L, 16L, 3L]), [266L])
     let offsets = []
     for (caller, callee) in [(2, 0), (3, 1)] {
       for first in [true, false] {
@@ -90,7 +90,7 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
       }
     }
     // The first store completed before the second store trapped.
-    assert_eq(m.call_with_context(read, [8L, 16L, 0L]), [9L])
+    assert_eq(m.call_with_context(read, [8L, 16L, 0L]), [12L])
     traces.push(offsets)
   }
   assert_eq(traces[0], traces[1])
