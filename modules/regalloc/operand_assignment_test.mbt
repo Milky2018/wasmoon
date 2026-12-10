@@ -137,6 +137,24 @@ test "late reads consume the early definition in its assigned location" {
 }
 
 ///|
+test "repeated early definitions share every forwarded reader's location" {
+  let producer = @regalloc.Operand::def(value(0)).with_timing(Early)
+  let reader = @regalloc.Operand::use_reg(value(0)).with_timing(Late)
+  let reg = int_reg(1)
+  let ops = [reader, producer, reader.with_constraint(FixedReg(reg)), producer]
+  let plan = @regalloc.allocate_function(
+    single_block(1, [ops], [[]]),
+    MachineEnv([int_reg(0), reg], []),
+  )
+  for index in 0..<ops.length() {
+    assert_eq(
+      plan.operand_location(0, index),
+      Some(@regalloc.Location::reg(reg)),
+    )
+  }
+}
+
+///|
 test "a dead early definition needs no writeback after a late overwrite" {
   let reg = int_reg(0)
   let early = @regalloc.Operand::def(value(0))
