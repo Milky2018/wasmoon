@@ -64,8 +64,10 @@ async fn main {
     }
     @fs.remove(archive)
     match name {
-      "Milky2018/wasmoon" => product = dest
-      "Milky2018/wasmoon_runtime" => embedding = dest + "/examples/embedding"
+      "Milky2018/wasmoon" => {
+        product = dest
+        embedding = dest + "/examples/embedding"
+      }
       _ => ()
     }
   }

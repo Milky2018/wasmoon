@@ -1,5 +1,0 @@
-import {
-  "Milky2018/wasmoon_runtime/native/host_io/reactor" @implementation,
-}
-
-supported_targets = "+native"

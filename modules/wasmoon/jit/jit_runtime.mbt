@@ -9,7 +9,7 @@ pub struct JITFunction {
   name : String
   priv func_ptr : Int64
   priv code_size : Int32
-  priv source_ranges : Array[@code_object.SourceSite]
+  priv source_ranges : Array[@artifact.SourceSite]
   param_types : ReadOnlyArray[@types.ValueType] // Parameter types for proper register allocation
   result_types : ReadOnlyArray[@types.ValueType] // Return types (empty = void, 1 = single, 2+ = multi-value)
 }
@@ -56,7 +56,7 @@ fn JITFunction::JITFunction(
   code_size : Int32,
   param_types : ReadOnlyArray[@types.ValueType],
   result_types : ReadOnlyArray[@types.ValueType],
-  source_ranges : Array[@code_object.SourceSite],
+  source_ranges : Array[@artifact.SourceSite],
 ) -> JITFunction {
   {
     func_idx,
@@ -84,7 +84,7 @@ pub fn JITFunction::wasm_offset(
 fn JITFunction::source_site(
   self : JITFunction,
   native_offset : Int32,
-) -> @code_object.SourceSite? {
+) -> @artifact.SourceSite? {
   let mut lo = 0
   let mut hi = self.source_ranges.length()
   while lo < hi {
@@ -857,7 +857,7 @@ pub fn JITModule::call_with_context_controlled(
   cancel~ : (() -> Bool)? = None,
   timeout_ms~ : Int32? = None,
 ) -> JITCallResult {
-  guard @wasmoon_jit.InvocationControl::new(timeout_ms, cancel) is Some(control) else {
+  guard @control.InvocationControl::new(timeout_ms, cancel) is Some(control) else {
     return InvalidTimeout
   }
   let controlled = cancel is Some(_) || timeout_ms is Some(_)
@@ -1646,12 +1646,24 @@ pub fn JITModule::prepare_continuations(
 }
 
 ///|
+priv struct NativeSegmentDropAdapter(@wasmoon_jit.NativeJITContext)
+
+///|
+impl @runtime.SegmentDropBinding for NativeSegmentDropAdapter with fn bind_segment_drop_flags(
+  self,
+  data,
+  elements,
+) {
+  self.0.bind_segment_drop_flags(data, elements)
+}
+
+///|
 pub fn JITModule::bind_segment_drop_flags(
   self : JITModule,
   instance : @runtime.ModuleInstance,
 ) -> Unit {
   guard self.context is Some(ctx) else { return }
-  instance.bind_native_segments(ctx.ctx)
+  instance.bind_native_segments(NativeSegmentDropAdapter(ctx.ctx))
 }
 
 ///|

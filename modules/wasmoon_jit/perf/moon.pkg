@@ -1,5 +1,8 @@
 import {
-  "Milky2018/wasmoon_runtime/clock",
   "Milky2018/milkir/optimize",
   "moonbitlang/core/env",
 }
+
+options(
+  "native-stub": [ "clock_native.c" ],
+)

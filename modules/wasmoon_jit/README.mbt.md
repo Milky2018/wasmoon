@@ -8,10 +8,16 @@ bridge glue, and integration planning for loading generated code.
 
 ## Packages
 
-- `Milky2018/wasmoon_jit`: runtime layout, JIT integration planning,
-  trampolines, runtime symbols, and helper APIs.
-- `Milky2018/wasmoon_jit/artifact`: target-portable Cwasm manifests, symbolic
-  function identities, signatures, and unlinked code-object data.
+- `Milky2018/wasmoon_jit`: module-to-artifact compilation (`compile_module`,
+  `compile_module_to_jit`), `NativeCompiler`, VMContext layout, trampolines,
+  runtime symbols, and installed-code lifecycle APIs.
+- `Milky2018/wasmoon_jit/wasm_milkir` (`frontend`, `optimize`, `native`):
+  WebAssembly dialect for MilkIR, Wasm-to-MilkIR frontend, Wasm IR optimizations,
+  and streaming native lowering.
+- `Milky2018/wasmoon_jit/artifact`: target-portable v13 `.cwasm` manifests,
+  symbolic function identities, signatures, and unlinked code-object data.
+- `Milky2018/wasmoon_jit/native/*`: unified native JIT C runtime, managed
+  memory/table/GC/fiber handles, executable memory, and DWARF registration.
 - `Milky2018/wasmoon_jit/perf`: optional JIT performance metrics.
 
 ## When to use it
@@ -104,13 +110,13 @@ only outside execution, including suspended execution of that context.
 
 ## Compiler pipeline
 
-JIT planning composes `milkir`, `milkir/native`, `wasm_milkir/native`,
-`vcode_regalloc`, and the selected target package. Each target owns instruction
-selection, allocation policy, frame layout, and emission. The resulting code
-object is combined with
-VMContext metadata, runtime symbols, and trampolines before it is installed and
-invoked by Wasmoon. Native stubs are private implementation details of this
-package rather than a separate public package.
+JIT compilation composes `wasmoon_jit/wasm_milkir` (`frontend`, `optimize`,
+`native`) with `milkir` (`milkir/optimize`, `milkir/native`,
+`milkir/{x64,aarch64}`, `milkir/vcode_regalloc`, and `milkir/code_object`),
+emitting machine code through `x64_target` and `aarch64_target`. The resulting
+code object is combined with VMContext metadata, runtime symbols, and
+trampolines before it is installed and executed by `wasmoon_jit` or bound to a
+Store in `Milky2018/wasmoon/jit/execution`.
 
 ## Native resource handles
 

@@ -1,6 +1,6 @@
 import {
-  "Milky2018/wasmoon_jit/host_io/wasi" @native_io,
-  "Milky2018/wasmoon_jit/host_io",
+  "Milky2018/wasmoon/host_io/wasi" @native_io,
+  "Milky2018/wasmoon/host_io",
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/runtime",
   "moonbitlang/core/cmp",
@@ -9,12 +9,12 @@ import {
 }
 
 import {
-  "Milky2018/wasmoon_jit/native_test_support/fs" @test_fs,
+  "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
   "moonbitlang/core/debug",
 } for "test"
 
 import {
-  "Milky2018/wasmoon_jit/native_test_support/fs" @test_fs,
+  "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
 
 options(

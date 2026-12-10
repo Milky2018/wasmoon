@@ -2,7 +2,6 @@
 package "Milky2018/wasmoon_jit/perf"
 
 import {
-  "Milky2018/wasmoon_runtime/clock",
   "moonbitlang/core/json",
 }
 
@@ -13,7 +12,7 @@ pub fn clear_milkir_metrics_sink() -> Unit
 
 pub fn detail_enabled() -> Bool
 
-pub fn elapsed_us(@clock.Instant) -> Int64
+pub fn elapsed_us(Instant) -> Int64
 
 pub fn enabled() -> Bool
 
@@ -23,9 +22,9 @@ pub fn finish_function(Int32, Int32) -> Unit
 
 pub fn install_milkir_metrics_sink() -> Unit
 
-pub fn instant_elapsed_as_secs_f64(@clock.Instant) -> Double
+pub fn instant_elapsed_as_secs_f64(Instant) -> Double
 
-pub fn instant_now() -> @clock.Instant
+pub fn instant_now() -> Instant
 
 pub fn record_compile_subphase_us(String, Int64, parent? : String) -> Unit
 
@@ -47,7 +46,7 @@ pub fn reset_module(Int32) -> Unit
 
 pub fn set_module_compile_us(Int64) -> Unit
 
-pub fn tick_now() -> @clock.Instant
+pub fn tick_now() -> Instant
 
 // Errors
 
@@ -112,6 +111,9 @@ pub struct IRPassMetric {
 }
 pub fn IRPassMetric::to_json(Self) -> @json.Json
 
+#alias(PerfTick)
+type Instant
+
 #derive(@json.ToJson)
 pub struct ModuleMetricsReport {
   schema_version : Int32
@@ -143,8 +145,5 @@ pub struct RegallocPhaseMetric {
 pub fn RegallocPhaseMetric::to_json(Self) -> @json.Json
 
 // Type aliases
-pub using @clock {type Instant}
-
-pub using @clock {type Instant as PerfTick}
 
 // Traits

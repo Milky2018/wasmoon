@@ -132,7 +132,7 @@ Use `Function`/`RootedValue` rather than moving raw references between calls or
 Stores. Adopt ordinary resources in one Store; use `alloc_shared_mem` explicitly
 for shared memory. Create one native Component session per Store.
 
-See the [executable embedding example](../modules/wasmoon_runtime/executor/README.mbt.md).
+See the [executable embedding example](../modules/wasmoon/executor/README.mbt.md).
 
 ## Resource policy
 

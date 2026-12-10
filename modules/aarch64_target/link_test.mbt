@@ -1,20 +1,18 @@
 ///|
 test "AArch64 link plans share veneers and preserve branch kinds" {
-  let target = @code_object.External(ExternalSymbol("callee"))
-  let object = @code_object.build(
-    AArch64,
-    [b'\x00', b'\x00', b'\x00', b'\x94', b'\x00', b'\x00', b'\x00', b'\x14'],
-    relocations=[
-      Relocation(0, AArch64Call26, target),
-      Relocation(4, AArch64Jump26, target),
-    ],
-  )
-  let plan = @aarch64_target.prepare_aarch64_link(object)
+  let code : Array[Byte] = [
+    b'\x00', b'\x00', b'\x00', b'\x94', b'\x00', b'\x00', b'\x00', b'\x14',
+  ]
+  let relocations : Array[@aarch64_target.AArch64Reloc[String]] = [
+    AArch64Reloc(0, Call26, "callee"),
+    AArch64Reloc(4, Jump26, "callee"),
+  ]
+  let plan = @aarch64_target.prepare_aarch64_link(code, relocations)
   debug_inspect(
-    plan,
+    (plan.code(), plan.veneer_offsets()),
     content=(
-      #|{
-      #|  code: [
+      #|(
+      #|  [
       #|    0x00,
       #|    0x00,
       #|    0x00,
@@ -40,22 +38,8 @@ test "AArch64 link plans share veneers and preserve branch kinds" {
       #|    0x00,
       #|    0x00,
       #|  ],
-      #|  relocations: [
-      #|    {
-      #|      offset: 0,
-      #|      kind: AArch64Call26,
-      #|      target: External({ name: "callee" }),
-      #|      addend: 0,
-      #|    },
-      #|    {
-      #|      offset: 4,
-      #|      kind: AArch64Jump26,
-      #|      target: External({ name: "callee" }),
-      #|      addend: 0,
-      #|    },
-      #|  ],
-      #|  veneer_offsets: [8, 8],
-      #|}
+      #|  [8, 8],
+      #|)
     ),
   )
   debug_inspect(
@@ -124,21 +108,19 @@ test "AArch64 link plans share veneers and preserve branch kinds" {
 
 ///|
 test "AArch64 linker applies page and absolute relocations" {
-  let target = @code_object.Data(DataSymbol("fixture.data"))
-  let object = @code_object.build(
-    AArch64,
-    [
-      b'\x00', b'\x00', b'\x00', b'\x90', b'\x00', b'\x00', b'\x00', b'\x91', b'\x00',
-      b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
-    ],
-    relocations=[
-      Relocation(0, AArch64Page21, target),
-      Relocation(4, AArch64PageOffset12, target),
-      Relocation(8, Absolute64, target),
-    ],
-  )
+  let code : Array[Byte] = [
+    b'\x00', b'\x00', b'\x00', b'\x90', b'\x00', b'\x00', b'\x00', b'\x91', b'\x00',
+    b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
+  ]
+  let relocations : Array[@aarch64_target.AArch64Reloc[String]] = [
+    AArch64Reloc(0, Page21, "fixture.data"),
+    AArch64Reloc(4, PageOffset12, "fixture.data"),
+    AArch64Reloc(8, Absolute64, "fixture.data"),
+  ]
   debug_inspect(
-    @aarch64_target.prepare_aarch64_link(object).link(0x1000L, fn(_) {
+    @aarch64_target.prepare_aarch64_link(code, relocations).link(0x1000L, fn(
+      _,
+    ) {
       Some(0x2345L)
     }),
     content=(
@@ -162,4 +144,15 @@ test "AArch64 linker applies page and absolute relocations" {
       #|]
     ),
   )
+}
+
+///|
+test "AArch64 hardware immediate encoders match logical and add-sub rules" {
+  inspect(@aarch64_target.valid_imm_binary(W64, Add, 4095UL), content="true")
+  inspect(@aarch64_target.valid_imm_binary(W64, Add, 4097UL), content="false")
+  inspect(
+    @aarch64_target.valid_imm_binary(W64, And, 0x5555555555555555UL),
+    content="true",
+  )
+  inspect(@aarch64_target.valid_imm_binary(W64, And, 0UL), content="false")
 }

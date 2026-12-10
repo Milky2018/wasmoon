@@ -1,0 +1,10 @@
+import {
+  "Milky2018/milkir",
+  "Milky2018/milkir/optimize",
+  "Milky2018/milkir/native" @milkir_native,
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/vcode",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/x64",
+  "Milky2018/milkir/aarch64",
+}

@@ -1,6 +1,40 @@
 ///|
 #derive(Eq, Debug)
-pub suberror AArch64LinkError {
+pub(all) enum AArch64RelocKind {
+  Absolute64
+  Call26
+  Jump26
+  Page21
+  PageOffset12
+}
+
+///|
+pub impl Show for AArch64RelocKind with fn output(self, logger) {
+  logger.write_string(Repr(self).to_string())
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct AArch64Reloc[Target] {
+  offset : Int32
+  kind : AArch64RelocKind
+  target : Target
+  addend : Int64
+}
+
+///|
+pub fn[Target] AArch64Reloc::AArch64Reloc(
+  offset : Int32,
+  kind : AArch64RelocKind,
+  target : Target,
+  addend~ : Int64 = 0L,
+) -> AArch64Reloc[Target] {
+  { offset, kind, target, addend, }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) suberror AArch64LinkError {
   InvalidCodeObject(message~ : String)
   InvalidCodeBase(address~ : Int64)
   UnresolvedRelocation(index~ : Int32)
@@ -14,20 +48,36 @@ pub impl Show for AArch64LinkError with fn output(self, logger) {
 }
 
 ///|
+pub extend AArch64LinkError with Show::{to_string, output}
+
+///|
+pub extend AArch64LinkError with Debug::{to_repr}
+
+///|
+pub extend AArch64LinkError with Eq::{not_equal, equal}
+
+///|
+pub extend AArch64LinkPlan with Debug::{to_repr}
+
+///|
 #derive(Debug)
-struct AArch64LinkPlan {
+struct AArch64LinkPlan[Target] {
   code : Array[Byte]
-  relocations : Array[@code_object.Relocation]
+  relocations : Array[AArch64Reloc[Target]]
   veneer_offsets : Array[Int32]
 }
 
 ///|
-pub fn AArch64LinkPlan::code(self : AArch64LinkPlan) -> Array[Byte] {
+pub fn[Target] AArch64LinkPlan::code(
+  self : AArch64LinkPlan[Target],
+) -> Array[Byte] {
   self.code.copy()
 }
 
 ///|
-pub fn AArch64LinkPlan::veneer_offsets(self : AArch64LinkPlan) -> Array[Int32] {
+pub fn[Target] AArch64LinkPlan::veneer_offsets(
+  self : AArch64LinkPlan[Target],
+) -> Array[Int32] {
   self.veneer_offsets.copy()
 }
 
@@ -42,23 +92,39 @@ fn append_branch_veneer(code : Array[Byte]) -> Int32 {
 }
 
 ///|
-pub fn prepare_aarch64_link(
-  object : @code_object.UnlinkedCodeObject,
-) -> AArch64LinkPlan raise AArch64LinkError {
-  object.verify() catch {
-    error => raise InvalidCodeObject(message=error.to_string())
+pub fn[Target : Eq] prepare_aarch64_link(
+  code : Array[Byte],
+  relocations : Array[AArch64Reloc[Target]],
+) -> AArch64LinkPlan[Target] raise AArch64LinkError {
+  if code.length() % 4 != 0 {
+    raise InvalidCodeObject(
+      message="AArch64 code size \{code.length()} must be 4-byte aligned",
+    )
   }
-  if object.architecture() != AArch64 {
-    raise InvalidCodeObject(message="expected an AArch64 code object")
+  let code = code.copy()
+  for relocation in relocations {
+    let width = match relocation.kind {
+      Absolute64 => 8
+      Call26 | Jump26 | Page21 | PageOffset12 => 4
+    }
+    if relocation.offset < 0 || relocation.offset + width > code.length() {
+      raise InvalidCodeObject(
+        message="relocation at \{relocation.offset} exceeds code size \{code.length()}",
+      )
+    }
+    if width == 4 && relocation.offset % 4 != 0 {
+      raise InvalidCodeObject(
+        message="AArch64 instruction relocation at \{relocation.offset} must be 4-byte aligned",
+      )
+    }
   }
-  let code = object.code()
-  let relocations = object.relocations()
+  let relocations = relocations.copy()
   let veneer_offsets = Array::make(relocations.length(), -1)
-  let veneer_targets : Array[@code_object.RelocationTarget] = []
+  let veneer_targets : Array[Target] = []
   let veneer_addends : Array[Int64] = []
   let veneers : Array[Int32] = []
   for index, relocation in relocations {
-    if relocation.kind is AArch64Call26 || relocation.kind is AArch64Jump26 {
+    if relocation.kind is Call26 || relocation.kind is Jump26 {
       let veneer = for target_index, target in veneer_targets {
         if target == relocation.target &&
           veneer_addends[target_index] == relocation.addend {
@@ -155,10 +221,10 @@ fn patch_page_offset12(
 }
 
 ///|
-pub fn AArch64LinkPlan::link(
-  self : AArch64LinkPlan,
+pub fn[Target] AArch64LinkPlan::link(
+  self : AArch64LinkPlan[Target],
   code_address : Int64,
-  resolve : (@code_object.RelocationTarget) -> Int64?,
+  resolve : (Target) -> Int64?,
 ) -> Array[Byte] raise AArch64LinkError {
   if code_address < 0L || code_address % 4L != 0L {
     raise InvalidCodeBase(address=code_address)
@@ -170,7 +236,7 @@ pub fn AArch64LinkPlan::link(
     }
     let target = resolved + relocation.addend
     match relocation.kind {
-      AArch64Call26 | AArch64Jump26 => {
+      Call26 | Jump26 => {
         let pc = code_address + relocation.offset.to_int64()
         let direct_delta = target - pc
         if direct_delta % 4L == 0L &&
@@ -191,7 +257,7 @@ pub fn AArch64LinkPlan::link(
           write_address(code, veneer + 8, target)
         }
       }
-      AArch64Page21 =>
+      Page21 =>
         patch_page21(
           code,
           relocation.offset,
@@ -199,10 +265,8 @@ pub fn AArch64LinkPlan::link(
           target,
           index,
         )
-      AArch64PageOffset12 =>
-        patch_page_offset12(code, relocation.offset, target)
+      PageOffset12 => patch_page_offset12(code, relocation.offset, target)
       Absolute64 => write_address(code, relocation.offset, target)
-      X64PcRelative32 => raise UnsupportedRelocation(index~)
     }
   }
   code

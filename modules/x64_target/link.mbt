@@ -1,6 +1,37 @@
 ///|
 #derive(Eq, Debug)
-pub suberror X64LinkError {
+pub(all) enum X64RelocKind {
+  Absolute64
+  PcRelative32
+}
+
+///|
+pub impl Show for X64RelocKind with fn output(self, logger) {
+  logger.write_string(Repr(self).to_string())
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct X64Reloc[Target] {
+  offset : Int32
+  kind : X64RelocKind
+  target : Target
+  addend : Int64
+}
+
+///|
+pub fn[Target] X64Reloc::X64Reloc(
+  offset : Int32,
+  kind : X64RelocKind,
+  target : Target,
+  addend~ : Int64 = 0L,
+) -> X64Reloc[Target] {
+  { offset, kind, target, addend, }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) suberror X64LinkError {
   InvalidCodeObject(message~ : String)
   InvalidCodeBase(address~ : Int64)
   UnresolvedRelocation(index~ : Int32)
@@ -14,20 +45,34 @@ pub impl Show for X64LinkError with fn output(self, logger) {
 }
 
 ///|
+pub extend X64LinkError with Show::{to_string, output}
+
+///|
+pub extend X64LinkError with Debug::{to_repr}
+
+///|
+pub extend X64LinkError with Eq::{not_equal, equal}
+
+///|
+pub extend X64LinkPlan with Debug::{to_repr}
+
+///|
 #derive(Debug)
-struct X64LinkPlan {
+struct X64LinkPlan[Target] {
   code : Array[Byte]
-  relocations : Array[@code_object.Relocation]
+  relocations : Array[X64Reloc[Target]]
   veneer_offsets : Array[Int32]
 }
 
 ///|
-pub fn X64LinkPlan::code(self : X64LinkPlan) -> Array[Byte] {
+pub fn[Target] X64LinkPlan::code(self : X64LinkPlan[Target]) -> Array[Byte] {
   self.code.copy()
 }
 
 ///|
-pub fn X64LinkPlan::veneer_offsets(self : X64LinkPlan) -> Array[Int32] {
+pub fn[Target] X64LinkPlan::veneer_offsets(
+  self : X64LinkPlan[Target],
+) -> Array[Int32] {
   self.veneer_offsets.copy()
 }
 
@@ -43,23 +88,29 @@ fn append_call_veneer(code : Array[Byte]) -> Int32 {
 }
 
 ///|
-pub fn prepare_x64_link(
-  object : @code_object.UnlinkedCodeObject,
-) -> X64LinkPlan raise X64LinkError {
-  object.verify() catch {
-    error => raise InvalidCodeObject(message=error.to_string())
+pub fn[Target : Eq] prepare_x64_link(
+  code : Array[Byte],
+  relocations : Array[X64Reloc[Target]],
+) -> X64LinkPlan[Target] raise X64LinkError {
+  let code = code.copy()
+  for relocation in relocations {
+    let width = match relocation.kind {
+      Absolute64 => 8
+      PcRelative32 => 4
+    }
+    if relocation.offset < 0 || relocation.offset + width > code.length() {
+      raise InvalidCodeObject(
+        message="relocation at \{relocation.offset} exceeds code size \{code.length()}",
+      )
+    }
   }
-  if object.architecture() != X64 {
-    raise InvalidCodeObject(message="expected an x64 code object")
-  }
-  let code = object.code()
-  let relocations = object.relocations()
+  let relocations = relocations.copy()
   let veneer_offsets = Array::make(relocations.length(), -1)
-  let veneer_targets : Array[@code_object.RelocationTarget] = []
+  let veneer_targets : Array[Target] = []
   let veneer_addends : Array[Int64] = []
   let veneers : Array[Int32] = []
   for index, relocation in relocations {
-    if relocation.kind is X64PcRelative32 {
+    if relocation.kind is PcRelative32 {
       let veneer = for target_index, target in veneer_targets {
         if target == relocation.target &&
           veneer_addends[target_index] == relocation.addend {
@@ -94,10 +145,10 @@ fn write_address(code : Array[Byte], offset : Int32, address : Int64) -> Unit {
 }
 
 ///|
-pub fn X64LinkPlan::link(
-  self : X64LinkPlan,
+pub fn[Target] X64LinkPlan::link(
+  self : X64LinkPlan[Target],
   code_address : Int64,
-  resolve : (@code_object.RelocationTarget) -> Int64?,
+  resolve : (Target) -> Int64?,
 ) -> Array[Byte] raise X64LinkError {
   if code_address < 0L {
     raise InvalidCodeBase(address=code_address)
@@ -110,7 +161,7 @@ pub fn X64LinkPlan::link(
     let target = resolved + relocation.addend
     match relocation.kind {
       Absolute64 => write_address(code, relocation.offset, target)
-      X64PcRelative32 => {
+      PcRelative32 => {
         let next_instruction = code_address + relocation.offset.to_int64() + 4L
         let displacement = target - next_instruction
         if displacement >= -0x80000000L && displacement <= 0x7FFFFFFFL {
@@ -139,8 +190,6 @@ pub fn X64LinkPlan::link(
           write_address(code, veneer + 6, target)
         }
       }
-      AArch64Call26 | AArch64Jump26 | AArch64Page21 | AArch64PageOffset12 =>
-        raise UnsupportedRelocation(index~)
     }
   }
   code

@@ -202,6 +202,11 @@ fn OptimizerSession::divide_by_constant(
       value
     }
   } else if power_of_two {
+    if op is UnsignedRem {
+      let remainder = immediate(And, numerator, divisor - 1UL)
+      self.commit_candidates(marker, prefix)
+      return self.replace_with_alias(inst, remainder)
+    }
     immediate(UnsignedShiftRight, numerator, (63 - divisor.clz()).to_uint64())
   } else {
     let (magic, shift, add) = unsigned_division_magic(divisor, width)

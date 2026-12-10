@@ -18,3 +18,5 @@ import {
   "Milky2018/wasmoon/component_conformance",
   "moonbitlang/x/fs",
 } for "test"
+
+supported_targets = "+native"

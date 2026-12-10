@@ -2,7 +2,7 @@
 package "Milky2018/wasmoon/wasi"
 
 import {
-  "Milky2018/wasmoon_runtime/runtime",
+  "Milky2018/wasmoon/runtime",
   "moonbitlang/core/debug",
   "moonbitlang/core/hashmap",
 }
@@ -150,9 +150,9 @@ pub fn native_readlinkat(Int32, String, Int32) -> String?
 
 pub fn native_renameat(Int32, String, Int32, String) -> Bool
 
-pub fn native_resolver_drop(@Milky2018/wasmoon_runtime/native/host_io/wasi.NativeResolverHandle) -> Unit
+pub fn native_resolver_drop(@Milky2018/wasmoon/host_io/wasi.NativeResolverHandle) -> Unit
 
-pub fn native_resolver_next(@Milky2018/wasmoon_runtime/native/host_io/wasi.NativeResolverHandle) -> NativeResolverNext
+pub fn native_resolver_next(@Milky2018/wasmoon/host_io/wasi.NativeResolverHandle) -> NativeResolverNext
 
 pub fn native_resolver_start(String) -> NativeResolver?
 
@@ -446,7 +446,7 @@ pub(all) struct IoVec {
 }
 
 pub(all) struct NativeResolver {
-  handle : @Milky2018/wasmoon_runtime/native/host_io/wasi.NativeResolverHandle
+  handle : @Milky2018/wasmoon/host_io/wasi.NativeResolverHandle
   poll_fd : Int32
 }
 
@@ -578,6 +578,6 @@ pub(all) enum Whence {
 }
 
 // Type aliases
-pub using @Milky2018/wasmoon_runtime/native/host_io/wasi {type NativeResolverHandle}
+pub using @Milky2018/wasmoon/host_io/wasi {type NativeResolverHandle}
 
 // Traits

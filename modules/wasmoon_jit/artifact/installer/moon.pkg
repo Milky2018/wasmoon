@@ -1,10 +1,10 @@
 import {
-  "Milky2018/wasmoon_jit/jit_ffi",
+  "Milky2018/wasmoon_jit/native/ffi" @jit_ffi,
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
-  "Milky2018/vcode/code_object",
-  "Milky2018/aarch64_target",
-  "Milky2018/x64_target",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/aarch64" @aarch64_target,
+  "Milky2018/milkir/x64" @x64_target,
 }
 
 import {

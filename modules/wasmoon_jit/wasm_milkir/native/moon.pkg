@@ -1,0 +1,14 @@
+import {
+  "Milky2018/milkir/optimize" @generic,
+  "Milky2018/wasmoon_jit/wasm_milkir/effects",
+  "Milky2018/wasmoon_jit/wasm_milkir",
+  "Milky2018/milkir",
+  "Milky2018/milkir/native_types",
+  "Milky2018/milkir/native_lowering" @lowering,
+  "Milky2018/milkir/native" @milkir_native,
+  "Milky2018/milkir/native/adapter",
+}
+
+import {
+  "Milky2018/wasmoon_jit/wasm_milkir/optimize" @wasm_opt,
+} for "wbtest"

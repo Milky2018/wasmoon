@@ -50,7 +50,7 @@ int wmain(int argc, wchar_t **argv) {
         L"--target",
         L"native",
         L"-p",
-        L"Milky2018/wasmoon_runtime/native/test_support/fs",
+        L"Milky2018/wasmoon/host_io/test_support/fs",
         NULL};
     return (int)_wspawnv(_P_WAIT, argv[2], args);
   }

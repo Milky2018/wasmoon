@@ -4,7 +4,7 @@ fn main raise {
   guard args.length() == 3 else { abort("expected input.wasm output.artifact") }
   let bytes = @fs.read_file_to_bytes(args[1])
   let started = @perf.tick_now()
-  let artifact = @commands.compile_module(bytes)
+  let artifact = @wasmoon_jit.compile_module(bytes)
   let elapsed = @perf.elapsed_us(started)
   let encoded = @artifact.encode(artifact)
   @fs.write_bytes_to_file(args[2], encoded)

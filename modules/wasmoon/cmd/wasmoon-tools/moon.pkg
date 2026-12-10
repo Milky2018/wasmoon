@@ -7,7 +7,7 @@ import {
   "Milky2018/wasm_core/validator",
   "Milky2018/wasm_component/text" @text_parser,
   "Milky2018/wasm_component/wit",
-  "Milky2018/wasmoon/wasi",
+  "Milky2018/wasmoon/host_io/wasi" @host_io,
   "moonbitlang/core/env",
   "moonbitlang/core/argparse",
   "moonbitlang/x/fs",

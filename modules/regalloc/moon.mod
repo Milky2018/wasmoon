@@ -12,10 +12,6 @@ keywords = [ "compiler", "register-allocation", "algorithm" ]
 
 description = "Target-independent register allocation algorithm"
 
-import {
-  "Milky2018/vcode@0.22.0",
-}
-
 preferred_target = "wasm-gc"
 
 supported_targets = "all"

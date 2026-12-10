@@ -19,20 +19,9 @@
 /// assertions in both JIT and interpreter mode, on 2026-08-06.
 
 ///|
-/// Resolve the label fixups in `buffer` the way `patch_branches` does.
-fn resolve_labels(buffer : CodeBuffer) -> Unit raise AArch64EmitError {
-  for fixup in buffer.fixups {
-    guard fixup.target is ToLabel(label) else { continue }
-    let target = buffer.labels[label]
-    if target < 0 {
-      raise BranchLabelUnbound(label~)
-    }
-    if fixup.wide {
-      patch_wide_conditional_branch(buffer, fixup.offset, target)
-    } else {
-      patch_relative_branch(buffer, fixup.offset, target, fixup.bits)
-    }
-  }
+/// Resolve the label fixups in `buffer`.
+fn resolve_labels(buffer : CodeBuffer) -> Unit raise AArch64BranchError {
+  buffer.resolve_labels()
 }
 
 ///|

@@ -24,7 +24,7 @@
 fn wide_branch_words(
   base : UInt32,
   target : Int32,
-) -> Array[UInt32] raise AArch64EmitError {
+) -> Array[UInt32] raise AArch64BranchError {
   let buffer = CodeBuffer(long_branches=true)
   buffer.emit_word(base)
   buffer.emit_word(AARCH64_NOP) // the reserved slot

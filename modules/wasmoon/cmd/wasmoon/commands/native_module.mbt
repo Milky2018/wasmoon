@@ -9,10 +9,10 @@ fn compile_native_module_context(
   formbt~ : Bool = false,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let lowered_mod = rewrite_module_alias_indices_for_jit(mod_, instance)
+  let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
+    mod_, instance,
+  )
   let local_compile_mask = build_export_compile_mask(lowered_mod)
-  // Get actual memory max from the store (for imported memories)
-  // This is crucial for memory.grow to enforce the correct max limit
   let actual_memory_max : Int32? = if instance.mem_addrs.length() > 0 {
     let mem = store.get_mem(instance.mem_addrs[0]) catch {
       _ => return Err("JIT strict mode: memory not found")
@@ -22,7 +22,6 @@ fn compile_native_module_context(
   } else {
     None
   }
-  // Compile module to JIT
   let (artifact, _) = compile_module_to_jit(
     lowered_mod,
     debug=false,
@@ -38,12 +37,10 @@ fn compile_native_module_context(
   ) catch {
     err => return Err("JIT strict mode: compile_module_to_jit failed: \{err}")
   }
-  // Build func_signatures array for JIT module
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
   let external_imports = @core_jit.build_external_imports_for_jit(
     lowered_mod, instance, store,
   )
-  // Load JIT module
   let loaded = verify_compiled_jit_artifact(artifact) catch {
     err =>
       return Err("JIT strict mode: artifact verification failed: \{Repr(err)}")
@@ -58,55 +55,27 @@ fn compile_native_module_context(
     err => return Err("JIT strict mode: failed to create JIT module: \{err}")
   }
   on_loaded(artifact.functions.length())
-  @core_jit.register_instance_funcrefs_for_jit(jm, instance, store) catch {
-    error => {
+  let (jit_ctx, _) = @core_jit.bind_owned_jit_module_context(
+    lowered_mod,
+    jm,
+    instance,
+    store,
+    classify_suspension~,
+    require_fiber_stack=true,
+  ) catch {
+    FuncrefRegistration(error) | HostcallDispatcher(error) => {
       jm.close()
       return Err("JIT instance binding failed: \{error}")
     }
-  }
-  // Allocate independent WASM stack with guard page. Native JIT
-  // execution and hostcall bridges use this stack, so keep it aligned
-  // with `wasmoon run`.
-  if !jm.configure_native_fiber_stack_size(16L * 1024L * 1024L) {
-    jm.close()
-    return Err("JIT native fiber stack configuration failed")
-  }
-  // Initialize all memories (multi-memory support)
-  let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
-    error =>
-      return Err("JIT strict mode: memory initialization failed: \{error}")
-  }
-  // Initialize globals (pass jm for tagged funcref pointers)
-  let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm) catch {
-    error => return Err("JIT reference transfer failed: \{error}")
-  }
-  // Linked modules may use different type-index spaces.
-  let use_subtype_indirect_check = true
-  // Initialize indirect table for call_indirect
-  @core_jit.bind_instance_tables(instance, store, jm) catch {
-    error => return Err("JIT table preparation failed: \{error}")
-  }
-  // Initialize per-context data/elem segments for bulk ops (memory.init/table.init/etc).
-  @core_jit.init_bulk_segments(lowered_mod, jm, instance, store) catch {
-    error => return Err("JIT reference transfer failed: \{error}")
-  }
-  let jit_ctx = @core_jit.JITModuleContext(
-    jm,
-    globals_ptr,
-    instance.global_addrs,
-    instance.table_addrs,
-    instance.func_addrs,
-    instance.func_type_indices,
-    instance.canonical_type_indices,
-    lowered_mod.types,
-    lowered_mod.type_rec_groups,
-    use_subtype_indirect_check,
-  )
-  jit_ctx.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
-    error => {
-      jit_ctx.close()
-      return Err("JIT instance binding failed: \{error}")
+    FiberStackConfiguration => {
+      jm.close()
+      return Err("JIT native fiber stack configuration failed")
     }
+    MemoryInit(error) =>
+      return Err("JIT strict mode: memory initialization failed: \{error}")
+    GlobalInit(error) | SegmentInit(error) =>
+      return Err("JIT reference transfer failed: \{error}")
+    TableInit(error) => return Err("JIT table preparation failed: \{error}")
   }
   Ok(jit_ctx)
 }

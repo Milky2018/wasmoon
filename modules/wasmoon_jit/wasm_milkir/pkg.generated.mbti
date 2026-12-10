@@ -1,0 +1,417 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_jit/wasm_milkir"
+
+import {
+  "Milky2018/milkir",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const EXTERNREF_TAG : Int64 = 0x4000000000000000
+
+pub const FUNCREF_TAG : Int64 = 0x2000000000000000
+
+pub const NULL_REF : Int64 = 0
+
+pub const WASM_DIALECT : String = "wasm"
+
+pub const WASM_TRAP_ATOMIC_WAIT_NON_SHARED_MEMORY : Int32 = 13
+
+pub const WASM_TRAP_INDIRECT_CALL_TYPE_MISMATCH : Int32 = 2
+
+pub const WASM_TRAP_TABLE_OUT_OF_BOUNDS : Int32 = 7
+
+pub const WASM_TRAP_UNDEFINED_ELEMENT : Int32 = 12
+
+pub const WASM_TRAP_UNINITIALIZED_ELEMENT : Int32 = 11
+
+pub fn any_convert_extern(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn array_copy(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn array_fill(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn array_get(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value, @milkir.Type) -> @milkir.Value
+
+pub fn array_get_s(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value, Int32) -> @milkir.Value
+
+pub fn array_get_u(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value, Int32) -> @milkir.Value
+
+pub fn array_init_data(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn array_init_elem(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn array_len(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn array_new(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn array_new_data(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn array_new_default(@milkir.FunctionBuilder, Int32, @milkir.Value) -> @milkir.Value
+
+pub fn array_new_elem(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn array_new_fixed(@milkir.FunctionBuilder, Int32, Int32, Array[@milkir.Value]) -> @milkir.Value
+
+pub fn array_set(@milkir.FunctionBuilder, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn atomic_notify(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn atomic_wait(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn call_indirect_multi(@milkir.FunctionBuilder, Int32, Int32, Array[@milkir.Type], @milkir.Value, Array[@milkir.Value]) -> Array[@milkir.Value]
+
+pub fn call_multi(@milkir.FunctionBuilder, Int32, Array[@milkir.Type], Array[@milkir.Value]) -> Array[@milkir.Value]
+
+pub fn call_ref_multi(@milkir.FunctionBuilder, Int32, Array[@milkir.Type], @milkir.Value, Array[@milkir.Value]) -> Array[@milkir.Value]
+
+pub fn continuation_operation(@milkir.FunctionBuilder, WasmOpcode, Array[@milkir.Type], Array[@milkir.Value]) -> Array[@milkir.Value]
+
+pub fn data_drop(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32) -> Unit
+
+pub fn decode(@milkir.ExtOp) -> WasmOpcode?
+
+pub fn decode_error(@milkir.ExtOp) -> String?
+
+pub fn decode_memory_base_context_field(@milkir.ContextField) -> Int32?
+
+pub fn decode_opcode(@milkir.Opcode) -> WasmOpcode?
+
+pub fn delegate(@milkir.FunctionBuilder, Int32) -> Unit
+
+pub fn descriptor(WasmOpcode) -> @milkir.ExtOpDescriptor
+
+pub fn descriptor_by_name(String) -> @milkir.ExtOpDescriptor?
+
+pub fn elem_drop(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32) -> Unit
+
+pub fn emit_throw(@milkir.FunctionBuilder, Int32, Array[@milkir.Value]) -> Unit
+
+pub fn emit_throw_ref(@milkir.FunctionBuilder, @milkir.Value) -> Unit
+
+pub fn encode(WasmOpcode) -> @milkir.ExtOp
+
+pub fn extern_convert_any(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn get_exception_ref(@milkir.FunctionBuilder) -> @milkir.Value
+
+pub fn get_exception_tag(@milkir.FunctionBuilder) -> @milkir.Value
+
+pub fn get_exception_value(@milkir.FunctionBuilder, Int32) -> @milkir.Value
+
+pub fn get_exception_value_count(@milkir.FunctionBuilder) -> @milkir.Value
+
+pub fn get_func_ref(@milkir.FunctionBuilder, Int32) -> @milkir.Value
+
+pub fn get_spilled_local(@milkir.FunctionBuilder, Int32) -> @milkir.Value
+
+pub fn i31_get_s(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn i31_get_u(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn i31_new(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn load_mem_base(@milkir.FunctionBuilder, @milkir.Value, Int32, @milkir.GlobalValueStability) -> @milkir.Value
+
+pub fn memory_base_context_field(Int32) -> @milkir.ContextField
+
+pub fn memory_copy(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn memory_fill(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn memory_grow(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, max_pages? : Int32, is_memory64? : Bool) -> @milkir.Value
+
+pub fn memory_init(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn memory_size(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, is_memory64? : Bool) -> @milkir.Value
+
+pub fn ref_cast(@milkir.FunctionBuilder, Int32, Bool, @milkir.Value, @milkir.Type) -> @milkir.Value
+
+pub fn ref_eq(@milkir.FunctionBuilder, @milkir.Value, @milkir.Value) -> @milkir.Value
+
+pub fn ref_test(@milkir.FunctionBuilder, Int32, Bool, @milkir.Value) -> @milkir.Value
+
+pub fn return_call_indirect_multi(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, Array[@milkir.Value]) -> Unit
+
+pub fn return_call_multi(@milkir.FunctionBuilder, Int32, Array[@milkir.Value]) -> Unit
+
+pub fn return_call_ref_multi(@milkir.FunctionBuilder, Int32, @milkir.Value, Array[@milkir.Value]) -> Unit
+
+pub fn spill_locals_for_throw(@milkir.FunctionBuilder, Array[@milkir.Value]) -> Unit
+
+pub fn struct_get(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Type) -> @milkir.Value
+
+pub fn struct_get_s(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, Int32) -> @milkir.Value
+
+pub fn struct_get_u(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, Int32) -> @milkir.Value
+
+pub fn struct_new(@milkir.FunctionBuilder, Int32, Array[@milkir.Value]) -> @milkir.Value
+
+pub fn struct_new_default(@milkir.FunctionBuilder, Int32) -> @milkir.Value
+
+pub fn struct_set(@milkir.FunctionBuilder, Int32, Int32, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn table_copy(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn table_fill(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn table_grow(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, @milkir.Value, @milkir.Value, is_table64? : Bool) -> @milkir.Value
+
+pub fn table_init(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32, Int32, @milkir.Value, @milkir.Value, @milkir.Value) -> Unit
+
+pub fn try_table_begin(@milkir.FunctionBuilder, Int32) -> @milkir.Value
+
+pub fn try_table_end(@milkir.FunctionBuilder, Int32) -> Unit
+
+pub fn validate_extension(@milkir.ExtensionInstView) -> String?
+
+pub fn validate_global_value(@milkir.GlobalValueData) -> String?
+
+pub fn verify_function(@milkir.Function) -> Unit raise @milkir.VerifyError
+
+pub fn verify_function_with_context(@milkir.Function, WasmValidationContext) -> Unit raise @milkir.VerifyError
+
+pub fn wasm_externref_type() -> @milkir.Type
+
+pub fn wasm_funcref_type() -> @milkir.Type
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+type RuntimeSymbols
+pub fn RuntimeSymbols::RuntimeSymbols(String) -> Self
+pub fn RuntimeSymbols::equal(Self, Self) -> Bool
+pub fn RuntimeSymbols::not_equal(Self, Self) -> Bool
+pub fn RuntimeSymbols::symbol_name(Self, WasmRuntimeHelper) -> String
+pub fn RuntimeSymbols::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WasmDefinedTypeContract {
+  Function(WasmFunctionContract)
+  Continuation(Int32)
+  Struct(Array[WasmFieldContract])
+  Array(WasmFieldContract)
+}
+pub fn WasmDefinedTypeContract::equal(Self, Self) -> Bool
+pub fn WasmDefinedTypeContract::not_equal(Self, Self) -> Bool
+pub fn WasmDefinedTypeContract::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WasmFieldContract {
+  storage : WasmStorageContract
+  mutable_ : Bool
+  defaultable : Bool
+}
+pub fn WasmFieldContract::equal(Self, Self) -> Bool
+pub fn WasmFieldContract::not_equal(Self, Self) -> Bool
+pub fn WasmFieldContract::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WasmFunctionContract {
+  params : Array[@milkir.Type]
+  results : Array[@milkir.Type]
+}
+pub fn WasmFunctionContract::equal(Self, Self) -> Bool
+pub fn WasmFunctionContract::not_equal(Self, Self) -> Bool
+pub fn WasmFunctionContract::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WasmFunctionEffects {
+  NonCollectingReadOnly
+  NonCollectingReadWrite
+}
+pub fn WasmFunctionEffects::equal(Self, Self) -> Bool
+pub fn WasmFunctionEffects::not_equal(Self, Self) -> Bool
+pub fn WasmFunctionEffects::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum WasmOpcode {
+  WasmCall(Int32)
+  WasmCallIndirect(Int32, Int32)
+  CallRef(Int32)
+  ReturnCall(Int32)
+  ReturnCallIndirect(Int32, Int32)
+  ReturnCallRef(Int32)
+  GetFuncRef(Int32)
+  StructNew(Int32)
+  StructNewDefault(Int32)
+  StructGet(Int32, Int32)
+  StructGetS(Int32, Int32, Int32)
+  StructGetU(Int32, Int32, Int32)
+  StructSet(Int32, Int32)
+  ArrayNew(Int32)
+  ArrayNewDefault(Int32)
+  ArrayNewFixed(Int32, Int32)
+  ArrayGet(Int32)
+  ArrayGetS(Int32, Int32)
+  ArrayGetU(Int32, Int32)
+  ArraySet(Int32)
+  ArrayLen
+  ArrayFill(Int32)
+  ArrayCopy(Int32, Int32)
+  ArrayNewData(Int32, Int32)
+  ArrayNewElem(Int32, Int32)
+  ArrayInitData(Int32, Int32)
+  ArrayInitElem(Int32, Int32)
+  I31New
+  I31GetS
+  I31GetU
+  RefTest(Int32, Bool)
+  RefCast(Int32, Bool)
+  AnyConvertExtern
+  ExternConvertAny
+  RefEq
+  Throw(Int32)
+  ThrowRef
+  TryTableBegin(Int32)
+  TryTableEnd(Int32)
+  GetExceptionTag
+  GetExceptionValue(Int32)
+  GetExceptionValueCount
+  Delegate(Int32)
+  SpillLocalsForThrow(Int32)
+  GetSpilledLocal(Int32)
+  GetExceptionRef
+  ContNew(Int32)
+  ContBind(Int32, Int32)
+  ContSuspend(Int32)
+  ContResume(Int32, Int32, Int32, Int32)
+  ContSwitch(Int32, Int32)
+  SafepointPoll
+  ExecutableFuncRefEq
+}
+pub fn WasmOpcode::equal(Self, Self) -> Bool
+pub fn WasmOpcode::hash(Self) -> Int32
+pub fn WasmOpcode::hash_combine(Self, Hasher) -> Unit
+pub fn WasmOpcode::not_equal(Self, Self) -> Bool
+pub fn WasmOpcode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WasmRuntimeHelper {
+  MemoryGrow
+  MemorySize
+  MemoryFill
+  MemoryCopy
+  MemoryInit
+  DataDrop
+  TableGet
+  TableCallTarget
+  FuncRefCallTarget
+  FunctionReference
+  TableGrow
+  TableFill
+  TableCopy
+  TableInit
+  ElemDrop
+  CancelPoll
+  AtomicWait32
+  AtomicWait64
+  AtomicNotify
+  GcRefTest
+  GcRefCast
+  GcStructGetHeap
+  GcStructSetHeap
+  GcArrayGetHeap
+  GcArrayDataHeap
+  GcStructData
+  GcArraySetHeap
+  GcArrayLenHeap
+  GcStructGet
+  GcStructSet
+  GcArrayGet
+  GcArraySet
+  GcArrayLen
+  GcArrayFill
+  GcArrayCopy
+  GcArrayNewData
+  GcArrayNewElem
+  GcArrayInitData
+  GcArrayInitElem
+  GcTypeCheckSubtype
+  GcRegisterStructInline
+  GcReserveStructFast
+  GcTryArray
+  GcTryArrayWide
+  GcRegisterArrayInline
+  GcAllocStructSlow
+  GcAllocArrayFromValuesSlow
+  GcAllocArraySlow
+  GcStructGetV128
+  GcStructSetV128
+  GcArrayGetV128
+  GcArraySetV128
+  GcArrayFillV128
+  GcAllocStructWideSlow
+  GcAllocArrayWideSlow
+  GcAllocArrayFromSlotsSlow
+  ExceptionTryBegin
+  ExceptionTryEnd
+  ExceptionThrow
+  ExceptionThrowTag
+  ExceptionThrowRef
+  ExceptionDelegate
+  ExceptionGetTag
+  ExceptionGetRef
+  ContNew
+  ContBind
+  ContSuspend
+  ContResume
+  ContSwitch
+  ExceptionGetValue
+  ExceptionGetValueCount
+  ExceptionSigsetjmp
+  ExceptionSpillLocals
+  ExceptionGetSpilledLocal
+}
+pub fn WasmRuntimeHelper::equal(Self, Self) -> Bool
+pub fn WasmRuntimeHelper::not_equal(Self, Self) -> Bool
+pub fn WasmRuntimeHelper::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WasmStorageContract {
+  Value(@milkir.Type)
+  Packed8
+  Packed16
+}
+pub fn WasmStorageContract::equal(Self, Self) -> Bool
+pub fn WasmStorageContract::not_equal(Self, Self) -> Bool
+pub fn WasmStorageContract::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WasmTableContract {
+  index_type : @milkir.Type
+  element_type : @milkir.Type
+}
+pub fn WasmTableContract::equal(Self, Self) -> Bool
+pub fn WasmTableContract::not_equal(Self, Self) -> Bool
+pub fn WasmTableContract::to_repr(Self) -> @debug.Repr
+
+type WasmValidationContext
+pub fn WasmValidationContext::admits_function_body(Self, Int32, @milkir.Function) -> Bool
+pub fn WasmValidationContext::array_element(Self, Int32) -> WasmFieldContract?
+pub fn WasmValidationContext::empty() -> Self
+pub fn WasmValidationContext::function_has_type_index(Self, Int32, Int32) -> Bool
+pub fn WasmValidationContext::function_is_noncollecting(Self, Int32) -> Bool
+pub fn WasmValidationContext::function_is_readonly(Self, Int32) -> Bool
+pub fn WasmValidationContext::is_final_type(Self, Int32) -> Bool
+pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
+pub fn WasmValidationContext::struct_field(Self, Int32, Int32) -> WasmFieldContract?
+pub fn WasmValidationContext::struct_fields(Self, Int32) -> ArrayView[WasmFieldContract]?
+pub fn WasmValidationContext::validate_extension(Self, @milkir.ExtensionInstView, Array[@milkir.Type]) -> String?
+pub fn WasmValidationContext::validate_global_value(Self, @milkir.GlobalValueData) -> String?
+
+pub(all) struct WasmValidationResolvers {
+  function_contract : (Int32) -> WasmFunctionContract?
+  defined_type_contract : (Int32) -> WasmDefinedTypeContract?
+  table_contract : (Int32) -> WasmTableContract?
+  tag_contract : (Int32) -> WasmFunctionContract?
+  memory_exists : (Int32) -> Bool
+  data_segment_exists : (Int32) -> Bool
+  element_segment_type : (Int32) -> @milkir.Type?
+}
+
+// Type aliases
+pub using @milkir {type Function}
+
+// Traits

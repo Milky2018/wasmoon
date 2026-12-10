@@ -1,0 +1,317 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/milkir/x64"
+
+import {
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/native_lowering",
+  "Milky2018/milkir/native_types",
+  "Milky2018/milkir/vcode",
+  "Milky2018/milkir/vcode_regalloc",
+  "Milky2018/regalloc/allocation_types",
+  "Milky2018/x64_target",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn allocate(@vcode.Function[X64Inst]) -> @vcode.Allocation raise X64AllocationError
+
+pub fn compile(@vcode.Function[X64Inst], on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+
+pub fn compile_selected(SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+
+pub fn diagnose_selected(SelectedFunction) -> CompilationDiagnostics raise X64CompileError
+
+pub fn emit(@vcode.Function[X64Inst], @vcode.Allocation, X64Frame) -> @code_object.UnlinkedCodeObject raise X64EmitError
+
+pub fn plan_frame(@vcode.Function[X64Inst], @vcode.Allocation) -> X64Frame raise X64FrameError
+
+pub fn prepare_x64_link(@code_object.UnlinkedCodeObject) -> @x64_target.X64LinkPlan[@code_object.RelocationTarget] raise @x64_target.X64LinkError
+
+pub fn verify_allocation(@vcode.Function[X64Inst], @vcode.Allocation) -> Unit raise X64AllocationError
+
+pub fn verify_frame(@vcode.Function[X64Inst], @vcode.Allocation, X64Frame) -> Unit raise X64FrameError
+
+pub fn verify_vcode(@vcode.Function[X64Inst]) -> Unit raise @vcode.TargetVCodeVerifyError
+
+// Errors
+#derive(@debug.Debug)
+pub suberror X64AllocationError {
+  InvalidVCode(cause~ : @vcode.TargetVCodeVerifyError)
+  AllocatorFailure(cause~ : @vcode_regalloc.VCodeAllocationError)
+  InvalidAllocation(cause~ : @vcode.AllocationVerifyError)
+  IllegalRegister(reg~ : @allocation_types.PhysicalReg)
+}
+pub fn X64AllocationError::output(Self, &Logger) -> Unit
+pub fn X64AllocationError::to_repr(Self) -> @debug.Repr
+pub fn X64AllocationError::to_string(Self) -> String
+pub impl Show for X64AllocationError
+
+#derive(@debug.Debug)
+pub suberror X64CompileError {
+  TargetValidationFailed(cause~ : @vcode.TargetVCodeVerifyError)
+  AllocationFailed(cause~ : X64AllocationError)
+  FramePlanningFailed(cause~ : X64FrameError)
+  EmissionFailed(cause~ : X64EmitError)
+}
+pub fn X64CompileError::output(Self, &Logger) -> Unit
+pub fn X64CompileError::to_repr(Self) -> @debug.Repr
+pub fn X64CompileError::to_string(Self) -> String
+pub impl Show for X64CompileError
+
+#derive(@debug.Debug)
+pub suberror X64EmitError {
+  InvalidFrame(cause~ : X64FrameError)
+  InvalidCodeObject(cause~ : @code_object.CodeObjectVerifyError)
+  InvalidParallelMove(cause~ : @vcode.MoveResolveError)
+  InvalidCallTransfer(cause~ : @vcode.CallTransferError)
+  UnresolvedStackMove
+  MissingStackObjectArea
+  MissingResultArea
+  MissingEmergencyMoveArea
+  UnexpectedStackOperand(instruction~ : @vcode.Instruction, operand~ : Int32)
+  FrameOffsetOutOfRange(offset~ : Int32)
+  InvalidScalarMemoryAccess
+  InvalidFloatInstruction
+  InvalidVectorInstruction
+  ScratchRegisterUnavailable
+  InvalidConversionInstruction
+  BranchTargetMissing(block~ : @vcode.Block)
+  BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+}
+pub fn X64EmitError::output(Self, &Logger) -> Unit
+pub fn X64EmitError::to_repr(Self) -> @debug.Repr
+pub fn X64EmitError::to_string(Self) -> String
+pub impl Show for X64EmitError
+
+#derive(@debug.Debug)
+pub suberror X64FrameError {
+  InvalidAllocation(cause~ : X64AllocationError)
+  InvalidGenericFrame(cause~ : @vcode.FrameVerifyError)
+  InvalidSavedRegister(reg~ : @allocation_types.PhysicalReg, offset~ : Int32)
+  InvalidStackSlot(slot~ : @vcode.StackSlot)
+  OutgoingAreaMismatch(expected~ : Int32, actual~ : Int32)
+  ResultAreaMismatch(expected~ : Int32, actual~ : Int32)
+  TailAreaMismatch(expected_incoming~ : Int32, actual_incoming~ : Int32, expected_tail~ : Int32, actual_tail~ : Int32)
+  InvalidStackObjectArea(message~ : String)
+  MovePlanningFailed(cause~ : @vcode.MoveResolveError)
+  CallPlanningFailed(cause~ : @vcode.CallTransferError)
+  InvalidEmergencyMoveArea(offset~ : Int32?)
+  StaleAllocation(expected_edits~ : Int32, actual_edits~ : Int32)
+  SavedRegisterSetMismatch
+}
+pub fn X64FrameError::output(Self, &Logger) -> Unit
+pub fn X64FrameError::to_repr(Self) -> @debug.Repr
+pub fn X64FrameError::to_string(Self) -> String
+pub impl Show for X64FrameError
+
+#derive(@debug.Debug)
+pub suberror X64LowerError {
+  UnsupportedOperation(block_index~ : Int32, instruction_index~ : Int32, operation~ : @native_lowering.Operation)
+  UnsupportedAbi(message~ : String)
+  BuildFailure(cause~ : @vcode.VCodeBuildError)
+  InvalidTarget(cause~ : @vcode.TargetVCodeVerifyError)
+}
+pub fn X64LowerError::output(Self, &Logger) -> Unit
+pub fn X64LowerError::to_repr(Self) -> @debug.Repr
+pub fn X64LowerError::to_string(Self) -> String
+pub impl Show for X64LowerError
+
+// Types and methods
+pub(all) struct CompilationDiagnostics {
+  target_vcode : String
+  allocated_vcode : String
+  object : @code_object.UnlinkedCodeObject
+}
+
+type CompilationSession
+pub fn CompilationSession::CompilationSession() -> Self
+pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+
+type DirectLoweringSession
+pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise X64LowerError
+pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
+pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
+
+type SelectedFunction
+
+#derive(Eq, @debug.Debug)
+pub(all) enum X64Conversion {
+  WrapI64ToI32
+  ExtendI32ToI64(@native_types.Signedness)
+  SignExtend(@native_types.IntegerType, @native_types.AccessWidth)
+  DemoteF64ToF32
+  PromoteF32ToF64
+  Bitcast(@native_types.ValueType, @native_types.ValueType)
+  IntToFloat(@native_types.IntegerType, @native_types.FloatType, @native_types.Signedness)
+  FloatToInt(@native_types.FloatType, @native_types.IntegerType, @native_types.Signedness)
+  FloatToIntSaturating(@native_types.FloatType, @native_types.IntegerType, @native_types.Signedness)
+}
+pub fn X64Conversion::equal(Self, Self) -> Bool
+pub fn X64Conversion::not_equal(Self, Self) -> Bool
+pub fn X64Conversion::to_repr(Self) -> @debug.Repr
+
+type X64Frame
+pub fn X64Frame::alignment(Self) -> Int32
+pub fn X64Frame::emergency_move_offset(Self) -> Int32?
+pub fn X64Frame::frame_size(Self) -> Int32
+pub fn X64Frame::incoming_args_size(Self) -> Int32
+pub fn X64Frame::outgoing_args_size(Self) -> Int32
+pub fn X64Frame::saved_registers(Self) -> Array[(@allocation_types.PhysicalReg, Int32)]
+pub fn X64Frame::slot_offset(Self, @vcode.StackSlot) -> Int32?
+pub fn X64Frame::stack_object_offset(Self, @vcode.SizedStackObject) -> Int32?
+pub fn X64Frame::summary(Self) -> String
+pub fn X64Frame::tail_args_size(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum X64Inst {
+  IncomingReg(@native_types.ValueType, @allocation_types.PhysicalReg)
+  IncomingStack(@native_types.ValueType, Int32)
+  IncomingResultArea(@allocation_types.PhysicalReg)
+  IncomingCallResult(@native_types.ValueType, @allocation_types.PhysicalReg)
+  IncomingCallAreaResult(@native_types.ValueType, Int32)
+  OutgoingReg(@native_types.ValueType, @allocation_types.PhysicalReg)
+  OutgoingAreaResult(@native_types.ValueType, Int32)
+  KeepAlive(@native_types.ValueType)
+  LoadConstant(@vcode.RegisterWidth, UInt64)
+  LoadVectorConstant(UInt64, UInt64)
+  LoadNull(@native_types.ValueType)
+  LoadAddress(@vcode.SymbolicAddress)
+  StackAddress(@vcode.SizedStackObject)
+  LoadFloatConstant(@native_types.ValueType, UInt64)
+  Move(@native_types.ValueType)
+  CarrierMove(@native_types.ValueType, @native_types.ValueType)
+  Select(@native_types.ValueType)
+  SpectreGuard
+  VectorSelect
+  VectorSplat(@native_lowering.VectorLane)
+  VectorExtractLane(@native_lowering.VectorLane, Int32, @native_types.Signedness?)
+  VectorReplaceLane(@native_lowering.VectorLane, Int32)
+  VectorShuffle(FixedArray[Int32])
+  VectorSwizzle
+  VectorBitwise(@native_lowering.VectorBitwiseOp)
+  VectorIntUnary(@native_lowering.VectorLane, @native_lowering.VectorIntUnaryOp)
+  VectorIntBinary(@native_lowering.VectorLane, @native_lowering.VectorIntBinaryOp)
+  VectorIntShift(@native_lowering.VectorLane, @native_lowering.VectorIntShiftOp)
+  VectorIntCompare(@native_lowering.VectorLane, @native_lowering.VectorIntComparison)
+  VectorConvert(@vcode.VectorConversion)
+  VectorPredicate(@native_lowering.VectorPredicateOp)
+  VectorFloatUnary(@native_lowering.VectorLane, @native_lowering.VectorFloatUnaryOp)
+  VectorFloatBinary(@native_lowering.VectorLane, @native_lowering.VectorFloatBinaryOp)
+  VectorFloatTernary(@native_lowering.VectorLane, @native_lowering.FloatTernaryOp)
+  VectorFloatCompare(@native_lowering.VectorLane, @native_lowering.VectorFloatComparison)
+  VectorPairwiseAddI16x8
+  VectorRelaxedDot8To16
+  IntUnary(@vcode.RegisterWidth, @vcode.ScalarIntUnary)
+  IntBinary(@vcode.RegisterWidth, X64IntBinary)
+  PopulationCount(@vcode.RegisterWidth)
+  IntHighMultiply(@vcode.RegisterWidth, @native_types.Signedness)
+  IntWithOverflow(@vcode.RegisterWidth, @native_lowering.IntOverflowOp)
+  IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
+  TrapIfZero(@vcode.RegisterWidth)
+  TrapIfSignedDivOverflow(@vcode.RegisterWidth)
+  CompareSelect(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition)
+  CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
+  ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)
+  FloatUnary(@native_types.ValueType, @native_lowering.FloatUnaryOp)
+  FloatBinary(@native_types.ValueType, @native_lowering.FloatBinaryOp)
+  FloatTernary(@native_types.ValueType, @native_lowering.FloatTernaryOp)
+  FloatCompareSet(@native_types.ValueType, @native_lowering.FloatComparison)
+  TrapIfFloat(@native_types.ValueType, @vcode.FloatTrapCondition)
+  Convert(X64Conversion)
+  AddAddress
+  ScalarLoad(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, UInt64)
+  ScalarStore(@native_types.AccessWidth, @native_types.ValueType, UInt64)
+  StoreRepeated64(UInt64, UInt32, UInt64)
+  VectorLoad128(UInt64)
+  VectorStore128(UInt64)
+  VectorLoadSplat(@native_lowering.VectorLane, UInt64)
+  VectorLoadExtend(@native_lowering.VectorLane, @native_types.Signedness, UInt64)
+  VectorLoadZero(@native_types.AccessWidth, UInt64)
+  VectorLoadLane(@native_lowering.VectorLane, Int32, UInt64)
+  VectorStoreLane(@native_lowering.VectorLane, Int32, UInt64)
+  AtomicLoad(@native_types.AccessWidth, @native_types.ValueType)
+  AtomicStore(@native_types.AccessWidth, @native_types.ValueType)
+  AtomicRmw(@native_types.AccessWidth, @native_types.ValueType, @native_lowering.AtomicRmwOp)
+  AtomicCompareExchange(@native_types.AccessWidth, @native_types.ValueType)
+  AtomicFence
+  SafepointMarker
+  PlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
+  ReturnsTwicePlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
+  InternalCall(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)
+  InternalCallIndirect(@native_types.Signature, @vcode.InternalCallPlan)
+  TailCallDirect(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)
+  TailCallIndirect(@native_types.Signature, @vcode.InternalCallPlan)
+  Jump
+  BranchNonZero32
+  BranchCompare(@vcode.RegisterWidth, @vcode.IntegerCondition)
+  Switch(@vcode.RegisterWidth, Array[UInt64])
+  Trap(@native_types.TrapReason)
+  Return
+}
+pub fn X64Inst::equal(Self, Self) -> Bool
+pub fn X64Inst::not_equal(Self, Self) -> Bool
+pub fn X64Inst::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum X64IntBinary {
+  Add
+  Sub
+  Mul
+  And
+  Orr
+  Eor
+  Lsl
+  Asr
+  Lsr
+  Ror
+  Sdiv
+  Udiv
+}
+pub fn X64IntBinary::equal(Self, Self) -> Bool
+pub fn X64IntBinary::not_equal(Self, Self) -> Bool
+pub fn X64IntBinary::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+pub using @vcode {type RegisterWidth as GprWidth}
+
+pub using @vcode {type InternalAbi}
+
+pub using @vcode {type InternalAbiError}
+
+pub using @vcode {type InternalCallPlan}
+
+pub using @vcode {type LoweringContext}
+
+pub using @vcode {type TargetVCodeVerifyError}
+
+pub using @vcode {type SymbolicAddress as X64Address}
+
+pub using @vcode {type IntegerCondition as X64Condition}
+
+pub using @native_lowering {type FloatBinaryOp as X64FloatBinary}
+
+pub using @native_lowering {type FloatComparison as X64FloatCondition}
+
+pub using @native_lowering {type FloatTernaryOp as X64FloatTernary}
+
+pub using @vcode {type FloatTrapCondition as X64FloatTrapCondition}
+
+pub using @native_lowering {type FloatUnaryOp as X64FloatUnary}
+
+pub using @vcode {type ScalarIntUnary as X64IntUnary}
+
+pub using @x64_target {type X64LinkError}
+
+pub using @x64_target {type X64LinkPlan}
+
+pub using @vcode {type SizedStackObject as X64StackObject}
+
+pub using @vcode {type VectorConversion as X64VectorConversion}
+
+pub using @native_lowering {type VectorIntBinaryOp as X64VectorIntBinary}
+
+pub using @native_lowering {type VectorIntUnaryOp as X64VectorIntUnary}
+
+pub using @native_lowering {type VectorPredicateOp as X64VectorPredicate}
+
+// Traits

@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_jit/wasm_milkir/optimize"
+
+import {
+  "Milky2018/milkir",
+  "Milky2018/wasmoon_jit/wasm_milkir",
+}
+
+// Values
+pub fn optimize_core_with_level(@milkir.Function, @Milky2018/milkir/optimize.OptLevel) -> Bool
+
+pub fn optimize_with_level(@milkir.Function, @wasm_milkir.WasmValidationContext, @Milky2018/milkir/optimize.OptLevel, expand_checked_leaves? : Bool, scalar_callees? : Map[Int32, @milkir.Function]) -> Bool raise @milkir.VerifyError
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @Milky2018/milkir/optimize {type OptLevel}
+
+// Traits

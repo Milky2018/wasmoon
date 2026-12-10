@@ -183,7 +183,7 @@ test "yielding background work cannot starve a WASI timer" {
     engine=@component.interpreter_component_engine(),
   )
   defer runtime.close()
-  runtime.install(@component.wasi_command_component_host(ctx))
+  runtime.install(@wasi_component.wasi_command_component_host(ctx))
   let instance = runtime.instantiate(
     "yielding-background-timer",
     component_runtime_yielding_background_timer_fixture(),
@@ -200,7 +200,7 @@ test "component runtime rejects a second WASI readiness source" {
     engine=@component.interpreter_component_engine(),
   )
   defer runtime.close()
-  runtime.install(@component.wasi_command_component_host(first_ctx))
+  runtime.install(@wasi_component.wasi_command_component_host(first_ctx))
   let timer = runtime
     .instantiate(
       "first-wasi-host",
@@ -211,7 +211,7 @@ test "component runtime rejects a second WASI readiness source" {
   debug_inspect(timer.poll(), content="Pending")
   let second_ctx = @wasi_component.WasiComponentCtxBuilder().build()
   let install_error = try
-    runtime.install(@component.wasi_command_component_host(second_ctx))
+    runtime.install(@wasi_component.wasi_command_component_host(second_ctx))
   catch {
     error => error
   } noraise {
@@ -276,7 +276,7 @@ test "WASI command hosts reject installer and context aliases" {
   let shared_installer_ctx = @wasi_component.WasiComponentCtxBuilder()
     .stdin(b"hello")
     .build()
-  let shared_installer = @component.wasi_command_component_host(
+  let shared_installer = @wasi_component.wasi_command_component_host(
     shared_installer_ctx,
   )
   let first_runtime = @component.ComponentRuntime(
@@ -317,9 +317,11 @@ test "WASI command hosts reject installer and context aliases" {
   )
   defer third_runtime.close()
   defer fourth_runtime.close()
-  third_runtime.install(@component.wasi_command_component_host(shared_ctx))
+  third_runtime.install(@wasi_component.wasi_command_component_host(shared_ctx))
   let context_alias_error = try
-    fourth_runtime.install(@component.wasi_command_component_host(shared_ctx))
+    fourth_runtime.install(
+      @wasi_component.wasi_command_component_host(shared_ctx),
+    )
   catch {
     error => error
   } noraise {
@@ -350,7 +352,7 @@ test "WASI runtime ownership rejects external context close" {
     engine=@component.interpreter_component_engine(),
   )
   defer runtime.close()
-  runtime.install(@component.wasi_command_component_host(ctx))
+  runtime.install(@wasi_component.wasi_command_component_host(ctx))
   ctx.close()
   let stdin_component = @component_text.parse_component_wat(
     @fs.read_file_to_string(
@@ -369,7 +371,7 @@ test "WASI runtime ownership rejects external context close" {
   defer rejected_runtime.close()
   let closed_context_error = try
     rejected_runtime.install(
-      @component.wasi_command_component_host(closed_before_claim),
+      @wasi_component.wasi_command_component_host(closed_before_claim),
     )
   catch {
     error => error
@@ -517,7 +519,7 @@ test "native side-task callback close defers teardown until publication" {
   )
   close_runtime.val = fn() { runtime.close() }
   let ctx = @wasi_component.WasiComponentCtxBuilder().build()
-  runtime.install(@component.wasi_command_component_host(ctx))
+  runtime.install(@wasi_component.wasi_command_component_host(ctx))
   let instance = runtime.instantiate(
     "native-side-task-close",
     component_runtime_yielding_background_timer_fixture(),
@@ -641,7 +643,7 @@ async test "component calls reject overlapping asynchronous joins" {
   )
   defer runtime.close()
   let ctx = @wasi_component.WasiComponentCtxBuilder().build()
-  runtime.install(@component.wasi_command_component_host(ctx))
+  runtime.install(@wasi_component.wasi_command_component_host(ctx))
   let call = runtime
     .instantiate(
       "overlapping-join",

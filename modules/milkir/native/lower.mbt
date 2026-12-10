@@ -1605,6 +1605,11 @@ fn lower_verified_construction(
   let facts = build_selection_facts(
     function,
     sink.supports_xor_rotate(),
+    sink.supports_multiply_accumulate(),
+    sink.supports_bitfield_ops(),
+    sink.supports_shifted_add(),
+    sink.supports_unsigned_extend_add(),
+    sink.supports_indexed_memory(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),

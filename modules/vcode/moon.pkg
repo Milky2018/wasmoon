@@ -1,7 +1,0 @@
-import {
-  "moonbitlang/core/priority_queue",
-  "Milky2018/vcode/code_object",
-  "Milky2018/vcode/native_types" @native,
-  "Milky2018/vcode/allocation_types",
-  "Milky2018/vcode/native_lowering" @lowering,
-}

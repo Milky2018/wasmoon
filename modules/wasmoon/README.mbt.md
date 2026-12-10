@@ -11,7 +11,7 @@ See the [0.18.0 migration and release notes](https://github.com/Milky2018/wasmoo
 ## Features
 
 - **JIT Compiler**: AArch64 and amd64 native code generation with SSA-based IR
-- **Interpreter**: Core execution via `--no-jit`; the `wasmoon_runtime` module also supports the MoonBit `wasm` target under `moonrun`
+- **Interpreter**: Core execution via `--no-jit`; `Milky2018/wasmoon` (`native+wasm`) also supports portable Core execution on the MoonBit `wasm` target under `moonrun`
 - **Async host functions**: Suspend interpreter continuations or JIT native fibers without blocking the host thread
 - **WAT/WASM Parser**: Parse both text and binary formats
 - **WASI Preview 1 Support**: File I/O, environment variables, command-line arguments
@@ -314,8 +314,8 @@ must migrate before upgrading from 0.16.x.
 
 Use the [architecture documentation](https://github.com/Milky2018/wasmoon/blob/main/docs/architecture.md) and package
 imports for ownership information. For compilation, create a translation
-context through `wasm_milkir/frontend` with
-`wasmoon.wasm_frontend_embedding_environment`, then use
+context through `wasmoon_jit/wasm_milkir/frontend` with
+`wasmoon_jit.wasm_frontend_embedding_environment` (re-exported as `wasmoon.wasm_frontend_embedding_environment`), then use
 `wasmoon_jit.NativeCompiler::compile_wasm_body_artifact_function`, as the
 production core and component compilers do. This preserves explicit target,
 context shape, validation, and structured compiler errors rather than routing

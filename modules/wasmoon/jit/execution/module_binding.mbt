@@ -1,0 +1,208 @@
+///|
+fn remap_alias_index(index : Int32, aliases : Map[Int32, Int32]) -> Int32 {
+  aliases.get(index).unwrap_or(index)
+}
+
+///|
+fn build_address_alias_map(addresses : ArrayView[Int32]) -> Map[Int32, Int32] {
+  let first_by_address : Map[Int32, Int32] = Map([])
+  let aliases : Map[Int32, Int32] = Map([])
+  for index, address in addresses {
+    match first_by_address.get(address) {
+      Some(first) => if first != index { aliases[index] = first }
+      None => first_by_address[address] = index
+    }
+  }
+  aliases
+}
+
+///|
+fn rewrite_alias_instr_indices(
+  instructions : ArrayView[@types.Instruction],
+  global_aliases : Map[Int32, Int32],
+  tag_aliases : Map[Int32, Int32],
+) -> ReadOnlyArray[@types.Instruction] {
+  let rewritten : Array[@types.Instruction] = []
+  for instruction in instructions {
+    match instruction {
+      GlobalGet(index) =>
+        rewritten.push(GlobalGet(remap_alias_index(index, global_aliases)))
+      GlobalSet(index) =>
+        rewritten.push(GlobalSet(remap_alias_index(index, global_aliases)))
+      Throw(index) =>
+        rewritten.push(Throw(remap_alias_index(index, tag_aliases)))
+      TryTable(block_type, handlers, body) => {
+        let rewritten_handlers : Array[@types.CatchHandler] = []
+        for handler in handlers {
+          rewritten_handlers.push(
+            match handler {
+              Catch(tag_index, label_index) =>
+                Catch(remap_alias_index(tag_index, tag_aliases), label_index)
+              CatchRef(tag_index, label_index) =>
+                CatchRef(remap_alias_index(tag_index, tag_aliases), label_index)
+              CatchAll(label_index) => CatchAll(label_index)
+              CatchAllRef(label_index) => CatchAllRef(label_index)
+            },
+          )
+        }
+        rewritten.push(
+          TryTable(
+            block_type,
+            ReadOnlyArray::from_array(rewritten_handlers),
+            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+          ),
+        )
+      }
+      Block(block_type, body) =>
+        rewritten.push(
+          Block(
+            block_type,
+            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+          ),
+        )
+      Loop(block_type, body) =>
+        rewritten.push(
+          Loop(
+            block_type,
+            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+          ),
+        )
+      If(block_type, then_body, else_body) =>
+        rewritten.push(
+          If(
+            block_type,
+            rewrite_alias_instr_indices(then_body, global_aliases, tag_aliases),
+            rewrite_alias_instr_indices(else_body, global_aliases, tag_aliases),
+          ),
+        )
+      _ => rewritten.push(instruction)
+    }
+  }
+  ReadOnlyArray::from_array(rewritten)
+}
+
+///|
+/// Canonicalize duplicate imported/aliased global and tag indices before JIT compilation.
+pub fn rewrite_module_alias_indices_for_jit(
+  module_ : @types.Module,
+  instance : @runtime.ModuleInstance,
+) -> @types.Module {
+  let global_aliases = build_address_alias_map(instance.global_addrs)
+  let tag_aliases = build_address_alias_map(instance.tag_addrs)
+  if global_aliases.is_empty() && tag_aliases.is_empty() {
+    return module_
+  }
+  let codes : Array[@types.FunctionCode] = []
+  for code in module_.codes {
+    codes.push({
+      locals: code.locals,
+      body: rewrite_alias_instr_indices(code.body, global_aliases, tag_aliases),
+    })
+  }
+  let globals : Array[@types.Global] = []
+  for global in module_.globals {
+    globals.push({
+      type_: global.type_,
+      init: rewrite_alias_instr_indices(
+        global.init,
+        global_aliases,
+        tag_aliases,
+      ),
+    })
+  }
+  let elements : Array[@types.Element] = []
+  for element in module_.elems {
+    let mode = match element.mode {
+      Active(table_index, offset) =>
+        @types.ElemMode::Active(
+          table_index,
+          rewrite_alias_instr_indices(offset, global_aliases, tag_aliases),
+        )
+      Passive => Passive
+      Declarative => Declarative
+    }
+    elements.push({
+      mode,
+      type_: element.type_,
+      init: element.init.map(fn(expr) {
+        rewrite_alias_instr_indices(expr, global_aliases, tag_aliases)
+      }),
+    })
+  }
+  let data : Array[@types.Data] = []
+  for segment in module_.datas {
+    data.push({
+      ..segment,
+      offset: rewrite_alias_instr_indices(
+        segment.offset,
+        global_aliases,
+        tag_aliases,
+      ),
+    })
+  }
+  { ..module_, globals, elems: elements, codes, datas: data, }
+}
+
+///|
+#derive(Debug)
+pub(all) suberror JITInstanceBindError {
+  FuncrefRegistration(@runtime.RuntimeError)
+  FiberStackConfiguration
+  MemoryInit(@runtime.RuntimeError)
+  GlobalInit(@runtime.RuntimeError)
+  TableInit(@runtime.RuntimeError)
+  SegmentInit(@runtime.RuntimeError)
+  HostcallDispatcher(@runtime.RuntimeError)
+}
+
+///|
+/// Bind an installed `JITModule` to a `Store` and `ModuleInstance` for Core or Component execution.
+pub fn bind_owned_jit_module_context(
+  lowered_module : @types.Module,
+  jit_module : @compiled_jit.JITModule,
+  instance : @runtime.ModuleInstance,
+  store : @runtime.Store,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool,
+  require_fiber_stack~ : Bool = false,
+) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError {
+  let funcrefs = register_owned_instance_funcrefs_for_jit(
+    jit_module, instance, store,
+  ) catch {
+    error => raise FuncrefRegistration(error)
+  }
+  errdefer funcrefs.release()
+  let stack_configured = jit_module.configure_native_fiber_stack_size(
+    16L * 1024L * 1024L,
+  )
+  if require_fiber_stack && !stack_configured {
+    raise FiberStackConfiguration
+  }
+  let _ = init_jit_memories_from_store(instance, store, jit_module) catch {
+    error => raise MemoryInit(error)
+  }
+  let globals_pointer = init_jit_globals_from_store(instance, store, jit_module) catch {
+    error => raise GlobalInit(error)
+  }
+  bind_instance_tables(instance, store, jit_module) catch {
+    error => raise TableInit(error)
+  }
+  init_bulk_segments(lowered_module, jit_module, instance, store) catch {
+    error => raise SegmentInit(error)
+  }
+  let context = JITModuleContext(
+    jit_module,
+    globals_pointer,
+    instance.global_addrs,
+    instance.table_addrs,
+    instance.func_addrs,
+    instance.func_type_indices,
+    instance.canonical_type_indices,
+    lowered_module.types,
+    lowered_module.type_rec_groups,
+    true,
+  )
+  context.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
+    error => raise HostcallDispatcher(error)
+  }
+  (context, funcrefs)
+}

@@ -18,7 +18,7 @@ async fn main {
   ).parse()
   let tmp = @fs.tmpdir(prefix="wasmoon-host-io-")
   defer @fs.remove(tmp, recursive=true)
-  let host = @fs.realpath("modules/wasmoon_runtime/native/host_io")
+  let host = @fs.realpath("modules/wasmoon/host_io")
   guard @async.platform is Windows else { fail("requires Windows") }
   let probes = @fs.realpath("scripts/tests/native")
   let root = tmp + "/root"
@@ -123,7 +123,7 @@ async fn main {
       @process.run(
         moon_exe,
         [
-          "test", "--target", "native", "--build-only", "-p", "Milky2018/wasmoon_runtime/native/test_support/fs",
+          "test", "--target", "native", "--build-only", "-p", "Milky2018/wasmoon/host_io/test_support/fs",
         ],
         accepted_exit_code=code => code == 0,
       ),

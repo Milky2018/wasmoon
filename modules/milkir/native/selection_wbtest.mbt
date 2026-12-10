@@ -11,6 +11,11 @@ fn trace_lowering(
   function : @milkir.Function,
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_xor_rotate~ : Bool = false,
+  supports_multiply_accumulate~ : Bool = true,
+  supports_bitfield_ops~ : Bool = true,
+  supports_shifted_add~ : Bool = true,
+  supports_unsigned_extend_add~ : Bool = true,
+  supports_indexed_memory~ : Bool = true,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
@@ -49,6 +54,11 @@ fn trace_lowering(
     supports_int_binary_immediate=fn(_, _, _) { binary_immediates },
     folds_unsigned_index_into_memory~,
     supports_xor_rotate~,
+    supports_multiply_accumulate~,
+    supports_bitfield_ops~,
+    supports_shifted_add~,
+    supports_unsigned_extend_add~,
+    supports_indexed_memory~,
     supports_int_compare_immediate=fn(_, bits) {
       compare_immediates && bits == 42UL
     },

@@ -67,14 +67,14 @@ async fn main {
   let mut all_passed = true
   for target in targets {
     let output_json = text("moon", [
-      "build", "modules/wasmoon_runtime/cmd/core-wast", "--release", "--target",
+      "build", "modules/wasmoon/cmd/core-wast", "--release", "--target",
       target, "--output-json", "--warn-list", "+73", "--deny-warn",
     ])
     let artifact = for line in output_json.split("\n") {
       if @json.parse(line)
         is {
           "$message_type": "artifact",
-          "package": "Milky2018/wasmoon_runtime/cmd/core-wast",
+          "package": "Milky2018/wasmoon/cmd/core-wast",
           "path": String(path),
           ..
         } {

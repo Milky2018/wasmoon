@@ -1,4 +1,10 @@
 ///|
+pub using @code_object {type SourceSite, type Relocation, type RelocationTarget}
+
+///|
+pub using @native {type Signature, type ExternalSymbol}
+
+///|
 /// Cwasm format including logical inline origins on native source ranges.
 pub const FORMAT_VERSION : Int32 = 13
 
