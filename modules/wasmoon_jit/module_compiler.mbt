@@ -471,6 +471,9 @@ pub fn compile_module_to_jit(
   if check_cancel() {
     raise Cancelled
   }
+  // Progress callbacks may mutate caller-owned section arrays. Validate and
+  // compile one privately owned snapshot.
+  let mod_ = mod_.snapshot()
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   @validator.validate_module(mod_, stack_switching~) catch {
     error => {
@@ -566,6 +569,8 @@ pub fn compile_validated_module_to_jit(
 }
 
 ///|
+/// Compile an already validated, privately owned `mod_` snapshot. Callers that
+/// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
   mod_ : @types.Module,
   debug~ : Bool,
@@ -588,7 +593,6 @@ fn compile_trusted_module_to_jit(
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
-  let mod_ = mod_.snapshot()
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let perf_on = @perf.enabled()
   let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }

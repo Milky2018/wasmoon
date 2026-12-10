@@ -45,6 +45,18 @@ test "run validation seam rejects invalid decoded module" {
     opt_level=2,
   )
   inspect(from_evidence.functions.length(), content="1")
+  let caller_mutable = @parser.parse_module(minimal_i32_const_module_bytes())
+  let (from_mutable, _) = compile_module_to_jit(
+    caller_mutable,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    on_progress=fn(_) {
+      caller_mutable.codes.clear()
+      None
+    },
+  )
+  assert_eq(@artifact.encode(from_evidence), @artifact.encode(from_mutable))
   let raw_rejected = try {
     let _ = compile_module_to_jit(
       invalid,
