@@ -215,7 +215,69 @@ fn same_address_expression(
 
 ///|
 fn predication_readonly(op : @milkir.Opcode) -> Bool {
-  op is (Scalar(_) | GlobalValue(_) | Memory(Load(_) | LoadAt(_, _)))
+  op
+  is (Scalar(_)
+  | GlobalValue(_)
+  | Memory(
+    Load(_)
+    | LoadAt(_, _)
+    | LoadNarrow(_, _, _)
+    | LoadNarrowAt(_, _, _, _),
+  ))
+}
+
+///|
+/// Expand a proven constant trip count only when the selected path runs
+/// straight through to the latch. The final header still runs on loop exit.
+fn unroll_readonly_fast_path(
+  f : @milkir.Function,
+  dispatch : @milkir.Block,
+  header : @milkir.Block,
+  latch : @milkir.Block,
+  initial : Array[@milkir.Value],
+  trips : Int32,
+) -> Unit {
+  guard predication_edges(header, true) is Some((_, body, [], exit, exit_args)) &&
+    latch.terminator is Some(Jump(_, latch_args)) else {
+    return
+  }
+  let blocks = [header]
+  let mut id = body
+  while true {
+    guard find_unroll_block(f, id) is Some(block) &&
+      block.params.is_empty() &&
+      block.terminator is Some(Jump(next, args)) else {
+      return
+    }
+    blocks.push(block)
+    if id == latch.id {
+      break
+    }
+    guard args.is_empty() else { return }
+    id = next
+  }
+  // Drop the comparisons and address expressions made dead by versioning
+  // before charging the existing full-unroll instruction budget.
+  eliminate_dead_code(f) |> ignore
+  let size = blocks.fold(init=0, (n, b) => n + b.instruction_count())
+  if size * trips <= MAX_FULL_UNROLL_CLONED_INSTRUCTIONS {
+    apply_full_unroll(f, {
+      preheader: dispatch,
+      header,
+      latch,
+      header_params: header.params.map(p => p.0),
+      initial_args: initial,
+      iteration_blocks: blocks,
+      latch_args,
+      trip_count: trips,
+    })
+    |> ignore
+    header.set_terminator(
+      Jump(exit, exit_args),
+      metadata=header.terminator_metadata(),
+    )
+    eliminate_unreachable_code(f) |> ignore
+  }
 }
 
 ///|
@@ -251,11 +313,10 @@ pub fn predicate_counted_loop_bounds(
     return result
   }
   let cfg = @milkir.CFG::build(function)
-  let loops = cfg.find_loops()
+  let (dominance, loops) = cfg.analyze_loops()
   if loops.is_empty() {
     return result
   }
-  let dominance = cfg.compute_dominance()
   let definitions = loop_definition_blocks(function)
   let sources = function.blocks.copy()
   for loop_ in loops {
@@ -632,6 +693,20 @@ pub fn predicate_counted_loop_bounds(
       dispatch = next
     }
     dispatch.set_terminator(Jump(copies[header_id].id, initial))
+    if readonly_lengths &&
+      function.defining_inst(limit)
+      is Some({ opcode: Scalar(IntConst(bits)), .. }) &&
+      bits.to_int() > 1 &&
+      bits.to_int() <= MAX_FULL_UNROLL_TRIP_COUNT {
+      unroll_readonly_fast_path(
+        function,
+        dispatch,
+        copies[header_id],
+        copies[latch_id],
+        initial,
+        bits.to_int(),
+      )
+    }
     result.mark_changed()
     return result
   }

@@ -27,10 +27,49 @@ fn readonly_loop_wat(
 }
 
 ///|
+fn optimized_readonly_loop(
+  wat : String,
+  polls~ : Bool = false,
+  tuned~ : Bool = false,
+) -> @milkir.Function raise {
+  let m = @core_wat.parse(wat)
+  let ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    @wasmoon.wasm_frontend_embedding_environment(
+      cancellation_safepoints=polls,
+      context_shape=@wasmoon_jit.context_shape(m),
+    ),
+  )
+  let f = @wasm_frontend.translate_function_body(
+    ctx,
+    "run",
+    m.validated_func_type_at(m.funcs[0]),
+    m.codes[0].locals,
+    m.codes[0].body,
+  )
+  @wasm_optimize.optimize_with_level(
+    f,
+    @wasm_frontend.wasm_validation_context(ctx),
+    O2,
+    expand_checked_leaves=tuned,
+  )
+  |> ignore
+  f
+}
+
+///|
 test "read-only loop versioning uses loop characteristics in both modes" {
   for
     (memory, before, in_loop, limit, polls, versioned) in [
       ("1", "", "", "local.get $n", false, true),
+      (
+        "1", "", "local.get $sum local.get $i i32.load8_u i32.add local.set $sum",
+        "local.get $n", false, true,
+      ),
+      (
+        "1", "", "local.get $sum local.get $i i32.load16_u offset=8 i32.add local.set $sum",
+        "local.get $n", false, true,
+      ),
       ("1", "", "", "i32.const 64", false, true),
       ("1", "", "", "i32.const 1", false, false),
       ("1", "", "", "i32.const 0", false, false),
@@ -51,29 +90,9 @@ test "read-only loop versioning uses loop characteristics in both modes" {
         "1", "", "i32.const 4 i32.const 2 i32.store", "local.get $n", false, false,
       ),
     ] {
-    let m = @core_wat.parse(readonly_loop_wat(memory, before, in_loop, limit~))
-    let ctx = @wasm_frontend.translation_context_from_module(
-      m,
-      @wasmoon.wasm_frontend_embedding_environment(
-        cancellation_safepoints=polls,
-        context_shape=@wasmoon_jit.context_shape(m),
-      ),
-    )
+    let wat = readonly_loop_wat(memory, before, in_loop, limit~)
     for tuned in [false, true] {
-      let f = @wasm_frontend.translate_function_body(
-        ctx,
-        "run",
-        m.validated_func_type_at(m.funcs[0]),
-        m.codes[0].locals,
-        m.codes[0].body,
-      )
-      @wasm_optimize.optimize_with_level(
-        f,
-        @wasm_frontend.wasm_validation_context(ctx),
-        O2,
-        expand_checked_leaves=tuned,
-      )
-      |> ignore
+      let f = optimized_readonly_loop(wat, polls~, tuned~)
       let loops = @milkir.CFG::build(f).find_loops()
       assert_eq(
         loops.length() > 1,
@@ -137,6 +156,52 @@ test "versioned loops preserve live-out sums and the first failing check" {
         m.get_last_trap_report().unwrap().wasm_frames[0].wasm_offset,
         Some(traps[trap].byte_offset.to_int64()),
       )
+    }
+  }
+}
+
+///|
+test "a three-iteration fast path expands narrow reads and preserves the checked exit" {
+  let wat = readonly_loop_wat(
+    "1",
+    "",
+    "local.get $sum local.get $i i32.load8_u i32.add local.set $sum",
+    limit="i32.const 3",
+  )
+  let f = optimized_readonly_loop(wat)
+  let loops = @milkir.CFG::build(f).find_loops()
+  assert_eq(loops.length(), 1)
+  let mut fast_reads = 0
+  for block in f.blocks {
+    if !loops[0].contains(block.id) {
+      for id in block.instruction_ids() {
+        if f.instruction_by_id(id).unwrap().opcode
+          is Memory(LoadNarrow(_, _, _) | LoadNarrowAt(_, _, _, _)) {
+          fast_reads += 1
+        }
+      }
+    }
+  }
+  assert_eq(fast_reads, 3)
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  for level in [2, 3] {
+    let m = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(compile_module(bytes, opt_level=level)),
+      [([I32], [I32]), ([I32, I32], [])],
+    )
+    defer m.close()
+    assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
+    let setup = m.get_func(1).unwrap()
+    let run = m.get_func(0).unwrap()
+    m.call_with_context(setup, [259L, 3L]) |> ignore
+    // Initial difference 256, bytes 3 + 1 + 0, indices 0 + 1 + 2.
+    assert_eq(m.call_with_context(run, [0L])[0].to_int(), 263)
+    m.call_with_context(setup, [259L, 2L]) |> ignore
+    try m.call_with_context(run, [0L]) catch {
+      JITTrap(Unreachable, _) => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("missed the third bounds check")
     }
   }
 }
