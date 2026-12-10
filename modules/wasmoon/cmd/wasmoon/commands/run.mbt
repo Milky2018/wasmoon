@@ -423,8 +423,10 @@ pub fn run_wasm(
   }
   @logger.debug("Calling function: \{func_name}")
   // Find the function type to parse arguments correctly
-  let func_type = find_exported_func_type(mod_, func_name)
-  if func_type is Some(ft) {
+  if find_exported_func_idx(mod_, func_name) is Some(func_idx) {
+    let ft = instance.validated_func_type_at(
+      instance.func_type_indices[func_idx],
+    )
     // Parse arguments according to function type
     let args = parse_func_args(ft.params, func_args) catch {
       e => {
@@ -447,7 +449,7 @@ pub fn run_wasm(
         mod_,
         instance,
         store,
-        func_name,
+        func_idx,
         args,
         debug~,
         dump_on_trap~,
@@ -498,37 +500,6 @@ pub fn run_wasm(
 /// Returns (key, value) where value is "true" if not specified
 fn parse_wasi_option(s : String) -> (String, String) {
   split_assignment(s).unwrap_or((s, "true"))
-}
-
-///|
-/// Find the type of an exported function
-fn find_exported_func_type(
-  mod_ : @types.Module,
-  func_name : String,
-) -> @types.FuncType? {
-  for exp in mod_.exports {
-    if exp.name == func_name && exp.desc is Func(idx) {
-      // Get the type index for this function
-      // Account for imported functions
-      let num_imports = @types.count_func_imports(mod_.imports)
-      let type_idx = if idx < num_imports {
-        // It's an imported function
-        get_import_func_type_idx(mod_.imports, idx)
-      } else {
-        // It's a defined function
-        let func_idx = idx - num_imports
-        if func_idx < mod_.funcs.length() {
-          Some(mod_.funcs[func_idx])
-        } else {
-          None
-        }
-      }
-      if type_idx is Some(tidx) && tidx < mod_.types.length() {
-        return Some(mod_.validated_func_type_at(tidx))
-      }
-    }
-  }
-  None
 }
 
 ///|
@@ -930,30 +901,12 @@ fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
 }
 
 ///|
-/// Get type index for an imported function
-fn get_import_func_type_idx(
-  imports : Array[@types.Import],
-  idx : Int32,
-) -> Int32? {
-  let mut func_count = 0
-  for imp in imports {
-    if imp.desc is Func(type_idx) {
-      if func_count == idx {
-        return Some(type_idx)
-      }
-      func_count = func_count + 1
-    }
-  }
-  None
-}
-
-///|
 /// Run a function using JIT compilation
 fn run_with_jit(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  func_name : String,
+  func_idx : Int32,
   args : Array[@types.Value],
   debug~ : Bool,
   dump_on_trap~ : Bool,
@@ -979,10 +932,7 @@ fn run_with_jit(
   } else {
     None
   }
-  let local_compile_mask = match find_exported_func_idx(mod_, func_name) {
-    Some(func_idx) => build_compile_mask(mod_, [func_idx])
-    None => None
-  }
+  let local_compile_mask = build_compile_mask(mod_, [func_idx])
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
@@ -1179,7 +1129,7 @@ fn run_with_jit(
         }
       }
       // Find and call the function
-      let jit_func = jm.get_func_by_name(func_name)
+      let jit_func = jm.get_func(func_idx)
       match jit_func {
         Some(f) => {
           // Convert args to Int64 using shared helper
@@ -1195,7 +1145,7 @@ fn run_with_jit(
               raise CommandFailure(1)
             }
           }
-          @logger.debug("JIT: Calling function '\{func_name}'")
+          @logger.debug("JIT: Calling function \{func_idx}")
           store.begin_gc_tracing()
           defer store.end_gc_tracing()
           // Set up GC heap for JIT execution if c_heap is available
@@ -1307,7 +1257,7 @@ fn run_with_jit(
           values
         }
         None => {
-          @logger.error("Function '\{func_name}' not found in JIT module")
+          @logger.error("Function \{func_idx} not found in JIT module")
           raise CommandFailure(1)
         }
       }
