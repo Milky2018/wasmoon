@@ -20,6 +20,7 @@ pub suberror AArch64BranchError {
   BranchLabelUnbound(label~ : Int32)
   BranchSpanNotFixed(offset~ : Int32)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  InvalidBranchWidth(bits~ : Int32)
 }
 
 ///|
@@ -140,6 +141,9 @@ pub fn invert_conditional_branch(word : UInt32) -> UInt32? {
 
 ///|
 pub fn branch_reaches(offset : Int32, target : Int32, bits : Int32) -> Bool {
+  if !(bits is (14 | 19 | 26)) {
+    return false
+  }
   let delta = target - offset
   if delta % 4 != 0 {
     return false
@@ -155,12 +159,16 @@ pub fn encode_relative_branch_word(
   target : Int32,
   bits : Int32,
 ) -> UInt32 raise AArch64BranchError {
+  let (mask, shift) = match bits {
+    14 => (0x3FFFU, 5)
+    19 => (0x7FFFFU, 5)
+    26 => (0x03FFFFFFU, 0)
+    _ => raise InvalidBranchWidth(bits~)
+  }
   if !branch_reaches(offset, target, bits) {
     raise BranchOutOfRange(offset=target - offset, bits~)
   }
   let words = (target - offset) / 4
-  let mask = if bits == 26 { 0x03FFFFFFU } else { 0x7FFFFU }
-  let shift = if bits == 19 { 5 } else { 0 }
   let base = original & (mask << shift).lnot()
   base | ((words.reinterpret_as_uint() & mask) << shift)
 }

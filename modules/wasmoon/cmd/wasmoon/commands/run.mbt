@@ -264,7 +264,7 @@ pub async fn run_wasm(
             return 1
           }
         }
-        validate_module_for_execution(preload_mod) catch {
+        let preload_validated = validate_module_for_execution(preload_mod) catch {
           e => {
             @logger.error("validating preload module '\{name}': \{e}")
             return 1
@@ -295,6 +295,7 @@ pub async fn run_wasm(
               fn(_error) { false },
               source_module=preload_bytes,
               instruction_sources=preload_sources,
+              prevalidated=Some(preload_validated),
               formbt~,
             ) {
             Ok(context) => {
@@ -331,7 +332,7 @@ pub async fn run_wasm(
     "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
   )
   record_run_phase(run_metrics, "read_and_parse")
-  validate_module_for_execution(mod_) catch {
+  let validated = validate_module_for_execution(mod_) catch {
     e => {
       @logger.error("validating main module: \{e}")
       return 1
@@ -388,6 +389,7 @@ pub async fn run_wasm(
       // JIT execution path
       let jit_results = run_with_jit(
         mod_,
+        validated,
         instance,
         store,
         func_idx,
@@ -580,6 +582,7 @@ fn should_use_run_jit_cache(
 /// Run a function using JIT compilation
 async fn run_with_jit(
   mod_ : @types.Module,
+  validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   func_idx : Int32,
@@ -650,8 +653,8 @@ async fn run_with_jit(
   let (loaded, debug_db, fresh_artifact) = match cached_artifact {
     Some(loaded) => (loaded, None, None)
     None => {
-      let (artifact, debug_db) = compile_module_to_jit(
-        mod_,
+      let (artifact, debug_db) = @wasmoon_jit.compile_validated_module_to_jit(
+        validated,
         debug~,
         dump_on_trap~,
         actual_memory_max~,

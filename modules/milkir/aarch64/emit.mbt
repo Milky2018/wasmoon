@@ -74,6 +74,7 @@ pub suberror AArch64EmitError {
   BranchLabelUnbound(label~ : Int32)
   BranchSpanNotFixed(offset~ : Int32)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  InvalidBranchWidth(bits~ : Int32)
 }
 
 ///|
@@ -3760,6 +3761,7 @@ fn patch_wide_conditional_branch(
     BranchOutOfRange(offset~, bits~) => raise BranchOutOfRange(offset~, bits~)
     BranchSpanNotFixed(offset~) => raise BranchSpanNotFixed(offset~)
     BranchLabelUnbound(label~) => raise BranchLabelUnbound(label~)
+    InvalidBranchWidth(bits~) => raise InvalidBranchWidth(bits~)
   }
   buffer.patch_word(offset, first)
   buffer.patch_word(offset + 4, second)
@@ -3806,6 +3808,7 @@ fn patch_relative_branch(
     BranchOutOfRange(offset~, bits~) => raise BranchOutOfRange(offset~, bits~)
     BranchSpanNotFixed(offset~) => raise BranchSpanNotFixed(offset~)
     BranchLabelUnbound(label~) => raise BranchLabelUnbound(label~)
+    InvalidBranchWidth(bits~) => raise InvalidBranchWidth(bits~)
   }
   buffer.patch_word(offset, patched)
 }

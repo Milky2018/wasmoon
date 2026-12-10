@@ -102,6 +102,7 @@ pub fn[Target : Eq] prepare_aarch64_link(
     )
   }
   let code = code.copy()
+  let seen_offsets : Map[Int32, Unit] = Map([])
   for relocation in relocations {
     let width = match relocation.kind {
       Absolute64 => 8
@@ -117,6 +118,12 @@ pub fn[Target : Eq] prepare_aarch64_link(
         message="AArch64 instruction relocation at \{relocation.offset} must be 4-byte aligned",
       )
     }
+    if seen_offsets.contains(relocation.offset) {
+      raise InvalidCodeObject(
+        message="duplicate relocation offset \{relocation.offset}",
+      )
+    }
+    seen_offsets[relocation.offset] = ()
     if relocation.kind is Call26 &&
       (read_word(code, relocation.offset) & 0xFC000000U) != 0x94000000U {
       raise InvalidCodeObject(

@@ -93,6 +93,7 @@ pub fn[Target : Eq] prepare_x64_link(
   relocations : Array[X64Reloc[Target]],
 ) -> X64LinkPlan[Target] raise X64LinkError {
   let code = code.copy()
+  let seen_offsets : Map[Int32, Unit] = Map([])
   for relocation in relocations {
     let width = match relocation.kind {
       Absolute64 => 8
@@ -103,6 +104,12 @@ pub fn[Target : Eq] prepare_x64_link(
         message="relocation at \{relocation.offset} exceeds code size \{code.length()}",
       )
     }
+    if seen_offsets.contains(relocation.offset) {
+      raise InvalidCodeObject(
+        message="duplicate relocation offset \{relocation.offset}",
+      )
+    }
+    seen_offsets[relocation.offset] = ()
   }
   let relocations = relocations.copy()
   let veneer_offsets = Array::make(relocations.length(), -1)

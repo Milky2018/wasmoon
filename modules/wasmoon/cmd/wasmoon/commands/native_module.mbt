@@ -9,6 +9,7 @@ fn compile_native_module_context(
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+  prevalidated~ : @validator.ValidatedModule? = None,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
@@ -24,11 +25,15 @@ fn compile_native_module_context(
   } else {
     None
   }
-  validate_module_for_execution(lowered_mod, stack_switching=true) catch {
-    error => return Err("JIT strict mode: \{error}")
+  let validated = match prevalidated {
+    Some(evidence) if physical_equal(mod_, lowered_mod) => evidence
+    _ =>
+      validate_module_for_execution(lowered_mod, stack_switching=true) catch {
+        error => return Err("JIT strict mode: \{error}")
+      }
   }
-  let (artifact, _) = compile_module_to_jit(
-    lowered_mod,
+  let (artifact, _) = @wasmoon_jit.compile_validated_module_to_jit(
+    validated,
     debug=false,
     dump_on_trap=false,
     actual_memory_max~,
@@ -38,7 +43,6 @@ fn compile_native_module_context(
     formbt~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=true,
-    stack_switching=true,
     source_module~,
     instruction_sources~,
     instance_rewritten=source_module is Some(_) &&

@@ -514,6 +514,58 @@ pub fn compile_module_to_jit(
 }
 
 ///|
+/// Compile an already validated module carrying protected `@validator.ValidatedModule`
+/// evidence without re-running `validate_module`.
+pub fn compile_validated_module_to_jit(
+  validated : @validator.ValidatedModule,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
+  actual_memory_max~ : Int32? = None,
+  opt_level~ : Int32,
+  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  compile_start~ : @perf.PerfTick? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
+  instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+  formbt~ : Bool = false,
+  target~ : NativeTarget? = None,
+  identity_namespace~ : String = "wasm-module",
+  check_cancel~ : () -> Bool = fn() { false },
+  on_debug~ : ((String) -> Unit)? = None,
+) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
+  if check_cancel() {
+    raise Cancelled
+  }
+  compile_trusted_module_to_jit(
+    validated.snapshot(),
+    debug~,
+    dump_on_trap~,
+    actual_memory_max~,
+    opt_level~,
+    on_progress~,
+    compile_start~,
+    local_compile_mask~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
+    instruction_sources~,
+    formbt~,
+    target~,
+    identity_namespace~,
+    check_cancel~,
+    on_debug~,
+  )
+}
+
+///|
 fn compile_trusted_module_to_jit(
   mod_ : @types.Module,
   debug~ : Bool,

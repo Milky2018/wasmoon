@@ -1030,3 +1030,72 @@ test "direct builder power-of-two unsigned remainder honors sink immediate capab
     content="[I64Const(4294967295), IntBinary(And)]",
   )
 }
+
+///|
+test "direct builder bitfield expansion honors sink immediate capability" {
+  let (sink_imm, trace_imm) = traced_sink([11], 0)
+  let builder_imm = DirectBuilder::new([I32], sink_imm)
+  let x_imm = builder_imm.parameters()[0]
+  let extracted_imm = builder_imm.emit_value(
+    IntExtractBits(8, 4),
+    [x_imm],
+    I32,
+    None,
+  )
+  let shifted_imm = builder_imm.emit_value(
+    IntLowBitsShiftLeft(4, 3),
+    [extracted_imm],
+    I32,
+    None,
+  )
+  builder_imm.return_([shifted_imm])
+  builder_imm.finish()
+  debug_inspect(
+    trace_imm.operations,
+    content=(
+      #|[
+      #|  IntShiftImmediate(UnsignedShiftRight, 8),
+      #|  IntBinaryImmediate(And, 15),
+      #|  IntShiftImmediate(ShiftLeft, 3),
+      #|  IntBinaryImmediate(And, 120),
+      #|]
+    ),
+  )
+
+  let (sink_reg, trace_reg) = traced_sink([11], 0, supports_int_binary_immediate=fn(
+    _,
+    _,
+    _,
+  ) {
+    false
+  })
+  let builder_reg = DirectBuilder::new([I32], sink_reg)
+  let x_reg = builder_reg.parameters()[0]
+  let extracted_reg = builder_reg.emit_value(
+    IntExtractBits(8, 4),
+    [x_reg],
+    I32,
+    None,
+  )
+  let shifted_reg = builder_reg.emit_value(
+    IntLowBitsShiftLeft(4, 3),
+    [extracted_reg],
+    I32,
+    None,
+  )
+  builder_reg.return_([shifted_reg])
+  builder_reg.finish()
+  debug_inspect(
+    trace_reg.operations,
+    content=(
+      #|[
+      #|  IntShiftImmediate(UnsignedShiftRight, 8),
+      #|  I32Const(15),
+      #|  IntBinary(And),
+      #|  IntShiftImmediate(ShiftLeft, 3),
+      #|  I32Const(120),
+      #|  IntBinary(And),
+      #|]
+    ),
+  )
+}

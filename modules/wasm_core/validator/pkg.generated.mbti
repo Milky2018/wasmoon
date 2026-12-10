@@ -55,6 +55,7 @@ pub impl Show for ValidationError
 type ValidatedModule
 pub fn ValidatedModule::function(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType)?
 pub fn ValidatedModule::new(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Self raise ValidationError
+pub fn ValidatedModule::new_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Self raise ValidationError
 pub fn ValidatedModule::snapshot(Self) -> @types.Module
 pub fn ValidatedModule::start(Self) -> Int32?
 

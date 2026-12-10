@@ -16,11 +16,13 @@ fn DirectBuilder::frame_load(
 ) -> Value {
   let (base, offset) = if offset < 0 {
     let bits = self.frame_emit(Convert(Bitcast(Ptr64, I64)), [base], [I64])[0]
-    let bits = self.frame_emit(
-        IntBinaryImmediate(Add, offset.to_int64().reinterpret_as_uint64()),
-        [bits],
-        [I64],
-      )[0]
+    let delta = offset.to_int64().reinterpret_as_uint64()
+    let bits = if (self.sink.supports_int_binary_immediate)(Add, I64, delta) {
+      self.frame_emit(IntBinaryImmediate(Add, delta), [bits], [I64])[0]
+    } else {
+      let delta_val = self.frame_emit(I64Const(delta), [], [I64])[0]
+      self.frame_emit(IntBinary(Add), [bits, delta_val], [I64])[0]
+    }
     (self.frame_emit(Convert(Bitcast(I64, Ptr64)), [bits], [Ptr64])[0], 0)
   } else {
     (base, offset)

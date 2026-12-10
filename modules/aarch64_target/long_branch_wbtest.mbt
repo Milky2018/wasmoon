@@ -189,3 +189,24 @@ test "long branch: resolve_labels is idempotent across retries and unbound label
     content="true",
   )
 }
+
+///|
+test "relative branch encoder handles imm14 TBZ/TBNZ field and rejects unsupported widths" {
+  // TBZ W1, #0, +8 -> imm14 = 2 at [18:5], preserving Rt = 1 in [4:0].
+  let tbz_w1_plus8 = encode_relative_branch_word(0x36000001U, 0, 8, 14)
+  assert_eq(tbz_w1_plus8, 0x36000041U)
+  // Negative TBZ W1, #31, -4 -> imm14 = 0x3FFF at [18:5], preserving b40=31 in [23:19] and Rt=1.
+  let tbz_w1_b31_minus4 = encode_relative_branch_word(0x36F80001U, 4, 0, 14)
+  assert_eq(tbz_w1_b31_minus4, 0x36FFFFE1U)
+  for bad_bits in [0, 12, 16, 32] {
+    inspect(branch_reaches(0, 4, bad_bits), content="false")
+    let rejected = try {
+      let _ = encode_relative_branch_word(AARCH64_BRANCH, 0, 4, bad_bits)
+      false
+    } catch {
+      InvalidBranchWidth(bits~) => bits == bad_bits
+      _ => false
+    }
+    inspect(rejected, content="true")
+  }
+}

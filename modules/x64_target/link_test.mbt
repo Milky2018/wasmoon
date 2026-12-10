@@ -148,4 +148,16 @@ test "X64 linker rejects wrapping relocation offsets with structured error" {
     _ => false
   }
   inspect(rejected, content="true")
+  let qword : Array[Byte] = Array::make(8, b'\x00')
+  let duplicate = try {
+    let _ = @x64_target.prepare_x64_link(qword, [
+      X64Reloc(0, Absolute64, "first"),
+      X64Reloc(0, Absolute64, "second"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  inspect(duplicate, content="true")
 }

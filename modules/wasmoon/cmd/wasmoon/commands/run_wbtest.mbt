@@ -18,7 +18,7 @@ fn minimal_i32_const_module_bytes() -> Bytes {
 test "run validation seam rejects invalid decoded module" {
   let invalid = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let error = try {
-    validate_module_for_execution(invalid)
+    validate_module_for_execution(invalid) |> ignore
     None
   } catch {
     err => Some(Show::to_string(err))
@@ -34,6 +34,30 @@ test "run validation seam rejects invalid decoded module" {
   )
   inspect(message.contains("in function: func[0]"), content="true")
   inspect(message.contains("instruction: LocalGet(0)"), content="true")
+
+  let valid = @parser.parse_module(minimal_i32_const_module_bytes())
+  let evidence = validate_module_for_execution(valid)
+  valid.codes.clear()
+  let (from_evidence, _) = @wasmoon_jit.compile_validated_module_to_jit(
+    evidence,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+  )
+  inspect(from_evidence.functions.length(), content="1")
+  let raw_rejected = try {
+    let _ = compile_module_to_jit(
+      invalid,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+    )
+    false
+  } catch {
+    ValidationFailed(_) => true
+    _ => false
+  }
+  inspect(raw_rejected, content="true")
 }
 
 ///|

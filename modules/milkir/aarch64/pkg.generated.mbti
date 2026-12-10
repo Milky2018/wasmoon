@@ -79,6 +79,7 @@ pub suberror AArch64EmitError {
   BranchLabelUnbound(label~ : Int32)
   BranchSpanNotFixed(offset~ : Int32)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  InvalidBranchWidth(bits~ : Int32)
 }
 pub fn AArch64EmitError::output(Self, &Logger) -> Unit
 pub fn AArch64EmitError::to_repr(Self) -> @debug.Repr

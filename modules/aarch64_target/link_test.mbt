@@ -196,4 +196,16 @@ test "AArch64 linker validates branch relocation opcodes and wrapping offsets" {
     @aarch64_target.aapcs64_int_result_regs,
     content="<ReadOnlyArray: [0, 1]>",
   )
+  let qword : Array[Byte] = Array::make(8, b'\x00')
+  let duplicate = try {
+    let _ = @aarch64_target.prepare_aarch64_link(qword, [
+      AArch64Reloc(0, Absolute64, "first"),
+      AArch64Reloc(0, Absolute64, "second"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  inspect(duplicate, content="true")
 }

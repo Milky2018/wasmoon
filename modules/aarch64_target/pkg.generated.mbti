@@ -76,6 +76,7 @@ pub suberror AArch64BranchError {
   BranchLabelUnbound(label~ : Int32)
   BranchSpanNotFixed(offset~ : Int32)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  InvalidBranchWidth(bits~ : Int32)
 }
 pub impl Show for AArch64BranchError
 

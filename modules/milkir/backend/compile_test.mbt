@@ -77,4 +77,42 @@ test "compile_core_function rejects malformed dead IR before optimization" {
     }
     inspect(rejected, content="true")
   }
+
+  let make_dead_dialect = fn() {
+    let function = @milkir.Function::with_signature(
+      "dead_dialect_ext",
+      Signature([I32], [I32]),
+    )
+    let arg = function.param(0).unwrap()
+    let entry = function.new_block([])
+    entry.set_terminator(Return([arg]))
+    let unreachable_block = function.new_block([])
+    let ext = @milkir.ExtOp("wasm", "unresolved", [])
+    unreachable_block.append_inst(
+      function.new_inst(Ext(ext, Signature([], [])), [], []),
+    )
+    unreachable_block.set_terminator(Return([arg]))
+    //Structurally valid under dialect verify(), rejected by verify_core().
+    try function.verify() catch {
+      err => abort("expected dialect verify() to accept: \{err}")
+    } noraise {
+      _ => ()
+    }
+    function
+  }
+  for optimize in [false, true] {
+    let rejected = try {
+      let _ = @backend.compile_core_function(
+        make_dead_dialect(),
+        X64,
+        x64_abi,
+        optimize~,
+      )
+      false
+    } catch {
+      NativeLoweringFailed(cause=InvalidMilkIR(_)) => true
+      _ => false
+    }
+    inspect(rejected, content="true")
+  }
 }

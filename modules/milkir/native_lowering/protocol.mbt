@@ -1077,12 +1077,7 @@ pub fn DirectBuilder::emit_with_metadata(
     } else {
       (1UL << field_bits) - 1UL
     }
-    return self.emit_raw(
-      IntBinaryImmediate(And, mask),
-      [shifted],
-      result_types,
-      metadata,
-    )
+    return self.emit_and_mask(shifted, ty, mask, result_types, metadata)
   }
   if operation is IntLowBitsShiftLeft(field_bits, amount) &&
     !self.sink.supports_bitfield_ops &&
@@ -1099,9 +1094,10 @@ pub fn DirectBuilder::emit_with_metadata(
     } else {
       (1UL << field_bits) - 1UL
     }
-    return self.emit_raw(
-      IntBinaryImmediate(And, low_mask << amount),
-      [shifted],
+    return self.emit_and_mask(
+      shifted,
+      ty,
+      low_mask << amount,
       result_types,
       metadata,
     )
@@ -1239,29 +1235,10 @@ pub fn DirectBuilder::emit_with_metadata(
     if binary is UnsignedRem &&
       wrapped > 1UL &&
       (wrapped & (wrapped - 1UL)) == 0UL {
-      let mask = wrapped - 1UL
-      if (self.sink.supports_int_binary_immediate)(And, ty, mask) {
-        return self.emit_raw(
-          IntBinaryImmediate(And, mask),
-          operands,
-          result_types,
-          metadata,
-        )
-      }
-      let mask_op : Operation = if ty is I32 {
-        I32Const(mask.to_uint())
-      } else {
-        I64Const(mask)
-      }
-      let mask_val = self.emit_raw(
-          mask_op,
-          [],
-          [ty],
-          InstructionMetadata(metadata.source, []),
-        )[0]
-      return self.emit_raw(
-        IntBinary(And),
-        [operands[0], mask_val],
+      return self.emit_and_mask(
+        operands[0],
+        ty,
+        wrapped - 1UL,
         result_types,
         metadata,
       )
@@ -1274,6 +1251,38 @@ pub fn DirectBuilder::emit_with_metadata(
       )
     _ => self.emit_raw(operation, operands, result_types, metadata)
   }
+}
+
+///|
+fn DirectBuilder::emit_and_mask(
+  self : DirectBuilder,
+  operand : Value,
+  ty : @native.ValueType,
+  mask : UInt64,
+  result_types : Array[@native.ValueType],
+  metadata : InstructionMetadata,
+) -> Array[Value] {
+  let wrapped = if ty is I32 { mask & 0xFFFFFFFFUL } else { mask }
+  if (self.sink.supports_int_binary_immediate)(And, ty, wrapped) {
+    return self.emit_raw(
+      IntBinaryImmediate(And, wrapped),
+      [operand],
+      result_types,
+      metadata,
+    )
+  }
+  let mask_op : Operation = if ty is I32 {
+    I32Const(wrapped.to_uint())
+  } else {
+    I64Const(wrapped)
+  }
+  let mask_val = self.emit_raw(
+      mask_op,
+      [],
+      [ty],
+      InstructionMetadata(metadata.source, []),
+    )[0]
+  self.emit_raw(IntBinary(And), [operand, mask_val], result_types, metadata)
 }
 
 ///|
