@@ -499,10 +499,19 @@ fn resolve_one_package(
 }
 
 ///|
+priv enum TypeContents {
+  Plain
+  Character
+  ContainsHandle
+  ContainsBorrow
+}
+
+///|
 priv enum TypeBinding {
+  Alias(TypeExpr)
   Members(Array[TypeExpr])
   Resolving
-  Resolved(contains_handle~ : Bool)
+  Resolved(TypeContents)
 }
 
 ///|
@@ -540,18 +549,17 @@ fn TypeNamespace::define_items(
   for item in items {
     match item {
       Func(f) => self.add_name(f.name)
-      TypeAlias(t) => self.add_name(t.name, binding=Members([t.ty]))
+      TypeAlias(t) => self.add_name(t.name, binding=Alias(t.ty))
       Record(r) =>
         self.add_name(r.name, binding=Members(r.fields.map(f => f.1)))
-      Resource(r) =>
-        self.add_name(r.name, binding=Resolved(contains_handle=true))
+      Resource(r) => self.add_name(r.name, binding=Resolved(ContainsHandle))
       Variant(v) =>
         self.add_name(
           v.name,
           binding=Members(v.cases.filter_map(c => c.payload)),
         )
-      Flags(f) => self.add_name(f.name, binding=Resolved(contains_handle=false))
-      Enum(e) => self.add_name(e.name, binding=Resolved(contains_handle=false))
+      Flags(f) => self.add_name(f.name, binding=Resolved(Plain))
+      Enum(e) => self.add_name(e.name, binding=Resolved(Plain))
       Use(_) => ()
     }
   }
@@ -681,10 +689,12 @@ fn TypeNamespace::validate_func_sig(
   f : FuncDecl,
 ) -> Unit raise WitError {
   for p in f.params {
-    self.type_contains_handle(p.1) |> ignore
+    self.type_contents(p.1) |> ignore
   }
   for r in f.results {
-    self.type_contains_handle(r.1) |> ignore
+    if self.type_contents(r.1) is ContainsBorrow {
+      raise ResolveError("function result cannot contain a borrow")
+    }
   }
 }
 
@@ -693,32 +703,38 @@ fn TypeNamespace::validate_func_sig(
 fn TypeNamespace::resolve_named_type(
   self : TypeNamespace,
   name : String,
-) -> Bool raise WitError {
-  match self.types.get(name) {
+) -> TypeContents raise WitError {
+  let contents = match self.types.get(name) {
     None => raise ResolveError("unknown type `" + name + "`")
     Some(Resolving) =>
       raise ResolveError(
         "recursive type definition involving `" + name + "` in " + self.context,
       )
-    Some(Resolved(contains_handle~)) => contains_handle
+    Some(Resolved(contents)) => return contents
+    Some(Alias(ty)) => {
+      self.types.set(name, Resolving)
+      self.type_contents(ty)
+    }
     Some(Members(members)) => {
       self.types.set(name, Resolving)
-      let contains_handle = self.types_contain_handle(members.iter())
-      self.types.set(name, Resolved(contains_handle~))
-      contains_handle
+      self.aggregate_contents(members.iter())
     }
   }
+  self.types.set(name, Resolved(contents))
+  contents
 }
 
 ///|
-fn TypeNamespace::type_contains_handle(
+fn TypeNamespace::type_contents(
   self : TypeNamespace,
   t : TypeExpr,
-) -> Bool raise WitError {
+) -> TypeContents raise WitError {
   match t {
+    Id("char") => Character
+    Id("error-context") => ContainsHandle
     Id(n) =>
       if is_builtin_type(n) {
-        n == "error-context"
+        Plain
       } else {
         self.resolve_named_type(unescape_type_name(n))
       }
@@ -731,38 +747,56 @@ fn TypeNamespace::type_contains_handle(
           "a WIT map key must be an integer, bool, char, or string",
         )
       }
-      if self.type_contains_handle(value) {
+      if self.type_contents(value) is (ContainsHandle | ContainsBorrow) {
         raise ResolveError(
           "a WIT map value cannot contain a handle, future, stream, or error-context",
         )
       }
-      false
+      Plain
     }
-    Apply(name, args) => {
-      let is_handle = match name {
-        "own" | "borrow" | "future" | "stream" => true
-        "tuple" | "list" | "option" | "result" => false
-        _ => raise ResolveError("unknown type constructor `" + name + "`")
+    Apply("future" | "stream" as name, args) => {
+      for arg in args {
+        match self.type_contents(arg) {
+          ContainsBorrow =>
+            raise ResolveError(name + " payload cannot contain a borrow")
+          Character if name == "stream" =>
+            raise ResolveError("stream<char> is not valid")
+          _ => ()
+        }
       }
-      self.types_contain_handle(args.iter()) || is_handle
+      ContainsHandle
     }
-    Record(fields) => self.types_contain_handle(fields.iter().map(f => f.1))
+    Apply("own" | "borrow" as name, args) => {
+      self.aggregate_contents(args.iter()) |> ignore
+      if name == "borrow" {
+        ContainsBorrow
+      } else {
+        ContainsHandle
+      }
+    }
+    Apply("tuple" | "list" | "option" | "result", args) =>
+      self.aggregate_contents(args.iter())
+    Apply(name, _) =>
+      raise ResolveError("unknown type constructor `" + name + "`")
+    Record(fields) => self.aggregate_contents(fields.iter().map(f => f.1))
   }
 }
 
 ///|
-fn TypeNamespace::types_contain_handle(
+fn TypeNamespace::aggregate_contents(
   self : TypeNamespace,
   types : Iter[TypeExpr],
-) -> Bool raise WitError {
-  // Validate every child, even after finding a handle.
-  let mut found = false
+) -> TypeContents raise WitError {
+  // Validate every child. A composite containing char is not itself char.
+  let mut contents : TypeContents = Plain
   for ty in types {
-    if self.type_contains_handle(ty) {
-      found = true
+    match self.type_contents(ty) {
+      ContainsBorrow => contents = ContainsBorrow
+      ContainsHandle if contents is Plain => contents = ContainsHandle
+      _ => ()
     }
   }
-  found
+  contents
 }
 
 ///|

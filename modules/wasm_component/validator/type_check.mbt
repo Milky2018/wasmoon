@@ -791,8 +791,8 @@ fn valtype_contains_borrow(
   match ty {
     Prim(_) => false
     TypeIdx(idx) =>
-      if borrow_aliases.get(idx) == Some(true) {
-        true
+      if borrow_aliases.get(idx) is Some(contains_borrow) {
+        contains_borrow
       } else if idx < 0 || idx >= type_table.length() {
         false
       } else if visiting.get(idx) is Some(_) {
@@ -1120,20 +1120,17 @@ fn TypeValidationScope::validate_typedef(
         Some(_) => raise SectionParseError(7, "not a resource type")
       }
     }
-    Stream(v) =>
-      match v {
-        Some(t) => {
-          validate_valtype(t, type_table)
-          if self.valtype_is_char_in_scope(t, type_table) {
-            raise SectionParseError(7, "`stream<char>` is not valid")
-          }
+    Stream(payload) | Future(payload) =>
+      if payload is Some(ty) {
+        validate_valtype(ty, type_table)
+        if td is Stream(_) && self.valtype_is_char_in_scope(ty, type_table) {
+          raise SectionParseError(7, "`stream<char>` is not valid")
         }
-        None => ()
-      }
-    Future(v) =>
-      match v {
-        Some(t) => validate_valtype(t, type_table)
-        None => ()
+        if self.valtype_contains_borrow_in_scope(ty, type_table) {
+          raise SectionParseError(
+            7, "future or stream payload cannot contain a borrow",
+          )
+        }
       }
     ResourceType(_, rep, _dtor, _kind) => {
       if !allow_resource_defs {
@@ -1206,6 +1203,7 @@ fn TypeInterfaceNames::TypeInterfaceNames() -> TypeInterfaceNames {
 
 ///|
 priv struct DeclLocalInstanceExport {
+  contains_borrow : Bool
   sort : @component.Sort
   td : @component.TypeDef?
   resource_id : Int32?
@@ -1216,6 +1214,7 @@ priv struct DeclLocalInstanceExport {
 fn extract_decl_local_instance_exports(
   inst_td : @component.TypeDef?,
   outer_types : Array[Array[@component.TypeDef?]],
+  outer_borrows : Array[Map[Int32, Bool]],
   next_rid : Ref[Int32],
 ) -> Map[String, DeclLocalInstanceExport]? {
   match inst_td {
@@ -1228,6 +1227,8 @@ fn extract_decl_local_instance_exports(
       let child_outers : Array[Array[@component.TypeDef?]] = [
         local_types, ..outer_types,
       ]
+      let local_borrows : Map[Int32, Bool] = Map([])
+      let child_borrows = [local_borrows, ..outer_borrows]
       for d in decls {
         match d {
           Type(t) => {
@@ -1235,13 +1236,21 @@ fn extract_decl_local_instance_exports(
             local_rids.push(None)
           }
           AliasOuter(0x03, count, idx) => {
-            let td = if count == 0 {
-              local_types.get(idx).bind(v => v)
-            } else {
-              outer_type_of_alias(outer_types, count, idx) catch {
-                _ => None
-              }
-            }
+            let td = child_outers
+              .get(count)
+              .bind(owner => {
+                // Resolve the borrow in its defining scope before copying the alias.
+                let contains_borrow = valtype_contains_borrow(
+                  TypeIdx(idx),
+                  owner,
+                  Map([]),
+                  borrow_aliases=child_borrows
+                    .get(count)
+                    .unwrap_or_else(() => Map([])),
+                )
+                local_borrows.set(local_types.length(), contains_borrow)
+                owner.get(idx).bind(v => v)
+              })
             local_types.push(td)
             local_rids.push(None)
           }
@@ -1249,6 +1258,7 @@ fn extract_decl_local_instance_exports(
             match
               local_insts.get(inst_idx).bind(v => v).bind(m => m.get(ename)) {
               Some(item) => {
+                local_borrows.set(local_types.length(), item.contains_borrow)
                 local_types.push(item.td)
                 local_rids.push(item.resource_id)
               }
@@ -1280,6 +1290,7 @@ fn extract_decl_local_instance_exports(
                 local_types.push(Some(rtd))
                 local_rids.push(Some(rid))
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: Some(rtd),
                   resource_id: Some(rid),
@@ -1289,9 +1300,17 @@ fn extract_decl_local_instance_exports(
               Type(Eq(src)) => {
                 let td = local_types.get(src).bind(v => v)
                 let rid = local_rids.get(src).bind(v => v)
+                let contains_borrow = valtype_contains_borrow(
+                  TypeIdx(src),
+                  local_types,
+                  Map([]),
+                  borrow_aliases=local_borrows,
+                )
+                local_borrows.set(local_types.length(), contains_borrow)
                 local_types.push(td)
                 local_rids.push(rid)
                 exports.set(ename, {
+                  contains_borrow,
                   sort,
                   td,
                   resource_id: rid,
@@ -1301,10 +1320,11 @@ fn extract_decl_local_instance_exports(
               InstanceType(sub_tyidx) => {
                 let sub_td = local_types.get(sub_tyidx).bind(v => v)
                 let sub_map = extract_decl_local_instance_exports(
-                  sub_td, child_outers, next_rid,
+                  sub_td, child_outers, child_borrows, next_rid,
                 )
                 local_insts.push(sub_map)
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: sub_td,
                   resource_id: None,
@@ -1313,6 +1333,7 @@ fn extract_decl_local_instance_exports(
               }
               FuncType(ft_idx) =>
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: local_types.get(ft_idx).bind(v => v),
                   resource_id: None,
@@ -1320,6 +1341,7 @@ fn extract_decl_local_instance_exports(
                 })
               _ =>
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: None,
                   resource_id: None,
@@ -1485,7 +1507,10 @@ fn TypeValidationScope::validate_declarations(
               Some(ComponentType(_)) => Some(ComponentType([]))
               Some(InstanceType(_)) | Some(InstanceTypeEmpty) => {
                 let sub_map = extract_decl_local_instance_exports(
-                  outer, tail_outers, next_decl_rid,
+                  outer,
+                  tail_outers,
+                  self.borrow_outers.iter().drop(count - 1).collect(),
+                  next_decl_rid,
                 )
                 outer_inst_exports.set(local_idx, sub_map)
                 let deeper_outers : Array[Array[@component.TypeDef?]] = [
@@ -1615,6 +1640,9 @@ fn TypeValidationScope::validate_declarations(
           let new_idx = types.length()
           match found_item {
             Some(item) => {
+              if item.contains_borrow {
+                local_borrow_aliases.set(new_idx, true)
+              }
               let td = match item.td {
                 Some(ResourceType(_, _, _, _)) =>
                   Some(
@@ -1625,6 +1653,7 @@ fn TypeValidationScope::validate_declarations(
                       HostDefined,
                     ),
                   )
+                Some(DefValType(p)) => Some(DefValType(p))
                 Some(_) => Some(DefValType(U32))
                 None => None
               }
@@ -1741,6 +1770,9 @@ fn TypeValidationScope::validate_declarations(
                 }
                 if outer_inst_exports.get(idx) is Some(sub_map) {
                   outer_inst_exports.set(new_idx, sub_map)
+                }
+                if local_borrow_aliases.get(idx) is Some(contains_borrow) {
+                  local_borrow_aliases.set(new_idx, contains_borrow)
                 }
                 types.push(types[idx])
                 resource_ids.push(resource_ids[idx])
@@ -1872,6 +1904,7 @@ fn TypeValidationScope::validate_declarations(
                 extract_decl_local_instance_exports(
                   types[inst_tyidx],
                   child_type_outers,
+                  child_borrow_outers,
                   next_decl_rid,
                 )
             }

@@ -416,3 +416,76 @@ test "strict decoding preserves reserved WIT names and error-context types" {
     bytes,
   )
 }
+
+///|
+test "borrow and char restrictions survive interface type aliases" {
+  for
+    (use_site, reason) in [
+      ("get: func() -> ref;", "borrow"),
+      ("get: func() -> option<ref>;", "borrow"),
+      ("type letters = stream<letter>;", "stream<char>"),
+      ("type pending = future<option<ref>>;", "borrow"),
+      ("type chunks = stream<list<ref>>;", "borrow"),
+    ] {
+    let src =
+      #|package example:pkg;
+      #|interface base { resource file; type loan = borrow<file>; type ch = char; }
+      #|interface mid { use base.{loan as ref, ch as letter}; }
+      $|interface api { use mid.{ref, letter}; \{use_site} }
+    let pkg = @wit.parse_package(src)
+    let bytes = @wit.encode_wit_component_wasm({ root: pkg, deps: [], })
+    let component = @component.parse_component(bytes)
+    try @validator.validate_component(component) catch {
+      err => assert_true(err.to_string().contains(reason), msg=err.to_string())
+    } noraise {
+      _ => fail("expected component validation to reject " + use_site)
+    }
+    rejects(component.sections, reason)
+    try @wit.resolve_package(pkg, []) catch {
+      ResolveError(message) =>
+        assert_true(message.contains(reason), msg=message)
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("expected resolve to reject " + use_site)
+    }
+  }
+}
+
+///|
+test "owned async payloads and composite char payloads round trip" {
+  let src =
+    #|package example:pkg;
+    #|interface base { resource file; type held = own<file>; type letter = char; }
+    #|interface api {
+    #|  use base.{held, letter};
+    #|  type later = future<held>;
+    #|  type batch = stream<option<letter>>;
+    #|  type files = stream<held>;
+    #|  send: func(x: held) -> later;
+    #|}
+  let resolved = @wit.resolve_package(@wit.parse_package(src), [])
+  let bytes = @wit.encode_wit_component_wasm(resolved)
+  let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+  assert_eq(
+    @wit.encode_wit_component_wasm(@wit.resolve_package(pkg, [])),
+    bytes,
+  )
+}
+
+///|
+test "world imports dependencies even when they are also exported" {
+  let src =
+    #|package example:pkg;
+    #|interface a { resource r; }
+    #|interface b {}
+    #|interface z { use a.{r}; }
+    #|world w { import b; import z; export a; }
+  let resolved = @wit.resolve_package(@wit.parse_package(src), [])
+  let bytes = @wit.encode_wit_component_wasm(resolved)
+  let pkg = @wit.decode_wit_package_from_component_strict(bytes)
+  assert_eq(@wit.format_package(pkg), @wit.format_package(resolved.root))
+  assert_eq(
+    @wit.encode_wit_component_wasm(@wit.resolve_package(pkg, [])),
+    bytes,
+  )
+}

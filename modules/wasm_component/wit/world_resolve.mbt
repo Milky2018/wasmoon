@@ -111,8 +111,10 @@ fn resolve_world_in_package(
     }
   }
 
-  // Sort interface imports so dependencies appear first.
-  let import_list = topo_sort_ifaces(existing_imports, iface_deps)
+  // An imported interface always draws its types from other imports, even
+  // when the world also exports one of those interfaces.
+  let imports = compute_iface_closure(existing_imports, iface_deps)
+  let import_list = topo_sort_ifaces(imports, iface_deps)
 
   // Rebuild world items with new interface imports at the front.
   let rebuilt : Array[WorldItem] = []
