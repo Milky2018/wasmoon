@@ -499,6 +499,19 @@ fn verify_target_vcode(
       IntWideMultiply(width, _) => {
         let ty = integer_type(width)
         check.shape([ty, ty], [ty, ty])
+        let lhs = function.instruction_operand_at(instruction, 0).unwrap()
+        let rhs = function.instruction_operand_at(instruction, 1).unwrap()
+        let low = function.instruction_operand_at(instruction, 2).unwrap()
+        let high = function.instruction_operand_at(instruction, 3).unwrap()
+        if lhs.constraint != FixedReg(int_physical(0)) ||
+          !(rhs.constraint is (AnyReg | FixedReg(_))) ||
+          low.constraint != FixedReg(int_physical(0)) ||
+          high.constraint != FixedReg(int_physical(2)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="wide multiply must read RAX and a register multiplier and write [RAX, RDX]",
+          )
+        }
       }
       IntWithOverflow(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [

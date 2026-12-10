@@ -692,32 +692,52 @@ fn build_selection_facts(
     if supports_wide_multiply &&
       !block_muls.is_empty() &&
       !block_mulhs.is_empty() {
+      let available_muls : Map[
+        (Bool, Int32, Int32),
+        (Array[@milkir.Inst], Ref[Int32]),
+      ] = Map([])
+      for mul in block_muls {
+        guard mul.args is [ma, mb] &&
+          mul.results is [low_result] &&
+          low_result.ty is (I32 | I64) else {
+          continue
+        }
+        let (first_id, second_id) = if ma.id <= mb.id {
+          (ma.id, mb.id)
+        } else {
+          (mb.id, ma.id)
+        }
+        let key = (low_result.ty == I64, first_id, second_id)
+        match available_muls.get(key) {
+          Some((bucket, _)) => bucket.push(mul)
+          None => available_muls[key] = ([mul], Ref(0))
+        }
+      }
       for mulh in block_mulhs {
         guard mulh.args is [ha, hb] &&
           mulh.results is [high_result] &&
           high_result.ty is (I32 | I64) else {
           continue
         }
+        let (first_id, second_id) = if ha.id <= hb.id {
+          (ha.id, hb.id)
+        } else {
+          (hb.id, ha.id)
+        }
+        let key = (high_result.ty == I64, first_id, second_id)
+        guard available_muls.get(key) is Some((bucket, cursor)) &&
+          cursor.val < bucket.length() else {
+          continue
+        }
+        let mul = bucket[cursor.val]
+        cursor.val += 1
         let signedness : @native_types.Signedness = match mulh.opcode {
           Scalar(IntBinary(SignedMulHigh)) => Signed
           _ => Unsigned
         }
-        for mul in block_muls {
-          if wide_multiply_partners[mul.id] is Some(_) {
-            continue
-          }
-          guard mul.args is [ma, mb] &&
-            mul.results is [low_result] &&
-            low_result.ty == high_result.ty else {
-            continue
-          }
-          if (ha == ma && hb == mb) || (ha == mb && hb == ma) {
-            let partner = { signedness, low_result, high_result, }
-            wide_multiply_partners[mul.id] = Some(partner)
-            wide_multiply_partners[mulh.id] = Some(partner)
-            break
-          }
-        }
+        let partner = { signedness, low_result: mul.results[0], high_result, }
+        wide_multiply_partners[mul.id] = Some(partner)
+        wide_multiply_partners[mulh.id] = Some(partner)
       }
     }
     if block.terminator is Some(terminator) {

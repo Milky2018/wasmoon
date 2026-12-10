@@ -123,7 +123,41 @@ test "JIT: SIB indexed loads and stores handle both dirty wrapped i32 and proven
 }
 
 ///|
-test "JIT: 32-bit and 64-bit byte-swap trees match interpreter across bor, bxor, iadd, and rotate forms" {
+fn x64_o2_selection(
+  source : String,
+  export_name : String,
+) -> (String, String) raise {
+  let mod_ = @wat.parse(source)
+  @validator.validate_module(mod_)
+  let func_idx = for exp in mod_.exports {
+    if exp.name == export_name && exp.desc is Func(idx) {
+      break idx
+    }
+  } nobreak {
+    fail("export not found: \{export_name}")
+  }
+  let local_idx = func_idx - @wast.count_func_imports(mod_.imports)
+  let env = @wasmoon.wasm_frontend_embedding_environment()
+  let tctx = @wasm_frontend.translation_context_from_module(mod_, env)
+  let vctx = @wasm_frontend.wasm_validation_context(tctx)
+  let milk = @wasm_frontend.translate_function(
+    env,
+    mod_,
+    local_idx,
+    name=export_name,
+  )
+  @optimize.optimize_with_level(milk, O2) |> ignore
+  let diagnostics = @wasmoon_jit.compile_wasm_body_diagnostics_for_target(
+    milk,
+    vctx,
+    X64,
+    function_index=func_idx,
+  )
+  (milk.print(), diagnostics.target_vcode)
+}
+
+///|
+test "JIT: 32-bit and 64-bit byte-swap trees match interpreter at O2 and select x64 Rev" {
   let source =
     #|(module
     #|  (func (export "bswap32_variants") (param $x i32) (result i64)
@@ -174,10 +208,25 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter across bor, bxor,
     #|          (i64.and (i64.shr_u (local.get $x) (i64.const 40)) (i64.const 0x000000000000FF00))
     #|          (i64.shr_u (local.get $x) (i64.const 56))))))
     #|)
+  let (ir32, vcode32) = x64_o2_selection(source, "bswap32_variants")
+  inspect(ir32.contains("bswap "), content="true")
+  inspect(vcode32.contains("IntUnary(W32, Rev)"), content="true")
+  inspect(vcode32.contains("ZeroExtendKnownI32"), content="true")
+  inspect(vcode32.contains("IntBinary(W32, Orr)"), content="false")
+  inspect(vcode32.contains("IntBinary(W32, Eor)"), content="false")
+  let (ir64, vcode64) = x64_o2_selection(source, "bswap64_flat")
+  inspect(ir64.contains("bswap "), content="true")
+  inspect(vcode64.contains("IntUnary(W64, Rev)"), content="true")
+  inspect(vcode64.contains("IntBinary(W64, Orr)"), content="false")
   for value in [0, 1, -1, 0x12345678, -2147483648, 0x7F80FF01] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "bswap32_variants", [I32(value)]),
+        @testsuite.compare_jit_interp_with_opt_level(
+          source,
+          "bswap32_variants",
+          [I32(value)],
+          2,
+        ),
       ),
     )
   }
@@ -187,42 +236,44 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter across bor, bxor,
     ] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "bswap64_flat", [I64(value)]),
+        @testsuite.compare_jit_interp_with_opt_level(
+          source,
+          "bswap64_flat",
+          [I64(value)],
+          2,
+        ),
       ),
     )
   }
 }
 
 ///|
-test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths match interpreter" {
+test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths match interpreter at O2" {
   let source =
     #|(module
-    #|  (func $mul128_hi_first (param $a i64) (param $b i64) (result i64)
+    #|  (func $mul128_hi_first (export "mul128_hi_first") (param $a i64) (param $b i64) (result i64)
     #|    (local $al i64) (local $ah i64) (local $bl i64) (local $bh i64)
-    #|    (local $p0 i64) (local $p1 i64) (local $p2 i64) (local $p3 i64)
-    #|    (local $cy i64) (local $hi i64) (local $lo i64)
-    #|    (local.set $al (i64.and (local.get $a) (i64.const 0xFFFFFFFF)))
+    #|    (local $low i64) (local $carry i64) (local $middle i64)
+    #|    (local $hi i64) (local $lo i64)
+    #|    (local.set $al (i64.and (local.get $a) (i64.const 4294967295)))
+    #|    (local.set $bl (i64.and (local.get $b) (i64.const 4294967295)))
     #|    (local.set $ah (i64.shr_u (local.get $a) (i64.const 32)))
-    #|    (local.set $bl (i64.and (local.get $b) (i64.const 0xFFFFFFFF)))
     #|    (local.set $bh (i64.shr_u (local.get $b) (i64.const 32)))
-    #|    (local.set $p0 (i64.mul (local.get $al) (local.get $bl)))
-    #|    (local.set $p1 (i64.mul (local.get $al) (local.get $bh)))
-    #|    (local.set $p2 (i64.mul (local.get $ah) (local.get $bl)))
-    #|    (local.set $p3 (i64.mul (local.get $ah) (local.get $bh)))
-    #|    (local.set $cy
-    #|      (i64.shr_u
-    #|        (i64.add
-    #|          (i64.shr_u (local.get $p0) (i64.const 32))
-    #|          (i64.add
-    #|            (i64.and (local.get $p1) (i64.const 0xFFFFFFFF))
-    #|            (i64.and (local.get $p2) (i64.const 0xFFFFFFFF))))
-    #|        (i64.const 32)))
+    #|    (local.set $low (i64.mul (local.get $al) (local.get $bl)))
+    #|    (local.set $carry
+    #|      (i64.add
+    #|        (i64.mul (local.get $bl) (local.get $ah))
+    #|        (i64.shr_u (local.get $low) (i64.const 32))))
+    #|    (local.set $middle
+    #|      (i64.add
+    #|        (i64.mul (local.get $bh) (local.get $al))
+    #|        (i64.and (local.get $carry) (i64.const 4294967295))))
     #|    (local.set $hi
     #|      (i64.add
-    #|        (local.get $p3)
     #|        (i64.add
-    #|          (i64.shr_u (local.get $p1) (i64.const 32))
-    #|          (i64.add (i64.shr_u (local.get $p2) (i64.const 32)) (local.get $cy)))))
+    #|          (i64.mul (local.get $bh) (local.get $ah))
+    #|          (i64.shr_u (local.get $carry) (i64.const 32)))
+    #|        (i64.shr_u (local.get $middle) (i64.const 32))))
     #|    (local.set $lo (i64.mul (local.get $b) (local.get $a)))
     #|    (i64.xor (local.get $hi) (i64.rotl (local.get $lo) (i64.const 7))))
     #|  (func (export "wide_and_consts") (param $a i64) (param $b i64) (result i64)
@@ -240,17 +291,34 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
     #|            (i64.reinterpret_f64 (f64.const -0.0))
     #|            (i64x2.extract_lane 1 (v128.xor (v128.or (local.get $v0) (local.get $v1)) (local.get $vr))))))))
     #|)
+  let (ir_wide, vcode_wide) = x64_o2_selection(source, "mul128_hi_first")
+  inspect(ir_wide.contains("umulh "), content="true")
+  inspect(vcode_wide.contains("IntWideMultiply(W64, Unsigned)"), content="true")
+  inspect(vcode_wide.contains("IntHighMultiply"), content="false")
+  inspect(vcode_wide.contains("IntBinary(W64, Mul)"), content="false")
   let values = [
-    0L, 1L, -1L, 0xFFFFFFFFL, 0x123456789ABCDEF0L, -0x76543210FEDCBA98L,
+    0L, 1L, -1L, 0xFFFFFFFFL, -9223372036854775808L, 0x123456789ABCDEF0L, -0x76543210FEDCBA98L,
   ]
   for a in values {
     for b in values {
       assert_true(
         @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "wide_and_consts", [
-            I64(a),
-            I64(b),
-          ]),
+          @testsuite.compare_jit_interp_with_opt_level(
+            source,
+            "mul128_hi_first",
+            [I64(a), I64(b)],
+            2,
+          ),
+        ),
+      )
+      assert_true(
+        @testsuite.compare_result_is_match(
+          @testsuite.compare_jit_interp_with_opt_level(
+            source,
+            "wide_and_consts",
+            [I64(a), I64(b)],
+            2,
+          ),
         ),
       )
     }

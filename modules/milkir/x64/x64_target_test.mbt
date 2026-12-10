@@ -754,3 +754,83 @@ test "x64 direct lowering selects ReverseBytes, IntWideMultiply, and vector/floa
   )
   @x64.compile_selected(selected, verify_allocation=true) |> ignore
 }
+
+///|
+test "x64 verifier rejects IntWideMultiply with swapped low and high result registers" {
+  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new_with_protocol(
+    "invalid_wide_mul_outputs",
+    Platform,
+    [I64, I64],
+    [I64],
+  )
+  let block = builder.entry_block()
+  let (_, lhs) = try! builder.append_body(
+    block,
+    IncomingReg(I64, PhysicalReg(7, Int)),
+    [],
+    [@vcode.Output::fixed(I64, PhysicalReg(7, Int))],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let (_, rhs) = try! builder.append_body(
+    block,
+    IncomingReg(I64, PhysicalReg(6, Int)),
+    [],
+    [@vcode.Output::fixed(I64, PhysicalReg(6, Int))],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  // Swap low (expected RAX=0) and high (expected RDX=2) fixed outputs.
+  let (_, swapped) = try! builder.append_body(
+    block,
+    IntWideMultiply(W64, Unsigned),
+    [
+      @vcode.Input::fixed(lhs[0], PhysicalReg(0, Int)),
+      @vcode.Input::any(rhs[0]),
+    ],
+    [
+      @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
+      @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
+    ],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let (_, sum) = try! builder.append_body(
+    block,
+    IntBinary(W64, Add),
+    [@vcode.Input::any(swapped[0]), @vcode.Input::any(swapped[1])],
+    [@vcode.Output::any(I64)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  try! (builder.append_body(
+    block,
+    OutgoingReg(I64, PhysicalReg(0, Int)),
+    [@vcode.Input::fixed(sum[0], PhysicalReg(0, Int))],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore)
+  try! (builder.set_terminator(
+    block,
+    Return,
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore)
+  let vcode = builder.finish()
+  let verify_result : Result[Unit, @vcode.TargetVCodeVerifyError] = Ok(
+    @x64_target.verify_vcode(vcode),
+  ) catch {
+    e => Err(e)
+  }
+  inspect(verify_result is Err(_), content="true")
+  let compile_result : Result[
+    (@code_object.UnlinkedCodeObject, Int32),
+    @x64_target.X64CompileError,
+  ] = Ok(@x64_target.compile(vcode)) catch { e => Err(e) }
+  inspect(compile_result is Err(_), content="true")
+}
