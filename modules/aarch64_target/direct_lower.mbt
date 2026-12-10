@@ -14,7 +14,7 @@ fn lower_direct_operation(
 ) -> ArrayView[@vcode.Value] raise AArch64LowerError {
   let context = session.state.context
   let builder = session.state.builder
-  let save_argument_pair_for = session.save_argument_pair_for
+  let preserve_live_for = session.preserve_live_for
   let site = @vcode.DirectOperationSource(
     source_location,
     stack_map,
@@ -228,7 +228,7 @@ fn lower_direct_operation(
       operands,
       result_types,
       site.metadata(),
-      save_argument_pair_for~,
+      preserve_live_for~,
     )
   }
 
@@ -744,7 +744,7 @@ fn lower_direct_operation(
 
 ///|
 struct DirectLoweringSession {
-  save_argument_pair_for : @native.ExternalSymbol?
+  preserve_live_for : @native.ExternalSymbol?
   state : @vcode.DirectLoweringState[AArch64Inst, AArch64LowerError]
 }
 
@@ -819,7 +819,7 @@ pub fn DirectLoweringSession::new(
   parameter_types : Array[@native.ValueType],
   result_types : Array[@native.ValueType],
   context : LoweringContext,
-  save_argument_pair_for? : @native.ExternalSymbol,
+  preserve_live_for? : @native.ExternalSymbol,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise AArch64LowerError {
   on_event(TargetConstructionStarted)
@@ -834,8 +834,8 @@ pub fn DirectLoweringSession::new(
     builder, context, protocol, signature,
   )
   {
-    save_argument_pair_for: if protocol is Internal {
-      save_argument_pair_for
+    preserve_live_for: if protocol is Internal {
+      preserve_live_for
     } else {
       None
     },

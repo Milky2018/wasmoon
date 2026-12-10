@@ -307,9 +307,6 @@ fn compile_component_artifact(
     let compiled = native_compiler.compile_wasm_body_artifact_function(
       milkir,
       validation_context,
-      save_poll_arguments=formbt &&
-        opt_level >= 2 &&
-        @wasmoon_jit.is_moonbit_array_length(module_, function_index, code),
       function_index~,
       signature=@wasmoon_jit.wasm_function_signature(function_type),
     ) catch {

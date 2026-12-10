@@ -32,6 +32,8 @@ priv struct BranchFixup {
 
 ///|
 priv struct CodeBuffer {
+  mut call_saves : Map[Int32, UInt64]?
+  mut transient_call_size : Int32
   code : Array[Byte]
   fixups : Array[BranchFixup]
   // Position of each local label, -1 until bound.
@@ -86,6 +88,8 @@ fn CodeBuffer::CodeBuffer(
 ) -> CodeBuffer {
   {
     code: [],
+    call_saves: None,
+    transient_call_size: 0,
     fixups: [],
     labels: [],
     relocations: [],
@@ -3491,17 +3495,20 @@ fn emit_instruction(
       metadata_offset = buffer.position()
       buffer.emit_word(0xD503201FU)
     }
-    SaveArgumentPairCall(target) => {
-      // Preserve the live pair before moving the call argument into x0.
-      // The canonical frame address remains anchored to x29.
-      buffer.emit_word(0xA9BF07E0U) // stp x0, x1, [sp, #-16]!
-      emit_move(buffer, Ptr64, int_physical(0), reg(0))
-      metadata_offset = buffer.position()
-      buffer.emit_word(0x94000000U)
-      buffer.relocations.push(
-        Relocation(metadata_offset, AArch64Call26, External(target)),
+    PreserveLiveCall(target) => {
+      let saves = match buffer.call_saves {
+        Some(saves) => saves
+        None => {
+          let saves = live_call_registers(function, allocation)
+          buffer.call_saves = Some(saves)
+          saves
+        }
+      }
+      let mask = saves[instruction_index]
+      buffer.transient_call_size = buffer.transient_call_size.max(
+        call_save_size(mask),
       )
-      buffer.emit_word(0xA8C107E0U) // ldp x0, x1, [sp], #16
+      metadata_offset = emit_preserving_call(buffer, mask, target, reg(0))
       if buffer.countdown_calls is Some(_) {
         buffer.emit_word(INVALIDATE_COUNTDOWN)
       }
@@ -3848,7 +3855,7 @@ fn emit_single_pass(
   long_branches~ : Bool = false,
   countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
-) -> @code_object.UnlinkedCodeObject raise AArch64EmitError {
+) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64EmitError {
   let buffer = CodeBuffer(long_branches~, lse_atomic_add~, countdown_calls?)
   let block_offsets = Array::make(function.block_count(), -1)
   let sites = @vcode.CodeSites()
@@ -3921,9 +3928,10 @@ fn emit_single_pass(
     emit_cold(buffer)
   }
   patch_branches(buffer, function, block_offsets)
-  sites.build(AArch64, buffer.code, buffer.relocations, unwind) catch {
+  let object = sites.build(AArch64, buffer.code, buffer.relocations, unwind) catch {
     error => raise InvalidCodeObject(cause=error)
   }
+  (object, frame.frame_size() + buffer.transient_call_size)
 }
 
 ///|
@@ -3946,7 +3954,7 @@ fn emit_with_branch_fallback(
   frame : AArch64Frame,
   countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
-) -> @code_object.UnlinkedCodeObject raise AArch64EmitError {
+) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64EmitError {
   emit_single_pass(
     function,
     allocation,
@@ -3976,5 +3984,5 @@ pub fn emit(
   verify_frame(function, allocation, frame) catch {
     error => raise InvalidFrame(cause=error)
   }
-  emit_with_branch_fallback(function, allocation, frame)
+  emit_with_branch_fallback(function, allocation, frame).0
 }

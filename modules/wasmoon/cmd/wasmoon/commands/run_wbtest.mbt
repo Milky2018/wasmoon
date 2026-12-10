@@ -306,7 +306,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-62", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-64", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -322,7 +322,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-63", "direct-vcode-62", true, false)
+      #|("direct-vcode-65", "direct-vcode-64", true, false)
     ),
   )
 }
@@ -629,46 +629,48 @@ test "formbt spends only the remaining inline budget on wider loops" {
 }
 
 ///|
-test "formbt saves array_length arguments only at its slow poll" {
+test "AArch64 cancellation polls save only volatile registers live across each call" {
   let wat =
     #|(module (memory 1)
-    #|  (func (export "moonbit.array_length") (param i32) (result i32)
+    #|  (func (param i32) (result i32)
     #|    local.get 0 i32.const 4 i32.sub i32.load align=1)
-    #|  (func (export "other") (param i32) (result i32)
-    #|    local.get 0 i32.const 4 i32.sub i32.load align=1))
+    #|  (func (param i32 i32 i32) (result i32)
+    #|    local.get 0 local.get 1 i32.add local.get 2 i32.xor)
+    #|  (func (result i32) i32.const 42))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  for poll in [false, true] {
-    let baseline = compile_module(bytes, opt_level=2, enable_cancellation=poll)
-    let tuned = compile_module(
-      bytes,
-      opt_level=2,
-      enable_cancellation=poll,
-      formbt=true,
-    )
-    assert_true(tuned.functions[1] == baseline.functions[1])
-    let leaf = tuned.functions[0]
-    if poll && tuned.manifest.target.architecture is AArch64 {
-      assert_eq(leaf.code.length(), 84)
-      assert_eq(leaf.frame_size, 32)
-      guard leaf.relocations is [call] && leaf.safepoints is [point] else {
-        fail("expected a single poll call and safepoint")
-      }
-      assert_eq(call.offset, point.offset)
-      assert_true(
-        call.target is External({ name: "wasmoon.runtime.cancel_poll", }),
-      )
-      assert_eq(leaf.sources.length(), baseline.functions[0].sources.length())
-    } else {
-      assert_true(leaf == baseline.functions[0])
+  let a = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  guard a.manifest.target.architecture is AArch64 else { return }
+  // Little-endian stores immediately before BL and loads immediately after it.
+  // Length needs x0/x1, arithmetic needs x1/x2/x3, the constant needs none.
+  for
+    (index, push, pop, depth) in [
+      (0, b"\xe0\x07\xbf\xa9", b"\xe0\x07\xc1\xa8", 32),
+      (
+        1, b"\xe1\x0b\xbf\xa9\xe3\x0f\x1f\xf8", b"\xe3\x07\x41\xf8\xe1\x0b\xc1\xa8",
+        48,
+      ),
+      (2, b"", b"", 16),
+    ] {
+    let leaf = a.functions[index]
+    guard leaf.relocations is [call] && leaf.safepoints is [point] else {
+      fail("expected one poll call and safepoint")
     }
+    assert_true(
+      call.target is External({ name: "wasmoon.runtime.cancel_poll", }),
+    )
+    assert_eq(call.offset, point.offset)
+    assert_eq(leaf.frame_size, depth)
+    let code = Bytes::from_array(leaf.code)
+    assert_eq(code[call.offset - push.length():call.offset], push[:])
+    assert_eq(code[call.offset + 4:call.offset + 4 + pop.length()], pop[:])
   }
 }
 
 ///|
-test "array_length preserves a yielded argument and the faulting load's caller" {
+test "stripped array_length preserves a yielded argument and the faulting load's caller" {
   let wat =
     #|(module (memory 1)
-    #|  (func (export "moonbit.array_length") (param i32) (result i32)
+    #|  (func (param i32) (result i32)
     #|    local.get 0 i32.const 4 i32.sub i32.load align=1)
     #|  (func (export "caller") (param i32) (result i32)
     #|    i32.const 13 i32.const 42 i32.store align=1
@@ -720,20 +722,65 @@ test "array_length preserves a yielded argument and the faulting load's caller" 
 }
 
 ///|
-test "a different body exported as moonbit.array_length uses ordinary lowering" {
-  let wat =
-    #|(module (memory 1)
-    #|  (func (export "moonbit.array_length") (param i32) (result i32)
-    #|    local.get 0 i32.const 8 i32.sub i32.load))
-  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let baseline = compile_module(bytes, opt_level=2, enable_cancellation=true)
-  let tuned = compile_module(
-    bytes,
-    opt_level=2,
-    enable_cancellation=true,
-    formbt=true,
+test "slow polls preserve floating-point and full vector arguments across a yield" {
+  // Cross the eight-register argument boundary and consume every high lane.
+  let params = Array::make(9, "v128").join(" ")
+  let adds = Array::makei(9, i => "local.get \{i} i64x2.extract_lane 1 i64.add").join(
+    " ",
   )
-  assert_true(tuned.functions == baseline.functions)
+  let args = Array::makei(9, i => "v128.const i64x2 123 \{i}").join(" ")
+  let wat =
+    $|(module
+    $|  (func (param \{params} f64) (result i64)
+    $|    local.get 9 i64.trunc_f64_s \{adds})
+    $|  (func (export "run") (result i64) \{args} f64.const 6 call 0))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let artifact = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  let m = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    [(Array::make(9, V128) + [F64], [I64]), ([], [I64])],
+  )
+  defer m.close()
+  assert_true(m.set_cooperative_scheduling(true, quantum=1))
+  let mut event = m.start_continuation_call(m.get_func(1).unwrap(), [])
+  let mut yields = 0
+  while event is JITSuspended(CooperativeYield, continuation) {
+    errdefer continuation.cancel()
+    yields += 1
+    event = continuation.continue_execution()
+  }
+  assert_eq(yields, 2)
+  assert_true(event is JITReturned([42L]))
+}
+
+///|
+test "slow loop polls preserve a loop-carried value after its input dies" {
+  let wat =
+    #|(module
+    #| (func (export "run") (param i32 i32) (result i32) (local i32)
+    #|   local.get 1 i32.const 3 i32.mul local.set 2
+    #|   loop
+    #|     local.get 2 local.get 0 i32.add local.set 2
+    #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|   end local.get 2))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let artifact = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  let m = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    [([I32, I32], [I32])],
+  )
+  defer m.close()
+  let ticks = Ref(0)
+  let result = m.call_with_context_controlled(
+    m.get_func(0).unwrap(),
+    [5L, 9L],
+    cancel=Some(() => {
+      ticks.val += 1
+      false
+    }),
+  )
+  assert_true(ticks.val >= 5)
+  assert_true(result is Completed([42L]))
 }
 
 ///|
