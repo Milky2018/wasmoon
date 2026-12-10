@@ -146,7 +146,7 @@ fn x64_o2_selection(
     local_idx,
     name=export_name,
   )
-  @optimize.optimize_with_level(milk, O2) |> ignore
+  @wasm_optimize.optimize_core_with_level(milk, O2) |> ignore
   let diagnostics = @wasmoon_jit.compile_wasm_body_diagnostics_for_target(
     milk,
     vctx,

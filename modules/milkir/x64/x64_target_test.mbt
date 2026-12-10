@@ -580,53 +580,81 @@ test "x64 direct selection emits immediate shifts, LEA, SIB loads, and proven ze
 
 ///|
 test "x64 verifier rejects ZeroExtendKnownI32 on unproven I32 inputs" {
-  let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
-    "invalid_zero_extend",
-    Platform,
-    [I32],
-    [I64],
-  )
-  let block = builder.entry_block()
-  let (_, incoming) = try! builder.append_body(
-    block,
-    IncomingReg(I32, PhysicalReg(7, Int)),
-    [],
-    [@vcode.Output::fixed(I32, PhysicalReg(7, Int))],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  let (_, widened) = try! builder.append_body(
-    block,
-    Convert(ZeroExtendKnownI32),
-    [@vcode.Input::any(incoming[0])],
-    [@vcode.Output::any(I64)],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  try! (builder.append_body(
-    block,
-    OutgoingReg(I64, PhysicalReg(0, Int)),
-    [@vcode.Input::fixed(widened[0], PhysicalReg(0, Int))],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore)
-  try! (builder.set_terminator(
-    block,
-    Return,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore)
-  let result : Result[Unit, @vcode.TargetVCodeVerifyError] = Ok(
-    @x64.verify_vcode(builder.finish()),
-  ) catch {
-    e => Err(e)
+  fn build_fixture(
+    proven_zero_extended : Bool,
+  ) -> (@vcode.Function[@x64.X64Inst], @vcode.Instruction) {
+    let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
+      "zero_extend_check",
+      Platform,
+      [I32],
+      [I64],
+    )
+    let block = builder.entry_block()
+    let arg_reg = @vcode.PhysicalReg(7, Int)
+    let (_, incoming) = try! builder.append_body(
+      block,
+      IncomingReg(I32, arg_reg),
+      [@vcode.Input::fixed(builder.parameter(0), arg_reg)],
+      [@vcode.Output::any_location(I32).with_preference(arg_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let source = if proven_zero_extended {
+      let (_, masked) = try! builder.append_body(
+        block,
+        IntBinaryImmediate(W32, And, 0xFFUL),
+        [@vcode.Input::any(incoming[0])],
+        [@vcode.Output::any(I32)],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      masked[0]
+    } else {
+      incoming[0]
+    }
+    let (convert_inst, widened) = try! builder.append_body(
+      block,
+      Convert(ZeroExtendKnownI32),
+      [@vcode.Input::any(source)],
+      [@vcode.Output::any(I64)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    try! (builder.append_body(
+      block,
+      OutgoingReg(I64, PhysicalReg(0, Int)),
+      [@vcode.Input::any(widened[0])],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    try! (builder.set_terminator(
+      block,
+      Return,
+      [],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    (builder.finish(), convert_inst)
   }
-  inspect(result is Err(_), content="true")
+
+  let (valid_vcode, _) = build_fixture(true)
+  @x64.verify_vcode(valid_vcode)
+  @x64.compile(valid_vcode, verify_allocation=true) |> ignore
+
+  let (invalid_vcode, convert_inst) = build_fixture(false)
+  let rejected_convert = try {
+    @x64.verify_vcode(invalid_vcode)
+    false
+  } catch {
+    InvalidInstruction(instruction~, message~) =>
+      instruction == convert_inst && message.contains("ZeroExtendKnownI32")
+    _ => false
+  }
+  inspect(rejected_convert, content="true")
 }
 
 ///|
@@ -757,80 +785,106 @@ test "x64 direct lowering selects ReverseBytes, IntWideMultiply, and vector/floa
 
 ///|
 test "x64 verifier rejects IntWideMultiply with swapped low and high result registers" {
-  let builder : @vcode.Builder[@x64_target.X64Inst] = @vcode.Builder::new_with_protocol(
-    "invalid_wide_mul_outputs",
-    Platform,
-    [I64, I64],
-    [I64],
-  )
-  let block = builder.entry_block()
-  let (_, lhs) = try! builder.append_body(
-    block,
-    IncomingReg(I64, PhysicalReg(7, Int)),
-    [],
-    [@vcode.Output::fixed(I64, PhysicalReg(7, Int))],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  let (_, rhs) = try! builder.append_body(
-    block,
-    IncomingReg(I64, PhysicalReg(6, Int)),
-    [],
-    [@vcode.Output::fixed(I64, PhysicalReg(6, Int))],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  // Swap low (expected RAX=0) and high (expected RDX=2) fixed outputs.
-  let (_, swapped) = try! builder.append_body(
-    block,
-    IntWideMultiply(W64, Unsigned),
-    [
-      @vcode.Input::fixed(lhs[0], PhysicalReg(0, Int)),
-      @vcode.Input::any(rhs[0]),
-    ],
-    [
-      @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
-      @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
-    ],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  let (_, sum) = try! builder.append_body(
-    block,
-    IntBinary(W64, Add),
-    [@vcode.Input::any(swapped[0]), @vcode.Input::any(swapped[1])],
-    [@vcode.Output::any(I64)],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  try! (builder.append_body(
-    block,
-    OutgoingReg(I64, PhysicalReg(0, Int)),
-    [@vcode.Input::fixed(sum[0], PhysicalReg(0, Int))],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore)
-  try! (builder.set_terminator(
-    block,
-    Return,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore)
-  let vcode = builder.finish()
-  let verify_result : Result[Unit, @vcode.TargetVCodeVerifyError] = Ok(
-    @x64_target.verify_vcode(vcode),
-  ) catch {
-    e => Err(e)
+  fn build_fixture(
+    swap_outputs : Bool,
+  ) -> (@vcode.Function[@x64.X64Inst], @vcode.Instruction) {
+    let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
+      "wide_mul_output_check",
+      Platform,
+      [I64, I64],
+      [I64],
+    )
+    let block = builder.entry_block()
+    let lhs_reg = @vcode.PhysicalReg(7, Int)
+    let rhs_reg = @vcode.PhysicalReg(6, Int)
+    let (_, lhs) = try! builder.append_body(
+      block,
+      IncomingReg(I64, lhs_reg),
+      [@vcode.Input::fixed(builder.parameter(0), lhs_reg)],
+      [@vcode.Output::any_location(I64).with_preference(lhs_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let (_, rhs) = try! builder.append_body(
+      block,
+      IncomingReg(I64, rhs_reg),
+      [@vcode.Input::fixed(builder.parameter(1), rhs_reg)],
+      [@vcode.Output::any_location(I64).with_preference(rhs_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let outputs = if swap_outputs {
+      [
+        @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
+        @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
+      ]
+    } else {
+      [
+        @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
+        @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
+      ]
+    }
+    let (wide_mul_inst, product) = try! builder.append_body(
+      block,
+      IntWideMultiply(W64, Unsigned),
+      [
+        @vcode.Input::fixed(lhs[0], PhysicalReg(0, Int)),
+        @vcode.Input::any(rhs[0]),
+      ],
+      outputs,
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let (_, sum) = try! builder.append_body(
+      block,
+      IntBinary(W64, Add),
+      [@vcode.Input::any(product[0]), @vcode.Input::any(product[1])],
+      [@vcode.Output::any(I64)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    try! (builder.append_body(
+      block,
+      OutgoingReg(I64, PhysicalReg(0, Int)),
+      [@vcode.Input::any(sum[0])],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    try! (builder.set_terminator(
+      block,
+      Return,
+      [],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    (builder.finish(), wide_mul_inst)
   }
-  inspect(verify_result is Err(_), content="true")
-  let compile_result : Result[
-    (@code_object.UnlinkedCodeObject, Int32),
-    @x64_target.X64CompileError,
-  ] = Ok(@x64_target.compile(vcode)) catch { e => Err(e) }
-  inspect(compile_result is Err(_), content="true")
+
+  let (valid_vcode, _) = build_fixture(false)
+  @x64.verify_vcode(valid_vcode)
+  @x64.compile(valid_vcode, verify_allocation=true) |> ignore
+
+  let (swapped_vcode, wide_mul_inst) = build_fixture(true)
+  let verify_matched = try {
+    @x64.verify_vcode(swapped_vcode)
+    false
+  } catch {
+    InvalidInstruction(instruction~, message~) =>
+      instruction == wide_mul_inst && message.contains("[RAX, RDX]")
+    _ => false
+  }
+  inspect(verify_matched, content="true")
+  let compile_matched = try {
+    @x64.compile(swapped_vcode) |> ignore
+    false
+  } catch {
+    TargetValidationFailed(cause=InvalidInstruction(instruction~, message~)) =>
+      instruction == wide_mul_inst && message.contains("[RAX, RDX]")
+    _ => false
+  }
+  inspect(compile_matched, content="true")
 }
