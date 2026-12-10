@@ -150,6 +150,7 @@ fn native_component_session_with_contexts(
         definition,
         instance,
         store,
+        contexts,
         target,
         opt_level,
         fn(_error) {

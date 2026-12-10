@@ -345,6 +345,7 @@ fn load_component_jit_context(
   definition : @runtime_impl.CoreModuleDefinition,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
+  contexts : Map[Int32, ComponentJITContext],
   target : @wasmoon_jit.NativeTarget,
   opt_level : Int32,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
@@ -437,16 +438,27 @@ fn load_component_jit_context(
         "compiled artifact verification failed: \{Repr(error)}",
       )
   }
+  let providers = []
+  let owners : Set[Int32] = Set([])
+  let import_count = @core_jit.count_func_imports(lowered_module.imports)
+  for i in 0..<import_count {
+    let owner = store.get_func_owner_idx(instance.func_addrs[i])
+    if !owners.contains(owner) && contexts.get(owner) is Some(provider) {
+      owners.insert(owner)
+      providers.push(provider.core.jit_module)
+    }
+  }
   let jit_module = @jit.JITModule::load_artifact_with_imports(
     loaded,
     @core_jit.build_func_signatures(lowered_module),
     @core_jit.build_external_imports_for_jit(lowered_module, instance, store),
+    linked_modules=providers,
     resource_budget=store.resource_budget,
-    function_names=Array::makei(
-      @core_jit.count_func_imports(lowered_module.imports) +
-      lowered_module.funcs.length(),
-      fn(index) { component_function_name(lowered_module, index) },
-    ),
+    function_names=Array::makei(import_count + lowered_module.funcs.length(), fn(
+      index,
+    ) {
+      component_function_name(lowered_module, index)
+    }),
   ) catch {
     CodeQuotaExceeded => raise ResourceLimitExceeded(CodeBytes)
     ContextAllocationFailed(..)

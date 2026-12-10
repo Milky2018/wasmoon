@@ -141,14 +141,14 @@ int is_memory_guard_page_access(jit_context_t *ctx, uintptr_t pc, void *addr) {
     if (!ctx) return 0;
     uintptr_t fault = (uintptr_t)addr;
     if (in_memory_guard(ctx_memory0(ctx), fault)) return 1;
-    const jit_runtime_state_t *state = ctx_runtime(ctx);
-    if (!state->linked_contexts) return 0;
-    int32_t count = Moonbit_array_length(state->linked_contexts);
+    const jit_linked_runtime_t *linked = linked_runtime(ctx_runtime(ctx));
+    if (!linked) return 0;
+    int32_t count = Moonbit_array_length(linked->owners);
     for (int32_t i = 0; i < count; ++i) {
-        const int64_t *range = state->linked_code_ranges + 2 * i;
+        const int64_t *range = linked->code_ranges + 2 * i;
         if (pc >= (uintptr_t)range[0] && pc < (uintptr_t)range[1]) {
             jit_context_t *owner = (jit_context_t *)(uintptr_t)
-                wasmoon_jit_context_ptr(state->linked_contexts[i]);
+                wasmoon_jit_context_ptr(linked->owners[i]);
             return in_memory_guard(ctx_memory0(owner), fault);
         }
     }

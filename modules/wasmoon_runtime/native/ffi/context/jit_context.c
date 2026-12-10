@@ -127,7 +127,7 @@ static int32_t gc_table_roots(const jit_context_t *ctx, int64_t *destination, in
 // ============ Context Allocation ============
 
 // Consume a MoonBit external-pointer array. Its entries do not own code.
-jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout) {
+jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout, int64_t *ranges, void **owners) {
     size_t abi_size = sizeof(jit_context_t);
     if (layout) {
         if (Moonbit_array_length(layout) != 48) goto invalid;
@@ -161,8 +161,19 @@ jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout) {
             if (i > 24 && fields[i] < fields[i - 1] + (int64_t)fields[i == 25 ? 28 : 29] * 8) goto invalid;
         }
     }
-    jit_runtime_state_t *runtime = wasmoon_native_calloc(1, sizeof(*runtime) + abi_size);
-    if (!runtime) goto invalid;
+    size_t prefix = owners && Moonbit_array_length(owners)
+        ? offsetof(jit_linked_runtime_t, runtime) : 0;
+    char *allocation = wasmoon_native_calloc(1, prefix + sizeof(jit_runtime_state_t) + abi_size);
+    if (!allocation) goto invalid;
+    jit_runtime_state_t *runtime = (jit_runtime_state_t *)(allocation + prefix);
+    if (prefix) {
+        runtime->has_linked_guards = 1;
+        jit_linked_runtime_t *linked = linked_runtime(runtime);
+        moonbit_incref(ranges);
+        moonbit_incref(owners);
+        linked->code_ranges = ranges;
+        linked->owners = owners;
+    }
     runtime->layout = layout;
     jit_context_t *ctx = (jit_context_t *)(runtime + 1);
     if (ctx_memory0_size_address(ctx)) atomic_init(ctx_memory0_size_address(ctx), 0);
@@ -177,7 +188,7 @@ invalid:
 }
 
 jit_context_t *alloc_context_with_functions(void **functions) {
-    return alloc_context_with_layout(functions, NULL);
+    return alloc_context_with_layout(functions, NULL, NULL, NULL);
 }
 
 jit_context_t *alloc_context_internal(int func_count) {
@@ -403,9 +414,14 @@ void free_context_internal(jit_context_t *ctx) {
     ctx_runtime(ctx)->control_defaults.cancellation_callback = NULL;
 
     if (ctx_runtime(ctx)->layout) moonbit_decref(ctx_runtime(ctx)->layout);
-    if (ctx_runtime(ctx)->linked_code_ranges) moonbit_decref(ctx_runtime(ctx)->linked_code_ranges);
-    if (ctx_runtime(ctx)->linked_contexts) moonbit_decref(ctx_runtime(ctx)->linked_contexts);
-    free(ctx_runtime(ctx));
+    jit_linked_runtime_t *linked = linked_runtime(ctx_runtime(ctx));
+    if (linked) {
+        moonbit_decref(linked->code_ranges);
+        moonbit_decref(linked->owners);
+        free(linked);
+    } else {
+        free(ctx_runtime(ctx));
+    }
 }
 
 // ============ Context Setters ============

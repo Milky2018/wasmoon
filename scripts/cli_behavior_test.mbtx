@@ -226,6 +226,28 @@ async fn main {
       ],
     ),
   )
+  let linked_component = compile(
+    (
+      #|(component
+      #|  (core module $A (memory 1)
+      #|    (func $set (param i32) local.get 0 i32.const 9 i32.store)
+      #|    (func (export "run") i32.const 65536 call $set))
+      #|  (core instance $a (instantiate $A))
+      #|  (core module $Forward
+      #|    (import "src" "run" (func $run))
+      #|    (func (export "run") call $run))
+      #|  (core instance $b (instantiate $Forward (with "src" (instance $a))))
+      #|  (core instance $c (instantiate $Forward (with "src" (instance $b))))
+      #|  (func (export "entry") (canon lift (core func $c "run"))))
+    ),
+  )
+  for flags in [[], ["--formbt"]] {
+    ignore(
+      check(["component", ..flags, "--invoke", "entry", linked_component], 125, err_has=[
+        "out of bounds memory access", "wasm=0 'func_0' @0x2e", "caller=1 'run' @0x38",
+      ]),
+    )
+  }
   for status in [0, 1, 7, 125] {
     let file = compile(
       template.replace_all(old="i32.const 7", new="i32.const \{status}"),

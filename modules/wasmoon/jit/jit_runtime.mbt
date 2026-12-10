@@ -289,7 +289,7 @@ pub fn JITModule::load_artifact(
 
 ///|
 /// Load a verified artifact with embedding-provided import addresses.
-/// Supply the live modules reachable through those imports for trap reporting.
+/// Supply the modules providing native imports for transitive trap reporting.
 pub fn JITModule::load_artifact_with_imports(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
@@ -327,12 +327,25 @@ fn load_artifact_with_imports_using_registrar(
     artifact,
     func_signatures.length(),
   )
-  let linked_ranges = []
+  // Each direct provider already retains its transitive providers.
+  let peers : Array[JITModule] = []
+  fn include_peer(peer : JITModule) -> Unit {
+    if peer.context is Some(_) &&
+      !peers.any(existing => physical_equal(existing, peer)) {
+      peers.push(peer)
+    }
+  }
   for peer in linked_modules {
-    if peer.context is Some(context) {
-      for range in peer.address_ranges {
-        linked_ranges.push((range.start, range.end, context.ctx))
-      }
+    include_peer(peer)
+    for (dependency, _) in peer.linked_modules {
+      include_peer(dependency)
+    }
+  }
+  let linked_ranges = []
+  for peer in peers {
+    let context = peer.context.unwrap()
+    for range in peer.address_ranges {
+      linked_ranges.push((range.start, range.end, context.ctx))
     }
   }
   guard JITContext::try_alloc(
@@ -429,10 +442,8 @@ fn load_artifact_with_imports_using_registrar(
     ctx.ctx.set_func(index, callables.entry_address(index))
   }
   jit_module.callables = Some(callables)
-  for peer in linked_modules {
-    if peer.context is Some(_) {
-      jit_module.linked_modules.push((peer, peer.retain_callable_owner()))
-    }
+  for peer in peers {
+    jit_module.linked_modules.push((peer, peer.retain_callable_owner()))
   }
   jit_module.context = Some(ctx)
   jit_module.debug_db = debug_db

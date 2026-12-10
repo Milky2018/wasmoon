@@ -65,12 +65,12 @@ MOONBIT_FFI_EXPORT void *wasmoon_jit_null_function_address(void) {
     return NULL;
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_context_with_functions_managed(void **functions) {
-    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_functions(functions));
+MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_context_with_functions_managed(void **functions, int64_t *ranges, void **owners) {
+    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, NULL, ranges, owners));
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_shaped_context(void **functions, uint8_t *layout) {
-    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, layout));
+MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_shaped_context(void **functions, uint8_t *layout, int64_t *ranges, void **owners) {
+    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, layout, ranges, owners));
 }
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_context_ptr(void *jit_context) {
@@ -105,16 +105,6 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_bind_globals_managed(
     jit_context_t *ctx = (jit_context_t *)wasmoon_jit_context_ptr(jit_context);
     ctx_set_globals_internal(ctx, globals);
     return ctx ? (int64_t)ctx_globals(ctx) : 0;
-}
-
-// Called once on a fresh context. Peers already exist when this context is
-// allocated, so retaining their managed handles cannot form an ownership cycle.
-MOONBIT_FFI_EXPORT void wasmoon_jit_bind_linked_memory_guards(
-    void *handle, int64_t *ranges, void **contexts
-) {
-    jit_context_t *ctx = (jit_context_t *)(uintptr_t)wasmoon_jit_context_ptr(handle);
-    ctx_runtime(ctx)->linked_code_ranges = ranges;
-    ctx_runtime(ctx)->linked_contexts = contexts;
 }
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_ctx_get_func_table_managed(
