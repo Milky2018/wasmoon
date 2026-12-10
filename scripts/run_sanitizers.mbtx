@@ -112,9 +112,7 @@ async fn main {
     )
     @fs.write_text(
       pkg + "/" + dest + "_test.mbt",
-      text
-      .replace_all(old="@wasi.", new="@native_host.")
-      .replace_all(old="@fs.", new="@async_fs."),
+      text.replace_all(old="@wasi.", new="@native_host."),
     )
   }
   @fs.mkdir(pkg + "/testsuite/fixtures", recursive=true)

@@ -14,7 +14,7 @@ priv struct CompiledFunc {
 
 ///|
 /// Explore WASM compilation process
-pub fn run_explore(
+pub async fn run_explore(
   wasm_path : String,
   func_index : Int32?,
   opt_level : Int32,
@@ -38,7 +38,7 @@ pub fn run_explore(
 }
 
 ///|
-fn run_explore_with_compiler(
+async fn run_explore_with_compiler(
   wasm_path : String,
   func_index : Int32?,
   opt_level : Int32,
@@ -303,8 +303,8 @@ fn run_explore_with_compiler(
       wasm_path + ".html"
     }
     let html = generate_html_report(compiled_funcs)
-    @fs.write_string_to_file(path, html) catch {
-      IOError(message) => {
+    @fs.write_text(path, html) catch {
+      message => {
         @logger.error("writing HTML report: \{message}")
         return 1
       }

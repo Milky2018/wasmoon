@@ -272,7 +272,7 @@ test "closing one native session leaves its sibling operational" {
 }
 
 ///|
-test "WASI command hosts reject installer and context aliases" {
+async test "WASI command hosts reject installer and context aliases" {
   let shared_installer_ctx = @wasi_component.WasiComponentCtxBuilder()
     .stdin(b"hello")
     .build()
@@ -297,9 +297,7 @@ test "WASI command hosts reject installer and context aliases" {
   }
   second_runtime.close()
   let stdin_component = @component_text.parse_component_wat(
-    @fs.read_file_to_string(
-      "testsuite/fixtures/wasi-command-async-stdin.component.wat",
-    ),
+    @fs.read_text("testsuite/fixtures/wasi-command-async-stdin.component.wat"),
   )
   let first_result = first_runtime
     .instantiate("first-wasi-owner", stdin_component)
@@ -346,7 +344,7 @@ test "WASI command hosts reject installer and context aliases" {
 }
 
 ///|
-test "WASI runtime ownership rejects external context close" {
+async test "WASI runtime ownership rejects external context close" {
   let ctx = @wasi_component.WasiComponentCtxBuilder().stdin(b"hello").build()
   let runtime = @component.ComponentRuntime(
     engine=@component.interpreter_component_engine(),
@@ -355,9 +353,7 @@ test "WASI runtime ownership rejects external context close" {
   runtime.install(@wasi_component.wasi_command_component_host(ctx))
   ctx.close()
   let stdin_component = @component_text.parse_component_wat(
-    @fs.read_file_to_string(
-      "testsuite/fixtures/wasi-command-async-stdin.component.wat",
-    ),
+    @fs.read_text("testsuite/fixtures/wasi-command-async-stdin.component.wat"),
   )
   let result = runtime
     .instantiate("externally-closed-wasi-owner", stdin_component)

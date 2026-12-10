@@ -63,7 +63,7 @@ test "component error json format includes structured fields" {
 }
 
 ///|
-test "component command eval: non-component file returns parse error code" {
+async test "component command eval: non-component file returns parse error code" {
   let result = run_component_command_eval(
     "README.mbt.md",
     validate=true,
@@ -82,7 +82,7 @@ test "component command eval: non-component file returns parse error code" {
 }
 
 ///|
-test "component command eval: minimal component validates ok" {
+async test "component command eval: minimal component validates ok" {
   let result = run_component_command_eval(
     "testsuite/fixtures/minimal.component.wasm",
     validate=true,
@@ -123,7 +123,7 @@ test "WASI command context preserves arguments and environment values" {
 }
 
 ///|
-test "component command executes a pinned Preview 2 run export" {
+async test "component command executes a pinned Preview 2 run export" {
   let status = run_wasi_component_command(
     "testsuite/fixtures/wasi-command-ok.component.wasm",
     ["argument"],
@@ -137,7 +137,7 @@ test "component command executes a pinned Preview 2 run export" {
 }
 
 ///|
-test "component command lowers Preview 2 filesystem preopens end to end" {
+async test "component command lowers Preview 2 filesystem preopens end to end" {
   let status = run_wasi_component_command(
     "testsuite/fixtures/wasi-command-filesystem.component.wasm",
     [],
@@ -151,7 +151,7 @@ test "component command lowers Preview 2 filesystem preopens end to end" {
 }
 
 ///|
-test "component command executes a pinned Preview 3 async run export" {
+async test "component command executes a pinned Preview 3 async run export" {
   let status = run_wasi_component_command(
     "testsuite/fixtures/wasi-command-async-ok.component.wasm",
     [],
@@ -165,7 +165,7 @@ test "component command executes a pinned Preview 3 async run export" {
 }
 
 ///|
-test "component command reads the Preview 3 monotonic clock through JIT" {
+async test "component command reads the Preview 3 monotonic clock through JIT" {
   let evidence = component_jit_evidence_for_test()
   let status = run_wasi_component_command_with_evidence(
     "testsuite/fixtures/wasi-command-clock-preview3.component.wasm",
@@ -190,7 +190,7 @@ test "component command reads the Preview 3 monotonic clock through JIT" {
 }
 
 ///|
-test "component command repeatedly releases Preview 3 JIT executions" {
+async test "component command repeatedly releases Preview 3 JIT executions" {
   let evidence = component_jit_evidence_for_test()
   let failures = Ref(0)
   let executable_mappings_before = component_test_executable_mapping_count()
@@ -223,7 +223,7 @@ test "component command repeatedly releases Preview 3 JIT executions" {
 }
 
 ///|
-test "component command enumerates Preview 3 filesystem preopens through JIT" {
+async test "component command enumerates Preview 3 filesystem preopens through JIT" {
   let evidence = component_jit_evidence_for_test()
   let status = run_wasi_component_command_with_evidence(
     "testsuite/fixtures/wasi-command-filesystem-preview3.component.wasm",
@@ -248,7 +248,7 @@ test "component command enumerates Preview 3 filesystem preopens through JIT" {
 }
 
 ///|
-test "component command creates and drops a Preview 3 socket through JIT" {
+async test "component command creates and drops a Preview 3 socket through JIT" {
   let evidence = component_jit_evidence_for_test()
   let status = run_wasi_component_command_with_evidence(
     "testsuite/fixtures/wasi-command-sockets-preview3.component.wasm",
@@ -273,15 +273,15 @@ test "component command creates and drops a Preview 3 socket through JIT" {
 }
 
 ///|
-test "component command passes inherited stdin to Preview 3 streams" {
-  @fs.create_dir("tmp") catch {
+async test "component command passes inherited stdin to Preview 3 streams" {
+  @fs.mkdir("tmp") catch {
     _ => ()
   }
   let path = "tmp/component-preview3-stdin"
-  @fs.write_bytes_to_file(path, b"hello") catch {
-    IOError(error) => return fail(error)
+  @fs.write_binary(path, b"hello") catch {
+    error => return fail(error.to_string())
   }
-  defer (@fs.remove_file(path) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
   guard @wasi.native_open(path, [ReadOnly], 0) is Some(input_fd) else {
     return fail("could not open inherited stdin fixture")
   }
@@ -318,7 +318,7 @@ test "component command passes inherited stdin to Preview 3 streams" {
 }
 
 ///|
-test "component command returns Preview 3 stdin errors through the future" {
+async test "component command returns Preview 3 stdin errors through the future" {
   guard @wasi.native_dup(0) is Some(saved_stdin) else {
     return fail("could not preserve stdin")
   }
@@ -338,8 +338,8 @@ test "component command returns Preview 3 stdin errors through the future" {
 }
 
 ///|
-test "component invoke evaluates a nested export with typed JSON" {
-  @fs.create_dir("tmp") catch {
+async test "component invoke evaluates a nested export with typed JSON" {
+  @fs.mkdir("tmp") catch {
     _ => ()
   }
   let path = "tmp/component-invoke.component.wasm"
@@ -359,10 +359,10 @@ test "component invoke evaluates a nested export with typed JSON" {
       #|
     ),
   )
-  @fs.write_bytes_to_file(path, bytes) catch {
-    IOError(error) => fail(error)
+  @fs.write_binary(path, bytes) catch {
+    error => fail(error.to_string())
   }
-  defer (@fs.remove_file(path) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
   let success = run_component_invoke_eval(path, "math#increment", ["41"], true)
   debug_inspect(
     (success.ok, success.phase, success.detail, success.values),

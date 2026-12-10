@@ -3,7 +3,6 @@ name = "Milky2018/wasmoon"
 version = "0.22.0"
 
 import {
-  "moonbitlang/x@0.5.9",
   "Milky2018/wasm_core@0.22.0",
   "Milky2018/wasm_component@0.22.0",
   "Milky2018/wasmoon_jit@0.22.0",

@@ -1,20 +1,11 @@
 ///|
-let wast_jit_compiled_modules : Ref[Int32] = { val: 0, }
-
-///|
-let wast_jit_compiled_functions : Ref[Int32] = { val: 0, }
-
-///|
-let wast_jit_attempts : Ref[Int32] = { val: 0, }
-
-///|
 fn is_truthy_env(v : String) -> Bool {
   v == "1" || v == "true" || v == "TRUE" || v == "yes" || v == "YES"
 }
 
 ///|
 /// Run a WAST test script
-fn run_wast(
+async fn run_wast(
   wast_path : String,
   use_jit~ : Bool,
   show_success~ : Bool,
@@ -24,12 +15,9 @@ fn run_wast(
   wasmtime_validation~ : Bool,
   formbt~ : Bool,
 ) -> Int32 {
-  wast_jit_compiled_modules.val = 0
-  wast_jit_compiled_functions.val = 0
-  wast_jit_attempts.val = 0
   // Read WAST file
-  let content = @fs.read_file_to_string(wast_path) catch {
-    IOError(message) => {
+  let content = @utf8.decode_lossy(@fs.read_binary(wast_path)) catch {
+    message => {
       @logger.error("reading file: \{message}")
       return 1
     }
@@ -51,11 +39,30 @@ fn run_wast(
   println("JIT: \{jit_status}")
   println("=".repeat(50))
 
+  let mut compiled_modules = 0
+  let mut compiled_functions = 0
+  let mut attempts = 0
+  let mut last_compile_metrics = None
   // Run WAST commands with JIT compiler callback
   let jit_compiler : @core_jit.JITCompiler? = if use_jit {
     Some(
       JITCompiler((mod_, instance, store) => {
-        try_compile_jit(mod_, instance, store, formbt)
+        attempts += 1
+        compile_native_module_context(
+          mod_,
+          instance,
+          store,
+          0, // Keep WAST compilation within the harness deadlines.
+          fn(count) {
+            compiled_modules += 1
+            compiled_functions += count
+            if @perf.enabled() {
+              last_compile_metrics = Some(@perf.export_json())
+            }
+          },
+          fn(_error) { false },
+          formbt~,
+        ).map_err(message => "WAST " + message)
       }),
     )
   } else {
@@ -77,6 +84,10 @@ fn run_wast(
     },
   )
 
+  if last_compile_metrics is Some(report) {
+    write_compile_metrics(report)
+  }
+
   // Print results
   println("")
   println("Results:")
@@ -95,7 +106,7 @@ fn run_wast(
       None => false
     }) {
     println(
-      "WAST JIT trace: attempts=\{wast_jit_attempts.val} compiled_modules=\{wast_jit_compiled_modules.val} compiled_functions=\{wast_jit_compiled_functions.val}",
+      "WAST JIT trace: attempts=\{attempts} compiled_modules=\{compiled_modules} compiled_functions=\{compiled_functions}",
     )
   }
   println("=".repeat(50))
@@ -121,30 +132,8 @@ fn build_export_compile_mask(mod_ : @types.Module) -> Array[Bool]? {
 }
 
 ///|
-fn try_compile_jit(
-  mod_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-  formbt : Bool,
-) -> Result[@core_jit.JITModuleContext, String] {
-  wast_jit_attempts.val += 1
-  compile_native_module_context(
-    mod_,
-    instance,
-    store,
-    0, // Keep WAST compilation within the unchanged harness deadlines.
-    fn(compiled_functions) {
-      wast_jit_compiled_modules.val += 1
-      wast_jit_compiled_functions.val += compiled_functions
-    },
-    fn(_error) { false },
-    formbt~,
-  ).map_err(message => "WAST " + message)
-}
-
-///|
 /// Run testsuite with a WAST file
-pub fn run_testsuite(
+pub async fn run_testsuite(
   wast_path : String,
   use_jit~ : Bool,
   show_success~ : Bool,

@@ -50,7 +50,7 @@ pub fn ValidatedJITInput::compile(
 /// Load verified code from a trusted cache directory or compile and populate it.
 /// The directory's parent must exist. Cache I/O is best effort. Only a miss
 /// invokes the compile progress callback. Bind imports after this call.
-pub fn ValidatedJITInput::load_or_compile(
+pub async fn ValidatedJITInput::load_or_compile(
   self : ValidatedJITInput,
   cache_dir~ : String,
   opt_level~ : Int32 = 2,
@@ -58,7 +58,7 @@ pub fn ValidatedJITInput::load_or_compile(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
-) -> LoadedArtifact raise {
+) -> LoadedArtifact {
   let code = self.validated.snapshot()
   let manifest = build_jit_artifact_manifest(
     code,
@@ -90,6 +90,14 @@ pub fn ValidatedJITInput::load_or_compile(
     nan_canonicalization~,
     formbt~,
   )
+  if @perf.enabled() {
+    let metrics_path = @env.get_env_var("WASMOON_PERF_METRICS_FILE").unwrap_or(
+      "wasmoon-perf-metrics.json",
+    )
+    @fs.write_text(metrics_path, @perf.export_json()) catch {
+      _ => ()
+    }
+  }
   let loaded = verify_artifact(artifact, compatibility)
   if path is Some(file) {
     save_jit_cache(file, artifact) |> ignore

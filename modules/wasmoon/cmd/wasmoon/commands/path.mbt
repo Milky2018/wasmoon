@@ -1,23 +1,21 @@
 ///|
 /// Load a module from file path (supports both .wasm and .wat)
 /// Returns parsed module and optional original wasm bytes for binary inputs.
-fn load_module_with_binary_from_path(
+async fn load_module_with_binary_from_path(
   path : String,
   collect_sources~ : Bool = false,
 ) -> (@types.Module, Bytes?, Array[Array[@types.InstructionSource]]) raise CliError {
   let is_wat = path.has_suffix(".wat") || path.has_suffix(".wast")
   if is_wat {
-    let content = @fs.read_file_to_string(path) catch {
-      IOError(_e) => raise FileNotFound(path)
+    let content = @utf8.decode_lossy(@fs.read_binary(path)) catch {
+      _ => raise FileNotFound(path)
     }
     let mod_ = @core_wat.parse(content) catch {
       e => raise ParseWatError(e.to_string())
     }
     (mod_, None, [])
   } else {
-    let bytes = @fs.read_file_to_bytes(path) catch {
-      IOError(_e) => raise FileNotFound(path)
-    }
+    let bytes = @fs.read_binary(path) catch { _ => raise FileNotFound(path) }
     if @component_types.sniff_binary_kind(bytes) is Some(Component) {
       raise ComponentModelNotSupported
     }
@@ -36,7 +34,7 @@ fn load_module_with_binary_from_path(
 
 ///|
 /// Load a module from file path (supports both .wasm and .wat)
-fn load_module_from_path(path : String) -> @types.Module raise CliError {
+async fn load_module_from_path(path : String) -> @types.Module raise CliError {
   let (mod_, _, _) = load_module_with_binary_from_path(path)
   mod_
 }

@@ -990,7 +990,7 @@ fn JITModule::build_trap_report(
     None
   }
 
-  let mut dump_path : String? = None
+  let mut dump : @wasmoon_jit.TrapDump? = None
   if wasm_func_idx is Some(func_idx) &&
     self.debug_db is Some(db) &&
     db.get(func_idx) is Some(dbg) {
@@ -1084,12 +1084,7 @@ fn JITModule::build_trap_report(
         }
       None => content
     }
-    dump_path = try {
-      @fs.write_string_to_file(path, content)
-      Some(path)
-    } catch {
-      _ => None
-    }
+    dump = Some({ filename: path, contents: content, })
   }
 
   // Dumps use physical code ownership. The public report starts at the
@@ -1117,7 +1112,7 @@ fn JITModule::build_trap_report(
     native_offset,
     wasm_frames,
     host_frames: [],
-    dump_path,
+    dump,
   }
 }
 

@@ -1,5 +1,5 @@
 ///|
-fn cmd_validate(file : String) -> Unit {
+async fn cmd_validate(file : String) -> Unit {
   let mod_ = parse_module(file)
 
   // Validate the module

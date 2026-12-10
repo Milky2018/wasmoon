@@ -1,9 +1,9 @@
 ///|
-test "CLI JIT uses shared imported globals, tables, and memory" {
+async test "CLI JIT uses shared imported globals, tables, and memory" {
   let stamp = @env.now()
   let provider = @test_fs.temp_dir() + "/wasmoon-shared-provider-\{stamp}.wat"
   let consumer = @test_fs.temp_dir() + "/wasmoon-shared-consumer-\{stamp}.wat"
-  @fs.write_string_to_file(
+  @fs.write_text(
     provider,
     (
       #|(module
@@ -17,8 +17,8 @@ test "CLI JIT uses shared imported globals, tables, and memory" {
       #|(elem (i32.const 0) $f))
     ),
   )
-  defer (@fs.remove_file(provider) catch { _ => () })
-  @fs.write_string_to_file(
+  defer (@fs.remove(provider) catch { _ => () })
+  @fs.write_text(
     consumer,
     (
       #|(module
@@ -41,7 +41,7 @@ test "CLI JIT uses shared imported globals, tables, and memory" {
       #|  global.get 0))
     ),
   )
-  defer (@fs.remove_file(consumer) catch { _ => () })
+  defer (@fs.remove(consumer) catch { _ => () })
   for function in ["run", "run-direct"] {
     inspect(
       run_wasm(

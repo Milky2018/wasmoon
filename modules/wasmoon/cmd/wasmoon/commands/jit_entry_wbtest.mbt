@@ -1,5 +1,5 @@
 ///|
-test "CLI entry preserves Store function identities and abstract array results" {
+async test "CLI entry preserves Store function identities and abstract array results" {
   let code = @core_wat.parse(
     (
       #|(module
@@ -44,9 +44,9 @@ test "CLI entry preserves Store function identities and abstract array results" 
 }
 
 ///|
-test "CLI JIT invokes the default entry and aliases by export name" {
+async test "CLI JIT invokes the default entry and aliases by export name" {
   let path = @test_fs.temp_dir() + "/wasmoon-named-entry-\{@env.now()}.wat"
-  @fs.write_string_to_file(
+  @fs.write_text(
     path,
     (
       #|(module
@@ -55,7 +55,7 @@ test "CLI JIT invokes the default entry and aliases by export name" {
       #|    i32.const 23 call $exit))
     ),
   )
-  defer (@fs.remove_file(path) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
   for invoke in [None, Some("run")] {
     assert_eq(
       run_wasm(

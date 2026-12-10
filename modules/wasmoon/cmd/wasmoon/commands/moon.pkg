@@ -14,7 +14,9 @@ import {
   "Milky2018/wasmoon_jit/perf",
   "Milky2018/wasmoon/wasi",
   "moonbitlang/core/env",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/utf8",
   "Milky2018/wasmoon/executor",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/jit",
@@ -25,8 +27,6 @@ import {
 }
 
 import {
-  "moonbitlang/core/async",
-  "moonbitlang/core/async/fs" @async_fs,
   "Milky2018/wasm_core/encoder",
   "Milky2018/wasmoon_jit/wasm_milkir",
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,

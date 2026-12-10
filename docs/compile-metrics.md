@@ -32,7 +32,9 @@ WASMOON_PERF_METRICS=1 WASMOON_PERF_METRICS_FILE="${TMPDIR:-/tmp}/wasmoon-perf-m
 
 ## Collected Data
 
-Collection starts in `cmd/wasmoon/run.mbt` during `compile_module_to_jit(...)`.
+The compiler collects metrics synchronously. The CLI writes the report from its
+async command handler. Embedders using the synchronous compile API can retrieve
+the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
 
 ### Module-level fields
 

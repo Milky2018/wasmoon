@@ -13,7 +13,7 @@ fn derive_wasm_output_path(file : String) -> String {
 }
 
 ///|
-fn cmd_wat2wasm(file : String, output_opt : String?) -> Unit {
+async fn cmd_wat2wasm(file : String, output_opt : String?) -> Unit {
   let text = read_text_file(file)
   let output_path = if output_opt is Some(path) {
     path

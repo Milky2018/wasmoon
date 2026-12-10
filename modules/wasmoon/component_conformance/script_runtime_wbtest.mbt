@@ -1,9 +1,9 @@
 ///|
-test "component script releases only unreachable instance Stores" {
+async test "component script releases only unreachable instance Stores" {
   let runtime = ComponentScriptRuntime(false)
   defer runtime.close()
   let component = @component_types.parse_component(
-    @fs.read_file_to_bytes("testsuite/fixtures/minimal.component.wasm"),
+    @fs.read_binary("testsuite/fixtures/minimal.component.wasm"),
   )
   let first = runtime.instantiate("first", component).unwrap()
   let first_memory = @runtime.Memory(1, None)

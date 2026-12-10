@@ -1,12 +1,12 @@
 ///|
-fn main {
+async fn main {
   let args = @env.args()
   if args.length() != 2 {
     println("usage: core-wast FILE")
     @env.exit(2)
   }
   try {
-    let result = @wast.run_script(@fs.read_file_to_string(args[1]))
+    let result = @wast.run_script(@utf8.decode_lossy(@fs.read_binary(args[1])))
     for failure in result.failures {
       println(failure)
     }

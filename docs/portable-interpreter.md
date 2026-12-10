@@ -78,9 +78,9 @@ is not necessarily a standalone WASIp1 command.
   that core/async uses for event buses, timers, cancellation, signals and worker
   cleanup. The tests execute these imports through `moonrun`. Debug test
   artifacts also use its `exception` host imports.
-- The Core WAST command additionally uses `moonbitlang/x/fs` and `core/env` for
-  reading test files, arguments and exit status. File access belongs to that
-  command; the embedding example reads its binary from a constant.
+- The Core WAST command uses `core/async/fs` to read test files and needs the
+  async host imports above. It uses `core/env` for arguments and exit status. The
+  embedding example reads its binary from a constant.
 
 A synchronous call does not start an async event loop. Browser glue, generic
 WASIp1 hosting, wasm-gc packaging and arbitrary custom hosts need separate host

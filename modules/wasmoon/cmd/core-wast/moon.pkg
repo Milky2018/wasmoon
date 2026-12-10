@@ -1,7 +1,8 @@
 import {
   "Milky2018/wasmoon/wast/core" @wast,
   "moonbitlang/core/env",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/async/fs",
 }
 
 pkgtype(kind: "executable")

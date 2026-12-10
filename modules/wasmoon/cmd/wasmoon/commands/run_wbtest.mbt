@@ -185,17 +185,17 @@ fn cache_test_file(label : String) -> String {
 }
 
 ///|
-fn write_cache_test_bytes(path : String, bytes : Bytes) -> Unit {
-  @fs.remove_file(path) catch {
+async fn write_cache_test_bytes(path : String, bytes : Bytes) -> Unit {
+  @fs.remove(path) catch {
     _ => ()
   }
-  @fs.write_bytes_to_file(path, bytes) catch {
-    IOError(message) => abort("failed to write cache fixture: \{message}")
+  @fs.write_binary(path, bytes) catch {
+    message => abort("failed to write cache fixture: \{message}")
   }
 }
 
 ///|
-test "run JIT cache accepts an exactly compatible v13 artifact" {
+async test "run JIT cache accepts an exactly compatible v13 artifact" {
   let artifact = compile_module(minimal_i32_const_module_bytes())
   let deterministic_manifest = {
     ..artifact.manifest,
@@ -239,11 +239,11 @@ test "run JIT cache accepts an exactly compatible v13 artifact" {
       #|}
     ),
   )
-  @fs.remove_file(path)
+  @fs.remove(path)
 }
 
 ///|
-test "run JIT cache removes corrupt and old entries" {
+async test "run JIT cache removes corrupt and old entries" {
   let artifact = compile_module(minimal_i32_const_module_bytes())
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   let outcomes : Array[(String, Bool, Bool)] = []
@@ -256,7 +256,7 @@ test "run JIT cache removes corrupt and old entries" {
     let path = cache_test_file(label)
     write_cache_test_bytes(path, bytes)
     let rejected = load_run_jit_cache(path, compatibility) is None
-    outcomes.push((label, rejected, @fs.path_exists(path)))
+    outcomes.push((label, rejected, @fs.exists(path)))
   }
   debug_inspect(
     outcomes,
@@ -267,7 +267,7 @@ test "run JIT cache removes corrupt and old entries" {
 }
 
 ///|
-test "run JIT cache removes incompatible and oversized entries" {
+async test "run JIT cache removes incompatible and oversized entries" {
   let artifact = compile_module(minimal_i32_const_module_bytes(), opt_level=2)
   let other_policy = compile_module(
     minimal_i32_const_module_bytes(),
@@ -292,8 +292,8 @@ test "run JIT cache removes incompatible and oversized entries" {
   )
   debug_inspect(
     [
-      ("incompatible", incompatible is None, @fs.path_exists(incompatible_path)),
-      ("oversized", oversized is None, @fs.path_exists(oversized_path)),
+      ("incompatible", incompatible is None, @fs.exists(incompatible_path)),
+      ("oversized", oversized is None, @fs.exists(oversized_path)),
     ],
     content=(
       #|[("incompatible", true, false), ("oversized", true, false)]
@@ -302,7 +302,7 @@ test "run JIT cache removes incompatible and oversized entries" {
 }
 
 ///|
-test "run JIT cache rejects an artifact from the previous codegen revision" {
+async test "run JIT cache rejects an artifact from the previous codegen revision" {
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
@@ -319,7 +319,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       current.manifest.codegen_revision,
       previous.manifest.codegen_revision,
       loaded is None,
-      @fs.path_exists(path),
+      @fs.exists(path),
     ),
     content=(
       #|("direct-vcode-66", "direct-vcode-65", true, false)
@@ -348,7 +348,7 @@ test "compile metrics bypass the run JIT cache" {
 }
 
 ///|
-test "NaN policy survives serialization and separates JIT cache entries" {
+async test "NaN policy survives serialization and separates JIT cache entries" {
   let ordinary = compile_module(minimal_i32_const_module_bytes())
   let canonical = compile_module(
     minimal_i32_const_module_bytes(),
@@ -373,7 +373,7 @@ test "NaN policy survives serialization and separates JIT cache entries" {
     )
     is None
   inspect(rejected, content="true")
-  inspect(@fs.path_exists(path), content="false")
+  inspect(@fs.exists(path), content="false")
 }
 
 ///|
@@ -505,8 +505,8 @@ test "validated JIT input keeps original bytes and owns its module" {
 
 ///|
 async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
-  let root = @async_fs.tmpdir(prefix="wasmoon-embed-")
-  defer @async_fs.remove(root, recursive=true)
+  let root = @fs.tmpdir(prefix="wasmoon-embed-")
+  defer @fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
   let source =
     #|(module (import "env" "value" (func $value (result i32)))
@@ -523,11 +523,11 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     build_jit_func_signatures(provider),
   )
   defer host.close()
-  fn run(
+  async fn run(
     input : ValidatedJITInput,
     provider_index : Int32,
     formbt : Bool,
-  ) -> (Bool, Array[Int64]) raise {
+  ) -> (Bool, Array[Int64]) {
     let mut compiled = false
     let loaded = input.load_or_compile(cache_dir~, formbt~, on_progress=fn(_) {
       compiled = true
@@ -543,7 +543,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
   }
   debug_inspect(run(input, 0, false), content="(true, [41])")
-  guard @async_fs.readdir(cache_dir) is [name] else {
+  guard @fs.readdir(cache_dir) is [name] else {
     fail("expected one cache entry")
   }
   debug_inspect(run(input, 1, false), content="(false, [42])")
@@ -556,9 +556,9 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
   debug_inspect(run(changed_input, 1, false), content="(true, [43])")
   let path = cache_dir + "/" + name
   // A valid artifact for the wrong module must also be rejected.
-  @fs.write_bytes_to_file(path, @artifact.encode(changed_input.compile()))
+  @fs.write_binary(path, @artifact.encode(changed_input.compile()))
   debug_inspect(run(input, 1, false), content="(true, [42])")
-  @fs.write_bytes_to_file(path, b"truncated")
+  @fs.write_binary(path, b"truncated")
   debug_inspect(run(input, 0, false), content="(true, [41])")
   debug_inspect(run(input, 1, false), content="(false, [42])")
 }

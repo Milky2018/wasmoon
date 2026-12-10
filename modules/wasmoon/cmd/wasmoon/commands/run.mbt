@@ -84,7 +84,7 @@ fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
 /// Run a WASM module
 /// If invoke is specified, call that function with args
 /// Otherwise, run the start function or _start export
-pub fn run_wasm(
+pub async fn run_wasm(
   wasm_path : String,
   invoke : String?,
   func_args : Array[String],
@@ -102,7 +102,7 @@ pub fn run_wasm(
   formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
-  defer finish_run_metrics(run_metrics)
+  defer @async.protect_from_cancel(() => finish_run_metrics(run_metrics))
   if debug {
     @logger.enable_debug()
   }
@@ -292,7 +292,12 @@ pub fn run_wasm(
               fn(_error) { false },
               formbt~,
             ) {
-            Ok(context) => preload_contexts.push(context)
+            Ok(context) => {
+              preload_contexts.push(context)
+              if @perf.enabled() {
+                write_compile_metrics(@perf.export_json())
+              }
+            }
             Err(message) => {
               @logger.error("Compiling preload module '\{name}': \{message}")
               return 1
@@ -512,30 +517,35 @@ fn run_jit_cache_file(
 }
 
 ///|
-fn ensure_run_jit_cache_dir(location : RunJitCacheLocation) -> Bool {
+async fn ensure_run_jit_cache_dir(
+  location : RunJitCacheLocation,
+) -> Bool noraise {
   @wasmoon_jit.ensure_jit_cache_dir(location.directory, parent=location.parent)
 }
 
 ///|
-fn load_run_jit_cache(
+async fn load_run_jit_cache(
   cache_file : String,
   compatibility : @wasmoon_jit.ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
-) -> @wasmoon_jit.LoadedArtifact? {
+) -> @wasmoon_jit.LoadedArtifact? noraise {
   @wasmoon_jit.load_jit_cache(cache_file, compatibility, limits~)
 }
 
 ///|
-fn save_run_jit_cache(
+async fn save_run_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
-) -> Result[Unit, String] {
+) -> Result[Unit, String] noraise {
   @wasmoon_jit.save_jit_cache(cache_file, artifact)
 }
 
 ///|
 // Opt-in evidence for benchmarks, independent of cache filesystem changes.
-fn report_run_jit_cache(fresh : Bool, write_succeeded : Bool?) -> Unit {
+async fn report_run_jit_cache(
+  fresh : Bool,
+  write_succeeded : Bool?,
+) -> Unit noraise {
   guard @env.get_env_var("WASMOON_JIT_CACHE_REPORT") is Some(path) else {
     return
   }
@@ -548,9 +558,8 @@ fn report_run_jit_cache(fresh : Bool, write_succeeded : Bool?) -> Unit {
       None => null
     },
   }
-  @fs.write_string_to_file(path, report.stringify()) catch {
-    IOError(message) =>
-      @logger.warn("Failed to write JIT cache report: \{message}")
+  @fs.write_text(path, report.stringify()) catch {
+    message => @logger.warn("Failed to write JIT cache report: \{message}")
   }
 }
 
@@ -564,7 +573,7 @@ fn should_use_run_jit_cache(
 
 ///|
 /// Run a function using JIT compilation
-fn run_with_jit(
+async fn run_with_jit(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
@@ -651,7 +660,6 @@ fn run_with_jit(
         } else {
           None
         },
-        on_warn=Some(@logger.warn),
       ) catch {
         err => {
           record_run_phase(run_metrics, "compile")
@@ -660,6 +668,9 @@ fn run_with_jit(
         }
       }
       record_run_phase(run_metrics, "compile")
+      if @perf.enabled() {
+        write_compile_metrics(@perf.export_json())
+      }
       let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
         err => {
           @logger.error("Fresh JIT artifact failed validation: \{Repr(err)}")
@@ -861,6 +872,16 @@ fn run_with_jit(
             }
             JITTrap(_, msg) => {
               jm.teardown_gc()
+              let msg = if jm.get_last_trap_report() is Some(report) &&
+                report.dump is Some(dump) {
+                try @fs.write_text(dump.filename, dump.contents) catch {
+                  _ => msg
+                } noraise {
+                  _ => "\{msg} (dump=\{dump.filename})"
+                }
+              } else {
+                msg
+              }
               // Sync globals back to interpreter store even on trap.
 
               // Capture and display backtrace if DWARF is enabled

@@ -97,46 +97,31 @@ pub fn jit_cache_file(
 }
 
 ///|
-pub fn ensure_jit_cache_dir(
+pub async fn ensure_jit_cache_dir(
   directory : String,
   parent~ : String? = None,
-) -> Bool {
-  match parent {
-    Some(parent_dir) if !@fs.path_exists(parent_dir) =>
-      @fs.create_dir(parent_dir) catch {
-        _ => return false
-      }
-    Some(parent_dir) =>
-      if !(@fs.is_dir(parent_dir) catch { _ => false }) {
-        return false
-      }
-    None => ()
-  }
-  if @fs.path_exists(directory) {
-    @fs.is_dir(directory) catch {
-      _ => false
+) -> Bool noraise {
+  if parent is Some(parent_dir) {
+    @fs.mkdir(parent_dir, allow_existing=true) catch {
+      _ => return false
     }
-  } else {
-    @fs.create_dir(directory) catch {
-      _ => return @fs.is_dir(directory) catch { _ => false }
-    }
-    true
   }
+  @fs.mkdir(directory, allow_existing=true) catch {
+    _ => return false
+  }
+  true
 }
 
 ///|
-pub fn load_jit_cache(
+pub async fn load_jit_cache(
   cache_file : String,
   compatibility : ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
-) -> LoadedArtifact? {
-  if !@fs.path_exists(cache_file) {
-    return None
-  }
-  let bytes = @fs.read_file_to_bytes(cache_file) catch { _ => return None }
+) -> LoadedArtifact? noraise {
+  let bytes = @fs.read_binary(cache_file) catch { _ => return None }
   let loaded = load_artifact(bytes, compatibility, limits~) catch {
     _ => {
-      @fs.remove_file(cache_file) catch {
+      @fs.remove(cache_file) catch {
         _ => ()
       }
       return None
@@ -146,37 +131,32 @@ pub fn load_jit_cache(
 }
 
 ///|
-pub fn save_jit_cache(
+pub async fn save_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
-) -> Result[Unit, String] {
+) -> Result[Unit, String] noraise {
   let bytes = @artifact.encode(artifact) catch {
     err => return Err("\{Repr(err)}")
   }
   // Publish a complete artifact in one rename so another process can read it
   // while this process is compiling or writing the same key.
-  let path = @path.Path(cache_file)
-  let directory = path.dirname().to_string()
-  if !(@fs.is_dir(directory) catch { _ => false }) {
-    return Err("could not open cache directory")
-  }
   guard @env.rand(16) is Some(nonce) else {
     return Err("could not generate temporary cache filename")
   }
-  let temp_name = ".wasmoon-\{cache_digest_hex(nonce)}.tmp"
-  let temp_path = "\{directory}/\{temp_name}"
+  let directory = @path.Path(cache_file).dirname()
+  let temp_path = "\{directory}/.wasmoon-\{cache_digest_hex(nonce)}.tmp"
   let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
     err => return Err(err.to_string())
   }
-  defer (@fs.remove_file(temp_path) catch { _ => () })
+  defer (@fs.remove(temp_path) catch { _ => () })
   {
     defer file.close()
     file.write(bytes) catch {
-      err => return Err(err.to_string())
+      err => return Err((err : Error).to_string())
     }
   }
-  guard @platform.atomic_replace_file(temp_path, cache_file) else {
-    return Err("could not publish cache entry")
+  @fs.rename(temp_path, cache_file, replace=true) catch {
+    err => return Err(err.to_string())
   }
   Ok(())
 }

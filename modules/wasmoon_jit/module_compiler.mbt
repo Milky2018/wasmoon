@@ -457,7 +457,6 @@ pub fn compile_module_to_jit(
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
-  on_warn~ : ((String) -> Unit)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   if check_cancel() {
     raise Cancelled
@@ -499,7 +498,6 @@ pub fn compile_module_to_jit(
     identity_namespace~,
     check_cancel~,
     on_debug~,
-    on_warn~,
   )
 }
 
@@ -523,7 +521,6 @@ fn compile_trusted_module_to_jit(
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
-  on_warn~ : ((String) -> Unit)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let mod_ = mod_.snapshot()
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
@@ -882,19 +879,6 @@ fn compile_trusted_module_to_jit(
   }
   if module_tick is Some(tick) {
     @perf.set_module_compile_us(@perf.elapsed_us(tick))
-    let report = @perf.export_json()
-    let output_path = match @env.get_env_var("WASMOON_PERF_METRICS_FILE") {
-      Some(path) => path
-      None => "wasmoon-perf-metrics.json"
-    }
-    @fs.write_string_to_file(output_path, report) catch {
-      IOError(message) =>
-        if on_warn is Some(log_warn) {
-          log_warn(
-            "Failed to write perf metrics report to '\{output_path}': \{message}",
-          )
-        }
-    }
   }
   emit_compile_progress(
     on_progress,

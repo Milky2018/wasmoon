@@ -69,7 +69,7 @@ pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[
 
 pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, on_warn? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
 pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, function_index~ : Int32, signature~ : @native_types.Signature, context_shape? : @layout.ContextShape) -> @artifact.FunctionCode raise JitPipelineError
 
@@ -107,7 +107,7 @@ pub fn encode_null_ref() -> Int64
 
 pub fn encode_store_funcref(Int32) -> Int64
 
-pub fn ensure_jit_cache_dir(String, parent? : String?) -> Bool
+pub async fn ensure_jit_cache_dir(String, parent? : String?) -> Bool noraise
 
 pub fn entry_trampoline_signature_hash(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64
 
@@ -179,7 +179,7 @@ pub fn jit_trap_message(Int32) -> String
 
 pub fn load_artifact(Bytes, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise @loader.ArtifactLoadError
 
-pub fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact?
+pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
@@ -227,7 +227,7 @@ pub fn resolve_import_function_ptr(Map[String, Map[String, Int64]], String, Stri
 
 pub fn sanitize_debug_filename(String) -> String
 
-pub fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String]
+pub async fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String] noraise
 
 pub fn shaped_vmcontext_layout(@layout.ContextShape) -> VMContextLayout
 
@@ -685,6 +685,11 @@ pub struct TrapDetails {
 }
 pub fn TrapDetails::TrapDetails() -> Self
 
+pub(all) struct TrapDump {
+  filename : String
+  contents : String
+}
+
 pub(all) struct TrapReport {
   trap_kind : JITTrapKind
   message : String
@@ -702,7 +707,7 @@ pub(all) struct TrapReport {
   native_offset : Int64?
   wasm_frames : Array[WasmTrapFrame]
   host_frames : Array[String]
-  dump_path : String?
+  dump : TrapDump?
 }
 
 pub(all) struct VMContextLayout {
@@ -733,7 +738,7 @@ pub(all) struct VMContextLayout {
 
 type ValidatedJITInput
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
-pub fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact raise
+pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 

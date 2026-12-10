@@ -23,10 +23,9 @@ import {
   "Milky2018/wasmoon/host_io/reactor",
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
   "moonbitlang/core/async",
-  "moonbitlang/core/async/fs" @async_fs,
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
 } for "test"
 
 options(

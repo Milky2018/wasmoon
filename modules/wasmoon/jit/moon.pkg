@@ -5,7 +5,6 @@ import {
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon_jit/wasm_milkir",
-  "moonbitlang/x/fs",
 }
 
 options(

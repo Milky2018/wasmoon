@@ -8,14 +8,19 @@ import {
   "Milky2018/wasmoon/component_conformance",
   "Milky2018/wasmoon/wasi_component",
   "Milky2018/wasm_component/validator" @component_model,
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
   "Milky2018/wasmoon/logger",
 }
 
 import {
+  "moonbitlang/core/async",
   "Milky2018/wasm_component/text" @component_text,
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
+
+// The stdin integration tests redirect or close the process-wide fd 0.
+
+max_concurrent_tests = 1
 
 supported_targets = "+native"

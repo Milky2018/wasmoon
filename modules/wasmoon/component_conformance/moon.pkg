@@ -11,12 +11,17 @@ import {
   "Milky2018/wasm_core/wat",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
 }
 
 import {
+  "moonbitlang/core/async",
   "Milky2018/wasmoon/component_conformance",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
 } for "test"
+
+import {
+  "moonbitlang/core/async",
+} for "wbtest"
 
 supported_targets = "+native"
