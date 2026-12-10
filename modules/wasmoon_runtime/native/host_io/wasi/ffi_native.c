@@ -1172,11 +1172,7 @@ MOONBIT_FFI_EXPORT int wasmoon_wasi_nanosleep(int64_t ns) {
 // Get current time in nanoseconds (monotonic clock)
 MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_gettime_monotonic(void) {
 #ifdef _WIN32
-  // Windows: use QueryPerformanceCounter
-  LARGE_INTEGER freq, count;
-  QueryPerformanceFrequency(&freq);
-  QueryPerformanceCounter(&count);
-  return (int64_t)((double)count.QuadPart / freq.QuadPart * 1000000000.0);
+  return (int64_t)wasmoon_windows_monotonic_ns();
 #else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -1188,11 +1184,11 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_gettime_monotonic(void) {
 MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_gettime_realtime(void) {
 #ifdef _WIN32
   FILETIME ft;
-  GetSystemTimeAsFileTime(&ft);
+  GetSystemTimePreciseAsFileTime(&ft);
   // Convert to nanoseconds since Unix epoch
   uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
   t -= 116444736000000000ULL; // Windows epoch to Unix epoch
-  return t * 100;  // 100ns units to ns
+  return (int64_t)(t * 100ULL);  // 100ns units to ns
 #else
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
@@ -1206,7 +1202,8 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_getres_monotonic(void) {
   if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
     return -1;
   }
-  return (int64_t)(1000000000LL / freq.QuadPart);
+  int64_t res = (int64_t)(1000000000LL / freq.QuadPart);
+  return res > 0 ? res : 1;
 #else
   struct timespec ts;
   if (clock_getres(CLOCK_MONOTONIC, &ts) != 0) {
@@ -1218,8 +1215,8 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_getres_monotonic(void) {
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_clock_getres_realtime(void) {
 #ifdef _WIN32
-  // Windows wall clock resolution is not exposed directly. Use 1ms as fallback.
-  return 1000000;
+  // GetSystemTimePreciseAsFileTime reports QPC-backed FILETIME in 100 ns units.
+  return 100;
 #else
   struct timespec ts;
   if (clock_getres(CLOCK_REALTIME, &ts) != 0) {
