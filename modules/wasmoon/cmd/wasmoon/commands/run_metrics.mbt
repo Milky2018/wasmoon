@@ -28,7 +28,7 @@ fn record_run_phase(metrics : RunMetrics?, name : String) -> Unit {
 }
 
 ///|
-fn finish_run_metrics(metrics : RunMetrics?) -> Unit {
+async fn finish_run_metrics(metrics : RunMetrics?) -> Unit noraise {
   if metrics is Some(m) {
     record_run_phase(metrics, "finish_or_early_return")
     let report : Json = {
@@ -36,9 +36,19 @@ fn finish_run_metrics(metrics : RunMetrics?) -> Unit {
       "command_us": Json(m.last_us),
       "phases_us": Json(m.phases),
     }
-    @fs.write_string_to_file(m.path, report.stringify()) catch {
-      IOError(message) =>
-        @logger.warn("Failed to write run metrics: \{message}")
+    @fs.write_text(m.path, report.stringify()) catch {
+      message => @logger.warn("Failed to write run metrics: \{message}")
     }
+  }
+}
+
+///|
+async fn write_compile_metrics(report : String) -> Unit noraise {
+  let path = @env.get_env_var("WASMOON_PERF_METRICS_FILE").unwrap_or(
+    "wasmoon-perf-metrics.json",
+  )
+  @fs.write_text(path, report) catch {
+    err =>
+      @logger.warn("Failed to write perf metrics report to '\{path}': \{err}")
   }
 }

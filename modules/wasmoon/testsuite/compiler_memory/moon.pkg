@@ -3,7 +3,7 @@ import {
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/perf",
   "moonbitlang/core/env",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
 }
 
 pkgtype(kind: "executable")

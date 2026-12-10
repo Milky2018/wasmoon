@@ -25,7 +25,7 @@ import {
   "Milky2018/wasmoon/wit_binding",
   "moonbitlang/core/async",
   "moonbitlang/core/env",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async/fs",
 } for "test"
 
 supported_targets = "+native"

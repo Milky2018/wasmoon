@@ -21,8 +21,8 @@ This API is intended for deterministic progress UI and better operator visibilit
 ## Caching a validated binary
 
 An embedder can reuse compiled code across processes with the same trusted
-cache directory. Pass the returned artifact to the current instance's import
-binding step.
+cache directory. Call `load_or_compile` from an async function, then bind the
+returned artifact to the current instance’s imports.
 
 ```mbt
 let input = @commands.ValidatedJITInput::parse(bytes)

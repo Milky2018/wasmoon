@@ -1,5 +1,5 @@
 ///|
-fn cmd_wasm2wat(file : String, output_opt : String?) -> Unit {
+async fn cmd_wasm2wat(file : String, output_opt : String?) -> Unit {
   let content = read_file(file)
 
   // Parse WASM binary

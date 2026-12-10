@@ -730,13 +730,13 @@ impl Show for ScriptSubjectError with fn output(self, logger) {
 }
 
 ///|
-fn JsonCommand::read_subject(
+async fn JsonCommand::read_subject(
   cmd : JsonCommand,
 ) -> @component_types.Component raise ScriptSubjectError {
   let bytes = match (cmd.path, cmd.wat, cmd.binary, cmd.quote) {
     (Some(path), None, None, None) =>
-      @fs.read_file_to_bytes(path) catch {
-        IOError(e) => raise BadCommand(e)
+      @fs.read_binary(path) catch {
+        e => raise BadCommand(e.to_string())
       }
     (None, None, Some(data), None) =>
       @base64.decode(data) catch {
@@ -888,7 +888,7 @@ fn make_instance(
 }
 
 ///|
-fn run_component_script_impl(
+async fn run_component_script_impl(
   path : String,
   error_format : ComponentTestOutputFormat,
   print_output~ : Bool,
@@ -896,8 +896,8 @@ fn run_component_script_impl(
   formbt~ : Bool,
   component_implements~ : Bool,
 ) -> Int32 {
-  let contents = @fs.read_file_to_string(path) catch {
-    IOError(e) => {
+  let contents = @utf8.decode_lossy(@fs.read_binary(path)) catch {
+    e => {
       if print_output {
         if error_format is Json {
           println(
@@ -905,7 +905,7 @@ fn run_component_script_impl(
               false,
               Some(CompTestScriptError),
               "load-script",
-              e,
+              e.to_string(),
               None,
             ),
           )
@@ -1328,7 +1328,7 @@ fn run_component_script_impl(
 }
 
 ///|
-pub fn run_component_script(
+pub async fn run_component_script(
   path : String,
   error_format : ComponentTestOutputFormat,
   use_jit~ : Bool = true,
@@ -1346,7 +1346,7 @@ pub fn run_component_script(
 }
 
 ///|
-pub fn run_component_script_cli(
+pub async fn run_component_script_cli(
   path : String,
   error_format : ComponentTestOutputFormat,
   use_jit~ : Bool = true,

@@ -19,7 +19,10 @@ pub async fn serve_http(
       pair
     })
     let component = load_http_service(file)
-    let layers = middleware.map(path => load_http_service(path))
+    let layers = []
+    for path in middleware {
+      layers.push(load_http_service(path))
+    }
     let prepared_code = if use_jit {
       Some(
         @component_native.prepare_native_component_code(
@@ -96,10 +99,10 @@ pub async fn serve_http(
 }
 
 ///|
-fn load_http_service(
+async fn load_http_service(
   path : String,
-) -> @component_model.ValidatedComponent raise {
-  let parsed = @component_types.parse_component(@fs.read_file_to_bytes(path))
+) -> @component_model.ValidatedComponent {
+  let parsed = @component_types.parse_component(@fs.read_binary(path))
   let validated = @component_model.validate_component_for_instantiation(parsed)
   if !parsed.exports.any(export_ => {
       (
@@ -130,7 +133,7 @@ pub async fn run_http_component_command(
   component_implements~ : Bool,
 ) -> Int32 {
   try {
-    let parsed = @component_types.parse_component(@fs.read_file_to_bytes(file))
+    let parsed = @component_types.parse_component(@fs.read_binary(file))
     let validated = @component_model.validate_component_for_instantiation_with_config(
       parsed,
       ComponentValidationConfig(wit_names, component_implements~),

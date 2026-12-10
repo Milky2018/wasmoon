@@ -18,7 +18,7 @@ Wasmoon now exposes a structured trap report for JIT execution:
 - Resolved wasm location: `wasm_func_idx`, `wasm_func_name`, `wasm_offset`
 - Caller chain: `wasm_frames : Array[WasmTrapFrame]`
 - Optional host frame bucket: `host_frames` (reserved for future expansion)
-- `dump_path` records the file written to the current directory when dump-on-trap succeeds.
+- With debug data enabled, `dump` carries the suggested filename and captured contents. The CLI writes this file on `--dump-on-trap` and reports its path. Embedders can write the contents from their own I/O context.
 
 `WasmTrapFrame` includes:
 - `pc`

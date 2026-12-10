@@ -153,7 +153,7 @@ fn emit_compile_progress(
 /// Run a WASM module
 /// If invoke is specified, call that function with args
 /// Otherwise, run the start function or _start export
-pub fn run_wasm(
+pub async fn run_wasm(
   wasm_path : String,
   invoke : String?,
   func_args : Array[String],
@@ -171,7 +171,7 @@ pub fn run_wasm(
   formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
-  defer finish_run_metrics(run_metrics)
+  defer @async.protect_from_cancel(() => finish_run_metrics(run_metrics))
   if debug {
     @logger.enable_debug()
   }
@@ -361,7 +361,12 @@ pub fn run_wasm(
               fn(_error) { false },
               formbt~,
             ) {
-            Ok(context) => preload_contexts.push(context)
+            Ok(context) => {
+              preload_contexts.push(context)
+              if @perf.enabled() {
+                write_compile_metrics(@perf.export_json())
+              }
+            }
             Err(message) => {
               @logger.error("Compiling preload module '\{name}': \{message}")
               return 1
@@ -796,43 +801,30 @@ fn digest_hex(bytes : Bytes) -> String {
 }
 
 ///|
-fn ensure_run_jit_cache_dir(location : RunJitCacheLocation) -> Bool {
-  match location.parent {
-    Some(parent) if !@fs.path_exists(parent) =>
-      @fs.create_dir(parent) catch {
-        _ => return false
-      }
-    Some(parent) =>
-      if !(@fs.is_dir(parent) catch { _ => false }) {
-        return false
-      }
-    None => ()
-  }
-  if @fs.path_exists(location.directory) {
-    @fs.is_dir(location.directory) catch {
-      _ => false
+async fn ensure_run_jit_cache_dir(
+  location : RunJitCacheLocation,
+) -> Bool noraise {
+  if location.parent is Some(parent) {
+    @fs.mkdir(parent, allow_existing=true) catch {
+      _ => return false
     }
-  } else {
-    @fs.create_dir(location.directory) catch {
-      _ => return @fs.is_dir(location.directory) catch { _ => false }
-    }
-    true
   }
+  @fs.mkdir(location.directory, allow_existing=true) catch {
+    _ => return false
+  }
+  true
 }
 
 ///|
-fn load_run_jit_cache(
+async fn load_run_jit_cache(
   cache_file : String,
   compatibility : @wasmoon_jit.ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
-) -> @wasmoon_jit.LoadedArtifact? {
-  if !@fs.path_exists(cache_file) {
-    return None
-  }
-  let bytes = @fs.read_file_to_bytes(cache_file) catch { _ => return None }
+) -> @wasmoon_jit.LoadedArtifact? noraise {
+  let bytes = @fs.read_binary(cache_file) catch { _ => return None }
   let loaded = @wasmoon_jit.load_artifact(bytes, compatibility, limits~) catch {
     _ => {
-      @fs.remove_file(cache_file) catch {
+      @fs.remove(cache_file) catch {
         _ => ()
       }
       return None
@@ -842,45 +834,42 @@ fn load_run_jit_cache(
 }
 
 ///|
-fn save_run_jit_cache(
+async fn save_run_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
-) -> Result[Unit, String] {
+) -> Result[Unit, String] noraise {
   let bytes = @artifact.encode(artifact) catch {
     err => return Err("\{Repr(err)}")
   }
   // Publish a complete artifact in one rename so another process can read it
   // while this process is compiling or writing the same key.
-  let path = @path.Path(cache_file)
-  let directory = path.dirname().to_string()
-  guard @wasi.native_open(directory, [ReadOnly, Directory], 0) is Some(fd) else {
-    return Err("could not open cache directory")
-  }
-  defer @wasi.native_close(fd) |> ignore
   guard @env.rand(16) is Some(nonce) else {
     return Err("could not generate temporary cache filename")
   }
-  let temp_name = ".wasmoon-\{digest_hex(nonce)}.tmp"
-  let temp_path = "\{directory}/\{temp_name}"
+  let directory = @path.Path(cache_file).dirname()
+  let temp_path = "\{directory}/.wasmoon-\{digest_hex(nonce)}.tmp"
   let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
     err => return Err(err.to_string())
   }
-  defer (@fs.remove_file(temp_path) catch { _ => () })
+  defer (@fs.remove(temp_path) catch { _ => () })
   {
     defer file.close()
     file.write(bytes) catch {
-      err => return Err(err.to_string())
+      err => return Err((err : Error).to_string())
     }
   }
-  guard @wasi.native_renameat(fd, temp_name, fd, path.basename().to_owned()) else {
-    return Err("could not publish cache entry")
+  @fs.rename(temp_path, cache_file, replace=true) catch {
+    err => return Err(err.to_string())
   }
   Ok(())
 }
 
 ///|
 // Opt-in evidence for benchmarks, independent of cache filesystem changes.
-fn report_run_jit_cache(fresh : Bool, write_succeeded : Bool?) -> Unit {
+async fn report_run_jit_cache(
+  fresh : Bool,
+  write_succeeded : Bool?,
+) -> Unit noraise {
   guard @env.get_env_var("WASMOON_JIT_CACHE_REPORT") is Some(path) else {
     return
   }
@@ -893,9 +882,8 @@ fn report_run_jit_cache(fresh : Bool, write_succeeded : Bool?) -> Unit {
       None => null
     },
   }
-  @fs.write_string_to_file(path, report.stringify()) catch {
-    IOError(message) =>
-      @logger.warn("Failed to write JIT cache report: \{message}")
+  @fs.write_text(path, report.stringify()) catch {
+    message => @logger.warn("Failed to write JIT cache report: \{message}")
   }
 }
 
@@ -925,7 +913,7 @@ fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
 
 ///|
 /// Run a function using JIT compilation
-fn run_with_jit(
+async fn run_with_jit(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
@@ -1015,6 +1003,9 @@ fn run_with_jit(
         }
       }
       record_run_phase(run_metrics, "compile")
+      if @perf.enabled() {
+        write_compile_metrics(@perf.export_json())
+      }
       let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
         err => {
           @logger.error("Fresh JIT artifact failed validation: \{Repr(err)}")
@@ -1216,6 +1207,16 @@ fn run_with_jit(
             }
             JITTrap(_, msg) => {
               jm.teardown_gc()
+              let msg = if jm.get_last_trap_report() is Some(report) &&
+                report.dump is Some(dump) {
+                try @fs.write_text(dump.filename, dump.contents) catch {
+                  _ => msg
+                } noraise {
+                  _ => "\{msg} (dump=\{dump.filename})"
+                }
+              } else {
+                msg
+              }
               // Sync globals back to interpreter store even on trap.
 
               // Capture and display backtrace if DWARF is enabled
@@ -1877,17 +1878,6 @@ fn compile_validated_module_to_jit(
   }
   if module_tick is Some(tick) {
     @perf.set_module_compile_us(@perf.elapsed_us(tick))
-    let report = @perf.export_json()
-    let output_path = match @env.get_env_var("WASMOON_PERF_METRICS_FILE") {
-      Some(path) => path
-      None => "wasmoon-perf-metrics.json"
-    }
-    @fs.write_string_to_file(output_path, report) catch {
-      IOError(message) =>
-        @logger.warn(
-          "Failed to write perf metrics report to '\{output_path}': \{message}",
-        )
-    }
   }
   emit_compile_progress(
     on_progress,

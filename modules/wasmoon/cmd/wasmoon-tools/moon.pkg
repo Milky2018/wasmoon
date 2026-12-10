@@ -10,7 +10,8 @@ import {
   "Milky2018/wasmoon/wasi",
   "moonbitlang/core/env",
   "moonbitlang/core/argparse",
-  "moonbitlang/x/fs",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/async/fs",
 }
 
 pkgtype(kind: "executable")

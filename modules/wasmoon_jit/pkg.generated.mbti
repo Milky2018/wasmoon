@@ -613,6 +613,11 @@ pub struct TrapDetails {
 }
 pub fn TrapDetails::TrapDetails() -> Self
 
+pub(all) struct TrapDump {
+  filename : String
+  contents : String
+}
+
 pub(all) struct TrapReport {
   trap_kind : JITTrapKind
   message : String
@@ -630,7 +635,7 @@ pub(all) struct TrapReport {
   native_offset : Int64?
   wasm_frames : Array[WasmTrapFrame]
   host_frames : Array[String]
-  dump_path : String?
+  dump : TrapDump?
 }
 
 pub(all) struct VMContextLayout {
