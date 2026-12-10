@@ -185,3 +185,50 @@ test "loop predication resolves guarded compatibility joins before signed bounds
     }
   }
 }
+
+///|
+test "a side exit can reach the original bare return with a live accumulator" {
+  let b = @milkir.FunctionBuilder("scan")
+  let base = b.add_param(I64)
+  let limit = b.add_param(I32)
+  let stop = b.add_param(I32)
+  b.add_result(I32)
+  let header = b.create_block()
+  let index = b.add_block_param(header, I32)
+  let sum = b.add_block_param(header, I32)
+  let first = b.create_block()
+  let second = b.create_block()
+  let check_stop = b.create_block()
+  let latch = b.create_block()
+  let early = b.create_block()
+  let exit = b.create_block()
+  let trap = b.create_block()
+  let first_length = b.load_ptr_at(I32, base, 0L)
+  let second_length = b.load_ptr_at(I32, base, 4L)
+  let zero = b.iconst_i32(0)
+  b.jump(header, [zero, zero])
+  b.switch_to_block(header)
+  b.brnz(b.icmp_slt(index, limit), first, exit)
+  b.switch_to_block(first)
+  b.brnz(b.icmp_sle(index, b.isub(first_length, b.iconst_i32(1))), second, trap)
+  b.switch_to_block(second)
+  b.brnz(
+    b.icmp_sle(index, b.isub(second_length, b.iconst_i32(1))),
+    check_stop,
+    trap,
+  )
+  b.switch_to_block(check_stop)
+  b.brnz(b.icmp_eq(index, stop), early, latch)
+  b.switch_to_block(latch)
+  b.jump(header, [b.iadd(index, b.iconst_i32(1)), b.iadd(sum, index)])
+  b.switch_to_block(early)
+  b.store_ptr_at(I32, base, zero, 8L)
+  b.jump(exit, [])
+  b.switch_to_block(exit)
+  b.return_([sum])
+  b.switch_to_block(trap)
+  b.trap(Unreachable)
+  let f = b.finalize()
+  predicate_counted_loop_bounds(f, readonly_lengths=true) |> ignore
+  f.verify()
+}

@@ -300,6 +300,8 @@ pub fn predicate_counted_loop_bounds(
     // Larger constants may have been sunk into the header; rematerialize
     // those at dispatch only after all the versioning checks succeed.
     let sunk_limit : Int64? = match function.defining_inst(limit) {
+      Some({ opcode: Scalar(IntCompare(_) | FloatCompare(_)), .. }) if readonly_lengths =>
+        continue
       Some({ opcode: Scalar(IntConst(bits)), .. }) if readonly_lengths => {
         if bits.to_int() <= 1 {
           continue
@@ -469,7 +471,10 @@ pub fn predicate_counted_loop_bounds(
     let return_exit = if readonly_lengths &&
       find_unroll_block(function, loop_exit) is Some(exit_block) &&
       exit_block.instruction_count() == 0 &&
-      exit_block.terminator is Some(Return(_)) {
+      exit_block.terminator is Some(Return(_)) &&
+      // A side exit through an external predecessor still targets the original
+      // return and therefore needs the normal live-out dominance check.
+      cfg.get_predecessors(loop_exit).all(id => loop_.contains(id)) {
       Some(exit_block)
     } else {
       None
