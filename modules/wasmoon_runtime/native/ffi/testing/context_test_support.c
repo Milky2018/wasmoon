@@ -55,13 +55,12 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_test_safepoint_ownership(void) {
 MOONBIT_FFI_EXPORT int32_t wasmoon_test_context_storage_bytes(void *context) {
     jit_context_t *ctx = (jit_context_t *)(uintptr_t)wasmoon_jit_context_ptr(context);
     const uint8_t *layout = ctx_runtime(ctx)->layout;
-    int32_t prefix = linked_runtime(ctx_runtime(ctx)) ? (int32_t)offsetof(jit_linked_runtime_t, runtime) : 0;
-    if (!layout) return prefix + (int32_t)sizeof(jit_context_owner_t);
+    if (!layout) return (int32_t)sizeof(jit_context_owner_t);
     if (ctx_memories(ctx)) assert((char *)ctx_memories(ctx) == (char *)ctx + context_layout_field(layout, 24));
     if (ctx_tables(ctx)) assert((char *)ctx_tables(ctx) == (char *)ctx + context_layout_field(layout, 25));
     if (ctx_table_sizes(ctx)) assert((char *)ctx_table_sizes(ctx) == (char *)ctx + context_layout_field(layout, 26));
     if (ctx_table_max_sizes(ctx)) assert((char *)ctx_table_max_sizes(ctx) == (char *)ctx + context_layout_field(layout, 27));
-    return prefix + (int32_t)sizeof(jit_runtime_state_t) + context_layout_field(layout, 23);
+    return (int32_t)sizeof(jit_runtime_state_t) + context_layout_field(layout, 23);
 }
 
 MOONBIT_FFI_EXPORT int32_t wasmoon_test_context_layout_shared(void *first, void *second) {

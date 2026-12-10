@@ -3,6 +3,7 @@
 // Implements memory.grow, memory.fill, memory.copy, table.grow
 
 #include "../control/trap.h"
+#include "../code/trap_code.h"
 #include "atomic_wait.h"
 #include "memory_ops.h"
 #include "table.h"
@@ -141,18 +142,8 @@ int is_memory_guard_page_access(jit_context_t *ctx, uintptr_t pc, void *addr) {
     if (!ctx) return 0;
     uintptr_t fault = (uintptr_t)addr;
     if (in_memory_guard(ctx_memory0(ctx), fault)) return 1;
-    const jit_linked_runtime_t *linked = linked_runtime(ctx_runtime(ctx));
-    if (!linked) return 0;
-    int32_t count = Moonbit_array_length(linked->owners);
-    for (int32_t i = 0; i < count; ++i) {
-        const int64_t *range = linked->code_ranges + 2 * i;
-        if (pc >= (uintptr_t)range[0] && pc < (uintptr_t)range[1]) {
-            jit_context_t *owner = (jit_context_t *)(uintptr_t)
-                wasmoon_jit_context_ptr(linked->owners[i]);
-            return in_memory_guard(ctx_memory0(owner), fault);
-        }
-    }
-    return 0;
+    jit_context_t *owner = trap_context_for_pc(ctx_runtime(ctx)->callable_registry, pc);
+    return owner && in_memory_guard(ctx_memory0(owner), fault);
 }
 
 // ============ Descriptor-Only Operations (no ctx) ============

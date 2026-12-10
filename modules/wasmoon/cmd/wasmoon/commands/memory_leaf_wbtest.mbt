@@ -2,13 +2,13 @@
 test "formbt inlines header writes and getters with precise memory trap frames" {
   let wat =
     #|(module (memory 1)
-    #| (func $write (param i32 i32 i32)
+    #| (func $write (param i32 i32 i32 i32)
     #|   local.get 0 local.get 2 i32.store
-    #|   local.get 1 local.get 2 i32.store8)
+    #|   local.get 1 local.get 3 i32.store8)
     #| (func $read (param i32 i32 i32) (result i32)
     #|   local.get 0 i32.load local.get 1 i32.load8_u i32.add local.get 2 i32.add)
-    #| (func (export "write") (param i32 i32 i32)
-    #|   local.get 0 local.get 1 local.get 2 call $write)
+    #| (func (export "write") (param i32 i32 i32 i32)
+    #|   local.get 0 local.get 1 local.get 2 local.get 3 call $write)
     #| (func (export "read") (param i32 i32 i32) (result i32)
     #|   local.get 0 local.get 1 local.get 2 call $read))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
@@ -30,9 +30,9 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     }
     let args : Array[@types.ValueType] = [I32, I32, I32]
     let m = @jit.JITModule::load_artifact(verify_compiled_jit_artifact(a), [
-      (args, []),
+      ([..args, I32], []),
       (args, [I32]),
-      (args, []),
+      ([..args, I32], []),
       (args, [I32]),
     ])
     defer m.close()
@@ -40,7 +40,7 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     let write = m.get_func(2).unwrap()
     let read = m.get_func(3).unwrap()
     assert_true(m.set_cooperative_scheduling(true, quantum=1))
-    let mut outcome = m.start_continuation_call(write, [8L, 16L, 258L])
+    let mut outcome = m.start_continuation_call(write, [8L, 16L, 258L, 2L])
     let mut yields = 0
     while outcome is JITSuspended(CooperativeYield, continuation) {
       errdefer continuation.cancel()
@@ -55,6 +55,9 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     for (caller, callee) in [(2, 0), (3, 1)] {
       for first in [true, false] {
         let inputs = if first { [65536L, 16L, 7L] } else { [8L, 65536L, 7L] }
+        if caller == 2 {
+          inputs.push(7L)
+        }
         try m.call_with_context(m.get_func(caller).unwrap(), inputs) catch {
           JITTrap(_, _) => ()
           err => raise err

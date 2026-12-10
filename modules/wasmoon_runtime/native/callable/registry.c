@@ -1,5 +1,6 @@
 #include "registry.h"
 #include "moonbit.h"
+#include <assert.h>
 
 // The existing dense executable index owns these slots. Small maps leave
 // enough bits above the original ordinal for an exact type or a miss marker.
@@ -32,6 +33,8 @@ static void refresh_direct_slots(jit_callable_registry_t *view) {
 
 static void release_callable_view(void *object) {
     jit_callable_registry_t *view = object;
+    // Live trap registrations retain the view and unlink before releasing it.
+    assert(view->trap_code == NULL);
     if (view->parents) moonbit_decref(view->parents);
     if (view->addresses) moonbit_decref(view->addresses);
     if (view->identities) moonbit_decref(view->identities);

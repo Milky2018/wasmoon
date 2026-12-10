@@ -23,11 +23,14 @@ fn classify_leaf(
   let returns_void = results.is_empty()
   let mut accessor = expand_accessors &&
     env.ty == I64 &&
-    args.length() <= 3 &&
     args.all(p => p.1 is (I32 | I64 | F32 | F64)) &&
     (
       returns_void ||
-      (!args.is_empty() && results[0].ty is (I32 | I64 | F32 | F64))
+      (
+        !args.is_empty() &&
+        args.length() <= 3 &&
+        results[0].ty is (I32 | I64 | F32 | F64)
+      )
     )
   if returns_void && !accessor {
     return None

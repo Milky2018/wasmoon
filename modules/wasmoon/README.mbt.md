@@ -149,8 +149,8 @@ Any remaining budget can cover range checks in nine- or ten-block loops,
 and at O2 and O3 the same priority applies to single-load accessors. The
 remaining scalar inlining budget can cover straight-line header writers and
 numeric getters outside loops or in loops of up to ten blocks. These leaves
-take up to three arguments and perform at most two ordinary loads or stores
-in total. Getters only read memory. Each inlined access retains its Wasm trap
+perform at most two ordinary loads or stores in total. Getters take one to
+three arguments and only read memory. Each inlined access retains its Wasm trap
 frame, and entry cancellation polls are preserved. At lower optimization
 levels the profile enables only range-check inlining. The default and tuned
 modes use separate JIT cache entries.

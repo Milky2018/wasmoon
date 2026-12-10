@@ -11,14 +11,9 @@ struct NativeJITContext {
 pub fn NativeJITContext::try_alloc(
   total_funcs : Int32,
   layout~ : @jit_ffi.ContextLayout? = None,
-  linked_ranges~ : Array[(Int64, Int64, NativeJITContext)] = [],
 ) -> NativeJITContext? {
   let context : NativeJITContext = {
-    handle: @jit_ffi.JITContext::new_shaped(
-      total_funcs,
-      layout,
-      linked_ranges=linked_ranges.map(r => (r.0, r.1, r.2.handle)),
-    ),
+    handle: @jit_ffi.JITContext::new_shaped(total_funcs, layout),
     jit_tables: [],
     configured_native_fiber_stack_size: 0L,
   }

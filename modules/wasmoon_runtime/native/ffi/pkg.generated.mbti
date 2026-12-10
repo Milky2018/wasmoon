@@ -81,7 +81,7 @@ pub fn JITContext::bind_prepared_safepoints(Self, PreparedSafepoints) -> Bool
 pub fn JITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn JITContext::define_continuation_type(Self, Int32, Int64, Int32, Int32, FixedArray[Int32]) -> Bool
 pub fn JITContext::new(Int32) -> Self
-pub fn JITContext::new_shaped(Int32, @layout.ContextLayout?, linked_ranges? : ArrayView[(Int64, Int64, Self)]) -> Self
+pub fn JITContext::new_shaped(Int32, @layout.ContextLayout?) -> Self
 pub fn JITContext::set_segments(Self, Array[Bytes], Array[Array[Int64]]) -> Bool
 pub fn JITContext::snapshot_gc_function_addresses(Self, Int64, Int32) -> Unit
 

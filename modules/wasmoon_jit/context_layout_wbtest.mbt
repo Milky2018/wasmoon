@@ -16,13 +16,6 @@ test "native storage uses the shared module descriptor and inline arrays" {
   ])
   a.set_table_pointers([Some(table.table()), Some(table.table())])
   inspect(@native_test_support.context_storage_bytes(a.handle), content="440")
-  let linked = NativeJITContext::try_alloc(1, layout=Some(layout), linked_ranges=[
-    (0L, 1L, b),
-  ]).unwrap()
-  inspect(
-    @native_test_support.context_storage_bytes(linked.handle),
-    content="456",
-  )
   a.set_memory_pointers([])
   a.set_table_pointers([])
   let cases : Array[(ContextShape, Int32)] = [

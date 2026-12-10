@@ -2,6 +2,28 @@
 pub using @callable {type NativeCallableRegistry}
 
 ///|
+/// Membership of an installed module in its Store's native trap lookup.
+pub type NativeTrapCode
+
+///|
+#borrow(context, view)
+#owned(ranges)
+extern "c" fn register_code_ranges(
+  context : JITContext,
+  view : @callable.NativeCallableView,
+  ranges : FixedArray[Int64],
+) -> NativeTrapCode = "wasmoon_register_trap_code"
+
+///|
+pub fn NativeJITContext::register_trap_code(
+  self : NativeJITContext,
+  registry : NativeCallableRegistry,
+  ranges : FixedArray[Int64],
+) -> NativeTrapCode {
+  register_code_ranges(self.handle, registry.native_view(), ranges)
+}
+
+///|
 #borrow(context, output)
 extern "c" fn write_bound_entry_code(
   context : JITContext,

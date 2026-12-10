@@ -65,12 +65,12 @@ MOONBIT_FFI_EXPORT void *wasmoon_jit_null_function_address(void) {
     return NULL;
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_context_with_functions_managed(void **functions, int64_t *ranges, void **owners) {
-    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, NULL, ranges, owners));
+MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_context_with_functions_managed(void **functions) {
+    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_functions(functions));
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_shaped_context(void **functions, uint8_t *layout, int64_t *ranges, void **owners) {
-    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, layout, ranges, owners));
+MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_shaped_context(void **functions, uint8_t *layout) {
+    return wrap_jit_context((int64_t)(uintptr_t)alloc_context_with_layout(functions, layout));
 }
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_context_ptr(void *jit_context) {

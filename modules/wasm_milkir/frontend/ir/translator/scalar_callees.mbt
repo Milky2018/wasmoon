@@ -52,11 +52,7 @@ pub fn TranslationContext::scalar_callees(
     let ty = module_.validated_func_type_at(module_.funcs[index])
     let straight_line = (
         ty.results.length() == 1 ||
-        (
-          include_void_leaves &&
-          ty.results.is_empty() &&
-          ty.params.length() <= 3
-        )
+        (include_void_leaves && ty.results.is_empty())
       ) &&
       !code.body.any(instruction => {
         instruction

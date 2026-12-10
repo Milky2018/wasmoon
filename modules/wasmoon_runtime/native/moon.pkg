@@ -10,6 +10,7 @@ options(
     "ffi/abi/trampoline_call_x86_64.S",
     "ffi/abi/windows_context_x86_64.S",
     "ffi/code/trampoline.c",
+    "ffi/code/trap_code.c",
     "ffi/context/host_exit.c",
     "ffi/context/jit_context.c",
     "ffi/context/managed_context.c",

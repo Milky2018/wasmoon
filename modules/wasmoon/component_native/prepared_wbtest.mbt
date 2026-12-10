@@ -273,7 +273,6 @@ test "component compilation reentry cannot replace the owned core module" {
     HostModule(module_),
     instance,
     store,
-    Map([]),
     @wasmoon_jit.host_native_target(),
     2,
     fn(_) { false },

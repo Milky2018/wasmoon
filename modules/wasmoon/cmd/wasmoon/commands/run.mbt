@@ -463,7 +463,6 @@ pub fn run_wasm(
         enable_dwarf,
         run_metrics,
         instruction_sources,
-        preloads=preload_contexts,
         formbt~,
       ) catch {
         CommandFailure(status) => return status
@@ -920,7 +919,6 @@ fn run_with_jit(
   store : @runtime.Store,
   func_idx : Int32,
   args : Array[@types.Value],
-  preloads~ : ArrayView[@core_jit.JITModuleContext] = [],
   debug~ : Bool,
   dump_on_trap~ : Bool,
   wasm_binary : Bytes?,
@@ -1043,7 +1041,6 @@ fn run_with_jit(
       loaded,
       func_signatures,
       external_imports,
-      linked_modules=preloads.map(context => context.jit_module),
       function_names=build_jit_function_names(mod_),
       debug_db~,
       resource_budget=store.resource_budget,

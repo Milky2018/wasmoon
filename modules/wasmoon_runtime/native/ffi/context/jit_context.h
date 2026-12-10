@@ -109,8 +109,7 @@ typedef struct jit_runtime_state {
     int gc_num_canonical;
     int gc_num_funcs;
     int gc_func_table_size;
-    uint8_t owns_memory0;     // Whether this context owns memory0 (should free it)
-    uint8_t has_linked_guards;
+    int owns_memory0;         // Whether this context owns memory0 (should free it)
     int wasi_exited;          // WASI: proc_exit called
     int wasi_exit_code;       // WASI: exit code
     int32_t gc_func_safepoint_table_count;
@@ -120,20 +119,6 @@ typedef struct jit_runtime_state {
     // Use the tail padding so generated offsets and the context stay compact.
     int gc_offset_struct_bindings_enabled;
 } jit_runtime_state_t;
-
-// Only linked contexts allocate this prefix. The ABI-relative offsets of the
-// runtime fields and the size of standalone contexts stay fixed.
-typedef struct {
-    int64_t *code_ranges;
-    void **owners;
-    jit_runtime_state_t runtime;
-} jit_linked_runtime_t;
-
-static inline jit_linked_runtime_t *linked_runtime(jit_runtime_state_t *runtime) {
-    return runtime->has_linked_guards
-        ? (jit_linked_runtime_t *)((char *)runtime - offsetof(jit_linked_runtime_t, runtime))
-        : NULL;
-}
 
 // Private state precedes the address passed to generated code. Its size is
 // independent of the module; the trailing ABI storage follows the layout.
@@ -240,7 +225,7 @@ void ctx_clear_segments_internal(jit_context_t *ctx);
 jit_context_t *alloc_context_internal(int func_count);
 // Consumes the supplied MoonBit external-pointer array, including on failure.
 jit_context_t *alloc_context_with_functions(void **functions);
-jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout, int64_t *ranges, void **owners);
+jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout);
 void free_context_internal(jit_context_t *ctx);
 void ctx_refresh_memory0_fast_fields(jit_context_t *ctx);
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_context_ptr(void *context);
