@@ -288,13 +288,30 @@ pub fn predicate_counted_loop_bounds(
       comparison.opcode is Scalar(IntCompare(predicate)) &&
       comparison.args is [primary, limit] &&
       primary.ty == I32 &&
-      limit.ty == I32 &&
-      !loop_.contains(definitions[limit.id]) &&
+      limit.ty == I32 else {
+      continue
+    }
+    let limit_dominates = !loop_.contains(definitions[limit.id]) &&
       (
         definitions[limit.id] < 0 ||
         dominance.dominates(definitions[limit.id], preheader.id)
-      ) else {
-      continue
+      )
+    // A zero-based loop with at most one iteration cannot amortize the guard.
+    // Larger constants may have been sunk into the header; rematerialize
+    // those at dispatch only after all the versioning checks succeed.
+    let sunk_limit : Int64? = match function.defining_inst(limit) {
+      Some({ opcode: Scalar(IntConst(bits)), .. }) if readonly_lengths => {
+        if bits.to_int() <= 1 {
+          continue
+        }
+        if limit_dominates {
+          None
+        } else {
+          Some(bits)
+        }
+      }
+      _ if limit_dominates => None
+      _ => continue
     }
     let increasing = match predicate {
       Slt => true
@@ -541,10 +558,14 @@ pub fn predicate_counted_loop_bounds(
     if readonly_lengths {
       // On entry to any iteration 0 <= i < limit, so length >= limit
       // implies length - 1 cannot wrap. A negative limit runs zero iterations.
+      let entry_limit = match sunk_limit {
+        Some(bits) => predication_value(function, preheader, IntConst(bits), [])
+        None => limit
+      }
       for _, length in lengths {
         checks.push(
           predication_value(function, preheader, IntCompare(Sle), [
-            limit, length,
+            entry_limit, length,
           ]),
         )
       }

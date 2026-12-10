@@ -30,13 +30,11 @@ pub fn optimize_with_level(
     specialize_constant_table_calls(
       function, context, immutable_table_zero_targets, scalar_callees, scalar_budget,
     )
-  let bounds_changed = expand_checked_leaves &&
-    optimize_calls &&
-    context.has_single_unshared_memory() &&
+  let optimize_bounds = optimize_calls && context.has_single_unshared_memory()
+  let bounds_changed = optimize_bounds &&
+    expand_checked_leaves &&
     simplify_counted_bounds(function)
-  let versioned = expand_checked_leaves &&
-    optimize_calls &&
-    context.has_single_unshared_memory() &&
+  let versioned = optimize_bounds &&
     @generic.predicate_counted_loop_bounds(function, readonly_lengths=true).changed
   if bounds_changed || versioned {
     @generic.simplify_cfg(function) |> ignore
