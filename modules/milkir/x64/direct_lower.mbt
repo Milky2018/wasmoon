@@ -773,6 +773,11 @@ fn lower_direct_operation(
         Some(width) => Some(PopulationCount(width))
         None => None
       }
+    IntUnary(ReverseBytes) =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntUnary(width, Rev))
+        None => None
+      }
     IntBinary(binary) =>
       match (optional_gpr_width(result_types.get(0)), lower_binary(binary)) {
         (Some(width), Some(binary)) => Some(IntBinary(width, binary))
@@ -801,6 +806,11 @@ fn lower_direct_operation(
     IntHighMultiply(signedness) =>
       match optional_gpr_width(result_types.get(0)) {
         Some(width) => Some(IntHighMultiply(width, signedness))
+        None => None
+      }
+    IntWideMultiply(signedness) =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntWideMultiply(width, signedness))
         None => None
       }
     IntWithOverflow(operation) =>
@@ -895,10 +905,10 @@ fn lower_direct_operation(
   let high = @vcode.PhysicalReg(2, Int)
   let temp_reg = @vcode.PhysicalReg(11, Int)
   let inputs = match selected {
-    IntHighMultiply(_, _) =>
+    IntHighMultiply(_, _) | IntWideMultiply(_, _) =>
       [
         @vcode.Input::fixed(selected_operands[0], accumulator),
-        @vcode.Input::fixed(selected_operands[1], temp_reg),
+        @vcode.Input::any(selected_operands[1]),
       ]
     IntWithOverflow(_, Mul(_)) =>
       [
@@ -927,6 +937,11 @@ fn lower_direct_operation(
   }
   let outputs = match selected {
     IntHighMultiply(_, _) => [@vcode.Output::fixed(result_types[0], high)]
+    IntWideMultiply(_, _) =>
+      [
+        @vcode.Output::fixed(result_types[0], accumulator),
+        @vcode.Output::fixed(result_types[1], high),
+      ]
     IntWithOverflow(_, Mul(_)) =>
       [
         @vcode.Output::fixed(result_types[0], accumulator),
@@ -1105,8 +1120,10 @@ fn DirectLoweringSession::emit(
   let recorded = self.state.record_result_view(
     results, result_types, result_ids,
   )
-  if self.scratch.last_result_zero_extended && recorded.length() == 1 {
-    self.scratch.mark_zero_extended_id(recorded[0])
+  if self.scratch.last_result_zero_extended {
+    for id in recorded {
+      self.scratch.mark_zero_extended_id(id)
+    }
   }
   recorded
 }
@@ -1403,6 +1420,7 @@ pub fn DirectLoweringSession::sink(
     borrows_result_types=true,
     supports_shifted_add=true,
     supports_indexed_memory=true,
+    supports_wide_multiply=true,
     folds_unsigned_index_into_memory=false,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

@@ -363,6 +363,7 @@ pub fn FunctionBuilder::br_table(Self, Value, Array[Block], Block) -> Unit
 pub fn FunctionBuilder::branch(Self, Value, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn FunctionBuilder::brnz(Self, Value, Block, Block) -> Unit
 pub fn FunctionBuilder::brz(Self, Value, Block, Block) -> Unit
+pub fn FunctionBuilder::bswap(Self, Value) -> Value
 pub fn FunctionBuilder::bxor(Self, Value, Value) -> Value
 pub fn FunctionBuilder::call_pointer(Self, Value, Array[Value], Array[Type]) -> Array[Value]
 pub fn FunctionBuilder::call_symbol(Self, ExternalSymbol, Type?, Array[Value]) -> Value?
@@ -598,6 +599,7 @@ pub(all) enum IntUnaryOp {
   CountLeadingZeros
   CountTrailingZeros
   PopulationCount
+  ReverseBytes
 }
 pub fn IntUnaryOp::equal(Self, Self) -> Bool
 pub fn IntUnaryOp::hash(Self) -> Int32

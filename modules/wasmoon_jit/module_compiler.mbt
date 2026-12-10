@@ -835,6 +835,7 @@ fn compile_trusted_module_to_jit(
       scalar_callees~,
       immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
+      verify_ir=compiler_validation(),
     ) catch {
       err => {
         if perf_on {

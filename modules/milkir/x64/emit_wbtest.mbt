@@ -64,8 +64,7 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
-    content="49ba0000008000000080664d0f6ef249ba0000008000000080664d0f3a22f201" +
-      "440f28f866410fefce66450feffe66410f66cf",
+    content="41ba0000008066450f6ef266450f70f600440f28f866410fefce66450feffe66410f66cf",
   )
 }
 
@@ -124,8 +123,7 @@ test "x64 signed pairwise extension preserves a coalesced input" {
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
-    content="440f28f849ba0101010101010101664d0f6ef249ba0101010101010101664d0f" +
-      "3a22f201410f28c666410f3804c7",
+    content="440f28f841ba0101010166450f6ef266450f70f600410f28c666410f3804c7",
   )
 }
 

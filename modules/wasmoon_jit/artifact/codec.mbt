@@ -66,11 +66,17 @@ pub fn DecodeLimits::default() -> DecodeLimits {
 ///|
 priv struct ByteWriter {
   bytes : Array[Byte]
+  mut last_string : String?
+  mut last_encoded : Bytes
 }
 
 ///|
-fn ByteWriter::ByteWriter() -> ByteWriter {
-  { bytes: [], }
+fn ByteWriter::with_capacity(capacity : Int32) -> ByteWriter {
+  {
+    bytes: Array(capacity~),
+    last_string: None,
+    last_encoded: Bytes::make(0, b'\x00'),
+  }
 }
 
 ///|
@@ -97,6 +103,25 @@ fn ByteWriter::write_u32(
 }
 
 ///|
+fn ByteWriter::write_u32_suffix(
+  self : ByteWriter,
+  value : Int32,
+  prefix : String,
+  suffix : String,
+) -> Unit raise ArtifactEncodeError {
+  if value < 0 || value.to_int64() > 0xFFFF_FFFFL {
+    raise InvalidArtifactField(
+      field=prefix + suffix,
+      message="expected an unsigned 32-bit value",
+    )
+  }
+  self.write_u8(value)
+  self.write_u8(value >> 8)
+  self.write_u8(value >> 16)
+  self.write_u8(value >> 24)
+}
+
+///|
 fn ByteWriter::write_i64(self : ByteWriter, value : Int64) -> Unit {
   let bits = value.reinterpret_as_uint64()
   for shift in 0..<8 {
@@ -111,7 +136,9 @@ fn ByteWriter::write_bool(self : ByteWriter, value : Bool) -> Unit {
 
 ///|
 fn ByteWriter::write_bytes(self : ByteWriter, value : Bytes) -> Unit {
-  self.bytes.push_iter(value.iter())
+  for byte in value {
+    self.bytes.push(byte)
+  }
 }
 
 ///|
@@ -120,13 +147,37 @@ fn ByteWriter::write_byte_array(self : ByteWriter, value : Array[Byte]) -> Unit 
 }
 
 ///|
+fn ByteWriter::encode_string_cached(self : ByteWriter, value : String) -> Bytes {
+  if self.last_string == Some(value) {
+    self.last_encoded
+  } else {
+    let encoded = @utf8.encode(value)
+    self.last_string = Some(value)
+    self.last_encoded = encoded
+    encoded
+  }
+}
+
+///|
 fn ByteWriter::write_string(
   self : ByteWriter,
   value : String,
   field : String,
 ) -> Unit raise ArtifactEncodeError {
-  let encoded = @utf8.encode(value)
+  let encoded = self.encode_string_cached(value)
   self.write_u32(encoded.length(), field)
+  self.write_bytes(encoded)
+}
+
+///|
+fn ByteWriter::write_string_suffix(
+  self : ByteWriter,
+  value : String,
+  prefix : String,
+  suffix : String,
+) -> Unit raise ArtifactEncodeError {
+  let encoded = self.encode_string_cached(value)
+  self.write_u32_suffix(encoded.length(), prefix, suffix)
   self.write_bytes(encoded)
 }
 
@@ -521,9 +572,9 @@ fn write_source(
   source : @native.SourceLocation,
   field : String,
 ) -> Unit raise ArtifactEncodeError {
-  writer.write_string(source.file, field + ".file")
-  writer.write_u32(source.line, field + ".line")
-  writer.write_u32(source.column, field + ".column")
+  writer.write_string_suffix(source.file, field, ".file")
+  writer.write_u32_suffix(source.line, field, ".line")
+  writer.write_u32_suffix(source.column, field, ".column")
   // Bit 0 carries the physical function's source offset. Bit 1 adds a
   // logical inline frame. Ordinary source sites still need only one tag.
   let offset_flag = if source.byte_offset is Some(_) { 1 } else { 0 }
@@ -533,9 +584,10 @@ fn write_source(
     writer.write_i64(offset)
   }
   if source.inline_origin is Some(origin) {
-    writer.write_u32(
+    writer.write_u32_suffix(
       origin.function_index,
-      field + ".inline_origin.function_index",
+      field,
+      ".inline_origin.function_index",
     )
     writer.write_bool(origin.byte_offset is Some(_))
     if origin.byte_offset is Some(offset) {
@@ -1225,7 +1277,17 @@ fn read_function(
 ///|
 /// Encode one v13 Cwasm artifact without resolving symbolic relocations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
-  let writer = ByteWriter()
+  let mut estimated = 256 + artifact.imports.length() * 64
+  for function in artifact.functions {
+    estimated += 128 +
+      function.code.length() +
+      function.relocations.length() * 24 +
+      function.sources.length() * 32 +
+      function.traps.length() * 16 +
+      function.safepoints.length() * 24 +
+      function.unwind.length() * 12
+  }
+  let writer = ByteWriter::with_capacity(estimated)
   writer.write_byte_array([b'c', b'w', b'a', b's'])
   write_manifest(writer, artifact.manifest)
   writer.write_u32(artifact.imports.length(), "artifact.imports.length")

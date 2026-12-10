@@ -1898,6 +1898,7 @@ pub fn lower_to_sink(
     prepare_gc_memory(
       function,
       validation_context,
+      verify_input~,
       on_event~,
       split_array_payload=environment.offset_refs is Some(_),
     ) catch {

@@ -20,6 +20,7 @@ pub(all) enum ScalarIntUnary {
   Mvn
   Clz
   Rbit
+  Rev
   Neg
 }
 

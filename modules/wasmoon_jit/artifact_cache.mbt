@@ -134,7 +134,8 @@ pub async fn save_jit_cache(
   let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
     err => return Err(err.to_string())
   }
-  defer (@fs.remove(temp_path) catch { _ => () })
+  let mut renamed = false
+  defer (if !renamed { @fs.remove(temp_path) catch { _ => () } })
   {
     defer file.close()
     file.write(bytes) catch {
@@ -144,5 +145,6 @@ pub async fn save_jit_cache(
   @fs.rename(temp_path, cache_file, replace=true) catch {
     err => return Err(err.to_string())
   }
+  renamed = true
   Ok(())
 }

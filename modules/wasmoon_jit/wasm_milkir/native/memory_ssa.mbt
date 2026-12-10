@@ -281,6 +281,7 @@ pub fn prepare_gc_memory(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   split_array_payload~ : Bool = false,
+  verify_input~ : Bool = true,
   on_event~ : (@milkir_native.NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> Unit raise @milkir.VerifyError {
   fn validate(view : @milkir.ExtensionInstView) -> String? {
@@ -289,15 +290,16 @@ pub fn prepare_gc_memory(
   fn validate_global(value : @milkir.GlobalValueData) -> String? {
     context.validate_global_value(value)
   }
-  on_event(PreparationStarted(name="gc_memory_input_validation"))
-  function.verify_with_dialect_validator(
-    @wasm_milkir.WASM_DIALECT,
-    validate,
-    validate_global,
-  )
+  if verify_input {
+    on_event(PreparationStarted(name="gc_memory_input_validation"))
+    function.verify_with_dialect_validator(
+      @wasm_milkir.WASM_DIALECT,
+      validate,
+      validate_global,
+    )
+  }
   on_event(PreparationStarted(name="gc_memory_scan"))
-  let old_blocks = function.blocks.copy()
-  let has_access = old_blocks.any(block => {
+  let has_access = function.blocks.any(block => {
     function
     .block_instruction_ids(block)
     .any(id => {
@@ -307,7 +309,7 @@ pub fn prepare_gc_memory(
       is Some(RefCast(_, _) | RefTest(_, _))
     })
   })
-  let already_prepared = old_blocks.any(block => {
+  let already_prepared = function.blocks.any(block => {
     function
     .block_instruction_ids(block)
     .any(id => {
@@ -315,6 +317,10 @@ pub fn prepare_gc_memory(
       (extension.effects is Some(_) || extension.reads_address_epoch)
     })
   })
+  if !verify_input && !has_access && !already_prepared {
+    return
+  }
+  let old_blocks = function.blocks.copy()
   let expand = has_access &&
     !already_prepared &&
     // Bound the expansion graph, not just individual rewrite work. Large
@@ -428,7 +434,7 @@ pub fn prepare_gc_memory(
     on_event(PreparationStarted(name="gc_memory_loop_materializations"))
     @generic.localize_loop_materializations(function) |> ignore
   }
-  if expand {
+  if expand && verify_input {
     on_event(PreparationStarted(name="gc_memory_output_validation"))
     function.verify_with_dialect_validator(
       @wasm_milkir.WASM_DIALECT,
@@ -436,10 +442,13 @@ pub fn prepare_gc_memory(
       validate_global,
     )
   }
-  on_event(PreparationStarted(name="gc_memory_borrow_validation"))
-  if gc_borrow_error(function, validation_context=Some(context)) is Some(error) {
-    raise @milkir.VerifyError::unverifiable_instruction(
-      "GC memory in \{function.name}: \{error}",
-    )
+  if verify_input || expand || already_prepared {
+    on_event(PreparationStarted(name="gc_memory_borrow_validation"))
+    if gc_borrow_error(function, validation_context=Some(context))
+      is Some(error) {
+      raise @milkir.VerifyError::unverifiable_instruction(
+        "GC memory in \{function.name}: \{error}",
+      )
+    }
   }
 }

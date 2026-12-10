@@ -113,6 +113,18 @@ pub fn CodeBuffer::x86_emit_gpr_unary(
 }
 
 ///|
+pub fn CodeBuffer::x86_emit_bswap(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  operand : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("bswap.reg", operand)
+  self.emit_gpr_rex(width, 0, operand)
+  self.emit_byte(0x0F)
+  self.emit_byte(0xC8 + (operand & 7))
+}
+
+///|
 fn GprImmediateOp::extension(self : GprImmediateOp) -> Int32 {
   match self {
     Add => 0

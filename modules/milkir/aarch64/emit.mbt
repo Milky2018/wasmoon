@@ -845,6 +845,8 @@ fn encode_int_unary(
     (W64, Clz) => 0xDAC01000U | (reg_bits(source) << 5) | reg_bits(destination)
     (W32, Rbit) => 0x5AC00000U | (reg_bits(source) << 5) | reg_bits(destination)
     (W64, Rbit) => 0xDAC00000U | (reg_bits(source) << 5) | reg_bits(destination)
+    (W32, Rev) => 0x5AC00800U | (reg_bits(source) << 5) | reg_bits(destination)
+    (W64, Rev) => 0xDAC00C00U | (reg_bits(source) << 5) | reg_bits(destination)
     (W32, Neg) => 0x4B0003E0U | (reg_bits(source) << 16) | reg_bits(destination)
     (W64, Neg) => 0xCB0003E0U | (reg_bits(source) << 16) | reg_bits(destination)
   }

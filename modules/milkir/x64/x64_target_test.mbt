@@ -628,3 +628,129 @@ test "x64 verifier rejects ZeroExtendKnownI32 on unproven I32 inputs" {
   }
   inspect(result is Err(_), content="true")
 }
+
+///|
+test "x64 direct lowering selects ReverseBytes, IntWideMultiply, and vector/float zero fast paths" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let session = @x64.DirectLoweringSession::new(
+    "bswap_wide_mul_vec_zero",
+    Platform,
+    [I32, I64, I64],
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new([I32, I64, I64], session.sink())
+  let params = builder.parameters()
+  let swapped32 = builder.emit_with_metadata(
+      IntUnary(ReverseBytes),
+      [params[0]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let widened32 = builder.emit_with_metadata(
+      Convert(I64ExtendI32(Unsigned)),
+      [swapped32],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let swapped64 = builder.emit_with_metadata(
+      IntUnary(ReverseBytes),
+      [params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let wide_product = builder.emit_with_metadata(
+    IntWideMultiply(Unsigned),
+    [swapped64, params[2]],
+    [I64, I64],
+    @lowering.InstructionMetadata::empty(),
+  )
+  let vec_zero = builder.emit_with_metadata(
+      V128Const(0UL, 0UL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_ones = builder.emit_with_metadata(
+      V128Const(0xFFFFFFFFFFFFFFFFUL, 0xFFFFFFFFFFFFFFFFUL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_xored = builder.emit_with_metadata(
+      Vector(Bitwise(Xor)),
+      [vec_zero, vec_ones],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_lane = builder.emit_with_metadata(
+      Vector(ExtractLane(I64x2, 0, None)),
+      [vec_xored],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let fzero = builder.emit_with_metadata(
+      F64Const(0UL),
+      [],
+      [F64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let fbits = builder.emit_with_metadata(
+      Convert(Bitcast(F64, I64)),
+      [fzero],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum1 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [widened32, wide_product[0]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum2 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum1, wide_product[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum3 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum2, vec_lane],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let total = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum3, fbits],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([total])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected)
+  inspect(
+    diagnostics.target_vcode.contains("IntUnary(W32, Rev)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntUnary(W64, Rev)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ZeroExtendKnownI32"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntWideMultiply(W64, Unsigned)"),
+    content="true",
+  )
+  @x64.compile_selected(selected, verify_allocation=true) |> ignore
+}

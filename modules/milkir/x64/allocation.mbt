@@ -314,7 +314,9 @@ fn allocate_verified(
   ) catch {
     error => raise AllocatorFailure(cause=error)
   }
-  verify_target_allocation(function, allocation)
+  if verify_allocation {
+    verify_target_allocation(function, allocation)
+  }
   allocation
 }
 

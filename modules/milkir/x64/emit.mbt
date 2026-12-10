@@ -868,6 +868,14 @@ fn emit_int_unary(
       }
     }
     Rbit => emit_reverse_bits(width, buffer, destination, source)
+    Rev => {
+      emit_move(buffer, integer_type(width), destination, source)
+      if width == W32 {
+        buffer.encoder.x86_emit_bswap(R32, destination.id)
+      } else {
+        buffer.encoder.x86_emit_bswap(R64, destination.id)
+      }
+    }
   }
 }
 
@@ -1244,11 +1252,41 @@ fn emit_vector_constant(
   low : UInt64,
   high : UInt64,
 ) -> Unit {
+  if low == 0UL && high == 0UL {
+    buffer.encoder.x86_emit_xmm(Xorps, destination.id, destination.id)
+    return
+  }
+  if low == 0xFFFFFFFFFFFFFFFFUL && high == 0xFFFFFFFFFFFFFFFFUL {
+    buffer.encoder.x86_emit_pcmpeq_xmm_xmm(S32, destination.id, destination.id)
+    return
+  }
   let scratch = @vcode.PhysicalReg(10, Int)
+  if low == high {
+    if (low & 0xFFFFFFFFUL) == low >> 32 {
+      emit_constant(buffer, W32, scratch, low & 0xFFFFFFFFUL)
+      buffer.encoder.x86_emit_movd_xmm_r32(destination.id, scratch.id)
+      buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(
+        destination.id,
+        destination.id,
+        0,
+      )
+    } else {
+      emit_constant(buffer, W64, scratch, low)
+      buffer.encoder.x86_emit_movq_xmm_r64(destination.id, scratch.id)
+      buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(
+        destination.id,
+        destination.id,
+        0x44,
+      )
+    }
+    return
+  }
   emit_constant(buffer, W64, scratch, low)
   buffer.encoder.x86_emit_movq_xmm_r64(destination.id, scratch.id)
-  emit_constant(buffer, W64, scratch, high)
-  buffer.encoder.x86_emit_pinsrq_xmm_r64_imm8(destination.id, scratch.id, 1)
+  if high != 0UL {
+    emit_constant(buffer, W64, scratch, high)
+    buffer.encoder.x86_emit_pinsrq_xmm_r64_imm8(destination.id, scratch.id, 1)
+  }
 }
 
 ///|
@@ -3719,18 +3757,21 @@ fn emit_instruction(
         Some(offset) => emit_stack_address(buffer, reg(0), offset)
         None => raise MissingStackObjectArea
       }
-    LoadFloatConstant(ty, bits) => {
-      let scratch = @vcode.PhysicalReg(10, Int)
-      if ty == F32 {
-        emit_constant(buffer, W32, scratch, bits)
-        buffer.encoder.x86_emit_movd_xmm_r32(reg(0).id, scratch.id)
-      } else if ty == F64 {
-        emit_constant(buffer, W64, scratch, bits)
-        buffer.encoder.x86_emit_movq_xmm_r64(reg(0).id, scratch.id)
+    LoadFloatConstant(ty, bits) =>
+      if (ty == F32 || ty == F64) && bits == 0UL {
+        buffer.encoder.x86_emit_xmm(Xorps, reg(0).id, reg(0).id)
       } else {
-        raise InvalidFloatInstruction
+        let scratch = @vcode.PhysicalReg(10, Int)
+        if ty == F32 {
+          emit_constant(buffer, W32, scratch, bits)
+          buffer.encoder.x86_emit_movd_xmm_r32(reg(0).id, scratch.id)
+        } else if ty == F64 {
+          emit_constant(buffer, W64, scratch, bits)
+          buffer.encoder.x86_emit_movq_xmm_r64(reg(0).id, scratch.id)
+        } else {
+          raise InvalidFloatInstruction
+        }
       }
-    }
     Move(ty) => emit_move(buffer, ty, reg(1), reg(0))
     CarrierMove(_, to) => emit_move(buffer, to, reg(1), reg(0))
     Select(ty) => {
@@ -3864,7 +3905,7 @@ fn emit_instruction(
       emit_int_add_shifted_left(buffer, width, amount, reg(2), reg(0), reg(1))
     PopulationCount(width) =>
       emit_population_count(buffer, width, reg(1), reg(0))
-    IntHighMultiply(width, signedness) =>
+    IntHighMultiply(width, signedness) | IntWideMultiply(width, signedness) =>
       if width == W64 {
         if signedness == Signed {
           buffer.encoder.x86_emit_imul1_r64(reg(1).id)

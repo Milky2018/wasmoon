@@ -102,6 +102,7 @@ fn OptimizerSession::rewrite_int_binary(
       if self.int_constant(right) is Some(0L) {
         return self.replace_with_alias(inst, left)
       }
+      self.try_rewrite_byte_swap(inst) ||
       self.rewrite_arithmetic(inst, Add, prefix) ||
       self.rewrite_nested_integer(inst, Add, prefix)
     }
@@ -222,6 +223,7 @@ fn OptimizerSession::rewrite_int_binary(
         normalized_shift(amount, width) == 0 {
         return self.replace_with_alias(inst, left)
       }
+      self.try_rewrite_byte_swap(inst) ||
       self.rewrite_rotation(inst, op, prefix)
     }
     SignedDiv | UnsignedDiv | SignedRem | UnsignedRem =>

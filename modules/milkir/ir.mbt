@@ -1099,6 +1099,7 @@ pub(all) enum IntUnaryOp {
   CountLeadingZeros
   CountTrailingZeros
   PopulationCount
+  ReverseBytes
 }
 
 ///|

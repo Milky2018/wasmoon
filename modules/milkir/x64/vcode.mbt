@@ -125,6 +125,7 @@ pub(all) enum X64Inst {
   IntAddShiftedLeft(GprWidth, Int32)
   PopulationCount(GprWidth)
   IntHighMultiply(GprWidth, @native.Signedness)
+  IntWideMultiply(GprWidth, @native.Signedness)
   IntWithOverflow(GprWidth, @lowering.IntOverflowOp)
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
@@ -327,7 +328,7 @@ fn valid_indexed_address(shift : Int32, offset : UInt64) -> Bool {
 fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
   match self {
     LoadConstant(W32, _)
-    | IntUnary(W32, Neg | Mvn | Clz)
+    | IntUnary(W32, Neg | Mvn | Clz | Rev)
     | CountTrailingZeros(W32)
     | PopulationCount(W32)
     | IntBinary(
@@ -346,6 +347,8 @@ fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
     )
     | IntBinaryImmediate(W32, _, _)
     | IntAddShiftedLeft(W32, _)
+    | IntHighMultiply(W32, _)
+    | IntWideMultiply(W32, _)
     | CompareSet(_, _)
     | CompareSetImmediate(_, _, _)
     | ReferenceCompareSet(_, _)
@@ -493,6 +496,10 @@ fn verify_target_vcode(
         check.shape([integer_type(width), integer_type(width)], [
           integer_type(width),
         ])
+      IntWideMultiply(width, _) => {
+        let ty = integer_type(width)
+        check.shape([ty, ty], [ty, ty])
+      }
       IntWithOverflow(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [
           integer_type(width),

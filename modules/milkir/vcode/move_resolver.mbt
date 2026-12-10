@@ -161,6 +161,31 @@ pub fn plan_parallel_moves(
   if moves.is_empty() {
     return ResolvedMovePlan()
   }
+  if moves.length() == 1 {
+    let transfer = moves[0]
+    if transfer.from == transfer.to {
+      return ResolvedMovePlan()
+    }
+    let scratch = if move_bank(transfer.ty) == Int {
+      scratch_int
+    } else {
+      scratch_fp
+    }
+    let scratch_location : Location = Register(scratch)
+    if transfer.from == scratch_location || transfer.to == scratch_location {
+      raise NoSafeCycleScratch(class=scratch.class)
+    }
+    if transfer.from is Stack(_) && transfer.to is Stack(_) {
+      return {
+        steps: [
+          Transfer({ ..transfer, to: scratch_location, }),
+          Transfer({ ..transfer, from: scratch_location, }),
+        ],
+        requires_emergency: false,
+      }
+    }
+    return { steps: [Transfer(transfer)], requires_emergency: false, }
+  }
   let int_moves : Array[ParallelMove] = []
   let fp_moves : Array[ParallelMove] = []
   for transfer in moves {
@@ -169,6 +194,18 @@ pub fn plan_parallel_moves(
     } else {
       fp_moves.push(transfer)
     }
+  }
+  if fp_moves.is_empty() {
+    return legalize_single_bank(
+      linearize_single_bank(int_moves, scratch_int),
+      scratch_int,
+    )
+  }
+  if int_moves.is_empty() {
+    return legalize_single_bank(
+      linearize_single_bank(fp_moves, scratch_fp),
+      scratch_fp,
+    )
   }
   let int_plan = legalize_single_bank(
     linearize_single_bank(int_moves, scratch_int),

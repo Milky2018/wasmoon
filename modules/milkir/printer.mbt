@@ -86,6 +86,7 @@ fn format_scalar_opcode(opcode : ScalarOp, operands : Array[Value]) -> String {
         CountLeadingZeros => "clz \{ops}"
         CountTrailingZeros => "ctz \{ops}"
         PopulationCount => "popcnt \{ops}"
+        ReverseBytes => "bswap \{ops}"
       }
     IntCompare(cc) => "icmp.\{format_intcc(cc)} \{ops}"
     FloatBinary(op) =>

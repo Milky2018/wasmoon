@@ -72,7 +72,11 @@ fn CompilationSession::compile_selected_function(
     raise CountdownConventionDeclined
   }
   on_event(FramePlanningStarted)
-  let frame = plan_frame_verified(function, allocation) catch {
+  let frame = plan_frame_verified(
+    function,
+    allocation,
+    verify_frame=verify_allocation,
+  ) catch {
     error => raise FramePlanningFailed(cause=error)
   }
   on_event(FramePlanningFinished)

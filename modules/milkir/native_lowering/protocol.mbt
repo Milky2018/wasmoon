@@ -148,6 +148,7 @@ struct TargetSink {
   supports_shifted_add : Bool
   supports_unsigned_extend_add : Bool
   supports_indexed_memory : Bool
+  supports_wide_multiply : Bool
   folds_unsigned_index_into_memory : Bool
   parameters : () -> Array[Int32]
   entry_block : () -> Int32
@@ -196,6 +197,7 @@ pub fn TargetSink::TargetSink(
   supports_shifted_add~ : Bool = false,
   supports_unsigned_extend_add~ : Bool = false,
   supports_indexed_memory~ : Bool = false,
+  supports_wide_multiply~ : Bool = false,
   borrows_emit_ids~ : Bool = false,
   borrows_result_types~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
@@ -224,6 +226,7 @@ pub fn TargetSink::TargetSink(
     supports_shifted_add,
     supports_unsigned_extend_add,
     supports_indexed_memory,
+    supports_wide_multiply,
     folds_unsigned_index_into_memory,
     parameters,
     entry_block,
@@ -265,6 +268,13 @@ pub fn TargetSink::supports_unsigned_extend_add(self : TargetSink) -> Bool {
 ///|
 pub fn TargetSink::supports_indexed_memory(self : TargetSink) -> Bool {
   self.supports_indexed_memory
+}
+
+///|
+/// Whether the target computes both low and high halves of a widening integer
+/// product in a single instruction.
+pub fn TargetSink::supports_wide_multiply(self : TargetSink) -> Bool {
+  self.supports_wide_multiply
 }
 
 ///|
@@ -1044,6 +1054,26 @@ pub fn DirectBuilder::emit_with_metadata(
   result_types : Array[@native.ValueType],
   metadata : InstructionMetadata,
 ) -> Array[Value] {
+  if operation is IntWideMultiply(signedness) &&
+    !self.sink.supports_wide_multiply &&
+    operands.length() == 2 &&
+    result_types is [low_ty, high_ty] &&
+    low_ty == high_ty &&
+    low_ty is (I32 | I64) {
+    let low = self.emit_raw(
+        IntBinary(Mul),
+        operands,
+        [low_ty],
+        InstructionMetadata::empty(),
+      )[0]
+    let high = self.emit_raw(
+        IntHighMultiply(signedness),
+        operands,
+        [high_ty],
+        metadata,
+      )[0]
+    return [low, high]
+  }
   if operation is (IntMultiplyAdd | IntMultiplySubtract) &&
     !self.sink.supports_multiply_accumulate &&
     operands.length() == 3 &&
