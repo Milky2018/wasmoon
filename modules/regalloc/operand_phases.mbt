@@ -125,21 +125,36 @@ fn link_internal_reads(
   forwarded : Array[Bool],
 ) -> ArrayView[Operand] {
   forwarded.clear()
+  guard operands.any(operand_reads_late) &&
+    operands.any(op => op.timing is Early && !(op.role is Use)) else {
+    return operands
+  }
+  let readers : Map[(Int32, RegClass), Array[Int32]] = Map([])
+  for index, op in operands {
+    if operand_reads_late(op) {
+      let key = (op.vreg.id, op.vreg.class)
+      match readers.get(key) {
+        Some(indices) => indices.push(index)
+        None => readers[key] = [index]
+      }
+    }
+  }
   let mut groups : @unionfind.UnionFind? = None
   for producer, def in operands {
     if def.timing is Early && !(def.role is Use) {
-      for reader, use_ in operands {
-        if operand_reads_late(use_) && use_.vreg == def.vreg {
-          if groups is None {
-            groups = Some(UnionFind(operands.length()))
-            for _ in operands {
-              forwarded.push(false)
-            }
-          }
-          groups.unwrap().union_into(reader, producer) |> ignore
-          forwarded[reader] = true
-        }
+      guard readers.get((def.vreg.id, def.vreg.class)) is Some(indices) else {
+        continue
       }
+      if groups is None {
+        groups = Some(UnionFind(operands.length()))
+        forwarded.resize(operands.length(), false)
+      }
+      for reader in indices {
+        groups.unwrap().union_into(reader, producer) |> ignore
+        forwarded[reader] = true
+      }
+      // One reader now represents the whole group for later definitions.
+      indices.truncate(1)
     }
   }
   guard groups is Some(links) else { return operands }

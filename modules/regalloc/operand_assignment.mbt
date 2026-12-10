@@ -307,7 +307,6 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
   let blocked_temps : Array[PhysicalReg] = []
-  let placed_by_location : Map[(Int32, Int32), Array[Int32]] = Map([])
   let restored_residents : Array[(Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
@@ -773,7 +772,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         }
         // Fixed operands and ties with chosen locations constrain even the
         // first operand. Index them and subsequent assignments by physical slot.
-        placed_by_location.clear()
+        let placed_by_location : Map[(Int32, Int32), Array[Int32]] = Map([])
         fn record_placement(index : Int32, location : Location) -> Unit {
           let key = location_key(location)
           match placed_by_location.get(key) {
