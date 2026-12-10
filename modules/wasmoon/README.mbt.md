@@ -146,8 +146,13 @@ For MoonBit modules built with `--target wasm` (linear memory), try
 in loops, preserving bounds checks and traps. At O2 and O3 it doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
-and at O2 and O3 the same priority applies to single-load accessors. At lower
-optimization levels the profile enables only range-check inlining. The default and tuned
+and at O2 and O3 the same priority applies to single-load accessors. The
+remaining scalar inlining budget can cover straight-line header writers and
+numeric getters outside loops or in loops of up to ten blocks. These leaves
+take up to three arguments and perform at most two ordinary loads or stores
+in total. Getters only read memory. Each inlined access retains its Wasm trap
+frame, and entry cancellation polls are preserved. At lower optimization
+levels the profile enables only range-check inlining. The default and tuned
 modes use separate JIT cache entries.
 
 On AArch64, a cancellation poll saves live caller-saved registers only when

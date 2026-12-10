@@ -34,11 +34,12 @@ fn count_leaf_body(
 /// Bounded leaf candidates from the validated module, using the ordinary
 /// embedding/linker environment. The optimizer admits scalar/vector IR by cost
 /// plus small GC reads and constructors. Semantic entry polls are preserved;
-/// other calls and mutations are excluded.
+/// tuned memory leaves may also contain bounded linear-memory stores.
 /// Imports are excluded.
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,
+  include_void_leaves~ : Bool = false,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> Map[Int32, @milkir.Function] {
   let result : Map[Int32, @milkir.Function] = Map([])
@@ -49,7 +50,14 @@ pub fn TranslationContext::scalar_callees(
       continue
     }
     let ty = module_.validated_func_type_at(module_.funcs[index])
-    let returns_value = ty.results.length() == 1 &&
+    let straight_line = (
+        ty.results.length() == 1 ||
+        (
+          include_void_leaves &&
+          ty.results.is_empty() &&
+          ty.params.length() <= 3
+        )
+      ) &&
       !code.body.any(instruction => {
         instruction
         is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
@@ -58,7 +66,7 @@ pub fn TranslationContext::scalar_callees(
       ty.params is [I32, I32, I32] &&
       code.body.any(instruction => instruction is If(_, _, _)) &&
       count_leaf_body(code.body, 16) >= 0
-    if !returns_value && !guards_only {
+    if !straight_line && !guards_only {
       continue
     }
     let linked_index = self.func_base + self.num_imports + index

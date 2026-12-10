@@ -131,7 +131,11 @@ fn run_explore_with_compiler(
     translation_context,
   )
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(translation_context, mod_)
+    @wasm_frontend.scalar_callees(
+      translation_context,
+      mod_,
+      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
+    )
   } else {
     Map([])
   }

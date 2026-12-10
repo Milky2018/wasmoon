@@ -1570,7 +1570,12 @@ fn compile_validated_module_to_jit(
     translation_ctx,
   )
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
+    @wasm_frontend.scalar_callees(
+      translation_ctx,
+      mod_,
+      instruction_sources~,
+      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
+    )
   } else {
     Map([])
   }

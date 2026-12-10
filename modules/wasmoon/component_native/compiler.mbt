@@ -230,7 +230,11 @@ fn compile_component_artifact(
     translation_context,
   )
   let scalar_callees = if opt_level >= 2 || formbt {
-    @wasm_frontend.scalar_callees(translation_context, module_)
+    @wasm_frontend.scalar_callees(
+      translation_context,
+      module_,
+      include_void_leaves=formbt && opt_level >= 2,
+    )
   } else {
     Map([])
   }
