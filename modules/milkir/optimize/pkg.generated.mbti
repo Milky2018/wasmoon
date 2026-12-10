@@ -26,6 +26,8 @@ pub fn optimize_with_level(@milkir.Function, OptLevel) -> OptResult
 
 pub fn predicate_counted_loop_bounds(@milkir.Function) -> OptResult
 
+pub fn simplify_cfg(@milkir.Function) -> OptResult
+
 pub fn unroll_dynamic_memory_loop(@milkir.Function) -> OptResult
 
 // Errors

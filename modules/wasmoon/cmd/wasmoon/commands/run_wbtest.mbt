@@ -306,7 +306,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-64", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-65", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -322,7 +322,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-65", "direct-vcode-64", true, false)
+      #|("direct-vcode-66", "direct-vcode-65", true, false)
     ),
   )
 }
@@ -573,6 +573,40 @@ test "formbt expands loop checks and preserves the failing call's source" {
       traces.push((leaf, site))
     }
     assert_eq(traces[0], traces[1])
+  }
+}
+
+///|
+test "formbt inlines array length and range checks in a fragmented loop" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $array_length (param i32) (result i32)
+    #|   local.get 0 i32.const 4 i32.sub i32.load)
+    #| (func $check_range (param $i i32) (param $lo i32) (param $hi i32)
+    #|   local.get $i local.get $hi i32.ge_s if unreachable end
+    #|   local.get $i local.get $lo i32.lt_s if unreachable end)
+    #| (func (export "scan") (param $a i32) (param $n i32) (local $i i32) (local $v i32)
+    #|   block $done loop $loop
+    #|     local.get $i local.get $n i32.ge_s br_if $done
+    #|     block block
+    #|       local.get $i i32.const 0 i32.lt_s
+    #|       if (result i32) i32.const 1 else
+    #|         local.get $i local.get $a call $array_length i32.ge_s
+    #|       end
+    #|       if unreachable end
+    #|     end end
+    #|     local.get $i i32.const 0 local.get $n call $check_range
+    #|     local.get $a local.get $i i32.const 4 i32.mul i32.add i32.load local.tee $v
+    #|     if local.get $v local.get $v i32.load i32.const 1 i32.add i32.store end
+    #|     local.get $i i32.const 1 i32.add local.set $i br $loop
+    #|   end end))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let artifact = compile_module(bytes, opt_level=2, formbt=true)
+  let calls = artifact.functions[2].relocations
+  for name in ["wasm.func.0", "wasm.func.1"] {
+    assert_false(
+      calls.any(r => r.target is Code(symbol) && symbol.name == name),
+    )
   }
 }
 

@@ -190,7 +190,10 @@ fn inline_checked_leaf_calls(
   for i = 0; i < blocks.length() && budget > 0; i = i + 1 {
     let block = blocks[i]
     if i < original_count &&
-      !loops.any(loop_ => loop_.blocks.length() <= 8 && loop_.contains(block.id)) {
+      !loops.any(loop_ => {
+        loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+        loop_.contains(block.id)
+      }) {
       if expand_checked_leaves &&
         loops.any(loop_ => {
           loop_.blocks.length() <= 10 && loop_.contains(block.id)

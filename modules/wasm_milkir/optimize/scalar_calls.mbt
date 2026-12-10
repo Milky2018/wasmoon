@@ -254,7 +254,8 @@ fn inline_leaf_calls(
   }
   for block in function.blocks {
     let in_loop = loops.any(loop_ => {
-      loop_.blocks.length() <= 8 && loop_.contains(block.id)
+      loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+      loop_.contains(block.id)
     })
     inline_block(block, in_loop, false)
     if expand_accessors &&

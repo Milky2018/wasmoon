@@ -1,4 +1,7 @@
 ///|
+const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
+
+///|
 /// Verify semantic Wasm before inlining and private-field promotion. Native
 /// checked memory lowering and its general GVN/LICM run at the native seam;
 /// there are no independent GC read/loop caches here.
@@ -13,6 +16,22 @@ pub fn optimize_with_level(
   let optimize_calls = level is (O2 | O3)
   let guarded_changed = optimize_calls &&
     inline_guarded_reference_calls(function, scalar_callees, context)
+  // Measure loop budgets after collapsing the frontend's forwarding blocks.
+  let cfg_changed = (optimize_calls || expand_checked_leaves) &&
+    !scalar_callees.is_empty() &&
+    function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+    function.blocks.any(block => {
+      function
+      .block_instruction_ids(block)
+      .any(id => {
+        @wasm_milkir.decode_opcode(
+          function.instruction_by_id(id).unwrap().opcode,
+        )
+        is Some(WasmCall(index)) &&
+        scalar_callees.contains(index)
+      })
+    }) &&
+    @generic.simplify_cfg(function).changed
   let scalar_changed = optimize_calls &&
     inline_leaf_calls(function, scalar_callees, context, expand_checked_leaves)
   let checked_changed = (expand_checked_leaves || optimize_calls) &&
@@ -36,7 +55,8 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return guarded_changed ||
+    return cfg_changed ||
+      guarded_changed ||
       scalar_changed ||
       checked_changed ||
       generic_result.changed
@@ -63,6 +83,7 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
     @generic.optimize_with_level(function, level) |> ignore
   }
+  cfg_changed ||
   guarded_changed ||
   scalar_changed ||
   checked_changed ||
