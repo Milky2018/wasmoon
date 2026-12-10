@@ -2,6 +2,7 @@
 import {
   "moonbitlang/core/argparse",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/json",
   "moonbitlang/x@0.5.9/crypto",
 }
@@ -55,10 +56,8 @@ async fn main {
           guard expected.get(relative) is Some(hash) else {
             fail("unexpected upstream file: " + path)
           }
-          guard @crypto.bytes_to_hex_string(
-              @crypto.sha256(@fs.read_binary(path)),
-            ) ==
-            hash else {
+          let digest = @crypto.sha256(@fs.read_binary(path))
+          guard @hex.encode(Bytes::from_array(digest)) == hash else {
             fail("upstream hash mismatch: " + path)
           }
           seen.insert(relative)
