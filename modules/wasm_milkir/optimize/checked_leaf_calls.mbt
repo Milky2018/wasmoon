@@ -201,71 +201,79 @@ fn inline_checked_leaf_calls(
   }
   let allowance = if expand_checked_leaves { 48 } else { 24 }
   let mut budget = allowance
-  let blocks = function.blocks.copy()
-  // Queue wider loops behind every original candidate so they spend only
-  // the remaining budget. Cloning a guard also adds blocks to the function.
-  let original_count = blocks.length()
-  for i = 0; i < blocks.length() && budget > 0; i = i + 1 {
-    let block = blocks[i]
-    if i < original_count &&
-      !loops.any(loop_ => {
+  let small : Array[@milkir.Block] = []
+  let wide : Array[@milkir.Block] = []
+  for block in function.blocks {
+    if loops.any(loop_ => {
         loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
         loop_.contains(block.id)
       }) {
-      if expand_checked_leaves &&
-        loops.any(loop_ => {
-          loop_.blocks.length() <= 10 && loop_.contains(block.id)
-        }) {
-        blocks.push(block)
-      }
-      continue
-    }
-    let ids = function.block_instruction_ids(block).to_owned()
-    let mut cursor = 0
-    let mut current = block
-    for i, id in ids {
-      let call = function.instruction_by_id(id).unwrap()
-      guard @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
-        templates.get(index) is Some((callee, cost)) &&
-        (
-          call.args.length() == 1 ||
-          (
-            call.args is [_, lower, _] &&
-            function.defining_inst(lower) is Some(lower_inst) &&
-            lower_inst.opcode is Scalar(IntConst(_))
-          )
-        ) else {
-        continue
-      }
-      if cost > budget {
-        continue
-      }
-      let term = current.terminator.unwrap()
-      let metadata = current.terminator_metadata()
-      let prefix = ids[cursor:i]
-        .to_owned()
-        .map(id => function.instruction_by_id(id).unwrap())
-      let suffix = ids[i + 1:]
-        .to_owned()
-        .map(id => function.instruction_by_id(id).unwrap())
-      current.set_instructions(prefix)
-      current = clone_checked_leaf_call(
-        function,
-        current,
-        call,
-        callee,
-        if expand_checked_leaves {
-          Some(index)
-        } else {
-          None
-        },
-      )
-      function.discard_inst(call)
-      current.set_instructions(suffix)
-      current.set_terminator(term, metadata~)
-      cursor = i + 1
-      budget -= cost
+      small.push(block)
+    } else if expand_checked_leaves &&
+      loops.any(loop_ => loop_.blocks.length() <= 10 && loop_.contains(block.id)) {
+      wide.push(block)
     }
   }
-  budget < allowance
+  let blocks = small + wide
+  // Select before splitting blocks: range checks retain their existing
+  // small-loop and wide-loop priority regardless of the RC call's position.
+  let selected : Map[Int32, (@milkir.Function, Int32)] = Map([])
+  for stores in [false, true] {
+    if stores && !expand_checked_leaves {
+      break
+    }
+    for block in blocks {
+      if budget <= 0 {
+        break
+      }
+      for id in block.instruction_ids() {
+        let call = function.instruction_by_id(id).unwrap()
+        guard (if stores {
+            call.args.length() == 1
+          } else {
+            call.args is [_, lower, _] &&
+            function.defining_inst(lower)
+            is Some({ opcode: Scalar(IntConst(_)), .. })
+          }) &&
+          @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
+          templates.get(index) is Some((callee, cost)) &&
+          cost <= budget else {
+          continue
+        }
+        selected[id] = (callee, index)
+        budget -= cost
+      }
+    }
+  }
+  for block in blocks {
+    if !block.instruction_ids().any(id => selected.contains(id)) {
+      continue
+    }
+    let ids = block.instruction_ids().to_owned()
+    let term = block.terminator.unwrap()
+    let metadata = block.terminator_metadata()
+    block.clear_instructions_for_move()
+    let mut current = block
+    for id in ids {
+      let inst = function.instruction_by_id(id).unwrap()
+      if selected.get(id) is Some((callee, index)) {
+        current = clone_checked_leaf_call(
+          function,
+          current,
+          inst,
+          callee,
+          if expand_checked_leaves {
+            Some(index)
+          } else {
+            None
+          },
+        )
+        function.discard_inst(inst)
+      } else {
+        current.append_inst(inst)
+      }
+    }
+    current.set_terminator(term, metadata~)
+  }
+  !selected.is_empty()
 }

@@ -179,8 +179,13 @@ fn specialize_constant_table_calls(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   targets : Map[Int32, Int32],
-) -> Bool {
-  let mut changed = false
+  callees : Map[Int32, @milkir.Function],
+  scalar_budget : Ref[Int32],
+) -> Bool raise @milkir.VerifyError {
+  let sites : Set[Int32] = Set([])
+  let templates : Map[Int32, ScalarLeaf] = Map([])
+  let seen : Set[Int32] = Set([])
+  let has_environment = function.params is [(_, I64), ..]
   for block in function.blocks {
     for id in block.instruction_ids() {
       let call = function.instruction_by_id(id).unwrap()
@@ -203,8 +208,23 @@ fn specialize_constant_table_calls(
       )
       call.args.clear()
       call.args.append(params)
-      changed = true
+      sites.insert(id)
+      if scalar_budget.val > 0 &&
+        !seen.contains(index) &&
+        callees.get(index) is Some(callee) {
+        seen.insert(index)
+        callee.verify()
+        if scalar_leaf(index, callee, has_environment, context, true)
+          is Some(leaf) {
+          templates[index] = leaf
+        }
+      }
     }
   }
-  changed
+  // Only the newly direct sites can spend what remains of this caller's budget.
+  if !templates.is_empty() {
+    inline_leaf_calls(function, templates, context, true, scalar_budget, sites~)
+    |> ignore
+  }
+  !sites.is_empty()
 }

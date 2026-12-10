@@ -74,8 +74,6 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     memory : String,
     initial : Int32,
     step : Int32,
-    before : String,
-    offset : Int32,
     tuned : Bool,
   ) -> Int32 raise {
     let wat =
@@ -84,8 +82,7 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
       $|   i32.const \{initial} local.set $i
       $|   block $end loop $next
       $|     local.get $i local.get $p i32.load i32.ge_s br_if $end
-      $|     \{before}
-      $|     local.get $i local.get $p i32.load offset=\{offset} i32.const 1 i32.sub i32.gt_s if unreachable end
+      $|     local.get $i local.get $p i32.load i32.const 1 i32.sub i32.gt_s if unreachable end
       $|     local.get $i i32.const 0 i32.lt_s if unreachable end
       $|     local.get $i i32.const \{step} i32.add local.set $i br $next end end))
     let m = @core_wat.parse(wat)
@@ -111,20 +108,90 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     |> ignore
     f.blocks.filter(b => b.terminator is Some(Trap(_, _))).length()
   }
-  assert_eq(trap_count("1", 0, 1, "", 0, true), 0)
+  assert_eq(trap_count("1", 0, 1, true), 0)
   for
-    (memory, initial, step, before, offset) in [
-      ("1", -1, 1, "", 0),
-      ("1", 0, 2, "", 0),
-      ("1", 0, 1, "", 4),
-      ("1", 0, 1, "local.get $p i32.const 0 i32.store", 0),
-      ("1 1 shared", 0, 1, "", 0),
-    ] {
-    guard trap_count(memory, initial, step, before, offset, true) > 0 else {
-      fail(
-        "eliminated check for \{memory}, \{initial}, \{step}, \{before}, \{offset}",
-      )
+    (memory, initial, step) in [("1", -1, 1), ("1", 0, 2), ("1 1 shared", 0, 1)] {
+    guard trap_count(memory, initial, step, true) > 0 else {
+      fail("eliminated check for \{memory}, \{initial}, \{step}")
     }
   }
-  assert_true(trap_count("1", 0, 1, "", 0, false) > 0)
+  assert_true(trap_count("1", 0, 1, false) > 0)
+}
+
+///|
+test "changed and unrelated lengths trap at the upper check on the first iteration" {
+  for (before, offset) in [("local.get $p i32.const 0 i32.store", 0), ("", 4)] {
+    let wat =
+      $|(module (memory 1)
+      $| (func (export "run") (param $p i32) (local $i i32)
+      $|   local.get $p i32.const 1 i32.store
+      $|   block $end loop $next
+      $|     local.get $i local.get $p i32.load i32.ge_s br_if $end
+      $|     \{before}
+      $|     local.get $i local.get $p i32.load offset=\{offset} i32.const 1 i32.sub i32.gt_s if unreachable end
+      $|     local.get $i i32.const 0 i32.lt_s if unreachable end
+      $|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
+    let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+    let (module_, sources) = @parser.parse_module_with_sources(bytes)
+    let (store, instance) = @executor.instantiate_module(module_)
+    defer store.close()
+    try @executor.call_exported_func(store, instance, "run", [I32(0)]) catch {
+      Unreachable => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("interpreter missed the upper check")
+    }
+    let traps = sources[0].filter(s => bytes[s.byte_offset] == b'\x00')
+    guard traps is [upper, _] else {
+      fail("expected two unreachable instructions")
+    }
+    let artifact = compile_module(bytes, opt_level=2, formbt=true)
+    let jit = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(artifact),
+      [([I32], [])],
+    )
+    defer jit.close()
+    assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+    try jit.call_with_context(jit.get_func(0).unwrap(), [0L]) catch {
+      JITTrap(Unreachable, _) => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("JIT missed the upper check")
+    }
+    guard jit.get_last_trap_report().unwrap().wasm_frames
+      is [{ func_idx: 0, wasm_offset: Some(at), .. }, ..] else {
+      fail("missing upper-check location")
+    }
+    assert_eq(at, upper.byte_offset.to_int64())
+  }
+}
+
+///|
+test "an earlier conditional store leaves the range-check budget intact" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $inc (param $p i32) (local $v i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $p
+    #|   local.get $p i32.load local.tee $v i32.const 32 i32.ge_s if
+    #|     local.get $p local.get $v i32.const 32 i32.add i32.store end)
+    #| (func $guard (param $i i32) (param $lo i32) (param $hi i32)
+    #|   local.get $i local.get $hi i32.le_s if
+    #|     local.get $i local.get $lo i32.ge_s if else unreachable end
+    #|   else unreachable end)
+    #| (func (export "scan") (param $n i32) (param $hi i32) (local $i i32)
+    #|   block $done loop $next local.get $i local.get $n i32.ge_u br_if $done
+    #|   i32.const 16 call $inc
+    #|   local.get $i i32.const 0 local.get $hi call $guard
+    #|   local.get $i i32.const 1 i32.add i32.const 0 local.get $hi call $guard
+    #|   local.get $i i32.const 2 i32.add i32.const 0 local.get $hi call $guard
+    #|   local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
+    #|   local.get $i i32.const 1 i32.add local.set $i br $next end end))
+  let artifact = compile_module(
+    @encoder.encode_bytes(@core_wat.parse(wat)),
+    opt_level=2,
+    formbt=true,
+  )
+  let calls = artifact.functions[2].relocations
+  assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
+  assert_true(calls.any(r => r.target is Code({ name: "wasm.func.0", })))
 }
