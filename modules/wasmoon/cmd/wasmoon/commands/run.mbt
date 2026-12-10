@@ -72,7 +72,9 @@ using @wasmoon_jit {
   build_jit_artifact_manifest,
   jit_artifact_compatibility,
   module_indirect_subtype_check_reason,
+  compile_validated_module_to_jit,
   normalize_opt_level,
+  private_table_targets,
 }
 
 ///|
@@ -402,6 +404,7 @@ pub async fn run_wasm(
         run_metrics,
         instruction_sources,
         formbt~,
+        closed_store=preloads.is_empty(),
       ) catch {
         CommandFailure(status) => return status
       }
@@ -595,6 +598,7 @@ async fn run_with_jit(
   run_metrics : RunMetrics?,
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
+  closed_store~ : Bool = false,
 ) -> Array[@types.Value] raise CommandFailure {
   @logger.debug("JIT: Compiling module...")
   // Get actual memory max from the store (for imported memories)
@@ -612,10 +616,16 @@ async fn run_with_jit(
     None
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
+  let closed_table = closed_store &&
+    formbt &&
+    normalize_opt_level(opt_level) >= 2 &&
+    mod_.imports.is_empty() &&
+    !mod_.tables.is_empty()
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
     formbt~,
+    closed_table~,
     actual_memory_max~,
     opt_level,
     local_compile_mask~,
@@ -653,7 +663,7 @@ async fn run_with_jit(
   let (loaded, debug_db, fresh_artifact) = match cached_artifact {
     Some(loaded) => (loaded, None, None)
     None => {
-      let (artifact, debug_db) = @wasmoon_jit.compile_validated_module_to_jit(
+      let (artifact, debug_db) = compile_validated_module_to_jit(
         validated,
         debug~,
         dump_on_trap~,
@@ -662,6 +672,7 @@ async fn run_with_jit(
         local_compile_mask~,
         source_module=wasm_binary,
         formbt~,
+        closed_table~,
         instruction_sources~,
         on_debug=if @logger.is_debug_enabled() {
           Some(@logger.debug)

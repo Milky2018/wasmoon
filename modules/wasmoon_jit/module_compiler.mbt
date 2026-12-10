@@ -161,6 +161,7 @@ fn jit_semantic_feature_bytes(
   use_subtype_indirect_check : Bool,
   local_compile_mask : Array[Bool]?,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> Bytes {
   let bytes : Array[Byte] = [1]
   match actual_memory_max {
@@ -182,7 +183,7 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(2)
+    bytes.push(if closed_table { 4 } else { 3 })
   }
   Bytes::from_array(bytes)
 }
@@ -230,6 +231,7 @@ pub fn build_jit_artifact_manifest(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
@@ -242,6 +244,7 @@ pub fn build_jit_artifact_manifest(
     use_subtype_indirect_check,
     local_compile_mask,
     formbt~,
+    closed_table~,
   )
   let semantic_features = if rewritten_binary is Some(binary) {
     features + b"\x03" + binary
@@ -463,6 +466,7 @@ pub fn compile_module_to_jit(
   rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
@@ -509,6 +513,7 @@ pub fn compile_module_to_jit(
     rewritten_binary~,
     instruction_sources~,
     formbt~,
+    closed_table~,
     target~,
     identity_namespace~,
     check_cancel~,
@@ -536,6 +541,7 @@ pub fn compile_validated_module_to_jit(
   rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
@@ -561,6 +567,7 @@ pub fn compile_validated_module_to_jit(
     rewritten_binary~,
     instruction_sources~,
     formbt~,
+    closed_table~,
     target~,
     identity_namespace~,
     check_cancel~,
@@ -588,6 +595,7 @@ fn compile_trusted_module_to_jit(
   rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
@@ -662,6 +670,11 @@ fn compile_trusted_module_to_jit(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_ctx,
   )
+  let immutable_table_zero_targets = if closed_table {
+    private_table_targets(mod_)
+  } else {
+    Map([])
+  }
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(
       translation_ctx,
@@ -688,6 +701,7 @@ fn compile_trusted_module_to_jit(
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
+    closed_table~,
     target~,
     identity_namespace~,
   ) catch {
@@ -819,6 +833,7 @@ fn compile_trusted_module_to_jit(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalized_opt_level),
       scalar_callees~,
+      immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
     ) catch {
       err => {

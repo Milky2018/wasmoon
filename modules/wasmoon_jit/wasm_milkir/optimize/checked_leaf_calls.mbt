@@ -2,7 +2,10 @@
 /// Admit only small acyclic numeric functions whose control or memory reads
 /// exclude them from the scalar inliner. Their polls, checked loads and traps
 /// remain in the original order and control flow.
-fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
+fn checked_leaf_cost(
+  function : @milkir.Function,
+  conditional_store~ : Bool,
+) -> Int32 {
   guard function.results.is_empty() &&
     function.blocks.length() >= 2 &&
     function.blocks.length() <= 8 &&
@@ -21,6 +24,9 @@ fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
     positions[id] = i
   }
   let mut checked = false
+  let mut loads = 0
+  let mut stores = 0
+  let mut branches = 0
   let mut cost = 0
   for block in function.blocks {
     if cfg
@@ -29,14 +35,10 @@ fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
       return -1
     }
     match block.terminator {
-      Some(Trap(_, _)) => checked = true
-      Some(
-        Jump(_, _)
-        | Branch(_, _, _, _, _)
-        | Brz(_, _, _)
-        | Brnz(_, _, _)
-        | Return(_),
-      ) => ()
+      Some(Trap(_, _)) if !conditional_store => checked = true
+      Some(Branch(_, _, _, _, _) | Brz(_, _, _) | Brnz(_, _, _)) =>
+        branches += 1
+      Some(Jump(_, _) | Return(_)) => ()
       _ => return -1
     }
     cost += 1
@@ -45,21 +47,56 @@ fn checked_leaf_cost(function : @milkir.Function) -> Int32 {
       cost += match inst.opcode {
         Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) =>
           return -1
+        Scalar(Convert(FloatToSignedInt | FloatToUnsignedInt)) if conditional_store =>
+          return -1
         Scalar(_) => 1
+        GlobalValue(g) if conditional_store &&
+          function.global_value_data(g) is Some(ContextField(_, _, Heap(_))) =>
+          1
+        Memory(Load(I32) | LoadAt(I32, _)) if conditional_store &&
+          block.id == function.blocks[0].id => {
+          loads += 1
+          3
+        }
+        Memory(Store(I32) | StoreAt(I32, _)) if conditional_store &&
+          block.id != function.blocks[0].id => {
+          stores += 1
+          3
+        }
         Ext(_, _) if @wasm_milkir.decode_opcode(inst.opcode)
           is Some(SafepointPoll) => 8
         _ => return -1
       }
     }
-    if cost > 32 {
+    if cost > (if conditional_store { 40 } else { 32 }) {
       return -1
     }
   }
-  if checked {
+  if checked ||
+    (conditional_store && loads == 1 && stores == 1 && branches == 1) {
     cost
   } else {
     -1
   }
+}
+
+///|
+fn inline_metadata(
+  call : @milkir.Inst,
+  index : Int32,
+  metadata : Array[@milkir.Metadata],
+) -> Array[@milkir.Metadata] {
+  let mut offset = None
+  for entry in metadata {
+    if entry is SourceByteOffset(value) {
+      offset = Some(value)
+    }
+  }
+  let source = call.metadata.filter(entry => {
+    entry is (SourceLoc(_) | SourceByteOffset(_))
+  })
+  source.push(InlinedFunction(index, offset))
+  source
 }
 
 ///|
@@ -99,13 +136,26 @@ fn clone_checked_leaf_call(
     let copy = copies[block.id]
     for id in callee.block_instruction_ids(block) {
       let inst = callee.instruction_by_id(id).unwrap()
+      let opcode = match inst.opcode {
+        GlobalValue(g) =>
+          @milkir.Opcode::GlobalValue(
+            function.declare_global_value(callee.global_value_data(g).unwrap()),
+          )
+        _ => inst.opcode
+      }
       let cloned = function.new_inst(
-        inst.opcode,
+        opcode,
         inst.args.map(value),
         inst.results.map(value),
       )
-      for metadata in inst.metadata {
-        cloned.add_metadata(metadata)
+      if inline_origin is Some(index) && inst.opcode is Memory(_) {
+        for metadata in inline_metadata(call, index, inst.metadata) {
+          cloned.add_metadata(metadata)
+        }
+      } else {
+        for metadata in inst.metadata {
+          cloned.add_metadata(metadata)
+        }
       }
       copy.append_inst(cloned)
     }
@@ -126,17 +176,7 @@ fn clone_checked_leaf_call(
       _ => abort("checked leaf contains an unadmitted terminator")
     }
     let metadata = if term is Trap(_, _) && inline_origin is Some(index) {
-      let mut offset = None
-      for entry in block.terminator_metadata() {
-        if entry is SourceByteOffset(value) {
-          offset = Some(value)
-        }
-      }
-      let source = call.metadata.filter(entry => {
-        entry is (SourceLoc(_) | SourceByteOffset(_))
-      })
-      source.push(InlinedFunction(index, offset))
-      source
+      inline_metadata(call, index, block.terminator_metadata())
     } else {
       block.terminator_metadata()
     }
@@ -161,66 +201,79 @@ fn inline_checked_leaf_calls(
   }
   let allowance = if expand_checked_leaves { 48 } else { 24 }
   let mut budget = allowance
-  let blocks = function.blocks.copy()
-  // Queue wider loops behind every original candidate so they spend only
-  // the remaining budget. Cloning a guard also adds blocks to the function.
-  let original_count = blocks.length()
-  for i = 0; i < blocks.length() && budget > 0; i = i + 1 {
-    let block = blocks[i]
-    if i < original_count &&
-      !loops.any(loop_ => {
+  let small : Array[@milkir.Block] = []
+  let wide : Array[@milkir.Block] = []
+  for block in function.blocks {
+    if loops.any(loop_ => {
         loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
         loop_.contains(block.id)
       }) {
-      if expand_checked_leaves &&
-        loops.any(loop_ => {
-          loop_.blocks.length() <= 10 && loop_.contains(block.id)
-        }) {
-        blocks.push(block)
-      }
-      continue
-    }
-    let ids = function.block_instruction_ids(block).to_owned()
-    let mut cursor = 0
-    let mut current = block
-    for i, id in ids {
-      let call = function.instruction_by_id(id).unwrap()
-      guard @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
-        templates.get(index) is Some((callee, cost)) &&
-        call.args is [_, lower, _] &&
-        function.defining_inst(lower) is Some(lower_inst) &&
-        lower_inst.opcode is Scalar(IntConst(_)) else {
-        continue
-      }
-      if cost > budget {
-        continue
-      }
-      let term = current.terminator.unwrap()
-      let metadata = current.terminator_metadata()
-      let prefix = ids[cursor:i]
-        .to_owned()
-        .map(id => function.instruction_by_id(id).unwrap())
-      let suffix = ids[i + 1:]
-        .to_owned()
-        .map(id => function.instruction_by_id(id).unwrap())
-      current.set_instructions(prefix)
-      current = clone_checked_leaf_call(
-        function,
-        current,
-        call,
-        callee,
-        if expand_checked_leaves {
-          Some(index)
-        } else {
-          None
-        },
-      )
-      function.discard_inst(call)
-      current.set_instructions(suffix)
-      current.set_terminator(term, metadata~)
-      cursor = i + 1
-      budget -= cost
+      small.push(block)
+    } else if expand_checked_leaves &&
+      loops.any(loop_ => loop_.blocks.length() <= 10 && loop_.contains(block.id)) {
+      wide.push(block)
     }
   }
-  budget < allowance
+  let blocks = small + wide
+  // Select before splitting blocks: range checks retain their existing
+  // small-loop and wide-loop priority regardless of the RC call's position.
+  let selected : Map[Int32, (@milkir.Function, Int32)] = Map([])
+  for stores in [false, true] {
+    if stores && !expand_checked_leaves {
+      break
+    }
+    for block in blocks {
+      if budget <= 0 {
+        break
+      }
+      for id in block.instruction_ids() {
+        let call = function.instruction_by_id(id).unwrap()
+        guard (if stores {
+            call.args.length() == 1
+          } else {
+            call.args is [_, lower, _] &&
+            function.defining_inst(lower)
+            is Some({ opcode: Scalar(IntConst(_)), .. })
+          }) &&
+          @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
+          templates.get(index) is Some((callee, cost)) &&
+          cost <= budget else {
+          continue
+        }
+        selected[id] = (callee, index)
+        budget -= cost
+      }
+    }
+  }
+  for block in blocks {
+    if !block.instruction_ids().any(id => selected.contains(id)) {
+      continue
+    }
+    let ids = block.instruction_ids().to_owned()
+    let term = block.terminator.unwrap()
+    let metadata = block.terminator_metadata()
+    block.clear_instructions_for_move()
+    let mut current = block
+    for id in ids {
+      let inst = function.instruction_by_id(id).unwrap()
+      if selected.get(id) is Some((callee, index)) {
+        current = clone_checked_leaf_call(
+          function,
+          current,
+          inst,
+          callee,
+          if expand_checked_leaves {
+            Some(index)
+          } else {
+            None
+          },
+        )
+        function.discard_inst(inst)
+      } else {
+        current.append_inst(inst)
+      }
+    }
+    current.set_terminator(term, metadata~)
+  }
+  !selected.is_empty()
 }

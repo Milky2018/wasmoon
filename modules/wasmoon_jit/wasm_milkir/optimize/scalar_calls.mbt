@@ -166,6 +166,8 @@ fn inline_leaf_calls(
   templates : Map[Int32, ScalarLeaf],
   context : @wasm_milkir.WasmValidationContext,
   expand_accessors : Bool,
+  budget : Ref[Int32],
+  sites? : Set[Int32],
 ) -> Bool raise @milkir.VerifyError {
   let has_memory_leaf = templates
     .values()
@@ -182,7 +184,7 @@ fn inline_leaf_calls(
       }
     }
   }
-  let mut expanded = 0
+  let initial_budget = budget.val
   let mut inlined_memory = false
   let deferred : Array[@milkir.Block] = []
   fn inline_block(block : @milkir.Block, admit : (LeafKind) -> Bool) -> Unit {
@@ -190,11 +192,12 @@ fn inline_leaf_calls(
     block.clear_instructions_for_move()
     for id in ids {
       let inst = function.instruction_by_id(id).unwrap()
-      if expanded < 256 &&
+      if budget.val > 0 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
+        !(sites is Some(eligible) && !eligible.contains(id)) &&
         templates.get(index) is Some({ body: callee, cost, kind, }) &&
         admit(kind) &&
-        expanded + cost <= 256 &&
+        cost <= budget.val &&
         (match (inst.results, callee.results) {
           ([], []) => true
           ([result], [ty]) => result.ty == ty
@@ -241,11 +244,14 @@ fn inline_leaf_calls(
                 cloned.add_metadata(metadata)
               }
             }
-            if original.opcode is Memory(_) &&
-              kind
-              is (Accessor
-              | LoopLoad(simple=true, ..)
-              | LoopLoad(accessor=true, ..)) {
+            if sites is Some(_) ||
+              (
+                original.opcode is Memory(_) &&
+                kind
+                is (Accessor
+                | LoopLoad(simple=true, ..)
+                | LoopLoad(accessor=true, ..))
+              ) {
               let mut offset = None
               for entry in original.metadata {
                 if entry is SourceByteOffset(value) {
@@ -259,7 +265,7 @@ fn inline_leaf_calls(
               values[result.id] = results[0]
             }
           }
-          expanded += cost
+          budget.val -= cost
           inlined_memory = inlined_memory || !(kind is ScalarLeafBody)
           if body.terminator is Some(Return([returned])) {
             inst.args.clear()
@@ -288,13 +294,13 @@ fn inline_leaf_calls(
     if expand_accessors &&
       loop_size > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
       loop_size <= 10 &&
-      expanded < 256 {
+      budget.val > 0 {
       deferred.push(block)
     }
   }
   // Give the existing scalar and memory candidates first use of the budget.
   for block in deferred {
-    if expanded >= 256 {
+    if budget.val <= 0 {
       break
     }
     inline_block(block, kind => kind is LoopLoad(simple=true, ..))
@@ -305,7 +311,7 @@ fn inline_leaf_calls(
     .values()
     .any(t => t.kind is (Accessor | LoopLoad(accessor=true, ..))) {
     for block in function.blocks {
-      if expanded >= 256 {
+      if budget.val <= 0 {
         break
       }
       if smallest_loop.get(block.id).unwrap_or(0) <= 10 {
@@ -318,5 +324,5 @@ fn inline_leaf_calls(
   if inlined_memory {
     @wasm_milkir.verify_function_with_context(function, context)
   }
-  expanded > 0
+  budget.val < initial_budget
 }

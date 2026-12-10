@@ -171,3 +171,60 @@ fn inline_guarded_reference_calls(
   }
   expanded > 0
 }
+
+///|
+/// The embedding owns the slot proof. Exact type identity is sufficient;
+/// unknown slots and calls requiring a subtype check keep their original traps.
+fn specialize_constant_table_calls(
+  function : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  targets : Map[Int32, Int32],
+  callees : Map[Int32, @milkir.Function],
+  scalar_budget : Ref[Int32],
+) -> Bool raise @milkir.VerifyError {
+  let sites : Set[Int32] = Set([])
+  let templates : Map[Int32, ScalarLeaf] = Map([])
+  let seen : Set[Int32] = Set([])
+  let has_environment = function.params is [(_, I64), ..]
+  for block in function.blocks {
+    for id in block.instruction_ids() {
+      let call = function.instruction_by_id(id).unwrap()
+      guard @wasm_milkir.decode_opcode(call.opcode)
+        is Some(WasmCallIndirect(ty, 0)) &&
+        call.args is [slot, .. args] &&
+        slot.ty == I32 &&
+        function.defining_inst(slot)
+        is Some({ opcode: Scalar(IntConst(k)), .. }) &&
+        targets.get(k.to_int()) is Some(index) &&
+        context.function_has_type_index(index, ty) else {
+        continue
+      }
+      let params = args.to_owned()
+      call.set_opcode(
+        Ext(
+          @wasm_milkir.encode(WasmCall(index)),
+          Signature(params.map(v => v.ty), call.results.map(v => v.ty)),
+        ),
+      )
+      call.args.clear()
+      call.args.append(params)
+      sites.insert(id)
+      if scalar_budget.val > 0 &&
+        !seen.contains(index) &&
+        callees.get(index) is Some(callee) {
+        seen.insert(index)
+        callee.verify()
+        if scalar_leaf(index, callee, has_environment, context, true)
+          is Some(leaf) {
+          templates[index] = leaf
+        }
+      }
+    }
+  }
+  // Only the newly direct sites can spend what remains of this caller's budget.
+  if !templates.is_empty() {
+    inline_leaf_calls(function, templates, context, true, scalar_budget, sites~)
+    |> ignore
+  }
+  !sites.is_empty()
+}

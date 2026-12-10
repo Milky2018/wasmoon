@@ -394,8 +394,9 @@ pub fn WasmValidationContext::empty() -> Self
 pub fn WasmValidationContext::function_has_type_index(Self, Int32, Int32) -> Bool
 pub fn WasmValidationContext::function_is_noncollecting(Self, Int32) -> Bool
 pub fn WasmValidationContext::function_is_readonly(Self, Int32) -> Bool
+pub fn WasmValidationContext::has_single_unshared_memory(Self) -> Bool
 pub fn WasmValidationContext::is_final_type(Self, Int32) -> Bool
-pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
+pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], single_unshared_memory? : Bool, function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
 pub fn WasmValidationContext::struct_field(Self, Int32, Int32) -> WasmFieldContract?
 pub fn WasmValidationContext::struct_fields(Self, Int32) -> ArrayView[WasmFieldContract]?
 pub fn WasmValidationContext::validate_extension(Self, @milkir.ExtensionInstView, Array[@milkir.Type]) -> String?
