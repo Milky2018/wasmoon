@@ -38,13 +38,22 @@ fn resolve_world_in_package(
 
   // 2) Validate world-level `use` against target interface exports.
   // Also track required interfaces for transitive imports.
-  let required : Map[String, IfaceRef] = Map([])
+  let existing_imports : Map[String, IfaceRef] = Map([])
+  let existing_exports : Map[String, IfaceRef] = Map([])
+  let export_deps : Map[String, IfaceRef] = Map([])
   for wi in items {
     match wi {
       Import(p) | Export(p) => {
         let r = use_path_to_iface_ref(pkg_key, p)
         get_iface_type_exports(r, pkgs, iface_type_exports) |> ignore
-        required.set(iface_key(r), r)
+        if wi is Export(_) {
+          existing_exports.set(iface_key(r), r)
+          for dep in iface_deps.get(iface_key(r)).unwrap_or([]) {
+            export_deps.set(iface_key(dep), dep)
+          }
+        } else {
+          existing_imports.set(iface_key(r), r)
+        }
       }
       Use(u) => {
         let r = use_path_to_iface_ref(pkg_key, u.path)
@@ -55,7 +64,7 @@ fn resolve_world_in_package(
             raise ResolveError("unknown name `" + n + "` in use " + u.path.raw)
           }
         }
-        required.set(iface_key(r), r)
+        existing_imports.set(iface_key(r), r)
       }
       ImportInlineInterface(_, iface) | ExportInlineInterface(_, iface) => {
         for ii in iface.items {
@@ -71,7 +80,11 @@ fn resolve_world_in_package(
                   )
                 }
               }
-              required.set(iface_key(r), r)
+              if wi is ExportInlineInterface(_, _) {
+                export_deps.set(iface_key(r), r)
+              } else {
+                existing_imports.set(iface_key(r), r)
+              }
             }
             _ => ()
           }
@@ -88,27 +101,19 @@ fn resolve_world_in_package(
   }
 
   // 3) Add transitive interface imports implied by `use`.
-  let existing_imports : Map[String, IfaceRef] = Map([])
-  let existing_exports : Map[String, IfaceRef] = Map([])
-  for wi in items {
-    match wi {
-      Import(p) => {
-        let r = use_path_to_iface_ref(pkg_key, p)
-        existing_imports.set(iface_key(r), r)
-      }
-      Export(p) => {
-        let r = use_path_to_iface_ref(pkg_key, p)
-        existing_exports.set(iface_key(r), r)
-      }
-      _ => ()
-    }
+  // Once an export takes a dependency from an import, the whole dependency
+  // chain draws its types from imports.
+  for (key, _) in existing_exports {
+    ignore(export_deps.remove(key))
   }
-  let closure = compute_iface_closure(required, iface_deps)
-  for kv in closure {
-    let (k, r) = kv
-    if existing_imports.get(k) is None && existing_exports.get(k) is None {
-      existing_imports.set(k, r)
+  let imported_by_exports = compute_iface_closure(export_deps, iface_deps)
+  for (key, dep) in imported_by_exports {
+    if existing_exports.contains(key) {
+      raise ResolveError(
+        "world \{world.name} requires both the imported and exported interface `\{key}`",
+      )
     }
+    existing_imports.set(key, dep)
   }
 
   // An imported interface always draws its types from other imports, even

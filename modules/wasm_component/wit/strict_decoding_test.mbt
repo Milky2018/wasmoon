@@ -489,3 +489,53 @@ test "world imports dependencies even when they are also exported" {
     bytes,
   )
 }
+
+///|
+test "an exported interface cannot inherit both instances of a dependency" {
+  let interfaces =
+    #|package example:pkg;
+    #|interface a { resource r; }
+    #|interface b { use a.{r}; }
+    #|interface c { use a.{r}; use b.{r as x}; }
+  for
+    world in [
+      "world w { export a; export c; }", "world w { export c; export a; }", "world w { export a; export c-inline: interface { use b.{r}; } }",
+    ] {
+    let pkg = @wit.parse_package(interfaces + "\n" + world)
+    try @wit.resolve_package(pkg, []) catch {
+      ResolveError(msg) => assert_true(msg.contains("example:pkg/a"), msg~)
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("expected conflicting dependency sources")
+    }
+  }
+  // Build the elaborated binary directly so strict decoding exercises its own
+  // resolution step on the conflicting world.
+  let pkg = @wit.parse_package(
+    interfaces + "\nworld w { import a; import b; export a; export c; }",
+  )
+  let bytes = @wit.encode_wit_component_wasm({ root: pkg, deps: [], })
+  rejects(@component.parse_component(bytes).sections, "example:pkg/a")
+  for
+    world in [
+      "world w { use a.{r}; export a; }", "world w { import i: interface { use a.{r}; } export a; }",
+    ] {
+    let resolved = @wit.resolve_package(
+      @wit.parse_package(interfaces + "\n" + world),
+      [],
+    )
+    assert_true(@wit.format_package(resolved.root).contains("import a;"))
+  }
+  for
+    world in [
+      "world w { export c; }", "world w { export a; export b; export c; }",
+    ] {
+    let resolved = @wit.resolve_package(
+      @wit.parse_package(interfaces + "\n" + world),
+      [],
+    )
+    let encoded = @wit.encode_wit_component_wasm(resolved)
+    let decoded = @wit.decode_wit_package_from_component_strict(encoded)
+    assert_eq(@wit.format_package(decoded), @wit.format_package(resolved.root))
+  }
+}
