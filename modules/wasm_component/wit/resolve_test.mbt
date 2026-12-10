@@ -211,3 +211,49 @@ test "wit: world imports and exports have separate checked namespaces" {
     @wit.resolve_package(package_, []) |> ignore
   }
 }
+
+///|
+test "primitive names can be escaped type references" {
+  for
+    (body, reason) in [
+      ("type %u32 = %u32;", "recursive type"),
+      ("type %u32 = a; type a = %u32;", "recursive type"),
+      ("resource %string; type tab = map<u32, %string>;", "map value"),
+      ("type %string = string; type tab = map<%string, u64>;", "map key"),
+    ] {
+    let pkg = @wit.parse_package(
+      "package example:pkg; interface api { " + body + " }",
+    )
+    try @wit.resolve_package(pkg, []) catch {
+      ResolveError(msg) => assert_true(msg.contains(reason), msg~)
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("expected resolution to reject " + body)
+    }
+  }
+  let src =
+    #|package example:pkg;
+    #|interface api {
+    #|  type %u32 = u32;
+    #|  resource %string;
+    #|  type held = own<%string>;
+    #|  take: func(number: %u32, text: string, file: %string, loan: borrow<%string>);
+    #|}
+  let pkg = @wit.resolve_package(@wit.parse_package(src), [])
+  let bytes = @wit.encode_wit_component_wasm(pkg)
+  let decoded = @wit.decode_wit_package_from_component_strict(bytes)
+  let formatted = @wit.format_package(decoded)
+  assert_true(formatted.contains("type %u32 = u32;"))
+  assert_true(formatted.contains("type held = own<%string>;"))
+  assert_true(
+    formatted.contains(
+      "number: %u32, text: string, file: %string, loan: borrow<%string>",
+    ),
+  )
+  assert_eq(
+    @wit.encode_wit_component_wasm(
+      @wit.resolve_package(@wit.parse_package(formatted), []),
+    ),
+    bytes,
+  )
+}

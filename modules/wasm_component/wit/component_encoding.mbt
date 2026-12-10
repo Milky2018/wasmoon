@@ -60,12 +60,25 @@ fn TypeEnv::export_resource(self : TypeEnv, name : String) -> Int32 {
 }
 
 ///|
-fn wit_prim_from_id(name : String) -> @component.PrimValType? {
-  if name == "error-context" {
-    None
-  } else {
-    @component.PrimValType::from_name(name)
+fn TypeEnv::export_type_alias(
+  self : TypeEnv,
+  name : String,
+  rhs : String,
+) -> Unit raise WitError {
+  let target = match @component.PrimValType::from_name(rhs) {
+    Some(p) => self.alloc_type(DefValType(p))
+    None => {
+      let source = unescape_type_name(rhs)
+      guard self.named_typeidx.get(source) is Some(idx) else {
+        raise EncodeError("unknown type `\{source}`")
+      }
+      if self.resources.contains(source) {
+        self.resources.set(name, true)
+      }
+      idx
+    }
   }
+  self.export_type(name, Eq(target)) |> ignore
 }
 
 ///|
@@ -102,9 +115,10 @@ fn lower_valtype_in_typedef(
       if n == "_" {
         raise EncodeError("wildcard `_` is only allowed in `result<_, E>`")
       } else {
-        match wit_prim_from_id(n) {
+        match @component.PrimValType::from_name(n) {
           Some(p) => Prim(p)
-          None =>
+          None => {
+            let n = unescape_type_name(n)
             if env.resources.get(n) is Some(true) {
               let ridx = env.named_typeidx
                 .get(n)
@@ -121,6 +135,7 @@ fn lower_valtype_in_typedef(
                   )
               }
             }
+          }
         }
       }
     Record(fields) => {
@@ -218,7 +233,8 @@ fn lower_valtype_in_typedef(
         "borrow" | "own" =>
           match args {
             [Id(resource)] => {
-              guard env.named_typeidx.get(resource) is Some(ridx) else {
+              guard env.named_typeidx.get(unescape_type_name(resource))
+                is Some(ridx) else {
                 raise EncodeError("unknown type `\{resource}` in \{name}<>")
               }
               let typedef : @component.TypeDef = if name == "borrow" {
@@ -247,9 +263,10 @@ fn lower_valtype_in_value(
 ) -> @component.ValType raise WitError {
   match t {
     Id(n) =>
-      match wit_prim_from_id(n) {
+      match @component.PrimValType::from_name(n) {
         Some(p) => Prim(p)
-        None =>
+        None => {
+          let n = unescape_type_name(n)
           if env.resources.get(n) is Some(true) {
             let ridx = env.named_typeidx
               .get(n)
@@ -267,6 +284,7 @@ fn lower_valtype_in_value(
                 )
             }
           }
+        }
       }
     _ => lower_valtype_in_typedef(env, t)
   }
@@ -284,10 +302,11 @@ fn build_instancetype_typedef(
 }
 
 ///|
-fn build_interface_instancetype_full(
+fn encode_interface_instance(
   iface : Interface,
   imported_types : Array[(String, Int32, Bool)],
-) -> @component.TypeDef raise WitError {
+  types_only~ : Bool,
+) -> TypeEnv raise WitError {
   // imported_types: (local_name, outer_typeidx, is_resource)
   let env = TypeEnv()
 
@@ -317,8 +336,11 @@ fn build_interface_instancetype_full(
   fn collect_deps(t : TypeExpr, deps : Set[String]) -> Unit {
     match t {
       Id(name) =>
-        if wit_prim_from_id(name) is None && local_types.contains(name) {
-          deps.insert(name)
+        if @component.PrimValType::from_name(name) is None {
+          let target = unescape_type_name(name)
+          if local_types.contains(target) {
+            deps.insert(target)
+          }
         }
       Apply(_, args) =>
         for arg in args {
@@ -373,24 +395,7 @@ fn build_interface_instancetype_full(
     match local_types.get(name) {
       Some(TypeAlias(t)) =>
         match t.ty {
-          Id(rhs) =>
-            match wit_prim_from_id(rhs) {
-              Some(p) => {
-                let base = env.alloc_type(DefValType(p))
-                env.export_type(t.name, Eq(base)) |> ignore
-              }
-              None => {
-                let target = env.named_typeidx
-                  .get(rhs)
-                  .unwrap_or_else(() => {
-                    raise EncodeError("unknown type `" + rhs + "`")
-                  })
-                env.export_type(t.name, Eq(target)) |> ignore
-                if env.resources.get(rhs) is Some(true) {
-                  env.resources.set(t.name, true)
-                }
-              }
-            }
+          Id(rhs) => env.export_type_alias(t.name, rhs)
           Record(fields) => {
             let lowered : Array[@component.RecordField] = [
               for (label, ty) in fields => {
@@ -465,7 +470,8 @@ fn build_interface_instancetype_full(
               "borrow" | "own" =>
                 match args {
                   [Id(resource)] => {
-                    guard env.named_typeidx.get(resource) is Some(ridx) else {
+                    guard env.named_typeidx.get(unescape_type_name(resource))
+                      is Some(ridx) else {
                       raise EncodeError("unknown type `\{resource}` in \{nm}<>")
                     }
                     if nm == "borrow" {
@@ -550,23 +556,7 @@ fn build_interface_instancetype_full(
           }
         Some(TypeAlias(t)) =>
           if t.ty is Id(rhs) && !env.named_typeidx.contains(t.name) {
-            match wit_prim_from_id(rhs) {
-              Some(p) => {
-                let base = env.alloc_type(DefValType(p))
-                env.export_type(t.name, Eq(base)) |> ignore
-              }
-              None => {
-                let target = env.named_typeidx
-                  .get(rhs)
-                  .unwrap_or_else(() => {
-                    raise EncodeError("unknown type `" + rhs + "`")
-                  })
-                env.export_type(t.name, Eq(target)) |> ignore
-                if env.resources.get(rhs) is Some(true) {
-                  env.resources.set(t.name, true)
-                }
-              }
-            }
+            env.export_type_alias(t.name, rhs)
           }
         _ => ()
       }
@@ -579,6 +569,9 @@ fn build_interface_instancetype_full(
     }
   }
 
+  if types_only {
+    return env
+  }
   for it in iface.items {
     match it {
       Func(f) => {
@@ -606,7 +599,7 @@ fn build_interface_instancetype_full(
         for m in r.methods {
           let self_ty = lower_valtype_in_value(
             env,
-            Apply("borrow", [Id(r.name)]),
+            Apply("borrow", [named_type_ref(r.name)]),
           )
           let params : Array[@component.Param] = [
             { label: "self", ty: self_ty, },
@@ -635,97 +628,7 @@ fn build_interface_instancetype_full(
       _ => ()
     }
   }
-  build_instancetype_typedef(env.decls)
-}
-
-///|
-fn build_interface_instancetype_types_only(
-  iface : Interface,
-) -> @component.TypeDef raise WitError {
-  let items : Array[InterfaceItem] = []
-  for it in iface.items {
-    match it {
-      TypeAlias(_) | Record(_) | Variant(_) | Flags(_) | Enum(_) =>
-        items.push(it)
-      Resource(r) => items.push(Resource({ name: r.name, methods: [], }))
-      _ => ()
-    }
-  }
-  build_interface_instancetype_full({ name: iface.name, items, }, [])
-}
-
-///|
-fn build_componenttype_wrapper_for_interface(
-  iface : Interface,
-  pkg_key : String,
-  pkg_name : String,
-  pkg_version : String?,
-  iface_map : Map[String, Interface],
-) -> @component.TypeDef raise WitError {
-  let deps : Map[String, Array[(String, String?)]] = Map([])
-  for it in iface.items {
-    if it is Use(u) {
-      let (pkg_key_opt, name, _) = split_use_path(u.path)
-      let dep_key = pkg_key_opt.unwrap_or(pkg_key)
-      let iface_key = dep_key + "#" + name
-      let list = deps.get(iface_key).unwrap_or([])
-      for pair in u.names {
-        list.push(pair)
-      }
-      deps.set(iface_key, list)
-    }
-  }
-  let decls : Array[@component.ComponentDecl] = []
-  let mut next_typeidx = 0
-  let mut next_instanceidx = 0
-  let imported_types : Array[(String, Int32, Bool)] = []
-  let type_kind = @component.Sort::Type.to_decl_alias_kind()
-
-  // Encode dependencies as imported instances and alias their type exports.
-  for (iface_key, names) in deps.iter() {
-    let dep_iface = iface_map
-      .get(iface_key)
-      .unwrap_or_else(() => {
-        raise EncodeError("unknown interface `" + iface_key + "`")
-      })
-    let hash = find_last_code_unit(iface_key, '#')
-    let dep_pkg_key = match hash {
-      Some(i) => slice_ascii(iface_key, 0, i)
-      None => iface_key
-    }
-    let dep_iface_name = match hash {
-      Some(i) => slice_ascii(iface_key, i + 1, iface_key.length())
-      None => dep_iface.name
-    }
-    let (dep_pkg_name, dep_ver) = split_pkg_key(dep_pkg_key)
-    let dep_full = iface_full_name(dep_pkg_name, dep_iface_name, dep_ver)
-    decls.push(Type(build_interface_instancetype_types_only(dep_iface)))
-    let dep_inst_typeidx = next_typeidx
-    next_typeidx += 1
-    decls.push(Import(dep_full, [], InstanceType(dep_inst_typeidx)))
-    let dep_inst_idx = next_instanceidx
-    next_instanceidx += 1
-    for pair in names {
-      let remote = pair.0
-      let local_name = pair.1.unwrap_or(remote)
-      decls.push(AliasInstanceExport(type_kind, dep_inst_idx, remote))
-      let outer_ti = next_typeidx
-      next_typeidx += 1
-      let mut is_res = false
-      for it2 in dep_iface.items {
-        if it2 is Resource(r) && r.name == remote {
-          is_res = true
-        }
-      }
-      imported_types.push((local_name, outer_ti, is_res))
-    }
-  }
-
-  decls.push(Type(build_interface_instancetype_full(iface, imported_types)))
-  let my_inst_typeidx = next_typeidx
-  let full = iface_full_name(pkg_name, iface.name, pkg_version)
-  decls.push(Export(full, [], InstanceType(my_inst_typeidx)))
-  ComponentType(decls)
+  env
 }
 
 ///|
@@ -734,25 +637,13 @@ fn build_componenttype_inner_for_world(
   cur_pkg_key : String,
   iface_map : Map[String, Interface],
 ) -> @component.TypeDef raise WitError {
-  let decls : Array[@component.ComponentDecl] = []
-  let pairs : Array[(Bool, Interface, String)] = []
+  let entries : Array[(IfaceRef, Bool)] = []
   for wi in world.items {
     match wi {
-      Import(p) | Export(p) => {
-        let is_import = wi is Import(_)
-        let rkey = iface_ref_key(cur_pkg_key, p)
-        let iface = iface_map
-          .get(rkey)
-          .unwrap_or_else(() => {
-            raise EncodeError(
-              "unknown interface `" + p.raw + "` in world `" + world.name + "`",
-            )
-          })
-        let (pkg_key_opt, name, _) = split_use_path(p)
-        let pkg_key = pkg_key_opt.unwrap_or(cur_pkg_key)
-        let (pkg_name, pkg_ver) = split_pkg_key(pkg_key)
-        let full = iface_full_name(pkg_name, name, pkg_ver)
-        pairs.push((is_import, iface, full))
+      Import(path) | Export(path) => {
+        let ref_ = use_path_to_iface_ref(cur_pkg_key, path)
+        let importing = wi is Import(_)
+        entries.push((ref_, importing))
       }
       _ =>
         raise EncodeError(
@@ -762,17 +653,105 @@ fn build_componenttype_inner_for_world(
         )
     }
   }
-  let mut local_typeidx = 0
-  for (is_import, iface, full) in pairs {
-    decls.push(Type(build_interface_instancetype_types_only(iface)))
+  build_interface_scope(
+    entries,
+    iface_map,
+    world.name,
+    types_only_imports=false,
+  )
+}
+
+///|
+priv struct EncodedInstance {
+  index : Int32
+  resources : Map[String, Bool]
+}
+
+///|
+/// Emit dependencies before their users so each alias refers to an existing
+/// instance and inherits the resource identity of the exported type.
+fn build_interface_scope(
+  entries : Array[(IfaceRef, Bool)],
+  iface_map : Map[String, Interface],
+  owner : String,
+  types_only_imports~ : Bool,
+) -> @component.TypeDef raise WitError {
+  let declared : Set[(String, Bool)] = Set([])
+  for (ref_, importing) in entries {
+    let key = (iface_key(ref_), importing)
+    if declared.contains(key) {
+      raise EncodeError("duplicate interface `\{key.0}` in `\{owner}`")
+    }
+    declared.insert(key)
+  }
+  let decls : Array[@component.ComponentDecl] = []
+  let instances : Map[(String, Bool), EncodedInstance] = Map([])
+  let visiting : Set[(String, Bool)] = Set([])
+  let mut next_type = 0
+  fn emit_instance(
+    ref_ : IfaceRef,
+    importing : Bool,
+  ) -> EncodedInstance raise WitError {
+    let key = (iface_key(ref_), importing)
+    if instances.get(key) is Some(instance) {
+      return instance
+    }
+    if visiting.contains(key) {
+      raise EncodeError("cyclic interface dependency in `\{owner}`")
+    }
+    visiting.insert(key)
+    guard iface_map.get(key.0) is Some(iface) else {
+      raise EncodeError("unknown interface `\{key.0}` in `\{owner}`")
+    }
+    let imported_types = []
+    for item in iface.items {
+      if item is Use(use_) {
+        let src = use_path_to_iface_ref(ref_.pkg_key, use_.path)
+        // An exported interface uses its exported dependencies when present.
+        // Imported interfaces always draw their types from imports.
+        let source = emit_instance(
+          src,
+          importing || !declared.contains((iface_key(src), false)),
+        )
+        for (remote, rename) in use_.names {
+          let is_resource = source.resources.contains(remote)
+          decls.push(
+            AliasInstanceExport(
+              @component.Sort::Type.to_decl_alias_kind(),
+              source.index,
+              remote,
+            ),
+          )
+          imported_types.push(
+            (rename.unwrap_or(remote), next_type, is_resource),
+          )
+          next_type += 1
+        }
+      }
+    }
+    let (pkg, ver) = split_pkg_key(ref_.pkg_key)
+    let full = iface_full_name(pkg, ref_.name, ver)
+    let env = encode_interface_instance(
+      iface,
+      imported_types,
+      types_only=importing && types_only_imports,
+    )
+    decls.push(Type(build_instancetype_typedef(env.decls)))
     decls.push(
-      if is_import {
-        Import(full, [], InstanceType(local_typeidx))
+      if importing {
+        Import(full, [], InstanceType(next_type))
       } else {
-        Export(full, [], InstanceType(local_typeidx))
+        Export(full, [], InstanceType(next_type))
       },
     )
-    local_typeidx += 1
+    next_type += 1
+    let instance = { index: instances.length(), resources: env.resources, }
+    instances.set(key, instance)
+    visiting.remove(key) |> ignore
+    instance
+  }
+  for (ref_, importing) in entries {
+    ignore(emit_instance(ref_, importing))
   }
   ComponentType(decls)
 }
@@ -812,14 +791,6 @@ fn split_pkg_key(key : String) -> (String, String?) {
 }
 
 ///|
-fn iface_ref_key(cur_pkg_key : String, p : UsePath) -> String {
-  match split_use_path(p) {
-    (None, name, _) => cur_pkg_key + "#" + name
-    (Some(k), name, _) => k + "#" + name
-  }
-}
-
-///|
 fn iface_full_name(pkg_name : String, iface : String, ver : String?) -> String {
   match ver {
     Some(v) => pkg_name + "/" + iface + "@" + v
@@ -846,7 +817,9 @@ fn make_wit_type_export(name : String, typeidx : Int32) -> @component.Export {
 }
 
 ///|
-pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
+fn build_wit_package_wrappers(
+  res : ResolveResult,
+) -> Array[(String, @component.TypeDef)] raise WitError {
   let root_key = pkg_key_of(res.root)
   let (root_pkg_name, root_pkg_ver) = split_pkg_key(root_key)
   let iface_map : Map[String, Interface] = Map([])
@@ -858,7 +831,7 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
     let pkg_key = pkg_key_of(pkg)
     for it in pkg.items {
       if it is Interface(i) {
-        iface_map.set(pkg_key + "#" + i.name, i)
+        iface_map.set(iface_key({ pkg_key, name: i.name, }), i)
       }
     }
   }
@@ -872,26 +845,35 @@ pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
       _ => ()
     }
   }
-  root_ifaces.sort_by((a, b) => a.name.compare(b.name))
+  // The resolver orders interfaces before the interfaces that use them.
   root_worlds.sort_by((a, b) => a.name.compare(b.name))
 
-  let sections : Array[@component.ComponentSection] = []
-  let mut export_typeidx = 0
+  let wrappers = []
   for iface in root_ifaces {
-    let wrapper = build_componenttype_wrapper_for_interface(
-      iface, root_key, root_pkg_name, root_pkg_ver, iface_map,
+    let wrapper = build_interface_scope(
+      [({ pkg_key: root_key, name: iface.name, }, false)],
+      iface_map,
+      iface.name,
+      types_only_imports=true,
     )
-    sections.push(Type([wrapper]))
-    sections.push(Export([make_wit_type_export(iface.name, export_typeidx)]))
-    export_typeidx += 2
+    wrappers.push((iface.name, wrapper))
   }
   for world in root_worlds {
     let wrapper = build_componenttype_wrapper_for_world(
       world, root_key, root_pkg_name, root_pkg_ver, iface_map,
     )
+    wrappers.push((world.name, wrapper))
+  }
+  wrappers
+}
+
+///|
+pub fn encode_wit_component_wasm(res : ResolveResult) -> Bytes raise WitError {
+  let sections : Array[@component.ComponentSection] = []
+  for i, pair in build_wit_package_wrappers(res) {
+    let (name, wrapper) = pair
     sections.push(Type([wrapper]))
-    sections.push(Export([make_wit_type_export(world.name, export_typeidx)]))
-    export_typeidx += 2
+    sections.push(Export([make_wit_type_export(name, 2 * i)]))
   }
   @component.encode_component_sections(sections)
 }

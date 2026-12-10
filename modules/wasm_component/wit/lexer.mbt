@@ -52,6 +52,7 @@ priv enum TokenKind {
 ///|
 priv struct Token {
   kind : TokenKind
+  escaped : Bool
   line : Int32
   col : Int32
 }
@@ -101,7 +102,7 @@ fn lex_tokens(src : String) -> Array[Token] raise WitError {
       _ => raise LexError(line~, col~, message="unexpected character")
     }
     if kind is Some(kind) {
-      tokens.push({ kind, line, col, })
+      tokens.push({ kind, line, col, escaped: src.code_unit_at(start) == '%', })
     }
     for i in start..<scanner.cursor {
       if src.code_unit_at(i) == '\n' {

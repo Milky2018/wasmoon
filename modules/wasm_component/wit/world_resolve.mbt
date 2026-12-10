@@ -7,7 +7,7 @@ fn resolve_world_in_package(
   world : World,
   pkgs : Map[String, Package],
   local_worlds : Map[String, World],
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   iface_deps : Map[String, Array[IfaceRef]],
   resolved_worlds : Map[String, World],
   local_resolved_worlds : Map[String, World],
@@ -38,13 +38,22 @@ fn resolve_world_in_package(
 
   // 2) Validate world-level `use` against target interface exports.
   // Also track required interfaces for transitive imports.
-  let required : Map[String, IfaceRef] = Map([])
+  let existing_imports : Map[String, IfaceRef] = Map([])
+  let existing_exports : Map[String, IfaceRef] = Map([])
+  let export_deps : Map[String, IfaceRef] = Map([])
   for wi in items {
     match wi {
       Import(p) | Export(p) => {
         let r = use_path_to_iface_ref(pkg_key, p)
         get_iface_type_exports(r, pkgs, iface_type_exports) |> ignore
-        required.set(iface_key(r), r)
+        if wi is Export(_) {
+          existing_exports.set(iface_key(r), r)
+          for dep in iface_deps.get(iface_key(r)).unwrap_or([]) {
+            export_deps.set(iface_key(dep), dep)
+          }
+        } else {
+          existing_imports.set(iface_key(r), r)
+        }
       }
       Use(u) => {
         let r = use_path_to_iface_ref(pkg_key, u.path)
@@ -55,7 +64,7 @@ fn resolve_world_in_package(
             raise ResolveError("unknown name `" + n + "` in use " + u.path.raw)
           }
         }
-        required.set(iface_key(r), r)
+        existing_imports.set(iface_key(r), r)
       }
       ImportInlineInterface(_, iface) | ExportInlineInterface(_, iface) => {
         for ii in iface.items {
@@ -71,7 +80,11 @@ fn resolve_world_in_package(
                   )
                 }
               }
-              required.set(iface_key(r), r)
+              if wi is ExportInlineInterface(_, _) {
+                export_deps.set(iface_key(r), r)
+              } else {
+                existing_imports.set(iface_key(r), r)
+              }
             }
             _ => ()
           }
@@ -88,31 +101,25 @@ fn resolve_world_in_package(
   }
 
   // 3) Add transitive interface imports implied by `use`.
-  let existing_imports : Map[String, IfaceRef] = Map([])
-  let existing_exports : Map[String, IfaceRef] = Map([])
-  for wi in items {
-    match wi {
-      Import(p) => {
-        let r = use_path_to_iface_ref(pkg_key, p)
-        existing_imports.set(iface_key(r), r)
-      }
-      Export(p) => {
-        let r = use_path_to_iface_ref(pkg_key, p)
-        existing_exports.set(iface_key(r), r)
-      }
-      _ => ()
-    }
+  // Once an export takes a dependency from an import, the whole dependency
+  // chain draws its types from imports.
+  for (key, _) in existing_exports {
+    ignore(export_deps.remove(key))
   }
-  let closure = compute_iface_closure(required, iface_deps)
-  for kv in closure {
-    let (k, r) = kv
-    if existing_imports.get(k) is None && existing_exports.get(k) is None {
-      existing_imports.set(k, r)
+  let imported_by_exports = compute_iface_closure(export_deps, iface_deps)
+  for (key, dep) in imported_by_exports {
+    if existing_exports.contains(key) {
+      raise ResolveError(
+        "world \{world.name} requires both the imported and exported interface `\{key}`",
+      )
     }
+    existing_imports.set(key, dep)
   }
 
-  // Sort interface imports so dependencies appear first.
-  let import_list = topo_sort_ifaces(existing_imports, iface_deps)
+  // An imported interface always draws its types from other imports, even
+  // when the world also exports one of those interfaces.
+  let imports = compute_iface_closure(existing_imports, iface_deps)
+  let import_list = topo_sort_ifaces(imports, iface_deps)
 
   // Rebuild world items with new interface imports at the front.
   let rebuilt : Array[WorldItem] = []
@@ -378,7 +385,7 @@ fn iface_ref_to_use_path(cur_pkg_key : String, r : IfaceRef) -> String {
 ///|
 fn validate_inline_interface_types(
   iface : InlineInterface,
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   pkgs : Map[String, Package],
   pkg_key : String,
 ) -> Unit raise WitError {
@@ -389,10 +396,7 @@ fn validate_inline_interface_types(
       scope.import_use(use_, pkg_key, pkgs, iface_type_exports) |> ignore
     }
   }
-  for item in iface.items {
-    validate_declaration_types(scope.types, item)
-  }
-  check_type_cycles(iface.items, scope.context)
+  scope.validate_items(iface.items)
 }
 
 ///|
@@ -400,7 +404,7 @@ fn validate_world_types(
   world_name : String,
   items : Array[WorldItem],
   pkg_key : String,
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   pkgs : Map[String, Package],
 ) -> Unit raise WitError {
   let declarations : Array[InterfaceItem] = []
@@ -419,24 +423,19 @@ fn validate_world_types(
   let exports = TypeNamespace("exports of world `" + world_name + "`")
   for item in items {
     match item {
-      ImportFunc(function_) => scope.add_name(function_.name, false)
-      ImportInlineInterface(name, _) => scope.add_name(name, false)
-      ExportFunc(function_) => exports.add_name(function_.name, false)
-      ExportInlineInterface(name, _) => exports.add_name(name, false)
+      ImportFunc(function_) => scope.add_name(function_.name)
+      ImportInlineInterface(name, _) => scope.add_name(name)
+      ExportFunc(function_) => exports.add_name(function_.name)
+      ExportInlineInterface(name, _) => exports.add_name(name)
       _ => ()
     }
   }
+  scope.validate_items(declarations)
   for item in items {
-    match item {
-      ImportFunc(function_) | ExportFunc(function_) =>
-        validate_func_sig(scope.types, function_)
-      _ =>
-        if item.interface_declaration() is Some(declaration) {
-          validate_declaration_types(scope.types, declaration)
-        }
+    if item is (ImportFunc(function_) | ExportFunc(function_)) {
+      scope.validate_func_sig(function_)
     }
   }
-  check_type_cycles(declarations, scope.context)
 }
 
 ///|

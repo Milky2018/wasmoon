@@ -61,7 +61,7 @@ pub fn resolve_package(
   let order = topo_sort_packages(pkgs)
 
   // Global interface dependency information for world transitive-import computation.
-  let iface_type_exports : Map[String, Map[String, Bool]] = Map([]) // iface_key -> exported type/resource names
+  let iface_type_exports : Map[String, Map[String, TypeBinding]] = Map([]) // iface_key -> exported type/resource names
   let iface_deps : Map[String, Array[IfaceRef]] = Map([]) // iface_key -> direct interface deps
   let resolved_pkgs : Map[String, Package] = Map([])
   let resolved_worlds : Map[String, World] = Map([]) // world_key -> resolved world
@@ -354,7 +354,7 @@ fn resolve_one_package(
   pkg_key : String,
   pkg : Package,
   pkgs : Map[String, Package],
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
   iface_deps : Map[String, Array[IfaceRef]],
   resolved_worlds : Map[String, World],
 ) -> (Package, Array[(String, World)]) raise WitError {
@@ -499,9 +499,25 @@ fn resolve_one_package(
 }
 
 ///|
+priv enum TypeContents {
+  Plain
+  Character
+  ContainsHandle
+  ContainsBorrow
+}
+
+///|
+priv enum TypeBinding {
+  Alias(TypeExpr)
+  Members(Array[TypeExpr])
+  Resolving
+  Resolved(TypeContents)
+}
+
+///|
 priv struct TypeNamespace {
   names : Map[String, Bool]
-  types : Map[String, Bool]
+  types : Map[String, TypeBinding]
   context : String
 }
 
@@ -514,14 +530,14 @@ fn TypeNamespace::TypeNamespace(context : String) -> TypeNamespace {
 fn TypeNamespace::add_name(
   self : TypeNamespace,
   name : String,
-  is_type : Bool,
+  binding? : TypeBinding,
 ) -> Unit raise WitError {
   if self.names.get(name) is Some(_) {
     raise ResolveError("duplicate name `" + name + "` in " + self.context)
   }
   self.names.set(name, true)
-  if is_type {
-    self.types.set(name, true)
+  if binding is Some(ty) {
+    self.types.set(name, ty)
   }
 }
 
@@ -532,13 +548,18 @@ fn TypeNamespace::define_items(
 ) -> Unit raise WitError {
   for item in items {
     match item {
-      Func(f) => self.add_name(f.name, false)
-      TypeAlias(t) => self.add_name(t.name, true)
-      Record(r) => self.add_name(r.name, true)
-      Resource(r) => self.add_name(r.name, true)
-      Variant(v) => self.add_name(v.name, true)
-      Flags(f) => self.add_name(f.name, true)
-      Enum(e) => self.add_name(e.name, true)
+      Func(f) => self.add_name(f.name)
+      TypeAlias(t) => self.add_name(t.name, binding=Alias(t.ty))
+      Record(r) =>
+        self.add_name(r.name, binding=Members(r.fields.map(f => f.1)))
+      Resource(r) => self.add_name(r.name, binding=Resolved(ContainsHandle))
+      Variant(v) =>
+        self.add_name(
+          v.name,
+          binding=Members(v.cases.filter_map(c => c.payload)),
+        )
+      Flags(f) => self.add_name(f.name, binding=Resolved(Plain))
+      Enum(e) => self.add_name(e.name, binding=Resolved(Plain))
       Use(_) => ()
     }
   }
@@ -550,42 +571,36 @@ fn TypeNamespace::import_use(
   use_ : UseItem,
   pkg_key : String,
   pkgs : Map[String, Package],
-  iface_type_exports : Map[String, Map[String, Bool]],
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
 ) -> IfaceRef raise WitError {
   let target = use_path_to_iface_ref(pkg_key, use_.path)
   let exports = get_iface_type_exports(target, pkgs, iface_type_exports)
   for (name, renamed) in use_.names {
-    if exports.get(name) is None {
+    guard exports.get(name) is Some(binding) else {
       raise ResolveError("unknown name `" + name + "` in use " + use_.path.raw)
     }
-    self.add_name(renamed.unwrap_or(name), true)
+    self.add_name(renamed.unwrap_or(name), binding~)
   }
   target
 }
 
 ///|
-fn validate_declaration_types(
-  visible : Map[String, Bool],
-  item : InterfaceItem,
+fn TypeNamespace::validate_items(
+  self : TypeNamespace,
+  items : Array[InterfaceItem],
 ) -> Unit raise WitError {
-  match item {
-    TypeAlias(t) => validate_type_expr(visible, t.ty)
-    Record(r) =>
-      for (_, ty) in r.fields {
-        validate_type_expr(visible, ty)
-      }
-    Variant(v) =>
-      for case_ in v.cases {
-        if case_.payload is Some(ty) {
-          validate_type_expr(visible, ty)
+  for (name, _) in self.types {
+    self.resolve_named_type(name) |> ignore
+  }
+  for item in items {
+    match item {
+      Resource(r) =>
+        for method_ in r.methods {
+          self.validate_func_sig(method_)
         }
-      }
-    Resource(r) =>
-      for function_ in r.methods {
-        validate_func_sig(visible, function_)
-      }
-    Func(f) => validate_func_sig(visible, f)
-    _ => ()
+      Func(f) => self.validate_func_sig(f)
+      _ => ()
+    }
   }
 }
 
@@ -608,8 +623,8 @@ fn resolve_interface_in_package(
   pkg_key : String,
   iface : Interface,
   pkgs : Map[String, Package],
-  iface_type_exports : Map[String, Map[String, Bool]],
-) -> (Map[String, Bool], Array[IfaceRef]) raise WitError {
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
+) -> (Map[String, TypeBinding], Array[IfaceRef]) raise WitError {
   let scope = TypeNamespace("interface `" + iface.name + "`")
   scope.define_items(iface.items)
   let dependencies : Array[IfaceRef] = []
@@ -620,10 +635,7 @@ fn resolve_interface_in_package(
       )
     }
   }
-  for item in iface.items {
-    validate_declaration_types(scope.types, item)
-  }
-  check_type_cycles(iface.items, scope.context)
+  scope.validate_items(iface.items)
   (scope.types, dependencies)
 }
 
@@ -631,8 +643,8 @@ fn resolve_interface_in_package(
 fn get_iface_type_exports(
   target : IfaceRef,
   pkgs : Map[String, Package],
-  iface_type_exports : Map[String, Map[String, Bool]],
-) -> Map[String, Bool] raise WitError {
+  iface_type_exports : Map[String, Map[String, TypeBinding]],
+) -> Map[String, TypeBinding] raise WitError {
   // Validate that the target interface exists and is resolved.
   let pkg = pkgs
     .get(target.pkg_key)
@@ -672,48 +684,128 @@ fn use_path_to_iface_ref(cur_pkg_key : String, path : UsePath) -> IfaceRef {
 }
 
 ///|
-fn validate_func_sig(
-  visible_types : Map[String, Bool],
+fn TypeNamespace::validate_func_sig(
+  self : TypeNamespace,
   f : FuncDecl,
 ) -> Unit raise WitError {
   for p in f.params {
-    validate_type_expr(visible_types, p.1)
+    self.type_contents(p.1) |> ignore
   }
   for r in f.results {
-    validate_type_expr(visible_types, r.1)
+    if self.type_contents(r.1) is ContainsBorrow {
+      raise ResolveError("function result cannot contain a borrow")
+    }
   }
 }
 
 ///|
-fn validate_type_expr(
-  visible_types : Map[String, Bool],
+/// Resolve forward references once. The result travels with the type across `use` aliases.
+fn TypeNamespace::resolve_named_type(
+  self : TypeNamespace,
+  name : String,
+) -> TypeContents raise WitError {
+  let contents = match self.types.get(name) {
+    None => raise ResolveError("unknown type `" + name + "`")
+    Some(Resolving) =>
+      raise ResolveError(
+        "recursive type definition involving `" + name + "` in " + self.context,
+      )
+    Some(Resolved(contents)) => return contents
+    Some(Alias(ty)) => {
+      self.types.set(name, Resolving)
+      self.type_contents(ty)
+    }
+    Some(Members(members)) => {
+      self.types.set(name, Resolving)
+      self.aggregate_contents(members.iter())
+    }
+  }
+  self.types.set(name, Resolved(contents))
+  contents
+}
+
+///|
+fn TypeNamespace::type_contents(
+  self : TypeNamespace,
   t : TypeExpr,
-) -> Unit raise WitError {
+) -> TypeContents raise WitError {
   match t {
+    Id("char") => Character
+    Id("error-context") => ContainsHandle
     Id(n) =>
-      if is_builtin_type(n) || visible_types.get(n) is Some(_) {
-        ()
+      if is_builtin_type(n) {
+        Plain
       } else {
-        raise ResolveError("unknown type `" + n + "`")
+        self.resolve_named_type(unescape_type_name(n))
       }
-    Apply(name, args) => {
-      if !is_builtin_ctor(name) {
-        raise ResolveError("unknown type constructor `" + name + "`")
+    Apply("map", args) => {
+      guard args is [key, value] else {
+        raise ResolveError("map<K, V> requires key and value types")
       }
-      for a in args {
-        validate_type_expr(visible_types, a)
+      guard key is Id(n) && is_map_key_type(n) else {
+        raise ResolveError(
+          "a WIT map key must be an integer, bool, char, or string",
+        )
+      }
+      if self.type_contents(value) is (ContainsHandle | ContainsBorrow) {
+        raise ResolveError(
+          "a WIT map value cannot contain a handle, future, stream, or error-context",
+        )
+      }
+      Plain
+    }
+    Apply("future" | "stream" as name, args) => {
+      for arg in args {
+        match self.type_contents(arg) {
+          ContainsBorrow =>
+            raise ResolveError(name + " payload cannot contain a borrow")
+          Character if name == "stream" =>
+            raise ResolveError("stream<char> is not valid")
+          _ => ()
+        }
+      }
+      ContainsHandle
+    }
+    Apply("own" | "borrow" as name, args) => {
+      self.aggregate_contents(args.iter()) |> ignore
+      if name == "borrow" {
+        ContainsBorrow
+      } else {
+        ContainsHandle
       }
     }
-    Record(fields) =>
-      for field in fields {
-        validate_type_expr(visible_types, field.1)
-      }
+    Apply("tuple" | "list" | "option" | "result", args) =>
+      self.aggregate_contents(args.iter())
+    Apply(name, _) =>
+      raise ResolveError("unknown type constructor `" + name + "`")
+    Record(fields) => self.aggregate_contents(fields.iter().map(f => f.1))
   }
+}
+
+///|
+fn TypeNamespace::aggregate_contents(
+  self : TypeNamespace,
+  types : Iter[TypeExpr],
+) -> TypeContents raise WitError {
+  // Validate every child. A composite containing char is not itself char.
+  let mut contents : TypeContents = Plain
+  for ty in types {
+    match self.type_contents(ty) {
+      ContainsBorrow => contents = ContainsBorrow
+      ContainsHandle if contents is Plain => contents = ContainsHandle
+      _ => ()
+    }
+  }
+  contents
 }
 
 ///|
 fn is_builtin_type(n : String) -> Bool {
-  n == "_" ||
+  n == "_" || @component.PrimValType::from_name(n) is Some(_)
+}
+
+///|
+fn is_map_key_type(n : String) -> Bool {
   n == "u8" ||
   n == "u16" ||
   n == "u32" ||
@@ -722,108 +814,7 @@ fn is_builtin_type(n : String) -> Bool {
   n == "s16" ||
   n == "s32" ||
   n == "s64" ||
-  n == "f32" ||
-  n == "f64" ||
   n == "char" ||
   n == "bool" ||
   n == "string"
-}
-
-///|
-fn is_builtin_ctor(n : String) -> Bool {
-  n == "tuple" ||
-  n == "list" ||
-  n == "map" ||
-  n == "option" ||
-  n == "result" ||
-  n == "own" ||
-  n == "borrow" ||
-  n == "future" ||
-  n == "stream"
-}
-
-///|
-fn check_type_cycles(
-  items : Array[InterfaceItem],
-  context : String,
-) -> Unit raise WitError {
-  // Only consider locally-defined names for cycle detection.
-  let locals : Map[String, Bool] = Map([])
-  for item in items {
-    match item {
-      TypeAlias(t) => locals.set(t.name, true)
-      Record(r) => locals.set(r.name, true)
-      Variant(v) => locals.set(v.name, true)
-      Flags(f) => locals.set(f.name, true)
-      Enum(e) => locals.set(e.name, true)
-      Resource(r) => locals.set(r.name, true)
-      _ => ()
-    }
-  }
-  let edges : Map[String, Array[String]] = Map([])
-  for (n, _) in locals {
-    edges.set(n, [])
-  }
-  for item in items {
-    match item {
-      TypeAlias(t) => edges.set(t.name, type_deps_in_expr(locals, t.ty))
-      Record(r) => {
-        let ds : Map[String, Bool] = Map([])
-        for f in r.fields {
-          for dep in type_deps_in_expr(locals, f.1) {
-            ds.set(dep, true)
-          }
-        }
-        edges.set(r.name, map_keys(ds))
-      }
-      Variant(v) => {
-        let ds : Map[String, Bool] = Map([])
-        for c in v.cases {
-          if c.payload is Some(t) {
-            for dep in type_deps_in_expr(locals, t) {
-              ds.set(dep, true)
-            }
-          }
-        }
-        edges.set(v.name, map_keys(ds))
-      }
-      _ => ()
-    }
-  }
-  let names = map_keys(locals)
-  topo_sort_graph(names, edges, fn(k) {
-    "recursive type definition involving `" + k + "` in " + context
-  })
-  |> ignore
-}
-
-///|
-fn type_deps_in_expr(locals : Map[String, Bool], t : TypeExpr) -> Array[String] {
-  let ds : Map[String, Bool] = Map([])
-  fn walk(tt : TypeExpr) -> Unit {
-    match tt {
-      Id(n) => if locals.get(n) is Some(_) { ds.set(n, true) }
-      Apply(_, args) =>
-        for a in args {
-          walk(a)
-        }
-      Record(fields) =>
-        for f in fields {
-          walk(f.1)
-        }
-    }
-  }
-
-  walk(t)
-  map_keys(ds)
-}
-
-///|
-fn map_keys(m : Map[String, Bool]) -> Array[String] {
-  let out : Array[String] = []
-  for (k, _) in m {
-    out.push(k)
-  }
-  out.sort()
-  out
 }

@@ -2602,3 +2602,112 @@ test "differential & adversarial regressions: InstanceType as-type vs as-instanc
     is InvalidKebabName(_),
   )
 }
+
+///|
+test "a re-exported instance resolves outer type aliases at its definition" {
+  for
+    (nested_export, nested_import) in [
+      (
+        "(export \"nested\" (instance (type $inner-alias)))", "(alias export $instance \"nested\" (instance $nested))",
+      ),
+      (
+        "(export \"nested\" (type (eq $inner-alias)))", "(alias export $instance \"nested\" (type $t)) (import \"nested\" (instance $nested (type $t)))",
+      ),
+    ] {
+    let wat =
+      #|(component
+      #|  (type $dummy u8)
+      #|  (type $scalar u32)
+      #|  (type $inner (instance
+      #|    (alias outer 1 1 (type $t))
+      #|    (export "x" (type (eq $t)))))
+      #|  (type $outer (instance
+      #|    (export "r" (type $r (sub resource)))
+      #|    (type $loan (borrow $r))
+      #|    (alias outer 1 2 (type $inner-alias))
+      $|    \{nested_export}))
+      #|  (type $user (component
+      #|    (alias outer 1 3 (type $o))
+      #|    (import "outer" (instance $instance (type $o)))
+      $|    \{nested_import}
+      #|    (alias export $nested "x" (type $scalar-alias))
+      #|    (type (future $scalar-alias)))))
+    expect_wat_valid(wat)
+    let char_stream = wat
+      .replace(old="$scalar u32", new="$scalar char")
+      .replace(old="future $scalar-alias", new="stream $scalar-alias")
+    assert_true(
+      expect_wat_invalid(char_stream)
+      is SectionParseError(7, "`stream<char>` is not valid"),
+    )
+  }
+}
+
+///|
+test "async payloads resolve composite outer aliases in the defining component" {
+  for
+    payload_use in [
+      (
+        #|(type $f (future $aliased))
+        #|(type (func (result $f)))
+      ),
+      (
+        #|(type (component
+        #|  (alias outer 1 $aliased (type $t))
+        #|  (type $s (stream $t))
+        #|  (type (func (result $s)))))
+      ),
+    ] {
+    let wat =
+      #|(component
+      #|  (type $dummy u8)
+      #|  (type $scalar u32)
+      #|  (type $maybe (option $scalar))
+      #|  (component
+      #|    (type $r (resource (rep i32)))
+      #|    (type $loan (borrow $r))
+      #|    (alias outer 1 $maybe (type $aliased))
+      $|    \{payload_use}))
+    expect_wat_valid(wat)
+    let borrowed = wat.replace(
+      old="(alias outer 1 $maybe (type $aliased))",
+      new="(type $aliased (option $loan))",
+    )
+    assert_true(
+      expect_wat_invalid(borrowed)
+      is SectionParseError(
+        7,
+        "future or stream payload cannot contain a borrow",
+      ),
+    )
+  }
+}
+
+///|
+test "instance types aliased across concrete components keep their outer scope" {
+  let wat =
+    #|(component
+    #|  (type $dummy u8)
+    #|  (type $scalar u32)
+    #|  (type $inner (instance
+    #|    (alias outer 1 $scalar (type $t))
+    #|    (export "x" (type (eq $t)))))
+    #|  (component
+    #|    (type $r (resource (rep i32)))
+    #|    (type $loan (borrow $r))
+    #|    (alias outer 1 $inner (type $aliased))
+    #|    (type (instance
+    #|      (alias outer 1 $aliased (type $nested))
+    #|      (export "p" (instance $p (type $nested)))
+    #|      (alias export $p "x" (type $x))
+    #|      (type $payload (future $x))
+    #|      (export "read" (func (result $payload)))))))
+  expect_wat_valid(wat)
+  let char_stream = wat
+    .replace(old="$scalar u32", new="$scalar char")
+    .replace(old="future $x", new="stream $x")
+  assert_true(
+    expect_wat_invalid(char_stream)
+    is SectionParseError(7, "`stream<char>` is not valid"),
+  )
+}

@@ -791,8 +791,8 @@ fn valtype_contains_borrow(
   match ty {
     Prim(_) => false
     TypeIdx(idx) =>
-      if borrow_aliases.get(idx) == Some(true) {
-        true
+      if borrow_aliases.get(idx) is Some(contains_borrow) {
+        contains_borrow
       } else if idx < 0 || idx >= type_table.length() {
         false
       } else if visiting.get(idx) is Some(_) {
@@ -890,30 +890,6 @@ fn valtype_contains_borrow(
 }
 
 ///|
-fn valtype_is_char(
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-  visiting : Map[Int32, Int32],
-) -> Bool {
-  match ty {
-    Prim(Char) => true
-    Prim(_) => false
-    TypeIdx(idx) =>
-      if idx < 0 || idx >= type_table.length() || visiting.get(idx) is Some(_) {
-        false
-      } else {
-        visiting.set(idx, 1)
-        let is_c = match type_table[idx] {
-          Some(DefValType(Char)) => true
-          _ => false
-        }
-        ignore(visiting.remove(idx))
-        is_c
-      }
-  }
-}
-
-///|
 priv struct TypeValidationScope {
   cfg : ComponentValidationConfig
   type_outers : Array[Array[@component.TypeDef?]]
@@ -921,51 +897,7 @@ priv struct TypeValidationScope {
   size_outers : Array[Array[Int32]]
   component_depth : Int32
   core_type_outers : Array[Array[CoreTypeEntry?]]
-  slot_arena : SlotArena?
-  slot_scope_id : Int32
-  borrow_aliases : Map[Int32, Bool]
-  borrow_outers : Array[Map[Int32, Bool]]
-}
-
-///|
-fn TypeValidationScope::valtype_is_char_in_scope(
-  self : TypeValidationScope,
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-) -> Bool {
-  if valtype_is_char(ty, type_table, Map([])) {
-    return true
-  }
-  if ty is TypeIdx(idx) &&
-    self.slot_arena is Some(arena) &&
-    arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-    SlotSigResolver::new(arena).resolve_slot(slot) is Prim(Char) {
-    return true
-  }
-  false
-}
-
-///|
-fn TypeValidationScope::valtype_contains_borrow_in_scope(
-  self : TypeValidationScope,
-  ty : @component.ValType,
-  type_table : Array[@component.TypeDef?],
-) -> Bool {
-  if valtype_contains_borrow(
-      ty,
-      type_table,
-      Map([]),
-      borrow_aliases=self.borrow_aliases,
-    ) {
-    return true
-  }
-  if ty is TypeIdx(idx) &&
-    self.slot_arena is Some(arena) &&
-    arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-    typesig_contains_borrow(SlotSigResolver::new(arena).resolve_slot(slot)) {
-    return true
-  }
-  false
+  export_scopes : Array[DeclExportScope]
 }
 
 ///|
@@ -1120,20 +1052,17 @@ fn TypeValidationScope::validate_typedef(
         Some(_) => raise SectionParseError(7, "not a resource type")
       }
     }
-    Stream(v) =>
-      match v {
-        Some(t) => {
-          validate_valtype(t, type_table)
-          if self.valtype_is_char_in_scope(t, type_table) {
-            raise SectionParseError(7, "`stream<char>` is not valid")
-          }
+    Stream(payload) | Future(payload) =>
+      if payload is Some(ty) {
+        validate_valtype(ty, type_table)
+        if td is Stream(_) && self.export_scopes[0].is_char(ty) {
+          raise SectionParseError(7, "`stream<char>` is not valid")
         }
-        None => ()
-      }
-    Future(v) =>
-      match v {
-        Some(t) => validate_valtype(t, type_table)
-        None => ()
+        if self.export_scopes[0].contains_borrow(ty) {
+          raise SectionParseError(
+            7, "future or stream payload cannot contain a borrow",
+          )
+        }
       }
     ResourceType(_, rep, _dtor, _kind) => {
       if !allow_resource_defs {
@@ -1167,7 +1096,7 @@ fn TypeValidationScope::validate_typedef(
       match ft.result {
         Some(r) => {
           validate_valtype(r, type_table)
-          if self.valtype_contains_borrow_in_scope(r, type_table) {
+          if self.export_scopes[0].contains_borrow(r) {
             raise SectionParseError(
               7, "function result cannot contain a `borrow` type",
             )
@@ -1206,6 +1135,7 @@ fn TypeInterfaceNames::TypeInterfaceNames() -> TypeInterfaceNames {
 
 ///|
 priv struct DeclLocalInstanceExport {
+  contains_borrow : Bool
   sort : @component.Sort
   td : @component.TypeDef?
   resource_id : Int32?
@@ -1213,11 +1143,93 @@ priv struct DeclLocalInstanceExport {
 }
 
 ///|
+priv enum DeclInstanceAlias {
+  Outer(Int32, Int32)
+  FromExport(Map[String, DeclLocalInstanceExport])
+}
+
+///|
+priv enum DeclExportScope {
+  Concrete(SlotArena, Int32)
+  Declarations(
+    Array[@component.TypeDef?],
+    Map[Int32, Bool],
+    Map[Int32, DeclInstanceAlias],
+  )
+}
+
+///|
+fn DeclExportScope::type_at(
+  self : DeclExportScope,
+  idx : Int32,
+) -> @component.TypeDef? {
+  match self {
+    Concrete(arena, id) => arena.get_slot(id, idx).bind(slot => slot.td)
+    Declarations(types, _, _) => types.get(idx).bind(td => td)
+  }
+}
+
+///|
+fn DeclExportScope::contains_borrow(
+  self : DeclExportScope,
+  ty : @component.ValType,
+) -> Bool {
+  guard ty is TypeIdx(_) else { return false }
+  match self {
+    Concrete(arena, id) =>
+      typesig_contains_borrow(
+        SlotSigResolver::new(arena).resolve_valtype(ty, id),
+      )
+    Declarations(types, borrows, _) =>
+      valtype_contains_borrow(ty, types, Map([]), borrow_aliases=borrows)
+  }
+}
+
+///|
+fn DeclExportScope::is_char(
+  self : DeclExportScope,
+  ty : @component.ValType,
+) -> Bool {
+  match ty {
+    Prim(p) => p is Char
+    TypeIdx(idx) =>
+      self.type_at(idx) is Some(DefValType(Char)) ||
+      (
+        self is Concrete(arena, id) &&
+        SlotSigResolver::new(arena).resolve_valtype(ty, id) is Prim(Char)
+      )
+  }
+}
+
+///|
 fn extract_decl_local_instance_exports(
-  inst_td : @component.TypeDef?,
-  outer_types : Array[Array[@component.TypeDef?]],
+  idx : Int32,
+  scopes : ArrayView[DeclExportScope],
   next_rid : Ref[Int32],
 ) -> Map[String, DeclLocalInstanceExport]? {
+  let (inst_td, outer_scopes) = match scopes[0] {
+    Concrete(arena, id) => {
+      guard arena.get_slot(id, idx) is Some(slot) else { return None }
+      // A concrete alias keeps the original instance body's lexical frames.
+      let frames = slot.outer_frame_ids_for_children.map(id => {
+        DeclExportScope::Concrete(arena, id)
+      })
+      (slot.td, frames[:])
+    }
+    Declarations(types, _, aliases) => {
+      match aliases.get(idx) {
+        Some(Outer(depth, src)) =>
+          return extract_decl_local_instance_exports(
+            src,
+            scopes[depth:],
+            next_rid,
+          )
+        Some(FromExport(exports)) => return Some(exports)
+        None => ()
+      }
+      (types.get(idx).bind(td => td), scopes)
+    }
+  }
   match inst_td {
     Some(InstanceTypeEmpty) => Some(Map([]))
     Some(InstanceType(decls)) => {
@@ -1225,8 +1237,11 @@ fn extract_decl_local_instance_exports(
       let local_rids : Array[Int32?] = []
       let local_insts : Array[Map[String, DeclLocalInstanceExport]?] = []
       let exports : Map[String, DeclLocalInstanceExport] = Map([])
-      let child_outers : Array[Array[@component.TypeDef?]] = [
-        local_types, ..outer_types,
+      let local_borrows : Map[Int32, Bool] = Map([])
+      let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
+      let child_scopes : Array[DeclExportScope] = [
+        Declarations(local_types, local_borrows, instance_aliases),
+        ..outer_scopes,
       ]
       for d in decls {
         match d {
@@ -1235,13 +1250,18 @@ fn extract_decl_local_instance_exports(
             local_rids.push(None)
           }
           AliasOuter(0x03, count, idx) => {
-            let td = if count == 0 {
-              local_types.get(idx).bind(v => v)
-            } else {
-              outer_type_of_alias(outer_types, count, idx) catch {
-                _ => None
-              }
-            }
+            let td = child_scopes
+              .get(count)
+              .bind(owner => {
+                let contains_borrow = owner.contains_borrow(TypeIdx(idx))
+                let local_idx = local_types.length()
+                local_borrows.set(local_idx, contains_borrow)
+                let td = owner.type_at(idx)
+                if td is Some(InstanceType(_) | InstanceTypeEmpty) {
+                  instance_aliases.set(local_idx, Outer(count, idx))
+                }
+                td
+              })
             local_types.push(td)
             local_rids.push(None)
           }
@@ -1249,6 +1269,13 @@ fn extract_decl_local_instance_exports(
             match
               local_insts.get(inst_idx).bind(v => v).bind(m => m.get(ename)) {
               Some(item) => {
+                local_borrows.set(local_types.length(), item.contains_borrow)
+                if item.sub_exports is Some(exports) {
+                  instance_aliases.set(
+                    local_types.length(),
+                    FromExport(exports),
+                  )
+                }
                 local_types.push(item.td)
                 local_rids.push(item.resource_id)
               }
@@ -1280,6 +1307,7 @@ fn extract_decl_local_instance_exports(
                 local_types.push(Some(rtd))
                 local_rids.push(Some(rid))
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: Some(rtd),
                   resource_id: Some(rid),
@@ -1289,22 +1317,41 @@ fn extract_decl_local_instance_exports(
               Type(Eq(src)) => {
                 let td = local_types.get(src).bind(v => v)
                 let rid = local_rids.get(src).bind(v => v)
+                let contains_borrow = child_scopes[0].contains_borrow(
+                  TypeIdx(src),
+                )
+                local_borrows.set(local_types.length(), contains_borrow)
+                let sub_exports = if td
+                  is Some(InstanceType(_) | InstanceTypeEmpty) {
+                  instance_aliases.set(local_types.length(), Outer(0, src))
+                  extract_decl_local_instance_exports(
+                    src,
+                    child_scopes[:],
+                    next_rid,
+                  )
+                } else {
+                  None
+                }
                 local_types.push(td)
                 local_rids.push(rid)
                 exports.set(ename, {
+                  contains_borrow,
                   sort,
                   td,
                   resource_id: rid,
-                  sub_exports: None,
+                  sub_exports,
                 })
               }
               InstanceType(sub_tyidx) => {
                 let sub_td = local_types.get(sub_tyidx).bind(v => v)
                 let sub_map = extract_decl_local_instance_exports(
-                  sub_td, child_outers, next_rid,
+                  sub_tyidx,
+                  child_scopes[:],
+                  next_rid,
                 )
                 local_insts.push(sub_map)
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: sub_td,
                   resource_id: None,
@@ -1313,6 +1360,7 @@ fn extract_decl_local_instance_exports(
               }
               FuncType(ft_idx) =>
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: local_types.get(ft_idx).bind(v => v),
                   resource_id: None,
@@ -1320,6 +1368,7 @@ fn extract_decl_local_instance_exports(
                 })
               _ =>
                 exports.set(ename, {
+                  contains_borrow: false,
                   sort,
                   td: None,
                   resource_id: None,
@@ -1355,9 +1404,10 @@ fn TypeValidationScope::validate_declarations(
     ..self.size_outers,
   ]
   let local_borrow_aliases : Map[Int32, Bool] = Map([])
-  let child_borrow_outers : Array[Map[Int32, Bool]] = [
-    local_borrow_aliases,
-    ..self.borrow_outers,
+  let instance_aliases : Map[Int32, DeclInstanceAlias] = Map([])
+  let child_export_scopes : Array[DeclExportScope] = [
+    Declarations(types, local_borrow_aliases, instance_aliases),
+    ..self.export_scopes,
   ]
   let nested_scope : TypeValidationScope = {
     cfg: self.cfg,
@@ -1366,10 +1416,7 @@ fn TypeValidationScope::validate_declarations(
     size_outers: child_size_outers,
     component_depth: self.component_depth,
     core_type_outers: [core_types] + self.core_type_outers,
-    slot_arena: None,
-    slot_scope_id: -1,
-    borrow_aliases: local_borrow_aliases,
-    borrow_outers: child_borrow_outers,
+    export_scopes: child_export_scopes,
   }
   let resource_ids : Array[Int32?] = []
   let import_named_types : Map[Int32, Int32] = Map([])
@@ -1377,8 +1424,6 @@ fn TypeValidationScope::validate_declarations(
   let unexportable_eq_targets : Map[Int32, Bool] = Map([])
   let unusable_func_targets : Map[Int32, Bool] = Map([])
   let unusable_inst_targets : Map[Int32, Bool] = Map([])
-  let outer_inst_exports : Map[Int32, Map[String, DeclLocalInstanceExport]?] = Map([],
-  )
   let local_instances : Array[(Map[String, DeclLocalInstanceExport]?, Bool)] = []
   let next_decl_rid : Ref[Int32] = Ref(0)
   let mut local_value_count = 0
@@ -1427,8 +1472,8 @@ fn TypeValidationScope::validate_declarations(
             if unusable_inst_targets.get(idx) == Some(true) {
               unusable_inst_targets.set(new_idx, true)
             }
-            if outer_inst_exports.get(idx) is Some(sub_map) {
-              outer_inst_exports.set(new_idx, sub_map)
+            if instance_aliases.get(idx) is Some(source) {
+              instance_aliases.set(new_idx, source)
             }
           } else {
             let outer = outer_type_of_alias(self.type_outers, count, idx)
@@ -1439,33 +1484,11 @@ fn TypeValidationScope::validate_declarations(
               raise SectionParseError(7, "transitively refers to resources")
             }
             let local_idx = types.length()
-            let outer_borrows = self.borrow_outers
-              .get(count - 1)
-              .unwrap_or_else(() => Map([]))
-            let has_borrow = valtype_contains_borrow(
-                TypeIdx(idx),
-                outer_tbl,
-                Map([]),
-                borrow_aliases=outer_borrows,
-              ) ||
-              (
-                count == 1 &&
-                self.slot_arena is Some(arena) &&
-                arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-                typesig_contains_borrow(
-                  SlotSigResolver::new(arena).resolve_slot(slot),
-                )
-              )
-            if has_borrow {
+            let owner = self.export_scopes[count - 1]
+            if owner.contains_borrow(TypeIdx(idx)) {
               local_borrow_aliases.set(local_idx, true)
             }
-            let is_char = valtype_is_char(TypeIdx(idx), outer_tbl, Map([])) ||
-              (
-                count == 1 &&
-                self.slot_arena is Some(arena) &&
-                arena.get_slot(self.slot_scope_id, idx) is Some(slot) &&
-                SlotSigResolver::new(arena).resolve_slot(slot) is Prim(Char)
-              )
+            let is_char = owner.is_char(TypeIdx(idx))
             let outer_rid = if outer is Some(ResourceType(_, _, _, _)) {
               let rid = next_decl_rid.val
               next_decl_rid.val += 1
@@ -1473,21 +1496,13 @@ fn TypeValidationScope::validate_declarations(
             } else {
               None
             }
-            let tail_outers : Array[Array[@component.TypeDef?]] = [
-              for i in (count - 1)..<self.type_outers.length() => {
-                self.type_outers[i]
-              }
-            ]
             let sanitized_td : @component.TypeDef? = match outer {
               None => None
               Some(ResourceType(_, _, _, _)) =>
                 Some(ResourceType(-1, 0x7f, None, HostDefined))
               Some(ComponentType(_)) => Some(ComponentType([]))
               Some(InstanceType(_)) | Some(InstanceTypeEmpty) => {
-                let sub_map = extract_decl_local_instance_exports(
-                  outer, tail_outers, next_decl_rid,
-                )
-                outer_inst_exports.set(local_idx, sub_map)
+                instance_aliases.set(local_idx, Outer(count, idx))
                 let deeper_outers : Array[Array[@component.TypeDef?]] = [
                   for i in count..<self.type_outers.length() => {
                     self.type_outers[i]
@@ -1615,6 +1630,9 @@ fn TypeValidationScope::validate_declarations(
           let new_idx = types.length()
           match found_item {
             Some(item) => {
+              if item.contains_borrow {
+                local_borrow_aliases.set(new_idx, true)
+              }
               let td = match item.td {
                 Some(ResourceType(_, _, _, _)) =>
                   Some(
@@ -1625,6 +1643,13 @@ fn TypeValidationScope::validate_declarations(
                       HostDefined,
                     ),
                   )
+                Some(InstanceType(_) | InstanceTypeEmpty) => {
+                  if item.sub_exports is Some(exports) {
+                    instance_aliases.set(new_idx, FromExport(exports))
+                  }
+                  Some(InstanceTypeEmpty)
+                }
+                Some(DefValType(p)) => Some(DefValType(p))
                 Some(_) => Some(DefValType(U32))
                 None => None
               }
@@ -1739,8 +1764,11 @@ fn TypeValidationScope::validate_declarations(
                     "type not valid to be used as \{direction}",
                   )
                 }
-                if outer_inst_exports.get(idx) is Some(sub_map) {
-                  outer_inst_exports.set(new_idx, sub_map)
+                if instance_aliases.get(idx) is Some(source) {
+                  instance_aliases.set(new_idx, source)
+                }
+                if local_borrow_aliases.get(idx) is Some(contains_borrow) {
+                  local_borrow_aliases.set(new_idx, contains_borrow)
                 }
                 types.push(types[idx])
                 resource_ids.push(resource_ids[idx])
@@ -1866,15 +1894,11 @@ fn TypeValidationScope::validate_declarations(
               import_named_types.set(inst_tyidx, 1)
             }
             export_named_types.set(inst_tyidx, 1)
-            let sub_map = match outer_inst_exports.get(inst_tyidx) {
-              Some(existing) => existing
-              None =>
-                extract_decl_local_instance_exports(
-                  types[inst_tyidx],
-                  child_type_outers,
-                  next_decl_rid,
-                )
-            }
+            let sub_map = extract_decl_local_instance_exports(
+              inst_tyidx,
+              child_export_scopes[:],
+              next_decl_rid,
+            )
             local_instances.push((sub_map, importing))
           }
           _ => ()

@@ -185,9 +185,6 @@ fn wit_resolve_named_type(
   scope : WitBindingScope,
   resolving : Map[String, Bool],
 ) -> @component.ComponentValueType raise WitBindingError {
-  if wit_primitive_type(name) is Some(primitive) {
-    return primitive
-  }
   if resolving.get(name) is Some(true) {
     raise RecursiveType(name)
   }
@@ -240,7 +237,8 @@ fn wit_resource_identity(
   resolving : Map[String, Bool],
 ) -> @component.ComponentResourceType raise WitBindingError {
   match expression {
-    Id(name) =>
+    Id(ref_name) => {
+      let name = ref_name.strip_prefix("%").map_or(ref_name, s => s.to_owned())
       match scope.declarations.get(name) {
         Some(ResourceType) => ComponentResourceType(name)
         Some(Alias(alias_expr)) =>
@@ -249,6 +247,7 @@ fn wit_resource_identity(
         | Some(ResolvedType(Borrow(identity))) => identity
         _ => raise InvalidType("'\{name}' is not a resource type")
       }
+    }
     _ => raise InvalidType("resource handle requires a named resource type")
   }
 }
@@ -273,7 +272,16 @@ fn wit_resolve_type(
   resolving : Map[String, Bool],
 ) -> @component.ComponentValueType raise WitBindingError {
   match expression {
-    Id(name) => wit_resolve_named_type(name, scope, resolving)
+    Id(name) =>
+      match wit_primitive_type(name) {
+        Some(primitive) => primitive
+        None =>
+          wit_resolve_named_type(
+            name.strip_prefix("%").map_or(name, s => s.to_owned()),
+            scope,
+            resolving,
+          )
+      }
     Record(fields) => {
       let resolved = []
       for field in fields {

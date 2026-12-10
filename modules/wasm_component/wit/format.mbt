@@ -110,7 +110,11 @@ fn indent_lines(s : String, prefix : String) -> String {
 fn format_ident(sb : StringBuilder, name : String) -> Unit {
   if !name.has_prefix("[") &&
     !name.has_prefix("%") &&
-    !(keyword_or_ident(name[:]) is Ident(_)) {
+    (
+      is_builtin_type(name) ||
+      name is ("constructor" | "from" | "map" | "own" | "static") ||
+      !(keyword_or_ident(name[:]) is Ident(_))
+    ) {
     sb.write_char('%')
   }
   sb.write_string(name)
