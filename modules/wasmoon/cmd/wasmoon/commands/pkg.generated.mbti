@@ -87,6 +87,7 @@ pub impl Show for CompileStage
 
 type ValidatedJITInput
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @wasmoon_jit.LoadedArtifact raise
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 
