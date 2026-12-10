@@ -1,22 +1,22 @@
 ///|
-fn run_script_fixture(
+async fn run_script_fixture(
   name : String,
   contents : String,
   extension~ : String = "json",
-) -> Int32 raise {
-  @fs.create_dir("tmp") catch {
+) -> Int32 {
+  @fs.mkdir("tmp") catch {
     _ => ()
   }
   let path = "tmp/\{name}.\{extension}"
-  @fs.write_string_to_file(path, contents) catch {
-    IOError(error) => fail(error)
+  @fs.write_text(path, contents) catch {
+    error => fail(error.to_string())
   }
-  defer (@fs.remove_file(path) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
   @component_conformance.run_component_script(path, Json)
 }
 
 ///|
-test "component conformance rejects a failing assertion" {
+async test "component conformance rejects a failing assertion" {
   inspect(
     run_script_fixture(
       "component_test_fail",
@@ -35,7 +35,7 @@ test "component conformance rejects a failing assertion" {
 }
 
 ///|
-test "component conformance rejects an unsupported command" {
+async test "component conformance rejects an unsupported command" {
   inspect(
     run_script_fixture(
       "component_test_unsupported",
@@ -54,7 +54,7 @@ test "component conformance rejects an unsupported command" {
 }
 
 ///|
-test "component conformance rejects malformed script JSON" {
+async test "component conformance rejects malformed script JSON" {
   inspect(
     run_script_fixture("component_test_bad_json", "{\"commands\":["),
     content="1",
@@ -62,7 +62,7 @@ test "component conformance rejects malformed script JSON" {
 }
 
 ///|
-test "component conformance supports definitions and named instances" {
+async test "component conformance supports definitions and named instances" {
   inspect(
     run_script_fixture(
       "component_test_instance",
@@ -82,7 +82,7 @@ test "component conformance supports definitions and named instances" {
 }
 
 ///|
-test "component WAST definitions, named instances and typed invocations" {
+async test "component WAST definitions, named instances and typed invocations" {
   let source =
     #| (; nested (; comment ;) ;)
     #| (component definition $math
@@ -106,7 +106,7 @@ test "component WAST definitions, named instances and typed invocations" {
 }
 
 ///|
-test "component WAST malformed and invalid assertions distinguish phases" {
+async test "component WAST malformed and invalid assertions distinguish phases" {
   let invalid = "(assert_invalid (component (export \"x\" (func 0))) \"function index\")"
   inspect(
     run_script_fixture("invalid_index", invalid, extension="wast"),
@@ -148,7 +148,7 @@ test "component WAST preserves compound value labels in executable JSON" {
 }
 
 ///|
-test "exported component WAST can be replayed without the source" {
+async test "exported component WAST can be replayed without the source" {
   let source =
     #|(component definition $c binary "\00asm\0d\00\01\00")
     #|(component instance $i $c)
@@ -178,7 +178,7 @@ test "WAST numeric literals preserve their WebAssembly widths" {
 }
 
 ///|
-test "deferred core type decoding only satisfies the named invalid diagnosis" {
+async test "deferred core type decoding only satisfies the named invalid diagnosis" {
   let subject =
     #|(component binary "\00asm\0d\00\01\00" "\03\08\01\50\01\01\50\00\01\00")
   let assertion = "(assert_invalid " + subject + " "
@@ -207,7 +207,7 @@ test "deferred core type decoding only satisfies the named invalid diagnosis" {
 }
 
 ///|
-test "each explicit core export alias introduces a core function index" {
+async test "each explicit core export alias introduces a core function index" {
   let source =
     #|(component
     #|  (core module $m (func (export "f") (result i32) i32.const 7))

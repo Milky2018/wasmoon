@@ -13,6 +13,7 @@ import {
 async fn check(
   args : Array[String],
   rc : Int32,
+  cwd? : StringView,
   stdout? : String,
   stderr? : String,
   out_has~ : Array[String] = [],
@@ -26,10 +27,9 @@ async fn check(
       "./wasmoon"
     },
   )
+  let binary = if cwd is Some(_) { @fs.realpath(binary) } else { binary }
   let result = @async.with_timeout(120000, () => {
-    @process.run(binary, args, stdout=Collect, stderr=Collect, extra_env=env, accepted_exit_code=_ => {
-      true
-    })
+    @process.run(binary, args, cwd?, stdout=Collect, stderr=Collect, extra_env=env, accepted_exit_code=_ => true)
   })
   let out = result.stdout_text().replace_all(old="\r\n", new="\n")
   let err = result.stderr_text()
@@ -183,6 +183,25 @@ async fn main {
       actual == Json(hit) else {
       fail("incorrect cache hit report")
     }
+  }
+  let dump = "jit-trap-0-fail.log"
+  @fs.write_text(
+    tmp + "/trap.wat",
+    "(module (func $fail (export \"_start\") unreachable))",
+  )
+  let metrics = tmp + "/compile.json"
+  ignore(
+    check(
+      ["run", "--dump-on-trap", "trap.wat"],
+      1,
+      cwd=tmp,
+      err_has=["dump=" + dump],
+      env={ "WASMOON_PERF_METRICS": "1", "WASMOON_PERF_METRICS_FILE": metrics },
+    ),
+  )
+  assert_true(@fs.read_text(tmp + "/" + dump).contains("== Machine Code =="))
+  guard @json.parse(@fs.read_text(metrics)) is { "expected_functions": 1, .. } else {
+    fail("missing compile metrics for the trapping module")
   }
   let template = @fs.read_text(dir + "component-exit.wat")
   async fn compile(src : String) -> String {

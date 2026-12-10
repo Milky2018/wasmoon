@@ -11,6 +11,13 @@ pub(all) struct WasmTrapFrame {
 }
 
 ///|
+/// Diagnostic file captured at the point of a trap when debug data is enabled.
+pub(all) struct TrapDump {
+  filename : String
+  contents : String
+}
+
+///|
 /// Structured trap report for native integrations.
 pub(all) struct TrapReport {
   trap_kind : JITTrapKind
@@ -29,7 +36,7 @@ pub(all) struct TrapReport {
   native_offset : Int64?
   wasm_frames : Array[WasmTrapFrame]
   host_frames : Array[String]
-  dump_path : String?
+  dump : TrapDump?
 }
 
 ///|
@@ -163,9 +170,6 @@ pub fn format_trap_report_message(report : TrapReport) -> String {
       None => ""
     }
     fields.push("caller=\{caller.func_idx} '\{caller.func_name}'\{location}")
-  }
-  if report.dump_path is Some(path) {
-    fields.push("dump=\{path}")
   }
   if fields.is_empty() {
     report.message

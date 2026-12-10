@@ -50,7 +50,7 @@ pub fn ValidatedJITInput::compile(
 /// Load verified code from a trusted cache directory or compile and populate it.
 /// The directory's parent must exist. Cache I/O is best effort. Only a miss
 /// invokes the compile progress callback. Bind imports after this call.
-pub fn ValidatedJITInput::load_or_compile(
+pub async fn ValidatedJITInput::load_or_compile(
   self : ValidatedJITInput,
   cache_dir~ : String,
   opt_level~ : Int32 = 2,
@@ -58,7 +58,7 @@ pub fn ValidatedJITInput::load_or_compile(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
-) -> @wasmoon_jit.LoadedArtifact raise {
+) -> @wasmoon_jit.LoadedArtifact {
   let code = self.validated.snapshot()
   let manifest = build_jit_artifact_manifest(
     code,
@@ -91,6 +91,9 @@ pub fn ValidatedJITInput::load_or_compile(
     nan_canonicalization~,
     formbt~,
   )
+  if @perf.enabled() {
+    write_compile_metrics(@perf.export_json())
+  }
   let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility)
   if path is Some(file) && save_run_jit_cache(file, artifact) is Err(message) {
     @logger.warn("Failed to write JIT cache '\{file}': \{message}")

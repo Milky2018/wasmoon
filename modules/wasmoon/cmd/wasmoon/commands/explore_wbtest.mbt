@@ -2,11 +2,11 @@
 suberror ExpectedExploreCompileFailure
 
 ///|
-test "explore keeps an earlier compile failure after a later success" {
+async test "explore keeps an earlier compile failure after a later success" {
   let stamp = @env.now()
   let wat_path = @test_fs.temp_dir() + "/wasmoon-explore-status-\{stamp}.wat"
   let html_path = @test_fs.temp_dir() + "/wasmoon-explore-status-\{stamp}.html"
-  @fs.write_string_to_file(
+  @fs.write_text(
     wat_path,
     (
       #|(module
@@ -14,8 +14,8 @@ test "explore keeps an earlier compile failure after a later success" {
       #|  (func (export "second") (result i32) (i32.const 2)))
     ),
   )
-  defer (@fs.remove_file(wat_path) catch { _ => () })
-  defer (@fs.remove_file(html_path) catch { _ => () })
+  defer (@fs.remove(wat_path) catch { _ => () })
+  defer (@fs.remove(html_path) catch { _ => () })
   let events : Array[String] = []
   let status = run_explore_with_compiler(
     wat_path,
@@ -40,7 +40,7 @@ test "explore keeps an earlier compile failure after a later success" {
 }
 
 ///|
-test "x64 exploration compiles spilled multi-result transfers" {
+async test "x64 exploration compiles spilled multi-result transfers" {
   for ty in ["i32", "f64", "v128"] {
     let results = Array::make(20, ty).join(" ")
     let constant = if ty == "v128" {
@@ -52,7 +52,7 @@ test "x64 exploration compiles spilled multi-result transfers" {
     let path = @test_fs.temp_dir() +
       "/wasmoon-x64-result-spills-\{ty}-\{@env.now()}.wat"
     let html = path[:path.length() - 4].to_owned() + ".html"
-    @fs.write_string_to_file(
+    @fs.write_text(
       path,
       (
         #|(module
@@ -61,8 +61,8 @@ test "x64 exploration compiles spilled multi-result transfers" {
         #|)
       ),
     )
-    defer (@fs.remove_file(path) catch { _ => () })
-    defer (@fs.remove_file(html) catch { _ => () })
+    defer (@fs.remove(path) catch { _ => () })
+    defer (@fs.remove(html) catch { _ => () })
     inspect(
       run_explore(
         path,
@@ -79,10 +79,10 @@ test "x64 exploration compiles spilled multi-result transfers" {
 }
 
 ///|
-test "explore matches production artifacts with compact context and imported function indices" {
+async test "explore matches production artifacts with compact context and imported function indices" {
   let path = @test_fs.temp_dir() + "/wasmoon-explore-parity-\{@env.now()}.wat"
   let html = path[:path.length() - 4].to_owned() + ".html"
-  @fs.write_string_to_file(
+  @fs.write_text(
     path,
     (
       #|(module
@@ -97,8 +97,8 @@ test "explore matches production artifacts with compact context and imported fun
       #|    local.get 0 call 1))
     ),
   )
-  defer (@fs.remove_file(path) catch { _ => () })
-  defer (@fs.remove_file(html) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
+  defer (@fs.remove(html) catch { _ => () })
   let mod_ = load_module_from_path(path)
   inspect(@wasmoon_jit.context_shape(mod_) != Legacy, content="true")
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
@@ -205,7 +205,7 @@ test "explore matches production artifacts with compact context and imported fun
 }
 
 ///|
-test "explore preserves large root mask addresses across early target temporaries" {
+async test "explore preserves large root mask addresses across early target temporaries" {
   // Native CI enables allocation verification. Cross-compiling both targets
   // also exercises their operand timing contracts on the other host ISA.
   let count = 255
@@ -250,9 +250,9 @@ test "explore preserves large root mask addresses across early target temporarie
   let directory = @env.get_env_var("TMPDIR").unwrap_or(@test_fs.temp_dir())
   let path = directory + "/wasmoon-large-mask-targets-\{@env.now()}.wat"
   let html = path[:path.length() - 4].to_owned() + ".html"
-  @fs.write_string_to_file(path, parts.join("\n"))
-  defer (@fs.remove_file(path) catch { _ => () })
-  defer (@fs.remove_file(html) catch { _ => () })
+  @fs.write_text(path, parts.join("\n"))
+  defer (@fs.remove(path) catch { _ => () })
+  defer (@fs.remove(html) catch { _ => () })
   for target in ["x64", "aarch64"] {
     for level in [0, 2, 3] {
       inspect(
@@ -272,9 +272,9 @@ test "explore preserves large root mask addresses across early target temporarie
 }
 
 ///|
-test "x64 compare-exchange preserves its offset address while loading the accumulator" {
+async test "x64 compare-exchange preserves its offset address while loading the accumulator" {
   let path = @test_fs.temp_dir() + "/wasmoon-x64-cmpxchg-\{@env.now()}.wat"
-  @fs.write_string_to_file(
+  @fs.write_text(
     path,
     (
       #|(module
@@ -283,7 +283,7 @@ test "x64 compare-exchange preserves its offset address while loading the accumu
       #|    local.get 0 local.get 1 local.get 2 i64.atomic.rmw.cmpxchg offset=16))
     ),
   )
-  defer (@fs.remove_file(path) catch { _ => () })
+  defer (@fs.remove(path) catch { _ => () })
   inspect(
     run_explore(
       path,

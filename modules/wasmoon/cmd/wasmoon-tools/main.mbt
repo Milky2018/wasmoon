@@ -186,9 +186,9 @@ fn exit_error(msg : String) -> Unit {
 }
 
 ///|
-fn read_file(path : String) -> Bytes {
-  @fs.read_file_to_bytes(path) catch {
-    IOError(message) => {
+async fn read_file(path : String) -> Bytes {
+  @fs.read_binary(path) catch {
+    message => {
       exit_error("reading file '\{path}': \{message}")
       panic() // unreachable
     }
@@ -196,23 +196,23 @@ fn read_file(path : String) -> Bytes {
 }
 
 ///|
-fn write_text_file(path : String, content : String) -> Unit {
-  @fs.write_string_to_file(path, content) catch {
-    IOError(message) => exit_error("writing file '\{path}': \{message}")
+async fn write_text_file(path : String, content : String) -> Unit {
+  @fs.write_text(path, content) catch {
+    message => exit_error("writing file '\{path}': \{message}")
   }
 }
 
 ///|
-fn write_bytes_file(path : String, data : Bytes) -> Unit {
-  @fs.write_bytes_to_file(path, data) catch {
-    IOError(message) => exit_error("writing file '\{path}': \{message}")
+async fn write_bytes_file(path : String, data : Bytes) -> Unit {
+  @fs.write_binary(path, data) catch {
+    message => exit_error("writing file '\{path}': \{message}")
   }
 }
 
 ///|
-fn read_text_file(path : String) -> String {
-  @fs.read_file_to_string(path) catch {
-    IOError(message) => {
+async fn read_text_file(path : String) -> String {
+  @utf8.decode_lossy(@fs.read_binary(path)) catch {
+    message => {
       exit_error("reading file '\{path}': \{message}")
       panic()
     }
@@ -220,7 +220,7 @@ fn read_text_file(path : String) -> String {
 }
 
 ///|
-fn parse_module(path : String) -> @types.Module {
+async fn parse_module(path : String) -> @types.Module {
   // Check if it's WAT (text) or WASM (binary)
   if path.has_suffix(".wat") || path.has_suffix(".wast") {
     let text = read_text_file(path)
@@ -242,7 +242,7 @@ fn parse_module(path : String) -> @types.Module {
 }
 
 ///|
-fn cmd_wit(
+async fn cmd_wit(
   input_opt : String?,
   output_opt : String?,
   out_dir_opt : String?,
@@ -499,17 +499,17 @@ fn read_stdin_all_text() -> String {
 }
 
 ///|
-fn is_dir(path : String) -> Bool {
-  @fs.is_dir(path) catch {
+async fn is_dir(path : String) -> Bool {
+  (@fs.kind(path) is Directory) catch {
     _ => false
   }
 }
 
 ///|
-fn read_wit_dir(path : String) -> @wit.Package {
-  let entries = @fs.read_dir(path) catch {
-    IOError(message) => {
-      exit_error(message)
+async fn read_wit_dir(path : String) -> @wit.Package {
+  let entries = @fs.readdir(path) catch {
+    message => {
+      exit_error(message.to_string())
       panic()
     }
   }
@@ -550,21 +550,18 @@ fn read_wit_dir(path : String) -> @wit.Package {
 }
 
 ///|
-fn read_wit_deps(root : String) -> Array[@wit.Package] {
+async fn read_wit_deps(root : String) -> Array[@wit.Package] {
   let deps_dir = if root.has_suffix("/") {
     root + "deps"
   } else {
     root + "/deps"
   }
-  if !@fs.path_exists(deps_dir) {
-    return []
-  }
   if !is_dir(deps_dir) {
     return []
   }
-  let entries = @fs.read_dir(deps_dir).to_owned() catch {
-    IOError(message) => {
-      exit_error(message)
+  let entries = @fs.readdir(deps_dir) catch {
+    message => {
+      exit_error(message.to_string())
       panic()
     }
   }
@@ -604,12 +601,12 @@ fn read_wit_deps(root : String) -> Array[@wit.Package] {
 }
 
 ///|
-fn read_wit_dir_allow_missing_package(path : String) -> @wit.Package {
+async fn read_wit_dir_allow_missing_package(path : String) -> @wit.Package {
   // Like read_wit_dir(), but used for deps entries where the container name is arbitrary.
   // The WIT files themselves must still declare a `package` somewhere; this is validated later.
-  let entries = @fs.read_dir(path) catch {
-    IOError(message) => {
-      exit_error(message)
+  let entries = @fs.readdir(path) catch {
+    message => {
+      exit_error(message.to_string())
       panic()
     }
   }
@@ -645,20 +642,20 @@ fn read_wit_dir_allow_missing_package(path : String) -> @wit.Package {
 }
 
 ///|
-fn write_wit_out_dir(
+async fn write_wit_out_dir(
   out_dir : String,
   res : @wit.ResolveResult,
   as_json : Bool,
 ) -> Unit {
-  if @fs.path_exists(out_dir) {
+  if @fs.exists(out_dir) {
     if !is_dir(out_dir) {
       exit_error("out-dir is not a directory: '\{out_dir}'")
       panic()
     }
   } else {
-    @fs.create_dir(out_dir) catch {
-      IOError(message) => {
-        exit_error(message)
+    @fs.mkdir(out_dir) catch {
+      message => {
+        exit_error(message.to_string())
         panic()
       }
     }
@@ -668,15 +665,15 @@ fn write_wit_out_dir(
   } else {
     out_dir + "/deps"
   }
-  if @fs.path_exists(deps_dir) {
+  if @fs.exists(deps_dir) {
     if !is_dir(deps_dir) {
       exit_error("out-dir/deps is not a directory: '\{deps_dir}'")
       panic()
     }
   } else {
-    @fs.create_dir(deps_dir) catch {
-      IOError(message) => {
-        exit_error(message)
+    @fs.mkdir(deps_dir) catch {
+      message => {
+        exit_error(message.to_string())
         panic()
       }
     }

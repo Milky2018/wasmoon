@@ -1,6 +1,6 @@
 ///|
 /// Run the unstable component-spec conformance harness without printing output.
-pub fn run_component_script(
+pub async fn run_component_script(
   path : String,
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
@@ -21,7 +21,7 @@ pub fn run_component_script(
 
 ///|
 /// Run the unstable component-spec conformance harness as a CLI command.
-pub fn run_component_script_cli(
+pub async fn run_component_script_cli(
   path : String,
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,

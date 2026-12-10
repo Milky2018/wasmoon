@@ -107,14 +107,14 @@ fn build_component_summary_lines(
 }
 
 ///|
-fn run_component_command_eval(
+async fn run_component_command_eval(
   file_path : String,
   validate~ : Bool,
   wit_names~ : Bool,
   component_implements~ : Bool = true,
 ) -> ComponentCommandEvalResult {
-  let bytes = @fs.read_file_to_bytes(file_path) catch {
-    IOError(_e) =>
+  let bytes = @fs.read_binary(file_path) catch {
+    _ =>
       return {
         ok: false,
         code: Some(CompFileNotFound),
@@ -176,7 +176,7 @@ fn run_component_command_eval(
 }
 
 ///|
-pub fn run_component_command(
+pub async fn run_component_command(
   file_path : String,
   dump~ : Bool,
   validate~ : Bool,
@@ -262,7 +262,7 @@ priv struct ComponentInvokeEvalResult {
 }
 
 ///|
-fn run_component_invoke_eval(
+async fn run_component_invoke_eval(
   file_path : String,
   export_path : String,
   args : Array[String],
@@ -270,9 +270,14 @@ fn run_component_invoke_eval(
   component_implements~ : Bool = true,
   formbt~ : Bool = false,
 ) -> ComponentInvokeEvalResult {
-  let bytes = @fs.read_file_to_bytes(file_path) catch {
-    IOError(error) =>
-      return { ok: false, phase: "read", detail: error, values: [], }
+  let bytes = @fs.read_binary(file_path) catch {
+    error =>
+      return {
+        ok: false,
+        phase: "read",
+        detail: error.to_string(),
+        values: [],
+      }
   }
   let runtime = @component_runtime.ComponentRuntime(
     engine=@component_runtime.native_component_engine(formbt~),
@@ -344,7 +349,7 @@ fn run_component_invoke_eval(
 }
 
 ///|
-pub fn run_component_invoke_command(
+pub async fn run_component_invoke_command(
   file_path : String,
   export_path : String,
   args : Array[String],
@@ -478,7 +483,7 @@ fn component_command_context(
 }
 
 ///|
-fn run_wasi_component_command_with_evidence(
+async fn run_wasi_component_command_with_evidence(
   file_path : String,
   args : Array[String],
   envs : Array[String],
@@ -554,7 +559,7 @@ fn run_wasi_component_command_with_evidence(
 }
 
 ///|
-pub fn run_wasi_component_command(
+pub async fn run_wasi_component_command(
   file_path : String,
   args : Array[String],
   envs : Array[String],
