@@ -144,7 +144,7 @@ test "repeated early definitions share every forwarded reader's location" {
   let ops = [reader, producer, reader.with_constraint(FixedReg(reg)), producer]
   let plan = @regalloc.allocate_function(
     single_block(1, [ops], [[]]),
-    MachineEnv([int_reg(0), reg], []),
+    @regalloc.MachineEnv([int_reg(0)], []).with_fixed_operand_regs([reg]),
   )
   for index in 0..<ops.length() {
     assert_eq(
