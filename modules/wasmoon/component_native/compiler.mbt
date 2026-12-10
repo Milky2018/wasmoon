@@ -189,6 +189,7 @@ fn append_component_i64(bytes : Array[Byte], value : Int64) -> Unit {
 fn component_semantic_features(
   actual_memory_max : Int32?,
   formbt : Bool,
+  rewritten_binary : Bytes?,
 ) -> Bytes {
   let bytes : Array[Byte] = [1, 1]
   match actual_memory_max {
@@ -201,6 +202,10 @@ fn component_semantic_features(
   if formbt {
     bytes.push(2) // Two-stage loop inlining profile.
   }
+  if rewritten_binary is Some(binary) {
+    bytes.push(3) // Instance-specific global or tag aliases.
+    bytes.append(binary.to_array())
+  }
   Bytes::from_array(bytes)
 }
 
@@ -210,6 +215,9 @@ fn compile_component_artifact(
   target : @wasmoon_jit.NativeTarget,
   actual_memory_max : Int32?,
   opt_level : Int32,
+  source_bytes~ : Bytes,
+  rewritten_binary~ : Bytes? = None,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
   checkpoint~ : () -> Unit raise @runtime_impl.ComponentRuntimeError,
 ) -> @artifact.Artifact raise @runtime_impl.ComponentRuntimeError {
@@ -233,6 +241,7 @@ fn compile_component_artifact(
     @wasm_frontend.scalar_callees(
       translation_context,
       module_,
+      instruction_sources~,
       include_void_leaves=formbt && opt_level >= 2,
     )
   } else {
@@ -267,8 +276,8 @@ fn compile_component_artifact(
     @wasmoon_jit.host_operating_system_abi(),
     module_identity=@wasmoon_jit.artifact_module_identity(
       "component-core-module",
-      @encoder.encode_bytes(module_),
-      component_semantic_features(actual_memory_max, formbt),
+      source_bytes,
+      component_semantic_features(actual_memory_max, formbt, rewritten_binary),
     ),
     policy~,
     required_cpu_features=@wasmoon_jit.wasm_host_cpu_requirements(module_),
@@ -295,6 +304,7 @@ fn compile_component_artifact(
       function_type,
       code.locals,
       code.body,
+      instruction_sources=instruction_sources.get(local_index).unwrap_or([]),
     )
     let _ = @wasm_optimize.optimize_with_level(
       milkir,
@@ -339,6 +349,7 @@ fn load_component_jit_context(
   opt_level : Int32,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   formbt~ : Bool = false,
+  source_bytes~ : Bytes? = None,
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@core_jit.JITModuleContext, @core_jit.FuncrefRegistration) raise @runtime_impl.ComponentRuntimeError {
@@ -368,24 +379,46 @@ fn load_component_jit_context(
     }
   }
   checkpoint()
-  let prepared = match prepared_code {
-    Some(code) if code.target == target &&
+  let rewritten_binary = if physical_equal(lowered_module, module_) {
+    None
+  } else {
+    let binary = @encoder.encode_bytes(lowered_module)
+    if binary == @encoder.encode_bytes(module_) {
+      None
+    } else {
+      Some(binary)
+    }
+  }
+  let prepared = match (prepared_code, source_bytes) {
+    (Some(code), Some(bytes)) if code.target == target &&
       code.opt_level == opt_level &&
-      code.formbt == formbt =>
-      code.artifacts.get(
-        (@encoder.encode_bytes(lowered_module), actual_memory_max),
-      )
+      code.formbt == formbt &&
+      rewritten_binary is None => code.artifacts.get((bytes, actual_memory_max))
     _ => None
   }
   let artifact = match prepared {
     Some(artifact) => artifact
     None => {
       on_compile()
+      let instruction_sources = match source_bytes {
+        Some(bytes) => {
+          let (_, sources) = @parser.parse_module_with_sources(bytes) catch {
+            error => raise NativeCompilationFailed(error.to_string())
+          }
+          sources
+        }
+        None => []
+      }
       compile_component_artifact(
         lowered_module,
         target,
         actual_memory_max,
         opt_level,
+        source_bytes=source_bytes.unwrap_or_else(() => {
+          @encoder.encode_bytes(module_)
+        }),
+        rewritten_binary~,
+        instruction_sources~,
         checkpoint~,
         formbt~,
       )

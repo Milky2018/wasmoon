@@ -87,13 +87,9 @@ fn run_component_sections(
         if @component.sniff_binary_kind(section.payload) != Some(CoreModule) {
           raise CoreModuleParseError("unknown binary version")
         }
-        let core_module = store.decode_module(section.payload) catch {
-          e =>
-            match @runtime.RuntimeError::from_error(e) {
-              Some(error) => raise ComponentRuntimeError::from_core(error)
-              None => raise CoreModuleParseError(e.to_string())
-            }
-        }
+        let core_module = linker
+          .core_engine()
+          .decode_module(store, section.payload)
         state.core_modules.push(core_module)
       }
       2 => {

@@ -123,7 +123,8 @@ fn classify_leaf(
 
 ///|
 /// Called for a single checked linear-memory load.
-/// Keep the existing single-site budget for larger or polling leaves.
+/// Only simple reads get repeated sites in the priority rounds. The tuned
+/// accessor round may spend remaining budget on larger or polling reads.
 fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
   let block = callee.blocks[0]
   block.terminator is Some(Return([result])) &&

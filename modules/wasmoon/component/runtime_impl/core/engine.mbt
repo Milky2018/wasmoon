@@ -128,6 +128,7 @@ pub(all) enum CoreExecutionOutcome {
 /// or JIT adapter according to the typed execution request. Implementations
 /// are thread-confined to the Store supplied by the component linker.
 struct CoreExecutionEngine {
+  module_decoded_fn : (@runtime.Store, @types.Module, Bytes) -> Unit raise ComponentRuntimeError
   prepare_store_fn : (@runtime.Store) -> Unit raise @runtime.RuntimeError
   close_fn : () -> Unit
   register_rollback_fn : (@runtime.RollbackRegistrar) -> Unit
@@ -165,6 +166,7 @@ pub fn closed_core_execution_engine() -> CoreExecutionEngine {
     ) raise ComponentRuntimeError {
       raise Cancelled
     },
+    module_decoded=(_, _, _) => raise Cancelled,
     prepare_store=fn(_store) { () },
     close=fn() { () },
   )
@@ -180,6 +182,13 @@ pub fn CoreExecutionEngine::CoreExecutionEngine(
     Array[@types.Value],
     CoreExecutionRequest,
   ) -> CoreExecutionOutcome raise ComponentRuntimeError,
+  module_decoded~ : (@runtime.Store, @types.Module, Bytes) -> Unit raise ComponentRuntimeError = fn(
+    _,
+    _,
+    _,
+  ) {
+    ()
+  },
   prepare_store~ : (@runtime.Store) -> Unit raise @runtime.RuntimeError = fn(
     _store,
   ) {
@@ -191,6 +200,7 @@ pub fn CoreExecutionEngine::CoreExecutionEngine(
   close~ : () -> Unit = fn() { () },
 ) -> CoreExecutionEngine {
   {
+    module_decoded_fn: module_decoded,
     prepare_store_fn: prepare_store,
     close_fn: close,
     register_rollback_fn: register_rollback,
@@ -222,6 +232,25 @@ pub fn CoreExecutionEngine::register_rollback(
   registrar : @runtime.RollbackRegistrar,
 ) -> Unit {
   (self.register_rollback_fn)(registrar)
+}
+
+///|
+/// Decode an embedded core module under the store budget and preserve its binary
+/// identity for engines that record instruction locations.
+pub fn CoreExecutionEngine::decode_module(
+  self : CoreExecutionEngine,
+  store : @runtime.Store,
+  bytes : Bytes,
+) -> @types.Module raise ComponentRuntimeError {
+  let module_ = store.decode_module(bytes) catch {
+    error =>
+      match @runtime.RuntimeError::from_error(error) {
+        Some(cause) => raise ComponentRuntimeError::from_core(cause)
+        None => raise CoreModuleParseError(error.to_string())
+      }
+  }
+  (self.module_decoded_fn)(store, module_, bytes)
+  module_
 }
 
 ///|

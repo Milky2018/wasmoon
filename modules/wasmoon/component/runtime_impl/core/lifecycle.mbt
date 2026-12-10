@@ -226,6 +226,9 @@ pub fn CoreExecutionEngine::with_lifecycle(
       }
       lifecycle.finish_outcome(outcome)
     },
+    module_decoded=(store, module_, bytes) => {
+      lifecycle.with_lease(() => (self.module_decoded_fn)(store, module_, bytes))
+    },
     prepare_store=fn(store) raise @runtime.RuntimeError {
       self.prepare_store(store)
     },
