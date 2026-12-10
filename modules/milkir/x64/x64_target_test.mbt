@@ -96,19 +96,39 @@ test "x64 explicit immediate comparison retains semantic fallback" {
     LoweringContext(abi),
   )
   let sink = session.sink()
-  inspect(sink.supports_int_compare_immediate(I64, 42UL), content="false")
+  inspect(sink.supports_int_compare_immediate(I64, 42UL), content="true")
+  inspect(
+    sink.supports_int_compare_immediate(I64, 0x100000000UL),
+    content="false",
+  )
   let builder = @lowering.DirectBuilder::new([Ptr64, I64], sink)
-  let result = builder.emit_with_metadata(
+  let direct = builder.emit_with_metadata(
       IntCompareImmediate(Equal, 42UL),
       [builder.parameters()[1]],
       [I32],
       @lowering.InstructionMetadata::empty(),
     )[0]
-  builder.return_([result])
+  let fallback = builder.emit_with_metadata(
+      IntCompareImmediate(Equal, 0x100000000UL),
+      [builder.parameters()[1]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let combined = builder.emit_with_metadata(
+      IntBinary(Or),
+      [direct, fallback],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([combined])
   builder.finish()
   let diagnostics = @x64.diagnose_selected(session.finish_selected())
+  inspect(
+    diagnostics.target_vcode.contains("CompareSetImmediate"),
+    content="true",
+  )
   inspect(diagnostics.target_vcode.contains("LoadConstant"), content="true")
-  inspect(diagnostics.target_vcode.contains("CompareSet"), content="true")
+  inspect(diagnostics.target_vcode.contains("CompareSet("), content="true")
 }
 
 ///|
@@ -453,4 +473,158 @@ test "x64 raw-word ABI arguments retain their type when spilled" {
       |> ignore
     }
   }
+}
+
+///|
+test "x64 direct selection emits immediate shifts, LEA, SIB loads, and proven zero-extend" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let session = @x64.DirectLoweringSession::new(
+    "sib_and_immediates",
+    Internal,
+    [Ptr64, Ptr64, I32, I64],
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new(
+    [Ptr64, Ptr64, I32, I64],
+    session.sink(),
+  )
+  let params = builder.parameters()
+  let clean_index = builder.emit_with_metadata(
+      IntBinaryImmediate(Add, 1UL),
+      [params[2]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let dirty_index = builder.emit_with_metadata(
+      Convert(I32WrapI64),
+      [params[3]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let spec = @lowering.LoadSpec(
+    W64,
+    None,
+    I64,
+    16UL,
+    Little,
+    Some(MemoryOutOfBounds),
+  )
+  let first = builder.emit_with_metadata(
+      LoadIndexed(spec, 3),
+      [params[1], clean_index],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let second = builder.emit_with_metadata(
+      LoadIndexed(spec, 3),
+      [params[1], dirty_index],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let rotated = builder.emit_with_metadata(
+      IntShiftImmediate(RotateRight, 14),
+      [first],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let scaled_sum = builder.emit_with_metadata(
+      IntAddShiftedLeft(2),
+      [rotated, second],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let ctz = builder.emit_with_metadata(
+      IntUnary(CountTrailingZeros),
+      [scaled_sum],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([ctz])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected)
+  inspect(
+    diagnostics.target_vcode.contains("ZeroExtendKnownI32"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ExtendI32ToI64(Unsigned)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ScalarLoadIndexed"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntShiftImmediate"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntAddShiftedLeft"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("CountTrailingZeros"),
+    content="true",
+  )
+  @x64.compile_selected(selected, verify_allocation=true) |> ignore
+}
+
+///|
+test "x64 verifier rejects ZeroExtendKnownI32 on unproven I32 inputs" {
+  let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
+    "invalid_zero_extend",
+    Platform,
+    [I32],
+    [I64],
+  )
+  let block = builder.entry_block()
+  let (_, incoming) = try! builder.append_body(
+    block,
+    IncomingReg(I32, PhysicalReg(7, Int)),
+    [],
+    [@vcode.Output::fixed(I32, PhysicalReg(7, Int))],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let (_, widened) = try! builder.append_body(
+    block,
+    Convert(ZeroExtendKnownI32),
+    [@vcode.Input::any(incoming[0])],
+    [@vcode.Output::any(I64)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  try! (builder.append_body(
+    block,
+    OutgoingReg(I64, PhysicalReg(0, Int)),
+    [@vcode.Input::fixed(widened[0], PhysicalReg(0, Int))],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore)
+  try! (builder.set_terminator(
+    block,
+    Return,
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore)
+  let result : Result[Unit, @vcode.TargetVCodeVerifyError] = Ok(
+    @x64.verify_vcode(builder.finish()),
+  ) catch {
+    e => Err(e)
+  }
+  inspect(result is Err(_), content="true")
 }

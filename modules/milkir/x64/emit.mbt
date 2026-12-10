@@ -124,10 +124,21 @@ fn emit_constant(
   bits : UInt64,
 ) -> Unit {
   let value = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
-  buffer.encoder.x86_emit_mov_imm64(
-    destination.id,
-    value.reinterpret_as_int64(),
-  )
+  if value == 0UL {
+    buffer.encoder.x86_emit_gpr(Xor, R32, destination.id, destination.id)
+  } else if value <= 0xFFFFFFFFUL {
+    buffer.encoder.x86_emit_mov_r32_imm32(destination.id, value.to_int())
+  } else {
+    let signed = value.reinterpret_as_int64()
+    if signed >= -0x80000000L && signed <= 0x7FFFFFFFL {
+      buffer.encoder.x86_emit_mov_r64_imm32_sext(
+        destination.id,
+        signed.to_int(),
+      )
+    } else {
+      buffer.encoder.x86_emit_mov_imm64(destination.id, signed)
+    }
+  }
 }
 
 ///|
@@ -268,6 +279,159 @@ fn emit_scalar_store(
       buffer.encoder.x86_emit_movss_m32_xmm(address.id, offset, source.id)
     (W64, F64) =>
       buffer.encoder.x86_emit_movsd_m64_xmm(address.id, offset, source.id)
+    _ => raise InvalidScalarMemoryAccess
+  }
+}
+
+///|
+fn emit_scalar_load_indexed(
+  buffer : CodeBuffer,
+  width : @native.AccessWidth,
+  extension : @native.LoadExtension,
+  result_type : @native.ValueType,
+  base : @vcode.PhysicalReg,
+  index : @vcode.PhysicalReg,
+  shift : Int32,
+  offset : Int32,
+  destination : @vcode.PhysicalReg,
+) -> Unit raise X64EmitError {
+  match (width, extension, result_type) {
+    (W8, Signed, I32 | I64) =>
+      buffer.encoder.x86_emit_movsx_r64_m8_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W8, Unsigned, I32 | I64) =>
+      buffer.encoder.x86_emit_movzx_r32_m8_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W16, Signed, I32 | I64) =>
+      buffer.encoder.x86_emit_movsx_r64_m16_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W16, Unsigned, I32 | I64) =>
+      buffer.encoder.x86_emit_movzx_r32_m16_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W32, None, I32) | (W32, Unsigned, I64) =>
+      buffer.encoder.x86_emit_mov_r32_m32_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W32, Signed, I64) =>
+      buffer.encoder.x86_emit_movsxd_r64_m32_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W64, None, I64 | Ptr64 | GcRef64) =>
+      buffer.encoder.x86_emit_mov_r64_m64_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W32, None, F32) =>
+      buffer.encoder.x86_emit_movss_xmm_m32_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    (W64, None, F64) =>
+      buffer.encoder.x86_emit_movsd_xmm_m64_indexed(
+        destination.id,
+        base.id,
+        index.id,
+        shift,
+        offset,
+      )
+    _ => raise InvalidScalarMemoryAccess
+  }
+}
+
+///|
+fn emit_scalar_store_indexed(
+  buffer : CodeBuffer,
+  width : @native.AccessWidth,
+  value_type : @native.ValueType,
+  base : @vcode.PhysicalReg,
+  index : @vcode.PhysicalReg,
+  shift : Int32,
+  offset : Int32,
+  source : @vcode.PhysicalReg,
+) -> Unit raise X64EmitError {
+  match (width, value_type) {
+    (W8, I32 | I64) =>
+      buffer.encoder.x86_emit_mov_m8_r8_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
+    (W16, I32 | I64) =>
+      buffer.encoder.x86_emit_mov_m16_r16_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
+    (W32, I32 | I64) =>
+      buffer.encoder.x86_emit_mov_m32_r32_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
+    (W64, I64 | Ptr64 | GcRef64) =>
+      buffer.encoder.x86_emit_mov_m64_r64_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
+    (W32, F32) =>
+      buffer.encoder.x86_emit_movss_m32_xmm_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
+    (W64, F64) =>
+      buffer.encoder.x86_emit_movsd_m64_xmm_indexed(
+        base.id,
+        index.id,
+        shift,
+        offset,
+        source.id,
+      )
     _ => raise InvalidScalarMemoryAccess
   }
 }
@@ -477,16 +641,10 @@ fn emit_stack_address(
   destination : @vcode.PhysicalReg,
   offset : Int32,
 ) -> Unit {
-  buffer.encoder.x86_emit_gpr(Mov, R64, destination.id, 4)
   if offset == 0 {
-    return
-  }
-  if offset <= 0x7FFFFFFF {
-    buffer.encoder.x86_emit_add_r_imm32(destination.id, offset)
+    buffer.encoder.x86_emit_gpr(Mov, R64, destination.id, 4)
   } else {
-    let scratch = @vcode.PhysicalReg(10, Int)
-    emit_constant(buffer, W64, scratch, offset.to_uint64())
-    buffer.encoder.x86_emit_gpr(Add, R64, destination.id, scratch.id)
+    buffer.encoder.x86_emit_lea_disp(R64, destination.id, 4, offset)
   }
 }
 
@@ -714,6 +872,25 @@ fn emit_int_unary(
 }
 
 ///|
+fn emit_count_trailing_zeros(
+  width : GprWidth,
+  buffer : CodeBuffer,
+  destination : @vcode.PhysicalReg,
+  source : @vcode.PhysicalReg,
+) -> Unit {
+  let fallback = @vcode.PhysicalReg(10, Int)
+  if width == W32 {
+    emit_constant(buffer, W32, fallback, 32UL)
+    buffer.encoder.x86_emit_bsf_r32_r32(destination.id, source.id)
+    buffer.encoder.x86_emit_cmovcc_rr32(RawEq, destination.id, fallback.id)
+  } else {
+    emit_constant(buffer, W64, fallback, 64UL)
+    buffer.encoder.x86_emit_bsf_r64_r64(destination.id, source.id)
+    buffer.encoder.x86_emit_cmovcc_rr(RawEq, destination.id, fallback.id)
+  }
+}
+
+///|
 fn emit_int_binary(
   buffer : CodeBuffer,
   width : GprWidth,
@@ -745,7 +922,7 @@ fn emit_int_binary(
   } else {
     R64
   }
-  if operation is (Lsl | Asr | Lsr | Ror) {
+  if operation is (Lsl | Asr | Lsr | Ror | Rol) {
     let working = if destination.id == 1 ||
       (destination == right && destination != left) {
       @vcode.PhysicalReg(10, Int)
@@ -759,10 +936,55 @@ fn emit_int_binary(
       Asr => Sar
       Lsr => Shr
       Ror => Ror
+      Rol => Rol
       _ => abort("non-shift operation in x64 shift emission")
     }
     buffer.encoder.x86_emit_gpr_shift_cl(shift, encoding_width, working.id)
     emit_move(buffer, integer_type(width), destination, working)
+    return
+  }
+  if operation == Add && destination != left && destination != right {
+    if right.id != 4 {
+      buffer.encoder.x86_emit_lea_indexed(
+        encoding_width,
+        destination.id,
+        left.id,
+        right.id,
+        0,
+        0,
+      )
+      return
+    } else if left.id != 4 {
+      buffer.encoder.x86_emit_lea_indexed(
+        encoding_width,
+        destination.id,
+        right.id,
+        left.id,
+        0,
+        0,
+      )
+      return
+    }
+  }
+  let instruction : @encoding.GprRegisterOp = match operation {
+    Add => Add
+    Sub => Sub
+    Mul => Imul
+    And => And
+    Orr => Or
+    Eor => Xor
+    Lsl | Asr | Lsr | Ror | Rol | Sdiv | Udiv =>
+      abort("non-binary-register operation in x64 arithmetic emission")
+  }
+  if destination == right &&
+    destination != left &&
+    operation is (Add | Mul | And | Orr | Eor) {
+    buffer.encoder.x86_emit_gpr(
+      instruction,
+      encoding_width,
+      destination.id,
+      left.id,
+    )
     return
   }
   let working = if destination == right && destination != left {
@@ -771,18 +993,171 @@ fn emit_int_binary(
     destination
   }
   emit_move(buffer, integer_type(width), working, left)
-  let instruction : @encoding.GprRegisterOp = match operation {
+  buffer.encoder.x86_emit_gpr(instruction, encoding_width, working.id, right.id)
+  emit_move(buffer, integer_type(width), destination, working)
+}
+
+///|
+fn emit_int_shift_immediate(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  operation : X64IntBinary,
+  amount : Int32,
+  destination : @vcode.PhysicalReg,
+  source : @vcode.PhysicalReg,
+) -> Unit {
+  emit_move(buffer, integer_type(width), destination, source)
+  if amount == 0 {
+    return
+  }
+  let encoding_width : @encoding.GprEncodingWidth = if width == W32 {
+    R32
+  } else {
+    R64
+  }
+  let shift : @encoding.GprShiftOp = match operation {
+    Lsl => Shl
+    Asr => Sar
+    Lsr => Shr
+    Ror => Ror
+    Rol => Rol
+    _ => abort("non-shift operation in x64 immediate shift emission")
+  }
+  buffer.encoder.x86_emit_gpr_shift_imm8(
+    shift,
+    encoding_width,
+    destination.id,
+    amount,
+  )
+}
+
+///|
+fn emit_int_add_shifted_left(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  amount : Int32,
+  destination : @vcode.PhysicalReg,
+  left : @vcode.PhysicalReg,
+  right : @vcode.PhysicalReg,
+) -> Unit {
+  let encoding_width : @encoding.GprEncodingWidth = if width == W32 {
+    R32
+  } else {
+    R64
+  }
+  buffer.encoder.x86_emit_lea_indexed(
+    encoding_width,
+    destination.id,
+    left.id,
+    right.id,
+    amount,
+    0,
+  )
+}
+
+///|
+fn emit_int_binary_immediate(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  operation : X64IntBinary,
+  bits : UInt64,
+  destination : @vcode.PhysicalReg,
+  source : @vcode.PhysicalReg,
+) -> Unit {
+  if width == W64 && operation == And && bits == 0xFFFFFFFFUL {
+    buffer.encoder.x86_emit_gpr(Mov, R32, destination.id, source.id)
+    return
+  }
+  if operation == And && bits == 0xFFUL {
+    buffer.encoder.x86_emit_movzx_r32_r8(destination.id, source.id)
+    return
+  }
+  if operation == And && bits == 0xFFFFUL {
+    buffer.encoder.x86_emit_movzx_r32_r16(destination.id, source.id)
+    return
+  }
+  let encoding_width : @encoding.GprEncodingWidth = if width == W32 {
+    R32
+  } else {
+    R64
+  }
+  let imm = bits.to_int()
+  if operation == Mul {
+    buffer.encoder.x86_emit_imul_imm(
+      encoding_width,
+      destination.id,
+      source.id,
+      imm,
+    )
+    return
+  }
+  if (operation == Add || operation == Sub) && bits == 0UL {
+    if width == W32 {
+      buffer.encoder.x86_emit_gpr(Mov, R32, destination.id, source.id)
+    } else {
+      emit_move(buffer, I64, destination, source)
+    }
+    return
+  }
+  if destination != source {
+    if operation == Add {
+      buffer.encoder.x86_emit_lea_disp(
+        encoding_width,
+        destination.id,
+        source.id,
+        imm,
+      )
+      return
+    }
+    if operation == Sub && imm != -0x80000000 {
+      buffer.encoder.x86_emit_lea_disp(
+        encoding_width,
+        destination.id,
+        source.id,
+        -imm,
+      )
+      return
+    }
+  }
+  emit_move(buffer, integer_type(width), destination, source)
+  let immediate_op : @encoding.GprImmediateOp = match operation {
     Add => Add
     Sub => Sub
-    Mul => Imul
     And => And
     Orr => Or
     Eor => Xor
-    Lsl | Asr | Lsr | Ror | Sdiv | Udiv =>
-      abort("non-binary-register operation in x64 arithmetic emission")
+    _ => abort("unsupported immediate integer operation in x64 emission")
   }
-  buffer.encoder.x86_emit_gpr(instruction, encoding_width, working.id, right.id)
-  emit_move(buffer, integer_type(width), destination, working)
+  buffer.encoder.x86_emit_gpr_imm(
+    immediate_op,
+    encoding_width,
+    destination.id,
+    imm,
+  )
+}
+
+///|
+fn emit_int_compare_immediate(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  bits : UInt64,
+  operand : @vcode.PhysicalReg,
+) -> Unit {
+  let encoding_width : @encoding.GprEncodingWidth = if width == W32 {
+    R32
+  } else {
+    R64
+  }
+  if bits == 0UL {
+    buffer.encoder.x86_emit_gpr(Test, encoding_width, operand.id, operand.id)
+  } else {
+    buffer.encoder.x86_emit_gpr_imm(
+      Cmp,
+      encoding_width,
+      operand.id,
+      bits.to_int(),
+    )
+  }
 }
 
 ///|
@@ -2820,6 +3195,7 @@ fn emit_conversion(
 ) -> Unit raise X64EmitError {
   match conversion {
     WrapI64ToI32 => emit_move(buffer, I32, destination, source)
+    ZeroExtendKnownI32 => emit_move(buffer, I32, destination, source)
     ExtendI32ToI64(Unsigned) =>
       buffer.encoder.x86_emit_gpr(Mov, R32, destination.id, source.id)
     ExtendI32ToI64(Signed) =>
@@ -3476,8 +3852,16 @@ fn emit_instruction(
       }
     IntUnary(width, operation) =>
       emit_int_unary(width, buffer, operation, reg(1), reg(0))
+    CountTrailingZeros(width) =>
+      emit_count_trailing_zeros(width, buffer, reg(1), reg(0))
     IntBinary(width, operation) =>
       emit_int_binary(buffer, width, operation, reg(2), reg(0), reg(1))
+    IntShiftImmediate(width, operation, amount) =>
+      emit_int_shift_immediate(buffer, width, operation, amount, reg(1), reg(0))
+    IntBinaryImmediate(width, operation, bits) =>
+      emit_int_binary_immediate(buffer, width, operation, bits, reg(1), reg(0))
+    IntAddShiftedLeft(width, amount) =>
+      emit_int_add_shifted_left(buffer, width, amount, reg(2), reg(0), reg(1))
     PopulationCount(width) =>
       emit_population_count(buffer, width, reg(1), reg(0))
     IntHighMultiply(width, signedness) =>
@@ -3606,6 +3990,11 @@ fn emit_instruction(
       buffer.encoder.x86_emit_setcc_r8(raw_condition(condition), reg(2).id)
       buffer.encoder.x86_emit_movzx_r32_r8(reg(2).id, reg(2).id)
     }
+    CompareSetImmediate(width, condition, bits) => {
+      emit_int_compare_immediate(buffer, width, bits, reg(0))
+      buffer.encoder.x86_emit_setcc_r8(raw_condition(condition), reg(1).id)
+      buffer.encoder.x86_emit_movzx_r32_r8(reg(1).id, reg(1).id)
+    }
     ReferenceCompareSet(_, condition) => {
       buffer.encoder.x86_emit_gpr(Cmp, R64, reg(0).id, reg(1).id)
       buffer.encoder.x86_emit_setcc_r8(raw_condition(condition), reg(2).id)
@@ -3671,6 +4060,20 @@ fn emit_instruction(
         reg(1),
       )
     }
+    ScalarLoadIndexed(width, extension, result_type, shift, offset) => {
+      metadata_offset = buffer.position()
+      emit_scalar_load_indexed(
+        buffer,
+        width,
+        extension,
+        result_type,
+        reg(0),
+        reg(1),
+        shift,
+        offset.reinterpret_as_int64().to_int(),
+        reg(2),
+      )
+    }
     StoreRepeated64(offset, count, bits) => {
       let address = reg(1)
       let remaining = reg(2)
@@ -3704,6 +4107,19 @@ fn emit_instruction(
       metadata_offset = buffer.position()
       emit_scalar_store(buffer, width, value_type, address, immediate, reg(1))
     }
+    ScalarStoreIndexed(width, value_type, shift, offset) => {
+      metadata_offset = buffer.position()
+      emit_scalar_store_indexed(
+        buffer,
+        width,
+        value_type,
+        reg(0),
+        reg(1),
+        shift,
+        offset.reinterpret_as_int64().to_int(),
+        reg(2),
+      )
+    }
     VectorLoad128(offset) => {
       let (address, immediate) = scalar_memory_address(
         buffer,
@@ -3714,6 +4130,16 @@ fn emit_instruction(
       metadata_offset = buffer.position()
       buffer.encoder.x86_emit_movdqu_xmm_m128(reg(1).id, address.id, immediate)
     }
+    VectorLoad128Indexed(shift, offset) => {
+      metadata_offset = buffer.position()
+      buffer.encoder.x86_emit_movdqu_xmm_m128_indexed(
+        reg(2).id,
+        reg(0).id,
+        reg(1).id,
+        shift,
+        offset.reinterpret_as_int64().to_int(),
+      )
+    }
     VectorStore128(offset) => {
       let (address, immediate) = scalar_memory_address(
         buffer,
@@ -3723,6 +4149,16 @@ fn emit_instruction(
       )
       metadata_offset = buffer.position()
       buffer.encoder.x86_emit_movdqu_m128_xmm(address.id, immediate, reg(1).id)
+    }
+    VectorStore128Indexed(shift, offset) => {
+      metadata_offset = buffer.position()
+      buffer.encoder.x86_emit_movdqu_m128_xmm_indexed(
+        reg(0).id,
+        reg(1).id,
+        shift,
+        offset.reinterpret_as_int64().to_int(),
+        reg(2).id,
+      )
     }
     VectorLoadSplat(lane, offset) => {
       let (address, immediate) = scalar_memory_address(
@@ -4022,6 +4458,12 @@ fn emit_instruction(
       } else {
         buffer.encoder.x86_emit_gpr(Cmp, R64, reg(0).id, reg(1).id)
       }
+      emit_conditional_edges(
+        buffer, function, allocation, frame, block, instruction, condition, next_block,
+      )
+    }
+    BranchCompareImmediate(width, condition, bits) => {
+      emit_int_compare_immediate(buffer, width, bits, reg(0))
       emit_conditional_edges(
         buffer, function, allocation, frame, block, instruction, condition, next_block,
       )

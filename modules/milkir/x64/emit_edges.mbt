@@ -128,12 +128,8 @@ fn emit_switch_compare(
   index : @vcode.PhysicalReg,
   bits : UInt64,
 ) -> Unit {
-  if bits <= 0x7FFFFFFFUL {
-    if width == W32 {
-      buffer.encoder.x86_emit_cmp_r32_imm32(index.id, bits.to_int())
-    } else {
-      buffer.encoder.x86_emit_cmp_r_imm32(index.id, bits.to_int())
-    }
+  if valid_int_compare_immediate(width, bits) {
+    emit_int_compare_immediate(buffer, width, bits, index)
   } else {
     let scratch = @vcode.PhysicalReg(11, Int)
     emit_constant(buffer, width, scratch, bits)
