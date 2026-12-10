@@ -560,12 +560,17 @@ fn push_bundle_register_candidates(
   registers : Array[PhysicalReg],
   candidate : PhysicalReg?,
 ) -> Unit {
-  if candidate is Some(reg) &&
-    register_indexes.find(registers, reg) is Some(index) &&
-    !order_marks[index] {
-    order_marks[index] = true
-    order.push(index)
+  guard candidate is Some(reg) &&
+    register_indexes.find(registers, reg) is Some(owner) else {
+    return
   }
+  let index = if registers[owner] == reg {
+    owner
+  } else {
+    guard registers.search(reg) is Some(typed_slot) else { return }
+    typed_slot
+  }
+  push_bundle_register_index(order, order_marks, index)
 }
 
 ///|
@@ -643,23 +648,6 @@ fn bundle_register_candidate(
 }
 
 ///|
-fn remove_bundle_allocation(
-  bundle : Int32,
-  context : AllocationContext,
-  environment : MachineEnv,
-  segments : Array[AllocationSegment],
-  occupied : RegisterAllocationIndex,
-) -> Unit {
-  guard context.states[bundle] is BundleReg(reg) else { return }
-  let register = register_index(environment.allocatable_regs, reg).unwrap()
-  for segment_id in context.segments[bundle] {
-    occupied.remove(register, segment_id)
-    segments[segment_id].location = None
-  }
-  context.states[bundle] = BundlePending
-}
-
-///|
 fn evict_bundle_conflicts(
   conflicts : Array[Int32],
   context : AllocationContext,
@@ -671,11 +659,18 @@ fn evict_bundle_conflicts(
 ) -> Unit {
   for conflict in conflicts {
     let hint = match context.states[conflict] {
-      BundleReg(reg) =>
-        register_index(environment.allocatable_regs, reg).unwrap()
+      BundleReg(reg) => {
+        // Keep the typed slot for requeueing. Occupancy resolves its physical owner.
+        let slot = environment.allocatable_regs.search(reg).unwrap()
+        for segment_id in context.segments[conflict] {
+          occupied.remove(slot, segment_id)
+          segments[segment_id].location = None
+        }
+        context.states[conflict] = BundlePending
+        slot
+      }
       _ => -1
     }
-    remove_bundle_allocation(conflict, context, environment, segments, occupied)
     queue.push(conflict, context, hint)
     statistics.evictions = statistics.evictions + 1
   }
@@ -1286,6 +1281,10 @@ fn[F : FunctionView] allocate_bundles(
   )
   let owner_run_count = session.owner_run_count
   reset_dense_array(owner_run_count, context.states.length(), 0)
+  let register_indexes = PhysicalRegisterIndex::for_session(
+    session,
+    environment.allocatable_regs,
+  )
   let occupied = RegisterAllocationIndex::for_session(
     session,
     environment.allocatable_regs.length(),
@@ -1293,10 +1292,7 @@ fn[F : FunctionView] allocate_bundles(
     segment_owner,
     owner_run_count,
     ranges.block_order,
-  )
-  let register_indexes = PhysicalRegisterIndex::for_session(
-    session,
-    environment.allocatable_regs,
+    aliases=register_indexes.aliases,
   )
   let clobbers = build_register_clobber_index(
     function,

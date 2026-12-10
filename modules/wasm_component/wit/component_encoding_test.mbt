@@ -67,3 +67,35 @@ test "local definition order includes a referenced bare alias before its users" 
     #|  (export "messages" (type (eq 6)))
   assert_true(wat.contains(definitions), msg=wat)
 }
+
+///|
+test "owned and borrowed resources survive two renamed use declarations" {
+  let src =
+    #|package example:lib;
+    #|interface base { resource file; }
+    #|interface middle { use base.{file as handle}; }
+    #|interface client {
+    #|  use middle.{handle as entry};
+    #|  exchange: func(x: borrow<entry>) -> entry;
+    #|}
+  let lib = @wit.parse_package(src)
+  let root = @wit.parse_package(
+    "package example:app; world service { export example:lib/client; }",
+  )
+  let world = @wit.resolve_package(root, [lib])
+  let world_bytes = @wit.encode_wit_component_wasm(world)
+  @validator.validate_component(@component.parse_component(world_bytes))
+  let wat = @wit.format_wit_component_wat(world)
+  assert_true(wat.contains("(own "), msg=wat)
+  assert_true(wat.contains("(borrow "), msg=wat)
+
+  let package_bytes = @wit.encode_wit_component_wasm(
+    @wit.resolve_package(lib, []),
+  )
+  let decoded = @wit.decode_wit_package_from_component_strict(package_bytes)
+  assert_true(
+    @wit.format_package(decoded).contains(
+      "exchange: func(x: borrow<entry>) -> entry",
+    ),
+  )
+}

@@ -75,7 +75,7 @@ pub fn MachineEnv::with_operand_scratch_regs(
 
 ///|
 /// Declare reserved registers that may be used only by matching `FixedReg`
-/// instruction operands.
+/// instruction operands and peers required to share their location.
 ///
 /// These registers are not value homes or allocator-chosen scratches. A fixed
 /// operand may still require an explicit edit that moves its value into the

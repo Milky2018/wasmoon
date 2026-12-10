@@ -139,6 +139,10 @@ fn run_optimized_mandatory_pre_cleanup(func : @milkir.Function) -> OptResult {
   }
   let alias_result = run_opt_pass(func, "alias_canon", canonicalize_aliases)
   if alias_result.changed {
+    run_opt_pass(
+      func, "const_block_param_elim", eliminate_constant_block_params,
+    )
+    |> ignore
     result.mark_changed()
   }
   if backend_result.changed || cf_result.changed || alias_result.changed {
@@ -163,12 +167,37 @@ fn run_mandatory_final_cleanup_with_analysis(
   if alias_result.changed {
     result.mark_changed()
   }
+  if run_opt_pass(
+      func, "const_block_param_elim", eliminate_constant_block_params,
+    ).changed {
+    result.mark_changed()
+  }
   if needs_dce || alias_result.changed {
     let dce_result = run_opt_pass(func, "dce", eliminate_dead_code)
     if dce_result.changed {
       result.mark_changed()
     }
   }
+  if simplify_control_flow(func).changed {
+    result.mark_changed()
+  }
+  result
+}
+
+///|
+/// Normalize SSA edges and control flow before a consumer measures CFG size.
+pub fn simplify_cfg(func : @milkir.Function) -> OptResult {
+  let aliases = run_opt_pass(func, "alias_canon", canonicalize_aliases)
+  let params = run_opt_pass(
+    func, "const_block_param_elim", eliminate_constant_block_params,
+  )
+  let cfg = simplify_control_flow(func)
+  { changed: aliases.changed || params.changed || cfg.changed, }
+}
+
+///|
+fn simplify_control_flow(func : @milkir.Function) -> OptResult {
+  let result = OptResult()
   let bs_result = run_opt_pass(func, "simplify_branches", simplify_branches)
   if bs_result.changed {
     result.mark_changed()

@@ -98,13 +98,13 @@ test "compile api: parse failure emits failed stage" {
 
 ///|
 test "run JIT cache version tracks the artifact format" {
-  inspect(run_jit_cache_version, content="v13")
+  inspect(@wasmoon_jit.jit_cache_version(), content="v13")
 }
 
 ///|
 test "run JIT cache encodes the codegen revision as a path-safe component" {
   inspect(
-    cache_revision_file_tag("direct-vcode-1"),
+    @wasmoon_jit.cache_revision_file_tag("direct-vcode-1"),
     content="006400690072006500630074002d00760063006f00640065002d0031",
   )
 }
@@ -306,7 +306,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-64", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-65", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -322,7 +322,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-65", "direct-vcode-64", true, false)
+      #|("direct-vcode-66", "direct-vcode-65", true, false)
     ),
   )
 }
@@ -504,6 +504,66 @@ test "validated JIT input keeps original bytes and owns its module" {
 }
 
 ///|
+async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
+  let root = @async_fs.tmpdir(prefix="wasmoon-embed-")
+  defer @async_fs.remove(root, recursive=true)
+  let cache_dir = root + "/cache"
+  let source =
+    #|(module (import "env" "value" (func $value (result i32)))
+    #|  (func (export "run") (result i32) call $value))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let input = ValidatedJITInput::parse(bytes)
+  let provider = @core_wat.parse(
+    "(module (func (result i32) i32.const 41) (func (result i32) i32.const 42))",
+  )
+  let host = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(
+      compile_module(@encoder.encode_bytes(provider)),
+    ),
+    build_jit_func_signatures(provider),
+  )
+  defer host.close()
+  fn run(
+    input : ValidatedJITInput,
+    provider_index : Int32,
+    formbt : Bool,
+  ) -> (Bool, Array[Int64]) raise {
+    let mut compiled = false
+    let loaded = input.load_or_compile(cache_dir~, formbt~, on_progress=fn(_) {
+      compiled = true
+      None
+    })
+    let code = input.validated_module().snapshot()
+    let instance = @jit.JITModule::load_artifact_with_imports(
+      loaded,
+      build_jit_func_signatures(code),
+      { "env": { "value": host.get_func_ptr(provider_index) } },
+    )
+    defer instance.close()
+    (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
+  }
+  debug_inspect(run(input, 0, false), content="(true, [41])")
+  guard @async_fs.readdir(cache_dir) is [name] else {
+    fail("expected one cache entry")
+  }
+  debug_inspect(run(input, 1, false), content="(false, [42])")
+  debug_inspect(run(input, 0, true), content="(true, [41])")
+  debug_inspect(run(input, 1, true), content="(false, [42])")
+  let changed = @core_wat.parse(
+    source.replace_all(old="call $value", new="call $value i32.const 1 i32.add"),
+  )
+  let changed_input = ValidatedJITInput::parse(@encoder.encode_bytes(changed))
+  debug_inspect(run(changed_input, 1, false), content="(true, [43])")
+  let path = cache_dir + "/" + name
+  // A valid artifact for the wrong module must also be rejected.
+  @fs.write_bytes_to_file(path, @artifact.encode(changed_input.compile()))
+  debug_inspect(run(input, 1, false), content="(true, [42])")
+  @fs.write_bytes_to_file(path, b"truncated")
+  debug_inspect(run(input, 0, false), content="(true, [41])")
+  debug_inspect(run(input, 1, false), content="(false, [42])")
+}
+
+///|
 test "validated JIT input rejects a parsed but invalid binary" {
   let module_ = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let bytes = @encoder.encode_bytes(module_)
@@ -573,6 +633,40 @@ test "formbt expands loop checks and preserves the failing call's source" {
       traces.push((leaf, site))
     }
     assert_eq(traces[0], traces[1])
+  }
+}
+
+///|
+test "formbt inlines array length and range checks in a fragmented loop" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $array_length (param i32) (result i32)
+    #|   local.get 0 i32.const 4 i32.sub i32.load)
+    #| (func $check_range (param $i i32) (param $lo i32) (param $hi i32)
+    #|   local.get $i local.get $hi i32.ge_s if unreachable end
+    #|   local.get $i local.get $lo i32.lt_s if unreachable end)
+    #| (func (export "scan") (param $a i32) (param $n i32) (local $i i32) (local $v i32)
+    #|   block $done loop $loop
+    #|     local.get $i local.get $n i32.ge_s br_if $done
+    #|     block block
+    #|       local.get $i i32.const 0 i32.lt_s
+    #|       if (result i32) i32.const 1 else
+    #|         local.get $i local.get $a call $array_length i32.ge_s
+    #|       end
+    #|       if unreachable end
+    #|     end end
+    #|     local.get $i i32.const 0 local.get $n call $check_range
+    #|     local.get $a local.get $i i32.const 4 i32.mul i32.add i32.load local.tee $v
+    #|     if local.get $v local.get $v i32.load i32.const 1 i32.add i32.store end
+    #|     local.get $i i32.const 1 i32.add local.set $i br $loop
+    #|   end end))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let artifact = compile_module(bytes, opt_level=2, formbt=true)
+  let calls = artifact.functions[2].relocations
+  for name in ["wasm.func.0", "wasm.func.1"] {
+    assert_false(
+      calls.any(r => r.target is Code(symbol) && symbol.name == name),
+    )
   }
 }
 

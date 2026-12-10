@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-65"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-66"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -60,6 +60,8 @@ pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], 
 pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
+
+pub fn cache_revision_file_tag(String) -> String
 
 pub fn classify_import_function_ptr(Int64) -> ImportFunctionResolution
 
@@ -104,6 +106,8 @@ pub fn encode_i31(Int32) -> Int64
 pub fn encode_null_ref() -> Int64
 
 pub fn encode_store_funcref(Int32) -> Int64
+
+pub fn ensure_jit_cache_dir(String, parent? : String?) -> Bool
 
 pub fn entry_trampoline_signature_hash(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64
 
@@ -165,11 +169,17 @@ pub fn is_wasi_exit_trap_code(Int32) -> Bool
 
 pub fn jit_artifact_compatibility(@artifact.CompatibilityManifest) -> @loader.ArtifactCompatibility
 
+pub fn jit_cache_file(String, @artifact.CompatibilityManifest) -> String
+
+pub fn jit_cache_version() -> String
+
 pub fn jit_function_name(@types.Module, Int32) -> String
 
 pub fn jit_trap_message(Int32) -> String
 
 pub fn load_artifact(Bytes, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise @loader.ArtifactLoadError
+
+pub fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact?
 
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
@@ -216,6 +226,8 @@ pub fn resolve_import_function(Map[String, Map[String, Int64]], String, String) 
 pub fn resolve_import_function_ptr(Map[String, Map[String, Int64]], String, String) -> Int64?
 
 pub fn sanitize_debug_filename(String) -> String
+
+pub fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String]
 
 pub fn shaped_vmcontext_layout(@layout.ContextShape) -> VMContextLayout
 
@@ -721,6 +733,7 @@ pub(all) struct VMContextLayout {
 
 type ValidatedJITInput
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact raise
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 

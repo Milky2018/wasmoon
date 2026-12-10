@@ -135,9 +135,22 @@ pub(all) struct EnumDecl {
 
 ///|
 pub(all) enum TypeExpr {
-  Id(String)
+  Id(String) // WIT spelling: "u32" is a primitive, "%u32" refers to a declaration.
   Apply(String, Array[TypeExpr]) // e.g. list<u8>, option<t>, result<ok, err>
   Record(Array[(String, TypeExpr)]) // inline record { a: u32, ... }
 }
 
 ///|
+
+///|
+fn named_type_ref(name : String) -> TypeExpr {
+  Id(if is_builtin_type(name) { "%" + name } else { name })
+}
+
+///|
+fn unescape_type_name(name : String) -> String {
+  match name.strip_prefix("%") {
+    Some(raw) => raw.to_owned()
+    None => name
+  }
+}

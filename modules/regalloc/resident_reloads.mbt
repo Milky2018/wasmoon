@@ -40,14 +40,14 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   }
   let registers = environment.allocatable_regs
   let destinations : Array[Int32?] = Array::make(registers.length(), None)
-  let tracked : Array[PhysicalReg] = []
+  let tracked_ids : Array[Int32] = []
   let values : Set[Int32] = Set([])
   let stores : Map[Int32, SpillWriteback] = Map([])
   fn track(reg : PhysicalReg) -> Unit {
     if register_indexes.find(registers, reg) is Some(index) &&
       destinations[index] is None {
-      destinations[index] = Some(tracked.length())
-      tracked.push(reg)
+      destinations[index] = Some(tracked_ids.length())
+      tracked_ids.push(reg.id)
     }
   }
   for i, edit in plan.edits {
@@ -156,14 +156,18 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
                 (for i in 0..<function.block_parameter_count(block) {
                   let parameter = function.block_parameter_at(block, i)
                   if parameter == edit.value ||
-                    plan.sink.value_location(parameter.id) == Some(edit.to) {
+                    move_aliases(
+                      plan.sink.value_location(parameter.id).unwrap(),
+                      edit.to,
+                    ) {
                     break false
                   }
                 } nobreak {
                   true
                 }) &&
                 !plan.edits[first:next_edit].any(other => {
-                  other.position == position && other.from == edit.to
+                  other.position == position &&
+                  move_aliases(other.from, edit.to)
                 }) {
                 entry_reloads.push((block, i))
               }
@@ -211,7 +215,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     effects,
     successors,
     has_predecessor,
-    tracked.length(),
+    tracked_ids.length(),
     plan.edits.length(),
   )
   let incoming_edges : Array[Array[(Int32, Int32)]] = Array::makei(
@@ -243,7 +247,8 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
         continue
       }
       let from = match exits[source].search(value) {
-        Some(index) => reg_location(tracked[index])
+        Some(index) =>
+          reg_location({ id: tracked_ids[index], class: edit.value.class, })
         None => {
           if stores.get(value) is Some(store) {
             store.read_in(source)
@@ -294,7 +299,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       let index = exits[source].search(value).unwrap()
       transfers.push({
         ..edit,
-        from: reg_location(tracked[index]),
+        from: reg_location({ id: tracked_ids[index], class: edit.value.class, }),
         position: Edge(
           source_block=function.block_id_at(source),
           successor_index=successor,

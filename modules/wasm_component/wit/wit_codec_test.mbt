@@ -111,6 +111,8 @@ test "WIT -> Component WASM -> validate -> WIT -> format round-trips resources, 
 
   let decoded = @wit.decode_wit_package_from_component(wasm)
   let formatted = @wit.format_package(decoded)
+  let strict = @wit.decode_wit_package_from_component_strict(wasm)
+  assert_eq(@wit.format_package(strict), formatted)
   let re_resolved = @wit.resolve_package(@wit.parse_package(formatted), [])
   let re_wasm = @wit.encode_wit_component_wasm(re_resolved)
   assert_eq(re_wasm, wasm)

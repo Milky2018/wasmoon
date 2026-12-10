@@ -107,6 +107,11 @@ test "invalid callee IR is rejected before rewriting the caller" {
   let b = @milkir.FunctionBuilder("valid_caller")
   let input = b.add_param(I32)
   b.add_result(I64)
+  for _ in 0..<8 {
+    let next = b.create_block()
+    b.jump(next, [])
+    b.switch_to_block(next)
+  }
   b.return_([@wasm_milkir.call_multi(b, 0, [I64], [input])[0]])
   let context = @wasm_milkir.WasmValidationContext::new({
     function_contract: fn(_) { Some({ params: [I32], results: [I64], }) },

@@ -29,7 +29,7 @@ fn typeexpr_of_valtype(
     Prim(p) => Id(p.name())
     TypeIdx(i) =>
       match export_name_by_idx.get(i) {
-        Some(n) => Id(n)
+        Some(n) => named_type_ref(n)
         None => {
           if i < 0 || i >= slots.length() {
             raise DecodeError("type index out of bounds")
@@ -38,6 +38,9 @@ fn typeexpr_of_valtype(
             raise DecodeError("cyclic type reference")
           }
           match slots[i] {
+            // In value position a resource name is shorthand for its owned handle.
+            Def(Own(ti)) if resource_by_idx.get(ti) is Some(name) =>
+              named_type_ref(name)
             Def(td) => {
               visiting.set(i, true)
               let res = typeexpr_of_typedef(
@@ -55,8 +58,8 @@ fn typeexpr_of_valtype(
               Id("other")
             ExportedType(n, bound) =>
               match bound {
-                SubResource => Id(n) // resources are value-level via own/borrow, see below
-                Eq(_ti) => Id(n)
+                SubResource => named_type_ref(n) // resources are value-level via own/borrow, see below
+                Eq(_ti) => named_type_ref(n)
               }
           }
         }
@@ -105,13 +108,10 @@ fn typeexpr_of_typedef(
         (Some(o), Some(e)) => Apply("result", [rec_val(o), rec_val(e)])
       }
     Own(ti) =>
-      match resource_by_idx.get(ti) {
-        Some(name) => Id(name)
-        None => Apply("own", [Id("other")])
-      }
+      Apply("own", [named_type_ref(resource_by_idx.get(ti).unwrap_or("other"))])
     Borrow(ti) =>
       match resource_by_idx.get(ti) {
-        Some(name) => Apply("borrow", [Id(name)])
+        Some(name) => Apply("borrow", [named_type_ref(name)])
         None => Apply("borrow", [Id("other")])
       }
     Future(t) =>
@@ -232,6 +232,7 @@ fn build_instancetype_type_slots(
 fn decode_interface_from_componenttype(
   decls : Array[@component.ComponentDecl],
   export_short_name : String,
+  strict : Bool,
 ) -> (String, String?, Interface) raise WitError {
   // Find the exported instance under the full interface name.
   let mut exported : (String, Int32)? = None
@@ -284,56 +285,45 @@ fn decode_interface_from_componenttype(
     InstanceTypeEmpty => []
     _ => raise DecodeError("expected instancetype for `" + full + "`")
   }
-  let (slots, idx_by_name, export_name_by_idx, resource_by_idx0) = build_instancetype_type_slots(
+  let (slots, idx_by_name, export_name_by_idx, resource_by_idx) = build_instancetype_type_slots(
     inst_decls,
   )
 
-  // Augment resource_by_idx: treat exported types that are eq to an outer resource as resources.
-  let resource_by_idx : Map[Int32, String] = Map([])
-  for (i, n) in resource_by_idx0.iter() {
-    resource_by_idx.set(i, n)
-  }
-  fn resolve_outer_export_typedef(
-    type_space : Array[@component.TypeDef?],
-    inst_sig_typeidx_by_inst : Map[Int32, Int32],
-    alias_export_by_typeidx : Map[Int32, (Int32, String)],
-    outer_typeidx : Int32,
-  ) -> (@component.TypeDef?, @component.TypeBound?)? raise WitError {
-    match alias_export_by_typeidx.get(outer_typeidx) {
-      None => None
-      Some(pair) => {
-        let (inst_idx, export_name) = pair
-        let sig_ti = inst_sig_typeidx_by_inst
-          .get(inst_idx)
-          .unwrap_or_else(() => raise DecodeError("missing import sig"))
-        let sig_td = match type_space.get(sig_ti).bind(v => v) {
-          Some(td) => td
-          None => raise DecodeError("missing instancetype signature")
-        }
-        let sig_decls = match sig_td {
-          InstanceType(xs) => xs
-          InstanceTypeEmpty => []
-          _ => raise DecodeError("expected instancetype signature")
-        }
-        let (slots2, idx_by_name2, _export_name_by_idx2, _resource_by_idx2) = build_instancetype_type_slots(
-          sig_decls,
+  if strict {
+    for slot in slots {
+      if slot is AliasOuter(depth, idx) &&
+        (depth != 1 || !alias_export_by_typeidx.contains(idx)) {
+        raise DecodeError(
+          "unsupported outer \{depth} \{idx} in interface `\{full}`",
         )
-        match idx_by_name2.get(export_name) {
-          None => None
-          Some(exp_idx) =>
-            match slots2.get(exp_idx) {
-              Some(ExportedType(_n, bound)) =>
-                match bound {
-                  SubResource => Some((None, Some(bound)))
-                  Eq(ti) =>
-                    match slots2.get(ti) {
-                      Some(Def(td2)) => Some((Some(td2), Some(bound)))
-                      _ => Some((None, Some(bound)))
-                    }
-                }
-              _ => None
-            }
-        }
+      }
+    }
+  }
+
+  // Follow equality exports inside each imported instance. A re-exported
+  // resource can refer to a type aliased from an earlier instance.
+  fn imported_resource(outer_idx : Int32) -> Bool raise WitError {
+    guard alias_export_by_typeidx.get(outer_idx) is Some((instance, name)) else {
+      return false
+    }
+    guard inst_sig_typeidx_by_inst.get(instance) is Some(sig_idx) else {
+      raise DecodeError("missing import sig")
+    }
+    let sig = match type_space.get(sig_idx).bind(v => v) {
+      Some(InstanceType(xs)) => xs
+      Some(InstanceTypeEmpty) => return false
+      Some(_) => raise DecodeError("expected instancetype signature")
+      None => raise DecodeError("missing instancetype signature")
+    }
+    let (sig_slots, names, _, _) = build_instancetype_type_slots(sig)
+    guard names.get(name) is Some(export_idx) else { return false }
+    for i = export_idx {
+      match sig_slots.get(i) {
+        Some(ExportedType(_, SubResource)) => return true
+        Some(ExportedType(_, Eq(target))) if target < i => continue target
+        Some(AliasOuter(1, target)) if target < sig_idx && sig_idx < outer_idx =>
+          return imported_resource(target)
+        _ => return false
       }
     }
   }
@@ -345,8 +335,7 @@ fn decode_interface_from_componenttype(
   }
 
   // Resolve local definitions and imported `use` aliases before decoding functions.
-  let use_order : Array[Int32] = []
-  let use_names_by_inst : Map[Int32, Array[(String, String?)]] = Map([])
+  let uses : Array[(Int32, Array[(String, String?)])] = []
   let type_items : Array[InterfaceItem] = []
   for d in inst_decls {
     if d is Export(tname, _attributes, Type(Eq(ti))) {
@@ -355,44 +344,29 @@ fn decode_interface_from_componenttype(
       }
       if slot_ti is AliasOuter(1, outer_idx) &&
         alias_export_by_typeidx.get(outer_idx) is Some((inst_idx, src_name)) {
-        if resolve_outer_export_typedef(
-            type_space, inst_sig_typeidx_by_inst, alias_export_by_typeidx, outer_idx,
-          )
-          is Some((None, Some(SubResource))) {
-          if idx_by_name.get(tname) is Some(exp_idx) {
-            resource_by_idx.set(exp_idx, tname)
-          }
+        if imported_resource(outer_idx) &&
+          idx_by_name.get(tname) is Some(exp_idx) {
+          resource_by_idx.set(exp_idx, tname)
         }
         let rename = if tname == src_name { None } else { Some(tname) }
-        match use_names_by_inst.get(inst_idx) {
-          Some(names) => names.push((src_name, rename))
-          None => {
-            use_order.push(inst_idx)
-            use_names_by_inst.set(inst_idx, [(src_name, rename)])
-          }
+        if uses.last() is Some((prev, names)) && prev == inst_idx {
+          names.push((src_name, rename))
+        } else {
+          uses.push((inst_idx, [(src_name, rename)]))
         }
         continue
       }
       if slot_ti is ExportedType(target_name, _) {
-        type_items.push(TypeAlias({ name: tname, ty: Id(target_name), }))
+        if resource_by_idx.contains(ti) &&
+          idx_by_name.get(tname) is Some(exp_idx) {
+          resource_by_idx.set(exp_idx, tname)
+        }
+        type_items.push(
+          TypeAlias({ name: tname, ty: named_type_ref(target_name), }),
+        )
         continue
       }
       let definition : @component.TypeDef? = match slot_ti {
-        AliasOuter(1, outer_idx) =>
-          match
-            resolve_outer_export_typedef(
-              type_space, inst_sig_typeidx_by_inst, alias_export_by_typeidx, outer_idx,
-            ) {
-            Some((None, Some(SubResource))) => {
-              resources.set(tname, { name: tname, methods: [], })
-              if idx_by_name.get(tname) is Some(exp_idx) {
-                resource_by_idx.set(exp_idx, tname)
-              }
-              continue
-            }
-            Some((definition, _)) => definition
-            None => None
-          }
         Def(definition) => Some(definition)
         _ => None
       }
@@ -479,7 +453,7 @@ fn decode_interface_from_componenttype(
   }
 
   // Collect exported funcs and resource methods.
-  let func_items : Array[InterfaceItem] = []
+  let callables : Array[InterfaceItem] = []
   for d in inst_decls {
     if d is Export(fname, _attributes, FuncType(ti)) &&
       slots.get(ti) is Some(Def(FuncType(ft))) {
@@ -495,20 +469,22 @@ fn decode_interface_from_componenttype(
             } else {
               0
             }
+            if resource.methods.is_empty() {
+              callables.push(Resource(resource))
+            }
             resource.methods.push(decode_function(mname, ft, start))
           }
         }
       } else {
-        func_items.push(Func(decode_function(fname, ft, 0)))
+        callables.push(Func(decode_function(fname, ft, 0)))
       }
     }
   }
 
-  // Assemble interface items: `use` imports, local types, resources, and funcs.
+  // Assemble interface items in dependency order.
   let items : Array[InterfaceItem] = []
-  for inst_idx in use_order {
-    if inst_name_by_inst.get(inst_idx) is Some(imp_full) &&
-      use_names_by_inst.get(inst_idx) is Some(names) {
+  for (inst_idx, names) in uses {
+    if inst_name_by_inst.get(inst_idx) is Some(imp_full) {
       let (imp_pkg, imp_iface, imp_ver) = decode_full_name(imp_full)
       let raw_path = if imp_pkg == pkg && imp_ver == ver {
         imp_iface
@@ -519,10 +495,33 @@ fn decode_interface_from_componenttype(
     }
   }
   items.append(type_items)
-  for (_k, r) in resources.iter() {
-    items.push(Resource(r))
+  // The binary declares resource types separately from their methods. Place
+  // a resource at its first method in the function export sequence. Resources
+  // without methods retain their position relative to the next resource type.
+  let before_resource : Map[String, Array[InterfaceItem]] = Map([])
+  let mut methodless : Array[InterfaceItem] = []
+  for (_, resource) in resources {
+    if resource.methods.is_empty() {
+      methodless.push(Resource(resource))
+    } else if !methodless.is_empty() {
+      before_resource.set(resource.name, methodless)
+      methodless = []
+    }
   }
-  items.append(func_items)
+  // With no method exports to anchor, keep all resource declarations before
+  // the freestanding functions, as in the type section.
+  if methodless.length() == resources.length() {
+    items.append(methodless)
+    methodless = []
+  }
+  for item in callables {
+    if item is Resource(resource) &&
+      before_resource.get(resource.name) is Some(before) {
+      items.append(before)
+    }
+    items.push(item)
+  }
+  items.append(methodless)
   (pkg, ver, { name, items, })
 }
 
@@ -581,6 +580,14 @@ pub fn decode_wit_package_from_component(
   let c = @component.parse_component(bytes) catch {
     e => raise DecodeError("parsing component: " + e.to_string())
   }
+  decode_wit_package(c, strict=false)
+}
+
+///|
+fn decode_wit_package(
+  c : @component.Component,
+  strict~ : Bool,
+) -> Package raise WitError {
   let top_type_slots : Array[@component.TypeDef?] = []
   for sec in c.sections {
     match sec {
@@ -636,7 +643,7 @@ pub fn decode_wit_package_from_component(
       }
       if has_instance_export && !has_component_export {
         let (pkg, ver, iface) = decode_interface_from_componenttype(
-          decls, short,
+          decls, short, strict,
         )
         if pkg_name is None {
           pkg_name = Some(pkg)

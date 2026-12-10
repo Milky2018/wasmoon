@@ -2,6 +2,8 @@
 package "Milky2018/wasmoon_jit/native/platform"
 
 // Values
+pub fn atomic_replace_file(String, String) -> Bool
+
 pub fn has_aarch64_lse() -> Bool
 
 pub fn is_windows() -> Bool

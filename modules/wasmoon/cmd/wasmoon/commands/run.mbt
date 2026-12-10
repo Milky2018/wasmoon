@@ -354,8 +354,10 @@ pub fn run_wasm(
   }
   @logger.debug("Calling function: \{func_name}")
   // Find the function type to parse arguments correctly
-  let func_type = find_exported_func_type(mod_, func_name)
-  if func_type is Some(ft) {
+  if find_exported_func_idx(mod_, func_name) is Some(func_idx) {
+    let ft = instance.validated_func_type_at(
+      instance.func_type_indices[func_idx],
+    )
     // Parse arguments according to function type
     let args = parse_func_args(ft.params, func_args) catch {
       e => {
@@ -378,7 +380,7 @@ pub fn run_wasm(
         mod_,
         instance,
         store,
-        func_name,
+        func_idx,
         args,
         debug~,
         dump_on_trap~,
@@ -429,37 +431,6 @@ pub fn run_wasm(
 /// Returns (key, value) where value is "true" if not specified
 fn parse_wasi_option(s : String) -> (String, String) {
   split_assignment(s).unwrap_or((s, "true"))
-}
-
-///|
-/// Find the type of an exported function
-fn find_exported_func_type(
-  mod_ : @types.Module,
-  func_name : String,
-) -> @types.FuncType? {
-  for exp in mod_.exports {
-    if exp.name == func_name && exp.desc is Func(idx) {
-      // Get the type index for this function
-      // Account for imported functions
-      let num_imports = @types.count_func_imports(mod_.imports)
-      let type_idx = if idx < num_imports {
-        // It's an imported function
-        get_import_func_type_idx(mod_.imports, idx)
-      } else {
-        // It's a defined function
-        let func_idx = idx - num_imports
-        if func_idx < mod_.funcs.length() {
-          Some(mod_.funcs[func_idx])
-        } else {
-          None
-        }
-      }
-      if type_idx is Some(tidx) && tidx < mod_.types.length() {
-        return Some(mod_.validated_func_type_at(tidx))
-      }
-    }
-  }
-  None
 }
 
 ///|
@@ -533,120 +504,16 @@ fn run_jit_cache_location() -> RunJitCacheLocation? {
 }
 
 ///|
-let run_jit_cache_version = "v\{@artifact.FORMAT_VERSION}"
-
-///|
 fn run_jit_cache_file(
   cache_dir : String,
   manifest : @artifact.CompatibilityManifest,
 ) -> String {
-  let source_digest = manifest.module_identity.source_digest.bytes
-  let semantic_digest = manifest.module_identity.semantic_features_digest.bytes
-  let target_tag = match manifest.target.architecture {
-    X64 => "x86_64"
-    AArch64 => "aarch64"
-  }
-  let os_tag = match manifest.target.operating_system_abi {
-    MacOS => "macos"
-    LinuxGnu => "linux-gnu"
-    LinuxMusl => "linux-musl"
-    WindowsMsvc => "windows-msvc"
-  }
-  let opt_tag = match manifest.policy.optimization_level {
-    O0 => "o0"
-    O1 => "o1"
-    O2 => "o2"
-    O3 => "o3"
-  }
-  let code_model_tag = match manifest.policy.code_model {
-    Small => "small"
-    Large => "large"
-  }
-  let call_binding_tag = match manifest.policy.call_binding {
-    StableEntry => "stable"
-    DirectBody => "direct"
-  }
-  let cancellation_tag = if manifest.policy.cancellation_safepoints {
-    "cancel"
-  } else {
-    "no-cancel"
-  }
-  let nan_tag = if manifest.policy.nan_canonicalization {
-    "canonical-nan"
-  } else {
-    "native-nan"
-  }
-  let debug_tag = if manifest.policy.debug_info { "debug" } else { "no-debug" }
-  let revision_tag = cache_revision_file_tag(manifest.codegen_revision)
-  let feature_tag = manifest.required_cpu_features
-    .map(feature => cache_revision_file_tag(feature.name))
-    .join(".")
-  let identity = "\{run_jit_cache_version}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{digest_hex(source_digest)}-x\{digest_hex(semantic_digest)}.cwasm"
-  // Hash the complete existing identity, rather than truncating any digest or
-  // revision. Filenames stay bounded even as codegen revision strings grow.
-  let key = digest_hex(
-    Bytes::from_iter(@crypto.sha256(@utf8.encode(identity)).iter()),
-  )
-  let file_name = "\{run_jit_cache_version}-\{key}.cwasm"
-  if cache_dir.has_suffix("/") {
-    "\{cache_dir}\{file_name}"
-  } else {
-    "\{cache_dir}/\{file_name}"
-  }
-}
-
-///|
-fn cache_revision_file_tag(revision : String) -> String {
-  let digits = "0123456789abcdef"
-  let output = StringBuilder()
-  for index in 0..<revision.length() {
-    let value = revision.code_unit_at(index).to_int()
-    for shift in [12, 8, 4, 0] {
-      output.write_char(
-        digits.code_unit_at((value >> shift) & 0x0F).to_int().unsafe_to_char(),
-      )
-    }
-  }
-  output.to_string()
-}
-
-///|
-fn digest_hex(bytes : Bytes) -> String {
-  let digits = "0123456789abcdef"
-  let output = StringBuilder()
-  for byte in bytes {
-    let value = byte.to_int()
-    output.write_char(digits.code_unit_at(value >> 4).to_int().unsafe_to_char())
-    output.write_char(
-      digits.code_unit_at(value & 0x0F).to_int().unsafe_to_char(),
-    )
-  }
-  output.to_string()
+  @wasmoon_jit.jit_cache_file(cache_dir, manifest)
 }
 
 ///|
 fn ensure_run_jit_cache_dir(location : RunJitCacheLocation) -> Bool {
-  match location.parent {
-    Some(parent) if !@fs.path_exists(parent) =>
-      @fs.create_dir(parent) catch {
-        _ => return false
-      }
-    Some(parent) =>
-      if !(@fs.is_dir(parent) catch { _ => false }) {
-        return false
-      }
-    None => ()
-  }
-  if @fs.path_exists(location.directory) {
-    @fs.is_dir(location.directory) catch {
-      _ => false
-    }
-  } else {
-    @fs.create_dir(location.directory) catch {
-      _ => return false
-    }
-    true
-  }
+  @wasmoon_jit.ensure_jit_cache_dir(location.directory, parent=location.parent)
 }
 
 ///|
@@ -655,19 +522,7 @@ fn load_run_jit_cache(
   compatibility : @wasmoon_jit.ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> @wasmoon_jit.LoadedArtifact? {
-  if !@fs.path_exists(cache_file) {
-    return None
-  }
-  let bytes = @fs.read_file_to_bytes(cache_file) catch { _ => return None }
-  let loaded = @wasmoon_jit.load_artifact(bytes, compatibility, limits~) catch {
-    _ => {
-      @fs.remove_file(cache_file) catch {
-        _ => ()
-      }
-      return None
-    }
-  }
-  Some(loaded)
+  @wasmoon_jit.load_jit_cache(cache_file, compatibility, limits~)
 }
 
 ///|
@@ -675,13 +530,7 @@ fn save_run_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
 ) -> Result[Unit, String] {
-  let bytes = @artifact.encode(artifact) catch {
-    err => return Err("\{Repr(err)}")
-  }
-  @fs.write_bytes_to_file(cache_file, bytes) catch {
-    IOError(message) => return Err(message)
-  }
-  Ok(())
+  @wasmoon_jit.save_jit_cache(cache_file, artifact)
 }
 
 ///|
@@ -714,30 +563,12 @@ fn should_use_run_jit_cache(
 }
 
 ///|
-/// Get type index for an imported function
-fn get_import_func_type_idx(
-  imports : Array[@types.Import],
-  idx : Int32,
-) -> Int32? {
-  let mut func_count = 0
-  for imp in imports {
-    if imp.desc is Func(type_idx) {
-      if func_count == idx {
-        return Some(type_idx)
-      }
-      func_count = func_count + 1
-    }
-  }
-  None
-}
-
-///|
 /// Run a function using JIT compilation
 fn run_with_jit(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  func_name : String,
+  func_idx : Int32,
   args : Array[@types.Value],
   debug~ : Bool,
   dump_on_trap~ : Bool,
@@ -763,10 +594,7 @@ fn run_with_jit(
   } else {
     None
   }
-  let local_compile_mask = match find_exported_func_idx(mod_, func_name) {
-    Some(func_idx) => build_compile_mask(mod_, [func_idx])
-    None => None
-  }
+  let local_compile_mask = build_compile_mask(mod_, [func_idx])
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
@@ -969,7 +797,7 @@ fn run_with_jit(
         }
       }
       // Find and call the function
-      let jit_func = jm.get_func_by_name(func_name)
+      let jit_func = jm.get_func(func_idx)
       match jit_func {
         Some(f) => {
           // Convert args to Int64 using shared helper
@@ -985,7 +813,7 @@ fn run_with_jit(
               raise CommandFailure(1)
             }
           }
-          @logger.debug("JIT: Calling function '\{func_name}'")
+          @logger.debug("JIT: Calling function \{func_idx}")
           store.begin_gc_tracing()
           defer store.end_gc_tracing()
           // Set up GC heap for JIT execution if c_heap is available
@@ -1097,7 +925,7 @@ fn run_with_jit(
           values
         }
         None => {
-          @logger.error("Function '\{func_name}' not found in JIT module")
+          @logger.error("Function \{func_idx} not found in JIT module")
           raise CommandFailure(1)
         }
       }

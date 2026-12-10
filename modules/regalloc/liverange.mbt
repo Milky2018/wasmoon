@@ -184,7 +184,7 @@ fn LiveRange::coalesce_contiguous_ranges(
     let next = self.ranges[read_index]
     let previous_block = previous.end.block
     let next_block = next.start.block
-    let contiguous = previous_block >= 0 &&
+    let adjacent_blocks = previous_block >= 0 &&
       previous_block < block_order.length() &&
       previous_block < block_ends.length() &&
       next_block >= 0 &&
@@ -192,7 +192,9 @@ fn LiveRange::coalesce_contiguous_ranges(
       block_order[next_block] == block_order[previous_block] + 1 &&
       previous.end.inst == block_ends[previous_block] &&
       next.start.inst == -1
-    if contiguous {
+    // A UseDef reads and writes at one point. Its two fragments must reserve
+    // that point once so split bundles remain ordered by both start and end.
+    if previous.end == next.start || adjacent_blocks {
       self.ranges[write_index - 1] = ProgramRange(previous.start, next.end)
     } else {
       self.ranges[write_index] = next

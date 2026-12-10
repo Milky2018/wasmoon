@@ -120,46 +120,11 @@ fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
 ///|
 fn inline_leaf_calls(
   function : @milkir.Function,
-  callees : Map[Int32, @milkir.Function],
+  templates : Map[Int32, ScalarLeaf],
   context : @wasm_milkir.WasmValidationContext,
   expand_accessors : Bool,
 ) -> Bool raise @milkir.VerifyError {
-  let templates : Map[Int32, (@milkir.Function, Int32, Bool, Bool)] = Map([])
-  let mut has_memory_leaf = false
-  // Inspect only callees used by this function, rather than scanning every
-  // module template once per caller. Validate them before mutating the caller.
-  let seen : Map[Int32, Bool] = Map([])
-  for block in function.blocks {
-    for id in function.block_instruction_ids(block) {
-      let inst = function.instruction_by_id(id).unwrap()
-      if @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
-        !seen.contains(index) {
-        seen[index] = true
-        if callees.get(index) is Some(callee) {
-          callee.verify()
-          if leaf_cost(callee) is Some((cost, reads_memory)) &&
-            (
-              !reads_memory ||
-              (
-                !function.params.is_empty() &&
-                function.params[0].1 == I64 &&
-                context.admits_function_body(index, callee)
-              )
-            ) {
-            @wasm_milkir.verify_function_with_context(callee, context)
-            let simple_read = reads_memory && is_single_load_accessor(callee)
-            templates[index] = (callee, cost, reads_memory, simple_read)
-            has_memory_leaf = has_memory_leaf || reads_memory
-          }
-        }
-      }
-    }
-  }
-  if templates.is_empty() {
-    return false
-  }
-  // A checked memory operation keeps its original order and fault behavior.
-  // Charge the extra instructions only at call sites inside natural loops.
+  let has_memory_leaf = templates.values().any(leaf => leaf.reads_memory)
   let loops = if has_memory_leaf {
     @milkir.CFG::build(function).find_loops()
   } else {
@@ -178,7 +143,8 @@ fn inline_leaf_calls(
       let inst = function.instruction_by_id(id).unwrap()
       if expanded < 256 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
-        templates.get(index) is Some((callee, cost, reads_memory, simple_read)) &&
+        templates.get(index)
+        is Some({ body: callee, cost, reads_memory, simple_read, }) &&
         (!accessors_only || simple_read) &&
         (!reads_memory || (in_loop && (!inlined_load || simple_read))) &&
         expanded + cost <= 256 &&
@@ -254,7 +220,8 @@ fn inline_leaf_calls(
   }
   for block in function.blocks {
     let in_loop = loops.any(loop_ => {
-      loop_.blocks.length() <= 8 && loop_.contains(block.id)
+      loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+      loop_.contains(block.id)
     })
     inline_block(block, in_loop, false)
     if expand_accessors &&

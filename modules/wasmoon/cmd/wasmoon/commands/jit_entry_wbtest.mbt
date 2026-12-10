@@ -24,7 +24,7 @@ test "CLI entry preserves Store function identities and abstract array results" 
     code,
     instance,
     store,
-    "run",
+    find_exported_func_idx(code, "run").unwrap(),
     [],
     debug=false,
     dump_on_trap=false,
@@ -41,4 +41,39 @@ test "CLI entry preserves Store function identities and abstract array results" 
   }
   assert_eq(store.array_get(reference, 1), I32(7))
   assert_eq(results[2], V128(@types.int64_pair_to_v128_le(1L, 2L)))
+}
+
+///|
+test "CLI JIT invokes the default entry and aliases by export name" {
+  let path = @test_fs.temp_dir() + "/wasmoon-named-entry-\{@env.now()}.wat"
+  @fs.write_string_to_file(
+    path,
+    (
+      #|(module
+      #|  (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+      #|  (func $moonbit_entry (export "_start") (export "run")
+      #|    i32.const 23 call $exit))
+    ),
+  )
+  defer (@fs.remove_file(path) catch { _ => () })
+  for invoke in [None, Some("run")] {
+    assert_eq(
+      run_wasm(
+        path,
+        invoke,
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        debug=false,
+        dump_on_trap=false,
+        use_jit=true,
+        2,
+        false,
+      ),
+      23,
+    )
+  }
 }

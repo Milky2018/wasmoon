@@ -177,22 +177,66 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   )
   let home_reg_is_forbidden = fn(value : Int32, reg : PhysicalReg) -> Bool {
     match forbidden_home_regs[value] {
-      Some(regs) => regs.contains(reg)
+      Some(regs) => contains_physical_register(regs, reg)
       None => false
     }
   }
+  fn forbid_home(value : Int32, reg : PhysicalReg) -> Unit {
+    if !home_reg_is_forbidden(value, reg) {
+      match forbidden_home_regs[value] {
+        Some(regs) => regs.push(reg)
+        None => forbidden_home_regs[value] = Some([reg])
+      }
+    }
+  }
+  let forwarded : Array[Bool] = []
   for block in 0..<function.block_count() {
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
-      for operand in function.instruction_operands(instruction) {
-        if operand.constraint is PreservedHome {
-          for clobber in function.instruction_clobbers(instruction) {
-            if clobber.class == operand.vreg.class &&
-              !home_reg_is_forbidden(operand.vreg.id, clobber) {
-              match forbidden_home_regs[operand.vreg.id] {
-                Some(regs) => regs.push(clobber)
-                None => forbidden_home_regs[operand.vreg.id] = Some([clobber])
-              }
+      let clobbers = function.instruction_clobbers(instruction)
+      let operands = function.instruction_operands(instruction)
+      if operands.any(op => op.constraint is FixedReg(_)) &&
+        operands.any(op => op.tie_id >= 0) {
+        let operands = link_internal_reads(operands, forwarded)
+        for fixed in operands {
+          guard fixed.tie_id >= 0 && fixed.constraint is FixedReg(reg) else {
+            continue
+          }
+          for input in operands {
+            if input.tie_id == fixed.tie_id &&
+              tied_write_destroys_live_input(
+                function,
+                block,
+                instruction_index,
+                operands,
+                input,
+                segments,
+                segments_by_value,
+                ranges.block_order,
+              ) {
+              forbid_home(input.vreg.id, reg)
+            }
+          }
+        }
+      }
+      if clobbers.is_empty() {
+        continue
+      }
+      let late = operand_program_point(block, instruction_index, Late)
+      for operand in operands {
+        if operand.constraint is PreservedHome ||
+          operand_crosses_clobber(
+            operand,
+            operands,
+            late,
+            segments,
+            segments_by_value,
+            ranges.block_order,
+          ) {
+          for clobber in clobbers {
+            if physical_register_class_index(clobber.class) ==
+              physical_register_class_index(operand.vreg.class) {
+              forbid_home(operand.vreg.id, clobber)
             }
           }
         }
@@ -226,11 +270,12 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
                     left.inst >= 0 &&
                     left.inst % 2 == 0 &&
                     right.inst == left.inst + 1 &&
-                    function
-                    .instruction_clobbers(
-                      function.block_instruction_at(left.block, left.inst / 2),
-                    )
-                    .contains(reg) {
+                    contains_physical_register(
+                      function.instruction_clobbers(
+                        function.block_instruction_at(left.block, left.inst / 2),
+                      ),
+                      reg,
+                    ) {
                     split = true
                   }
                 }

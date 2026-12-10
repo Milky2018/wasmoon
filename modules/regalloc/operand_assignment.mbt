@@ -28,57 +28,67 @@ fn live_home_value_at(
 }
 
 ///|
-fn live_register_value_at(
-  register_home_segments : Array[Array[Int32]],
-  resident_by_register : Array[Int32],
-  segments : Array[AllocationSegment],
-  register_index : Int32,
-  point : ProgramPoint,
-  block_order : Array[Int32],
-) -> VirtualReg? {
-  let resident = resident_by_register[register_index]
-  if resident >= 0 && segments[resident].range.contains(point, block_order) {
-    return Some(segments[resident].value)
-  }
-  live_home_value_at(
-    register_home_segments, segments, register_index, point, block_order,
-  )
-}
-
-///|
 fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   plan : AllocationWork[S],
   function : F,
   environment : MachineEnv,
+  register_indexes : PhysicalRegisterIndex,
   register_home_segments : Array[Array[Int32]],
   resident_by_register : Array[Int32],
   segments : Array[AllocationSegment],
+  segments_by_value : Array[Array[Int32]],
   borrow_slots : Array[Int32?],
-  instruction : Int32,
-  point : ProgramPoint,
+  restored_residents : Array[(Int32, Int32)],
+  block : Int32,
+  instruction_index : Int32,
   block_order : Array[Int32],
   class : RegClass,
   used : Array[PhysicalReg],
+  excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
+  let instruction = function.block_instruction_at(block, instruction_index)
+  let point = operand_program_point(block, instruction_index, Early)
   let clobbers = function.instruction_clobbers(instruction)
-  let mut occupied_candidate : (PhysicalReg, VirtualReg)? = None
-  for register_index, reg in environment.allocatable_regs {
-    if reg.class != class || used.contains(reg) || clobbers.contains(reg) {
+  let mut occupied_candidate : (PhysicalReg, Int32, VirtualReg)? = None
+  for reg in environment.allocatable_regs {
+    if reg.class != class ||
+      contains_physical_register(used, reg) ||
+      contains_physical_register(excluded, reg) {
       continue
     }
+    // A phase-local borrow can use a clobbered register. Its incoming
+    // contents would be lost at the clobber, so there is nothing to restore.
+    if contains_physical_register(clobbers, reg) {
+      return Some(reg)
+    }
+    let register_index = register_indexes
+      .find(environment.allocatable_regs, reg)
+      .unwrap()
+    // A cached copy of a spill home can be discarded. Restoring it after
+    // the instruction could overwrite a result defined in this register.
     match
-      live_register_value_at(
-        register_home_segments, resident_by_register, segments, register_index, point,
-        block_order,
+      live_home_value_at(
+        register_home_segments, segments, register_index, point, block_order,
       ) {
       None => return Some(reg)
       Some(value) =>
-        if occupied_candidate is None {
-          occupied_candidate = Some((reg, value))
+        if function
+          .instruction_operands(instruction)
+          .any(op => op.vreg == value && !(op.role is Use)) ||
+          !value_live_after_instruction(
+            function, block, instruction_index, value, segments, segments_by_value,
+            block_order,
+          ) {
+          // A restore is needed only for an incoming value that survives the instruction.
+          return Some(reg)
+        } else if occupied_candidate is None {
+          occupied_candidate = Some((reg, register_index, value))
         }
     }
   }
-  guard occupied_candidate is Some((reg, occupant)) else { return None }
+  guard occupied_candidate is Some((reg, index, occupant)) else { return None }
+  let occupant_location = reg_location({ ..reg, class: occupant.class, })
+  restored_residents.push((index, resident_by_register[index]))
   let slot = match borrow_slots[occupant.id] {
     Some(slot) => slot
     None => {
@@ -93,17 +103,22 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   }
   plan.edits.push({
     value: occupant,
-    from: reg_location(reg),
+    from: occupant_location,
     to: spill_location(slot),
     position: Before(instruction),
   })
   plan.edits.push({
     value: occupant,
     from: spill_location(slot),
-    to: reg_location(reg),
+    to: occupant_location,
     position: After(instruction),
   })
   Some(reg)
+}
+
+///|
+fn operand_reads_late(operand : Operand) -> Bool {
+  operand.timing is Late && !(operand.role is Def)
 }
 
 ///|
@@ -141,7 +156,7 @@ fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
         if operand.timing is Early && !(operand.role is Use) {
           early_def = true
         }
-        if operand.timing is Late && !(operand.role is Def) {
+        if operand_reads_late(operand) {
           late_use = true
         }
       }
@@ -190,7 +205,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
     if operand.timing is Early && !(operand.role is Use) {
       early_def = true
     }
-    if operand.timing is Late && !(operand.role is Def) {
+    if operand_reads_late(operand) {
       late_use = true
     }
   }
@@ -285,16 +300,19 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       }
     })
   }
+  let forwarded : Array[Bool] = []
+  let assignment_order : Array[Int32] = []
   let assigned : Array[Location?] = []
   let natural_locations : Array[Location] = []
-  let reserved_registers : Array[SegmentLocation] = []
+  let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
-  let used_temps : Array[PhysicalReg] = []
-  let borrowed_temps : Array[PhysicalReg] = []
+  let blocked_temps : Array[PhysicalReg] = []
+  let restored_residents : Array[(Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
-  let tied_constraints : Array[OperandConstraint?] = []
-  let tied_locations : Array[Location?] = []
+  let crosses_clobber : Array[Bool] = []
+  let ties : Array[OperandTie] = []
+  let protected_tied_homes : Array[(Int32, Location)] = []
   let resident_operand_segments : Array[Int32?] = []
   let has_predecessor = Array::make(function.block_count(), false)
   let successors = Array::makei(function.block_count(), block => {
@@ -323,7 +341,20 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     }
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
-      let operands = function.instruction_operands(instruction)
+      let operands = link_internal_reads(
+        function.instruction_operands(instruction),
+        forwarded,
+      )
+      let clobbers = function.instruction_clobbers(instruction)
+      fn early_result_live_out(value : VirtualReg) -> Bool {
+        !operands.any(op => {
+          op.vreg == value && op.timing is Late && !(op.role is Use)
+        }) &&
+        value_live_after_instruction(
+          function, block, instruction_index, value, segments, segments_by_value,
+          block_order,
+        )
+      }
       let register_homes_only = prepare_instruction_home_operands(
         plan.sink,
         block,
@@ -336,7 +367,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         resident_operand_segments,
       )
       if register_homes_only {
-        borrowed_temps.clear()
+        restored_residents.clear()
         for operand in 0..<operands.length() {
           plan.sink.assign_operand(
             instruction,
@@ -345,63 +376,137 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           )
         }
       } else {
+        assignment_order.clear()
         assigned.clear()
         natural_locations.clear()
-        reserved_registers.clear()
+        candidates.clear()
         operand_segments.clear()
-        used_temps.clear()
-        borrowed_temps.clear()
+        restored_residents.clear()
         tie_slot_by_id.clear()
         operand_tie_slots.clear()
-        tied_constraints.clear()
-        tied_locations.clear()
+        ties.clear()
+        protected_tied_homes.clear()
+        crosses_clobber.clear()
+        let late = operand_program_point(block, instruction_index, Late)
         resident_operand_segments.clear()
-        let mut phase_mask = 0
-        for operand in operands {
-          if operand.timing is Early &&
-            (operand.role is Def || operand.role is UseDef) {
-            phase_mask = phase_mask | 1
-          }
-          if operand.timing is Late &&
-            (operand.role is Use || operand.role is UseDef) {
-            phase_mask = phase_mask | 2
-          }
+        for operand_index, operand in operands {
+          let crosses = !clobbers.is_empty() &&
+            operand_crosses_clobber(
+              operand, operands, late, segments, segments_by_value, block_order,
+            )
+          crosses_clobber.push(crosses)
           assigned.push(None)
+          resident_operand_segments.push(None)
           let tie_slot = if operand.tie_id < 0 {
             None
           } else {
             match tie_slot_by_id.get(operand.tie_id) {
               Some(slot) => Some(slot)
               None => {
-                let slot = tied_constraints.length()
+                let slot = ties.length()
                 tie_slot_by_id[operand.tie_id] = slot
-                tied_constraints.push(None)
-                tied_locations.push(None)
+                ties.push({
+                  constraint: AnyLocation,
+                  preserved_home: None,
+                  location: None,
+                  crosses_clobber: false,
+                  phases: OperandPhases::empty(),
+                })
                 Some(slot)
               }
             }
           }
           operand_tie_slots.push(tie_slot)
           if tie_slot is Some(slot) {
-            let constraint = match tied_constraints[slot] {
-              None => operand.constraint
-              Some(FixedReg(required)) =>
-                match operand.constraint {
+            let group = ties[slot]
+            let internal_read = !forwarded.is_empty() &&
+              forwarded[operand_index]
+            let phases = OperandPhases::empty().with_operand(
+              operand, internal_read,
+            )
+            let live_out = phases.early_def is Some(value) &&
+              early_result_live_out(value)
+            if group.phases.interferes({ ..phases, early_live_out: live_out, }) {
+              raise InvalidPlan(
+                message="tied operands have overlapping phase lifetimes",
+              )
+            }
+            group.phases = {
+              ..group.phases.with_operand(operand, internal_read),
+              early_live_out: group.phases.early_live_out || live_out,
+            }
+            if crosses {
+              group.crosses_clobber = true
+            }
+            // Filter every candidate in the group, including candidates
+            // proposed by an output that precedes its input in the operand list.
+            if tied_write_destroys_live_input(
+                function, block, instruction_index, operands, operand, segments,
+                segments_by_value, block_order,
+              ) {
+              protected_tied_homes.push(
+                (slot, plan.sink.value_location(operand.vreg.id).unwrap()),
+              )
+            }
+            let requirement : OperandConstraint = if operand.constraint
+              is PreservedHome {
+              let home = plan.sink.value_location(operand.vreg.id).unwrap()
+              if group.preserved_home is Some(previous) && previous != home {
+                raise InvalidPlan(
+                  message="tied operands require different preserved homes",
+                )
+              }
+              group.preserved_home = Some(home)
+              AnyLocation
+            } else {
+              operand.constraint
+            }
+            group.constraint = match group.constraint {
+              FixedReg(required) =>
+                match requirement {
                   FixedReg(other) if other != required =>
                     raise InvalidPlan(
                       message="tied operands require different fixed registers",
                     )
                   _ => FixedReg(required)
                 }
-              Some(AnyReg) =>
-                match operand.constraint {
+              AnyReg =>
+                match requirement {
                   FixedReg(required) => FixedReg(required)
                   _ => AnyReg
                 }
-              Some(AnyLocation) => operand.constraint
-              Some(PreservedHome) => PreservedHome
+              AnyLocation | PreservedHome => requirement
             }
-            tied_constraints[slot] = Some(constraint)
+          }
+        }
+        for group in ties {
+          if group.preserved_home is Some(home) {
+            match group.constraint {
+              AnyReg if home.is_spill() =>
+                raise InvalidPlan(
+                  message="tied register operand requires a spill home",
+                )
+              FixedReg(reg) if home != reg_location(reg) =>
+                raise InvalidPlan(
+                  message="tied fixed register differs from preserved home",
+                )
+              _ =>
+                group.constraint = match home.register() {
+                  Some(reg) => FixedReg(reg)
+                  None => PreservedHome
+                }
+            }
+          }
+        }
+        fn excluded_registers(index : Int32) -> ArrayView[PhysicalReg] {
+          if crosses_clobber[index] ||
+            (
+              operand_tie_slots[index] is Some(slot) &&
+              ties[slot].crosses_clobber
+            ) {
+            clobbers
+          } else {
+            []
           }
         }
         for operand_index, operand in operands {
@@ -426,74 +531,308 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           let any_location = if operand.role is Def { home } else { natural }
           let tie_slot = operand_tie_slots[operand_index]
           let constraint = match tie_slot {
-            Some(slot) => tied_constraints[slot].unwrap_or(operand.constraint)
+            Some(slot) => ties[slot].constraint
             None => operand.constraint
           }
-          let reserved_location = match constraint {
-            FixedReg(reg) => reg_location(reg)
+          let excluded = excluded_registers(operand_index)
+          let preferred = match constraint {
+            FixedReg(reg) => {
+              if contains_physical_register(excluded, reg) {
+                raise InvalidPlan(
+                  message="operand must survive a clobber of its fixed register",
+                )
+              }
+              reg_location(reg)
+            }
             AnyLocation => any_location
             AnyReg => natural
-            PreservedHome => home
+            PreservedHome =>
+              match tie_slot {
+                Some(slot) => ties[slot].preserved_home.unwrap()
+                None => home
+              }
           }
-          let reserved = if reserved_location.is_register() {
-            SegmentReg(reserved_location.register_unchecked())
-          } else {
-            SegmentSpill
+          let candidate = match preferred.register() {
+            Some(reg) if contains_physical_register(excluded, reg) =>
+              if constraint is AnyLocation && home.is_spill() {
+                Some(home)
+              } else {
+                None
+              }
+            None if constraint is AnyReg => None
+            _ => Some(preferred)
           }
-          reserved_registers.push(reserved)
-          if tie_slot is Some(slot) &&
-            constraint is AnyReg &&
-            reserved is SegmentReg(reg) &&
-            tied_locations[slot] is None {
-            tied_locations[slot] = Some(reg_location(reg))
-          }
-          if reserved is SegmentReg(reg) && !used_temps.contains(reg) {
-            used_temps.push(reg)
+          candidates.push(candidate)
+          if clobbers.is_empty() || !excluded.is_empty() {
+            assignment_order.push(operand_index)
           }
         }
-        for operand_index, operand in operands {
+        fn conflicts_with_tie(slot : Int32, index : Int32) -> Bool {
+          guard operand_tie_slots[index] != Some(slot) else { return false }
+          let phases = OperandPhases::empty().with_operand(
+            operands[index],
+            !forwarded.is_empty() && forwarded[index],
+          )
+          if operand_tie_slots[index] is Some(_) {
+            // An unplaced group's proposals do not yet locate its outputs.
+            // Its full interference is checked when the group is placed.
+            return ties[slot].phases.reads_conflict(phases)
+          }
+          let live_out = phases.early_def is Some(value) &&
+            ties[slot].phases.late_def is Some(_) &&
+            early_result_live_out(value)
+          ties[slot].phases.interferes({ ..phases, early_live_out: live_out, })
+        }
+        // A mandated tie cannot move. Relocate flexible operands whose
+        // candidate would be overwritten by its preload or an early write.
+        for slot, group in ties {
+          let required = match group.constraint {
+            FixedReg(reg) => reg_location(reg)
+            PreservedHome => group.preserved_home.unwrap()
+            _ => continue
+          }
+          group.location = Some(required)
+          for index, operand in operands {
+            if candidates[index] is Some(location) &&
+              move_aliases(location, required) &&
+              conflicts_with_tie(slot, index) {
+              let constraint = match operand_tie_slots[index] {
+                Some(other) => ties[other].constraint
+                None => operand.constraint
+              }
+              if constraint is FixedReg(_) || constraint is PreservedHome {
+                raise InvalidPlan(
+                  message="overlapping operands require the same location",
+                )
+              }
+              let home = plan.sink.value_location(operand.vreg.id).unwrap()
+              candidates[index] = if constraint is AnyLocation &&
+                home.is_spill() &&
+                !move_aliases(home, required) {
+                Some(home)
+              } else {
+                None
+              }
+            }
+          }
+        }
+        fn available_spill(index : Int32, used : Location) -> Location? {
+          let op = operands[index]
+          guard operand_tie_slots[index] is None &&
+            op.constraint is AnyLocation &&
+            plan.sink.value_location(op.vreg.id) is Some(home) &&
+            home.is_spill() &&
+            !move_aliases(home, used) else {
+            return None
+          }
+          for slot, tie in ties {
+            if tie.location is Some(other) &&
+              move_aliases(other, home) &&
+              conflicts_with_tie(slot, index) {
+              return None
+            }
+          }
+          Some(home)
+        }
+        fn conflicts_with_other_operands(
+          slot : Int32,
+          location : Location,
+        ) -> Bool {
+          for other, peer in ties {
+            if other != slot &&
+              peer.location is Some(used) &&
+              move_aliases(used, location) &&
+              ties[slot].phases.interferes(peer.phases) {
+              return true
+            }
+          }
+          for index in 0..<operands.length() {
+            if operand_tie_slots[index] is Some(peer) &&
+              ties[peer].location is Some(_) {
+              continue
+            }
+            if candidates[index] is Some(other) &&
+              move_aliases(other, location) &&
+              conflicts_with_tie(slot, index) &&
+              available_spill(index, location) is None {
+              return true
+            }
+          }
+          false
+        }
+        fn overwrites_live_input(slot : Int32, location : Location) -> Bool {
+          protected_tied_homes.any(entry => {
+            entry.0 == slot && move_aliases(entry.1, location)
+          })
+        }
+        fn different_spill_home(
+          value : VirtualReg?,
+          location : Location,
+        ) -> Bool {
+          value is Some(v) &&
+          plan.sink.value_location(v.id) is Some(home) &&
+          home.is_spill() &&
+          home != location
+        }
+        // Commit one location per group so later ties see its actual reads
+        // and writes, regardless of the order of the instruction's operands.
+        for slot, group in ties {
+          if !(group.constraint is AnyReg || group.constraint is AnyLocation) {
+            if group.location is Some(location) &&
+              overwrites_live_input(slot, location) &&
+              group.phases.incoming is Some(input) &&
+              !operands.any(op => op.vreg == input && !(op.role is Use)) &&
+              value_live_after_instruction(
+                function, block, instruction_index, input, segments, segments_by_value,
+                block_order,
+              ) {
+              raise InvalidPlan(
+                message="tied output overwrites a live input home",
+              )
+            }
+            if group.location is Some(location) &&
+              conflicts_with_other_operands(slot, location) {
+              raise InvalidPlan(
+                message="overlapping operands require the same location",
+              )
+            }
+            continue
+          }
+          for index, operand in operands {
+            guard operand_tie_slots[index] == Some(slot) &&
+              candidates[index] is Some(location) else {
+              continue
+            }
+            if location.is_spill() &&
+              !environment.scratch_regs.any(reg => {
+                reg.class == operand.vreg.class
+              }) &&
+              (
+                different_spill_home(group.phases.incoming, location) ||
+                different_spill_home(group.phases.late_def, location) ||
+                (
+                  group.phases.early_live_out &&
+                  different_spill_home(group.phases.early_def, location)
+                )
+              ) {
+              // Both preloads and writebacks between spill slots need a move scratch.
+              candidates[index] = None
+              continue
+            }
+            if overwrites_live_input(slot, location) ||
+              conflicts_with_other_operands(slot, location) {
+              candidates[index] = None
+            } else if group.location is None ||
+              (group.constraint is AnyLocation && operand.role is Use) {
+              group.location = Some(location)
+            }
+          }
+          if group.location is Some(location) {
+            for index in 0..<operands.length() {
+              if candidates[index] is Some(other) &&
+                move_aliases(other, location) &&
+                conflicts_with_tie(slot, index) &&
+                available_spill(index, location) is Some(home) {
+                candidates[index] = Some(home)
+              }
+            }
+          }
+        }
+        for index in 0..<operands.length() {
+          if operand_tie_slots[index] is Some(slot) {
+            candidates[index] = ties[slot].location
+          }
+        }
+        fn operand_phases(index : Int32) -> OperandPhases {
+          if operand_tie_slots[index] is Some(slot) {
+            return ties[slot].phases
+          }
+          let phases = OperandPhases::empty().with_operand(
+            operands[index],
+            false,
+          )
+          {
+            ..phases,
+            early_live_out: phases.early_def is Some(v) &&
+            early_result_live_out(v),
+          }
+        }
+        fn peer_location(
+          index : Int32,
+          include_candidates : Bool,
+        ) -> Location? {
+          match (operand_tie_slots[index], assigned[index]) {
+            (Some(slot), _) => ties[slot].location
+            (None, Some(_) as placed) => placed
+            (None, None) if include_candidates ||
+              operands[index].constraint is FixedReg(_) ||
+              operands[index].constraint is PreservedHome => candidates[index]
+            _ => None
+          }
+        }
+        // Fixed operands and ties with chosen locations constrain even the
+        // first operand. Index them and subsequent assignments by physical slot.
+        let placed_by_location : Map[(Int32, Int32), Array[Int32]] = Map([])
+        fn record_placement(index : Int32, location : Location) -> Unit {
+          let key = location_key(location)
+          match placed_by_location.get(key) {
+            None => placed_by_location[key] = [index]
+            Some(peers) => {
+              // Repeated reads with identical phases impose the same constraint.
+              let phases = operand_phases(index)
+              if !peers.any(other => operand_phases(other) == phases) {
+                peers.push(index)
+              }
+            }
+          }
+        }
+        for index in 0..<operands.length() {
+          if peer_location(index, false) is Some(location) {
+            record_placement(index, location)
+          }
+        }
+        fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
+          guard placed_by_location.get(location_key(location)) is Some(peers) else {
+            return false
+          }
+          let phases = operand_phases(index)
+          peers.any(other => phases.interferes(operand_phases(other)))
+        }
+        // Reserve surviving scratch registers before assigning the other operands.
+        if assignment_order.length() < operands.length() {
+          for operand_index in 0..<operands.length() {
+            if excluded_registers(operand_index).is_empty() {
+              assignment_order.push(operand_index)
+            }
+          }
+        }
+        for operand_index in assignment_order {
+          let operand = operands[operand_index]
           let home = plan.sink.value_location(operand.vreg.id).unwrap()
           let tie_slot = operand_tie_slots[operand_index]
           let tied_location : Location? = match tie_slot {
-            Some(slot) => tied_locations[slot]
+            Some(slot) => ties[slot].location
             None => None
           }
-          // Split segments can put a late read and an early definition in the
-          // same natural register. Reloads execute before the whole instruction,
-          // so their local assignments must remain distinct across both phases.
-          // Keep fixed/tied readers in place and move the unconstrained operand.
-          let mut phase_conflict = false
-          if phase_mask == 3 &&
-            tie_slot is None &&
-            (operand.constraint is AnyReg || operand.constraint is AnyLocation) &&
-            reserved_registers[operand_index] is SegmentReg(reg) {
-            for other_index, other in operands {
-              if other.vreg == operand.vreg ||
-                reserved_registers[other_index] != SegmentReg(reg) {
-                continue
-              }
-              let early_definition = other.timing is Early &&
-                (other.role is Def || other.role is UseDef)
-              let fixed_late_read = other.timing is Late &&
-                (other.role is Use || other.role is UseDef) &&
-                (
-                  other.tie_id >= 0 ||
-                  !(other.constraint is AnyReg ||
-                  other.constraint is AnyLocation)
-                )
-              if (
-                  operand.timing is Late &&
-                  (operand.role is Use || operand.role is UseDef) &&
-                  early_definition
-                ) ||
-                (
-                  operand.timing is Early &&
-                  (operand.role is Def || operand.role is UseDef) &&
-                  fixed_late_read
-                ) {
-                phase_conflict = true
-                break
-              }
+          // A candidate can overlap another operand when segment splitting
+          // or a fixed constraint changes the location used by this instruction.
+          // Keep mandated locations and already placed operands.
+          if tie_slot is None &&
+            candidates[operand_index] is Some(candidate) &&
+            conflicts_with_placed(operand_index, candidate) {
+            if !(operand.constraint is AnyReg ||
+              operand.constraint is AnyLocation) {
+              raise InvalidPlan(
+                message="overlapping operands require the same location",
+              )
+            }
+            candidates[operand_index] = if operand.constraint is AnyLocation &&
+              home.is_spill() &&
+              home != candidate &&
+              !conflicts_with_placed(operand_index, home) {
+              Some(home)
+            } else {
+              None
             }
           }
           let selected = match tied_location {
@@ -501,82 +840,88 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             None =>
               match
                 (match tie_slot {
-                  Some(slot) =>
-                    tied_constraints[slot].unwrap_or(operand.constraint)
+                  Some(slot) => ties[slot].constraint
                   None => operand.constraint
                 }) {
                 FixedReg(reg) => reg_location(reg)
                 PreservedHome => home
-                AnyLocation if !phase_conflict || home.is_spill() =>
-                  if operand.role is Def {
-                    home
-                  } else if phase_conflict {
-                    home
-                  } else {
-                    natural_locations[operand_index]
+                AnyReg | AnyLocation if candidates[operand_index]
+                  is Some(location) => location
+                AnyReg | AnyLocation => {
+                  // A temporary can reuse a read's register once that phase's
+                  // reads have finished. Check the whole tie for each location.
+                  blocked_temps.clear()
+                  let phases = operand_phases(operand_index)
+                  for other in 0..<operands.length() {
+                    let peer = operand_tie_slots[other]
+                    if other == operand_index ||
+                      (tie_slot is Some(_) && peer == tie_slot) {
+                      continue
+                    }
+                    if peer_location(other, true) is Some(loc) &&
+                      loc.register() is Some(reg) &&
+                      phases.interferes(operand_phases(other)) {
+                      blocked_temps.push(reg)
+                    }
                   }
-                AnyReg | AnyLocation =>
-                  if natural_locations[operand_index].is_register() &&
-                    !phase_conflict {
-                    reg_location(
-                      natural_locations[operand_index].register_unchecked(),
-                    )
-                  } else {
-                    let point = operand_program_point(
-                      block,
-                      instruction_index,
-                      operand.timing,
-                    )
-                    let temporary = match
-                      find_scratch_reg(
+                  let excluded = excluded_registers(operand_index)
+                  let temporary = match
+                    find_scratch_reg(
+                      environment,
+                      operand.vreg.class,
+                      blocked_temps,
+                      excluded,
+                    ) {
+                    Some(reg) => Some(reg)
+                    None =>
+                      borrow_allocatable_register(
+                        plan,
+                        function,
                         environment,
+                        register_indexes,
+                        register_home_segments,
+                        resident_by_register,
+                        segments,
+                        segments_by_value,
+                        borrow_slots,
+                        restored_residents,
+                        block,
+                        instruction_index,
+                        block_order,
                         operand.vreg.class,
-                        used_temps,
-                      ) {
-                      Some(reg) => Some(reg)
-                      None => {
-                        let borrowed = borrow_allocatable_register(
-                          plan,
-                          function,
-                          environment,
-                          register_home_segments,
-                          resident_by_register,
-                          segments,
-                          borrow_slots,
-                          instruction,
-                          point,
-                          block_order,
-                          operand.vreg.class,
-                          used_temps,
-                        )
-                        if borrowed is Some(reg) {
-                          borrowed_temps.push(reg)
-                        }
-                        borrowed
-                      }
-                    }
-                    guard temporary is Some(reg) else {
-                      raise ScratchRegisterUnavailable(
-                        message="no register for spilled operand",
+                        blocked_temps,
+                        excluded,
                       )
-                    }
-                    used_temps.push(reg)
-                    reg_location(reg)
                   }
+                  guard temporary is Some(reg) else {
+                    raise ScratchRegisterUnavailable(
+                      message="no register for spilled operand",
+                    )
+                  }
+                  reg_location(reg)
+                }
               }
+          }
+          if peer_location(operand_index, false) is None {
+            record_placement(operand_index, selected)
           }
           assigned[operand_index] = Some(selected)
           if tie_slot is Some(slot) {
-            tied_locations[slot] = Some(selected)
+            ties[slot].location = Some(selected)
           }
-          resident_operand_segments.push(
-            match operand_segments[operand_index] {
-              Some(segment) if natural_locations[operand_index] == selected =>
-                Some(segment)
-              _ => None
-            },
+          resident_operand_segments[operand_index] = match
+            operand_segments[operand_index] {
+            Some(segment) if natural_locations[operand_index] == selected =>
+              Some(segment)
+            _ => None
+          }
+        }
+        for operand_index, location in assigned {
+          plan.sink.assign_operand(
+            instruction,
+            operand_index,
+            location.unwrap(),
           )
-          plan.sink.assign_operand(instruction, operand_index, selected)
         }
       }
       for timing in [OperandTiming::Early, Late] {
@@ -590,7 +935,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           } else {
             plan.sink.value_location(operand.vreg.id).unwrap()
           }
-          if operand.role is Use || operand.role is UseDef {
+          if !(operand.role is Def) &&
+            (forwarded.is_empty() || !forwarded[operand_index]) {
             match resident_operand_segments[operand_index] {
               Some(segment) => {
                 let register = if selected.is_register() {
@@ -613,8 +959,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               }
               None => {
                 add_use_transfer(plan, instruction, operand, home, selected)
-                if selected.is_register() &&
-                  !borrowed_temps.contains(selected.register_unchecked()) {
+                if selected.is_register() {
                   if register_indexes.find(
                       environment.allocatable_regs,
                       selected.register_unchecked(),
@@ -638,7 +983,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           } else {
             plan.sink.value_location(operand.vreg.id).unwrap()
           }
-          if home != selected {
+          if home != selected &&
+            (timing is Late || early_result_live_out(operand.vreg)) {
             plan.edits.push({
               value: operand.vreg,
               from: selected,
@@ -646,34 +992,35 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               position: After(instruction),
             })
           }
-          if resident_operand_segments[operand_index] is Some(segment) &&
-            selected.is_register() {
-            if register_indexes.find(
-                environment.allocatable_regs,
-                selected.register_unchecked(),
-              )
-              is Some(index) {
-              resident_by_register[index] = segment
-            }
-          } else if selected.is_register() &&
-            !borrowed_temps.contains(selected.register_unchecked()) {
-            if register_indexes.find(
-                environment.allocatable_regs,
-                selected.register_unchecked(),
-              )
-              is Some(index) {
-              resident_by_register[index] = -1
-            }
+          let resident = resident_operand_segments[operand_index]
+          // A redirected definition can update a value without changing its
+          // segment id. Drop the old copy in the segment's assigned register.
+          if !register_homes_only &&
+            resident is None &&
+            operand_segments[operand_index] is Some(segment) &&
+            segments[segment].location is Some(SegmentReg(reg)) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(index) &&
+            resident_by_register[index] == segment {
+            resident_by_register[index] = -1
+          }
+          if selected.register() is Some(reg) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(index) {
+            resident_by_register[index] = resident.unwrap_or(-1)
           }
         }
         if timing == Early {
-          for clobber in function.instruction_clobbers(instruction) {
+          for clobber in clobbers {
             if register_indexes.find(environment.allocatable_regs, clobber)
               is Some(index) {
               resident_by_register[index] = -1
             }
           }
         }
+      }
+      for (register, resident) in restored_residents {
+        resident_by_register[register] = resident
       }
     }
   }

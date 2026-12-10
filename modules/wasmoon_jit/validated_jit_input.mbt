@@ -45,3 +45,54 @@ pub fn ValidatedJITInput::compile(
     formbt~,
   )
 }
+
+///|
+/// Load verified code from a trusted cache directory or compile and populate it.
+/// The directory's parent must exist. Cache I/O is best effort. Only a miss
+/// invokes the compile progress callback. Bind imports after this call.
+pub fn ValidatedJITInput::load_or_compile(
+  self : ValidatedJITInput,
+  cache_dir~ : String,
+  opt_level~ : Int32 = 2,
+  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+) -> LoadedArtifact raise {
+  let code = self.validated.snapshot()
+  let manifest = build_jit_artifact_manifest(
+    code,
+    source_module=Some(self.bytes),
+    opt_level,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+  ) catch {
+    err => raise JITCompileError::ManifestFailed(err.to_string())
+  }
+  let compatibility = jit_artifact_compatibility(manifest)
+  let path = if ensure_jit_cache_dir(cache_dir) {
+    Some(jit_cache_file(cache_dir, manifest))
+  } else {
+    None
+  }
+  if path is Some(file) && load_jit_cache(file, compatibility) is Some(loaded) {
+    return loaded
+  }
+  let artifact = compile_validated_binary_to_jit(
+    code,
+    self.bytes,
+    self.instruction_sources,
+    @perf.tick_now(),
+    opt_level~,
+    on_progress~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+  )
+  let loaded = verify_artifact(artifact, compatibility)
+  if path is Some(file) {
+    save_jit_cache(file, artifact) |> ignore
+  }
+  loaded
+}

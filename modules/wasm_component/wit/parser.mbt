@@ -713,6 +713,7 @@ fn Parser::parse_type(self : Parser) -> TypeExpr raise WitError {
       }
     None => {
       let name = self.parse_ident()
+      let escaped = self.toks[self.i - 1].escaped
       if self.peek_kw(LAngle) {
         self.bump_kw(LAngle)
         let args : Array[TypeExpr] = []
@@ -731,6 +732,8 @@ fn Parser::parse_type(self : Parser) -> TypeExpr raise WitError {
         }
         self.bump_kw(RAngle)
         Apply(name, args)
+      } else if escaped {
+        named_type_ref(name)
       } else {
         Id(name)
       }
