@@ -1,5 +1,4 @@
 ///|
-#derive(Eq)
 #valtype
 priv enum SegmentLocation {
   SegmentReg(PhysicalReg)

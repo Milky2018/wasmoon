@@ -130,3 +130,75 @@ test "a register change across an edge forwards the value without stack traffic"
   )
   assert_true(edit.position == Edge(source_block=0, successor_index=0))
 }
+
+///|
+test "a shared physical register forwards the resident's typed register view" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let x : VirtualReg = { id: 1, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let x0 : PhysicalReg = { id: 0, class: FpVector, }
+  let x1 : PhysicalReg = { id: 1, class: FpVector, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float, FpVector],
+    blocks: [[0, 1], [2]],
+    successors: [[1], []],
+    clobbers: [[], [], []],
+    operands: [
+      [Operand::def(v).with_constraint(FixedReg(f0))],
+      [Operand::def(x).with_constraint(FixedReg(x0))],
+      [Operand::use_reg(x)],
+    ],
+  }
+  let plan = AllocationPlan(2)
+  plan.assign_value(v, spill_location(plan.create_spill_slot(8, 8)))
+  plan.assign_value(x, spill_location(plan.create_spill_slot(16, 16)))
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  for segment in segments {
+    segment.location = Some(
+      SegmentReg(if segment.value == v { f0 } else { x1 }),
+    )
+  }
+  let env = MachineEnv([f0, x0, x1], [])
+  assign_segment_operands(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    segments,
+    by_value,
+    block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
+  )
+  verify_function_allocation(function, env, plan)
+  assert_eq(plan.edits.length(), 1)
+  assert_eq(plan.edits[0].from, reg_location(x0))
+  assert_eq(plan.edits[0].to, reg_location(x1))
+}
+
+///|
+test "edge reloads preserve aliased sources of successor entry moves" {
+  let v : VirtualReg = { id: 0, class: Float, }
+  let x : VirtualReg = { id: 1, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let f2 : PhysicalReg = { id: 2, class: Float, }
+  let x0 : PhysicalReg = { id: 0, class: FpVector, }
+  let x1 : PhysicalReg = { id: 1, class: FpVector, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float, FpVector],
+    blocks: [[0, 1], [2, 3, 4]],
+    successors: [[1], []],
+    clobbers: [[], [], [], [x0, x1], []],
+    operands: [
+      [Operand::def(v).with_constraint(FixedReg(f0))],
+      [Operand::def(x).with_constraint(FixedReg(x1))],
+      [
+        Operand::use_reg(v).with_constraint(FixedReg(f2)),
+        Operand::use_reg(x).with_constraint(FixedReg(x0)).with_timing(Late),
+      ],
+      [],
+      [Operand::use_reg(x)],
+    ],
+  }
+  let env = MachineEnv([f0, x0, x1], []).with_fixed_operand_regs([f2])
+  allocate_function(function, env) |> ignore
+}

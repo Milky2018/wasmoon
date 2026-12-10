@@ -7,7 +7,7 @@ test "UseDef requires the input and invalidates other copies of the old value" {
   let (update, _) = builder.append_body(
     entry,
     (),
-    [Input::any(value)],
+    [Input::any(value), Input::any(value)],
     [],
     [],
     metadata,
@@ -28,6 +28,7 @@ test "UseDef requires the input and invalidates other copies of the old value" {
   let allocation = Allocation::for_function(function)
   allocation.assign_value(value, Register(home)) |> ignore
   allocation.assign_operand(update, 0, temp) |> ignore
+  allocation.assign_operand(update, 1, home) |> ignore
   allocation.assign_operand(read, 0, home) |> ignore
   try verify_allocated(function, allocation) catch {
     MissingReload(instruction~, operand=0) => assert_eq(instruction, update)

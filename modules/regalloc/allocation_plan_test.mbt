@@ -654,6 +654,235 @@ test "backtracking spills a value defined before a same-block clobber" {
 }
 
 ///|
+test "late reads survive the instruction's own clobbers" {
+  let v = value(0)
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  let clobbered_scratch = int_reg(2)
+  let read = @regalloc.Operand::use_reg(v).with_timing(Late)
+  for role in [@regalloc.OperandRole::Use, UseDef] {
+    for constraint in [@regalloc.OperandConstraint::AnyReg, AnyLocation] {
+      let function : CfgTestFunction = {
+        value_count: 1,
+        blocks: [[0, 1]],
+        instructions: [
+          [@regalloc.Operand::def(v)],
+          [{ ..read, role, constraint, }],
+        ],
+        clobbers: [[], [r0, clobbered_scratch]],
+        successors: [[]],
+        entry_values: [],
+        parameters: [[]],
+        edge_arguments: [[]],
+      }
+      let plan = @regalloc.allocate_function(
+        function,
+        MachineEnv([r0], [clobbered_scratch, r1]),
+        config=RegallocConfig(verify=true),
+      )
+      let location = plan.operand_location(1, 0).unwrap()
+      if constraint is AnyReg {
+        assert_eq(location, @regalloc.Location::reg(r1))
+      } else {
+        assert_true(location.is_spill())
+      }
+    }
+  }
+}
+
+///|
+test "a tied output shares the surviving register of its late input" {
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  for (clobbers, expected) in [([], r0), ([r0], r1)] {
+    let function : CfgTestFunction = {
+      value_count: 2,
+      blocks: [[0, 1]],
+      instructions: [
+        [@regalloc.Operand::def(value(0))],
+        [
+          @regalloc.Operand::def(value(1)).with_tie(0),
+          @regalloc.Operand::use_reg(value(0)).with_timing(Late).with_tie(0),
+        ],
+      ],
+      clobbers: [[], clobbers],
+      successors: [[]],
+      entry_values: [],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([r0], [r1]))
+    assert_eq(
+      plan.operand_location(1, 0),
+      Some(@regalloc.Location::reg(expected)),
+    )
+    assert_eq(plan.operand_location(1, 1), plan.operand_location(1, 0))
+  }
+}
+
+///|
+test "tied late AnyLocation operands reuse a dying input spill in either order" {
+  let r0 = int_reg(0)
+  let read = @regalloc.Operand::use_reg(value(0))
+    .with_constraint(AnyLocation)
+    .with_timing(Late)
+    .with_tie(0)
+  let write = @regalloc.Operand::def(value(1))
+    .with_constraint(AnyLocation)
+    .with_tie(0)
+  for operands in [[write, read], [read, write]] {
+    let function : CfgTestFunction = {
+      value_count: 2,
+      blocks: [[0, 1]],
+      instructions: [[@regalloc.Operand::def(value(0))], operands],
+      clobbers: [[], [r0]],
+      successors: [[]],
+      entry_values: [],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([r0], []))
+    let home = plan.value_location(0).unwrap()
+    assert_true(home.is_spill())
+    assert_eq(plan.operand_location(1, 0), Some(home))
+    assert_eq(plan.operand_location(1, 1), Some(home))
+    let live_through = {
+      ..function,
+      blocks: [[0, 1, 2]],
+      instructions: [
+        [@regalloc.Operand::def(value(0))],
+        operands,
+        [@regalloc.Operand::use_reg(value(0))],
+      ],
+      clobbers: [[], [r0], []],
+    }
+    let plan = @regalloc.allocate_function(
+      live_through,
+      MachineEnv([r0], [int_reg(1)]),
+    )
+    assert_not_eq(plan.operand_location(1, 0), plan.value_location(0))
+  }
+}
+
+///|
+test "a tied result preserves an input that the next instruction still reads" {
+  let input = value(0)
+  let result = value(1)
+  for constraint in [@regalloc.OperandConstraint::AnyLocation, AnyReg] {
+    let read = @regalloc.Operand::use_reg(input)
+      .with_timing(Late)
+      .with_constraint(constraint)
+      .with_tie(0)
+    let write = @regalloc.Operand::def(result)
+      .with_constraint(constraint)
+      .with_tie(0)
+    for operands in [[read, write], [write, read]] {
+      let function : CfgTestFunction = {
+        value_count: 2,
+        blocks: [[0, 1]],
+        entry_values: [input],
+        instructions: [
+          operands,
+          [
+            @regalloc.Operand::use_reg(input).with_constraint(AnyLocation),
+            @regalloc.Operand::use_reg(result).with_constraint(AnyLocation),
+          ],
+        ],
+        clobbers: [[], []],
+        successors: [[]],
+        parameters: [[]],
+        edge_arguments: [[]],
+      }
+      for regs in [[], [int_reg(0)]] {
+        let plan = @regalloc.allocate_function(
+          function,
+          MachineEnv(regs, [int_reg(1)]),
+        )
+        assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+      }
+    }
+  }
+}
+
+///|
+test "early results survive the clobber until their spill writeback" {
+  let v = value(0)
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  for role in [@regalloc.OperandRole::Def, UseDef] {
+    let write = @regalloc.Operand::def(v).with_timing(Early)
+    let function : CfgTestFunction = {
+      value_count: 1,
+      blocks: [[0, 1]],
+      entry_values: if role is UseDef {
+        [v]
+      } else {
+        []
+      },
+      instructions: [
+        [{ ..write, role, }],
+        [@regalloc.Operand::use_reg(v).with_constraint(AnyLocation)],
+      ],
+      clobbers: [[r0], []],
+      successors: [[]],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([], [r0, r1]))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r1)))
+  }
+}
+
+///|
+test "a clobbered dead early definition needs no writeback" {
+  let v = value(0)
+  let r0 = int_reg(0)
+  let write = @regalloc.Operand::def(v).with_constraint(FixedReg(r0))
+  let early = write.with_timing(Early)
+  for defs in [[early], [early, write]] {
+    let function : CfgTestFunction = {
+      value_count: 1,
+      blocks: [[0]],
+      entry_values: [],
+      instructions: [defs],
+      clobbers: [[r0]],
+      successors: [[]],
+      parameters: [[]],
+      edge_arguments: [[]],
+    }
+    let plan = @regalloc.allocate_function(function, MachineEnv([], [r0]))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r0)))
+    assert_eq(plan.edits().length(), defs.length() - 1)
+  }
+}
+
+///|
+test "early inputs leave a surviving scratch for late inputs" {
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  let function : CfgTestFunction = {
+    value_count: 2,
+    blocks: [[0]],
+    instructions: [
+      [
+        @regalloc.Operand::use_reg(value(0)),
+        @regalloc.Operand::use_reg(value(1)).with_timing(Late),
+      ],
+    ],
+    clobbers: [[r1]],
+    successors: [[]],
+    entry_values: [value(0), value(1)],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  for scratch in [[r0, r1], [r1, r0]] {
+    let plan = @regalloc.allocate_function(function, MachineEnv([], scratch))
+    assert_eq(plan.operand_location(0, 0), Some(@regalloc.Location::reg(r1)))
+    assert_eq(plan.operand_location(0, 1), Some(@regalloc.Location::reg(r0)))
+  }
+}
+
+///|
 test "safepoint metadata keeps a live root at its value home" {
   let function : CfgTestFunction = {
     value_count: 1,
@@ -833,7 +1062,7 @@ test "backtracking shares a spill home across a loop-carried SSA bundle" {
       #|  value_locations: [Some(Spill(0)), Some(Spill(0)), Some(Spill(0))],
       #|  operand_assignments: [
       #|    { instruction: 0, operand: 0, location: Reg(p0:int) },
-      #|    { instruction: 0, operand: 1, location: Reg(p1:int) },
+      #|    { instruction: 0, operand: 1, location: Reg(p0:int) },
       #|  ],
       #|  edits: [
       #|    {
@@ -844,7 +1073,7 @@ test "backtracking shares a spill home across a loop-carried SSA bundle" {
       #|    },
       #|    {
       #|      value: { id: 1, class: Int },
-      #|      from: Reg(p1:int),
+      #|      from: Reg(p0:int),
       #|      to: Spill(0),
       #|      position: After(0),
       #|    },
@@ -1584,4 +1813,68 @@ test "fixed phase lets an early result stay in the fixed input register" {
     plan.edits().filter(edit => edit.value == value(1)).length(),
     content="0",
   )
+}
+
+///|
+test "late outputs reuse the register consumed by a late read" {
+  let r0 = int_reg(0)
+  let r1 = int_reg(1)
+  let input = @regalloc.Operand::use_reg(value(0)).with_timing(Late)
+  let output = @regalloc.Operand::def(value(1))
+  let fixed = @regalloc.Operand::def(value(2)).with_constraint(FixedReg(r0))
+  let next = [
+    @regalloc.Operand::use_reg(value(1)),
+    @regalloc.Operand::use_reg(value(2)),
+  ]
+  for
+    operands in [
+      [input, output, fixed],
+      [fixed, output, input],
+      [input, input.with_tie(0), output.with_tie(0), fixed],
+      [fixed, output.with_tie(0), input.with_tie(0), input],
+    ] {
+    let function = single_block(3, [operands, next], [[r0], []], entry_values=[
+      value(0),
+    ])
+    for env in [@regalloc.MachineEnv([r0], [r1]), MachineEnv([r0, r1], [])] {
+      let plan = @regalloc.allocate_function(
+        function,
+        env,
+        config=RegallocConfig(verify=true),
+      )
+      for index, op in operands {
+        let expected = if op.vreg == fixed.vreg { r0 } else { r1 }
+        assert_eq(
+          plan.operand_location(0, index),
+          Some(@regalloc.Location::reg(expected)),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "splitting a UseDef range preserves a live entry register" {
+  let a = @regalloc.Operand::use_reg(value(0))
+  let b = @regalloc.Operand::use_reg(value(1))
+  let c = @regalloc.Operand::use_reg(value(2)).with_timing(Late)
+  let late_a = a.with_timing(Late).with_constraint(AnyLocation)
+  let late_b = b.with_timing(Late).with_constraint(AnyLocation)
+  let f = single_block(
+    3,
+    [
+      [a, b],
+      [c],
+      [{ ..late_a, role: UseDef, }, { ..late_b, role: UseDef, }],
+      [late_a, late_b],
+    ],
+    [[], [], [], [int_reg(0)]],
+    entry_values=[value(0), value(1), value(2)],
+  )
+  let env = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [
+    int_reg(2),
+    int_reg(3),
+  ])
+  @regalloc.allocate_function(f, env, config=RegallocConfig(verify=true))
+  |> ignore
 }

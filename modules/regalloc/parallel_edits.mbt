@@ -85,23 +85,27 @@ fn resolve_plan_moves(
         message="no scratch register for stack-to-stack transfer",
       )
     }
-    let cycle = pending[0]
-    guard safe_move_scratch(cycle.value.class) is Some(scratch) else {
+    // Saving a stack copy's source turns it into a register-to-stack move.
+    // Saving another source first could consume the only scratch it needs.
+    let mut source_with_scratch = None
+    for transfer in pending {
+      let stack_copy = transfer.from.is_spill() && transfer.to.is_spill()
+      if (stack_copy || source_with_scratch is None) &&
+        safe_move_scratch(transfer.value.class) is Some(scratch) {
+        source_with_scratch = Some((transfer, reg_location(scratch)))
+        if stack_copy {
+          break
+        }
+      }
+    }
+    guard source_with_scratch is Some((source, temporary)) else {
       raise ScratchRegisterUnavailable(
         message="no safe scratch register for parallel-transfer cycle",
       )
     }
-    let temporary = reg_location(scratch)
-    let value = for transfer in pending {
-      if move_aliases(transfer.from, cycle.to) {
-        break transfer.value
-      }
-    } nobreak {
-      raise InvalidPlan(message="parallel-transfer cycle has no source owner")
-    }
-    result.push({ value, from: cycle.to, to: temporary, })
+    result.push({ ..source, to: temporary, })
     for index, transfer in pending {
-      if move_aliases(transfer.from, cycle.to) {
+      if move_aliases(transfer.from, source.from) {
         pending[index] = { ..transfer, from: temporary, }
       }
     }

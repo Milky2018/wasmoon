@@ -44,6 +44,7 @@ fn some_program_point(point : ProgramPoint) -> OptionalProgramPoint {
 priv struct PhysicalRegisterIndex {
   stride : Int32
   indexes : Array[Int32]
+  aliases : Array[(Int32, Int32)]
 }
 
 ///|
@@ -72,12 +73,32 @@ fn PhysicalRegisterIndex::for_session(
   let index : PhysicalRegisterIndex = {
     stride,
     indexes: session.physical_register_indexes,
+    aliases: [],
   }
   if stride > 0 {
-    for register_index, register in registers {
-      if register.id >= 0 {
-        index.indexes[physical_register_class_index(register.class) * stride +
-        register.id] = register_index
+    // The dense lookup uses the last typed slot for each physical register.
+    for i = registers.length() - 1; i >= 0; i = i - 1 {
+      let reg = registers[i]
+      if reg.id >= 0 {
+        let key = physical_register_class_index(reg.class) * stride + reg.id
+        let owner = index.indexes[key]
+        if owner >= 0 {
+          index.aliases.push((i, owner))
+        } else {
+          index.indexes[key] = i
+        }
+      }
+    }
+  }
+  if stride == 0 || registers.any(reg => reg.id < 0) {
+    let first : Map[(Int32, Int32), Int32] = Map([])
+    for i, reg in registers {
+      if stride == 0 || reg.id < 0 {
+        let key = physical_reg_key(reg)
+        match first.get(key) {
+          Some(owner) => index.aliases.push((i, owner))
+          None => first[key] = i
+        }
       }
     }
   }
@@ -85,16 +106,31 @@ fn PhysicalRegisterIndex::for_session(
 }
 
 ///|
-fn register_index(
-  registers : Array[PhysicalReg],
+fn same_physical_register(left : PhysicalReg, right : PhysicalReg) -> Bool {
+  left.id == right.id &&
+  physical_register_class_index(left.class) ==
+  physical_register_class_index(right.class)
+}
+
+///|
+fn alias_register_index(
+  registers : ArrayView[PhysicalReg],
   target : PhysicalReg,
 ) -> Int32? {
   for index, reg in registers {
-    if reg == target {
+    if same_physical_register(reg, target) {
       return Some(index)
     }
   }
   None
+}
+
+///|
+fn contains_physical_register(
+  registers : ArrayView[PhysicalReg],
+  target : PhysicalReg,
+) -> Bool {
+  alias_register_index(registers, target) is Some(_)
 }
 
 ///|
@@ -112,7 +148,7 @@ fn PhysicalRegisterIndex::find(
     }
     return None
   }
-  register_index(registers, register)
+  alias_register_index(registers, register)
 }
 
 ///|
@@ -209,6 +245,12 @@ fn[F : FunctionView] build_register_clobber_index(
       clobbers.keys.push(ordered_program_point_key(event.point, block_order))
     }
   }
+  // Events are recorded once per physical register. Bundle probes use the
+  // typed allocation slot, so each alias must see the same reservations.
+  for (slot, owner) in register_indexes.aliases {
+    index.by_register[slot].events.append(index.by_register[owner].events)
+    index.by_register[slot].keys.append(index.by_register[owner].keys)
+  }
   index
 }
 
@@ -262,9 +304,12 @@ fn find_scratch_reg(
   environment : MachineEnv,
   class : RegClass,
   used : Array[PhysicalReg],
+  excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
   for reg in environment.operand_scratch_regs {
-    if reg.class == class && !used.contains(reg) {
+    if reg.class == class &&
+      !contains_physical_register(used, reg) &&
+      !contains_physical_register(excluded, reg) {
       return Some(reg)
     }
   }
