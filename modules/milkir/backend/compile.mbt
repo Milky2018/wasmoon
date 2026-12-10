@@ -41,6 +41,12 @@ pub fn compile_core_function(
   protocol~ : @native.CallProtocol = Platform,
   optimize~ : Bool = true,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError {
+  function.verify() catch {
+    error =>
+      raise NativeLoweringFailed(
+        cause=@milkir_native.NativeLowerError::invalid_milkir(error.to_string()),
+      )
+  }
   if optimize {
     @optimize.optimize(function) |> ignore
   }

@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon/runtime/extern_val",
   "Milky2018/wasmoon/control",
   "moonbitlang/core/debug",
   "Milky2018/wasm_core/types",

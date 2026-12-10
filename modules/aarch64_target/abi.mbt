@@ -30,20 +30,20 @@ pub const SP_ZR_REG : Int32 = 31
 
 ///|
 /// AAPCS64 integer argument registers: X0..X7.
-pub let aapcs64_int_arg_regs : Array[Int32] = [0, 1, 2, 3, 4, 5, 6, 7]
+pub let aapcs64_int_arg_regs : ReadOnlyArray[Int32] = [0, 1, 2, 3, 4, 5, 6, 7]
 
 ///|
 /// AAPCS64 integer return registers: X0..X1.
-pub let aapcs64_int_result_regs : Array[Int32] = [0, 1]
+pub let aapcs64_int_result_regs : ReadOnlyArray[Int32] = [0, 1]
 
 ///|
 /// AAPCS64 caller-saved integer registers: X0..X17.
-pub let aapcs64_caller_saved_gprs : Array[Int32] = [
+pub let aapcs64_caller_saved_gprs : ReadOnlyArray[Int32] = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
 ]
 
 ///|
 /// AAPCS64 callee-saved general-purpose registers (excluding FP/LR): X19..X28.
-pub let aapcs64_callee_saved_gprs : Array[Int32] = [
+pub let aapcs64_callee_saved_gprs : ReadOnlyArray[Int32] = [
   19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
 ]

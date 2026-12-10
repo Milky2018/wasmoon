@@ -23,6 +23,7 @@ priv enum ScalarSelection {
   )
   CompareImmediate(@milkir.Value, @lowering.IntComparison, UInt64)
   IntImmediate(@milkir.Value, @lowering.IntBinaryOp, UInt64)
+  IntBinaryMask(@milkir.Value, UInt64)
   ShiftImmediate(@milkir.Value, @lowering.IntBinaryOp, Int32)
   MultiplyAccumulate(@milkir.Value, @milkir.Value, @milkir.Value, Bool)
   AddUnsignedI32(@milkir.Value, @milkir.Value)
@@ -510,14 +511,15 @@ fn select_scalar_instruction(
   match constants[right.id] {
     Some(bits) =>
       match select_right_immediate(binary, left, width, bits) {
-        Some(IntImmediate(_, operation, selected_bits)) as selected =>
-          if binary is UnsignedRem ||
-            supports_int_binary_immediate(
+        Some(IntImmediate(input, operation, selected_bits)) as selected =>
+          if supports_int_binary_immediate(
               operation,
               lower_type(result.ty),
               selected_bits,
             ) {
             selected
+          } else if binary is UnsignedRem {
+            Some(IntBinaryMask(input, selected_bits))
           } else {
             None
           }
@@ -854,6 +856,7 @@ fn consumer_selects_constant(
     Some(
       CompareImmediate(input, _, _)
       | IntImmediate(input, _, _)
+      | IntBinaryMask(input, _)
       | ShiftImmediate(input, _, _)
       | LowBitsShiftedLeft(input, _, _),
     ) => input != constant

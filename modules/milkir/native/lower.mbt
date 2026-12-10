@@ -1164,6 +1164,22 @@ fn lower_scalar_instruction(
       emit(IntBinaryImmediate(operation, bits), [input])
       return
     }
+    Some(IntBinaryMask(input, mask)) => {
+      let lhs = demand_value(builder, values, value_types, facts, input)
+      let result = instruction.results[0]
+      let ty = lower_type(result.ty)
+      let source = instruction_source(instruction)
+      let mask_op : @lowering.Operation = if ty is I32 {
+        I32Const(mask.to_uint())
+      } else {
+        I64Const(mask)
+      }
+      let mask_val = builder.emit_value(mask_op, [], ty, source)
+      values[result.id] = Some(
+        builder.emit_value(IntBinary(And), [lhs, mask_val], ty, source),
+      )
+      return
+    }
     Some(ShiftImmediate(input, operation, amount)) => {
       emit(IntShiftImmediate(operation, amount), [input])
       return

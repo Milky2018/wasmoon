@@ -30,17 +30,17 @@ pub fn fits_signed_imm8(Int32) -> Bool
 
 pub fn[Target : Eq] prepare_x64_link(Array[Byte], Array[X64Reloc[Target]]) -> X64LinkPlan[Target] raise X64LinkError
 
-pub let sysv_callee_saved_gprs : Array[Int32]
+pub let sysv_callee_saved_gprs : ReadOnlyArray[Int32]
 
-pub let sysv_caller_saved_gprs : Array[Int32]
+pub let sysv_caller_saved_gprs : ReadOnlyArray[Int32]
 
-pub let sysv_int_arg_regs : Array[Int32]
+pub let sysv_int_arg_regs : ReadOnlyArray[Int32]
 
-pub let sysv_int_result_regs : Array[Int32]
+pub let sysv_int_result_regs : ReadOnlyArray[Int32]
 
-pub let win64_int_arg_regs : Array[Int32]
+pub let win64_int_arg_regs : ReadOnlyArray[Int32]
 
-pub let win64_int_result_regs : Array[Int32]
+pub let win64_int_result_regs : ReadOnlyArray[Int32]
 
 pub fn x86_cond_to_jcc_opcode(RawCondition) -> Int32
 

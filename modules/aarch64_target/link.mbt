@@ -107,7 +107,7 @@ pub fn[Target : Eq] prepare_aarch64_link(
       Absolute64 => 8
       Call26 | Jump26 | Page21 | PageOffset12 => 4
     }
-    if relocation.offset < 0 || relocation.offset + width > code.length() {
+    if relocation.offset < 0 || relocation.offset > code.length() - width {
       raise InvalidCodeObject(
         message="relocation at \{relocation.offset} exceeds code size \{code.length()}",
       )
@@ -115,6 +115,18 @@ pub fn[Target : Eq] prepare_aarch64_link(
     if width == 4 && relocation.offset % 4 != 0 {
       raise InvalidCodeObject(
         message="AArch64 instruction relocation at \{relocation.offset} must be 4-byte aligned",
+      )
+    }
+    if relocation.kind is Call26 &&
+      (read_word(code, relocation.offset) & 0xFC000000U) != 0x94000000U {
+      raise InvalidCodeObject(
+        message="Call26 relocation at \{relocation.offset} requires a BL instruction",
+      )
+    }
+    if relocation.kind is Jump26 &&
+      (read_word(code, relocation.offset) & 0xFC000000U) != 0x14000000U {
+      raise InvalidCodeObject(
+        message="Jump26 relocation at \{relocation.offset} requires a B instruction",
       )
     }
   }

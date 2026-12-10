@@ -18,5 +18,8 @@ test "x64 immediate predicates and SysV ABI registers match hardware rules" {
   inspect(@x64_target.fits_signed_imm8(-128), content="true")
   inspect(@x64_target.fits_signed_imm8(128), content="false")
   inspect(@x64_target.sysv_int_arg_regs.length(), content="6")
-  debug_inspect(@x64_target.sysv_int_result_regs, content="[0, 2]")
+  debug_inspect(
+    @x64_target.sysv_int_result_regs,
+    content="<ReadOnlyArray: [0, 2]>",
+  )
 }

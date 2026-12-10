@@ -134,3 +134,18 @@ test "X64 linker deduplicates call veneers by target and addend" {
     ),
   )
 }
+
+///|
+test "X64 linker rejects wrapping relocation offsets with structured error" {
+  let code : Array[Byte] = [b'\xe8', b'\x00', b'\x00', b'\x00', b'\x00']
+  let rejected = try {
+    let _ = @x64_target.prepare_x64_link(code, [
+      X64Reloc(0x7FFFFFFE, PcRelative32, "callee"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  inspect(rejected, content="true")
+}

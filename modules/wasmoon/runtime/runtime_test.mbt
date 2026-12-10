@@ -187,3 +187,15 @@ test "all RuntimeError types have descriptive messages" {
     assert_true(formatted.contains("runtime error"))
   }
 }
+
+///|
+test "ExternVal constructors remain directly usable alongside Memory and Table types" {
+  let make_table = fn(addr : Int32) -> @runtime.ExternVal { Table(addr) }
+  let make_mem = fn(addr : Int32) -> @runtime.ExternVal { Memory(addr) }
+  let mem = @runtime.Memory(1, None)
+  let tbl = @runtime.Table(FuncRef, 1, None)
+  assert_eq(mem.size_pages(), 1)
+  assert_eq(tbl.size(), 1)
+  assert_eq(make_table(7), @runtime.ExternVal::table(7))
+  assert_eq(make_mem(3), Memory(3))
+}

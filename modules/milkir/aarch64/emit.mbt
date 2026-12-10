@@ -25,6 +25,7 @@ priv struct BranchFixup {
   offset : Int32
   target : FixupTarget
   bits : Int32
+  base : UInt32
   // Two words were reserved here instead of one, so the patch may spend the
   // second on a long-range form. See `CodeBuffer::long_branches`.
   wide : Bool
@@ -107,11 +108,6 @@ const AARCH64_NOP : UInt32 = @hw.AARCH64_NOP
 const AARCH64_BRANCH : UInt32 = @hw.AARCH64_BRANCH
 
 ///|
-fn invert_conditional_branch(word : UInt32) -> UInt32? {
-  @hw.invert_conditional_branch(word)
-}
-
-///|
 fn CodeBuffer::position(self : CodeBuffer) -> Int32 {
   self.code.length()
 }
@@ -182,7 +178,7 @@ fn CodeBuffer::emit_fixup_branch(
   if wide {
     self.emit_word(AARCH64_NOP)
   }
-  self.fixups.push({ offset, target, bits, wide, })
+  self.fixups.push({ offset, target, bits, base, wide, })
 }
 
 ///|
@@ -3731,44 +3727,42 @@ fn patch_branches(
       }
     }
     if fixup.wide {
-      patch_wide_conditional_branch(buffer, fixup.offset, target)
+      patch_wide_conditional_branch(
+        buffer,
+        fixup.offset,
+        target,
+        base=fixup.base,
+      )
     } else {
-      patch_relative_branch(buffer, fixup.offset, target, fixup.bits)
+      patch_relative_branch(
+        buffer,
+        fixup.offset,
+        target,
+        fixup.bits,
+        base=fixup.base,
+      )
     }
   }
 }
 
 ///|
-/// Fill a two-word conditional branch slot.
-///
-/// Within imm19 the short branch still does the job and the reserved word
-/// stays a `nop`. Beyond it, the condition is inverted to jump over an
-/// unconditional `b`, trading one word for imm26's much larger reach:
-///
-/// ```text
-///     b.<inverted>  +8        ; skips the branch below
-///     b             target    ; imm26, +/-128MB
-/// ```
+/// Fill a two-word conditional branch slot via the shared hardware encoder.
 fn patch_wide_conditional_branch(
   buffer : CodeBuffer,
   offset : Int32,
   target : Int32,
+  base? : UInt32,
 ) -> Unit raise AArch64EmitError {
-  if branch_reaches(offset, target, 19) {
-    patch_relative_branch(buffer, offset, target, 19)
-    buffer.patch_word(offset + 4, AARCH64_NOP)
-    return
+  let original = base.unwrap_or_else(() => buffer.read_word(offset))
+  let (first, second) = @hw.encode_wide_conditional_branch_words(
+    original, offset, target,
+  ) catch {
+    BranchOutOfRange(offset~, bits~) => raise BranchOutOfRange(offset~, bits~)
+    BranchSpanNotFixed(offset~) => raise BranchSpanNotFixed(offset~)
+    BranchLabelUnbound(label~) => raise BranchLabelUnbound(label~)
   }
-  let original = buffer.read_word(offset)
-  guard invert_conditional_branch(original) is Some(inverted) else {
-    // Reserved by `emit_branch` for imm19, which only `b.cond` and `cbz`/
-    // `cbnz` use; anything else means the two stayed out of step.
-    raise BranchOutOfRange(offset=target - offset, bits=19)
-  }
-  buffer.patch_word(offset, inverted)
-  patch_relative_branch(buffer, offset, offset + 8, 19)
-  buffer.patch_word(offset + 4, AARCH64_BRANCH)
-  patch_relative_branch(buffer, offset + 4, target, 26)
+  buffer.patch_word(offset, first)
+  buffer.patch_word(offset + 4, second)
 }
 
 ///|
@@ -3800,29 +3794,20 @@ fn patch_fixed_span_branch(
 }
 
 ///|
-fn branch_reaches(offset : Int32, target : Int32, bits : Int32) -> Bool {
-  @hw.branch_reaches(offset, target, bits)
-}
-
-///|
 fn patch_relative_branch(
   buffer : CodeBuffer,
   offset : Int32,
   target : Int32,
   bits : Int32,
+  base? : UInt32,
 ) -> Unit raise AArch64EmitError {
-  if !branch_reaches(offset, target, bits) {
-    raise BranchOutOfRange(offset=target - offset, bits~)
+  let original = base.unwrap_or_else(() => buffer.read_word(offset))
+  let patched = @hw.encode_relative_branch_word(original, offset, target, bits) catch {
+    BranchOutOfRange(offset~, bits~) => raise BranchOutOfRange(offset~, bits~)
+    BranchSpanNotFixed(offset~) => raise BranchSpanNotFixed(offset~)
+    BranchLabelUnbound(label~) => raise BranchLabelUnbound(label~)
   }
-  let words = (target - offset) / 4
-  let mask = if bits == 26 { 0x03FFFFFFU } else { 0x7FFFFU }
-  let shift = if bits == 19 { 5 } else { 0 }
-  let original = buffer.read_word(offset)
-  let base = original & (mask << shift).lnot()
-  buffer.patch_word(
-    offset,
-    base | ((words.reinterpret_as_uint() & mask) << shift),
-  )
+  buffer.patch_word(offset, patched)
 }
 
 ///|

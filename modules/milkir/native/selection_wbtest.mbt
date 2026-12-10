@@ -1017,3 +1017,35 @@ test "signed and wide immediates survive native memory selection" {
   )
   assert_true(trace.operations.any(op => op is PointerOffset))
 }
+
+///|
+test "power-of-two unsigned remainder honors sink immediate capability" {
+  let make_rem8 = fn() raise {
+    let b = @milkir.FunctionBuilder("urem8")
+    let x = b.add_param(I32)
+    b.add_result(I32)
+    let eight = b.iconst_i32(8)
+    b.return_([b.urem(x, eight)])
+    b.finalize()
+  }
+  let with_imm = trace_lowering(make_rem8(), binary_immediates=true)
+  debug_inspect(with_imm.operations, content="[IntBinaryImmediate(And, 7)]")
+  let without_imm = trace_lowering(make_rem8(), binary_immediates=false)
+  debug_inspect(without_imm.operations, content="[I32Const(7), IntBinary(And)]")
+  let make_rem_2pow32 = fn() raise {
+    let b = @milkir.FunctionBuilder("urem_2pow32")
+    let x = b.add_param(I64)
+    b.add_result(I64)
+    let divisor = b.iconst_i64(1L << 32)
+    b.return_([b.urem(x, divisor)])
+    b.finalize()
+  }
+  let without_i64_imm = trace_lowering(
+    make_rem_2pow32(),
+    binary_immediates=false,
+  )
+  debug_inspect(
+    without_i64_imm.operations,
+    content="[I64Const(4294967295), IntBinary(And)]",
+  )
+}

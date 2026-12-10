@@ -1372,3 +1372,45 @@ test "vector accesses encode byte and 16-byte unsigned index scales" {
     0x3CA45862U,
   )
 }
+
+///|
+test "production AArch64 emitter relaxes out-of-range conditional branches" {
+  let builder : @vcode.Builder[AArch64Inst] = @vcode.Builder::new_with_protocol(
+    "empty_for_fixups",
+    Internal,
+    [],
+    [],
+  )
+  builder.set_terminator(
+    builder.entry_block(),
+    Return,
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore
+  let dummy = builder.finish()
+  let buffer = CodeBuffer(long_branches=true)
+  let short_label = buffer.new_label()
+  let far_label = buffer.new_label()
+  buffer.emit_label_branch(short_label, 19, 0x54000000U)
+  buffer.emit_label_branch(far_label, 19, 0x34000000U)
+  while buffer.position() < 64 {
+    buffer.emit_word(AARCH64_NOP)
+  }
+  buffer.bind_label(short_label)
+  let far_target = 1 << 21
+  while buffer.position() < far_target {
+    buffer.emit_word(AARCH64_NOP)
+  }
+  buffer.bind_label(far_label)
+  patch_branches(buffer, dummy, [0])
+  assert_eq(buffer.read_word(0), 0x54000000U | (16U << 5))
+  assert_eq(buffer.read_word(4), AARCH64_NOP)
+  assert_eq(buffer.read_word(8), (0x34000000U ^ 0x01000000U) | (2U << 5))
+  assert_eq(
+    buffer.read_word(12),
+    AARCH64_BRANCH | ((far_target - 12) / 4).reinterpret_as_uint(),
+  )
+}

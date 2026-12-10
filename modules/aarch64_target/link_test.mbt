@@ -156,3 +156,44 @@ test "AArch64 hardware immediate encoders match logical and add-sub rules" {
   )
   inspect(@aarch64_target.valid_imm_binary(W64, And, 0UL), content="false")
 }
+
+///|
+test "AArch64 linker validates branch relocation opcodes and wrapping offsets" {
+  let b_only : Array[Byte] = [b'\x00', b'\x00', b'\x00', b'\x14']
+  let bl_only : Array[Byte] = [b'\x00', b'\x00', b'\x00', b'\x94']
+  let call_on_b = try {
+    let _ = @aarch64_target.prepare_aarch64_link(b_only, [
+      AArch64Reloc(0, Call26, "callee"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  let jump_on_bl = try {
+    let _ = @aarch64_target.prepare_aarch64_link(bl_only, [
+      AArch64Reloc(0, Jump26, "callee"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  let wrapping_offset = try {
+    let _ = @aarch64_target.prepare_aarch64_link(bl_only, [
+      AArch64Reloc(0x7FFFFFFC, Call26, "callee"),
+    ])
+    false
+  } catch {
+    InvalidCodeObject(_) => true
+    _ => false
+  }
+  debug_inspect(
+    (call_on_b, jump_on_bl, wrapping_offset),
+    content="(true, true, true)",
+  )
+  debug_inspect(
+    @aarch64_target.aapcs64_int_result_regs,
+    content="<ReadOnlyArray: [0, 1]>",
+  )
+}

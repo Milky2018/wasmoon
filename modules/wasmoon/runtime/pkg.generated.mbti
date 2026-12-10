@@ -4,6 +4,7 @@ package "Milky2018/wasmoon/runtime"
 import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
+  "Milky2018/wasmoon/runtime/extern_val",
   "Milky2018/wasmoon_jit/native",
   "Milky2018/wasmoon_jit/native/bridge",
   "Milky2018/wasmoon_jit/native/callable",
@@ -192,19 +193,6 @@ pub struct ExnInstance {
 }
 pub fn ExnInstance::to_repr(Self) -> @debug.Repr
 
-pub enum ExternVal {
-  Func(Int32)
-  Table(Int32)
-  Memory(Int32)
-  Global(Int32)
-  Tag(Int32)
-}
-pub fn ExternVal::func(Int32) -> Self
-pub fn ExternVal::global(Int32) -> Self
-pub fn ExternVal::memory(Int32) -> Self
-pub fn ExternVal::table(Int32) -> Self
-pub fn ExternVal::tag(Int32) -> Self
-
 #derive(@debug.Debug)
 type Frame
 pub fn Frame::Frame(Int32, Array[@types.Value], Int32) -> Self
@@ -325,7 +313,7 @@ pub fn Imports::add_memory(Self, String, String, Int32) -> Unit
 pub fn Imports::add_table(Self, String, String, Int32) -> Unit
 pub fn Imports::add_tag(Self, String, String, Int32) -> Unit
 pub fn Imports::check_store(Self, Store) -> Unit raise RuntimeError
-pub fn Imports::resolve(Self, String, String) -> ExternVal?
+pub fn Imports::resolve(Self, String, String) -> @extern_val.ExternVal?
 
 type InstanceAdmission
 pub fn InstanceAdmission::cancel(Self) -> Unit
@@ -721,7 +709,7 @@ pub fn Store::guest_exception(Self, Int32, ArrayView[RootedValue]) -> GuestExcep
 pub fn Store::has_c_heap(Self) -> Bool
 pub fn Store::has_guest_continuation(Self, Int64) -> Bool
 pub fn Store::host_call_instance(Self, Int32, types? : ReadOnlyArray[@types.SubType], type_rec_groups? : ReadOnlyArray[Int32], type_idx? : Int32) -> ModuleInstance raise RuntimeError
-pub fn Store::host_exports(Self, ArrayView[(String, ExternVal)]) -> ModuleInstance raise RuntimeError
+pub fn Store::host_exports(Self, ArrayView[(String, @extern_val.ExternVal)]) -> ModuleInstance raise RuntimeError
 pub fn Store::identity(Self) -> StoreIdentity
 pub fn[T, E : Error] Store::in_execution_scope(Self, ExecutionScope?, () -> T raise E) -> T raise E
 pub fn Store::instance_count(Self) -> Int32
@@ -749,7 +737,7 @@ pub fn Store::release_suspended_execution(Self, Int64) -> Unit
 pub fn Store::reserve_gc_array_work(Self, Int32) -> (ResourceLease, ResourceLease)? raise RuntimeError
 pub fn Store::reserve_instance(Self, module_? : @types.Module) -> InstanceAdmission raise RuntimeError
 pub fn Store::reserve_retained_resource(Self, ResourceKind, Int64) -> Unit raise RuntimeError
-pub fn Store::resource_value_type_matches(Self, ExternVal, @types.Module, @types.ValueType, @types.ValueType, invariant~ : Bool) -> Bool
+pub fn Store::resource_value_type_matches(Self, @extern_val.ExternVal, @types.Module, @types.ValueType, @types.ValueType, invariant~ : Bool) -> Bool
 pub fn Store::root_raw_value(Self, @types.Value) -> RootedValue raise RuntimeError
 pub fn Store::root_result_value(Self, ModuleInstance, @types.Value, @types.ValueType) -> RootedValue raise RuntimeError
 pub fn Store::set_module_types(Self, Array[@types.SubType], rec_groups? : Array[Int32]) -> Unit raise RuntimeError
@@ -846,6 +834,8 @@ pub type AsyncHostFunction = async (Caller, Array[@types.Value]) -> Result[Array
 pub using @types {type AtomicRmwOp}
 
 pub using @native {type CleanupOwner}
+
+pub using @extern_val {type ExternVal}
 
 pub using @native {type Quota}
 

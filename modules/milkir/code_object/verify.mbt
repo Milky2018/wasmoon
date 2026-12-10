@@ -187,7 +187,7 @@ pub fn UnlinkedCodeObject::verify(
     let width = relocation_width(relocation.kind)
     if !relocation_matches_architecture(self.architecture, relocation.kind) ||
       relocation.offset < 0 ||
-      relocation.offset + width > code_size ||
+      relocation.offset > code_size - width ||
       (self.architecture == AArch64 && relocation.offset % 4 != 0) ||
       !relocation_matches_encoding(self.code, relocation) {
       raise InvalidRelocation(

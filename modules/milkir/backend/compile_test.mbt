@@ -36,3 +36,45 @@ test "compile_core_function emits verified code objects for both x64 and AArch64
   inspect(arm_obj.architecture() == AArch64, content="true")
   inspect(arm_obj.code().length() > 0, content="true")
 }
+
+///|
+test "compile_core_function rejects malformed dead IR before optimization" {
+  let make_invalid = fn() {
+    let function = @milkir.Function::with_signature(
+      "bad_dead_fadd",
+      Signature([I32, I32], [I32]),
+    )
+    let lhs = function.param(0).unwrap()
+    let rhs = function.param(1).unwrap()
+    let bad = function.new_value(F32)
+    let entry = function.new_block([])
+    entry.append_inst(
+      function.new_inst(Scalar(FloatBinary(Add)), [lhs, rhs], [bad]),
+    )
+    entry.set_terminator(Return([lhs]))
+    function
+  }
+  let x64_abi = @vcode.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2],
+    [0, 1],
+  )
+  for optimize in [false, true] {
+    let rejected = try {
+      let _ = @backend.compile_core_function(
+        make_invalid(),
+        X64,
+        x64_abi,
+        optimize~,
+      )
+      false
+    } catch {
+      NativeLoweringFailed(cause=InvalidMilkIR(_)) => true
+      _ => false
+    }
+    inspect(rejected, content="true")
+  }
+}

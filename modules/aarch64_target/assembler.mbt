@@ -32,6 +32,7 @@ priv struct LabelBranchFixup {
   offset : Int32
   label : Int32
   bits : Int32
+  base : UInt32
   wide : Bool
 }
 
@@ -122,7 +123,7 @@ pub fn CodeBuffer::emit_label_branch(
   if wide {
     self.emit_word(AARCH64_NOP)
   }
-  self.fixups.push({ offset, label, bits, wide, })
+  self.fixups.push({ offset, label, bits, base, wide, })
 }
 
 ///|
@@ -148,24 +149,57 @@ pub fn branch_reaches(offset : Int32, target : Int32, bits : Int32) -> Bool {
 }
 
 ///|
-pub fn patch_relative_branch(
-  buffer : CodeBuffer,
+pub fn encode_relative_branch_word(
+  original : UInt32,
   offset : Int32,
   target : Int32,
   bits : Int32,
-) -> Unit raise AArch64BranchError {
+) -> UInt32 raise AArch64BranchError {
   if !branch_reaches(offset, target, bits) {
     raise BranchOutOfRange(offset=target - offset, bits~)
   }
   let words = (target - offset) / 4
   let mask = if bits == 26 { 0x03FFFFFFU } else { 0x7FFFFU }
   let shift = if bits == 19 { 5 } else { 0 }
-  let original = buffer.read_word(offset)
   let base = original & (mask << shift).lnot()
-  buffer.patch_word(
-    offset,
-    base | ((words.reinterpret_as_uint() & mask) << shift),
+  base | ((words.reinterpret_as_uint() & mask) << shift)
+}
+
+///|
+pub fn encode_wide_conditional_branch_words(
+  original : UInt32,
+  offset : Int32,
+  target : Int32,
+) -> (UInt32, UInt32) raise AArch64BranchError {
+  if branch_reaches(offset, target, 19) {
+    return (
+      encode_relative_branch_word(original, offset, target, 19),
+      AARCH64_NOP,
+    )
+  }
+  guard invert_conditional_branch(original) is Some(inverted) else {
+    raise BranchOutOfRange(offset=target - offset, bits=19)
+  }
+  (
+    encode_relative_branch_word(inverted, offset, offset + 8, 19),
+    encode_relative_branch_word(AARCH64_BRANCH, offset + 4, target, 26),
   )
+}
+
+///|
+pub fn patch_relative_branch(
+  buffer : CodeBuffer,
+  offset : Int32,
+  target : Int32,
+  bits : Int32,
+) -> Unit raise AArch64BranchError {
+  let patched = encode_relative_branch_word(
+    buffer.read_word(offset),
+    offset,
+    target,
+    bits,
+  )
+  buffer.patch_word(offset, patched)
 }
 
 ///|
@@ -188,19 +222,13 @@ pub fn patch_wide_conditional_branch(
   offset : Int32,
   target : Int32,
 ) -> Unit raise AArch64BranchError {
-  if branch_reaches(offset, target, 19) {
-    patch_relative_branch(buffer, offset, target, 19)
-    buffer.patch_word(offset + 4, AARCH64_NOP)
-    return
-  }
-  let original = buffer.read_word(offset)
-  guard invert_conditional_branch(original) is Some(inverted) else {
-    raise BranchOutOfRange(offset=target - offset, bits=19)
-  }
-  buffer.patch_word(offset, inverted)
-  patch_relative_branch(buffer, offset, offset + 8, 19)
-  buffer.patch_word(offset + 4, AARCH64_BRANCH)
-  patch_relative_branch(buffer, offset + 4, target, 26)
+  let (first, second) = encode_wide_conditional_branch_words(
+    buffer.read_word(offset),
+    offset,
+    target,
+  )
+  buffer.patch_word(offset, first)
+  buffer.patch_word(offset + 4, second)
 }
 
 ///|
@@ -208,14 +236,28 @@ pub fn CodeBuffer::resolve_labels(
   self : CodeBuffer,
 ) -> Unit raise AArch64BranchError {
   for fixup in self.fixups {
-    let target = self.labels[fixup.label]
-    if target < 0 {
+    if self.labels[fixup.label] < 0 {
       raise BranchLabelUnbound(label=fixup.label)
     }
+  }
+  for fixup in self.fixups {
+    let target = self.labels[fixup.label]
     if fixup.wide {
-      patch_wide_conditional_branch(self, fixup.offset, target)
+      let (first, second) = encode_wide_conditional_branch_words(
+        fixup.base,
+        fixup.offset,
+        target,
+      )
+      self.patch_word(fixup.offset, first)
+      self.patch_word(fixup.offset + 4, second)
     } else {
-      patch_relative_branch(self, fixup.offset, target, fixup.bits)
+      let patched = encode_relative_branch_word(
+        fixup.base,
+        fixup.offset,
+        target,
+        fixup.bits,
+      )
+      self.patch_word(fixup.offset, patched)
     }
   }
 }

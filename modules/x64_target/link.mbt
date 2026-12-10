@@ -98,7 +98,7 @@ pub fn[Target : Eq] prepare_x64_link(
       Absolute64 => 8
       PcRelative32 => 4
     }
-    if relocation.offset < 0 || relocation.offset + width > code.length() {
+    if relocation.offset < 0 || relocation.offset > code.length() - width {
       raise InvalidCodeObject(
         message="relocation at \{relocation.offset} exceeds code size \{code.length()}",
       )

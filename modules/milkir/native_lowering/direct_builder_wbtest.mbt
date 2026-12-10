@@ -19,6 +19,13 @@ priv struct SinkTrace {
 fn traced_sink(
   parameters : Array[Int32],
   entry_block : Int32,
+  supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
+    _,
+    _,
+    _,
+  ) {
+    true
+  },
 ) -> (TargetSink, SinkTrace) {
   let trace : SinkTrace = {
     operations: [],
@@ -73,6 +80,7 @@ fn traced_sink(
       trace.terminators.push(terminator)
     },
     fn() { trace.finished = true },
+    supports_int_binary_immediate~,
   )
   (sink, trace)
 }
@@ -979,5 +987,46 @@ test "call frames reuse bounded storage while shrinking the precise live prefix"
     .filter(op => op is Store(spec) && spec.value_type == GcRef64)
     .length(),
     66,
+  )
+}
+
+///|
+test "direct builder power-of-two unsigned remainder honors sink immediate capability" {
+  let (sink_imm, trace_imm) = traced_sink([11], 0)
+  let builder_imm = DirectBuilder::new([I64], sink_imm)
+  let x_imm = builder_imm.parameters()[0]
+  let rem_imm = builder_imm.emit_value(
+    IntBinaryImmediate(UnsignedRem, 1UL << 32),
+    [x_imm],
+    I64,
+    None,
+  )
+  builder_imm.return_([rem_imm])
+  builder_imm.finish()
+  debug_inspect(
+    trace_imm.operations,
+    content="[IntBinaryImmediate(And, 4294967295)]",
+  )
+
+  let (sink_reg, trace_reg) = traced_sink([11], 0, supports_int_binary_immediate=fn(
+    _,
+    _,
+    _,
+  ) {
+    false
+  })
+  let builder_reg = DirectBuilder::new([I64], sink_reg)
+  let x_reg = builder_reg.parameters()[0]
+  let rem_reg = builder_reg.emit_value(
+    IntBinaryImmediate(UnsignedRem, 1UL << 32),
+    [x_reg],
+    I64,
+    None,
+  )
+  builder_reg.return_([rem_reg])
+  builder_reg.finish()
+  debug_inspect(
+    trace_reg.operations,
+    content="[I64Const(4294967295), IntBinary(And)]",
   )
 }

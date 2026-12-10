@@ -1239,9 +1239,29 @@ pub fn DirectBuilder::emit_with_metadata(
     if binary is UnsignedRem &&
       wrapped > 1UL &&
       (wrapped & (wrapped - 1UL)) == 0UL {
+      let mask = wrapped - 1UL
+      if (self.sink.supports_int_binary_immediate)(And, ty, mask) {
+        return self.emit_raw(
+          IntBinaryImmediate(And, mask),
+          operands,
+          result_types,
+          metadata,
+        )
+      }
+      let mask_op : Operation = if ty is I32 {
+        I32Const(mask.to_uint())
+      } else {
+        I64Const(mask)
+      }
+      let mask_val = self.emit_raw(
+          mask_op,
+          [],
+          [ty],
+          InstructionMetadata(metadata.source, []),
+        )[0]
       return self.emit_raw(
-        IntBinaryImmediate(And, wrapped - 1UL),
-        operands,
+        IntBinary(And),
+        [operands[0], mask_val],
         result_types,
         metadata,
       )
