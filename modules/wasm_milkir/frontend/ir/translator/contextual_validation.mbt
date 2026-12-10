@@ -128,6 +128,7 @@ pub fn TranslationContext::wasm_validation_context(
       element_segment_type: fn(index) { element_types.get(index) },
     },
     final_types~,
+    single_unshared_memory=self.memory_is_shared is [false],
     function_types~,
     function_effects=self.function_effects,
   )

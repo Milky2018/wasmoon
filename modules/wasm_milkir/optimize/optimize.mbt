@@ -4,12 +4,14 @@ const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
 ///|
 /// Verify semantic Wasm before inlining and private-field promotion. Native
 /// checked memory lowering and its general GVN/LICM run at the native seam;
-/// there are no independent GC read/loop caches here.
+/// there are no independent GC read/loop caches here. Immutable table targets
+/// must be proven for the lifetime of every instance using the resulting code.
 pub fn optimize_with_level(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   level : @generic.OptLevel,
   expand_checked_leaves~ : Bool = false,
+  immutable_table_zero_targets~ : Map[Int32, Int32] = Map([]),
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
 ) -> Bool raise @milkir.VerifyError {
   @wasm_milkir.verify_function_with_context(function, context)
@@ -20,6 +22,23 @@ pub fn optimize_with_level(
       function, scalar_callees, context, optimize_calls, expand_checked_leaves,
     )
   let generic_result = @generic.optimize_with_level(function, level)
+  let direct = expand_checked_leaves &&
+    optimize_calls &&
+    !immutable_table_zero_targets.is_empty() &&
+    specialize_constant_table_calls(
+      function, context, immutable_table_zero_targets,
+    )
+  let bounds_changed = expand_checked_leaves &&
+    optimize_calls &&
+    context.has_single_unshared_memory() &&
+    simplify_counted_bounds(function)
+  if bounds_changed {
+    @generic.simplify_cfg(function) |> ignore
+  }
+  if direct || bounds_changed {
+    @wasm_milkir.verify_function_with_context(function, context)
+    @generic.optimize_with_level(function, O1) |> ignore
+  }
   // These passes need a struct allocation, a field read, or a guarded
   // reference call. Scalar functions need none of their loop analyses.
   if !optimize_calls ||
@@ -33,7 +52,7 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return calls_changed || generic_result.changed
+    return direct || calls_changed || bounds_changed || generic_result.changed
   }
   let local_changed = promote_local_structs(function)
   if local_changed {
@@ -57,7 +76,9 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
     @generic.optimize_with_level(function, level) |> ignore
   }
+  direct ||
   calls_changed ||
+  bounds_changed ||
   generic_result.changed ||
   reference_changed ||
   constructor_changed ||
@@ -96,7 +117,10 @@ fn inline_calls(
       }
       seen.insert(index)
       let checked_candidate = has_environment &&
-        inst.args.length() == 3 &&
+        (
+          inst.args.length() == 3 ||
+          (expand_checked_leaves && optimize_calls && inst.args.length() == 1)
+        ) &&
         callee.results.is_empty() &&
         context.admits_function_body(index, callee)
       if !optimize_calls && !checked_candidate {
@@ -112,7 +136,10 @@ fn inline_calls(
         @wasm_milkir.verify_function_with_context(callee, context)
         scalar_templates[index] = { body: callee, cost, kind, }
       } else if checked_candidate {
-        let cost = checked_leaf_cost(callee)
+        let cost = checked_leaf_cost(
+          callee,
+          conditional_store=inst.args.length() == 1,
+        )
         if cost >= 0 {
           @wasm_milkir.verify_function_with_context(callee, context)
           checked_templates[index] = (callee, cost)

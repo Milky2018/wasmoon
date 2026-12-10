@@ -171,3 +171,40 @@ fn inline_guarded_reference_calls(
   }
   expanded > 0
 }
+
+///|
+/// The embedding owns the slot proof. Exact type identity is sufficient;
+/// unknown slots and calls requiring a subtype check keep their original traps.
+fn specialize_constant_table_calls(
+  function : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  targets : Map[Int32, Int32],
+) -> Bool {
+  let mut changed = false
+  for block in function.blocks {
+    for id in block.instruction_ids() {
+      let call = function.instruction_by_id(id).unwrap()
+      guard @wasm_milkir.decode_opcode(call.opcode)
+        is Some(WasmCallIndirect(ty, 0)) &&
+        call.args is [slot, .. args] &&
+        slot.ty == I32 &&
+        function.defining_inst(slot)
+        is Some({ opcode: Scalar(IntConst(k)), .. }) &&
+        targets.get(k.to_int()) is Some(index) &&
+        context.function_has_type_index(index, ty) else {
+        continue
+      }
+      let params = args.to_owned()
+      call.set_opcode(
+        Ext(
+          @wasm_milkir.encode(WasmCall(index)),
+          Signature(params.map(v => v.ty), call.results.map(v => v.ty)),
+        ),
+      )
+      call.args.clear()
+      call.args.append(params)
+      changed = true
+    }
+  }
+  changed
+}

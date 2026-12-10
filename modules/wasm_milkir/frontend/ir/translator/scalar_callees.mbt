@@ -62,7 +62,12 @@ pub fn TranslationContext::scalar_callees(
       ty.params is [I32, I32, I32] &&
       code.body.any(instruction => instruction is If(_, _, _)) &&
       count_leaf_body(code.body, 16) >= 0
-    if !straight_line && !guards_only {
+    let conditional_store = include_void_leaves &&
+      ty.params is [I32] &&
+      ty.results.is_empty() &&
+      code.body is [.., If(_, _, [])] &&
+      count_leaf_body(code.body, 24) >= 0
+    if !straight_line && !guards_only && !conditional_store {
       continue
     }
     let linked_index = self.func_base + self.num_imports + index

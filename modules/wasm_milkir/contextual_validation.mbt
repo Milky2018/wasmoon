@@ -63,6 +63,7 @@ pub(all) struct WasmTableContract {
 /// stored in MilkIR. Linked direct functions use their remapped global index;
 /// indexed types, tables, tags, and segments use module-local indices.
 struct WasmValidationContext {
+  single_unshared_memory : Bool
   function_contract : (Int32) -> WasmFunctionContract?
   final_types : Map[Int32, Bool]
   function_types : Map[Int32, Int32]
@@ -92,6 +93,7 @@ pub(all) struct WasmValidationResolvers {
 pub fn WasmValidationContext::new(
   resolvers : WasmValidationResolvers,
   final_types~ : Array[Int32] = [],
+  single_unshared_memory~ : Bool = false,
   function_types~ : Map[Int32, Int32] = Map([]),
   function_effects~ : Map[Int32, WasmFunctionEffects] = Map([]),
 ) -> WasmValidationContext {
@@ -106,6 +108,7 @@ pub fn WasmValidationContext::new(
     }
   }
   {
+    single_unshared_memory,
     function_effects: known_effects,
     function_contract: resolvers.function_contract,
     final_types: finality,
@@ -117,6 +120,14 @@ pub fn WasmValidationContext::new(
     data_segment_exists: resolvers.data_segment_exists,
     element_segment_type: resolvers.element_segment_type,
   }
+}
+
+///|
+/// The module has exactly one unshared linear memory.
+pub fn WasmValidationContext::has_single_unshared_memory(
+  self : WasmValidationContext,
+) -> Bool {
+  self.single_unshared_memory
 }
 
 ///|

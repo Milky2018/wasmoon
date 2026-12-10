@@ -469,6 +469,7 @@ pub async fn run_wasm(
         run_metrics,
         instruction_sources,
         formbt~,
+        closed_store=preloads.is_empty(),
       ) catch {
         CommandFailure(status) => return status
       }
@@ -624,6 +625,7 @@ fn jit_semantic_feature_bytes(
   use_subtype_indirect_check : Bool,
   local_compile_mask : Array[Bool]?,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> Bytes {
   let bytes : Array[Byte] = [1]
   match actual_memory_max {
@@ -646,7 +648,7 @@ fn jit_semantic_feature_bytes(
   }
   // Keep the default cache identity byte-for-byte compatible.
   if formbt {
-    bytes.push(2) // Two-stage loop inlining profile.
+    bytes.push(if closed_table { 4 } else { 3 }) // Standalone table proofs require a distinct artifact.
   }
   Bytes::from_array(bytes)
 }
@@ -663,6 +665,7 @@ fn build_jit_artifact_manifest(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> @artifact.CompatibilityManifest raise @wasmoon_jit.JitPipelineError {
   let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or(
     module_indirect_subtype_check_reason(mod_) is Some(_),
@@ -673,6 +676,7 @@ fn build_jit_artifact_manifest(
     use_subtype_indirect_check,
     local_compile_mask,
     formbt~,
+    closed_table~,
   )
   let identity = @wasmoon_jit.artifact_module_identity(
     "wasm-module",
@@ -924,6 +928,7 @@ async fn run_with_jit(
   run_metrics : RunMetrics?,
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
+  closed_store~ : Bool = false,
 ) -> Array[@types.Value] raise CommandFailure {
   @logger.debug("JIT: Compiling module...")
   // Get actual memory max from the store (for imported memories)
@@ -941,10 +946,16 @@ async fn run_with_jit(
     None
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
+  let closed_table = closed_store &&
+    formbt &&
+    normalize_opt_level(opt_level) >= 2 &&
+    mod_.imports.is_empty() &&
+    !mod_.tables.is_empty()
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
     formbt~,
+    closed_table~,
     actual_memory_max~,
     opt_level,
     local_compile_mask~,
@@ -991,6 +1002,7 @@ async fn run_with_jit(
         local_compile_mask~,
         source_module=wasm_binary,
         formbt~,
+        closed_table~,
         instruction_sources~,
       ) catch {
         err => {
@@ -1518,6 +1530,7 @@ fn compile_validated_module_to_jit(
   instance_rewritten~ : Bool = false,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
   // Progress callbacks may mutate caller-owned section arrays. Effect proofs,
   // source templates and every compiled body must describe one owned module.
@@ -1591,6 +1604,11 @@ fn compile_validated_module_to_jit(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_ctx,
   )
+  let immutable_table_zero_targets = if closed_table {
+    private_table_targets(mod_)
+  } else {
+    Map([])
+  }
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(
       translation_ctx,
@@ -1616,6 +1634,7 @@ fn compile_validated_module_to_jit(
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
+    closed_table~,
   ) catch {
     err => {
       let message = err.to_string()
@@ -1748,6 +1767,7 @@ fn compile_validated_module_to_jit(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalized_opt_level),
       scalar_callees~,
+      immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
     ) catch {
       err => {

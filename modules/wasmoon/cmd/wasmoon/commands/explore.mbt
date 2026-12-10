@@ -130,6 +130,12 @@ async fn run_explore_with_compiler(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_context,
   )
+  let immutable_table_zero_targets = if formbt &&
+    normalize_opt_level(opt_level) >= 2 {
+    private_table_targets(mod_)
+  } else {
+    Map([])
+  }
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
     @wasm_frontend.scalar_callees(
       translation_context,
@@ -206,6 +212,7 @@ async fn run_explore_with_compiler(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalize_opt_level(opt_level)),
       scalar_callees~,
+      immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
     ) catch {
       error => {
