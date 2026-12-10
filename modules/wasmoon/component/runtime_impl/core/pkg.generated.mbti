@@ -152,11 +152,13 @@ pub fn CoreContinuation::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for CoreContinuation
 
 type CoreExecutionEngine
-pub fn CoreExecutionEngine::CoreExecutionEngine((@runtime.Store, @types.Module, @runtime.ModuleInstance) -> Unit raise ComponentRuntimeError, (@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], CoreExecutionRequest) -> CoreExecutionOutcome raise ComponentRuntimeError, module_decoded? : (@runtime.Store, @types.Module, Bytes) -> Unit raise ComponentRuntimeError, prepare_store? : (@runtime.Store) -> Unit raise @runtime.RuntimeError, register_rollback? : (@runtime.RollbackRegistrar) -> Unit, close? : () -> Unit) -> Self
+pub fn CoreExecutionEngine::CoreExecutionEngine((@runtime.Store, @types.Module, @runtime.ModuleInstance) -> Unit raise ComponentRuntimeError, (@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], CoreExecutionRequest) -> CoreExecutionOutcome raise ComponentRuntimeError, prepare_store? : (@runtime.Store) -> Unit raise @runtime.RuntimeError, register_rollback? : (@runtime.RollbackRegistrar) -> Unit, close? : () -> Unit) -> Self
 pub fn CoreExecutionEngine::close(Self) -> Unit
-pub fn CoreExecutionEngine::decode_module(Self, @runtime.Store, Bytes) -> @types.Module raise ComponentRuntimeError
+pub fn CoreExecutionEngine::decode_module(Self, @runtime.Store, Bytes) -> CoreModuleDefinition raise ComponentRuntimeError
+pub fn CoreExecutionEngine::for_definitions((@runtime.Store, CoreModuleDefinition, @runtime.ModuleInstance) -> Unit raise ComponentRuntimeError, (@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], CoreExecutionRequest) -> CoreExecutionOutcome raise ComponentRuntimeError, decode? : (@runtime.Store, Bytes) -> CoreModuleDefinition raise ComponentRuntimeError, prepare_store? : (@runtime.Store) -> Unit raise @runtime.RuntimeError, register_rollback? : (@runtime.RollbackRegistrar) -> Unit, close? : () -> Unit) -> Self
 pub fn CoreExecutionEngine::invoke(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], CoreExecutionRequest) -> CoreExecutionOutcome raise ComponentRuntimeError
 pub fn CoreExecutionEngine::prepare_store(Self, @runtime.Store) -> Unit raise @runtime.RuntimeError
+pub fn CoreExecutionEngine::register_definition(Self, @runtime.Store, CoreModuleDefinition, @runtime.ModuleInstance) -> Unit raise ComponentRuntimeError
 pub fn CoreExecutionEngine::register_instance(Self, @runtime.Store, @types.Module, @runtime.ModuleInstance) -> Unit raise ComponentRuntimeError
 pub fn CoreExecutionEngine::register_rollback(Self, @runtime.RollbackRegistrar) -> Unit
 pub fn CoreExecutionEngine::to_repr(Self) -> @debug.Repr
@@ -199,6 +201,13 @@ pub(all) struct CoreFuncRef {
 }
 pub fn CoreFuncRef::to_repr(Self) -> @debug.Repr
 
+pub(all) enum CoreModuleDefinition {
+  HostModule(@types.Module)
+  BinaryModule(DecodedCoreModule)
+}
+pub fn CoreModuleDefinition::decode(@runtime.Store, Bytes) -> Self raise ComponentRuntimeError
+pub fn CoreModuleDefinition::syntax(Self) -> @types.Module
+
 #derive(Eq, @debug.Debug)
 pub(all) enum CoreSuspension {
   CooperativeYield
@@ -217,6 +226,10 @@ pub(all) enum CoreSuspensionPolicy {
 pub fn CoreSuspensionPolicy::equal(Self, Self) -> Bool
 pub fn CoreSuspensionPolicy::not_equal(Self, Self) -> Bool
 pub fn CoreSuspensionPolicy::to_repr(Self) -> @debug.Repr
+
+type DecodedCoreModule
+pub fn DecodedCoreModule::bytes(Self) -> Bytes
+pub fn DecodedCoreModule::instruction_sources(Self) -> Array[Array[@types.InstructionSource]]
 
 // Type aliases
 

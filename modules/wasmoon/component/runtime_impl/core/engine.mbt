@@ -128,13 +128,14 @@ pub(all) enum CoreExecutionOutcome {
 /// or JIT adapter according to the typed execution request. Implementations
 /// are thread-confined to the Store supplied by the component linker.
 struct CoreExecutionEngine {
-  module_decoded_fn : (@runtime.Store, @types.Module, Bytes) -> Unit raise ComponentRuntimeError
+  mut closed : Bool
+  decode_fn : (@runtime.Store, Bytes) -> CoreModuleDefinition raise ComponentRuntimeError
   prepare_store_fn : (@runtime.Store) -> Unit raise @runtime.RuntimeError
   close_fn : () -> Unit
   register_rollback_fn : (@runtime.RollbackRegistrar) -> Unit
-  register_instance_fn : (
+  register_definition_fn : (
     @runtime.Store,
-    @types.Module,
+    CoreModuleDefinition,
     @runtime.ModuleInstance,
   ) -> Unit raise ComponentRuntimeError
   invoke_fn : (
@@ -153,7 +154,7 @@ struct CoreExecutionEngine {
 /// close, so a late caller gets the same structured `Cancelled` it would get
 /// from a closing lifecycle rather than reaching a closed engine.
 pub fn closed_core_execution_engine() -> CoreExecutionEngine {
-  CoreExecutionEngine(
+  CoreExecutionEngine::for_definitions(
     fn(_store, _module, _instance) raise ComponentRuntimeError {
       raise Cancelled
     },
@@ -166,7 +167,7 @@ pub fn closed_core_execution_engine() -> CoreExecutionEngine {
     ) raise ComponentRuntimeError {
       raise Cancelled
     },
-    module_decoded=(_, _, _) => raise Cancelled,
+    decode=(_, _) => raise Cancelled,
     prepare_store=fn(_store) { () },
     close=fn() { () },
   )
@@ -182,13 +183,42 @@ pub fn CoreExecutionEngine::CoreExecutionEngine(
     Array[@types.Value],
     CoreExecutionRequest,
   ) -> CoreExecutionOutcome raise ComponentRuntimeError,
-  module_decoded~ : (@runtime.Store, @types.Module, Bytes) -> Unit raise ComponentRuntimeError = fn(
-    _,
-    _,
-    _,
+  prepare_store~ : (@runtime.Store) -> Unit raise @runtime.RuntimeError = fn(
+    _store,
   ) {
     ()
   },
+  register_rollback~ : (@runtime.RollbackRegistrar) -> Unit = fn(_registrar) {
+    ()
+  },
+  close~ : () -> Unit = fn() { () },
+) -> CoreExecutionEngine {
+  CoreExecutionEngine::for_definitions(
+    (store, definition, instance) => {
+      register_instance(store, definition.syntax(), instance)
+    },
+    invoke,
+    prepare_store~,
+    register_rollback~,
+    close~,
+  )
+}
+
+///|
+pub fn CoreExecutionEngine::for_definitions(
+  register_definition : (
+    @runtime.Store,
+    CoreModuleDefinition,
+    @runtime.ModuleInstance,
+  ) -> Unit raise ComponentRuntimeError,
+  invoke : (
+    @runtime.Store,
+    @runtime.ModuleInstance,
+    Int32,
+    Array[@types.Value],
+    CoreExecutionRequest,
+  ) -> CoreExecutionOutcome raise ComponentRuntimeError,
+  decode~ : (@runtime.Store, Bytes) -> CoreModuleDefinition raise ComponentRuntimeError = CoreModuleDefinition::decode,
   prepare_store~ : (@runtime.Store) -> Unit raise @runtime.RuntimeError = fn(
     _store,
   ) {
@@ -200,11 +230,12 @@ pub fn CoreExecutionEngine::CoreExecutionEngine(
   close~ : () -> Unit = fn() { () },
 ) -> CoreExecutionEngine {
   {
-    module_decoded_fn: module_decoded,
+    closed: false,
+    decode_fn: decode,
     prepare_store_fn: prepare_store,
     close_fn: close,
     register_rollback_fn: register_rollback,
-    register_instance_fn: register_instance,
+    register_definition_fn: register_definition,
     invoke_fn: invoke,
   }
 }
@@ -212,9 +243,12 @@ pub fn CoreExecutionEngine::CoreExecutionEngine(
 ///|
 /// Release execution-engine resources after all calls and continuations end.
 ///
-/// This operation is terminal. The owning linker makes repeated close calls
-/// idempotent.
+/// This operation is terminal and idempotent.
 pub fn CoreExecutionEngine::close(self : CoreExecutionEngine) -> Unit {
+  if self.closed {
+    return
+  }
+  self.closed = true
   (self.close_fn)()
 }
 
@@ -241,16 +275,11 @@ pub fn CoreExecutionEngine::decode_module(
   self : CoreExecutionEngine,
   store : @runtime.Store,
   bytes : Bytes,
-) -> @types.Module raise ComponentRuntimeError {
-  let module_ = store.decode_module(bytes) catch {
-    error =>
-      match @runtime.RuntimeError::from_error(error) {
-        Some(cause) => raise ComponentRuntimeError::from_core(cause)
-        None => raise CoreModuleParseError(error.to_string())
-      }
+) -> CoreModuleDefinition raise ComponentRuntimeError {
+  if self.closed {
+    raise Cancelled
   }
-  (self.module_decoded_fn)(store, module_, bytes)
-  module_
+  (self.decode_fn)(store, bytes)
 }
 
 ///|
@@ -260,10 +289,20 @@ pub fn CoreExecutionEngine::register_instance(
   module_ : @types.Module,
   instance : @runtime.ModuleInstance,
 ) -> Unit raise ComponentRuntimeError {
+  self.register_definition(store, HostModule(module_), instance)
+}
+
+///|
+pub fn CoreExecutionEngine::register_definition(
+  self : CoreExecutionEngine,
+  store : @runtime.Store,
+  definition : CoreModuleDefinition,
+  instance : @runtime.ModuleInstance,
+) -> Unit raise ComponentRuntimeError {
   store.check_instance(instance) catch {
     error => raise ComponentRuntimeError::from_core(error)
   }
-  (self.register_instance_fn)(store, module_, instance)
+  (self.register_definition_fn)(store, definition, instance)
 }
 
 ///|
@@ -382,41 +421,38 @@ fn interpreter_outcome(
 ///|
 /// Default core execution adapter.
 pub fn interpreter_core_execution_engine() -> CoreExecutionEngine {
-  CoreExecutionEngine(fn(_store, _module, _instance) { () }, fn(
-    store,
-    instance,
-    func_idx,
-    args,
-    request,
-  ) raise ComponentRuntimeError {
-    match request.suspension {
-      RunToReturn => {
-        let results = @executor.call_func_by_index(
-          store, instance, func_idx, args,
-        ) catch {
-          error => raise component_core_error(error)
+  CoreExecutionEngine::for_definitions(
+    fn(_store, _definition, _instance) { () },
+    fn(store, instance, func_idx, args, request) raise ComponentRuntimeError {
+      match request.suspension {
+        RunToReturn => {
+          let results = @executor.call_func_by_index(
+            store, instance, func_idx, args,
+          ) catch {
+            error => raise component_core_error(error)
+          }
+          Returned(results)
         }
-        Returned(results)
-      }
-      Resumable => {
-        let outcome = @executor.call_func_by_index_resumable(
-          store,
-          instance,
-          func_idx,
-          args,
-          fn(_error) {
-            match canon_suspend.val {
-              Some(Yield) => Some(-1L)
-              Some(Wait(waitable_set)) => Some(waitable_set)
-              None => None
-            }
-          },
-          cooperative=true,
-        ) catch {
-          error => raise component_core_error(error)
+        Resumable => {
+          let outcome = @executor.call_func_by_index_resumable(
+            store,
+            instance,
+            func_idx,
+            args,
+            fn(_error) {
+              match canon_suspend.val {
+                Some(Yield) => Some(-1L)
+                Some(Wait(waitable_set)) => Some(waitable_set)
+                None => None
+              }
+            },
+            cooperative=true,
+          ) catch {
+            error => raise component_core_error(error)
+          }
+          interpreter_outcome(outcome)
         }
-        interpreter_outcome(outcome)
       }
-    }
-  })
+    },
+  )
 }

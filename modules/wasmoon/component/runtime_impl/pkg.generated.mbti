@@ -99,6 +99,7 @@ pub(all) enum ComponentExtern {
   Component(ComponentClosure)
   Instance(ComponentInstance)
   CoreModule(@types.Module)
+  BinaryCoreModule(@core.DecodedCoreModule)
   CoreInstance(CoreInstance)
   CoreFunc(@core.CoreFuncRef)
   CoreTable(Int32)
@@ -132,7 +133,7 @@ pub(all) struct ComponentInstance {
   resource_table : ResourceTable
   stream_table : StreamTable
   async_state : AsyncState
-  core_modules : Array[@types.Module]
+  core_modules : Array[@core.CoreModuleDefinition]
   core_instances : Array[CoreInstance]
   core_funcs : Array[@core.CoreFuncRef]
   core_types : Array[Bytes]
@@ -470,8 +471,12 @@ pub using @core {type CoreExecutionRequest}
 
 pub using @core {type CoreFuncRef}
 
+pub using @core {type CoreModuleDefinition}
+
 pub using @core {type CoreSuspension}
 
 pub using @core {type CoreSuspensionPolicy}
+
+pub using @core {type DecodedCoreModule}
 
 // Traits

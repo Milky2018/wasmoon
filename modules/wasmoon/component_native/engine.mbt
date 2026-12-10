@@ -109,9 +109,6 @@ fn native_component_session_with_contexts(
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@runtime_impl.CoreExecutionEngine, Map[Int32, ComponentJITContext]) {
   let contexts : Map[Int32, ComponentJITContext] = Map([])
-  // Distinct binaries can decode to the same AST with different instruction
-  // offsets. Match the decoded definition as well as its current contents.
-  let definitions : Map[Bytes, Array[(@types.Module, Bytes)]] = Map([])
   let rollback_registrar : Ref[@runtime.RollbackRegistrar?] = Ref(None)
   let interpreter = @runtime_impl.interpreter_core_execution_engine()
   let target = try @wasmoon_jit.host_native_target() catch {
@@ -131,8 +128,8 @@ fn native_component_session_with_contexts(
       owner.val = Some(store.identity())
     }
   }
-  let engine = @runtime_impl.CoreExecutionEngine(
-    fn(store, module_, instance) raise @runtime_impl.ComponentRuntimeError {
+  let engine = @runtime_impl.CoreExecutionEngine::for_definitions(
+    fn(store, definition, instance) raise @runtime_impl.ComponentRuntimeError {
       check_store(store) catch {
         error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
       }
@@ -149,18 +146,8 @@ fn native_component_session_with_contexts(
       }
       let pending_suspension : Ref[@runtime_impl.CoreSuspension?] = Ref(None)
       let suspension_enabled = Ref(false)
-      let mut source_bytes = None
-      if definitions.get(@encoder.encode_bytes(module_)) is Some(entries) {
-        for i = entries.length() - 1; i >= 0; i = i - 1 {
-          let (decoded, bytes) = entries[i]
-          if physical_equal(decoded, module_) {
-            source_bytes = Some(bytes)
-            break
-          }
-        }
-      }
       let (core, funcrefs) = load_component_jit_context(
-        module_,
+        definition,
         instance,
         store,
         target,
@@ -178,7 +165,6 @@ fn native_component_session_with_contexts(
           }
         },
         formbt~,
-        source_bytes~,
         prepared_code~,
         on_compile~,
       )
@@ -246,21 +232,11 @@ fn native_component_session_with_contexts(
         }
       }
     },
-    module_decoded=(store, module_, bytes) => {
+    decode=(store, bytes) => {
       check_store(store) catch {
         error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
       }
-      let key = @encoder.encode_bytes(module_)
-      let entries = definitions.get_or_init(key, fn() { [] })
-      entries.push((module_, bytes))
-      if rollback_registrar.val is Some(registrar) {
-        registrar.on_rollback(fn() {
-          entries.pop() |> ignore
-          if entries.is_empty() {
-            definitions.remove(key)
-          }
-        })
-      }
+      @runtime_impl.CoreModuleDefinition::decode(store, bytes)
     },
     prepare_store=fn(store) raise @runtime.RuntimeError {
       check_store(store)
@@ -280,7 +256,6 @@ fn native_component_session_with_contexts(
         context.close()
       }
       contexts.clear()
-      definitions.clear()
     },
   )
   (engine, contexts)

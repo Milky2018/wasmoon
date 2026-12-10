@@ -270,7 +270,7 @@ test "component compilation reentry cannot replace the owned core module" {
   defer store.close()
   let changed = Ref(false)
   let (context, registration) = load_component_jit_context(
-    module_,
+    HostModule(module_),
     instance,
     store,
     @wasmoon_jit.host_native_target(),
@@ -393,4 +393,63 @@ test "inlined component stores retain the original core instruction offsets" {
       }
     }
   }
+}
+
+///|
+test "an exported binary core module retains trap offsets across linkers" {
+  let provider = prepared_test_component(
+    (
+      #|(component (core module $m (memory 1)
+      #|   (func $set (param i32) local.get 0 i32.const 9 i32.store)
+      #|   (func (export "run") (param i32) local.get 0 call $set))
+      #| (export "m" (core module $m)))
+    ),
+  )
+  let consumer = prepared_test_component(
+    (
+      #|(component (core type $t (module))
+      #|  (import "m" (core module $m (type $t)))
+      #|  (core instance $i (instantiate $m)))
+    ),
+  )
+  let provider_linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    open_native_component_session(formbt=true),
+  )
+  defer provider_linker.close()
+  let exported = provider_linker
+    .instantiate("provider", provider)
+    .get_export("m")
+    .unwrap()
+  let (engine, contexts) = native_component_session_with_contexts(
+    2,
+    fn(_) { () },
+    formbt=true,
+  )
+  let consumer_linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine,
+  )
+  defer consumer_linker.close()
+  consumer_linker.add_import("m", exported)
+  provider_linker.close()
+  let instance = consumer_linker.instantiate("consumer", consumer)
+  let core = instance.core_instances[0].funcs["run"].instance
+  let jit = contexts[core.store_index()].core.jit_module
+  try jit.call_with_context(jit.get_func(1).unwrap(), [65536L]) catch {
+    JITTrap(MemoryOutOfBounds, _) => ()
+    err => raise err
+  } noraise {
+    _ => fail("expected store trap")
+  }
+  let frames = jit.get_last_trap_report().unwrap().wasm_frames
+  guard frames
+    is [
+      { func_idx: 0, wasm_offset: Some(store), .. },
+      { func_idx: 1, wasm_offset: Some(call), .. },
+      ..,
+    ] else {
+    fail("missing store or call-site offset")
+  }
+  let bytes = @component.parse_component(provider.component_bytes()).core_modules[0]
+  assert_eq(bytes[store.to_int()], b'\x36')
+  assert_eq(bytes[call.to_int()], b'\x10')
 }

@@ -9,6 +9,8 @@ pub using @core {
   type CoreContinuation,
   type CoreExecutionOutcome,
   type CoreExecutionEngine,
+  type CoreModuleDefinition,
+  type DecodedCoreModule,
   type CoreFuncRef,
   type ComponentInstanceEntryState,
   alloc_host_core_func,

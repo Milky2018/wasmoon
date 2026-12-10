@@ -102,7 +102,8 @@ fn run_component_sections(
               if module_idx < 0 || module_idx >= state.core_modules.length() {
                 raise InvalidCoreModuleIndex(module_idx)
               }
-              let mod_ = state.core_modules[module_idx]
+              let definition = state.core_modules[module_idx]
+              let mod_ = definition.syntax()
               validate_core_import_args(mod_, args, state)
               let imports = core_imports_from_args(args, state, store)
               let may_suspend = core_args_may_suspend(args, state)
@@ -136,7 +137,9 @@ fn run_component_sections(
               linker.core_linker.register(module_name, instance) catch {
                 error => raise ComponentRuntimeError::from_core(error)
               }
-              linker.core_engine().register_instance(store, mod_, instance)
+              linker
+              .core_engine()
+              .register_definition(store, definition, instance)
               state.core_instances.push(
                 core_instance_from_module(
                   instance,
@@ -413,9 +416,9 @@ fn run_component_sections(
           )
           match imp.desc {
             CoreModuleType(_) =>
-              match ext {
-                CoreModule(m) => state.core_modules.push(m)
-                _ => raise UnknownImport(decode_import_name(imp.name))
+              match ext.core_module_definition() {
+                Some(definition) => state.core_modules.push(definition)
+                None => raise UnknownImport(decode_import_name(imp.name))
               }
             FuncType(_) =>
               match ext {

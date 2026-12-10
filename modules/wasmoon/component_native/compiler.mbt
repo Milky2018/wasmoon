@@ -342,20 +342,22 @@ fn compile_component_artifact(
 
 ///|
 fn load_component_jit_context(
-  module_ : @types.Module,
+  definition : @runtime_impl.CoreModuleDefinition,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   target : @wasmoon_jit.NativeTarget,
   opt_level : Int32,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   formbt~ : Bool = false,
-  source_bytes~ : Bytes? = None,
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@core_jit.JITModuleContext, @core_jit.FuncrefRegistration) raise @runtime_impl.ComponentRuntimeError {
   // Checkpoints and compile hooks may reenter caller code. Keep effect proofs,
   // compiled bodies and the later installation metadata on the same snapshot.
-  let module_ = module_.snapshot()
+  let (module_, source_bytes) = match definition {
+    HostModule(m) => (m.snapshot(), None)
+    BinaryModule(decoded) => (definition.syntax(), Some(decoded.bytes()))
+  }
   store.check_instance(instance) catch {
     error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
   }
@@ -400,14 +402,9 @@ fn load_component_jit_context(
     Some(artifact) => artifact
     None => {
       on_compile()
-      let instruction_sources = match source_bytes {
-        Some(bytes) => {
-          let (_, sources) = @parser.parse_module_with_sources(bytes) catch {
-            error => raise NativeCompilationFailed(error.to_string())
-          }
-          sources
-        }
-        None => []
+      let instruction_sources = match definition {
+        BinaryModule(decoded) => decoded.instruction_sources()
+        HostModule(_) => []
       }
       compile_component_artifact(
         lowered_module,
