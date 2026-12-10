@@ -814,7 +814,7 @@ fn ensure_run_jit_cache_dir(location : RunJitCacheLocation) -> Bool {
     }
   } else {
     @fs.create_dir(location.directory) catch {
-      _ => return false
+      _ => return @fs.is_dir(location.directory) catch { _ => false }
     }
     true
   }
@@ -849,8 +849,31 @@ fn save_run_jit_cache(
   let bytes = @artifact.encode(artifact) catch {
     err => return Err("\{Repr(err)}")
   }
-  @fs.write_bytes_to_file(cache_file, bytes) catch {
-    IOError(message) => return Err(message)
+  // Publish a complete artifact in one rename so another process can read it
+  // while this process is compiling or writing the same key.
+  let path = @path.Path(cache_file)
+  let directory = path.dirname().to_string()
+  guard @wasi.native_open(directory, [ReadOnly, Directory], 0) is Some(fd) else {
+    return Err("could not open cache directory")
+  }
+  defer @wasi.native_close(fd) |> ignore
+  guard @env.rand(16) is Some(nonce) else {
+    return Err("could not generate temporary cache filename")
+  }
+  let temp_name = ".wasmoon-\{digest_hex(nonce)}.tmp"
+  let temp_path = "\{directory}/\{temp_name}"
+  let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
+    err => return Err(err.to_string())
+  }
+  defer (@fs.remove_file(temp_path) catch { _ => () })
+  {
+    defer file.close()
+    file.write(bytes) catch {
+      err => return Err(err.to_string())
+    }
+  }
+  guard @wasi.native_renameat(fd, temp_name, fd, path.basename().to_owned()) else {
+    return Err("could not publish cache entry")
   }
   Ok(())
 }

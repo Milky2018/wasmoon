@@ -17,3 +17,24 @@ Optimization and lowering errors include the function index. A failed compilatio
 - `message` (set on failed stage)
 
 This API is intended for deterministic progress UI and better operator visibility during module compilation.
+
+## Caching a validated binary
+
+An embedder can reuse compiled code across processes with the same trusted
+cache directory. Pass the returned artifact to the current instance's import
+binding step.
+
+```mbt
+let input = @commands.ValidatedJITInput::parse(bytes)
+let loaded = input.load_or_compile(cache_dir=cache_dir, opt_level=2, formbt~)
+let module_ = @jit.JITModule::load_artifact_with_imports(
+  loaded, signatures, imports,
+)
+```
+
+The cache uses the CLI's artifact identity and compatibility checks. Changing
+the source bytes or compilation policy, including `formbt`, selects a separate
+entry. A hit skips compilation and its progress events. A missing or rejected
+entry triggers compilation and verification. Wasmoon creates the cache
+directory if its parent exists. If the cache is unavailable, the caller can
+still use the freshly compiled artifact.

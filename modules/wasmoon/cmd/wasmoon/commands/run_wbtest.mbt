@@ -504,6 +504,66 @@ test "validated JIT input keeps original bytes and owns its module" {
 }
 
 ///|
+async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
+  let root = @async_fs.tmpdir(prefix="wasmoon-embed-")
+  defer @async_fs.remove(root, recursive=true)
+  let cache_dir = root + "/cache"
+  let source =
+    #|(module (import "env" "value" (func $value (result i32)))
+    #|  (func (export "run") (result i32) call $value))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let input = ValidatedJITInput::parse(bytes)
+  let provider = @core_wat.parse(
+    "(module (func (result i32) i32.const 41) (func (result i32) i32.const 42))",
+  )
+  let host = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(
+      compile_module(@encoder.encode_bytes(provider)),
+    ),
+    build_jit_func_signatures(provider),
+  )
+  defer host.close()
+  fn run(
+    input : ValidatedJITInput,
+    provider_index : Int32,
+    formbt : Bool,
+  ) -> (Bool, Array[Int64]) raise {
+    let mut compiled = false
+    let loaded = input.load_or_compile(cache_dir~, formbt~, on_progress=fn(_) {
+      compiled = true
+      None
+    })
+    let code = input.validated_module().snapshot()
+    let instance = @jit.JITModule::load_artifact_with_imports(
+      loaded,
+      build_jit_func_signatures(code),
+      { "env": { "value": host.get_func_ptr(provider_index) } },
+    )
+    defer instance.close()
+    (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
+  }
+  debug_inspect(run(input, 0, false), content="(true, [41])")
+  guard @async_fs.readdir(cache_dir) is [name] else {
+    fail("expected one cache entry")
+  }
+  debug_inspect(run(input, 1, false), content="(false, [42])")
+  debug_inspect(run(input, 0, true), content="(true, [41])")
+  debug_inspect(run(input, 1, true), content="(false, [42])")
+  let changed = @core_wat.parse(
+    source.replace_all(old="call $value", new="call $value i32.const 1 i32.add"),
+  )
+  let changed_input = ValidatedJITInput::parse(@encoder.encode_bytes(changed))
+  debug_inspect(run(changed_input, 1, false), content="(true, [43])")
+  let path = cache_dir + "/" + name
+  // A valid artifact for the wrong module must also be rejected.
+  @fs.write_bytes_to_file(path, @artifact.encode(changed_input.compile()))
+  debug_inspect(run(input, 1, false), content="(true, [42])")
+  @fs.write_bytes_to_file(path, b"truncated")
+  debug_inspect(run(input, 0, false), content="(true, [41])")
+  debug_inspect(run(input, 1, false), content="(false, [42])")
+}
+
+///|
 test "validated JIT input rejects a parsed but invalid binary" {
   let module_ = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let bytes = @encoder.encode_bytes(module_)
