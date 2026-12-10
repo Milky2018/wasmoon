@@ -4,9 +4,9 @@
 #include "moonbit.h"
 #ifdef _WIN32
 #include "../windows_io.h"
-#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+#if defined(_M_X64) || defined(__x86_64__)
 #include <intrin.h>
-#define WASMOON_WIN_X86_TSC 1
+#define WASMOON_WIN_X64_TSC 1
 #endif
 #else
 #include <time.h>
@@ -14,36 +14,20 @@
 #include <sched.h>
 #endif
 
-#ifdef WASMOON_WIN_X86_TSC
+#ifdef WASMOON_WIN_X64_TSC
 #define WASMOON_MIN_TSC_HZ 100000000ULL
 #define WASMOON_MAX_TSC_HZ 16000000000ULL
 
 static INIT_ONCE wasmoon_tsc_init_once = INIT_ONCE_STATIC_INIT;
 static uint64_t wasmoon_tsc_hz = 0;
+static volatile uint64_t wasmoon_tsc_spin_sink = 0;
 
-static int wasmoon_has_constant_tsc(void) {
+static int wasmoon_has_invariant_tsc(void) {
   int regs[4] = {0, 0, 0, 0};
-  __cpuid(regs, 0);
-  if (regs[0] < 1) return 0;
-  __cpuid(regs, 1);
-  int in_vm = (((uint32_t)regs[2]) & 0x80000000u) != 0;
-
   __cpuid(regs, (int)0x80000000u);
-  if ((uint32_t)regs[0] >= 0x80000007u) {
-    __cpuid(regs, (int)0x80000007u);
-    if ((((uint32_t)regs[3]) & (1u << 8)) != 0) return 1;
-  }
-
-  // Hyper-V (including Windows 11 VBS/WSL2 hosts and Azure VMs) hides
-  // architectural CPUID.80000007H:EDX[8] even on invariant-TSC silicon.
-  if (in_vm) {
-    int hv[4] = {0, 0, 0, 0};
-    __cpuid(hv, 0x40000000);
-    if (hv[1] == 0x7263694D && hv[2] == 0x666F736F && hv[3] == 0x76482074) {
-      return 1;
-    }
-  }
-  return 0;
+  if ((uint32_t)regs[0] < 0x80000007u) return 0;
+  __cpuid(regs, (int)0x80000007u);
+  return (((uint32_t)regs[3]) & (1u << 8)) != 0;
 }
 
 static uint64_t wasmoon_cpuid_tsc_hz(void) {
@@ -80,32 +64,98 @@ static int wasmoon_sample_qpc_tsc(uint64_t max_gap, uint64_t *qpc_out, uint64_t 
   return 0;
 }
 
-static uint64_t wasmoon_calibrate_tsc_hz(void) {
+static int wasmoon_cycles_match_tsc(uint64_t tsc_delta, uint64_t cycle_delta) {
+  if (tsc_delta == 0 || cycle_delta == 0 || cycle_delta > tsc_delta * 2ULL) {
+    return 0;
+  }
+  return cycle_delta * 100ULL >= tsc_delta * 95ULL &&
+         cycle_delta * 100ULL <= tsc_delta * 103ULL;
+}
+
+static uint64_t wasmoon_spin_active_until(uint64_t qpc_start, uint64_t target_delta, int *ok_out) {
+  uint64_t acc = wasmoon_tsc_spin_sink ^ 1ULL;
+  LARGE_INTEGER now;
+  do {
+    for (int i = 0; i < 1024; i++) {
+      acc = acc * 6364136223846793005ULL + 1442695040888963407ULL;
+    }
+    if (!QueryPerformanceCounter(&now) || now.QuadPart < 0) {
+      *ok_out = 0;
+      return acc;
+    }
+  } while ((uint64_t)now.QuadPart >= qpc_start &&
+           (uint64_t)now.QuadPart - qpc_start < target_delta);
+  wasmoon_tsc_spin_sink = acc;
+  *ok_out = 1;
+  return acc;
+}
+
+static int wasmoon_verify_thread_cycle_rate(uint64_t qpc_freq, uint64_t max_gap) {
+  uint64_t slice_delta = qpc_freq / 4000ULL;
+  if (slice_delta == 0) slice_delta = 1;
+  for (int attempt = 0; attempt < 8; attempt++) {
+    ULONG64 c0 = 0, c1 = 0;
+    uint64_t qpc0 = 0, tsc0 = 0, qpc1 = 0, tsc1 = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &c0)) return 0;
+    if (!wasmoon_sample_qpc_tsc(max_gap, &qpc0, &tsc0)) continue;
+    int spin_ok = 0;
+    (void)wasmoon_spin_active_until(qpc0, slice_delta, &spin_ok);
+    if (!spin_ok) return 0;
+    if (!wasmoon_sample_qpc_tsc(max_gap, &qpc1, &tsc1)) continue;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &c1)) return 0;
+    if (qpc1 <= qpc0 || tsc1 <= tsc0 || c1 <= c0 || (qpc1 - qpc0) > qpc_freq) {
+      continue;
+    }
+    if (wasmoon_cycles_match_tsc(tsc1 - tsc0, c1 - c0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static uint64_t wasmoon_calibrate_verified_tsc_hz(void) {
   LARGE_INTEGER freq_li;
   if (!QueryPerformanceFrequency(&freq_li) || freq_li.QuadPart <= 0) return 0;
   uint64_t qpc_freq = (uint64_t)freq_li.QuadPart;
   // Require < ~2 us gap between QPC and RDTSC so preemption cannot skew an endpoint.
   uint64_t max_gap = qpc_freq / 500000ULL + 2ULL;
-  // Spin ~2 ms once per process on first CPU-clock query (~0.005% error at 10 MHz QPC).
+  // Spin ~2 ms of active work once per process on first CPU-clock query (~0.005% error).
   uint64_t target_delta = qpc_freq / 500ULL;
   if (target_delta == 0) target_delta = 1;
 
   for (int round = 0; round < 4; round++) {
+    ULONG64 c0 = 0, c1 = 0;
     uint64_t qpc0 = 0, tsc0 = 0, qpc1 = 0, tsc1 = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &c0)) return 0;
     if (!wasmoon_sample_qpc_tsc(max_gap, &qpc0, &tsc0)) continue;
-    LARGE_INTEGER now;
-    do {
-      _mm_pause();
-      if (!QueryPerformanceCounter(&now) || now.QuadPart < 0) return 0;
-    } while ((uint64_t)now.QuadPart >= qpc0 &&
-             (uint64_t)now.QuadPart - qpc0 < target_delta);
+    int spin_ok = 0;
+    (void)wasmoon_spin_active_until(qpc0, target_delta, &spin_ok);
+    if (!spin_ok) return 0;
     if (!wasmoon_sample_qpc_tsc(max_gap, &qpc1, &tsc1)) continue;
-    if (qpc1 <= qpc0 || tsc1 <= tsc0) continue;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &c1)) return 0;
+    if (qpc1 <= qpc0 || tsc1 <= tsc0 || c1 <= c0) continue;
     uint64_t qpc_delta = qpc1 - qpc0;
     if (qpc_delta > qpc_freq) continue;
     uint64_t tsc_delta = tsc1 - tsc0;
-    return (tsc_delta / qpc_delta) * qpc_freq +
-           ((tsc_delta % qpc_delta) * qpc_freq) / qpc_delta;
+    uint64_t cal_hz = (tsc_delta / qpc_delta) * qpc_freq +
+                      ((tsc_delta % qpc_delta) * qpc_freq) / qpc_delta;
+    if (cal_hz < WASMOON_MIN_TSC_HZ || cal_hz > WASMOON_MAX_TSC_HZ) continue;
+
+    // Confirm QueryThreadCycleTime advances at the RDTSC rate during active
+    // execution rather than tracking variable core-clock cycles.
+    if (!wasmoon_cycles_match_tsc(tsc_delta, c1 - c0) &&
+        !wasmoon_verify_thread_cycle_rate(qpc_freq, max_gap)) {
+      return 0;
+    }
+
+    uint64_t cpuid_hz = wasmoon_cpuid_tsc_hz();
+    if (cpuid_hz >= WASMOON_MIN_TSC_HZ && cpuid_hz <= WASMOON_MAX_TSC_HZ) {
+      uint64_t diff = cpuid_hz > cal_hz ? cpuid_hz - cal_hz : cal_hz - cpuid_hz;
+      if (diff <= cal_hz / 100ULL) {
+        return cpuid_hz;
+      }
+    }
+    return cal_hz;
   }
   return 0;
 }
@@ -114,14 +164,8 @@ static BOOL CALLBACK wasmoon_init_tsc_once(PINIT_ONCE once, PVOID param, PVOID *
   (void)once;
   (void)param;
   (void)ctx;
-  if (!wasmoon_has_constant_tsc()) return TRUE;
-  uint64_t hz = wasmoon_cpuid_tsc_hz();
-  if (hz < WASMOON_MIN_TSC_HZ || hz > WASMOON_MAX_TSC_HZ) {
-    hz = wasmoon_calibrate_tsc_hz();
-  }
-  if (hz >= WASMOON_MIN_TSC_HZ && hz <= WASMOON_MAX_TSC_HZ) {
-    wasmoon_tsc_hz = hz;
-  }
+  if (!wasmoon_has_invariant_tsc()) return TRUE;
+  wasmoon_tsc_hz = wasmoon_calibrate_verified_tsc_hz();
   return TRUE;
 }
 
@@ -133,7 +177,7 @@ static uint64_t wasmoon_get_tsc_hz(void) {
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_wasi_cpu_clock(int thread, int resolution) {
 #ifdef _WIN32
-#ifdef WASMOON_WIN_X86_TSC
+#ifdef WASMOON_WIN_X64_TSC
   uint64_t tsc_hz = wasmoon_get_tsc_hz();
   if (tsc_hz != 0) {
     if (resolution) {
