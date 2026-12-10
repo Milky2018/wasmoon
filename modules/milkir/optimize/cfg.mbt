@@ -234,30 +234,22 @@ fn retain_block_parameters(
 /// This mirrors Cranelift's constant-phi removal, but operates on IR block params.
 fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
   let result = OptResult()
-  if func.blocks.length() == 0 {
+  if func.blocks.length() <= 1 {
     return result
   }
-  let entry_id = func.blocks[0].id
+  let body = func.blocks[1:]
+  if !body.any(block => !block.params.is_empty()) {
+    return result
+  }
   let block_idx = build_block_index_array(func)
   let value_count = func.next_value_id
-  if value_count <= 0 {
-    return result
-  }
   let state : Array[PhiAbstractValue?] = Array::make(value_count, None)
-  let mut has_params = false
-  for block in func.blocks {
-    if block.id == entry_id {
-      continue
-    }
+  for block in body {
     for (v, _) in block.params {
       if v.id >= 0 && v.id < value_count {
         state[v.id] = Some(None)
-        has_params = true
       }
     }
-  }
-  if !has_params {
-    return result
   }
   // Precompute jump-argument -> target-formal propagation pairs once.
   // This mirrors Cranelift's block-summary approach and avoids repeated

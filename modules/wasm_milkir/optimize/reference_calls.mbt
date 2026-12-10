@@ -6,6 +6,7 @@ fn inline_guarded_reference_calls(
   function : @milkir.Function,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
+  templates : Map[Int32, ScalarLeaf],
 ) -> Bool raise @milkir.VerifyError {
   if callees.is_empty() ||
     function.params.is_empty() ||
@@ -24,13 +25,14 @@ fn inline_guarded_reference_calls(
         continue
       }
       let mut selected = -1
+      let mut selected_cost = 0
       for index, callee in callees {
         if !context.function_has_type_index(index, type_index) ||
           !context.admits_function_body(index, callee) {
           continue
         }
         callee.verify()
-        guard leaf_cost(callee) is Some((_, false)) &&
+        guard leaf_cost(callee) is Some((cost, false)) &&
           callee.blocks[0]
           .instruction_ids()
           .all(id => callee.instruction_by_id(id).unwrap().opcode is Scalar(_)) else {
@@ -42,6 +44,15 @@ fn inline_guarded_reference_calls(
           break
         }
         selected = index
+        selected_cost = cost
+      }
+      if selected >= 0 {
+        templates[selected] = {
+          body: callees[selected],
+          cost: selected_cost,
+          reads_memory: false,
+          simple_read: false,
+        }
       }
       candidates[type_index] = selected
     }

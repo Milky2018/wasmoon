@@ -14,33 +14,11 @@ pub fn optimize_with_level(
 ) -> Bool raise @milkir.VerifyError {
   @wasm_milkir.verify_function_with_context(function, context)
   let optimize_calls = level is (O2 | O3)
-  let guarded_changed = optimize_calls &&
-    inline_guarded_reference_calls(function, scalar_callees, context)
-  // Measure loop budgets after collapsing the frontend's forwarding blocks.
-  let cfg_changed = (optimize_calls || expand_checked_leaves) &&
+  let calls_changed = (optimize_calls || expand_checked_leaves) &&
     !scalar_callees.is_empty() &&
-    function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
-    function.blocks.any(block => {
-      function
-      .block_instruction_ids(block)
-      .any(id => {
-        @wasm_milkir.decode_opcode(
-          function.instruction_by_id(id).unwrap().opcode,
-        )
-        is Some(WasmCall(index)) &&
-        scalar_callees.contains(index)
-      })
-    }) &&
-    @generic.simplify_cfg(function).changed
-  let scalar_changed = optimize_calls &&
-    inline_leaf_calls(function, scalar_callees, context, expand_checked_leaves)
-  let checked_changed = (expand_checked_leaves || optimize_calls) &&
-    inline_checked_leaf_calls(
-      function, scalar_callees, context, expand_checked_leaves,
+    inline_calls(
+      function, scalar_callees, context, optimize_calls, expand_checked_leaves,
     )
-  if guarded_changed || checked_changed {
-    @wasm_milkir.verify_function_with_context(function, context)
-  }
   let generic_result = @generic.optimize_with_level(function, level)
   // These passes need a struct allocation, a field read, or a guarded
   // reference call. Scalar functions need none of their loop analyses.
@@ -55,11 +33,7 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return cfg_changed ||
-      guarded_changed ||
-      scalar_changed ||
-      checked_changed ||
-      generic_result.changed
+    return calls_changed || generic_result.changed
   }
   let local_changed = promote_local_structs(function)
   if local_changed {
@@ -83,14 +57,90 @@ pub fn optimize_with_level(
     @wasm_milkir.verify_function_with_context(function, context)
     @generic.optimize_with_level(function, level) |> ignore
   }
-  cfg_changed ||
-  guarded_changed ||
-  scalar_changed ||
-  checked_changed ||
+  calls_changed ||
   generic_result.changed ||
   reference_changed ||
   constructor_changed ||
   local_changed ||
   exposed_local_changed ||
   loop_changed
+}
+
+///|
+priv struct ScalarLeaf {
+  body : @milkir.Function
+  cost : Int32
+  reads_memory : Bool
+  simple_read : Bool
+}
+
+///|
+fn inline_calls(
+  function : @milkir.Function,
+  callees : Map[Int32, @milkir.Function],
+  context : @wasm_milkir.WasmValidationContext,
+  optimize_calls : Bool,
+  expand_checked_leaves : Bool,
+) -> Bool raise @milkir.VerifyError {
+  // Validate the original call sites before any rewriting can merge or remove them.
+  let scalar_templates : Map[Int32, ScalarLeaf] = Map([])
+  let checked_templates : Map[Int32, (@milkir.Function, Int32)] = Map([])
+  let seen : Set[Int32] = Set([])
+  let has_environment = function.params is [(_, I64), ..]
+  for block in function.blocks {
+    for id in function.block_instruction_ids(block) {
+      let inst = function.instruction_by_id(id).unwrap()
+      guard @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
+        !seen.contains(index) &&
+        callees.get(index) is Some(callee) else {
+        continue
+      }
+      seen.insert(index)
+      let checked_candidate = has_environment &&
+        inst.args.length() == 3 &&
+        callee.results.is_empty() &&
+        context.admits_function_body(index, callee)
+      if !optimize_calls && !checked_candidate {
+        continue
+      }
+      callee.verify()
+      if optimize_calls &&
+        leaf_cost(callee) is Some((cost, reads_memory)) &&
+        (
+          !reads_memory ||
+          (has_environment && context.admits_function_body(index, callee))
+        ) {
+        @wasm_milkir.verify_function_with_context(callee, context)
+        scalar_templates[index] = {
+          body: callee,
+          cost,
+          reads_memory,
+          simple_read: reads_memory && is_single_load_accessor(callee),
+        }
+      } else if checked_candidate {
+        let cost = checked_leaf_cost(callee)
+        if cost >= 0 {
+          @wasm_milkir.verify_function_with_context(callee, context)
+          checked_templates[index] = (callee, cost)
+        }
+      }
+    }
+  }
+  let guarded = optimize_calls &&
+    inline_guarded_reference_calls(function, callees, context, scalar_templates)
+  let cfg_changed = (guarded || !seen.is_empty()) &&
+    function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+    @generic.simplify_cfg(function).changed
+  let scalar = !scalar_templates.is_empty() &&
+    inline_leaf_calls(
+      function, scalar_templates, context, expand_checked_leaves,
+    )
+  let checked = !checked_templates.is_empty() &&
+    inline_checked_leaf_calls(
+      function, checked_templates, expand_checked_leaves,
+    )
+  if guarded || checked {
+    @wasm_milkir.verify_function_with_context(function, context)
+  }
+  guarded || cfg_changed || scalar || checked
 }

@@ -152,35 +152,13 @@ fn clone_checked_leaf_call(
 ///|
 fn inline_checked_leaf_calls(
   function : @milkir.Function,
-  templates : Map[Int32, @milkir.Function],
-  context : @wasm_milkir.WasmValidationContext,
+  templates : Map[Int32, (@milkir.Function, Int32)],
   expand_checked_leaves : Bool,
-) -> Bool raise @milkir.VerifyError {
-  if function.params.is_empty() || function.params[0].1 != I64 {
-    return false
-  }
-  if templates.is_empty() ||
-    !function.blocks.any(block => {
-      function
-      .block_instruction_ids(block)
-      .any(id => {
-        match
-          @wasm_milkir.decode_opcode(
-            function.instruction_by_id(id).unwrap().opcode,
-          ) {
-          Some(WasmCall(index)) =>
-            templates.get(index) is Some(callee) && callee.results.is_empty()
-          _ => false
-        }
-      })
-    }) {
-    return false
-  }
+) -> Bool {
   let loops = @milkir.CFG::build(function).find_loops()
   if loops.is_empty() {
     return false
   }
-  let costs : Map[Int32, Int32] = Map([])
   let allowance = if expand_checked_leaves { 48 } else { 24 }
   let mut budget = allowance
   let blocks = function.blocks.copy()
@@ -208,23 +186,13 @@ fn inline_checked_leaf_calls(
     for i, id in ids {
       let call = function.instruction_by_id(id).unwrap()
       guard @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
-        templates.get(index) is Some(callee) &&
+        templates.get(index) is Some((callee, cost)) &&
         call.args is [_, lower, _] &&
         function.defining_inst(lower) is Some(lower_inst) &&
         lower_inst.opcode is Scalar(IntConst(_)) else {
         continue
       }
-      if !costs.contains(index) {
-        let cost = checked_leaf_cost(callee)
-        if cost >= 0 && context.admits_function_body(index, callee) {
-          @wasm_milkir.verify_function_with_context(callee, context)
-          costs[index] = cost
-        } else {
-          costs[index] = -1
-        }
-      }
-      let cost = costs[index]
-      if cost < 0 || cost > budget {
+      if cost > budget {
         continue
       }
       let term = current.terminator.unwrap()
