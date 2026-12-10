@@ -62,6 +62,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   block_order : Array[Int32],
   class : RegClass,
   used : Array[PhysicalReg],
+  excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
   let instruction = function.block_instruction_at(block, instruction_index)
   let point = operand_program_point(block, instruction_index, Early)
@@ -70,8 +71,13 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   for reg in environment.allocatable_regs {
     if reg.class != class ||
       contains_physical_register(used, reg) ||
-      contains_physical_register(clobbers, reg) {
+      contains_physical_register(excluded, reg) {
       continue
+    }
+    // A phase-local borrow can use a clobbered register. Its incoming
+    // contents would be lost at the clobber, so there is nothing to restore.
+    if contains_physical_register(clobbers, reg) {
+      return Some(reg)
     }
     let register_index = register_indexes
       .find(environment.allocatable_regs, reg)
@@ -881,12 +887,13 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                       blocked_temps.push(reg)
                     }
                   }
+                  let excluded = excluded_registers(operand_index)
                   let temporary = match
                     find_scratch_reg(
                       environment,
                       operand.vreg.class,
                       blocked_temps,
-                      excluded_registers(operand_index),
+                      excluded,
                     ) {
                     Some(reg) => Some(reg)
                     None =>
@@ -906,6 +913,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                         block_order,
                         operand.vreg.class,
                         blocked_temps,
+                        excluded,
                       )
                   }
                   guard temporary is Some(reg) else {
@@ -1004,23 +1012,22 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               position: After(instruction),
             })
           }
-          if resident_operand_segments[operand_index] is Some(segment) &&
-            selected.is_register() {
-            if register_indexes.find(
-                environment.allocatable_regs,
-                selected.register_unchecked(),
-              )
-              is Some(index) {
-              resident_by_register[index] = segment
-            }
-          } else if selected.is_register() {
-            if register_indexes.find(
-                environment.allocatable_regs,
-                selected.register_unchecked(),
-              )
-              is Some(index) {
-              resident_by_register[index] = -1
-            }
+          let resident = resident_operand_segments[operand_index]
+          // A redirected definition can update a value without changing its
+          // segment id. Drop the old copy in the segment's assigned register.
+          if !register_homes_only &&
+            resident is None &&
+            operand_segments[operand_index] is Some(segment) &&
+            segments[segment].location is Some(SegmentReg(reg)) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(index) &&
+            resident_by_register[index] == segment {
+            resident_by_register[index] = -1
+          }
+          if selected.register() is Some(reg) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(index) {
+            resident_by_register[index] = resident.unwrap_or(-1)
           }
         }
         if timing == Early {

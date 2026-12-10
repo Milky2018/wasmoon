@@ -707,3 +707,30 @@ test "a tied location must satisfy its own phase lifetimes" {
     }
   }
 }
+
+///|
+test "a redirected UseDef invalidates the earlier register copy" {
+  let v = value(0)
+  let reg = int_reg(0)
+  let fixed = int_reg(1)
+  let read = @regalloc.Operand::use_reg(v)
+  for timing in [@regalloc.OperandTiming::Early, Late] {
+    for
+      constraint in [
+        @regalloc.OperandConstraint::FixedReg(fixed),
+        PreservedHome,
+      ] {
+      let update = { ..read, role: UseDef, }
+        .with_constraint(constraint)
+        .with_timing(timing)
+      let function = single_block(
+        1,
+        [[], [read], [update], [read.with_constraint(AnyLocation)]],
+        [[reg], [], [], []],
+        entry_values=[v],
+      )
+      @regalloc.allocate_function(function, MachineEnv([reg], [fixed]))
+      |> ignore
+    }
+  }
+}

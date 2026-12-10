@@ -1462,3 +1462,40 @@ test "a register preference selects its typed view of a physical alias" {
     assert_eq(plan.value_location(v.id), Some(reg_location(reg)))
   }
 }
+
+///|
+test "an early read can borrow a register before its alias is clobbered" {
+  let a : VirtualReg = { id: 0, class: FpVector, }
+  let b : VirtualReg = { id: 1, class: FpVector, }
+  let x0 : PhysicalReg = { id: 0, class: FpVector, }
+  let f0 : PhysicalReg = { id: 0, class: Float, }
+  let read = Operand::use_reg(b)
+  let function : ClobberIndexTestFunction = {
+    classes: [FpVector, FpVector],
+    blocks: [[0, 1, 2, 3]],
+    successors: [[]],
+    operands: [
+      [
+        Operand::def(a).with_constraint(AnyLocation),
+        Operand::def(b).with_constraint(AnyLocation),
+      ],
+      [read],
+      [read],
+      [
+        Operand::use_reg(a),
+        Operand::def(b).with_constraint(AnyLocation).with_timing(Early),
+      ],
+    ],
+    clobbers: [[], [f0], [], [f0]],
+  }
+  let env = MachineEnv([x0], [])
+  let plan = allocate_function(function, env)
+  assert_eq(plan.operand_location(3, 0), Some(reg_location(x0)))
+  function.operands[3][0] = Operand::use_reg(a).with_timing(Late)
+  let late_plan = Ok(
+    allocate_function(function, env, config=RegallocConfig(verify=false)),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(late_plan is Err(ScratchRegisterUnavailable(message=_)))
+}
