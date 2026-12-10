@@ -610,3 +610,25 @@ test "acyclic rewrite does not expand a shared definition" {
   inspect(text.contains("iadd v3, v2"), content="true")
   inspect(func.verify(), content="()")
 }
+
+///|
+test "alias cleanup removes join parameters with the same incoming value" {
+  for level in [O1, O2, O3] {
+    let b = @milkir.FunctionBuilder("aliased_join")
+    let x = b.add_param(I32)
+    let y = b.add_param(I32)
+    b.add_result(I32)
+    let join = b.create_block()
+    let result = b.add_block_param(join, I32)
+    let value = b.iadd(x, y)
+    // At O2/O3 GVN exposes the common source after the initial cleanup.
+    let other = if level is O1 { b.copy(value) } else { b.iadd(x, y) }
+    b.branch(x, join, [value], join, [other])
+    b.switch_to_block(join)
+    b.return_([result])
+    let function = b.finalize()
+    optimize_with_level(function, level) |> ignore
+    function.verify()
+    assert_true(function.blocks.all(block => block.params.is_empty()))
+  }
+}
