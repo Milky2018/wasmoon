@@ -62,11 +62,13 @@ priv struct JITContext {
 fn JITContext::try_alloc(
   total_funcs : Int32,
   loaded : @wasmoon_jit.LoadedArtifact,
+  linked_ranges~ : Array[(Int64, Int64, @wasmoon_jit.NativeJITContext)] = [],
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITContext? {
   @wasmoon_jit.NativeJITContext::try_alloc(
     total_funcs,
     layout=loaded.context_layout(),
+    linked_ranges~,
   ).map(fn(ctx) { { ctx, trampoline_cache: Map([]), resource_budget, } })
 }
 

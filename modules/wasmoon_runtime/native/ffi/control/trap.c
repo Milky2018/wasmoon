@@ -810,7 +810,7 @@ static void segv_signal_handler(int sig, siginfo_t *info, void *ucontext) {
 
         // Check for memory guard page access (bounds check elimination)
         // This converts out-of-bounds memory access to a proper trap
-        if (ctx && is_memory_guard_page_access(ctx, fault_addr)) {
+        if (ctx && is_memory_guard_page_access(ctx, pc, fault_addr)) {
             g_trap_code = 1;  // out of bounds memory access
             finish_trap_signal(ucontext);
             return;
@@ -870,7 +870,7 @@ static LONG CALLBACK windows_trap_handler(EXCEPTION_POINTERS *exception) {
             fault >= guard_base && fault - guard_base < guard_size)
             trap = WASMOON_TRAP_STACK_EXHAUSTED;
         else if (activation->context &&
-            is_memory_guard_page_access(activation->context, (void *)fault))
+            is_memory_guard_page_access(activation->context, pc, (void *)fault))
             trap = WASMOON_TRAP_MEMORY_BOUNDS;
         else return EXCEPTION_CONTINUE_SEARCH;
     } else return EXCEPTION_CONTINUE_SEARCH;

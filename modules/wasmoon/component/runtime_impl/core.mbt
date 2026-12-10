@@ -23,6 +23,8 @@ pub using @core {
 
 ///|
 using @core {
+  type CoreModuleTypeSpec,
+  type CoreExternType,
   type CoreExecutionLifecycle,
   clear_canon_trap_message,
   trap_canon,

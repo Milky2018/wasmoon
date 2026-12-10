@@ -61,6 +61,8 @@ _Static_assert(sizeof(gc_offset_struct_binding_t) == 16, "offset struct binding 
 
 typedef struct jit_runtime_state {
     // Prepend experimental fields to preserve ABI-relative offsets.
+    int64_t *linked_code_ranges; // Start/end pairs, one per linked code range.
+    void **linked_contexts;      // Managed owners of the corresponding ranges.
     gc_offset_struct_binding_t *gc_offset_struct_bindings;
 
     // Published only for the current activation when it has no callback.

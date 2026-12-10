@@ -127,6 +127,7 @@ struct JITModule {
   mut context : JITContext?
   mut debug_db : @wasmoon_jit.JITDebugDB?
   mut last_trap_report : @wasmoon_jit.TrapReport?
+  linked_modules : Array[(JITModule, () -> Unit)]
   // Keep generated process-local import trampolines alive.
   owned_trampolines : Array[@wasmoon_jit.InstalledTrampoline]
   // Keep the transactionally installed artifact alive.
@@ -147,6 +148,7 @@ pub fn JITModule::JITModule() -> JITModule {
     context: None,
     debug_db: None,
     last_trap_report: None,
+    linked_modules: [],
     owned_trampolines: [],
     installed_code: None,
     store_functions: [],
@@ -286,11 +288,13 @@ pub fn JITModule::load_artifact(
 }
 
 ///|
-/// Load a verified v9 artifact with embedding-provided import addresses.
+/// Load a verified artifact with embedding-provided import addresses.
+/// Supply the live modules reachable through those imports for trap reporting.
 pub fn JITModule::load_artifact_with_imports(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   external_imports : Map[String, Map[String, Int64]],
+  linked_modules~ : ArrayView[JITModule] = [],
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -302,6 +306,7 @@ pub fn JITModule::load_artifact_with_imports(
     function_names,
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
+    linked_modules~,
     resource_budget~,
   )
 }
@@ -314,6 +319,7 @@ fn load_artifact_with_imports_using_registrar(
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
+  linked_modules~ : ArrayView[JITModule] = [],
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule raise JITModuleLoadError {
   let artifact = loaded.artifact()
@@ -321,7 +327,20 @@ fn load_artifact_with_imports_using_registrar(
     artifact,
     func_signatures.length(),
   )
-  guard JITContext::try_alloc(total_funcs, loaded, resource_budget~)
+  let linked_ranges = []
+  for peer in linked_modules {
+    if peer.context is Some(context) {
+      for range in peer.address_ranges {
+        linked_ranges.push((range.start, range.end, context.ctx))
+      }
+    }
+  }
+  guard JITContext::try_alloc(
+      total_funcs,
+      loaded,
+      linked_ranges~,
+      resource_budget~,
+    )
     is Some(ctx) else {
     raise ContextAllocationFailed(total_funcs~)
   }
@@ -410,6 +429,11 @@ fn load_artifact_with_imports_using_registrar(
     ctx.ctx.set_func(index, callables.entry_address(index))
   }
   jit_module.callables = Some(callables)
+  for peer in linked_modules {
+    if peer.context is Some(_) {
+      jit_module.linked_modules.push((peer, peer.retain_callable_owner()))
+    }
+  }
   jit_module.context = Some(ctx)
   jit_module.debug_db = debug_db
   jit_module.installed_code = Some(installed)
@@ -464,6 +488,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     installed.release()
   }
   self.installed_code = None
+  for (_, release) in self.linked_modules {
+    release()
+  }
+  self.linked_modules.clear()
   self.functions.clear()
   self.by_name.clear()
   self.address_ranges.clear()
@@ -885,6 +913,22 @@ pub fn JITModule::call_with_context_controlled(
 }
 
 ///|
+fn JITModule::trap_code_owner(
+  self : JITModule,
+  pc : Int64,
+) -> (JITModule, Int32, JITFunction, Int32)? {
+  if self.find_func_by_pc(pc) is Some((index, f, offset)) {
+    return Some((self, index, f, offset))
+  }
+  for (peer, _) in self.linked_modules {
+    if peer.find_func_by_pc(pc) is Some((index, f, offset)) {
+      return Some((peer, index, f, offset))
+    }
+  }
+  None
+}
+
+///|
 fn JITModule::build_trap_report(
   self : JITModule,
   kind : @wasmoon_jit.JITTrapKind,
@@ -917,15 +961,17 @@ fn JITModule::build_trap_report(
     frames.push(frame)
   }
 
-  match self.find_func_by_pc(details.pc) {
-    Some((func_idx, f, offset)) => {
+  let mut fault_owner = self
+  match self.trap_code_owner(details.pc) {
+    Some((owner, func_idx, f, offset)) => {
+      fault_owner = owner
       wasm_func_idx = Some(func_idx)
       wasm_func_name = Some(f.name)
       let site = f.source_site(offset)
       wasm_offset = site.bind(s => s.source.byte_offset)
       native_offset = Some(offset.to_int64())
       if site is Some(site) && site.source.inline_origin is Some(origin) {
-        let name = match self.functions.get(origin.function_index) {
+        let name = match owner.functions.get(origin.function_index) {
           Some(callee) => callee.name
           None => "func_\{origin.function_index}"
         }
@@ -969,12 +1015,16 @@ fn JITModule::build_trap_report(
   }
 
   let caller_frame = wasm_frames.length()
+  let mut caller_owner = None
   let captured = @wasmoon_jit.get_last_trap_pcs()
   for i in 1..<captured.length() {
     // A return PC may equal a range's end. The preceding byte belongs to the
     // call instruction on both supported targets. Preserve recursive repeats.
     let pc = captured[i] - 1L
-    if self.find_func_by_pc(pc) is Some((func_idx, function_, offset)) {
+    if self.trap_code_owner(pc) is Some((owner, func_idx, function_, offset)) {
+      if caller_owner is None {
+        caller_owner = Some(owner)
+      }
       wasm_frames.push({
         pc,
         func_idx,
@@ -992,16 +1042,16 @@ fn JITModule::build_trap_report(
 
   let mut dump_path : String? = None
   if wasm_func_idx is Some(func_idx) &&
-    self.debug_db is Some(db) &&
+    fault_owner.debug_db is Some(db) &&
     db.get(func_idx) is Some(dbg) {
-    let name = match self.functions.get(func_idx) {
+    let name = match fault_owner.functions.get(func_idx) {
       Some(f) => f.name
       None => "func\{func_idx}"
     }
     let path = "jit-trap-\{func_idx}-\{@wasmoon_jit.sanitize_debug_filename(name)}.log"
     let mut ctx_mem0_ptr = 0L
     let mut ctx_mem0_size = 0L
-    match self.context {
+    match fault_owner.context {
       Some(ctx) => {
         ctx_mem0_ptr = ctx.get_memory_ptr(0)
         ctx_mem0_size = ctx.get_memory_size(0)
@@ -1045,19 +1095,15 @@ fn JITModule::build_trap_report(
       #|== Machine Code ==
       $|\{dbg.machine_code}
       #|
-    let content = match caller_func_idx {
-      Some(caller_idx) =>
-        match db.get(caller_idx) {
+    let content = match (caller_func_idx, caller_owner) {
+      (Some(caller_idx), Some(owner)) =>
+        match owner.debug_db.bind(db => db.get(caller_idx)) {
           Some(cdbg) => {
-            let caller_name = match self.functions.get(caller_idx) {
+            let caller_name = match owner.functions.get(caller_idx) {
               Some(f) => f.name
               None => "func_\{caller_idx}"
             }
-            let caller_pc = if wasm_frames.length() > 1 {
-              wasm_frames[1].pc
-            } else {
-              0L
-            }
+            let caller_pc = wasm_frames[caller_frame].pc
             content +
             (
               #|
@@ -1082,7 +1128,7 @@ fn JITModule::build_trap_report(
           }
           None => content
         }
-      None => content
+      _ => content
     }
     dump_path = try {
       @fs.write_string_to_file(path, content)

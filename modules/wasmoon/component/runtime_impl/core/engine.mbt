@@ -299,6 +299,9 @@ pub fn CoreExecutionEngine::register_definition(
   definition : CoreModuleDefinition,
   instance : @runtime.ModuleInstance,
 ) -> Unit raise ComponentRuntimeError {
+  if self.closed {
+    raise Cancelled
+  }
   store.check_instance(instance) catch {
     error => raise ComponentRuntimeError::from_core(error)
   }

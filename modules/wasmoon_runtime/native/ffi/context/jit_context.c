@@ -403,6 +403,8 @@ void free_context_internal(jit_context_t *ctx) {
     ctx_runtime(ctx)->control_defaults.cancellation_callback = NULL;
 
     if (ctx_runtime(ctx)->layout) moonbit_decref(ctx_runtime(ctx)->layout);
+    if (ctx_runtime(ctx)->linked_code_ranges) moonbit_decref(ctx_runtime(ctx)->linked_code_ranges);
+    if (ctx_runtime(ctx)->linked_contexts) moonbit_decref(ctx_runtime(ctx)->linked_contexts);
     free(ctx_runtime(ctx));
 }
 

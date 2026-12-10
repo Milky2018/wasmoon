@@ -37,10 +37,7 @@ fn resolve_import(
               if index < 0 || index >= core_types.length() {
                 raise ImportTypeMismatch("invalid core module type index")
               }
-              check_core_module_against_type(
-                definition.syntax(),
-                core_types[index],
-              )
+              parse_core_moduletype_spec(core_types[index]).check(definition)
               ext
             }
             (InstanceType(tyidx), Instance(inst)) => {
@@ -711,9 +708,8 @@ fn validate_instance_import_type(
                     if tyidx < 0 || tyidx >= local_core_types.length() {
                       raise ImportTypeMismatch("invalid core module type index")
                     }
-                    check_core_module_against_type(
-                      definition.syntax(),
-                      local_core_types[tyidx],
+                    parse_core_moduletype_spec(local_core_types[tyidx]).check(
+                      definition,
                     )
                   }
                   (FuncType(tyidx), Func(func)) =>

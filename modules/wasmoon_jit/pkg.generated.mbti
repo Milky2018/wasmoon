@@ -513,7 +513,7 @@ pub fn NativeJITContext::teardown_gc(Self) -> Unit
 pub fn NativeJITContext::throw_exception_tag(Self, Int32) -> Unit raise NativeSetupError
 pub fn NativeJITContext::throw_exception_values(Self, Int32, Array[Int64]) -> Unit raise NativeSetupError
 pub fn NativeJITContext::throw_store_exception_values(Self, Int32, Array[Int64]) -> Unit raise NativeSetupError
-pub fn NativeJITContext::try_alloc(Int32, layout? : @layout.ContextLayout?) -> Self?
+pub fn NativeJITContext::try_alloc(Int32, layout? : @layout.ContextLayout?, linked_ranges? : Array[(Int64, Int64, Self)]) -> Self?
 pub impl @runtime.SegmentDropBinding for NativeJITContext
 
 type NativeJITContinuation

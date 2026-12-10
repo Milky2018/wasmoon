@@ -131,17 +131,28 @@ uint8_t *alloc_shared_memory_external(wasmoon_memory_t *memory, size_t initial_s
     return alloc_reserved_memory(memory, initial_size, max_size);
 }
 
-// Check if address is in the guard region of memory0
-int is_memory_guard_page_access(jit_context_t *ctx, void *addr) {
-    if (!ctx || !ctx_memory0(ctx) || !ctx_memory0(ctx)->is_guarded || !ctx_memory0(ctx)->alloc_base) return 0;
+static int in_memory_guard(wasmoon_memory_t *memory, uintptr_t fault) {
+    if (!memory || !memory->is_guarded || !memory->alloc_base) return 0;
+    uintptr_t offset = fault - (uintptr_t)memory->alloc_base;
+    return offset >= memory->guard_start && offset < memory->alloc_size;
+}
 
-    uintptr_t alloc_base = (uintptr_t)ctx_memory0(ctx)->alloc_base;
-    uintptr_t alloc_end = alloc_base + ctx_memory0(ctx)->alloc_size;
-    uintptr_t guard_start = alloc_base + ctx_memory0(ctx)->guard_start;
-    uintptr_t fault_addr = (uintptr_t)addr;
-
-    // Check if fault is in the guard region (after accessible memory, within allocation)
-    return (fault_addr >= guard_start && fault_addr < alloc_end);
+int is_memory_guard_page_access(jit_context_t *ctx, uintptr_t pc, void *addr) {
+    if (!ctx) return 0;
+    uintptr_t fault = (uintptr_t)addr;
+    if (in_memory_guard(ctx_memory0(ctx), fault)) return 1;
+    const jit_runtime_state_t *state = ctx_runtime(ctx);
+    if (!state->linked_contexts) return 0;
+    int32_t count = Moonbit_array_length(state->linked_contexts);
+    for (int32_t i = 0; i < count; ++i) {
+        const int64_t *range = state->linked_code_ranges + 2 * i;
+        if (pc >= (uintptr_t)range[0] && pc < (uintptr_t)range[1]) {
+            jit_context_t *owner = (jit_context_t *)(uintptr_t)
+                wasmoon_jit_context_ptr(state->linked_contexts[i]);
+            return in_memory_guard(ctx_memory0(owner), fault);
+        }
+    }
+    return 0;
 }
 
 // ============ Descriptor-Only Operations (no ctx) ============

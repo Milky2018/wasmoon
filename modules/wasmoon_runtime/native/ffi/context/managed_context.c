@@ -107,6 +107,16 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_bind_globals_managed(
     return ctx ? (int64_t)ctx_globals(ctx) : 0;
 }
 
+// Called once on a fresh context. Peers already exist when this context is
+// allocated, so retaining their managed handles cannot form an ownership cycle.
+MOONBIT_FFI_EXPORT void wasmoon_jit_bind_linked_memory_guards(
+    void *handle, int64_t *ranges, void **contexts
+) {
+    jit_context_t *ctx = (jit_context_t *)(uintptr_t)wasmoon_jit_context_ptr(handle);
+    ctx_runtime(ctx)->linked_code_ranges = ranges;
+    ctx_runtime(ctx)->linked_contexts = contexts;
+}
+
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_ctx_get_func_table_managed(
     void *jit_context
 ) {

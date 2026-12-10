@@ -16,3 +16,20 @@ test "closed engines reject decoding before parsing the input" {
     }
   }
 }
+
+///|
+test "closed engines reject module registration" {
+  let store = @runtime.Store()
+  defer store.close()
+  let instance = @runtime.ModuleInstance()
+  store.register_instance(instance) |> ignore
+  let engine = interpreter_core_execution_engine()
+  let definition = engine.decode_module(store, b"\x00asm\x01\x00\x00\x00")
+  engine.close()
+  try engine.register_definition(store, definition, instance) catch {
+    Cancelled => ()
+    error => raise error
+  } noraise {
+    _ => fail("closed engine accepted registration")
+  }
+}
