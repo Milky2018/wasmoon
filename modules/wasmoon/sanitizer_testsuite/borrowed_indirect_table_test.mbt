@@ -11,17 +11,17 @@ test "low-level indirect setter honors borrowed Store representation" {
   @validator.validate_module(module_)
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     module_,
     debug=false,
     dump_on_trap=false,
     opt_level=0,
   )
   let jm = @jit.JITModule::load_artifact_with_imports(
-    @commands.verify_compiled_jit_artifact(artifact),
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(module_),
     {},
-    function_names=@commands.build_jit_function_names(module_),
+    function_names=@wasmoon_jit.build_jit_function_names(module_),
     debug_db~,
   )
   defer jm.close()

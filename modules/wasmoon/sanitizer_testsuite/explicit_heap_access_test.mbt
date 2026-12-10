@@ -21,14 +21,14 @@ test "generated struct reads preserve compact affine and legacy field offsets" {
     type_rec_groups=module_.type_rec_groups,
   )
   for level in [0, 2, 3] {
-    let (artifact, _) = @commands.compile_module_to_jit(
+    let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
       module_,
       debug=false,
       dump_on_trap=false,
       opt_level=level,
     )
     let jm = @jit.JITModule::load_artifact(
-      @commands.verify_compiled_jit_artifact(artifact),
+      @wasmoon_jit.verify_compiled_jit_artifact(artifact),
       @wast.build_func_signatures(module_),
     )
     defer jm.close()

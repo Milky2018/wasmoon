@@ -1,0 +1,9 @@
+import {
+  "Milky2018/wasm_core/wat",
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/validator",
+  "Milky2018/wasmoon/runtime",
+  "Milky2018/wasmoon/executor",
+  "Milky2018/wasmoon/wast/core/assertions",
+  "Milky2018/wasmoon/wast/core/spectest",
+}

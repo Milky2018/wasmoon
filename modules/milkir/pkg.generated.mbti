@@ -2,7 +2,7 @@
 package "Milky2018/milkir"
 
 import {
-  "Milky2018/vcode/native_types",
+  "Milky2018/milkir/native_types",
   "moonbitlang/core/debug",
 }
 

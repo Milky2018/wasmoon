@@ -8,20 +8,14 @@ repository = "https://github.com/Milky2018/wasmoon.git"
 
 license = "Apache-2.0"
 
-keywords = [ "wasm", "jit", "runtime", "native" ]
+keywords = [ "wasm", "jit", "compiler", "native" ]
 
-description = "Wasmoon-specific JIT integration and native runtime glue"
+description = "Standalone WebAssembly JIT compiler, artifact installer, and native C execution runtime"
 
 import {
-  "Milky2018/wasmoon_runtime@0.22.0",
   "moonbitlang/x@0.5.9",
   "Milky2018/wasm_core@0.22.0",
-  "Milky2018/wasm_milkir@0.22.0",
   "Milky2018/milkir@0.22.0",
-  "Milky2018/vcode@0.22.0",
-  "Milky2018/vcode_regalloc@0.22.0",
-  "Milky2018/aarch64_target@0.22.0",
-  "Milky2018/x64_target@0.22.0",
 }
 
 preferred_target = "native"

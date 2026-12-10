@@ -20,7 +20,8 @@ fn immediate_period_multiplier(period : Int32) -> UInt64? {
 }
 
 ///|
-fn logical_immediate_bits(value : UInt64, width : GprWidth) -> Int32? {
+/// Encode an AArch64 bitmask immediate as `(N << 12) | (immr << 6) | imms`.
+pub fn logical_immediate_bits(value : UInt64, width : GprWidth) -> Int32? {
   let mut current = if width == W64 {
     value
   } else {
@@ -72,7 +73,8 @@ fn logical_immediate_bits(value : UInt64, width : GprWidth) -> Int32? {
 }
 
 ///|
-fn add_sub_immediate_shift(bits : UInt64) -> Int32? {
+/// Return `0` or `12` when `bits` fits an AArch64 12-bit add/sub immediate.
+pub fn add_sub_immediate_shift(bits : UInt64) -> Int32? {
   if bits <= 4095UL {
     Some(0)
   } else if (bits & 0xFFFUL) == 0UL && bits >> 12 <= 4095UL {
@@ -83,25 +85,24 @@ fn add_sub_immediate_shift(bits : UInt64) -> Int32? {
 }
 
 ///|
-fn valid_int_binary_immediate(
+pub fn valid_imm_binary(
   width : GprWidth,
-  operation : AArch64IntBinary,
+  operation : AArch64ImmOp,
   bits : UInt64,
 ) -> Bool {
   match operation {
     Add | Sub => add_sub_immediate_shift(bits) is Some(_)
     And | Orr | Eor => logical_immediate_bits(bits, width) is Some(_)
-    Mul | Sdiv | Udiv => false
   }
 }
 
 ///|
-fn encode_int_binary_immediate(
+pub fn encode_imm_binary(
   width : GprWidth,
-  operation : AArch64IntBinary,
+  operation : AArch64ImmOp,
   bits : UInt64,
-  destination : @vcode.PhysicalReg,
-  source : @vcode.PhysicalReg,
+  destination : Int32,
+  source : Int32,
 ) -> UInt32 {
   let base = match (width, operation) {
     (W32, Add) => 0x11000000U
@@ -114,7 +115,6 @@ fn encode_int_binary_immediate(
     (W64, Orr) => 0xB2000000U
     (W32, Eor) => 0x52000000U
     (W64, Eor) => 0xD2000000U
-    _ => abort("invalid AArch64 integer immediate operation")
   }
   let encoded = match operation {
     Add | Sub => {
@@ -124,7 +124,8 @@ fn encode_int_binary_immediate(
     }
     And | Orr | Eor =>
       logical_immediate_bits(bits, width).unwrap().reinterpret_as_uint() << 10
-    _ => abort("invalid AArch64 integer immediate operation")
   }
-  base | encoded | (reg_bits(source) << 5) | reg_bits(destination)
+  let rd = (destination & 31).reinterpret_as_uint()
+  let rn = (source & 31).reinterpret_as_uint()
+  base | encoded | (rn << 5) | rd
 }

@@ -232,8 +232,10 @@ priv enum InstallFailurePoint {
 
 ///|
 priv enum PreparedLink {
-  PreparedAArch64(@aarch64_target.AArch64LinkPlan)
-  PreparedX64(@x64_target.X64LinkPlan)
+  PreparedAArch64(
+    @aarch64_target.AArch64LinkPlan[@code_object.RelocationTarget],
+  )
+  PreparedX64(@x64_target.X64LinkPlan[@code_object.RelocationTarget])
 }
 
 ///|

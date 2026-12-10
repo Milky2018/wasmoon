@@ -11,6 +11,11 @@ fn trace_lowering(
   function : @milkir.Function,
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_xor_rotate~ : Bool = false,
+  supports_multiply_accumulate~ : Bool = true,
+  supports_bitfield_ops~ : Bool = true,
+  supports_shifted_add~ : Bool = true,
+  supports_unsigned_extend_add~ : Bool = true,
+  supports_indexed_memory~ : Bool = true,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
@@ -49,6 +54,11 @@ fn trace_lowering(
     supports_int_binary_immediate=fn(_, _, _) { binary_immediates },
     folds_unsigned_index_into_memory~,
     supports_xor_rotate~,
+    supports_multiply_accumulate~,
+    supports_bitfield_ops~,
+    supports_shifted_add~,
+    supports_unsigned_extend_add~,
+    supports_indexed_memory~,
     supports_int_compare_immediate=fn(_, bits) {
       compare_immediates && bits == 42UL
     },
@@ -1006,4 +1016,36 @@ test "signed and wide immediates survive native memory selection" {
     trace.operations.any(op => op is Store(spec) && spec.offset == 0x100000000UL),
   )
   assert_true(trace.operations.any(op => op is PointerOffset))
+}
+
+///|
+test "power-of-two unsigned remainder honors sink immediate capability" {
+  let make_rem8 = fn() raise {
+    let b = @milkir.FunctionBuilder("urem8")
+    let x = b.add_param(I32)
+    b.add_result(I32)
+    let eight = b.iconst_i32(8)
+    b.return_([b.urem(x, eight)])
+    b.finalize()
+  }
+  let with_imm = trace_lowering(make_rem8(), binary_immediates=true)
+  debug_inspect(with_imm.operations, content="[IntBinaryImmediate(And, 7)]")
+  let without_imm = trace_lowering(make_rem8(), binary_immediates=false)
+  debug_inspect(without_imm.operations, content="[I32Const(7), IntBinary(And)]")
+  let make_rem_2pow32 = fn() raise {
+    let b = @milkir.FunctionBuilder("urem_2pow32")
+    let x = b.add_param(I64)
+    b.add_result(I64)
+    let divisor = b.iconst_i64(1L << 32)
+    b.return_([b.urem(x, divisor)])
+    b.finalize()
+  }
+  let without_i64_imm = trace_lowering(
+    make_rem_2pow32(),
+    binary_immediates=false,
+  )
+  debug_inspect(
+    without_i64_imm.operations,
+    content="[I64Const(4294967295), IntBinary(And)]",
+  )
 }

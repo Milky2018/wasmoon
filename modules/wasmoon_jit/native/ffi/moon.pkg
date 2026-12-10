@@ -1,0 +1,34 @@
+import {
+  "Milky2018/wasmoon_jit/native" @ownership,
+  "Milky2018/wasmoon_jit/native/layout" @context_layout,
+  "Milky2018/wasmoon_jit/native/callable",
+}
+
+#cfg(target="native")
+import {
+  "Milky2018/wasmoon_jit/native/platform",
+  "Milky2018/wasmoon_jit/native/exec_memory",
+  "Milky2018/wasm_core/types",
+}
+
+options(
+  targets: {
+    "ownership.mbt": [ "native" ],
+    "runtime_ptrs.mbt": [ "native" ],
+    "trap_frames.mbt": [ "native" ],
+    "platform.mbt": [ "native" ],
+    "gc_heap.mbt": [ "native" ],
+    "gc_layout.mbt": [ "native" ],
+    "exceptions_wbtest.mbt": [ "native" ],
+    "trap_result_wbtest.mbt": [ "native" ],
+    "table.mbt": [ "native" ],
+    "continuations.mbt": [ "native" ],
+    "continuations_wbtest.mbt": [ "native" ],
+    "memory.mbt": [ "native" ],
+    "segments.mbt": [ "native" ],
+    "exceptions.mbt": [ "native" ],
+    "context.mbt": [ "native" ],
+    "gc_collection.mbt": [ "native" ],
+    "gc_metadata.mbt": [ "native" ],
+  },
+)

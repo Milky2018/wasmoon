@@ -78,14 +78,14 @@ async fn main {
   for
     (dir, names) in [
       (
-        "wasmoon_runtime/runtime",
+        "wasmoon/runtime",
         [
           "portable_storage", "resource_rollback", "table_lifetime", "table_native",
           "heap_lifetime",
         ],
       ),
       (
-        "wasmoon_runtime/executor",
+        "wasmoon/executor",
         ["gc_type_registration", "array_segment", "host_guest_exception"],
       ),
       ("wasmoon_jit", ["native_handles", "safepoint_admission"]),
@@ -109,7 +109,7 @@ async fn main {
       ("files", "files"),
     ] {
     let text = @fs.read_text(
-      "modules/wasmoon_runtime/native/host_io/wasi/" + src + "_test.mbt",
+      "modules/wasmoon/host_io/wasi/" + src + "_test.mbt",
     )
     @fs.write_text(
       pkg + "/" + dest + "_test.mbt",
@@ -258,7 +258,7 @@ async fn main {
       "-I",
       home + "/include",
       "-I",
-      sources + "/wasmoon_runtime/native/host_io/wasi",
+      sources + "/wasmoon/host_io/wasi",
       repo + "/scripts/tests/native/resolver_lifecycle.c",
       "-o",
       out + "/resolver-lifecycle",

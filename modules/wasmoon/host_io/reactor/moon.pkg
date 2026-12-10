@@ -1,0 +1,11 @@
+import {
+  "Milky2018/wasmoon/host_io",
+}
+
+options(
+  "native-stub": [ "reactor.c", "reactor_windows.c", "external_loop.c" ],
+  targets: { "reactor.mbt": [ "native" ] },
+  warn_list: "+73",
+)
+
+supported_targets = "+native"

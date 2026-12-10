@@ -8,15 +8,9 @@ repository = "https://github.com/Milky2018/wasmoon.git"
 
 license = "Apache-2.0"
 
-keywords = [ "x64", "x86-64", "compiler", "codegen" ]
+keywords = [ "x64", "x86-64", "assembler", "abi", "linker" ]
 
-description = "x64 direct MilkIR target pipeline to native code"
-
-import {
-  "Milky2018/milkir@0.22.0",
-  "Milky2018/vcode@0.22.0",
-  "Milky2018/vcode_regalloc@0.22.0",
-}
+description = "Zero-dependency x86-64 ISA assembler, immediate rules, ABI definitions, and relocation linker"
 
 preferred_target = "wasm-gc"
 

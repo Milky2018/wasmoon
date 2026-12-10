@@ -1,0 +1,5 @@
+import {
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/vcode",
+  "Milky2018/regalloc",
+}

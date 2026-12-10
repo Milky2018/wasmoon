@@ -210,7 +210,7 @@ async fn run_explore_with_compiler(
     let _ = @wasm_optimize.optimize_with_level(
       milk_result,
       wasm_validation_context,
-      @optimize.OptLevel::from_int(normalize_opt_level(opt_level)),
+      @wasm_optimize.OptLevel::from_int(normalize_opt_level(opt_level)),
       scalar_callees~,
       immutable_table_zero_targets~,
       expand_checked_leaves=formbt,

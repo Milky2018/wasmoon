@@ -23,10 +23,6 @@ test "WASI signal numbers map to host signals" {
 }
 
 ///|
-#borrow(fds)
-extern "c" fn make_pipe(fds : FixedArray[Int32]) -> Int32 = "wasmoon_async_test_pipe"
-
-///|
 extern "c" fn high_fd(fd : Int32) -> Int32 = "wasmoon_test_high_fd"
 
 ///|
@@ -34,7 +30,7 @@ test "poll reports per-descriptor readiness, timeout and pipe hangup" {
   let null = @wasi.native_open_read(@test_fs.null_device()).unwrap()
   defer @native_host.c_close(null) |> ignore
   let pipe : FixedArray[Int32] = [0, 0]
-  assert_eq(make_pipe(pipe), 0)
+  assert_eq(@reactor.c_test_pipe(pipe), 0)
   defer @native_host.c_close(pipe[0]) |> ignore
   fn check(
     fds : FixedArray[Int32],
@@ -75,7 +71,7 @@ test "poll reports per-descriptor readiness, timeout and pipe hangup" {
 test "Windows pipe write readiness returns when a full pipe is drained" {
   guard @native_host.is_windows() else { return }
   let pipe : FixedArray[Int32] = [0, 0]
-  assert_eq(make_pipe(pipe), 0)
+  assert_eq(@reactor.c_test_pipe(pipe), 0)
   defer @native_host.c_close(pipe[0]) |> ignore
   defer @native_host.c_close(pipe[1]) |> ignore
   let ready : FixedArray[Int32] = [0]

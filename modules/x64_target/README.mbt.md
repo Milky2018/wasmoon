@@ -1,59 +1,29 @@
-# x64_target
+# Milky2018/x64_target
 
-x64 backend for direct MilkIR instruction selection.
+`Milky2018/x64_target` is Wasmoon's zero-dependency x86-64 platform library.
 
-This module owns x64 instruction selection, validation and lowering of an
-embedding-provided internal ABI contract, register allocation policy, frame
-layout, machine-code emission, relocations, and final linking. A
-`DirectLoweringSession` consumes the streaming native-lowering protocol and
-constructs verified x64 Target VCode without an intermediate function graph.
+It provides pure hardware primitives without depending on any compiler IR,
+register allocator, or WebAssembly runtime:
 
-## Package
+- `CodeBuffer`: mechanical x86-64 GPR, SSE/AVX-128, and atomic instruction
+  encoding plus local `rel32` displacement patching.
+- Hardware immediate legality predicates (`fits_signed_imm32`,
+  `fits_signed_imm8`) and System V AMD64 / Windows x64 ABI register constants.
+- `prepare_x64_link` and `X64LinkPlan`: generic PC-relative/absolute relocation
+  patching and automatic RIP-indirect veneer generation for out-of-range calls.
 
-- `Milky2018/x64_target`: x64 Target VCode, lowering, allocation, frame layout,
-  emission, and linking.
+## Example
 
-## When to use it
-
-Use this module as the target sink for `Milky2018/milkir/native`, then install
-its generated code object through the embedding runtime.
-
-## Example: define the internal ABI
-
-```moonbit check
+```mbt check
 ///|
-test "validate the x64 internal ABI" {
-  @x64_target.InternalAbi::new(
-    7,
-    10,
-    [6, 2, 1, 8, 9],
-    [0, 1, 2, 3, 4, 5, 6, 7],
-    [0, 2],
-    [0, 1],
-  )
-  |> ignore
+test "assemble and link an x64 call" {
+  let buf = @x64_target.CodeBuffer::new()
+  buf.x86_emit_gpr(Add, R32, 7, 6)
+  buf.x86_emit_gpr(Mov, R32, 0, 7)
+  buf.x86_emit_ret()
+  let linked = @x64_target.prepare_x64_link(buf.code(), []).link(0x1000L, (
+    _ : String,
+  ) => None)
+  inspect(linked.length() > 0, content="true")
 }
 ```
-
-## Integration
-
-Finish a `DirectLoweringSession`, then use `compile_selected` for the aggregate
-path, or call `allocate`, `plan_frame`, and `emit` when inspecting checkpoints.
-The returned `UnlinkedCodeObject` contains bytes, relocations, and safepoints;
-the embedding application supplies symbol addresses and executable memory.
-
-`compile` accepts an optional `on_event` callback that reports generic stage
-boundaries and a read-only allocation summary. This lets an embedding collect
-metrics without coupling the target to a product metrics system. The callback
-must not mutate compiler inputs.
-
-Parallel moves use R15 and XMM13 as dedicated transfer scratches and share the
-target-neutral emergency-aware move planner with AArch64. R10 and XMM14 remain
-the allocator's spill/edit scratches; R11 is a declared fixed-operand-only
-instruction temporary, and XMM15 remains reserved for emitter-local expansion.
-The frame reserves a raw 16-byte emergency area only for move groups that
-require it.
-
-Frame planning includes writes made by late parallel transfers to the reserved
-R15 temporary. The same call transfer planner is used for emission and this
-register footprint; a function saves R15 only when its emitted transfers need it.

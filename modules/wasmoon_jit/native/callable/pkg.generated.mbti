@@ -1,15 +1,27 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasmoon_jit/native/callable"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
 
 // Errors
 
 // Types and methods
+type NativeCallableRegistry
+pub fn NativeCallableRegistry::NativeCallableRegistry() -> Self
+pub fn NativeCallableRegistry::clear(Self) -> Unit
+pub fn NativeCallableRegistry::native_view(Self) -> NativeCallableView
+pub fn NativeCallableRegistry::replace(Self, Array[Int32], Array[(Int64, Int32)]) -> Unit
+pub fn NativeCallableRegistry::replace_functions(Self, Array[(Int32, Int64)], Array[(Int64, Int32)]) -> Unit
+#deprecated
+pub fn NativeCallableRegistry::to_repr(Self) -> @debug.Repr
+pub impl @debug.Debug for NativeCallableRegistry
+
+pub type NativeCallableView
 
 // Type aliases
-pub using @Milky2018/wasmoon_runtime/native/callable {type NativeCallableRegistry}
-
-pub using @Milky2018/wasmoon_runtime/native/callable {type NativeCallableView}
 
 // Traits

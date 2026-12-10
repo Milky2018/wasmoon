@@ -48,7 +48,7 @@ test "interpreter timeout bounds loops and preserves subsequent calls" {
 ///|
 fn timeout_jit(instrumented : Bool) -> @jit.JITModule raise {
   let mod_ = timeout_module()
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
@@ -56,9 +56,9 @@ fn timeout_jit(instrumented : Bool) -> @jit.JITModule raise {
     enable_cancellation=instrumented,
   )
   @jit.JITModule::load_artifact(
-    @commands.verify_compiled_jit_artifact(artifact),
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
 }
@@ -102,7 +102,7 @@ test "JIT timeout requires cancellation instrumentation" {
 
 ///|
 async test "invocation deadline includes suspended host time" {
-  guard @wasmoon_jit.InvocationControl::new(Some(1), None) is Some(control) else {
+  guard @control.InvocationControl::new(Some(1), None) is Some(control) else {
     fail("valid timeout rejected")
   }
   @async.sleep(10)
@@ -123,7 +123,7 @@ test "interpreter timeout includes a final blocking host call" {
   defer store.close()
   let addr = store.alloc_host_func_with_caller(
     (_caller, _args) => {
-      guard @wasmoon_jit.InvocationControl::new(Some(5), None) is Some(wait) else {
+      guard @control.InvocationControl::new(Some(5), None) is Some(wait) else {
         raise Unreachable
       }
       while !wait.expired() {

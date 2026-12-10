@@ -53,8 +53,8 @@ fn runtime_artifact_code(
 fn runtime_artifact_function(
   function_index : Int32,
   code : Array[Byte],
-  signature : @native.Signature,
-  relocations~ : Array[@code_object.Relocation] = [],
+  signature : @artifact.Signature,
+  relocations~ : Array[@artifact.Relocation] = [],
 ) -> @artifact.FunctionCode {
   {
     identity: {
@@ -76,7 +76,7 @@ fn runtime_artifact_function(
 ///|
 fn load_runtime_artifact(
   artifact : @artifact.Artifact,
-  runtime_symbols~ : Array[@native.ExternalSymbol] = [],
+  runtime_symbols~ : Array[@artifact.ExternalSymbol] = [],
 ) -> @wasmoon_jit.LoadedArtifact raise @wasmoon_jit.ArtifactLoadError {
   let compatibility = @wasmoon_jit.artifact_compatibility(
     artifact.manifest,
@@ -89,8 +89,8 @@ fn load_runtime_artifact(
 
 ///|
 fn runtime_call_relocation(
-  target : @code_object.RelocationTarget,
-) -> @code_object.Relocation raise @wasmoon_jit.JitPipelineError {
+  target : @artifact.RelocationTarget,
+) -> @artifact.Relocation raise @wasmoon_jit.JitPipelineError {
   match @wasmoon_jit.host_native_target() {
     X64 => Relocation(1, X64PcRelative32, target)
     AArch64 => Relocation(0, AArch64Call26, target)
@@ -204,7 +204,7 @@ test "JITModule resolves imported Code symbols transactionally" {
 
 ///|
 test "JITModule resolves named Wasmoon runtime symbols" {
-  let runtime_symbol = @native.ExternalSymbol("wasmoon.runtime.cancel_poll")
+  let runtime_symbol = @artifact.ExternalSymbol("wasmoon.runtime.cancel_poll")
   let artifact : @artifact.Artifact = {
     manifest: runtime_artifact_manifest(),
     imports: [],
@@ -278,7 +278,7 @@ test "failed artifact replacement leaves the previous module executable" {
     [([], [I32])],
     function_names=["answer"],
   )
-  let missing = @native.ExternalSymbol("missing.runtime.symbol")
+  let missing = @artifact.ExternalSymbol("missing.runtime.symbol")
   let bad_artifact : @artifact.Artifact = {
     manifest: runtime_artifact_manifest(),
     imports: [],

@@ -1,0 +1,8 @@
+#cfg(target="native")
+import {
+  "Milky2018/wasmoon_jit/native" @ownership,
+}
+
+options(
+  targets: { "exec_memory.mbt": [ "native" ] },
+)

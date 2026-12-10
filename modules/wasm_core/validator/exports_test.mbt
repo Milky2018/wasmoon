@@ -78,6 +78,16 @@ test "protected validation evidence rejects negative tag exports" {
   } noraise {
     _ => fail("protected validation accepted a negative tag export")
   }
+  let invalid = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
+  try @validator.ValidatedModule::new_with_context(invalid) catch {
+    WithContext(ctx) => {
+      assert_true(ctx.format().contains("in function: func[0]"))
+      assert_true(ctx.format().contains("instruction: LocalGet(0)"))
+    }
+    error => fail("expected contextual validation error, got \{error}")
+  } noraise {
+    _ => fail("protected contextual validation accepted an invalid body")
+  }
 }
 
 ///|

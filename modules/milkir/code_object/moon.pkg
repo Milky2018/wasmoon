@@ -1,0 +1,4 @@
+import {
+  "moonbitlang/core/hashset",
+  "Milky2018/milkir/native_types" @native,
+}

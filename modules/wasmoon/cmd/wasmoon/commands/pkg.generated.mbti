@@ -3,20 +3,19 @@ package "Milky2018/wasmoon/cmd/wasmoon/commands"
 
 import {
   "Milky2018/wasm_core/types",
-  "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon/cmd/wasmoon/commands/component",
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
-  "Milky2018/wasmoon_runtime/clock",
+  "Milky2018/wasmoon_jit/perf",
 }
 
 // Values
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
-pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (@wasmoon_jit.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise @wasmoon_jit.JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @clock.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, formbt? : Bool) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (@wasmoon_jit.CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : @wasmoon_jit.NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise @wasmoon_jit.JITCompileError
 
 pub async fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, @component.ComponentErrorFormat, component_implements? : Bool) -> Int32
 
@@ -47,53 +46,20 @@ pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : B
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> @wasmoon_jit.LoadedArtifact raise @loader.ArtifactLoadError
 
 // Errors
-pub(all) suberror JITCompileError {
-  ParseFailed(String)
-  ValidationFailed(String)
-  TargetFailed(String)
-  ManifestFailed(String)
-  OptimizationFailed(Int32, String)
-  LoweringFailed(Int32, String)
-}
-pub impl Show for JITCompileError
 
 // Types and methods
-pub struct CompileProgress {
-  stage : CompileStage
-  func_idx : Int32?
-  func_name : String?
-  total_funcs : Int32
-  compiled_funcs : Int32
-  elapsed_us : Int64
-  message : String?
-}
-pub fn CompileProgress::CompileProgress(CompileStage, Int32, Int32, Int64, func_idx? : Int32?, func_name? : String?, message? : String?) -> Self
-
-pub(all) enum CompileStage {
-  Parse
-  Verify
-  Translate
-  Optimize
-  Lower
-  Regalloc
-  Codegen
-  Link
-  Done
-  Failed
-}
-pub fn CompileStage::output(Self, &Logger) -> Unit
-pub fn CompileStage::to_string(Self) -> String
-pub impl Show for CompileStage
-
-type ValidatedJITInput
-pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
-pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @wasmoon_jit.LoadedArtifact
-pub fn ValidatedJITInput::parse(Bytes) -> Self raise
-pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 
 // Type aliases
+pub using @wasmoon_jit {type CompileProgress}
+
+pub using @wasmoon_jit {type CompileStage}
+
 pub using @component {type ComponentErrorCode}
 
 pub using @component {type ComponentErrorFormat}
+
+pub using @wasmoon_jit {type JITCompileError}
+
+pub using @wasmoon_jit {type ValidatedJITInput}
 
 // Traits

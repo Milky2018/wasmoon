@@ -4,8 +4,8 @@ package "Milky2018/milkir/native"
 import {
   "Milky2018/milkir",
   "Milky2018/milkir/native/adapter",
-  "Milky2018/vcode/native_lowering",
-  "Milky2018/vcode/native_types",
+  "Milky2018/milkir/native_lowering",
+  "Milky2018/milkir/native_types",
   "moonbitlang/core/debug",
 }
 

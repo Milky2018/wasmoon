@@ -25,7 +25,7 @@ cache directory. Call `load_or_compile` from an async function, then bind the
 returned artifact to the current instance’s imports.
 
 ```mbt
-let input = @commands.ValidatedJITInput::parse(bytes)
+let input = @wasmoon_jit.ValidatedJITInput::parse(bytes)
 let loaded = input.load_or_compile(cache_dir=cache_dir, opt_level=2, formbt~)
 let module_ = @jit.JITModule::load_artifact_with_imports(
   loaded, signatures, imports,

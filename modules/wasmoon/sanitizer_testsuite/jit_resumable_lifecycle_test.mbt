@@ -6,7 +6,7 @@ fn build_resumable_lifecycle_context(
   valid_func_type_indices~ : Bool = true,
   cooperative~ : Bool = false,
 ) -> @wast.JITModuleContext raise {
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
@@ -14,9 +14,9 @@ fn build_resumable_lifecycle_context(
     enable_cancellation=cooperative,
   )
   let jm = @jit.JITModule::load_artifact(
-    @commands.verify_compiled_jit_artifact(artifact),
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   assert_true(jm.set_cooperative_scheduling(cooperative))

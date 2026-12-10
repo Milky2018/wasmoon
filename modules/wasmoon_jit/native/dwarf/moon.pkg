@@ -1,0 +1,9 @@
+#cfg(target="native")
+import {
+  "moonbitlang/core/encoding/utf8",
+  "Milky2018/wasmoon_jit/native/ffi",
+}
+
+options(
+  targets: { "dwarf.mbt": [ "native" ], "ffi.mbt": [ "native" ] },
+)

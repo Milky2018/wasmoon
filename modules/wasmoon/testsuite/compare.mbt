@@ -442,7 +442,7 @@ fn run_jit_with_opt_level(
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    let (artifact, debug_db) = @commands.compile_module_to_jit(
+    let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
       mod_,
       debug=false,
       dump_on_trap=false,
@@ -454,12 +454,12 @@ fn run_jit_with_opt_level(
     let external_imports = @wast.build_external_imports_for_jit(
       mod_, instance, store,
     )
-    let loaded = @commands.verify_compiled_jit_artifact(artifact)
+    let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
     let jm = @jit.JITModule::load_artifact_with_imports(
       loaded,
       func_signatures,
       external_imports,
-      function_names=@commands.build_jit_function_names(mod_),
+      function_names=@wasmoon_jit.build_jit_function_names(mod_),
       debug_db~,
     )
     let mut gc_active = false

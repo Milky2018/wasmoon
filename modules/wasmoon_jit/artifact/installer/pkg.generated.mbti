@@ -2,10 +2,10 @@
 package "Milky2018/wasmoon_jit/artifact/installer"
 
 import {
-  "Milky2018/vcode/code_object",
+  "Milky2018/milkir/code_object",
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
-  "Milky2018/wasmoon_runtime/native",
+  "Milky2018/wasmoon_jit/native",
   "moonbitlang/core/debug",
 }
 

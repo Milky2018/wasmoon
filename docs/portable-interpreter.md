@@ -1,19 +1,21 @@
 # Core interpreter on the wasm target
 
-The `wasmoon_runtime` module provides `Milky2018/wasmoon_runtime/runtime` and
-`Milky2018/wasmoon_runtime/executor` on `native` and linear-memory `wasm`.
+The `wasmoon` module (`supported_targets = "native+wasm"`) provides
+`Milky2018/wasmoon/runtime` and `Milky2018/wasmoon/executor` on both `native`
+and linear-memory `wasm`.
 The interpreter executes guest WebAssembly instructions in MoonBit on both
-backends. It does not compile the guest to host WebAssembly or call a native JIT.
+backends. On `wasm`, it does not compile the guest to host WebAssembly or link
+any native JIT packages.
 
 ## Run the embedding example
 
 From the repository root, with the stable MoonBit toolchain:
 
 ```sh
-moon run modules/wasmoon_runtime/examples/embedding --target wasm
+moon run modules/wasmoon/examples/embedding --target wasm
 ```
 
-The [example](../modules/wasmoon_runtime/examples/embedding/main.mbt) contains a
+The [example](../modules/wasmoon/examples/embedding/main.mbt) contains a
 binary guest. It decodes and validates that binary, registers a typed host
 callback, instantiates the guest, and invokes a checked `executor.Function`.
 The guest stores and loads its argument, invokes the callback, and returns 43.
@@ -26,15 +28,17 @@ registry. See the [0.18.0 release notes](releases/0.18.0.md) for migration detai
 
 ## Dependency and implementation boundaries
 
-The native assembly now depends on the runtime:
+`wasmoon` is a dual-target (`native+wasm`) universal runtime module that depends
+on `wasmoon_jit` only when targeting `native`:
 
 ```text
-wasmoon (native product) -> wasmoon_jit -> wasmoon_runtime -> wasm_core
-wasmoon -> wasmoon_runtime/executor -> wasmoon_runtime/runtime
+wasmoon (native+wasm) -> wasm_core, wasm_component
+wasmoon [native only] -> wasmoon_jit -> milkir -> {regalloc, x64_target, aarch64_target}
 ```
 
-Arrows point from consumers to their dependencies. Neither portable runtime
-package imports the `wasmoon_jit` module or the native product module.
+Arrows point from consumers to their dependencies. On `--target wasm`, neither
+`wasmoon/runtime` nor `wasmoon/executor` imports `wasmoon_jit` or links native C
+archives.
 
 | Dependency | Shared semantics | Native implementation | wasm implementation |
 | --- | --- | --- | --- |
@@ -47,12 +51,12 @@ package imports the `wasmoon_jit` module or the native product module.
 | Async calls | Existing explicit execution stack and continuation driver | `moonbitlang/core/async` native integration | That library's wasm integration under `moonrun` |
 
 `#cfg` declarations and target-selected files implement the physical differences.
-There is no storage vtable on each interpreter memory access. Native integration
-primitives live under `wasmoon_runtime/native`; target selection excludes their C
-bindings, C stubs and machine-stack implementation from wasm. Managed quota and
-metadata implementations in those packages are ordinary MoonBit code. The
-`wasm_milkir` dependency supplies shared native reference-encoding constants;
-using these constants does not instantiate a compiler or generate guest code.
+There is no storage vtable on each interpreter memory access. Native JIT runtime
+descriptors and FFI primitives live under `wasmoon_jit/native` (imported by
+`wasmoon/runtime` only under `#cfg(target="native")`), while native OS file/poll
+helpers live under `wasmoon/host_io` (`+native`); target selection excludes their
+C bindings, C stubs and machine-stack implementation from `wasm`. Managed quota
+and metadata implementations on `wasm` are ordinary MoonBit code.
 
 Store, table and memory target variants stay in their respective packages because
 they implement one API and require access to the same private state. Guest
@@ -139,27 +143,23 @@ false on wasm. Native capabilities retain their existing values. The separate
 Core conformance adapter reports unsupported host mechanisms separately from
 passes and failures and exits nonzero for an unsupported file.
 
-## Native source compatibility
+## Unified package paths across targets
 
-The existing `wasmoon/runtime`, `wasmoon/executor`, `wasmoon/logger` and moved
-`wasmoon_jit` package paths remain native reexport facades. C and assembly source
-ownership moved once; the facades do not compile duplicate definitions.
-
-A MoonBit type reexport preserves type identity and methods, but does not provide
-all old package-qualified enum constructor shortcuts. Where needed, change
-`@runtime.StackUnderflow` to `@runtime.RuntimeError::StackUnderflow` (similarly for
-`GuestContinuationSignal`). Pattern matching with an inferred error type remains
-available. New portable code imports the canonical `wasmoon_runtime` paths.
-The wasm Store/Linker constructors cannot fail native-state allocation and do not
-declare that native-only error effect. Native constructors retain their effect.
+`Milky2018/wasmoon/runtime`, `Milky2018/wasmoon/executor`, `Milky2018/wasmoon/control`,
+`Milky2018/wasmoon/clock`, `Milky2018/wasmoon/logger`, and `Milky2018/wasmoon/wast/core`
+are the single canonical packages on both `native` and `wasm` (no separate
+`wasmoon_runtime` wrapper module or reexport facade is needed).
+The `wasm` Store/Linker constructors cannot fail native-state allocation and do not
+declare that native-only error effect; `native` constructors retain their effect.
 
 ## Verification
 
 ```sh
-moon check modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
-  --target wasm --warn-list +73 --deny-warn
-moon test modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
-  modules/wasmoon_runtime/wast --target wasm --warn-list +73 --deny-warn
+moon check modules/wasmoon/runtime modules/wasmoon/executor \
+  modules/wasmoon/wast/core modules/wasmoon/cmd/core-wast \
+  modules/wasmoon/examples/embedding --target wasm --warn-list +73 --deny-warn
+moon test modules/wasmoon/runtime modules/wasmoon/executor \
+  modules/wasmoon/wast/core --target wasm --warn-list +73 --deny-warn
 moonx scripts/run_portable_core_wast.mbtx
 ```
 

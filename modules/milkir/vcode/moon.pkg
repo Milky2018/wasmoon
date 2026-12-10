@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/priority_queue",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/regalloc/allocation_types",
+  "Milky2018/milkir/native_lowering" @lowering,
+}

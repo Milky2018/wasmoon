@@ -3,6 +3,7 @@ package "Milky2018/wasmoon/wasi_http"
 
 import {
   "Milky2018/wasm_component/model",
+  "Milky2018/wasm_component/validator",
   "Milky2018/wasmoon/component/runtime_impl",
   "Milky2018/wasmoon/component/runtime_impl/core",
   "Milky2018/wasmoon/wasi_component",
@@ -16,6 +17,7 @@ import {
 }
 
 // Values
+pub async fn run_http_command_component(@validator.ValidatedComponent, @wasi_component.WasiComponentCtx, network? : String, use_jit? : Bool, formbt? : Bool) -> Int32
 
 // Errors
 
@@ -73,6 +75,12 @@ pub async fn HttpHost::serve_connection(Self, @socket.Tcp, @runtime_impl.Compone
 type HttpInvocation
 
 type HttpResource
+
+pub struct PreparedHttpService {
+  // private fields
+}
+pub fn PreparedHttpService::new(@validator.ValidatedComponent, middleware? : Array[@validator.ValidatedComponent], use_jit? : Bool, formbt? : Bool) -> Self raise
+pub async fn PreparedHttpService::serve_connection(Self, @socket.Tcp, @wasi_component.WasiComponentCtx, network? : String) -> Unit
 
 // Type aliases
 

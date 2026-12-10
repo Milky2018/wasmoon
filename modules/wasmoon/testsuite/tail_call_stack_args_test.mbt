@@ -128,18 +128,18 @@ test "expanded SysV tail calls preserve native helper entry alignment" {
     #|    i64.const 9 i64.const 10 i64.const 11 i64.const 12
     #|    i32.const 0 return_call_indirect (type $wide)))
   let mod_ = @wat.parse(source)
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
     opt_level=0,
   )
-  let loaded = @commands.verify_compiled_jit_artifact(artifact)
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jm = @jit.JITModule::load_artifact_with_imports(
     loaded,
     @wast.build_func_signatures(mod_),
     { "host": { "alignment": probe } },
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   defer jm.close()

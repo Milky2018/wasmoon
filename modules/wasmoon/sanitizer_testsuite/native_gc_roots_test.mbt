@@ -6,7 +6,7 @@ fn build_gc_root_context(
   enable_cancellation~ : Bool = false,
   opt_level~ : Int32 = 0,
 ) -> @wast.JITModuleContext raise {
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
@@ -15,12 +15,12 @@ fn build_gc_root_context(
     enable_cancellation~,
     stack_switching=true,
   )
-  let loaded = @commands.verify_compiled_jit_artifact(artifact)
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jit_module = @jit.JITModule::load_artifact_with_imports(
     loaded,
     @wast.build_func_signatures(mod_),
     @wast.build_external_imports_for_jit(mod_, instance, store),
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
     resource_budget=store.resource_budget,
   )

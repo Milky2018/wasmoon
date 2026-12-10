@@ -1,5 +1,0 @@
-import {
-  "Milky2018/wasmoon_runtime/native/host_io/wasi" @implementation,
-}
-
-supported_targets = "+native"

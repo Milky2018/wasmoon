@@ -4,14 +4,16 @@ package "Milky2018/wasmoon/jit/execution"
 import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/jit",
+  "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_jit",
-  "Milky2018/wasmoon_runtime/native/bridge",
-  "Milky2018/wasmoon_runtime/runtime",
+  "Milky2018/wasmoon_jit/native/bridge",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
+
+pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension~ : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
 pub fn build_external_imports_for_jit(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Map[String, Map[String, Int64]]
 
@@ -39,6 +41,8 @@ pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstanc
 
 pub fn register_owned_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> FuncrefRegistration raise @runtime.RuntimeError
 
+pub fn rewrite_module_alias_indices_for_jit(@types.Module, @runtime.ModuleInstance) -> @types.Module
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub(all) suberror JITCoreCallError {
@@ -52,7 +56,7 @@ pub(all) suberror JITCoreCallError {
   Exit(Int32)
   HostInvocation(@runtime.RuntimeError)
   GcSetupFailed(String)
-  ExecutionStateFailure(@Milky2018/wasmoon_runtime/native/execution.NativeExecutionStateError)
+  ExecutionStateFailure(@Milky2018/wasmoon_jit/native/execution.NativeExecutionStateError)
 }
 pub fn JITCoreCallError::equal(Self, Self) -> Bool
 pub fn JITCoreCallError::not_equal(Self, Self) -> Bool
@@ -60,6 +64,17 @@ pub fn JITCoreCallError::output(Self, &Logger) -> Unit
 pub fn JITCoreCallError::to_repr(Self) -> @debug.Repr
 pub fn JITCoreCallError::to_string(Self) -> String
 pub impl Show for JITCoreCallError
+
+#derive(@debug.Debug)
+pub(all) suberror JITInstanceBindError {
+  FuncrefRegistration(@runtime.RuntimeError)
+  FiberStackConfiguration
+  MemoryInit(@runtime.RuntimeError)
+  GlobalInit(@runtime.RuntimeError)
+  TableInit(@runtime.RuntimeError)
+  SegmentInit(@runtime.RuntimeError)
+  HostcallDispatcher(@runtime.RuntimeError)
+}
 
 // Types and methods
 type FuncrefRegistration

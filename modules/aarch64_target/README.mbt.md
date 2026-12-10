@@ -1,67 +1,32 @@
-# aarch64_target
+# Milky2018/aarch64_target
 
-AArch64 backend for direct MilkIR instruction selection.
+`Milky2018/aarch64_target` is Wasmoon's zero-dependency AArch64 platform
+library.
 
-This module owns AArch64 instruction selection, validation and lowering of an
-embedding-provided internal ABI contract, register allocation policy, frame
-layout, machine-code emission, relocations, veneers, and final linking.
+It provides pure hardware primitives without depending on any compiler IR,
+register allocator, or WebAssembly runtime:
 
-## Package
+- `CodeBuffer`: mechanical 32-bit word assembler with local labels and
+  two-word `imm19` conditional branch relaxation (`b.cond` / `cbz` / `cbnz`
+  inverted over `imm26` `b`).
+- Hardware immediate legality and bitmask immediate encoding
+  (`logical_immediate_bits`, `add_sub_immediate_shift`, `valid_imm_binary`,
+  `encode_imm_binary`) plus AAPCS64 ABI register constants.
+- `prepare_aarch64_link` and `AArch64LinkPlan`: generic branch, page, and
+  absolute relocation patching with automatic 16-byte indirect branch veneers.
 
-- `Milky2018/aarch64_target`: AArch64 Target VCode, lowering, allocation, frame
-  layout, emission, and linking.
+## Example
 
-## When to use it
-
-Use this module as the target sink for `Milky2018/milkir/native`, then install
-its generated code object through the embedding runtime.
-
-Environment fields are materialized at each lowered occurrence. MilkIR
-owns whether stable fields remain separate rematerializable values; the target
-does not merge them with distance or register-pressure heuristics. No physical
-register is reserved for embedding context data.
-
-## Example: define the internal ABI
-
-```moonbit check
+```mbt check
 ///|
-test "validate the AArch64 internal ABI" {
-  @aarch64_target.InternalAbi::new(
-    0,
-    8,
-    [1, 2, 3, 4, 5, 6, 7],
-    [0, 1, 2, 3, 4, 5, 6, 7],
-    [0, 1, 2, 3, 4, 5, 6, 7],
-    [0, 1, 2, 3, 4, 5, 6, 7],
+test "assemble and link an AArch64 return sequence" {
+  let buf = @aarch64_target.CodeBuffer::new()
+  buf.emit_word(@aarch64_target.encode_imm_binary(W32, Add, 1UL, 0, 0))
+  buf.emit_word(@aarch64_target.AARCH64_RET)
+  let linked = @aarch64_target.prepare_aarch64_link(buf.code(), []).link(
+    0x1000L,
+    (_ : String) => None,
   )
-  |> ignore
+  inspect(linked.length(), content="8")
 }
 ```
-
-## Integration
-
-Finish a `DirectLoweringSession`, then use `compile_selected` for the complete
-AArch64 target pipeline. It produces a verified
-`Milky2018/vcode/code_object` value. Runtime symbol resolution, relocation
-application, and executable-memory ownership
-remain responsibilities of the embedding application.
-
-`compile` performs allocation, frame planning, and emission without repeating
-checkpoint validation. Its optional `on_event` callback reports generic stage
-boundaries and a read-only allocation summary so an embedding can collect
-metrics without coupling this module to a product metrics system. The callback
-must not mutate compiler inputs.
-
-Internal functions use the tail-call convention: an ordinary internal caller
-places stack arguments in its reserved outgoing area, the callee pops that
-incoming area on return, and the call pseudo immediately restores the caller's
-frame-base SP. A function containing true tail calls enlarges its incoming area
-in the prologue to the maximum tail-callee requirement, then reuses that area
-when transferring control. Platform calls continue to use ordinary AAPCS64
-caller-owned stack arguments.
-
-Parallel moves reserve X15 and V18 as one transfer scratch per register bank.
-X16 remains stack-address-only, while X17 and V16/V17 serve instruction and
-regalloc spill needs. A stack cycle that temporarily needs the live transfer
-scratch receives one verified 16-byte emergency frame area; ordinary frames
-do not pay for it.

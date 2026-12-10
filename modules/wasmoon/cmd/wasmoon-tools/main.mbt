@@ -476,12 +476,13 @@ fn read_stdin_all_bytes() -> Bytes {
   let out : Array[Byte] = []
   let buf = FixedArray::make(4096, b'\x00')
   while true {
-    match @wasi.native_read(0, buf, 4096) {
-      Some(n) if n > 0 =>
-        for i in 0..<n {
-          out.push(buf[i])
-        }
-      _ => break
+    let n = @host_io.c_read(0, buf, 4096)
+    if n > 0 {
+      for i in 0..<n {
+        out.push(buf[i])
+      }
+    } else {
+      break
     }
   }
   Bytes::from_array(out)

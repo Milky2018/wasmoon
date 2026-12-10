@@ -20,8 +20,10 @@ async test "CLI entry preserves Store function identities and abstract array res
     code,
     Imports(store),
   )
+  let validated = validate_module_for_execution(code)
   let results = run_with_jit(
     code,
+    validated,
     instance,
     store,
     find_exported_func_idx(code, "run").unwrap(),

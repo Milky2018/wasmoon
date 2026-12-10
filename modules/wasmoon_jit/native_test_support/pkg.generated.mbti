@@ -2,8 +2,8 @@
 package "Milky2018/wasmoon_jit/native_test_support"
 
 import {
-  "Milky2018/wasmoon_runtime/native/callable",
-  "Milky2018/wasmoon_runtime/native/ffi",
+  "Milky2018/wasmoon_jit/native/callable",
+  "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
