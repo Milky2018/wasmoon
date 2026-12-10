@@ -1,5 +1,6 @@
 ----
 import {
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/core/buffer",
@@ -376,7 +377,8 @@ async fn digest(root : String) -> String {
     bytes.write_int64_le(data.length().to_int64())
     bytes.write_bytesview(data)
   }
-  @crypto.bytes_to_hex_string(@crypto.sha256(bytes.to_bytes()))
+  let digest = @crypto.sha256(bytes.to_bytes())
+  @hex.encode(Bytes::from_array(digest))
 }
 
 ///|

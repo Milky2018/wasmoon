@@ -20,6 +20,7 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/x/crypto",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/encoding/utf8",
   "Milky2018/wasmoon/executor",
   "Milky2018/wasmoon/runtime",
