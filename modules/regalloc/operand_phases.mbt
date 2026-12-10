@@ -177,6 +177,7 @@ priv struct OperandTie {
 /// Reads and writes that must share one physical location. An untied operand
 /// contributes one set of requirements and a tie combines those of its members.
 #valtype
+#derive(Eq)
 priv struct OperandPhases {
   incoming : VirtualReg?
   late : VirtualReg?
@@ -238,6 +239,7 @@ fn OperandPhases::reads_conflict(
   other : OperandPhases,
 ) -> Bool {
   different_values(self.incoming, other.incoming) ||
+  different_values(self.late, other.late) ||
   different_values(self.late, other.early_def)
 }
 

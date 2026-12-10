@@ -28,24 +28,6 @@ fn live_home_value_at(
 }
 
 ///|
-fn live_register_value_at(
-  register_home_segments : Array[Array[Int32]],
-  resident_by_register : Array[Int32],
-  segments : Array[AllocationSegment],
-  register_index : Int32,
-  point : ProgramPoint,
-  block_order : Array[Int32],
-) -> VirtualReg? {
-  let resident = resident_by_register[register_index]
-  if resident >= 0 && segments[resident].range.contains(point, block_order) {
-    return Some(segments[resident].value)
-  }
-  live_home_value_at(
-    register_home_segments, segments, register_index, point, block_order,
-  )
-}
-
-///|
 fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   plan : AllocationWork[S],
   function : F,
@@ -82,10 +64,11 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     let register_index = register_indexes
       .find(environment.allocatable_regs, reg)
       .unwrap()
+    // A cached copy of a spill home can be discarded. Restoring it after
+    // the instruction could overwrite a result defined in this register.
     match
-      live_register_value_at(
-        register_home_segments, resident_by_register, segments, register_index, point,
-        block_order,
+      live_home_value_at(
+        register_home_segments, segments, register_index, point, block_order,
       ) {
       None => return Some(reg)
       Some(value) =>
@@ -324,7 +307,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
   let blocked_temps : Array[PhysicalReg] = []
-  let non_home_read_peers : Array[Int32] = []
+  let placed_by_location : Map[(Int32, Int32), Array[Int32]] = Map([])
   let restored_residents : Array[(Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
@@ -788,34 +771,33 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             _ => None
           }
         }
-        // Distinct incoming values read at their own homes are already kept
-        // apart by liveness. A safepoint can have many such metadata operands.
-        non_home_read_peers.clear()
-        for i, op in operands {
-          if operand_tie_slots[i] is Some(_) ||
-            !(op.role is Use) ||
-            candidates[i] != plan.sink.value_location(op.vreg.id) {
-            non_home_read_peers.push(i)
+        // Fixed operands and ties with chosen locations constrain even the
+        // first operand. Index them and subsequent assignments by physical slot.
+        placed_by_location.clear()
+        fn record_placement(index : Int32, location : Location) -> Unit {
+          let key = location_key(location)
+          match placed_by_location.get(key) {
+            None => placed_by_location[key] = [index]
+            Some(peers) => {
+              // Repeated reads with identical phases impose the same constraint.
+              let phases = operand_phases(index)
+              if !peers.any(other => operand_phases(other) == phases) {
+                peers.push(index)
+              }
+            }
+          }
+        }
+        for index in 0..<operands.length() {
+          if peer_location(index, false) is Some(location) {
+            record_placement(index, location)
           }
         }
         fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
-          fn conflicts(other : Int32) -> Bool {
-            other != index &&
-            peer_location(other, false) is Some(used) &&
-            move_aliases(used, location) &&
-            operand_phases(index).interferes(operand_phases(other))
+          guard placed_by_location.get(location_key(location)) is Some(peers) else {
+            return false
           }
-          let op = operands[index]
-          if op.role is Use &&
-            plan.sink.value_location(op.vreg.id) == Some(location) {
-            return non_home_read_peers.any(conflicts)
-          }
-          for other in 0..<operands.length() {
-            if conflicts(other) {
-              return true
-            }
-          }
-          false
+          let phases = operand_phases(index)
+          peers.any(other => phases.interferes(operand_phases(other)))
         }
         // Reserve surviving scratch registers before assigning the other operands.
         if assignment_order.length() < operands.length() {
@@ -844,10 +826,6 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               raise InvalidPlan(
                 message="overlapping operands require the same location",
               )
-            }
-            if operand.role is Use && candidate == home {
-              // Later home reads must account for this operand's new location.
-              non_home_read_peers.push(operand_index)
             }
             candidates[operand_index] = if operand.constraint is AnyLocation &&
               home.is_spill() &&
@@ -924,6 +902,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                   reg_location(reg)
                 }
               }
+          }
+          if peer_location(operand_index, false) is None {
+            record_placement(operand_index, selected)
           }
           assigned[operand_index] = Some(selected)
           if tie_slot is Some(slot) {

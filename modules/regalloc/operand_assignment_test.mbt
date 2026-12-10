@@ -734,3 +734,61 @@ test "a redirected UseDef invalidates the earlier register copy" {
     }
   }
 }
+
+///|
+test "a borrowed register keeps its late result after reading a spilled value" {
+  let a = value(0)
+  let b = value(1)
+  let c = value(2)
+  let use_c = @regalloc.Operand::use_reg(c)
+  let function = single_block(
+    3,
+    [
+      [
+        @regalloc.Operand::def(b).with_constraint(FixedReg(int_reg(1))),
+        @regalloc.Operand::def(c).with_constraint(FixedReg(int_reg(0))),
+      ],
+      [
+        @regalloc.Operand::def(a),
+        { ..@regalloc.Operand::use_reg(b), role: UseDef, }.with_timing(Late),
+        use_c.with_timing(Late),
+      ],
+      [@regalloc.Operand::use_reg(a), use_c.with_constraint(AnyLocation)],
+    ],
+    [[], [], []],
+  )
+  @regalloc.allocate_function(
+    function,
+    MachineEnv([int_reg(0), int_reg(1)], []),
+  )
+  |> ignore
+}
+
+///|
+test "tied late reads of different values conflict in every operand order" {
+  let a = value(0)
+  let b = value(1)
+  let read = @regalloc.Operand::use_reg(a).with_timing(Late).with_tie(1)
+  let forwarded = @regalloc.Operand::use_reg(b).with_timing(Late).with_tie(1)
+  let write = @regalloc.Operand::def(b)
+    .with_timing(Early)
+    .with_constraint(FixedReg(int_reg(2)))
+  let env = @regalloc.MachineEnv([int_reg(0), int_reg(1)], [int_reg(2)])
+  for
+    ops in [
+      [read, forwarded, write],
+      [forwarded, read, write],
+      [write, read, forwarded],
+      [write, forwarded, read],
+      [forwarded, write, read],
+      [read, write, forwarded],
+    ] {
+    let f = single_block(2, [ops], [[]], entry_values=[a])
+    let result = Ok(
+      @regalloc.allocate_function(f, env, config=RegallocConfig(verify=false)),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(InvalidPlan(message=_)))
+  }
+}
