@@ -83,9 +83,10 @@ pub fn wasm_validation_context(
 pub fn scalar_callees(
   ctx : TranslationContext,
   module_ : @types.Module,
+  include_void_leaves~ : Bool = false,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> Map[Int32, @milkir.Function] {
-  ctx.scalar_callees(module_, instruction_sources~)
+  ctx.scalar_callees(module_, include_void_leaves~, instruction_sources~)
 }
 
 ///|

@@ -128,8 +128,8 @@ fn native_component_session_with_contexts(
       owner.val = Some(store.identity())
     }
   }
-  let engine = @runtime_impl.CoreExecutionEngine(
-    fn(store, module_, instance) raise @runtime_impl.ComponentRuntimeError {
+  let engine = @runtime_impl.CoreExecutionEngine::for_definitions(
+    fn(store, definition, instance) raise @runtime_impl.ComponentRuntimeError {
       check_store(store) catch {
         error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
       }
@@ -147,7 +147,7 @@ fn native_component_session_with_contexts(
       let pending_suspension : Ref[@runtime_impl.CoreSuspension?] = Ref(None)
       let suspension_enabled = Ref(false)
       let (core, funcrefs) = load_component_jit_context(
-        module_,
+        definition,
         instance,
         store,
         target,
@@ -231,6 +231,12 @@ fn native_component_session_with_contexts(
           }
         }
       }
+    },
+    decode=(store, bytes) => {
+      check_store(store) catch {
+        error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
+      }
+      @runtime_impl.CoreModuleDefinition::decode(store, bytes)
     },
     prepare_store=fn(store) raise @runtime.RuntimeError {
       check_store(store)

@@ -324,7 +324,10 @@ pub async fn run_wasm(
     let parts = split_assignment(preload)
     match parts {
       Some((name, path)) => {
-        let preload_mod = load_module_from_path(path) catch {
+        let (preload_mod, preload_bytes, preload_sources) = load_module_with_binary_from_path(
+          path,
+          collect_sources=use_jit,
+        ) catch {
           e => {
             @logger.error("loading preload module '\{name}': \{e}")
             return 1
@@ -359,6 +362,8 @@ pub async fn run_wasm(
               opt_level,
               fn(_count) { () },
               fn(_error) { false },
+              source_module=preload_bytes,
+              instruction_sources=preload_sources,
               formbt~,
             ) {
             Ok(context) => {
@@ -650,6 +655,7 @@ fn jit_semantic_feature_bytes(
 fn build_jit_artifact_manifest(
   mod_ : @types.Module,
   source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
   actual_memory_max~ : Int32? = None,
   opt_level : Int32,
   local_compile_mask~ : Array[Bool]? = None,
@@ -662,15 +668,20 @@ fn build_jit_artifact_manifest(
     module_indirect_subtype_check_reason(mod_) is Some(_),
   )
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
+  let features = jit_semantic_feature_bytes(
+    actual_memory_max,
+    use_subtype_indirect_check,
+    local_compile_mask,
+    formbt~,
+  )
   let identity = @wasmoon_jit.artifact_module_identity(
     "wasm-module",
     source,
-    jit_semantic_feature_bytes(
-      actual_memory_max,
-      use_subtype_indirect_check,
-      local_compile_mask,
-      formbt~,
-    ),
+    if instance_rewritten {
+      features + b"\x03" + @encoder.encode_bytes(mod_)
+    } else {
+      features
+    },
   )
   @wasmoon_jit.build_host_artifact_manifest(
     module_identity=identity,
@@ -1059,6 +1070,7 @@ async fn run_with_jit(
       raise CommandFailure(1)
     }
     Ok(jm) => {
+      defer jm.close()
       // Configure the guarded native-fiber stack allocated for each JIT
       // invocation. Real-world programs may have large native frames after
       // register allocation, so the CLI uses a larger budget than the API
@@ -1277,7 +1289,6 @@ async fn run_with_jit(
               raise CommandFailure(1)
             }
           }
-          // NOTE: Memory and globals are freed automatically by JITContext finalizer (GC-managed)
           values
         }
         None => {
@@ -1518,6 +1529,7 @@ fn compile_validated_module_to_jit(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
 ) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
@@ -1594,14 +1606,23 @@ fn compile_validated_module_to_jit(
     translation_ctx,
   )
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
+    @wasm_frontend.scalar_callees(
+      translation_ctx,
+      mod_,
+      instruction_sources~,
+      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
+    )
   } else {
     Map([])
+  }
+  if nan_canonicalization {
+    scalar_callees.values().each(@optimize.canonicalize_nans)
   }
   let mut compiled_count = 0
   let manifest = build_jit_artifact_manifest(
     mod_,
     source_module~,
+    instance_rewritten~,
     actual_memory_max~,
     opt_level,
     local_compile_mask=compile_mask,

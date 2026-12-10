@@ -84,3 +84,26 @@ test "safepoint registration failure precedes executable installation" {
   )
   assert_eq(executable_mapping_count(), before)
 }
+
+///|
+test "trap code follows callable registry rebinding and executable lifetime" {
+  let artifact = transaction_test_loaded_artifact()
+  let caller = JITModule::load_artifact(artifact, [([], [])])
+  defer caller.close()
+  let callee = JITModule::load_artifact(artifact, [([], [])])
+  defer callee.close()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
+  caller.bind_callable_registry(registry, [], [])
+  let code = caller.trap_code.unwrap()
+  let pc = callee.address_ranges[0].start
+  callee.bind_callable_registry(registry, [], [])
+  assert_true(find_trap_symbols(code, pc) is Some(_))
+  callee.bind_callable_registry(NativeCallableRegistry(), [], [])
+  assert_true(find_trap_symbols(code, pc) is None)
+  callee.bind_callable_registry(registry, [], [])
+  let release = callee.retain_callable_owner()
+  callee.close()
+  assert_true(find_trap_symbols(code, pc) is Some(_))
+  release()
+  assert_true(find_trap_symbols(code, pc) is None)
+}

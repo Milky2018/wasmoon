@@ -126,6 +126,7 @@ pub(all) enum ComponentExtern {
   Component(ComponentClosure)
   Instance(ComponentInstance)
   CoreModule(@types.Module)
+  BinaryCoreModule(DecodedCoreModule)
   CoreInstance(CoreInstance)
   CoreFunc(CoreFuncRef)
   CoreTable(Int32)
@@ -136,6 +137,17 @@ pub(all) enum ComponentExtern {
 }
 
 ///|
+fn ComponentExtern::core_module_definition(
+  self : ComponentExtern,
+) -> CoreModuleDefinition? {
+  match self {
+    CoreModule(module_) => Some(HostModule(module_))
+    BinaryCoreModule(decoded) => Some(BinaryModule(decoded))
+    _ => None
+  }
+}
+
+///|
 pub impl Show for ComponentExtern with fn output(self, logger) {
   match self {
     Func(_) => logger.write_string("Func")
@@ -143,7 +155,7 @@ pub impl Show for ComponentExtern with fn output(self, logger) {
     Type(_) => logger.write_string("Type")
     Component(_) => logger.write_string("Component")
     Instance(_) => logger.write_string("Instance")
-    CoreModule(_) => logger.write_string("CoreModule")
+    CoreModule(_) | BinaryCoreModule(_) => logger.write_string("CoreModule")
     CoreInstance(_) => logger.write_string("CoreInstance")
     CoreFunc(_) => logger.write_string("CoreFunc")
     CoreTable(_) => logger.write_string("CoreTable")
@@ -165,7 +177,7 @@ pub(all) struct ComponentInstance {
   resource_table : ResourceTable
   stream_table : StreamTable
   async_state : AsyncState
-  core_modules : Array[@types.Module]
+  core_modules : Array[CoreModuleDefinition]
   core_instances : Array[CoreInstance]
   core_funcs : Array[CoreFuncRef]
   core_types : Array[Bytes]

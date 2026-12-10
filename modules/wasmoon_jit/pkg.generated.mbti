@@ -28,7 +28,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-66"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-69"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -489,6 +489,7 @@ pub fn NativeJITContext::memory_size(Self, Int32) -> Int64
 pub fn NativeJITContext::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> PreparedGCEnvironment raise GCSetupError
 pub fn NativeJITContext::refresh_table_layout(Self, Int32) -> Bool
 pub fn NativeJITContext::register_safepoints(Self, Int32, Array[@code_object.SafepointSite]) -> Bool
+pub fn NativeJITContext::register_trap_code(Self, @callable.NativeCallableRegistry, FixedArray[Int64]) -> NativeTrapCode
 pub fn NativeJITContext::set_callable_types(Self, Array[Int32], Array[Int32], Array[(Int64, Int32)], Array[Int32]) -> Unit
 pub fn NativeJITContext::set_cancellation_callback(Self, () -> Bool) -> Unit
 pub fn NativeJITContext::set_continuation_arena(Self, @ffi.NativeContinuationArena) -> Unit
@@ -551,6 +552,8 @@ pub(all) enum NativeTarget {
 pub fn NativeTarget::equal(Self, Self) -> Bool
 pub fn NativeTarget::not_equal(Self, Self) -> Bool
 pub fn NativeTarget::to_repr(Self) -> @debug.Repr
+
+pub type NativeTrapCode
 
 type NativeUncaughtException
 pub fn NativeUncaughtException::close(Self) -> Unit

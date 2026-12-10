@@ -191,13 +191,13 @@ pub fn CoreExecutionEngine::with_lifecycle(
   self : CoreExecutionEngine,
   lifecycle : CoreExecutionLifecycle,
 ) -> CoreExecutionEngine {
-  CoreExecutionEngine(
-    fn(store, module_, instance) raise ComponentRuntimeError {
+  CoreExecutionEngine::for_definitions(
+    fn(store, definition, instance) raise ComponentRuntimeError {
       // Registration runs embedder code and must hold a lease like invoke:
       // a callback that closes the linker would otherwise tear the engine
       // down mid-instantiation, and the registration would still commit.
       lifecycle.with_lease(fn() raise ComponentRuntimeError {
-        self.register_instance(store, module_, instance)
+        self.register_definition(store, definition, instance)
       })
     },
     fn(store, instance, func_idx, args, request) raise ComponentRuntimeError {
@@ -225,6 +225,9 @@ pub fn CoreExecutionEngine::with_lifecycle(
         Ok(outcome) => outcome
       }
       lifecycle.finish_outcome(outcome)
+    },
+    decode=(store, bytes) => {
+      lifecycle.with_lease(() => self.decode_module(store, bytes))
     },
     prepare_store=fn(store) raise @runtime.RuntimeError {
       self.prepare_store(store)

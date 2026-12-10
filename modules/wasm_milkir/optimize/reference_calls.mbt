@@ -32,7 +32,7 @@ fn inline_guarded_reference_calls(
           continue
         }
         callee.verify()
-        guard leaf_cost(callee) is Some((cost, false)) &&
+        guard classify_leaf(callee, false) is Some((cost, ScalarLeafBody)) &&
           callee.blocks[0]
           .instruction_ids()
           .all(id => callee.instruction_by_id(id).unwrap().opcode is Scalar(_)) else {
@@ -50,8 +50,7 @@ fn inline_guarded_reference_calls(
         templates[selected] = {
           body: callees[selected],
           cost: selected_cost,
-          reads_memory: false,
-          simple_read: false,
+          kind: ScalarLeafBody,
         }
       }
       candidates[type_index] = selected
