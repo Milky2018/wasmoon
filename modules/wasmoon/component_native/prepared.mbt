@@ -54,17 +54,21 @@ pub fn prepare_native_component_code(
     component : @component.Component,
   ) -> Unit raise @runtime_impl.ComponentRuntimeError {
     for bytes in component.core_modules {
-      let module_ = @parser.parse_module(bytes) catch {
+      let (module_, instruction_sources) = @parser.parse_module_with_sources(
+        bytes,
+      ) catch {
         error => raise NativeCompilationFailed(error.to_string())
       }
       let memory_max = declared_component_memory_max(module_)
-      let key = (@encoder.encode_bytes(module_), memory_max)
+      let key = (bytes, memory_max)
       if !artifacts.contains(key) {
         artifacts[key] = compile_component_artifact(
           module_,
           target,
           memory_max,
           opt_level,
+          source_bytes=bytes,
+          instruction_sources~,
           formbt~,
           checkpoint=fn() { () },
         )

@@ -25,18 +25,19 @@ fn resolve_import(
   match ext_opt {
     Some(ext) =>
       match (desc, ext) {
-        (CoreModuleType(_), CoreModule(_))
+        (CoreModuleType(_), CoreModule(_) | BinaryCoreModule(_))
         | (FuncType(_), Func(_))
         | (Value(_), Value(_))
         | (Type(_), Type(_))
         | (ComponentType(_), Component(_))
         | (InstanceType(_), Instance(_)) =>
           match (desc, ext) {
-            (CoreModuleType(index), CoreModule(module_)) => {
+            (CoreModuleType(index), _) if ext.core_module_definition()
+              is Some(definition) => {
               if index < 0 || index >= core_types.length() {
                 raise ImportTypeMismatch("invalid core module type index")
               }
-              check_core_module_against_type(module_, core_types[index])
+              parse_core_moduletype_spec(core_types[index]).check(definition)
               ext
             }
             (InstanceType(tyidx), Instance(inst)) => {
@@ -54,7 +55,7 @@ fn resolve_import(
             Type(_) => "type"
             Component(_) => "component"
             Instance(_) => "instance"
-            CoreModule(_) => "module"
+            CoreModule(_) | BinaryCoreModule(_) => "module"
             CoreInstance(_) => "instance"
             CoreFunc(_) => "func"
             CoreTable(_) => "table"
@@ -702,11 +703,14 @@ fn validate_instance_import_type(
                 match (desc, ext) {
                   (Type(SubResource), Func(_)) =>
                     raise ImportTypeMismatch("expected resource found func")
-                  (CoreModuleType(tyidx), CoreModule(m)) => {
+                  (CoreModuleType(tyidx), _) if ext.core_module_definition()
+                    is Some(definition) => {
                     if tyidx < 0 || tyidx >= local_core_types.length() {
                       raise ImportTypeMismatch("invalid core module type index")
                     }
-                    check_core_module_against_type(m, local_core_types[tyidx])
+                    parse_core_moduletype_spec(local_core_types[tyidx]).check(
+                      definition,
+                    )
                   }
                   (FuncType(tyidx), Func(func)) =>
                     require_component_func_type(name, tyidx, local_types, func)

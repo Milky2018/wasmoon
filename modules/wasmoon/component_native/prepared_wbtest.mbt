@@ -270,7 +270,7 @@ test "component compilation reentry cannot replace the owned core module" {
   defer store.close()
   let changed = Ref(false)
   let (context, registration) = load_component_jit_context(
-    module_,
+    HostModule(module_),
     instance,
     store,
     @wasmoon_jit.host_native_target(),
@@ -318,4 +318,138 @@ test "component preparation applies the range-check profile at O0" {
     })
     assert_eq(calls.length(), if formbt { 0 } else { 1 })
   }
+}
+
+///|
+test "inlined component stores retain the original core instruction offsets" {
+  let source =
+    #|(module (memory 1)
+    #| (func $set (param i32 i32)
+    #|   local.get 0 i32.const 1 i32.store
+    #|   local.get 1 i32.const 2 i32.store8)
+    #| (func (export "run") (param i32 i32)
+    #|   local.get 0 local.get 1 call $set))
+  let plain = @encoder.encode_bytes(@core_wat.parse(source))
+  // An empty custom section shifts both stores and the call in the second binary.
+  let shifted = Bytes::from_array([..plain[:8], 0, 1, 0, ..plain[8:]])
+  let bytes = @component.encode_component_sections([
+    CoreModule(plain),
+    CoreModule(shifted),
+    CoreInstance([{ expr: Instantiate(0, []), }, { expr: Instantiate(1, []), }]),
+  ])
+  let component = @component_validator.validate_component_for_instantiation_with_config(
+    @component.parse_component(bytes),
+    ComponentValidationConfig(false),
+  )
+  let prepared = prepare_native_component_code(
+    [component],
+    opt_level=2,
+    formbt=true,
+  )
+  assert_eq(prepared.artifacts.length(), 2)
+  for _, artifact in prepared.artifacts {
+    assert_false(
+      artifact.functions[1].relocations.any(r => {
+        r.target is Code({ name: "wasm.func.0", })
+      }),
+    )
+  }
+  for code in [Some(prepared), None] {
+    let compilations = Ref(0)
+    let (engine, contexts) = native_component_session_with_contexts(
+      2,
+      fn(_) { () },
+      formbt=true,
+      prepared_code=code,
+      on_compile=fn() { compilations.val += 1 },
+    )
+    let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+      engine,
+    )
+    defer linker.close()
+    let instance = linker.instantiate("root", component)
+    assert_eq(compilations.val, if code is Some(_) { 0 } else { 2 })
+    for index, binary in [plain, shifted] {
+      let core = instance.core_instances[index].funcs["run"].instance
+      let jit = contexts[core.store_index()].core.jit_module
+      let run = jit.get_func(1).unwrap()
+      for (args, opcode) in [([65536L, 0L], b'\x36'), ([0L, 65536L], b'\x3a')] {
+        try jit.call_with_context(run, args) catch {
+          JITTrap(MemoryOutOfBounds, _) => ()
+          error => raise error
+        } noraise {
+          _ => fail("expected the store to trap")
+        }
+        guard jit.get_last_trap_report().unwrap().wasm_frames
+          is [
+            { func_idx: 0, wasm_offset: Some(store), .. },
+            { func_idx: 1, wasm_offset: Some(call), .. },
+            ..,
+          ] else {
+          fail("missing store or call-site offset")
+        }
+        assert_eq(binary[store.to_int()], opcode)
+        assert_eq(binary[call.to_int()], b'\x10')
+      }
+    }
+  }
+}
+
+///|
+test "an exported binary core module retains trap offsets across linkers" {
+  let provider = prepared_test_component(
+    (
+      #|(component (core module $m (memory 1)
+      #|   (func $set (param i32) local.get 0 i32.const 9 i32.store)
+      #|   (func (export "run") (param i32) local.get 0 call $set))
+      #| (export "m" (core module $m)))
+    ),
+  )
+  let consumer = prepared_test_component(
+    (
+      #|(component (core type $t (module))
+      #|  (import "m" (core module $m (type $t)))
+      #|  (core instance $i (instantiate $m)))
+    ),
+  )
+  let provider_linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    open_native_component_session(formbt=true),
+  )
+  defer provider_linker.close()
+  let exported = provider_linker
+    .instantiate("provider", provider)
+    .get_export("m")
+    .unwrap()
+  let (engine, contexts) = native_component_session_with_contexts(
+    2,
+    fn(_) { () },
+    formbt=true,
+  )
+  let consumer_linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+    engine,
+  )
+  defer consumer_linker.close()
+  consumer_linker.add_import("m", exported)
+  provider_linker.close()
+  let instance = consumer_linker.instantiate("consumer", consumer)
+  let core = instance.core_instances[0].funcs["run"].instance
+  let jit = contexts[core.store_index()].core.jit_module
+  try jit.call_with_context(jit.get_func(1).unwrap(), [65536L]) catch {
+    JITTrap(MemoryOutOfBounds, _) => ()
+    err => raise err
+  } noraise {
+    _ => fail("expected store trap")
+  }
+  let frames = jit.get_last_trap_report().unwrap().wasm_frames
+  guard frames
+    is [
+      { func_idx: 0, wasm_offset: Some(store), .. },
+      { func_idx: 1, wasm_offset: Some(call), .. },
+      ..,
+    ] else {
+    fail("missing store or call-site offset")
+  }
+  let bytes = @component.parse_component(provider.component_bytes()).core_modules[0]
+  assert_eq(bytes[store.to_int()], b'\x36')
+  assert_eq(bytes[call.to_int()], b'\x10')
 }

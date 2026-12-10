@@ -4,6 +4,7 @@ import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
@@ -302,8 +303,8 @@ async fn main {
     .stdout_text()
     .is_empty(),
     "build_reuse": "fresh",
-    "binary_sha256": @crypto.bytes_to_hex_string(
-      @crypto.sha256(@fs.read_binary(binary)),
+    "binary_sha256": @hex.encode(
+      Bytes::from_array(@crypto.sha256(@fs.read_binary(binary))),
     ),
     "tests": "passed",
     "event_loop": "passed",

@@ -83,7 +83,7 @@ fn ComponentScriptRuntime::reflect_instance(
   let exports : Map[String, @runtime_impl.ComponentExtern] = Map([])
   for (export_name, value) in source.exports {
     match value {
-      CoreModule(_) => exports.set(export_name, value)
+      CoreModule(_) | BinaryCoreModule(_) => exports.set(export_name, value)
       Type(Some(ResourceType(id, _, _, _))) => {
         let source_key = (source.resource_table.id, id)
         let origin = self.resource_origins.get(source_key).unwrap_or(source_key)

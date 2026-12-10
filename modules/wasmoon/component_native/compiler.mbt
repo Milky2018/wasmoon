@@ -7,11 +7,24 @@ fn rewrite_component_alias_indices(
 }
 
 ///|
+fn component_function_name(module_ : @types.Module, index : Int32) -> String {
+  for export_ in module_.exports {
+    if export_.desc is Func(exported) && exported == index {
+      return export_.name
+    }
+  }
+  "func_\{index}"
+}
+
+///|
 fn compile_component_artifact(
   module_ : @types.Module,
   target : @wasmoon_jit.NativeTarget,
   actual_memory_max : Int32?,
   opt_level : Int32,
+  source_bytes~ : Bytes,
+  rewritten_binary~ : Bytes? = None,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
   checkpoint~ : () -> Unit raise @runtime_impl.ComponentRuntimeError,
 ) -> @artifact.Artifact raise @runtime_impl.ComponentRuntimeError {
@@ -41,6 +54,10 @@ fn compile_component_artifact(
     opt_level~,
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
+    stack_switching=true,
+    source_module=Some(source_bytes),
+    rewritten_binary~,
+    instruction_sources~,
     formbt~,
     target=Some(target),
     identity_namespace="component-core-module",
@@ -73,7 +90,7 @@ fn compile_component_artifact(
 
 ///|
 fn load_component_jit_context(
-  module_ : @types.Module,
+  definition : @runtime_impl.CoreModuleDefinition,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   target : @wasmoon_jit.NativeTarget,
@@ -83,7 +100,12 @@ fn load_component_jit_context(
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@core_jit.JITModuleContext, @core_jit.FuncrefRegistration) raise @runtime_impl.ComponentRuntimeError {
-  let module_ = module_.snapshot()
+  // Checkpoints and compile hooks may reenter caller code. Keep effect proofs,
+  // compiled bodies and the later installation metadata on the same snapshot.
+  let (module_, source_bytes) = match definition {
+    HostModule(m) => (m.snapshot(), None)
+    BinaryModule(decoded) => (definition.syntax(), Some(decoded.bytes()))
+  }
   store.check_instance(instance) catch {
     error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
   }
@@ -107,24 +129,41 @@ fn load_component_jit_context(
     }
   }
   checkpoint()
-  let prepared = match prepared_code {
-    Some(code) if code.target == target &&
+  let rewritten_binary = if physical_equal(lowered_module, module_) {
+    None
+  } else {
+    let binary = @encoder.encode_bytes(lowered_module)
+    if binary == @encoder.encode_bytes(module_) {
+      None
+    } else {
+      Some(binary)
+    }
+  }
+  let prepared = match (prepared_code, source_bytes) {
+    (Some(code), Some(bytes)) if code.target == target &&
       code.opt_level == opt_level &&
-      code.formbt == formbt =>
-      code.artifacts.get(
-        (@encoder.encode_bytes(lowered_module), actual_memory_max),
-      )
+      code.formbt == formbt &&
+      rewritten_binary is None => code.artifacts.get((bytes, actual_memory_max))
     _ => None
   }
   let artifact = match prepared {
     Some(artifact) => artifact
     None => {
       on_compile()
+      let instruction_sources = match definition {
+        BinaryModule(decoded) => decoded.instruction_sources()
+        HostModule(_) => []
+      }
       compile_component_artifact(
         lowered_module,
         target,
         actual_memory_max,
         opt_level,
+        source_bytes=source_bytes.unwrap_or_else(() => {
+          @encoder.encode_bytes(module_)
+        }),
+        rewritten_binary~,
+        instruction_sources~,
         checkpoint~,
         formbt~,
       )
@@ -141,7 +180,11 @@ fn load_component_jit_context(
     @core_jit.build_func_signatures(lowered_module),
     @core_jit.build_external_imports_for_jit(lowered_module, instance, store),
     resource_budget=store.resource_budget,
-    function_names=@wasmoon_jit.build_jit_function_names(lowered_module),
+    function_names=Array::makei(
+      @types.count_func_imports(lowered_module.imports) +
+      lowered_module.funcs.length(),
+      fn(index) { component_function_name(lowered_module, index) },
+    ),
   ) catch {
     CodeQuotaExceeded => raise ResourceLimitExceeded(CodeBytes)
     ContextAllocationFailed(..)

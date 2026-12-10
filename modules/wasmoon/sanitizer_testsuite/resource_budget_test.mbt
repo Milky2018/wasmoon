@@ -240,14 +240,20 @@ test "Store decoder restores temporary allowances on expansion denial" {
   let store = @runtime.Store(resource_budget=Some(budget))
   defer store.close()
   let bytes = b"\x00asm\x01\x00\x00\x00\x01\x04\x01\x60\x00\x00\x03\x02\x01\x00\x0a\x06\x01\x04\x01\x40\x7f\x0b"
-  try store.decode_module(bytes) catch {
-    @runtime.RuntimeError::ResourceLimitExceeded(CompilationUnits) => ()
-    error => fail(error.to_string())
-  } noraise {
-    _ => fail("compressed locals bypassed work quota")
+  for
+    decode in [
+      bytes => store.decode_module(bytes),
+      bytes => store.decode_module_with_sources(bytes).0,
+    ] {
+    try decode(bytes) catch {
+      @runtime.RuntimeError::ResourceLimitExceeded(CompilationUnits) => ()
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("compressed locals bypassed work quota")
+    }
+    assert_eq(budget.used(InputBytes), 0L)
+    assert_eq(budget.used(CompilationUnits), 0L)
   }
-  assert_eq(budget.used(InputBytes), 0L)
-  assert_eq(budget.used(CompilationUnits), 0L)
   assert_eq(store.decode_module(b"\x00asm\x01\x00\x00\x00").codes.length(), 0)
 }
 

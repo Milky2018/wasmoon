@@ -7,6 +7,8 @@ fn compile_native_module_context(
   opt_level : Int32,
   on_loaded : (Int32) -> Unit,
   formbt~ : Bool = false,
+  source_module~ : Bytes? = None,
+  instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
@@ -22,6 +24,9 @@ fn compile_native_module_context(
   } else {
     None
   }
+  validate_module_for_execution(lowered_mod, stack_switching=true) catch {
+    error => return Err("JIT strict mode: \{error}")
+  }
   let (artifact, _) = compile_module_to_jit(
     lowered_mod,
     debug=false,
@@ -34,8 +39,12 @@ fn compile_native_module_context(
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=true,
     stack_switching=true,
+    source_module~,
+    instruction_sources~,
+    instance_rewritten=source_module is Some(_) &&
+      !physical_equal(mod_, lowered_mod),
   ) catch {
-    err => return Err("JIT strict mode: compile_module_to_jit failed: \{err}")
+    err => return Err("JIT strict mode: compilation failed: \{err}")
   }
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
   let external_imports = @core_jit.build_external_imports_for_jit(

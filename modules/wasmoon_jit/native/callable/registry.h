@@ -27,6 +27,7 @@ typedef struct {
     // bits for the canonical identity. Larger maps keep the full ordinal.
     int32_t *function_positions;
     int32_t direct_span;
+    struct jit_trap_code *trap_code; // Borrowed list of live code registrations.
 } jit_callable_registry_t;
 
 #endif

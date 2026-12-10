@@ -77,7 +77,10 @@ fn resolve_sortidx(
           if idx < 0 || idx >= inst.core_modules.length() {
             raise InvalidCoreModuleIndex(idx)
           } else {
-            CoreModule(inst.core_modules[idx])
+            match inst.core_modules[idx] {
+              HostModule(m) => CoreModule(m)
+              BinaryModule(m) => BinaryCoreModule(m)
+            }
           }
         0x12 =>
           if idx < 0 || idx >= inst.core_instances.length() {
@@ -138,7 +141,7 @@ fn append_alias(
       } else {
         raise AliasTargetMismatch("core type")
       }
-    (Core(core_sort), CoreModule(m)) =>
+    (Core(core_sort), _) if ext.core_module_definition() is Some(m) =>
       if core_sort == 0x11 {
         state.instance.core_modules.push(m)
       } else {

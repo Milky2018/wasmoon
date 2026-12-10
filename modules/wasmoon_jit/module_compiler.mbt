@@ -124,7 +124,7 @@ pub extend JITCompileError with Show::{to_string, output}
 
 ///|
 fn artifact_optimization_level(level : Int32) -> @artifact.OptimizationLevel {
-  match level {
+  match normalize_opt_level(level) {
     0 => O0
     1 => O1
     2 => O2
@@ -221,6 +221,8 @@ pub fn module_indirect_subtype_check_reason(mod_ : @types.Module) -> String? {
 pub fn build_jit_artifact_manifest(
   mod_ : @types.Module,
   source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
   opt_level : Int32,
   local_compile_mask~ : Array[Bool]? = None,
@@ -235,15 +237,21 @@ pub fn build_jit_artifact_manifest(
     module_indirect_subtype_check_reason(mod_) is Some(_),
   )
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
+  let features = jit_semantic_feature_bytes(
+    actual_memory_max,
+    use_subtype_indirect_check,
+    local_compile_mask,
+    formbt~,
+  )
+  let semantic_features = if rewritten_binary is Some(binary) {
+    features + b"\x03" + binary
+  } else if instance_rewritten {
+    features + b"\x03" + @encoder.encode_bytes(mod_)
+  } else {
+    features
+  }
   let identity = artifact_module_identity(
-    identity_namespace,
-    source,
-    jit_semantic_feature_bytes(
-      actual_memory_max,
-      use_subtype_indirect_check,
-      local_compile_mask,
-      formbt~,
-    ),
+    identity_namespace, source, semantic_features,
   )
   let policy = jit_artifact_policy(
     opt_level,
@@ -451,6 +459,8 @@ pub fn compile_module_to_jit(
   nan_canonicalization~ : Bool = false,
   stack_switching~ : Bool = false,
   source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
   target~ : NativeTarget? = None,
@@ -492,6 +502,8 @@ pub fn compile_module_to_jit(
     enable_cancellation~,
     nan_canonicalization~,
     source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
     instruction_sources~,
     formbt~,
     target~,
@@ -515,6 +527,8 @@ fn compile_trusted_module_to_jit(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   formbt~ : Bool = false,
   target~ : NativeTarget? = None,
@@ -593,14 +607,24 @@ fn compile_trusted_module_to_jit(
     translation_ctx,
   )
   let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(translation_ctx, mod_, instruction_sources~)
+    @wasm_frontend.scalar_callees(
+      translation_ctx,
+      mod_,
+      instruction_sources~,
+      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
+    )
   } else {
     Map([])
+  }
+  if nan_canonicalization {
+    scalar_callees.values().each(@optimize.canonicalize_nans)
   }
   let mut compiled_count = 0
   let manifest = build_jit_artifact_manifest(
     mod_,
     source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
     actual_memory_max~,
     opt_level,
     local_compile_mask=compile_mask,

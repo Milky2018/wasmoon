@@ -30,6 +30,7 @@ import {
   "Milky2018/wasmoon_jit/perf",
   "moonbitlang/x/crypto",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "moonbitlang/core/path",

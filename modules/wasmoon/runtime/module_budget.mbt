@@ -147,23 +147,42 @@ pub fn Store::check_instance_admission(
 /// The returned AST belongs to the caller; its lifetime is not charged to the
 /// Store. Instantiation separately admits and retains its compilation units.
 pub fn Store::decode_module(self : Store, bytes : Bytes) -> @types.Module raise {
+  self.with_decode_budget(bytes, (limits, admit_work) => {
+    @parser.parse_module(bytes, limits?, admit_work~)
+  })
+}
+
+///|
+/// Decode with original instruction offsets under the same admission limits.
+pub fn Store::decode_module_with_sources(
+  self : Store,
+  bytes : Bytes,
+) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise {
+  self.with_decode_budget(bytes, (limits, admit_work) => {
+    @parser.parse_module_with_sources(bytes, limits?, admit_work~)
+  })
+}
+
+///|
+fn[T] Store::with_decode_budget(
+  self : Store,
+  bytes : Bytes,
+  decode : (@parser.ParseLimits?, ((Int64) -> Bool)?) -> T raise @parser.ParserError,
+) -> T raise {
   self.ensure_open()
-  guard self.resource_budget is Some(budget) else {
-    return @parser.parse_module(bytes)
-  }
+  guard self.resource_budget is Some(budget) else { return decode(None, None) }
   let input = budget.reserve(InputBytes, bytes.length().to_int64())
   defer input.release()
   let work = budget.reserve(CompilationUnits, 0L)
   defer work.release()
   let used = Ref(0L)
-  @parser.parse_module(
-    bytes,
-    limits={
+  decode(
+    Some({
       max_input_bytes: bytes.length().to_int64(),
       max_work: 0x7FFF_FFFF_FFFF_FFFFL,
       max_depth: budget.compilation_depth,
-    },
-    admit_work=Some(fn(amount) {
+    }),
+    Some(fn(amount) {
       let next = used.val + amount
       if !work.reservation.resize(next) {
         return false

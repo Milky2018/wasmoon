@@ -22,20 +22,6 @@ pub fn cache_revision_file_tag(revision : String) -> String {
 }
 
 ///|
-fn cache_digest_hex(bytes : Bytes) -> String {
-  let digits = "0123456789abcdef"
-  let output = StringBuilder()
-  for byte in bytes {
-    let value = byte.to_int()
-    output.write_char(digits.code_unit_at(value >> 4).to_int().unsafe_to_char())
-    output.write_char(
-      digits.code_unit_at(value & 0x0F).to_int().unsafe_to_char(),
-    )
-  }
-  output.to_string()
-}
-
-///|
 /// Compute the bounded `.cwasm` cache file path for `manifest` inside `cache_dir`.
 pub fn jit_cache_file(
   cache_dir : String,
@@ -82,11 +68,11 @@ pub fn jit_cache_file(
   let feature_tag = manifest.required_cpu_features
     .map(feature => cache_revision_file_tag(feature.name))
     .join(".")
-  let identity = "\{jit_cache_version_str}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{cache_digest_hex(source_digest)}-x\{cache_digest_hex(semantic_digest)}.cwasm"
+  let identity = "\{jit_cache_version_str}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{@hex.encode(source_digest)}-x\{@hex.encode(semantic_digest)}.cwasm"
   // Hash the complete existing identity, rather than truncating any digest or
   // revision. Filenames stay bounded even as codegen revision strings grow.
-  let key = cache_digest_hex(
-    Bytes::from_iter(@crypto.sha256(@utf8.encode(identity)).iter()),
+  let key = @hex.encode(
+    Bytes::from_array(@crypto.sha256(@utf8.encode(identity))),
   )
   let file_name = "\{jit_cache_version_str}-\{key}.cwasm"
   if cache_dir.has_suffix("/") {
@@ -144,7 +130,7 @@ pub async fn save_jit_cache(
     return Err("could not generate temporary cache filename")
   }
   let directory = @path.Path(cache_file).dirname()
-  let temp_path = "\{directory}/.wasmoon-\{cache_digest_hex(nonce)}.tmp"
+  let temp_path = "\{directory}/.wasmoon-\{@hex.encode(nonce)}.tmp"
   let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
     err => return Err(err.to_string())
   }

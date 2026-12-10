@@ -9,6 +9,8 @@ pub using @core {
   type CoreContinuation,
   type CoreExecutionOutcome,
   type CoreExecutionEngine,
+  type CoreModuleDefinition,
+  type DecodedCoreModule,
   type CoreFuncRef,
   type ComponentInstanceEntryState,
   alloc_host_core_func,
@@ -21,6 +23,8 @@ pub using @core {
 
 ///|
 using @core {
+  type CoreModuleTypeSpec,
+  type CoreExternType,
   type CoreExecutionLifecycle,
   clear_canon_trap_message,
   trap_canon,

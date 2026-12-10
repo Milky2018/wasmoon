@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-67"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-70"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -57,7 +57,7 @@ pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity,
 
 pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, NativeTarget) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError
 
-pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
+pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
@@ -69,7 +69,7 @@ pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[
 
 pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
 pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, function_index~ : Int32, signature~ : @native_types.Signature, context_shape? : @layout.ContextShape) -> @artifact.FunctionCode raise JitPipelineError
 
@@ -562,6 +562,7 @@ pub fn NativeJITContext::memory_size(Self, Int32) -> Int64
 pub fn NativeJITContext::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> PreparedGCEnvironment raise GCSetupError
 pub fn NativeJITContext::refresh_table_layout(Self, Int32) -> Bool
 pub fn NativeJITContext::register_safepoints(Self, Int32, Array[@code_object.SafepointSite]) -> Bool
+pub fn NativeJITContext::register_trap_code(Self, @callable.NativeCallableRegistry, FixedArray[Int64]) -> NativeTrapCode
 pub fn NativeJITContext::set_callable_types(Self, Array[Int32], Array[Int32], Array[(Int64, Int32)], Array[Int32]) -> Unit
 pub fn NativeJITContext::set_cancellation_callback(Self, () -> Bool) -> Unit
 pub fn NativeJITContext::set_continuation_arena(Self, @ffi.NativeContinuationArena) -> Unit
@@ -623,6 +624,8 @@ pub(all) enum NativeTarget {
 pub fn NativeTarget::equal(Self, Self) -> Bool
 pub fn NativeTarget::not_equal(Self, Self) -> Bool
 pub fn NativeTarget::to_repr(Self) -> @debug.Repr
+
+pub type NativeTrapCode
 
 type NativeUncaughtException
 pub fn NativeUncaughtException::close(Self) -> Unit

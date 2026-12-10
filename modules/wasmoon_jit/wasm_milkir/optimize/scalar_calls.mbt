@@ -1,42 +1,83 @@
 ///|
-fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
-  if function.blocks.length() != 1 ||
-    function.params.is_empty() ||
-    function.results.length() != 1 {
+priv enum LeafKind {
+  ScalarLeafBody
+  LoopLoad(simple~ : Bool, accessor~ : Bool)
+  Accessor
+}
+
+///|
+/// Preserve the 24-unit scalar budget. A tuned accessor has up to 32 units
+/// to accommodate a second address calculation and an eight-unit entry poll.
+fn classify_leaf(
+  function : @milkir.Function,
+  expand_accessors : Bool,
+) -> (Int32, LeafKind)? {
+  guard function.blocks is [block] &&
+    block.params.is_empty() &&
+    function.params is [(env, _), .. args] &&
+    block.terminator is Some(Return(results)) &&
+    results.length() <= 1 &&
+    !(results is [v] && v == env) else {
     return None
   }
-  let block = function.blocks[0]
-  if !block.params.is_empty() || !(block.terminator is Some(Return([_]))) {
+  let returns_void = results.is_empty()
+  let mut accessor = expand_accessors &&
+    env.ty == I64 &&
+    args.all(p => p.1 is (I32 | I64 | F32 | F64)) &&
+    (
+      returns_void ||
+      (
+        !args.is_empty() &&
+        args.length() <= 3 &&
+        results[0].ty is (I32 | I64 | F32 | F64)
+      )
+    )
+  if returns_void && !accessor {
     return None
   }
-  let environment = function.params[0].0
   let mut cost = 0
-  let mut loads = 0
+  let mut accesses = 0
   let mut references_heap = false
-  for id in function.block_instruction_ids(block) {
+  for id in block.instruction_ids() {
     let inst = function.instruction_by_id(id).unwrap()
+    if !(inst.opcode is GlobalValue(_)) && inst.args.contains(env) {
+      return None
+    }
     cost += match inst.opcode {
-      Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) => 12
+      Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) => {
+        accessor = false
+        12
+      }
+      Scalar(Convert(FloatToSignedInt | FloatToUnsignedInt)) => {
+        accessor = false
+        1
+      }
       Scalar(_) => 1
-      Vector(_) => 4
+      Vector(_) => {
+        accessor = false
+        4
+      }
       Memory(
         Load(_)
-        | LoadNarrow(_, _, _)
         | LoadAt(_, _)
+        | LoadNarrow(_, _, _)
         | LoadNarrowAt(_, _, _, _),
       ) => {
-        loads += 1
+        accesses += 1
         3
       }
-      GlobalValue(global) if function.global_value_data(global)
+      Memory(Store(_) | StoreAt(_, _) | StoreNarrow(_) | StoreNarrowAt(_, _)) if returns_void &&
+        accessor => {
+        accesses += 1
+        3
+      }
+      GlobalValue(g) if function.global_value_data(g)
         is Some(ContextField(_, _, Heap(_))) => {
         references_heap = true
         1
       }
       Ext(_, _) =>
         match @wasm_milkir.decode_opcode(inst.opcode) {
-          // The late expansion has seven side/continuation blocks. Charge it
-          // against both the leaf and per-caller budgets despite its compact IR.
           Some(SafepointPoll) => 8
           Some(
             StructNew(_)
@@ -47,44 +88,46 @@ fn leaf_cost(function : @milkir.Function) -> (Int32, Bool)? {
             | ArrayGetS(_, _)
             | ArrayGetU(_, _)
             | ArrayLen,
-          ) => 2
+          ) => {
+            accessor = false
+            2
+          }
           _ => return None
         }
       _ => return None
     }
-    let poll = inst.results.is_empty() &&
-      @wasm_milkir.decode_opcode(inst.opcode) is Some(SafepointPoll)
-    if (!(inst.results is [_]) && !poll) ||
-      (
-        !(inst.opcode is GlobalValue(_)) &&
-        inst.args.any(value => value == environment)
-      ) {
-      return None
-    }
-    if cost > 24 {
+    if accesses > 2 || cost > (if accessor { 32 } else { 24 }) {
       return None
     }
   }
-  if block.terminator is Some(Return([result])) && result == environment {
-    return None
+  if !returns_void && cost <= 24 {
+    if !references_heap && accesses == 0 {
+      return Some((cost.max(1), ScalarLeafBody))
+    }
+    if references_heap &&
+      accesses == 1 &&
+      args is [(_, I32)] &&
+      block.instruction_count() <= 12 {
+      return Some(
+        (cost, LoopLoad(simple=is_single_load_accessor(function), accessor~)),
+      )
+    }
   }
-  let reads_memory = loads != 0
-  if (references_heap || reads_memory) &&
-    (
-      !references_heap ||
-      loads != 1 ||
-      function.params.length() != 2 ||
-      function.params[1].1 != I32 ||
-      block.instruction_count() > 12
-    ) {
-    return None
+  // Expanded leaves may perform up to two ordered memory accesses. A void
+  // leaf with no accesses may still carry a semantic entry poll.
+  if accessor &&
+    references_heap == (accesses > 0) &&
+    (returns_void || accesses > 0) {
+    Some((cost.max(1), Accessor))
+  } else {
+    None
   }
-  Some((cost.max(1), reads_memory))
 }
 
 ///|
-/// Called after leaf_cost has admitted exactly one checked linear-memory load.
-/// Keep the existing single-site budget for larger or polling leaves.
+/// Called for a single checked linear-memory load.
+/// Only simple reads get repeated sites in the priority rounds. The tuned
+/// accessor round may spend remaining budget on larger or polling reads.
 fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
   let block = callee.blocks[0]
   block.terminator is Some(Return([result])) &&
@@ -124,35 +167,42 @@ fn inline_leaf_calls(
   context : @wasm_milkir.WasmValidationContext,
   expand_accessors : Bool,
 ) -> Bool raise @milkir.VerifyError {
-  let has_memory_leaf = templates.values().any(leaf => leaf.reads_memory)
-  let loops = if has_memory_leaf {
-    @milkir.CFG::build(function).find_loops()
-  } else {
-    []
+  let has_memory_leaf = templates
+    .values()
+    .any(leaf => !(leaf.kind is ScalarLeafBody))
+  let smallest_loop : Map[Int32, Int32] = Map([])
+  if has_memory_leaf {
+    for loop_ in @milkir.CFG::build(function).find_loops() {
+      let size = loop_.blocks.length()
+      if !expand_accessors && size > SMALL_INLINE_LOOP_BLOCK_LIMIT {
+        continue
+      }
+      for id in loop_.blocks {
+        smallest_loop[id] = size.min(smallest_loop.get(id).unwrap_or(size))
+      }
+    }
   }
   let mut expanded = 0
-  let mut inlined_load = false
+  let mut inlined_memory = false
   let deferred : Array[@milkir.Block] = []
-  fn inline_block(
-    block : @milkir.Block,
-    in_loop : Bool,
-    accessors_only : Bool,
-  ) -> Unit {
-    let instructions : Array[@milkir.Inst] = []
-    for id in function.block_instruction_ids(block) {
+  fn inline_block(block : @milkir.Block, admit : (LeafKind) -> Bool) -> Unit {
+    let ids = function.block_instruction_ids(block).to_owned()
+    block.clear_instructions_for_move()
+    for id in ids {
       let inst = function.instruction_by_id(id).unwrap()
       if expanded < 256 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
-        templates.get(index)
-        is Some({ body: callee, cost, reads_memory, simple_read, }) &&
-        (!accessors_only || simple_read) &&
-        (!reads_memory || (in_loop && (!inlined_load || simple_read))) &&
+        templates.get(index) is Some({ body: callee, cost, kind, }) &&
+        admit(kind) &&
         expanded + cost <= 256 &&
-        inst.results is [result] &&
-        result.ty == callee.results[0] &&
+        (match (inst.results, callee.results) {
+          ([], []) => true
+          ([result], [ty]) => result.ty == ty
+          _ => false
+        }) &&
         inst.args.length() + 1 == callee.params.length() {
         let values : Map[Int32, @milkir.Value] = Map([])
-        if reads_memory {
+        if !(kind is ScalarLeafBody) {
           values[callee.params[0].0.id] = function.params[0].0
         }
         let mut matches = true
@@ -191,7 +241,11 @@ fn inline_leaf_calls(
                 cloned.add_metadata(metadata)
               }
             }
-            if simple_read && original.opcode is Memory(_) {
+            if original.opcode is Memory(_) &&
+              kind
+              is (Accessor
+              | LoopLoad(simple=true, ..)
+              | LoopLoad(accessor=true, ..)) {
               let mut offset = None
               for entry in original.metadata {
                 if entry is SourceByteOffset(value) {
@@ -200,34 +254,41 @@ fn inline_leaf_calls(
               }
               cloned.add_metadata(InlinedFunction(index, offset))
             }
-            instructions.push(cloned)
+            block.append_inst(cloned)
             if original.results is [result] {
               values[result.id] = results[0]
             }
           }
+          expanded += cost
+          inlined_memory = inlined_memory || !(kind is ScalarLeafBody)
           if body.terminator is Some(Return([returned])) {
             inst.args.clear()
             inst.args.push(values[returned.id])
             inst.set_opcode(Scalar(Copy))
-            expanded += cost
-            inlined_load = inlined_load || reads_memory
+          } else {
+            function.discard_inst(inst)
+            continue
           }
         }
       }
-      instructions.push(inst)
+      block.append_inst(inst)
     }
-    block.set_instructions(instructions)
   }
   for block in function.blocks {
-    let in_loop = loops.any(loop_ => {
-      loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
-      loop_.contains(block.id)
+    let loop_size = smallest_loop.get(block.id).unwrap_or(0)
+    let in_small_loop = loop_size > 0 &&
+      loop_size <= SMALL_INLINE_LOOP_BLOCK_LIMIT
+    inline_block(block, kind => {
+      match kind {
+        ScalarLeafBody => true
+        LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
+        Accessor => false
+      }
     })
-    inline_block(block, in_loop, false)
     if expand_accessors &&
-      !in_loop &&
-      expanded < 256 &&
-      loops.any(loop_ => loop_.blocks.length() <= 10 && loop_.contains(block.id)) {
+      loop_size > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+      loop_size <= 10 &&
+      expanded < 256 {
       deferred.push(block)
     }
   }
@@ -236,9 +297,25 @@ fn inline_leaf_calls(
     if expanded >= 256 {
       break
     }
-    inline_block(block, true, true)
+    inline_block(block, kind => kind is LoopLoad(simple=true, ..))
   }
-  if inlined_load {
+  // Spend the remaining caller budget on straight-line sites and new leaf shapes.
+  if expand_accessors &&
+    templates
+    .values()
+    .any(t => t.kind is (Accessor | LoopLoad(accessor=true, ..))) {
+    for block in function.blocks {
+      if expanded >= 256 {
+        break
+      }
+      if smallest_loop.get(block.id).unwrap_or(0) <= 10 {
+        inline_block(block, kind => {
+          kind is (Accessor | LoopLoad(accessor=true, ..))
+        })
+      }
+    }
+  }
+  if inlined_memory {
     @wasm_milkir.verify_function_with_context(function, context)
   }
   expanded > 0

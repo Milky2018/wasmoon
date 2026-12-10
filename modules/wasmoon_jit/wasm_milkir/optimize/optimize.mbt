@@ -82,8 +82,7 @@ pub fn optimize_with_level(
 priv struct ScalarLeaf {
   body : @milkir.Function
   cost : Int32
-  reads_memory : Bool
-  simple_read : Bool
+  kind : LeafKind
 }
 
 ///|
@@ -117,18 +116,13 @@ fn inline_calls(
       }
       callee.verify()
       if optimize_calls &&
-        leaf_cost(callee) is Some((cost, reads_memory)) &&
+        classify_leaf(callee, expand_checked_leaves) is Some((cost, kind)) &&
         (
-          !reads_memory ||
+          kind is ScalarLeafBody ||
           (has_environment && context.admits_function_body(index, callee))
         ) {
         @wasm_milkir.verify_function_with_context(callee, context)
-        scalar_templates[index] = {
-          body: callee,
-          cost,
-          reads_memory,
-          simple_read: reads_memory && is_single_load_accessor(callee),
-        }
+        scalar_templates[index] = { body: callee, cost, kind, }
       } else if checked_candidate {
         let cost = checked_leaf_cost(callee)
         if cost >= 0 {

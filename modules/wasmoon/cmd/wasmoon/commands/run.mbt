@@ -255,7 +255,10 @@ pub async fn run_wasm(
     let parts = split_assignment(preload)
     match parts {
       Some((name, path)) => {
-        let preload_mod = load_module_from_path(path) catch {
+        let (preload_mod, preload_bytes, preload_sources) = load_module_with_binary_from_path(
+          path,
+          collect_sources=use_jit,
+        ) catch {
           e => {
             @logger.error("loading preload module '\{name}': \{e}")
             return 1
@@ -290,6 +293,8 @@ pub async fn run_wasm(
               opt_level,
               fn(_count) { () },
               fn(_error) { false },
+              source_module=preload_bytes,
+              instruction_sources=preload_sources,
               formbt~,
             ) {
             Ok(context) => {
@@ -724,6 +729,7 @@ async fn run_with_jit(
       raise CommandFailure(1)
     }
     Ok(jm) => {
+      defer jm.close()
       // Configure the guarded native-fiber stack allocated for each JIT
       // invocation. Real-world programs may have large native frames after
       // register allocation, so the CLI uses a larger budget than the API
@@ -942,7 +948,6 @@ async fn run_with_jit(
               raise CommandFailure(1)
             }
           }
-          // NOTE: Memory and globals are freed automatically by JITContext finalizer (GC-managed)
           values
         }
         None => {

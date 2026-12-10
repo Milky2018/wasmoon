@@ -671,6 +671,7 @@ pub fn Store::counts(Self) -> StoreCounts
 pub fn Store::current_type_graph(Self) -> (Array[@types.SubType], Array[Int32])
 pub fn Store::current_types(Self) -> Array[@types.SubType]
 pub fn Store::decode_module(Self, Bytes) -> @types.Module raise
+pub fn Store::decode_module_with_sources(Self, Bytes) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise
 pub fn Store::decode_native_exception(Self, Int64) -> @types.Value raise RuntimeError
 pub fn Store::enable_c_heap(Self) -> Unit raise RuntimeError
 pub fn Store::encode_native_exception(Self, Int32) -> Int64 raise RuntimeError

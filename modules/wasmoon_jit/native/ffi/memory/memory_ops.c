@@ -3,6 +3,7 @@
 // Implements memory.grow, memory.fill, memory.copy, table.grow
 
 #include "../control/trap.h"
+#include "../code/trap_code.h"
 #include "atomic_wait.h"
 #include "memory_ops.h"
 #include "table.h"
@@ -131,17 +132,18 @@ uint8_t *alloc_shared_memory_external(wasmoon_memory_t *memory, size_t initial_s
     return alloc_reserved_memory(memory, initial_size, max_size);
 }
 
-// Check if address is in the guard region of memory0
-int is_memory_guard_page_access(jit_context_t *ctx, void *addr) {
-    if (!ctx || !ctx_memory0(ctx) || !ctx_memory0(ctx)->is_guarded || !ctx_memory0(ctx)->alloc_base) return 0;
+static int in_memory_guard(wasmoon_memory_t *memory, uintptr_t fault) {
+    if (!memory || !memory->is_guarded || !memory->alloc_base) return 0;
+    uintptr_t offset = fault - (uintptr_t)memory->alloc_base;
+    return offset >= memory->guard_start && offset < memory->alloc_size;
+}
 
-    uintptr_t alloc_base = (uintptr_t)ctx_memory0(ctx)->alloc_base;
-    uintptr_t alloc_end = alloc_base + ctx_memory0(ctx)->alloc_size;
-    uintptr_t guard_start = alloc_base + ctx_memory0(ctx)->guard_start;
-    uintptr_t fault_addr = (uintptr_t)addr;
-
-    // Check if fault is in the guard region (after accessible memory, within allocation)
-    return (fault_addr >= guard_start && fault_addr < alloc_end);
+int is_memory_guard_page_access(jit_context_t *ctx, uintptr_t pc, void *addr) {
+    if (!ctx) return 0;
+    uintptr_t fault = (uintptr_t)addr;
+    if (in_memory_guard(ctx_memory0(ctx), fault)) return 1;
+    jit_context_t *owner = trap_context_for_pc(ctx_runtime(ctx)->callable_registry, pc);
+    return owner && in_memory_guard(ctx_memory0(owner), fault);
 }
 
 // ============ Descriptor-Only Operations (no ctx) ============
