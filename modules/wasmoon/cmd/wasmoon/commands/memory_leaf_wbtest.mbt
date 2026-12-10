@@ -122,3 +122,38 @@ test "formbt bounds memory leaf effects and call depth" {
     }
   }
 }
+
+///|
+test "canonical NaNs survive inlining a float store" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $store (param i32 f32)
+    #|   local.get 0 local.get 1 f32.const 1 f32.add f32.store)
+    #| (func (export "run") (param i32) (result i32)
+    #|   i32.const 0 local.get 0 f32.reinterpret_i32 call $store
+    #|   i32.const 0 i32.load))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  for formbt in [false, true] {
+    let a = compile_module(
+      bytes,
+      opt_level=2,
+      nan_canonicalization=true,
+      formbt~,
+    )
+    assert_eq(
+      a.functions[1].relocations.any(r => {
+        r.target is Code(symbol) && symbol.name == "wasm.func.0"
+      }),
+      !formbt,
+    )
+    let m = @jit.JITModule::load_artifact(verify_compiled_jit_artifact(a), [
+      ([I32, F32], []),
+      ([I32], [I32]),
+    ])
+    defer m.close()
+    assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
+    assert_eq(m.call_with_context(m.get_func(1).unwrap(), [0x7fc00001L]), [
+      0x7fc00000L,
+    ])
+  }
+}

@@ -166,10 +166,17 @@ fn inline_leaf_calls(
   let has_memory_leaf = templates
     .values()
     .any(leaf => !(leaf.kind is ScalarLeafBody))
-  let loops = if has_memory_leaf {
-    @milkir.CFG::build(function).find_loops()
-  } else {
-    []
+  let smallest_loop : Map[Int32, Int32] = Map([])
+  if has_memory_leaf {
+    for loop_ in @milkir.CFG::build(function).find_loops() {
+      let size = loop_.blocks.length()
+      if !expand_accessors && size > SMALL_INLINE_LOOP_BLOCK_LIMIT {
+        continue
+      }
+      for id in loop_.blocks {
+        smallest_loop[id] = size.min(smallest_loop.get(id).unwrap_or(size))
+      }
+    }
   }
   let mut expanded = 0
   let mut inlined_memory = false
@@ -264,21 +271,20 @@ fn inline_leaf_calls(
     }
   }
   for block in function.blocks {
-    let in_loop = loops.any(loop_ => {
-      loop_.blocks.length() <= SMALL_INLINE_LOOP_BLOCK_LIMIT &&
-      loop_.contains(block.id)
-    })
+    let loop_size = smallest_loop.get(block.id).unwrap_or(0)
+    let in_small_loop = loop_size > 0 &&
+      loop_size <= SMALL_INLINE_LOOP_BLOCK_LIMIT
     inline_block(block, kind => {
       match kind {
         ScalarLeafBody => true
-        LoopLoad(simple~, ..) => in_loop && (!inlined_memory || simple)
+        LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
         Accessor => false
       }
     })
     if expand_accessors &&
-      !in_loop &&
-      expanded < 256 &&
-      loops.any(loop_ => loop_.blocks.length() <= 10 && loop_.contains(block.id)) {
+      loop_size > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
+      loop_size <= 10 &&
+      expanded < 256 {
       deferred.push(block)
     }
   }
@@ -298,14 +304,9 @@ fn inline_leaf_calls(
       if expanded >= 256 {
         break
       }
-      let outside_loop = !loops.any(loop_ => loop_.contains(block.id))
-      if outside_loop ||
-        loops.any(loop_ => {
-          loop_.blocks.length() <= 10 && loop_.contains(block.id)
-        }) {
+      if smallest_loop.get(block.id).unwrap_or(0) <= 10 {
         inline_block(block, kind => {
-          kind is Accessor ||
-          (outside_loop && kind is LoopLoad(accessor=true, ..))
+          kind is (Accessor | LoopLoad(accessor=true, ..))
         })
       }
     }

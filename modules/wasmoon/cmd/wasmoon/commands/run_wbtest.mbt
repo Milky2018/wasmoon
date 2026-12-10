@@ -306,7 +306,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-66", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-67", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -322,7 +322,7 @@ test "run JIT cache rejects an artifact from the previous codegen revision" {
       @fs.path_exists(path),
     ),
     content=(
-      #|("direct-vcode-67", "direct-vcode-66", true, false)
+      #|("direct-vcode-68", "direct-vcode-67", true, false)
     ),
   )
 }
@@ -622,6 +622,7 @@ test "formbt spends only the remaining inline budget on wider loops" {
     (body, count, args, use_result) in [
       (guard_body, 6, "local.get $n i32.const 0 local.get $x", ""),
       (load_body, 32, "local.get $x", "local.set $x"),
+      ("\{load_body} i32.const 1 i32.add", 32, "local.get $x", "local.set $x"),
     ] {
     let early = Array::make(count, "\{args} call $early \{use_result}").join(
       " ",

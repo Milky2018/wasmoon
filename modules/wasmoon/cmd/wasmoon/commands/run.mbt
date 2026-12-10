@@ -1579,6 +1579,9 @@ fn compile_validated_module_to_jit(
   } else {
     Map([])
   }
+  if nan_canonicalization {
+    scalar_callees.values().each(@optimize.canonicalize_nans)
+  }
   let mut compiled_count = 0
   let manifest = build_jit_artifact_manifest(
     mod_,

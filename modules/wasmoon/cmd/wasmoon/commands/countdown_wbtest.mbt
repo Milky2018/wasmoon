@@ -1,5 +1,7 @@
 ///|
 test "register countdown across leaf calls preserves visible progress" {
+  // Exhaust the inline budget so the shared-entry and trapping calls survive.
+  let reads = Array::make(32, "i32.const 17 call 0 drop").join(" ")
   let wat =
     #|(module (memory 1) (global (mut i32) (i32.const 0))
     #| (func (export "moonbit.array_length") (param i32) (result i32)
@@ -8,7 +10,7 @@ test "register countdown across leaf calls preserves visible progress" {
     #|   i32.const 13 i32.const 42 i32.store align=1
     #|   loop
     #|     global.get 0 i32.const 1 i32.add global.set 0
-    #|     i32.const 17 call 0 local.set 1
+    $|     \{reads} i32.const 17 call 0 local.set 1
     #|     call $ordinary
     #|     global.get 0 i32.const 1 i32.add global.set 0
     #|     local.get 0 call 0 drop
@@ -128,14 +130,15 @@ test "forward direct edges skip shared countdown entries under register pressure
     " ",
   )
   let params = Array::make(24, "i32").join(" ")
+  let reads = Array::make(32, "local.get 0 call $leaf drop").join(" ")
   let wat = (
       #|(module (import "test" "observe" (func $observe (param PARAMS))) (memory 1)
       #| (func $quiet (param i32)
       #|   loop REPEATED call $observe
-      #|   local.get 0 call $leaf drop local.get 0 call $leaf br_if 0 end)
+      $|   \{reads} local.get 0 call $leaf br_if 0 end)
       #| (func $busy (param i32)
       #|   loop LOADS call $observe
-      #|   local.get 0 call $leaf drop local.get 0 call $leaf br_if 0 end)
+      $|   \{reads} local.get 0 call $leaf br_if 0 end)
       #| (func $leaf (param i32) (result i32) local.get 0 i32.const 4 i32.sub i32.load))
     )
     .replace(old="PARAMS", new=params)
