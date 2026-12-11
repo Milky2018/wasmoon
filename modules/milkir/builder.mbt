@@ -552,6 +552,12 @@ pub fn FunctionBuilder::popcnt(self : FunctionBuilder, a : Value) -> Value {
   self.emit_inst(a.ty, Scalar(IntUnary(PopulationCount)), [a])
 }
 
+///|
+/// Reverse byte order (32-bit or 64-bit byte swap)
+pub fn FunctionBuilder::bswap(self : FunctionBuilder, a : Value) -> Value {
+  self.emit_inst(a.ty, Scalar(IntUnary(ReverseBytes)), [a])
+}
+
 // ============ Integer Comparisons ============
 
 ///|

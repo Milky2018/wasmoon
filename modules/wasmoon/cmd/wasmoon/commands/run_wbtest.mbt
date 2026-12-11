@@ -342,7 +342,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-72", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-73", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -358,7 +358,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-73", "direct-vcode-72", true, false)
+      #|("direct-vcode-74", "direct-vcode-73", true, false)
     ),
   )
 }

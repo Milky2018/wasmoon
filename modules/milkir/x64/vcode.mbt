@@ -17,6 +17,7 @@ pub(all) enum X64IntBinary {
   Asr
   Lsr
   Ror
+  Rol
   Sdiv
   Udiv
 }
@@ -59,6 +60,7 @@ pub type X64Address = @vcode.SymbolicAddress
 pub(all) enum X64Conversion {
   WrapI64ToI32
   ExtendI32ToI64(@native.Signedness)
+  ZeroExtendKnownI32
   SignExtend(@native.IntegerType, @native.AccessWidth)
   DemoteF64ToF32
   PromoteF32ToF64
@@ -116,15 +118,21 @@ pub(all) enum X64Inst {
   VectorPairwiseAddI16x8
   VectorRelaxedDot8To16
   IntUnary(GprWidth, X64IntUnary)
+  CountTrailingZeros(GprWidth)
   IntBinary(GprWidth, X64IntBinary)
+  IntShiftImmediate(GprWidth, X64IntBinary, Int32)
+  IntBinaryImmediate(GprWidth, X64IntBinary, UInt64)
+  IntAddShiftedLeft(GprWidth, Int32)
   PopulationCount(GprWidth)
   IntHighMultiply(GprWidth, @native.Signedness)
+  IntWideMultiply(GprWidth, @native.Signedness)
   IntWithOverflow(GprWidth, @lowering.IntOverflowOp)
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
   CompareSelect(GprWidth, GprWidth, X64Condition)
   CompareSet(GprWidth, X64Condition)
+  CompareSetImmediate(GprWidth, X64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, X64Condition)
   FloatUnary(@native.ValueType, X64FloatUnary)
   FloatBinary(@native.ValueType, X64FloatBinary)
@@ -139,10 +147,20 @@ pub(all) enum X64Inst {
     @native.ValueType,
     UInt64,
   )
+  ScalarLoadIndexed(
+    @native.AccessWidth,
+    @native.LoadExtension,
+    @native.ValueType,
+    Int32,
+    UInt64,
+  )
   ScalarStore(@native.AccessWidth, @native.ValueType, UInt64)
+  ScalarStoreIndexed(@native.AccessWidth, @native.ValueType, Int32, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   VectorLoad128(UInt64)
+  VectorLoad128Indexed(Int32, UInt64)
   VectorStore128(UInt64)
+  VectorStore128Indexed(Int32, UInt64)
   VectorLoadSplat(@lowering.VectorLane, UInt64)
   VectorLoadExtend(@lowering.VectorLane, @native.Signedness, UInt64)
   VectorLoadZero(@native.AccessWidth, UInt64)
@@ -163,6 +181,7 @@ pub(all) enum X64Inst {
   Jump
   BranchNonZero32
   BranchCompare(GprWidth, X64Condition)
+  BranchCompareImmediate(GprWidth, X64Condition, UInt64)
   Switch(GprWidth, Array[UInt64])
   Trap(@native.TrapReason)
   Return
@@ -233,7 +252,7 @@ fn X64Inst::mandatory_clobbers(self : X64Inst) -> Array[@vcode.PhysicalReg] {
   let rcx = @vcode.PhysicalReg(1, Int)
   let rdx = @vcode.PhysicalReg(2, Int)
   match self {
-    IntBinary(_, Lsl | Asr | Lsr | Ror) => [rcx]
+    IntBinary(_, Lsl | Asr | Lsr | Ror | Rol) => [rcx]
     IntBinary(_, Sdiv | Udiv) => [rdx]
     IntRemainder(_, _) | IntHighMultiply(_, _) => [rax]
     IntWithOverflow(_, Mul(_)) => [rdx]
@@ -270,12 +289,86 @@ fn require_mandatory_clobbers(
 }
 
 ///|
+fn fits_signed_32(bits : UInt64) -> Bool {
+  let signed = bits.reinterpret_as_int64()
+  signed >= -0x80000000L && signed <= 0x7FFFFFFFL
+}
+
+///|
+fn valid_int_binary_immediate(
+  width : GprWidth,
+  operation : X64IntBinary,
+  bits : UInt64,
+) -> Bool {
+  if !(operation is (Add | Sub | Mul | And | Orr | Eor)) {
+    return false
+  }
+  match width {
+    W32 => bits <= 0xFFFFFFFFUL
+    W64 => fits_signed_32(bits) || (operation == And && bits == 0xFFFFFFFFUL)
+  }
+}
+
+///|
+fn valid_int_compare_immediate(width : GprWidth, bits : UInt64) -> Bool {
+  match width {
+    W32 => bits <= 0xFFFFFFFFUL
+    W64 => fits_signed_32(bits)
+  }
+}
+
+///|
+fn valid_indexed_address(shift : Int32, offset : UInt64) -> Bool {
+  shift >= 0 && shift <= 3 && fits_signed_32(offset)
+}
+
+///|
+/// Whether executing this instruction guarantees that its `I32` GPR result has
+/// bits 32..63 cleared to zero on x86_64.
+fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
+  match self {
+    LoadConstant(W32, _)
+    | IntUnary(W32, Neg | Mvn | Clz | Rev)
+    | CountTrailingZeros(W32)
+    | PopulationCount(W32)
+    | IntBinary(
+      W32,
+      Add
+      | Sub
+      | Mul
+      | And
+      | Orr
+      | Eor
+      | Lsl
+      | Lsr
+      | Asr
+      | Ror
+      | Rol,
+    )
+    | IntBinaryImmediate(W32, _, _)
+    | IntAddShiftedLeft(W32, _)
+    | IntHighMultiply(W32, _)
+    | IntWideMultiply(W32, _)
+    | CompareSet(_, _)
+    | CompareSetImmediate(_, _, _)
+    | ReferenceCompareSet(_, _)
+    | Convert(SignExtend(I32, W8 | W16))
+    | ScalarLoad(W8 | W16, Unsigned, I32, _)
+    | ScalarLoad(W32, None, I32, _)
+    | ScalarLoadIndexed(W8 | W16, Unsigned, I32, _, _)
+    | ScalarLoadIndexed(W32, None, I32, _, _) => true
+    IntShiftImmediate(W32, _, amount) => amount > 0
+    _ => false
+  }
+}
+
+///|
 fn conversion_shape(
   conversion : X64Conversion,
 ) -> (@native.ValueType, @native.ValueType)? {
   match conversion {
     WrapI64ToI32 => Some((I64, I32))
-    ExtendI32ToI64(_) => Some((I32, I64))
+    ExtendI32ToI64(_) | ZeroExtendKnownI32 => Some((I32, I64))
     SignExtend(I32, W8 | W16) => Some((I32, I32))
     SignExtend(I64, W8 | W16 | W32) => Some((I64, I64))
     DemoteF64ToF32 => Some((F64, F32))
@@ -316,6 +409,7 @@ pub fn verify_vcode(
 fn verify_target_vcode(
   function : @vcode.Function[X64Inst],
 ) -> Unit raise TargetVCodeVerifyError {
+  let mut zero_extended_values : Array[Bool]? = None
   for index in 0..<function.instruction_count() {
     let instruction = function.instruction_at(index).unwrap()
     require_mandatory_clobbers(function, instruction)
@@ -361,14 +455,64 @@ fn verify_target_vcode(
         check.vector_float_binary(lane)
       VectorFloatTernary(lane, _) => check.vector_float_ternary(lane)
       VectorBitwise(operation) => check.vector_bitwise(operation)
-      IntUnary(width, _) | PopulationCount(width) =>
+      IntUnary(width, _) | CountTrailingZeros(width) | PopulationCount(width) =>
         check.shape([integer_type(width)], [integer_type(width)])
+      IntShiftImmediate(width, operation, amount) => {
+        let ty = integer_type(width)
+        let bit_width = if width == W32 { 32 } else { 64 }
+        if !(operation is (Lsl | Asr | Lsr | Ror | Rol)) ||
+          amount < 0 ||
+          amount >= bit_width {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 immediate shift operation or amount is invalid",
+          )
+        }
+        check.shape([ty], [ty])
+      }
+      IntBinaryImmediate(width, operation, bits) => {
+        let ty = integer_type(width)
+        if !valid_int_binary_immediate(width, operation, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 integer immediate cannot be encoded",
+          )
+        }
+        check.shape([ty], [ty])
+      }
+      IntAddShiftedLeft(width, amount) => {
+        let ty = integer_type(width)
+        if amount < 1 || amount > 3 {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 LEA shift amount must be in 1..3",
+          )
+        }
+        check.shape([ty, ty], [ty])
+      }
       IntBinary(width, _)
       | IntHighMultiply(width, _)
       | IntRemainder(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [
           integer_type(width),
         ])
+      IntWideMultiply(width, _) => {
+        let ty = integer_type(width)
+        check.shape([ty, ty], [ty, ty])
+        let lhs = function.instruction_operand_at(instruction, 0).unwrap()
+        let rhs = function.instruction_operand_at(instruction, 1).unwrap()
+        let low = function.instruction_operand_at(instruction, 2).unwrap()
+        let high = function.instruction_operand_at(instruction, 3).unwrap()
+        if lhs.constraint != FixedReg(int_physical(0)) ||
+          !(rhs.constraint is (AnyReg | FixedReg(_))) ||
+          low.constraint != FixedReg(int_physical(0)) ||
+          high.constraint != FixedReg(int_physical(2)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="wide multiply must read RAX and a register multiplier and write [RAX, RDX]",
+          )
+        }
+      }
       IntWithOverflow(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [
           integer_type(width),
@@ -384,6 +528,15 @@ fn verify_target_vcode(
       }
       CompareSet(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [I32])
+      CompareSetImmediate(width, _, bits) => {
+        if !valid_int_compare_immediate(width, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 comparison immediate cannot be encoded",
+          )
+        }
+        check.shape([integer_type(width)], [I32])
+      }
       ReferenceCompareSet(ty, _) => check.reference_compare(ty)
       FloatUnary(ty, _) => check.float_unary(ty)
       FloatBinary(ty, _) => check.float_binary(ty)
@@ -391,20 +544,93 @@ fn verify_target_vcode(
       FloatCompareSet(ty, _) => check.float_compare(ty)
       TrapIfFloat(ty, condition) =>
         check.trap_if_float(ty, condition == Unordered)
-      Convert(conversion) =>
+      Convert(conversion) => {
         check.conversion(
           conversion_shape(conversion),
           conversion is (Bitcast(I64, Ptr64) | Bitcast(Ptr64, I64)),
           target="x64",
         )
+        if conversion is ZeroExtendKnownI32 {
+          let known = match zero_extended_values {
+            Some(known) => known
+            None => {
+              let table = Array::make(function.value_count(), false)
+              for def_index in 0..<function.instruction_count() {
+                let def_inst = function.instruction_at(def_index).unwrap()
+                if function
+                  .instruction(def_inst)
+                  .unwrap()
+                  .produces_zero_extended_i32() {
+                  for result in function.instruction_results(def_inst) {
+                    if function.value_index(result) is Some(id) {
+                      table[id] = true
+                    }
+                  }
+                }
+              }
+              zero_extended_values = Some(table)
+              table
+            }
+          }
+          let source = function.instruction_operand_at(instruction, 0).unwrap().value
+          let source_known = match function.value_index(source) {
+            Some(id) => known[id]
+            None => false
+          }
+          if !source_known {
+            raise InvalidInstruction(
+              instruction~,
+              message="ZeroExtendKnownI32 requires an I32 operand proven to have zeroed upper 32 bits",
+            )
+          }
+        }
+      }
       AddAddress => check.shape([Ptr64, I64], [Ptr64])
       ScalarLoad(width, extension, result_type, _) =>
         check.scalar_load(width, extension, result_type, target="x64")
+      ScalarLoadIndexed(width, extension, result_type, shift, offset) => {
+        if !@native.valid_scalar_load(width, extension, result_type) ||
+          !valid_indexed_address(shift, offset) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 indexed scalar load",
+          )
+        }
+        check.shape([Ptr64, I64], [result_type])
+      }
       StoreRepeated64(offset, count, _) => check.store_repeated64(offset, count)
       ScalarStore(width, value_type, _) =>
         check.scalar_store(width, value_type, target="x64")
+      ScalarStoreIndexed(width, value_type, shift, offset) => {
+        if !@native.valid_scalar_store(width, value_type) ||
+          !valid_indexed_address(shift, offset) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 indexed scalar store",
+          )
+        }
+        check.shape([Ptr64, I64, value_type], [])
+      }
       VectorLoad128(_) | VectorLoadSplat(_, _) => check.shape([Ptr64], [V128])
+      VectorLoad128Indexed(shift, offset) => {
+        if !valid_indexed_address(shift, offset) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 indexed vector load",
+          )
+        }
+        check.shape([Ptr64, I64], [V128])
+      }
       VectorStore128(_) => check.shape([Ptr64, V128], [])
+      VectorStore128Indexed(shift, offset) => {
+        if !valid_indexed_address(shift, offset) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 indexed vector store",
+          )
+        }
+        check.shape([Ptr64, I64, V128], [])
+      }
       VectorLoadZero(width, _) => check.vector_load_zero(width)
       VectorLoadExtend(lane, _, _) => check.vector_load_extend(lane)
       VectorLoadLane(lane, index, _) => check.vector_load_lane(lane, index)
@@ -483,6 +709,15 @@ fn verify_target_vcode(
           [],
           successors=2,
         )
+      BranchCompareImmediate(width, _, bits) => {
+        if !valid_int_compare_immediate(width, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 branch comparison immediate cannot be encoded",
+          )
+        }
+        check.shape([integer_type(width)], [], successors=2)
+      }
       Switch(width, cases) => check.switch_shape(integer_type(width), cases)
       Trap(reason) => check.trap(reason)
       Return => check.return_shape()

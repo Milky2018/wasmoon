@@ -60,7 +60,8 @@ fn lower_binary(operation : @lowering.IntBinaryOp) -> X64IntBinary? {
     SignedShiftRight => Some(Asr)
     UnsignedShiftRight => Some(Lsr)
     RotateRight => Some(Ror)
-    SignedDiv | UnsignedDiv | SignedRem | UnsignedRem | RotateLeft => None
+    RotateLeft => Some(Rol)
+    SignedDiv | UnsignedDiv | SignedRem | UnsignedRem => None
   }
 }
 

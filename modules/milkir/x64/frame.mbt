@@ -315,6 +315,7 @@ fn verify_target_frame(
 fn plan_frame_verified(
   function : @vcode.Function[X64Inst],
   allocation : @vcode.Allocation,
+  verify_frame~ : Bool = true,
 ) -> X64Frame raise X64FrameError {
   let requirements = frame_requirements(function)
   let outgoing_args_size = requirements.outgoing_args_size
@@ -353,7 +354,9 @@ fn plan_frame_verified(
     outgoing_args_size,
     allocation_edit_count: allocation.edit_count(),
   }
-  verify_target_frame(function, allocation, frame)
+  if verify_frame {
+    verify_target_frame(function, allocation, frame)
+  }
   frame
 }
 

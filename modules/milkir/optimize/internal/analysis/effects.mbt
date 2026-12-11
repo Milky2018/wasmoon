@@ -64,8 +64,11 @@ fn @milkir.IntBinaryOp::semantics(
 ///|
 fn @milkir.IntUnaryOp::semantics(self : @milkir.IntUnaryOp) -> OpcodeSemantics {
   match self {
-    Not | CountLeadingZeros | CountTrailingZeros | PopulationCount =>
-      pure_opcode_semantics()
+    Not
+    | CountLeadingZeros
+    | CountTrailingZeros
+    | PopulationCount
+    | ReverseBytes => pure_opcode_semantics()
   }
 }
 

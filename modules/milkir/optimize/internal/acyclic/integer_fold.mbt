@@ -38,6 +38,17 @@ fn fold_pure_integer_binary(
 }
 
 ///|
+fn reverse_integer_bytes(a : UInt64, width : Int32) -> Int64 {
+  let byte_count = width / 8
+  let mut result = 0UL
+  for i in 0..<byte_count {
+    let byte = (a >> (i * 8)) & 0xFFUL
+    result = result | (byte << ((byte_count - 1 - i) * 8))
+  }
+  sign_extend_integer(result.reinterpret_as_int64(), width)
+}
+
+///|
 fn fold_integer_unary(
   op : @milkir.IntUnaryOp,
   a : Int64,
@@ -54,6 +65,7 @@ fn fold_integer_unary(
     CountLeadingZeros => (a.clz() - (64 - width)).to_int64()
     CountTrailingZeros => (if a == 0UL { width } else { a.ctz() }).to_int64()
     PopulationCount => a.popcnt().to_int64()
+    ReverseBytes => reverse_integer_bytes(a, width)
   }
 }
 
@@ -72,6 +84,14 @@ fn OptimizerSession::rewrite_integer_unary(
       inst,
       fold_integer_unary(op, value, width),
     )
+  }
+  if op == ReverseBytes {
+    if self.definition(source) is Some(inner) &&
+      inner.opcode is Scalar(IntUnary(ReverseBytes)) &&
+      inner.operands is [original] {
+      return self.replace_with_alias(inst, original)
+    }
+    return false
   }
   if op != Not {
     return false

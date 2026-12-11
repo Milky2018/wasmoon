@@ -7,6 +7,7 @@ fn inline_guarded_reference_calls(
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
   templates : Map[Int32, ScalarLeaf],
+  verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   if callees.is_empty() ||
     function.params.is_empty() ||
@@ -31,14 +32,18 @@ fn inline_guarded_reference_calls(
           !context.admits_function_body(index, callee) {
           continue
         }
-        callee.verify()
+        if verify_ir {
+          callee.verify()
+        }
         guard classify_leaf(callee, false) is Some((cost, ScalarLeafBody)) &&
           callee.blocks[0]
           .instruction_ids()
           .all(id => callee.instruction_by_id(id).unwrap().opcode is Scalar(_)) else {
           continue
         }
-        @wasm_milkir.verify_function_with_context(callee, context)
+        if verify_ir {
+          @wasm_milkir.verify_function_with_context(callee, context)
+        }
         if selected >= 0 {
           selected = -1
           break
@@ -181,6 +186,7 @@ fn specialize_constant_table_calls(
   targets : Map[Int32, Int32],
   callees : Map[Int32, @milkir.Function],
   scalar_budget : Ref[Int32],
+  verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   let sites : Set[Int32] = Set([])
   let templates : Map[Int32, ScalarLeaf] = Map([])
@@ -213,8 +219,17 @@ fn specialize_constant_table_calls(
         !seen.contains(index) &&
         callees.get(index) is Some(callee) {
         seen.insert(index)
-        callee.verify()
-        if scalar_leaf(index, callee, has_environment, context, true)
+        if verify_ir {
+          callee.verify()
+        }
+        if scalar_leaf(
+            index,
+            callee,
+            has_environment,
+            context,
+            true,
+            verify_ir~,
+          )
           is Some(leaf) {
           templates[index] = leaf
         }

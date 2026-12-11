@@ -96,19 +96,39 @@ test "x64 explicit immediate comparison retains semantic fallback" {
     LoweringContext(abi),
   )
   let sink = session.sink()
-  inspect(sink.supports_int_compare_immediate(I64, 42UL), content="false")
+  inspect(sink.supports_int_compare_immediate(I64, 42UL), content="true")
+  inspect(
+    sink.supports_int_compare_immediate(I64, 0x100000000UL),
+    content="false",
+  )
   let builder = @lowering.DirectBuilder::new([Ptr64, I64], sink)
-  let result = builder.emit_with_metadata(
+  let direct = builder.emit_with_metadata(
       IntCompareImmediate(Equal, 42UL),
       [builder.parameters()[1]],
       [I32],
       @lowering.InstructionMetadata::empty(),
     )[0]
-  builder.return_([result])
+  let fallback = builder.emit_with_metadata(
+      IntCompareImmediate(Equal, 0x100000000UL),
+      [builder.parameters()[1]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let combined = builder.emit_with_metadata(
+      IntBinary(Or),
+      [direct, fallback],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([combined])
   builder.finish()
   let diagnostics = @x64.diagnose_selected(session.finish_selected())
+  inspect(
+    diagnostics.target_vcode.contains("CompareSetImmediate"),
+    content="true",
+  )
   inspect(diagnostics.target_vcode.contains("LoadConstant"), content="true")
-  inspect(diagnostics.target_vcode.contains("CompareSet"), content="true")
+  inspect(diagnostics.target_vcode.contains("CompareSet("), content="true")
 }
 
 ///|
@@ -453,4 +473,418 @@ test "x64 raw-word ABI arguments retain their type when spilled" {
       |> ignore
     }
   }
+}
+
+///|
+test "x64 direct selection emits immediate shifts, LEA, SIB loads, and proven zero-extend" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let session = @x64.DirectLoweringSession::new(
+    "sib_and_immediates",
+    Internal,
+    [Ptr64, Ptr64, I32, I64],
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new(
+    [Ptr64, Ptr64, I32, I64],
+    session.sink(),
+  )
+  let params = builder.parameters()
+  let clean_index = builder.emit_with_metadata(
+      IntBinaryImmediate(Add, 1UL),
+      [params[2]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let dirty_index = builder.emit_with_metadata(
+      Convert(I32WrapI64),
+      [params[3]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let spec = @lowering.LoadSpec(
+    W64,
+    None,
+    I64,
+    16UL,
+    Little,
+    Some(MemoryOutOfBounds),
+  )
+  let first = builder.emit_with_metadata(
+      LoadIndexed(spec, 3),
+      [params[1], clean_index],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let second = builder.emit_with_metadata(
+      LoadIndexed(spec, 3),
+      [params[1], dirty_index],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let rotated = builder.emit_with_metadata(
+      IntShiftImmediate(RotateRight, 14),
+      [first],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let scaled_sum = builder.emit_with_metadata(
+      IntAddShiftedLeft(2),
+      [rotated, second],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let ctz = builder.emit_with_metadata(
+      IntUnary(CountTrailingZeros),
+      [scaled_sum],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([ctz])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected)
+  inspect(
+    diagnostics.target_vcode.contains("ZeroExtendKnownI32"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ExtendI32ToI64(Unsigned)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ScalarLoadIndexed"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntShiftImmediate"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntAddShiftedLeft"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("CountTrailingZeros"),
+    content="true",
+  )
+  @x64.compile_selected(selected, verify_allocation=true) |> ignore
+}
+
+///|
+test "x64 verifier rejects ZeroExtendKnownI32 on unproven I32 inputs" {
+  fn build_fixture(
+    proven_zero_extended : Bool,
+  ) -> (@vcode.Function[@x64.X64Inst], @vcode.Instruction) {
+    let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
+      "zero_extend_check",
+      Platform,
+      [I32],
+      [I64],
+    )
+    let block = builder.entry_block()
+    let arg_reg = @vcode.PhysicalReg(7, Int)
+    let (_, incoming) = try! builder.append_body(
+      block,
+      IncomingReg(I32, arg_reg),
+      [@vcode.Input::fixed(builder.parameter(0), arg_reg)],
+      [@vcode.Output::any_location(I32).with_preference(arg_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let source = if proven_zero_extended {
+      let (_, masked) = try! builder.append_body(
+        block,
+        IntBinaryImmediate(W32, And, 0xFFUL),
+        [@vcode.Input::any(incoming[0])],
+        [@vcode.Output::any(I32)],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      masked[0]
+    } else {
+      incoming[0]
+    }
+    let (convert_inst, widened) = try! builder.append_body(
+      block,
+      Convert(ZeroExtendKnownI32),
+      [@vcode.Input::any(source)],
+      [@vcode.Output::any(I64)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    try! (builder.append_body(
+      block,
+      OutgoingReg(I64, PhysicalReg(0, Int)),
+      [@vcode.Input::any(widened[0])],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    try! (builder.set_terminator(
+      block,
+      Return,
+      [],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    (builder.finish(), convert_inst)
+  }
+
+  let (valid_vcode, _) = build_fixture(true)
+  @x64.verify_vcode(valid_vcode)
+  @x64.compile(valid_vcode, verify_allocation=true) |> ignore
+
+  let (invalid_vcode, convert_inst) = build_fixture(false)
+  let rejected_convert = try {
+    @x64.verify_vcode(invalid_vcode)
+    false
+  } catch {
+    InvalidInstruction(instruction~, message~) =>
+      instruction == convert_inst && message.contains("ZeroExtendKnownI32")
+    _ => false
+  }
+  inspect(rejected_convert, content="true")
+}
+
+///|
+test "x64 direct lowering selects ReverseBytes, IntWideMultiply, and vector/float zero fast paths" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let session = @x64.DirectLoweringSession::new(
+    "bswap_wide_mul_vec_zero",
+    Platform,
+    [I32, I64, I64],
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new([I32, I64, I64], session.sink())
+  let params = builder.parameters()
+  let swapped32 = builder.emit_with_metadata(
+      IntUnary(ReverseBytes),
+      [params[0]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let widened32 = builder.emit_with_metadata(
+      Convert(I64ExtendI32(Unsigned)),
+      [swapped32],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let swapped64 = builder.emit_with_metadata(
+      IntUnary(ReverseBytes),
+      [params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let wide_product = builder.emit_with_metadata(
+    IntWideMultiply(Unsigned),
+    [swapped64, params[2]],
+    [I64, I64],
+    @lowering.InstructionMetadata::empty(),
+  )
+  let vec_zero = builder.emit_with_metadata(
+      V128Const(0UL, 0UL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_ones = builder.emit_with_metadata(
+      V128Const(0xFFFFFFFFFFFFFFFFUL, 0xFFFFFFFFFFFFFFFFUL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_xored = builder.emit_with_metadata(
+      Vector(Bitwise(Xor)),
+      [vec_zero, vec_ones],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vec_lane = builder.emit_with_metadata(
+      Vector(ExtractLane(I64x2, 0, None)),
+      [vec_xored],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let fzero = builder.emit_with_metadata(
+      F64Const(0UL),
+      [],
+      [F64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let fbits = builder.emit_with_metadata(
+      Convert(Bitcast(F64, I64)),
+      [fzero],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum1 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [widened32, wide_product[0]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum2 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum1, wide_product[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let sum3 = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum2, vec_lane],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let total = builder.emit_with_metadata(
+      IntBinary(Add),
+      [sum3, fbits],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([total])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected)
+  inspect(
+    diagnostics.target_vcode.contains("IntUnary(W32, Rev)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntUnary(W64, Rev)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("ZeroExtendKnownI32"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntWideMultiply(W64, Unsigned)"),
+    content="true",
+  )
+  @x64.compile_selected(selected, verify_allocation=true) |> ignore
+}
+
+///|
+test "x64 verifier rejects IntWideMultiply with swapped low and high result registers" {
+  fn build_fixture(
+    swap_outputs : Bool,
+  ) -> (@vcode.Function[@x64.X64Inst], @vcode.Instruction) {
+    let builder : @vcode.Builder[@x64.X64Inst] = @vcode.Builder::new_with_protocol(
+      "wide_mul_output_check",
+      Platform,
+      [I64, I64],
+      [I64],
+    )
+    let block = builder.entry_block()
+    let lhs_reg = @vcode.PhysicalReg(7, Int)
+    let rhs_reg = @vcode.PhysicalReg(6, Int)
+    let (_, lhs) = try! builder.append_body(
+      block,
+      IncomingReg(I64, lhs_reg),
+      [@vcode.Input::fixed(builder.parameter(0), lhs_reg)],
+      [@vcode.Output::any_location(I64).with_preference(lhs_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let (_, rhs) = try! builder.append_body(
+      block,
+      IncomingReg(I64, rhs_reg),
+      [@vcode.Input::fixed(builder.parameter(1), rhs_reg)],
+      [@vcode.Output::any_location(I64).with_preference(rhs_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let outputs = if swap_outputs {
+      [
+        @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
+        @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
+      ]
+    } else {
+      [
+        @vcode.Output::fixed(I64, PhysicalReg(0, Int)),
+        @vcode.Output::fixed(I64, PhysicalReg(2, Int)),
+      ]
+    }
+    let (wide_mul_inst, product) = try! builder.append_body(
+      block,
+      IntWideMultiply(W64, Unsigned),
+      [
+        @vcode.Input::fixed(lhs[0], PhysicalReg(0, Int)),
+        @vcode.Input::any(rhs[0]),
+      ],
+      outputs,
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let (_, sum) = try! builder.append_body(
+      block,
+      IntBinary(W64, Add),
+      [@vcode.Input::any(product[0]), @vcode.Input::any(product[1])],
+      [@vcode.Output::any(I64)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    try! (builder.append_body(
+      block,
+      OutgoingReg(I64, PhysicalReg(0, Int)),
+      [@vcode.Input::any(sum[0])],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    try! (builder.set_terminator(
+      block,
+      Return,
+      [],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    |> ignore)
+    (builder.finish(), wide_mul_inst)
+  }
+
+  let (valid_vcode, _) = build_fixture(false)
+  @x64.verify_vcode(valid_vcode)
+  @x64.compile(valid_vcode, verify_allocation=true) |> ignore
+
+  let (swapped_vcode, wide_mul_inst) = build_fixture(true)
+  let verify_matched = try {
+    @x64.verify_vcode(swapped_vcode)
+    false
+  } catch {
+    InvalidInstruction(instruction~, message~) =>
+      instruction == wide_mul_inst && message.contains("[RAX, RDX]")
+    _ => false
+  }
+  inspect(verify_matched, content="true")
+  let compile_matched = try {
+    @x64.compile(swapped_vcode) |> ignore
+    false
+  } catch {
+    TargetValidationFailed(cause=InvalidInstruction(instruction~, message~)) =>
+      instruction == wide_mul_inst && message.contains("[RAX, RDX]")
+    _ => false
+  }
+  inspect(compile_matched, content="true")
 }

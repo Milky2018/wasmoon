@@ -225,6 +225,28 @@ fn lower_direct_operation(
     )
   }
 
+  if operation is IntWideMultiply(signedness) {
+    guard optional_gpr_width(result_types.get(0)) is Some(width) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let low = append_unconstrained_body(
+        builder,
+        block,
+        IntBinary(width, Mul),
+        operands,
+        [result_types[0]],
+        site.metadata(),
+      )[0]
+    let high = append_unconstrained_body(
+        builder,
+        block,
+        IntHighMultiply(width, signedness),
+        operands,
+        [result_types[1]],
+        site.metadata(),
+      )[0]
+    return [low, high]
+  }
   if operation is IntBinary(binary) &&
     binary is (SignedDiv | UnsignedDiv | SignedRem | UnsignedRem) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
@@ -592,6 +614,11 @@ fn lower_direct_operation(
     IntUnary(PopulationCount) =>
       match optional_gpr_width(result_types.get(0)) {
         Some(width) => Some(PopulationCount(width))
+        None => None
+      }
+    IntUnary(ReverseBytes) =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntUnary(width, Rev))
         None => None
       }
     IntBinary(binary) =>

@@ -101,7 +101,7 @@ test "native diagnostics stream MilkIR directly into both targets" {
     @wasm_milkir.WasmValidationContext::empty(),
     AArch64,
   )
-  inspect(x64.machine_code, content="55 48 89 e5 48 89 f0 48 01 d0 5d c3")
+  inspect(x64.machine_code, content="55 48 89 e5 48 8d 04 16 5d c3")
   inspect(
     aarch64.machine_code,
     content="fd 7b bf a9 fd 03 00 91 20 00 02 8b fd 7b c1 a8 c0 03 5f d6",
@@ -156,7 +156,7 @@ test "plan MilkIR through reusable JIT pipeline" {
     plan,
     content=(
       #|{
-      #|  code: [72, 137, 248, 72, 1, 240, 195],
+      #|  code: [72, 141, 4, 55, 195],
       #|  frame_size: 0,
       #|  relocations: [],
       #|  safepoints: [],
@@ -185,7 +185,7 @@ test "plan Wasm body MilkIR through reusable JIT pipeline" {
     plan,
     content=(
       #|{
-      #|  code: [85, 72, 137, 229, 72, 137, 240, 72, 1, 208, 93, 195],
+      #|  code: [85, 72, 137, 229, 72, 141, 4, 22, 93, 195],
       #|  frame_size: 8,
       #|  relocations: [],
       #|  safepoints: [],
@@ -221,33 +221,18 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
     content=(
       #|{
       #|  code: [
-      #|    72,
       #|    185,
       #|    1,
       #|    0,
       #|    0,
       #|    0,
-      #|    0,
-      #|    0,
-      #|    0,
-      #|    0,
-      #|    72,
       #|    184,
       #|    42,
       #|    0,
       #|    0,
       #|    0,
-      #|    0,
-      #|    0,
-      #|    0,
-      #|    0,
-      #|    72,
       #|    186,
       #|    7,
-      #|    0,
-      #|    0,
-      #|    0,
-      #|    0,
       #|    0,
       #|    0,
       #|    0,
@@ -1234,7 +1219,7 @@ test "emit VCode regalloc through reusable x64 pipeline" {
     plan,
     content=(
       #|{
-      #|  code: [72, 137, 248, 72, 1, 240, 195],
+      #|  code: [72, 141, 4, 55, 195],
       #|  frame_size: 0,
       #|  relocations: [],
       #|  safepoints: [],
@@ -1769,7 +1754,8 @@ test "plan MilkIR integer ctz through reusable x64 JIT pipeline" {
   entry.set_terminator(Return([trailing]))
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
-  inspect(code_contains_pair(bytes, 0x0f, 0xbd), content="true")
+  inspect(code_contains_pair(bytes, 0x0f, 0xbc), content="true")
+  inspect(code_contains_pair(bytes, 0x0f, 0x44), content="true")
   inspect(bytes.contains(0xc3), content="true")
 }
 

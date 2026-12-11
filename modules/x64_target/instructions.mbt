@@ -21,15 +21,27 @@ fn emit_u64_le(mc : CodeBuffer, v : Int64) -> Unit {
 
 ///|
 pub fn emit_rex_w(mc : CodeBuffer, r : Int32, b : Int32) -> Unit {
-  // REX prefix: 0100WRXB. We only need W=1 and R/B for now.
+  // REX prefix: 0100WRXB with W=1, X=0.
   let rex = 0x48 | ((r & 1) << 2) | (b & 1)
   mc.emit_byte(rex)
 }
 
 ///|
+fn emit_rex_w_rxb(mc : CodeBuffer, r : Int32, x : Int32, b : Int32) -> Unit {
+  let rex = 0x48 | ((r & 1) << 2) | ((x & 1) << 1) | (b & 1)
+  mc.emit_byte(rex)
+}
+
+///|
 fn emit_rex(mc : CodeBuffer, r : Int32, b : Int32) -> Unit {
-  // REX prefix without W bit (used by some SSE encodings).
+  // REX prefix without W bit (used by 32-bit GPR and some SSE encodings).
   let rex = 0x40 | ((r & 1) << 2) | (b & 1)
+  mc.emit_byte(rex)
+}
+
+///|
+fn emit_rex_rxb(mc : CodeBuffer, r : Int32, x : Int32, b : Int32) -> Unit {
+  let rex = 0x40 | ((r & 1) << 2) | ((x & 1) << 1) | (b & 1)
   mc.emit_byte(rex)
 }
 
@@ -135,6 +147,52 @@ fn CodeBuffer::emit_legacy_memory(
 ) -> Unit {
   self.emit_legacy_opcode(prefix, escape, opcode, reg, base, wide)
   self.emit_memory_operand(reg, base, disp)
+}
+
+///|
+#inline
+fn CodeBuffer::emit_legacy_indexed_prefix(
+  self : CodeBuffer,
+  prefix : Int32,
+  reg : Int32,
+  base : Int32,
+  index : Int32,
+  wide : Bool,
+) -> Unit {
+  if prefix != 0 {
+    self.emit_byte(prefix)
+  }
+  let r = (reg >> 3) & 1
+  let x = (index >> 3) & 1
+  let b = (base >> 3) & 1
+  if wide {
+    emit_rex_w_rxb(self, r, x, b)
+  } else if r != 0 || x != 0 || b != 0 {
+    emit_rex_rxb(self, r, x, b)
+  }
+}
+
+///|
+#inline
+fn CodeBuffer::emit_legacy_indexed_memory(
+  self : CodeBuffer,
+  prefix : Int32,
+  escape : Int32,
+  opcode : Int32,
+  reg : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  wide : Bool,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(prefix, reg, base, index, wide)
+  self.emit_byte(0x0F)
+  if escape != 0 {
+    self.emit_byte(escape)
+  }
+  self.emit_byte(opcode)
+  self.emit_indexed_memory_operand(reg, base, index, scale, disp)
 }
 
 ///|
@@ -1393,6 +1451,26 @@ pub fn CodeBuffer::x86_emit_movq_xmm_r64(
 }
 
 ///|
+pub fn CodeBuffer::x86_emit_bsf_r32_r32(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  // bsf r32, r/m32: 0F BC /r
+  self.emit_legacy_rr(0, 0, 0xBC, dst, src, false)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_bsf_r64_r64(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  // bsf r64, r/m64: REX.W 0F BC /r
+  self.emit_legacy_rr(0, 0, 0xBC, dst, src, true)
+}
+
+///|
 pub fn CodeBuffer::x86_emit_bsr_r32_r32(
   self : CodeBuffer,
   dst : Int32,
@@ -1453,12 +1531,326 @@ fn CodeBuffer::emit_memory_operand(
   base : Int32,
   disp : Int32,
 ) -> Unit {
-  emit_modrm(self, 2, reg, base)
-  if (base & 7) == 4 {
-    // SIB is required for rsp/r12 bases, including zero displacements.
-    emit_sib(self, 0, 4, base)
+  if disp == 0 && (base & 7) != 5 {
+    emit_modrm(self, 0, reg, base)
+    if (base & 7) == 4 {
+      // SIB is required for rsp/r12 bases, including zero displacements.
+      emit_sib(self, 0, 4, base)
+    }
+  } else if disp >= -128 && disp <= 127 {
+    emit_modrm(self, 1, reg, base)
+    if (base & 7) == 4 {
+      emit_sib(self, 0, 4, base)
+    }
+    self.emit_byte(disp & 255)
+  } else {
+    emit_modrm(self, 2, reg, base)
+    if (base & 7) == 4 {
+      emit_sib(self, 0, 4, base)
+    }
+    emit_u32_le(self, disp)
   }
-  emit_u32_le(self, disp)
+}
+
+///|
+#inline
+fn CodeBuffer::emit_indexed_memory_operand(
+  self : CodeBuffer,
+  reg : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  guard index != 4 else {
+    abort("x86_64 encode: rsp (4) cannot be used as a SIB index register")
+  }
+  guard scale >= 0 && scale <= 3 else {
+    abort("x86_64 encode: invalid SIB scale \{scale} (expected 0..3)")
+  }
+  if disp == 0 && (base & 7) != 5 {
+    emit_modrm(self, 0, reg, 4)
+    emit_sib(self, scale, index, base)
+  } else if disp >= -128 && disp <= 127 {
+    emit_modrm(self, 1, reg, 4)
+    emit_sib(self, scale, index, base)
+    self.emit_byte(disp & 255)
+  } else {
+    emit_modrm(self, 2, reg, 4)
+    emit_sib(self, scale, index, base)
+    emit_u32_le(self, disp)
+  }
+}
+
+///|
+pub fn CodeBuffer::x86_emit_lea_disp(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  dst : Int32,
+  base : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_prefix(0, dst, base, width is R64)
+  self.emit_byte(0x8D)
+  self.emit_memory_operand(dst, base, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_lea_indexed(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, dst, base, index, width is R64)
+  self.emit_byte(0x8D)
+  self.emit_indexed_memory_operand(dst, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_r64_m64_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, dst, base, index, true)
+  self.emit_byte(0x8B)
+  self.emit_indexed_memory_operand(dst, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_r32_m32_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, dst, base, index, false)
+  self.emit_byte(0x8B)
+  self.emit_indexed_memory_operand(dst, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m64_r64_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, src, base, index, true)
+  self.emit_byte(0x89)
+  self.emit_indexed_memory_operand(src, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m32_r32_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, src, base, index, false)
+  self.emit_byte(0x89)
+  self.emit_indexed_memory_operand(src, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m16_r16_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0x66, src, base, index, false)
+  self.emit_byte(0x89)
+  self.emit_indexed_memory_operand(src, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m8_r8_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src : Int32,
+) -> Unit {
+  let r = (src >> 3) & 1
+  let x = (index >> 3) & 1
+  let b = (base >> 3) & 1
+  if r != 0 || x != 0 || b != 0 || (src & 7) >= 4 {
+    emit_rex_rxb(self, r, x, b)
+  }
+  self.emit_byte(0x88)
+  self.emit_indexed_memory_operand(src, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movsx_r64_m8_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0, 0, 0xBE, dst, base, index, scale, disp, true,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movzx_r32_m8_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0, 0, 0xB6, dst, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movsx_r64_m16_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0, 0, 0xBF, dst, base, index, scale, disp, true,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movzx_r32_m16_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0, 0, 0xB7, dst, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movsxd_r64_m32_indexed(
+  self : CodeBuffer,
+  dst : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, dst, base, index, true)
+  self.emit_byte(0x63)
+  self.emit_indexed_memory_operand(dst, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movss_xmm_m32_indexed(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF3, 0, 0x10, dst_xmm, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movss_m32_xmm_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src_xmm : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF3, 0, 0x11, src_xmm, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movsd_xmm_m64_indexed(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF2, 0, 0x10, dst_xmm, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movsd_m64_xmm_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src_xmm : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF2, 0, 0x11, src_xmm, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movdqu_xmm_m128_indexed(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF3, 0, 0x6F, dst_xmm, base, index, scale, disp, false,
+  )
+}
+
+///|
+pub fn CodeBuffer::x86_emit_movdqu_m128_xmm_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  src_xmm : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_memory(
+    0xF3, 0, 0x7F, src_xmm, base, index, scale, disp, false,
+  )
 }
 
 ///|

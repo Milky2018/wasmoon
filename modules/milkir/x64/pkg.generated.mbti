@@ -138,6 +138,7 @@ type SelectedFunction
 pub(all) enum X64Conversion {
   WrapI64ToI32
   ExtendI32ToI64(@native_types.Signedness)
+  ZeroExtendKnownI32
   SignExtend(@native_types.IntegerType, @native_types.AccessWidth)
   DemoteF64ToF32
   PromoteF32ToF64
@@ -202,15 +203,21 @@ pub(all) enum X64Inst {
   VectorPairwiseAddI16x8
   VectorRelaxedDot8To16
   IntUnary(@vcode.RegisterWidth, @vcode.ScalarIntUnary)
+  CountTrailingZeros(@vcode.RegisterWidth)
   IntBinary(@vcode.RegisterWidth, X64IntBinary)
+  IntShiftImmediate(@vcode.RegisterWidth, X64IntBinary, Int32)
+  IntBinaryImmediate(@vcode.RegisterWidth, X64IntBinary, UInt64)
+  IntAddShiftedLeft(@vcode.RegisterWidth, Int32)
   PopulationCount(@vcode.RegisterWidth)
   IntHighMultiply(@vcode.RegisterWidth, @native_types.Signedness)
+  IntWideMultiply(@vcode.RegisterWidth, @native_types.Signedness)
   IntWithOverflow(@vcode.RegisterWidth, @native_lowering.IntOverflowOp)
   IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
   TrapIfZero(@vcode.RegisterWidth)
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
   CompareSelect(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
+  CompareSetImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)
   FloatUnary(@native_types.ValueType, @native_lowering.FloatUnaryOp)
   FloatBinary(@native_types.ValueType, @native_lowering.FloatBinaryOp)
@@ -220,10 +227,14 @@ pub(all) enum X64Inst {
   Convert(X64Conversion)
   AddAddress
   ScalarLoad(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, UInt64)
+  ScalarLoadIndexed(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, Int32, UInt64)
   ScalarStore(@native_types.AccessWidth, @native_types.ValueType, UInt64)
+  ScalarStoreIndexed(@native_types.AccessWidth, @native_types.ValueType, Int32, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   VectorLoad128(UInt64)
+  VectorLoad128Indexed(Int32, UInt64)
   VectorStore128(UInt64)
+  VectorStore128Indexed(Int32, UInt64)
   VectorLoadSplat(@native_lowering.VectorLane, UInt64)
   VectorLoadExtend(@native_lowering.VectorLane, @native_types.Signedness, UInt64)
   VectorLoadZero(@native_types.AccessWidth, UInt64)
@@ -244,6 +255,7 @@ pub(all) enum X64Inst {
   Jump
   BranchNonZero32
   BranchCompare(@vcode.RegisterWidth, @vcode.IntegerCondition)
+  BranchCompareImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   Switch(@vcode.RegisterWidth, Array[UInt64])
   Trap(@native_types.TrapReason)
   Return
@@ -264,6 +276,7 @@ pub(all) enum X64IntBinary {
   Asr
   Lsr
   Ror
+  Rol
   Sdiv
   Udiv
 }

@@ -114,6 +114,7 @@ fn lower_int_unary(op : @milkir.IntUnaryOp) -> @lowering.IntUnaryOp {
     CountLeadingZeros => CountLeadingZeros
     CountTrailingZeros => CountTrailingZeros
     PopulationCount => PopulationCount
+    ReverseBytes => ReverseBytes
   }
 }
 
@@ -1127,6 +1128,36 @@ fn lower_scalar_instruction(
   block_id : Int32,
   facts : SelectionFacts,
 ) -> Unit raise NativeLowerError {
+  if facts.wide_multiply_partners[instruction.id] is Some(partner) {
+    if values[partner.low_result.id] is Some(_) &&
+      values[partner.high_result.id] is Some(_) {
+      return
+    }
+    let lhs = demand_value(
+      builder,
+      values,
+      value_types,
+      facts,
+      instruction.args[0],
+    )
+    let rhs = demand_value(
+      builder,
+      values,
+      value_types,
+      facts,
+      instruction.args[1],
+    )
+    let ty = lower_type(partner.low_result.ty)
+    let results = builder.emit_with_metadata(
+      IntWideMultiply(partner.signedness),
+      [lhs, rhs],
+      [ty, ty],
+      instruction_metadata(instruction, []),
+    )
+    values[partner.low_result.id] = Some(results[0])
+    values[partner.high_result.id] = Some(results[1])
+    return
+  }
   fn emit(
     operation : @lowering.Operation,
     arguments : ArrayView[@milkir.Value],
@@ -1626,6 +1657,7 @@ fn lower_verified_construction(
     sink.supports_shifted_add(),
     sink.supports_unsigned_extend_add(),
     sink.supports_indexed_memory(),
+    sink.supports_wide_multiply(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),

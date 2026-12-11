@@ -44,6 +44,13 @@ priv enum ComparisonSelection {
 }
 
 ///|
+priv struct WideMultiplyPartner {
+  signedness : @native_types.Signedness
+  low_result : @milkir.Value
+  high_result : @milkir.Value
+}
+
+///|
 priv struct SelectionFacts {
   // Each emitter borrows the suffix it appends. Nested operand demands can
   // materialize instructions before the enclosing instruction is emitted.
@@ -61,6 +68,7 @@ priv struct SelectionFacts {
   supports_unsigned_extend_add : Bool
   supports_indexed_memory : Bool
   folds_unsigned_index_into_memory : Bool
+  wide_multiply_partners : Array[WideMultiplyPartner?]
   uses : Array[Int32]
   consumers : Array[Int32]
   branch_conditions : Array[Bool]
@@ -198,6 +206,7 @@ fn select_pointer_index(
   let shift = natural_memory_shift(width)
   guard shift > 0 &&
     scalar_definition(facts.definitions, offset) is Some(inst) &&
+    facts.wide_multiply_partners[inst.id] is None &&
     inst.args is [left, right] else {
     return None
   }
@@ -578,6 +587,7 @@ fn build_selection_facts(
   supports_shifted_add : Bool,
   supports_unsigned_extend_add : Bool,
   supports_indexed_memory : Bool,
+  supports_wide_multiply : Bool,
   parameter_types : Array[@native_types.ValueType],
   root_free_extension : (@milkir.ExtOp) -> Bool,
   folds_unsigned_index_into_memory : Bool,
@@ -588,6 +598,10 @@ fn build_selection_facts(
   ) -> Bool,
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> SelectionFacts {
+  let wide_multiply_partners : Array[WideMultiplyPartner?] = Array::make(
+    function.next_inst_id,
+    None,
+  )
   let uses = Array::make(function.next_value_id, 0)
   let consumers = Array::make(function.next_value_id, -2)
   let branch_conditions = Array::make(function.next_value_id, false)
@@ -640,11 +654,21 @@ fn build_selection_facts(
       value_types[parameter.0.id] = Some(lower_type(parameter.1))
       has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
     }
+    let block_muls : Array[@milkir.Inst] = []
+    let block_mulhs : Array[@milkir.Inst] = []
     for instruction_id in function.block_instruction_ids(block) {
       let instruction = function.instruction_by_id(instruction_id).unwrap()
       has_gc_points = has_gc_points ||
         instruction_needs_gc_roots(instruction, root_free_extension)
       instruction_blocks[instruction.id] = block.id
+      if supports_wide_multiply {
+        match instruction.opcode {
+          Scalar(IntBinary(Mul)) => block_muls.push(instruction)
+          Scalar(IntBinary(UnsignedMulHigh | SignedMulHigh)) =>
+            block_mulhs.push(instruction)
+          _ => ()
+        }
+      }
       for result in instruction.results {
         value_types[result.id] = Some(lower_type(result.ty))
         has_gc_references = has_gc_references || is_gc_reference_type(result.ty)
@@ -663,6 +687,57 @@ fn build_selection_facts(
       }
       for argument in instruction.args {
         record_use(argument, instruction.id)
+      }
+    }
+    if supports_wide_multiply &&
+      !block_muls.is_empty() &&
+      !block_mulhs.is_empty() {
+      let available_muls : Map[
+        (Bool, Int32, Int32),
+        (Array[@milkir.Inst], Ref[Int32]),
+      ] = Map([])
+      for mul in block_muls {
+        guard mul.args is [ma, mb] &&
+          mul.results is [low_result] &&
+          low_result.ty is (I32 | I64) else {
+          continue
+        }
+        let (first_id, second_id) = if ma.id <= mb.id {
+          (ma.id, mb.id)
+        } else {
+          (mb.id, ma.id)
+        }
+        let key = (low_result.ty == I64, first_id, second_id)
+        match available_muls.get(key) {
+          Some((bucket, _)) => bucket.push(mul)
+          None => available_muls[key] = ([mul], Ref(0))
+        }
+      }
+      for mulh in block_mulhs {
+        guard mulh.args is [ha, hb] &&
+          mulh.results is [high_result] &&
+          high_result.ty is (I32 | I64) else {
+          continue
+        }
+        let (first_id, second_id) = if ha.id <= hb.id {
+          (ha.id, hb.id)
+        } else {
+          (hb.id, ha.id)
+        }
+        let key = (high_result.ty == I64, first_id, second_id)
+        guard available_muls.get(key) is Some((bucket, cursor)) &&
+          cursor.val < bucket.length() else {
+          continue
+        }
+        let mul = bucket[cursor.val]
+        cursor.val += 1
+        let signedness : @native_types.Signedness = match mulh.opcode {
+          Scalar(IntBinary(SignedMulHigh)) => Signed
+          _ => Unsigned
+        }
+        let partner = { signedness, low_result: mul.results[0], high_result, }
+        wide_multiply_partners[mul.id] = Some(partner)
+        wide_multiply_partners[mulh.id] = Some(partner)
       }
     }
     if block.terminator is Some(terminator) {
@@ -690,6 +765,7 @@ fn build_selection_facts(
     supports_unsigned_extend_add,
     supports_indexed_memory,
     folds_unsigned_index_into_memory,
+    wide_multiply_partners,
     uses,
     consumers,
     branch_conditions,
@@ -838,6 +914,9 @@ fn consumer_selects_constant(
     facts.function.instruction_by_id(consumer_id) is Some(instruction) else {
     return false
   }
+  if facts.wide_multiply_partners[instruction.id] is Some(_) {
+    return false
+  }
   // A folded product disappears, but multiply-add still consumes both
   // factors as register values. Its constant must retain its SSA definition.
   if instruction.opcode is Scalar(IntBinary(Mul)) &&
@@ -945,18 +1024,21 @@ fn compute_should_defer_instruction(
   guard facts.uses[result.id] == 1 else { return false }
   match instruction.opcode {
     Scalar(IntBinary(Add)) => selected_by_memory_address(result, facts)
-    Scalar(IntBinary(Mul)) => {
-      let composite = match facts.consumers[result.id] {
-        consumer_id if consumer_id >= 0 =>
-          select_scalar_lowering(
-            facts.function.instruction_by_id(consumer_id).unwrap(),
-            facts,
-          )
-          is Some(MultiplyAccumulate(_, _, _, _))
-        _ => false
+    Scalar(IntBinary(Mul)) =>
+      if facts.wide_multiply_partners[instruction.id] is Some(_) {
+        false
+      } else {
+        let composite = match facts.consumers[result.id] {
+          consumer_id if consumer_id >= 0 =>
+            select_scalar_lowering(
+              facts.function.instruction_by_id(consumer_id).unwrap(),
+              facts,
+            )
+            is Some(MultiplyAccumulate(_, _, _, _))
+          _ => false
+        }
+        composite || selected_by_memory_address(result, facts)
       }
-      composite || selected_by_memory_address(result, facts)
-    }
     Scalar(IntBinary(RotateLeft | RotateRight)) => {
       let consumer = facts.consumers[result.id]
       facts.supports_xor_rotate &&
@@ -1014,7 +1096,10 @@ fn select_multiply_add(
 ) -> ScalarSelection? {
   guard facts.uses[product.id] == 1 else { return None }
   guard facts.definitions[product.id] is Some(multiply) else { return None }
-  guard multiply.opcode is Scalar(IntBinary(Mul)) else { return None }
+  guard multiply.opcode is Scalar(IntBinary(Mul)) &&
+    facts.wide_multiply_partners[multiply.id] is None else {
+    return None
+  }
   guard multiply.args is [first, second] else { return None }
   Some(MultiplyAccumulate(accumulator, first, second, subtract))
 }

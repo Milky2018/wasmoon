@@ -5,6 +5,7 @@ pub(all) enum IntUnaryOp {
   CountLeadingZeros
   CountTrailingZeros
   PopulationCount
+  ReverseBytes
 }
 
 ///|
@@ -481,6 +482,7 @@ pub(all) enum Operation {
   /// Extract a contiguous field and zero-extend it to the operand width.
   IntExtractBits(Int32, Int32)
   IntHighMultiply(@native.Signedness)
+  IntWideMultiply(@native.Signedness)
   IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompare(IntComparison)
@@ -570,6 +572,7 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
+    | IntWideMultiply(_)
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompare(_)
@@ -1436,6 +1439,19 @@ pub fn verify_operation_contract(
       }
       None
     }
+    IntWideMultiply(_) => {
+      if operands.length() != 2 ||
+        results.length() != 2 ||
+        !is_integer_type(operands[0]) ||
+        operands[0] != operands[1] ||
+        results[0] != operands[0] ||
+        results[1] != operands[0] {
+        return operation_error(
+          "wide multiply expects matching i32 or i64 operands and [low, high] results",
+        )
+      }
+      None
+    }
     IntWithOverflow(_) => {
       if operands.length() != 2 ||
         results.length() != 2 ||
@@ -1795,6 +1811,7 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
+    | IntWideMultiply(_)
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompare(_)

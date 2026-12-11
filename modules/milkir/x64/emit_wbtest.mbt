@@ -20,7 +20,7 @@ test "x64 stack allocation probes every guard-page interval" {
   emit_sp_adjust(buffer, true, 8192)
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
-    content="4881ec001000004c8b9424000000004881ec001000004c8b942400000000",
+    content="4881ec001000004c8b14244881ec001000004c8b1424",
   )
 }
 
@@ -64,8 +64,7 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
-    content="49ba0000008000000080664d0f6ef249ba0000008000000080664d0f3a22f201" +
-      "440f28f866410fefce66450feffe66410f66cf",
+    content="41ba0000008066450f6ef266450f70f600440f28f866410fefce66450feffe66410f66cf",
   )
 }
 
@@ -124,8 +123,7 @@ test "x64 signed pairwise extension preserves a coalesced input" {
   )
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
-    content="440f28f849ba0101010101010101664d0f6ef249ba0101010101010101664d0f" +
-      "3a22f201410f28c666410f3804c7",
+    content="440f28f841ba0101010166450f6ef266450f70f600410f28c666410f3804c7",
   )
 }
 
@@ -227,4 +225,95 @@ test "x64 scalar memory uses a signed displacement without address synthesis" {
   assert_true(address == base)
   assert_eq(offset, -240)
   assert_true(buffer.code.is_empty())
+}
+
+///|
+test "x64 constant emission selects compact zero, u32, s32, and imm64 encodings" {
+  let buffer = CodeBuffer()
+  // xor eax, eax (31 c0)
+  emit_constant(buffer, W64, PhysicalReg(0, Int), 0UL)
+  // mov r8d, 0x12345678 (41 b8 78 56 34 12)
+  emit_constant(buffer, W64, PhysicalReg(8, Int), 0x12345678UL)
+  // mov rax, -16 (48 c7 c0 f0 ff ff ff)
+  emit_constant(
+    buffer,
+    W64,
+    PhysicalReg(0, Int),
+    (-16L).reinterpret_as_uint64(),
+  )
+  // movabs rax, 0x123456789abcdef0 (48 b8 f0 de bc 9a 78 56 34 12)
+  emit_constant(buffer, W64, PhysicalReg(0, Int), 0x123456789ABCDEF0UL)
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="31c041b87856341248c7c0f0ffffff48b8f0debc9a78563412",
+  )
+}
+
+///|
+test "x64 commutative binary ops avoid scratch bounce and distinct add uses lea" {
+  let buffer = CodeBuffer()
+  // destination == right: xor ecx, eax (31 c1)
+  emit_int_binary(
+    buffer,
+    W32,
+    Eor,
+    PhysicalReg(1, Int),
+    PhysicalReg(0, Int),
+    PhysicalReg(1, Int),
+  )
+  // distinct destination: lea rdx, [rax + rcx] (48 8d 14 08)
+  emit_int_binary(
+    buffer,
+    W64,
+    Add,
+    PhysicalReg(2, Int),
+    PhysicalReg(0, Int),
+    PhysicalReg(1, Int),
+  )
+  inspect(@hex.encode(Bytes::from_array(buffer.code)), content="31c1488d1408")
+}
+
+///|
+test "x64 SIB indexed loads encode rbp/r13 disp8=0 and r12/high-reg REX.X" {
+  let buffer = CodeBuffer()
+  // mov rax, [rbp + rcx*4 + 0] -> 48 8b 44 8d 00
+  try! emit_scalar_load_indexed(
+    buffer,
+    W64,
+    None,
+    I64,
+    PhysicalReg(5, Int),
+    PhysicalReg(1, Int),
+    2,
+    0,
+    PhysicalReg(0, Int),
+  )
+  // mov r9d, [r13 + r12*8 + 0] -> 47 8b 4c e5 00
+  try! emit_scalar_load_indexed(
+    buffer,
+    W32,
+    None,
+    I32,
+    PhysicalReg(13, Int),
+    PhysicalReg(12, Int),
+    3,
+    0,
+    PhysicalReg(9, Int),
+  )
+  // mov eax, [r12 + r8*2 + 0] -> 43 8b 04 44
+  try! emit_scalar_load_indexed(
+    buffer,
+    W32,
+    None,
+    I32,
+    PhysicalReg(12, Int),
+    PhysicalReg(8, Int),
+    1,
+    0,
+    PhysicalReg(0, Int),
+  )
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="488b448d00478b4ce500438b0444",
+  )
 }
