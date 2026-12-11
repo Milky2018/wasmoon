@@ -78,6 +78,23 @@ fn low_bits_mask(bits : Int32) -> Int64 {
 }
 
 ///|
+/// Wasm masks shift counts, so (C - r) is -r modulo the operand width
+/// whenever the low bits of C are zero.
+fn OptimizerSession::is_negated_shift_count(
+  self : OptimizerSession,
+  negated : @milkir.Value,
+  count : @milkir.Value,
+  width : Int32,
+) -> Bool {
+  self.definition(negated) is Some(inst) &&
+  inst.opcode is Scalar(IntBinary(Sub)) &&
+  inst.operands is [base, rhs] &&
+  self.same_value(rhs, count) &&
+  self.int_constant(base) is Some(c) &&
+  normalized_shift(c, width) == 0
+}
+
+///|
 fn OptimizerSession::rewrite_rotate_pair(
   self : OptimizerSession,
   inst : @milkir.Inst,
@@ -96,9 +113,25 @@ fn OptimizerSession::rewrite_rotate_pair(
       (lop == UnsignedShiftRight && rop == ShiftLeft)
     ) &&
     self.same_value(a, b) &&
-    integer_width(a.ty) is Some(width) &&
-    self.int_constant(n) is Some(n) &&
-    self.int_constant(m) is Some(m) else {
+    integer_width(a.ty) is Some(width) else {
+    return false
+  }
+  let rotation = if self.is_negated_shift_count(m, n, width) {
+    Some((lop, n))
+  } else if self.is_negated_shift_count(n, m, width) {
+    Some((rop, m))
+  } else {
+    None
+  }
+  if rotation is Some((shift, count)) {
+    let op : @milkir.IntBinaryOp = if shift == ShiftLeft {
+      RotateLeft
+    } else {
+      RotateRight
+    }
+    return self.replace_binary(inst, op, a, count)
+  }
+  guard self.int_constant(n) is Some(n) && self.int_constant(m) is Some(m) else {
     return false
   }
   let n = normalized_shift(n, width)
