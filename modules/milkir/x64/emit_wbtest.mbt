@@ -320,7 +320,7 @@ test "x64 SIB indexed loads encode rbp/r13 disp8=0 and r12/high-reg REX.X" {
 
 ///|
 test "x64 switch emission uses direct je below 12 cases and fall-through jump tables from 12 cases" {
-  fn emit_switch_fixture(count : Int32, with_phi_edits : Bool) -> String raise {
+  fn emit_switch_fixture(count : Int32, with_phi_edits : Bool) -> Bytes raise {
     let params : Array[@native.ValueType] = if with_phi_edits {
       [I32, I32, I32]
     } else {
@@ -448,22 +448,33 @@ test "x64 switch emission uses direct je below 12 cases and fall-through jump ta
     let allocation = allocate(function)
     let frame = plan_frame(function, allocation)
     let object = emit(function, allocation, frame)
-    @hex.encode(Bytes::from_array(object.code()))
+    Bytes::from_array(object.code())
   }
 
-  let small_hex = emit_switch_fixture(8, false)
-  // Below 12 cases: no RIP-relative jump table (`lea r11, [rip + disp32]` / `jmp r11`).
-  assert_false(small_hex.contains("4c8d1d"))
-  assert_false(small_hex.contains("41ffe3"))
+  let small = emit_switch_fixture(11, false)
+  // Each case body starts with MOV EAX, case + 1. Resolve JE rel32 from
+  // the end of the instruction to distinguish direct edges from JMP stubs.
+  let mut case_index = 0
+  for pos in 0..<small.length() {
+    if small[pos:] is [0x0F, 0x84, i32le(displacement), ..] {
+      let target = pos + 6 + displacement
+      guard small.get_view(start=target) is Some([0xB8, i32le(value), ..]) else {
+        fail("case \{case_index}: JE does not land on its case body")
+      }
+      assert_eq(value, case_index + 1)
+      case_index += 1
+    }
+  }
+  assert_eq(case_index, 11)
 
-  let dense_hex = emit_switch_fixture(12, false)
+  let dense_hex = @hex.encode(emit_switch_fixture(12, false))
   // From 12 cases: fall-through `jae` (`0f83`), `lea r11, [rip + disp32]` (`4c8d1d`), and `jmp r11` (`41ffe3`), without hot-path `jb` (`0f82`).
   assert_true(dense_hex.contains("0f83"))
   assert_true(dense_hex.contains("4c8d1d"))
   assert_true(dense_hex.contains("41ffe3"))
   assert_false(dense_hex.contains("0f82"))
 
-  let dense_edits_hex = emit_switch_fixture(12, true)
+  let dense_edits_hex = @hex.encode(emit_switch_fixture(12, true))
   assert_true(dense_edits_hex.contains("0f83"))
   assert_true(dense_edits_hex.contains("4c8d1d"))
   assert_true(dense_edits_hex.contains("41ffe3"))
