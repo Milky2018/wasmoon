@@ -257,7 +257,7 @@ pub fn wasm_frontend_embedding_environment(runtime_symbol_prefix? : String, hidd
 
 pub fn wasm_function_signature(@types.FuncType) -> @native_types.Signature
 
-pub fn wasm_host_cpu_requirements(@types.Module, target? : NativeTarget) -> Array[@artifact.CpuFeature]
+pub fn wasm_host_cpu_requirements(@types.Module, target? : NativeTarget, local_compile_mask? : Array[Bool], allow_inlining? : Bool, closed_table? : Bool) -> Array[@artifact.CpuFeature]
 
 pub fn wasm_import_identity(Int32, String, String, @types.FuncType) -> @artifact.ImportIdentity
 
@@ -487,6 +487,7 @@ pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.Unl
 pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode raise JitPipelineError
 pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
 pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
+pub fn NativeCompiler::emitted_cpu_features(Self) -> Array[@artifact.CpuFeature]
 pub fn NativeCompiler::for_manifest(@artifact.CompatibilityManifest) -> Self
 
 type NativeFiber

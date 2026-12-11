@@ -28,6 +28,7 @@ priv struct CodeBuffer {
   x64_fixups : Array[X64RelativeFixup]
   relocations : Array[@code_object.Relocation]
   features : X64Features
+  mut emitted_features : X64Features
   use_constant_pool : Bool
   pool_128 : Array[(UInt64, UInt64)]
   pool_128_index : Map[(UInt64, UInt64), Int32]
@@ -59,6 +60,7 @@ pub suberror X64EmitError {
   InvalidConversionInstruction
   BranchTargetMissing(block~ : @vcode.Block)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  UnsupportedCpuFeature(feature~ : String)
 }
 
 ///|
@@ -81,6 +83,7 @@ fn CodeBuffer::CodeBuffer(
     x64_fixups: [],
     relocations: [],
     features,
+    emitted_features: X64Features::baseline(),
     use_constant_pool,
     pool_128: [],
     pool_128_index: Map([]),
@@ -155,11 +158,37 @@ fn emit_pool_v128_load(
 ) -> Unit {
   let index = buffer.intern_pool_128(low, high)
   let disp_offset = if buffer.features.avx {
+    buffer.record_avx()
     buffer.encoder.x86_emit_vmovdqu_xmm_rip(destination.id)
   } else {
     buffer.encoder.x86_emit_movdqu_xmm_rip(destination.id)
   }
   buffer.pool_fixups.push({ disp_offset, index, })
+}
+
+///|
+fn CodeBuffer::record_popcnt(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, popcnt: true, }
+}
+
+///|
+fn CodeBuffer::record_lzcnt(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, lzcnt: true, }
+}
+
+///|
+fn CodeBuffer::record_bmi1(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, bmi1: true, }
+}
+
+///|
+fn CodeBuffer::record_bmi2(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, bmi2: true, }
+}
+
+///|
+fn CodeBuffer::record_avx(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, avx: true, }
 }
 
 ///|
@@ -891,6 +920,7 @@ fn emit_population_count(
   source : @vcode.PhysicalReg,
 ) -> Unit {
   if buffer.features.popcnt {
+    buffer.record_popcnt()
     if width == W32 {
       buffer.encoder.x86_emit_popcnt_r32(destination.id, source.id)
     } else {
@@ -980,6 +1010,7 @@ fn emit_int_unary(
     }
     Clz => {
       if buffer.features.lzcnt {
+        buffer.record_lzcnt()
         if width == W32 {
           buffer.encoder.x86_emit_lzcnt_r32(destination.id, source.id)
         } else {
@@ -1024,6 +1055,7 @@ fn emit_count_trailing_zeros(
   source : @vcode.PhysicalReg,
 ) -> Unit {
   if buffer.features.bmi1 {
+    buffer.record_bmi1()
     if width == W32 {
       buffer.encoder.x86_emit_tzcnt_r32(destination.id, source.id)
     } else {
@@ -1077,6 +1109,7 @@ fn emit_int_binary(
   }
   if operation == AndNot {
     if buffer.features.bmi1 {
+      buffer.record_bmi1()
       buffer.encoder.x86_emit_andn(
         encoding_width,
         destination.id,
@@ -1100,6 +1133,7 @@ fn emit_int_binary(
   }
   if operation is (Lsl | Asr | Lsr | Ror | Rol) {
     if buffer.features.bmi2 && operation is (Lsl | Asr | Lsr) {
+      buffer.record_bmi2()
       let bmi2_op : @encoding.Bmi2ShiftOp = match operation {
         Lsl => Shlx
         Asr => Sarx
@@ -1213,6 +1247,7 @@ fn emit_int_shift_immediate(
     } else {
       (bit_width - (amount & mask)) & mask
     }
+    buffer.record_bmi2()
     buffer.encoder.x86_emit_rorx_imm8(
       encoding_width,
       destination.id,
@@ -1544,6 +1579,7 @@ fn emit_xmm_select(
   }
   // `cmp cond_32, 1` sets CF=1 iff cond_32 == 0; `sbb r10, r10` turns CF into
   // an all-ones mask for `when_false` (cond == 0) and zero for `when_true`.
+  buffer.record_avx()
   buffer.encoder.x86_emit_gpr_imm(Cmp, R32, condition.id, 1)
   match ty {
     F32 => {
@@ -2004,6 +2040,7 @@ fn emit_vector_int_binary(
   match operation {
     Add | Sub =>
       if buffer.features.avx {
+        buffer.record_avx()
         if operation == Add {
           buffer.encoder.x86_emit_vex_padd_xmm(
             raw_lane,
@@ -2943,6 +2980,7 @@ fn emit_vector_bitwise(
     }
     AndNot =>
       if buffer.features.avx {
+        buffer.record_avx()
         buffer.encoder.x86_emit_vex_xmm(
           Pandn,
           destination.id,
@@ -2977,6 +3015,7 @@ fn emit_xmm_binary(
   right : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
   if buffer.features.avx {
+    buffer.record_avx()
     buffer.encoder.x86_emit_vex_xmm(
       operation,
       destination.id,
@@ -4209,7 +4248,11 @@ fn emit_instruction(
         reg(0),
         reg(1),
       )
-    IntShiftVariableBmi2(width, shift_op) =>
+    IntShiftVariableBmi2(width, shift_op) => {
+      if !buffer.features.bmi2 {
+        raise UnsupportedCpuFeature(feature="bmi2")
+      }
+      buffer.record_bmi2()
       buffer.encoder.x86_emit_shiftx(
         shift_op,
         if width == W32 {
@@ -4221,6 +4264,7 @@ fn emit_instruction(
         reg(0).id,
         reg(1).id,
       )
+    }
     PopulationCount(width) =>
       emit_population_count(buffer, width, reg(1), reg(0))
     IntHighMultiply(width, signedness) | IntWideMultiply(width, signedness) =>
@@ -5082,12 +5126,12 @@ fn compute_layout_byte_bounds(
 }
 
 ///|
-fn emit_verified(
+fn emit_verified_with_features(
   function : @vcode.Function[X64Inst],
   allocation : @vcode.Allocation,
   frame : X64Frame,
   features~ : X64Features = X64Features::baseline(),
-) -> @code_object.UnlinkedCodeObject raise X64EmitError {
+) -> (@code_object.UnlinkedCodeObject, X64Features) raise X64EmitError {
   let block_offsets = Array::make(function.block_count(), -1)
   let layout = function.emission_layout()
   let (block_layout_index, layout_max_prefix, is_loop_header) = compute_layout_byte_bounds(
@@ -5183,9 +5227,20 @@ fn emit_verified(
   }
   patch_branches(buffer, function, block_offsets)
   buffer.flush_constant_pool()
-  sites.build(X64, buffer.code, buffer.relocations, unwind) catch {
+  let object = sites.build(X64, buffer.code, buffer.relocations, unwind) catch {
     error => raise InvalidCodeObject(cause=error)
   }
+  (object, buffer.emitted_features)
+}
+
+///|
+fn emit_verified(
+  function : @vcode.Function[X64Inst],
+  allocation : @vcode.Allocation,
+  frame : X64Frame,
+  features~ : X64Features = X64Features::baseline(),
+) -> @code_object.UnlinkedCodeObject raise X64EmitError {
+  emit_verified_with_features(function, allocation, frame, features~).0
 }
 
 ///|

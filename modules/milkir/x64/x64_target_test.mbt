@@ -1006,7 +1006,7 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
   builder.return_([chosen])
   builder.finish()
   let selected = session.finish_selected()
-  let diagnostics = @x64.diagnose_selected(selected)
+  let diagnostics = @x64.diagnose_selected(selected, features=modern)
   inspect(
     diagnostics.target_vcode.contains("IntBinary(W64, AndNot)"),
     content="true",
@@ -1021,6 +1021,13 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
   )
   let compiler = @x64.CompilationSession(features=modern)
   let (object, _) = compiler.compile_selected(selected, verify_allocation=true)
+  assert_eq(compiler.emitted_features(), {
+    popcnt: false,
+    lzcnt: false,
+    bmi1: true,
+    bmi2: true,
+    avx: true,
+  })
   let bytes = object.code()
   // Trailing deduplicated 16-byte constant pool appears exactly once at the end.
   inspect(bytes.length() >= 32, content="true")
@@ -1048,4 +1055,57 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
       #|]
     ),
   )
+}
+
+///|
+test "x64 baseline CompilationSession rejects BMI2 variable shifts before emission" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let bmi2_only : @x64.X64Features = {
+    ..@x64.X64Features::baseline(),
+    bmi2: true,
+  }
+  let session = @x64.DirectLoweringSession::new(
+    "bmi2_shift_mismatch",
+    Platform,
+    [I64, I64],
+    [I64],
+    LoweringContext(abi),
+    features=bmi2_only,
+  )
+  let builder = @lowering.DirectBuilder::new([I64, I64], session.sink())
+  let params = builder.parameters()
+  let shifted = builder.emit_with_metadata(
+      IntBinary(ShiftLeft),
+      [params[0], params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([shifted])
+  builder.finish()
+  let selected = session.finish_selected()
+  let saw_emission = Ref(false)
+  let baseline_compiler = @x64.CompilationSession(
+    features=@x64.X64Features::baseline(),
+  )
+  let rejected = try {
+    let _ = baseline_compiler.compile_selected(selected, on_event=fn(event) {
+      if event is EmissionStarted {
+        saw_emission.val = true
+      }
+    })
+    false
+  } catch {
+    TargetValidationFailed(cause=InvalidInstruction(message~, ..)) =>
+      message.contains("bmi2")
+    _ => false
+  }
+  inspect(rejected, content="true")
+  inspect(saw_emission.val, content="false")
 }

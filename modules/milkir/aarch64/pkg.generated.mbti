@@ -292,6 +292,7 @@ pub(all) struct CompilationDiagnostics {
 type CompilationSession
 pub fn CompilationSession::CompilationSession(lse_atomic_add? : Bool) -> Self
 pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, countdown_calls? : CountdownCalls, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
+pub fn CompilationSession::emitted_lse_atomic_add(Self) -> Bool
 
 pub(all) struct CountdownCalls {
   binding_offset : Int32

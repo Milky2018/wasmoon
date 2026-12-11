@@ -40,6 +40,20 @@ pub fn X64Features::baseline() -> X64Features {
 }
 
 ///|
+pub fn X64Features::union(
+  self : X64Features,
+  other : X64Features,
+) -> X64Features {
+  {
+    popcnt: self.popcnt || other.popcnt,
+    lzcnt: self.lzcnt || other.lzcnt,
+    bmi1: self.bmi1 || other.bmi1,
+    bmi2: self.bmi2 || other.bmi2,
+    avx: self.avx || other.avx,
+  }
+}
+
+///|
 pub type X64Condition = @vcode.IntegerCondition
 
 ///|
@@ -750,6 +764,26 @@ fn verify_target_vcode(
   @vcode.verify_abi_materialization(
     function, abi_materialization, platform_result_registers,
   )
+}
+
+///|
+fn verify_feature_requirements(
+  function : @vcode.Function[X64Inst],
+  features : X64Features,
+) -> Unit raise TargetVCodeVerifyError {
+  for index in 0..<function.instruction_count() {
+    let instruction = function.instruction_at(index).unwrap()
+    match function.instruction(instruction).unwrap() {
+      IntShiftVariableBmi2(_, _) =>
+        if !features.bmi2 {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 BMI2 variable shift requires features.bmi2",
+          )
+        }
+      _ => ()
+    }
+  }
 }
 
 ///|

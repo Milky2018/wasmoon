@@ -34,6 +34,40 @@ fn NativeBackend::target(self : NativeBackend) -> NativeTarget {
 }
 
 ///|
+fn NativeBackend::emitted_cpu_features(
+  self : NativeBackend,
+) -> Array[@artifact.CpuFeature] {
+  let features : Array[@artifact.CpuFeature] = []
+  match self {
+    X64(compilation) => {
+      let used = compilation.emitted_features()
+      let mut mask = 0
+      if used.popcnt {
+        mask = mask | X64_POPCNT_BIT
+      }
+      if used.lzcnt {
+        mask = mask | X64_LZCNT_BIT
+      }
+      if used.bmi1 {
+        mask = mask | X64_BMI1_BIT
+      }
+      if used.bmi2 {
+        mask = mask | X64_BMI2_BIT
+      }
+      if used.avx {
+        mask = mask | X64_AVX_BIT
+      }
+      append_x64_features_from_mask(features, mask)
+    }
+    AArch64(compilation) =>
+      if compilation.emitted_lse_atomic_add() {
+        features.push({ name: AARCH64_LSE_FEATURE, })
+      }
+  }
+  features
+}
+
+///|
 fn native_lowering_context(
   target : NativeTarget,
 ) -> @vcode.LoweringContext raise JitPipelineError {

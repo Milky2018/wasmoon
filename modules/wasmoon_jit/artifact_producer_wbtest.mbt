@@ -365,4 +365,94 @@ test "CPU feature requirements respect target architecture and only mark genuine
     reqs.any(f => f.name == "x64-avx"),
     @platform.target_arch() == 1 && (host_x64 & X64_AVX_BIT) != 0,
   )
+
+  // Unused or unrelated float parameters/locals must not make an integer `select` require AVX.
+  let unused_f64_select_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "iselect_unused_f64") (param i32 i32 i32 f64) (result i32)
+      #|    (select (local.get 0) (local.get 1) (local.get 2)))
+      #|  (func (export "iselect_drop_f64") (param i32 i32 i32 f64) (result i32)
+      #|    (drop (local.get 3))
+      #|    (select (local.get 0) (local.get 1) (local.get 2))))
+    ),
+  )
+  assert_true(
+    wasm_host_cpu_requirements(unused_f64_select_mod, target=X64).is_empty(),
+  )
+  let (unused_f64_artifact, _) = compile_module_to_jit(
+    unused_f64_select_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    target=Some(X64),
+  )
+  assert_true(unused_f64_artifact.manifest.required_cpu_features.is_empty())
+
+  // Functions excluded by `local_compile_mask` and not inlined must not add CPU requirements,
+  // while inlined callees that emit optional ISA instructions must still record them.
+  let masked_popcnt_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "id") (param i32) (result i32)
+      #|    local.get 0)
+      #|  (func (export "pop") (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.popcnt))
+    ),
+  )
+  assert_true(
+    wasm_host_cpu_requirements(masked_popcnt_mod, target=X64, local_compile_mask=[
+      true, false,
+    ]).is_empty(),
+  )
+  let masked_manifest = build_jit_artifact_manifest(
+    masked_popcnt_mod,
+    2,
+    local_compile_mask=Some([true, false]),
+    target=Some(X64),
+  )
+  assert_true(masked_manifest.required_cpu_features.is_empty())
+  let (masked_artifact, _) = compile_module_to_jit(
+    masked_popcnt_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    local_compile_mask=Some([true, false]),
+    target=Some(X64),
+  )
+  assert_true(masked_artifact.manifest.required_cpu_features.is_empty())
+
+  let inlined_popcnt_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "caller") (param i32) (result i32)
+      #|    (call 1 (local.get 0)))
+      #|  (func (param i32) (result i32)
+      #|    (i32.popcnt (local.get 0))))
+    ),
+  )
+  let (inlined_o2_artifact, _) = compile_module_to_jit(
+    inlined_popcnt_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    local_compile_mask=Some([true, false]),
+    target=Some(X64),
+  )
+  assert_eq(
+    inlined_o2_artifact.manifest.required_cpu_features.any(f => {
+      f.name == "x64-popcnt"
+    }),
+    @platform.target_arch() == 1 && (host_x64 & X64_POPCNT_BIT) != 0,
+  )
+  let (not_inlined_o0_artifact, _) = compile_module_to_jit(
+    inlined_popcnt_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+    local_compile_mask=Some([true, false]),
+    target=Some(X64),
+  )
+  assert_true(not_inlined_o0_artifact.manifest.required_cpu_features.is_empty())
 }
