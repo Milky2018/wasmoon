@@ -44,3 +44,47 @@ test "complementary dynamic counts rotate modulo operand width" {
     }
   }
 }
+
+///|
+test "single-use signed divisibility tests preserve negative inputs and observable remainders" {
+  for ty in ([I32, I64] : Array[@milkir.Type]) {
+    let min = if ty == I32 { -2147483648L } else { -9223372036854775808L }
+    for divisor in [8L, -8L, min, 3L, 0L] {
+      for extra_use in [false, true] {
+        let f = @milkir.FunctionBuilder("divisibility")
+        let x = f.add_param(ty)
+        let r = f.srem(x, f.iconst(ty, divisor))
+        let zero = f.iconst(ty, 0L)
+        let condition = f.icmp_ne(zero, r)
+        f.add_result(I32)
+        if extra_use {
+          f.add_result(ty)
+          f.return_([condition, r])
+        } else {
+          f.return_([condition])
+        }
+        let func = f.finalize()
+        optimize(func) |> ignore
+        func.verify()
+        if divisor == 0L {
+          assert_true(contains_scalar_op(func, IntBinary(SignedRem)))
+        } else if !extra_use && divisor != 3L {
+          assert_true(contains_scalar_op(func, IntBinary(And)))
+          assert_false(contains_scalar_op(func, IntBinary(SignedShiftRight)))
+          for x in [min, min + 1L, -9L, -8L, -1L, 0L, 8L] {
+            assert_eq(
+              migration_eval(func, [x]),
+              if x % divisor == 0L {
+                0L
+              } else {
+                1L
+              },
+            )
+          }
+        } else if extra_use && divisor == 8L {
+          assert_true(contains_scalar_op(func, IntBinary(SignedShiftRight)))
+        }
+      }
+    }
+  }
+}
