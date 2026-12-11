@@ -1,0 +1,43 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/milkir/vcode_regalloc"
+
+import {
+  "Milky2018/milkir/vcode",
+  "Milky2018/regalloc",
+  "Milky2018/regalloc/allocation_types",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn[Inst] allocate_selected_vcode(@vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool, reads_value_homes? : (Inst) -> Bool) -> @vcode.Allocation raise VCodeAllocationError
+
+pub fn[Inst] allocate_vcode(@vcode.Function[Inst], VCodeAllocationEnvironment, reads_value_homes? : (Inst) -> Bool) -> @vcode.Allocation raise VCodeAllocationError
+
+// Errors
+#derive(@debug.Debug)
+pub suberror VCodeAllocationError {
+  InvalidSelected(cause~ : @vcode.VCodeVerifyError)
+  RegallocFailure(cause~ : @regalloc.VerifyError)
+  AllocationConstructionRejected
+  InvalidAllocation(cause~ : @vcode.AllocationVerifyError)
+}
+pub fn VCodeAllocationError::output(Self, &Logger) -> Unit
+pub fn VCodeAllocationError::to_repr(Self) -> @debug.Repr
+pub fn VCodeAllocationError::to_string(Self) -> String
+pub impl Show for VCodeAllocationError
+
+// Types and methods
+type AllocationSession
+pub fn AllocationSession::AllocationSession() -> Self
+pub fn[Inst] AllocationSession::allocate_selected_vcode(Self, @vcode.Function[Inst], VCodeAllocationEnvironment, on_phase? : ((String?) -> Unit)?, on_statistics? : ((@vcode.RegallocLoopStatistics) -> Unit)?, verify? : Bool, reads_value_homes? : (Inst) -> Bool) -> @vcode.Allocation raise VCodeAllocationError
+
+type VCodeAllocationEnvironment
+pub fn VCodeAllocationEnvironment::VCodeAllocationEnvironment(Array[@allocation_types.PhysicalReg], Array[@allocation_types.PhysicalReg]) -> Self
+pub fn VCodeAllocationEnvironment::allocatable_regs(Self) -> Array[@allocation_types.PhysicalReg]
+pub fn VCodeAllocationEnvironment::fixed_operand_regs(Self) -> Array[@allocation_types.PhysicalReg]
+pub fn VCodeAllocationEnvironment::spill_scratch_regs(Self) -> Array[@allocation_types.PhysicalReg]
+pub fn VCodeAllocationEnvironment::with_fixed_operand_regs(Self, Array[@allocation_types.PhysicalReg]) -> Self
+
+// Type aliases
+
+// Traits

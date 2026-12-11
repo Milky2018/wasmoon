@@ -40,12 +40,13 @@ async fn load_module_from_path(path : String) -> @types.Module raise CliError {
 }
 
 ///|
-/// Validate a decoded core module before it reaches instantiation or JIT state.
+/// Validate a decoded core module before it reaches instantiation or JIT state,
+/// returning protected validation evidence over an owned snapshot.
 fn validate_module_for_execution(
   mod_ : @types.Module,
   stack_switching~ : Bool = false,
-) -> Unit raise CliError {
-  @validator.validate_module_with_context(mod_, stack_switching~) catch {
+) -> @validator.ValidatedModule raise CliError {
+  @validator.ValidatedModule::new_with_context(mod_, stack_switching~) catch {
     err => {
       let message = match err {
         WithContext(ctx) => ctx.format()

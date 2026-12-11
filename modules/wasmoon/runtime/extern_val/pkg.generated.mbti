@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon/runtime/extern_val"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ExternVal {
+  Func(Int32)
+  Table(Int32)
+  Memory(Int32)
+  Global(Int32)
+  Tag(Int32)
+}
+pub fn ExternVal::func(Int32) -> Self
+pub fn ExternVal::global(Int32) -> Self
+pub fn ExternVal::memory(Int32) -> Self
+pub fn ExternVal::table(Int32) -> Self
+pub fn ExternVal::tag(Int32) -> Self
+pub impl Show for ExternVal
+
+// Type aliases
+
+// Traits

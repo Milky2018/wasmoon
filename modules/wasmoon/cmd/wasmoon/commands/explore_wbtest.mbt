@@ -135,7 +135,7 @@ async test "explore matches production artifacts with compact context and import
           @wasm_optimize.optimize_with_level(
             function,
             validation,
-            @optimize.OptLevel::from_int(level),
+            @wasm_optimize.OptLevel::from_int(level),
             scalar_callees~,
           )
           |> ignore

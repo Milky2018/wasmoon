@@ -1,12 +1,10 @@
 import {
   "Milky2018/wasmoon/jit/execution" @core_jit,
-  "Milky2018/wasm_milkir/optimize" @wasm_optimize,
+  "Milky2018/wasmoon_jit/wasm_milkir/optimize" @wasm_optimize,
   "Milky2018/wasmoon/cmd/wasmoon/commands/component" @component_commands,
   "Milky2018/wasmoon/cmd/wasmoon/commands/options",
-  "Milky2018/milkir/optimize",
   "Milky2018/wasm_component" @component_types,
   "Milky2018/wasm_core/types",
-  "Milky2018/wasm_core/encoder",
   "Milky2018/wasm_core/wat" @core_wat,
   "Milky2018/wasm_core/parser",
   "Milky2018/wasm_core/validator",
@@ -16,25 +14,23 @@ import {
   "Milky2018/wasmoon_jit/perf",
   "Milky2018/wasmoon/wasi",
   "moonbitlang/core/env",
-  "moonbitlang/core/path",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
-  "moonbitlang/x/crypto",
-  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/encoding/utf8",
   "Milky2018/wasmoon/executor",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/jit",
   "Milky2018/wasmoon",
-  "Milky2018/wasm_milkir/frontend" @wasm_frontend,
+  "Milky2018/wasmoon_jit/wasm_milkir/frontend" @wasm_frontend,
   "Milky2018/wasmoon/logger",
   "moonbitlang/core/string",
 }
 
 import {
-  "Milky2018/milkir",
-  "Milky2018/wasm_milkir",
-  "Milky2018/wasmoon_jit/native_test_support/fs" @test_fs,
+  "Milky2018/wasmoon_jit/native_test_support",
+  "Milky2018/wasm_core/encoder",
+  "Milky2018/wasmoon_jit/wasm_milkir",
+  "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
 
 supported_targets = "+native"

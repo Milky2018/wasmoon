@@ -14,7 +14,7 @@ test "JIT controlled call cancels at loop safepoint" {
     #|      br_if $loop)
     #|    local.get $i))
   let mod_ = @wat.parse(source)
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
@@ -22,9 +22,9 @@ test "JIT controlled call cancels at loop safepoint" {
     enable_cancellation=true,
   )
   let jm = @jit.JITModule::load_artifact(
-    @commands.verify_compiled_jit_artifact(artifact),
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   guard jm.get_func_by_name("run") is Some(func) else {
@@ -50,16 +50,16 @@ test "JIT controlled call rejects an uninstrumented artifact" {
   let source =
     #|(module (func (export "run") (result i32) i32.const 42))
   let mod_ = @wat.parse(source)
-  let (artifact, debug_db) = @commands.compile_module_to_jit(
+  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
     opt_level=0,
   )
   let jm = @jit.JITModule::load_artifact(
-    @commands.verify_compiled_jit_artifact(artifact),
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @wast.build_func_signatures(mod_),
-    function_names=@commands.build_jit_function_names(mod_),
+    function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   guard jm.get_func_by_name("run") is Some(func) else {

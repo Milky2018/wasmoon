@@ -1,7 +1,6 @@
+#cfg(target="native")
 import {
-  "Milky2018/milkir",
   "Milky2018/wasmoon_jit",
-  "Milky2018/wasm_milkir/frontend" @wasm_frontend,
 }
 
 import {
@@ -9,3 +8,7 @@ import {
   "Milky2018/wasm_core/wat",
   "Milky2018/wasmoon/runtime",
 } for "test"
+
+options(
+  targets: { "embedding.mbt": [ "native" ] },
+)

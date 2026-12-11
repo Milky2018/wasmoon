@@ -1,4 +1,4 @@
 import {
-  "Milky2018/vcode/native_types" @native,
-  "Milky2018/vcode/native_lowering" @lowering,
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/native_lowering" @lowering,
 }

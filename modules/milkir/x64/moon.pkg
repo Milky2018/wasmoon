@@ -1,0 +1,12 @@
+import {
+  "Milky2018/x64_target" @encoding,
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/native_lowering" @lowering,
+  "Milky2018/milkir/vcode",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/vcode_regalloc",
+}
+
+import {
+  "moonbitlang/core/encoding/hex",
+} for "wbtest"

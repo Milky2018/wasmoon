@@ -546,17 +546,12 @@ fn default_trap_message(reason : @native_types.TrapReason) -> String {
   match reason {
     Unreachable => "unreachable"
     MemoryOutOfBounds => "memory out of bounds"
-    TableOutOfBounds => "out of bounds table access"
     IntegerDivisionByZero => "integer divide by zero"
     IntegerOverflow => "integer overflow"
     InvalidConversionToInteger => "invalid conversion to integer"
-    IndirectCallTypeMismatch => "indirect call type mismatch"
     NullReference => "null reference"
     UnalignedAtomic => "unaligned atomic"
-    AtomicWaitNonSharedMemory => "atomic wait on non-shared memory"
     StackOverflow => "stack overflow"
-    UninitializedElement => "uninitialized element"
-    UndefinedElement => "undefined element"
     UnsupportedOperation => "unsupported operation"
     User(code) => "user trap \{code}"
   }

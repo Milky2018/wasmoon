@@ -2,9 +2,9 @@
 package "Milky2018/wasmoon_jit/artifact"
 
 import {
-  "Milky2018/vcode/code_object",
-  "Milky2018/vcode/native_types",
-  "Milky2018/wasmoon_runtime/native/layout",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/native_types",
+  "Milky2018/wasmoon_jit/native/layout",
   "moonbitlang/core/debug",
 }
 
@@ -226,5 +226,14 @@ pub fn TargetSpec::not_equal(Self, Self) -> Bool
 pub fn TargetSpec::to_repr(Self) -> @debug.Repr
 
 // Type aliases
+pub using @native_types {type ExternalSymbol}
+
+pub using @code_object {type Relocation}
+
+pub using @code_object {type RelocationTarget}
+
+pub using @native_types {type Signature}
+
+pub using @code_object {type SourceSite}
 
 // Traits

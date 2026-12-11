@@ -2,8 +2,8 @@
 package "Milky2018/wasmoon_jit/native_test_support"
 
 import {
-  "Milky2018/wasmoon_runtime/native/callable",
-  "Milky2018/wasmoon_runtime/native/ffi",
+  "Milky2018/wasmoon_jit/native/callable",
+  "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
@@ -92,6 +92,8 @@ pub fn parked_activation_lease() -> Int32
 pub fn parked_gc_root_probe() -> Int64
 
 pub fn raw_context_function_array() -> Int32
+
+pub fn readonly_loop_wat(String, String, String, limit? : String) -> String
 
 pub fn reset_callback_capture() -> Unit
 

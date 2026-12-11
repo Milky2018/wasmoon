@@ -44,11 +44,11 @@ jobs:
         run: |
           moon version --all
           moon update
-          moon check modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
+          moon check modules/wasmoon/runtime modules/wasmoon/executor \
             --target wasm --warn-list +73 --deny-warn
-          moon test modules/wasmoon_runtime/runtime modules/wasmoon_runtime/executor \
-            modules/wasmoon_runtime/wast --target wasm --warn-list +73 --deny-warn
-          moon run modules/wasmoon_runtime/examples/embedding \
+          moon test modules/wasmoon/runtime modules/wasmoon/executor \
+            modules/wasmoon/wast/core --target wasm --warn-list +73 --deny-warn
+          moon run modules/wasmoon/examples/embedding \
             --target wasm --warn-list +73 --deny-warn
       - name: compare native and wasm-hosted Core WAST
         run: moonx scripts/run_portable_core_wast.mbtx --output "$RUNNER_TEMP/portable-core-wast.json"
@@ -133,7 +133,7 @@ jobs:
         id: build
         run: |
           moon build --target native --release
-          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_runtime/native/libnative.a)
+          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_jit/native/libnative.a)
           if [[ "$symbols" == *live_gc_frame_count* ]]; then
             echo "release libnative.a contains test-only GC frame counters"
             exit 1

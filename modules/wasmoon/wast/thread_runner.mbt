@@ -340,7 +340,9 @@ fn shared_thread_context(
             index_in_child
           }
         }
-        exports.push((export_.name, Memory(memories[local_index])))
+        exports.push(
+          (export_.name, @runtime.ExternVal::memory(memories[local_index])),
+        )
       }
     }
     let instance = child.store.host_exports(exports) catch {

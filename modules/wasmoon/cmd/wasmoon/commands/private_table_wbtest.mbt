@@ -11,15 +11,16 @@ test "only closed standalone table calls with a known valid slot become direct" 
     #| (func (export "oob") (result i32) i32.const 7 i32.const 4 call_indirect (type $f))
     #| (func (export "dynamic") (param i32) (result i32) i32.const 7 local.get 0 call_indirect (type $f)))
   let m = @core_wat.parse(wat)
+  let validated = validate_module_for_execution(m)
   let (embedded, _) = compile_validated_module_to_jit(
-    m,
+    validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
     formbt=true,
   )
   let (closed, _) = compile_validated_module_to_jit(
-    m,
+    validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
@@ -71,15 +72,16 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
     $| (func (export "hit") (type $f) local.get 0 i32.const 3 i32.const 2 i32.sub call_indirect (type $f))
     $| (func (export "full") (type $f) local.get 0 \{calls} i32.const 1 call_indirect (type $f)))
   let m = @core_wat.parse(wat)
+  let validated = validate_module_for_execution(m)
   let (embedded, _) = compile_validated_module_to_jit(
-    m,
+    validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
     formbt=true,
   )
   let (closed, _) = compile_validated_module_to_jit(
-    m,
+    validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
@@ -112,7 +114,7 @@ test "inlined table targets retain the faulting instruction and indirect call si
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   let (m, sources) = @parser.parse_module_with_sources(bytes)
   let (closed, _) = compile_validated_module_to_jit(
-    m,
+    validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
     opt_level=2,

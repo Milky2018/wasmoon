@@ -1,16 +1,14 @@
 import {
+  "Milky2018/wasmoon/control",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasm_core/types",
-  "Milky2018/vcode/code_object",
-  "Milky2018/wasm_milkir",
+  "Milky2018/wasmoon_jit/wasm_milkir",
 }
-
-import {
-  "Milky2018/vcode/native_types" @native,
-} for "test"
 
 options(
   targets: { "ffi_jit.mbt": [ "native" ], "jit_runtime.mbt": [ "native" ] },
 )
+
+supported_targets = "+native"

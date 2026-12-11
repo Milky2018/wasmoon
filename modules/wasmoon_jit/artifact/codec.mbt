@@ -684,15 +684,10 @@ fn write_trap_reason(writer : ByteWriter, reason : @native.TrapReason) -> Unit {
     IntegerOverflow => writer.write_u8(2)
     InvalidConversionToInteger => writer.write_u8(3)
     MemoryOutOfBounds => writer.write_u8(4)
-    TableOutOfBounds => writer.write_u8(5)
-    IndirectCallTypeMismatch => writer.write_u8(6)
     NullReference => writer.write_u8(7)
     UnalignedAtomic => writer.write_u8(8)
     UnsupportedOperation => writer.write_u8(9)
     StackOverflow => writer.write_u8(10)
-    UninitializedElement => writer.write_u8(12)
-    UndefinedElement => writer.write_u8(13)
-    AtomicWaitNonSharedMemory => writer.write_u8(14)
     User(value) => {
       writer.write_u8(11)
       writer.write_i64(value.to_int64())
@@ -710,16 +705,16 @@ fn read_trap_reason(
     2 => IntegerOverflow
     3 => InvalidConversionToInteger
     4 => MemoryOutOfBounds
-    5 => TableOutOfBounds
-    6 => IndirectCallTypeMismatch
+    5 => User(7)
+    6 => User(2)
     7 => NullReference
     8 => UnalignedAtomic
     9 => UnsupportedOperation
     10 => StackOverflow
     11 => User(reader.read_int_from_i64("function.trap.reason.user"))
-    12 => UninitializedElement
-    13 => UndefinedElement
-    14 => AtomicWaitNonSharedMemory
+    12 => User(11)
+    13 => User(12)
+    14 => User(13)
     tag => raise InvalidTag(field="function.trap.reason", tag~)
   }
 }

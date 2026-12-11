@@ -8,12 +8,14 @@ repository = "https://github.com/Milky2018/wasmoon.git"
 
 license = "Apache-2.0"
 
-keywords = [ "compiler", "ir", "ssa", "optimization" ]
+keywords = [ "compiler", "ir", "ssa", "optimization", "vcode", "codegen" ]
 
-description = "Reusable Cranelift-like SSA intermediate representation"
+description = "Reusable Cranelift-like SSA compiler backend (IR, optimization, VCode, regalloc, and native code emission)"
 
 import {
-  "Milky2018/vcode@0.22.0",
+  "Milky2018/regalloc@0.22.0",
+  "Milky2018/x64_target@0.22.0",
+  "Milky2018/aarch64_target@0.22.0",
 }
 
 preferred_target = "wasm-gc"

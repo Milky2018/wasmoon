@@ -3,8 +3,9 @@ package "Milky2018/wasmoon/component"
 
 import {
   "Milky2018/wasm_component/model",
-  "Milky2018/wasmoon/wasi_component",
-  "Milky2018/wasmoon_runtime/runtime",
+  "Milky2018/wasmoon/component/runtime_impl",
+  "Milky2018/wasmoon/component/runtime_impl/core",
+  "Milky2018/wasmoon/runtime",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
 }
@@ -43,8 +44,6 @@ pub fn parse_start_section(Bytes) -> @model.Start raise @model.ComponentParseErr
 pub fn parse_type_section(Bytes) -> Array[@model.TypeDef] raise @model.ComponentParseError
 
 pub fn sniff_binary_kind(Bytes) -> @model.BinaryKind?
-
-pub fn wasi_command_component_host(@wasi_component.WasiComponentCtx) -> ComponentHostInstaller
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -146,6 +145,7 @@ pub fn ComponentFunction::start(Self, Array[ComponentValue]) -> ComponentCall ra
 pub fn ComponentFunction::type_(Self) -> ComponentFuncType
 
 type ComponentHostInstaller
+pub fn ComponentHostInstaller::from_linker_installer((@runtime_impl.ComponentLinker) -> Unit raise @core.ComponentRuntimeError, claim? : () -> Unit raise ComponentRuntimeError, close? : () -> Unit) -> Self
 
 type ComponentInstance
 pub fn ComponentInstance::bind(Self, String) -> ComponentFunction raise ComponentRuntimeError

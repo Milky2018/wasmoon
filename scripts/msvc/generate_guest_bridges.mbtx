@@ -116,7 +116,7 @@ async fn main {
     FlagArg("check", long="check"),
     FlagArg("test", long="test"),
   ]).parse()
-  let ffi = "modules/wasmoon_runtime/native/ffi"
+  let ffi = "modules/wasmoon_jit/native/ffi"
   let check_ = args.flags.get("check") == Some(true)
   let production = generate(ffi, ffi + "/abi", "msvc_guest_bridges", check_)
   let testing = generate(

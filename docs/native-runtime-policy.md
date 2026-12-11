@@ -16,12 +16,11 @@
 
 ## Native source ownership
 
-The `wasmoon_runtime/native` package owns quota reservations, cleanup callbacks
-and fallible allocations in its `ownership` directory. `exec_memory` owns
-executable mappings, `platform` supplies host feature queries, and `dwarf`
-registers debug metadata and resolves captured program counters. The WASI and
-reactor packages build their own stubs and share the descriptor code in
-`host_io`.
+The `wasmoon_jit/native` packages own quota reservations, cleanup callbacks
+and fallible allocations (`ownership`), executable mappings (`exec_memory`),
+host feature queries (`platform`), and debug metadata registration (`dwarf`).
+The WASI and reactor packages in `wasmoon` build their own stubs and share the
+descriptor code in `wasmoon/host_io`.
 
 The JIT context, trap activation, parked roots and guest-call helpers share
 private state during a single invocation. The native package builds one archive

@@ -17,6 +17,19 @@ pub fn ValidatedModule::new(
 }
 
 ///|
+/// Validate an independently owned snapshot with function/instruction context
+/// diagnostics attached to any raised `ValidationError::WithContext`.
+pub fn ValidatedModule::new_with_context(
+  module_ : @types.Module,
+  bulk_memory~ : Bool = true,
+  stack_switching~ : Bool = false,
+) -> ValidatedModule raise ValidationError {
+  let module_ = module_.snapshot()
+  validate_module_with_context(module_, bulk_memory~, stack_switching~)
+  { module_, }
+}
+
+///|
 pub fn ValidatedModule::snapshot(self : ValidatedModule) -> @types.Module {
   self.module_.snapshot()
 }

@@ -56,97 +56,30 @@ fn format_value(v : @types.Value) -> String {
 }
 
 ///|
-/// Stage markers for `compile_module` progress callbacks.
-pub(all) enum CompileStage {
-  Parse
-  Verify
-  Translate
-  Optimize
-  Lower
-  Regalloc
-  Codegen
-  Link
-  Done
-  Failed
+pub using @wasmoon_jit {
+  type CompileStage,
+  type CompileProgress,
+  type JITCompileError,
+  type ValidatedJITInput,
+  compile_module,
+  compile_module_to_jit,
+  verify_compiled_jit_artifact,
+  build_jit_function_names,
 }
 
 ///|
-pub fn CompileStage::to_string(self : CompileStage) -> String {
-  match self {
-    Parse => "parse"
-    Verify => "verify"
-    Translate => "translate"
-    Optimize => "optimize"
-    Lower => "lower"
-    Regalloc => "regalloc"
-    Codegen => "codegen"
-    Link => "link"
-    Done => "done"
-    Failed => "failed"
-  }
+using @wasmoon_jit {
+  build_jit_artifact_manifest,
+  jit_artifact_compatibility,
+  module_indirect_subtype_check_reason,
+  compile_validated_module_to_jit,
+  normalize_opt_level,
+  private_table_targets,
 }
 
 ///|
-pub impl Show for CompileStage with fn output(self, logger) {
-  logger.write_string(self.to_string())
-}
-
-///|
-/// Structured compile progress event.
-pub struct CompileProgress {
-  stage : CompileStage
-  func_idx : Int32?
-  func_name : String?
-  total_funcs : Int32
-  compiled_funcs : Int32
-  elapsed_us : Int64
-  message : String?
-}
-
-///|
-pub fn CompileProgress::CompileProgress(
-  stage : CompileStage,
-  total_funcs : Int32,
-  compiled_funcs : Int32,
-  elapsed_us : Int64,
-  func_idx~ : Int32? = None,
-  func_name~ : String? = None,
-  message~ : String? = None,
-) -> CompileProgress {
-  {
-    stage,
-    func_idx,
-    func_name,
-    total_funcs,
-    compiled_funcs,
-    elapsed_us,
-    message,
-  }
-}
-
-///|
-fn emit_compile_progress(
-  on_progress : (CompileProgress) -> Unit?,
-  stage : CompileStage,
-  compile_start : @perf.PerfTick,
-  total_funcs : Int32,
-  compiled_funcs : Int32,
-  func_idx~ : Int32? = None,
-  func_name~ : String? = None,
-  message~ : String? = None,
-) -> Unit {
-  on_progress(
-    CompileProgress(
-      stage,
-      total_funcs,
-      compiled_funcs,
-      @perf.elapsed_us(compile_start),
-      func_idx~,
-      func_name~,
-      message~,
-    ),
-  )
-  |> ignore
+fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
+  @wasmoon_jit.jit_function_name(mod_, func_idx)
 }
 
 ///|
@@ -333,7 +266,7 @@ pub async fn run_wasm(
             return 1
           }
         }
-        validate_module_for_execution(preload_mod) catch {
+        let preload_validated = validate_module_for_execution(preload_mod) catch {
           e => {
             @logger.error("validating preload module '\{name}': \{e}")
             return 1
@@ -364,6 +297,7 @@ pub async fn run_wasm(
               fn(_error) { false },
               source_module=preload_bytes,
               instruction_sources=preload_sources,
+              prevalidated=Some(preload_validated),
               formbt~,
             ) {
             Ok(context) => {
@@ -400,7 +334,7 @@ pub async fn run_wasm(
     "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
   )
   record_run_phase(run_metrics, "read_and_parse")
-  validate_module_for_execution(mod_) catch {
+  let validated = validate_module_for_execution(mod_) catch {
     e => {
       @logger.error("validating main module: \{e}")
       return 1
@@ -457,6 +391,7 @@ pub async fn run_wasm(
       // JIT execution path
       let jit_results = run_with_jit(
         mod_,
+        validated,
         instance,
         store,
         func_idx,
@@ -584,236 +519,18 @@ fn run_jit_cache_location() -> RunJitCacheLocation? {
 }
 
 ///|
-let run_jit_cache_version = "v\{@artifact.FORMAT_VERSION}"
-
-///|
-fn artifact_optimization_level(level : Int32) -> @artifact.OptimizationLevel {
-  match normalize_opt_level(level) {
-    0 => O0
-    1 => O1
-    2 => O2
-    _ => O3
-  }
-}
-
-///|
-fn jit_artifact_policy(
-  opt_level : Int32,
-  enable_cancellation : Bool,
-  nan_canonicalization~ : Bool = false,
-) -> @artifact.CompilationPolicy {
-  {
-    optimization_level: artifact_optimization_level(opt_level),
-    code_model: Small,
-    call_binding: DirectBody,
-    nan_canonicalization,
-    cancellation_safepoints: enable_cancellation,
-    debug_info: false,
-  }
-}
-
-///|
-fn append_i64_identity_bytes(bytes : Array[Byte], value : Int64) -> Unit {
-  for shift in 0..<8 {
-    bytes.push((value >> (shift * 8)).to_byte())
-  }
-}
-
-///|
-fn jit_semantic_feature_bytes(
-  actual_memory_max : Int32?,
-  use_subtype_indirect_check : Bool,
-  local_compile_mask : Array[Bool]?,
-  formbt~ : Bool = false,
-  closed_table~ : Bool = false,
-) -> Bytes {
-  let bytes : Array[Byte] = [1]
-  match actual_memory_max {
-    Some(max) => {
-      bytes.push(1)
-      append_i64_identity_bytes(bytes, max.to_int64())
-    }
-    None => bytes.push(0)
-  }
-  bytes.push(if use_subtype_indirect_check { 1 } else { 0 })
-  match local_compile_mask {
-    Some(mask) => {
-      bytes.push(1)
-      append_i64_identity_bytes(bytes, mask.length().to_int64())
-      for enabled in mask {
-        bytes.push(if enabled { 1 } else { 0 })
-      }
-    }
-    None => bytes.push(0)
-  }
-  // Keep the default cache identity byte-for-byte compatible.
-  if formbt {
-    bytes.push(if closed_table { 4 } else { 3 }) // Standalone table proofs require a distinct artifact.
-  }
-  Bytes::from_array(bytes)
-}
-
-///|
-fn build_jit_artifact_manifest(
-  mod_ : @types.Module,
-  source_module~ : Bytes? = None,
-  instance_rewritten~ : Bool = false,
-  actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
-  local_compile_mask~ : Array[Bool]? = None,
-  force_subtype_indirect_check~ : Bool? = None,
-  enable_cancellation~ : Bool = false,
-  nan_canonicalization~ : Bool = false,
-  formbt~ : Bool = false,
-  closed_table~ : Bool = false,
-) -> @artifact.CompatibilityManifest raise @wasmoon_jit.JitPipelineError {
-  let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or(
-    module_indirect_subtype_check_reason(mod_) is Some(_),
-  )
-  let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
-  let features = jit_semantic_feature_bytes(
-    actual_memory_max,
-    use_subtype_indirect_check,
-    local_compile_mask,
-    formbt~,
-    closed_table~,
-  )
-  let identity = @wasmoon_jit.artifact_module_identity(
-    "wasm-module",
-    source,
-    if instance_rewritten {
-      features + b"\x03" + @encoder.encode_bytes(mod_)
-    } else {
-      features
-    },
-  )
-  @wasmoon_jit.build_host_artifact_manifest(
-    module_identity=identity,
-    context_shape=@wasmoon_jit.context_shape(mod_),
-    required_cpu_features=@wasmoon_jit.wasm_host_cpu_requirements(mod_),
-    policy=jit_artifact_policy(
-      opt_level,
-      enable_cancellation,
-      nan_canonicalization~,
-    ),
-  )
-}
-
-///|
-fn jit_artifact_compatibility(
-  manifest : @artifact.CompatibilityManifest,
-) -> @wasmoon_jit.ArtifactCompatibility {
-  @wasmoon_jit.artifact_compatibility(
-    manifest,
-    available_cpu_features=if manifest.required_cpu_features.is_empty() {
-      []
-    } else {
-      @wasmoon_jit.host_cpu_features()
-    },
-    runtime_symbols=@wasmoon_jit.wasmoon_runtime_external_symbols(),
-    data_symbols=[],
-  )
-}
-
-///|
-/// Verify a freshly compiled v13 artifact before executable installation.
-pub fn verify_compiled_jit_artifact(
-  artifact : @artifact.Artifact,
-) -> @wasmoon_jit.LoadedArtifact raise @wasmoon_jit.ArtifactLoadError {
-  @wasmoon_jit.verify_artifact(
-    artifact,
-    jit_artifact_compatibility(artifact.manifest),
-  )
-}
-
-///|
 fn run_jit_cache_file(
   cache_dir : String,
   manifest : @artifact.CompatibilityManifest,
 ) -> String {
-  let source_digest = manifest.module_identity.source_digest.bytes
-  let semantic_digest = manifest.module_identity.semantic_features_digest.bytes
-  let target_tag = match manifest.target.architecture {
-    X64 => "x86_64"
-    AArch64 => "aarch64"
-  }
-  let os_tag = match manifest.target.operating_system_abi {
-    MacOS => "macos"
-    LinuxGnu => "linux-gnu"
-    LinuxMusl => "linux-musl"
-    WindowsMsvc => "windows-msvc"
-  }
-  let opt_tag = match manifest.policy.optimization_level {
-    O0 => "o0"
-    O1 => "o1"
-    O2 => "o2"
-    O3 => "o3"
-  }
-  let code_model_tag = match manifest.policy.code_model {
-    Small => "small"
-    Large => "large"
-  }
-  let call_binding_tag = match manifest.policy.call_binding {
-    StableEntry => "stable"
-    DirectBody => "direct"
-  }
-  let cancellation_tag = if manifest.policy.cancellation_safepoints {
-    "cancel"
-  } else {
-    "no-cancel"
-  }
-  let nan_tag = if manifest.policy.nan_canonicalization {
-    "canonical-nan"
-  } else {
-    "native-nan"
-  }
-  let debug_tag = if manifest.policy.debug_info { "debug" } else { "no-debug" }
-  let revision_tag = cache_revision_file_tag(manifest.codegen_revision)
-  let feature_tag = manifest.required_cpu_features
-    .map(feature => cache_revision_file_tag(feature.name))
-    .join(".")
-  let identity = "\{run_jit_cache_version}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{@hex.encode(source_digest)}-x\{@hex.encode(semantic_digest)}.cwasm"
-  // Hash the complete existing identity, rather than truncating any digest or
-  // revision. Filenames stay bounded even as codegen revision strings grow.
-  let key = @hex.encode(
-    Bytes::from_array(@crypto.sha256(@utf8.encode(identity))),
-  )
-  let file_name = "\{run_jit_cache_version}-\{key}.cwasm"
-  if cache_dir.has_suffix("/") {
-    "\{cache_dir}\{file_name}"
-  } else {
-    "\{cache_dir}/\{file_name}"
-  }
-}
-
-///|
-fn cache_revision_file_tag(revision : String) -> String {
-  let digits = "0123456789abcdef"
-  let output = StringBuilder()
-  for index in 0..<revision.length() {
-    let value = revision.code_unit_at(index).to_int()
-    for shift in [12, 8, 4, 0] {
-      output.write_char(
-        digits.code_unit_at((value >> shift) & 0x0F).to_int().unsafe_to_char(),
-      )
-    }
-  }
-  output.to_string()
+  @wasmoon_jit.jit_cache_file(cache_dir, manifest)
 }
 
 ///|
 async fn ensure_run_jit_cache_dir(
   location : RunJitCacheLocation,
 ) -> Bool noraise {
-  if location.parent is Some(parent) {
-    @fs.mkdir(parent, allow_existing=true) catch {
-      _ => return false
-    }
-  }
-  @fs.mkdir(location.directory, allow_existing=true) catch {
-    _ => return false
-  }
-  true
+  @wasmoon_jit.ensure_jit_cache_dir(location.directory, parent=location.parent)
 }
 
 ///|
@@ -822,16 +539,7 @@ async fn load_run_jit_cache(
   compatibility : @wasmoon_jit.ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> @wasmoon_jit.LoadedArtifact? noraise {
-  let bytes = @fs.read_binary(cache_file) catch { _ => return None }
-  let loaded = @wasmoon_jit.load_artifact(bytes, compatibility, limits~) catch {
-    _ => {
-      @fs.remove(cache_file) catch {
-        _ => ()
-      }
-      return None
-    }
-  }
-  Some(loaded)
+  @wasmoon_jit.load_jit_cache(cache_file, compatibility, limits~)
 }
 
 ///|
@@ -839,30 +547,7 @@ async fn save_run_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
 ) -> Result[Unit, String] noraise {
-  let bytes = @artifact.encode(artifact) catch {
-    err => return Err("\{Repr(err)}")
-  }
-  // Publish a complete artifact in one rename so another process can read it
-  // while this process is compiling or writing the same key.
-  guard @env.rand(16) is Some(nonce) else {
-    return Err("could not generate temporary cache filename")
-  }
-  let directory = @path.Path(cache_file).dirname()
-  let temp_path = "\{directory}/.wasmoon-\{@hex.encode(nonce)}.tmp"
-  let file = @fs.create(temp_path, allow_existing=false, permission=0o600) catch {
-    err => return Err(err.to_string())
-  }
-  defer (@fs.remove(temp_path) catch { _ => () })
-  {
-    defer file.close()
-    file.write(bytes) catch {
-      err => return Err((err : Error).to_string())
-    }
-  }
-  @fs.rename(temp_path, cache_file, replace=true) catch {
-    err => return Err(err.to_string())
-  }
-  Ok(())
+  @wasmoon_jit.save_jit_cache(cache_file, artifact)
 }
 
 ///|
@@ -897,25 +582,10 @@ fn should_use_run_jit_cache(
 }
 
 ///|
-/// Prefer binary/text debug names, then exports, then a stable index fallback.
-fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  if mod_.func_names.get(func_idx) is Some(name) {
-    return name
-  }
-  // Look for exported name
-  for exp in mod_.exports {
-    if exp.desc is Func(idx) && idx == func_idx {
-      return exp.name
-    }
-  }
-  // Default name
-  "func_\{func_idx}"
-}
-
-///|
 /// Run a function using JIT compilation
 async fn run_with_jit(
   mod_ : @types.Module,
+  validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   func_idx : Int32,
@@ -994,7 +664,7 @@ async fn run_with_jit(
     Some(loaded) => (loaded, None, None)
     None => {
       let (artifact, debug_db) = compile_validated_module_to_jit(
-        mod_,
+        validated,
         debug~,
         dump_on_trap~,
         actual_memory_max~,
@@ -1004,6 +674,11 @@ async fn run_with_jit(
         formbt~,
         closed_table~,
         instruction_sources~,
+        on_debug=if @logger.is_debug_enabled() {
+          Some(@logger.debug)
+        } else {
+          None
+        },
       ) catch {
         err => {
           record_run_phase(run_metrics, "compile")
@@ -1299,624 +974,6 @@ async fn run_with_jit(
 }
 
 ///|
-fn table_elem_type_may_need_subtype_check(elem_type : @types.ValueType) -> Bool {
-  match elem_type {
-    // Typed funcref tables still use exact signature-id equality unless GC
-    // function-subtyping is actually enabled in the module type graph.
-    FuncRef | NullFuncRef | RefFunc | RefFuncTyped(_) | RefNullFuncTyped(_) =>
-      false
-    _ => true
-  }
-}
-
-///|
-fn module_indirect_subtype_check_reason(mod_ : @types.Module) -> String? {
-  for subtype in mod_.types {
-    if subtype.supertypes.length() > 0 {
-      return Some("type has declared supertypes")
-    }
-    match subtype.composite {
-      Func(_) => ()
-      _ => return Some("module defines non-func GC composite types")
-    }
-  }
-  for table in mod_.tables {
-    if table_elem_type_may_need_subtype_check(table.type_.elem_type) {
-      return Some(
-        "table element type requires subtype checks: \{table.type_.elem_type.to_string()}",
-      )
-    }
-  }
-  None
-}
-
-///|
-pub(all) suberror JITCompileError {
-  ParseFailed(String)
-  ValidationFailed(String)
-  TargetFailed(String)
-  ManifestFailed(String)
-  OptimizationFailed(Int32, String)
-  LoweringFailed(Int32, String)
-}
-
-///|
-pub impl Show for JITCompileError with fn output(self, logger) {
-  match self {
-    ParseFailed(message)
-    | ValidationFailed(message)
-    | TargetFailed(message)
-    | ManifestFailed(message) => logger.write_string(message)
-    OptimizationFailed(index, message) | LoweringFailed(index, message) =>
-      logger.write_string("function \{index}: \{message}")
-  }
-}
-
-///|
-/// Compile module bytes into a v13 JIT artifact and emit structured progress.
-pub fn compile_module(
-  module_bytes : Bytes,
-  opt_level~ : Int32 = 2,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
-  enable_cancellation~ : Bool = false,
-  nan_canonicalization~ : Bool = false,
-  formbt~ : Bool = false,
-) -> @artifact.Artifact raise JITCompileError {
-  let compile_start = @perf.tick_now()
-  emit_compile_progress(on_progress, Parse, compile_start, 0, 0)
-  let (wasm_module, instruction_sources) = @parser.parse_module_with_sources(
-    module_bytes,
-  ) catch {
-    e => {
-      let message = e.to_string()
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        compile_start,
-        0,
-        0,
-        message=Some(message),
-      )
-      raise ParseFailed(message)
-    }
-  }
-  emit_compile_progress(
-    on_progress,
-    Verify,
-    compile_start,
-    wasm_module.codes.length(),
-    0,
-  )
-  @validator.validate_module(wasm_module) catch {
-    e => {
-      let message = match e {
-        WithContext(ctx) => ctx.format()
-        _ => @validator.format_validation_error(e)
-      }
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        compile_start,
-        wasm_module.codes.length(),
-        0,
-        message=Some(message),
-      )
-      raise ValidationFailed(message)
-    }
-  }
-  compile_validated_binary_to_jit(
-    wasm_module,
-    module_bytes,
-    instruction_sources,
-    compile_start,
-    opt_level~,
-    on_progress~,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  )
-}
-
-///|
-fn compile_validated_binary_to_jit(
-  wasm_module : @types.Module,
-  module_bytes : Bytes,
-  instruction_sources : Array[Array[@types.InstructionSource]],
-  compile_start : @perf.PerfTick,
-  opt_level~ : Int32,
-  on_progress~ : (CompileProgress) -> Unit?,
-  enable_cancellation~ : Bool,
-  nan_canonicalization~ : Bool,
-  formbt~ : Bool = false,
-) -> @artifact.Artifact raise JITCompileError {
-  let (artifact, _) = compile_validated_module_to_jit(
-    wasm_module,
-    debug=false,
-    dump_on_trap=false,
-    actual_memory_max=None,
-    opt_level~,
-    source_module=Some(module_bytes),
-    instruction_sources~,
-    on_progress~,
-    compile_start=Some(compile_start),
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  )
-  artifact
-}
-
-///|
-fn normalize_opt_level(opt_level : Int32) -> Int32 {
-  if opt_level < 0 {
-    0
-  } else if opt_level > 3 {
-    3
-  } else {
-    opt_level
-  }
-}
-
-///|
-/// Compile a WASM module to a v13 JIT artifact in memory.
-///
-/// Decoded modules are untrusted at this public seam and are fully validated
-/// before frontend translation. `actual_memory_max` overrides the memory limit
-/// used for imported memories.
-pub fn compile_module_to_jit(
-  mod_ : @types.Module,
-  debug~ : Bool,
-  dump_on_trap~ : Bool,
-  actual_memory_max~ : Int32? = None,
-  opt_level~ : Int32,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
-  compile_start~ : @perf.PerfTick? = None,
-  local_compile_mask~ : Array[Bool]? = None,
-  force_subtype_indirect_check~ : Bool? = None,
-  enable_cancellation~ : Bool = false,
-  nan_canonicalization~ : Bool = false,
-  stack_switching~ : Bool = false,
-  formbt~ : Bool = false,
-) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
-  let progress_start = compile_start.unwrap_or(@perf.tick_now())
-  @validator.validate_module(mod_, stack_switching~) catch {
-    error => {
-      let message = match error {
-        WithContext(context) => context.format()
-        _ => @validator.format_validation_error(error)
-      }
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        progress_start,
-        mod_.codes.length(),
-        0,
-        message=Some(message),
-      )
-      raise ValidationFailed(message)
-    }
-  }
-  compile_validated_module_to_jit(
-    mod_,
-    debug~,
-    dump_on_trap~,
-    actual_memory_max~,
-    opt_level~,
-    on_progress~,
-    compile_start=Some(progress_start),
-    local_compile_mask~,
-    force_subtype_indirect_check~,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  )
-}
-
-///|
-/// Compile a decoded module through the trusted post-validation path.
-fn compile_validated_module_to_jit(
-  mod_ : @types.Module,
-  debug~ : Bool,
-  dump_on_trap~ : Bool,
-  actual_memory_max~ : Int32? = None,
-  opt_level~ : Int32,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
-  compile_start~ : @perf.PerfTick? = None,
-  local_compile_mask~ : Array[Bool]? = None,
-  force_subtype_indirect_check~ : Bool? = None,
-  enable_cancellation~ : Bool = false,
-  nan_canonicalization~ : Bool = false,
-  source_module~ : Bytes? = None,
-  instance_rewritten~ : Bool = false,
-  instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
-  formbt~ : Bool = false,
-  closed_table~ : Bool = false,
-) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise JITCompileError {
-  // Progress callbacks may mutate caller-owned section arrays. Effect proofs,
-  // source templates and every compiled body must describe one owned module.
-  let mod_ = mod_.snapshot()
-  let progress_start = compile_start.unwrap_or(@perf.tick_now())
-  let perf_on = @perf.enabled()
-  let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
-  let module_preparation_tick = if perf_on && @perf.detail_enabled() {
-    Some(@perf.tick_now())
-  } else {
-    None
-  }
-  let _ = @wasmoon_jit.host_native_target() catch {
-    err => {
-      let message = err.to_string()
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        progress_start,
-        mod_.codes.length(),
-        0,
-        message=Some(message),
-      )
-      raise TargetFailed(message)
-    }
-  }
-  let debug_db : @wasmoon_jit.JITDebugDB? = if dump_on_trap {
-    Some(JITDebugDB())
-  } else {
-    None
-  }
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let (compile_mask, total_compile_funcs) = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() => {
-      let count = count_true(mask)
-      if count > 0 {
-        (Some(mask.copy()), count)
-      } else {
-        (None, mod_.codes.length())
-      }
-    }
-    _ => (None, mod_.codes.length())
-  }
-  if perf_on {
-    @perf.reset_module(total_compile_funcs)
-  }
-  let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
-  let default_use_subtype_indirect_check = subtype_check_reason is Some(_)
-  let use_subtype_indirect_check = match force_subtype_indirect_check {
-    Some(v) => v
-    None => default_use_subtype_indirect_check
-  }
-  if debug {
-    if use_subtype_indirect_check {
-      let reason = subtype_check_reason.unwrap_or("unknown")
-      @logger.debug("JIT: indirect-call subtype check mode enabled (\{reason})")
-    } else {
-      @logger.debug(
-        "JIT: indirect-call exact mode enabled (canonical type ids)",
-      )
-    }
-  }
-  let translation_ctx = @wasm_frontend.translation_context_from_module(
-    mod_,
-    @wasmoon.wasm_frontend_embedding_environment(
-      cancellation_safepoints=enable_cancellation,
-      context_shape=@wasmoon_jit.context_shape(mod_),
-    ),
-    memory_max_override=actual_memory_max,
-  )
-  let wasm_validation_context = @wasm_frontend.wasm_validation_context(
-    translation_ctx,
-  )
-  let immutable_table_zero_targets = if closed_table {
-    private_table_targets(mod_)
-  } else {
-    Map([])
-  }
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(
-      translation_ctx,
-      mod_,
-      instruction_sources~,
-      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
-    )
-  } else {
-    Map([])
-  }
-  if nan_canonicalization {
-    scalar_callees.values().each(@optimize.canonicalize_nans)
-  }
-  let mut compiled_count = 0
-  let manifest = build_jit_artifact_manifest(
-    mod_,
-    source_module~,
-    instance_rewritten~,
-    actual_memory_max~,
-    opt_level,
-    local_compile_mask=compile_mask,
-    force_subtype_indirect_check=Some(use_subtype_indirect_check),
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-    closed_table~,
-  ) catch {
-    err => {
-      let message = err.to_string()
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        progress_start,
-        total_compile_funcs,
-        compiled_count,
-        message=Some(message),
-      )
-      raise ManifestFailed(message)
-    }
-  }
-  let imports : Array[@artifact.ImportIdentity] = []
-  let functions : Array[@artifact.FunctionCode] = []
-  let native_compiler = @wasmoon_jit.NativeCompiler::for_manifest(manifest)
-  let mut import_func_idx = 0
-  for imp in mod_.imports {
-    if imp.desc is Func(type_idx) {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      imports.push(
-        @wasmoon_jit.wasm_import_identity(
-          import_func_idx,
-          imp.mod_name,
-          imp.name,
-          func_type,
-        ),
-      )
-      import_func_idx = import_func_idx + 1
-    }
-  }
-  if module_preparation_tick is Some(tick) {
-    @perf.record_module_subphase_us(
-      "module_preparation",
-      @perf.elapsed_us(tick),
-    )
-  }
-  // Compile each function
-  let order = native_compiler.countdown_compile_order(
-    mod_,
-    enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
-    local_compile_mask=compile_mask,
-  )
-  for pos in 0..<mod_.codes.length() {
-    let i = if order is Some(indices) { indices[pos] } else { pos }
-    let should_compile = match compile_mask {
-      Some(mask) => mask[i]
-      None => true
-    }
-    if !should_compile {
-      continue
-    }
-    let function_preparation_tick = if perf_on && @perf.detail_enabled() {
-      Some(@perf.tick_now())
-    } else {
-      None
-    }
-    let func_idx = num_imports + i
-    let type_idx = mod_.funcs[i]
-    let func_type = mod_.validated_func_type_at(type_idx)
-    let func_name = get_func_name(mod_, func_idx)
-    let compiler_name = if func_name.is_empty() {
-      "func_\{func_idx}"
-    } else {
-      func_name
-    }
-    emit_compile_progress(
-      on_progress,
-      Translate,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    let normalized_opt_level = normalize_opt_level(opt_level)
-    let code = mod_.codes[i]
-    let translation_tick = if perf_on && @perf.detail_enabled() {
-      Some(@perf.tick_now())
-    } else {
-      None
-    }
-    let function_preparation_us = function_preparation_tick.map(
-      @perf.elapsed_us,
-    )
-    let ir_func = @wasm_frontend.translate_function_body(
-      translation_ctx,
-      compiler_name,
-      func_type,
-      code.locals,
-      code.body,
-      instruction_sources=if i < instruction_sources.length() {
-        instruction_sources[i]
-      } else {
-        []
-      },
-    )
-    if nan_canonicalization {
-      @optimize.canonicalize_nans(ir_func)
-    }
-    let translation_us = translation_tick.map(@perf.elapsed_us)
-    emit_compile_progress(
-      on_progress,
-      Optimize,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    let optimize_tick = if perf_on { Some(@perf.tick_now()) } else { None }
-    if perf_on {
-      @perf.begin_function(
-        func_idx,
-        func_name,
-        normalized_opt_level,
-        @optimize.instruction_count(ir_func),
-      )
-      if function_preparation_us is Some(duration_us) {
-        @perf.record_compile_subphase_us("function_preparation", duration_us)
-      }
-      if translation_us is Some(duration_us) {
-        @perf.record_compile_subphase_us("frontend_translation", duration_us)
-      }
-      @perf.install_milkir_metrics_sink()
-    }
-    let _ = @wasm_optimize.optimize_with_level(
-      ir_func,
-      wasm_validation_context,
-      @optimize.OptLevel::from_int(normalized_opt_level),
-      scalar_callees~,
-      immutable_table_zero_targets~,
-      expand_checked_leaves=formbt,
-    ) catch {
-      err => {
-        if perf_on {
-          @perf.clear_milkir_metrics_sink()
-        }
-        let message = err.to_string()
-        emit_compile_progress(
-          on_progress,
-          Failed,
-          progress_start,
-          total_compile_funcs,
-          compiled_count,
-          func_idx=Some(func_idx),
-          func_name=Some(func_name),
-          message=Some(message),
-        )
-        raise OptimizationFailed(func_idx, message)
-      }
-    }
-    if perf_on {
-      @perf.clear_milkir_metrics_sink()
-    }
-    if optimize_tick is Some(tick) {
-      @perf.record_stage_us(Optimize, @perf.elapsed_us(tick))
-    }
-    let mut ir_dump : String? = None
-    if debug_db is Some(_) {
-      ir_dump = Some(ir_func.print())
-    }
-    emit_compile_progress(
-      on_progress,
-      Lower,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    let entry = native_compiler.compile_wasm_body_artifact_function(
-      ir_func,
-      wasm_validation_context,
-      function_index=func_idx,
-      signature=@wasmoon_jit.wasm_function_signature(func_type),
-    ) catch {
-      err => {
-        let message = err.to_string()
-        emit_compile_progress(
-          on_progress,
-          Failed,
-          progress_start,
-          total_compile_funcs,
-          compiled_count,
-          func_idx=Some(func_idx),
-          func_name=Some(func_name),
-          message=Some(message),
-        )
-        raise LoweringFailed(func_idx, message)
-      }
-    }
-    let function_finalization_tick = if perf_on && @perf.detail_enabled() {
-      Some(@perf.tick_now())
-    } else {
-      None
-    }
-    emit_compile_progress(
-      on_progress,
-      Regalloc,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    emit_compile_progress(
-      on_progress,
-      Codegen,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    functions.push(entry)
-    emit_compile_progress(
-      on_progress,
-      Link,
-      progress_start,
-      total_compile_funcs,
-      compiled_count + 1,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    if perf_on {
-      if function_finalization_tick is Some(tick) {
-        @perf.record_compile_subphase_us(
-          "function_finalization",
-          @perf.elapsed_us(tick),
-        )
-      }
-      if function_preparation_tick is Some(tick) {
-        @perf.record_function_compile_us(@perf.elapsed_us(tick))
-      }
-      @perf.finish_function(
-        @optimize.instruction_count(ir_func),
-        entry.code.length(),
-      )
-    }
-    if debug_db is Some(db) {
-      db.set(
-        func_idx,
-        JITFunctionDebug(
-          ir_dump.unwrap_or(""),
-          "",
-          "",
-          entry.code
-          .map(fn(byte) { @types.to_hex_byte(byte.to_int()) })
-          .join(" "),
-        ),
-      )
-    }
-    compiled_count = compiled_count + 1
-    if @logger.is_debug_enabled() &&
-      total_compile_funcs > 10 &&
-      (compiled_count % 10 == 0 || compiled_count == total_compile_funcs) {
-      @logger.debug(
-        "JIT: Compiled \{compiled_count}/\{total_compile_funcs} functions",
-      )
-    }
-  }
-  if order is Some(_) {
-    functions.sort_by((a, b) => {
-      a.identity.function_index.compare(b.identity.function_index)
-    })
-  }
-  if module_tick is Some(tick) {
-    @perf.set_module_compile_us(@perf.elapsed_us(tick))
-  }
-  emit_compile_progress(
-    on_progress,
-    Done,
-    progress_start,
-    total_compile_funcs,
-    compiled_count,
-  )
-  ({ manifest, imports, functions, }, debug_db)
-}
-
-///|
 /// Build func_signatures array for JIT module loading
 /// Returns Array[(param_types, result_types)] for each function
 fn build_jit_func_signatures(
@@ -1951,13 +1008,6 @@ fn build_jit_func_signatures(
     }
   }
   signatures
-}
-
-///|
-pub fn build_jit_function_names(mod_ : @types.Module) -> Array[String] {
-  let total_funcs = @types.count_func_imports(mod_.imports) +
-    mod_.funcs.length()
-  Array::makei(total_funcs, fn(index) { get_func_name(mod_, index) })
 }
 
 ///|

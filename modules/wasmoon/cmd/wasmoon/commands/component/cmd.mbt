@@ -445,26 +445,35 @@ fn component_command_context(
   envs : Array[String],
   dirs : Array[String],
   network : String,
-) -> @wasi_component.WasiComponentCtx raise @runtime_impl.ComponentRuntimeError {
+) -> @wasi_component.WasiComponentCtx raise {
   let parsed_envs = []
   let parsed_dirs = []
   for entry in envs {
     match split_assignment(entry) {
       Some(pair) => parsed_envs.push(pair)
-      None => raise HostCallError("invalid environment entry '\{entry}'")
+      None =>
+        raise @component_runtime.ComponentRuntimeError::InstantiationFailed(
+          "invalid environment entry '\{entry}'",
+        )
     }
   }
   for mapping in dirs {
     match parse_dir_mapping(mapping) {
       Some(pair) => parsed_dirs.push(pair)
-      None => raise HostCallError("invalid preopen mapping '\{mapping}'")
+      None =>
+        raise @component_runtime.ComponentRuntimeError::InstantiationFailed(
+          "invalid preopen mapping '\{mapping}'",
+        )
     }
   }
   let network_policy : @wasi_component.WasiNetworkPolicy = match network {
     "deny" => DenyAll
     "loopback" => LoopbackOnly
     "all" => AllowAll
-    _ => raise HostCallError("unknown network policy '\{network}'")
+    _ =>
+      raise @component_runtime.ComponentRuntimeError::InstantiationFailed(
+        "unknown network policy '\{network}'",
+      )
   }
   let mut builder = @wasi_component.WasiComponentCtxBuilder()
     .args([file_path] + args)
@@ -526,7 +535,7 @@ async fn run_wasi_component_command_with_evidence(
       )
   }
   defer runtime.close()
-  runtime.install(@component_runtime.wasi_command_component_host(ctx)) catch {
+  runtime.install(@wasi_component.wasi_command_component_host(ctx)) catch {
     e =>
       return report_component_run_error(
         error_format,

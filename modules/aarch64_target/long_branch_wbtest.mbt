@@ -24,7 +24,7 @@
 fn wide_branch_words(
   base : UInt32,
   target : Int32,
-) -> Array[UInt32] raise AArch64EmitError {
+) -> Array[UInt32] raise AArch64BranchError {
   let buffer = CodeBuffer(long_branches=true)
   buffer.emit_word(base)
   buffer.emit_word(AARCH64_NOP) // the reserved slot
@@ -145,4 +145,68 @@ test "long branch: compact emission still overflows" {
     _ => false
   }
   inspect(failed, content="true")
+}
+
+///|
+test "long branch: resolve_labels is idempotent across retries and unbound labels" {
+  let buffer = CodeBuffer(long_branches=true)
+  let far_label = buffer.new_label()
+  let later_label = buffer.new_label()
+  buffer.emit_label_branch(far_label, 19, TEST_BEQ)
+  buffer.emit_label_branch(later_label, 19, TEST_CBZ)
+  let target = 1 << 21
+  while buffer.position() < target {
+    buffer.emit_word(AARCH64_NOP)
+  }
+  buffer.bind_label(far_label)
+  let unbound = try {
+    buffer.resolve_labels()
+    false
+  } catch {
+    BranchLabelUnbound(label=1) => true
+    _ => false
+  }
+  inspect(unbound, content="true")
+  buffer.bind_label(later_label)
+  buffer.resolve_labels()
+  let first_pass = [
+    buffer.read_word(0),
+    buffer.read_word(4),
+    buffer.read_word(8),
+    buffer.read_word(12),
+  ]
+  buffer.resolve_labels()
+  let second_pass = [
+    buffer.read_word(0),
+    buffer.read_word(4),
+    buffer.read_word(8),
+    buffer.read_word(12),
+  ]
+  assert_eq(first_pass, second_pass)
+  inspect(first_pass[0] == ((TEST_BEQ ^ 1U) | (2U << 5)), content="true")
+  inspect(
+    first_pass[1] == (AARCH64_BRANCH | ((target - 4) / 4).reinterpret_as_uint()),
+    content="true",
+  )
+}
+
+///|
+test "relative branch encoder handles imm14 TBZ/TBNZ field and rejects unsupported widths" {
+  // TBZ W1, #0, +8 -> imm14 = 2 at [18:5], preserving Rt = 1 in [4:0].
+  let tbz_w1_plus8 = encode_relative_branch_word(0x36000001U, 0, 8, 14)
+  assert_eq(tbz_w1_plus8, 0x36000041U)
+  // Negative TBZ W1, #31, -4 -> imm14 = 0x3FFF at [18:5], preserving b40=31 in [23:19] and Rt=1.
+  let tbz_w1_b31_minus4 = encode_relative_branch_word(0x36F80001U, 4, 0, 14)
+  assert_eq(tbz_w1_b31_minus4, 0x36FFFFE1U)
+  for bad_bits in [0, 12, 16, 32] {
+    inspect(branch_reaches(0, 4, bad_bits), content="false")
+    let rejected = try {
+      let _ = encode_relative_branch_word(AARCH64_BRANCH, 0, 4, bad_bits)
+      false
+    } catch {
+      InvalidBranchWidth(bits~) => bits == bad_bits
+      _ => false
+    }
+    inspect(rejected, content="true")
+  }
 }

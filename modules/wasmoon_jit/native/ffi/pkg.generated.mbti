@@ -1,0 +1,437 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_jit/native/ffi"
+
+import {
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasmoon_jit/native",
+  "Milky2018/wasmoon_jit/native/callable",
+  "Milky2018/wasmoon_jit/native/exec_memory",
+  "Milky2018/wasmoon_jit/native/layout",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn alloc_exec_managed(FixedArray[Byte], Int32) -> @exec_memory.ExecCodeHandle
+
+pub fn c_jit_call_trampoline_managed(JITContext, Int64, Int64, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_clear_cancellation_callback_managed(JITContext) -> Unit
+
+pub fn c_jit_clear_hostcall_callback_managed(JITContext) -> Unit
+
+pub fn c_jit_clear_wasi_exit_managed(JITContext) -> Unit
+
+pub fn c_jit_context_is_valid(JITContext) -> Int32
+
+pub fn c_jit_ctx_alloc_guarded_memory_managed(JITContext, Int64, Int64) -> MemoryDescriptor
+
+pub fn c_jit_ctx_alloc_indirect_table_managed(JITContext, Int32) -> Int32
+
+pub fn c_jit_ctx_clear_segments_managed(JITContext) -> Unit
+
+pub fn c_jit_ctx_get_func_count_managed(JITContext) -> Int32
+
+pub fn c_jit_ctx_get_func_table_managed(JITContext) -> Int64
+
+pub fn c_jit_ctx_get_memory_descriptor_managed(JITContext, Int32) -> MemoryDescriptor
+
+pub fn c_jit_ctx_get_memory_ptr_managed(JITContext, Int32) -> Int64
+
+pub fn c_jit_ctx_get_memory_size_managed(JITContext, Int32) -> Int64
+
+pub fn c_jit_ctx_get_table_ptr_managed(JITContext, Int32) -> NativeTableHandle
+
+pub fn c_jit_ctx_get_table_size_managed(JITContext, Int32) -> Int32
+
+pub fn c_jit_ctx_set_func_managed(JITContext, Int32, Int64) -> Unit
+
+pub fn c_jit_ctx_set_indirect_managed(JITContext, Int32, Int32, Int32) -> Unit
+
+pub fn c_jit_ctx_set_memory_managed(JITContext, MemoryDescriptor) -> Unit
+
+pub fn c_jit_ctx_set_memory_pointers_managed(JITContext, FixedArray[MemoryDescriptor], Int32) -> Int32
+
+pub fn c_jit_ctx_set_table_pointers_managed(JITContext, FixedArray[NativeTableHandle], FixedArray[Int32], FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_exception_throw_store_values_managed(JITContext, Int32, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_exception_throw_tag_managed(JITContext, Int32) -> Int32
+
+pub fn c_jit_exception_throw_values_managed(JITContext, Int32, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_gc_begin_frame_managed(JITContext, Int64) -> Bool
+
+pub fn c_jit_gc_clear_cache_managed(JITContext) -> Unit
+
+pub fn c_jit_gc_clear_heap_managed(JITContext) -> Unit
+
+pub fn c_jit_gc_collect_for_alloc_managed(JITContext, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_gc_end_frame_managed(JITContext) -> Unit
+
+pub fn c_jit_gc_environment_is_clear_managed(JITContext) -> Int32
+
+pub fn c_jit_gc_set_heap_managed(JITContext, GCHeapHandle) -> Unit
+
+pub fn c_jit_gc_set_root_scratch_managed(JITContext, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_jit_gc_set_safepoint_table_managed(JITContext, Int64) -> Unit
+
+pub fn c_jit_gc_use_func_safepoints_managed(JITContext, Int32) -> Unit
+
+pub fn c_jit_get_cancel_poll_ptr() -> Int64
+
+pub fn c_jit_get_data_drop_ptr() -> Int64
+
+pub fn c_jit_get_elem_drop_ptr() -> Int64
+
+pub fn c_jit_get_exception_delegate_ptr() -> Int64
+
+pub fn c_jit_get_exception_get_ref_ptr() -> Int64
+
+pub fn c_jit_get_exception_get_spilled_local_ptr() -> Int64
+
+pub fn c_jit_get_exception_get_tag_ptr() -> Int64
+
+pub fn c_jit_get_exception_get_value_count_ptr() -> Int64
+
+pub fn c_jit_get_exception_get_value_ptr() -> Int64
+
+pub fn c_jit_get_exception_spill_locals_ptr() -> Int64
+
+pub fn c_jit_get_exception_throw_ptr() -> Int64
+
+pub fn c_jit_get_exception_throw_ref_ptr() -> Int64
+
+pub fn c_jit_get_exception_throw_tag_ptr() -> Int64
+
+pub fn c_jit_get_exception_try_begin_ptr() -> Int64
+
+pub fn c_jit_get_exception_try_end_ptr() -> Int64
+
+pub fn c_jit_get_funcref_call_target_ptr() -> Int64
+
+pub fn c_jit_get_function_reference_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_array_from_slots_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_array_from_values_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_array_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_array_wide_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_struct_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_alloc_struct_wide_slow_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_copy_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_data_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_fill_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_fill_v128_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_get_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_get_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_get_v128_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_init_data_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_init_elem_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_len_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_len_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_new_data_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_new_elem_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_new_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_set_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_set_ptr() -> Int64
+
+pub fn c_jit_get_gc_array_set_v128_ptr() -> Int64
+
+pub fn c_jit_get_gc_function_frame_enter_ptr() -> Int64
+
+pub fn c_jit_get_gc_function_frame_leave_ptr() -> Int64
+
+pub fn c_jit_get_gc_ref_cast_ptr() -> Int64
+
+pub fn c_jit_get_gc_ref_test_ptr() -> Int64
+
+pub fn c_jit_get_gc_register_array_inline_ptr() -> Int64
+
+pub fn c_jit_get_gc_register_struct_inline_ptr() -> Int64
+
+pub fn c_jit_get_gc_reserve_struct_fast_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_data_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_get_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_get_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_get_v128_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_new_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_set_heap_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_set_ptr() -> Int64
+
+pub fn c_jit_get_gc_struct_set_v128_ptr() -> Int64
+
+pub fn c_jit_get_gc_try_array_ptr() -> Int64
+
+pub fn c_jit_get_gc_try_array_wide_ptr() -> Int64
+
+pub fn c_jit_get_gc_type_check_subtype_ptr() -> Int64
+
+pub fn c_jit_get_hostcall_func_idx() -> Int32
+
+pub fn c_jit_get_hostcall_num_args() -> Int32
+
+pub fn c_jit_get_hostcall_num_results() -> Int32
+
+pub fn c_jit_get_hostcall_ptr() -> Int64
+
+pub fn c_jit_get_hostcall_values_ptr() -> Int64
+
+pub fn c_jit_get_memory_copy_ptr() -> Int64
+
+pub fn c_jit_get_memory_fill_ptr() -> Int64
+
+pub fn c_jit_get_memory_grow_ptr() -> Int64
+
+pub fn c_jit_get_memory_init_ptr() -> Int64
+
+pub fn c_jit_get_memory_size_ptr() -> Int64
+
+pub fn c_jit_get_sigsetjmp_ptr() -> Int64
+
+pub fn c_jit_get_table_call_target_ptr() -> Int64
+
+pub fn c_jit_get_table_copy_ptr() -> Int64
+
+pub fn c_jit_get_table_fill_ptr() -> Int64
+
+pub fn c_jit_get_table_get_ptr() -> Int64
+
+pub fn c_jit_get_table_grow_ptr() -> Int64
+
+pub fn c_jit_get_table_init_ptr() -> Int64
+
+pub fn c_jit_get_trap_brk_imm() -> Int32
+
+pub fn c_jit_get_trap_fault_addr() -> Int64
+
+pub fn c_jit_get_trap_fp() -> Int64
+
+pub fn c_jit_get_trap_frame_count() -> Int32
+
+pub fn c_jit_get_trap_frame_lr() -> Int64
+
+pub fn c_jit_get_trap_frame_pc(Int32) -> Int64
+
+pub fn c_jit_get_trap_func_idx() -> Int32
+
+pub fn c_jit_get_trap_lr() -> Int64
+
+pub fn c_jit_get_trap_pc() -> Int64
+
+pub fn c_jit_get_trap_signal() -> Int32
+
+pub fn c_jit_get_trap_xreg(Int32) -> Int64
+
+pub fn c_jit_get_wasi_exit_code_managed(JITContext) -> Int32
+
+pub fn c_jit_read_i64(Int64) -> Int64
+
+pub fn c_jit_set_cancellation_callback_managed(JITContext, FuncRef[(() -> Bool) -> Int32], () -> Bool) -> Unit
+
+pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[(() -> Int32) -> Int32], () -> Int32) -> Unit
+
+pub fn c_jit_set_wasi_exit_code_managed(JITContext, Int32) -> Unit
+
+pub fn c_jit_write_i64(Int64, Int64) -> Unit
+
+pub fn c_native_fiber_alloc(FuncRef[(() -> Int64) -> Int64], () -> Int64, Int64) -> NativeFiberObject
+
+pub fn c_native_fiber_cancel_code(NativeFiberObject) -> Int32
+
+pub fn c_native_fiber_continue_code(NativeFiberObject, Int64) -> Int32
+
+pub fn c_native_fiber_guard_size(NativeFiberObject) -> Int64
+
+pub fn c_native_fiber_return_value(NativeFiberObject) -> Int64
+
+pub fn c_native_fiber_stack_size(NativeFiberObject) -> Int64
+
+pub fn c_native_fiber_state_code(NativeFiberObject) -> Int32
+
+pub fn c_native_fiber_yield(Int64) -> Int64
+
+pub fn c_native_fiber_yielded_value(NativeFiberObject) -> Int64
+
+pub fn c_native_hostcall_suspend_event() -> Int64
+
+pub fn c_native_jit_continuation_alloc(JITContext, Int64, Int64, FixedArray[Int64], Int32, Int64, Bool) -> NativeFiberObject
+
+pub fn c_native_jit_exception_close(NativeFiberObject) -> Unit
+
+pub fn c_native_jit_exception_reference(NativeFiberObject) -> Int64
+
+pub fn captured_trap_pcs() -> Array[Int64]
+
+pub fn exec_code_pointer(@exec_memory.ExecCodeHandle) -> Int64
+
+pub fn finalize_exec_managed(@exec_memory.ExecCodeHandle, FixedArray[Byte], Int32) -> Int32
+
+pub fn is_windows() -> Bool
+
+pub fn release_exec_managed(@exec_memory.ExecCodeHandle) -> Int32
+
+pub fn snapshot_function_addresses(Int64, Int32) -> FixedArray[Int64]
+
+pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> @exec_memory.ExecCodeHandle
+
+// Errors
+#derive(@debug.Debug)
+pub suberror GCMetadataError {
+  InvalidTypeStride
+  PayloadCountMismatch
+  PayloadTooLarge
+  InvalidSafepointMap
+}
+pub fn GCMetadataError::output(Self, &Logger) -> Unit
+pub fn GCMetadataError::to_repr(Self) -> @debug.Repr
+pub fn GCMetadataError::to_string(Self) -> String
+pub impl Show for GCMetadataError
+
+#derive(@debug.Debug)
+pub(all) suberror NativeAllocationError {
+  OutOfMemory
+}
+pub fn NativeAllocationError::output(Self, &Logger) -> Unit
+pub fn NativeAllocationError::to_repr(Self) -> @debug.Repr
+pub fn NativeAllocationError::to_string(Self) -> String
+pub impl Show for NativeAllocationError
+
+// Types and methods
+pub type GCHeapHandle
+pub fn GCHeapHandle::allocate_typed(Self, Int32, Int32, FixedArray[Int64], Int32, Bool) -> Int32
+pub fn GCHeapHandle::begin_trace(Self) -> NativeGcTraceHandle
+pub fn GCHeapHandle::begin_young_trace(Self) -> NativeGcTraceHandle
+pub fn GCHeapHandle::bind_generational_root_visitor(Self, (Int32, FixedArray[Int64]) -> FixedArray[Int64], (FixedArray[Int64]) -> FixedArray[Int64]?) -> Unit
+pub fn GCHeapHandle::bind_reservations(Self, @native.Reservation, @native.Reservation) -> Bool
+pub fn GCHeapHandle::bind_root_visitor(Self, (Int32, FixedArray[Int64]) -> FixedArray[Int64]) -> Unit
+pub fn GCHeapHandle::clear_root_visitor(Self) -> Unit
+pub fn GCHeapHandle::define_layout(Self, Int32, FixedArray[Int32], Bool) -> Bool
+pub fn GCHeapHandle::execution_roots(Self) -> FixedArray[Int64]
+pub fn GCHeapHandle::is_null(Self) -> Bool
+pub fn GCHeapHandle::new(Int64) -> Self
+pub fn GCHeapHandle::null() -> Self
+pub fn GCHeapHandle::quota_denied(Self) -> Int32
+pub fn GCHeapHandle::reference_candidates(Self, Int32) -> FixedArray[Int64]
+pub fn GCHeapHandle::to_repr(Self) -> @debug.Repr
+pub impl @debug.Debug for GCHeapHandle
+
+pub type JITContext
+pub fn JITContext::bind_callable_registry(Self, @callable.NativeCallableRegistry, FixedArray[Int32], FixedArray[Int32], functions? : FixedArray[Int32]) -> Unit
+pub fn JITContext::bind_callable_registry_snapshot(Self, @callable.NativeCallableRegistry, ArrayView[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit
+pub fn JITContext::bind_continuation_arena(Self, NativeContinuationArena) -> Unit
+pub fn JITContext::bind_exception_arena(Self, NativeExceptionArena) -> Unit
+pub fn JITContext::bind_gc_function_addresses(Self, FixedArray[Int64]) -> Unit
+pub fn JITContext::bind_gc_metadata(Self, FixedArray[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit raise GCMetadataError
+pub fn JITContext::bind_gc_safepoints(Self, Int32, Bytes, FixedArray[Int32]) -> Bool
+pub fn JITContext::bind_globals(Self, FixedArray[Int64]) -> Int64
+pub fn JITContext::bind_prepared_safepoints(Self, PreparedSafepoints) -> Bool
+pub fn JITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
+pub fn JITContext::define_continuation_type(Self, Int32, Int64, Int32, Int32, FixedArray[Int32]) -> Bool
+pub fn JITContext::new(Int32) -> Self
+pub fn JITContext::new_shaped(Int32, @layout.ContextLayout?) -> Self
+pub fn JITContext::set_segments(Self, Array[Bytes], Array[Array[Int64]]) -> Bool
+pub fn JITContext::snapshot_gc_function_addresses(Self, Int64, Int32) -> Unit
+
+pub type MemoryDescriptor
+pub fn MemoryDescriptor::bind_reservation(Self, @native.Reservation) -> Bool
+pub fn MemoryDescriptor::equal(Self, Self) -> Bool
+pub fn MemoryDescriptor::is_null(Self) -> Bool
+pub fn MemoryDescriptor::matches_quota(Self, @native.Quota) -> Int32
+pub fn MemoryDescriptor::not_equal(Self, Self) -> Bool
+pub fn MemoryDescriptor::null() -> Self
+pub fn MemoryDescriptor::to_repr(Self) -> @debug.Repr
+pub impl Eq for MemoryDescriptor
+pub impl @debug.Debug for MemoryDescriptor
+
+type NativeContinuationArena
+pub fn NativeContinuationArena::bind_quota(Self, @native.Quota) -> Bool
+pub fn NativeContinuationArena::clear(Self) -> Unit
+pub fn NativeContinuationArena::gc_roots(Self, Int64) -> FixedArray[Int64]
+pub fn NativeContinuationArena::has_entries(Self) -> Bool
+pub fn NativeContinuationArena::is_live(Self, Int64) -> Bool
+pub fn NativeContinuationArena::new() -> Self raise NativeAllocationError
+pub fn NativeContinuationArena::reclaim_retired(Self) -> Unit
+
+type NativeExceptionArena
+pub fn NativeExceptionArena::bind_quotas(Self, @native.Quota, @native.Quota) -> Bool
+pub fn NativeExceptionArena::clear(Self) -> Unit
+pub fn NativeExceptionArena::define_tag(Self, Int32, ArrayView[@types.ValueType]) -> Bool
+pub fn NativeExceptionArena::enable_reclamation(Self) -> Unit
+pub fn NativeExceptionArena::has_entries(Self) -> Bool
+pub fn NativeExceptionArena::insert(Self, GCHeapHandle, Int32, Array[Int64]) -> Int64
+pub fn NativeExceptionArena::new() -> Self raise NativeAllocationError
+pub fn NativeExceptionArena::quota_denied(Self) -> Int32
+pub fn NativeExceptionArena::release_snapshot(Self, Int64) -> Unit
+pub fn NativeExceptionArena::snapshot(Self, Int64) -> (Int32, Array[Int64])?
+
+pub type NativeFiberObject
+
+pub type NativeGcTraceHandle
+pub fn NativeGcTraceHandle::expand(Self, Int32) -> FixedArray[Int64]
+pub fn NativeGcTraceHandle::mark(Self) -> Unit
+pub fn NativeGcTraceHandle::objects(Self) -> FixedArray[Int64]
+
+pub type NativeTableHandle
+pub fn NativeTableHandle::bind_reservation(Self, @native.Reservation) -> Bool
+pub fn NativeTableHandle::copy_from(Self, Int32, Self, Int32, Int32) -> Bool
+pub fn NativeTableHandle::fill(Self, Int32, Int32, Int64, Int32) -> Bool
+pub fn NativeTableHandle::grow(Self, Int64) -> Int64
+pub fn NativeTableHandle::grow_value(Self, Int64, Int64, Int32) -> Int64
+pub fn NativeTableHandle::invalidate(Self) -> Unit
+pub fn NativeTableHandle::is_null(Self) -> Bool
+pub fn NativeTableHandle::null() -> Self
+pub fn NativeTableHandle::revision(Self) -> Int64
+pub fn NativeTableHandle::size(Self) -> Int32
+pub fn NativeTableHandle::to_repr(Self) -> @debug.Repr
+pub fn NativeTableHandle::use_store_references(Self) -> Unit
+pub fn NativeTableHandle::uses_store_references(Self) -> Bool
+pub fn NativeTableHandle::word(Self, Int32, Int32) -> Int64
+pub impl @debug.Debug for NativeTableHandle
+
+pub type PreparedSafepoints
+pub fn PreparedSafepoints::check_count(Int32) -> Unit raise GCMetadataError
+pub fn PreparedSafepoints::new(FixedArray[Bytes], FixedArray[FixedArray[Int32]]) -> Self raise GCMetadataError
+
+// Type aliases
+pub using @native {type CleanupOwner}
+
+pub using @layout {type ContextLayout}
+
+pub using @exec_memory {type ExecCodeHandle}
+
+pub using @callable {type NativeCallableRegistry}
+
+pub using @native {type Quota}
+
+pub using @native {type Reservation}
+
+// Traits

@@ -3,14 +3,14 @@ package "Milky2018/wasmoon/jit"
 
 import {
   "Milky2018/wasm_core/types",
+  "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/artifact/installer",
-  "Milky2018/wasmoon_runtime/native/bridge",
-  "Milky2018/wasmoon_runtime/native/callable",
-  "Milky2018/wasmoon_runtime/native/dwarf",
-  "Milky2018/wasmoon_runtime/native/execution",
-  "Milky2018/wasmoon_runtime/native/ffi",
-  "Milky2018/wasmoon_runtime/runtime",
+  "Milky2018/wasmoon_jit/native/bridge",
+  "Milky2018/wasmoon_jit/native/callable",
+  "Milky2018/wasmoon_jit/native/dwarf",
+  "Milky2018/wasmoon_jit/native/execution",
+  "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
 }
 

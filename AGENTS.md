@@ -2,19 +2,18 @@
 
 ## Project
 
-Wasmoon is a WebAssembly runtime written in MoonBit. Its compiler pipeline is:
+Wasmoon is a WebAssembly runtime written in MoonBit. Its compiler and execution pipelines are:
 
-`wasm_core/wat` → `wasm_core/validator` → `runtime` → interpreter, or
-`wasm_milkir/frontend` → `milkir` → direct target lowering → target VCode →
-`vcode_regalloc` → emitter → JIT artifact. Portable Component Model and WIT
-tooling lives in `wasm_component`; Wasmoon owns the corresponding runtime
-adapters.
+`wasm_core/wat` → `wasm_core/validator` → `wasmoon/runtime` → `wasmoon/executor` (interpreter), or
+`wasmoon_jit/wasm_milkir/frontend` → `milkir` → `milkir/native` + `wasmoon_jit/wasm_milkir/native` →
+`milkir/{x64,aarch64}` (Target VCode → `milkir/vcode_regalloc` → `x64_target`/`aarch64_target` emitters) →
+`milkir/code_object` → `wasmoon_jit/artifact` → `wasmoon_jit` installer.
+Portable Component Model and WIT tooling lives in `wasm_component`; `wasmoon` owns the corresponding runtime adapters.
 
-- `modules/wasmoon_runtime/runtime` and `executor` own portable Core execution;
-  target variants share these packages because they require the same private state.
-- `modules/wasmoon/runtime` and `executor` preserve native compatibility imports.
-- `modules/wasmoon/cmd/wasmoon` builds the CLI.
-- `modules/wasmoon/wasi` implements WASI Preview 1.
+- `modules/wasmoon` (`supported_targets = "native+wasm"`) is the universal runtime: `runtime` and `executor` own portable Core execution across `native` and `wasm` (target variants share these packages because they require the same private state).
+- `modules/wasmoon_jit` (`supported_targets = "native"`) owns the standalone Wasm JIT compiler (`wasm_milkir`, `compile_module`, `compile_module_to_jit`), `.cwasm` v13 artifacts, and unified native JIT C runtime (`native/`).
+- `modules/wasmoon/cmd/wasmoon` and `modules/wasmoon/cmd/wasmoon-tools` build the CLI executables.
+- `modules/wasmoon/wasi` implements WASI Preview 1; `modules/wasmoon/wasi_component` and `wasi_http` implement Component WASI Preview 2/0.3 worlds over `modules/wasmoon/host_io`.
 - `modules/wasmoon/testsuite` contains MoonBit tests; `tests/upstream/core-spec` contains upstream Core WAST suites.
 - `install.sh` installs the two CLI executables in the repository root.
 - Each module/package is defined by `moon.mod`/`moon.pkg`; `.mbti` files are
@@ -78,17 +77,16 @@ Algorithm corpus sweeps must disable Wasmtime parallel compilation with
 `-C parallel-compilation=n`. The benchmark runner enforces this setting; do not
 remove or override it when comparing workloads.
 
-## Compiler Boundaries
+## Module Boundaries
 
-Reusable infrastructure comprises the `wasm_core`, `wasm_component`,
-`wasm_milkir`, `milkir`, `vcode`, `regalloc`, `vcode_regalloc`,
-`aarch64_target`, and `x64_target` modules. Native types, streaming lowering,
-and code objects are packages under `vcode`; generic and Wasm-specific
-producers live under `milkir/native` and `wasm_milkir/native`.
+The workspace consists of 8 standalone publishable modules forming a strict acyclic DAG:
 
-- These modules and packages must not import Wasmoon-owned packages; run
-  `scripts/audit_module_boundaries.mbtx` when changing package dependencies.
-- Generic compiler code should use product-neutral names and emit symbolic
-  relocations; Wasmoon runtime address resolution belongs in `wasmoon_jit`.
-- Document and track any unavoidable product-specific dependency instead of
-  weakening the audit.
+- **Zero-dependency foundations**: `x64_target`, `aarch64_target` (pure platform ISA assemblers, ABI layouts, immediate rules, and relocation/veneer linkers), `regalloc` (machine-IR-independent register allocator), and `wasm_core` (Core Wasm spec model, codec, validator, WAT/WAST).
+- **Portable Component & WIT layer**: `wasm_component` (depends only on `wasm_core`).
+- **General compiler backend**: `milkir` (depends only on `regalloc`, `x64_target`, `aarch64_target`), including SSA IR, optimizer, streaming native lowering (`native`, `native_types`, `native_lowering`), internal VCode (`vcode`, `vcode_regalloc`, `x64`, `aarch64`), `code_object`, and `backend`.
+- **Standalone Wasm JIT**: `wasmoon_jit` (`native`, depends only on `wasm_core` and `milkir`), owning the `wasm_milkir` dialect/frontend/optimizer/native adapter, `.cwasm` v13 artifacts, and unified JIT C runtime (`native/`).
+- **Universal Wasm runtime**: `wasmoon` (`native+wasm`, depends on `wasm_core`, `wasm_component`, and `#cfg(target="native")` `wasmoon_jit`).
+
+- Run `moonx scripts/audit_module_boundaries.mbtx` when changing module or package dependencies.
+- Generic compiler code (`x64_target`, `aarch64_target`, `regalloc`, `milkir`) must use product-neutral names and emit symbolic relocations; Wasmoon runtime address resolution belongs in `wasmoon_jit`.
+- Document and track any unavoidable product-specific dependency instead of weakening the audit.

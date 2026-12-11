@@ -12,7 +12,7 @@ pub async fn serve_http(
   try {
     let parsed_envs = envs.map(entry => {
       guard split_assignment(entry) is Some(pair) else {
-        raise @runtime_impl.ComponentRuntimeError::HostCallError(
+        raise @component_runtime.ComponentRuntimeError::InstantiationFailed(
           "invalid environment entry '\{entry}'",
         )
       }
@@ -23,17 +23,12 @@ pub async fn serve_http(
     for path in middleware {
       layers.push(load_http_service(path))
     }
-    let prepared_code = if use_jit {
-      Some(
-        @component_native.prepare_native_component_code(
-          [component, ..layers],
-          opt_level=0,
-          formbt~,
-        ),
-      )
-    } else {
-      None
-    }
+    let service = @wasi_http.PreparedHttpService::new(
+      component,
+      middleware=layers,
+      use_jit~,
+      formbt~,
+    )
     let server = @socket.TcpServer(
       @socket.Addr::parse(address),
       reuse_addr=true,
@@ -43,14 +38,6 @@ pub async fn serve_http(
     server.run_forever(
       async fn(socket) {
         defer socket.close()
-        let linker = if prepared_code is Some(code) {
-          @runtime_impl.ComponentLinker::with_core_execution_engine(
-            code.open_session(),
-          )
-        } else {
-          ComponentLinker()
-        }
-        defer linker.close()
         let mut builder = @wasi_component.WasiComponentCtxBuilder()
           .inherit_stdout()
           .inherit_stderr()
@@ -59,30 +46,7 @@ pub async fn serve_http(
         }
         let ctx = builder.build()
         defer ctx.close()
-        let host = @wasi_http.HttpHost(linker)
-        host.add_types()
-        host.add_service_base(ctx)
-        host.add_network_client(_ => network != "deny", allow_address=fn(addr) {
-          network == "all" ||
-          (
-            network == "loopback" &&
-            (
-              addr.to_string().has_prefix("127.") ||
-              addr.to_string().has_prefix("[::1]:")
-            )
-          )
-        })
-        host.run(async fn() {
-          let mut instance = linker.instantiate("http-service", component)
-          for index = layers.length() - 1; index >= 0; index = index - 1 {
-            host.add_downstream(instance)
-            instance = linker.instantiate(
-              "http-middleware-\{index}",
-              layers[index],
-            )
-          }
-          host.serve_connection(socket, instance)
-        }) catch {
+        service.serve_connection(socket, ctx, network~) catch {
           error => @logger.error("HTTP connection failed: \{error}")
         }
       },
@@ -111,7 +75,7 @@ async fn load_http_service(
       ) &&
       export_.sortidx.sort is Instance
     }) {
-    raise @runtime_impl.ComponentRuntimeError::HostCallError(
+    raise @component_runtime.ComponentRuntimeError::InvalidContract(
       "HTTP service must export wasi:http/handler@0.3.0: " + path,
     )
   }
@@ -138,52 +102,16 @@ pub async fn run_http_component_command(
       parsed,
       ComponentValidationConfig(wit_names, component_implements~),
     )
-    let linker = if use_jit {
-      @runtime_impl.ComponentLinker::with_core_execution_engine(
-        @component_native.open_native_component_session(opt_level=0, formbt~),
-      )
-    } else {
-      ComponentLinker()
-    }
-    defer linker.close()
     let ctx = component_command_context(file, args, envs, dirs, network)
     defer ctx.close()
-    @wasi_component.install_command_world(linker, ctx)
-    let host = @wasi_http.HttpHost(linker)
-    host.add_types()
-    host.add_network_client(_ => network != "deny", allow_address=addr => {
-      network == "all" ||
-      (
-        network == "loopback" &&
-        (
-          addr.to_string().has_prefix("127.") ||
-          addr.to_string().has_prefix("[::1]:")
-        )
-      )
-    })
-    host.run(async fn() {
-      let instance = linker.instantiate("http-command", validated)
-      for
-        name in [
-          "wasi:cli/run@0.3.0", "wasi:cli/run@0.2.11", "wasi:cli/run@0.2.0",
-        ] {
-        if instance.get_export(name) is Some(Instance(run)) {
-          return match host.invoke(run, "run", []) {
-            [Variant(0, None)] => 0
-            [Variant(1, None)] => 1
-            _ =>
-              raise @runtime_impl.ComponentRuntimeError::HostCallError(
-                "invalid command result",
-              )
-          }
-        }
-      }
-      raise @runtime_impl.ComponentRuntimeError::HostCallError(
-        "missing command run export",
-      )
-    })
+    @wasi_http.run_http_command_component(
+      validated,
+      ctx,
+      network~,
+      use_jit~,
+      formbt~,
+    )
   } catch {
-    @runtime_impl.ComponentRuntimeError::HostExit(status) => status
     error => report_component_run_error(error_format, "run", error.to_string())
   }
 }

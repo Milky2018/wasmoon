@@ -18,7 +18,7 @@ fn minimal_i32_const_module_bytes() -> Bytes {
 test "run validation seam rejects invalid decoded module" {
   let invalid = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let error = try {
-    validate_module_for_execution(invalid)
+    validate_module_for_execution(invalid) |> ignore
     None
   } catch {
     err => Some(Show::to_string(err))
@@ -34,6 +34,42 @@ test "run validation seam rejects invalid decoded module" {
   )
   inspect(message.contains("in function: func[0]"), content="true")
   inspect(message.contains("instruction: LocalGet(0)"), content="true")
+
+  let valid = @parser.parse_module(minimal_i32_const_module_bytes())
+  let evidence = validate_module_for_execution(valid)
+  valid.codes.clear()
+  let (from_evidence, _) = @wasmoon_jit.compile_validated_module_to_jit(
+    evidence,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+  )
+  inspect(from_evidence.functions.length(), content="1")
+  let caller_mutable = @parser.parse_module(minimal_i32_const_module_bytes())
+  let (from_mutable, _) = compile_module_to_jit(
+    caller_mutable,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    on_progress=fn(_) {
+      caller_mutable.codes.clear()
+      None
+    },
+  )
+  assert_eq(@artifact.encode(from_evidence), @artifact.encode(from_mutable))
+  let raw_rejected = try {
+    let _ = compile_module_to_jit(
+      invalid,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+    )
+    false
+  } catch {
+    ValidationFailed(_) => true
+    _ => false
+  }
+  inspect(raw_rejected, content="true")
 }
 
 ///|
@@ -98,13 +134,13 @@ test "compile api: parse failure emits failed stage" {
 
 ///|
 test "run JIT cache version tracks the artifact format" {
-  inspect(run_jit_cache_version, content="v13")
+  inspect(@wasmoon_jit.jit_cache_version(), content="v13")
 }
 
 ///|
 test "run JIT cache encodes the codegen revision as a path-safe component" {
   inspect(
-    cache_revision_file_tag("direct-vcode-1"),
+    @wasmoon_jit.cache_revision_file_tag("direct-vcode-1"),
     content="006400690072006500630074002d00760063006f00640065002d0031",
   )
 }
@@ -306,7 +342,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-71", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-72", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -322,7 +358,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-72", "direct-vcode-71", true, false)
+      #|("direct-vcode-73", "direct-vcode-72", true, false)
     ),
   )
 }

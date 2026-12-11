@@ -1,14 +1,10 @@
 members = [
   "./modules/wasm_core",
   "./modules/wasm_component",
-  "./modules/wasm_milkir",
   "./modules/milkir",
-  "./modules/vcode",
   "./modules/regalloc",
-  "./modules/vcode_regalloc",
   "./modules/x64_target",
   "./modules/aarch64_target",
-  "./modules/wasmoon_runtime",
   "./modules/wasmoon_jit",
   "./modules/wasmoon",
 ]

@@ -32,7 +32,7 @@ test "polled leaf inlining cross compiles with precise safepoints on both target
       @wasm_optimize.optimize_with_level(
         function,
         validation,
-        @optimize.OptLevel::from_int(level),
+        @wasm_optimize.OptLevel::from_int(level),
         scalar_callees~,
       )
       |> ignore

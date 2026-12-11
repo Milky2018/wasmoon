@@ -30,7 +30,7 @@ fn require_o3_jit_match(
 fn translated_milkir(
   source : String,
   function_name : String,
-) -> @milkir.Function raise {
+) -> @wasm_milkir.Function raise {
   let mod_ = @wat.parse(source)
   @validator.validate_module(mod_)
   let func_idx = for exp in mod_.exports {
@@ -56,7 +56,7 @@ fn optimized_milkir(
 ) -> (String, String) raise {
   let milk = translated_milkir(source, function_name)
   let before = milk.print()
-  @optimize.optimize_with_level(milk, O3) |> ignore
+  @wasm_optimize.optimize_core_with_level(milk, O3) |> ignore
   (before, milk.print())
 }
 
@@ -76,9 +76,9 @@ fn require_o3_transforms_loop(
   function_name : String,
 ) -> Unit raise {
   let o2_func = translated_milkir(source, function_name)
-  @optimize.optimize_with_level(o2_func, O2) |> ignore
+  @wasm_optimize.optimize_core_with_level(o2_func, O2) |> ignore
   let o3_func = translated_milkir(source, function_name)
-  @optimize.optimize_with_level(o3_func, O3) |> ignore
+  @wasm_optimize.optimize_core_with_level(o3_func, O3) |> ignore
   if o2_func.print() == o3_func.print() {
     fail("expected the O3 loop pipeline to transform '\{function_name}'")
   }

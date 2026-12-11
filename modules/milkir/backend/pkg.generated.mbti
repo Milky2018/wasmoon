@@ -1,0 +1,36 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/milkir/backend"
+
+import {
+  "Milky2018/milkir",
+  "Milky2018/milkir/aarch64",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/native",
+  "Milky2018/milkir/native_types",
+  "Milky2018/milkir/vcode",
+  "Milky2018/milkir/x64",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn compile_core_function(@milkir.Function, @code_object.Architecture, @vcode.InternalAbi, protocol? : @native_types.CallProtocol, optimize? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError
+
+// Errors
+#derive(@debug.Debug)
+pub suberror BackendCompileError {
+  NativeLoweringFailed(cause~ : @native.NativeLowerError)
+  X64LoweringFailed(cause~ : @x64.X64LowerError)
+  X64CompileFailed(cause~ : @x64.X64CompileError)
+  AArch64LoweringFailed(cause~ : @aarch64.AArch64LowerError)
+  AArch64CompileFailed(cause~ : @aarch64.AArch64CompileError)
+}
+pub fn BackendCompileError::output(Self, &Logger) -> Unit
+pub fn BackendCompileError::to_repr(Self) -> @debug.Repr
+pub fn BackendCompileError::to_string(Self) -> String
+pub impl Show for BackendCompileError
+
+// Types and methods
+
+// Type aliases
+
+// Traits

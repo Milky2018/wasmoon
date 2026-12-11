@@ -5,35 +5,142 @@ import {
 ----
 
 ///|
+fn matches_pkg_prefix(imported : String, prefix : String) -> Bool {
+  imported == prefix || imported.has_prefix(prefix + "/")
+}
+
+///|
+fn extract_quoted_import(line : StringView) -> String? {
+  guard line.trim().strip_prefix("\"") is Some(rest) &&
+    rest.split_once("\"") is Some((raw, _)) else {
+    return None
+  }
+  match raw.split_once("@") {
+    Some((pkg_path, _)) => Some(pkg_path.to_owned())
+    None => Some(raw.to_owned())
+  }
+}
+
+///|
 async fn main {
-  let forbidden = [
-    "Milky2018/wasmoon", "Milky2018/wasmoon_jit", "Milky2018/wasmoon_runtime",
-  ]
-  let failures = []
-  for
-    module_name in [
-      "wasm_component", "wasm_core", "wasm_milkir", "milkir", "vcode", "regalloc",
-      "vcode_regalloc", "aarch64_target", "x64_target",
-    ] {
+  let allowed_deps : Map[String, Array[String]] = Map([
+    ("x64_target", []),
+    ("aarch64_target", []),
+    ("regalloc", []),
+    (
+      "milkir",
+      [
+        "Milky2018/regalloc", "Milky2018/x64_target", "Milky2018/aarch64_target",
+      ],
+    ),
+    ("wasm_core", []),
+    ("wasm_component", ["Milky2018/wasm_core"]),
+    ("wasmoon_jit", ["Milky2018/wasm_core", "Milky2018/milkir"]),
+    (
+      "wasmoon",
+      [
+        "Milky2018/wasm_core", "Milky2018/wasm_component", "Milky2018/wasmoon_jit",
+      ],
+    ),
+  ])
+
+  let failures : Array[String] = []
+
+  // Verify no unexpected modules exist under modules/.
+  @fs.walk("modules", (dir, files) => {
+    if files.contains("moon.mod") {
+      let entry = dir.strip_prefix("modules/").map(s => s.to_owned()).unwrap_or(dir)
+      if !allowed_deps.contains(entry) {
+        failures.push("\{dir}/moon.mod: unexpected workspace module '\{entry}'")
+      }
+    }
+  })
+
+  for module_name, allowed in allowed_deps {
+    let self_prefix = "Milky2018/" + module_name
+    let mod_manifest = "modules/" + module_name + "/moon.mod"
+    if !@fs.exists(mod_manifest) {
+      failures.push("\{mod_manifest}: missing expected module manifest")
+      continue
+    }
+    for index, line in @fs.read_lines(mod_manifest) {
+      guard extract_quoted_import(line) is Some(imported) &&
+        imported.has_prefix("Milky2018/") else {
+        continue
+      }
+      if imported == self_prefix {
+        continue
+      }
+      if !allowed.contains(imported) {
+        failures.push(
+          "\{mod_manifest}:\{index+1}: forbidden module dependency \{imported}",
+        )
+      }
+    }
+
     @fs.walk("modules/" + module_name, (dir, files) => {
       if files.contains("moon.pkg") {
         let manifest = dir + "/moon.pkg"
         for index, line in @fs.read_lines(manifest) {
-          guard line.trim().strip_prefix("\"") is Some(rest) &&
-            rest.split_once("\"") is Some((imported, _)) else {
+          guard extract_quoted_import(line) is Some(imported) &&
+            imported.has_prefix("Milky2018/") else {
             continue
           }
-          if forbidden.any(name => {
-              imported == name || imported.has_prefix(name + "/")
-            }) {
+          let allowed_by_module = matches_pkg_prefix(imported, self_prefix) ||
+            allowed.any(dep => matches_pkg_prefix(imported, dep))
+          if !allowed_by_module {
             failures.push(
-              "\{manifest}:\{index+1}: forbidden import \{imported}",
+              "\{manifest}:\{index+1}: forbidden cross-module import \{imported}",
             )
+          }
+
+          if module_name == "wasmoon" {
+            let is_cmd_pkg = dir == "modules/wasmoon/cmd" ||
+              dir.has_prefix("modules/wasmoon/cmd/")
+            if !is_cmd_pkg && matches_pkg_prefix(imported, "Milky2018/wasmoon/cmd") {
+              failures.push(
+                "\{manifest}:\{index+1}: non-CLI package must not import CLI package \{imported}",
+              )
+            }
+            if is_cmd_pkg &&
+              (
+                matches_pkg_prefix(
+                  imported, "Milky2018/wasmoon/component/runtime_impl",
+                ) ||
+                matches_pkg_prefix(
+                  imported, "Milky2018/wasmoon/component_native",
+                )
+              ) {
+              failures.push(
+                "\{manifest}:\{index+1}: CLI package must use facade/world APIs instead of \{imported}",
+              )
+            }
+            if (
+                dir == "modules/wasmoon/cmd/wasmoon-tools" ||
+                dir.has_prefix("modules/wasmoon/cmd/wasmoon-tools/")
+              ) &&
+              matches_pkg_prefix(imported, "Milky2018/wasmoon/wasi") {
+              failures.push(
+                "\{manifest}:\{index+1}: static CLI tool must not import guest WASI runtime \{imported}",
+              )
+            }
+            if dir == "modules/wasmoon/component" &&
+              (
+                matches_pkg_prefix(
+                  imported, "Milky2018/wasmoon/wasi_component",
+                ) ||
+                matches_pkg_prefix(imported, "Milky2018/wasmoon/wasi_http")
+              ) {
+              failures.push(
+                "\{manifest}:\{index+1}: component facade must not depend upward on WASI world \{imported}",
+              )
+            }
           }
         }
       }
     })
   }
+
   if !failures.is_empty() {
     fail(failures.join("\n"))
   }

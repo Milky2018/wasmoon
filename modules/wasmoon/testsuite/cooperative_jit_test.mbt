@@ -254,7 +254,7 @@ test "instrumented loop translations preserve dominance" {
     )
     @wasm_milkir.verify_function(ir)
     for level in [0, 2] {
-      let _ = @commands.compile_module_to_jit(
+      let _ = @wasmoon_jit.compile_module_to_jit(
         module_,
         debug=false,
         dump_on_trap=false,
