@@ -33,7 +33,7 @@ security boundary.
 | `GcBytes` | Struct `16 + 16*n`, array `32 + 16*n`; wrapper 16; exception `16 + 16*n` | Before payload copy/allocation; expanded arrays before temporary construction | Collection, transaction rollback, or owner release | Native and MoonBit exception mirrors charge separately. Heap capacity/high-water and allocator metadata are not payload bytes. |
 | `GcObjects` | Retained GC identity slots plus live wrapper/exception records | Before allocating a slot/record | Reclaimed auxiliary records; heap rollback/close | Native GC identities are not reused; ordinary collection leaves tombstones charged. Interpreter free slots are reusable but its identity array remains charged. Do not interpret this counter as live objects. |
 | `Instances` | Core and Component instances, including retained host call contexts | Core admission before validation/initialization; Component frame before initialization | Rollback or Store close | Re-registering an owned instance does not charge twice. Unconsumed admission tokens are caller-owned reservations; cancel or drop them. |
-| `CodeBytes` | Function and trampoline machine-code lengths | Before staging/allocating executable memory | Rollback, installation release or last native mapping owner | Replacement must admit the peak old + new installation. Page rounding, debug metadata and allocator overhead are additional. |
+| `CodeBytes` | Code admitted by each live JIT instance | On image acquisition, installation of instance-bound entries and first use of an entry signature | Rollback or release of the corresponding lease | Instances using the same prepared artifact share native mappings. Each budget pays once for a shared image and each used entry signature until its last user releases them. Callable and host-import batches are charged per instance. Page rounding and debug metadata are additional. |
 | `PendingWork` | Component slots (tasks/threads/streams/futures/waitables), MoonBit root registrations, suspended Core executions, native root invocations and continuation bodies | Before registration/allocation | Retirement, completion/cancel, collection or close | A task may require multiple slots. Map replacement keeps its existing slot. Native continuation records retained by cancellation scopes stay charged until retirement. Native stacks are bounded by their configured per-stack size times admitted owners, not by a byte counter here. |
 | `InputBytes` | Simultaneously decoded binary bytes; retained Component binary | Before the bounded decoder / Component preflight | Decoder exit; Component rollback/Store close | Nested/embedded copies can overlap and consume additional allowance. A caller-owned parsed AST is outside this counter after decode. |
 | `CompilationUnits` | AST declarations, instructions, locals, type members, vector immediates, payload bytes and string code units; Component binary traversal bytes | Incremental shape admission before validation/canonicalization; retained per Core instance and Component binary | Temporary work exit; rollback/Store close | A conservative work/metadata proxy, not an IR-byte or optimizer CPU counter. Shared ASTs instantiated independently are charged independently. |
@@ -94,7 +94,12 @@ The bounded Component native compiler checks execution control before its
 validation stage and between function compilation stages. Core embedders using
 the lower-level compiler explicitly keep `Store::admit_module_work(module)` alive
 through validation/compilation and pass `store.resource_budget` to
-`JITModule::load_artifact[_with_imports]`. Loading code without a budget is an
+the JIT module loader. A `LoadedArtifact` retains the shared image and entry
+cache. A `CompiledImageLease` retains the budget's admission to that image.
+`InstanceEntries` does the same for each used signature. Closing the last
+instance using a piece of code in a budget returns that charge even if the
+prepared artifact or an instance in another budget keeps the mapping alive.
+Loading code without a budget is an
 explicit unbudgeted low-level operation. Persistent artifact cache files are
 host-owned disk resources, not executable code charges.
 

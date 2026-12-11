@@ -257,7 +257,7 @@ pub fn c_jit_read_i64(Int64) -> Int64
 
 pub fn c_jit_set_cancellation_callback_managed(JITContext, FuncRef[(() -> Bool) -> Int32], () -> Bool) -> Unit
 
-pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[(() -> Int32) -> Int32], () -> Int32) -> Unit
+pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[((Int32, Int64, Int32, Int32) -> Int32, Int32, Int64, Int32, Int32) -> Int32], (Int32, Int64, Int32, Int32) -> Int32) -> Unit
 
 pub fn c_jit_set_wasi_exit_code_managed(JITContext, Int32) -> Unit
 
@@ -353,6 +353,7 @@ pub fn JITContext::bind_gc_function_addresses(Self, FixedArray[Int64]) -> Unit
 pub fn JITContext::bind_gc_metadata(Self, FixedArray[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit raise GCMetadataError
 pub fn JITContext::bind_gc_safepoints(Self, Int32, Bytes, FixedArray[Int32]) -> Bool
 pub fn JITContext::bind_globals(Self, FixedArray[Int64]) -> Int64
+pub fn JITContext::bind_owned_globals(Self, FixedArray[Int64], FixedArray[FixedArray[Int64]]) -> Int64
 pub fn JITContext::bind_prepared_safepoints(Self, PreparedSafepoints) -> Bool
 pub fn JITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn JITContext::define_continuation_type(Self, Int32, Int64, Int32, Int32, FixedArray[Int32]) -> Bool

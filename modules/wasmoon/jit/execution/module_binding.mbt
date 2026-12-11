@@ -1,6 +1,14 @@
 ///|
-fn remap_alias_index(index : Int32, aliases : Map[Int32, Int32]) -> Int32 {
-  aliases.get(index).unwrap_or(index)
+fn remap_alias_index(
+  index : Int32,
+  aliases : Map[Int32, Int32],
+  changed : Ref[Bool],
+) -> Int32 {
+  if aliases.get(index) is Some(canonical) {
+    changed.val = true
+    return canonical
+  }
+  index
 }
 
 ///|
@@ -21,25 +29,36 @@ fn rewrite_alias_instr_indices(
   instructions : ArrayView[@types.Instruction],
   global_aliases : Map[Int32, Int32],
   tag_aliases : Map[Int32, Int32],
+  changed : Ref[Bool],
 ) -> ReadOnlyArray[@types.Instruction] {
   let rewritten : Array[@types.Instruction] = []
   for instruction in instructions {
     match instruction {
       GlobalGet(index) =>
-        rewritten.push(GlobalGet(remap_alias_index(index, global_aliases)))
+        rewritten.push(
+          GlobalGet(remap_alias_index(index, global_aliases, changed)),
+        )
       GlobalSet(index) =>
-        rewritten.push(GlobalSet(remap_alias_index(index, global_aliases)))
+        rewritten.push(
+          GlobalSet(remap_alias_index(index, global_aliases, changed)),
+        )
       Throw(index) =>
-        rewritten.push(Throw(remap_alias_index(index, tag_aliases)))
+        rewritten.push(Throw(remap_alias_index(index, tag_aliases, changed)))
       TryTable(block_type, handlers, body) => {
         let rewritten_handlers : Array[@types.CatchHandler] = []
         for handler in handlers {
           rewritten_handlers.push(
             match handler {
               Catch(tag_index, label_index) =>
-                Catch(remap_alias_index(tag_index, tag_aliases), label_index)
+                Catch(
+                  remap_alias_index(tag_index, tag_aliases, changed),
+                  label_index,
+                )
               CatchRef(tag_index, label_index) =>
-                CatchRef(remap_alias_index(tag_index, tag_aliases), label_index)
+                CatchRef(
+                  remap_alias_index(tag_index, tag_aliases, changed),
+                  label_index,
+                )
               CatchAll(label_index) => CatchAll(label_index)
               CatchAllRef(label_index) => CatchAllRef(label_index)
             },
@@ -49,7 +68,9 @@ fn rewrite_alias_instr_indices(
           TryTable(
             block_type,
             ReadOnlyArray::from_array(rewritten_handlers),
-            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+            rewrite_alias_instr_indices(
+              body, global_aliases, tag_aliases, changed,
+            ),
           ),
         )
       }
@@ -57,22 +78,30 @@ fn rewrite_alias_instr_indices(
         rewritten.push(
           Block(
             block_type,
-            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+            rewrite_alias_instr_indices(
+              body, global_aliases, tag_aliases, changed,
+            ),
           ),
         )
       Loop(block_type, body) =>
         rewritten.push(
           Loop(
             block_type,
-            rewrite_alias_instr_indices(body, global_aliases, tag_aliases),
+            rewrite_alias_instr_indices(
+              body, global_aliases, tag_aliases, changed,
+            ),
           ),
         )
       If(block_type, then_body, else_body) =>
         rewritten.push(
           If(
             block_type,
-            rewrite_alias_instr_indices(then_body, global_aliases, tag_aliases),
-            rewrite_alias_instr_indices(else_body, global_aliases, tag_aliases),
+            rewrite_alias_instr_indices(
+              then_body, global_aliases, tag_aliases, changed,
+            ),
+            rewrite_alias_instr_indices(
+              else_body, global_aliases, tag_aliases, changed,
+            ),
           ),
         )
       _ => rewritten.push(instruction)
@@ -92,11 +121,17 @@ pub fn rewrite_module_alias_indices_for_jit(
   if global_aliases.is_empty() && tag_aliases.is_empty() {
     return module_
   }
+  let changed = Ref(false)
   let codes : Array[@types.FunctionCode] = []
   for code in module_.codes {
     codes.push({
       locals: code.locals,
-      body: rewrite_alias_instr_indices(code.body, global_aliases, tag_aliases),
+      body: rewrite_alias_instr_indices(
+        code.body,
+        global_aliases,
+        tag_aliases,
+        changed,
+      ),
     })
   }
   let globals : Array[@types.Global] = []
@@ -107,6 +142,7 @@ pub fn rewrite_module_alias_indices_for_jit(
         global.init,
         global_aliases,
         tag_aliases,
+        changed,
       ),
     })
   }
@@ -116,7 +152,9 @@ pub fn rewrite_module_alias_indices_for_jit(
       Active(table_index, offset) =>
         @types.ElemMode::Active(
           table_index,
-          rewrite_alias_instr_indices(offset, global_aliases, tag_aliases),
+          rewrite_alias_instr_indices(
+            offset, global_aliases, tag_aliases, changed,
+          ),
         )
       Passive => Passive
       Declarative => Declarative
@@ -125,7 +163,7 @@ pub fn rewrite_module_alias_indices_for_jit(
       mode,
       type_: element.type_,
       init: element.init.map(fn(expr) {
-        rewrite_alias_instr_indices(expr, global_aliases, tag_aliases)
+        rewrite_alias_instr_indices(expr, global_aliases, tag_aliases, changed)
       }),
     })
   }
@@ -137,8 +175,12 @@ pub fn rewrite_module_alias_indices_for_jit(
         segment.offset,
         global_aliases,
         tag_aliases,
+        changed,
       ),
     })
+  }
+  if !changed.val {
+    return module_
   }
   { ..module_, globals, elems: elements, codes, datas: data, }
 }
@@ -164,10 +206,10 @@ pub fn bind_owned_jit_module_context(
   store : @runtime.Store,
   classify_suspension~ : (@runtime.RuntimeError) -> Bool,
   require_fiber_stack~ : Bool = false,
+  use_subtype_indirect_check~ : Bool = true,
 ) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError {
-  let funcrefs = register_owned_instance_funcrefs_for_jit(
-    jit_module, instance, store,
-  ) catch {
+  errdefer jit_module.close()
+  let funcrefs = register_pending_funcrefs(jit_module, instance, store) catch {
     error => raise FuncrefRegistration(error)
   }
   errdefer funcrefs.release()
@@ -180,7 +222,11 @@ pub fn bind_owned_jit_module_context(
   let _ = init_jit_memories_from_store(instance, store, jit_module) catch {
     error => raise MemoryInit(error)
   }
-  let globals_pointer = init_jit_globals_from_store(instance, store, jit_module) catch {
+  let pending = Map([])
+  errdefer discard_global_bindings(pending)
+  let globals_pointer = prepare_jit_globals(
+    instance, store, jit_module, pending,
+  ) catch {
     error => raise GlobalInit(error)
   }
   bind_instance_tables(instance, store, jit_module) catch {
@@ -199,10 +245,16 @@ pub fn bind_owned_jit_module_context(
     instance.canonical_type_indices,
     lowered_module.types,
     lowered_module.type_rec_groups,
-    true,
+    use_subtype_indirect_check,
   )
   context.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
     error => raise HostcallDispatcher(error)
   }
+  store.native_callable_registry() |> ignore
+  store.check_instance(instance) catch {
+    error => raise FuncrefRegistration(error)
+  }
+  jit_module.own_store_registration(store, funcrefs.lease)
+  publish_global_bindings(pending)
   (context, funcrefs)
 }

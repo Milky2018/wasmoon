@@ -224,7 +224,7 @@ test "conditional decrement keeps the cold call, the signed header and its calle
   assert_false(sites.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
     debug_db~,
   )
   defer jit.close()

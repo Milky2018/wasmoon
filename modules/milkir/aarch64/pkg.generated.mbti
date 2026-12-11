@@ -13,6 +13,8 @@ import {
 }
 
 // Values
+pub const AARCH64_RET : UInt32 = 0xD65F03C0
+
 pub fn allocate(@vcode.Function[AArch64Inst]) -> @vcode.Allocation raise AArch64AllocationError
 
 pub fn compile(@vcode.Function[AArch64Inst], on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
@@ -22,6 +24,14 @@ pub fn compile_selected(SelectedFunction, on_event? : (@vcode.TargetCompileEvent
 pub fn diagnose_selected(SelectedFunction) -> CompilationDiagnostics raise AArch64CompileError
 
 pub fn emit(@vcode.Function[AArch64Inst], @vcode.Allocation, AArch64Frame) -> @code_object.UnlinkedCodeObject raise AArch64EmitError
+
+pub fn encode_imm_binary(@aarch64_target.GprWidth, @aarch64_target.AArch64ImmOp, UInt64, Int32, Int32) -> UInt32
+
+pub fn encode_load_scaled_x(Int32, Int32, Int32) -> UInt32
+
+pub fn encode_move_wide(@aarch64_target.GprWidth, @aarch64_target.MoveWideOp, Int32, Int32, UInt32) -> UInt32
+
+pub fn encode_register_branch(Int32, link? : Bool) -> UInt32
 
 pub fn plan_frame(@vcode.Function[AArch64Inst], @vcode.Allocation) -> AArch64Frame raise AArch64FrameError
 
@@ -347,6 +357,8 @@ pub using @vcode {type InternalAbiError}
 pub using @vcode {type InternalCallPlan}
 
 pub using @vcode {type LoweringContext}
+
+pub using @aarch64_target {type CodeBuffer as MachineCodeBuffer}
 
 pub using @vcode {type TargetVCodeVerifyError}
 

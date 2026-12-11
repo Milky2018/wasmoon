@@ -99,6 +99,7 @@ typedef struct jit_runtime_state {
     wasmoon_gc_safepoint_table_t *gc_func_safepoint_tables;
     // Callable identity metadata persists across execution activations.
     int32_t *callable_local_types;
+    int64_t *code_ranges; // Immutable function intervals owned by this context.
     jit_callable_registry_t *callable_registry;
     int32_t *callable_tags;
     int32_t *callable_functions;

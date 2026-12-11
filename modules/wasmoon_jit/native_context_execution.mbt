@@ -190,8 +190,12 @@ pub fn NativeJITContext::set_indirect(
 pub fn NativeJITContext::bind_globals(
   self : NativeJITContext,
   globals : FixedArray[Int64],
+  owners~ : Array[FixedArray[Int64]] = [],
 ) -> Int64 {
-  self.handle.bind_globals(FixedArray::makei(globals.length(), i => globals[i]))
+  self.handle.bind_owned_globals(
+    FixedArray::makei(globals.length(), i => globals[i]),
+    FixedArray::makei(owners.length(), i => owners[i]),
+  )
 }
 
 ///|
@@ -234,8 +238,20 @@ pub fn NativeJITContext::set_hostcall_callback(
   self : NativeJITContext,
   callback : () -> NativeHostcallOutcome,
 ) -> Unit {
-  let encoded = fn() {
-    match callback() {
+  self.set_hostcall_frame_callback(fn(_) { callback() })
+}
+
+///|
+pub fn NativeJITContext::set_hostcall_frame_callback(
+  self : NativeJITContext,
+  callback : (HostcallFrame) -> NativeHostcallOutcome,
+) -> Unit {
+  let encoded = fn(function, base, arguments, results) {
+    let frame = { function, base, arguments, results, active: true, }
+    defer {
+      frame.active = false
+    }
+    match callback(frame) {
       HostcallCompleted => 0
       HostcallExit(code) => {
         c_jit_set_wasi_exit_code_managed(self.handle, code)
@@ -245,8 +261,10 @@ pub fn NativeJITContext::set_hostcall_callback(
       HostcallSuspended => -1
     }
   }
-  let call_closure : FuncRef[(() -> Int32) -> Int32] = fn(f : () -> Int32) {
-    f()
+  let call_closure : FuncRef[
+    ((Int32, Int64, Int32, Int32) -> Int32, Int32, Int64, Int32, Int32) -> Int32,
+  ] = fn(f, index, base, arguments, results) {
+    f(index, base, arguments, results)
   }
   c_jit_set_hostcall_callback_managed(self.handle, call_closure, encoded)
 }

@@ -41,3 +41,6 @@ pub fn prepare_x64_link(
   }
   @encoding.prepare_x64_link(object.code(), relocations)
 }
+
+///|
+pub type MachineCodeBuffer = @encoding.CodeBuffer

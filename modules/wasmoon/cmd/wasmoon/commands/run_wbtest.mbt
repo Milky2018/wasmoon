@@ -342,7 +342,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-78", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-79", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -352,13 +352,12 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   )
   debug_inspect(
     (
-      current.manifest.codegen_revision,
-      previous.manifest.codegen_revision,
+      current.manifest.codegen_revision != previous.manifest.codegen_revision,
       loaded is None,
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-79", "direct-vcode-78", true, false)
+      #|(true, true, false)
     ),
   )
 }
@@ -592,7 +591,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     verify_compiled_jit_artifact(
       compile_module(@encoder.encode_bytes(provider)),
     ),
-    build_jit_func_signatures(provider),
+    @core_jit.build_func_signatures(provider),
   )
   defer host.close()
   async fn run(
@@ -608,7 +607,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     let code = input.validated_module().snapshot()
     let instance = @jit.JITModule::load_artifact_with_imports(
       loaded,
-      build_jit_func_signatures(code),
+      @core_jit.build_func_signatures(code),
       { "env": { "value": host.get_func_ptr(provider_index) } },
     )
     defer instance.close()

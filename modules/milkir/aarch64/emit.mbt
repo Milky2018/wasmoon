@@ -273,29 +273,30 @@ fn emit_constant(
     )
     return
   }
-  let seed_base = match (width, inverted) {
-    (W32, false) => 0x52800000U
-    (W64, false) => 0xD2800000U
-    (W32, true) => 0x12800000U
-    (W64, true) => 0x92800000U
-  }
-  let movk_base = if width == W32 { 0x72800000U } else { 0xF2800000U }
   let default_halfword = if inverted { 0xFFFFU } else { 0U }
   let mut first = true
   for index in 0..<halfword_count {
     let halfword = ((bits >> (index * 16)) & 0xFFFFUL).to_uint()
     if halfword != default_halfword || (first && index == halfword_count - 1) {
-      let base = if first { seed_base } else { movk_base }
       let immediate = if first && inverted {
         halfword ^ 0xFFFFU
       } else {
         halfword
       }
       buffer.emit_word(
-        base |
-        (index.reinterpret_as_uint() << 21) |
-        (immediate << 5) |
-        reg_bits(destination),
+        @hw.encode_move_wide(
+          hw_width(width),
+          if !first {
+            Movk
+          } else if inverted {
+            Movn
+          } else {
+            Movz
+          },
+          destination.id,
+          index,
+          immediate,
+        ),
       )
       first = false
     }
@@ -2605,7 +2606,7 @@ fn emit_tail_return_thunk(
     let return_address = @vcode.PhysicalReg(16, Int)
     emit_stack_access(buffer, true, I64, return_address, callee_args_size)
     emit_sp_adjust(buffer, false, callee_args_size + 16)
-    buffer.emit_word(0xD61F0000U | (reg_bits(return_address) << 5))
+    buffer.emit_word(@hw.encode_register_branch(return_address.id))
   }
 }
 
@@ -3574,7 +3575,9 @@ fn emit_instruction(
         emit_stack_address(buffer, destination, offset)
       }
       metadata_offset = buffer.position()
-      buffer.emit_word(0xD63F0000U | (reg_bits(callee_register) << 5))
+      buffer.emit_word(
+        @hw.encode_register_branch(callee_register.id, link=true),
+      )
       if buffer.countdown_calls is Some(_) {
         buffer.emit_word(INVALIDATE_COUNTDOWN)
       }
@@ -3624,7 +3627,7 @@ fn emit_instruction(
       emit_epilogue(buffer, frame)
       emit_tail_return_thunk_setup(buffer, frame, plan.stack_size)
       metadata_offset = buffer.position()
-      buffer.emit_word(0xD61F0000U | (reg_bits(callee_register) << 5))
+      buffer.emit_word(@hw.encode_register_branch(callee_register.id))
       emit_tail_return_thunk(buffer, frame, plan.stack_size)
     }
     Jump => {
@@ -3702,7 +3705,7 @@ fn emit_instruction(
     Return => {
       emit_epilogue(buffer, frame)
       metadata_offset = buffer.position()
-      buffer.emit_word(0xD65F03C0U)
+      buffer.emit_word(@hw.AARCH64_RET)
     }
   }
   metadata_offset

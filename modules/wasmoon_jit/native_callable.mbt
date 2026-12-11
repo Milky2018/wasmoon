@@ -1,9 +1,73 @@
 ///|
+#borrow(context)
+#owned(ranges)
+extern "c" fn set_local_code_ranges(
+  context : JITContext,
+  ranges : FixedArray[Int64],
+) -> Unit = "wasmoon_set_local_code_ranges"
+
+///|
+pub fn NativeJITContext::set_code_ranges(
+  self : NativeJITContext,
+  ranges : FixedArray[Int64],
+) -> Unit {
+  set_local_code_ranges(self.handle, ranges)
+}
+
+///|
 pub using @callable {type NativeCallableRegistry}
+
+///|
+extern "c" fn imported_code_ids(entry : Int64) -> FixedArray[Int64] = "wasmoon_imported_code_ids"
+
+///|
+#borrow(context)
+#owned(ranges, reachable)
+extern "c" fn register_linked_code(
+  context : JITContext,
+  ranges : FixedArray[Int64],
+  start : Int64,
+  size : Int32,
+  reachable : FixedArray[Int64],
+) -> NativeTrapCode = "wasmoon_register_linked_code"
+
+///|
+/// Record the transitive direct imports while their instance-bound entries are live.
+pub fn NativeCallableBatch::register_linked_code(
+  self : NativeCallableBatch,
+  ranges : FixedArray[Int64],
+  imports : Array[Int64],
+) -> NativeTrapCode {
+  let ids : Map[Int64, Unit] = Map([])
+  for entry in imports {
+    for id in imported_code_ids(entry) {
+      ids[id] = ()
+    }
+  }
+  let keys = ids.keys().collect()
+  // Slot zero is assigned the new installation identity by the native registry.
+  let reachable = FixedArray::makei(keys.length() + 1, i => {
+    if i == 0 {
+      0L
+    } else {
+      keys[i - 1]
+    }
+  })
+  let (start, size) = match self.entry {
+    Some(batch) => (batch.entry_address(), batch.code_size())
+    None => (0L, 0)
+  }
+  register_linked_code(self.context.handle, ranges, start, size, reachable)
+}
 
 ///|
 /// Membership of an installed module in its Store's native trap lookup.
 pub type NativeTrapCode
+
+///|
+/// Withdraw on the registering thread before closing the executable mappings.
+#borrow(self)
+pub extern "c" fn NativeTrapCode::unregister(self : NativeTrapCode) -> Unit = "wasmoon_unregister_trap_code"
 
 ///|
 #borrow(context, view)
@@ -24,12 +88,34 @@ pub fn NativeJITContext::register_trap_code(
 }
 
 ///|
-#borrow(context, output)
-extern "c" fn write_bound_entry_code(
-  context : JITContext,
+#borrow(context)
+extern "c" fn context_address(context : JITContext) -> Int64 = "wasmoon_jit_context_ptr"
+
+///|
+fn bound_entry_bytes(
+  context : Int64,
   target : Int64,
-  output : FixedArray[Byte],
-) -> Int32 = "wasmoon_jit_write_bound_entry_code"
+) -> Array[Byte] raise JitInstallError {
+  let arch = host_native_target() catch {
+    error => raise PublicationFailed(message=error.to_string())
+  }
+  match arch {
+    X64 => {
+      let code = @x64_target.MachineCodeBuffer::new()
+      code.x86_emit_mov_imm64(7, context)
+      code.x86_emit_mov_imm64(11, target)
+      code.x86_emit_jmp_r64(11)
+      code.code()
+    }
+    AArch64 => {
+      let code = @aarch64_target.MachineCodeBuffer::new()
+      a64_emit_load_imm64_fixed(code, 0, context)
+      a64_emit_load_imm64_fixed(code, 16, target)
+      code.emit_word(@aarch64_target.encode_register_branch(16))
+      code.code()
+    }
+  }
+}
 
 ///|
 /// A native entry bound to the instance environment that owns its code.
@@ -44,16 +130,8 @@ pub fn NativeJITContext::bind_callable(
   self : NativeJITContext,
   target : Int64,
 ) -> NativeCallable raise JitInstallError {
-  let bytes = FixedArray::make(40, b'\x00')
-  let size = write_bound_entry_code(self.handle, target, bytes)
-  if size <= 0 {
-    raise TrampolineAllocationFailed(code_size=0)
-  }
-  let code : Array[Int32] = []
-  for i in 0..<size {
-    code.push(bytes[i].to_int())
-  }
-  let entry = JitCodeInstaller(fn(_) { None }).install_trampoline(code)
+  let code = bound_entry_bytes(context_address(self.handle), target)
+  let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(code)
   { context: self, entry, }
 }
 
@@ -85,34 +163,26 @@ struct NativeCallableBatch {
 pub fn NativeJITContext::bind_callables(
   self : NativeJITContext,
   targets : Array[Int64],
+  code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallableBatch raise JitInstallError {
   let offsets = FixedArray::make(targets.length(), -1)
-  let bytes = FixedArray::make(40, b'\x00')
-  let code : Array[Int32] = []
+  let context = context_address(self.handle)
+  let code : Array[Byte] = []
   for index, target in targets {
     if target == 0L {
       continue
     }
-    let size = write_bound_entry_code(self.handle, target, bytes)
-    if size <= 0 {
-      raise TrampolineAllocationFailed(code_size=0)
-    }
-    let aligned = (code.length().to_int64() + 15L) / 16L * 16L
-    if aligned + size.to_int64() > 2147483647L {
-      raise TrampolineAllocationFailed(code_size=0)
-    }
-    while code.length().to_int64() < aligned {
-      code.push(0)
-    }
-    offsets[index] = code.length()
-    for i in 0..<size {
-      code.push(bytes[i].to_int())
-    }
+    let bytes = bound_entry_bytes(context, target)
+    offsets[index] = append_trampoline_bytes(code, bytes)
   }
   let entry = if code.is_empty() {
     None
   } else {
-    Some(JitCodeInstaller(fn(_) { None }).install_trampoline(code))
+    Some(
+      JitCodeInstaller(fn(_) { None }, code_quota~).install_trampoline_bytes(
+        code,
+      ),
+    )
   }
   { context: self, entry, offsets, }
 }

@@ -587,8 +587,10 @@ pub extern "c" fn c_jit_ctx_clear_segments_managed(
 #owned(closure)
 pub extern "c" fn c_jit_set_hostcall_callback_managed(
   jit_context : JITContext,
-  call_closure : FuncRef[(() -> Int32) -> Int32],
-  closure : () -> Int32,
+  call_closure : FuncRef[
+    ((Int32, Int64, Int32, Int32) -> Int32, Int32, Int64, Int32, Int32) -> Int32,
+  ],
+  closure : (Int32, Int64, Int32, Int32) -> Int32,
 ) -> Unit = "wasmoon_jit_set_hostcall_callback_managed"
 
 ///|

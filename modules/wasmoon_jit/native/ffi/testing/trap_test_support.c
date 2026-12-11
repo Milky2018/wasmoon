@@ -28,6 +28,14 @@ static void *signal_mask_worker(void *data) {
     return NULL;
 }
 
+// Define the entry once, independently of inlining and function cloning.
+#if defined(__aarch64__)
+__asm__(".text\n.p2align 2\n.globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: brk #4\nret");
+#else
+__asm__(".text\n.globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: int3\n.short 4\nret");
+#endif
+extern void wasmoon_mask_probe_break(void);
+
 static int WASMOON_GUEST_ABI signal_mask_trampoline(
     jit_context_t *ctx, int64_t *values, void *mode
 ) {
@@ -36,7 +44,7 @@ static int WASMOON_GUEST_ABI signal_mask_trampoline(
         int inner = wasmoon_jit_call_trampoline_caught(
             (int64_t)(uintptr_t)signal_mask_trampoline, (int64_t)(uintptr_t)ctx,
             2, NULL, 0, NULL);
-        if (inner != 99) return -1;
+        if (inner != 6) return -1;
         // Recovering the inner signal must leave the outer jump target active.
         g_trap_code = 6;
         siglongjmp(g_trap_jmp_buf, 1);
@@ -45,15 +53,13 @@ static int WASMOON_GUEST_ABI signal_mask_trampoline(
         g_trap_code = 6;
         siglongjmp(g_trap_jmp_buf, 1);
     }
-    // The runtime's SIGSEGV handler runs on its alternate signal stack.
-    raise(SIGSEGV);
+    wasmoon_mask_probe_break();
     return -1;
 }
 #endif
 
 MOONBIT_FFI_EXPORT int wasmoon_test_trap_signal_masks(void) {
 #ifdef __APPLE__
-#include <pthread.h>
     signal_mask_probe_t probe = {
         PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0
     };
@@ -69,6 +75,9 @@ MOONBIT_FFI_EXPORT int wasmoon_test_trap_signal_masks(void) {
     while (probe.phase != 1) pthread_cond_wait(&probe.condition, &probe.lock);
     jit_context_t *ctx = alloc_context_internal(0);
     if (!ctx) abort();
+    ctx_runtime(ctx)->code_ranges = moonbit_make_int64_array(2, 0);
+    ctx_runtime(ctx)->code_ranges[0] = (uintptr_t)wasmoon_mask_probe_break;
+    ctx_runtime(ctx)->code_ranges[1] = (uintptr_t)wasmoon_mask_probe_break + 4;
     install_trap_handler();
     stack_t before, after;
     sigaltstack(NULL, &before);
@@ -78,7 +87,7 @@ MOONBIT_FFI_EXPORT int wasmoon_test_trap_signal_masks(void) {
         int result = wasmoon_jit_call_trampoline_caught(
             (int64_t)(uintptr_t)signal_mask_trampoline, (int64_t)(uintptr_t)ctx,
             mode, NULL, 0, NULL);
-        passed &= result == (mode == 2 ? 99 : 6);
+        passed &= result == 6;
         sigset_t current;
         pthread_sigmask(SIG_SETMASK, NULL, &current);
         passed &= current == mask;
@@ -122,4 +131,40 @@ MOONBIT_FFI_EXPORT int wasmoon_test_inactive_trap_result(void) {
     g_trap_code = saved_code;
     g_trap_active = 0;
     return passed;
+}
+
+
+#ifndef _WIN32
+static volatile sig_atomic_t forwarded_traps;
+
+static void host_trap_handler(int sig, siginfo_t *info, void *context) {
+    if (sig == SIGTRAP && info && context) ++forwarded_traps;
+}
+
+static int WASMOON_GUEST_ABI raise_host_signal(jit_context_t *ctx, int64_t *values, void *data) {
+    (void)ctx; (void)values; (void)data;
+    raise(SIGTRAP);
+    return 0;
+}
+#endif
+
+// This test runs in a dedicated package process, before its first guest call.
+MOONBIT_FFI_EXPORT int wasmoon_test_chain_host_trap(void) {
+#ifndef _WIN32
+    struct sigaction host = {0}, saved;
+    host.sa_sigaction = host_trap_handler;
+    host.sa_flags = SA_SIGINFO;
+    sigemptyset(&host.sa_mask);
+    if (sigaction(SIGTRAP, &host, &saved) != 0) return 0;
+    jit_context_t *ctx = alloc_context_internal(0);
+    if (!ctx) abort();
+    int result = wasmoon_jit_call_trampoline_caught(
+        (int64_t)(uintptr_t)raise_host_signal, (int64_t)(uintptr_t)ctx, 1, NULL, 0, NULL);
+    raise(SIGTRAP);
+    free_context_internal(ctx);
+    sigaction(SIGTRAP, &saved, NULL);
+    return result == 0 && forwarded_traps == 2;
+#else
+    return 1;
+#endif
 }

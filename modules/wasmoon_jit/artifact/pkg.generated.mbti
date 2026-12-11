@@ -110,6 +110,7 @@ pub(all) struct DecodeLimits {
   max_artifact_bytes : Int32
   max_imports : Int32
   max_functions : Int32
+  max_function_slots : Int32
   max_cpu_features : Int32
   max_string_bytes : Int32
   max_signature_values : Int32

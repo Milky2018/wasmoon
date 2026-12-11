@@ -24,12 +24,6 @@ pub suberror JITModuleLoadError {
     module_name~ : String,
     func_name~ : String,
   )
-  ImportTrampolineAllocationFailed(
-    import_idx~ : Int32,
-    module_name~ : String,
-    func_name~ : String,
-    code_size~ : Int32,
-  )
   ImportTrampolineCompilationFailed(
     import_idx~ : Int32,
     module_name~ : String,
@@ -120,6 +114,7 @@ struct AddressRange {
 struct JITModule {
   functions : Map[Int32, JITFunction]
   mut callables : @wasmoon_jit.NativeCallableBatch?
+  mut store_bindings : Array[@runtime.StoreJITBinding]
   mut callable_owners : Int32
   mut close_requested : Bool
   by_name : Map[String, Int32]
@@ -127,11 +122,12 @@ struct JITModule {
   mut context : JITContext?
   mut debug_db : @wasmoon_jit.JITDebugDB?
   mut last_trap_report : @wasmoon_jit.TrapReport?
+  mut linked_code : @wasmoon_jit.NativeTrapCode?
   mut trap_code : @wasmoon_jit.NativeTrapCode?
   // Keep generated process-local import trampolines alive.
-  owned_trampolines : Array[@wasmoon_jit.InstalledTrampoline]
+  mut import_batch : @wasmoon_jit.InstalledTrampoline?
   // Keep the transactionally installed artifact alive.
-  mut installed_code : @wasmoon_jit.InstalledCode?
+  mut installed_code : @wasmoon_jit.CompiledImageLease?
   mut store_functions : Array[Int32]
   mut cancellation_safepoints : Bool
 }
@@ -142,47 +138,20 @@ pub fn JITModule::JITModule() -> JITModule {
     functions: Map([]),
     callables: None,
     callable_owners: 0,
+    store_bindings: [],
     close_requested: false,
     by_name: Map([]),
     address_ranges: [],
     context: None,
     debug_db: None,
     last_trap_report: None,
+    linked_code: None,
     trap_code: None,
-    owned_trampolines: [],
+    import_batch: None,
     installed_code: None,
     store_functions: [],
     cancellation_safepoints: false,
   }
-}
-
-///|
-fn artifact_target_architecture(
-  artifact : @artifact.Artifact,
-) -> @wasmoon_jit.NativeTarget {
-  match artifact.manifest.target.architecture {
-    X64 => X64
-    AArch64 => AArch64
-  }
-}
-
-///|
-fn artifact_context_function_count(
-  artifact : @artifact.Artifact,
-  signature_count : Int32,
-) -> Int32 {
-  let mut count = signature_count
-  for import_ in artifact.imports {
-    if import_.function_index >= count {
-      count = import_.function_index + 1
-    }
-  }
-  for function in artifact.functions {
-    if function.identity.function_index >= count {
-      count = function.identity.function_index + 1
-    }
-  }
-  count
 }
 
 ///|
@@ -200,75 +169,78 @@ fn artifact_function_name(
 }
 
 ///|
-fn stage_artifact_imports(
-  artifact : @artifact.Artifact,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : Map[String, Map[String, Int64]],
-  owned_trampolines : Array[@wasmoon_jit.InstalledTrampoline],
-  resource_budget : @runtime.ResourceBudget?,
-) -> Map[String, Int64] raise JITModuleLoadError {
-  let import_targets : Map[String, Int64] = Map([])
-  let target = artifact_target_architecture(artifact)
-  let trampoline_installer = @wasmoon_jit.JitCodeInstaller(
-    fn(_) { None },
-    code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
-  )
-  for import_ in artifact.imports {
-    let function_index = import_.function_index
-    let resolved = @wasmoon_jit.resolve_import_function_ptr(
-      external_imports,
-      import_.module_name,
-      import_.function_name,
-    )
-    guard resolved is Some(raw_pointer) else {
-      raise UnsupportedImport(
-        import_idx=function_index,
-        module_name=import_.module_name,
-        func_name=import_.function_name,
-      )
-    }
-    let pointer = if raw_pointer < 0L {
-      let host_func_addr = (-(raw_pointer + 1L)).to_int()
-      let (param_types, result_types) = if function_index >= 0 &&
-        function_index < func_signatures.length() {
-        func_signatures[function_index]
-      } else {
-        ([], [])
-      }
-      let trampoline = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
-        param_types, result_types, host_func_addr, target,
-      ) catch {
-        error =>
-          raise ImportTrampolineCompilationFailed(
-            import_idx=function_index,
-            module_name=import_.module_name,
-            func_name=import_.function_name,
-            message=error.to_string(),
-          )
-      }
-      let code = trampoline_installer.install_trampoline(trampoline.code) catch {
-        CodeQuotaExceeded => raise CodeQuotaExceeded
-        _ =>
-          raise ImportTrampolineAllocationFailed(
-            import_idx=function_index,
-            module_name=import_.module_name,
-            func_name=import_.function_name,
-            code_size=trampoline.code.length(),
-          )
-      }
-      let pointer = code.entry_address()
-      owned_trampolines.push(code)
-      pointer
-    } else {
-      raw_pointer
-    }
-    import_targets.set(import_.symbol.name, pointer)
+fn module_install_error(
+  cause : @wasmoon_jit.JitInstallError,
+) -> JITModuleLoadError {
+  match cause {
+    CodeQuotaExceeded => CodeQuotaExceeded
+    _ => ArtifactInstallationFailed(cause~)
   }
-  import_targets
 }
 
 ///|
-/// Load a verified v9 artifact without exposing any partially initialized
+fn stage_artifact_imports(
+  artifact : @wasmoon_jit.InstanceMetadata,
+  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  resource_budget : @runtime.ResourceBudget?,
+) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
+  let targets : Map[String, Int64] = Map([])
+  let offsets : Map[String, Int32] = Map([])
+  let bytes : Array[Byte] = []
+  let target = artifact.target
+  for import_ in artifact.imports {
+    let name = import_.symbol.name
+    let index = import_.function_index
+    match external_imports(import_) {
+      DirectImportFunction(pointer) if pointer != 0L => targets[name] = pointer
+      HostImportFunctionAddr(address) => {
+        let (params, results) = if index < func_signatures.length() {
+          func_signatures[index]
+        } else {
+          ([], [])
+        }
+        let code = @wasmoon_jit.build_hostcall_import_bytes(
+          params, results, address, target,
+        ) catch {
+          error =>
+            raise ImportTrampolineCompilationFailed(
+              import_idx=index,
+              module_name=import_.module_name,
+              func_name=import_.function_name,
+              message=error.to_string(),
+            )
+        }
+        offsets[name] = @wasmoon_jit.append_trampoline_bytes(bytes, code) catch {
+          cause => raise module_install_error(cause)
+        }
+      }
+      _ =>
+        raise UnsupportedImport(
+          import_idx=index,
+          module_name=import_.module_name,
+          func_name=import_.function_name,
+        )
+    }
+  }
+  if bytes.is_empty() {
+    return (targets, None)
+  }
+  let installer = @wasmoon_jit.JitCodeInstaller(
+    fn(_) { None },
+    code_quota=resource_budget.map(b => b.native_quota(CodeBytes)),
+  )
+  let batch = installer.install_trampoline_bytes(bytes) catch {
+    error => raise module_install_error(error)
+  }
+  for name, offset in offsets {
+    targets[name] = batch.entry_address() + offset.to_int64()
+  }
+  (targets, Some(batch))
+}
+
+///|
+/// Load a verified artifact without exposing any partially initialized
 /// context, function table, executable mapping, or metadata registration.
 pub fn JITModule::load_artifact(
   loaded : @wasmoon_jit.LoadedArtifact,
@@ -297,6 +269,31 @@ pub fn JITModule::load_artifact_with_imports(
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule raise JITModuleLoadError {
+  JITModule::load_with_import_resolver(
+    loaded,
+    func_signatures,
+    fn(import_) {
+      @wasmoon_jit.resolve_import_function(
+        external_imports,
+        import_.module_name,
+        import_.function_name,
+      )
+    },
+    function_names~,
+    debug_db~,
+    resource_budget~,
+  )
+}
+
+///|
+pub fn JITModule::load_with_import_resolver(
+  loaded : @wasmoon_jit.LoadedArtifact,
+  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  function_names~ : Array[String] = [],
+  debug_db~ : @wasmoon_jit.JITDebugDB? = None,
+  resource_budget~ : @runtime.ResourceBudget? = None,
+) -> JITModule raise JITModuleLoadError {
   load_artifact_with_imports_using_registrar(
     loaded,
     func_signatures,
@@ -312,17 +309,14 @@ pub fn JITModule::load_artifact_with_imports(
 fn load_artifact_with_imports_using_registrar(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : Map[String, Map[String, Int64]],
+  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule raise JITModuleLoadError {
-  let artifact = loaded.artifact()
-  let total_funcs = artifact_context_function_count(
-    artifact,
-    func_signatures.length(),
-  )
+  let artifact = loaded.instance_metadata()
+  let total_funcs = artifact.function_count.max(func_signatures.length())
   guard JITContext::try_alloc(total_funcs, loaded, resource_budget~)
     is Some(ctx) else {
     raise ContextAllocationFailed(total_funcs~)
@@ -336,33 +330,18 @@ fn load_artifact_with_imports_using_registrar(
   }
   let jit_module = JITModule()
   errdefer jit_module.close()
-  let import_targets = stage_artifact_imports(
-    artifact,
-    func_signatures,
-    external_imports,
-    jit_module.owned_trampolines,
-    resource_budget,
+  let (import_targets, batch) = stage_artifact_imports(
+    artifact, func_signatures, external_imports, resource_budget,
   )
-  let runtime_symbols = @wasmoon_jit.RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
-  let installer = @wasmoon_jit.JitCodeInstaller(
-    fn(target) {
-      match target {
-        External(symbol) =>
-          match import_targets.get(symbol.name) {
-            Some(pointer) => Some(pointer)
-            None => runtime_symbols.resolve(symbol.name)
-          }
-        Code(_) | Data(_) => None
-      }
-    },
+  jit_module.import_batch = batch
+  let installed = loaded.acquire_image(
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
-  )
-  let installed = installer.install(loaded.verified()) catch {
-    error => raise ArtifactInstallationFailed(cause=error)
+  ) catch {
+    error => raise module_install_error(error)
   }
   errdefer installed.release()
-  for import_ in installed.imports() {
-    ctx.set_func(import_.identity().function_index, import_.address())
+  for import_ in artifact.imports {
+    ctx.set_func(import_.function_index, import_targets[import_.symbol.name])
   }
   for function in installed.functions() {
     let identity = function.identity()
@@ -403,10 +382,13 @@ fn load_artifact_with_imports_using_registrar(
     })
   }
   jit_module.address_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
+  let ranges = jit_module.native_code_ranges()
+  ctx.ctx.set_code_ranges(ranges)
   let callables = ctx.ctx.bind_callables(
     Array::makei(ctx.ctx.func_count(), i => ctx.ctx.func_ptr(i)),
+    code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   ) catch {
-    cause => raise ArtifactInstallationFailed(cause~)
+    cause => raise module_install_error(cause)
   }
   for index in 0..<ctx.ctx.func_count() {
     ctx.ctx.set_func(index, callables.entry_address(index))
@@ -414,8 +396,14 @@ fn load_artifact_with_imports_using_registrar(
   jit_module.callables = Some(callables)
   jit_module.context = Some(ctx)
   jit_module.debug_db = debug_db
+  let code = callables.register_linked_code(
+    ranges,
+    import_targets.values().collect(),
+  )
+  set_trap_symbols(code, jit_module.trap_symbols())
+  jit_module.linked_code = Some(code)
   jit_module.installed_code = Some(installed)
-  jit_module.cancellation_safepoints = artifact.manifest.policy.cancellation_safepoints
+  jit_module.cancellation_safepoints = artifact.cancellation_safepoints
   jit_module
 }
 
@@ -428,7 +416,26 @@ pub fn JITModule::close(self : JITModule) -> Unit {
   self.close_requested = true
   if self.callable_owners == 0 {
     self.release_code()
+  } else {
+    for binding in self.store_bindings {
+      binding.close()
+    }
   }
+}
+
+///|
+/// Attach a successful registration to the Store's binding lifetime.
+pub fn JITModule::own_store_registration(
+  self : JITModule,
+  store : @runtime.Store,
+  registration : @runtime.StoreFuncrefRegistration,
+) -> Unit {
+  let release = self.retain_callable_owner()
+  let binding = store.own_jit_binding(registration, fn() {
+    self.close_requested = true
+    release()
+  })
+  self.store_bindings.push(binding)
 }
 
 ///|
@@ -450,6 +457,14 @@ pub fn JITModule::retain_callable_owner(self : JITModule) -> () -> Unit {
 
 ///|
 fn JITModule::release_code(self : JITModule) -> Unit {
+  self.store_bindings = []
+  if self.linked_code is Some(code) {
+    code.unregister()
+  }
+  if self.trap_code is Some(code) {
+    code.unregister()
+  }
+  self.linked_code = None
   self.trap_code = None
   if self.context is Some(context) {
     context.close()
@@ -459,10 +474,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     callables.release()
   }
   self.callables = None
-  for trampoline in self.owned_trampolines {
-    trampoline.release()
+  if self.import_batch is Some(batch) {
+    batch.release()
   }
-  self.owned_trampolines.clear()
+  self.import_batch = None
   if self.installed_code is Some(installed) {
     installed.release()
   }
@@ -589,8 +604,8 @@ pub fn JITModule::get_func_ptr_by_name(
   self : JITModule,
   name : String,
 ) -> Int64 {
-  match self.get_func_by_name(name) {
-    Some(f) => f.func_ptr
+  match self.by_name.get(name) {
+    Some(index) => self.get_func_ptr(index)
     None => 0L
   }
 }
@@ -600,8 +615,8 @@ pub fn JITModule::get_func_ptr_by_name(
 /// Used for cross-module imports
 pub fn JITModule::export_functions(self : JITModule) -> Map[String, Int64] {
   let exports : Map[String, Int64] = Map([])
-  for name, _idx in self.by_name {
-    let ptr = self.get_func_ptr_by_name(name)
+  for name, idx in self.by_name {
+    let ptr = self.get_func_ptr(idx)
     if ptr != 0L {
       exports.set(name, ptr)
     }
@@ -901,7 +916,6 @@ priv struct TrapCodeOwner {
   functions : Map[Int32, JITFunction]
   ranges : Array[AddressRange]
   debug_db : @wasmoon_jit.JITDebugDB?
-  context : JITContext?
 }
 
 ///|
@@ -910,7 +924,6 @@ fn JITModule::trap_symbols(self : JITModule) -> TrapCodeOwner {
     functions: self.functions,
     ranges: self.address_ranges,
     debug_db: self.debug_db,
-    context: self.context,
   }
 }
 
@@ -937,11 +950,13 @@ fn JITModule::trap_code_owner(
   if self.find_func_by_pc(pc) is Some((index, f, offset)) {
     return Some((self.trap_symbols(), index, f, offset))
   }
-  if self.trap_code is Some(code) &&
-    find_trap_symbols(code, pc) is Some(owner) &&
-    find_code_function(owner.ranges, owner.functions, pc)
-    is Some((index, f, offset)) {
-    return Some((owner, index, f, offset))
+  for registration in [self.trap_code, self.linked_code] {
+    if registration is Some(code) &&
+      find_trap_symbols(code, pc) is Some(owner) &&
+      find_code_function(owner.ranges, owner.functions, pc)
+      is Some((index, f, offset)) {
+      return Some((owner, index, f, offset))
+    }
   }
   None
 }
@@ -1074,39 +1089,20 @@ fn JITModule::build_trap_report(
       None => "func\{func_idx}"
     }
     let path = "jit-trap-\{func_idx}-\{@wasmoon_jit.sanitize_debug_filename(name)}.log"
-    let mut ctx_mem0_ptr = 0L
-    let mut ctx_mem0_size = 0L
-    match fault_owner.context {
-      Some(ctx) => {
-        ctx_mem0_ptr = ctx.get_memory_ptr(0)
-        ctx_mem0_size = ctx.get_memory_size(0)
-      }
-      None => ()
-    }
+    let registers = details.registers
+      .map(pair => "\{pair.0}: \{@wasmoon_jit.format_u64_hex(pair.1)}")
+      .join("\n")
     let content =
       $|func_idx: \{func_idx}
       $|name: \{name}
       $|signal: \{details.signal}
       $|pc: \{@wasmoon_jit.format_u64_hex(details.pc)}
-      $|lr: \{@wasmoon_jit.format_u64_hex(details.lr)}
-      $|frame_lr: \{@wasmoon_jit.format_u64_hex(details.frame_lr)}
+      $|link_register: \{@wasmoon_jit.format_u64_hex(details.link_register)}
+      $|frame_return_address: \{@wasmoon_jit.format_u64_hex(details.frame_return_address)}
       $|fault_addr: \{@wasmoon_jit.format_u64_hex(details.fault_addr)}
-      $|brk_imm: \{details.brk_imm}
+      $|trap_immediate: \{details.trap_immediate}
       #|
-      $|ctx_mem0_ptr: \{@wasmoon_jit.format_u64_hex(ctx_mem0_ptr)}
-      $|ctx_mem0_size: \{ctx_mem0_size}
-      #|
-      $|x0: \{@wasmoon_jit.format_u64_hex(details.x0)}
-      $|x1: \{@wasmoon_jit.format_u64_hex(details.x1)}
-      $|x2: \{@wasmoon_jit.format_u64_hex(details.x2)}
-      $|x3: \{@wasmoon_jit.format_u64_hex(details.x3)}
-      $|x6: \{@wasmoon_jit.format_u64_hex(details.x6)}
-      $|x7: \{@wasmoon_jit.format_u64_hex(details.x7)}
-      $|x8: \{@wasmoon_jit.format_u64_hex(details.x8)}
-      $|x9: \{@wasmoon_jit.format_u64_hex(details.x9)}
-      $|x10: \{@wasmoon_jit.format_u64_hex(details.x10)}
-      $|x11: \{@wasmoon_jit.format_u64_hex(details.x11)}
-      $|x15: \{@wasmoon_jit.format_u64_hex(details.x15)}
+      $|\{registers}
       #|
       #|== MilkIR ==
       $|\{dbg.ir}
@@ -1171,11 +1167,11 @@ fn JITModule::build_trap_report(
     signal: details.signal,
     signal_name,
     pc: details.pc,
-    lr: details.lr,
+    link_register: details.link_register,
     fp: details.fp,
-    frame_lr: details.frame_lr,
+    frame_return_address: details.frame_return_address,
     fault_addr: details.fault_addr,
-    brk_imm: details.brk_imm,
+    trap_immediate: details.trap_immediate,
     wasm_func_idx,
     wasm_func_name,
     wasm_offset,
@@ -1220,9 +1216,10 @@ pub fn JITModule::get_memory_size(self : JITModule, memidx : Int32) -> Int64 {
 pub fn JITModule::bind_globals(
   self : JITModule,
   globals : FixedArray[Int64],
+  owners~ : Array[FixedArray[Int64]] = [],
 ) -> Int64 {
   match self.context {
-    Some(ctx) => ctx.ctx.bind_globals(globals)
+    Some(ctx) => ctx.ctx.bind_globals(globals, owners~)
     None => 0L
   }
 }
@@ -1498,6 +1495,16 @@ pub fn JITModule::set_hostcall_callback(
 }
 
 ///|
+pub fn JITModule::set_hostcall_frame_callback(
+  self : JITModule,
+  callback : (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome,
+) -> Unit {
+  if self.context is Some(context) {
+    context.ctx.set_hostcall_frame_callback(callback)
+  }
+}
+
+///|
 pub fn JITModule::clear_hostcall_callback(self : JITModule) -> Unit {
   if self.context is Some(ctx) {
     ctx.clear_hostcall_callback()
@@ -1627,9 +1634,32 @@ pub fn JITModule::set_callable_types(
   tags : Array[Int32],
 ) -> Unit {
   if self.context is Some(context) {
+    if self.trap_code is Some(code) {
+      code.unregister()
+    }
     self.trap_code = None
     context.ctx.set_callable_types(local_types, parents, entries, tags)
   }
+}
+
+///|
+fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
+  let code = self.address_ranges.copy()
+  if self.import_batch is Some(batch) {
+    let start = batch.entry_address()
+    code.push({
+      start,
+      end: start + batch.code_size().to_int64(),
+      func_idx: -1,
+    })
+    code.sort_by(fn(a, b) { a.start.compare(b.start) })
+  }
+  let ranges = FixedArray::make(code.length() * 2, 0L)
+  for i, range in code {
+    ranges[2 * i] = range.start
+    ranges[2 * i + 1] = range.end
+  }
+  ranges
 }
 
 ///|
@@ -1643,13 +1673,12 @@ pub fn JITModule::bind_callable_registry(
   self.store_functions = functions.copy()
   if self.context is Some(context) {
     context.ctx.bind_callable_registry(registry, local_types, tags, functions~)
-    let ranges = FixedArray::make(self.address_ranges.length() * 2, 0L)
-    for i, range in self.address_ranges {
-      ranges[2 * i] = range.start
-      ranges[2 * i + 1] = range.end
-    }
+    let ranges = self.native_code_ranges()
     let code = context.ctx.register_trap_code(registry, ranges)
     set_trap_symbols(code, self.trap_symbols())
+    if self.trap_code is Some(previous) {
+      previous.unregister()
+    }
     self.trap_code = Some(code)
   }
 }

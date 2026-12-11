@@ -108,3 +108,12 @@ pub fn JITContext::new_shaped(
   )
   |> install_exception_factory
 }
+
+///|
+#borrow(self)
+#owned(globals, owners)
+pub extern "c" fn JITContext::bind_owned_globals(
+  self : JITContext,
+  globals : FixedArray[Int64],
+  owners : FixedArray[FixedArray[Int64]],
+) -> Int64 = "wasmoon_jit_bind_owned_globals"

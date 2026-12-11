@@ -99,6 +99,15 @@ caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
 for original source-byte positions, cache compatibility and exception delivery.
 
+Instances created from the same native `LoadedArtifact` share linked function
+bodies and lazily installed entry trampolines. Each instance has its own
+VMContext and import bindings. Each budget pays once for the shared image and
+for each entry signature it uses. Instance-bound callables and import batches
+are charged separately. Store-bound modules remain callable by sibling modules
+until the last binding closes. Close modules and Stores on the registering
+thread after calls and continuations have finished. This
+withdraws trap ranges before releasing executable memory.
+
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no
 safepoints allocate no native descriptor table. `loaded.verified()` exposes the

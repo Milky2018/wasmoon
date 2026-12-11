@@ -687,7 +687,8 @@ test "component native preparation denial rolls back and preserves its resource 
       content="[U32(42)]",
     )
   }
-  assert_true(rejected >= 4)
+  // The executable mapping registry no longer needs a separate allocation.
+  assert_true(rejected >= 3)
 }
 
 ///|

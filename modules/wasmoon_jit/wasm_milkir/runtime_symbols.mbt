@@ -36,6 +36,9 @@ pub(all) enum WasmRuntimeHelper {
   GcStructData
   GcArraySetHeap
   GcArrayLenHeap
+  GcStructNew
+  GcArrayNew
+  Hostcall
   GcStructGet
   GcStructSet
   GcArrayGet
@@ -115,6 +118,9 @@ fn WasmRuntimeHelper::suffix(self : WasmRuntimeHelper) -> String {
     GcArrayGetHeap => "gc.array_get_heap"
     GcArraySetHeap => "gc.array_set_heap"
     GcArrayLenHeap => "gc.array_len_heap"
+    GcStructNew => "gc.struct_new"
+    GcArrayNew => "gc.array_new"
+    Hostcall => "hostcall"
     GcStructGet => "gc.struct_get"
     GcStructSet => "gc.struct_set"
     GcArrayGet => "gc.array_get"

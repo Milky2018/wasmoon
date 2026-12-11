@@ -24,23 +24,6 @@ fn unsupported_hostcall_import(
 }
 
 ///|
-fn hostcall_append_u32_le(code : Array[Int32], word : Int32) -> Unit {
-  code.push(word & 0xff)
-  code.push((word >> 8) & 0xff)
-  code.push((word >> 16) & 0xff)
-  code.push((word >> 24) & 0xff)
-}
-
-///|
-fn hostcall_append_u64_le(code : Array[Int32], word : Int64) -> Unit {
-  let mut x = word
-  for _ in 0..<8 {
-    code.push((x & 0xffL).to_int())
-    x = x >> 8
-  }
-}
-
-///|
 fn align_to(value : Int32, align : Int32) -> Int32 {
   if value == 0 {
     0
@@ -50,13 +33,13 @@ fn align_to(value : Int32, align : Int32) -> Int32 {
 }
 
 ///|
-fn a64_emit(code : Array[Int32], word : Int32) -> Unit {
-  hostcall_append_u32_le(code, word)
+fn a64_emit(code : @aarch64_target.MachineCodeBuffer, word : Int32) -> Unit {
+  code.emit_word(word.reinterpret_as_uint())
 }
 
 ///|
 fn a64_emit_adjust_imm(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   rd : Int32,
   rn : Int32,
   imm : Int32,
@@ -67,14 +50,22 @@ fn a64_emit_adjust_imm(
       "hostcall import trampoline stack adjustment must be non-negative",
     )
   }
-  let opcode = if subtract { 0xd1000000 } else { 0x91000000 }
   let mut remaining = imm
   let mut source = rn
   while true {
     let chunk = if remaining > 4095 { 4095 } else { remaining }
-    a64_emit(
-      code,
-      opcode | ((chunk & 0xfff) << 10) | ((source & 31) << 5) | (rd & 31),
+    code.emit_word(
+      @aarch64_target.encode_imm_binary(
+        W64,
+        if subtract {
+          Sub
+        } else {
+          Add
+        },
+        chunk.to_uint64(),
+        rd,
+        source,
+      ),
     )
     remaining = remaining - chunk
     source = rd
@@ -85,48 +76,34 @@ fn a64_emit_adjust_imm(
 }
 
 ///|
-fn a64_emit_movz(
-  code : Array[Int32],
-  rd : Int32,
-  imm16 : Int32,
-  shift : Int32,
-) -> Unit {
-  let hw = shift / 16
-  a64_emit(
-    code,
-    0xd2800000 | ((hw & 3) << 21) | ((imm16 & 0xffff) << 5) | (rd & 31),
-  )
-}
-
-///|
-fn a64_emit_movk(
-  code : Array[Int32],
-  rd : Int32,
-  imm16 : Int32,
-  shift : Int32,
-) -> Unit {
-  let hw = shift / 16
-  a64_emit(
-    code,
-    0xf2800000 | ((hw & 3) << 21) | ((imm16 & 0xffff) << 5) | (rd & 31),
-  )
-}
-
-///|
 fn a64_emit_load_imm64_fixed(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   rd : Int32,
   value : Int64,
 ) -> Unit {
-  a64_emit_movz(code, rd, (value & 0xffffL).to_int(), 0)
-  a64_emit_movk(code, rd, ((value >> 16) & 0xffffL).to_int(), 16)
-  a64_emit_movk(code, rd, ((value >> 32) & 0xffffL).to_int(), 32)
-  a64_emit_movk(code, rd, ((value >> 48) & 0xffffL).to_int(), 48)
+  for index in 0..<4 {
+    let imm16 = ((value >> (16 * index)) & 0xffffL)
+      .to_int()
+      .reinterpret_as_uint()
+    code.emit_word(
+      @aarch64_target.encode_move_wide(
+        W64,
+        if index == 0 {
+          Movz
+        } else {
+          Movk
+        },
+        rd,
+        index,
+        imm16,
+      ),
+    )
+  }
 }
 
 ///|
 fn a64_emit_add_byte_offset(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   rd : Int32,
   rn : Int32,
   offset : Int32,
@@ -150,7 +127,7 @@ fn a64_scratch_gpr_for(rt : Int32) -> Int32 {
 
 ///|
 fn a64_emit_memory_slot(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   base : Int32,
@@ -182,18 +159,18 @@ fn a64_emit_memory_slot(
 }
 
 ///|
-fn a64_emit_blr(code : Array[Int32], rn : Int32) -> Unit {
-  a64_emit(code, 0xd63f0000 | ((rn & 31) << 5))
+fn a64_emit_blr(code : @aarch64_target.MachineCodeBuffer, rn : Int32) -> Unit {
+  code.emit_word(@aarch64_target.encode_register_branch(rn, link=true))
 }
 
 ///|
-fn a64_emit_ret(code : Array[Int32]) -> Unit {
-  a64_emit(code, 0xd65f03c0)
+fn a64_emit_ret(code : @aarch64_target.MachineCodeBuffer) -> Unit {
+  code.emit_word(@aarch64_target.AARCH64_RET)
 }
 
 ///|
 fn a64_emit_store_slot(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   offset : Int32,
@@ -203,7 +180,7 @@ fn a64_emit_store_slot(
 
 ///|
 fn a64_emit_load_slot(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   offset : Int32,
@@ -213,7 +190,7 @@ fn a64_emit_load_slot(
 
 ///|
 fn a64_emit_store_arg_to_values_vec(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallArgumentLocation,
   values_offset : Int32,
@@ -231,7 +208,7 @@ fn a64_emit_store_arg_to_values_vec(
 
 ///|
 fn a64_emit_load_result_from_values_vec(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
@@ -249,7 +226,7 @@ fn a64_emit_load_result_from_values_vec(
 
 ///|
 fn a64_emit_store_result_to_values_vec(
-  code : Array[Int32],
+  code : @aarch64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
@@ -271,8 +248,8 @@ fn build_aarch64_hostcall_import_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
   host_func_addr : Int32,
-) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError {
-  let code : Array[Int32] = []
+) -> Array[Byte] raise HostcallImportTrampolineError {
+  let code = @aarch64_target.MachineCodeBuffer::new()
   let plan = wasm_internal_bridge_plan(param_types, result_types, AArch64)
   let param_locations = plan.arguments[1:]
   let result_locations = plan.results
@@ -319,182 +296,12 @@ fn build_aarch64_hostcall_import_trampoline(
     a64_emit_adjust_imm(code, 31, 31, frame_size)
   }
   a64_emit_ret(code)
-  { code, }
-}
-
-///|
-fn x64_rex(code : Array[Int32], w : Bool, r : Int32, b : Int32) -> Unit {
-  code.push(
-    (if w { 0x48 } else { 0x40 }) | (((r >> 3) & 1) << 2) | ((b >> 3) & 1),
-  )
-}
-
-///|
-fn x64_modrm(
-  code : Array[Int32],
-  mod_ : Int32,
-  reg : Int32,
-  rm : Int32,
-) -> Unit {
-  code.push(((mod_ & 3) << 6) | ((reg & 7) << 3) | (rm & 7))
-}
-
-///|
-fn x64_sib_base(code : Array[Int32], base : Int32) -> Unit {
-  code.push(0x20 | (base & 7))
-}
-
-///|
-fn x64_modrm_base_disp32(
-  code : Array[Int32],
-  reg : Int32,
-  base : Int32,
-) -> Unit {
-  x64_modrm(code, 2, reg, if (base & 7) == 4 { 4 } else { base })
-  if (base & 7) == 4 {
-    x64_sib_base(code, base)
-  }
-}
-
-///|
-fn x64_mov_rr(code : Array[Int32], dst : Int32, src : Int32) -> Unit {
-  x64_rex(code, true, src, dst)
-  code.push(0x89)
-  x64_modrm(code, 3, src, dst)
-}
-
-///|
-fn x64_mov_imm64(code : Array[Int32], dst : Int32, value : Int64) -> Unit {
-  x64_rex(code, true, 0, dst)
-  code.push(0xb8 + (dst & 7))
-  hostcall_append_u64_le(code, value)
-}
-
-///|
-fn x64_add_rsp(code : Array[Int32], imm : Int32) -> Unit {
-  code.push(0x48)
-  code.push(0x81)
-  code.push(0xc4)
-  hostcall_append_u32_le(code, imm)
-}
-
-///|
-fn x64_sub_rsp(code : Array[Int32], imm : Int32) -> Unit {
-  code.push(0x48)
-  code.push(0x81)
-  code.push(0xec)
-  hostcall_append_u32_le(code, imm)
-}
-
-///|
-fn x64_lea_rsp_disp32(code : Array[Int32], dst : Int32, offset : Int32) -> Unit {
-  x64_rex(code, true, dst, 4)
-  code.push(0x8d)
-  x64_modrm_base_disp32(code, dst, 4)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_mov_m64_r64_base(
-  code : Array[Int32],
-  base : Int32,
-  offset : Int32,
-  src : Int32,
-) -> Unit {
-  x64_rex(code, true, src, base)
-  code.push(0x89)
-  x64_modrm_base_disp32(code, src, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_mov_r64_m64_base(
-  code : Array[Int32],
-  dst : Int32,
-  base : Int32,
-  offset : Int32,
-) -> Unit {
-  x64_rex(code, true, dst, base)
-  code.push(0x8b)
-  x64_modrm_base_disp32(code, dst, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_movsd_m64_xmm_base(
-  code : Array[Int32],
-  base : Int32,
-  offset : Int32,
-  src : Int32,
-) -> Unit {
-  code.push(0xf2)
-  x64_rex(code, false, src, base)
-  code.push(0x0f)
-  code.push(0x11)
-  x64_modrm_base_disp32(code, src, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_movsd_xmm_m64_base(
-  code : Array[Int32],
-  dst : Int32,
-  base : Int32,
-  offset : Int32,
-) -> Unit {
-  code.push(0xf2)
-  x64_rex(code, false, dst, base)
-  code.push(0x0f)
-  code.push(0x10)
-  x64_modrm_base_disp32(code, dst, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_movdqu_m128_xmm_base(
-  code : Array[Int32],
-  base : Int32,
-  offset : Int32,
-  src : Int32,
-) -> Unit {
-  code.push(0xf3)
-  x64_rex(code, false, src, base)
-  code.push(0x0f)
-  code.push(0x7f)
-  x64_modrm_base_disp32(code, src, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_movdqu_xmm_m128_base(
-  code : Array[Int32],
-  dst : Int32,
-  base : Int32,
-  offset : Int32,
-) -> Unit {
-  code.push(0xf3)
-  x64_rex(code, false, dst, base)
-  code.push(0x0f)
-  code.push(0x6f)
-  x64_modrm_base_disp32(code, dst, base)
-  hostcall_append_u32_le(code, offset)
-}
-
-///|
-fn x64_call_reg(code : Array[Int32], reg : Int32) -> Unit {
-  x64_rex(code, false, 0, reg)
-  code.push(0xff)
-  x64_modrm(code, 3, 2, reg)
-}
-
-///|
-fn x64_ret(code : Array[Int32]) -> Unit {
-  code.push(0xc3)
+  code.code()
 }
 
 ///|
 fn x64_emit_store_slot(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   offset : Int32,
@@ -504,22 +311,22 @@ fn x64_emit_store_slot(
 
 ///|
 fn x64_emit_store_slot_base(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   base : Int32,
   offset : Int32,
 ) -> Unit {
   match ty {
-    V128 => x64_movdqu_m128_xmm_base(code, base, offset, reg)
-    F32 | F64 => x64_movsd_m64_xmm_base(code, base, offset, reg)
-    _ => x64_mov_m64_r64_base(code, base, offset, reg)
+    V128 => code.x86_emit_movdqu_m128_xmm(base, offset, reg)
+    F32 | F64 => code.x86_emit_movsd_m64_xmm(base, offset, reg)
+    _ => code.x86_emit_mov_m64_r64(base, offset, reg)
   }
 }
 
 ///|
 fn x64_emit_load_slot(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   offset : Int32,
@@ -529,22 +336,22 @@ fn x64_emit_load_slot(
 
 ///|
 fn x64_emit_load_slot_base(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   reg : Int32,
   base : Int32,
   offset : Int32,
 ) -> Unit {
   match ty {
-    V128 => x64_movdqu_xmm_m128_base(code, reg, base, offset)
-    F32 | F64 => x64_movsd_xmm_m64_base(code, reg, base, offset)
-    _ => x64_mov_r64_m64_base(code, reg, base, offset)
+    V128 => code.x86_emit_movdqu_xmm_m128(reg, base, offset)
+    F32 | F64 => code.x86_emit_movsd_xmm_m64(reg, base, offset)
+    _ => code.x86_emit_mov_r64_m64(reg, base, offset)
   }
 }
 
 ///|
 fn x64_emit_store_arg_to_values_vec(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallArgumentLocation,
   values_offset : Int32,
@@ -562,7 +369,7 @@ fn x64_emit_store_arg_to_values_vec(
 
 ///|
 fn x64_emit_load_result_from_values_vec(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
@@ -581,7 +388,7 @@ fn x64_emit_load_result_from_values_vec(
 
 ///|
 fn x64_emit_store_result_to_values_vec(
-  code : Array[Int32],
+  code : @x64_target.MachineCodeBuffer,
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
@@ -610,14 +417,14 @@ fn build_x64_hostcall_import_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
   host_func_addr : Int32,
-) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError {
-  let code : Array[Int32] = []
+) -> Array[Byte] raise HostcallImportTrampolineError {
+  let code = @x64_target.MachineCodeBuffer::new()
   let plan = wasm_internal_bridge_plan(param_types, result_types, X64)
   let param_locations = plan.arguments[1:]
   let result_locations = plan.results
   let layout = plan_hostcall_import_trampoline_layout(param_types, result_types)
   let frame_size = x64_hostcall_stack_adjust(layout.values_vec_bytes)
-  x64_sub_rsp(code, frame_size)
+  code.x86_emit_sub_rsp_imm32(frame_size)
   let mut offset = 0
   for i, ty in param_types {
     x64_emit_store_arg_to_values_vec(
@@ -629,12 +436,12 @@ fn build_x64_hostcall_import_trampoline(
     )
     offset = offset + hostcall_value_byte_count(ty)
   }
-  x64_mov_imm64(code, 6, host_func_addr.to_int64())
-  x64_mov_rr(code, 2, 4)
-  x64_mov_imm64(code, 1, layout.arg_slots.to_int64())
-  x64_mov_imm64(code, 8, layout.result_slots.to_int64())
-  x64_mov_imm64(code, 11, c_jit_get_hostcall_ptr())
-  x64_call_reg(code, 11)
+  code.x86_emit_mov_imm64(6, host_func_addr.to_int64())
+  code.x86_emit_gpr(Mov, R64, 2, 4)
+  code.x86_emit_mov_imm64(1, layout.arg_slots.to_int64())
+  code.x86_emit_mov_imm64(8, layout.result_slots.to_int64())
+  code.x86_emit_mov_imm64(11, c_jit_get_hostcall_ptr())
+  code.x86_emit_call_r64(11)
   let mut result_offset = offset
   for i, ty in result_types {
     x64_emit_load_result_from_values_vec(
@@ -645,18 +452,18 @@ fn build_x64_hostcall_import_trampoline(
     )
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
-  x64_add_rsp(code, frame_size)
-  x64_ret(code)
-  { code, }
+  code.x86_emit_add_rsp_imm32(frame_size)
+  code.x86_emit_ret()
+  code.code()
 }
 
 ///|
-pub fn build_hostcall_import_trampoline_for_target(
+pub fn build_hostcall_import_bytes(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
   host_func_addr : Int32,
   target : NativeTarget,
-) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError {
+) -> Array[Byte] raise HostcallImportTrampolineError {
   match target {
     AArch64 =>
       build_aarch64_hostcall_import_trampoline(
@@ -673,8 +480,8 @@ pub fn build_hostcall_import_trampoline_for_target(
 fn build_aarch64_entry_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
-) -> Array[Int32] raise HostcallImportTrampolineError {
-  let code : Array[Int32] = []
+) -> Array[Byte] raise HostcallImportTrampolineError {
+  let code = @aarch64_target.MachineCodeBuffer::new()
   let plan = wasm_internal_bridge_plan(param_types, result_types, AArch64)
   let param_locations = plan.arguments[1:]
   let result_locations = plan.results
@@ -726,15 +533,15 @@ fn build_aarch64_entry_trampoline(
   a64_emit_load_slot(code, I64, 30, save_area_offset + 24)
   a64_emit_adjust_imm(code, 31, 31, frame_size)
   a64_emit_ret(code)
-  code
+  code.code()
 }
 
 ///|
 fn build_x64_entry_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
-) -> Array[Int32] raise HostcallImportTrampolineError {
-  let code : Array[Int32] = []
+) -> Array[Byte] raise HostcallImportTrampolineError {
+  let code = @x64_target.MachineCodeBuffer::new()
   let plan = wasm_internal_bridge_plan(param_types, result_types, X64)
   let param_locations = plan.arguments[1:]
   let result_locations = plan.results
@@ -742,40 +549,37 @@ fn build_x64_entry_trampoline(
   let return_area_size = plan.result_area_size
   let return_area_offset = outgoing_stack_size
   let stack_adjust = outgoing_stack_size + return_area_size
-  code.push(0x41)
-  code.push(0x54) // push r12
-  code.push(0x41)
-  code.push(0x55) // push r13
-  code.push(0x41)
-  code.push(0x56) // push r14
-  x64_sub_rsp(code, stack_adjust)
-  x64_mov_rr(code, 14, 6)
-  x64_mov_rr(code, 13, 2)
+  code.x86_emit_push_r64(12)
+  code.x86_emit_push_r64(13)
+  code.x86_emit_push_r64(14)
+  code.x86_emit_sub_rsp_imm32(stack_adjust)
+  code.x86_emit_gpr(Mov, R64, 14, 6)
+  code.x86_emit_gpr(Mov, R64, 13, 2)
   if return_area_size > 0 {
-    x64_lea_rsp_disp32(code, 12, return_area_offset)
+    code.x86_emit_lea_disp(R64, 12, 4, return_area_offset)
   }
   let mut value_offset = 0
   for i, ty in param_types {
     match param_locations[i] {
       CallRegister(preg) =>
         match ty {
-          V128 => x64_movdqu_xmm_m128_base(code, preg.id, 14, value_offset)
-          F32 | F64 => x64_movsd_xmm_m64_base(code, preg.id, 14, value_offset)
-          _ => x64_mov_r64_m64_base(code, preg.id, 14, value_offset)
+          V128 => code.x86_emit_movdqu_xmm_m128(preg.id, 14, value_offset)
+          F32 | F64 => code.x86_emit_movsd_xmm_m64(preg.id, 14, value_offset)
+          _ => code.x86_emit_mov_r64_m64(preg.id, 14, value_offset)
         }
       CallStack(offset) => {
         let scratch = if is_hostcall_int_class(ty) { 10 } else { 15 }
         match ty {
           V128 => {
-            x64_movdqu_xmm_m128_base(code, scratch, 14, value_offset)
+            code.x86_emit_movdqu_xmm_m128(scratch, 14, value_offset)
             x64_emit_store_slot_base(code, ty, scratch, 4, offset)
           }
           F32 | F64 => {
-            x64_movsd_xmm_m64_base(code, scratch, 14, value_offset)
+            code.x86_emit_movsd_xmm_m64(scratch, 14, value_offset)
             x64_emit_store_slot_base(code, ty, scratch, 4, offset)
           }
           _ => {
-            x64_mov_r64_m64_base(code, scratch, 14, value_offset)
+            code.x86_emit_mov_r64_m64(scratch, 14, value_offset)
             x64_emit_store_slot_base(code, ty, scratch, 4, offset)
           }
         }
@@ -783,7 +587,7 @@ fn build_x64_entry_trampoline(
     }
     value_offset = value_offset + hostcall_value_byte_count(ty)
   }
-  x64_call_reg(code, 13)
+  code.x86_emit_call_r64(13)
   let mut result_offset = value_offset
   for i, ty in result_types {
     x64_emit_store_result_to_values_vec(
@@ -795,26 +599,89 @@ fn build_x64_entry_trampoline(
     )
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
-  x64_mov_imm64(code, 0, 0L)
-  x64_add_rsp(code, stack_adjust)
-  code.push(0x41)
-  code.push(0x5e) // pop r14
-  code.push(0x41)
-  code.push(0x5d) // pop r13
-  code.push(0x41)
-  code.push(0x5c) // pop r12
-  x64_ret(code)
-  code
+  code.x86_emit_mov_imm64(0, 0L)
+  code.x86_emit_add_rsp_imm32(stack_adjust)
+  code.x86_emit_pop_r64(14)
+  code.x86_emit_pop_r64(13)
+  code.x86_emit_pop_r64(12)
+  code.x86_emit_ret()
+  code.code()
+}
+
+///|
+pub fn build_entry_trampoline_bytes(
+  param_types : ArrayView[@types.ValueType],
+  result_types : ArrayView[@types.ValueType],
+  target : NativeTarget,
+) -> Array[Byte] raise HostcallImportTrampolineError {
+  match target {
+    AArch64 => build_aarch64_entry_trampoline(param_types, result_types)
+    X64 => build_x64_entry_trampoline(param_types, result_types)
+  }
 }
 
 ///|
 pub fn build_entry_trampoline_for_target(
-  param_types : ArrayView[@types.ValueType],
-  result_types : ArrayView[@types.ValueType],
+  params : ArrayView[@types.ValueType],
+  results : ArrayView[@types.ValueType],
   target : NativeTarget,
 ) -> Array[Int32] raise HostcallImportTrampolineError {
-  match target {
-    AArch64 => build_aarch64_entry_trampoline(param_types, result_types)
-    X64 => build_x64_entry_trampoline(param_types, result_types)
+  build_entry_trampoline_bytes(params, results, target).map(Byte::to_int)
+}
+
+///|
+pub fn build_hostcall_import_trampoline_for_target(
+  params : ArrayView[@types.ValueType],
+  results : ArrayView[@types.ValueType],
+  address : Int32,
+  target : NativeTarget,
+) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError {
+  {
+    code: build_hostcall_import_bytes(params, results, address, target).map(
+      Byte::to_int,
+    ),
+  }
+}
+
+///|
+fn import_dispatch_code(
+  arch : @code_object.Architecture,
+  table : Int32,
+  function : Int32,
+) -> Array[Byte] raise JitInstallError {
+  guard function >= 0 && function <= 0x7fff_ffff / 8 && table >= 0 else {
+    raise RelocationFailed(
+      function_index=function,
+      message="invalid import slot",
+    )
+  }
+  match arch {
+    X64 => {
+      let code = @x64_target.MachineCodeBuffer::new()
+      code.x86_emit_mov_r64_m64(11, 7, table)
+      code.x86_emit_mov_r64_m64(11, 11, function * 8)
+      code.x86_emit_jmp_r64(11)
+      code.code()
+    }
+    AArch64 => {
+      let code = @aarch64_target.MachineCodeBuffer::new()
+      try {
+        a64_emit_memory_slot(code, I64, 16, 0, table, load=true)
+        if function <= 4095 {
+          a64_emit_memory_slot(code, I64, 16, 16, function * 8, load=true)
+        } else {
+          a64_emit_load_imm64_fixed(code, 17, function.to_int64())
+          code.emit_word(@aarch64_target.encode_load_scaled_x(16, 16, 17))
+        }
+      } catch {
+        error =>
+          raise RelocationFailed(
+            function_index=function,
+            message=error.to_string(),
+          )
+      }
+      code.emit_word(@aarch64_target.encode_register_branch(16))
+      code.code()
+    }
   }
 }

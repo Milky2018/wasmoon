@@ -72,6 +72,43 @@ pub fn LoadedArtifact::code_objects(
 }
 
 ///|
+/// Make an independently editable inspection copy. The verified code objects
+/// already own their byte and metadata arrays.
+pub fn LoadedArtifact::snapshot(self : LoadedArtifact) -> LoadedArtifact {
+  let source = self.artifact
+  let imports = source.imports.map(i => {
+    ..i,
+    signature: Signature(i.signature.params, i.signature.results),
+  })
+  let functions = source.functions.mapi((index, f) => {
+    let object = self.code_objects[index]
+    let signature = f.identity.signature
+    {
+      ..f,
+      identity: {
+        ..f.identity,
+        signature: Signature(signature.params, signature.results),
+      },
+      code: object.code(),
+      relocations: object.relocations(),
+      sources: object.sources(),
+      traps: object.traps(),
+      safepoints: object.safepoints(),
+      unwind: object.unwind(),
+    }
+  })
+  let manifest = {
+    ..source.manifest,
+    required_cpu_features: source.manifest.required_cpu_features.copy(),
+  }
+  {
+    ..self,
+    artifact: { manifest, imports, functions, },
+    code_objects: self.code_objects.copy(),
+  }
+}
+
+///|
 fn contains_cpu_feature(
   features : Array[@artifact.CpuFeature],
   name : String,
@@ -135,11 +172,13 @@ fn verify_artifact_compatibility(
 fn verify_artifact_identities(
   decoded : @artifact.Artifact,
   expected : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> Unit raise ArtifactIncompatible {
   let function_indices : @hashset.HashSet[Int32] = HashSet([])
   let import_symbols : @hashset.HashSet[String] = HashSet([])
   for import_ in decoded.imports {
-    if import_.function_index < 0 || import_.function_index == 2147483647 {
+    if import_.function_index < 0 ||
+      import_.function_index >= limits.max_function_slots {
       raise InvalidFunctionIndex(index=import_.function_index)
     }
     if !function_indices.insert_and_check(import_.function_index) {
@@ -164,7 +203,7 @@ fn verify_artifact_identities(
   let symbols = import_symbols.copy()
   for function in decoded.functions {
     if function.identity.function_index < 0 ||
-      function.identity.function_index == 2147483647 {
+      function.identity.function_index >= limits.max_function_slots {
       raise InvalidFunctionIndex(index=function.identity.function_index)
     }
     if !function_indices.insert_and_check(function.identity.function_index) {
@@ -224,11 +263,12 @@ fn build_verified_code_objects(
 pub fn verify_artifact(
   decoded : @artifact.Artifact,
   compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact raise ArtifactLoadError {
   verify_artifact_compatibility(decoded, compatibility) catch {
     error => raise Incompatible(cause=error)
   }
-  verify_artifact_identities(decoded, compatibility) catch {
+  verify_artifact_identities(decoded, compatibility, limits~) catch {
     error => raise Incompatible(cause=error)
   }
   let code_objects = build_verified_code_objects(decoded) catch {
@@ -256,5 +296,5 @@ pub fn load_artifact(
   let decoded = @artifact.decode(bytes, limits~) catch {
     error => raise DecodeFailed(cause=error)
   }
-  verify_artifact(decoded, compatibility)
+  verify_artifact(decoded, compatibility, limits~)
 }

@@ -30,6 +30,7 @@ priv struct StoreFuncrefRegistry {
   next_registration : Ref[Int32]
   mut native : NativeCallableRegistryHandle?
   owners : Array[NativeCallableOwner]
+  bindings : NativeBindingGroup
 }
 
 ///|
@@ -48,6 +49,7 @@ fn StoreFuncrefRegistry::StoreFuncrefRegistry() -> StoreFuncrefRegistry {
     next_registration: Ref(0),
     native: None,
     owners: [],
+    bindings: { members: Map([]), open: 0, },
   }
 }
 
@@ -162,6 +164,7 @@ fn StoreFuncrefRegistry::clear(self : StoreFuncrefRegistry) -> Unit {
   self.ptr_to_store.clear()
   self.publish_functions()
   self.native = None
+  self.bindings.close()
   let owners = self.owners.copy()
   self.owners.clear()
   self.owners.shrink_to_fit()
@@ -174,10 +177,31 @@ fn StoreFuncrefRegistry::clear(self : StoreFuncrefRegistry) -> Unit {
 pub fn Store::register_jit_funcrefs(
   self : Store,
   entries : Array[StoreFuncrefEntry],
-  release_owner~ : () -> Unit = fn() {  },
+  release_owner? : () -> Unit,
 ) -> StoreFuncrefRegistration {
-  self.funcref_registry.owners.push({ release: release_owner, })
-  self.funcref_registry.register(entries)
+  if release_owner is Some(release) {
+    self.retain_jit_callable_owner(release)
+  }
+  let registration = self.funcref_registry.register(entries)
+  self.on_instantiation_rollback(fn() { registration.release() })
+  registration
+}
+
+///|
+/// Retain callable addresses published in native globals and tables until Store close.
+pub fn Store::retain_jit_callable_owner(
+  self : Store,
+  release : () -> Unit,
+) -> Unit {
+  let owners = self.funcref_registry.owners
+  let owner = NativeCallableOwner::{ release, }
+  owners.push(owner)
+  self.on_instantiation_rollback(fn() {
+    if owners.search_by(other => physical_equal(other, owner)) is Some(i) {
+      owners.remove(i) |> ignore
+      release()
+    }
+  })
 }
 
 ///|
@@ -225,4 +249,94 @@ fn StoreFuncrefRegistry::publish_functions(self : StoreFuncrefRegistry) -> Unit 
       self.entries().map(entry => (entry.func_ptr, entry.store_addr)),
     )
   }
+}
+
+///|
+priv struct NativeBindingGroup {
+  members : Map[Int32, (StoreJITBinding, NativeCallableOwner)]
+  mut open : Int32
+}
+
+///|
+impl Debug for NativeBindingGroup with fn to_repr(_self) {
+  Repr::literal("NativeBindingGroup")
+}
+
+///|
+/// Store-bound modules may have direct imports into one another. Keep retired
+/// code callable until the last binding closes. Bindings close after execution quiesces.
+struct StoreJITBinding {
+  group : NativeBindingGroup
+  mut open : Bool
+}
+
+///|
+fn NativeBindingGroup::drain(self : NativeBindingGroup) -> Unit {
+  if self.open != 0 || self.members.is_empty() {
+    return
+  }
+  let members = self.members.values().to_array()
+  self.members.clear()
+  for (_, owner) in members {
+    (owner.release)()
+  }
+}
+
+///|
+fn NativeBindingGroup::close(self : NativeBindingGroup) -> Unit {
+  for _, entry in self.members {
+    entry.0.open = false
+  }
+  self.open = 0
+  self.drain()
+}
+
+///|
+pub fn StoreJITBinding::close(self : StoreJITBinding) -> Unit {
+  if self.open {
+    self.open = false
+    self.group.open -= 1
+    self.group.drain()
+  }
+}
+
+///|
+pub fn Store::own_jit_binding(
+  self : Store,
+  lease : StoreFuncrefRegistration,
+  retire : () -> Unit,
+) -> StoreJITBinding {
+  let group = self.funcref_registry.bindings
+  let binding = { group, open: true, }
+  let types = self.native_types
+  let cleanup = fn() {
+    lease.release()
+    let mut changed = false
+    for entry in lease.entries {
+      if lease.registry.lookup_store_addr(entry.func_ptr) is None &&
+        types.entries.contains(entry.func_ptr) {
+        types.entries.remove(entry.func_ptr)
+        changed = true
+      }
+    }
+    if changed {
+      types.publish()
+    }
+    retire()
+  }
+  let id = lease.registration
+  group.members[id] = (binding, { release: cleanup, })
+  group.open += 1
+  self.on_instantiation_rollback(fn() {
+    if group.members.contains(id) {
+      group.members.remove(id)
+      if binding.open {
+        binding.open = false
+        group.open -= 1
+      }
+      cleanup()
+      group.drain()
+    }
+  })
+  binding
 }

@@ -16,6 +16,8 @@ typedef struct jit_trap_activation {
     sigjmp_buf jmp_buf;
 #ifdef __APPLE__
     sigset_t signal_mask;
+#endif
+#ifndef _WIN32
     uintptr_t signal_landing_sp;
 #endif
     volatile sig_atomic_t active;

@@ -297,7 +297,7 @@ test "artifact loader preserves structured failure classes" {
 ///|
 test "artifact indices cannot overflow native metadata extents" {
   let original = loader_artifact()
-  for index in [-1, 2147483647] {
+  for index in [-1, 1_100_000, 2147483647] {
     let function = original.functions[0]
     let invalid = {
       ..original,
@@ -360,4 +360,41 @@ test "artifact identity indices keep forward code and external targets distinct"
   assert_true(
     result is Err(UnknownSymbol(kind="external", name="wasm.function.2")),
   )
+}
+
+///|
+test "record limits allow a selectively compiled function at a higher source index" {
+  let original = loader_artifact()
+  let function = original.functions[0]
+  let sparse = {
+    ..original,
+    imports: [],
+    functions: [
+      {
+        ..function,
+        identity: { ..function.identity, function_index: 9, },
+        relocations: [],
+      },
+    ],
+  }
+  let limits = {
+    ..@artifact.DecodeLimits::default(),
+    max_imports: 0,
+    max_functions: 1,
+    max_function_slots: 10,
+  }
+  let compatibility = loader_compatibility(sparse)
+  load_artifact(@artifact.encode(sparse), compatibility, limits~) |> ignore
+  verify_artifact(sparse, compatibility, limits~) |> ignore
+  try
+    verify_artifact(sparse, compatibility, limits={
+      ..limits,
+      max_function_slots: 9,
+    })
+  catch {
+    Incompatible(cause=InvalidFunctionIndex(index=9)) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected the source function index to exceed the slot limit")
+  }
 }

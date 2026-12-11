@@ -91,7 +91,7 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
   assert_true(closed.functions[1].relocations.is_empty())
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [41L]), [42L])
@@ -129,7 +129,7 @@ test "inlined table targets retain the faulting instruction and indirect call si
   )
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   try jit.call_with_context(jit.get_func(1).unwrap(), [0L]) catch {
@@ -210,7 +210,7 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
   assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(a),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
@@ -242,7 +242,7 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [7L]), [5L])

@@ -317,6 +317,9 @@ pub(all) enum WasmRuntimeHelper {
   GcStructData
   GcArraySetHeap
   GcArrayLenHeap
+  GcStructNew
+  GcArrayNew
+  Hostcall
   GcStructGet
   GcStructSet
   GcArrayGet
