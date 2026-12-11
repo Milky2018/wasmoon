@@ -61,6 +61,13 @@ pub fn X64LinkError::to_string(Self) -> String
 pub impl Show for X64LinkError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Bmi2ShiftOp {
+  Shlx
+  Sarx
+  Shrx
+}
+
 type CodeBuffer
 pub fn CodeBuffer::CodeBuffer(Array[Byte]) -> Self
 pub fn CodeBuffer::code(Self) -> Array[Byte]
@@ -73,6 +80,7 @@ pub fn CodeBuffer::x86_emit_add_r_imm32(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_add_r_imm8(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_add_rsp_imm32(Self, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_and_r_imm8_sxb64(Self, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_andn(Self, GprEncodingWidth, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_bsf_r32_r32(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_bsf_r64_r64(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_bsr_r32_r32(Self, Int32, Int32) -> Unit
@@ -113,6 +121,8 @@ pub fn CodeBuffer::x86_emit_lea_disp(Self, GprEncodingWidth, Int32, Int32, Int32
 pub fn CodeBuffer::x86_emit_lea_indexed(Self, GprEncodingWidth, Int32, Int32, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_lock_cmpxchg(Self, X64AccessWidth, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_lock_xadd(Self, X64AccessWidth, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_lzcnt_r32(Self, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_lzcnt_r64(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_mfence(Self) -> Unit
 pub fn CodeBuffer::x86_emit_mov_imm64(Self, Int32, Int64) -> Unit
 pub fn CodeBuffer::x86_emit_mov_m16_r16(Self, Int32, Int32, Int32) -> Unit
@@ -135,6 +145,7 @@ pub fn CodeBuffer::x86_emit_movdqu_m128_xmm(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_movdqu_m128_xmm_indexed(Self, Int32, Int32, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_movdqu_xmm_m128(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_movdqu_xmm_m128_indexed(Self, Int32, Int32, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_movdqu_xmm_rip(Self, Int32) -> Int32
 pub fn CodeBuffer::x86_emit_movmskpd_r32_xmm(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_movmskps_r32_xmm(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_movq_r64_xmm(Self, Int32, Int32) -> Unit
@@ -180,6 +191,8 @@ pub fn CodeBuffer::x86_emit_pinsrq_xmm_r64_imm8(Self, Int32, Int32, Int32) -> Un
 pub fn CodeBuffer::x86_emit_pinsrw_xmm_r32_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_pmovmskb_r32_xmm(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_pop_r64(Self, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_popcnt_r32(Self, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_popcnt_r64(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_pshufd_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_pshuflw_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_psll_xmm_xmm(Self, RawLaneSize, Int32, Int32) -> Unit
@@ -195,15 +208,26 @@ pub fn CodeBuffer::x86_emit_psrlw_xmm_imm8(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_psub_xmm_xmm(Self, RawLaneSize, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_push_r64(Self, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_ret(Self) -> Unit
+pub fn CodeBuffer::x86_emit_rorx_imm8(Self, GprEncodingWidth, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundpd_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundps_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundsd_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundss_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_setcc_r8(Self, RawCondition, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_shiftx(Self, Bmi2ShiftOp, GprEncodingWidth, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_shufpd_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_shufps_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_sub_rsp_imm32(Self, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_trap_imm16(Self, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_tzcnt_r32(Self, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_tzcnt_r64(Self, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vblendvpd_xmm(Self, Int32, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vblendvps_xmm(Self, Int32, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vex_padd_xmm(Self, RawLaneSize, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vex_psub_xmm(Self, RawLaneSize, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vex_xmm(Self, XmmRegisterOp, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vmovdqu_xmm_rip(Self, Int32) -> Int32
+pub fn CodeBuffer::x86_emit_vpblendvb_xmm(Self, Int32, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_xchg_memory(Self, X64AccessWidth, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_xmm(Self, XmmRegisterOp, Int32, Int32) -> Unit
 
@@ -224,6 +248,7 @@ pub(all) enum GprImmediateOp {
 pub(all) enum GprRegisterOp {
   Add
   Sub
+  Sbb
   And
   Or
   Xor
@@ -394,6 +419,7 @@ pub(all) enum XmmRegisterOp {
   Sqrtss
   Sqrtsd
   Andps
+  Andnps
   Andpd
   Orps
   Orpd

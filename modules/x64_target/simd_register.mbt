@@ -89,6 +89,7 @@ pub(all) enum XmmRegisterOp {
   Sqrtss
   Sqrtsd
   Andps
+  Andnps
   Andpd
   Orps
   Orpd
@@ -103,13 +104,8 @@ pub(all) enum XmmRegisterOp {
 }
 
 ///|
-pub fn CodeBuffer::x86_emit_xmm(
-  self : CodeBuffer,
-  operation : XmmRegisterOp,
-  dst : Int32,
-  src : Int32,
-) -> Unit {
-  let (prefix, escape, opcode) = match operation {
+fn xmm_register_spec(operation : XmmRegisterOp) -> (Int32, Int32, Int32) {
+  match operation {
     Movaps => (0, 0, 0x28)
     Minps => (0, 0, 0x5D)
     Minpd => (0x66, 0, 0x5D)
@@ -197,6 +193,7 @@ pub fn CodeBuffer::x86_emit_xmm(
     Sqrtss => (0xF3, 0, 0x51)
     Sqrtsd => (0xF2, 0, 0x51)
     Andps => (0, 0, 0x54)
+    Andnps => (0, 0, 0x55)
     Andpd => (0x66, 0, 0x54)
     Orps => (0, 0, 0x56)
     Orpd => (0x66, 0, 0x56)
@@ -209,5 +206,97 @@ pub fn CodeBuffer::x86_emit_xmm(
     Cvtps2pd => (0, 0, 0x5A)
     Cvtpd2ps => (0x66, 0, 0x5A)
   }
+}
+
+///|
+pub fn CodeBuffer::x86_emit_xmm(
+  self : CodeBuffer,
+  operation : XmmRegisterOp,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  let (prefix, escape, opcode) = xmm_register_spec(operation)
   self.emit_legacy_rr(prefix, escape, opcode, dst, src, false)
+}
+
+///|
+/// Emit 128-bit AVX VEX 3-operand XMM register operation (`dst = op(src1, src2)`).
+pub fn CodeBuffer::x86_emit_vex_xmm(
+  self : CodeBuffer,
+  operation : XmmRegisterOp,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vex_xmm.dst", dst)
+  validate_reg_idx_0_15("vex_xmm.src1", src1)
+  validate_reg_idx_0_15("vex_xmm.src2", src2)
+  let (prefix, escape, opcode) = xmm_register_spec(operation)
+  let pp = match prefix {
+    0 => 0
+    0x66 => 1
+    0xF3 => 2
+    0xF2 => 3
+    _ => abort("invalid VEX prefix")
+  }
+  let map = match escape {
+    0 => 1
+    0x38 => 2
+    0x3A => 3
+    _ => abort("invalid VEX opcode map")
+  }
+  self.emit_vex128_rrr(pp, map, opcode, dst, src1, src2)
+}
+
+///|
+fn CodeBuffer::emit_vex128_blendv(
+  self : CodeBuffer,
+  opcode : Int32,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+  mask : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vex_blendv.dst", dst)
+  validate_reg_idx_0_15("vex_blendv.src1", src1)
+  validate_reg_idx_0_15("vex_blendv.src2", src2)
+  validate_reg_idx_0_15("vex_blendv.mask", mask)
+  self.emit_vex128_rrr(1, 3, opcode, dst, src1, src2)
+  self.emit_byte((mask & 15) << 4)
+}
+
+///|
+/// Emit 128-bit AVX `vblendvps dst, src1, src2, mask`.
+pub fn CodeBuffer::x86_emit_vblendvps_xmm(
+  self : CodeBuffer,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+  mask : Int32,
+) -> Unit {
+  self.emit_vex128_blendv(0x4A, dst, src1, src2, mask)
+}
+
+///|
+/// Emit 128-bit AVX `vblendvpd dst, src1, src2, mask`.
+pub fn CodeBuffer::x86_emit_vblendvpd_xmm(
+  self : CodeBuffer,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+  mask : Int32,
+) -> Unit {
+  self.emit_vex128_blendv(0x4B, dst, src1, src2, mask)
+}
+
+///|
+/// Emit 128-bit AVX `vpblendvb dst, src1, src2, mask`.
+pub fn CodeBuffer::x86_emit_vpblendvb_xmm(
+  self : CodeBuffer,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+  mask : Int32,
+) -> Unit {
+  self.emit_vex128_blendv(0x4C, dst, src1, src2, mask)
 }

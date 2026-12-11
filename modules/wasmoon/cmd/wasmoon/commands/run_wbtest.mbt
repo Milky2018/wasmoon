@@ -358,7 +358,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-74", "direct-vcode-73", true, false)
+      #|("direct-vcode-75", "direct-vcode-73", true, false)
     ),
   )
 }
@@ -503,12 +503,12 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
     opt_level=0,
   )
   assert_true(load_artifact.manifest.required_cpu_features.is_empty())
-  let available = @wasmoon_jit.host_cpu_features()
+  let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
   let manifest = artifact.manifest
-  assert_true(manifest.required_cpu_features == available)
+  assert_true(manifest.required_cpu_features == expected)
   let loaded = verify_compiled_jit_artifact(artifact)
-  assert_true(loaded.artifact().manifest.required_cpu_features == available)
-  if !available.is_empty() {
+  assert_true(loaded.artifact().manifest.required_cpu_features == expected)
+  if !expected.is_empty() {
     let baseline = { ..manifest, required_cpu_features: [], }
     assert_true(
       run_jit_cache_file("", manifest) != run_jit_cache_file("", baseline),
@@ -521,6 +521,42 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       false
     } catch {
       Incompatible(cause=MissingCpuFeature(name="aarch64-lse")) => true
+      error => raise error
+    }
+    inspect(incompatible, content="true")
+  }
+}
+
+///|
+test "CLI JIT x64 bit-manipulation artifacts track optional host CPU requirements" {
+  let module_ = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "bits") (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.popcnt))
+    ),
+  )
+  let (artifact, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+  )
+  let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
+  let manifest = artifact.manifest
+  assert_true(manifest.required_cpu_features == expected)
+  let loaded = verify_compiled_jit_artifact(artifact)
+  assert_true(loaded.artifact().manifest.required_cpu_features == expected)
+  if expected.any(feature => feature.name == "x64-popcnt") {
+    let incompatible = try {
+      let _ = @wasmoon_jit.verify_artifact(artifact, {
+        ..jit_artifact_compatibility(manifest),
+        available_cpu_features: [],
+      })
+      false
+    } catch {
+      Incompatible(cause=MissingCpuFeature(name="x64-popcnt")) => true
       error => raise error
     }
     inspect(incompatible, content="true")

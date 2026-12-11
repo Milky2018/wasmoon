@@ -11,6 +11,7 @@ pub(all) enum X64IntBinary {
   Sub
   Mul
   And
+  AndNot
   Orr
   Eor
   Lsl
@@ -20,6 +21,22 @@ pub(all) enum X64IntBinary {
   Rol
   Sdiv
   Udiv
+}
+
+///|
+/// Optional x86-64 CPU ISA extensions beyond the baseline target contract.
+#derive(Eq, Debug)
+pub(all) struct X64Features {
+  popcnt : Bool
+  lzcnt : Bool
+  bmi1 : Bool
+  bmi2 : Bool
+  avx : Bool
+}
+
+///|
+pub fn X64Features::baseline() -> X64Features {
+  { popcnt: false, lzcnt: false, bmi1: false, bmi2: false, avx: false, }
 }
 
 ///|
@@ -123,6 +140,8 @@ pub(all) enum X64Inst {
   IntShiftImmediate(GprWidth, X64IntBinary, Int32)
   IntBinaryImmediate(GprWidth, X64IntBinary, UInt64)
   IntAddShiftedLeft(GprWidth, Int32)
+  IntAddShiftedLeftImmediate(GprWidth, Int32, Int32)
+  IntShiftVariableBmi2(GprWidth, @encoding.Bmi2ShiftOp)
   PopulationCount(GprWidth)
   IntHighMultiply(GprWidth, @native.Signedness)
   IntWideMultiply(GprWidth, @native.Signedness)
@@ -337,6 +356,7 @@ fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
       | Sub
       | Mul
       | And
+      | AndNot
       | Orr
       | Eor
       | Lsl
@@ -347,6 +367,8 @@ fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
     )
     | IntBinaryImmediate(W32, _, _)
     | IntAddShiftedLeft(W32, _)
+    | IntAddShiftedLeftImmediate(W32, _, _)
+    | IntShiftVariableBmi2(W32, _)
     | IntHighMultiply(W32, _)
     | IntWideMultiply(W32, _)
     | CompareSet(_, _)
@@ -480,7 +502,8 @@ fn verify_target_vcode(
         }
         check.shape([ty], [ty])
       }
-      IntAddShiftedLeft(width, amount) => {
+      IntAddShiftedLeft(width, amount)
+      | IntAddShiftedLeftImmediate(width, amount, _) => {
         let ty = integer_type(width)
         if amount < 1 || amount > 3 {
           raise InvalidInstruction(
@@ -491,6 +514,7 @@ fn verify_target_vcode(
         check.shape([ty, ty], [ty])
       }
       IntBinary(width, _)
+      | IntShiftVariableBmi2(width, _)
       | IntHighMultiply(width, _)
       | IntRemainder(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [

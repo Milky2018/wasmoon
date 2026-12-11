@@ -10,6 +10,8 @@ pub fn operating_system_abi_tag() -> Int32
 
 pub fn target_arch() -> Int32
 
+pub fn x64_feature_mask() -> Int32
+
 // Errors
 
 // Types and methods

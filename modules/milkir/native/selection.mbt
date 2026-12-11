@@ -29,7 +29,9 @@ priv enum ScalarSelection {
   AddUnsignedI32(@milkir.Value, @milkir.Value)
   XorRotated(@milkir.Value, @milkir.Value, Int32)
   AddShifted(@milkir.Value, @milkir.Value, Int32, Bool)
+  AddShiftedLeftImmediate(@milkir.Value, @milkir.Value, Int32, Int32)
   LowBitsShiftedLeft(@milkir.Value, Int32, Int32)
+  AndNot(@milkir.Value, @milkir.Value)
 }
 
 ///|
@@ -65,8 +67,10 @@ priv struct SelectionFacts {
   supports_multiply_accumulate : Bool
   supports_bitfield_ops : Bool
   supports_shifted_add : Bool
+  supports_shifted_add_immediate : Bool
   supports_unsigned_extend_add : Bool
   supports_indexed_memory : Bool
+  supports_and_not : Bool
   folds_unsigned_index_into_memory : Bool
   wide_multiply_partners : Array[WideMultiplyPartner?]
   uses : Array[Int32]
@@ -585,9 +589,11 @@ fn build_selection_facts(
   supports_multiply_accumulate : Bool,
   supports_bitfield_ops : Bool,
   supports_shifted_add : Bool,
+  supports_shifted_add_immediate : Bool,
   supports_unsigned_extend_add : Bool,
   supports_indexed_memory : Bool,
   supports_wide_multiply : Bool,
+  supports_and_not : Bool,
   parameter_types : Array[@native_types.ValueType],
   root_free_extension : (@milkir.ExtOp) -> Bool,
   folds_unsigned_index_into_memory : Bool,
@@ -762,8 +768,10 @@ fn build_selection_facts(
     supports_multiply_accumulate,
     supports_bitfield_ops,
     supports_shifted_add,
+    supports_shifted_add_immediate,
     supports_unsigned_extend_add,
     supports_indexed_memory,
+    supports_and_not,
     folds_unsigned_index_into_memory,
     wide_multiply_partners,
     uses,
@@ -939,6 +947,8 @@ fn consumer_selects_constant(
       | ShiftImmediate(input, _, _)
       | LowBitsShiftedLeft(input, _, _),
     ) => input != constant
+    Some(AddShiftedLeftImmediate(base, index, _, _)) =>
+      base != constant && index != constant
     _ => false
   }
   if absorbed {
@@ -1023,7 +1033,22 @@ fn compute_should_defer_instruction(
   }
   guard facts.uses[result.id] == 1 else { return false }
   match instruction.opcode {
-    Scalar(IntBinary(Add)) => selected_by_memory_address(result, facts)
+    Scalar(IntBinary(Add)) =>
+      if selected_by_memory_address(result, facts) {
+        true
+      } else if facts.supports_shifted_add_immediate &&
+        facts.consumers[result.id] >= 0 &&
+        facts.function.instruction_by_id(facts.consumers[result.id])
+        is Some(user) &&
+        user.opcode is Scalar(IntBinary(Add | Sub)) &&
+        !should_defer_instruction(user, facts) {
+        select_scalar_lowering(user, facts)
+        is Some(AddShiftedLeftImmediate(base, index, _, _)) &&
+        base != result &&
+        index != result
+      } else {
+        false
+      }
     Scalar(IntBinary(Mul)) =>
       if facts.wide_multiply_partners[instruction.id] is Some(_) {
         false
@@ -1076,6 +1101,15 @@ fn compute_should_defer_instruction(
         consumer == -1 && select_branch_lowering(result, facts) is Some(_)
       }
     }
+    Scalar(IntUnary(Not)) => {
+      let consumer = facts.consumers[result.id]
+      facts.supports_and_not &&
+      consumer >= 0 &&
+      facts.function.instruction_by_id(consumer) is Some(user) &&
+      user.opcode is Scalar(IntBinary(And)) &&
+      select_scalar_lowering(user, facts) is Some(AndNot(other, _)) &&
+      other != result
+    }
     Scalar(Convert(UnsignedExtend)) => false
     Scalar(Convert(Bitcast)) =>
       instruction.args is [source] &&
@@ -1102,6 +1136,21 @@ fn select_multiply_add(
   }
   guard multiply.args is [first, second] else { return None }
   Some(MultiplyAccumulate(accumulator, first, second, subtract))
+}
+
+///|
+fn select_and_not(
+  other : @milkir.Value,
+  complement : @milkir.Value,
+  facts : SelectionFacts,
+) -> ScalarSelection? {
+  guard facts.uses[complement.id] == 1 &&
+    facts.definitions[complement.id] is Some(not_inst) &&
+    not_inst.opcode is Scalar(IntUnary(Not)) &&
+    not_inst.args is [inverted] else {
+    return None
+  }
+  Some(AndNot(other, inverted))
 }
 
 ///|
@@ -1148,6 +1197,58 @@ fn select_shifted_add(
       shift.opcode is Scalar(IntBinary(UnsignedShiftRight)),
     ),
   )
+}
+
+///|
+fn signed_disp32_for_type(ty : @milkir.Type, bits : UInt64) -> Int32? {
+  if ty is I32 {
+    let disp = (bits & 0xFFFFFFFFUL).to_uint().reinterpret_as_int()
+    if disp != 0 {
+      Some(disp)
+    } else {
+      None
+    }
+  } else if ty is I64 {
+    let signed = bits.reinterpret_as_int64()
+    if signed != 0L && signed >= -0x80000000L && signed <= 0x7FFFFFFFL {
+      Some(signed.to_int())
+    } else {
+      None
+    }
+  } else {
+    None
+  }
+}
+
+///|
+fn select_shifted_add_immediate(
+  inner : @milkir.Value,
+  disp_bits : UInt64,
+  ty : @milkir.Type,
+  facts : SelectionFacts,
+) -> ScalarSelection? {
+  guard signed_disp32_for_type(ty, disp_bits) is Some(disp) else { return None }
+  guard facts.uses[inner.id] == 1 &&
+    facts.definitions[inner.id] is Some(add_inst) &&
+    add_inst.opcode is Scalar(IntBinary(Add)) &&
+    add_inst.args is [first, second] else {
+    return None
+  }
+  let matched = match select_shifted_add(first, second, facts) {
+    Some(AddShifted(base, index, shift, false)) if shift >= 1 && shift <= 3 =>
+      Some((base, index, shift))
+    _ =>
+      match select_shifted_add(second, first, facts) {
+        Some(AddShifted(base, index, shift, false)) if shift >= 1 && shift <= 3 =>
+          Some((base, index, shift))
+        _ => None
+      }
+  }
+  match matched {
+    Some((base, index, shift)) =>
+      Some(AddShiftedLeftImmediate(base, index, shift, disp))
+    None => None
+  }
 }
 
 ///|
@@ -1206,6 +1307,17 @@ fn select_scalar_lowering(
       return Some(selected)
     }
   }
+  if facts.supports_and_not &&
+    instruction.opcode is Scalar(IntBinary(And)) &&
+    instruction.results is [_] &&
+    instruction.args is [left, right] {
+    if select_and_not(left, right, facts) is Some(selected) {
+      return Some(selected)
+    }
+    if select_and_not(right, left, facts) is Some(selected) {
+      return Some(selected)
+    }
+  }
   if facts.supports_xor_rotate &&
     instruction.opcode is Scalar(IntBinary(Xor)) &&
     instruction.args is [left, right] {
@@ -1223,9 +1335,30 @@ fn select_scalar_lowering(
     select_multiply_add(left, right, facts, subtract=true) is Some(selected) {
     return Some(selected)
   }
+  if facts.supports_shifted_add_immediate &&
+    instruction.opcode is Scalar(IntBinary(Sub)) &&
+    instruction.results is [sub_res] &&
+    instruction.args is [left, right] &&
+    facts.constants[right.id] is Some(bits) &&
+    select_shifted_add_immediate(left, 0UL - bits, sub_res.ty, facts)
+    is Some(selected) {
+    return Some(selected)
+  }
   if instruction.opcode is Scalar(IntBinary(Add)) &&
-    instruction.results is [_] &&
+    instruction.results is [add_res] &&
     instruction.args is [left, right] {
+    if facts.supports_shifted_add_immediate {
+      if facts.constants[right.id] is Some(bits) &&
+        select_shifted_add_immediate(left, bits, add_res.ty, facts)
+        is Some(selected) {
+        return Some(selected)
+      }
+      if facts.constants[left.id] is Some(bits) &&
+        select_shifted_add_immediate(right, bits, add_res.ty, facts)
+        is Some(selected) {
+        return Some(selected)
+      }
+    }
     if facts.supports_unsigned_extend_add && left.ty is I64 {
       let block = facts.instruction_blocks[instruction.id]
       if single_use_extended_index(right, block, facts) is Some(index) {

@@ -324,3 +324,114 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
     }
   }
 }
+
+///|
+test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and NaN-preserving float/vector select match interpreter at O2" {
+  let source =
+    #|(module
+    #|  (func (export "bit_and_lea") (param $a i64) (param $b i64) (param $s i64) (result i64)
+    #|    (local $i i32)
+    #|    (local $acc i64)
+    #|    (local $a32 i32)
+    #|    (local $b32 i32)
+    #|    (local.set $a32 (i32.wrap_i64 (local.get $a)))
+    #|    (local.set $b32 (i32.wrap_i64 (local.get $b)))
+    #|    (local.set $acc
+    #|      (i64.add
+    #|        (i64.add
+    #|          (i64.popcnt (local.get $a))
+    #|          (i64.add (i64.clz (local.get $a)) (i64.ctz (local.get $b))))
+    #|        (i64.extend_i32_u
+    #|          (i32.add
+    #|            (i32.add (local.get $a32) (i32.shl (local.get $b32) (i32.const 2)))
+    #|            (i32.const -48)))))
+    #|    (local.set $acc
+    #|      (i64.xor
+    #|        (local.get $acc)
+    #|        (i64.add
+    #|          (i64.add (local.get $a) (i64.shl (local.get $b) (i64.const 3)))
+    #|          (i64.const 128))))
+    #|    (local.set $acc
+    #|      (i64.xor
+    #|        (local.get $acc)
+    #|        (i64.xor
+    #|          (i64.and (local.get $a) (i64.xor (local.get $b) (i64.const -1)))
+    #|          (i64.xor
+    #|            (i64.rotr (local.get $a) (i64.const 19))
+    #|            (i64.xor
+    #|              (i64.shl (local.get $a) (local.get $s))
+    #|              (i64.xor
+    #|                (i64.shr_u (local.get $b) (local.get $s))
+    #|                (i64.shr_s (local.get $b) (local.get $s))))))))
+    #|    (local.set $i (i32.const 5))
+    #|    (loop $L
+    #|      (if (i32.and (local.get $i) (i32.const 1))
+    #|        (then (local.set $acc (i64.add (local.get $acc) (i64.const 17))))
+    #|        (else (local.set $acc (i64.sub (local.get $acc) (i64.const 5)))))
+    #|      (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+    #|      (br_if $L (local.get $i)))
+    #|    (local.get $acc))
+    #|  (func (export "xmm_select_and_pool") (param $cond i32) (param $x i64) (param $y i64) (result i64)
+    #|    (local $fx f64)
+    #|    (local $fy f64)
+    #|    (local $fx32 f32)
+    #|    (local $fy32 f32)
+    #|    (local $vt v128)
+    #|    (local $vf v128)
+    #|    (local.set $fx (f64.reinterpret_i64 (local.get $x)))
+    #|    (local.set $fy (f64.reinterpret_i64 (local.get $y)))
+    #|    (local.set $fx32 (f32.reinterpret_i32 (i32.wrap_i64 (local.get $x))))
+    #|    (local.set $fy32 (f32.reinterpret_i32 (i32.wrap_i64 (local.get $y))))
+    #|    (local.set $vt (v128.const i64x2 0x0123456789abcdef 0xfedcba9876543210))
+    #|    (local.set $vf (v128.const i64x2 0x13579bdf2468ace0 0x0eca8642fdb97531))
+    #|    (i64.xor
+    #|      (i64.reinterpret_f64 (select (local.get $fx) (local.get $fy) (local.get $cond)))
+    #|      (i64.xor
+    #|        (i64.extend_i32_u (i32.reinterpret_f32 (select (local.get $fx32) (local.get $fy32) (local.get $cond))))
+    #|        (i64x2.extract_lane 1
+    #|          (v128.xor
+    #|            (select (result v128) (local.get $vt) (local.get $vf) (local.get $cond))
+    #|            (v128.const i64x2 0x0123456789abcdef 0xfedcba9876543210))))))
+    #|)
+  let (_, vcode_lea) = x64_o2_selection(source, "bit_and_lea")
+  inspect(
+    vcode_lea.contains("IntAddShiftedLeftImmediate(W32, 2, -48)"),
+    content="true",
+  )
+  inspect(
+    vcode_lea.contains("IntAddShiftedLeftImmediate(W64, 3, 128)"),
+    content="true",
+  )
+  let nums = [
+    0L, 1L, -1L, 0x80000000L, -9223372036854775808L, 0x123456789ABCDEF0L, 0x7FF0000000000001L,
+    0xFFF000000000007FL,
+  ]
+  for a in nums {
+    for b in [0L, 1L, -1L, 0x0F0F0F0F7F800001L] {
+      for s in [0L, 1L, 31L, 32L, 63L, 65L] {
+        assert_true(
+          @testsuite.compare_result_is_match(
+            @testsuite.compare_jit_interp_with_opt_level(
+              source,
+              "bit_and_lea",
+              [I64(a), I64(b), I64(s)],
+              2,
+            ),
+          ),
+        )
+      }
+      for cond in [0, 1, -1, -2147483648, 0x40000000] {
+        assert_true(
+          @testsuite.compare_result_is_match(
+            @testsuite.compare_jit_interp_with_opt_level(
+              source,
+              "xmm_select_and_pool",
+              [I32(cond), I64(a), I64(b)],
+              2,
+            ),
+          ),
+        )
+      }
+    }
+  }
+}

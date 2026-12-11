@@ -8,18 +8,71 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-74"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-75"
 
 ///|
 const AARCH64_LSE_FEATURE : String = "aarch64-lse"
 
 ///|
-pub fn host_cpu_features() -> Array[@artifact.CpuFeature] {
-  if @platform.has_aarch64_lse() {
-    [{ name: AARCH64_LSE_FEATURE, }]
-  } else {
-    []
+const X64_POPCNT_FEATURE : String = "x64-popcnt"
+
+///|
+const X64_LZCNT_FEATURE : String = "x64-lzcnt"
+
+///|
+const X64_BMI1_FEATURE : String = "x64-bmi1"
+
+///|
+const X64_BMI2_FEATURE : String = "x64-bmi2"
+
+///|
+const X64_AVX_FEATURE : String = "x64-avx"
+
+///|
+const X64_POPCNT_BIT : Int32 = 1
+
+///|
+const X64_LZCNT_BIT : Int32 = 2
+
+///|
+const X64_BMI1_BIT : Int32 = 4
+
+///|
+const X64_BMI2_BIT : Int32 = 8
+
+///|
+const X64_AVX_BIT : Int32 = 16
+
+///|
+fn append_x64_features_from_mask(
+  out : Array[@artifact.CpuFeature],
+  mask : Int32,
+) -> Unit {
+  if (mask & X64_POPCNT_BIT) != 0 {
+    out.push({ name: X64_POPCNT_FEATURE, })
   }
+  if (mask & X64_LZCNT_BIT) != 0 {
+    out.push({ name: X64_LZCNT_FEATURE, })
+  }
+  if (mask & X64_BMI1_BIT) != 0 {
+    out.push({ name: X64_BMI1_FEATURE, })
+  }
+  if (mask & X64_BMI2_BIT) != 0 {
+    out.push({ name: X64_BMI2_FEATURE, })
+  }
+  if (mask & X64_AVX_BIT) != 0 {
+    out.push({ name: X64_AVX_FEATURE, })
+  }
+}
+
+///|
+pub fn host_cpu_features() -> Array[@artifact.CpuFeature] {
+  let features : Array[@artifact.CpuFeature] = []
+  if @platform.has_aarch64_lse() {
+    features.push({ name: AARCH64_LSE_FEATURE, })
+  }
+  append_x64_features_from_mask(features, @platform.x64_feature_mask())
+  features
 }
 
 ///|
@@ -37,20 +90,146 @@ fn contains_atomic_add(body : ReadOnlyArray[@types.Instruction]) -> Bool {
 }
 
 ///|
-/// Select the optional host feature only for shared-memory modules that
-/// contain an eligible operation. Other artifacts keep the baseline profile.
+fn collect_x64_feature_usage(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
+  let mut used = 0
+  for instruction in body {
+    match instruction {
+      Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
+        used = used | collect_x64_feature_usage(inner)
+      If(_, yes, no) =>
+        used = used |
+          collect_x64_feature_usage(yes) |
+          collect_x64_feature_usage(no)
+      I32Popcnt | I64Popcnt => used = used | X64_POPCNT_BIT
+      I32Clz | I64Clz => used = used | X64_LZCNT_BIT
+      I32Ctz | I64Ctz | I32And | I64And => used = used | X64_BMI1_BIT
+      I32Shl
+      | I32ShrS
+      | I32ShrU
+      | I32Rotl
+      | I32Rotr
+      | I64Shl
+      | I64ShrS
+      | I64ShrU
+      | I64Rotl
+      | I64Rotr => used = used | X64_BMI2_BIT
+      Select
+      | SelectTyped(_)
+      | F32Const(_)
+      | F64Const(_)
+      | V128Const(_)
+      | F32Neg
+      | F32Abs
+      | F32Copysign
+      | F64Neg
+      | F64Abs
+      | F64Copysign
+      | F32Add
+      | F32Sub
+      | F32Mul
+      | F32Div
+      | F64Add
+      | F64Sub
+      | F64Mul
+      | F64Div
+      | V128And
+      | V128AndNot
+      | V128Or
+      | V128Xor
+      | V128Bitselect
+      | I8x16NarrowI16x8S
+      | I8x16NarrowI16x8U
+      | I16x8NarrowI32x4S
+      | I16x8NarrowI32x4U
+      | I8x16Add
+      | I8x16AddSatS
+      | I8x16AddSatU
+      | I8x16Sub
+      | I8x16SubSatS
+      | I8x16SubSatU
+      | I8x16MinS
+      | I8x16MinU
+      | I8x16MaxS
+      | I8x16MaxU
+      | I8x16AvgrU
+      | I16x8Q15MulrSatS
+      | I16x8Add
+      | I16x8AddSatS
+      | I16x8AddSatU
+      | I16x8Sub
+      | I16x8SubSatS
+      | I16x8SubSatU
+      | I16x8Mul
+      | I16x8MinS
+      | I16x8MinU
+      | I16x8MaxS
+      | I16x8MaxU
+      | I16x8AvgrU
+      | I32x4Add
+      | I32x4Sub
+      | I32x4Mul
+      | I32x4MinS
+      | I32x4MinU
+      | I32x4MaxS
+      | I32x4MaxU
+      | I32x4DotI16x8S
+      | I64x2Add
+      | I64x2Sub
+      | F32x4Add
+      | F32x4Sub
+      | F32x4Mul
+      | F32x4Div
+      | F32x4Pmin
+      | F32x4Pmax
+      | F32x4RelaxedMin
+      | F32x4RelaxedMax
+      | F64x2Add
+      | F64x2Sub
+      | F64x2Mul
+      | F64x2Div
+      | F64x2Pmin
+      | F64x2Pmax
+      | F64x2RelaxedMin
+      | F64x2RelaxedMax
+      | I8x16RelaxedLaneselect
+      | I16x8RelaxedLaneselect
+      | I32x4RelaxedLaneselect
+      | I64x2RelaxedLaneselect
+      | I16x8RelaxedQ15mulrS
+      | I16x8RelaxedDotI8x16I7x16S
+      | I32x4RelaxedDotI8x16I7x16AddS => used = used | X64_AVX_BIT
+      _ => ()
+    }
+  }
+  used
+}
+
+///|
+/// Select optional host features only for modules that contain eligible
+/// operations. Other artifacts keep the baseline profile.
 pub fn wasm_host_cpu_requirements(
   mod_ : @types.Module,
 ) -> Array[@artifact.CpuFeature] {
+  let features : Array[@artifact.CpuFeature] = []
   let shared = mod_.memories.any(memory => memory.is_shared) ||
     mod_.imports.any(item => item.desc is Memory(memory) && memory.is_shared)
   if shared &&
     @platform.has_aarch64_lse() &&
     mod_.codes.any(code => contains_atomic_add(code.body)) {
-    [{ name: AARCH64_LSE_FEATURE, }]
-  } else {
-    []
+    features.push({ name: AARCH64_LSE_FEATURE, })
   }
+  let host_x64 = @platform.x64_feature_mask()
+  if host_x64 != 0 {
+    let mut used = 0
+    for code in mod_.codes {
+      used = used | collect_x64_feature_usage(code.body)
+      if (used & host_x64) == host_x64 {
+        break
+      }
+    }
+    append_x64_features_from_mask(features, used & host_x64)
+  }
+  features
 }
 
 ///|
@@ -287,7 +466,37 @@ pub fn NativeCompiler::NativeCompiler(
   target : NativeTarget,
   context_shape~ : ContextShape = Legacy,
 ) -> NativeCompiler {
-  native_compiler(target, context_shape, false)
+  native_compiler(
+    target,
+    context_shape,
+    false,
+    @x64_target.X64Features::baseline(),
+  )
+}
+
+///|
+fn x64_features_from_manifest(
+  required_cpu_features : Array[@artifact.CpuFeature],
+) -> @x64_target.X64Features {
+  let mut popcnt = false
+  let mut lzcnt = false
+  let mut bmi1 = false
+  let mut bmi2 = false
+  let mut avx = false
+  for feature in required_cpu_features {
+    if feature.name == X64_POPCNT_FEATURE {
+      popcnt = true
+    } else if feature.name == X64_LZCNT_FEATURE {
+      lzcnt = true
+    } else if feature.name == X64_BMI1_FEATURE {
+      bmi1 = true
+    } else if feature.name == X64_BMI2_FEATURE {
+      bmi2 = true
+    } else if feature.name == X64_AVX_FEATURE {
+      avx = true
+    }
+  }
+  { popcnt, lzcnt, bmi1, bmi2, avx, }
 }
 
 ///|
@@ -305,6 +514,7 @@ pub fn NativeCompiler::for_manifest(
     manifest.required_cpu_features.any(feature => {
       feature.name == AARCH64_LSE_FEATURE
     }),
+    x64_features_from_manifest(manifest.required_cpu_features),
   )
 }
 
@@ -313,12 +523,13 @@ fn native_compiler(
   target : NativeTarget,
   context_shape : ContextShape,
   lse_atomic_add : Bool,
+  x64_features : @x64_target.X64Features,
 ) -> NativeCompiler {
   {
     countdown_leaves: Set([]),
     countdown_callers: Set([]),
     countdown_entries: Set([]),
-    backend: NativeBackend::new(target, lse_atomic_add~),
+    backend: NativeBackend::new(target, lse_atomic_add~, x64_features~),
     context_layout: shaped_vmcontext_layout(context_shape),
   }
 }

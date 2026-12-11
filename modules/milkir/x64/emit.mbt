@@ -12,6 +12,13 @@ priv struct X64RelativeFixup {
   displacement_offset : Int32
   next_instruction_offset : Int32
   target_block : Int32
+  bits : Int32
+}
+
+///|
+priv struct ConstPoolFixup {
+  disp_offset : Int32
+  index : Int32
 }
 
 ///|
@@ -20,6 +27,15 @@ priv struct CodeBuffer {
   code : Array[Byte]
   x64_fixups : Array[X64RelativeFixup]
   relocations : Array[@code_object.Relocation]
+  features : X64Features
+  use_constant_pool : Bool
+  pool_128 : Array[(UInt64, UInt64)]
+  pool_fixups : Array[ConstPoolFixup]
+  block_offsets : Array[Int32]
+  block_layout_index : Array[Int32]
+  layout_max_prefix : Array[Int32]
+  mut current_layout_index : Int32
+  mut current_after_terminator_max : Int32
 }
 
 ///|
@@ -50,9 +66,96 @@ pub impl Show for X64EmitError with fn output(self, logger) {
 }
 
 ///|
-fn CodeBuffer::CodeBuffer() -> CodeBuffer {
+fn CodeBuffer::CodeBuffer(
+  features~ : X64Features = X64Features::baseline(),
+  use_constant_pool~ : Bool = false,
+  block_offsets~ : Array[Int32] = [],
+  block_layout_index~ : Array[Int32] = [],
+  layout_max_prefix~ : Array[Int32] = [],
+) -> CodeBuffer {
   let code : Array[Byte] = []
-  { code, encoder: CodeBuffer(code), x64_fixups: [], relocations: [], }
+  {
+    code,
+    encoder: CodeBuffer(code),
+    x64_fixups: [],
+    relocations: [],
+    features,
+    use_constant_pool,
+    pool_128: [],
+    pool_fixups: [],
+    block_offsets,
+    block_layout_index,
+    layout_max_prefix,
+    current_layout_index: -1,
+    current_after_terminator_max: 0,
+  }
+}
+
+///|
+fn CodeBuffer::intern_pool_128(
+  self : CodeBuffer,
+  low : UInt64,
+  high : UInt64,
+) -> Int32 {
+  for index, entry in self.pool_128 {
+    if entry.0 == low && entry.1 == high {
+      return index
+    }
+  }
+  let index = self.pool_128.length()
+  self.pool_128.push((low, high))
+  index
+}
+
+///|
+fn CodeBuffer::emit_u64_le_data(self : CodeBuffer, value : UInt64) -> Unit {
+  for shift in [0, 8, 16, 24, 32, 40, 48, 56] {
+    self.code.push(((value >> shift) & 0xFFUL).to_byte())
+  }
+}
+
+///|
+fn CodeBuffer::flush_constant_pool(
+  self : CodeBuffer,
+) -> Unit raise X64EmitError {
+  if self.pool_fixups.is_empty() {
+    return
+  }
+  while (self.position() & 7) != 0 {
+    self.emit_byte(0xCC)
+  }
+  let offsets_128 : Array[Int32] = Array::make(self.pool_128.length(), 0)
+  for index, entry in self.pool_128 {
+    offsets_128[index] = self.position()
+    self.emit_u64_le_data(entry.0)
+    self.emit_u64_le_data(entry.1)
+  }
+  for fixup in self.pool_fixups {
+    let target = offsets_128[fixup.index]
+    patch_relative_branch(
+      self,
+      fixup.disp_offset,
+      target,
+      32,
+      next_instruction_offset=fixup.disp_offset + 4,
+    )
+  }
+}
+
+///|
+fn emit_pool_v128_load(
+  buffer : CodeBuffer,
+  destination : @vcode.PhysicalReg,
+  low : UInt64,
+  high : UInt64,
+) -> Unit {
+  let index = buffer.intern_pool_128(low, high)
+  let disp_offset = if buffer.features.avx {
+    buffer.encoder.x86_emit_vmovdqu_xmm_rip(destination.id)
+  } else {
+    buffer.encoder.x86_emit_movdqu_xmm_rip(destination.id)
+  }
+  buffer.pool_fixups.push({ disp_offset, index, })
 }
 
 ///|
@@ -66,16 +169,18 @@ fn CodeBuffer::current_pos(self : CodeBuffer) -> Int32 {
 }
 
 ///|
-fn CodeBuffer::add_x86_rel32_fixup(
+fn CodeBuffer::add_x86_fixup(
   self : CodeBuffer,
   target_block : Int32,
   displacement_offset : Int32,
   next_instruction_offset : Int32,
+  bits : Int32,
 ) -> Unit {
   self.x64_fixups.push({
     displacement_offset,
     next_instruction_offset,
     target_block,
+    bits,
   })
 }
 
@@ -685,15 +790,27 @@ fn CodeBuffer::emit_local_jcc(
   self : CodeBuffer,
   condition : RawCondition,
 ) -> Int32 {
-  self.emit_byte(0x0F)
-  self.emit_byte(x86_cond_to_jcc_opcode(condition))
+  self.emit_byte(x86_cond_to_jcc_opcode(condition) - 0x10)
   let displacement = self.position()
-  emit_u32_le(self.encoder, 0)
+  self.emit_byte(0)
   displacement
 }
 
 ///|
 fn CodeBuffer::patch_local_rel32(
+  self : CodeBuffer,
+  displacement_offset : Int32,
+  target : Int32,
+) -> Unit {
+  let displacement = target - (displacement_offset + 1)
+  if displacement < -128 || displacement > 127 {
+    abort("intra-instruction local short branch exceeded rel8 range")
+  }
+  self.code[displacement_offset] = (displacement & 0xFF).to_byte()
+}
+
+///|
+fn CodeBuffer::patch_local_rip_disp32(
   self : CodeBuffer,
   displacement_offset : Int32,
   target : Int32,
@@ -707,9 +824,9 @@ fn CodeBuffer::patch_local_rel32(
 
 ///|
 fn CodeBuffer::emit_local_jmp(self : CodeBuffer) -> Int32 {
-  self.emit_byte(0xE9)
+  self.emit_byte(0xEB)
   let displacement = self.position()
-  emit_u32_le(self.encoder, 0)
+  self.emit_byte(0)
   displacement
 }
 
@@ -769,6 +886,14 @@ fn emit_population_count(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> Unit {
+  if buffer.features.popcnt {
+    if width == W32 {
+      buffer.encoder.x86_emit_popcnt_r32(destination.id, source.id)
+    } else {
+      buffer.encoder.x86_emit_popcnt_r64(destination.id, source.id)
+    }
+    return
+  }
   let value = @vcode.PhysicalReg(10, Int)
   let temporary = @vcode.PhysicalReg(11, Int)
   emit_move(buffer, integer_type(width), value, source)
@@ -850,6 +975,14 @@ fn emit_int_unary(
       }
     }
     Clz => {
+      if buffer.features.lzcnt {
+        if width == W32 {
+          buffer.encoder.x86_emit_lzcnt_r32(destination.id, source.id)
+        } else {
+          buffer.encoder.x86_emit_lzcnt_r64(destination.id, source.id)
+        }
+        return
+      }
       let fallback = @vcode.PhysicalReg(10, Int)
       let maximum = @vcode.PhysicalReg(11, Int)
       emit_constant(buffer, width, fallback, 0xFFFFFFFFFFFFFFFFUL)
@@ -886,6 +1019,14 @@ fn emit_count_trailing_zeros(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> Unit {
+  if buffer.features.bmi1 {
+    if width == W32 {
+      buffer.encoder.x86_emit_tzcnt_r32(destination.id, source.id)
+    } else {
+      buffer.encoder.x86_emit_tzcnt_r64(destination.id, source.id)
+    }
+    return
+  }
   let fallback = @vcode.PhysicalReg(10, Int)
   if width == W32 {
     emit_constant(buffer, W32, fallback, 32UL)
@@ -930,7 +1071,45 @@ fn emit_int_binary(
   } else {
     R64
   }
+  if operation == AndNot {
+    if buffer.features.bmi1 {
+      buffer.encoder.x86_emit_andn(
+        encoding_width,
+        destination.id,
+        right.id,
+        left.id,
+      )
+    } else {
+      let scratch = @vcode.PhysicalReg(10, Int)
+      emit_move(buffer, integer_type(width), scratch, right)
+      buffer.encoder.x86_emit_gpr_unary(Not, encoding_width, scratch.id)
+      let working = if destination == scratch {
+        @vcode.PhysicalReg(11, Int)
+      } else {
+        destination
+      }
+      emit_move(buffer, integer_type(width), working, left)
+      buffer.encoder.x86_emit_gpr(And, encoding_width, working.id, scratch.id)
+      emit_move(buffer, integer_type(width), destination, working)
+    }
+    return
+  }
   if operation is (Lsl | Asr | Lsr | Ror | Rol) {
+    if buffer.features.bmi2 && operation is (Lsl | Asr | Lsr) {
+      let bmi2_op : @encoding.Bmi2ShiftOp = match operation {
+        Lsl => Shlx
+        Asr => Sarx
+        _ => Shrx
+      }
+      buffer.encoder.x86_emit_shiftx(
+        bmi2_op,
+        encoding_width,
+        destination.id,
+        left.id,
+        right.id,
+      )
+      return
+    }
     let working = if destination.id == 1 ||
       (destination == right && destination != left) {
       @vcode.PhysicalReg(10, Int)
@@ -981,7 +1160,7 @@ fn emit_int_binary(
     And => And
     Orr => Or
     Eor => Xor
-    Lsl | Asr | Lsr | Ror | Rol | Sdiv | Udiv =>
+    AndNot | Lsl | Asr | Lsr | Ror | Rol | Sdiv | Udiv =>
       abort("non-binary-register operation in x64 arithmetic emission")
   }
   if destination == right &&
@@ -1014,14 +1193,33 @@ fn emit_int_shift_immediate(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> Unit {
-  emit_move(buffer, integer_type(width), destination, source)
-  if amount == 0 {
-    return
-  }
   let encoding_width : @encoding.GprEncodingWidth = if width == W32 {
     R32
   } else {
     R64
+  }
+  if buffer.features.bmi2 &&
+    amount > 0 &&
+    destination != source &&
+    operation is (Ror | Rol) {
+    let bit_width = if width == W32 { 32 } else { 64 }
+    let mask = bit_width - 1
+    let ror_amount = if operation == Ror {
+      amount & mask
+    } else {
+      (bit_width - (amount & mask)) & mask
+    }
+    buffer.encoder.x86_emit_rorx_imm8(
+      encoding_width,
+      destination.id,
+      source.id,
+      ror_amount,
+    )
+    return
+  }
+  emit_move(buffer, integer_type(width), destination, source)
+  if amount == 0 {
+    return
   }
   let shift : @encoding.GprShiftOp = match operation {
     Lsl => Shl
@@ -1044,6 +1242,7 @@ fn emit_int_add_shifted_left(
   buffer : CodeBuffer,
   width : GprWidth,
   amount : Int32,
+  disp : Int32,
   destination : @vcode.PhysicalReg,
   left : @vcode.PhysicalReg,
   right : @vcode.PhysicalReg,
@@ -1059,7 +1258,7 @@ fn emit_int_add_shifted_left(
     left.id,
     right.id,
     amount,
-    0,
+    disp,
   )
 }
 
@@ -1270,15 +1469,23 @@ fn emit_vector_constant(
         destination.id,
         0,
       )
-    } else {
-      emit_constant(buffer, W64, scratch, low)
-      buffer.encoder.x86_emit_movq_xmm_r64(destination.id, scratch.id)
-      buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(
-        destination.id,
-        destination.id,
-        0x44,
-      )
+      return
     }
+    if buffer.use_constant_pool {
+      emit_pool_v128_load(buffer, destination, low, high)
+      return
+    }
+    emit_constant(buffer, W64, scratch, low)
+    buffer.encoder.x86_emit_movq_xmm_r64(destination.id, scratch.id)
+    buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(
+      destination.id,
+      destination.id,
+      0x44,
+    )
+    return
+  }
+  if buffer.use_constant_pool && high != 0UL {
+    emit_pool_v128_load(buffer, destination, low, high)
     return
   }
   emit_constant(buffer, W64, scratch, low)
@@ -1290,20 +1497,95 @@ fn emit_vector_constant(
 }
 
 ///|
+fn emit_xmm_select(
+  buffer : CodeBuffer,
+  ty : @native.ValueType,
+  condition : @vcode.PhysicalReg,
+  when_true : @vcode.PhysicalReg,
+  when_false : @vcode.PhysicalReg,
+  destination : @vcode.PhysicalReg,
+) -> Unit raise X64EmitError {
+  if !buffer.features.avx {
+    match ty {
+      F32 => {
+        buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
+        buffer.encoder.x86_emit_movd_r32_xmm(10, when_true.id)
+        buffer.encoder.x86_emit_movd_r32_xmm(11, when_false.id)
+        buffer.encoder.x86_emit_cmovcc_rr32(RawNe, 11, 10)
+        buffer.encoder.x86_emit_movd_xmm_r32(destination.id, 11)
+      }
+      F64 => {
+        buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
+        buffer.encoder.x86_emit_movq_r64_xmm(10, when_true.id)
+        buffer.encoder.x86_emit_movq_r64_xmm(11, when_false.id)
+        buffer.encoder.x86_emit_cmovcc_rr(RawNe, 11, 10)
+        buffer.encoder.x86_emit_movq_xmm_r64(destination.id, 11)
+      }
+      V128 => {
+        buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
+        let false_branch = buffer.emit_local_jcc(RawEq)
+        emit_move(buffer, V128, destination, when_true)
+        let done = buffer.emit_local_jmp()
+        buffer.patch_local_rel32(false_branch, buffer.position())
+        emit_move(buffer, V128, destination, when_false)
+        buffer.patch_local_rel32(done, buffer.position())
+      }
+      _ => raise InvalidFloatInstruction
+    }
+    return
+  }
+  if when_true == when_false {
+    emit_move(buffer, ty, destination, when_true)
+    return
+  }
+  // `cmp cond_32, 1` sets CF=1 iff cond_32 == 0; `sbb r10, r10` turns CF into
+  // an all-ones mask for `when_false` (cond == 0) and zero for `when_true`.
+  buffer.encoder.x86_emit_gpr_imm(Cmp, R32, condition.id, 1)
+  match ty {
+    F32 => {
+      buffer.encoder.x86_emit_gpr(Sbb, R32, 10, 10)
+      buffer.encoder.x86_emit_movd_xmm_r32(14, 10)
+      buffer.encoder.x86_emit_vblendvps_xmm(
+        destination.id,
+        when_true.id,
+        when_false.id,
+        14,
+      )
+    }
+    F64 => {
+      buffer.encoder.x86_emit_gpr(Sbb, R64, 10, 10)
+      buffer.encoder.x86_emit_movq_xmm_r64(14, 10)
+      buffer.encoder.x86_emit_vblendvpd_xmm(
+        destination.id,
+        when_true.id,
+        when_false.id,
+        14,
+      )
+    }
+    V128 => {
+      buffer.encoder.x86_emit_gpr(Sbb, R32, 10, 10)
+      buffer.encoder.x86_emit_movd_xmm_r32(14, 10)
+      buffer.encoder.x86_emit_pshufd_xmm_xmm_imm8(14, 14, 0)
+      buffer.encoder.x86_emit_vpblendvb_xmm(
+        destination.id,
+        when_true.id,
+        when_false.id,
+        14,
+      )
+    }
+    _ => raise InvalidFloatInstruction
+  }
+}
+
+///|
 fn emit_vector_select(
   buffer : CodeBuffer,
   condition : @vcode.PhysicalReg,
   when_true : @vcode.PhysicalReg,
   when_false : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
-) -> Unit {
-  buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
-  let false_branch = buffer.emit_local_jcc(RawEq)
-  emit_move(buffer, V128, destination, when_true)
-  let done = buffer.emit_local_jmp()
-  buffer.patch_local_rel32(false_branch, buffer.position())
-  emit_move(buffer, V128, destination, when_false)
-  buffer.patch_local_rel32(done, buffer.position())
+) -> Unit raise X64EmitError {
+  emit_xmm_select(buffer, V128, condition, when_true, when_false, destination)
 }
 
 ///|
@@ -1716,22 +1998,39 @@ fn emit_vector_int_binary(
 ) -> Unit raise X64EmitError {
   let raw_lane = raw_integer_lane(lane)
   match operation {
-    Add | Sub => {
-      let source = prepare_xmm_two_operand(buffer, destination, left, right)
-      if operation == Add {
-        buffer.encoder.x86_emit_padd_xmm_xmm(
-          raw_lane,
-          destination.id,
-          source.id,
-        )
+    Add | Sub =>
+      if buffer.features.avx {
+        if operation == Add {
+          buffer.encoder.x86_emit_vex_padd_xmm(
+            raw_lane,
+            destination.id,
+            left.id,
+            right.id,
+          )
+        } else {
+          buffer.encoder.x86_emit_vex_psub_xmm(
+            raw_lane,
+            destination.id,
+            left.id,
+            right.id,
+          )
+        }
       } else {
-        buffer.encoder.x86_emit_psub_xmm_xmm(
-          raw_lane,
-          destination.id,
-          source.id,
-        )
+        let source = prepare_xmm_two_operand(buffer, destination, left, right)
+        if operation == Add {
+          buffer.encoder.x86_emit_padd_xmm_xmm(
+            raw_lane,
+            destination.id,
+            source.id,
+          )
+        } else {
+          buffer.encoder.x86_emit_psub_xmm_xmm(
+            raw_lane,
+            destination.id,
+            source.id,
+          )
+        }
       }
-    }
     Mul =>
       if lane == I8x16 {
         let right_copy = @vcode.PhysicalReg(14, FpVector)
@@ -1756,12 +2055,12 @@ fn emit_vector_int_binary(
         buffer.encoder.x86_emit_xmm(Pand, destination.id, high.id)
         buffer.encoder.x86_emit_xmm(Por, destination.id, right_copy.id)
       } else if lane == I16x8 || lane == I32x4 {
-        let source = prepare_xmm_two_operand(buffer, destination, left, right)
-        if lane == I16x8 {
-          buffer.encoder.x86_emit_xmm(Pmullw, destination.id, source.id)
+        let op : @encoding.XmmRegisterOp = if lane == I16x8 {
+          Pmullw
         } else {
-          buffer.encoder.x86_emit_xmm(Pmulld, destination.id, source.id)
+          Pmulld
         }
+        emit_xmm_binary(buffer, op, destination, left, right)
       } else if lane == I64x2 {
         let left_source = if destination == left {
           let preserved = @vcode.PhysicalReg(14, FpVector)
@@ -1798,16 +2097,14 @@ fn emit_vector_int_binary(
       } else {
         raise InvalidVectorInstruction
       }
-    AverageUnsigned => {
-      let source = prepare_xmm_two_operand(buffer, destination, left, right)
+    AverageUnsigned =>
       if lane == I8x16 {
-        buffer.encoder.x86_emit_xmm(Pavgb, destination.id, source.id)
+        emit_xmm_binary(buffer, Pavgb, destination, left, right)
       } else if lane == I16x8 {
-        buffer.encoder.x86_emit_xmm(Pavgw, destination.id, source.id)
+        emit_xmm_binary(buffer, Pavgw, destination, left, right)
       } else {
         raise InvalidVectorInstruction
       }
-    }
     Min(signedness) | Max(signedness) =>
       if lane == I64x2 {
         let left_source = if destination == left {
@@ -1851,56 +2148,36 @@ fn emit_vector_int_binary(
           }
         }
       } else {
-        let source = prepare_xmm_two_operand(buffer, destination, left, right)
-        match (operation, signedness, lane) {
-          (Min(_), Signed, I8x16) =>
-            buffer.encoder.x86_emit_xmm(Pminsb, destination.id, source.id)
-          (Min(_), Signed, I16x8) =>
-            buffer.encoder.x86_emit_xmm(Pminsw, destination.id, source.id)
-          (Min(_), Signed, I32x4) =>
-            buffer.encoder.x86_emit_xmm(Pminsd, destination.id, source.id)
-          (Min(_), Unsigned, I8x16) =>
-            buffer.encoder.x86_emit_xmm(Pminub, destination.id, source.id)
-          (Min(_), Unsigned, I16x8) =>
-            buffer.encoder.x86_emit_xmm(Pminuw, destination.id, source.id)
-          (Min(_), Unsigned, I32x4) =>
-            buffer.encoder.x86_emit_xmm(Pminud, destination.id, source.id)
-          (Max(_), Signed, I8x16) =>
-            buffer.encoder.x86_emit_xmm(Pmaxsb, destination.id, source.id)
-          (Max(_), Signed, I16x8) =>
-            buffer.encoder.x86_emit_xmm(Pmaxsw, destination.id, source.id)
-          (Max(_), Signed, I32x4) =>
-            buffer.encoder.x86_emit_xmm(Pmaxsd, destination.id, source.id)
-          (Max(_), Unsigned, I8x16) =>
-            buffer.encoder.x86_emit_xmm(Pmaxub, destination.id, source.id)
-          (Max(_), Unsigned, I16x8) =>
-            buffer.encoder.x86_emit_xmm(Pmaxuw, destination.id, source.id)
-          (Max(_), Unsigned, I32x4) =>
-            buffer.encoder.x86_emit_xmm(Pmaxud, destination.id, source.id)
+        let op : @encoding.XmmRegisterOp = match (operation, signedness, lane) {
+          (Min(_), Signed, I8x16) => Pminsb
+          (Min(_), Signed, I16x8) => Pminsw
+          (Min(_), Signed, I32x4) => Pminsd
+          (Min(_), Unsigned, I8x16) => Pminub
+          (Min(_), Unsigned, I16x8) => Pminuw
+          (Min(_), Unsigned, I32x4) => Pminud
+          (Max(_), Signed, I8x16) => Pmaxsb
+          (Max(_), Signed, I16x8) => Pmaxsw
+          (Max(_), Signed, I32x4) => Pmaxsd
+          (Max(_), Unsigned, I8x16) => Pmaxub
+          (Max(_), Unsigned, I16x8) => Pmaxuw
+          (Max(_), Unsigned, I32x4) => Pmaxud
           _ => raise InvalidVectorInstruction
         }
+        emit_xmm_binary(buffer, op, destination, left, right)
       }
     SaturatingAdd(signedness) | SaturatingSub(signedness) => {
-      let source = prepare_xmm_two_operand(buffer, destination, left, right)
-      match (operation, signedness, lane) {
-        (SaturatingAdd(_), Signed, I8x16) =>
-          buffer.encoder.x86_emit_xmm(Paddsb, destination.id, source.id)
-        (SaturatingAdd(_), Signed, I16x8) =>
-          buffer.encoder.x86_emit_xmm(Paddsw, destination.id, source.id)
-        (SaturatingAdd(_), Unsigned, I8x16) =>
-          buffer.encoder.x86_emit_xmm(Paddusb, destination.id, source.id)
-        (SaturatingAdd(_), Unsigned, I16x8) =>
-          buffer.encoder.x86_emit_xmm(Paddusw, destination.id, source.id)
-        (SaturatingSub(_), Signed, I8x16) =>
-          buffer.encoder.x86_emit_xmm(Psubsb, destination.id, source.id)
-        (SaturatingSub(_), Signed, I16x8) =>
-          buffer.encoder.x86_emit_xmm(Psubsw, destination.id, source.id)
-        (SaturatingSub(_), Unsigned, I8x16) =>
-          buffer.encoder.x86_emit_xmm(Psubusb, destination.id, source.id)
-        (SaturatingSub(_), Unsigned, I16x8) =>
-          buffer.encoder.x86_emit_xmm(Psubusw, destination.id, source.id)
+      let op : @encoding.XmmRegisterOp = match (operation, signedness, lane) {
+        (SaturatingAdd(_), Signed, I8x16) => Paddsb
+        (SaturatingAdd(_), Signed, I16x8) => Paddsw
+        (SaturatingAdd(_), Unsigned, I8x16) => Paddusb
+        (SaturatingAdd(_), Unsigned, I16x8) => Paddusw
+        (SaturatingSub(_), Signed, I8x16) => Psubsb
+        (SaturatingSub(_), Signed, I16x8) => Psubsw
+        (SaturatingSub(_), Unsigned, I8x16) => Psubusb
+        (SaturatingSub(_), Unsigned, I16x8) => Psubusw
         _ => raise InvalidVectorInstruction
       }
+      emit_xmm_binary(buffer, op, destination, left, right)
     }
     ExtendMultiply(half, signedness) => {
       let first = @vcode.PhysicalReg(14, FpVector)
@@ -1916,13 +2193,10 @@ fn emit_vector_int_binary(
       )
       emit_vector_int_binary(buffer, lane, Mul, first, second, destination)
     }
-    Dot16To32Signed => {
-      let source = prepare_xmm_two_operand(buffer, destination, left, right)
-      buffer.encoder.x86_emit_xmm(Pmaddwd, destination.id, source.id)
-    }
+    Dot16To32Signed =>
+      emit_xmm_binary(buffer, Pmaddwd, destination, left, right)
     Q15MultiplyRoundedSaturating => {
-      let source = prepare_xmm_two_operand(buffer, destination, left, right)
-      buffer.encoder.x86_emit_xmm(Pmulhrsw, destination.id, source.id)
+      emit_xmm_binary(buffer, Pmulhrsw, destination, left, right)
       let minimum = @vcode.PhysicalReg(14, FpVector)
       let mask = @vcode.PhysicalReg(15, FpVector)
       emit_vector_constant(
@@ -1989,18 +2263,14 @@ fn emit_vector_narrow(
   high : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let high_source = prepare_xmm_two_operand(buffer, destination, low, high)
-  match (lane, signedness) {
-    (I8x16, Signed) =>
-      buffer.encoder.x86_emit_xmm(Packsswb, destination.id, high_source.id)
-    (I8x16, Unsigned) =>
-      buffer.encoder.x86_emit_xmm(Packuswb, destination.id, high_source.id)
-    (I16x8, Signed) =>
-      buffer.encoder.x86_emit_xmm(Packssdw, destination.id, high_source.id)
-    (I16x8, Unsigned) =>
-      buffer.encoder.x86_emit_xmm(Packusdw, destination.id, high_source.id)
+  let op : @encoding.XmmRegisterOp = match (lane, signedness) {
+    (I8x16, Signed) => Packsswb
+    (I8x16, Unsigned) => Packuswb
+    (I16x8, Signed) => Packssdw
+    (I16x8, Unsigned) => Packusdw
     _ => raise InvalidVectorInstruction
   }
+  emit_xmm_binary(buffer, op, destination, low, high)
 }
 
 ///|
@@ -2530,36 +2800,27 @@ fn emit_vector_float_binary(
     return
   }
   if operation == PseudoMin || operation == PseudoMax {
-    let source = prepare_xmm_two_operand(buffer, destination, right, left)
-    if f32 {
-      if operation == PseudoMin {
-        buffer.encoder.x86_emit_xmm(Minps, destination.id, source.id)
-      } else {
-        buffer.encoder.x86_emit_xmm(Maxps, destination.id, source.id)
-      }
-    } else if operation == PseudoMin {
-      buffer.encoder.x86_emit_xmm(Minpd, destination.id, source.id)
-    } else {
-      buffer.encoder.x86_emit_xmm(Maxpd, destination.id, source.id)
+    let op : @encoding.XmmRegisterOp = match (f32, operation == PseudoMin) {
+      (true, true) => Minps
+      (true, false) => Maxps
+      (false, true) => Minpd
+      (false, false) => Maxpd
     }
+    emit_xmm_binary(buffer, op, destination, right, left)
     return
   }
-  let source = prepare_xmm_two_operand(buffer, destination, left, right)
-  match (f32, operation) {
-    (true, Add) => buffer.encoder.x86_emit_xmm(Addps, destination.id, source.id)
-    (false, Add) =>
-      buffer.encoder.x86_emit_xmm(Addpd, destination.id, source.id)
-    (true, Sub) => buffer.encoder.x86_emit_xmm(Subps, destination.id, source.id)
-    (false, Sub) =>
-      buffer.encoder.x86_emit_xmm(Subpd, destination.id, source.id)
-    (true, Mul) => buffer.encoder.x86_emit_xmm(Mulps, destination.id, source.id)
-    (false, Mul) =>
-      buffer.encoder.x86_emit_xmm(Mulpd, destination.id, source.id)
-    (true, Div) => buffer.encoder.x86_emit_xmm(Divps, destination.id, source.id)
-    (false, Div) =>
-      buffer.encoder.x86_emit_xmm(Divpd, destination.id, source.id)
+  let op : @encoding.XmmRegisterOp = match (f32, operation) {
+    (true, Add) => Addps
+    (false, Add) => Addpd
+    (true, Sub) => Subps
+    (false, Sub) => Subpd
+    (true, Mul) => Mulps
+    (false, Mul) => Mulpd
+    (true, Div) => Divps
+    (false, Div) => Divpd
     _ => raise InvalidVectorInstruction
   }
+  emit_xmm_binary(buffer, op, destination, left, right)
 }
 
 ///|
@@ -2648,8 +2909,7 @@ fn emit_vector_relaxed_dot8_to16(
   right : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let source = prepare_xmm_two_operand(buffer, destination, right, left)
-  buffer.encoder.x86_emit_xmm(Pmaddubsw, destination.id, source.id)
+  emit_xmm_binary(buffer, Pmaddubsw, destination, right, left)
 }
 
 ///|
@@ -2669,20 +2929,27 @@ fn emit_vector_bitwise(
       buffer.encoder.x86_emit_xmm(Pxor, destination.id, ones.id)
     }
     And | Or | Xor => {
-      let source = prepare_xmm_two_operand(buffer, destination, first, second)
-      match operation {
-        And => buffer.encoder.x86_emit_xmm(Pand, destination.id, source.id)
-        Or => buffer.encoder.x86_emit_xmm(Por, destination.id, source.id)
-        Xor => buffer.encoder.x86_emit_xmm(Pxor, destination.id, source.id)
-        _ => ()
+      let op : @encoding.XmmRegisterOp = match operation {
+        And => Pand
+        Or => Por
+        _ => Pxor
       }
+      emit_xmm_binary(buffer, op, destination, first, second)
     }
-    AndNot => {
-      let scratch = @vcode.PhysicalReg(14, FpVector)
-      emit_move(buffer, V128, scratch, second)
-      buffer.encoder.x86_emit_xmm(Pandn, scratch.id, first.id)
-      emit_move(buffer, V128, destination, scratch)
-    }
+    AndNot =>
+      if buffer.features.avx {
+        buffer.encoder.x86_emit_vex_xmm(
+          Pandn,
+          destination.id,
+          second.id,
+          first.id,
+        )
+      } else {
+        let scratch = @vcode.PhysicalReg(14, FpVector)
+        emit_move(buffer, V128, scratch, second)
+        buffer.encoder.x86_emit_xmm(Pandn, scratch.id, first.id)
+        emit_move(buffer, V128, destination, scratch)
+      }
     BitSelect => {
       let second_copy = @vcode.PhysicalReg(15, FpVector)
       let mask_copy = @vcode.PhysicalReg(14, FpVector)
@@ -2693,6 +2960,27 @@ fn emit_vector_bitwise(
       buffer.encoder.x86_emit_xmm(Pand, destination.id, mask_copy.id)
       buffer.encoder.x86_emit_xmm(Pxor, destination.id, second_copy.id)
     }
+  }
+}
+
+///|
+fn emit_xmm_binary(
+  buffer : CodeBuffer,
+  operation : @encoding.XmmRegisterOp,
+  destination : @vcode.PhysicalReg,
+  left : @vcode.PhysicalReg,
+  right : @vcode.PhysicalReg,
+) -> Unit raise X64EmitError {
+  if buffer.features.avx {
+    buffer.encoder.x86_emit_vex_xmm(
+      operation,
+      destination.id,
+      left.id,
+      right.id,
+    )
+  } else {
+    let source = prepare_xmm_two_operand(buffer, destination, left, right)
+    buffer.encoder.x86_emit_xmm(operation, destination.id, source.id)
   }
 }
 
@@ -2901,18 +3189,18 @@ fn emit_float_binary(
     emit_scalar_min_max(buffer, ty, operation == Min, left, right, destination)
     return
   }
-  let source = prepare_xmm_two_operand(buffer, destination, left, right)
-  match (ty, operation) {
-    (F32, Add) => buffer.encoder.x86_emit_xmm(Addss, destination.id, source.id)
-    (F64, Add) => buffer.encoder.x86_emit_xmm(Addsd, destination.id, source.id)
-    (F32, Sub) => buffer.encoder.x86_emit_xmm(Subss, destination.id, source.id)
-    (F64, Sub) => buffer.encoder.x86_emit_xmm(Subsd, destination.id, source.id)
-    (F32, Mul) => buffer.encoder.x86_emit_xmm(Mulss, destination.id, source.id)
-    (F64, Mul) => buffer.encoder.x86_emit_xmm(Mulsd, destination.id, source.id)
-    (F32, Div) => buffer.encoder.x86_emit_xmm(Divss, destination.id, source.id)
-    (F64, Div) => buffer.encoder.x86_emit_xmm(Divsd, destination.id, source.id)
+  let op : @encoding.XmmRegisterOp = match (ty, operation) {
+    (F32, Add) => Addss
+    (F64, Add) => Addsd
+    (F32, Sub) => Subss
+    (F64, Sub) => Subsd
+    (F32, Mul) => Mulss
+    (F64, Mul) => Mulsd
+    (F32, Div) => Divss
+    (F64, Div) => Divsd
     _ => raise InvalidFloatInstruction
   }
+  emit_xmm_binary(buffer, op, destination, left, right)
 }
 
 ///|
@@ -3481,7 +3769,7 @@ fn emit_tail_return_thunk(
   thunk_address : Int32?,
 ) -> Unit raise X64EmitError {
   if plan.synthetic_return_size > 0 {
-    buffer.patch_local_rel32(thunk_address.unwrap(), buffer.position())
+    buffer.patch_local_rip_disp32(thunk_address.unwrap(), buffer.position())
     emit_sp_adjust(buffer, false, plan.thunk_cleanup_size)
     buffer.encoder.x86_emit_ret()
   }
@@ -3774,38 +4062,29 @@ fn emit_instruction(
       }
     Move(ty) => emit_move(buffer, ty, reg(1), reg(0))
     CarrierMove(_, to) => emit_move(buffer, to, reg(1), reg(0))
-    Select(ty) => {
-      buffer.encoder.x86_emit_gpr(Test, R32, reg(0).id, reg(0).id)
+    Select(ty) =>
       match ty {
-        I32 =>
+        I32 => {
+          buffer.encoder.x86_emit_gpr(Test, R32, reg(0).id, reg(0).id)
           if reg(3) == reg(1) {
             buffer.encoder.x86_emit_cmovcc_rr32(RawEq, reg(3).id, reg(2).id)
           } else {
             buffer.encoder.x86_emit_gpr(Mov, R32, reg(3).id, reg(2).id)
             buffer.encoder.x86_emit_cmovcc_rr32(RawNe, reg(3).id, reg(1).id)
           }
-        I64 | Ptr64 | GcRef64 =>
+        }
+        I64 | Ptr64 | GcRef64 => {
+          buffer.encoder.x86_emit_gpr(Test, R32, reg(0).id, reg(0).id)
           if reg(3) == reg(1) {
             buffer.encoder.x86_emit_cmovcc_rr(RawEq, reg(3).id, reg(2).id)
           } else {
             buffer.encoder.x86_emit_gpr(Mov, R64, reg(3).id, reg(2).id)
             buffer.encoder.x86_emit_cmovcc_rr(RawNe, reg(3).id, reg(1).id)
           }
-        F32 => {
-          buffer.encoder.x86_emit_movd_r32_xmm(10, reg(1).id)
-          buffer.encoder.x86_emit_movd_r32_xmm(11, reg(2).id)
-          buffer.encoder.x86_emit_cmovcc_rr32(RawNe, 11, 10)
-          buffer.encoder.x86_emit_movd_xmm_r32(reg(3).id, 11)
         }
-        F64 => {
-          buffer.encoder.x86_emit_movq_r64_xmm(10, reg(1).id)
-          buffer.encoder.x86_emit_movq_r64_xmm(11, reg(2).id)
-          buffer.encoder.x86_emit_cmovcc_rr(RawNe, 11, 10)
-          buffer.encoder.x86_emit_movq_xmm_r64(reg(3).id, 11)
-        }
+        F32 | F64 => emit_xmm_select(buffer, ty, reg(0), reg(1), reg(2), reg(3))
         V128 => raise InvalidFloatInstruction
       }
-    }
     SpectreGuard =>
       // CMOV preserves the bounds-condition data dependency without creating
       // a second branch for the processor to mispredict.
@@ -3902,7 +4181,37 @@ fn emit_instruction(
     IntBinaryImmediate(width, operation, bits) =>
       emit_int_binary_immediate(buffer, width, operation, bits, reg(1), reg(0))
     IntAddShiftedLeft(width, amount) =>
-      emit_int_add_shifted_left(buffer, width, amount, reg(2), reg(0), reg(1))
+      emit_int_add_shifted_left(
+        buffer,
+        width,
+        amount,
+        0,
+        reg(2),
+        reg(0),
+        reg(1),
+      )
+    IntAddShiftedLeftImmediate(width, amount, disp) =>
+      emit_int_add_shifted_left(
+        buffer,
+        width,
+        amount,
+        disp,
+        reg(2),
+        reg(0),
+        reg(1),
+      )
+    IntShiftVariableBmi2(width, shift_op) =>
+      buffer.encoder.x86_emit_shiftx(
+        shift_op,
+        if width == W32 {
+          R32
+        } else {
+          R64
+        },
+        reg(2).id,
+        reg(0).id,
+        reg(1).id,
+      )
     PopulationCount(width) =>
       emit_population_count(buffer, width, reg(1), reg(0))
     IntHighMultiply(width, signedness) | IntWideMultiply(width, signedness) =>
@@ -4477,7 +4786,10 @@ fn emit_instruction(
         function.instruction_successor_target(instruction, 0).unwrap(),
       )
       if next_block != Some(target) {
-        buffer.x86_emit_jmp_rel32(function.block_index(target).unwrap())
+        buffer.x86_emit_jmp_rel32(
+          function.block_index(target).unwrap(),
+          remaining_in_block_max=0,
+        )
       }
     }
     BranchNonZero32 => {
@@ -4553,7 +4865,7 @@ fn patch_branches(
       buffer,
       fixup.displacement_offset,
       target,
-      32,
+      fixup.bits,
       next_instruction_offset=fixup.next_instruction_offset,
     )
   }
@@ -4568,6 +4880,13 @@ fn patch_relative_branch(
   next_instruction_offset~ : Int32 = offset + 4,
 ) -> Unit raise X64EmitError {
   let delta = target - next_instruction_offset
+  if bits == 8 {
+    if delta < -128 || delta > 127 {
+      raise BranchOutOfRange(offset=delta, bits~)
+    }
+    buffer.code[offset] = (delta & 0xFF).to_byte()
+    return
+  }
   if bits != 32 || delta < -0x80000000 || delta > 0x7FFFFFFF {
     raise BranchOutOfRange(offset=delta, bits~)
   }
@@ -4575,19 +4894,233 @@ fn patch_relative_branch(
 }
 
 ///|
+fn clamp_byte_bound(sum : Int32) -> Int32 {
+  if sum > 100000000 {
+    100000000
+  } else {
+    sum
+  }
+}
+
+///|
+fn edit_bytes_upper_bound(
+  allocation : @vcode.Allocation,
+  instruction : @vcode.Instruction,
+  abi_materialization : Bool,
+) -> Int32 {
+  if abi_materialization {
+    return 0
+  }
+  let before = allocation.edits_at(instruction, Before).length()
+  let after = allocation.edits_at(instruction, After).length()
+  (before + after) * 40
+}
+
+///|
+fn max_single_inst_bytes(
+  function : @vcode.Function[X64Inst],
+  instruction : @vcode.Instruction,
+) -> Int32 {
+  match function.instruction(instruction).unwrap() {
+    KeepAlive(_) => 0
+    Trap(_) => 8
+    Move(_) | CarrierMove(_, _) | LoadNull(_) | LoadConstant(_, _) => 12
+    LoadFloatConstant(_, _) => 20
+    LoadVectorConstant(low, high) =>
+      if low == 0UL && high == 0UL {
+        8
+      } else {
+        36
+      }
+    IntBinary(_, _)
+    | IntShiftImmediate(_, _, _)
+    | IntBinaryImmediate(_, _, _)
+    | IntAddShiftedLeft(_, _)
+    | IntAddShiftedLeftImmediate(_, _, _)
+    | IntShiftVariableBmi2(_, _) => 20
+    CompareSet(_, _)
+    | CompareSetImmediate(_, _, _)
+    | ReferenceCompareSet(_, _) => 24
+    ScalarLoad(_, _, _, _)
+    | ScalarStore(_, _, _)
+    | ScalarLoadIndexed(_, _, _, _, _)
+    | ScalarStoreIndexed(_, _, _, _) => 32
+    Jump => {
+      let succ0 = function.instruction_successor_target(instruction, 0).unwrap()
+      function.block_parameters(succ0).length() * 40 + 8
+    }
+    BranchNonZero32 | BranchCompare(_, _) | BranchCompareImmediate(_, _, _) => {
+      let succ0 = function.instruction_successor_target(instruction, 0).unwrap()
+      let succ1 = function.instruction_successor_target(instruction, 1).unwrap()
+      (
+        function.block_parameters(succ0).length() +
+        function.block_parameters(succ1).length()
+      ) *
+      40 +
+      24
+    }
+    _ => 1000
+  }
+}
+
+///|
+fn emit_canonical_nop(buffer : CodeBuffer, count : Int32) -> Unit {
+  match count {
+    1 => buffer.emit_byte(0x90)
+    2 => {
+      buffer.emit_byte(0x66)
+      buffer.emit_byte(0x90)
+    }
+    3 => {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x00)
+    }
+    4 => {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x40)
+      buffer.emit_byte(0x00)
+    }
+    5 => {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x44)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+    }
+    6 => {
+      buffer.emit_byte(0x66)
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x44)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+    }
+    7 => {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x80)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+    }
+    8 => {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(0x1F)
+      buffer.emit_byte(0x84)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+      buffer.emit_byte(0x00)
+    }
+    n if n > 8 && n <= 15 => {
+      emit_canonical_nop(buffer, 8)
+      emit_canonical_nop(buffer, n - 8)
+    }
+    _ => ()
+  }
+}
+
+///|
+fn compute_layout_byte_bounds(
+  function : @vcode.Function[X64Inst],
+  allocation : @vcode.Allocation,
+  layout : ArrayView[@vcode.Block],
+) -> (Array[Int32], Array[Int32], Array[Bool]) raise X64EmitError {
+  let block_layout_index = Array::make(function.block_count(), -1)
+  for block_index, block in layout {
+    block_layout_index[function.block_index(block).unwrap()] = block_index
+  }
+  let is_loop_header = Array::make(function.block_count(), false)
+  for block_index, block in layout {
+    let terminator = function.block_terminator(block).unwrap()
+    let succ_count = function.instruction_successor_count(terminator)
+    for s in 0..<succ_count {
+      let raw_target = function
+        .instruction_successor_target(terminator, s)
+        .unwrap()
+      let raw_id = function.block_index(raw_target).unwrap()
+      if raw_id >= 0 &&
+        block_layout_index[raw_id] >= 0 &&
+        block_layout_index[raw_id] <= block_index {
+        is_loop_header[raw_id] = true
+      }
+      let threaded = threaded_branch_target(function, allocation, raw_target)
+      let threaded_id = function.block_index(threaded).unwrap()
+      if threaded_id >= 0 &&
+        block_layout_index[threaded_id] >= 0 &&
+        block_layout_index[threaded_id] <= block_index {
+        is_loop_header[threaded_id] = true
+      }
+    }
+  }
+  let layout_max_prefix = Array::make(layout.length() + 1, 0)
+  for block_index, block in layout {
+    let block_id = function.block_index(block).unwrap()
+    let mut block_bound = if block_index > 0 && is_loop_header[block_id] {
+      15
+    } else {
+      0
+    }
+    for instruction in function.block_body_view(block) {
+      let abi = is_abi_materialization(
+        function.instruction(instruction).unwrap(),
+      )
+      block_bound = clamp_byte_bound(
+        block_bound +
+        edit_bytes_upper_bound(allocation, instruction, abi) +
+        (if abi { 1000 } else { max_single_inst_bytes(function, instruction) }),
+      )
+    }
+    let terminator = function.block_terminator(block).unwrap()
+    block_bound = clamp_byte_bound(
+      block_bound +
+      edit_bytes_upper_bound(allocation, terminator, false) +
+      max_single_inst_bytes(function, terminator),
+    )
+    layout_max_prefix[block_index + 1] = clamp_byte_bound(
+      layout_max_prefix[block_index] + block_bound,
+    )
+  }
+  (block_layout_index, layout_max_prefix, is_loop_header)
+}
+
+///|
 fn emit_verified(
   function : @vcode.Function[X64Inst],
   allocation : @vcode.Allocation,
   frame : X64Frame,
+  features~ : X64Features = X64Features::baseline(),
 ) -> @code_object.UnlinkedCodeObject raise X64EmitError {
-  let buffer = CodeBuffer()
   let block_offsets = Array::make(function.block_count(), -1)
+  let layout = function.emission_layout()
+  let (block_layout_index, layout_max_prefix, is_loop_header) = compute_layout_byte_bounds(
+    function, allocation, layout,
+  )
+  let buffer = CodeBuffer(
+    features~,
+    use_constant_pool=true,
+    block_offsets~,
+    block_layout_index~,
+    layout_max_prefix~,
+  )
   let sites = @vcode.CodeSites()
   let unwind : Array[@code_object.UnwindDirective] = []
   emit_prologue(buffer, frame, unwind)
-  let layout = function.emission_layout()
+  let mut prev_can_fallthrough = true
   for block_index, block in layout {
-    block_offsets[function.block_index(block).unwrap()] = buffer.position()
+    let block_id = function.block_index(block).unwrap()
+    if block_index > 0 && is_loop_header[block_id] {
+      let pad = (16 - (buffer.position() & 15)) & 15
+      if pad > 0 && (!prev_can_fallthrough || pad <= 7) {
+        emit_canonical_nop(buffer, pad)
+      }
+    }
+    buffer.current_layout_index = block_index
+    block_offsets[block_id] = buffer.position()
     // ABI transfer groups borrow this one snapshot; never copy/search the block
     // again for each materialized argument or result.
     let body = function.block_body_view(block)
@@ -4618,6 +5151,10 @@ fn emit_verified(
     }
     let terminator = function.block_terminator(block).unwrap()
     let next_block = layout.get(block_index + 1)
+    buffer.current_after_terminator_max = allocation
+      .edits_at(terminator, After)
+      .length() *
+      40
     emit_edits_at(buffer, function, allocation, frame, terminator, Before)
     let terminator_offset = emit_instruction(
       buffer,
@@ -4634,8 +5171,25 @@ fn emit_verified(
       buffer, function, allocation, frame, terminator, terminator_offset, sites,
     )
     emit_edits_at(buffer, function, allocation, frame, terminator, After)
+    prev_can_fallthrough = match function.instruction(terminator).unwrap() {
+      Return
+      | Trap(_)
+      | TailCallDirect(_, _, _)
+      | TailCallIndirect(_, _)
+      | Switch(_, _) => false
+      Jump => {
+        let target = threaded_branch_target(
+          function,
+          allocation,
+          function.instruction_successor_target(terminator, 0).unwrap(),
+        )
+        next_block == Some(target)
+      }
+      _ => true
+    }
   }
   patch_branches(buffer, function, block_offsets)
+  buffer.flush_constant_pool()
   sites.build(X64, buffer.code, buffer.relocations, unwind) catch {
     error => raise InvalidCodeObject(cause=error)
   }
@@ -4685,16 +5239,58 @@ fn CodeBuffer::x86_emit_fma213(
 }
 
 ///|
+fn CodeBuffer::can_use_forward_rel8(
+  self : CodeBuffer,
+  target_block : Int32,
+  remaining_in_block_max : Int32,
+) -> Bool {
+  if remaining_in_block_max > 120 ||
+    self.current_layout_index < 0 ||
+    target_block < 0 ||
+    target_block >= self.block_layout_index.length() {
+    return false
+  }
+  let target_layout = self.block_layout_index[target_block]
+  if target_layout <= self.current_layout_index {
+    return false
+  }
+  let intervening = self.layout_max_prefix[target_layout] -
+    self.layout_max_prefix[self.current_layout_index + 1]
+  remaining_in_block_max + self.current_after_terminator_max + intervening <=
+  120
+}
+
+///|
 fn CodeBuffer::x86_emit_jmp_rel32(
   self : CodeBuffer,
   target_block : Int32,
+  remaining_in_block_max~ : Int32 = 1000,
 ) -> Unit {
+  if target_block >= 0 &&
+    target_block < self.block_offsets.length() &&
+    self.block_offsets[target_block] >= 0 {
+    let short_delta = self.block_offsets[target_block] -
+      (self.current_pos() + 2)
+    if short_delta >= -128 && short_delta <= 127 {
+      self.emit_byte(0xEB)
+      self.emit_byte(short_delta)
+      return
+    }
+  }
+  if self.can_use_forward_rel8(target_block, remaining_in_block_max) {
+    self.emit_byte(0xEB)
+    let disp_offset = self.current_pos()
+    self.emit_byte(0)
+    let next_ip_offset = self.current_pos()
+    self.add_x86_fixup(target_block, disp_offset, next_ip_offset, 8)
+    return
+  }
   // jmp rel32: E9 disp32
   self.emit_byte(0xE9)
   let disp_offset = self.current_pos()
   emit_u32_le(self.encoder, 0)
   let next_ip_offset = self.current_pos()
-  self.add_x86_rel32_fixup(target_block, disp_offset, next_ip_offset)
+  self.add_x86_fixup(target_block, disp_offset, next_ip_offset, 32)
 }
 
 ///|
@@ -4702,12 +5298,32 @@ fn CodeBuffer::x86_emit_jcc_rel32(
   self : CodeBuffer,
   cond : RawCondition,
   target_block : Int32,
+  remaining_in_block_max~ : Int32 = 1000,
 ) -> Unit {
+  if target_block >= 0 &&
+    target_block < self.block_offsets.length() &&
+    self.block_offsets[target_block] >= 0 {
+    let short_delta = self.block_offsets[target_block] -
+      (self.current_pos() + 2)
+    if short_delta >= -128 && short_delta <= 127 {
+      self.emit_byte(x86_cond_to_jcc_opcode(cond) - 0x10)
+      self.emit_byte(short_delta)
+      return
+    }
+  }
+  if self.can_use_forward_rel8(target_block, remaining_in_block_max) {
+    self.emit_byte(x86_cond_to_jcc_opcode(cond) - 0x10)
+    let disp_offset = self.current_pos()
+    self.emit_byte(0)
+    let next_ip_offset = self.current_pos()
+    self.add_x86_fixup(target_block, disp_offset, next_ip_offset, 8)
+    return
+  }
   // jcc rel32: 0F 8? disp32
   self.emit_byte(0x0F)
   self.emit_byte(x86_cond_to_jcc_opcode(cond))
   let disp_offset = self.current_pos()
   emit_u32_le(self.encoder, 0)
   let next_ip_offset = self.current_pos()
-  self.add_x86_rel32_fixup(target_block, disp_offset, next_ip_offset)
+  self.add_x86_fixup(target_block, disp_offset, next_ip_offset, 32)
 }

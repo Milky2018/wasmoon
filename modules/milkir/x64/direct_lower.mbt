@@ -73,6 +73,7 @@ fn DirectLoweringScratch::any_outputs(
 ///|
 fn lower_direct_operation(
   context : LoweringContext,
+  features : X64Features,
   builder : @vcode.CheckedBuilder[X64Inst],
   block : @vcode.Block,
   block_index : Int32,
@@ -110,6 +111,23 @@ fn lower_direct_operation(
     )
     |> ignore
     return []
+  }
+  if operation is IntAddShiftedLeftImmediate(amount, disp) {
+    guard optional_gpr_width(result_types.get(0)) is Some(width) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    if amount >= 1 && amount <= 3 {
+      let inst = IntAddShiftedLeftImmediate(width, amount, disp)
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
   }
   if operation is (IntAddShiftedLeft(amount) | IntAddShiftedRight(amount)) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
@@ -779,9 +797,24 @@ fn lower_direct_operation(
         None => None
       }
     IntBinary(binary) =>
-      match (optional_gpr_width(result_types.get(0)), lower_binary(binary)) {
-        (Some(width), Some(binary)) => Some(IntBinary(width, binary))
-        _ => None
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) if features.bmi2 && binary is ShiftLeft =>
+          Some(IntShiftVariableBmi2(width, Shlx))
+        Some(width) if features.bmi2 && binary is SignedShiftRight =>
+          Some(IntShiftVariableBmi2(width, Sarx))
+        Some(width) if features.bmi2 && binary is UnsignedShiftRight =>
+          Some(IntShiftVariableBmi2(width, Shrx))
+        Some(width) =>
+          match lower_binary(binary) {
+            Some(binary) => Some(IntBinary(width, binary))
+            None => None
+          }
+        None => None
+      }
+    IntAndNot =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntBinary(width, AndNot))
+        None => None
       }
     IntCompareSelect(comparison) =>
       match
@@ -972,6 +1005,7 @@ fn lower_direct_operation(
 struct DirectLoweringSession {
   state : @vcode.DirectLoweringState[X64Inst, X64LowerError]
   scratch : DirectLoweringScratch
+  features : X64Features
 }
 
 ///|
@@ -1042,6 +1076,7 @@ pub fn DirectLoweringSession::new(
   parameter_types : Array[@native.ValueType],
   result_types : Array[@native.ValueType],
   context : LoweringContext,
+  features~ : X64Features = X64Features::baseline(),
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise X64LowerError {
   on_event(TargetConstructionStarted)
@@ -1060,6 +1095,7 @@ pub fn DirectLoweringSession::new(
       builder, context, protocol, signature, values, result_area, on_event,
     ),
     scratch: DirectLoweringScratch(),
+    features,
   }
 }
 
@@ -1092,6 +1128,7 @@ fn DirectLoweringSession::emit(
   } else {
     lower_direct_operation(
       self.state.context,
+      self.features,
       self.state.builder,
       block,
       block_id,
@@ -1419,8 +1456,10 @@ pub fn DirectLoweringSession::sink(
     borrows_emit_ids=true,
     borrows_result_types=true,
     supports_shifted_add=true,
+    supports_shifted_add_immediate=true,
     supports_indexed_memory=true,
     supports_wide_multiply=true,
+    supports_and_not=self.features.bmi1,
     folds_unsigned_index_into_memory=false,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

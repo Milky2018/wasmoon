@@ -22,17 +22,26 @@ pub impl Show for X64CompileError with fn output(self, logger) {
 struct CompilationSession {
   allocation : @vcode_regalloc.AllocationSession
   allocation_environment : @vcode_regalloc.VCodeAllocationEnvironment
+  features : X64Features
 }
 
 ///|
-pub fn CompilationSession::CompilationSession() -> CompilationSession {
+pub fn CompilationSession::CompilationSession(
+  features~ : X64Features = X64Features::baseline(),
+) -> CompilationSession {
   {
+    features,
     allocation: AllocationSession(),
     allocation_environment: @vcode_regalloc.VCodeAllocationEnvironment(
       allocatable_physical_regs(),
       spill_scratch_regs(),
     ).with_fixed_operand_regs(fixed_operand_only_regs()),
   }
+}
+
+///|
+pub fn CompilationSession::features(self : CompilationSession) -> X64Features {
+  self.features
 }
 
 ///|
@@ -70,7 +79,12 @@ fn CompilationSession::compile_selected_function(
   }
   on_event(FramePlanningFinished)
   on_event(EmissionStarted)
-  let object = emit_verified(function, allocation, frame) catch {
+  let object = emit_verified(
+    function,
+    allocation,
+    frame,
+    features=self.features,
+  ) catch {
     error => raise EmissionFailed(cause=error)
   }
   on_event(EmissionFinished)

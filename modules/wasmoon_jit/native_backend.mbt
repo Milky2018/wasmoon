@@ -17,9 +17,10 @@ priv enum NativeBackend {
 fn NativeBackend::new(
   target : NativeTarget,
   lse_atomic_add~ : Bool = false,
+  x64_features~ : @x64_target.X64Features = @x64_target.X64Features::baseline(),
 ) -> NativeBackend {
   match target {
-    X64 => X64(CompilationSession())
+    X64 => X64(CompilationSession(features=x64_features))
     AArch64 => AArch64(CompilationSession(lse_atomic_add~))
   }
 }
@@ -68,6 +69,7 @@ fn NativeBackend::compile(
         signature.params,
         signature.results,
         context,
+        features=compilation.features(),
         on_event~,
       ) catch {
         error => raise X64LoweringFailed(cause=error)
