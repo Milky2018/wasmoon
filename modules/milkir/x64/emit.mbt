@@ -30,10 +30,11 @@ priv struct CodeBuffer {
   features : X64Features
   use_constant_pool : Bool
   pool_128 : Array[(UInt64, UInt64)]
+  pool_128_index : Map[(UInt64, UInt64), Int32]
   pool_fixups : Array[ConstPoolFixup]
   block_offsets : Array[Int32]
   block_layout_index : Array[Int32]
-  layout_max_prefix : Array[Int32]
+  layout_max_prefix : Array[Int64]
   mut current_layout_index : Int32
   mut current_after_terminator_max : Int32
 }
@@ -71,7 +72,7 @@ fn CodeBuffer::CodeBuffer(
   use_constant_pool~ : Bool = false,
   block_offsets~ : Array[Int32] = [],
   block_layout_index~ : Array[Int32] = [],
-  layout_max_prefix~ : Array[Int32] = [],
+  layout_max_prefix~ : Array[Int64] = [],
 ) -> CodeBuffer {
   let code : Array[Byte] = []
   {
@@ -82,6 +83,7 @@ fn CodeBuffer::CodeBuffer(
     features,
     use_constant_pool,
     pool_128: [],
+    pool_128_index: Map([]),
     pool_fixups: [],
     block_offsets,
     block_layout_index,
@@ -97,14 +99,16 @@ fn CodeBuffer::intern_pool_128(
   low : UInt64,
   high : UInt64,
 ) -> Int32 {
-  for index, entry in self.pool_128 {
-    if entry.0 == low && entry.1 == high {
-      return index
+  let key = (low, high)
+  match self.pool_128_index.get(key) {
+    Some(index) => index
+    None => {
+      let index = self.pool_128.length()
+      self.pool_128.push(key)
+      self.pool_128_index[key] = index
+      index
     }
   }
-  let index = self.pool_128.length()
-  self.pool_128.push((low, high))
-  index
 }
 
 ///|
@@ -2055,7 +2059,7 @@ fn emit_vector_int_binary(
         buffer.encoder.x86_emit_xmm(Pand, destination.id, high.id)
         buffer.encoder.x86_emit_xmm(Por, destination.id, right_copy.id)
       } else if lane == I16x8 || lane == I32x4 {
-        let op : @encoding.XmmRegisterOp = if lane == I16x8 {
+        let op : @encoding.VexXmmBinaryOp = if lane == I16x8 {
           Pmullw
         } else {
           Pmulld
@@ -2148,7 +2152,8 @@ fn emit_vector_int_binary(
           }
         }
       } else {
-        let op : @encoding.XmmRegisterOp = match (operation, signedness, lane) {
+        let op : @encoding.VexXmmBinaryOp = match
+          (operation, signedness, lane) {
           (Min(_), Signed, I8x16) => Pminsb
           (Min(_), Signed, I16x8) => Pminsw
           (Min(_), Signed, I32x4) => Pminsd
@@ -2166,7 +2171,7 @@ fn emit_vector_int_binary(
         emit_xmm_binary(buffer, op, destination, left, right)
       }
     SaturatingAdd(signedness) | SaturatingSub(signedness) => {
-      let op : @encoding.XmmRegisterOp = match (operation, signedness, lane) {
+      let op : @encoding.VexXmmBinaryOp = match (operation, signedness, lane) {
         (SaturatingAdd(_), Signed, I8x16) => Paddsb
         (SaturatingAdd(_), Signed, I16x8) => Paddsw
         (SaturatingAdd(_), Unsigned, I8x16) => Paddusb
@@ -2263,7 +2268,7 @@ fn emit_vector_narrow(
   high : @vcode.PhysicalReg,
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  let op : @encoding.XmmRegisterOp = match (lane, signedness) {
+  let op : @encoding.VexXmmBinaryOp = match (lane, signedness) {
     (I8x16, Signed) => Packsswb
     (I8x16, Unsigned) => Packuswb
     (I16x8, Signed) => Packssdw
@@ -2800,7 +2805,7 @@ fn emit_vector_float_binary(
     return
   }
   if operation == PseudoMin || operation == PseudoMax {
-    let op : @encoding.XmmRegisterOp = match (f32, operation == PseudoMin) {
+    let op : @encoding.VexXmmBinaryOp = match (f32, operation == PseudoMin) {
       (true, true) => Minps
       (true, false) => Maxps
       (false, true) => Minpd
@@ -2809,7 +2814,7 @@ fn emit_vector_float_binary(
     emit_xmm_binary(buffer, op, destination, right, left)
     return
   }
-  let op : @encoding.XmmRegisterOp = match (f32, operation) {
+  let op : @encoding.VexXmmBinaryOp = match (f32, operation) {
     (true, Add) => Addps
     (false, Add) => Addpd
     (true, Sub) => Subps
@@ -2929,7 +2934,7 @@ fn emit_vector_bitwise(
       buffer.encoder.x86_emit_xmm(Pxor, destination.id, ones.id)
     }
     And | Or | Xor => {
-      let op : @encoding.XmmRegisterOp = match operation {
+      let op : @encoding.VexXmmBinaryOp = match operation {
         And => Pand
         Or => Por
         _ => Pxor
@@ -2966,7 +2971,7 @@ fn emit_vector_bitwise(
 ///|
 fn emit_xmm_binary(
   buffer : CodeBuffer,
-  operation : @encoding.XmmRegisterOp,
+  operation : @encoding.VexXmmBinaryOp,
   destination : @vcode.PhysicalReg,
   left : @vcode.PhysicalReg,
   right : @vcode.PhysicalReg,
@@ -2980,7 +2985,11 @@ fn emit_xmm_binary(
     )
   } else {
     let source = prepare_xmm_two_operand(buffer, destination, left, right)
-    buffer.encoder.x86_emit_xmm(operation, destination.id, source.id)
+    buffer.encoder.x86_emit_xmm(
+      operation.to_legacy(),
+      destination.id,
+      source.id,
+    )
   }
 }
 
@@ -3189,7 +3198,7 @@ fn emit_float_binary(
     emit_scalar_min_max(buffer, ty, operation == Min, left, right, destination)
     return
   }
-  let op : @encoding.XmmRegisterOp = match (ty, operation) {
+  let op : @encoding.VexXmmBinaryOp = match (ty, operation) {
     (F32, Add) => Addss
     (F64, Add) => Addsd
     (F32, Sub) => Subss
@@ -4894,72 +4903,57 @@ fn patch_relative_branch(
 }
 
 ///|
-fn clamp_byte_bound(sum : Int32) -> Int32 {
-  if sum > 100000000 {
-    100000000
-  } else {
-    sum
-  }
-}
-
-///|
 fn edit_bytes_upper_bound(
   allocation : @vcode.Allocation,
   instruction : @vcode.Instruction,
   abi_materialization : Bool,
-) -> Int32 {
+) -> Int64 {
   if abi_materialization {
-    return 0
+    return 0L
   }
   let before = allocation.edits_at(instruction, Before).length()
   let after = allocation.edits_at(instruction, After).length()
-  (before + after) * 40
+  (before + after).to_int64() * 40L
 }
 
 ///|
 fn max_single_inst_bytes(
   function : @vcode.Function[X64Inst],
+  allocation : @vcode.Allocation,
+  block : @vcode.Block,
   instruction : @vcode.Instruction,
-) -> Int32 {
+) -> Int64 {
   match function.instruction(instruction).unwrap() {
-    KeepAlive(_) => 0
-    Trap(_) => 8
-    Move(_) | CarrierMove(_, _) | LoadNull(_) | LoadConstant(_, _) => 12
-    LoadFloatConstant(_, _) => 20
+    KeepAlive(_) => 0L
+    Trap(_) => 8L
+    Move(_) | CarrierMove(_, _) | LoadNull(_) | LoadConstant(_, _) => 12L
+    LoadFloatConstant(_, _) => 20L
     LoadVectorConstant(low, high) =>
       if low == 0UL && high == 0UL {
-        8
+        8L
       } else {
-        36
+        36L
       }
     IntBinary(_, _)
     | IntShiftImmediate(_, _, _)
     | IntBinaryImmediate(_, _, _)
     | IntAddShiftedLeft(_, _)
     | IntAddShiftedLeftImmediate(_, _, _)
-    | IntShiftVariableBmi2(_, _) => 20
+    | IntShiftVariableBmi2(_, _) => 20L
     CompareSet(_, _)
     | CompareSetImmediate(_, _, _)
-    | ReferenceCompareSet(_, _) => 24
+    | ReferenceCompareSet(_, _) => 24L
     ScalarLoad(_, _, _, _)
     | ScalarStore(_, _, _)
     | ScalarLoadIndexed(_, _, _, _, _)
-    | ScalarStoreIndexed(_, _, _, _) => 32
-    Jump => {
-      let succ0 = function.instruction_successor_target(instruction, 0).unwrap()
-      function.block_parameters(succ0).length() * 40 + 8
-    }
-    BranchNonZero32 | BranchCompare(_, _) | BranchCompareImmediate(_, _, _) => {
-      let succ0 = function.instruction_successor_target(instruction, 0).unwrap()
-      let succ1 = function.instruction_successor_target(instruction, 1).unwrap()
-      (
-        function.block_parameters(succ0).length() +
-        function.block_parameters(succ1).length()
-      ) *
-      40 +
-      24
-    }
-    _ => 1000
+    | ScalarStoreIndexed(_, _, _, _) => 32L
+    Jump => allocation.edge_edits_at(block, 0).length().to_int64() * 40L + 8L
+    BranchNonZero32 | BranchCompare(_, _) | BranchCompareImmediate(_, _, _) =>
+      (allocation.edge_edits_at(block, 0).length() +
+      allocation.edge_edits_at(block, 1).length()).to_int64() *
+      40L +
+      28L
+    _ => 1000L
   }
 }
 
@@ -5029,7 +5023,7 @@ fn compute_layout_byte_bounds(
   function : @vcode.Function[X64Inst],
   allocation : @vcode.Allocation,
   layout : ArrayView[@vcode.Block],
-) -> (Array[Int32], Array[Int32], Array[Bool]) raise X64EmitError {
+) -> (Array[Int32], Array[Int64], Array[Bool]) raise X64EmitError {
   let block_layout_index = Array::make(function.block_count(), -1)
   for block_index, block in layout {
     block_layout_index[function.block_index(block).unwrap()] = block_index
@@ -5057,33 +5051,32 @@ fn compute_layout_byte_bounds(
       }
     }
   }
-  let layout_max_prefix = Array::make(layout.length() + 1, 0)
+  let layout_max_prefix = Array::make(layout.length() + 1, 0L)
   for block_index, block in layout {
     let block_id = function.block_index(block).unwrap()
     let mut block_bound = if block_index > 0 && is_loop_header[block_id] {
-      15
+      15L
     } else {
-      0
+      0L
     }
     for instruction in function.block_body_view(block) {
       let abi = is_abi_materialization(
         function.instruction(instruction).unwrap(),
       )
-      block_bound = clamp_byte_bound(
-        block_bound +
+      block_bound = block_bound +
         edit_bytes_upper_bound(allocation, instruction, abi) +
-        (if abi { 1000 } else { max_single_inst_bytes(function, instruction) }),
-      )
+        (if abi {
+          1000L
+        } else {
+          max_single_inst_bytes(function, allocation, block, instruction)
+        })
     }
     let terminator = function.block_terminator(block).unwrap()
-    block_bound = clamp_byte_bound(
-      block_bound +
+    block_bound = block_bound +
       edit_bytes_upper_bound(allocation, terminator, false) +
-      max_single_inst_bytes(function, terminator),
-    )
-    layout_max_prefix[block_index + 1] = clamp_byte_bound(
-      layout_max_prefix[block_index] + block_bound,
-    )
+      max_single_inst_bytes(function, allocation, block, terminator)
+    layout_max_prefix[block_index + 1] = layout_max_prefix[block_index] +
+      block_bound
   }
   (block_layout_index, layout_max_prefix, is_loop_header)
 }
@@ -5256,8 +5249,10 @@ fn CodeBuffer::can_use_forward_rel8(
   }
   let intervening = self.layout_max_prefix[target_layout] -
     self.layout_max_prefix[self.current_layout_index + 1]
-  remaining_in_block_max + self.current_after_terminator_max + intervening <=
-  120
+  remaining_in_block_max.to_int64() +
+  self.current_after_terminator_max.to_int64() +
+  intervening <=
+  120L
 }
 
 ///|

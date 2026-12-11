@@ -41,7 +41,9 @@ test "x64 bit-manipulation and AVX VEX encoders match Intel SDM byte sequences" 
   // shlx rax, rdx, r8: c4 e2 b9 f7 c2
   buffer.x86_emit_shiftx(Shlx, R64, 0, 2, 8)
   // vaddps xmm2, xmm3, xmm4: c5 e0 58 d4
-  buffer.x86_emit_vex_xmm(Addps, 2, 3, 4)
+  let vex_add : @x64_target.VexXmmBinaryOp = Addps
+  inspect(vex_add.to_legacy() is Addps, content="true")
+  buffer.x86_emit_vex_xmm(vex_add, 2, 3, 4)
   // vpaddd xmm1, xmm2, xmm3: c5 e9 fe cb
   buffer.x86_emit_vex_padd_xmm(S32, 1, 2, 3)
   // vblendvpd xmm0, xmm1, xmm2, xmm14: c4 e3 71 4b c2 e0

@@ -90,41 +90,220 @@ fn contains_atomic_add(body : ReadOnlyArray[@types.Instruction]) -> Bool {
 }
 
 ///|
-fn collect_x64_feature_usage(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
-  let mut used = 0
+fn is_xmm_value_type(ty : @types.ValueType) -> Bool {
+  ty is (F32 | F64 | V128)
+}
+
+///|
+fn v128_const_uses_rip_pool(bytes : Bytes) -> Bool {
+  if bytes.length() != 16 {
+    return false
+  }
+  let mut low = 0UL
+  let mut high = 0UL
+  for i in 0..<8 {
+    low = low | (bytes[i].to_uint64() << (i * 8))
+    high = high | (bytes[8 + i].to_uint64() << (i * 8))
+  }
+  if low == 0UL && high == 0UL {
+    return false
+  }
+  if low == 0xFFFFFFFFFFFFFFFFUL && high == 0xFFFFFFFFFFFFFFFFUL {
+    return false
+  }
+  if low == high {
+    return (low & 0xFFFFFFFFUL) != low >> 32
+  }
+  high != 0UL
+}
+
+///|
+priv struct X64BodyScan {
+  mut direct_mask : Int32
+  mut has_i32_and : Bool
+  mut has_i32_xor : Bool
+  mut has_i32_neg1 : Bool
+  mut has_i64_and : Bool
+  mut has_i64_xor : Bool
+  mut has_i64_neg1 : Bool
+  mut has_i32_shl : Bool
+  mut has_i32_shru : Bool
+  mut has_i32_merge : Bool
+  mut has_i64_shl : Bool
+  mut has_i64_shru : Bool
+  mut has_i64_merge : Bool
+  mut has_untyped_select : Bool
+  mut has_xmm_producer : Bool
+  mut has_global_get : Bool
+  mut has_type_producer : Bool
+}
+
+///|
+fn scan_x64_body(
+  body : ReadOnlyArray[@types.Instruction],
+  scan : X64BodyScan,
+) -> Unit {
+  let mut prev_is_i32_const = false
+  let mut prev_is_i64_const = false
   for instruction in body {
+    let mut cur_is_i32_const = false
+    let mut cur_is_i64_const = false
     match instruction {
       Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
-        used = used | collect_x64_feature_usage(inner)
-      If(_, yes, no) =>
-        used = used |
-          collect_x64_feature_usage(yes) |
-          collect_x64_feature_usage(no)
-      I32Popcnt | I64Popcnt => used = used | X64_POPCNT_BIT
-      I32Clz | I64Clz => used = used | X64_LZCNT_BIT
-      I32Ctz | I64Ctz | I32And | I64And => used = used | X64_BMI1_BIT
-      I32Shl
-      | I32ShrS
-      | I32ShrU
-      | I32Rotl
-      | I32Rotr
-      | I64Shl
-      | I64ShrS
-      | I64ShrU
-      | I64Rotl
-      | I64Rotr => used = used | X64_BMI2_BIT
-      Select
-      | SelectTyped(_)
-      | F32Const(_)
+        scan_x64_body(inner, scan)
+      If(_, yes, no) => {
+        scan_x64_body(yes, scan)
+        scan_x64_body(no, scan)
+      }
+      I32Const(v) => {
+        cur_is_i32_const = true
+        if v == -1 {
+          scan.has_i32_neg1 = true
+        }
+      }
+      I64Const(v) => {
+        cur_is_i64_const = true
+        if v == -1L {
+          scan.has_i64_neg1 = true
+        }
+      }
+      I32Popcnt | I64Popcnt =>
+        scan.direct_mask = scan.direct_mask | X64_POPCNT_BIT
+      I32Clz | I64Clz => scan.direct_mask = scan.direct_mask | X64_LZCNT_BIT
+      I32Ctz | I64Ctz => scan.direct_mask = scan.direct_mask | X64_BMI1_BIT
+      I32And => scan.has_i32_and = true
+      I64And => scan.has_i64_and = true
+      I32Xor => {
+        scan.has_i32_xor = true
+        scan.has_i32_merge = true
+      }
+      I64Xor => {
+        scan.has_i64_xor = true
+        scan.has_i64_merge = true
+      }
+      I32Or | I32Add => scan.has_i32_merge = true
+      I64Or | I64Add => scan.has_i64_merge = true
+      I32Rotl | I32Rotr =>
+        if prev_is_i32_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      I64Rotl | I64Rotr =>
+        if prev_is_i64_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      I32Shl => {
+        scan.has_i32_shl = true
+        if !prev_is_i32_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      }
+      I32ShrU => {
+        scan.has_i32_shru = true
+        if !prev_is_i32_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      }
+      I32ShrS =>
+        if !prev_is_i32_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      I64Shl => {
+        scan.has_i64_shl = true
+        if !prev_is_i64_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      }
+      I64ShrU => {
+        scan.has_i64_shru = true
+        if !prev_is_i64_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      }
+      I64ShrS =>
+        if !prev_is_i64_const {
+          scan.direct_mask = scan.direct_mask | X64_BMI2_BIT
+        }
+      Select => scan.has_untyped_select = true
+      SelectTyped(tys) =>
+        if tys.any(is_xmm_value_type) {
+          scan.direct_mask = scan.direct_mask | X64_AVX_BIT
+          scan.has_xmm_producer = true
+        }
+      GlobalGet(_) => scan.has_global_get = true
+      Call(_)
+      | CallIndirect(_, _)
+      | CallRef(_)
+      | ReturnCall(_)
+      | ReturnCallIndirect(_, _)
+      | ReturnCallRef(_)
+      | StructGet(_, _)
+      | ArrayGet(_) => scan.has_type_producer = true
+      V128Const(bytes) => {
+        scan.has_xmm_producer = true
+        if v128_const_uses_rip_pool(bytes) {
+          scan.direct_mask = scan.direct_mask | X64_AVX_BIT
+        }
+      }
+      F32Const(_)
       | F64Const(_)
-      | V128Const(_)
-      | F32Neg
+      | F32Load(_, _, _)
+      | F64Load(_, _, _)
       | F32Abs
+      | F32Neg
+      | F32Ceil
+      | F32Floor
+      | F32Trunc
+      | F32Nearest
+      | F32Sqrt
+      | F32Min
+      | F32Max
       | F32Copysign
-      | F64Neg
       | F64Abs
+      | F64Neg
+      | F64Ceil
+      | F64Floor
+      | F64Trunc
+      | F64Nearest
+      | F64Sqrt
+      | F64Min
+      | F64Max
       | F64Copysign
-      | F32Add
+      | F32ConvertI32S
+      | F32ConvertI32U
+      | F32ConvertI64S
+      | F32ConvertI64U
+      | F32DemoteF64
+      | F64ConvertI32S
+      | F64ConvertI32U
+      | F64ConvertI64S
+      | F64ConvertI64U
+      | F64PromoteF32
+      | F32ReinterpretI32
+      | F64ReinterpretI64
+      | V128Load(_, _, _)
+      | V128Load8x8S(_, _, _)
+      | V128Load8x8U(_, _, _)
+      | V128Load16x4S(_, _, _)
+      | V128Load16x4U(_, _, _)
+      | V128Load32x2S(_, _, _)
+      | V128Load32x2U(_, _, _)
+      | V128Load8Splat(_, _, _)
+      | V128Load16Splat(_, _, _)
+      | V128Load32Splat(_, _, _)
+      | V128Load64Splat(_, _, _)
+      | V128Load32Zero(_, _, _)
+      | V128Load64Zero(_, _, _)
+      | V128Load8Lane(_, _, _, _)
+      | V128Load16Lane(_, _, _, _)
+      | V128Load32Lane(_, _, _, _)
+      | V128Load64Lane(_, _, _, _)
+      | I8x16Splat
+      | I16x8Splat
+      | I32x4Splat
+      | I64x2Splat
+      | F32x4Splat
+      | F64x2Splat => scan.has_xmm_producer = true
+      F32Add
       | F32Sub
       | F32Mul
       | F32Div
@@ -137,6 +316,10 @@ fn collect_x64_feature_usage(body : ReadOnlyArray[@types.Instruction]) -> Int32 
       | V128Or
       | V128Xor
       | V128Bitselect
+      | I8x16Shuffle(_)
+      | I8x16Swizzle
+      | I8x16Popcnt
+      | I32x4ExtAddPairwiseI16x8U
       | I8x16NarrowI16x8S
       | I8x16NarrowI16x8U
       | I16x8NarrowI32x4S
@@ -197,8 +380,97 @@ fn collect_x64_feature_usage(body : ReadOnlyArray[@types.Instruction]) -> Int32 
       | I64x2RelaxedLaneselect
       | I16x8RelaxedQ15mulrS
       | I16x8RelaxedDotI8x16I7x16S
-      | I32x4RelaxedDotI8x16I7x16AddS => used = used | X64_AVX_BIT
+      | I32x4RelaxedDotI8x16I7x16AddS => {
+        scan.direct_mask = scan.direct_mask | X64_AVX_BIT
+        scan.has_xmm_producer = true
+      }
       _ => ()
+    }
+    prev_is_i32_const = cur_is_i32_const
+    prev_is_i64_const = cur_is_i64_const
+  }
+}
+
+///|
+fn module_has_xmm_global(mod_ : @types.Module) -> Bool {
+  mod_.globals.any(g => is_xmm_value_type(g.type_.value_type)) ||
+  mod_.imports.any(imp => {
+    imp.desc is Global(gt) && is_xmm_value_type(gt.value_type)
+  })
+}
+
+///|
+fn module_has_xmm_composite_result(mod_ : @types.Module) -> Bool {
+  mod_.types.any(sub => {
+    match sub.composite {
+      Func(ft) => ft.results.any(is_xmm_value_type)
+      Struct(st) =>
+        st.fields.any(f => f.storage_type is Val(vt) && is_xmm_value_type(vt))
+      Array(at) => at.element.storage_type is Val(vt) && is_xmm_value_type(vt)
+      Cont(_) => false
+    }
+  })
+}
+
+///|
+fn collect_x64_function_feature_usage(
+  mod_ : @types.Module,
+  code_index : Int32,
+  code : @types.FunctionCode,
+  xmm_globals : Bool,
+  xmm_composite : Bool,
+) -> Int32 {
+  let scan : X64BodyScan = {
+    direct_mask: 0,
+    has_i32_and: false,
+    has_i32_xor: false,
+    has_i32_neg1: false,
+    has_i64_and: false,
+    has_i64_xor: false,
+    has_i64_neg1: false,
+    has_i32_shl: false,
+    has_i32_shru: false,
+    has_i32_merge: false,
+    has_i64_shl: false,
+    has_i64_shru: false,
+    has_i64_merge: false,
+    has_untyped_select: false,
+    has_xmm_producer: false,
+    has_global_get: false,
+    has_type_producer: false,
+  }
+  scan_x64_body(code.body, scan)
+  let mut used = scan.direct_mask
+  if (scan.has_i32_and && scan.has_i32_xor && scan.has_i32_neg1) ||
+    (scan.has_i64_and && scan.has_i64_xor && scan.has_i64_neg1) {
+    used = used | X64_BMI1_BIT
+  }
+  if (scan.has_i32_shl && scan.has_i32_shru && scan.has_i32_merge) ||
+    (scan.has_i64_shl && scan.has_i64_shru && scan.has_i64_merge) {
+    used = used | X64_BMI2_BIT
+  }
+  if scan.has_untyped_select && (used & X64_AVX_BIT) == 0 {
+    let sig_has_xmm = if code_index >= 0 && code_index < mod_.funcs.length() {
+      let type_idx = mod_.funcs[code_index]
+      if type_idx >= 0 && type_idx < mod_.types.length() {
+        match mod_.types[type_idx].composite {
+          Func(ft) =>
+            ft.params.any(is_xmm_value_type) ||
+            ft.results.any(is_xmm_value_type)
+          _ => false
+        }
+      } else {
+        false
+      }
+    } else {
+      false
+    }
+    if scan.has_xmm_producer ||
+      sig_has_xmm ||
+      code.locals.any(is_xmm_value_type) ||
+      (scan.has_global_get && xmm_globals) ||
+      (scan.has_type_producer && xmm_composite) {
+      used = used | X64_AVX_BIT
     }
   }
   used
@@ -206,28 +478,56 @@ fn collect_x64_feature_usage(body : ReadOnlyArray[@types.Instruction]) -> Int32 
 
 ///|
 /// Select optional host features only for modules that contain eligible
-/// operations. Other artifacts keep the baseline profile.
+/// operations on the requested target. Cross-target compilation never records
+/// host features from a different architecture.
 pub fn wasm_host_cpu_requirements(
   mod_ : @types.Module,
+  target? : NativeTarget,
 ) -> Array[@artifact.CpuFeature] {
-  let features : Array[@artifact.CpuFeature] = []
-  let shared = mod_.memories.any(memory => memory.is_shared) ||
-    mod_.imports.any(item => item.desc is Memory(memory) && memory.is_shared)
-  if shared &&
-    @platform.has_aarch64_lse() &&
-    mod_.codes.any(code => contains_atomic_add(code.body)) {
-    features.push({ name: AARCH64_LSE_FEATURE, })
+  let effective_target : NativeTarget? = match target {
+    Some(selected) => Some(selected)
+    None =>
+      match @platform.target_arch() {
+        1 => Some(X64)
+        2 => Some(AArch64)
+        _ => None
+      }
   }
-  let host_x64 = @platform.x64_feature_mask()
-  if host_x64 != 0 {
-    let mut used = 0
-    for code in mod_.codes {
-      used = used | collect_x64_feature_usage(code.body)
-      if (used & host_x64) == host_x64 {
-        break
+  let features : Array[@artifact.CpuFeature] = []
+  match effective_target {
+    Some(AArch64) => {
+      let shared = mod_.memories.any(memory => memory.is_shared) ||
+        mod_.imports.any(item => item.desc is Memory(memory) && memory.is_shared)
+      if @platform.target_arch() == 2 &&
+        shared &&
+        @platform.has_aarch64_lse() &&
+        mod_.codes.any(code => contains_atomic_add(code.body)) {
+        features.push({ name: AARCH64_LSE_FEATURE, })
       }
     }
-    append_x64_features_from_mask(features, used & host_x64)
+    Some(X64) => {
+      let host_x64 = if @platform.target_arch() == 1 {
+        @platform.x64_feature_mask()
+      } else {
+        0
+      }
+      if host_x64 != 0 {
+        let xmm_globals = module_has_xmm_global(mod_)
+        let xmm_composite = module_has_xmm_composite_result(mod_)
+        let mut used = 0
+        for code_index, code in mod_.codes {
+          used = used |
+            collect_x64_function_feature_usage(
+              mod_, code_index, code, xmm_globals, xmm_composite,
+            )
+          if (used & host_x64) == host_x64 {
+            break
+          }
+        }
+        append_x64_features_from_mask(features, used & host_x64)
+      }
+    }
+    None => ()
   }
   features
 }

@@ -220,10 +220,171 @@ pub fn CodeBuffer::x86_emit_xmm(
 }
 
 ///|
+/// 128-bit AVX VEX 3-operand XMM register operations (`dst = op(src1, src2)` via
+/// `VEX.NDS.128` / `VEX.NDS.LIG`). Two-operand opcodes that reserve `VEX.vvvv`
+/// as `1111b` (such as `vmovaps`, `vucomiss`, `vsqrtps`, `vpabs*`, `vpmovsx*`,
+/// `vpmovzx*`, and packed conversions) are intentionally excluded so invalid
+/// encodings cannot be constructed through this API.
+pub(all) enum VexXmmBinaryOp {
+  Minps
+  Minpd
+  Maxps
+  Maxpd
+  Subps
+  Subpd
+  Addps
+  Addpd
+  Mulps
+  Mulpd
+  Divps
+  Divpd
+  Movlhps
+  Unpcklps
+  Pcmpeqd
+  Pand
+  Por
+  Pxor
+  Pandn
+  Phaddw
+  Pmullw
+  Pmulld
+  Paddusb
+  Paddsb
+  Paddsw
+  Paddusw
+  Psubsb
+  Psubsw
+  Psubusb
+  Psubusw
+  Pavgb
+  Pavgw
+  Pminub
+  Pmaxub
+  Pminsw
+  Pmaxsw
+  Pminsb
+  Pmaxsb
+  Pminuw
+  Pmaxuw
+  Pminsd
+  Pmaxsd
+  Pminud
+  Pmaxud
+  Pshufb
+  Punpcklbw
+  Punpckhbw
+  Packsswb
+  Packuswb
+  Packssdw
+  Packusdw
+  Pmaddwd
+  Pmaddubsw
+  Pmulhrsw
+  Xorpd
+  Xorps
+  Subss
+  Subsd
+  Addss
+  Addsd
+  Minss
+  Minsd
+  Maxss
+  Maxsd
+  Mulss
+  Mulsd
+  Divss
+  Divsd
+  Andps
+  Andnps
+  Andpd
+  Orps
+  Orpd
+}
+
+///|
+pub fn VexXmmBinaryOp::to_legacy(self : VexXmmBinaryOp) -> XmmRegisterOp {
+  match self {
+    Minps => Minps
+    Minpd => Minpd
+    Maxps => Maxps
+    Maxpd => Maxpd
+    Subps => Subps
+    Subpd => Subpd
+    Addps => Addps
+    Addpd => Addpd
+    Mulps => Mulps
+    Mulpd => Mulpd
+    Divps => Divps
+    Divpd => Divpd
+    Movlhps => Movlhps
+    Unpcklps => Unpcklps
+    Pcmpeqd => Pcmpeqd
+    Pand => Pand
+    Por => Por
+    Pxor => Pxor
+    Pandn => Pandn
+    Phaddw => Phaddw
+    Pmullw => Pmullw
+    Pmulld => Pmulld
+    Paddusb => Paddusb
+    Paddsb => Paddsb
+    Paddsw => Paddsw
+    Paddusw => Paddusw
+    Psubsb => Psubsb
+    Psubsw => Psubsw
+    Psubusb => Psubusb
+    Psubusw => Psubusw
+    Pavgb => Pavgb
+    Pavgw => Pavgw
+    Pminub => Pminub
+    Pmaxub => Pmaxub
+    Pminsw => Pminsw
+    Pmaxsw => Pmaxsw
+    Pminsb => Pminsb
+    Pmaxsb => Pmaxsb
+    Pminuw => Pminuw
+    Pmaxuw => Pmaxuw
+    Pminsd => Pminsd
+    Pmaxsd => Pmaxsd
+    Pminud => Pminud
+    Pmaxud => Pmaxud
+    Pshufb => Pshufb
+    Punpcklbw => Punpcklbw
+    Punpckhbw => Punpckhbw
+    Packsswb => Packsswb
+    Packuswb => Packuswb
+    Packssdw => Packssdw
+    Packusdw => Packusdw
+    Pmaddwd => Pmaddwd
+    Pmaddubsw => Pmaddubsw
+    Pmulhrsw => Pmulhrsw
+    Xorpd => Xorpd
+    Xorps => Xorps
+    Subss => Subss
+    Subsd => Subsd
+    Addss => Addss
+    Addsd => Addsd
+    Minss => Minss
+    Minsd => Minsd
+    Maxss => Maxss
+    Maxsd => Maxsd
+    Mulss => Mulss
+    Mulsd => Mulsd
+    Divss => Divss
+    Divsd => Divsd
+    Andps => Andps
+    Andnps => Andnps
+    Andpd => Andpd
+    Orps => Orps
+    Orpd => Orpd
+  }
+}
+
+///|
 /// Emit 128-bit AVX VEX 3-operand XMM register operation (`dst = op(src1, src2)`).
 pub fn CodeBuffer::x86_emit_vex_xmm(
   self : CodeBuffer,
-  operation : XmmRegisterOp,
+  operation : VexXmmBinaryOp,
   dst : Int32,
   src1 : Int32,
   src2 : Int32,
@@ -231,7 +392,7 @@ pub fn CodeBuffer::x86_emit_vex_xmm(
   validate_reg_idx_0_15("vex_xmm.dst", dst)
   validate_reg_idx_0_15("vex_xmm.src1", src1)
   validate_reg_idx_0_15("vex_xmm.src2", src2)
-  let (prefix, escape, opcode) = xmm_register_spec(operation)
+  let (prefix, escape, opcode) = xmm_register_spec(operation.to_legacy())
   let pp = match prefix {
     0 => 0
     0x66 => 1

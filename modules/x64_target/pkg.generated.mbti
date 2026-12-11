@@ -225,7 +225,7 @@ pub fn CodeBuffer::x86_emit_vblendvpd_xmm(Self, Int32, Int32, Int32, Int32) -> U
 pub fn CodeBuffer::x86_emit_vblendvps_xmm(Self, Int32, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_vex_padd_xmm(Self, RawLaneSize, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_vex_psub_xmm(Self, RawLaneSize, Int32, Int32, Int32) -> Unit
-pub fn CodeBuffer::x86_emit_vex_xmm(Self, XmmRegisterOp, Int32, Int32, Int32) -> Unit
+pub fn CodeBuffer::x86_emit_vex_xmm(Self, VexXmmBinaryOp, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_vmovdqu_xmm_rip(Self, Int32) -> Int32
 pub fn CodeBuffer::x86_emit_vpblendvb_xmm(Self, Int32, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_xchg_memory(Self, X64AccessWidth, Int32, Int32) -> Unit
@@ -297,6 +297,83 @@ pub(all) enum RawLaneSize {
   D64
 }
 pub fn RawLaneSize::to_repr(Self) -> @debug.Repr
+
+pub(all) enum VexXmmBinaryOp {
+  Minps
+  Minpd
+  Maxps
+  Maxpd
+  Subps
+  Subpd
+  Addps
+  Addpd
+  Mulps
+  Mulpd
+  Divps
+  Divpd
+  Movlhps
+  Unpcklps
+  Pcmpeqd
+  Pand
+  Por
+  Pxor
+  Pandn
+  Phaddw
+  Pmullw
+  Pmulld
+  Paddusb
+  Paddsb
+  Paddsw
+  Paddusw
+  Psubsb
+  Psubsw
+  Psubusb
+  Psubusw
+  Pavgb
+  Pavgw
+  Pminub
+  Pmaxub
+  Pminsw
+  Pmaxsw
+  Pminsb
+  Pmaxsb
+  Pminuw
+  Pmaxuw
+  Pminsd
+  Pmaxsd
+  Pminud
+  Pmaxud
+  Pshufb
+  Punpcklbw
+  Punpckhbw
+  Packsswb
+  Packuswb
+  Packssdw
+  Packusdw
+  Pmaddwd
+  Pmaddubsw
+  Pmulhrsw
+  Xorpd
+  Xorps
+  Subss
+  Subsd
+  Addss
+  Addsd
+  Minss
+  Minsd
+  Maxss
+  Maxsd
+  Mulss
+  Mulsd
+  Divss
+  Divsd
+  Andps
+  Andnps
+  Andpd
+  Orps
+  Orpd
+}
+pub fn VexXmmBinaryOp::to_legacy(Self) -> XmmRegisterOp
 
 #derive(Eq, @debug.Debug)
 pub(all) enum X64AccessWidth {

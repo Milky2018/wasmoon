@@ -402,6 +402,9 @@ test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and 
     vcode_lea.contains("IntAddShiftedLeftImmediate(W64, 3, 128)"),
     content="true",
   )
+  if vcode_lea.contains("IntBinary(W64, AndNot)") {
+    inspect(vcode_lea.contains("IntUnary(W64, Mvn)"), content="false")
+  }
   let nums = [
     0L, 1L, -1L, 0x80000000L, -9223372036854775808L, 0x123456789ABCDEF0L, 0x7FF0000000000001L,
     0xFFF000000000007FL,

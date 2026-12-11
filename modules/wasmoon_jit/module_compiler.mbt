@@ -268,7 +268,7 @@ pub fn build_jit_artifact_manifest(
         host_operating_system_abi(),
         module_identity=identity,
         context_shape=context_shape(mod_),
-        required_cpu_features=wasm_host_cpu_requirements(mod_),
+        required_cpu_features=wasm_host_cpu_requirements(mod_, target~),
         policy~,
       )
     None =>

@@ -14,6 +14,8 @@ fn trace_lowering(
   supports_multiply_accumulate~ : Bool = true,
   supports_bitfield_ops~ : Bool = true,
   supports_shifted_add~ : Bool = true,
+  supports_shifted_add_immediate~ : Bool = false,
+  supports_and_not~ : Bool = false,
   supports_unsigned_extend_add~ : Bool = true,
   supports_indexed_memory~ : Bool = true,
   compare_immediates~ : Bool = false,
@@ -57,6 +59,8 @@ fn trace_lowering(
     supports_multiply_accumulate~,
     supports_bitfield_ops~,
     supports_shifted_add~,
+    supports_shifted_add_immediate~,
+    supports_and_not~,
     supports_unsigned_extend_add~,
     supports_indexed_memory~,
     supports_int_compare_immediate=fn(_, bits) {
@@ -1047,5 +1051,46 @@ test "power-of-two unsigned remainder honors sink immediate capability" {
   debug_inspect(
     without_i64_imm.operations,
     content="[I64Const(4294967295), IntBinary(And)]",
+  )
+}
+
+///|
+test "and-not and 3-part shifted-add-immediate defer single-use intermediates" {
+  let make_andn = fn() raise {
+    let b = @milkir.FunctionBuilder("and_not_defer")
+    let x = b.add_param(I64)
+    let y = b.add_param(I64)
+    b.add_result(I64)
+    let inv = b.bnot(y)
+    b.return_([b.band(x, inv)])
+    b.finalize()
+  }
+  let fused_andn = trace_lowering(make_andn(), supports_and_not=true)
+  debug_inspect(fused_andn.operations, content="[IntAndNot]")
+  let unfused_andn = trace_lowering(make_andn(), supports_and_not=false)
+  debug_inspect(
+    unfused_andn.operations,
+    content="[IntUnary(Not), IntBinary(And)]",
+  )
+
+  let make_lea3 = fn() raise {
+    let b = @milkir.FunctionBuilder("lea3_defer")
+    let base = b.add_param(I64)
+    let idx = b.add_param(I64)
+    b.add_result(I64)
+    let two = b.iconst_i64(2L)
+    let disp = b.iconst_i64(64L)
+    let scaled = b.ishl(idx, two)
+    let inner = b.iadd(base, scaled)
+    b.return_([b.iadd(inner, disp)])
+    b.finalize()
+  }
+  let fused_lea3 = trace_lowering(
+    make_lea3(),
+    supports_shifted_add_immediate=true,
+  )
+  debug_inspect(
+    fused_lea3.operations,
+    content="[IntAddShiftedLeftImmediate(2, 64)]",
   )
 }

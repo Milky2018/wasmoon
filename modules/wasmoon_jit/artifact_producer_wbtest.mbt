@@ -289,3 +289,80 @@ test "artifact Wasm signatures preserve scalar vector and reference carriers" {
     ),
   )
 }
+
+///|
+test "CPU feature requirements respect target architecture and only mark genuinely used x64 extensions" {
+  let popcnt_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "p") (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.popcnt))
+    ),
+  )
+  // Cross-compiling x64-eligible instructions to AArch64 must never record x64 features.
+  assert_true(wasm_host_cpu_requirements(popcnt_mod, target=AArch64).is_empty())
+  let aarch64_manifest = build_jit_artifact_manifest(
+    popcnt_mod,
+    2,
+    source_module=Some(b"popcnt-cross"),
+    enable_cancellation=false,
+    target=Some(AArch64),
+  )
+  assert_true(aarch64_manifest.required_cpu_features.is_empty())
+
+  let atomic_add_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (memory 1 1 shared)
+      #|  (func (export "a") (param i32) (result i32)
+      #|    i32.const 0
+      #|    local.get 0
+      #|    i32.atomic.rmw.add))
+    ),
+  )
+  // Cross-compiling shared atomic-add to X64 must never record aarch64-lse.
+  assert_true(wasm_host_cpu_requirements(atomic_add_mod, target=X64).is_empty())
+
+  // Plain integer AND, integer select, and constant shift use baseline x64 instructions.
+  let baseline_int_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "and_select_shl") (param i32 i32 i32) (result i32)
+      #|    (select
+      #|      (i32.and (local.get 0) (local.get 1))
+      #|      (i32.shl (local.get 0) (i32.const 2))
+      #|      (local.get 2))))
+    ),
+  )
+  assert_true(
+    wasm_host_cpu_requirements(baseline_int_mod, target=X64).is_empty(),
+  )
+
+  // Complement AND (`a & ~b`), float select, and variable shift opt into BMI1 / AVX / BMI2 on capable x64 hosts.
+  let modern_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "andn") (param i32 i32) (result i32)
+      #|    (i32.and (local.get 0) (i32.xor (local.get 1) (i32.const -1))))
+      #|  (func (export "fselect") (param f64 f64 i32) (result f64)
+      #|    (select (local.get 0) (local.get 1) (local.get 2)))
+      #|  (func (export "vshl") (param i32 i32) (result i32)
+      #|    (i32.shl (local.get 0) (local.get 1))))
+    ),
+  )
+  let host_x64 = @platform.x64_feature_mask()
+  let reqs = wasm_host_cpu_requirements(modern_mod, target=X64)
+  assert_eq(
+    reqs.any(f => f.name == "x64-bmi1"),
+    @platform.target_arch() == 1 && (host_x64 & X64_BMI1_BIT) != 0,
+  )
+  assert_eq(
+    reqs.any(f => f.name == "x64-bmi2"),
+    @platform.target_arch() == 1 && (host_x64 & X64_BMI2_BIT) != 0,
+  )
+  assert_eq(
+    reqs.any(f => f.name == "x64-avx"),
+    @platform.target_arch() == 1 && (host_x64 & X64_AVX_BIT) != 0,
+  )
+}

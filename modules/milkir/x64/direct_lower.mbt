@@ -116,7 +116,7 @@ fn lower_direct_operation(
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
-    if amount >= 1 && amount <= 3 {
+    if amount >= 1 && amount <= 3 && disp != 0 {
       let inst = IntAddShiftedLeftImmediate(width, amount, disp)
       scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
       return append_body(
@@ -128,6 +128,98 @@ fn lower_direct_operation(
         site.metadata(),
       )
     }
+    let bit_width = if width == W32 { 32 } else { 64 }
+    let sum_meta = if disp == 0 {
+      site.metadata()
+    } else {
+      @vcode.InstructionMetadata::empty()
+    }
+    let (sum_inst, sum_values) = if amount == 0 {
+      let inst = IntBinary(width, Add)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    } else if amount >= 1 && amount <= 3 {
+      let inst = IntAddShiftedLeft(width, amount)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    } else {
+      let shifted = if amount > 0 && amount < bit_width {
+        append_body(
+          builder,
+          block,
+          IntShiftImmediate(width, Lsl, amount),
+          [@vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          @vcode.InstructionMetadata::empty(),
+        )[0]
+      } else {
+        let constant = append_body(
+            builder,
+            block,
+            LoadConstant(width, amount.to_uint64()),
+            [],
+            [@vcode.Output::any(result_types[0])],
+            @vcode.InstructionMetadata::empty(),
+          )[0]
+        append_body(
+          builder,
+          block,
+          IntBinary(width, Lsl),
+          [@vcode.Input::any(operands[1]), @vcode.Input::any(constant)],
+          scratch.any_outputs(result_types),
+          @vcode.InstructionMetadata::empty(),
+        )[0]
+      }
+      let inst = IntBinary(width, Add)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(shifted)],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    }
+    if disp == 0 {
+      scratch.last_result_zero_extended = sum_inst.produces_zero_extended_i32()
+      return sum_values
+    }
+    let disp_bits = if width == W32 {
+      disp.reinterpret_as_uint().to_uint64()
+    } else {
+      disp.to_int64().reinterpret_as_uint64()
+    }
+    let add_imm = IntBinaryImmediate(width, Add, disp_bits)
+    scratch.last_result_zero_extended = add_imm.produces_zero_extended_i32()
+    return append_body(
+      builder,
+      block,
+      add_imm,
+      [@vcode.Input::any(sum_values[0])],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
   }
   if operation is (IntAddShiftedLeft(amount) | IntAddShiftedRight(amount)) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {

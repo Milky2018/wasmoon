@@ -1345,6 +1345,7 @@ fn lower_instruction(
   if instruction.opcode
     is (Scalar(
       IntConst(_)
+      | IntUnary(Not)
       | IntBinary(
         Add
         | Mul

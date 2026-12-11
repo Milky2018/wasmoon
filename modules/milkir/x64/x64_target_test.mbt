@@ -937,6 +937,24 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
       [I64],
       @lowering.InstructionMetadata::empty(),
     )[0]
+  let lea_shift0 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(0, 32),
+      [lea3, params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea_shift4 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(4, 64),
+      [lea_shift0, params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea_disp0 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(2, 0),
+      [lea_shift4, params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
   let c1 = builder.emit_with_metadata(
       V128Const(0x0123456789ABCDEFUL, 0xFEDCBA9876543210UL),
       [],
@@ -963,7 +981,7 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
     )[0]
   let cond_sum = builder.emit_with_metadata(
       IntBinary(Add),
-      [lea3, lane0],
+      [lea_disp0, lane0],
       [I64],
       @lowering.InstructionMetadata::empty(),
     )[0]
