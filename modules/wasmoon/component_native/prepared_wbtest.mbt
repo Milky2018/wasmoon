@@ -521,6 +521,7 @@ test "failed global binding publishes neither cells nor callable registrations" 
       @jit.JITModule::load_artifact(loaded, [([], [I32])])
     }
     let jm = load()
+    let candidate = jm.get_func_ptr(0)
     fail_binding_allocation(attempt)
     let result = Ok(
       @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(
@@ -539,6 +540,11 @@ test "failed global binding publishes neither cells nor callable registrations" 
           global_failures += 1
         }
         assert_true(store.jit_funcref_entries().is_empty())
+        let published = Ref(false)
+        store.bind_native_callable_view(fn(_, entries) {
+          published.val = entries.any(entry => entry.0 == candidate)
+        })
+        assert_false(published.val)
         for address in instance.global_addrs {
           assert_true(store.get_global(address).native_binding() is None)
         }
@@ -555,4 +561,26 @@ test "failed global binding publishes neither cells nor callable registrations" 
     }
   }
   assert_true(global_failures >= 2)
+}
+
+///|
+test "same-name imports resolve the function assigned to each instance slot" {
+  let provider = @core_wat.parse(
+    "(module (func (param i32)) (func (param f64)))",
+  )
+  let (store, instance) = @executor.instantiate_module(provider)
+  defer store.close()
+  let resolve = @core_jit.jit_import_resolver(instance, store)
+  for index, address in instance.func_addrs {
+    let import_ = @wasmoon_jit.wasm_import_identity(
+      index,
+      "env",
+      "f",
+      store.get_func_type(address),
+    )
+    guard resolve(import_) is HostImportFunctionAddr(resolved) else {
+      fail("expected a Store function")
+    }
+    assert_eq(resolved, address)
+  }
 }

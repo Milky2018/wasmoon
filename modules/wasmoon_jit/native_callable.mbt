@@ -18,6 +18,49 @@ pub fn NativeJITContext::set_code_ranges(
 pub using @callable {type NativeCallableRegistry}
 
 ///|
+extern "c" fn imported_code_ids(entry : Int64) -> FixedArray[Int64] = "wasmoon_imported_code_ids"
+
+///|
+#borrow(context)
+#owned(ranges, reachable)
+extern "c" fn register_linked_code(
+  context : JITContext,
+  ranges : FixedArray[Int64],
+  start : Int64,
+  size : Int32,
+  reachable : FixedArray[Int64],
+) -> NativeTrapCode = "wasmoon_register_linked_code"
+
+///|
+/// Record the transitive direct imports while their instance-bound entries are live.
+pub fn NativeCallableBatch::register_linked_code(
+  self : NativeCallableBatch,
+  ranges : FixedArray[Int64],
+  imports : Array[Int64],
+) -> NativeTrapCode {
+  let ids : Map[Int64, Unit] = Map([])
+  for entry in imports {
+    for id in imported_code_ids(entry) {
+      ids[id] = ()
+    }
+  }
+  let keys = ids.keys().collect()
+  // Slot zero is assigned the new installation identity by the native registry.
+  let reachable = FixedArray::makei(keys.length() + 1, i => {
+    if i == 0 {
+      0L
+    } else {
+      keys[i - 1]
+    }
+  })
+  let (start, size) = match self.entry {
+    Some(batch) => (batch.entry_address(), batch.code_size())
+    None => (0L, 0)
+  }
+  register_linked_code(self.context.handle, ranges, start, size, reachable)
+}
+
+///|
 /// Membership of an installed module in its Store's native trap lookup.
 pub type NativeTrapCode
 
@@ -48,22 +91,24 @@ fn bound_entry_bytes(
   context : Int64,
   target : Int64,
 ) -> Array[Byte] raise JitInstallError {
-  match @platform.target_arch() {
-    1 => {
+  let arch = host_native_target() catch {
+    error => raise PublicationFailed(message=error.to_string())
+  }
+  match arch {
+    X64 => {
       let code = @x64_target.MachineCodeBuffer::new()
       code.x86_emit_mov_imm64(7, context)
       code.x86_emit_mov_imm64(11, target)
       code.x86_emit_jmp_r64(11)
       code.code()
     }
-    2 => {
+    AArch64 => {
       let code = @aarch64_target.MachineCodeBuffer::new()
       a64_emit_load_imm64_fixed(code, 0, context)
       a64_emit_load_imm64_fixed(code, 16, target)
       code.emit_word(@aarch64_target.encode_register_branch(16))
       code.code()
     }
-    _ => raise TrampolineAllocationFailed(code_size=0)
   }
 }
 
@@ -123,15 +168,7 @@ pub fn NativeJITContext::bind_callables(
       continue
     }
     let bytes = bound_entry_bytes(context, target)
-    let aligned = (code.length().to_int64() + 15L) / 16L * 16L
-    if aligned + bytes.length().to_int64() > 2147483647L {
-      raise TrampolineAllocationFailed(code_size=0)
-    }
-    while code.length().to_int64() < aligned {
-      code.push(b'\x00')
-    }
-    offsets[index] = code.length()
-    code.append(bytes)
+    offsets[index] = append_trampoline_bytes(code, bytes)
   }
   let entry = if code.is_empty() {
     None

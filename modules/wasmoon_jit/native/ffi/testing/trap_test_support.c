@@ -28,6 +28,14 @@ static void *signal_mask_worker(void *data) {
     return NULL;
 }
 
+// Define the entry once, independently of inlining and function cloning.
+#if defined(__aarch64__)
+__asm__(".text\n.p2align 2\n.globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: brk #4\nret");
+#else
+__asm__(".text\n.globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: int3\n.short 4\nret");
+#endif
+extern void wasmoon_mask_probe_break(void);
+
 static int WASMOON_GUEST_ABI signal_mask_trampoline(
     jit_context_t *ctx, int64_t *values, void *mode
 ) {
@@ -45,12 +53,7 @@ static int WASMOON_GUEST_ABI signal_mask_trampoline(
         g_trap_code = 6;
         siglongjmp(g_trap_jmp_buf, 1);
     }
-    // Recover a recognized guest breakpoint on the alternate signal stack.
-#if defined(__aarch64__)
-    __asm__ volatile(".globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: brk #4");
-#else
-    __asm__ volatile(".globl _wasmoon_mask_probe_break\n_wasmoon_mask_probe_break: int3; .short 4");
-#endif
+    wasmoon_mask_probe_break();
     return -1;
 }
 #endif
@@ -72,7 +75,6 @@ MOONBIT_FFI_EXPORT int wasmoon_test_trap_signal_masks(void) {
     while (probe.phase != 1) pthread_cond_wait(&probe.condition, &probe.lock);
     jit_context_t *ctx = alloc_context_internal(0);
     if (!ctx) abort();
-    extern const char wasmoon_mask_probe_break[];
     ctx_runtime(ctx)->code_ranges = moonbit_make_int64_array(2, 0);
     ctx_runtime(ctx)->code_ranges[0] = (uintptr_t)wasmoon_mask_probe_break;
     ctx_runtime(ctx)->code_ranges[1] = (uintptr_t)wasmoon_mask_probe_break + 4;

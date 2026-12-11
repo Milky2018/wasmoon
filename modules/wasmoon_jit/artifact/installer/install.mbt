@@ -168,12 +168,18 @@ pub fn InstalledCode::release(self : InstalledCode) -> Unit {
 ///|
 /// Opaque ownership of process-local executable trampoline code.
 struct InstalledTrampoline {
+  code_size : Int32
   executable_code : ExecCode
 }
 
 ///|
 pub fn InstalledTrampoline::entry_address(self : InstalledTrampoline) -> Int64 {
   self.executable_code.ptr()
+}
+
+///|
+pub fn InstalledTrampoline::code_size(self : InstalledTrampoline) -> Int32 {
+  self.code_size
 }
 
 ///|
@@ -221,7 +227,7 @@ pub fn JitCodeInstaller::install_trampoline_bytes(
 ) -> InstalledTrampoline raise JitInstallError {
   let reservation = self.reserve_code(code.length())
   match ExecCode::try_alloc(code, reservation~) {
-    Some(executable_code) => { executable_code, }
+    Some(executable_code) => { executable_code, code_size: code.length(), }
     None => raise TrampolineAllocationFailed(code_size=code.length())
   }
 }
@@ -427,6 +433,37 @@ fn build_installed_function(
 }
 
 ///|
+fn aligned_code_offset(
+  size : Int32,
+  length : Int32,
+  alignment : Int32,
+) -> Int32? {
+  let start = (size.to_int64() + alignment.to_int64() - 1L) &
+    -alignment.to_int64()
+  if start + length.to_int64() > 2147483647L {
+    None
+  } else {
+    Some(start.to_int())
+  }
+}
+
+///|
+/// Append a native callable entry and return its aligned byte offset.
+pub fn append_trampoline_bytes(
+  image : Array[Byte],
+  code : Array[Byte],
+) -> Int32 raise JitInstallError {
+  guard aligned_code_offset(image.length(), code.length(), 16) is Some(start) else {
+    raise TrampolineAllocationFailed(code_size=code.length())
+  }
+  while image.length() < start {
+    image.push(b'\x00')
+  }
+  image.append(code)
+  start
+}
+
+///|
 fn install_artifact_with_failure(
   installer : JitCodeInstaller,
   loaded : LoadedArtifact,
@@ -450,23 +487,20 @@ fn install_artifact_with_failure(
   let mut code_bytes = 0
   for plan in plans {
     let length = plan.code().length()
-    if size > 0x7fff_ffff - 63 || length > 0x7fff_ffff - ((size + 63) & -64) {
+    guard aligned_code_offset(size, length, 64) is Some(start) else {
       raise AllocationFailed(function_index~)
     }
-    size = (size + 63) & -64
+    size = start
     offsets.push(size)
     size += length
     code_bytes += length
   }
   let dispatch_offsets : Map[String, Int32] = Map([])
   for name, bytes in dispatch {
-    if size > 0x7fff_ffff - 3 {
+    guard aligned_code_offset(size, bytes.length(), 4) is Some(start) else {
       raise AllocationFailed(function_index~)
     }
-    size = (size + 3) & -4
-    if bytes.length() > 0x7fff_ffff - size {
-      raise AllocationFailed(function_index~)
-    }
+    size = start
     dispatch_offsets[name] = size
     size += bytes.length()
     code_bytes += bytes.length()

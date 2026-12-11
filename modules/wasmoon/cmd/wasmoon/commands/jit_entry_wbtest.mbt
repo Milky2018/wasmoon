@@ -79,3 +79,45 @@ async test "CLI JIT invokes the default entry and aliases by export name" {
     )
   }
 }
+
+///|
+async test "CLI main module uses aliases of the same preloaded global" {
+  let dir = @fs.tmpdir(prefix="wasmoon-preload-alias-")
+  defer @fs.remove(dir, recursive=true)
+  let provider = dir + "/provider.wat"
+  let main = dir + "/main.wat"
+  @fs.write_text(
+    provider,
+    (
+      #|(module (global (export "a") (export "b") (mut i32) (i32.const 1)))
+    ),
+  )
+  @fs.write_text(
+    main,
+    (
+      #|(module
+      #| (import "p" "a" (global $a (mut i32)))
+      #| (import "p" "b" (global $b (mut i32)))
+      #| (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+      #| (func (export "_start") i32.const 23 global.set $a global.get $b call $exit))
+    ),
+  )
+  assert_eq(
+    run_wasm(
+      main,
+      None,
+      [],
+      [],
+      ["p=\{provider}"],
+      [],
+      [],
+      [],
+      debug=false,
+      dump_on_trap=false,
+      use_jit=true,
+      2,
+      false,
+    ),
+    23,
+  )
+}

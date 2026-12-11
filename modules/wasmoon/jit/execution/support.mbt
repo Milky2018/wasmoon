@@ -139,16 +139,22 @@ pub fn init_jit_globals_from_store(
 
 ///|
 fn publish_global_bindings(
-  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalBinding)],
+  pending : Map[
+    Int32,
+    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
+  ],
 ) -> Unit {
   for _, pair in pending {
-    pair.0.bind_native(pair.1)
+    pair.0.bind_native(pair.1, storage=pair.2)
   }
 }
 
 ///|
 fn discard_global_bindings(
-  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalBinding)],
+  pending : Map[
+    Int32,
+    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
+  ],
 ) -> Unit {
   for _, pair in pending {
     (pair.1.release)()
@@ -160,7 +166,10 @@ fn prepare_jit_globals(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   jit_module : @compiled_jit.JITModule,
-  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalBinding)],
+  pending : Map[
+    Int32,
+    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
+  ],
 ) -> Int64 raise @runtime.RuntimeError {
   store.check_instance(instance)
   if jit_module.has_callable_metadata() && store.native_heap() is Some(heap) {
@@ -178,76 +187,34 @@ fn prepare_jit_globals(
     jit_module.bind_globals([]) |> ignore
     return 0L
   }
+  let owners : Array[FixedArray[Int64]] = []
   let pointers = FixedArray::make(count, 0L)
   for i, global_addr in instance.global_addrs {
     let global = store.get_global(global_addr)
-    if pending.get(global_addr) is Some((_, existing)) {
+    if pending.get(global_addr) is Some((_, existing, _)) {
       pointers[i] = existing.address
       continue
     }
     let cell = match global.native_binding() {
-      Some(binding) => binding.address
+      Some(binding) => {
+        if global.native_storage() is Some(words) {
+          owners.push(words)
+        }
+        binding.address
+      }
       None => {
-        guard @wasmoon_jit.NativeGlobalCell::try_alloc() is Some(cell) else {
-          raise OutOfMemory
-        }
-        let value_type = global.get_type().value_type
-        let write = fn(value : @types.Value) raise @runtime.RuntimeError {
-          let (low, high) = encode_global_value_for_jit(
-            value,
-            store,
-            jit_module,
-            instance.func_addrs[:].to_owned(),
-          )
-          cell.write(low, high.unwrap_or(0L))
-        }
-        {
-          errdefer cell.close()
-          write(global.get())
-        }
-        pending[global_addr] = (
+        let (binding, words) = store.prepare_native_global(
           global,
-          {
-            address: cell.address(),
-            read: fn() raise @runtime.RuntimeError {
-              read_native_global(
-                cell,
-                value_type,
-                instance.func_addrs[:].to_owned(),
-                store,
-              )
-            },
-            write,
-            root: fn() {
-              match value_type {
-                I32
-                | I64
-                | F32
-                | F64
-                | V128
-                | FuncRef
-                | RefFunc
-                | RefFuncTyped(_)
-                | RefNullFuncTyped(_)
-                | NullFuncRef => Null
-                _ =>
-                  try! read_native_global(
-                    cell,
-                    value_type,
-                    instance.func_addrs[:].to_owned(),
-                    store,
-                  )
-              }
-            },
-            release: fn() { cell.close() },
-          },
+          instance.func_addrs,
         )
-        cell.address()
+        owners.push(words)
+        pending[global_addr] = (global, binding, words)
+        binding.address
       }
     }
     pointers[i] = cell
   }
-  jit_module.bind_globals(pointers)
+  jit_module.bind_globals(pointers, owners~)
 }
 
 ///|
@@ -270,7 +237,10 @@ pub fn register_owned_instance_funcrefs_for_jit(
   store : @runtime.Store,
 ) -> FuncrefRegistration raise @runtime.RuntimeError {
   let registration = register_pending_funcrefs(jit_module, instance, store)
+  errdefer registration.release()
   store.retain_jit_callable_owner(jit_module.retain_callable_owner())
+  store.native_callable_registry() |> ignore
+  store.check_instance(instance)
   registration
 }
 
@@ -288,7 +258,6 @@ fn register_pending_funcrefs(
       entries.push(StoreFuncrefEntry(store_addr~, func_ptr~))
     }
   }
-  let lease = store.register_jit_funcrefs(entries)
   jit_module.set_exception_arena(store.native_execution.exceptions())
   for tag in 0..<store.counts().tags {
     guard (Some(store.get_tag_type(tag)) catch { _ => None }) is Some(signature) else {
@@ -306,7 +275,8 @@ fn register_pending_funcrefs(
       functions=instance.func_addrs[:].to_owned(),
     )
   }
-  { lease, }
+  store.check_instance(instance)
+  { lease: store.register_jit_funcrefs(entries), }
 }
 
 ///|
@@ -345,141 +315,6 @@ pub fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
     }
   }
   "func_\{func_idx}"
-}
-
-///|
-fn read_native_global(
-  cell : @wasmoon_jit.NativeGlobalCell,
-  value_type : @types.ValueType,
-  func_addrs : Array[Int32],
-  store : @runtime.Store,
-) -> @types.Value raise @runtime.RuntimeError {
-  let raw_value = cell.low()
-  match value_type {
-    ContRef
-    | RefCont
-    | RefContTyped(_)
-    | RefNullContTyped(_)
-    | NullContRef
-    | RefNoCont => @wasmoon_jit.i64_to_value(raw_value, value_type)
-    I32 => I32(@types.FromInt64::from_int64_bits(raw_value))
-    I64 => I64(@types.FromInt64::from_int64_bits(raw_value))
-    F32 => F32(@types.FromInt64::from_int64_bits(raw_value))
-    F64 => F64(@types.FromInt64::from_int64_bits(raw_value))
-    FuncRef | RefFunc | RefFuncTyped(_) | RefNullFuncTyped(_) | NullFuncRef =>
-      if raw_value == 0L {
-        Null
-      } else if @wasmoon_jit.decode_store_funcref(raw_value) is Some(address) {
-        FuncRef(address)
-      } else if raw_value < 0L {
-        // IR-encoded funcref: value = -(func_idx + 1)
-        let mod_func_idx = (-(raw_value + 1L)).to_int()
-        if mod_func_idx >= 0 && mod_func_idx < func_addrs.length() {
-          FuncRef(func_addrs[mod_func_idx])
-        } else {
-          Null
-        }
-      } else if @wasmoon_jit.is_funcref_ptr(raw_value) {
-        let ptr = @wasmoon_jit.untag_funcref_ptr(raw_value)
-        let store_addr = match registered_funcref_store_addr(store, ptr) {
-          Some(addr) => Some(addr)
-          None => None
-        }
-        match store_addr {
-          Some(addr) => FuncRef(addr)
-          None => Null
-        }
-      } else {
-        FuncRef(raw_value.to_int())
-      }
-    ExternRef | RefExtern | NullExternRef =>
-      decode_extern_value(raw_value, store)
-    // GC reference types - decode using JIT encoding:
-    // null = 0, i31 = (value << 1) | 1, struct/array = gc_ref << 1
-    AnyRef | NullRef | RefAny | RefEq | RefNullEq =>
-      decode_gc_value(raw_value, store)
-    ExnRef | NullExnRef =>
-      if raw_value == 0L {
-        Null
-      } else {
-        store.decode_native_exception(raw_value)
-      }
-    RefStruct(_) | RefNullStruct(_) | StructRef | RefStructAbs =>
-      if raw_value == 0L {
-        Null
-      } else {
-        StructRef(@wasmoon_jit.decode_heap_ref(raw_value))
-      }
-    RefArray(_) | RefNullArray(_) | ArrayRef | RefArrayAbs =>
-      if raw_value == 0L {
-        Null
-      } else {
-        ArrayRef(@wasmoon_jit.decode_heap_ref(raw_value))
-      }
-    RefI31 | RefNullI31 =>
-      if raw_value == 0L {
-        Null
-      } else if (raw_value & 1L) == 1L {
-        I31((raw_value >> 1).to_int())
-      } else {
-        Null
-      }
-    RefNone => Null
-    V128 => {
-      // Read both 64-bit halves and construct V128
-      let high_value = cell.high()
-      V128(@types.int64_pair_to_v128_le(raw_value, high_value))
-    }
-  }
-}
-
-///|
-fn encode_global_value_for_jit(
-  value : @types.Value,
-  store : @runtime.Store,
-  jit_module : @compiled_jit.JITModule,
-  func_addrs : Array[Int32],
-) -> (Int64, Int64?) raise @runtime.RuntimeError {
-  match value {
-    ContRef(_) => (@wasmoon_jit.value_to_i64(value), None)
-    I32(n) => (@types.ToInt64::to_int64_bits(n), None)
-    I64(n) => (@types.ToInt64::to_int64_bits(n), None)
-    F32(f) => (@types.ToInt64::to_int64_bits(f), None)
-    F64(d) => (@types.ToInt64::to_int64_bits(d), None)
-    FuncRef(store_addr) => {
-      let module_func_idx = func_addrs.search(store_addr)
-      match module_func_idx {
-        Some(func_idx) => {
-          let func_ptr = jit_module.get_func_ptr(func_idx)
-          if func_ptr == 0L {
-            (@wasmoon_jit.encode_funcref_idx(func_idx), None)
-          } else {
-            (@wasmoon_jit.tag_funcref_ptr(func_ptr), None)
-          }
-        }
-        None =>
-          match store.lookup_jit_funcref_ptr(store_addr) {
-            Some(pointer) => (@wasmoon_jit.tag_funcref_ptr(pointer), None)
-            None => (NULL_REF, None)
-          }
-      }
-    }
-    ExternRef(idx) => (encode_extern_value(idx, store), None)
-    ExnRef(idx) => (store.encode_native_exception(idx), None)
-    ArrayRef(gc_ref) | StructRef(gc_ref) =>
-      (encode_store_heap_ref(store, gc_ref), None)
-    I31(n) => (@wasmoon_jit.encode_i31(n), None)
-    Null => (NULL_REF, None)
-    V128(bytes) =>
-      if bytes.length() >= 16 {
-        (
-          @types.bytes_to_int64_le(bytes, 0),
-          Some(@types.bytes_to_int64_le(bytes, 8)),
-        )
-      } else {
-        (0L, Some(0L))
-      }
-  }
 }
 
 ///|
@@ -1112,11 +947,13 @@ pub fn build_external_imports_for_jit(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
 ) -> Map[String, Map[String, Int64]] {
-  let imports = jit_import_resolver(mod_, instance, store)
+  let mut index = 0
   let external : Map[String, Map[String, Int64]] = Map([])
   for imp in mod_.imports {
     if imp.desc is Func(_) {
-      let pointer = match imports(imp.mod_name, imp.name) {
+      let binding = instance_import_binding(instance, store, index)
+      index += 1
+      let pointer = match binding {
         HostImportFunctionAddr(address) => -(address.to_int64() + 1L)
         DirectImportFunction(pointer) => pointer
         UnsupportedImportFunction => continue
@@ -1131,36 +968,32 @@ pub fn build_external_imports_for_jit(
 
 ///|
 pub fn jit_import_resolver(
-  mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-) -> (String, String) -> @wasmoon_jit.ImportFunctionResolution {
-  let external : Map[(String, String), @wasmoon_jit.ImportFunctionResolution] = Map([],
-  )
-  let mut func_imp_idx = 0
-  for imp in mod_.imports {
-    if imp.desc is Func(_) {
-      let func_addr = if func_imp_idx < instance.func_addrs.length() {
-        instance.func_addrs[func_imp_idx]
-      } else {
-        -1
-      }
-      func_imp_idx = func_imp_idx + 1
-      if func_addr < 0 {
-        continue
-      }
-      let binding = match store.get_func_inst_opt(func_addr) {
-        None => continue
-        Some(WasmFunc(_)) if store.lookup_jit_funcref_ptr(func_addr)
-          is Some(pointer) =>
-          @wasmoon_jit.ImportFunctionResolution::DirectImportFunction(pointer)
-        Some(_) => HostImportFunctionAddr(func_addr)
-      }
-      external[(imp.mod_name, imp.name)] = binding
-    }
+) -> (@wasmoon_jit.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution {
+  fn(import_) {
+    instance_import_binding(instance, store, import_.function_index)
   }
-  fn(module_name, field) {
-    external.get((module_name, field)).unwrap_or(UnsupportedImportFunction)
+}
+
+///|
+fn instance_import_binding(
+  instance : @runtime.ModuleInstance,
+  store : @runtime.Store,
+  index : Int32,
+) -> @wasmoon_jit.ImportFunctionResolution {
+  guard index >= 0 && index < instance.func_addrs.length() else {
+    return UnsupportedImportFunction
+  }
+  let address = instance.func_addrs[index]
+  if address < 0 {
+    return UnsupportedImportFunction
+  }
+  match store.get_func_inst_opt(address) {
+    None => UnsupportedImportFunction
+    Some(WasmFunc(_)) if store.lookup_jit_funcref_ptr(address) is Some(pointer) =>
+      DirectImportFunction(pointer)
+    Some(_) => HostImportFunctionAddr(address)
   }
 }
 

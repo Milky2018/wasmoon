@@ -39,6 +39,8 @@ pub fn alloc_memory(Int64) -> Int64
 
 pub fn alloc_memory_desc(Int64, Int64?, is_memory64? : Bool, page_size_log2? : Int32, is_shared? : Bool) -> @ffi.MemoryDescriptor
 
+pub fn append_trampoline_bytes(Array[Byte], Array[Byte]) -> Int32 raise @installer.JitInstallError
+
 pub fn artifact_compatibility(@artifact.CompatibilityManifest, available_cpu_features~ : Array[@artifact.CpuFeature], runtime_symbols~ : Array[@native_types.ExternalSymbol], data_symbols~ : Array[@native_types.DataSymbol]) -> @loader.ArtifactCompatibility
 
 pub fn artifact_module_identity(String, Bytes, Bytes) -> @artifact.ModuleIdentity
@@ -512,6 +514,7 @@ pub fn NativeCallable::release(Self) -> Unit
 
 type NativeCallableBatch
 pub fn NativeCallableBatch::entry_address(Self, Int32) -> Int64
+pub fn NativeCallableBatch::register_linked_code(Self, FixedArray[Int64], Array[Int64]) -> NativeTrapCode
 pub fn NativeCallableBatch::release(Self) -> Unit
 
 type NativeCompiler
@@ -572,7 +575,7 @@ pub fn NativeJITContext::alloc_indirect_table(Self, Int32) -> Bool
 pub fn NativeJITContext::bind_callable(Self, Int64) -> NativeCallable raise @installer.JitInstallError
 pub fn NativeJITContext::bind_callable_registry(Self, @callable.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
 pub fn NativeJITContext::bind_callables(Self, Array[Int64], code_quota? : @Milky2018/wasmoon_jit/native.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
-pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64]) -> Int64
+pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64], owners? : Array[FixedArray[Int64]]) -> Int64
 pub fn NativeJITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn NativeJITContext::call_trampoline(Self, Int64, Int64, FixedArray[Int64], Int32, Bool) -> Int32 raise NativeFiberError
 pub fn NativeJITContext::clear_cancellation_callback(Self) -> Unit
@@ -807,6 +810,8 @@ pub using @dwarf {type FunctionInfo}
 pub using @ffi {type GCHeapHandle}
 
 pub using @bridge {type GcSlot}
+
+pub using @artifact {type ImportIdentity}
 
 pub using @installer {type InstalledCode}
 

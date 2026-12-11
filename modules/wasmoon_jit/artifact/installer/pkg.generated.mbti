@@ -10,6 +10,7 @@ import {
 }
 
 // Values
+pub fn append_trampoline_bytes(Array[Byte], Array[Byte]) -> Int32 raise JitInstallError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -51,6 +52,7 @@ pub fn InstalledImport::address(Self) -> Int64
 pub fn InstalledImport::identity(Self) -> @artifact.ImportIdentity
 
 type InstalledTrampoline
+pub fn InstalledTrampoline::code_size(Self) -> Int32
 pub fn InstalledTrampoline::entry_address(Self) -> Int64
 pub fn InstalledTrampoline::release(Self) -> Unit
 

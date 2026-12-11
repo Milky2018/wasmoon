@@ -11,6 +11,7 @@ pub fn NativeGlobalCell::address(Self) -> Int64
 pub fn NativeGlobalCell::close(Self) -> Unit
 pub fn NativeGlobalCell::high(Self) -> Int64
 pub fn NativeGlobalCell::low(Self) -> Int64
+pub fn NativeGlobalCell::storage(Self) -> FixedArray[Int64]
 pub fn NativeGlobalCell::try_alloc() -> Self?
 pub fn NativeGlobalCell::write(Self, Int64, Int64) -> Unit
 

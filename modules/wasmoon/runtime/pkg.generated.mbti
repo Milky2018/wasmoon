@@ -258,10 +258,11 @@ pub fn GcStats::to_repr(Self) -> @debug.Repr
 #derive(@debug.Debug)
 type GlobalInstance
 pub fn GlobalInstance::GlobalInstance(@types.GlobalType, @types.Value) -> Self raise RuntimeError
-pub fn GlobalInstance::bind_native(Self, NativeGlobalBinding) -> Unit
+pub fn GlobalInstance::bind_native(Self, NativeGlobalBinding, storage? : FixedArray[Int64]) -> Unit
 pub fn GlobalInstance::get(Self) -> @types.Value raise RuntimeError
 pub fn GlobalInstance::get_type(Self) -> @types.GlobalType
 pub fn GlobalInstance::native_binding(Self) -> NativeGlobalBinding?
+pub fn GlobalInstance::native_storage(Self) -> FixedArray[Int64]?
 pub fn GlobalInstance::set(Self, @types.Value) -> Unit raise RuntimeError
 pub fn GlobalInstance::to_repr(Self) -> @debug.Repr
 
@@ -729,6 +730,7 @@ pub fn Store::native_type_indices(Self, ModuleInstance) -> Array[Int32]
 pub fn Store::native_type_parents(Self) -> Array[Int32]
 pub fn Store::new_instance(Self, @validator.ValidatedModule, func_addrs~ : ArrayView[Int32], table_addrs~ : ArrayView[Int32], mem_addrs~ : ArrayView[Int32], global_addrs~ : ArrayView[Int32], tag_addrs~ : ArrayView[Int32], elem_values~ : Array[Array[@types.Value]], admission? : InstanceAdmission) -> ModuleInstance raise RuntimeError
 pub fn Store::pin_gc_roots(Self, Array[@types.Value]) -> GcRootLease raise RuntimeError
+pub fn Store::prepare_native_global(Self, GlobalInstance, ReadOnlyArray[Int32]) -> (NativeGlobalBinding, FixedArray[Int64]) raise RuntimeError
 pub fn Store::publish_core_instance(Self) -> Unit
 pub fn Store::put_guest_continuation(Self, GuestContinuationBody) -> Int64 raise RuntimeError
 pub fn Store::register_instance(Self, ModuleInstance, admission? : InstanceAdmission) -> Int32 raise RuntimeError

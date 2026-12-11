@@ -1153,7 +1153,17 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_poll_layout_field(int32_t index) {
 
 // Supported JIT targets are little-endian. Hash the same tables used by lowering.
 MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
-    moonbit_bytes_t bytes = moonbit_make_bytes(sizeof(native_layout_fields) + sizeof(poll_layout_fields), 0);
+    static const int32_t inline_layout[] = {
+        sizeof(gc_offset_struct_binding_t), offsetof(gc_offset_struct_binding_t, header),
+        offsetof(gc_offset_struct_binding_t, prefix_shape), sizeof(GcStructViewCache),
+        sizeof(wasmoon_gc_function_frame_t), offsetof(wasmoon_gc_function_frame_t, prev),
+        offsetof(wasmoon_gc_function_frame_t, roots), offsetof(wasmoon_gc_function_frame_t, mask),
+        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved),
+        (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)sizeof(jit_runtime_state_t)
+    };
+    size_t prefix = sizeof(native_layout_fields) + sizeof(poll_layout_fields);
+    moonbit_bytes_t bytes = moonbit_make_bytes(prefix + sizeof(inline_layout), 0);
+    memcpy(bytes + prefix, inline_layout, sizeof(inline_layout));
     memcpy(bytes, native_layout_fields, sizeof(native_layout_fields));
     memcpy(bytes + sizeof(native_layout_fields), poll_layout_fields, sizeof(poll_layout_fields));
     return bytes;

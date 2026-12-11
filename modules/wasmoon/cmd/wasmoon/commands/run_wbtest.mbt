@@ -591,7 +591,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     verify_compiled_jit_artifact(
       compile_module(@encoder.encode_bytes(provider)),
     ),
-    build_jit_func_signatures(provider),
+    @core_jit.build_func_signatures(provider),
   )
   defer host.close()
   async fn run(
@@ -607,7 +607,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     let code = input.validated_module().snapshot()
     let instance = @jit.JITModule::load_artifact_with_imports(
       loaded,
-      build_jit_func_signatures(code),
+      @core_jit.build_func_signatures(code),
       { "env": { "value": host.get_func_ptr(provider_index) } },
     )
     defer instance.close()

@@ -63,7 +63,7 @@ test "safepoint registration failure precedes executable installation" {
     load_artifact_with_imports_using_registrar(
       transaction_test_loaded_artifact(),
       [([], [])],
-      fn(_, _) { UnsupportedImportFunction },
+      fn(_) { UnsupportedImportFunction },
       [],
       None,
       fn(_) { false },
@@ -98,6 +98,7 @@ test "trap code follows callable registry rebinding and executable lifetime" {
   caller.bind_callable_registry(registry, [], [])
   let code = caller.trap_code.unwrap()
   let pc = callee.address_ranges[0].start
+  assert_true(find_trap_symbols(caller.linked_code.unwrap(), pc) is None)
   callee.bind_callable_registry(registry, [], [])
   assert_true(find_trap_symbols(code, pc) is Some(_))
   callee.bind_callable_registry(NativeCallableRegistry(), [], [])
@@ -137,7 +138,7 @@ test "one native image dispatches to the importing instance after its sibling cl
     let jm = JITModule::load_with_import_resolver(
       loaded,
       [([], [I32]), ([], [I32])],
-      fn(_, _) { HostImportFunctionAddr(address) },
+      fn(_) { HostImportFunctionAddr(address) },
       function_names=["value", "run"],
     )
     jm.set_hostcall_frame_callback(frame => {
@@ -167,6 +168,64 @@ test "one native image dispatches to the importing instance after its sibling cl
   )
   assert_not_eq(a.get_func_ptr(1), b.get_func_ptr(1))
   assert_eq(a.call_with_context(a.get_func_by_name("run").unwrap(), []), [17L])
+  assert_eq(a.export_functions()["run"], a.get_func_ptr(1))
+  // Distinct compiled images make the imported code range unambiguous.
+  let source = loaded.artifact()
+  let caller_image = @wasmoon_jit.verify_artifact(
+    source,
+    @wasmoon_jit.artifact_compatibility(
+      source.manifest,
+      available_cpu_features=source.manifest.required_cpu_features,
+      runtime_symbols=@wasmoon_jit.wasmoon_runtime_external_symbols(),
+      data_symbols=[],
+    ),
+  )
+  let caller = JITModule::load_artifact_with_imports(
+    caller_image,
+    [([], [I32]), ([], [I32])],
+    Map([("env", Map([("value", a.export_functions()["run"])]))]),
+    function_names=["value", "run"],
+  )
+  defer caller.close()
+  let pc = a.address_ranges[0].start
+  assert_true(find_trap_symbols(caller.linked_code.unwrap(), pc) is Some(_))
+  caller.set_callable_types([], [], [], [])
+  assert_true(find_trap_symbols(caller.linked_code.unwrap(), pc) is Some(_))
+  assert_eq(
+    caller.call_with_context(caller.get_func_by_name("run").unwrap(), []),
+    [17L],
+  )
+  caller.close()
   a.close()
   assert_eq(b.call_with_context(b.get_func_by_name("run").unwrap(), []), [42L])
+}
+
+///|
+test "shared image and entry charges follow each budget's last lease" {
+  let loaded = transaction_test_loaded_artifact()
+  let a = @runtime.ResourceBudget::new()
+  let b = @runtime.ResourceBudget::new()
+  let qa = a.native_quota(CodeBytes)
+  let qb = b.native_quota(CodeBytes)
+  let first = loaded.acquire_image(code_quota=Some(qa))
+  let second = loaded.acquire_image(code_quota=Some(qa))
+  let other = loaded.acquire_image(code_quota=Some(qb))
+  let image_bytes = qa.used()
+  assert_true(image_bytes > 0L)
+  assert_eq(qb.used(), image_bytes)
+  let x = loaded.open_entries(Some(qa))
+  let y = loaded.open_entries(Some(qa))
+  let entry = x.entry([], [])
+  let total = qa.used()
+  assert_true(total > image_bytes)
+  assert_eq(y.entry([], []), entry)
+  assert_eq(qa.used(), total)
+  first.release()
+  x.clear()
+  assert_eq(qa.used(), total)
+  other.release()
+  assert_eq(qb.used(), 0L)
+  second.release()
+  y.clear()
+  assert_eq(qa.used(), 0L)
 }

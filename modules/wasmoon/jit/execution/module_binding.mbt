@@ -251,7 +251,11 @@ pub fn bind_owned_jit_module_context(
     error => raise HostcallDispatcher(error)
   }
   context.registration = Some(funcrefs)
-  publish_global_bindings(pending)
   store.retain_jit_callable_owner(jit_module.retain_callable_owner())
+  store.native_callable_registry() |> ignore
+  store.check_instance(instance) catch {
+    error => raise FuncrefRegistration(error)
+  }
+  publish_global_bindings(pending)
   (context, funcrefs)
 }

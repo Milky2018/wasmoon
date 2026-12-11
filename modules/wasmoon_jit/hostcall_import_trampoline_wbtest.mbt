@@ -68,3 +68,23 @@ test "x64 hostcall trampolines align the stack before C bridge calls" {
   inspect(x64_hostcall_stack_adjust(16), content="24")
   inspect(x64_hostcall_stack_adjust(17), content="40")
 }
+
+///|
+test "large AArch64 import slots have bounded dispatch code" {
+  let short = import_dispatch_code(AArch64, 8, 0)
+  let long = import_dispatch_code(AArch64, 8, 8192)
+  assert_eq(short.length(), 12)
+  assert_eq(long.length(), 28)
+}
+
+///|
+test "move-wide halfword selection respects the register width" {
+  assert_eq(
+    @aarch64_target.encode_move_wide(W32, Movk, 0, 3, 17U),
+    @aarch64_target.encode_move_wide(W32, Movk, 0, 1, 17U),
+  )
+  assert_not_eq(
+    @aarch64_target.encode_move_wide(W64, Movk, 0, 3, 17U),
+    @aarch64_target.encode_move_wide(W64, Movk, 0, 1, 17U),
+  )
+}

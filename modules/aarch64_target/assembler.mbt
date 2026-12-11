@@ -30,10 +30,13 @@ pub fn encode_move_wide(
     Movn => 0x12800000U
     Movk => 0x72800000U
   }
-  let sf = if width == W64 { 0x80000000U } else { 0U }
+  let (sf, hw_mask) = match width {
+    W32 => (0U, 1U)
+    W64 => (0x80000000U, 3U)
+  }
   base |
   sf |
-  ((halfword.reinterpret_as_uint() & 3U) << 21) |
+  ((halfword.reinterpret_as_uint() & hw_mask) << 21) |
   ((imm16 & 0xffffU) << 5) |
   (rd.reinterpret_as_uint() & 31U)
 }

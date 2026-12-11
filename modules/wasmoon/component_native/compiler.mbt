@@ -185,7 +185,7 @@ fn load_component_jit_context(
   let jit_module = @jit.JITModule::load_with_import_resolver(
     loaded,
     @core_jit.build_func_signatures(lowered_module),
-    @core_jit.jit_import_resolver(lowered_module, instance, store),
+    @core_jit.jit_import_resolver(instance, store),
     resource_budget=store.resource_budget,
     function_names=Array::makei(
       @types.count_func_imports(lowered_module.imports) +

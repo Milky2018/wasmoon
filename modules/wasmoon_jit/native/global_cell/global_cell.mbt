@@ -50,3 +50,9 @@ pub fn NativeGlobalCell::high(self : NativeGlobalCell) -> Int64 {
 ///|
 #borrow(self)
 pub extern "c" fn NativeGlobalCell::close(self : NativeGlobalCell) -> Unit = "wasmoon_close_global_cell"
+
+///|
+#borrow(self)
+pub extern "c" fn NativeGlobalCell::storage(
+  self : NativeGlobalCell,
+) -> FixedArray[Int64] = "wasmoon_global_cell_storage"

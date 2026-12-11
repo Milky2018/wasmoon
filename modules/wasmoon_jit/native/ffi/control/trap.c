@@ -424,6 +424,9 @@ static _Thread_local int g_sigstack_installed = 0;
 static _Thread_local void *g_stack_base = NULL;
 static _Thread_local size_t g_stack_size = 0;
 static _Thread_local size_t g_stack_guard_size;
+#ifdef __linux__
+static _Thread_local size_t stack_page_size;
+#endif
 
 // ============ Stack Bounds Detection ============
 
@@ -444,6 +447,8 @@ static int init_stack_bounds(void) {
     size_t stack_size = 0;
     int result = pthread_attr_getstack(&attr, &stack_addr, &stack_size);
     pthread_attr_getguardsize(&attr, &g_stack_guard_size);
+    long page = sysconf(_SC_PAGESIZE);
+    if (page > 0) stack_page_size = (size_t)page;
     pthread_attr_destroy(&attr);
     if (result != 0 || !stack_addr || !stack_size) return 0;
     // On Linux, stack_addr is the low address.
@@ -464,13 +469,28 @@ static int init_stack_bounds(void) {
 }
 
 // Check if address is near stack boundary (likely stack overflow)
-static int is_stack_overflow(void *fault_addr) {
+static int is_stack_overflow(void *fault_addr, void *ucontext) {
     if (g_stack_base == NULL || g_stack_size == 0) {
         return 0;  // Can't determine
     }
 
     uintptr_t low = (uintptr_t)g_stack_base - g_stack_size;
     uintptr_t fault = (uintptr_t)fault_addr;
+#if defined(__linux__) && (defined(__aarch64__) || defined(__x86_64__))
+    // The initial thread has an RLIMIT_STACK boundary without a pthread guard.
+    if (!g_stack_guard_size && stack_page_size) {
+        ucontext_t *uc = ucontext;
+#if defined(__aarch64__)
+        uintptr_t sp = uc->uc_mcontext.sp;
+#else
+        uintptr_t sp = uc->uc_mcontext.gregs[REG_RSP];
+#endif
+        uintptr_t distance = sp >= fault ? sp - fault : fault - sp;
+        return fault < low && low - fault <= stack_page_size && distance <= stack_page_size;
+    }
+#else
+    (void)ucontext;
+#endif
     return fault < low && low - fault <= g_stack_guard_size;
 }
 
@@ -503,16 +523,11 @@ static int install_alt_stack(void) {
 // Only inspect instruction bytes inside the immutable ranges of this activation.
 static int decode_guest_breakpoint(jit_context_t *ctx, uintptr_t pc, uintptr_t *site) {
 #if defined(__aarch64__)
-    for (int i = 0; i < 2 && pc >= (uintptr_t)(4 * i); ++i) {
-        uintptr_t address = pc - 4 * i;
-        if (!jit_owns_pc(ctx, address) || !jit_owns_pc(ctx, address + 3)) continue;
-        uint32_t instruction = *(const uint32_t *)address;
-        if ((instruction & 0xffe0001fU) == 0xd4200000U) {
-            *site = address;
-            return (int)((instruction >> 5) & 0xffff);
-        }
-    }
-    return -1;
+    if ((pc & 3) || !jit_owns_pc(ctx, pc) || !jit_owns_pc(ctx, pc + 3)) return -1;
+    uint32_t instruction = *(const uint32_t *)pc;
+    if ((instruction & 0xffe0001fU) != 0xd4200000U) return -1;
+    *site = pc;
+    return (int)((instruction >> 5) & 0xffff);
 #elif defined(__x86_64__)
     // INT3 saves the PC immediately after its opcode.
     if (!pc || !jit_owns_pc(ctx, pc - 1) || !jit_owns_pc(ctx, pc + 1)) return -1;
@@ -653,7 +668,7 @@ static void finish_trap_signal(void *ucontext) {
     __darwin_arm_thread_state64_set_sp(uc->uc_mcontext->__ss, activation->signal_landing_sp);
 #elif defined(__APPLE__) && defined(__x86_64__)
     // SysV function entry has an eight-byte return address below aligned RSP.
-    uintptr_t sp = activation->signal_landing_sp - sizeof(uintptr_t);
+    uintptr_t sp = (activation->signal_landing_sp & ~(uintptr_t)15) - sizeof(uintptr_t);
     *(uintptr_t *)sp = 0;
     uc->uc_mcontext->__ss.__rsp = sp;
     uc->uc_mcontext->__ss.__rip = (uintptr_t)trap_signal_landing;
@@ -661,7 +676,9 @@ static void finish_trap_signal(void *ucontext) {
     uc->uc_mcontext.pc = (uintptr_t)trap_signal_landing;
     uc->uc_mcontext.sp = activation->signal_landing_sp;
 #elif defined(__linux__) && defined(__x86_64__)
-    uc->uc_mcontext.gregs[REG_RSP] = activation->signal_landing_sp - sizeof(uintptr_t);
+    uintptr_t sp = (activation->signal_landing_sp & ~(uintptr_t)15) - sizeof(uintptr_t);
+    *(uintptr_t *)sp = 0;
+    uc->uc_mcontext.gregs[REG_RSP] = sp;
     uc->uc_mcontext.gregs[REG_RIP] = (uintptr_t)trap_signal_landing;
 #else
     (void)uc;
@@ -701,23 +718,34 @@ static uintptr_t interrupted_pc(void *context) {
 #endif
 }
 
+#if defined(__aarch64__)
+static void capture_arm_registers(ucontext_t *uc) {
+#ifdef __APPLE__
+    const __typeof__(uc->uc_mcontext->__ss.__x[0]) *registers = uc->uc_mcontext->__ss.__x;
+#else
+    const __typeof__(uc->uc_mcontext.regs[0]) *registers = uc->uc_mcontext.regs;
+#endif
+    g_trap_x0 = registers[0];
+    g_trap_x1 = registers[1];
+    g_trap_x2 = registers[2];
+    g_trap_x3 = registers[3];
+    g_trap_x6 = registers[6];
+    g_trap_x7 = registers[7];
+    g_trap_x8 = registers[8];
+    g_trap_x9 = registers[9];
+    g_trap_x10 = registers[10];
+    g_trap_x11 = registers[11];
+    g_trap_x15 = registers[15];
+}
+#endif
+
 static uintptr_t capture_trap_context(void *ucontext) {
     if (!ucontext) return 0;
 #if defined(__APPLE__) && defined(__aarch64__)
     // On macOS ARM64, extract PC from ucontext and read BRK immediate
     ucontext_t *uc = (ucontext_t *)ucontext;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
-    g_trap_x0 = uc->uc_mcontext->__ss.__x[0];
-    g_trap_x1 = uc->uc_mcontext->__ss.__x[1];
-    g_trap_x2 = uc->uc_mcontext->__ss.__x[2];
-    g_trap_x3 = uc->uc_mcontext->__ss.__x[3];
-    g_trap_x6 = uc->uc_mcontext->__ss.__x[6];
-    g_trap_x7 = uc->uc_mcontext->__ss.__x[7];
-    g_trap_x8 = uc->uc_mcontext->__ss.__x[8];
-    g_trap_x9 = uc->uc_mcontext->__ss.__x[9];
-    g_trap_x10 = uc->uc_mcontext->__ss.__x[10];
-    g_trap_x11 = uc->uc_mcontext->__ss.__x[11];
-    g_trap_x15 = uc->uc_mcontext->__ss.__x[15];
+    capture_arm_registers(uc);
     g_trap_lr = (uintptr_t)uc->uc_mcontext->__ss.__lr;
     g_trap_fp = (uintptr_t)uc->uc_mcontext->__ss.__fp;
     g_trap_frame_lr = 0;
@@ -726,17 +754,7 @@ static uintptr_t capture_trap_context(void *ucontext) {
     // On Linux ARM64
     ucontext_t *uc = (ucontext_t *)ucontext;
     uint64_t pc = uc->uc_mcontext.pc;
-    g_trap_x0 = uc->uc_mcontext.regs[0];
-    g_trap_x1 = uc->uc_mcontext.regs[1];
-    g_trap_x2 = uc->uc_mcontext.regs[2];
-    g_trap_x3 = uc->uc_mcontext.regs[3];
-    g_trap_x6 = uc->uc_mcontext.regs[6];
-    g_trap_x7 = uc->uc_mcontext.regs[7];
-    g_trap_x8 = uc->uc_mcontext.regs[8];
-    g_trap_x9 = uc->uc_mcontext.regs[9];
-    g_trap_x10 = uc->uc_mcontext.regs[10];
-    g_trap_x11 = uc->uc_mcontext.regs[11];
-    g_trap_x15 = uc->uc_mcontext.regs[15];
+    capture_arm_registers(uc);
     g_trap_lr = (uintptr_t)uc->uc_mcontext.regs[30];
     g_trap_fp = (uintptr_t)uc->uc_mcontext.regs[29];
     g_trap_frame_lr = 0;
@@ -785,9 +803,38 @@ static uintptr_t capture_trap_context(void *ucontext) {
 #endif
 }
 
+// Darwin can report si_code == 0 for both hardware exceptions and raise().
+static int synchronous_guest_signal(int sig, const siginfo_t *info, void *context) {
+    if (!info) return 0;
+#ifdef __APPLE__
+    if (info->si_code < 0 || info->si_code >= SI_USER) return 0;
+    ucontext_t *uc = context;
+#if defined(__aarch64__)
+    unsigned ec = uc->uc_mcontext->__es.__esr >> 26;
+    if (sig == SIGTRAP) return ec == 0x3c; // AArch64 BRK
+    return ec == 0x24 || ec == 0x25;       // Data abort
+#elif defined(__x86_64__)
+    unsigned trap = uc->uc_mcontext->__es.__trapno;
+    return sig == SIGTRAP ? trap == 3 : trap == 14;
+#else
+    return 0;
+#endif
+#else
+    (void)context;
+    if (sig == SIGTRAP) {
+#if defined(__x86_64__) && defined(__linux__)
+        return info->si_code == TRAP_BRKPT || info->si_code == SI_KERNEL;
+#else
+        return info->si_code == TRAP_BRKPT;
+#endif
+    }
+    return info->si_code > 0;
+#endif
+}
+
 // Signal handler for SIGTRAP (BRK/INT3); SA_SIGINFO supplies the fault context.
 static void trap_signal_handler(int sig, siginfo_t *info, void *ucontext) {
-    if (g_trap_active && info && info->si_code != SI_USER && info->si_code >= 0) {
+    if (g_trap_active && synchronous_guest_signal(sig, info, ucontext)) {
         jit_context_t *ctx = get_current_jit_context();
         uintptr_t site = 0;
         uintptr_t pc = interrupted_pc(ucontext);
@@ -811,7 +858,7 @@ static void trap_signal_handler(int sig, siginfo_t *info, void *ucontext) {
 
 // Signal handler for SIGSEGV (triggered by stack overflow or invalid memory access)
 static void segv_signal_handler(int sig, siginfo_t *info, void *ucontext) {
-    if (g_trap_active && info && info->si_code != SI_USER && info->si_code >= 0) {
+    if (g_trap_active && synchronous_guest_signal(sig, info, ucontext)) {
         void *fault_addr = info->si_addr;
         jit_context_t *ctx = get_current_jit_context();
         uintptr_t pc = interrupted_pc(ucontext);
@@ -822,7 +869,7 @@ static void segv_signal_handler(int sig, siginfo_t *info, void *ucontext) {
             code = WASMOON_TRAP_STACK_EXHAUSTED;
         } else if (is_memory_guard_page_access(ctx, pc, fault_addr)) {
             code = WASMOON_TRAP_MEMORY_BOUNDS;
-        } else if (jit_owns_pc(ctx, pc) && is_stack_overflow(fault_addr)) {
+        } else if (jit_owns_pc(ctx, pc) && is_stack_overflow(fault_addr, ucontext)) {
             code = WASMOON_TRAP_STACK_EXHAUSTED;
         } else {
             forward_signal(sig, info, ucontext);

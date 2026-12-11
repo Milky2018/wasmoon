@@ -1,4 +1,7 @@
 ///|
+pub using @artifact {type ImportIdentity}
+
+///|
 pub using @artifact_loader {
   type ArtifactCompatibility,
   type ArtifactIncompatible,
@@ -11,7 +14,8 @@ pub using @artifact_loader {
 struct LoadedArtifact {
   verified : @artifact_loader.LoadedArtifact
   mut image : InstalledCode?
-  entries : Map[(Bytes, Bytes), (InstalledTrampoline, Int32)]
+  admissions : CodeAdmissions
+  entries : Map[(Bytes, Bytes), SharedEntry]
   mut image_bytes : Int32
   safepoints : @jit_ffi.PreparedSafepoints?
 }
@@ -54,7 +58,14 @@ fn prepare_loaded_artifact(
   } else {
     None
   }
-  { verified, safepoints, image: None, image_bytes: 0, entries: Map([]), }
+  {
+    verified,
+    safepoints,
+    image: None,
+    image_bytes: 0,
+    admissions: { charges: [], },
+    entries: Map([]),
+  }
 }
 
 ///|

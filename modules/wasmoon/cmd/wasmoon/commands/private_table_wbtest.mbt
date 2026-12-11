@@ -91,7 +91,7 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
   assert_true(closed.functions[1].relocations.is_empty())
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [41L]), [42L])
@@ -129,7 +129,7 @@ test "inlined table targets retain the faulting instruction and indirect call si
   )
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   try jit.call_with_context(jit.get_func(1).unwrap(), [0L]) catch {

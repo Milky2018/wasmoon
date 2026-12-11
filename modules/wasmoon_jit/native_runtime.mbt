@@ -39,12 +39,13 @@ pub fn TrapDetails::TrapDetails() -> TrapDetails {
 /// Get the last captured trap details (best-effort).
 /// These fields are reset at the start of each JIT call.
 pub fn get_last_trap_details() -> TrapDetails {
-  let names = match @platform.target_arch() {
-    1 =>
+  let names = match (Some(host_native_target()) catch { _ => None }) {
+    Some(X64) =>
       [
         "rax", "rcx", "rdx", "rbx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r15",
       ]
-    2 => ["x0", "x1", "x2", "x3", "x6", "x7", "x8", "x9", "x10", "x11", "x15"]
+    Some(AArch64) =>
+      ["x0", "x1", "x2", "x3", "x6", "x7", "x8", "x9", "x10", "x11", "x15"]
     _ => []
   }
   let slots = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 15]

@@ -615,6 +615,19 @@ async fn run_with_jit(
   } else {
     None
   }
+  let original = mod_
+  let mod_ = @core_jit.rewrite_module_alias_indices_for_jit(original, instance)
+  let rewritten = !physical_equal(mod_, original)
+  let validated = if rewritten {
+    validate_module_for_execution(mod_, stack_switching=true) catch {
+      error => {
+        @logger.error("validating rewritten main module: \{error}")
+        raise CommandFailure(1)
+      }
+    }
+  } else {
+    validated
+  }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
   let closed_table = closed_store &&
     formbt &&
@@ -624,6 +637,8 @@ async fn run_with_jit(
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
+    instance_rewritten=rewritten,
+    nan_canonicalization=store.nan_canonicalization,
     formbt~,
     closed_table~,
     actual_memory_max~,
@@ -679,6 +694,8 @@ async fn run_with_jit(
         opt_level~,
         local_compile_mask~,
         source_module=wasm_binary,
+        instance_rewritten=rewritten,
+        nan_canonicalization=store.nan_canonicalization,
         formbt~,
         closed_table~,
         instruction_sources~,
@@ -726,8 +743,8 @@ async fn run_with_jit(
   report_run_jit_cache(fresh_artifact is Some(_), cache_write_succeeded)
   record_run_phase(run_metrics, "cache_write_and_report")
   // Build func_signatures array for JITModule::load
-  let func_signatures = build_jit_func_signatures(mod_)
-  let external_imports = @core_jit.jit_import_resolver(mod_, instance, store)
+  let func_signatures = @core_jit.build_func_signatures(mod_)
+  let external_imports = @core_jit.jit_import_resolver(instance, store)
   // Load JIT module
   let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
     @jit.JITModule::load_with_import_resolver(
@@ -910,43 +927,6 @@ async fn run_with_jit(
       }
     }
   }
-}
-
-///|
-/// Build func_signatures array for JIT module loading
-/// Returns Array[(param_types, result_types)] for each function
-fn build_jit_func_signatures(
-  mod_ : @types.Module,
-) -> Array[(Array[@types.ValueType], Array[@types.ValueType])] {
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let total_funcs = num_imports + mod_.funcs.length()
-  let signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])] = []
-  // Pre-fill with empty signatures for all functions
-  for _ in 0..<total_funcs {
-    signatures.push(([], []))
-  }
-  // Fill in signatures for import functions
-  for i, imp in mod_.imports {
-    if imp.desc is Func(type_idx) && type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[i] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  // Fill in signatures for local functions
-  for i, type_idx in mod_.funcs {
-    let func_idx = num_imports + i
-    if type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[func_idx] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  signatures
 }
 
 ///|

@@ -5,6 +5,7 @@ struct GlobalInstance {
   mut binding : ResourceBinding?
   type_ : @types.GlobalType
   mut value : @types.Value
+  mut native_storage : FixedArray[Int64]?
   mut native : NativeGlobalBinding?
 }
 
@@ -14,7 +15,7 @@ pub fn GlobalInstance::GlobalInstance(
   value : @types.Value,
 ) -> GlobalInstance raise RuntimeError {
   guard value_fits_kind(value, type_.value_type) else { raise TypeMismatch }
-  { type_, value, native: None, binding: None, }
+  { type_, value, native: None, native_storage: None, binding: None, }
 }
 
 ///|
@@ -75,10 +76,19 @@ pub fn GlobalInstance::native_binding(
 }
 
 ///|
+pub fn GlobalInstance::native_storage(
+  self : GlobalInstance,
+) -> FixedArray[Int64]? {
+  self.native_storage
+}
+
+///|
 pub fn GlobalInstance::bind_native(
   self : GlobalInstance,
   binding : NativeGlobalBinding,
+  storage? : FixedArray[Int64],
 ) -> Unit {
+  self.native_storage = storage
   self.native = Some(binding)
 }
 
@@ -89,6 +99,7 @@ fn GlobalInstance::close(self : GlobalInstance) -> Unit {
   }
   self.value = Null
   if self.native is Some(binding) {
+    self.native_storage = None
     self.native = None
     (binding.release)()
   }

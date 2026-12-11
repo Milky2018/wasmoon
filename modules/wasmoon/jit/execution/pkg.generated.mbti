@@ -6,6 +6,7 @@ import {
   "Milky2018/wasmoon/jit",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_jit",
+  "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/native/bridge",
   "moonbitlang/core/debug",
 }
@@ -37,7 +38,7 @@ pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit
 
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@bridge.MemoryInfo] raise @runtime.RuntimeError
 
-pub fn jit_import_resolver(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> (String, String) -> @wasmoon_jit.ImportFunctionResolution
+pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 
 pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 

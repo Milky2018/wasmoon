@@ -51,9 +51,7 @@ fn compile_native_module_context(
     err => return Err("JIT strict mode: compilation failed: \{err}")
   }
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
-  let external_imports = @core_jit.jit_import_resolver(
-    lowered_mod, instance, store,
-  )
+  let external_imports = @core_jit.jit_import_resolver(instance, store)
   let loaded = verify_compiled_jit_artifact(artifact) catch {
     err =>
       return Err("JIT strict mode: artifact verification failed: \{Repr(err)}")

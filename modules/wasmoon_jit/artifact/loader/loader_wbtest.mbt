@@ -297,7 +297,7 @@ test "artifact loader preserves structured failure classes" {
 ///|
 test "artifact indices cannot overflow native metadata extents" {
   let original = loader_artifact()
-  for index in [-1, 2147483647] {
+  for index in [-1, 1_100_000, 2147483647] {
     let function = original.functions[0]
     let invalid = {
       ..original,

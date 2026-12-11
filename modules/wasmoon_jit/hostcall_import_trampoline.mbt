@@ -667,7 +667,13 @@ fn import_dispatch_code(
       let code = @aarch64_target.MachineCodeBuffer::new()
       try {
         a64_emit_memory_slot(code, I64, 16, 0, table, load=true)
-        a64_emit_memory_slot(code, I64, 16, 16, function * 8, load=true)
+        if function <= 4095 {
+          a64_emit_memory_slot(code, I64, 16, 16, function * 8, load=true)
+        } else {
+          a64_emit_load_imm64_fixed(code, 17, function.to_int64())
+          // LDR x16, [x16, x17, LSL #3]
+          code.emit_word(0xf8717a10U)
+        }
       } catch {
         error =>
           raise RelocationFailed(

@@ -172,11 +172,15 @@ fn verify_artifact_compatibility(
 fn verify_artifact_identities(
   decoded : @artifact.Artifact,
   expected : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> Unit raise ArtifactIncompatible {
+  let slots = (limits.max_imports.to_int64() + limits.max_functions.to_int64()).min(
+    2147483647L,
+  )
   let function_indices : @hashset.HashSet[Int32] = HashSet([])
   let import_symbols : @hashset.HashSet[String] = HashSet([])
   for import_ in decoded.imports {
-    if import_.function_index < 0 || import_.function_index == 2147483647 {
+    if import_.function_index < 0 || import_.function_index.to_int64() >= slots {
       raise InvalidFunctionIndex(index=import_.function_index)
     }
     if !function_indices.insert_and_check(import_.function_index) {
@@ -201,7 +205,7 @@ fn verify_artifact_identities(
   let symbols = import_symbols.copy()
   for function in decoded.functions {
     if function.identity.function_index < 0 ||
-      function.identity.function_index == 2147483647 {
+      function.identity.function_index.to_int64() >= slots {
       raise InvalidFunctionIndex(index=function.identity.function_index)
     }
     if !function_indices.insert_and_check(function.identity.function_index) {
@@ -261,11 +265,12 @@ fn build_verified_code_objects(
 pub fn verify_artifact(
   decoded : @artifact.Artifact,
   compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact raise ArtifactLoadError {
   verify_artifact_compatibility(decoded, compatibility) catch {
     error => raise Incompatible(cause=error)
   }
-  verify_artifact_identities(decoded, compatibility) catch {
+  verify_artifact_identities(decoded, compatibility, limits~) catch {
     error => raise Incompatible(cause=error)
   }
   let code_objects = build_verified_code_objects(decoded) catch {
@@ -293,5 +298,5 @@ pub fn load_artifact(
   let decoded = @artifact.decode(bytes, limits~) catch {
     error => raise DecodeFailed(cause=error)
   }
-  verify_artifact(decoded, compatibility)
+  verify_artifact(decoded, compatibility, limits~)
 }

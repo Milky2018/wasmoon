@@ -190,8 +190,12 @@ pub fn NativeJITContext::set_indirect(
 pub fn NativeJITContext::bind_globals(
   self : NativeJITContext,
   globals : FixedArray[Int64],
+  owners~ : Array[FixedArray[Int64]] = [],
 ) -> Int64 {
-  self.handle.bind_globals(FixedArray::makei(globals.length(), i => globals[i]))
+  self.handle.bind_owned_globals(
+    FixedArray::makei(globals.length(), i => globals[i]),
+    FixedArray::makei(owners.length(), i => owners[i]),
+  )
 }
 
 ///|

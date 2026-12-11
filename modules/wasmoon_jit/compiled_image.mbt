@@ -1,9 +1,63 @@
 ///|
+priv struct CodeCharge {
+  reservation : @jit_ffi.Reservation
+  mut users : Int32
+}
+
+///|
+priv struct CodeAdmissions {
+  charges : Array[CodeCharge]
+}
+
+///|
+/// Share one reservation among live users of this code in the same quota pool.
+fn CodeAdmissions::acquire(
+  self : CodeAdmissions,
+  quota : @jit_ffi.Quota?,
+  bytes : Int32,
+) -> @jit_ffi.CleanupOwner? raise JitInstallError {
+  guard quota is Some(quota) else { return None }
+  let charge = match
+    self.charges.iter().find_first(c => c.reservation.matches(quota)) {
+    Some(charge) => charge
+    None => {
+      let reservation = @jit_ffi.Reservation::new(quota, bytes.to_int64())
+      guard reservation.valid() else { raise CodeQuotaExceeded }
+      let charge = { reservation, users: 0, }
+      self.charges.push(charge)
+      charge
+    }
+  }
+  charge.users += 1
+  Some(
+    CleanupOwner(fn() {
+      charge.users -= 1
+      if charge.users == 0 {
+        charge.reservation.close()
+        for i, entry in self.charges {
+          if physical_equal(entry, charge) {
+            self.charges.remove(i) |> ignore
+            break
+          }
+        }
+      }
+    }),
+  )
+}
+
+///|
+priv struct SharedEntry {
+  trampoline : InstalledTrampoline
+  size : Int32
+  admissions : CodeAdmissions
+}
+
+///|
 /// A Store's admission to one immutable native image. All instance-specific
 /// import bindings are reached through the caller's function table.
 struct CompiledImageLease {
   mut image : InstalledCode?
-  reservation : @jit_ffi.Reservation?
+  reservation : @jit_ffi.CleanupOwner?
 }
 
 ///|
@@ -11,12 +65,9 @@ pub fn LoadedArtifact::acquire_image(
   self : LoadedArtifact,
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> CompiledImageLease raise JitInstallError {
-  let reservation = code_quota.map(quota => @jit_ffi.Reservation::new(quota, 0L))
+  let mut reservation = None
   fn admit(bytes : Int32) -> Unit raise JitInstallError {
-    if reservation is Some(lease) &&
-      (!lease.valid() || !lease.resize(bytes.to_int64())) {
-      raise CodeQuotaExceeded
-    }
+    reservation = self.admissions.acquire(code_quota, bytes)
   }
   if self.image is None {
     let artifact = self.verified.artifact
@@ -66,11 +117,11 @@ pub fn CompiledImageLease::release(self : CompiledImageLease) -> Unit {
 }
 
 ///|
-/// Entry code belongs to the prepared artifact. Each instance pays its quota
-/// once per used signature and may release its admission independently.
+/// Entry code belongs to the prepared artifact. Instances sharing a quota pool
+/// share admission for each signature and release their leases independently.
 struct InstanceEntries {
-  shared : Map[(Bytes, Bytes), (InstalledTrampoline, Int32)]
-  admitted : Map[(Bytes, Bytes), (Int64, @jit_ffi.Reservation?)]
+  shared : Map[(Bytes, Bytes), SharedEntry]
+  admitted : Map[(Bytes, Bytes), (Int64, @jit_ffi.CleanupOwner?)]
   quota : @jit_ffi.Quota?
 }
 
@@ -97,17 +148,9 @@ pub fn InstanceEntries::entry(
   if self.admitted.get(key) is Some((pointer, _)) {
     return pointer
   }
-  fn reserve(size : Int32) -> @jit_ffi.Reservation? raise JitInstallError {
-    let reservation = self.quota.map(quota => {
-      @jit_ffi.Reservation::new(quota, size.to_int64())
-    })
-    if reservation is Some(lease) && !lease.valid() {
-      raise CodeQuotaExceeded
-    }
-    reservation
-  }
   let (entry, reservation) = match self.shared.get(key) {
-    Some((entry, size)) => (entry, reserve(size))
+    Some(shared) =>
+      (shared.trampoline, shared.admissions.acquire(self.quota, shared.size))
     None => {
       let target = host_native_target() catch {
         err => raise PublicationFailed(message=err.to_string())
@@ -116,11 +159,12 @@ pub fn InstanceEntries::entry(
         err => raise PublicationFailed(message=err.to_string())
       }
       let size = bytes.length()
-      let admission = reserve(size)
+      let admissions = CodeAdmissions::{ charges: [], }
+      let admission = admissions.acquire(self.quota, size)
       let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(
         bytes,
       )
-      self.shared[key] = (entry, size)
+      self.shared[key] = { trampoline: entry, size, admissions, }
       (entry, admission)
     }
   }
