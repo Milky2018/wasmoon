@@ -632,8 +632,7 @@ async fn run_with_jit(
   let closed_table = closed_store &&
     formbt &&
     normalize_opt_level(opt_level) >= 2 &&
-    mod_.imports.is_empty() &&
-    !mod_.tables.is_empty()
+    @wasmoon_jit.standalone_table_candidate(mod_)
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,

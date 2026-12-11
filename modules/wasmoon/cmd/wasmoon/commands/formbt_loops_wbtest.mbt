@@ -75,6 +75,7 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     initial : Int32,
     step : Int32,
     tuned : Bool,
+    secondary_offset : Int32,
   ) -> Int32 raise {
     let wat =
       $|(module (memory \{memory})
@@ -82,7 +83,7 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
       $|   i32.const \{initial} local.set $i
       $|   block $end loop $next
       $|     local.get $i local.get $p i32.load i32.ge_s br_if $end
-      $|     local.get $i local.get $p i32.load i32.const 1 i32.sub i32.gt_s if unreachable end
+      $|     local.get $i local.get $p i32.load offset=\{secondary_offset} i32.const 1 i32.sub i32.gt_s if unreachable end
       $|     local.get $i i32.const 0 i32.lt_s if unreachable end
       $|     local.get $i i32.const \{step} i32.add local.set $i br $next end end))
     let m = @core_wat.parse(wat)
@@ -108,14 +109,15 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     |> ignore
     f.blocks.filter(b => b.terminator is Some(Trap(_, _))).length()
   }
-  assert_eq(trap_count("1", 0, 1, true), 0)
+  assert_eq(trap_count("1", 0, 1, true, 0), 0)
+  assert_eq(trap_count("1", 0, 1, true, 4), 1)
   for
     (memory, initial, step) in [("1", -1, 1), ("1", 0, 2), ("1 1 shared", 0, 1)] {
-    guard trap_count(memory, initial, step, true) > 0 else {
+    guard trap_count(memory, initial, step, true, 0) > 0 else {
       fail("eliminated check for \{memory}, \{initial}, \{step}")
     }
   }
-  assert_true(trap_count("1", 0, 1, false) > 0)
+  assert_true(trap_count("1", 0, 1, false, 0) > 0)
 }
 
 ///|
@@ -194,4 +196,55 @@ test "an earlier conditional store leaves the range-check budget intact" {
   let calls = artifact.functions[2].relocations
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   assert_true(calls.any(r => r.target is Code({ name: "wasm.func.0", })))
+}
+
+///|
+test "conditional decrement keeps the cold call, the signed header and its caller frame" {
+  let source =
+    #|(module (memory 1) (func $free (param i32) unreachable)
+    #| (func $dec (param $p i32) (local $rc i32)
+    #|   local.get $p i32.const 8 i32.sub i32.load local.tee $rc i32.const 64 i32.ge_s if
+    #|     local.get $p i32.const 8 i32.sub local.get $rc i32.const 32 i32.sub i32.store
+    #|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+    #| (func (export "run") (param $rc i32) (param $n i32) (result i32)
+    #|   i32.const 0 local.get $rc i32.store loop $l i32.const 8 call $dec
+    #|   local.get $n i32.const 1 i32.sub local.tee $n br_if $l end i32.const 0 i32.load))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let (artifact, debug_db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+    instruction_sources=sources,
+  )
+  let sites = artifact.functions[2].relocations
+  assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
+  assert_false(sites.any(r => r.target is Code({ name: "wasm.func.1", })))
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    @core_jit.build_func_signatures(m),
+    debug_db~,
+  )
+  defer jit.close()
+  assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+  let run = jit.get_func(2).unwrap()
+  assert_eq(jit.call_with_context(run, [97L, 2L]), [33L])
+  assert_eq(jit.call_with_context(run, [-32L, 3L])[0].to_int(), -32)
+  try jit.call_with_context(run, [33L, 1L]) catch {
+    JITTrap(_, _) => ()
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("expected last reference to reach the cold call")
+  }
+  let report = jit.get_last_trap_report().unwrap()
+  let frames = report.wasm_frames
+  assert_eq(frames.map(f => f.func_idx), [0, 1, 2])
+  for i in [1, 2] {
+    assert_eq(bytes[frames[i].wasm_offset.unwrap().to_int()], b'\x10')
+  }
+  let dump = report.dump.unwrap().contents
+  assert_true(dump.contains("caller_func_idx: 2\n"))
+  assert_true(dump.contains(debug_db.unwrap().get(2).unwrap().machine_code))
 }

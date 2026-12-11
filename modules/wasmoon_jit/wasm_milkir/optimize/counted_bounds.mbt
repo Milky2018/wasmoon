@@ -23,17 +23,17 @@ fn is_constant(
 ///|
 /// Identify a Wasm heap-zero load by its byte offset, base SSA value and
 /// zero-extended index. Only constants may be equal across distinct SSA IDs.
-fn heap_length_address(
+fn heap_i32_address(
   function : @milkir.Function,
   inst : @milkir.Inst,
 ) -> (@milkir.Value, @milkir.Value, Int64)? {
-  let offset = match inst.opcode {
-    Memory(LoadAt(I32, offset)) => offset
-    Memory(Load(I32)) => 0L
+  let (address, offset) = match (inst.opcode, inst.args) {
+    (Memory(LoadAt(I32, offset)), [address])
+    | (Memory(StoreAt(I32, offset)), [address, _]) => (address, offset)
+    (Memory(Load(I32)), [address]) => (address, 0L)
     _ => return None
   }
-  guard inst.args is [address] &&
-    function.defining_inst(address)
+  guard function.defining_inst(address)
     is Some({ opcode: Scalar(IntBinary(Add)), args: [base, index], .. }) &&
     function.defining_inst(index) is Some(index_def) &&
     (
@@ -63,7 +63,7 @@ fn fold_counted_body(
 ) -> Bool {
   let length = function.defining_inst(limit)
   let address = if length is Some(inst) {
-    heap_length_address(function, inst)
+    heap_i32_address(function, inst)
   } else {
     None
   }
@@ -81,7 +81,7 @@ fn fold_counted_body(
           Scalar(_) | GlobalValue(_) => ()
           Memory(Load(_) | LoadAt(_, _)) =>
             if address is Some((base, i, offset)) &&
-              heap_length_address(function, inst) is Some((other, j, delta)) &&
+              heap_i32_address(function, inst) is Some((other, j, delta)) &&
               base == other &&
               offset == delta &&
               (
@@ -111,14 +111,14 @@ fn fold_counted_body(
       i == index {
       let truth = if is_constant(function, rhs, 0L) {
         match pred {
-          Sge => true
-          Slt => false
+          Sge => Some(true)
+          Slt => Some(false)
           _ => break
         }
       } else if lengths.contains(rhs.id) {
         match pred {
-          Slt => true
-          Sge => false
+          Slt => Some(true)
+          Sge => Some(false)
           _ => break
         }
       } else if function.defining_inst(rhs)
@@ -127,20 +127,29 @@ fn fold_counted_body(
         is_constant(function, one, 1L) {
         // The entered signed loop proves limit > 0, so limit - 1 cannot wrap.
         match pred {
-          Sle => true
-          Sgt => false
+          Sle => Some(true)
+          Sgt => Some(false)
           _ => break
         }
       } else {
-        break
+        None
       }
-      let (target, args) = if truth { (yes, ya) } else { (no, na) }
-      current.set_terminator(
-        Jump(target, args),
-        metadata=current.terminator_metadata(),
-      )
-      changed = true
-      target
+      match truth {
+        Some(taken) => {
+          let (target, args) = if taken { (yes, ya) } else { (no, na) }
+          current.set_terminator(
+            Jump(target, args),
+            metadata=current.terminator_metadata(),
+          )
+          changed = true
+          target
+        }
+        // Keep the unknown bound and its trap. The same induction fact still
+        // holds on its single-entry continuation.
+        None if blocks[yes].terminator is Some(Trap(_, _)) => no
+        None if blocks[no].terminator is Some(Trap(_, _)) => yes
+        None => break
+      }
     } else {
       break
     }

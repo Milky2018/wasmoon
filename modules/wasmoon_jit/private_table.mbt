@@ -1,8 +1,18 @@
 ///|
+/// Cheap cache-key eligibility test for the standalone runner. With no
+/// preloads these imports resolve exclusively to its Preview 1 implementation.
+pub fn standalone_table_candidate(module_ : @types.Module) -> Bool {
+  !module_.tables.is_empty() &&
+  module_.imports.all(i => {
+    i.desc is Func(_) && i.mod_name == "wasi_snapshot_preview1"
+  })
+}
+
+///|
 /// Only the standalone runner owns the Store for the entire invocation.
 /// An embedder can mutate even a non-exported table via Store::get_table.
 pub fn private_table_targets(module_ : @types.Module) -> Map[Int32, Int32] {
-  guard module_.imports.is_empty() &&
+  guard standalone_table_candidate(module_) &&
     module_.tables is [{ type_: table, init: None, }] &&
     !table.is_table64 &&
     table.limits.max == Some(table.limits.min) &&
@@ -34,8 +44,9 @@ pub fn private_table_targets(module_ : @types.Module) -> Map[Int32, Int32] {
     }
   }
   let targets : Map[Int32, Int32] = Map([])
+  let num_imports = @types.count_func_imports(module_.imports)
   for i, expr in init {
-    if expr is [RefFunc(index)] {
+    if expr is [RefFunc(index)] && index >= num_imports {
       targets[first + i] = index
     }
   }

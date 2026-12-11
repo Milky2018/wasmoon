@@ -16,6 +16,13 @@ fn local_struct_context() -> @wasm_milkir.WasmValidationContext {
           Some(
             Struct([{ storage: Value(Ref), mutable_: true, defaultable: true, }]),
           )
+        3 =>
+          Some(
+            Struct([
+              { storage: Value(F64), mutable_: true, defaultable: true, },
+              { storage: Value(I32), mutable_: true, defaultable: true, },
+            ]),
+          )
         _ => None
       }
     },
@@ -333,4 +340,57 @@ test "private fields cross ordinary edges after an unrelated switch" {
     assert_eq(remaining_struct_accesses(func) > 0, live_across)
     assert_true(func.print().contains("struct_new"))
   }
+}
+
+///|
+test "private mixed fields follow independent branch values" {
+  let b = @milkir.FunctionBuilder("mixed_pair")
+  let cond = b.add_param(I32)
+  b.add_result(F64)
+  b.add_result(I32)
+  let pair = @wasm_milkir.struct_new(b, 3, [b.fconst_f64(1.25), cond])
+  let yes = b.create_block()
+  let no = b.create_block()
+  let join = b.create_block()
+  b.brnz(cond, yes, no)
+  b.switch_to_block(yes)
+  @wasm_milkir.struct_set(b, 3, 0, pair, b.fconst_f64(-0.0))
+  b.jump(join, [])
+  b.switch_to_block(no)
+  @wasm_milkir.struct_set(b, 3, 1, pair, b.iconst_i32(42))
+  b.jump(join, [])
+  b.switch_to_block(join)
+  b.return_([
+    @wasm_milkir.struct_get(b, 3, 0, pair, F64),
+    @wasm_milkir.struct_get(b, 3, 1, pair, I32),
+  ])
+  let f = b.get_function()
+  @optimize.optimize_with_level(f, local_struct_context(), O2) |> ignore
+  assert_eq(remaining_struct_accesses(f), 0)
+  assert_true(f.print().contains("struct_new"))
+  @wasm_milkir.verify_function_with_context(f, local_struct_context())
+}
+
+///|
+test "escaping allocations leave the private field budget available" {
+  let b = @milkir.FunctionBuilder("private_after_escape")
+  let condition = b.add_param(I32)
+  let sink = b.get_function().declare_external_symbol("publish_pair")
+  for _ in 0..<16 {
+    let pair = @wasm_milkir.struct_new(b, 3, [b.fconst_f64(1.25), condition])
+    b.call_symbol(sink, None, [pair]) |> ignore
+  }
+  let box = @wasm_milkir.struct_new(b, 0, [condition])
+  let update = b.create_block()
+  let exit = b.create_block()
+  b.brnz(condition, update, exit)
+  b.switch_to_block(update)
+  @wasm_milkir.struct_set(b, 0, 0, box, b.iconst_i32(42))
+  b.jump(exit, [])
+  b.switch_to_block(exit)
+  b.add_result(I32)
+  b.return_([@wasm_milkir.struct_get(b, 0, 0, box, I32)])
+  let f = b.get_function()
+  @optimize.optimize_with_level(f, local_struct_context(), O2) |> ignore
+  assert_eq(remaining_struct_accesses(f), 0)
 }

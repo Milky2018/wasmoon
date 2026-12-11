@@ -169,7 +169,7 @@ fn predication_aliases(
 }
 
 ///|
-fn same_address_expression(
+pub fn same_address_expression(
   f : @milkir.Function,
   a : @milkir.Value,
   b : @milkir.Value,
