@@ -296,3 +296,41 @@ test "private reference fields remain SSA roots across calls and loop backedges"
   )
   @wasm_milkir.verify_function_with_context(function, context)
 }
+
+///|
+test "private fields cross ordinary edges after an unrelated switch" {
+  for live_across in [false, true] {
+    let b = @milkir.FunctionBuilder("switch_box")
+    let n = b.add_param(I32)
+    b.add_result(I32)
+    let before = if live_across {
+      Some(@wasm_milkir.struct_new(b, 0, [n]))
+    } else {
+      None
+    }
+    let case_ = b.create_block()
+    let after = b.create_block()
+    let loop_ = b.create_block()
+    let done_ = b.create_block()
+    b.br_table(n, [case_, after], after)
+    b.switch_to_block(case_)
+    b.jump(after, [])
+    b.switch_to_block(after)
+    let object = match before {
+      Some(v) => v
+      None => @wasm_milkir.struct_new(b, 0, [n])
+    }
+    b.jump(loop_, [])
+    b.switch_to_block(loop_)
+    let current = @wasm_milkir.struct_get(b, 0, 0, object, I32)
+    @wasm_milkir.struct_set(b, 0, 0, object, b.isub(current, b.iconst_i32(1)))
+    b.brnz(current, loop_, done_)
+    b.switch_to_block(done_)
+    b.return_([@wasm_milkir.struct_get(b, 0, 0, object, I32)])
+    let func = b.get_function()
+    @optimize.optimize_with_level(func, local_struct_context(), O2) |> ignore
+    @wasm_milkir.verify_function_with_context(func, local_struct_context())
+    assert_eq(remaining_struct_accesses(func) > 0, live_across)
+    assert_true(func.print().contains("struct_new"))
+  }
+}
