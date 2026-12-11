@@ -118,3 +118,55 @@ test "diamond selection preserves zero-branch polarity and keeps trapping arms c
     }
   }
 }
+
+///|
+test "packed selects bypass only sentinels disjoint from the payload range" {
+  for signed in [true, false] {
+    for reversed in [false, true] {
+      for sentinel in [-1L, 0L, 4294967295L, 4294967296L] {
+        let f = @milkir.FunctionBuilder("packed_select")
+        let condition = f.add_param(I32)
+        let x = f.add_param(I32)
+        let fallback = f.add_param(I32)
+        let k = f.iconst_i64(sentinel)
+        let extended = if signed {
+          f.sextend(I64, x)
+        } else {
+          f.uextend(I64, x)
+        }
+        let packed = if reversed {
+          f.select(condition, extended, k)
+        } else {
+          f.select(condition, k, extended)
+        }
+        let truncated = f.ireduce(I32, packed)
+        let answer = if reversed {
+          f.select(f.icmp_ne(k, packed), truncated, fallback)
+        } else {
+          f.select(f.icmp_eq(packed, k), fallback, truncated)
+        }
+        f.add_result(I32)
+        f.return_([answer])
+        let func = f.finalize()
+        let inputs = [
+          [0L, -1L, 13L],
+          [-7L, -1L, 13L],
+          [0L, 0L, 13L],
+          [1L, 0L, 13L],
+        ]
+        let expected = inputs.map(input => migration_eval(func, input))
+        optimize(func) |> ignore
+        func.verify()
+        assert_eq(inputs.map(input => migration_eval(func, input)), expected)
+        let disjoint = if signed {
+          sentinel > 2147483647L
+        } else {
+          sentinel < 0L || sentinel > 4294967295L
+        }
+        if disjoint {
+          assert_false(contains_scalar_op(func, Convert(IntReduce)))
+        }
+      }
+    }
+  }
+}
