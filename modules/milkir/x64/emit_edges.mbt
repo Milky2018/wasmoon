@@ -99,25 +99,53 @@ fn emit_conditional_edges(
   let second_target = function.block_index(layout.second_target).unwrap()
   let inverse = inverse_condition(condition)
   let first_condition = if layout.first_when_true { condition } else { inverse }
+  let second_tail_max = layout.second_moves.steps.length() * 20 +
+    (if layout.second_falls_through { 0 } else { 5 })
   if layout.direct_branch {
-    buffer.x86_emit_jcc_rel32(raw_condition(first_condition), first_target)
+    buffer.x86_emit_jcc_rel32(
+      raw_condition(first_condition),
+      first_target,
+      remaining_in_block_max=second_tail_max,
+    )
   } else {
     let second_condition = if layout.first_when_true {
       inverse
     } else {
       condition
     }
-    buffer.emit_byte(0x0F)
-    buffer.emit_byte(x86_cond_to_jcc_opcode(raw_condition(second_condition)))
-    let past_moves = buffer.position()
-    emit_u32_le(buffer.encoder, 0)
-    emit_resolved_moves(buffer, frame, layout.first_moves)
-    buffer.x86_emit_jmp_rel32(first_target)
-    patch_relative_branch(buffer, past_moves, buffer.position(), 32)
+    let opcode = x86_cond_to_jcc_opcode(raw_condition(second_condition))
+    if layout.first_moves.steps.length() <= 6 {
+      buffer.emit_byte(opcode - 0x10)
+      let past_moves = buffer.position()
+      buffer.emit_byte(0)
+      emit_resolved_moves(buffer, frame, layout.first_moves)
+      buffer.x86_emit_jmp_rel32(
+        first_target,
+        remaining_in_block_max=second_tail_max,
+      )
+      patch_relative_branch(
+        buffer,
+        past_moves,
+        buffer.position(),
+        8,
+        next_instruction_offset=past_moves + 1,
+      )
+    } else {
+      buffer.emit_byte(0x0F)
+      buffer.emit_byte(opcode)
+      let past_moves = buffer.position()
+      emit_u32_le(buffer.encoder, 0)
+      emit_resolved_moves(buffer, frame, layout.first_moves)
+      buffer.x86_emit_jmp_rel32(
+        first_target,
+        remaining_in_block_max=second_tail_max,
+      )
+      patch_relative_branch(buffer, past_moves, buffer.position(), 32)
+    }
   }
   emit_resolved_moves(buffer, frame, layout.second_moves)
   if !layout.second_falls_through {
-    buffer.x86_emit_jmp_rel32(second_target)
+    buffer.x86_emit_jmp_rel32(second_target, remaining_in_block_max=0)
   }
 }
 

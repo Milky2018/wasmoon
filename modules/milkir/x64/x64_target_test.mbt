@@ -888,3 +888,226 @@ test "x64 verifier rejects IntWideMultiply with swapped low and high result regi
   }
   inspect(compile_matched, content="true")
 }
+
+///|
+test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX blend select compile cleanly" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let modern : @x64.X64Features = {
+    popcnt: true,
+    lzcnt: true,
+    bmi1: true,
+    bmi2: true,
+    avx: true,
+    fma: false,
+  }
+  let session = @x64.DirectLoweringSession::new(
+    "modern_x64_codegen",
+    Platform,
+    [I32, I64, I64, F64, F64],
+    [F64],
+    LoweringContext(abi),
+    features=modern,
+  )
+  let builder = @lowering.DirectBuilder::new(
+    [I32, I64, I64, F64, F64],
+    session.sink(),
+  )
+  let params = builder.parameters()
+  let andn_val = builder.emit_with_metadata(
+      IntAndNot,
+      [params[1], params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let shifted = builder.emit_with_metadata(
+      IntBinary(ShiftLeft),
+      [andn_val, params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea3 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(2, 64),
+      [shifted, params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea_shift0 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(0, 32),
+      [lea3, params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea_shift4 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(4, 64),
+      [lea_shift0, params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lea_disp0 = builder.emit_with_metadata(
+      IntAddShiftedLeftImmediate(2, 0),
+      [lea_shift4, params[2]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let c1 = builder.emit_with_metadata(
+      V128Const(0x0123456789ABCDEFUL, 0xFEDCBA9876543210UL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let c2 = builder.emit_with_metadata(
+      V128Const(0x0123456789ABCDEFUL, 0xFEDCBA9876543210UL),
+      [],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let vx = builder.emit_with_metadata(
+      Vector(Bitwise(Xor)),
+      [c1, c2],
+      [V128],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let lane0 = builder.emit_with_metadata(
+      Vector(ExtractLane(I64x2, 0, None)),
+      [vx],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let cond_sum = builder.emit_with_metadata(
+      IntBinary(Add),
+      [lea_disp0, lane0],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let cond32 = builder.emit_with_metadata(
+      Convert(I32WrapI64),
+      [cond_sum],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let cond_merged = builder.emit_with_metadata(
+      IntBinary(Or),
+      [cond32, params[0]],
+      [I32],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let chosen = builder.emit_with_metadata(
+      Select,
+      [cond_merged, params[3], params[4]],
+      [F64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([chosen])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected, features=modern)
+  inspect(
+    diagnostics.target_vcode.contains("IntBinary(W64, AndNot)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntShiftVariableBmi2(W64, Shlx)"),
+    content="true",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("IntAddShiftedLeftImmediate(W64, 2, 64)"),
+    content="true",
+  )
+  let compiler = @x64.CompilationSession(features=modern)
+  let (object, _) = compiler.compile_selected(selected, verify_allocation=true)
+  assert_eq(compiler.emitted_features(), {
+    popcnt: false,
+    lzcnt: false,
+    bmi1: true,
+    bmi2: true,
+    avx: true,
+    fma: false,
+  })
+  let bytes = object.code()
+  // Trailing deduplicated 16-byte constant pool appears exactly once at the end.
+  inspect(bytes.length() >= 32, content="true")
+  let tail = bytes[bytes.length() - 16:].to_owned()
+  debug_inspect(
+    tail,
+    content=(
+      #|[
+      #|  0xef,
+      #|  0xcd,
+      #|  0xab,
+      #|  0x89,
+      #|  0x67,
+      #|  0x45,
+      #|  0x23,
+      #|  0x01,
+      #|  0x10,
+      #|  0x32,
+      #|  0x54,
+      #|  0x76,
+      #|  0x98,
+      #|  0xba,
+      #|  0xdc,
+      #|  0xfe,
+      #|]
+    ),
+  )
+}
+
+///|
+test "x64 baseline CompilationSession rejects BMI2 variable shifts before emission" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let bmi2_only : @x64.X64Features = {
+    ..@x64.X64Features::baseline(),
+    bmi2: true,
+  }
+  let session = @x64.DirectLoweringSession::new(
+    "bmi2_shift_mismatch",
+    Platform,
+    [I64, I64],
+    [I64],
+    LoweringContext(abi),
+    features=bmi2_only,
+  )
+  let builder = @lowering.DirectBuilder::new([I64, I64], session.sink())
+  let params = builder.parameters()
+  let shifted = builder.emit_with_metadata(
+      IntBinary(ShiftLeft),
+      [params[0], params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([shifted])
+  builder.finish()
+  let selected = session.finish_selected()
+  let saw_emission = Ref(false)
+  let baseline_compiler = @x64.CompilationSession(
+    features=@x64.X64Features::baseline(),
+  )
+  let rejected = try {
+    let _ = baseline_compiler.compile_selected(selected, on_event=fn(event) {
+      if event is EmissionStarted {
+        saw_emission.val = true
+      }
+    })
+    false
+  } catch {
+    TargetValidationFailed(cause=InvalidInstruction(message~, ..)) =>
+      message.contains("bmi2")
+    _ => false
+  }
+  inspect(rejected, content="true")
+  inspect(saw_emission.val, content="false")
+}

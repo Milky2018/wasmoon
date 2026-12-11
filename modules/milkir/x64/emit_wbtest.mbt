@@ -319,6 +319,144 @@ test "x64 SIB indexed loads encode rbp/r13 disp8=0 and r12/high-reg REX.X" {
 }
 
 ///|
+test "x64 forward rel8 bound preserves Int64 distances and accounts for live-through edge edits" {
+  // Large cumulative Int64 prefix values never saturate to equal values.
+  let large_far = CodeBuffer(block_layout_index=[0, 1, 2], layout_max_prefix=[
+    0L, 100_000_000L, 100_000_500L,
+  ])
+  large_far.current_layout_index = 0
+  inspect(large_far.can_use_forward_rel8(2, 0), content="false")
+
+  let large_near = CodeBuffer(block_layout_index=[0, 1, 2], layout_max_prefix=[
+    0L, 100_000_000L, 100_000_080L,
+  ])
+  large_near.current_layout_index = 0
+  inspect(large_near.can_use_forward_rel8(2, 0), content="true")
+
+  // Map-backed 128-bit constant pool deduplicates in O(1) while keeping first-seen order.
+  let pool_buf = CodeBuffer(use_constant_pool=true)
+  for i in 0..<32 {
+    let idx = pool_buf.intern_pool_128(
+      i.to_uint64() + 1UL,
+      i.to_uint64() + 100UL,
+    )
+    assert_eq(idx, i)
+  }
+  for i in 0..<32 {
+    let idx = pool_buf.intern_pool_128(
+      i.to_uint64() + 1UL,
+      i.to_uint64() + 100UL,
+    )
+    assert_eq(idx, i)
+  }
+  assert_eq(pool_buf.pool_128.length(), 32)
+
+  // A zero-parameter intervening block with many live-through edge spill/reload moves
+  // must exceed the 120-byte short-branch threshold and safely emit rel32.
+  let builder : @vcode.Builder[X64Inst] = @vcode.Builder::new_with_protocol(
+    "edge_edit_bound",
+    Platform,
+    [],
+    [],
+  )
+  let entry = builder.entry_block()
+  let middle = builder.create_block([])
+  let exit = builder.create_block([])
+  let arg_reg = @vcode.PhysicalReg(7, Int)
+  let (in_inst, incoming) = try! builder.append_body(
+    entry,
+    LoadConstant(W32, 1UL),
+    [],
+    [@vcode.Output::any(I32)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let vals : Array[@vcode.Value] = []
+  let val_insts : Array[@vcode.Instruction] = []
+  for i in 0..<24 {
+    let (ci, cv) = try! builder.append_body(
+      entry,
+      LoadConstant(W64, (i + 1).to_uint64()),
+      [],
+      [@vcode.Output::any(I64)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    val_insts.push(ci)
+    vals.push(cv[0])
+  }
+  let br_inst = try! builder.set_terminator(
+    entry,
+    BranchNonZero32,
+    [@vcode.Input::any(incoming[0])],
+    [Edge(exit, []), Edge(middle, [])],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  // Put one small instruction in `middle` so branch threading does not bypass `middle`.
+  let (mid_inst, mid_vals) = try! builder.append_body(
+    middle,
+    LoadConstant(W64, 99UL),
+    [],
+    [@vcode.Output::any(I64)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let _ = try! builder.set_terminator(
+    middle,
+    Jump,
+    [],
+    [Edge(exit, [])],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let _ = try! builder.set_terminator(
+    exit,
+    Return,
+    [],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  let function = builder.finish()
+  let allocation = @vcode.Allocation::for_function(function)
+  allocation.assign_value(incoming[0], Register(arg_reg)) |> ignore
+  allocation.assign_operand(in_inst, 0, arg_reg) |> ignore
+  allocation.assign_operand(br_inst, 0, arg_reg) |> ignore
+  allocation.assign_value(mid_vals[0], Register(PhysicalReg(0, Int))) |> ignore
+  allocation.assign_operand(mid_inst, 0, PhysicalReg(0, Int)) |> ignore
+  for i in 0..<24 {
+    let slot_a = allocation.create_stack_slot(I64, 8, 8)
+    let slot_b = allocation.create_stack_slot(I64, 8, 8)
+    allocation.assign_value(vals[i], Stack(slot_a)) |> ignore
+    allocation.assign_operand(val_insts[i], 0, PhysicalReg(1, Int)) |> ignore
+    allocation.add_edit(
+      @vcode.Edit::spill(
+        function.after(val_insts[i]).unwrap(),
+        vals[i],
+        PhysicalReg(1, Int),
+        slot_a,
+      ),
+    )
+    |> ignore
+    allocation.add_edit(
+      @vcode.Edit::edge_move(middle, 0, vals[i], Stack(slot_a), Stack(slot_b)),
+    )
+    |> ignore
+  }
+  let (_, prefix, _) = compute_layout_byte_bounds(
+    function,
+    allocation,
+    function.emission_layout(),
+  )
+  // `middle`'s 24 edge edits contribute >= 24 * 40 = 960 bytes to the bound.
+  inspect(prefix[2] - prefix[1] >= 960L, content="true")
+  let frame = plan_frame(function, allocation)
+  let object = emit_verified(function, allocation, frame)
+  inspect(object.code().length() > 140, content="true")
+}
+
+///|
 test "x64 switch emission uses direct je below 12 cases and fall-through jump tables from 12 cases" {
   fn emit_switch_fixture(count : Int32, with_phi_edits : Bool) -> Bytes raise {
     let params : Array[@native.ValueType] = if with_phi_edits {

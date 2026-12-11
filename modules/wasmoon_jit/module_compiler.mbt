@@ -239,10 +239,16 @@ pub fn build_jit_artifact_manifest(
     module_indirect_subtype_check_reason(mod_) is Some(_),
   )
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
+  let effective_compile_mask = match local_compile_mask {
+    Some(mask) if mask.length() == mod_.codes.length() &&
+      count_true_mask(mask) > 0 => Some(mask)
+    _ => None
+  }
+  let allow_inlining = normalize_opt_level(opt_level) >= 2 || formbt
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     use_subtype_indirect_check,
-    local_compile_mask,
+    effective_compile_mask,
     formbt~,
     closed_table~,
   )
@@ -268,14 +274,25 @@ pub fn build_jit_artifact_manifest(
         host_operating_system_abi(),
         module_identity=identity,
         context_shape=context_shape(mod_),
-        required_cpu_features=wasm_host_cpu_requirements(mod_),
+        required_cpu_features=wasm_host_cpu_requirements(
+          mod_,
+          target~,
+          local_compile_mask?=effective_compile_mask,
+          allow_inlining~,
+          closed_table~,
+        ),
         policy~,
       )
     None =>
       build_host_artifact_manifest(
         module_identity=identity,
         context_shape=context_shape(mod_),
-        required_cpu_features=wasm_host_cpu_requirements(mod_),
+        required_cpu_features=wasm_host_cpu_requirements(
+          mod_,
+          local_compile_mask?=effective_compile_mask,
+          allow_inlining~,
+          closed_table~,
+        ),
         policy~,
       )
   }
@@ -983,5 +1000,9 @@ fn compile_trusted_module_to_jit(
     total_compile_funcs,
     compiled_count,
   )
+  let manifest = {
+    ..manifest,
+    required_cpu_features: native_compiler.emitted_cpu_features(),
+  }
   ({ manifest, imports, functions, }, debug_db)
 }

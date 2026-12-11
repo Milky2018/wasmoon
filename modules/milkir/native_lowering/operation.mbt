@@ -476,6 +476,7 @@ pub(all) enum Operation {
   IntAddUnsignedI32
   IntXorRotateRight(Int32)
   IntAddShiftedLeft(Int32)
+  IntAddShiftedLeftImmediate(Int32, Int32)
   IntAddShiftedRight(Int32)
   /// Keep the low field bits, then shift left; other result bits are zero.
   IntLowBitsShiftLeft(Int32, Int32)
@@ -483,6 +484,8 @@ pub(all) enum Operation {
   IntExtractBits(Int32, Int32)
   IntHighMultiply(@native.Signedness)
   IntWideMultiply(@native.Signedness)
+  /// Bitwise `left & ~right` on matching `I32` or `I64` operands.
+  IntAndNot
   IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompare(IntComparison)
@@ -568,11 +571,13 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntAddUnsignedI32
     | IntXorRotateRight(_)
     | IntAddShiftedLeft(_)
+    | IntAddShiftedLeftImmediate(_, _)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
     | IntWideMultiply(_)
+    | IntAndNot
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompare(_)
@@ -1409,6 +1414,7 @@ pub fn verify_operation_contract(
       require_shape(operands, results, [I64, I32], [I64], "i64.add_u32")
     IntXorRotateRight(amount)
     | IntAddShiftedLeft(amount)
+    | IntAddShiftedLeftImmediate(amount, _)
     | IntAddShiftedRight(amount) => {
       if operands.length() != 2 ||
         results.length() != 1 ||
@@ -1448,6 +1454,18 @@ pub fn verify_operation_contract(
         results[1] != operands[0] {
         return operation_error(
           "wide multiply expects matching i32 or i64 operands and [low, high] results",
+        )
+      }
+      None
+    }
+    IntAndNot => {
+      if operands.length() != 2 ||
+        results.length() != 1 ||
+        !is_integer_type(operands[0]) ||
+        operands[0] != operands[1] ||
+        results[0] != operands[0] {
+        return operation_error(
+          "integer and-not expects two matching i32 or i64 operands and result",
         )
       }
       None
@@ -1807,11 +1825,13 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntAddUnsignedI32
     | IntXorRotateRight(_)
     | IntAddShiftedLeft(_)
+    | IntAddShiftedLeftImmediate(_, _)
     | IntAddShiftedRight(_)
     | IntLowBitsShiftLeft(_, _)
     | IntExtractBits(_, _)
     | IntHighMultiply(_)
     | IntWideMultiply(_)
+    | IntAndNot
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompare(_)

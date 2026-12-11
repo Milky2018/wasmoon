@@ -1238,6 +1238,10 @@ fn lower_scalar_instruction(
       assign_instruction_results(values, instruction, results)
       return
     }
+    Some(AddShiftedLeftImmediate(accumulator, input, amount, disp)) => {
+      emit(IntAddShiftedLeftImmediate(amount, disp), [accumulator, input])
+      return
+    }
     Some(AddShifted(accumulator, input, amount, right)) => {
       emit(
         if right {
@@ -1247,6 +1251,10 @@ fn lower_scalar_instruction(
         },
         [accumulator, input],
       )
+      return
+    }
+    Some(AndNot(left, inverted)) => {
+      emit(IntAndNot, [left, inverted])
       return
     }
     None => ()
@@ -1337,6 +1345,7 @@ fn lower_instruction(
   if instruction.opcode
     is (Scalar(
       IntConst(_)
+      | IntUnary(Not)
       | IntBinary(
         Add
         | Mul
@@ -1655,9 +1664,11 @@ fn lower_verified_construction(
     sink.supports_multiply_accumulate(),
     sink.supports_bitfield_ops(),
     sink.supports_shifted_add(),
+    sink.supports_shifted_add_immediate(),
     sink.supports_unsigned_extend_add(),
     sink.supports_indexed_memory(),
     sink.supports_wide_multiply(),
+    sink.supports_and_not(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),

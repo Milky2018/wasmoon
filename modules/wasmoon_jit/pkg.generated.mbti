@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-75"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-76"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -183,6 +183,8 @@ pub fn load_artifact(Bytes, @loader.ArtifactCompatibility, limits? : @artifact.D
 
 pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
+pub async fn load_jit_cache_for_manifest(String, @artifact.CompatibilityManifest, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
+
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
 pub fn memory_atomic_load(@ffi.MemoryDescriptor, Int64, Int32) -> Int64
@@ -257,7 +259,7 @@ pub fn wasm_frontend_embedding_environment(runtime_symbol_prefix? : String, hidd
 
 pub fn wasm_function_signature(@types.FuncType) -> @native_types.Signature
 
-pub fn wasm_host_cpu_requirements(@types.Module) -> Array[@artifact.CpuFeature]
+pub fn wasm_host_cpu_requirements(@types.Module, target? : NativeTarget, local_compile_mask? : Array[Bool], allow_inlining? : Bool, closed_table? : Bool) -> Array[@artifact.CpuFeature]
 
 pub fn wasm_import_identity(Int32, String, String, @types.FuncType) -> @artifact.ImportIdentity
 
@@ -487,6 +489,7 @@ pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.Unl
 pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode raise JitPipelineError
 pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
 pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
+pub fn NativeCompiler::emitted_cpu_features(Self) -> Array[@artifact.CpuFeature]
 pub fn NativeCompiler::for_manifest(@artifact.CompatibilityManifest) -> Self
 
 type NativeFiber
@@ -744,6 +747,8 @@ pub(all) struct VMContextLayout {
 }
 
 type ValidatedJITInput
+pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> String raise JITCompileError
+pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise JITCompileError
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise

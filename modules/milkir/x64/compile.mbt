@@ -22,17 +22,35 @@ pub impl Show for X64CompileError with fn output(self, logger) {
 struct CompilationSession {
   allocation : @vcode_regalloc.AllocationSession
   allocation_environment : @vcode_regalloc.VCodeAllocationEnvironment
+  features : X64Features
+  mut emitted_features : X64Features
 }
 
 ///|
-pub fn CompilationSession::CompilationSession() -> CompilationSession {
+pub fn CompilationSession::CompilationSession(
+  features~ : X64Features = X64Features::baseline(),
+) -> CompilationSession {
   {
+    features,
+    emitted_features: X64Features::baseline(),
     allocation: AllocationSession(),
     allocation_environment: @vcode_regalloc.VCodeAllocationEnvironment(
       allocatable_physical_regs(),
       spill_scratch_regs(),
     ).with_fixed_operand_regs(fixed_operand_only_regs()),
   }
+}
+
+///|
+pub fn CompilationSession::features(self : CompilationSession) -> X64Features {
+  self.features
+}
+
+///|
+pub fn CompilationSession::emitted_features(
+  self : CompilationSession,
+) -> X64Features {
+  self.emitted_features
 }
 
 ///|
@@ -43,6 +61,9 @@ fn CompilationSession::compile_selected_function(
   verify_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
+  verify_feature_requirements(function, self.features) catch {
+    error => raise TargetValidationFailed(cause=error)
+  }
   on_event(RegallocStarted)
   let allocation = allocate_verified(
     function,
@@ -70,9 +91,15 @@ fn CompilationSession::compile_selected_function(
   }
   on_event(FramePlanningFinished)
   on_event(EmissionStarted)
-  let object = emit_verified(function, allocation, frame) catch {
+  let (object, used_features) = emit_verified_with_features(
+    function,
+    allocation,
+    frame,
+    features=self.features,
+  ) catch {
     error => raise EmissionFailed(cause=error)
   }
+  self.emitted_features = self.emitted_features.union(used_features)
   on_event(EmissionFinished)
   if on_diagnostics is Some(observe) {
     let selected_text = function.summary()
@@ -85,10 +112,11 @@ fn CompilationSession::compile_selected_function(
 /// Compile VCode produced by `select` without repeating target validation.
 pub fn compile_selected(
   selected : SelectedFunction,
+  features~ : X64Features = X64Features::baseline(),
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
-  CompilationSession().compile_selected_function(
+  CompilationSession(features~).compile_selected_function(
     selected.constructed.function,
     on_event~,
     verify_allocation~,
@@ -124,9 +152,10 @@ pub(all) struct CompilationDiagnostics {
 ///|
 pub fn diagnose_selected(
   selected : SelectedFunction,
+  features~ : X64Features = X64Features::baseline(),
 ) -> CompilationDiagnostics raise X64CompileError {
   let renderings : Ref[(String, String)] = { val: ("", ""), }
-  let (object, _) = CompilationSession().compile_selected(
+  let (object, _) = CompilationSession(features~).compile_selected(
     selected,
     on_diagnostics=Some(fn(target_vcode, allocated_vcode) {
       renderings.val = (target_vcode, allocated_vcode)
@@ -139,13 +168,14 @@ pub fn diagnose_selected(
 /// Compile externally supplied x64 VCode through the safe validated entry.
 pub fn compile(
   function : @vcode.Function[X64Inst],
+  features~ : X64Features = X64Features::baseline(),
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
   verify_vcode(function) catch {
     error => raise TargetValidationFailed(cause=error)
   }
-  CompilationSession().compile_selected_function(
+  CompilationSession(features~).compile_selected_function(
     function,
     on_event~,
     verify_allocation~,

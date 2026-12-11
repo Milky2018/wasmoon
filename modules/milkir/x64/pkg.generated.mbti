@@ -15,11 +15,11 @@ import {
 // Values
 pub fn allocate(@vcode.Function[X64Inst]) -> @vcode.Allocation raise X64AllocationError
 
-pub fn compile(@vcode.Function[X64Inst], on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+pub fn compile(@vcode.Function[X64Inst], features? : X64Features, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
 
-pub fn compile_selected(SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+pub fn compile_selected(SelectedFunction, features? : X64Features, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
 
-pub fn diagnose_selected(SelectedFunction) -> CompilationDiagnostics raise X64CompileError
+pub fn diagnose_selected(SelectedFunction, features? : X64Features) -> CompilationDiagnostics raise X64CompileError
 
 pub fn emit(@vcode.Function[X64Inst], @vcode.Allocation, X64Frame) -> @code_object.UnlinkedCodeObject raise X64EmitError
 
@@ -77,6 +77,7 @@ pub suberror X64EmitError {
   InvalidConversionInstruction
   BranchTargetMissing(block~ : @vcode.Block)
   BranchOutOfRange(offset~ : Int32, bits~ : Int32)
+  UnsupportedCpuFeature(feature~ : String)
 }
 pub fn X64EmitError::output(Self, &Logger) -> Unit
 pub fn X64EmitError::to_repr(Self) -> @debug.Repr
@@ -124,12 +125,14 @@ pub(all) struct CompilationDiagnostics {
 }
 
 type CompilationSession
-pub fn CompilationSession::CompilationSession() -> Self
+pub fn CompilationSession::CompilationSession(features? : X64Features) -> Self
 pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+pub fn CompilationSession::emitted_features(Self) -> X64Features
+pub fn CompilationSession::features(Self) -> X64Features
 
 type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise X64LowerError
-pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
+pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, features? : X64Features, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
 pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 
 type SelectedFunction
@@ -150,6 +153,18 @@ pub(all) enum X64Conversion {
 pub fn X64Conversion::equal(Self, Self) -> Bool
 pub fn X64Conversion::not_equal(Self, Self) -> Bool
 pub fn X64Conversion::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct X64Features {
+  popcnt : Bool
+  lzcnt : Bool
+  bmi1 : Bool
+  bmi2 : Bool
+  avx : Bool
+  fma : Bool
+}
+pub fn X64Features::baseline() -> Self
+pub fn X64Features::union(Self, Self) -> Self
 
 type X64Frame
 pub fn X64Frame::alignment(Self) -> Int32
@@ -208,6 +223,8 @@ pub(all) enum X64Inst {
   IntShiftImmediate(@vcode.RegisterWidth, X64IntBinary, Int32)
   IntBinaryImmediate(@vcode.RegisterWidth, X64IntBinary, UInt64)
   IntAddShiftedLeft(@vcode.RegisterWidth, Int32)
+  IntAddShiftedLeftImmediate(@vcode.RegisterWidth, Int32, Int32)
+  IntShiftVariableBmi2(@vcode.RegisterWidth, @x64_target.Bmi2ShiftOp)
   PopulationCount(@vcode.RegisterWidth)
   IntHighMultiply(@vcode.RegisterWidth, @native_types.Signedness)
   IntWideMultiply(@vcode.RegisterWidth, @native_types.Signedness)
@@ -270,6 +287,7 @@ pub(all) enum X64IntBinary {
   Sub
   Mul
   And
+  AndNot
   Orr
   Eor
   Lsl

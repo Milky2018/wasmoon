@@ -134,6 +134,30 @@ fn CodeBuffer::emit_legacy_rr(
 }
 
 ///|
+fn CodeBuffer::emit_vex128_rrr(
+  self : CodeBuffer,
+  pp : Int32,
+  map : Int32,
+  opcode : Int32,
+  dst : Int32,
+  src1 : Int32,
+  src2 : Int32,
+) -> Unit {
+  let r = (dst >> 3) & 1
+  let b = (src2 >> 3) & 1
+  if map == 1 && b == 0 {
+    self.emit_byte(0xC5)
+    self.emit_byte(((r ^ 1) << 7) | (((src1 & 15) ^ 15) << 3) | pp)
+  } else {
+    self.emit_byte(0xC4)
+    self.emit_byte(((r ^ 1) << 7) | 0x40 | ((b ^ 1) << 5) | map)
+    self.emit_byte((((src1 & 15) ^ 15) << 3) | pp)
+  }
+  self.emit_byte(opcode)
+  emit_modrm(self, 3, dst, src2)
+}
+
+///|
 #inline
 fn CodeBuffer::emit_legacy_memory(
   self : CodeBuffer,
@@ -806,6 +830,46 @@ pub fn CodeBuffer::x86_emit_psub_xmm_xmm(
     D64 => self.emit_byte(0xFB)
   }
   emit_modrm(self, 3, dst_xmm, src_xmm)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_padd_xmm(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src1_xmm : Int32,
+  src2_xmm : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpadd.dst", dst_xmm)
+  validate_reg_idx_0_15("vpadd.src1", src1_xmm)
+  validate_reg_idx_0_15("vpadd.src2", src2_xmm)
+  let opcode = match lane_size {
+    B8 => 0xFC
+    H16 => 0xFD
+    S32 => 0xFE
+    D64 => 0xD4
+  }
+  self.emit_vex128_rrr(1, 1, opcode, dst_xmm, src1_xmm, src2_xmm)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_psub_xmm(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src1_xmm : Int32,
+  src2_xmm : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpsub.dst", dst_xmm)
+  validate_reg_idx_0_15("vpsub.src1", src1_xmm)
+  validate_reg_idx_0_15("vpsub.src2", src2_xmm)
+  let opcode = match lane_size {
+    B8 => 0xF8
+    H16 => 0xF9
+    S32 => 0xFA
+    D64 => 0xFB
+  }
+  self.emit_vex128_rrr(1, 1, opcode, dst_xmm, src1_xmm, src2_xmm)
 }
 
 ///|
@@ -1898,4 +1962,114 @@ pub fn CodeBuffer::x86_emit_mfence(self : CodeBuffer) -> Unit {
   self.emit_byte(0x0F)
   self.emit_byte(0xAE)
   self.emit_byte(0xF0)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_popcnt_r32(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xB8, dst, src, false)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_popcnt_r64(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xB8, dst, src, true)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_lzcnt_r32(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xBD, dst, src, false)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_lzcnt_r64(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xBD, dst, src, true)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_tzcnt_r32(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xBC, dst, src, false)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_tzcnt_r64(
+  self : CodeBuffer,
+  dst : Int32,
+  src : Int32,
+) -> Unit {
+  self.emit_legacy_rr(0xF3, 0, 0xBC, dst, src, true)
+}
+
+///|
+fn CodeBuffer::emit_rip_xmm_load(
+  self : CodeBuffer,
+  prefix : Int32,
+  opcode : Int32,
+  dst_xmm : Int32,
+) -> Int32 {
+  validate_reg_idx_0_15("rip_xmm.dst", dst_xmm)
+  self.emit_byte(prefix)
+  if dst_xmm >> 3 != 0 {
+    self.emit_byte(0x44)
+  }
+  self.emit_byte(0x0F)
+  self.emit_byte(opcode)
+  emit_modrm(self, 0, dst_xmm, 5)
+  let disp_offset = self.position()
+  emit_u32_le(self, 0)
+  disp_offset
+}
+
+///|
+fn CodeBuffer::emit_vex128_rip_xmm_load(
+  self : CodeBuffer,
+  pp : Int32,
+  opcode : Int32,
+  dst_xmm : Int32,
+) -> Int32 {
+  validate_reg_idx_0_15("vex_rip_xmm.dst", dst_xmm)
+  let r = (dst_xmm >> 3) & 1
+  self.emit_byte(0xC5)
+  self.emit_byte(((r ^ 1) << 7) | 0x78 | (pp & 3))
+  self.emit_byte(opcode)
+  emit_modrm(self, 0, dst_xmm, 5)
+  let disp_offset = self.position()
+  emit_u32_le(self, 0)
+  disp_offset
+}
+
+///|
+/// Emit `movdqu dst_xmm, [rip + disp32]` and return the byte offset of `disp32`.
+pub fn CodeBuffer::x86_emit_movdqu_xmm_rip(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+) -> Int32 {
+  self.emit_rip_xmm_load(0xF3, 0x6F, dst_xmm)
+}
+
+///|
+/// Emit AVX `vmovdqu dst_xmm, [rip + disp32]` and return the byte offset of `disp32`.
+pub fn CodeBuffer::x86_emit_vmovdqu_xmm_rip(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+) -> Int32 {
+  self.emit_vex128_rip_xmm_load(2, 0x6F, dst_xmm)
 }

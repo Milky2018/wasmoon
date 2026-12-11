@@ -24,6 +24,7 @@ struct CompilationSession {
   allocation : @vcode_regalloc.AllocationSession
   allocation_environment : @vcode_regalloc.VCodeAllocationEnvironment
   lse_atomic_add : Bool
+  mut emitted_lse_atomic_add : Bool
 }
 
 ///|
@@ -33,12 +34,20 @@ pub fn CompilationSession::CompilationSession(
 ) -> CompilationSession {
   {
     lse_atomic_add,
+    emitted_lse_atomic_add: false,
     allocation: AllocationSession(),
     allocation_environment: VCodeAllocationEnvironment(
       allocatable_physical_regs(),
       spill_scratch_regs(),
     ),
   }
+}
+
+///|
+pub fn CompilationSession::emitted_lse_atomic_add(
+  self : CompilationSession,
+) -> Bool {
+  self.emitted_lse_atomic_add
 }
 
 ///|
@@ -81,7 +90,7 @@ fn CompilationSession::compile_selected_function(
   }
   on_event(FramePlanningFinished)
   on_event(EmissionStarted)
-  let compiled = emit_with_branch_fallback(
+  let (object, frame_size, used_lse) = emit_with_branch_fallback_and_features(
     function,
     allocation,
     frame,
@@ -90,12 +99,15 @@ fn CompilationSession::compile_selected_function(
   ) catch {
     error => raise EmissionFailed(cause=error)
   }
+  if used_lse {
+    self.emitted_lse_atomic_add = true
+  }
   on_event(EmissionFinished)
   if on_diagnostics is Some(observe) {
     let selected_text = function.summary()
     observe(selected_text, selected_text + allocation.summary())
   }
-  compiled
+  (object, frame_size)
 }
 
 ///|

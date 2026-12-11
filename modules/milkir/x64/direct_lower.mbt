@@ -73,6 +73,7 @@ fn DirectLoweringScratch::any_outputs(
 ///|
 fn lower_direct_operation(
   context : LoweringContext,
+  features : X64Features,
   builder : @vcode.CheckedBuilder[X64Inst],
   block : @vcode.Block,
   block_index : Int32,
@@ -110,6 +111,115 @@ fn lower_direct_operation(
     )
     |> ignore
     return []
+  }
+  if operation is IntAddShiftedLeftImmediate(amount, disp) {
+    guard optional_gpr_width(result_types.get(0)) is Some(width) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    if amount >= 1 && amount <= 3 && disp != 0 {
+      let inst = IntAddShiftedLeftImmediate(width, amount, disp)
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
+    let bit_width = if width == W32 { 32 } else { 64 }
+    let sum_meta = if disp == 0 {
+      site.metadata()
+    } else {
+      @vcode.InstructionMetadata::empty()
+    }
+    let (sum_inst, sum_values) = if amount == 0 {
+      let inst = IntBinary(width, Add)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    } else if amount >= 1 && amount <= 3 {
+      let inst = IntAddShiftedLeft(width, amount)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    } else {
+      let shifted = if amount > 0 && amount < bit_width {
+        append_body(
+          builder,
+          block,
+          IntShiftImmediate(width, Lsl, amount),
+          [@vcode.Input::any(operands[1])],
+          scratch.any_outputs(result_types),
+          @vcode.InstructionMetadata::empty(),
+        )[0]
+      } else {
+        let constant = append_body(
+            builder,
+            block,
+            LoadConstant(width, amount.to_uint64()),
+            [],
+            [@vcode.Output::any(result_types[0])],
+            @vcode.InstructionMetadata::empty(),
+          )[0]
+        append_body(
+          builder,
+          block,
+          IntBinary(width, Lsl),
+          [@vcode.Input::any(operands[1]), @vcode.Input::any(constant)],
+          scratch.any_outputs(result_types),
+          @vcode.InstructionMetadata::empty(),
+        )[0]
+      }
+      let inst = IntBinary(width, Add)
+      (
+        inst,
+        append_body(
+          builder,
+          block,
+          inst,
+          [@vcode.Input::any(operands[0]), @vcode.Input::any(shifted)],
+          scratch.any_outputs(result_types),
+          sum_meta,
+        ),
+      )
+    }
+    if disp == 0 {
+      scratch.last_result_zero_extended = sum_inst.produces_zero_extended_i32()
+      return sum_values
+    }
+    let disp_bits = if width == W32 {
+      disp.reinterpret_as_uint().to_uint64()
+    } else {
+      disp.to_int64().reinterpret_as_uint64()
+    }
+    let add_imm = IntBinaryImmediate(width, Add, disp_bits)
+    scratch.last_result_zero_extended = add_imm.produces_zero_extended_i32()
+    return append_body(
+      builder,
+      block,
+      add_imm,
+      [@vcode.Input::any(sum_values[0])],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
   }
   if operation is (IntAddShiftedLeft(amount) | IntAddShiftedRight(amount)) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
@@ -680,6 +790,44 @@ fn lower_direct_operation(
       site.metadata(trap?=spec.trap),
     )
   }
+  if operation is Vector(Relaxed(FusedMultiplyAdd(lane, ternary))) &&
+    !(features.fma && features.avx) {
+    let first = if ternary
+      is (FusedNegatedMultiplyAdd | FusedNegatedMultiplySubtract) {
+      append_body(
+        builder,
+        block,
+        VectorFloatUnary(lane, Negate),
+        [@vcode.Input::any(operands[0])],
+        [@vcode.Output::any(V128)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    } else {
+      operands[0]
+    }
+    let product = append_body(
+        builder,
+        block,
+        VectorFloatBinary(lane, Mul),
+        [@vcode.Input::any(first), @vcode.Input::any(operands[1])],
+        [@vcode.Output::any(V128)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    let combine : @lowering.VectorFloatBinaryOp = if ternary
+      is (FusedMultiplySubtract | FusedNegatedMultiplySubtract) {
+      Sub
+    } else {
+      Add
+    }
+    return append_body(
+      builder,
+      block,
+      VectorFloatBinary(lane, combine),
+      [@vcode.Input::any(product), @vcode.Input::any(operands[2])],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
+  }
   let selected = match operation {
     I32Const(bits) => Some(LoadConstant(W32, bits.to_uint64()))
     I64Const(bits) => Some(LoadConstant(W64, bits))
@@ -719,11 +867,19 @@ fn lower_direct_operation(
     Vector(FloatBinary(lane, operation)) =>
       Some(VectorFloatBinary(lane, operation))
     Vector(FloatTernary(lane, operation)) =>
-      Some(VectorFloatTernary(lane, operation))
+      if features.fma && features.avx {
+        Some(VectorFloatTernary(lane, operation))
+      } else {
+        None
+      }
     Vector(FloatCompare(lane, comparison)) =>
       Some(VectorFloatCompare(lane, comparison))
     Vector(Relaxed(FusedMultiplyAdd(lane, operation))) =>
-      Some(VectorFloatTernary(lane, operation))
+      if features.fma && features.avx {
+        Some(VectorFloatTernary(lane, operation))
+      } else {
+        None
+      }
     Vector(Relaxed(FloatToInt(source, I32x4, signedness))) =>
       Some(VectorConvert(FloatToInt(source, signedness)))
     Vector(Relaxed(Swizzle)) => Some(VectorSwizzle)
@@ -779,9 +935,24 @@ fn lower_direct_operation(
         None => None
       }
     IntBinary(binary) =>
-      match (optional_gpr_width(result_types.get(0)), lower_binary(binary)) {
-        (Some(width), Some(binary)) => Some(IntBinary(width, binary))
-        _ => None
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) if features.bmi2 && binary is ShiftLeft =>
+          Some(IntShiftVariableBmi2(width, Shlx))
+        Some(width) if features.bmi2 && binary is SignedShiftRight =>
+          Some(IntShiftVariableBmi2(width, Sarx))
+        Some(width) if features.bmi2 && binary is UnsignedShiftRight =>
+          Some(IntShiftVariableBmi2(width, Shrx))
+        Some(width) =>
+          match lower_binary(binary) {
+            Some(binary) => Some(IntBinary(width, binary))
+            None => None
+          }
+        None => None
+      }
+    IntAndNot =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntBinary(width, AndNot))
+        None => None
       }
     IntCompareSelect(comparison) =>
       match
@@ -831,10 +1002,14 @@ fn lower_direct_operation(
         _ => None
       }
     FloatTernary(ternary) =>
-      match result_types.get(0) {
-        Some(F32) => Some(FloatTernary(F32, ternary))
-        Some(F64) => Some(FloatTernary(F64, ternary))
-        _ => None
+      if features.fma && features.avx {
+        match result_types.get(0) {
+          Some(F32) => Some(FloatTernary(F32, ternary))
+          Some(F64) => Some(FloatTernary(F64, ternary))
+          _ => None
+        }
+      } else {
+        None
       }
     FloatCompare(comparison) => {
       let operand_type = operand_types.get(0)
@@ -972,6 +1147,7 @@ fn lower_direct_operation(
 struct DirectLoweringSession {
   state : @vcode.DirectLoweringState[X64Inst, X64LowerError]
   scratch : DirectLoweringScratch
+  features : X64Features
 }
 
 ///|
@@ -1042,6 +1218,7 @@ pub fn DirectLoweringSession::new(
   parameter_types : Array[@native.ValueType],
   result_types : Array[@native.ValueType],
   context : LoweringContext,
+  features~ : X64Features = X64Features::baseline(),
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise X64LowerError {
   on_event(TargetConstructionStarted)
@@ -1060,6 +1237,7 @@ pub fn DirectLoweringSession::new(
       builder, context, protocol, signature, values, result_area, on_event,
     ),
     scratch: DirectLoweringScratch(),
+    features,
   }
 }
 
@@ -1092,6 +1270,7 @@ fn DirectLoweringSession::emit(
   } else {
     lower_direct_operation(
       self.state.context,
+      self.features,
       self.state.builder,
       block,
       block_id,
@@ -1419,8 +1598,10 @@ pub fn DirectLoweringSession::sink(
     borrows_emit_ids=true,
     borrows_result_types=true,
     supports_shifted_add=true,
+    supports_shifted_add_immediate=true,
     supports_indexed_memory=true,
     supports_wide_multiply=true,
+    supports_and_not=self.features.bmi1,
     folds_unsigned_index_into_memory=false,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }

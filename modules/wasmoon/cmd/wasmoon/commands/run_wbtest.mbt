@@ -342,7 +342,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-74", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-75", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -358,7 +358,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-75", "direct-vcode-74", true, false)
+      #|("direct-vcode-76", "direct-vcode-75", true, false)
     ),
   )
 }
@@ -503,12 +503,12 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
     opt_level=0,
   )
   assert_true(load_artifact.manifest.required_cpu_features.is_empty())
-  let available = @wasmoon_jit.host_cpu_features()
+  let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
   let manifest = artifact.manifest
-  assert_true(manifest.required_cpu_features == available)
+  assert_true(manifest.required_cpu_features == expected)
   let loaded = verify_compiled_jit_artifact(artifact)
-  assert_true(loaded.artifact().manifest.required_cpu_features == available)
-  if !available.is_empty() {
+  assert_true(loaded.artifact().manifest.required_cpu_features == expected)
+  if !expected.is_empty() {
     let baseline = { ..manifest, required_cpu_features: [], }
     assert_true(
       run_jit_cache_file("", manifest) != run_jit_cache_file("", baseline),
@@ -521,6 +521,42 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
       false
     } catch {
       Incompatible(cause=MissingCpuFeature(name="aarch64-lse")) => true
+      error => raise error
+    }
+    inspect(incompatible, content="true")
+  }
+}
+
+///|
+test "CLI JIT x64 bit-manipulation artifacts track optional host CPU requirements" {
+  let module_ = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "bits") (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.popcnt))
+    ),
+  )
+  let (artifact, _) = compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+  )
+  let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
+  let manifest = artifact.manifest
+  assert_true(manifest.required_cpu_features == expected)
+  let loaded = verify_compiled_jit_artifact(artifact)
+  assert_true(loaded.artifact().manifest.required_cpu_features == expected)
+  if expected.any(feature => feature.name == "x64-popcnt") {
+    let incompatible = try {
+      let _ = @wasmoon_jit.verify_artifact(artifact, {
+        ..jit_artifact_compatibility(manifest),
+        available_cpu_features: [],
+      })
+      false
+    } catch {
+      Incompatible(cause=MissingCpuFeature(name="x64-popcnt")) => true
       error => raise error
     }
     inspect(incompatible, content="true")
@@ -597,6 +633,56 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
   @fs.write_binary(path, b"truncated")
   debug_inspect(run(input, 0, false), content="(true, [41])")
   debug_inspect(run(input, 1, false), content="(false, [42])")
+}
+
+///|
+async test "validated JIT cache hits when prewarmed via either input.cache_file or artifact.manifest after O2 folding" {
+  let root = @fs.tmpdir(prefix="wasmoon-prewarm-")
+  defer @fs.remove(root, recursive=true)
+  let source =
+    #|(module
+    #|  (func (export "folded_popcnt") (result i32)
+    #|    i32.const 7
+    #|    i32.popcnt))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let input = ValidatedJITInput::parse(bytes)
+  let artifact = input.compile(opt_level=2)
+  // O2 constant-folds `i32.popcnt(7)` to `3`, so the emitted artifact requires no optional ISA features.
+  assert_true(artifact.manifest.required_cpu_features.is_empty())
+
+  // Prewarming via the explicit lookup key helper (`input.cache_file`) hits immediately.
+  let dir_explicit = root + "/explicit"
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(dir_explicit), content="true")
+  let explicit_key = input.cache_file(cache_dir=dir_explicit, opt_level=2)
+  inspect(
+    @wasmoon_jit.save_jit_cache(explicit_key, artifact) is Ok(_),
+    content="true",
+  )
+  let mut compiled_explicit = false
+  let _ = input.load_or_compile(cache_dir=dir_explicit, opt_level=2, on_progress=fn(
+    _,
+  ) {
+    compiled_explicit = true
+    None
+  })
+  inspect(compiled_explicit, content="false")
+
+  // Prewarming directly via `jit_cache_file(dir, artifact.manifest)` also hits without recompiling.
+  let dir_emitted = root + "/emitted"
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(dir_emitted), content="true")
+  let emitted_key = @wasmoon_jit.jit_cache_file(dir_emitted, artifact.manifest)
+  inspect(
+    @wasmoon_jit.save_jit_cache(emitted_key, artifact) is Ok(_),
+    content="true",
+  )
+  let mut compiled_emitted = false
+  let _ = input.load_or_compile(cache_dir=dir_emitted, opt_level=2, on_progress=fn(
+    _,
+  ) {
+    compiled_emitted = true
+    None
+  })
+  inspect(compiled_emitted, content="false")
 }
 
 ///|

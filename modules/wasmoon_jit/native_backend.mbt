@@ -17,9 +17,10 @@ priv enum NativeBackend {
 fn NativeBackend::new(
   target : NativeTarget,
   lse_atomic_add~ : Bool = false,
+  x64_features~ : @x64_target.X64Features = @x64_target.X64Features::baseline(),
 ) -> NativeBackend {
   match target {
-    X64 => X64(CompilationSession())
+    X64 => X64(CompilationSession(features=x64_features))
     AArch64 => AArch64(CompilationSession(lse_atomic_add~))
   }
 }
@@ -30,6 +31,43 @@ fn NativeBackend::target(self : NativeBackend) -> NativeTarget {
     X64(_) => X64
     AArch64(_) => AArch64
   }
+}
+
+///|
+fn NativeBackend::emitted_cpu_features(
+  self : NativeBackend,
+) -> Array[@artifact.CpuFeature] {
+  let features : Array[@artifact.CpuFeature] = []
+  match self {
+    X64(compilation) => {
+      let used = compilation.emitted_features()
+      let mut mask = 0
+      if used.popcnt {
+        mask = mask | X64_POPCNT_BIT
+      }
+      if used.lzcnt {
+        mask = mask | X64_LZCNT_BIT
+      }
+      if used.bmi1 {
+        mask = mask | X64_BMI1_BIT
+      }
+      if used.bmi2 {
+        mask = mask | X64_BMI2_BIT
+      }
+      if used.avx {
+        mask = mask | X64_AVX_BIT
+      }
+      if used.fma {
+        mask = mask | X64_FMA_BIT
+      }
+      append_x64_features_from_mask(features, mask)
+    }
+    AArch64(compilation) =>
+      if compilation.emitted_lse_atomic_add() {
+        features.push({ name: AARCH64_LSE_FEATURE, })
+      }
+  }
+  features
 }
 
 ///|
@@ -68,6 +106,7 @@ fn NativeBackend::compile(
         signature.params,
         signature.results,
         context,
+        features=compilation.features(),
         on_event~,
       ) catch {
         error => raise X64LoweringFailed(cause=error)

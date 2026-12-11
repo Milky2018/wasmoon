@@ -51,6 +51,7 @@ priv struct CodeBuffer {
   cold_counters : Array[(CodeBuffer) -> Unit raise AArch64EmitError]
   countdown_calls : CountdownCalls?
   lse_atomic_add : Bool
+  mut emitted_lse_atomic_add : Bool
 }
 
 ///|
@@ -99,6 +100,7 @@ fn CodeBuffer::CodeBuffer(
     cold_counters: [],
     countdown_calls,
     lse_atomic_add,
+    emitted_lse_atomic_add: false,
   }
 }
 
@@ -556,6 +558,7 @@ fn emit_atomic_rmw(
     raise InvalidScalarMemoryAccess
   }
   if buffer.lse_atomic_add && operation is Add {
+    buffer.emitted_lse_atomic_add = true
     let opcode = match width {
       W8 => 0x38E00000U
       W16 => 0x78E00000U
@@ -3826,7 +3829,7 @@ fn emit_single_pass(
   long_branches~ : Bool = false,
   countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
-) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64EmitError {
+) -> (@code_object.UnlinkedCodeObject, Int32, Bool) raise AArch64EmitError {
   let buffer = CodeBuffer(long_branches~, lse_atomic_add~, countdown_calls?)
   let block_offsets = Array::make(function.block_count(), -1)
   let sites = @vcode.CodeSites()
@@ -3902,7 +3905,11 @@ fn emit_single_pass(
   let object = sites.build(AArch64, buffer.code, buffer.relocations, unwind) catch {
     error => raise InvalidCodeObject(cause=error)
   }
-  (object, frame.frame_size() + buffer.transient_call_size)
+  (
+    object,
+    frame.frame_size() + buffer.transient_call_size,
+    buffer.emitted_lse_atomic_add,
+  )
 }
 
 ///|
@@ -3919,13 +3926,13 @@ fn emit_single_pass(
 /// the fallback in a wrapper that callers had to opt into is what left the
 /// JIT's own path — `compile`, which reached for the single-pass function
 /// directly — failing on functions that `emit` compiled fine (ISS-402).
-fn emit_with_branch_fallback(
+fn emit_with_branch_fallback_and_features(
   function : @vcode.Function[AArch64Inst],
   allocation : @vcode.Allocation,
   frame : AArch64Frame,
   countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
-) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64EmitError {
+) -> (@code_object.UnlinkedCodeObject, Int32, Bool) raise AArch64EmitError {
   emit_single_pass(
     function,
     allocation,
@@ -3944,6 +3951,24 @@ fn emit_with_branch_fallback(
       )
     error => raise error
   }
+}
+
+///|
+fn emit_with_branch_fallback(
+  function : @vcode.Function[AArch64Inst],
+  allocation : @vcode.Allocation,
+  frame : AArch64Frame,
+  countdown_calls? : CountdownCalls,
+  lse_atomic_add~ : Bool = false,
+) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64EmitError {
+  let (object, frame_size, _) = emit_with_branch_fallback_and_features(
+    function,
+    allocation,
+    frame,
+    countdown_calls?,
+    lse_atomic_add~,
+  )
+  (object, frame_size)
 }
 
 ///|

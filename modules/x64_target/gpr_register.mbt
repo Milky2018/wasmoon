@@ -8,6 +8,7 @@ pub(all) enum GprEncodingWidth {
 pub(all) enum GprRegisterOp {
   Add
   Sub
+  Sbb
   And
   Or
   Xor
@@ -43,6 +44,14 @@ pub(all) enum GprShiftOp {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum Bmi2ShiftOp {
+  Shlx
+  Sarx
+  Shrx
+}
+
+///|
 fn CodeBuffer::emit_gpr_rex(
   self : CodeBuffer,
   width : GprEncodingWidth,
@@ -68,6 +77,7 @@ pub fn CodeBuffer::x86_emit_gpr(
   let (opcode, reg, rm) = match operation {
     Add => (0x01, right, left)
     Sub => (0x29, right, left)
+    Sbb => (0x19, right, left)
     And => (0x21, right, left)
     Or => (0x09, right, left)
     Xor => (0x31, right, left)
@@ -216,6 +226,79 @@ pub fn CodeBuffer::x86_emit_gpr_shift_cl(
   operand : Int32,
 ) -> Unit {
   self.emit_gpr_group(width, 0xD3, operation.extension(), operand)
+}
+
+///|
+/// BMI1 `andn dst, inverted_src, src`: `dst = (~inverted_src) & src`.
+pub fn CodeBuffer::x86_emit_andn(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  dst : Int32,
+  inverted_src : Int32,
+  src : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("andn.dst", dst)
+  validate_reg_idx_0_15("andn.inv", inverted_src)
+  validate_reg_idx_0_15("andn.src", src)
+  let r = (dst >> 3) & 1
+  let b = (src >> 3) & 1
+  let w = if width is R64 { 0x80 } else { 0 }
+  self.emit_byte(0xC4)
+  self.emit_byte(((r ^ 1) << 7) | 0x40 | ((b ^ 1) << 5) | 0x02)
+  self.emit_byte(w | (((inverted_src & 15) ^ 15) << 3))
+  self.emit_byte(0xF2)
+  emit_modrm(self, 3, dst, src)
+}
+
+///|
+/// BMI2 `rorx dst, src, imm8`: non-destructive rotate right without flag writes.
+pub fn CodeBuffer::x86_emit_rorx_imm8(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  dst : Int32,
+  src : Int32,
+  imm8 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("rorx.dst", dst)
+  validate_reg_idx_0_15("rorx.src", src)
+  let r = (dst >> 3) & 1
+  let b = (src >> 3) & 1
+  let w = if width is R64 { 0x80 } else { 0 }
+  self.emit_byte(0xC4)
+  self.emit_byte(((r ^ 1) << 7) | 0x40 | ((b ^ 1) << 5) | 0x03)
+  self.emit_byte(w | (0x0F << 3) | 0x03)
+  self.emit_byte(0xF0)
+  emit_modrm(self, 3, dst, src)
+  self.emit_byte(imm8 & 0xFF)
+}
+
+///|
+/// BMI2 `shlx` / `sarx` / `shrx dst, src, count`: non-destructive shift without
+/// requiring `RCX` or modifying flags.
+pub fn CodeBuffer::x86_emit_shiftx(
+  self : CodeBuffer,
+  operation : Bmi2ShiftOp,
+  width : GprEncodingWidth,
+  dst : Int32,
+  src : Int32,
+  count : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("shiftx.dst", dst)
+  validate_reg_idx_0_15("shiftx.src", src)
+  validate_reg_idx_0_15("shiftx.count", count)
+  let r = (dst >> 3) & 1
+  let b = (src >> 3) & 1
+  let w = if width is R64 { 0x80 } else { 0 }
+  let pp = match operation {
+    Shlx => 0x01
+    Sarx => 0x02
+    Shrx => 0x03
+  }
+  self.emit_byte(0xC4)
+  self.emit_byte(((r ^ 1) << 7) | 0x40 | ((b ^ 1) << 5) | 0x02)
+  self.emit_byte(w | (((count & 15) ^ 15) << 3) | pp)
+  self.emit_byte(0xF7)
+  emit_modrm(self, 3, dst, src)
 }
 
 ///|

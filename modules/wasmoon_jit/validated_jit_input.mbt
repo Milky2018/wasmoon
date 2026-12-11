@@ -47,6 +47,50 @@ pub fn ValidatedJITInput::compile(
 }
 
 ///|
+/// Build the lookup manifest used by `load_or_compile` so callers that
+/// prepopulate a cache directory derive the exact lookup key.
+pub fn ValidatedJITInput::cache_manifest(
+  self : ValidatedJITInput,
+  opt_level~ : Int32 = 2,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+) -> @artifact.CompatibilityManifest raise JITCompileError {
+  build_jit_artifact_manifest(
+    self.validated.snapshot(),
+    source_module=Some(self.bytes),
+    opt_level,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+  ) catch {
+    err => raise ManifestFailed(err.to_string())
+  }
+}
+
+///|
+/// Compute the `.cwasm` cache file path looked up and populated by
+/// `load_or_compile`.
+pub fn ValidatedJITInput::cache_file(
+  self : ValidatedJITInput,
+  cache_dir~ : String,
+  opt_level~ : Int32 = 2,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+) -> String raise JITCompileError {
+  jit_cache_file(
+    cache_dir,
+    self.cache_manifest(
+      opt_level~,
+      enable_cancellation~,
+      nan_canonicalization~,
+      formbt~,
+    ),
+  )
+}
+
+///|
 /// Load verified code from a trusted cache directory or compile and populate it.
 /// The directory's parent must exist. Cache I/O is best effort. Only a miss
 /// invokes the compile progress callback. Bind imports after this call.
@@ -76,7 +120,9 @@ pub async fn ValidatedJITInput::load_or_compile(
   } else {
     None
   }
-  if path is Some(file) && load_jit_cache(file, compatibility) is Some(loaded) {
+  if path is Some(_) &&
+    load_jit_cache_for_manifest(cache_dir, manifest, compatibility)
+    is Some(loaded) {
     return loaded
   }
   let artifact = compile_validated_binary_to_jit(
