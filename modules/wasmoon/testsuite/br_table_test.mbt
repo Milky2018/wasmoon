@@ -214,3 +214,28 @@ test "br_table_as_loop_first" {
     content="matched",
   )
 }
+
+///|
+test "dense switches preserve all case results, high index bits and default edges" {
+  let source =
+    #|(module (func (export "dispatch") (param i64 i32) (result i32)
+    #| block $d (result i32) block $a (result i32) block $b (result i32)
+    #| block $c (result i32) block $e (result i32) block $f (result i32)
+    #| block $g (result i32) block $h (result i32) block $i (result i32)
+    #| local.get 1 local.get 0 i32.wrap_i64 br_table $a $b $c $e $f $g $h $i $d
+    #| end i32.const 1 i32.add end i32.const 2 i32.add end i32.const 3 i32.add
+    #| end i32.const 4 i32.add end i32.const 5 i32.add end i32.const 6 i32.add
+    #| end i32.const 7 i32.add end i32.const 8 i32.add end))
+  for index in [-1L, 0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 0x100000007L] {
+    assert_true(
+      @testsuite.compare_result_is_match(
+        @testsuite.compare_jit_interp_with_opt_level(
+          source,
+          "dispatch",
+          [I64(index), I32(123)],
+          2,
+        ),
+      ),
+    )
+  }
+}
