@@ -226,7 +226,7 @@ test "fixed-width memory copy preserves both directions of unaligned overlap" {
     #|  (memory 1)
     #|  (data (i32.const 0) "\00\01\02\03\04\05\06\07\08\09\0a\0b\0c\0d\0e\0f\10")
     #|  (func (export "copy") (param $dst i32) (param $src i32) (result i32)
-    #|    local.get $dst local.get $src i32.const 16 memory.copy
+    #|    local.get $dst local.get $src i32.const 9 i32.const 7 i32.add memory.copy
     #|    local.get $dst i32.load8_u
     #|    local.get $dst i32.load8_u offset=15 i32.const 8 i32.shl i32.or))
   inspect(
@@ -245,4 +245,28 @@ test "fixed-width memory copy preserves both directions of unaligned overlap" {
       #|Result: MATCH
     ),
   )
+}
+
+///|
+test "fixed fill truncates its byte and validates the complete range" {
+  for size in [1, 2, 4, 8, 16] {
+    let source =
+      $|(module (memory 1)
+      $| (func (export "test") (param $dst i32) (param $byte i32) (result i32)
+      $|   local.get $dst local.get $byte i32.const \{size} memory.fill
+      $|   local.get $dst i32.load8_u
+      $|   local.get $dst i32.load8_u offset=\{size - 1} i32.add))
+    for dst in [3, 65536 - size] {
+      let result = @testsuite.compare_jit_interp(source, "test", [
+        I32(dst),
+        I32(0x1ab),
+      ])
+      assert_true(@testsuite.compare_result_is_match(result))
+    }
+    let out = @testsuite.compare_jit_interp(source, "test", [
+      I32(65537 - size),
+      I32(-1),
+    ])
+    assert_true(@testsuite.compare_result_errors_contain(out, "bounds"))
+  }
 }

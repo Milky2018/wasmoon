@@ -9,7 +9,7 @@ import {
 // Values
 pub fn optimize_core_with_level(@milkir.Function, @Milky2018/milkir/optimize.OptLevel) -> Bool
 
-pub fn optimize_with_level(@milkir.Function, @wasm_milkir.WasmValidationContext, @Milky2018/milkir/optimize.OptLevel, expand_checked_leaves? : Bool, immutable_table_zero_targets? : Map[Int32, Int32], scalar_callees? : Map[Int32, @milkir.Function], verify_ir? : Bool) -> Bool raise @milkir.VerifyError
+pub fn optimize_with_level(@milkir.Function, @wasm_milkir.WasmValidationContext, @Milky2018/milkir/optimize.OptLevel, expand_checked_leaves? : Bool, specialize_bulk_memory? : (@milkir.Function) -> Bool, immutable_table_zero_targets? : Map[Int32, Int32], scalar_callees? : Map[Int32, @milkir.Function], verify_ir? : Bool) -> Bool raise @milkir.VerifyError
 
 // Errors
 

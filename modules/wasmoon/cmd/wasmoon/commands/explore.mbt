@@ -212,6 +212,9 @@ async fn run_explore_with_compiler(
       wasm_validation_context,
       @wasm_optimize.OptLevel::from_int(normalize_opt_level(opt_level)),
       scalar_callees~,
+      specialize_bulk_memory=fn(f) {
+        translation_context.specialize_bulk_memory(f)
+      },
       immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
     ) catch {

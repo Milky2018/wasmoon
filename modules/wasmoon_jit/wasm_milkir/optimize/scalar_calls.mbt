@@ -3,6 +3,7 @@ priv enum LeafKind {
   ScalarLeafBody
   LoopLoad(simple~ : Bool, accessor~ : Bool)
   Accessor
+  IndirectWrapper
 }
 
 ///|
@@ -11,6 +12,7 @@ priv enum LeafKind {
 fn classify_leaf(
   function : @milkir.Function,
   expand_accessors : Bool,
+  private_table~ : Bool = false,
 ) -> (Int32, LeafKind)? {
   guard function.blocks is [block] &&
     block.params.is_empty() &&
@@ -35,6 +37,7 @@ fn classify_leaf(
   if returns_void && !accessor {
     return None
   }
+  let mut indirect = 0
   let mut cost = 0
   let mut accesses = 0
   let mut references_heap = false
@@ -78,6 +81,10 @@ fn classify_leaf(
       }
       Ext(_, _) =>
         match @wasm_milkir.decode_opcode(inst.opcode) {
+          Some(WasmCallIndirect(_, 0)) if private_table && !returns_void => {
+            indirect += 1
+            4
+          }
           Some(SafepointPoll) => 8
           Some(
             StructNew(_)
@@ -98,6 +105,16 @@ fn classify_leaf(
     }
     if accesses > 2 || cost > (if accessor { 32 } else { 24 }) {
       return None
+    }
+  }
+  if indirect > 0 {
+    return if accessor &&
+      indirect <= 2 &&
+      block.instruction_count() <= 16 &&
+      cost <= 32 {
+      Some((cost, IndirectWrapper))
+    } else {
+      None
     }
   }
   if !returns_void && cost <= 24 {
@@ -220,11 +237,7 @@ fn inline_leaf_calls(
           let body = callee.blocks[0]
           for callee_id in callee.block_instruction_ids(body) {
             let original = callee.instruction_by_id(callee_id).unwrap()
-            let results = if original.results is [result] {
-              [function.new_value(result.ty)]
-            } else {
-              []
-            }
+            let results = original.results.map(r => function.new_value(r.ty))
             let opcode : @milkir.Opcode = match original.opcode {
               GlobalValue(global) =>
                 GlobalValue(
@@ -244,14 +257,9 @@ fn inline_leaf_calls(
                 cloned.add_metadata(metadata)
               }
             }
-            if sites is Some(_) ||
-              (
-                original.opcode is Memory(_) &&
-                kind
-                is (Accessor
-                | LoopLoad(simple=true, ..)
-                | LoopLoad(accessor=true, ..))
-              ) {
+            if kind is IndirectWrapper ||
+              sites is Some(_) ||
+              @effects.analyze(original.opcode).may_trap {
               let mut offset = None
               for entry in original.metadata {
                 if entry is SourceByteOffset(value) {
@@ -261,8 +269,8 @@ fn inline_leaf_calls(
               cloned.add_metadata(InlinedFunction(index, offset))
             }
             block.append_inst(cloned)
-            if original.results is [result] {
-              values[result.id] = results[0]
+            for i, result in original.results {
+              values[result.id] = results[i]
             }
           }
           budget.val -= cost
@@ -288,7 +296,7 @@ fn inline_leaf_calls(
       match kind {
         ScalarLeafBody => true
         LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
-        Accessor => false
+        Accessor | IndirectWrapper => false
       }
     })
     if expand_accessors &&
@@ -309,14 +317,16 @@ fn inline_leaf_calls(
   if expand_accessors &&
     templates
     .values()
-    .any(t => t.kind is (Accessor | LoopLoad(accessor=true, ..))) {
+    .any(t => {
+      t.kind is (Accessor | IndirectWrapper | LoopLoad(accessor=true, ..))
+    }) {
     for block in function.blocks {
       if budget.val <= 0 {
         break
       }
       if smallest_loop.get(block.id).unwrap_or(0) <= 10 {
         inline_block(block, kind => {
-          kind is (Accessor | LoopLoad(accessor=true, ..))
+          kind is (Accessor | IndirectWrapper | LoopLoad(accessor=true, ..))
         })
       }
     }

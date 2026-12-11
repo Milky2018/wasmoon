@@ -26,6 +26,7 @@ fn checked_leaf_cost(
   let mut checked = false
   let mut loads = 0
   let mut stores = 0
+  let mut calls = 0
   let mut branches = 0
   let mut cost = 0
   for block in function.blocks {
@@ -63,6 +64,14 @@ fn checked_leaf_cost(
           stores += 1
           3
         }
+        Ext(_, _) if conditional_store &&
+          block.id != function.blocks[0].id &&
+          @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(_)) &&
+          inst.results.is_empty() &&
+          inst.args == [function.params[1].0] => {
+          calls += 1
+          4
+        }
         Ext(_, _) if @wasm_milkir.decode_opcode(inst.opcode)
           is Some(SafepointPoll) => 8
         _ => return -1
@@ -73,7 +82,12 @@ fn checked_leaf_cost(
     }
   }
   if checked ||
-    (conditional_store && loads == 1 && stores == 1 && branches == 1) {
+    (
+      conditional_store &&
+      loads == 1 &&
+      stores == 1 &&
+      ((branches == 1 && calls == 0) || (branches == 2 && calls == 1))
+    ) {
     cost
   } else {
     -1
@@ -148,7 +162,12 @@ fn clone_checked_leaf_call(
         inst.args.map(value),
         inst.results.map(value),
       )
-      if inline_origin is Some(index) && inst.opcode is Memory(_) {
+      if inline_origin is Some(index) &&
+        (
+          inst.opcode is Memory(_) ||
+          @wasm_milkir.decode_opcode(inst.opcode)
+          is Some(WasmCall(_) | SafepointPoll)
+        ) {
         for metadata in inline_metadata(call, index, inst.metadata) {
           cloned.add_metadata(metadata)
         }

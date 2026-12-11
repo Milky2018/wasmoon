@@ -65,7 +65,7 @@ pub fn TranslationContext::scalar_callees(
     let conditional_store = include_void_leaves &&
       ty.params is [I32] &&
       ty.results.is_empty() &&
-      code.body is [.., If(_, _, [])] &&
+      code.body is [.., If(_, _, _)] &&
       count_leaf_body(code.body, 24) >= 0
     if !straight_line && !guards_only && !conditional_store {
       continue

@@ -850,6 +850,7 @@ fn compile_trusted_module_to_jit(
       wasm_validation_context,
       @optimize.OptLevel::from_int(normalized_opt_level),
       scalar_callees~,
+      specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
       immutable_table_zero_targets~,
       expand_checked_leaves=formbt,
       verify_ir=compiler_validation(),

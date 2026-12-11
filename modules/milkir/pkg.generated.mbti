@@ -398,6 +398,7 @@ pub fn FunctionBuilder::fmin(Self, Value, Value) -> Value
 pub fn FunctionBuilder::fmul(Self, Value, Value) -> Value
 pub fn FunctionBuilder::fnearest(Self, Value) -> Value
 pub fn FunctionBuilder::fneg(Self, Value) -> Value
+pub fn FunctionBuilder::for_function(Function) -> Self
 pub fn FunctionBuilder::fpromote(Self, Value) -> Value
 pub fn FunctionBuilder::fsqrt(Self, Value) -> Value
 pub fn FunctionBuilder::fsub(Self, Value, Value) -> Value

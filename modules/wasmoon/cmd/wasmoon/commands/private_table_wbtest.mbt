@@ -149,3 +149,101 @@ test "inlined table targets retain the faulting instruction and indirect call si
   assert_eq(bytes[divide.to_int()], b'\x6d')
   assert_eq(bytes[site.to_int()], b'\x11')
 }
+
+///|
+test "private WASI tables specialize only defined slots in a closed Store" {
+  for
+    (import_module, trusted) in [
+      ("wasi_snapshot_preview1", true),
+      ("host", false),
+    ] {
+    let source =
+      $|(module (type $t (func (param i32) (result i32)))
+      $| (import "\{import_module}" "fd_close" (func $host (type $t)))
+      #| (table 2 2 funcref) (elem (i32.const 0) func $host $local)
+      #| (func $local (type $t) local.get 0 i32.const 1 i32.add)
+      #| (func (export "run") (type $t) local.get 0 i32.const 1 call_indirect (type $t)))
+    let m = @core_wat.parse(source)
+    let slots = private_table_targets(m)
+    assert_eq(slots.get(0), None)
+    assert_eq(slots.get(1), if trusted { Some(1) } else { None })
+    let v = validate_module_for_execution(m)
+    for closed in [false, true] {
+      let (a, _) = compile_validated_module_to_jit(
+        v,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        formbt=true,
+        closed_table=closed,
+      )
+      let run = a.functions[1]
+      assert_eq(run.identity.function_index, 2)
+      assert_eq(run.relocations.is_empty(), trusted && closed)
+    }
+  }
+}
+
+///|
+test "inlined wrapper reloads the slot written by its first indirect target" {
+  let source =
+    #|(module (type $t (func (param i32) (result i32)))
+    #| (memory 1) (table 2 2 funcref) (elem (i32.const 0) func $write $inc)
+    #| (func $write (type $t) i32.const 16 i32.const 1 i32.store local.get 0)
+    #| (func $inc (type $t) local.get 0 i32.const 1 i32.add)
+    #| (func $apply (param $p i32) (param $x i32) (result i32)
+    #|   local.get $x local.get $p i32.load call_indirect (type $t)
+    #|   local.get $p i32.load call_indirect (type $t))
+    #| (func (export "run") (type $t) i32.const 16 i32.const 0 i32.store
+    #|   i32.const 16 local.get 0 call $apply))
+  let m = @core_wat.parse(source)
+  let (a, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    closed_table=true,
+  )
+  let sites = a.functions[3].relocations
+  assert_false(sites.any(r => r.target is Code({ name: "wasm.func.2", })))
+  assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    build_jit_func_signatures(m),
+  )
+  defer jit.close()
+  assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+  jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
+  assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [41L]), [42L])
+}
+
+///|
+test "an inlined wrapper consumes both results of an indirect call in order" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $pair (func (param i32) (result i32 i32)))
+      #| (table 1 1 funcref) (elem (i32.const 0) func $split)
+      #| (func $split (type $pair) local.get 0 i32.const 2)
+      #| (func $wrapper (param i32) (result i32)
+      #|   local.get 0 i32.const 0 call_indirect (type $pair) i32.sub)
+      #| (func (export "run") (param i32) (result i32) local.get 0 call $wrapper))
+    ),
+  )
+  let (artifact, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    closed_table=true,
+  )
+  let calls = artifact.functions[2].relocations
+  assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    build_jit_func_signatures(m),
+  )
+  defer jit.close()
+  assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [7L]), [5L])
+}

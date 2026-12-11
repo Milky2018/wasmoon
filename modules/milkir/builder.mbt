@@ -18,6 +18,16 @@ pub fn FunctionBuilder::FunctionBuilder(name : String) -> FunctionBuilder {
 }
 
 ///|
+/// Resume emission in an existing function, initially at its entry block.
+pub fn FunctionBuilder::for_function(func : Function) -> FunctionBuilder {
+  let entry = match func.blocks.get(0) {
+    Some(block) => block
+    None => func.new_block0()
+  }
+  { func, current_block: entry, source_byte_offset: None, }
+}
+
+///|
 /// Set the origin for subsequently emitted instructions, returning the previous
 /// origin for lexical restoration. Synthetic instructions default to unknown.
 pub fn FunctionBuilder::set_source_byte_offset(

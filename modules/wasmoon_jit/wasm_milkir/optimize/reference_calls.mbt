@@ -1,7 +1,7 @@
 ///|
 /// A unique small scalar implementation can be guarded by function identity.
 /// The checked comparison still resolves the original executable target. Misses
-/// retain call_ref, and every entry poll in a candidate prevents admission.
+/// retain call_ref. Field reads and polls execute on hits in callee order.
 fn inline_guarded_reference_calls(
   function : @milkir.Function,
   callees : Map[Int32, @milkir.Function],
@@ -15,14 +15,39 @@ fn inline_guarded_reference_calls(
     return false
   }
   let candidates : Map[Int32, Int32] = Map([])
+  let known_sites : Map[Int32, Int32] = Map([])
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
-      guard @wasm_milkir.decode_opcode(
-          function.instruction_by_id(id).unwrap().opcode,
-        )
-        is Some(CallRef(type_index)) &&
-        !candidates.contains(type_index) &&
-        candidates.length() < 4 else {
+      let call = function.instruction_by_id(id).unwrap()
+      guard @wasm_milkir.decode_opcode(call.opcode) is Some(CallRef(type_index)) else {
+        continue
+      }
+      // The extra executable lookup on a miss costs more than the getter.
+      // Only extend the old scalar policy when this site names the target.
+      if known_sites.length() < 4 &&
+        call.args is [ref_, ..] &&
+        function.defining_inst(ref_) is Some(def) &&
+        @wasm_milkir.decode_opcode(def.opcode) is Some(GetFuncRef(index)) &&
+        context.function_has_type_index(index, type_index) &&
+        callees.get(index) is Some(callee) &&
+        context.admits_function_body(index, callee) &&
+        classify_leaf(callee, false) is Some((cost, ScalarLeafBody)) &&
+        callee.blocks[0]
+        .instruction_ids()
+        .all(i => {
+          let op = callee.instruction_by_id(i).unwrap().opcode
+          op is Scalar(_) ||
+          @wasm_milkir.decode_opcode(op)
+          is Some(SafepointPoll | StructGet(_, _))
+        }) {
+        if verify_ir {
+          @wasm_milkir.verify_function_with_context(callee, context)
+        }
+        templates[index] = { body: callee, cost, kind: ScalarLeafBody, }
+        known_sites[id] = index
+        continue
+      }
+      if candidates.contains(type_index) || candidates.length() >= 4 {
         continue
       }
       let mut selected = -1
@@ -61,12 +86,22 @@ fn inline_guarded_reference_calls(
       candidates[type_index] = selected
     }
   }
-  if !candidates.values().any(index => index >= 0) {
+  if known_sites.is_empty() && !candidates.values().any(index => index >= 0) {
     return false
   }
   let entry = function.blocks[0]
   if !@milkir.CFG::build(function).get_predecessors(entry.id).is_empty() {
     return false
+  }
+  fn target(id : Int32, ty : Int32) -> Int32? {
+    match known_sites.get(id) {
+      Some(index) => Some(index)
+      None =>
+        match candidates.get(ty) {
+          Some(index) if index >= 0 => Some(index)
+          _ => None
+        }
+    }
   }
   let expected : Map[Int32, @milkir.Value] = Map([])
   let queries : Array[@milkir.Inst] = []
@@ -76,8 +111,7 @@ fn inline_guarded_reference_calls(
           function.instruction_by_id(id).unwrap().opcode,
         )
         is Some(CallRef(type_index)) &&
-        candidates.get(type_index) is Some(index) &&
-        index >= 0 &&
+        target(id, type_index) is Some(index) &&
         !expected.contains(index) {
         let value = function.new_value(CallableRef)
         queries.push(
@@ -106,8 +140,7 @@ fn inline_guarded_reference_calls(
       let call = function.instruction_by_id(id).unwrap()
       guard expanded < 4 &&
         @wasm_milkir.decode_opcode(call.opcode) is Some(CallRef(type_index)) &&
-        candidates.get(type_index) is Some(index) &&
-        index >= 0 &&
+        target(id, type_index) is Some(index) &&
         call.results is [result] else {
         current.append_inst(call)
         continue
@@ -192,9 +225,50 @@ fn specialize_constant_table_calls(
   let templates : Map[Int32, ScalarLeaf] = Map([])
   let seen : Set[Int32] = Set([])
   let has_environment = function.params is [(_, I64), ..]
+  let mut changed = false
   for block in function.blocks {
+    let slots : Set[Int32] = Set([])
+    for id in block.instruction_ids() {
+      let inst = function.instruction_by_id(id).unwrap()
+      if @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCallIndirect(_, 0)) &&
+        inst.args is [slot, ..] {
+        slots.insert(slot.id) |> ignore
+      }
+    }
+    if slots.is_empty() {
+      continue
+    }
+    let mut stored : (@milkir.Value, Int64, Int64)? = None
     for id in block.instruction_ids() {
       let call = function.instruction_by_id(id).unwrap()
+      // A successful store covers precisely this load. Keep the fact local
+      // to a single block and invalidate it on unknown effects or aliasing writes.
+      match (call.opcode, call.args) {
+        (Memory(StoreAt(I32, off)), [address, value]) if context.has_single_unshared_memory() &&
+          heap_i32_address(function, call) is Some(_) => {
+          stored = match function.defining_inst(value) {
+            Some({ opcode: Scalar(IntConst(k)), .. }) if targets.contains(
+                k.to_int(),
+              ) => Some((address, off, k))
+            _ => None
+          }
+          continue
+        }
+        (Memory(LoadAt(I32, off)), [address]) => {
+          if call.results is [value] &&
+            slots.contains(value.id) &&
+            stored is Some((prev, delta, k)) &&
+            off == delta &&
+            @generic.same_address_expression(function, prev, address, 6) {
+            call.set_opcode(Scalar(IntConst(k)))
+            call.args.clear()
+            changed = true
+          }
+          continue
+        }
+        (Scalar(_) | GlobalValue(_), _) => continue
+        _ => ()
+      }
       guard @wasm_milkir.decode_opcode(call.opcode)
         is Some(WasmCallIndirect(ty, 0)) &&
         call.args is [slot, .. args] &&
@@ -203,8 +277,13 @@ fn specialize_constant_table_calls(
         is Some({ opcode: Scalar(IntConst(k)), .. }) &&
         targets.get(k.to_int()) is Some(index) &&
         context.function_has_type_index(index, ty) else {
+        stored = None
         continue
       }
+      if !context.function_is_readonly(index) {
+        stored = None
+      }
+      changed = true
       let params = args.to_owned()
       call.set_opcode(
         Ext(
@@ -214,6 +293,24 @@ fn specialize_constant_table_calls(
       )
       call.args.clear()
       call.args.append(params)
+      // Source sites encode one logical callee. A potentially trapping inner
+      // target keeps its physical frame when the wrapper is already inlined.
+      if call.metadata.any(m => m is InlinedFunction(_, _)) &&
+        !(callees.get(index) is Some(body) &&
+        body.blocks is [b] &&
+        b
+        .instruction_ids()
+        .all(i => {
+          body.instruction_by_id(i).unwrap().opcode
+          is Scalar(
+            IntConst(_)
+            | IntBinary(Add | Sub | Mul | And | Or | Xor)
+            | IntCompare(_)
+            | Copy,
+          )
+        })) {
+        continue
+      }
       sites.insert(id)
       if scalar_budget.val > 0 &&
         !seen.contains(index) &&
@@ -241,5 +338,5 @@ fn specialize_constant_table_calls(
     inline_leaf_calls(function, templates, context, true, scalar_budget, sites~)
     |> ignore
   }
-  !sites.is_empty()
+  changed
 }

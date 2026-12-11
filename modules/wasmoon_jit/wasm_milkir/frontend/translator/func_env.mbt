@@ -691,42 +691,89 @@ fn FuncEnvironment::try_fixed_memory_copy(
     (size == 1L || size == 2L || size == 4L || size == 8L || size == 16L) else {
     return false
   }
-  let width = size.to_int()
+  let dst = if dst.ty == I32 { builder.uextend(I64, dst) } else { dst }
+  let src = if src.ty == I32 { builder.uextend(I64, src) } else { src }
+  self.emit_fixed_bulk(builder, vmctx, dst, Copy(src), size)
+  true
+}
+
+///|
+priv enum BulkSource {
+  Copy(Value)
+  Fill(Value)
+}
+
+///|
+/// Both ranges must be valid before any write, including for overlapping copies.
+fn FuncEnvironment::emit_fixed_bulk(
+  self : FuncEnvironment,
+  builder : FunctionBuilder,
+  vmctx : Value,
+  dst : Value,
+  source : BulkSource,
+  size : Int64,
+  trap? : Block,
+) -> Unit {
   let byte_count = builder.iconst_i64(size)
   let available = self.load_memory_size(builder, vmctx, 0)
-  let trap = self.get_or_create_memory_trap_block(builder)
+  let trap = match trap {
+    Some(block) => block
+    None => self.get_or_create_memory_trap_block(builder)
+  }
   let check_offsets = builder.create_block()
   builder.brnz(builder.icmp(Uge, available, byte_count), check_offsets, trap)
   builder.switch_to_block(check_offsets)
-  let last_valid_offset = builder.isub(available, byte_count)
-  let is_memory64 = self.memory_is_64.get(0) == Some(true)
-  let dst = if is_memory64 { dst } else { builder.uextend(I64, dst) }
-  let src = if is_memory64 { src } else { builder.uextend(I64, src) }
-  let dst_in_bounds = builder.icmp(Ule, dst, last_valid_offset)
-  let src_in_bounds = builder.icmp(Ule, src, last_valid_offset)
-  let copy = builder.create_block()
-  builder.brnz(builder.band(dst_in_bounds, src_in_bounds), copy, trap)
-  builder.switch_to_block(copy)
-  // Use the live base after the explicit bounds checks. The positive size
-  // bound also rejects a cleared memory-zero binding.
+  let last = builder.isub(available, byte_count)
+  let valid = builder.icmp(Ule, dst, last)
+  let valid = match source {
+    Copy(src) => builder.band(valid, builder.icmp(Ule, src, last))
+    Fill(_) => valid
+  }
+  let write = builder.create_block()
+  builder.brnz(valid, write, trap)
+  builder.switch_to_block(write)
   let base = @wasm_milkir.load_mem_base(builder, vmctx, 0, Mutable)
   let dst = builder.iadd(base, dst)
-  let src = builder.iadd(base, src)
   let zero = builder.iconst_i64(0L)
-  if width < 4 {
-    let bits = width * 8
-    let value = builder.load_ptr_narrow(I32, bits, false, src, zero)
-    builder.store_ptr_narrow(bits, dst, value, zero)
-  } else {
-    let ty : Type = match width {
-      4 => I32
-      8 => I64
-      _ => V128
+  let ty : Type = match size {
+    8L => I64
+    16L => V128
+    _ => I32
+  }
+  let value = match source {
+    Copy(src) => {
+      let address = builder.iadd(base, src)
+      if size < 4L {
+        builder.load_ptr_narrow(I32, size.to_int() * 8, false, address, zero)
+      } else {
+        builder.load_ptr(ty, address, zero)
+      }
     }
-    let value = builder.load_ptr(ty, src, zero)
+    Fill(byte) =>
+      match size {
+        1L => byte
+        16L => builder.v128_splat8(byte)
+        _ => {
+          let low = builder.band(byte, builder.iconst_i32(255))
+          if size == 8L {
+            builder.imul(
+              builder.uextend(I64, low),
+              builder.iconst_i64(0x0101010101010101L),
+            )
+          } else {
+            builder.imul(
+              low,
+              builder.iconst_i32(if size == 2L { 0x101 } else { 0x01010101 }),
+            )
+          }
+        }
+      }
+  }
+  if size < 4L {
+    builder.store_ptr_narrow(size.to_int() * 8, dst, value, zero)
+  } else {
     builder.store_ptr(ty, dst, value, zero)
   }
-  true
 }
 
 ///|
