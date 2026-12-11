@@ -169,19 +169,6 @@ fn predication_aliases(
 }
 
 ///|
-fn predication_edges(
-  block : @milkir.Block,
-  compact : Bool,
-) -> (@milkir.Value, Int32, Array[@milkir.Value], Int32, Array[@milkir.Value])? {
-  match block.terminator {
-    Some(Branch(c, a, aa, b, ba)) => Some((c, a, aa, b, ba))
-    Some(Brnz(c, a, b)) if compact => Some((c, a, [], b, []))
-    Some(Brz(c, a, b)) if compact => Some((c, b, [], a, []))
-    _ => None
-  }
-}
-
-///|
 fn same_address_expression(
   f : @milkir.Function,
   a : @milkir.Value,
@@ -237,7 +224,7 @@ fn unroll_readonly_fast_path(
   initial : Array[@milkir.Value],
   trips : Int32,
 ) -> Unit {
-  guard predication_edges(header, true) is Some((_, body, [], exit, exit_args)) &&
+  guard conditional_edges(header, true) is Some((_, body, [], exit, exit_args)) &&
     latch.terminator is Some(Jump(_, latch_args)) else {
     return
   }
@@ -340,7 +327,7 @@ pub fn predicate_counted_loop_bounds(
       continue
     }
     let (condition, body_entry, loop_exit) = match
-      predication_edges(header, readonly_lengths) {
+      conditional_edges(header, readonly_lengths) {
       Some((condition, yes, _, no, _)) if loop_.contains(yes) &&
         !loop_.contains(no) => (condition, yes, no)
       _ => continue
@@ -461,7 +448,7 @@ pub fn predicate_counted_loop_bounds(
         !dominance.dominates(body_entry, block.id) {
         continue
       }
-      guard predication_edges(block, readonly_lengths)
+      guard conditional_edges(block, readonly_lengths)
         is Some((bounds_condition, yes, aa, _, _)) &&
         function.defining_inst(bounds_condition) is Some(check) &&
         check.opcode is Scalar(IntCompare(pred)) &&

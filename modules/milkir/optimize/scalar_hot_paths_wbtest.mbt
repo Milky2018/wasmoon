@@ -88,3 +88,33 @@ test "single-use signed divisibility tests preserve negative inputs and observab
     }
   }
 }
+
+///|
+test "diamond selection preserves zero-branch polarity and keeps trapping arms conditional" {
+  for trapping in [false, true] {
+    let f = @milkir.FunctionBuilder("integer_diamond")
+    let cond = f.add_param(I32)
+    let x = f.add_param(I64)
+    f.add_result(I32)
+    let yes = f.create_block()
+    let no = f.create_block()
+    let join = f.create_block()
+    let phi = f.add_block_param(join, I32)
+    f.brz(cond, yes, no)
+    f.switch_to_block(yes)
+    f.jump(join, [f.iconst_i32(17)])
+    f.switch_to_block(no)
+    let v = if trapping { f.sdiv(cond, cond) } else { f.ireduce(I32, x) }
+    f.jump(join, [v])
+    f.switch_to_block(join)
+    f.return_([phi])
+    let func = f.finalize()
+    optimize(func) |> ignore
+    func.verify()
+    assert_eq(contains_scalar_op(func, Select), !trapping)
+    if !trapping {
+      assert_eq(migration_eval(func, [0L, 31L]), 17L)
+      assert_eq(migration_eval(func, [-1L, 31L]), 31L)
+    }
+  }
+}
