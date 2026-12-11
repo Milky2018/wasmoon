@@ -96,3 +96,47 @@ test "reference loop versions retain zero trips allocation order and indirect mi
     )
   }
 }
+
+///|
+test "guarded getter retains null checks on the hit and executes the actual miss" {
+  let source =
+    #|(module
+    #| (type $b (struct (field i32)))
+    #| (type $t (func (param (ref null $b)) (result i32)))
+    #| (func $get (type $t) local.get 0 struct.get $b 0)
+    #| (func $miss (type $t) local.get 0 ref.is_null if (result i32) i32.const 7 else i32.const 8 end)
+    #| (elem declare func $get $miss)
+    #| (func (export "test") (param $hit i32) (param $nil i32) (result i32)
+    #|   local.get $nil if (result (ref null $b)) ref.null $b else i32.const 42 struct.new $b end
+    #|   local.get $hit if (result (ref $t)) ref.func $get else ref.func $miss end
+    #|   call_ref $t)
+    #| (func (export "getter") (param $nil i32) (result i32)
+    #|   local.get $nil if (result (ref null $b)) ref.null $b else i32.const 42 struct.new $b end
+    #|   ref.func $get call_ref $t))
+  for (hit, nil) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+    let result = @testsuite.compare_jit_interp_with_opt_level(
+      source,
+      "test",
+      [I32(hit), I32(nil)],
+      2,
+    )
+    if hit == 1 && nil == 1 {
+      assert_true(@testsuite.compare_result_errors_contain(result, "null"))
+    } else {
+      assert_true(@testsuite.compare_result_is_match(result))
+    }
+  }
+  for nil in [0, 1] {
+    let result = @testsuite.compare_jit_interp_with_opt_level(
+      source,
+      "getter",
+      [I32(nil)],
+      2,
+    )
+    if nil == 1 {
+      assert_true(@testsuite.compare_result_errors_contain(result, "null"))
+    } else {
+      assert_true(@testsuite.compare_result_is_match(result))
+    }
+  }
+}

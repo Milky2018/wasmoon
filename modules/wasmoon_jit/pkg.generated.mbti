@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-76"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-77"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -238,6 +238,8 @@ pub async fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String] 
 pub fn shaped_vmcontext_layout(@layout.ContextShape) -> VMContextLayout
 
 pub fn slot_to_value(@bridge.GcSlot, @types.ValueType) -> @types.Value
+
+pub fn standalone_table_candidate(@types.Module) -> Bool
 
 pub fn tag_funcref_ptr(Int64) -> Int64
 

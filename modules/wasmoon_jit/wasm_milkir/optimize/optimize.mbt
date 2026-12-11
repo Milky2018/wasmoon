@@ -23,6 +23,7 @@ pub fn optimize_with_level(
   context : @wasm_milkir.WasmValidationContext,
   level : @generic.OptLevel,
   expand_checked_leaves~ : Bool = false,
+  specialize_bulk_memory? : (@milkir.Function) -> Bool,
   immutable_table_zero_targets~ : Map[Int32, Int32] = Map([]),
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
   verify_ir~ : Bool = true,
@@ -35,10 +36,19 @@ pub fn optimize_with_level(
   let calls_changed = (optimize_calls || expand_checked_leaves) &&
     !scalar_callees.is_empty() &&
     inline_calls(
-      function, scalar_callees, context, optimize_calls, expand_checked_leaves, scalar_budget,
+      function,
+      scalar_callees,
+      context,
+      optimize_calls,
+      expand_checked_leaves,
+      scalar_budget,
       verify_ir,
+      private_table=!immutable_table_zero_targets.is_empty(),
     )
   let generic_result = @generic.optimize_with_level(function, level)
+  let bulk = optimize_calls &&
+    specialize_bulk_memory is Some(specialize) &&
+    specialize(function)
   let budget_before_table_calls = scalar_budget.val
   let direct = expand_checked_leaves &&
     optimize_calls &&
@@ -60,7 +70,7 @@ pub fn optimize_with_level(
   if bounds_changed || versioned {
     @generic.simplify_cfg(function) |> ignore
   }
-  if direct || bounds_changed || versioned {
+  if bulk || direct || bounds_changed || versioned {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
@@ -86,7 +96,8 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return versioned ||
+    return bulk ||
+      versioned ||
       direct ||
       calls_changed ||
       bounds_changed ||
@@ -118,6 +129,7 @@ pub fn optimize_with_level(
     }
     @generic.optimize_with_level(function, level) |> ignore
   }
+  bulk ||
   versioned ||
   direct ||
   calls_changed ||
@@ -144,9 +156,10 @@ fn scalar_leaf(
   has_environment : Bool,
   context : @wasm_milkir.WasmValidationContext,
   expand : Bool,
+  private_table~ : Bool = false,
   verify_ir~ : Bool = true,
 ) -> ScalarLeaf? raise @milkir.VerifyError {
-  guard classify_leaf(callee, expand) is Some((cost, kind)) &&
+  guard classify_leaf(callee, expand, private_table~) is Some((cost, kind)) &&
     (
       kind is ScalarLeafBody ||
       (has_environment && context.admits_function_body(index, callee))
@@ -168,6 +181,7 @@ fn inline_calls(
   expand_checked_leaves : Bool,
   scalar_budget : Ref[Int32],
   verify_ir : Bool,
+  private_table~ : Bool,
 ) -> Bool raise @milkir.VerifyError {
   // Validate the original call sites before any rewriting can merge or remove them.
   let scalar_templates : Map[Int32, ScalarLeaf] = Map([])
@@ -203,6 +217,7 @@ fn inline_calls(
           has_environment,
           context,
           expand_checked_leaves,
+          private_table~,
           verify_ir~,
         )
         is Some(leaf) {

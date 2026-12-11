@@ -26,6 +26,8 @@ pub fn optimize_with_level(@milkir.Function, OptLevel) -> OptResult
 
 pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool) -> OptResult
 
+pub fn same_address_expression(@milkir.Function, @milkir.Value, @milkir.Value, Int32) -> Bool
+
 pub fn simplify_cfg(@milkir.Function) -> OptResult
 
 pub fn unroll_dynamic_memory_loop(@milkir.Function) -> OptResult

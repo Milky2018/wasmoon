@@ -2,7 +2,7 @@
 priv struct LocalStruct {
   object : @milkir.Value
   type_index : Int32
-  initial : @milkir.Value
+  fields : Array[@milkir.Value]
   block : Int32
 }
 
@@ -19,7 +19,7 @@ fn terminator_values(term : @milkir.Terminator) -> Array[@milkir.Value] {
 
 ///|
 /// Scalarize private scalar and GC-reference boxes, keeping their allocation.
-/// Only allocations with direct field-zero uses are admitted. Passing
+/// Only allocations with direct field uses are admitted. Passing
 /// the reference through a call, copy, phi, return or any other operation
 /// rejects the candidate; no alias or interprocedural assumptions are needed.
 fn promote_local_structs(function : @milkir.Function) -> Bool {
@@ -41,20 +41,27 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
     }
   }
   let candidates : Array[LocalStruct] = []
+  let mut field_count = 0
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
       let inst = function.instruction_by_id(id).unwrap()
-      if candidates.length() < 16 &&
+      if field_count < 16 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(StructNew(type_index)) &&
-        inst.args is [initial] &&
-        initial.ty is (I32 | I64 | Ref) &&
+        !inst.args.is_empty() &&
+        inst.args.length() <= 16 - field_count &&
+        inst.args.all(v => v.ty is (I32 | I64 | F32 | F64 | Ref)) &&
         inst.results is [object] {
-        candidates.push({ object, type_index, initial, block: block.id, })
+        candidates.push({
+          object,
+          type_index,
+          fields: inst.args.copy(),
+          block: block.id,
+        })
+        field_count += inst.args.length()
       }
     }
   }
-  if candidates.is_empty() ||
-    function.blocks.length() > 4096 / candidates.length() {
+  if candidates.is_empty() || function.blocks.length() > 4096 / field_count {
     return false
   }
   let indexes : Map[Int32, Int32] = Map([])
@@ -83,16 +90,18 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
             continue
           }
           match @wasm_milkir.decode_opcode(inst.opcode) {
-            Some(StructGet(type_index, 0)) =>
+            Some(StructGet(type_index, field)) =>
               if type_index == candidate.type_index &&
                 inst.results is [result] &&
-                result.ty == candidate.initial.ty {
+                candidate.fields.get(field) is Some(initial) &&
+                result.ty == initial.ty {
                 reads[index] = true
               } else {
                 eligible[index] = false
               }
-            Some(StructSet(type_index, 0)) =>
-              if type_index != candidate.type_index {
+            Some(StructSet(type_index, field)) =>
+              if type_index != candidate.type_index ||
+                candidate.fields.get(field) is None {
                 eligible[index] = false
               }
             _ => eligible[index] = false
@@ -108,15 +117,15 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
       }
     }
   }
-  let locals : Array[LocalStruct] = []
+  let fields : Array[@milkir.Value] = []
   indexes.clear()
   for index, candidate in candidates {
     if eligible[index] && reads[index] {
-      indexes[candidate.object.id] = locals.length()
-      locals.push(candidate)
+      indexes[candidate.object.id] = fields.length()
+      fields.append(candidate.fields)
     }
   }
-  if locals.is_empty() {
+  if fields.is_empty() {
     return false
   }
   // Incoming state before a box's allocation is unobservable: the verified
@@ -125,9 +134,14 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
   // inherit another dynamic object's state. Keep the allocation and its traps.
   let seeds : Array[@milkir.Value] = []
   let prefix : Array[@milkir.Inst] = []
-  for candidate in locals {
-    let value = function.new_value(candidate.initial.ty)
-    prefix.push(function.new_inst(Scalar(IntConst(0L)), [], [value]))
+  for field in fields {
+    let value = function.new_value(field.ty)
+    let zero : @milkir.ScalarOp = match field.ty {
+      F32 => FloatConst32(0)
+      F64 => FloatConst64(0)
+      _ => IntConst(0L)
+    }
+    prefix.push(function.new_inst(Scalar(zero), [], [value]))
     seeds.push(value)
   }
   let entry_instructions = function
@@ -137,8 +151,8 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
   let parameters : Map[Int32, Array[@milkir.Value]] = Map([])
   for block in function.blocks {
     if block.id != entry.id && !table_targets.contains(block.id) {
-      parameters[block.id] = locals.map(candidate => {
-        function.append_block_param(block, candidate.initial.ty)
+      parameters[block.id] = fields.map(field => {
+        function.append_block_param(block, field.ty)
       })
     }
   }
@@ -154,18 +168,20 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
       if @wasm_milkir.decode_opcode(inst.opcode) is Some(StructNew(_)) &&
         inst.results is [object] &&
         indexes.get(object.id) is Some(index) {
-        current[index] = locals[index].initial
+        for j, initial in inst.args {
+          current[index + j] = initial
+        }
       }
       if inst.args.get(0) is Some(object) &&
         indexes.get(object.id) is Some(index) {
         match @wasm_milkir.decode_opcode(inst.opcode) {
-          Some(StructGet(_, 0)) => {
+          Some(StructGet(_, field)) => {
             inst.args.clear()
-            inst.args.push(current[index])
+            inst.args.push(current[index + field])
             inst.set_opcode(Scalar(Copy))
           }
-          Some(StructSet(_, 0)) => {
-            current[index] = inst.args[1]
+          Some(StructSet(_, field)) => {
+            current[index + field] = inst.args[1]
             removed[id] = true
           }
           _ => ()

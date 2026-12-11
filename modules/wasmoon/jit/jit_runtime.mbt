@@ -1043,6 +1043,19 @@ fn JITModule::build_trap_report(
       if caller_owner is None {
         caller_owner = Some(owner)
       }
+      if function_.source_site(offset) is Some(site) &&
+        site.source.inline_origin is Some(origin) {
+        wasm_frames.push({
+          pc,
+          func_idx: origin.function_index,
+          func_name: owner.functions
+          .get(origin.function_index)
+          .map(f => f.name)
+          .unwrap_or("func_\{origin.function_index}"),
+          wasm_offset: origin.byte_offset,
+          native_offset: None,
+        })
+      }
       wasm_frames.push({
         pc,
         func_idx,
