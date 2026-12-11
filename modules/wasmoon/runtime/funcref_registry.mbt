@@ -301,7 +301,6 @@ pub fn StoreJITBinding::close(self : StoreJITBinding) -> Unit {
 }
 
 ///|
-#cfg(target="native")
 pub fn Store::own_jit_binding(
   self : Store,
   lease : StoreFuncrefRegistration,
