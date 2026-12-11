@@ -1,12 +1,4 @@
 ///|
-priv struct LocalStruct {
-  object : @milkir.Value
-  type_index : Int32
-  fields : Array[@milkir.Value]
-  block : Int32
-}
-
-///|
 fn terminator_values(term : @milkir.Terminator) -> Array[@milkir.Value] {
   match term {
     Jump(_, args) | Return(args) => args
@@ -24,6 +16,8 @@ fn terminator_values(term : @milkir.Terminator) -> Array[@milkir.Value] {
 /// rejects the candidate; no alias or interprocedural assumptions are needed.
 fn promote_local_structs(function : @milkir.Function) -> Bool {
   guard function.blocks.get(0) is Some(entry) else { return false }
+  let field_budget = (4096 / function.blocks.length()).min(16)
+  guard field_budget > 0 else { return false }
   let cfg = @milkir.CFG::build(function)
   if !cfg.get_predecessors(entry.id).is_empty() ||
     cfg.reverse_postorder().length() != function.blocks.length() {
@@ -31,7 +25,43 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
   }
   let switches : Array[Int32] = []
   let table_targets : Set[Int32] = Set([])
+  let reads : Set[Int32] = Set([])
+  let ineligible : Set[Int32] = Set([])
   for block in function.blocks {
+    for id in block.instruction_ids() {
+      let inst = function.instruction_by_id(id).unwrap()
+      let op = @wasm_milkir.decode_opcode(inst.opcode)
+      // The catch edge returns to try_table.begin with heap writes from the
+      // throwing path. Ordinary CFG edges cannot carry that field state.
+      if op is Some(TryTableBegin(_)) {
+        return false
+      }
+      for i, operand in inst.args {
+        guard operand.ty == Ref &&
+          function.defining_inst(operand) is Some(allocation) &&
+          @wasm_milkir.decode_opcode(allocation.opcode) is Some(StructNew(t)) else {
+          continue
+        }
+        match op {
+          Some(StructGet(type_index, field)) if i == 0 &&
+            t == type_index &&
+            allocation.args.get(field) is Some(initial) &&
+            inst.results is [result] &&
+            initial.ty == result.ty => reads.insert(operand.id) |> ignore
+          Some(StructSet(type_index, field)) if i == 0 &&
+            t == type_index &&
+            allocation.args.get(field) is Some(_) => ()
+          _ => ineligible.insert(operand.id) |> ignore
+        }
+      }
+    }
+    if block.terminator is Some(term) {
+      for v in terminator_values(term) {
+        if v.ty == Ref {
+          ineligible.insert(v.id) |> ignore
+        }
+      }
+    }
     if block.terminator is Some(BrTable(_, targets, default_target)) {
       switches.push(block.id)
       table_targets.insert(default_target) |> ignore
@@ -40,89 +70,38 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
       }
     }
   }
-  let candidates : Array[LocalStruct] = []
-  let mut field_count = 0
-  for block in function.blocks {
-    for id in function.block_instruction_ids(block) {
-      let inst = function.instruction_by_id(id).unwrap()
-      if field_count < 16 &&
-        @wasm_milkir.decode_opcode(inst.opcode) is Some(StructNew(type_index)) &&
-        !inst.args.is_empty() &&
-        inst.args.length() <= 16 - field_count &&
-        inst.args.all(v => v.ty is (I32 | I64 | F32 | F64 | Ref)) &&
-        inst.results is [object] {
-        candidates.push({
-          object,
-          type_index,
-          fields: inst.args.copy(),
-          block: block.id,
-        })
-        field_count += inst.args.length()
+  guard !reads.is_empty() else { return false }
+  // A switch edge cannot carry field SSA. Exclude its dominators once,
+  // since an allocation in any of those blocks can be live across the switch.
+  let switch_dominators : Set[Int32] = Set([])
+  if !switches.is_empty() {
+    let idom = cfg.compute_dominators()
+    for switch_block in switches {
+      let mut ancestor = switch_block
+      while switch_dominators.insert_and_check(ancestor) {
+        ancestor = idom[ancestor]
       }
     }
-  }
-  if candidates.is_empty() || function.blocks.length() > 4096 / field_count {
-    return false
   }
   let indexes : Map[Int32, Int32] = Map([])
-  for index, candidate in candidates {
-    indexes[candidate.object.id] = index
-  }
-  let eligible = Array::make(candidates.length(), true)
-  // Every field access is dominated by its allocation. If a switch can be
-  // reached without that allocation, every path from it to an access must
-  // execute the allocation and reset the field. Its edges need no field SSA.
-  if !switches.is_empty() {
-    let dom = cfg.compute_dominance()
-    for i, candidate in candidates {
-      eligible[i] = !switches.any(id => dom.dominates(candidate.block, id))
-    }
-  }
-  let reads = Array::make(candidates.length(), false)
-  for block in function.blocks {
-    for id in function.block_instruction_ids(block) {
-      let inst = function.instruction_by_id(id).unwrap()
-      for operand_index, operand in inst.args {
-        if indexes.get(operand.id) is Some(index) {
-          let candidate = candidates[index]
-          if operand_index != 0 {
-            eligible[index] = false
-            continue
-          }
-          match @wasm_milkir.decode_opcode(inst.opcode) {
-            Some(StructGet(type_index, field)) =>
-              if type_index == candidate.type_index &&
-                inst.results is [result] &&
-                candidate.fields.get(field) is Some(initial) &&
-                result.ty == initial.ty {
-                reads[index] = true
-              } else {
-                eligible[index] = false
-              }
-            Some(StructSet(type_index, field)) =>
-              if type_index != candidate.type_index ||
-                candidate.fields.get(field) is None {
-                eligible[index] = false
-              }
-            _ => eligible[index] = false
-          }
-        }
-      }
-    }
-    if block.terminator is Some(term) {
-      for value in terminator_values(term) {
-        if indexes.get(value.id) is Some(index) {
-          eligible[index] = false
-        }
-      }
-    }
-  }
   let fields : Array[@milkir.Value] = []
-  indexes.clear()
-  for index, candidate in candidates {
-    if eligible[index] && reads[index] {
-      indexes[candidate.object.id] = fields.length()
-      fields.append(candidate.fields)
+  for block in function.blocks {
+    if fields.length() == field_budget {
+      break
+    }
+    if switch_dominators.contains(block.id) {
+      continue
+    }
+    for id in block.instruction_ids() {
+      let inst = function.instruction_by_id(id).unwrap()
+      if inst.results is [object] &&
+        reads.contains(object.id) &&
+        !ineligible.contains(object.id) &&
+        inst.args.length() <= field_budget - fields.length() &&
+        inst.args.all(v => v.ty is (I32 | I64 | F32 | F64 | Ref)) {
+        indexes[object.id] = fields.length()
+        fields.append(inst.args)
+      }
     }
   }
   if fields.is_empty() {

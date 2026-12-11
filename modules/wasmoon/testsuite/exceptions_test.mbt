@@ -694,3 +694,29 @@ test "exception_try_table_with_params" {
   let result = @testsuite.compare_jit_interp(source, "test", [])
   inspect(result, content="matched")
 }
+
+///|
+test "catch observes private struct writes before a local or callee throw" {
+  for throw_site in ["throw $e", "call $raise"] {
+    let source =
+      #|(module (type $box (struct (field (mut i32)) (field f64)))
+      #| (tag $e) (func $raise throw $e)
+      #| (func (export "run") (result i32) (local $obj (ref null $box))
+      #|   i32.const 3 f64.const 5 struct.new $box local.tee $obj
+      #|   block $caught
+      #|     try_table (catch_all $caught)
+      #|       local.get $obj i32.const 22 struct.set $box 0
+      #|       ref.null $box local.set $obj
+      $|       \{throw_site}
+      #|     end
+      #|   end
+      #|   struct.get $box 0))
+    assert_true(@testsuite.run_interp_only(source, "run", []) is Ok([I32(22)]))
+    for level in [2, 3] {
+      inspect(
+        @testsuite.compare_jit_interp_with_opt_level(source, "run", [], level),
+        content="matched",
+      )
+    }
+  }
+}

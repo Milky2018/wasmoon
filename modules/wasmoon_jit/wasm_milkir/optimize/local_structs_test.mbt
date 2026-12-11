@@ -370,3 +370,27 @@ test "private mixed fields follow independent branch values" {
   assert_true(f.print().contains("struct_new"))
   @wasm_milkir.verify_function_with_context(f, local_struct_context())
 }
+
+///|
+test "escaping allocations leave the private field budget available" {
+  let b = @milkir.FunctionBuilder("private_after_escape")
+  let condition = b.add_param(I32)
+  let sink = b.get_function().declare_external_symbol("publish_pair")
+  for _ in 0..<16 {
+    let pair = @wasm_milkir.struct_new(b, 3, [b.fconst_f64(1.25), condition])
+    b.call_symbol(sink, None, [pair]) |> ignore
+  }
+  let box = @wasm_milkir.struct_new(b, 0, [condition])
+  let update = b.create_block()
+  let exit = b.create_block()
+  b.brnz(condition, update, exit)
+  b.switch_to_block(update)
+  @wasm_milkir.struct_set(b, 0, 0, box, b.iconst_i32(42))
+  b.jump(exit, [])
+  b.switch_to_block(exit)
+  b.add_result(I32)
+  b.return_([@wasm_milkir.struct_get(b, 0, 0, box, I32)])
+  let f = b.get_function()
+  @optimize.optimize_with_level(f, local_struct_context(), O2) |> ignore
+  assert_eq(remaining_struct_accesses(f), 0)
+}
