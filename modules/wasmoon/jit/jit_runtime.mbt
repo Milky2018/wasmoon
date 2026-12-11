@@ -1032,16 +1032,15 @@ fn JITModule::build_trap_report(
       }
   }
 
-  let caller_frame = wasm_frames.length()
-  let mut caller_owner = None
+  let mut physical_caller = None
   let captured = @wasmoon_jit.get_last_trap_pcs()
   for i in 1..<captured.length() {
     // A return PC may equal a range's end. The preceding byte belongs to the
     // call instruction on both supported targets. Preserve recursive repeats.
     let pc = captured[i] - 1L
     if self.trap_code_owner(pc) is Some((owner, func_idx, function_, offset)) {
-      if caller_owner is None {
-        caller_owner = Some(owner)
+      if physical_caller is None {
+        physical_caller = Some((owner, func_idx, pc))
       }
       if function_.source_site(offset) is Some(site) &&
         site.source.inline_origin is Some(origin) {
@@ -1064,11 +1063,6 @@ fn JITModule::build_trap_report(
         native_offset: Some(offset.to_int64()),
       })
     }
-  }
-  let caller_func_idx = if wasm_frames.length() > caller_frame {
-    Some(wasm_frames[caller_frame].func_idx)
-  } else {
-    None
   }
 
   let mut dump : @wasmoon_jit.TrapDump? = None
@@ -1126,15 +1120,14 @@ fn JITModule::build_trap_report(
       #|== Machine Code ==
       $|\{dbg.machine_code}
       #|
-    let content = match (caller_func_idx, caller_owner) {
-      (Some(caller_idx), Some(owner)) =>
+    let content = match physical_caller {
+      Some((owner, caller_idx, caller_pc)) =>
         match owner.debug_db.bind(db => db.get(caller_idx)) {
           Some(cdbg) => {
             let caller_name = match owner.functions.get(caller_idx) {
               Some(f) => f.name
               None => "func_\{caller_idx}"
             }
-            let caller_pc = wasm_frames[caller_frame].pc
             content +
             (
               #|
@@ -1159,7 +1152,7 @@ fn JITModule::build_trap_report(
           }
           None => content
         }
-      _ => content
+      None => content
     }
     dump = Some({ filename: path, contents: content, })
   }

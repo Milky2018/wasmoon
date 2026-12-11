@@ -160,3 +160,51 @@ test "canonical NaNs survive inlining a float store" {
     ])
   }
 }
+
+///|
+test "a known reference getter attributes division by zero to the inlined instruction" {
+  let source =
+    #|(module (type $b (struct (field i32)))
+    #| (type $t (func (param (ref null $b)) (result i32)))
+    #| (func $divide (type $t) i32.const 99 local.get 0 struct.get $b 0 i32.div_s)
+    #| (elem declare func $divide)
+    #| (func (export "run") (param i32) (result i32)
+    #|   local.get 0 struct.new $b ref.func $divide call_ref $t))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let ctx = compile_native_module_context(
+    m,
+    instance,
+    store,
+    2,
+    fn(_) { () },
+    fn(_) { false },
+    source_module=Some(bytes),
+    instruction_sources=sources,
+  ).unwrap()
+  defer ctx.close()
+  try ctx.call_core_func(store, instance, 1, [I32(0)]) catch {
+    Trap(IntegerDivisionByZero, _) => ()
+    error => raise error
+  } noraise {
+    _ => fail("division by zero returned")
+  }
+  let report = ctx.jit_module.get_last_trap_report().unwrap()
+  guard report.wasm_frames
+    is [
+      { func_idx: 0, native_offset: None, wasm_offset: Some(divide), .. },
+      { func_idx: 1, wasm_offset: Some(site), .. },
+      ..,
+    ] else {
+    fail("missing inlined getter or caller")
+  }
+  assert_eq(bytes[divide.to_int()], b'\x6d')
+  assert_eq(bytes[site.to_int()], b'\x14')
+}

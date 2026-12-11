@@ -217,3 +217,33 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
   jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
   assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [41L]), [42L])
 }
+
+///|
+test "an inlined wrapper consumes both results of an indirect call in order" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $pair (func (param i32) (result i32 i32)))
+      #| (table 1 1 funcref) (elem (i32.const 0) func $split)
+      #| (func $split (type $pair) local.get 0 i32.const 2)
+      #| (func $wrapper (param i32) (result i32)
+      #|   local.get 0 i32.const 0 call_indirect (type $pair) i32.sub)
+      #| (func (export "run") (param i32) (result i32) local.get 0 call $wrapper))
+    ),
+  )
+  let (artifact, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    closed_table=true,
+  )
+  let calls = artifact.functions[2].relocations
+  assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    build_jit_func_signatures(m),
+  )
+  defer jit.close()
+  assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [7L]), [5L])
+}

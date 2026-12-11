@@ -210,13 +210,22 @@ test "conditional decrement keeps the cold call, the signed header and its calle
     #|   i32.const 0 local.get $rc i32.store loop $l i32.const 8 call $dec
     #|   local.get $n i32.const 1 i32.sub local.tee $n br_if $l end i32.const 0 i32.load))
   let bytes = @encoder.encode_bytes(@core_wat.parse(source))
-  let artifact = compile_module(bytes, opt_level=2, formbt=true)
+  let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let (artifact, debug_db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+    instruction_sources=sources,
+  )
   let sites = artifact.functions[2].relocations
   assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
   assert_false(sites.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    [([I32], []), ([I32], []), ([I32, I32], [I32])],
+    build_jit_func_signatures(m),
+    debug_db~,
   )
   defer jit.close()
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
@@ -229,9 +238,13 @@ test "conditional decrement keeps the cold call, the signed header and its calle
   } noraise {
     _ => fail("expected last reference to reach the cold call")
   }
-  let frames = jit.get_last_trap_report().unwrap().wasm_frames
+  let report = jit.get_last_trap_report().unwrap()
+  let frames = report.wasm_frames
   assert_eq(frames.map(f => f.func_idx), [0, 1, 2])
   for i in [1, 2] {
     assert_eq(bytes[frames[i].wasm_offset.unwrap().to_int()], b'\x10')
   }
+  let dump = report.dump.unwrap().contents
+  assert_true(dump.contains("caller_func_idx: 2\n"))
+  assert_true(dump.contains(debug_db.unwrap().get(2).unwrap().machine_code))
 }

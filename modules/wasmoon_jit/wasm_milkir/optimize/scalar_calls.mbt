@@ -237,11 +237,7 @@ fn inline_leaf_calls(
           let body = callee.blocks[0]
           for callee_id in callee.block_instruction_ids(body) {
             let original = callee.instruction_by_id(callee_id).unwrap()
-            let results = if original.results is [result] {
-              [function.new_value(result.ty)]
-            } else {
-              []
-            }
+            let results = original.results.map(r => function.new_value(r.ty))
             let opcode : @milkir.Opcode = match original.opcode {
               GlobalValue(global) =>
                 GlobalValue(
@@ -263,15 +259,7 @@ fn inline_leaf_calls(
             }
             if kind is IndirectWrapper ||
               sites is Some(_) ||
-              @wasm_milkir.decode_opcode(original.opcode)
-              is Some(StructGet(_, _) | SafepointPoll) ||
-              (
-                original.opcode is Memory(_) &&
-                kind
-                is (Accessor
-                | LoopLoad(simple=true, ..)
-                | LoopLoad(accessor=true, ..))
-              ) {
+              @effects.analyze(original.opcode).may_trap {
               let mut offset = None
               for entry in original.metadata {
                 if entry is SourceByteOffset(value) {
@@ -281,8 +269,8 @@ fn inline_leaf_calls(
               cloned.add_metadata(InlinedFunction(index, offset))
             }
             block.append_inst(cloned)
-            if original.results is [result] {
-              values[result.id] = results[0]
+            for i, result in original.results {
+              values[result.id] = results[i]
             }
           }
           budget.val -= cost
