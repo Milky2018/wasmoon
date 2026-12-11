@@ -93,6 +93,8 @@ pub fn parked_gc_root_probe() -> Int64
 
 pub fn raw_context_function_array() -> Int32
 
+pub fn readonly_loop_wat(String, String, String, limit? : String) -> String
+
 pub fn reset_callback_capture() -> Unit
 
 pub fn safepoint_allocation_bounds() -> Int32
