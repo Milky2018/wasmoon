@@ -57,8 +57,9 @@ pub fn InstalledTrampoline::release(Self) -> Unit
 type JitCodeInstaller
 pub fn JitCodeInstaller::JitCodeInstaller((@code_object.RelocationTarget) -> Int64?, code_quota? : @native.Quota?) -> Self
 pub fn JitCodeInstaller::current(Self) -> InstalledCode?
-pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact) -> InstalledCode raise JitInstallError
+pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact, dispatch? : Map[String, Array[Byte]], admit? : (Int32) -> Unit raise JitInstallError) -> InstalledCode raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline(Self, Array[Int32]) -> InstalledTrampoline raise JitInstallError
+pub fn JitCodeInstaller::install_trampoline_bytes(Self, Array[Byte]) -> InstalledTrampoline raise JitInstallError
 
 // Type aliases
 

@@ -174,10 +174,21 @@ fn StoreFuncrefRegistry::clear(self : StoreFuncrefRegistry) -> Unit {
 pub fn Store::register_jit_funcrefs(
   self : Store,
   entries : Array[StoreFuncrefEntry],
-  release_owner~ : () -> Unit = fn() {  },
+  release_owner? : () -> Unit,
 ) -> StoreFuncrefRegistration {
-  self.funcref_registry.owners.push({ release: release_owner, })
+  if release_owner is Some(release) {
+    self.retain_jit_callable_owner(release)
+  }
   self.funcref_registry.register(entries)
+}
+
+///|
+/// Retain callable addresses published in native globals and tables until Store close.
+pub fn Store::retain_jit_callable_owner(
+  self : Store,
+  release : () -> Unit,
+) -> Unit {
+  self.funcref_registry.owners.push({ release, })
 }
 
 ///|

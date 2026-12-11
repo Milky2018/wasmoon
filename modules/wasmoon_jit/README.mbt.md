@@ -99,6 +99,11 @@ caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
 for original source-byte positions, cache compatibility and exception delivery.
 
+Instances created from the same native `LoadedArtifact` share linked function
+bodies and lazily installed entry trampolines. Each instance has its own
+VMContext, import bindings and code quota. Closing one instance preserves the
+entries used by its siblings.
+
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no
 safepoints allocate no native descriptor table. `loaded.verified()` exposes the

@@ -10,7 +10,7 @@ import {
 // Values
 pub fn open_native_component_session(opt_level? : Int32, formbt? : Bool, on_execution? : (NativeComponentExecutionEvent) -> Unit) -> @core.CoreExecutionEngine
 
-pub fn prepare_native_component_code(ArrayView[@validator.ValidatedComponent], opt_level? : Int32, formbt? : Bool) -> NativeComponentCode raise @core.ComponentRuntimeError
+pub fn prepare_native_component_code(ArrayView[@validator.ValidatedComponent], opt_level? : Int32, formbt? : Bool, nan_canonicalization? : Bool) -> NativeComponentCode raise @core.ComponentRuntimeError
 
 // Errors
 

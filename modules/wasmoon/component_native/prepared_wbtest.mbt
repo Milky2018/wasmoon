@@ -269,7 +269,7 @@ test "component compilation reentry cannot replace the owned core module" {
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()
   let changed = Ref(false)
-  let (context, registration) = load_component_jit_context(
+  let context = load_component_jit_context(
     HostModule(module_),
     instance,
     store,
@@ -282,7 +282,6 @@ test "component compilation reentry cannot replace the owned core module" {
     },
   )
   defer context.close()
-  defer registration.release()
   assert_true(changed.val)
   assert_eq(module_.codes[0], replacement.codes[0])
   assert_eq(context.call_core_func(store, instance, 0, []), [I32(42)])
@@ -313,7 +312,7 @@ test "component preparation applies the range-check profile at O0" {
     guard prepared.artifacts.values().to_array() is [artifact] else {
       fail("expected one core module")
     }
-    let calls = artifact.functions[1].relocations.filter(r => {
+    let calls = artifact.artifact().functions[1].relocations.filter(r => {
       r.target is Code(symbol) && symbol.name == "wasm.func.0"
     })
     assert_eq(calls.length(), if formbt { 0 } else { 1 })
@@ -349,7 +348,7 @@ test "inlined component stores retain the original core instruction offsets" {
   assert_eq(prepared.artifacts.length(), 2)
   for _, artifact in prepared.artifacts {
     assert_false(
-      artifact.functions[1].relocations.any(r => {
+      artifact.artifact().functions[1].relocations.any(r => {
         r.target is Code({ name: "wasm.func.0", })
       }),
     )
@@ -452,4 +451,108 @@ test "an exported binary core module retains trap offsets across linkers" {
   let bytes = @component.parse_component(provider.component_bytes()).core_modules[0]
   assert_eq(bytes[store.to_int()], b'\x36')
   assert_eq(bytes[call.to_int()], b'\x10')
+}
+
+///|
+test "a prepared Component applies the calling Store's NaN policy" {
+  let component = prepared_test_component(
+    (
+      #|(component
+      #| (core module $m (func (export "bits") (result i32)
+      #|   f32.const nan:0x400001 f32.const 1 f32.add i32.reinterpret_f32))
+      #| (core instance $i (instantiate $m))
+      #| (func (export "bits") (result u32) (canon lift (core func $i "bits"))))
+    ),
+  )
+  for policy in [false, true] {
+    let prepared = prepare_native_component_code(
+      [component],
+      nan_canonicalization=policy,
+    )
+    let compiled = Ref(0)
+    let (engine, _) = native_component_session_with_contexts(
+      2,
+      fn(_) { () },
+      prepared_code=Some(prepared),
+      on_compile=fn() { compiled.val += 1 },
+    )
+    let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+      engine,
+    )
+    defer linker.close()
+    let instance = linker.instantiate("root", component)
+    let bits = instance.call_exported_func("bits", [])
+    guard bits is [U32(value)] else { fail("expected NaN bits") }
+    assert_eq(value.reinterpret_as_uint() & 0x7f80_0000U, 0x7f80_0000U)
+    assert_eq(
+      compiled.val,
+      if policy == linker.get_store().nan_canonicalization {
+        0
+      } else {
+        1
+      },
+    )
+  }
+}
+
+///|
+extern "c" fn fail_binding_allocation(attempt : Int32) -> Unit = "wasmoon_native_fail_allocation_for_tests"
+
+///|
+test "failed global binding publishes neither cells nor callable registrations" {
+  let module_ = @core_wat.parse(
+    (
+      #|(module (global (mut i32) (i32.const 7)) (global (mut i32) (i32.const 9))
+      #| (func (export "run") (result i32) global.get 1))
+    ),
+  )
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
+  let loaded = verify_component_artifact(artifact)
+  let mut global_failures = 0
+  for attempt in 1..<=12 {
+    let (store, instance) = @executor.instantiate_module(module_)
+    defer store.close()
+    fn load() -> @jit.JITModule raise {
+      @jit.JITModule::load_artifact(loaded, [([], [I32])])
+    }
+    let jm = load()
+    fail_binding_allocation(attempt)
+    let result = Ok(
+      @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(
+        _,
+      ) {
+        false
+      }),
+    ) catch {
+      error => Err(error)
+    }
+    fail_binding_allocation(0)
+    match result {
+      Ok((context, _)) => context.close()
+      Err(error) => {
+        if error is GlobalInit(OutOfMemory) {
+          global_failures += 1
+        }
+        assert_true(store.jit_funcref_entries().is_empty())
+        for address in instance.global_addrs {
+          assert_true(store.get_global(address).native_binding() is None)
+        }
+        let (context, _) = @core_jit.bind_owned_jit_module_context(
+          module_,
+          load(),
+          instance,
+          store,
+          classify_suspension=fn(_) { false },
+        )
+        defer context.close()
+        assert_eq(context.call_core_func(store, instance, 0, []), [I32(9)])
+      }
+    }
+  }
+  assert_true(global_failures >= 2)
 }

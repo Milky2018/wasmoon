@@ -1,45 +1,23 @@
-/// Wasmoon-owned native JIT trap and value-slot primitives.
+///|
+pub using @global_cell {type NativeGlobalCell}
 
 /// Wasmoon-owned native JIT runtime primitives and managed handles.
 
 ///|
-/// Read an i64-sized slot from a JIT-owned native value area.
-pub fn native_value_slot_read(base : Int64, slot : Int32) -> Int64 {
-  c_jit_read_i64(base + slot.to_int64() * 8L)
-}
-
-///|
-/// Write an i64-sized slot in a JIT-owned native value area.
-pub fn native_value_slot_write(
-  base : Int64,
-  slot : Int32,
-  value : Int64,
-) -> Unit {
-  c_jit_write_i64(base + slot.to_int64() * 8L, value)
-}
+pub using @runtime_bridge {native_value_slot_read, native_value_slot_write}
 
 ///|
 /// Low-level trap detail captured by the JIT signal handlers (best-effort).
 pub struct TrapDetails {
   signal : Int32
   pc : Int64
-  lr : Int64
+  link_register : Int64
   fp : Int64
-  frame_lr : Int64
+  frame_return_address : Int64
   fault_addr : Int64
-  brk_imm : Int32
+  trap_immediate : Int32
   func_idx : Int32
-  x0 : Int64
-  x1 : Int64
-  x2 : Int64
-  x3 : Int64
-  x6 : Int64
-  x7 : Int64
-  x8 : Int64
-  x9 : Int64
-  x10 : Int64
-  x11 : Int64
-  x15 : Int64
+  registers : Array[(String, Int64)]
 }
 
 ///|
@@ -47,23 +25,13 @@ pub fn TrapDetails::TrapDetails() -> TrapDetails {
   {
     signal: 0,
     pc: 0L,
-    lr: 0L,
+    link_register: 0L,
     fp: 0L,
-    frame_lr: 0L,
+    frame_return_address: 0L,
     fault_addr: 0L,
-    brk_imm: 0,
+    trap_immediate: 0,
     func_idx: -1,
-    x0: 0L,
-    x1: 0L,
-    x2: 0L,
-    x3: 0L,
-    x6: 0L,
-    x7: 0L,
-    x8: 0L,
-    x9: 0L,
-    x10: 0L,
-    x11: 0L,
-    x15: 0L,
+    registers: [],
   }
 }
 
@@ -71,26 +39,28 @@ pub fn TrapDetails::TrapDetails() -> TrapDetails {
 /// Get the last captured trap details (best-effort).
 /// These fields are reset at the start of each JIT call.
 pub fn get_last_trap_details() -> TrapDetails {
+  let names = match @platform.target_arch() {
+    1 =>
+      [
+        "rax", "rcx", "rdx", "rbx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r15",
+      ]
+    2 => ["x0", "x1", "x2", "x3", "x6", "x7", "x8", "x9", "x10", "x11", "x15"]
+    _ => []
+  }
+  let slots = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 15]
+  let registers = Array::makei(names.length(), i => {
+    (names[i], c_jit_get_trap_xreg(slots[i]))
+  })
   {
     signal: c_jit_get_trap_signal(),
     pc: c_jit_get_trap_pc(),
-    lr: c_jit_get_trap_lr(),
+    link_register: c_jit_get_trap_lr(),
     fp: c_jit_get_trap_fp(),
-    frame_lr: c_jit_get_trap_frame_lr(),
+    frame_return_address: c_jit_get_trap_frame_lr(),
     fault_addr: c_jit_get_trap_fault_addr(),
-    brk_imm: c_jit_get_trap_brk_imm(),
+    trap_immediate: c_jit_get_trap_brk_imm(),
     func_idx: c_jit_get_trap_func_idx(),
-    x0: c_jit_get_trap_xreg(0),
-    x1: c_jit_get_trap_xreg(1),
-    x2: c_jit_get_trap_xreg(2),
-    x3: c_jit_get_trap_xreg(3),
-    x6: c_jit_get_trap_xreg(6),
-    x7: c_jit_get_trap_xreg(7),
-    x8: c_jit_get_trap_xreg(8),
-    x9: c_jit_get_trap_xreg(9),
-    x10: c_jit_get_trap_xreg(10),
-    x11: c_jit_get_trap_xreg(11),
-    x15: c_jit_get_trap_xreg(15),
+    registers,
   }
 }
 

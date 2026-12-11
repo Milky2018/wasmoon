@@ -50,6 +50,10 @@ pub fn condition_code(AArch64Condition) -> UInt32
 
 pub fn encode_imm_binary(GprWidth, AArch64ImmOp, UInt64, Int32, Int32) -> UInt32
 
+pub fn encode_move_wide(GprWidth, MoveWideOp, Int32, Int32, UInt32) -> UInt32
+
+pub fn encode_register_branch(Int32, link? : Bool) -> UInt32
+
 pub fn encode_relative_branch_word(UInt32, Int32, Int32, Int32) -> UInt32 raise AArch64BranchError
 
 pub fn encode_three_register(UInt32, Int32, Int32, Int32) -> UInt32
@@ -176,6 +180,12 @@ pub(all) enum GprWidth {
   W64
 }
 pub impl Show for GprWidth
+
+pub(all) enum MoveWideOp {
+  Movz
+  Movn
+  Movk
+}
 
 // Type aliases
 

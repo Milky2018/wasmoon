@@ -69,6 +69,7 @@ pub struct LoadedArtifact {
   code_objects : Array[@code_object.UnlinkedCodeObject]
 }
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
+pub fn LoadedArtifact::snapshot(Self) -> Self
 
 // Type aliases
 

@@ -739,6 +739,7 @@ pub fn Store::reserve_gc_array_work(Self, Int32) -> (ResourceLease, ResourceLeas
 pub fn Store::reserve_instance(Self, module_? : @types.Module) -> InstanceAdmission raise RuntimeError
 pub fn Store::reserve_retained_resource(Self, ResourceKind, Int64) -> Unit raise RuntimeError
 pub fn Store::resource_value_type_matches(Self, @extern_val.ExternVal, @types.Module, @types.ValueType, @types.ValueType, invariant~ : Bool) -> Bool
+pub fn Store::retain_jit_callable_owner(Self, () -> Unit) -> Unit
 pub fn Store::root_raw_value(Self, @types.Value) -> RootedValue raise RuntimeError
 pub fn Store::root_result_value(Self, ModuleInstance, @types.Value, @types.ValueType) -> RootedValue raise RuntimeError
 pub fn Store::set_module_types(Self, Array[@types.SubType], rec_groups? : Array[Int32]) -> Unit raise RuntimeError

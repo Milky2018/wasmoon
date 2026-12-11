@@ -15,14 +15,14 @@ priv struct ExecCode(ExecCodeHandle)
 ///|
 /// Allocate and copy code to executable memory (GC-managed).
 fn ExecCode::try_alloc(
-  code : Array[Int32],
+  code : Array[Byte],
   reservation~ : @jit_ffi.Reservation? = None,
 ) -> ExecCode? {
   let size = code.length()
   if size == 0 {
     return None
   }
-  let bytes = FixedArray::makei(size, i => code[i].to_byte())
+  let bytes = FixedArray::makei(size, i => code[i])
   let ec = alloc_exec_managed(bytes, size)
   if exec_code_pointer(ec) != 0L {
     if reservation is Some(reservation) && !ec.bind_reservation(reservation) {
@@ -55,10 +55,8 @@ fn ExecCode::try_stage(
 }
 
 ///|
-fn ExecCode::finalize(self : ExecCode, code : Array[Byte]) -> Bool {
-  let size = code.length()
-  let bytes = FixedArray::makei(size, i => code[i])
-  finalize_exec_managed(self.0, bytes, size) == 0
+fn ExecCode::finalize(self : ExecCode, code : FixedArray[Byte]) -> Bool {
+  finalize_exec_managed(self.0, code, code.length()) == 0
 }
 
 ///|

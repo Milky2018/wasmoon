@@ -26,14 +26,12 @@ fn component_core_route(
 ///|
 priv struct ComponentJITContext {
   core : @core_jit.JITModuleContext
-  funcrefs : @core_jit.FuncrefRegistration
   pending_suspension : Ref[@runtime_impl.CoreSuspension?]
   suspension_enabled : Ref[Bool]
 }
 
 ///|
 fn ComponentJITContext::close(self : ComponentJITContext) -> Unit {
-  self.funcrefs.release()
   self.core.close()
 }
 
@@ -146,7 +144,7 @@ fn native_component_session_with_contexts(
       }
       let pending_suspension : Ref[@runtime_impl.CoreSuspension?] = Ref(None)
       let suspension_enabled = Ref(false)
-      let (core, funcrefs) = load_component_jit_context(
+      let core = load_component_jit_context(
         definition,
         instance,
         store,
@@ -169,7 +167,7 @@ fn native_component_session_with_contexts(
         on_compile~,
       )
       let instance_idx = instance.store_index()
-      let context = { core, funcrefs, pending_suspension, suspension_enabled, }
+      let context = { core, pending_suspension, suspension_enabled, }
       contexts[instance_idx] = context
       if rollback_registrar.val is Some(registrar) {
         registrar.on_rollback(fn() {

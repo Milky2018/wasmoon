@@ -72,6 +72,43 @@ pub fn LoadedArtifact::code_objects(
 }
 
 ///|
+/// Make an independently editable inspection copy. The verified code objects
+/// already own their byte and metadata arrays.
+pub fn LoadedArtifact::snapshot(self : LoadedArtifact) -> LoadedArtifact {
+  let source = self.artifact
+  let imports = source.imports.map(i => {
+    ..i,
+    signature: Signature(i.signature.params, i.signature.results),
+  })
+  let functions = source.functions.mapi((index, f) => {
+    let object = self.code_objects[index]
+    let signature = f.identity.signature
+    {
+      ..f,
+      identity: {
+        ..f.identity,
+        signature: Signature(signature.params, signature.results),
+      },
+      code: object.code(),
+      relocations: object.relocations(),
+      sources: object.sources(),
+      traps: object.traps(),
+      safepoints: object.safepoints(),
+      unwind: object.unwind(),
+    }
+  })
+  let manifest = {
+    ..source.manifest,
+    required_cpu_features: source.manifest.required_cpu_features.copy(),
+  }
+  {
+    ..self,
+    artifact: { manifest, imports, functions, },
+    code_objects: self.code_objects.copy(),
+  }
+}
+
+///|
 fn contains_cpu_feature(
   features : Array[@artifact.CpuFeature],
   name : String,

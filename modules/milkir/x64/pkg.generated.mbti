@@ -313,6 +313,8 @@ pub using @vcode {type InternalCallPlan}
 
 pub using @vcode {type LoweringContext}
 
+pub using @x64_target {type CodeBuffer as MachineCodeBuffer}
+
 pub using @vcode {type TargetVCodeVerifyError}
 
 pub using @vcode {type SymbolicAddress as X64Address}

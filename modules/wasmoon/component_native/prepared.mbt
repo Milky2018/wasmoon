@@ -1,13 +1,12 @@
 ///|
-/// Unlinked native code for the static Core modules in a component bundle.
-/// Preparation executes no guest code and retains no Store, executable memory,
-/// import address or resource lease. The bounded, private artifact snapshot is
-/// retained by this owner and its sessions; session teardown is independent.
+/// Verified Core modules with lazily installed executable images. Preparation
+/// executes no guest code. Sessions own their import bindings and Store quotas.
 struct NativeComponentCode {
   target : @wasmoon_jit.NativeTarget
   opt_level : Int32
   formbt : Bool
-  artifacts : Map[(Bytes, Int32?), @artifact.Artifact]
+  nan_canonicalization : Bool
+  artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact]
 }
 
 ///|
@@ -39,17 +38,18 @@ fn declared_component_memory_max(module_ : @types.Module) -> Int32? {
 
 ///|
 /// Compile static definitions before admitting requests. Repeated definitions
-/// share ordinary immutable code data, never address-bound installations.
+/// share their verified artifact and its instance-independent native image.
 pub fn prepare_native_component_code(
   components : ArrayView[@component_validator.ValidatedComponent],
   opt_level~ : Int32 = 2,
   formbt~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
 ) -> NativeComponentCode raise @runtime_impl.ComponentRuntimeError {
   let target = @wasmoon_jit.host_native_target() catch {
     error => raise NativeEngineUnavailable(error.to_string())
   }
   let opt_level = component_optimization_level(opt_level)
-  let artifacts : Map[(Bytes, Int32?), @artifact.Artifact] = Map([])
+  let artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact] = Map([])
   fn prepare(
     component : @component.Component,
   ) -> Unit raise @runtime_impl.ComponentRuntimeError {
@@ -62,15 +62,18 @@ pub fn prepare_native_component_code(
       let memory_max = declared_component_memory_max(module_)
       let key = (bytes, memory_max)
       if !artifacts.contains(key) {
-        artifacts[key] = compile_component_artifact(
-          module_,
-          target,
-          memory_max,
-          opt_level,
-          source_bytes=bytes,
-          instruction_sources~,
-          formbt~,
-          checkpoint=fn() { () },
+        artifacts[key] = verify_component_artifact(
+          compile_component_artifact(
+            module_,
+            target,
+            memory_max,
+            opt_level,
+            source_bytes=bytes,
+            nan_canonicalization~,
+            instruction_sources~,
+            formbt~,
+            checkpoint=fn() { () },
+          ),
         )
       }
     }
@@ -84,7 +87,7 @@ pub fn prepare_native_component_code(
     }
     prepare(component)
   }
-  { target, opt_level, formbt, artifacts, }
+  { target, opt_level, formbt, nan_canonicalization, artifacts, }
 }
 
 ///|

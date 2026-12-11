@@ -352,13 +352,12 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   )
   debug_inspect(
     (
-      current.manifest.codegen_revision,
-      previous.manifest.codegen_revision,
+      current.manifest.codegen_revision != previous.manifest.codegen_revision,
       loaded is None,
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-76", "direct-vcode-75", true, false)
+      #|(true, true, false)
     ),
   )
 }

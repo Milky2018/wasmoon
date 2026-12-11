@@ -5,7 +5,6 @@ import {
   "Milky2018/milkir",
   "Milky2018/milkir/aarch64",
   "Milky2018/milkir/code_object",
-  "Milky2018/milkir/native",
   "Milky2018/milkir/native_types",
   "Milky2018/milkir/vcode",
   "Milky2018/milkir/x64",
@@ -19,6 +18,7 @@ import {
   "Milky2018/wasmoon_jit/native/dwarf",
   "Milky2018/wasmoon_jit/native/execution",
   "Milky2018/wasmoon_jit/native/ffi",
+  "Milky2018/wasmoon_jit/native/global_cell",
   "Milky2018/wasmoon_jit/native/layout",
   "Milky2018/wasmoon_jit/perf",
   "Milky2018/wasmoon_jit/wasm_milkir",
@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-76"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-77"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -51,9 +51,13 @@ pub fn atomic_wait_begin(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> @
 
 pub fn build_artifact_manifest(NativeTarget, @artifact.OperatingSystemAbi, module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest
 
+pub fn build_entry_trampoline_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
+
 pub fn build_entry_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], NativeTarget) -> Array[Int32] raise HostcallImportTrampolineError
 
 pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise JitPipelineError
+
+pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
 
 pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, NativeTarget) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError
 
@@ -307,7 +311,7 @@ pub impl Show for JITCompileError
 
 #derive(@debug.Debug)
 pub suberror JitPipelineError {
-  NativeLoweringFailed(cause~ : @native.NativeLowerError)
+  NativeLoweringFailed(cause~ : @Milky2018/milkir/native.NativeLowerError)
   AArch64AbiInvalid(cause~ : @vcode.InternalAbiError)
   X64AbiInvalid(cause~ : @vcode.InternalAbiError)
   AArch64LoweringFailed(cause~ : @aarch64.AArch64LowerError)
@@ -382,6 +386,19 @@ pub fn CompileStage::output(Self, &Logger) -> Unit
 pub fn CompileStage::to_string(Self) -> String
 pub impl Show for CompileStage
 
+type CompiledImageLease
+pub fn CompiledImageLease::functions(Self) -> Array[@installer.InstalledFunction]
+pub fn CompiledImageLease::release(Self) -> Unit
+
+pub struct HostcallFrame {
+  function : Int32
+  arguments : Int32
+  results : Int32
+  // private fields
+}
+pub fn HostcallFrame::argument(Self, Int32) -> Int64
+pub fn HostcallFrame::set_result(Self, Int32, Int64) -> Unit
+
 pub(all) struct HostcallImportTrampolineCode {
   code : Array[Int32]
 }
@@ -401,6 +418,17 @@ pub(all) enum ImportFunctionResolution {
 pub fn ImportFunctionResolution::equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::not_equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
+
+type InstanceEntries
+pub fn InstanceEntries::clear(Self) -> Unit
+pub fn InstanceEntries::entry(Self, ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64 raise @installer.JitInstallError
+
+pub struct InstanceMetadata {
+  target : NativeTarget
+  imports : Array[@artifact.ImportIdentity]
+  function_count : Int32
+  cancellation_safepoints : Bool
+}
 
 pub struct JITDebugDB {
   entries : Map[Int32, JITFunctionDebug]
@@ -461,10 +489,13 @@ pub struct JitPipelineDiagnostics {
 pub fn JitPipelineDiagnostics::to_repr(Self) -> @debug.Repr
 
 type LoadedArtifact
+pub fn LoadedArtifact::acquire_image(Self, code_quota? : @Milky2018/wasmoon_jit/native.Quota?) -> CompiledImageLease raise @installer.JitInstallError
 pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::bind_safepoints(Self, NativeJITContext) -> Bool
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
 pub fn LoadedArtifact::context_layout(Self) -> @layout.ContextLayout?
+pub fn LoadedArtifact::instance_metadata(Self) -> InstanceMetadata
+pub fn LoadedArtifact::open_entries(Self, @Milky2018/wasmoon_jit/native.Quota?) -> InstanceEntries
 pub fn LoadedArtifact::verified(Self) -> @loader.LoadedArtifact
 
 pub(all) struct MemoryDescriptorLayout {
@@ -540,7 +571,7 @@ pub fn NativeJITContext::alloc_guarded_memory(Self, Int32, Int32?) -> @ffi.Memor
 pub fn NativeJITContext::alloc_indirect_table(Self, Int32) -> Bool
 pub fn NativeJITContext::bind_callable(Self, Int64) -> NativeCallable raise @installer.JitInstallError
 pub fn NativeJITContext::bind_callable_registry(Self, @callable.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
-pub fn NativeJITContext::bind_callables(Self, Array[Int64]) -> NativeCallableBatch raise @installer.JitInstallError
+pub fn NativeJITContext::bind_callables(Self, Array[Int64], code_quota? : @Milky2018/wasmoon_jit/native.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
 pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64]) -> Int64
 pub fn NativeJITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn NativeJITContext::call_trampoline(Self, Int64, Int64, FixedArray[Int64], Int32, Bool) -> Int32 raise NativeFiberError
@@ -572,6 +603,7 @@ pub fn NativeJITContext::register_safepoints(Self, Int32, Array[@code_object.Saf
 pub fn NativeJITContext::register_trap_code(Self, @callable.NativeCallableRegistry, FixedArray[Int64]) -> NativeTrapCode
 pub fn NativeJITContext::set_callable_types(Self, Array[Int32], Array[Int32], Array[(Int64, Int32)], Array[Int32]) -> Unit
 pub fn NativeJITContext::set_cancellation_callback(Self, () -> Bool) -> Unit
+pub fn NativeJITContext::set_code_ranges(Self, FixedArray[Int64]) -> Unit
 pub fn NativeJITContext::set_continuation_arena(Self, @ffi.NativeContinuationArena) -> Unit
 pub fn NativeJITContext::set_cooperative_quantum(Self, Int32) -> Bool
 pub fn NativeJITContext::set_cooperative_scheduling(Self, Bool) -> Unit
@@ -580,6 +612,7 @@ pub fn NativeJITContext::set_func(Self, Int32, Int64) -> Unit
 pub fn NativeJITContext::set_gc_heap(Self, @bridge.CHeap) -> Unit
 pub fn NativeJITContext::set_gc_heap_ptr(Self, @ffi.GCHeapHandle) -> Unit
 pub fn NativeJITContext::set_hostcall_callback(Self, () -> NativeHostcallOutcome) -> Unit
+pub fn NativeJITContext::set_hostcall_frame_callback(Self, (HostcallFrame) -> NativeHostcallOutcome) -> Unit
 pub fn NativeJITContext::set_indirect(Self, Int32, Int32, Int32) -> Unit
 pub fn NativeJITContext::set_memory(Self, @ffi.MemoryDescriptor) -> Unit
 pub fn NativeJITContext::set_memory_pointers(Self, Array[@bridge.MemoryInfo]) -> Unit raise NativeSetupError
@@ -662,9 +695,7 @@ pub fn RuntimeSymbol::not_equal(Self, Self) -> Bool
 pub fn RuntimeSymbol::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-pub(all) struct RuntimeSymbolResolver {
-  symbols : Array[RuntimeSymbol]
-}
+type RuntimeSymbolResolver
 pub fn RuntimeSymbolResolver::RuntimeSymbolResolver() -> Self
 pub fn RuntimeSymbolResolver::add_symbol(Self, String, Int64) -> Unit
 pub fn RuntimeSymbolResolver::resolve(Self, String) -> Int64?
@@ -675,23 +706,13 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> Self
 pub struct TrapDetails {
   signal : Int32
   pc : Int64
-  lr : Int64
+  link_register : Int64
   fp : Int64
-  frame_lr : Int64
+  frame_return_address : Int64
   fault_addr : Int64
-  brk_imm : Int32
+  trap_immediate : Int32
   func_idx : Int32
-  x0 : Int64
-  x1 : Int64
-  x2 : Int64
-  x3 : Int64
-  x6 : Int64
-  x7 : Int64
-  x8 : Int64
-  x9 : Int64
-  x10 : Int64
-  x11 : Int64
-  x15 : Int64
+  registers : Array[(String, Int64)]
 }
 pub fn TrapDetails::TrapDetails() -> Self
 
@@ -706,11 +727,11 @@ pub(all) struct TrapReport {
   signal : Int32
   signal_name : String
   pc : Int64
-  lr : Int64
+  link_register : Int64
   fp : Int64
-  frame_lr : Int64
+  frame_return_address : Int64
   fault_addr : Int64
-  brk_imm : Int32
+  trap_immediate : Int32
   wasm_func_idx : Int32?
   wasm_func_name : String?
   wasm_offset : Int64?
@@ -818,6 +839,8 @@ pub using @ffi {type NativeExceptionArena}
 pub using @execution {type NativeExecutionState}
 
 pub using @execution {type NativeExecutionStateError}
+
+pub using @global_cell {type NativeGlobalCell}
 
 pub using @execution {type NativeInvocationHandle}
 

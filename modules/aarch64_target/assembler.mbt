@@ -11,6 +11,40 @@ pub const AARCH64_BRANCH : UInt32 = 0x14000000U
 pub const AARCH64_RET : UInt32 = 0xD65F03C0U
 
 ///|
+pub(all) enum MoveWideOp {
+  Movz
+  Movn
+  Movk
+}
+
+///|
+pub fn encode_move_wide(
+  width : GprWidth,
+  op : MoveWideOp,
+  rd : Int32,
+  halfword : Int32,
+  imm16 : UInt32,
+) -> UInt32 {
+  let base = match op {
+    Movz => 0x52800000U
+    Movn => 0x12800000U
+    Movk => 0x72800000U
+  }
+  let sf = if width == W64 { 0x80000000U } else { 0U }
+  base |
+  sf |
+  ((halfword.reinterpret_as_uint() & 3U) << 21) |
+  ((imm16 & 0xffffU) << 5) |
+  (rd.reinterpret_as_uint() & 31U)
+}
+
+///|
+pub fn encode_register_branch(rn : Int32, link~ : Bool = false) -> UInt32 {
+  let base = if link { 0xd63f0000U } else { 0xd61f0000U }
+  base | ((rn.reinterpret_as_uint() & 31U) << 5)
+}
+
+///|
 /// Maximum byte span allowed for non-fixup fixed-length instruction skips.
 pub const FIXED_SPAN_LIMIT : Int32 = 64
 

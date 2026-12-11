@@ -25,6 +25,7 @@ pub struct JITModuleContext {
   // Whether this module uses subtype helper for call_indirect checks
   use_subtype_indirect_check : Bool
   priv mut gc_environment : @wasmoon_jit.PreparedGCEnvironment?
+  priv mut registration : FuncrefRegistration?
   priv mut owner : @runtime.ModuleInstance?
   priv async_host_drivers : Map[Int64, @runtime.AsyncHostCallDriver]
   priv async_host_errors : Map[Int64, @runtime.RuntimeError]
@@ -57,6 +58,7 @@ pub fn JITModuleContext::JITModuleContext(
     use_subtype_indirect_check,
     gc_environment: None,
     owner: None,
+    registration: None,
     async_host_drivers: Map([]),
     async_host_errors: Map([]),
     imported_wasm_continuations: Map([]),
@@ -66,6 +68,10 @@ pub fn JITModuleContext::JITModuleContext(
 ///|
 /// Release the native module after every call and continuation has ended.
 pub fn JITModuleContext::close(self : JITModuleContext) -> Unit {
+  if self.registration is Some(registration) {
+    registration.release()
+    self.registration = None
+  }
   self.jit_module.close()
   self.gc_environment = None
 }

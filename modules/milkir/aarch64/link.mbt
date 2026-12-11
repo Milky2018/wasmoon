@@ -91,3 +91,14 @@ pub fn prepare_aarch64_link(
   }
   @hw.prepare_aarch64_link(object.code(), relocations)
 }
+
+///|
+pub type MachineCodeBuffer = @hw.CodeBuffer
+
+///|
+pub using @hw {
+  encode_move_wide,
+  encode_register_branch,
+  encode_imm_binary,
+  AARCH64_RET,
+}

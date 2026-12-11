@@ -63,7 +63,7 @@ test "safepoint registration failure precedes executable installation" {
     load_artifact_with_imports_using_registrar(
       transaction_test_loaded_artifact(),
       [([], [])],
-      Map([]),
+      fn(_, _) { UnsupportedImportFunction },
       [],
       None,
       fn(_) { false },
@@ -90,7 +90,9 @@ test "trap code follows callable registry rebinding and executable lifetime" {
   let artifact = transaction_test_loaded_artifact()
   let caller = JITModule::load_artifact(artifact, [([], [])])
   defer caller.close()
-  let callee = JITModule::load_artifact(artifact, [([], [])])
+  let callee = JITModule::load_artifact(transaction_test_loaded_artifact(), [
+    ([], []),
+  ])
   defer callee.close()
   let registry = @wasmoon_jit.NativeCallableRegistry()
   caller.bind_callable_registry(registry, [], [])
@@ -106,4 +108,65 @@ test "trap code follows callable registry rebinding and executable lifetime" {
   assert_true(find_trap_symbols(code, pc) is Some(_))
   release()
   assert_true(find_trap_symbols(code, pc) is None)
+}
+
+///|
+test "one native image dispatches to the importing instance after its sibling closes" {
+  let module_ = @wat.parse(
+    (
+      #|(module (import "env" "value" (func $value (result i32)))
+      #|  (func (export "run") (result i32) call $value))
+    ),
+  )
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    opt_level=0,
+    debug=false,
+    dump_on_trap=false,
+  )
+  let loaded = @wasmoon_jit.verify_artifact(
+    artifact,
+    @wasmoon_jit.artifact_compatibility(
+      artifact.manifest,
+      available_cpu_features=artifact.manifest.required_cpu_features,
+      runtime_symbols=@wasmoon_jit.wasmoon_runtime_external_symbols(),
+      data_symbols=[],
+    ),
+  )
+  fn bind(address : Int32) -> JITModule raise {
+    let jm = JITModule::load_with_import_resolver(
+      loaded,
+      [([], [I32]), ([], [I32])],
+      fn(_, _) { HostImportFunctionAddr(address) },
+      function_names=["value", "run"],
+    )
+    jm.set_hostcall_frame_callback(frame => {
+      frame.set_result(0, frame.function.to_int64())
+      HostcallCompleted
+    })
+    jm
+  }
+  // Mutating the original input or an inspection copy cannot change the verified image.
+  artifact.imports.clear()
+  loaded.verified().artifact.functions.clear()
+  loaded.artifact().imports.clear()
+  let a = bind(17)
+  defer a.close()
+  let b = bind(42)
+  defer b.close()
+  assert_eq(a.address_ranges[0].start, b.address_ranges[0].start)
+  let first = a.context.unwrap()
+  let second = b.context.unwrap()
+  assert_eq(
+    first.entry_trampoline([], [I32]),
+    second.entry_trampoline([], [I32]),
+  )
+  assert_not_eq(
+    first.entry_trampoline([I32], []),
+    first.entry_trampoline([], [I32]),
+  )
+  assert_not_eq(a.get_func_ptr(1), b.get_func_ptr(1))
+  assert_eq(a.call_with_context(a.get_func_by_name("run").unwrap(), []), [17L])
+  a.close()
+  assert_eq(b.call_with_context(b.get_func_by_name("run").unwrap(), []), [42L])
 }

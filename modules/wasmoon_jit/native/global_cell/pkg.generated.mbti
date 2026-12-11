@@ -1,0 +1,19 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_jit/native/global_cell"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub type NativeGlobalCell
+pub fn NativeGlobalCell::address(Self) -> Int64
+pub fn NativeGlobalCell::close(Self) -> Unit
+pub fn NativeGlobalCell::high(Self) -> Int64
+pub fn NativeGlobalCell::low(Self) -> Int64
+pub fn NativeGlobalCell::try_alloc() -> Self?
+pub fn NativeGlobalCell::write(Self, Int64, Int64) -> Unit
+
+// Type aliases
+
+// Traits

@@ -42,8 +42,6 @@ using @jit_ffi {
   c_native_fiber_stack_size,
   c_native_fiber_guard_size,
   c_native_hostcall_suspend_event,
-  c_jit_write_i64,
-  c_jit_read_i64,
   c_jit_get_gc_ref_test_ptr,
   c_jit_get_gc_ref_cast_ptr,
   c_jit_get_gc_struct_new_ptr,

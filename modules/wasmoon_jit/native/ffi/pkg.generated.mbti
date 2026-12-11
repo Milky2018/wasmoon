@@ -257,7 +257,7 @@ pub fn c_jit_read_i64(Int64) -> Int64
 
 pub fn c_jit_set_cancellation_callback_managed(JITContext, FuncRef[(() -> Bool) -> Int32], () -> Bool) -> Unit
 
-pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[(() -> Int32) -> Int32], () -> Int32) -> Unit
+pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[((Int32, Int64, Int32, Int32) -> Int32, Int32, Int64, Int32, Int32) -> Int32], (Int32, Int64, Int32, Int32) -> Int32) -> Unit
 
 pub fn c_jit_set_wasi_exit_code_managed(JITContext, Int32) -> Unit
 

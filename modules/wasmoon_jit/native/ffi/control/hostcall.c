@@ -8,38 +8,35 @@
 #include <stdlib.h>
 
 // ============ Hostcall Bridge (JIT -> Host) ============
-// Thread-local scratch for the currently executing hostcall.
-// This is read by the MoonBit dispatcher via FFI getters.
-static _Thread_local int32_t g_hostcall_func_idx = -1;
-static _Thread_local int64_t g_hostcall_values_ptr = 0;
-static _Thread_local int32_t g_hostcall_num_args = 0;
-static _Thread_local int32_t g_hostcall_num_results = 0;
+typedef struct {
+    jit_context_t *context;
+    int32_t index;
+    int64_t values;
+    int32_t arguments;
+    int32_t results;
+} hostcall_frame_t;
 
-// ============ Hostcall Callback Registration ============
-
-typedef int32_t (*hostcall_callback_fn)(void *closure);
+typedef int32_t (*hostcall_callback_fn)(void *, int32_t, int64_t, int32_t, int32_t);
 
 // MoonBit's C backend gives each closure signature a generated nominal struct
 // tag. FuncRef erases that tag at the separately compiled native-stub boundary,
 // while its extern declaration still fixes the pointer and result ABI. Disable
 // only Clang's nominal indirect-function check at this call seam.
-static _Thread_local jit_context_t *g_hostcall_context = NULL;
+static _Thread_local const hostcall_frame_t *current_hostcall;
 
 int jit_hostcall_is_active(const jit_context_t *ctx) {
-    return ctx && g_hostcall_context == ctx;
+    return current_hostcall && current_hostcall->context == ctx;
 }
 
 static WASMOON_NO_FUNCTION_SANITIZE int32_t call_hostcall_callback(
-    jit_context_t *ctx,
-    hostcall_callback_fn callback,
-    void *closure
+    const hostcall_frame_t *frame, hostcall_callback_fn callback, void *closure
 ) {
-    jit_context_t *previous = g_hostcall_context;
+    const hostcall_frame_t *previous = current_hostcall;
     // The callback may replace or clear its own registration.
     if (closure) moonbit_incref(closure);
-    g_hostcall_context = ctx;
-    int32_t status = callback(closure);
-    g_hostcall_context = previous;
+    current_hostcall = frame;
+    int32_t status = callback(closure, frame->index, frame->values, frame->arguments, frame->results);
+    current_hostcall = previous;
     if (closure) moonbit_decref(closure);
     return status;
 }
@@ -106,42 +103,16 @@ MOONBIT_FFI_EXPORT int32_t WASMOON_GUEST_ABI wasmoon_jit_hostcall(
         }
     }
 
-    int32_t previous_func_idx = g_hostcall_func_idx;
-    int64_t previous_values_ptr = g_hostcall_values_ptr;
-    int32_t previous_num_args = g_hostcall_num_args;
-    int32_t previous_num_results = g_hostcall_num_results;
-    g_hostcall_func_idx = func_idx;
-    g_hostcall_values_ptr = values_ptr;
-    g_hostcall_num_args = num_args;
-    g_hostcall_num_results = num_results;
-
+    hostcall_frame_t frame = {ctx, func_idx, values_ptr, num_args, num_results};
     hostcall_callback_fn cb = (hostcall_callback_fn)ctx_runtime(ctx)->hostcall_callback;
     int32_t trap = call_hostcall_callback(
-        ctx, cb, ctx_runtime(ctx)->hostcall_callback_data
+        &frame, cb, ctx_runtime(ctx)->hostcall_callback_data
     );
     while (trap == WASMOON_HOSTCALL_SUSPEND_STATUS &&
            !exception_has_pending_hostcall(ctx)) {
-        // A parked fiber is not the dynamically active hostcall. Restore its
-        // caller before yielding so nested native entry writes through the
-        // caller's values buffer rather than this parked frame.
-        g_hostcall_func_idx = previous_func_idx;
-        g_hostcall_values_ptr = previous_values_ptr;
-        g_hostcall_num_args = previous_num_args;
-        g_hostcall_num_results = previous_num_results;
         int64_t resume = wasmoon_native_fiber_yield(
             WASMOON_FIBER_EVENT_HOSTCALL_SUSPENDED
         );
-        // A continuation may be resumed from a different dynamic hostcall.
-        // Capture that caller now instead of retaining the caller that was
-        // active at the original suspension point.
-        previous_func_idx = g_hostcall_func_idx;
-        previous_values_ptr = g_hostcall_values_ptr;
-        previous_num_args = g_hostcall_num_args;
-        previous_num_results = g_hostcall_num_results;
-        g_hostcall_func_idx = func_idx;
-        g_hostcall_values_ptr = values_ptr;
-        g_hostcall_num_args = num_args;
-        g_hostcall_num_results = num_results;
         if (resume == INT64_MIN) {
             trap = 8;
         } else if (resume == 1) {
@@ -151,16 +122,12 @@ MOONBIT_FFI_EXPORT int32_t WASMOON_GUEST_ABI wasmoon_jit_hostcall(
                 break;
             }
             trap = call_hostcall_callback(
-                ctx, cb, ctx_runtime(ctx)->hostcall_callback_data
+                &frame, cb, ctx_runtime(ctx)->hostcall_callback_data
             );
         } else {
             trap = 0;
         }
     }
-    g_hostcall_func_idx = previous_func_idx;
-    g_hostcall_values_ptr = previous_values_ptr;
-    g_hostcall_num_args = previous_num_args;
-    g_hostcall_num_results = previous_num_results;
     exception_raise_pending_hostcall(ctx);
     if (trap != 0) {
         g_trap_code = trap;
@@ -254,19 +221,19 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_cancel_poll_ptr(void) {
 }
 
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_func_idx(void) {
-    return g_hostcall_func_idx;
+    return current_hostcall ? current_hostcall->index : -1;
 }
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_hostcall_values_ptr(void) {
-    return g_hostcall_values_ptr;
+    return current_hostcall ? current_hostcall->values : 0;
 }
 
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_num_args(void) {
-    return g_hostcall_num_args;
+    return current_hostcall ? current_hostcall->arguments : 0;
 }
 
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_num_results(void) {
-    return g_hostcall_num_results;
+    return current_hostcall ? current_hostcall->results : 0;
 }
 
 MOONBIT_FFI_EXPORT void wasmoon_jit_set_hostcall_callback_managed(

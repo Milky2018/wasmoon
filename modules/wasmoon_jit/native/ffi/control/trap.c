@@ -7,6 +7,8 @@
 #endif
 
 #include "trap.h"
+#include "../code/trap_code.h"
+#include <stdatomic.h>
 #include "fiber.h"
 #include "../memory/memory_ops.h"
 #include "../gc/gc_roots.h"
@@ -22,6 +24,7 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <unistd.h>
 #endif
 
 #if defined(__linux__)
@@ -32,6 +35,9 @@
 // right feature macros are enabled. Some build environments omit these defines.
 // Provide fallbacks that match glibc's x86_64 gregset_t layout.
 #if defined(__linux__) && defined(__x86_64__)
+#ifndef REG_RSP
+#define REG_RSP 15
+#endif
 #ifndef REG_RIP
 #define REG_RIP 16
 #endif
@@ -417,6 +423,7 @@ static _Thread_local int g_sigstack_installed = 0;
 // Stack bounds for overflow detection (per-thread)
 static _Thread_local void *g_stack_base = NULL;
 static _Thread_local size_t g_stack_size = 0;
+static _Thread_local size_t g_stack_guard_size;
 
 // ============ Stack Bounds Detection ============
 
@@ -428,6 +435,7 @@ static int init_stack_bounds(void) {
     pthread_t self = pthread_self();
     g_stack_base = pthread_get_stackaddr_np(self);
     g_stack_size = pthread_get_stacksize_np(self);
+    g_stack_guard_size = (size_t)sysconf(_SC_PAGESIZE);
 #elif defined(__linux__)
     // Linux: use pthread_attr_getstack
     pthread_attr_t attr;
@@ -435,6 +443,7 @@ static int init_stack_bounds(void) {
     void *stack_addr = NULL;
     size_t stack_size = 0;
     int result = pthread_attr_getstack(&attr, &stack_addr, &stack_size);
+    pthread_attr_getguardsize(&attr, &g_stack_guard_size);
     pthread_attr_destroy(&attr);
     if (result != 0 || !stack_addr || !stack_size) return 0;
     // On Linux, stack_addr is the low address.
@@ -460,22 +469,9 @@ static int is_stack_overflow(void *fault_addr) {
         return 0;  // Can't determine
     }
 
-    // Stack grows down: check if fault address is below stack base
-    // and within a reasonable range (stack region + guard pages)
-    uintptr_t base = (uintptr_t)g_stack_base;
-    uintptr_t addr = (uintptr_t)fault_addr;
-    uintptr_t stack_low = base - g_stack_size;
-
-    // Consider addresses within stack region or slightly below (guard page)
-    // Guard page is typically 4KB-64KB below stack limit
-    size_t guard_zone = 64 * 1024;  // 64KB guard zone
-    if (stack_low > guard_zone) {
-        stack_low -= guard_zone;
-    } else {
-        stack_low = 0;
-    }
-
-    return (addr >= stack_low && addr < base);
+    uintptr_t low = (uintptr_t)g_stack_base - g_stack_size;
+    uintptr_t fault = (uintptr_t)fault_addr;
+    return fault < low && low - fault <= g_stack_guard_size;
 }
 
 // ============ Alternate Signal Stack ============
@@ -487,6 +483,7 @@ static int install_alt_stack(void) {
     // ASan owns the alternate signal stack even with uninstrumented stubs.
     if (wasmoon_address_sanitizer_active()) return 1;
     stack_t ss;
+    if (sigaltstack(NULL, &ss) == 0 && !(ss.ss_flags & SS_DISABLE)) return 1;
     ss.ss_sp = g_sigstack;
     ss.ss_size = SIGSTACK_SIZE;
     ss.ss_flags = 0;
@@ -503,58 +500,67 @@ static int install_alt_stack(void) {
 
 #ifndef _WIN32
 
-#if defined(__aarch64__) || defined(_M_ARM64)
-// BRK encoding: 0xD4200000 | (imm16 << 5)
-// Match fixed bits [31:21] and [4:0].
-#define BRK_MASK 0xFFE0001FU
-#define BRK_BASE 0xD4200000U
-
-static int decode_trap_imm(uintptr_t pc, uintptr_t *out_trap_pc, int *out_imm) {
-    if (!out_trap_pc || !out_imm) return 0;
-    // On some platforms, the ucontext PC points to the BRK instruction; on others it points
-    // to the next instruction. Probe both `pc` and `pc-4` and validate the encoding.
-    uint32_t instr = *(uint32_t *)pc;
-    if ((instr & BRK_MASK) == BRK_BASE) {
-        *out_trap_pc = pc;
-        *out_imm = (int)((instr >> 5) & 0xFFFF);
-        return 1;
-    }
-    if (pc >= 4) {
-        uint32_t instr_prev = *(uint32_t *)(pc - 4);
-        if ((instr_prev & BRK_MASK) == BRK_BASE) {
-            *out_trap_pc = pc - 4;
-            *out_imm = (int)((instr_prev >> 5) & 0xFFFF);
-            return 1;
+// Only inspect instruction bytes inside the immutable ranges of this activation.
+static int decode_guest_breakpoint(jit_context_t *ctx, uintptr_t pc, uintptr_t *site) {
+#if defined(__aarch64__)
+    for (int i = 0; i < 2 && pc >= (uintptr_t)(4 * i); ++i) {
+        uintptr_t address = pc - 4 * i;
+        if (!jit_owns_pc(ctx, address) || !jit_owns_pc(ctx, address + 3)) continue;
+        uint32_t instruction = *(const uint32_t *)address;
+        if ((instruction & 0xffe0001fU) == 0xd4200000U) {
+            *site = address;
+            return (int)((instruction >> 5) & 0xffff);
         }
     }
-    return 0;
-}
-#elif defined(__x86_64__) || defined(_M_X64)
-// INT3 encoding: 0xCC. We place an imm16 payload (little-endian) immediately
-// after the trapping byte and decode it here.
-#define INT3_BYTE 0xCCU
-
-static int decode_trap_imm(uintptr_t pc, uintptr_t *out_trap_pc, int *out_imm) {
-    if (!out_trap_pc || !out_imm) return 0;
-    const uint8_t *p = (const uint8_t *)pc;
-    // On some platforms, the ucontext PC points to the trapping instruction; on others
-    // it points to the next instruction. Probe both `pc` and `pc-1`.
-    if (*p == INT3_BYTE) {
-        *out_trap_pc = pc;
-        *out_imm = (int)(p[1] | ((uint16_t)p[2] << 8));
-        return 1;
-    }
-    if (pc >= 1) {
-        const uint8_t *p_prev = (const uint8_t *)(pc - 1);
-        if (*p_prev == INT3_BYTE) {
-            *out_trap_pc = pc - 1;
-            *out_imm = (int)(p_prev[1] | ((uint16_t)p_prev[2] << 8));
-            return 1;
-        }
-    }
-    return 0;
-}
+    return -1;
+#elif defined(__x86_64__)
+    // INT3 saves the PC immediately after its opcode.
+    if (!pc || !jit_owns_pc(ctx, pc - 1) || !jit_owns_pc(ctx, pc + 1)) return -1;
+    const uint8_t *p = (const uint8_t *)(pc - 1);
+    if (*p != 0xcc) return -1;
+    *site = pc - 1;
+    return p[1] | ((int)p[2] << 8);
+#else
+    return -1;
 #endif
+}
+
+typedef struct {
+    struct sigaction action;
+    atomic_flag consumed;
+} previous_signal_t;
+
+static previous_signal_t previous_trap = {.consumed = ATOMIC_FLAG_INIT};
+static previous_signal_t previous_segv = {.consumed = ATOMIC_FLAG_INIT};
+static previous_signal_t previous_bus = {.consumed = ATOMIC_FLAG_INIT};
+
+static void forward_signal(int sig, siginfo_t *info, void *ucontext) {
+    previous_signal_t *previous = sig == SIGTRAP ? &previous_trap :
+                                  sig == SIGBUS ? &previous_bus : &previous_segv;
+    const struct sigaction *action = &previous->action;
+    if (action->sa_handler == SIG_IGN) return;
+    if (action->sa_handler == SIG_DFL ||
+        ((action->sa_flags & SA_RESETHAND) && atomic_flag_test_and_set(&previous->consumed))) {
+        struct sigaction original = {.sa_handler = SIG_DFL};
+        sigemptyset(&original.sa_mask);
+        sigaction(sig, &original, NULL);
+        raise(sig);
+        return;
+    }
+    // The kernel has already applied the saved action's mask and SA_NODEFER.
+    if (action->sa_flags & SA_SIGINFO) action->sa_sigaction(sig, info, ucontext);
+    else action->sa_handler(sig);
+}
+
+static int install_signal(int sig, void (*handler)(int, siginfo_t *, void *),
+                          previous_signal_t *previous) {
+    if (sigaction(sig, NULL, &previous->action) != 0) return 0;
+    struct sigaction action = previous->action;
+    action.sa_sigaction = handler;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK |
+        (previous->action.sa_flags & (SA_RESTART | SA_NODEFER));
+    return sigaction(sig, &action, NULL) == 0;
+}
 
 #endif // !_WIN32
 
@@ -630,33 +636,35 @@ void jit_trap_activation_finalize(jit_trap_activation_t *activation) {
 }
 
 #ifndef _WIN32
-#ifdef __APPLE__
 // Entered only after sigreturn has restored the interrupted thread's signal
 // mask and alternate-stack status. No guest stack space is needed to recover.
-_Noreturn static void darwin_trap_landing(void) {
+_Noreturn static void trap_signal_landing(void) {
     siglongjmp(g_trap_jmp_buf, 1);
 }
-#endif
 
 static void finish_trap_signal(void *ucontext) {
     // POSIX handlers run on the alternate signal stack. Snapshot before
     // restoring the activation SP and entering recovery C code on the fiber.
     jit_trap_activation_finalize(jit_current_trap_activation());
-#ifdef __APPLE__
     jit_trap_activation_t *activation = jit_current_trap_activation();
     ucontext_t *uc = ucontext;
-#if defined(__aarch64__)
-    __darwin_arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, darwin_trap_landing);
+#if defined(__APPLE__) && defined(__aarch64__)
+    __darwin_arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, trap_signal_landing);
     __darwin_arm_thread_state64_set_sp(uc->uc_mcontext->__ss, activation->signal_landing_sp);
-#elif defined(__x86_64__)
+#elif defined(__APPLE__) && defined(__x86_64__)
     // SysV function entry has an eight-byte return address below aligned RSP.
     uintptr_t sp = activation->signal_landing_sp - sizeof(uintptr_t);
     *(uintptr_t *)sp = 0;
     uc->uc_mcontext->__ss.__rsp = sp;
-    uc->uc_mcontext->__ss.__rip = (uintptr_t)darwin_trap_landing;
-#endif
+    uc->uc_mcontext->__ss.__rip = (uintptr_t)trap_signal_landing;
+#elif defined(__linux__) && defined(__aarch64__)
+    uc->uc_mcontext.pc = (uintptr_t)trap_signal_landing;
+    uc->uc_mcontext.sp = activation->signal_landing_sp;
+#elif defined(__linux__) && defined(__x86_64__)
+    uc->uc_mcontext.gregs[REG_RSP] = activation->signal_landing_sp - sizeof(uintptr_t);
+    uc->uc_mcontext.gregs[REG_RIP] = (uintptr_t)trap_signal_landing;
 #else
-    (void)ucontext;
+    (void)uc;
     siglongjmp(g_trap_jmp_buf, 1);
 #endif
 }
@@ -678,12 +686,38 @@ static void prepare_trap_diagnostics(jit_context_t *ctx) {
 
 // Signal handlers only read the supplied context and write thread-local
 // diagnostics here. Frame unwinding still runs before recovery changes stacks.
+static uintptr_t interrupted_pc(void *context) {
+    ucontext_t *uc = context;
+#if defined(__APPLE__) && defined(__aarch64__)
+    return uc->uc_mcontext->__ss.__pc;
+#elif defined(__linux__) && defined(__aarch64__)
+    return uc->uc_mcontext.pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return uc->uc_mcontext->__ss.__rip;
+#elif defined(__linux__) && defined(__x86_64__)
+    return uc->uc_mcontext.gregs[REG_RIP];
+#else
+    return 0;
+#endif
+}
+
 static uintptr_t capture_trap_context(void *ucontext) {
     if (!ucontext) return 0;
 #if defined(__APPLE__) && defined(__aarch64__)
     // On macOS ARM64, extract PC from ucontext and read BRK immediate
     ucontext_t *uc = (ucontext_t *)ucontext;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
+    g_trap_x0 = uc->uc_mcontext->__ss.__x[0];
+    g_trap_x1 = uc->uc_mcontext->__ss.__x[1];
+    g_trap_x2 = uc->uc_mcontext->__ss.__x[2];
+    g_trap_x3 = uc->uc_mcontext->__ss.__x[3];
+    g_trap_x6 = uc->uc_mcontext->__ss.__x[6];
+    g_trap_x7 = uc->uc_mcontext->__ss.__x[7];
+    g_trap_x8 = uc->uc_mcontext->__ss.__x[8];
+    g_trap_x9 = uc->uc_mcontext->__ss.__x[9];
+    g_trap_x10 = uc->uc_mcontext->__ss.__x[10];
+    g_trap_x11 = uc->uc_mcontext->__ss.__x[11];
+    g_trap_x15 = uc->uc_mcontext->__ss.__x[15];
     g_trap_lr = (uintptr_t)uc->uc_mcontext->__ss.__lr;
     g_trap_fp = (uintptr_t)uc->uc_mcontext->__ss.__fp;
     g_trap_frame_lr = 0;
@@ -692,6 +726,17 @@ static uintptr_t capture_trap_context(void *ucontext) {
     // On Linux ARM64
     ucontext_t *uc = (ucontext_t *)ucontext;
     uint64_t pc = uc->uc_mcontext.pc;
+    g_trap_x0 = uc->uc_mcontext.regs[0];
+    g_trap_x1 = uc->uc_mcontext.regs[1];
+    g_trap_x2 = uc->uc_mcontext.regs[2];
+    g_trap_x3 = uc->uc_mcontext.regs[3];
+    g_trap_x6 = uc->uc_mcontext.regs[6];
+    g_trap_x7 = uc->uc_mcontext.regs[7];
+    g_trap_x8 = uc->uc_mcontext.regs[8];
+    g_trap_x9 = uc->uc_mcontext.regs[9];
+    g_trap_x10 = uc->uc_mcontext.regs[10];
+    g_trap_x11 = uc->uc_mcontext.regs[11];
+    g_trap_x15 = uc->uc_mcontext.regs[15];
     g_trap_lr = (uintptr_t)uc->uc_mcontext.regs[30];
     g_trap_fp = (uintptr_t)uc->uc_mcontext.regs[29];
     g_trap_frame_lr = 0;
@@ -742,97 +787,58 @@ static uintptr_t capture_trap_context(void *ucontext) {
 
 // Signal handler for SIGTRAP (BRK/INT3); SA_SIGINFO supplies the fault context.
 static void trap_signal_handler(int sig, siginfo_t *info, void *ucontext) {
-    (void)info;
-
-    if (g_trap_active) {
-        int trap_code = 99;  // Default to unknown
-        uintptr_t trap_pc = 0;
-        int brk_imm = -1;
-
+    if (g_trap_active && info && info->si_code != SI_USER && info->si_code >= 0) {
         jit_context_t *ctx = get_current_jit_context();
-
-        g_trap_signal = sig;
-        g_trap_fault_addr = 0;
-        g_trap_pc = 0;
-        g_trap_lr = 0;
-        g_trap_fp = 0;
-        g_trap_frame_lr = 0;
-        g_trap_brk_imm = -1;
-        prepare_trap_diagnostics(ctx);
-
-#if (defined(__APPLE__) || defined(__linux__)) && (defined(__aarch64__) || defined(__x86_64__))
-        uintptr_t pc = capture_trap_context(ucontext);
-        if (!decode_trap_imm(pc, &trap_pc, &brk_imm)) {
-            trap_pc = pc;
+        uintptr_t site = 0;
+        uintptr_t pc = interrupted_pc(ucontext);
+        int immediate = decode_guest_breakpoint(ctx, pc, &site);
+        int code = wasmoon_decode_native_trap(immediate);
+        if (code != WASMOON_TRAP_UNKNOWN) {
+            g_trap_signal = sig;
+            g_trap_fault_addr = 0;
+            prepare_trap_diagnostics(ctx);
+            capture_trap_context(ucontext);
+            g_trap_pc = site;
+            g_trap_brk_imm = immediate;
+            g_trap_code = code;
+            g_trap_frame_count = 0;
+            finish_trap_signal(ucontext);
+            return;
         }
-        trap_code = wasmoon_decode_native_trap(brk_imm);
-#else
-        (void)ucontext;
-#endif
-
-        g_trap_code = trap_code;
-        g_trap_pc = trap_pc;
-        g_trap_brk_imm = brk_imm;
-
-        g_trap_frame_count = 0;
-
-        finish_trap_signal(ucontext);
-        return;
     }
+    forward_signal(sig, info, ucontext);
 }
 
 // Signal handler for SIGSEGV (triggered by stack overflow or invalid memory access)
 static void segv_signal_handler(int sig, siginfo_t *info, void *ucontext) {
-    if (g_trap_active) {
+    if (g_trap_active && info && info->si_code != SI_USER && info->si_code >= 0) {
         void *fault_addr = info->si_addr;
         jit_context_t *ctx = get_current_jit_context();
-        uintptr_t pc = 0;
-
-        g_trap_signal = sig;
-        g_trap_fault_addr = (uintptr_t)fault_addr;
-        g_trap_brk_imm = -1;
-        prepare_trap_diagnostics(ctx);
-
-        pc = capture_trap_context(ucontext);
-        g_trap_pc = pc;
-
-        g_trap_frame_count = 0;
-
-        jit_trap_activation_t *activation = jit_current_trap_activation();
+        uintptr_t pc = interrupted_pc(ucontext);
         uintptr_t fault = (uintptr_t)fault_addr;
-        if (activation->guard_base != 0 &&
-            fault >= activation->guard_base &&
-            fault < activation->guard_base + activation->guard_size) {
-            g_trap_code = 2;
-            finish_trap_signal(ucontext);
-            return;
-        }
-
-        // Check for memory guard page access (bounds check elimination)
-        // This converts out-of-bounds memory access to a proper trap
-        if (ctx && is_memory_guard_page_access(ctx, pc, fault_addr)) {
-            g_trap_code = 1;  // out of bounds memory access
-            finish_trap_signal(ucontext);
-            return;
-        }
-
-        if (is_stack_overflow(fault_addr)) {
-            // Native stack overflow detected for a direct host-stack call.
-            g_trap_code = 2;  // call stack exhausted
-            finish_trap_signal(ucontext);
-            return;
+        jit_trap_activation_t *activation = jit_current_trap_activation();
+        int code;
+        if (activation->guard_base && fault - activation->guard_base < activation->guard_size) {
+            code = WASMOON_TRAP_STACK_EXHAUSTED;
+        } else if (is_memory_guard_page_access(ctx, pc, fault_addr)) {
+            code = WASMOON_TRAP_MEMORY_BOUNDS;
+        } else if (jit_owns_pc(ctx, pc) && is_stack_overflow(fault_addr)) {
+            code = WASMOON_TRAP_STACK_EXHAUSTED;
         } else {
-            // Could be WASM memory access violation or other error
-            // Use unknown trap code since we can't determine the exact cause
-            g_trap_code = 99;
-            finish_trap_signal(ucontext);
+            forward_signal(sig, info, ucontext);
             return;
         }
+        prepare_trap_diagnostics(ctx);
+        g_trap_pc = capture_trap_context(ucontext);
+        g_trap_signal = sig;
+        g_trap_fault_addr = fault;
+        g_trap_brk_imm = -1;
+        g_trap_frame_count = 0;
+        g_trap_code = code;
+        finish_trap_signal(ucontext);
+        return;
     }
-
-    // Not in JIT context, re-raise signal for default handling
-    signal(SIGSEGV, SIG_DFL);
-    raise(SIGSEGV);
+    forward_signal(sig, info, ucontext);
 }
 
 #endif // !_WIN32
@@ -851,7 +857,8 @@ static LONG CALLBACK windows_trap_handler(EXCEPTION_POINTERS *exception) {
     if (code == EXCEPTION_BREAKPOINT) {
         const unsigned char *instruction = (const unsigned char *)pc;
         MEMORY_BASIC_INFORMATION region;
-        if (!VirtualQuery(instruction, &region, sizeof(region)) ||
+        if (!jit_owns_pc(activation->context, pc) || !jit_owns_pc(activation->context, pc + 2) ||
+            !VirtualQuery(instruction, &region, sizeof(region)) ||
             region.State != MEM_COMMIT ||
             pc + 3 > (uintptr_t)region.BaseAddress + region.RegionSize ||
             instruction[0] != 0xcc) return EXCEPTION_CONTINUE_SEARCH;
@@ -932,24 +939,12 @@ int install_trap_handler(void) {
     if (pthread_mutex_lock(&lock) != 0) return 0;
     int ok = installed;
     if (!installed) {
-        struct sigaction previous_trap, previous_segv, previous_bus;
-        struct sigaction trap_action = {0};
-        trap_action.sa_sigaction = trap_signal_handler;
-        sigemptyset(&trap_action.sa_mask);
-        trap_action.sa_flags = SA_SIGINFO;
-        struct sigaction fault_action = {0};
-        fault_action.sa_sigaction = segv_signal_handler;
-        sigemptyset(&fault_action.sa_mask);
-        fault_action.sa_flags = SA_SIGINFO | SA_ONSTACK;
-        if (sigaction(SIGTRAP, &trap_action, &previous_trap) == 0) {
-            if (sigaction(SIGSEGV, &fault_action, &previous_segv) == 0) {
-                if (sigaction(SIGBUS, &fault_action, &previous_bus) == 0) {
-                    installed = ok = 1;
-                } else {
-                    sigaction(SIGSEGV, &previous_segv, NULL);
-                }
+        if (install_signal(SIGTRAP, trap_signal_handler, &previous_trap)) {
+            if (install_signal(SIGSEGV, segv_signal_handler, &previous_segv)) {
+                if (install_signal(SIGBUS, segv_signal_handler, &previous_bus)) installed = ok = 1;
+                else sigaction(SIGSEGV, &previous_segv.action, NULL);
             }
-            if (!ok) sigaction(SIGTRAP, &previous_trap, NULL);
+            if (!ok) sigaction(SIGTRAP, &previous_trap.action, NULL);
         }
     }
     pthread_mutex_unlock(&lock);
