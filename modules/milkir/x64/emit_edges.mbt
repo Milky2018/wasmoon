@@ -165,9 +165,9 @@ fn emit_switch_edges(
     emit_edge_moves(buffer, function, allocation, frame, block, i)
     buffer.x86_emit_jmp_rel32(target(i))
   }
-  // Wasm br_table supplies consecutive keys. Small and sparse switches use
-  // the comparison chain below.
-  let dense = cases.length() >= 8 &&
+  // Wasm br_table supplies consecutive keys. Switches below twelve cases and
+  // sparse keys use the direct comparison chain below.
+  let dense = cases.length() >= 12 &&
     (for i, key in cases {
       if key != i.to_uint64() {
         break false
@@ -176,10 +176,16 @@ fn emit_switch_edges(
       true
     })
   if dense {
-    emit_switch_compare(buffer, width, index, cases.length().to_uint64())
-    let in_range = buffer.emit_local_jcc(RawLo)
-    jump(cases.length())
-    buffer.patch_local_rel32(in_range, buffer.position())
+    let default_index = cases.length()
+    emit_switch_compare(buffer, width, index, default_index.to_uint64())
+    let default_branch = if allocation
+      .edge_edits_at(block, default_index)
+      .is_empty() {
+      buffer.x86_emit_jcc_rel32(RawHs, target(default_index))
+      None
+    } else {
+      Some(buffer.emit_local_jcc(RawHs))
+    }
     // Spill edits can put the index in r10. Copy it before loading the
     // table base into r11, and discard any stale upper bits of a W32 index.
     buffer.encoder.x86_emit_gpr(
@@ -222,15 +228,23 @@ fn emit_switch_edges(
       )
       jump(i)
     }
+    if default_branch is Some(branch) {
+      buffer.patch_local_rel32(branch, buffer.position())
+      jump(default_index)
+    }
     return
   }
-  let case_branches : Array[Int32] = []
-  for bits in cases {
+  let case_stubs : Array[(Int32, Int32)] = []
+  for i, bits in cases {
     emit_switch_compare(buffer, width, index, bits)
-    case_branches.push(buffer.emit_local_jcc(RawEq))
+    if allocation.edge_edits_at(block, i).is_empty() {
+      buffer.x86_emit_jcc_rel32(RawEq, target(i))
+    } else {
+      case_stubs.push((buffer.emit_local_jcc(RawEq), i))
+    }
   }
   jump(cases.length())
-  for i, branch in case_branches {
+  for (branch, i) in case_stubs {
     buffer.patch_local_rel32(branch, buffer.position())
     jump(i)
   }

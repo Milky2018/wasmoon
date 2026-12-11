@@ -217,7 +217,7 @@ test "br_table_as_loop_first" {
 
 ///|
 test "dense switches preserve all case results, high index bits and default edges" {
-  let source =
+  let small_source =
     #|(module (func (export "dispatch") (param i64 i32) (result i32)
     #| block $d (result i32) block $a (result i32) block $b (result i32)
     #| block $c (result i32) block $e (result i32) block $f (result i32)
@@ -230,9 +230,69 @@ test "dense switches preserve all case results, high index bits and default edge
     assert_true(
       @testsuite.compare_result_is_match(
         @testsuite.compare_jit_interp_with_opt_level(
-          source,
+          small_source,
           "dispatch",
           [I64(index), I32(123)],
+          2,
+        ),
+      ),
+    )
+  }
+  let dense_source =
+    #|(module
+    #|  (func (export "dispatch") (param i64 i32) (result i32)
+    #|    block $d (result i32)
+    #|    block $c0 (result i32) block $c1 (result i32) block $c2 (result i32) block $c3 (result i32)
+    #|    block $c4 (result i32) block $c5 (result i32) block $c6 (result i32) block $c7 (result i32)
+    #|    block $c8 (result i32) block $c9 (result i32) block $c10 (result i32) block $c11 (result i32)
+    #|      local.get 1 local.get 0 i32.wrap_i64
+    #|      br_table $c0 $c1 $c2 $c3 $c4 $c5 $c6 $c7 $c8 $c9 $c10 $c11 $d
+    #|    end i32.const 1 i32.add end i32.const 2 i32.add end i32.const 3 i32.add end i32.const 4 i32.add
+    #|    end i32.const 5 i32.add end i32.const 6 i32.add end i32.const 7 i32.add end i32.const 8 i32.add
+    #|    end i32.const 9 i32.add end i32.const 10 i32.add end i32.const 11 i32.add end i32.const 12 i32.add
+    #|    end)
+    #|  (func (export "dispatch_edits") (param $idx i64) (param $a i32) (param $b i32) (result i32)
+    #|    block $join (result i32)
+    #|      block $def
+    #|        block $k0 block $k1 block $k2 block $k3 block $k4 block $k5
+    #|        block $k6 block $k7 block $k8 block $k9 block $k10 block $k11
+    #|          local.get $idx i32.wrap_i64
+    #|          br_table $k0 $k1 $k2 $k3 $k4 $k5 $k6 $k7 $k8 $k9 $k10 $k11 $def
+    #|        end local.get $a br $join
+    #|        end local.get $b br $join
+    #|        end local.get $a i32.const 10 i32.add br $join
+    #|        end local.get $b i32.const 20 i32.add br $join
+    #|        end local.get $a br $join
+    #|        end local.get $b br $join
+    #|        end local.get $a i32.const 30 i32.add br $join
+    #|        end local.get $b i32.const 40 i32.add br $join
+    #|        end local.get $a br $join
+    #|        end local.get $b br $join
+    #|        end local.get $a i32.const 50 i32.add br $join
+    #|        end local.get $b i32.const 60 i32.add br $join
+    #|      end
+    #|      local.get $b i32.const 99 i32.xor
+    #|    end))
+  for
+    index in [
+      -1L, 0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 0x10000000BL,
+    ] {
+    assert_true(
+      @testsuite.compare_result_is_match(
+        @testsuite.compare_jit_interp_with_opt_level(
+          dense_source,
+          "dispatch",
+          [I64(index), I32(123)],
+          2,
+        ),
+      ),
+    )
+    assert_true(
+      @testsuite.compare_result_is_match(
+        @testsuite.compare_jit_interp_with_opt_level(
+          dense_source,
+          "dispatch_edits",
+          [I64(index), I32(17), I32(29)],
           2,
         ),
       ),
