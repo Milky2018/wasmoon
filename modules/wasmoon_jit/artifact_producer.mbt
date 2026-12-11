@@ -29,6 +29,9 @@ const X64_BMI2_FEATURE : String = "x64-bmi2"
 const X64_AVX_FEATURE : String = "x64-avx"
 
 ///|
+const X64_FMA_FEATURE : String = "x64-fma"
+
+///|
 const X64_POPCNT_BIT : Int32 = 1
 
 ///|
@@ -42,6 +45,9 @@ const X64_BMI2_BIT : Int32 = 8
 
 ///|
 const X64_AVX_BIT : Int32 = 16
+
+///|
+const X64_FMA_BIT : Int32 = 32
 
 ///|
 fn append_x64_features_from_mask(
@@ -62,6 +68,9 @@ fn append_x64_features_from_mask(
   }
   if (mask & X64_AVX_BIT) != 0 {
     out.push({ name: X64_AVX_FEATURE, })
+  }
+  if (mask & X64_FMA_BIT) != 0 {
+    out.push({ name: X64_FMA_FEATURE, })
   }
 }
 
@@ -577,15 +586,15 @@ fn scan_x64_body(
         stack.push(xmm)
       }
       ArraySet(_)
-      | ArrayFill(_)
       | TableFill(_)
       | TableCopy(_, _)
       | TableInit(_, _)
       | MemoryInit(_, _)
       | MemoryCopy(_, _)
       | MemoryFill(_) => pop_stack_n(stack, 3)
-      ArrayCopy(_, _) | ArrayInitData(_, _) | ArrayInitElem(_, _) =>
-        pop_stack_n(stack, 5)
+      ArrayFill(_) | ArrayInitData(_, _) | ArrayInitElem(_) =>
+        pop_stack_n(stack, 4)
+      ArrayCopy(_, _) => pop_stack_n(stack, 5)
       Atomic(op, _, _, _) =>
         if op == 0x00 || (op >= 0x1E && op <= 0x47) {
           pop_stack_n(stack, 2)
@@ -951,6 +960,7 @@ fn scan_x64_body(
       | F32x4RelaxedNmadd
       | F64x2RelaxedMadd
       | F64x2RelaxedNmadd => {
+        scan.direct_mask = scan.direct_mask | X64_AVX_BIT | X64_FMA_BIT
         pop_stack_n(stack, 3)
         stack.push(true)
       }
@@ -1095,6 +1105,7 @@ fn collect_body_callees(
   num_imports : Int32,
   num_codes : Int32,
   table_callees : Array[Int32],
+  table_enqueued : Ref[Bool],
   reachable : Array[Bool],
   worklist : Array[Int32],
 ) -> Unit {
@@ -1102,14 +1113,16 @@ fn collect_body_callees(
     match instruction {
       Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
         collect_body_callees(
-          inner, num_imports, num_codes, table_callees, reachable, worklist,
+          inner, num_imports, num_codes, table_callees, table_enqueued, reachable,
+          worklist,
         )
       If(_, yes, no) => {
         collect_body_callees(
-          yes, num_imports, num_codes, table_callees, reachable, worklist,
+          yes, num_imports, num_codes, table_callees, table_enqueued, reachable,
+          worklist,
         )
         collect_body_callees(
-          no, num_imports, num_codes, table_callees, reachable, worklist,
+          no, num_imports, num_codes, table_callees, table_enqueued, reachable, worklist,
         )
       }
       Call(func_idx) | ReturnCall(func_idx) | RefFunc(func_idx) => {
@@ -1120,10 +1133,13 @@ fn collect_body_callees(
         }
       }
       CallIndirect(_, _) | ReturnCallIndirect(_, _) =>
-        for callee in table_callees {
-          if !reachable[callee] {
-            reachable[callee] = true
-            worklist.push(callee)
+        if !table_enqueued.val {
+          table_enqueued.val = true
+          for callee in table_callees {
+            if !reachable[callee] {
+              reachable[callee] = true
+              worklist.push(callee)
+            }
           }
         }
       _ => ()
@@ -1156,19 +1172,23 @@ fn reachable_compiled_codes(
   let num_imports = @types.count_func_imports(mod_.imports)
   let table_callees : Array[Int32] = []
   if closed_table {
+    let seen_table = Array::make(num_codes, false)
     for target_idx in private_table_targets(mod_).values() {
       let callee = target_idx - num_imports
-      if callee >= 0 && callee < num_codes && !table_callees.contains(callee) {
+      if callee >= 0 && callee < num_codes && !seen_table[callee] {
+        seen_table[callee] = true
         table_callees.push(callee)
       }
     }
   }
+  let table_enqueued = Ref(table_callees.is_empty())
   while worklist.pop() is Some(code_idx) {
     collect_body_callees(
       mod_.codes[code_idx].body,
       num_imports,
       num_codes,
       table_callees,
+      table_enqueued,
       reachable,
       worklist,
     )
@@ -1500,6 +1520,7 @@ fn x64_features_from_manifest(
   let mut bmi1 = false
   let mut bmi2 = false
   let mut avx = false
+  let mut fma = false
   for feature in required_cpu_features {
     if feature.name == X64_POPCNT_FEATURE {
       popcnt = true
@@ -1511,9 +1532,11 @@ fn x64_features_from_manifest(
       bmi2 = true
     } else if feature.name == X64_AVX_FEATURE {
       avx = true
+    } else if feature.name == X64_FMA_FEATURE {
+      fma = true
     }
   }
-  { popcnt, lzcnt, bmi1, bmi2, avx, }
+  { popcnt, lzcnt, bmi1, bmi2, avx, fma, }
 }
 
 ///|

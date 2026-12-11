@@ -192,6 +192,11 @@ fn CodeBuffer::record_avx(self : CodeBuffer) -> Unit {
 }
 
 ///|
+fn CodeBuffer::record_fma(self : CodeBuffer) -> Unit {
+  self.emitted_features = { ..self.emitted_features, avx: true, fma: true, }
+}
+
+///|
 fn CodeBuffer::emit_byte(self : CodeBuffer, byte : Int32) -> Unit {
   self.code.push((byte & 0xFF).to_byte())
 }
@@ -2919,6 +2924,9 @@ fn emit_vector_float_ternary(
   } else {
     raise InvalidVectorInstruction
   }
+  if !(buffer.features.fma && buffer.features.avx) {
+    raise UnsupportedCpuFeature(feature="fma")
+  }
   let right_reg = if destination == right {
     let scratch = @vcode.PhysicalReg(14, FpVector)
     emit_move(buffer, V128, scratch, right)
@@ -2934,6 +2942,7 @@ fn emit_vector_float_ternary(
     addend
   }
   emit_move(buffer, V128, destination, left)
+  buffer.record_fma()
   buffer.x86_emit_fma213(
     scalar=false,
     f64~,
@@ -4412,6 +4421,9 @@ fn emit_instruction(
         emit_float_binary(buffer, ty, operation, reg(0), reg(1), reg(2))
       }
     FloatTernary(ty, operation) => {
+      if !(buffer.features.fma && buffer.features.avx) {
+        raise UnsupportedCpuFeature(feature="fma")
+      }
       let right = if reg(3) == reg(1) {
         let scratch = @vcode.PhysicalReg(14, FpVector)
         emit_move(buffer, ty, scratch, reg(1))
@@ -4427,6 +4439,7 @@ fn emit_instruction(
         reg(2)
       }
       emit_move(buffer, ty, reg(3), reg(0))
+      buffer.record_fma()
       buffer.x86_emit_fma213(
         scalar=true,
         f64=ty == F64,

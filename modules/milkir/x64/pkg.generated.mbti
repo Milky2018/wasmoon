@@ -161,6 +161,7 @@ pub(all) struct X64Features {
   bmi1 : Bool
   bmi2 : Bool
   avx : Bool
+  fma : Bool
 }
 pub fn X64Features::baseline() -> Self
 pub fn X64Features::union(Self, Self) -> Self

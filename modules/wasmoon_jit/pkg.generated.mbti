@@ -183,6 +183,8 @@ pub fn load_artifact(Bytes, @loader.ArtifactCompatibility, limits? : @artifact.D
 
 pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
+pub async fn load_jit_cache_for_manifest(String, @artifact.CompatibilityManifest, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
+
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
 pub fn memory_atomic_load(@ffi.MemoryDescriptor, Int64, Int32) -> Int64
@@ -745,6 +747,8 @@ pub(all) struct VMContextLayout {
 }
 
 type ValidatedJITInput
+pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> String raise JITCompileError
+pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise JITCompileError
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
 pub fn ValidatedJITInput::parse(Bytes) -> Self raise

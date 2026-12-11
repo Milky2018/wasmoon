@@ -117,6 +117,45 @@ pub async fn load_jit_cache(
 }
 
 ///|
+/// Look up a cached artifact matching `manifest`, trying the predicted manifest
+/// key first and then canonical proper subsets of `required_cpu_features` so
+/// caches prewarmed from `jit_cache_file(cache_dir, artifact.manifest)` after
+/// optimizer folding hit consistently.
+pub async fn load_jit_cache_for_manifest(
+  cache_dir : String,
+  manifest : @artifact.CompatibilityManifest,
+  compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
+) -> LoadedArtifact? noraise {
+  let primary = jit_cache_file(cache_dir, manifest)
+  if load_jit_cache(primary, compatibility, limits~) is Some(loaded) {
+    return Some(loaded)
+  }
+  let predicted = manifest.required_cpu_features
+  let count = predicted.length()
+  if count == 0 || count > 6 {
+    return None
+  }
+  let full_mask = (1 << count) - 1
+  for mask in 0..<full_mask {
+    let subset : Array[@artifact.CpuFeature] = []
+    for bit in 0..<count {
+      if ((mask >> bit) & 1) != 0 {
+        subset.push(predicted[bit])
+      }
+    }
+    let candidate = jit_cache_file(cache_dir, {
+      ..manifest,
+      required_cpu_features: subset,
+    })
+    if load_jit_cache(candidate, compatibility, limits~) is Some(loaded) {
+      return Some(loaded)
+    }
+  }
+  None
+}
+
+///|
 pub async fn save_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,

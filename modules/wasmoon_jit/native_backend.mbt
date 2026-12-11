@@ -57,6 +57,9 @@ fn NativeBackend::emitted_cpu_features(
       if used.avx {
         mask = mask | X64_AVX_BIT
       }
+      if used.fma {
+        mask = mask | X64_FMA_BIT
+      }
       append_x64_features_from_mask(features, mask)
     }
     AArch64(compilation) =>

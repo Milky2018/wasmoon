@@ -790,6 +790,44 @@ fn lower_direct_operation(
       site.metadata(trap?=spec.trap),
     )
   }
+  if operation is Vector(Relaxed(FusedMultiplyAdd(lane, ternary))) &&
+    !(features.fma && features.avx) {
+    let first = if ternary
+      is (FusedNegatedMultiplyAdd | FusedNegatedMultiplySubtract) {
+      append_body(
+        builder,
+        block,
+        VectorFloatUnary(lane, Negate),
+        [@vcode.Input::any(operands[0])],
+        [@vcode.Output::any(V128)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    } else {
+      operands[0]
+    }
+    let product = append_body(
+        builder,
+        block,
+        VectorFloatBinary(lane, Mul),
+        [@vcode.Input::any(first), @vcode.Input::any(operands[1])],
+        [@vcode.Output::any(V128)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    let combine : @lowering.VectorFloatBinaryOp = if ternary
+      is (FusedMultiplySubtract | FusedNegatedMultiplySubtract) {
+      Sub
+    } else {
+      Add
+    }
+    return append_body(
+      builder,
+      block,
+      VectorFloatBinary(lane, combine),
+      [@vcode.Input::any(product), @vcode.Input::any(operands[2])],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
+  }
   let selected = match operation {
     I32Const(bits) => Some(LoadConstant(W32, bits.to_uint64()))
     I64Const(bits) => Some(LoadConstant(W64, bits))
@@ -829,11 +867,19 @@ fn lower_direct_operation(
     Vector(FloatBinary(lane, operation)) =>
       Some(VectorFloatBinary(lane, operation))
     Vector(FloatTernary(lane, operation)) =>
-      Some(VectorFloatTernary(lane, operation))
+      if features.fma && features.avx {
+        Some(VectorFloatTernary(lane, operation))
+      } else {
+        None
+      }
     Vector(FloatCompare(lane, comparison)) =>
       Some(VectorFloatCompare(lane, comparison))
     Vector(Relaxed(FusedMultiplyAdd(lane, operation))) =>
-      Some(VectorFloatTernary(lane, operation))
+      if features.fma && features.avx {
+        Some(VectorFloatTernary(lane, operation))
+      } else {
+        None
+      }
     Vector(Relaxed(FloatToInt(source, I32x4, signedness))) =>
       Some(VectorConvert(FloatToInt(source, signedness)))
     Vector(Relaxed(Swizzle)) => Some(VectorSwizzle)
@@ -956,10 +1002,14 @@ fn lower_direct_operation(
         _ => None
       }
     FloatTernary(ternary) =>
-      match result_types.get(0) {
-        Some(F32) => Some(FloatTernary(F32, ternary))
-        Some(F64) => Some(FloatTernary(F64, ternary))
-        _ => None
+      if features.fma && features.avx {
+        match result_types.get(0) {
+          Some(F32) => Some(FloatTernary(F32, ternary))
+          Some(F64) => Some(FloatTernary(F64, ternary))
+          _ => None
+        }
+      } else {
+        None
       }
     FloatCompare(comparison) => {
       let operand_type = operand_types.get(0)

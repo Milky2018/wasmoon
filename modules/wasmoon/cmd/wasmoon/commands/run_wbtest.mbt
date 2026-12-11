@@ -636,6 +636,56 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
 }
 
 ///|
+async test "validated JIT cache hits when prewarmed via either input.cache_file or artifact.manifest after O2 folding" {
+  let root = @fs.tmpdir(prefix="wasmoon-prewarm-")
+  defer @fs.remove(root, recursive=true)
+  let source =
+    #|(module
+    #|  (func (export "folded_popcnt") (result i32)
+    #|    i32.const 7
+    #|    i32.popcnt))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+  let input = ValidatedJITInput::parse(bytes)
+  let artifact = input.compile(opt_level=2)
+  // O2 constant-folds `i32.popcnt(7)` to `3`, so the emitted artifact requires no optional ISA features.
+  assert_true(artifact.manifest.required_cpu_features.is_empty())
+
+  // Prewarming via the explicit lookup key helper (`input.cache_file`) hits immediately.
+  let dir_explicit = root + "/explicit"
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(dir_explicit), content="true")
+  let explicit_key = input.cache_file(cache_dir=dir_explicit, opt_level=2)
+  inspect(
+    @wasmoon_jit.save_jit_cache(explicit_key, artifact) is Ok(_),
+    content="true",
+  )
+  let mut compiled_explicit = false
+  let _ = input.load_or_compile(cache_dir=dir_explicit, opt_level=2, on_progress=fn(
+    _,
+  ) {
+    compiled_explicit = true
+    None
+  })
+  inspect(compiled_explicit, content="false")
+
+  // Prewarming directly via `jit_cache_file(dir, artifact.manifest)` also hits without recompiling.
+  let dir_emitted = root + "/emitted"
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(dir_emitted), content="true")
+  let emitted_key = @wasmoon_jit.jit_cache_file(dir_emitted, artifact.manifest)
+  inspect(
+    @wasmoon_jit.save_jit_cache(emitted_key, artifact) is Ok(_),
+    content="true",
+  )
+  let mut compiled_emitted = false
+  let _ = input.load_or_compile(cache_dir=dir_emitted, opt_level=2, on_progress=fn(
+    _,
+  ) {
+    compiled_emitted = true
+    None
+  })
+  inspect(compiled_emitted, content="false")
+}
+
+///|
 test "validated JIT input rejects a parsed but invalid binary" {
   let module_ = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let bytes = @encoder.encode_bytes(module_)

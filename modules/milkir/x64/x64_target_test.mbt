@@ -905,6 +905,7 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
     bmi1: true,
     bmi2: true,
     avx: true,
+    fma: false,
   }
   let session = @x64.DirectLoweringSession::new(
     "modern_x64_codegen",
@@ -1027,6 +1028,7 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
     bmi1: true,
     bmi2: true,
     avx: true,
+    fma: false,
   })
   let bytes = object.code()
   // Trailing deduplicated 16-byte constant pool appears exactly once at the end.

@@ -32,11 +32,19 @@ pub(all) struct X64Features {
   bmi1 : Bool
   bmi2 : Bool
   avx : Bool
+  fma : Bool
 }
 
 ///|
 pub fn X64Features::baseline() -> X64Features {
-  { popcnt: false, lzcnt: false, bmi1: false, bmi2: false, avx: false, }
+  {
+    popcnt: false,
+    lzcnt: false,
+    bmi1: false,
+    bmi2: false,
+    avx: false,
+    fma: false,
+  }
 }
 
 ///|
@@ -50,6 +58,7 @@ pub fn X64Features::union(
     bmi1: self.bmi1 || other.bmi1,
     bmi2: self.bmi2 || other.bmi2,
     avx: self.avx || other.avx,
+    fma: self.fma || other.fma,
   }
 }
 
@@ -779,6 +788,13 @@ fn verify_feature_requirements(
           raise InvalidInstruction(
             instruction~,
             message="x64 BMI2 variable shift requires features.bmi2",
+          )
+        }
+      FloatTernary(_, _) | VectorFloatTernary(_, _) =>
+        if !(features.fma && features.avx) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 fused multiply-add requires features.fma and features.avx",
           )
         }
       _ => ()

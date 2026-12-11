@@ -75,6 +75,7 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_host_has_aarch64_lse(void) {
 //   bit 2 (4):  BMI1
 //   bit 3 (8):  BMI2
 //   bit 4 (16): AVX (with OS XSAVE XMM/YMM state enabled)
+//   bit 5 (32): FMA3 (requires usable AVX state)
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_host_x64_features(void) {
 #if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
     int info[4] = {0, 0, 0, 0};
@@ -91,6 +92,9 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_host_x64_features(void) {
             uint64_t xcr0 = _xgetbv(0);
             if ((xcr0 & 0x6u) == 0x6u) {
                 mask |= 16;
+                if ((ecx & (1u << 12)) != 0u) {
+                    mask |= 32;
+                }
             }
         }
     }
@@ -127,6 +131,9 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_host_x64_features(void) {
         if ((ecx & (1u << 27)) != 0u && (ecx & (1u << 28)) != 0u) {
             if ((wasmoon_x64_xgetbv0_low() & 0x6u) == 0x6u) {
                 mask |= 16;
+                if ((ecx & (1u << 12)) != 0u) {
+                    mask |= 32;
+                }
             }
         }
     }

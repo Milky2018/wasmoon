@@ -455,4 +455,120 @@ test "CPU feature requirements respect target architecture and only mark genuine
     target=Some(X64),
   )
   assert_true(not_inlined_o0_artifact.manifest.required_cpu_features.is_empty())
+
+  // Relaxed FMA must record both `x64-avx` and `x64-fma` whenever VEX FMA3 is emitted,
+  // and never emit `vfmadd213*` when `x64-fma` is absent from `required_cpu_features`.
+  let relaxed_fma_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "rmadd") (param v128 v128 v128) (result v128)
+      #|    local.get 0
+      #|    local.get 1
+      #|    local.get 2
+      #|    f32x4.relaxed_madd))
+    ),
+  )
+  let (relaxed_fma_artifact, _) = compile_module_to_jit(
+    relaxed_fma_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    target=Some(X64),
+  )
+  let host_has_fma = @platform.target_arch() == 1 &&
+    (host_x64 & X64_AVX_BIT) != 0 &&
+    (host_x64 & X64_FMA_BIT) != 0
+  assert_eq(
+    relaxed_fma_artifact.manifest.required_cpu_features.any(f => {
+      f.name == "x64-fma"
+    }),
+    host_has_fma,
+  )
+  if host_has_fma {
+    assert_true(
+      relaxed_fma_artifact.manifest.required_cpu_features.any(f => {
+        f.name == "x64-avx"
+      }),
+    )
+  } else {
+    let fma_code = relaxed_fma_artifact.functions[0].code
+    let mut emitted_fma213 = false
+    for i in 0..<(fma_code.length() - 4) {
+      if fma_code[i] == 0xC4 &&
+        (fma_code[i + 1] & 0x1F) == 0x02 &&
+        fma_code[i + 3] == 0xA8 {
+        emitted_fma213 = true
+      }
+    }
+    inspect(emitted_fma213, content="false")
+  }
+
+  // GC array bulk ops (`array.fill`, `array.init_data`, `array.init_elem`) each pop 4 operands,
+  // leaving earlier `f64` operands intact for a trailing float `select`.
+  let gc_array_bulk_select_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (type $arr (array (mut i32)))
+      #|  (data $d "01234567")
+      #|  (func (export "fill_then_fselect")
+      #|    (param $x f64) (param $y f64) (param $a (ref null $arr)) (param $c i32)
+      #|    (result f64)
+      #|    local.get $x
+      #|    local.get $y
+      #|    local.get $a
+      #|    i32.const 0
+      #|    i32.const 7
+      #|    i32.const 1
+      #|    array.fill $arr
+      #|    local.get $a
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 1
+      #|    array.init_data $arr $d
+      #|    local.get $c
+      #|    select))
+    ),
+  )
+  let gc_reqs = wasm_host_cpu_requirements(gc_array_bulk_select_mod, target=X64)
+  assert_eq(
+    gc_reqs.any(f => f.name == "x64-avx"),
+    @platform.target_arch() == 1 && (host_x64 & X64_AVX_BIT) != 0,
+  )
+  let (gc_artifact, _) = compile_module_to_jit(
+    gc_array_bulk_select_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    target=Some(X64),
+  )
+  assert_eq(
+    gc_artifact.manifest.required_cpu_features.any(f => f.name == "x64-avx"),
+    @platform.target_arch() == 1 && (host_x64 & X64_AVX_BIT) != 0,
+  )
+
+  // Closed-table indirect call reachability deduplicates table targets linearly across multiple sites.
+  let closed_table_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (type $t (func (param i32) (result i32)))
+      #|  (table 2 2 funcref)
+      #|  (elem (i32.const 0) func 1 1)
+      #|  (func (export "entry") (param i32) (result i32)
+      #|    (i32.add
+      #|      (call_indirect (type $t) (local.get 0) (i32.const 0))
+      #|      (call_indirect (type $t) (local.get 0) (i32.const 1))))
+      #|  (func (param i32) (result i32)
+      #|    (i32.popcnt (local.get 0))))
+    ),
+  )
+  let closed_reqs = wasm_host_cpu_requirements(
+    closed_table_mod,
+    target=X64,
+    local_compile_mask=[true, false],
+    closed_table=true,
+  )
+  assert_eq(
+    closed_reqs.any(f => f.name == "x64-popcnt"),
+    @platform.target_arch() == 1 && (host_x64 & X64_POPCNT_BIT) != 0,
+  )
 }

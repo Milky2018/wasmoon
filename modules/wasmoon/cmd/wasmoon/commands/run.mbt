@@ -648,7 +648,15 @@ async fn run_with_jit(
           Some(location) if ensure_run_jit_cache_dir(location) => {
             let path = run_jit_cache_file(location.directory, expected_manifest)
             cache_path = Some(path)
-            cached_artifact = load_run_jit_cache(path, compatibility)
+            cached_artifact = match load_run_jit_cache(path, compatibility) {
+              Some(loaded) => Some(loaded)
+              None =>
+                @wasmoon_jit.load_jit_cache_for_manifest(
+                  location.directory,
+                  expected_manifest,
+                  compatibility,
+                )
+            }
             if cached_artifact is Some(_) && debug {
               @logger.debug("JIT: cache hit \{path}")
             }
