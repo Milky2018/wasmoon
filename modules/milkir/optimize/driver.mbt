@@ -250,12 +250,30 @@ fn run_acyclic_pipeline_after_normalization(
 }
 
 ///|
+fn prepare_integer_diamonds(func : @milkir.Function) -> OptResult {
+  let result = run_opt_pass(
+    func, "convert_integer_diamonds", convert_integer_diamonds,
+  )
+  if result.changed {
+    run_opt_pass(
+      func, "const_block_param_elim", eliminate_constant_block_params,
+    )
+    |> ignore
+    run_opt_pass(func, "merge_blocks", merge_blocks) |> ignore
+  }
+  result
+}
+
+///|
 fn optimize_o2_pipeline(func : @milkir.Function) -> OptResult {
   let result = OptResult()
   // Mandatory passes are independent of function size and run before budgets
   // are selected, so dead and aliased IR does not consume expensive work.
   let pre_cleanup = run_optimized_mandatory_pre_cleanup(func)
   if pre_cleanup.changed {
+    result.mark_changed()
+  }
+  if prepare_integer_diamonds(func).changed {
     result.mark_changed()
   }
   let analysis = FunctionAnalysis::build(func)
@@ -326,6 +344,9 @@ fn optimize_o3(func : @milkir.Function) -> OptResult {
   // loop transforms have exposed their final expression graph.
   let normalization = run_optimized_mandatory_pre_cleanup(func)
   if normalization.changed {
+    result.mark_changed()
+  }
+  if prepare_integer_diamonds(func).changed {
     result.mark_changed()
   }
   let cfg = @milkir.CFG::build(func)

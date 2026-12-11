@@ -11,6 +11,55 @@ fn OptimizerSession::same_value(
 }
 
 ///|
+/// Narrowing a packed integer after a sentinel test recovers the original
+/// i32 on the extended arm. Prove disjointness from the extension range.
+fn OptimizerSession::rewrite_selected_payload(
+  self : OptimizerSession,
+  inst : @milkir.Inst,
+  cc : @milkir.IntCC,
+  left : @milkir.Value,
+  right : @milkir.Value,
+) -> Bool {
+  guard cc is (Eq | Ne) && inst.operands is [_, yes, no] else { return false }
+  let (fallback, narrowed) = if cc == Eq { (yes, no) } else { (no, yes) }
+  guard self.definition(narrowed)
+    is Some({ opcode: Scalar(Convert(IntReduce)), operands: [packed], .. }) &&
+    narrowed.ty == I32 &&
+    packed.ty == I64 else {
+    return false
+  }
+  let sentinel = if self.same_value(left, packed) {
+    self.int_constant(right)
+  } else if self.same_value(right, packed) {
+    self.int_constant(left)
+  } else {
+    None
+  }
+  guard sentinel is Some(k) &&
+    self.definition(packed)
+    is Some({ opcode: Scalar(Select), operands: [cond, a, b], .. }) else {
+    return false
+  }
+  let sentinel_first = self.int_constant(a) == Some(k)
+  guard sentinel_first || self.int_constant(b) == Some(k) else { return false }
+  let extended = if sentinel_first { b } else { a }
+  guard self.definition(extended)
+    is Some({ opcode: Scalar(Convert(ext)), operands: [payload], .. }) &&
+    payload.ty == I32 else {
+    return false
+  }
+  match ext {
+    SignedExtend if k != k.to_int().to_int64() => ()
+    UnsignedExtend if k < 0L || k > 0xFFFFFFFFL => ()
+    _ => return false
+  }
+  inst.operands[0] = cond
+  inst.operands[1] = if sentinel_first { fallback } else { payload }
+  inst.operands[2] = if sentinel_first { payload } else { fallback }
+  true
+}
+
+///|
 fn OptimizerSession::rewrite_select(
   self : OptimizerSession,
   inst : @milkir.Inst,
@@ -41,6 +90,9 @@ fn OptimizerSession::rewrite_select(
     return true
   }
   if self.boolean_compare(condition) is Some((boolean, cc, left, right)) {
+    if self.rewrite_selected_payload(inst, cc, left, right) {
+      return true
+    }
     let replacement_cc = match
       (self.int_constant(if_true), self.int_constant(if_false)) {
       (Some(1L), Some(0L)) => {

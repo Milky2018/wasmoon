@@ -223,6 +223,18 @@ fn CodeBuffer::add_x86_fixup(
 }
 
 ///|
+fn CodeBuffer::add_x86_rel32_fixup(
+  self : CodeBuffer,
+  target_block : Int32,
+  displacement_offset : Int32,
+  next_instruction_offset : Int32,
+) -> Unit {
+  self.add_x86_fixup(
+    target_block, displacement_offset, next_instruction_offset, 32,
+  )
+}
+
+///|
 fn CodeBuffer::position(self : CodeBuffer) -> Int32 {
   self.code.length()
 }
@@ -691,8 +703,8 @@ fn emit_atomic_rmw(
         address.id,
         desired.id,
       )
-      let retry = buffer.emit_local_jcc(RawNe)
-      buffer.patch_local_rel32(retry, loop_offset)
+      let retry = buffer.emit_local_jcc_rel8(RawNe)
+      buffer.patch_local_rel8(retry, loop_offset)
       offset
     }
   }
@@ -828,27 +840,15 @@ fn CodeBuffer::emit_local_jcc(
   self : CodeBuffer,
   condition : RawCondition,
 ) -> Int32 {
-  self.emit_byte(x86_cond_to_jcc_opcode(condition) - 0x10)
+  self.emit_byte(0x0F)
+  self.emit_byte(x86_cond_to_jcc_opcode(condition))
   let displacement = self.position()
-  self.emit_byte(0)
+  emit_u32_le(self.encoder, 0)
   displacement
 }
 
 ///|
 fn CodeBuffer::patch_local_rel32(
-  self : CodeBuffer,
-  displacement_offset : Int32,
-  target : Int32,
-) -> Unit {
-  let displacement = target - (displacement_offset + 1)
-  if displacement < -128 || displacement > 127 {
-    abort("intra-instruction local short branch exceeded rel8 range")
-  }
-  self.code[displacement_offset] = (displacement & 0xFF).to_byte()
-}
-
-///|
-fn CodeBuffer::patch_local_rip_disp32(
   self : CodeBuffer,
   displacement_offset : Int32,
   target : Int32,
@@ -861,11 +861,52 @@ fn CodeBuffer::patch_local_rip_disp32(
 }
 
 ///|
+fn CodeBuffer::patch_local_rip_disp32(
+  self : CodeBuffer,
+  displacement_offset : Int32,
+  target : Int32,
+) -> Unit {
+  self.patch_local_rel32(displacement_offset, target)
+}
+
+///|
 fn CodeBuffer::emit_local_jmp(self : CodeBuffer) -> Int32 {
+  self.emit_byte(0xE9)
+  let displacement = self.position()
+  emit_u32_le(self.encoder, 0)
+  displacement
+}
+
+///|
+fn CodeBuffer::emit_local_jcc_rel8(
+  self : CodeBuffer,
+  condition : RawCondition,
+) -> Int32 {
+  self.emit_byte(x86_cond_to_jcc_opcode(condition) - 0x10)
+  let displacement = self.position()
+  self.emit_byte(0)
+  displacement
+}
+
+///|
+fn CodeBuffer::emit_local_jmp_rel8(self : CodeBuffer) -> Int32 {
   self.emit_byte(0xEB)
   let displacement = self.position()
   self.emit_byte(0)
   displacement
+}
+
+///|
+fn CodeBuffer::patch_local_rel8(
+  self : CodeBuffer,
+  displacement_offset : Int32,
+  target : Int32,
+) -> Unit {
+  let displacement = target - (displacement_offset + 1)
+  if displacement < -128 || displacement > 127 {
+    abort("intra-instruction local short branch exceeded rel8 range")
+  }
+  self.code[displacement_offset] = (displacement & 0xFF).to_byte()
 }
 
 ///|
@@ -1567,12 +1608,12 @@ fn emit_xmm_select(
       }
       V128 => {
         buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
-        let false_branch = buffer.emit_local_jcc(RawEq)
+        let false_branch = buffer.emit_local_jcc_rel8(RawEq)
         emit_move(buffer, V128, destination, when_true)
-        let done = buffer.emit_local_jmp()
-        buffer.patch_local_rel32(false_branch, buffer.position())
+        let done = buffer.emit_local_jmp_rel8()
+        buffer.patch_local_rel8(false_branch, buffer.position())
         emit_move(buffer, V128, destination, when_false)
-        buffer.patch_local_rel32(done, buffer.position())
+        buffer.patch_local_rel8(done, buffer.position())
       }
       _ => raise InvalidFloatInstruction
     }
@@ -3196,8 +3237,8 @@ fn emit_scalar_min_max(
   } else {
     raise InvalidFloatInstruction
   }
-  let do_native = buffer.emit_local_jcc(RawNe)
-  let propagate_nan = buffer.emit_local_jcc(RawPs)
+  let do_native = buffer.emit_local_jcc_rel8(RawNe)
+  let propagate_nan = buffer.emit_local_jcc_rel8(RawPs)
   match (ty, minimum) {
     (F32, true) =>
       buffer.encoder.x86_emit_xmm(Orps, destination.id, left_reg.id)
@@ -3209,15 +3250,15 @@ fn emit_scalar_min_max(
       buffer.encoder.x86_emit_xmm(Andpd, destination.id, left_reg.id)
     _ => raise InvalidFloatInstruction
   }
-  let ordered_done = buffer.emit_local_jmp()
-  buffer.patch_local_rel32(propagate_nan, buffer.position())
+  let ordered_done = buffer.emit_local_jmp_rel8()
+  buffer.patch_local_rel8(propagate_nan, buffer.position())
   if ty == F32 {
     buffer.encoder.x86_emit_xmm(Addss, destination.id, left_reg.id)
   } else {
     buffer.encoder.x86_emit_xmm(Addsd, destination.id, left_reg.id)
   }
-  let nan_done = buffer.emit_local_jmp()
-  buffer.patch_local_rel32(do_native, buffer.position())
+  let nan_done = buffer.emit_local_jmp_rel8()
+  buffer.patch_local_rel8(do_native, buffer.position())
   match (ty, minimum) {
     (F32, true) =>
       buffer.encoder.x86_emit_xmm(Minss, destination.id, left_reg.id)
@@ -3229,8 +3270,8 @@ fn emit_scalar_min_max(
       buffer.encoder.x86_emit_xmm(Maxsd, destination.id, left_reg.id)
     _ => raise InvalidFloatInstruction
   }
-  buffer.patch_local_rel32(ordered_done, buffer.position())
-  buffer.patch_local_rel32(nan_done, buffer.position())
+  buffer.patch_local_rel8(ordered_done, buffer.position())
+  buffer.patch_local_rel8(nan_done, buffer.position())
 }
 
 ///|
@@ -3399,7 +3440,7 @@ fn emit_float_trap(
     LessOrEqual => RawLs
     GreaterOrEqual => RawHs
   }
-  let skip = buffer.emit_local_jcc(
+  let skip = buffer.emit_local_jcc_rel8(
     match trap_condition {
       RawPs => RawPc
       RawLo => RawHs
@@ -3415,7 +3456,7 @@ fn emit_float_trap(
     X64_INTEGER_OVERFLOW_BRK
   }
   buffer.encoder.x86_emit_trap_imm16(payload.reinterpret_as_int())
-  buffer.patch_local_rel32(skip, buffer.position())
+  buffer.patch_local_rel8(skip, buffer.position())
   trap_offset
 }
 
@@ -3464,7 +3505,7 @@ fn emit_unchecked_float_to_int(
     } else {
       buffer.encoder.x86_emit_xmm(Ucomisd, source.id, threshold.id)
     }
-    let below = buffer.emit_local_jcc(RawLo)
+    let below = buffer.emit_local_jcc_rel8(RawLo)
     emit_move(buffer, scalar_type, adjusted, source)
     if float == F32 {
       buffer.encoder.x86_emit_xmm(Subss, adjusted.id, threshold.id)
@@ -3475,14 +3516,14 @@ fn emit_unchecked_float_to_int(
     }
     emit_constant(buffer, W64, PhysicalReg(10, Int), 0x8000000000000000UL)
     buffer.encoder.x86_emit_gpr(Or, R64, destination.id, 10)
-    let done = buffer.emit_local_jmp()
-    buffer.patch_local_rel32(below, buffer.position())
+    let done = buffer.emit_local_jmp_rel8()
+    buffer.patch_local_rel8(below, buffer.position())
     if float == F32 {
       buffer.encoder.x86_emit_cvttss2si_r64_xmm(destination.id, source.id)
     } else {
       buffer.encoder.x86_emit_cvttsd2si_r64_xmm(destination.id, source.id)
     }
-    buffer.patch_local_rel32(done, buffer.position())
+    buffer.patch_local_rel8(done, buffer.position())
   }
 }
 
@@ -3647,7 +3688,7 @@ fn emit_conversion(
         }
         (I64, F32 | F64, Unsigned) => {
           buffer.encoder.x86_emit_gpr(Test, R64, source.id, source.id)
-          let nonnegative = buffer.emit_local_jcc(RawPl)
+          let nonnegative = buffer.emit_local_jcc_rel8(RawPl)
           let first = @vcode.PhysicalReg(10, Int)
           let second = @vcode.PhysicalReg(11, Int)
           buffer.encoder.x86_emit_gpr(Mov, R64, first.id, source.id)
@@ -3662,14 +3703,14 @@ fn emit_conversion(
             buffer.encoder.x86_emit_cvtsi2sd_xmm_r64(destination.id, second.id)
             buffer.encoder.x86_emit_xmm(Addsd, destination.id, destination.id)
           }
-          let done = buffer.emit_local_jmp()
-          buffer.patch_local_rel32(nonnegative, buffer.position())
+          let done = buffer.emit_local_jmp_rel8()
+          buffer.patch_local_rel8(nonnegative, buffer.position())
           if float == F32 {
             buffer.encoder.x86_emit_cvtsi2ss_xmm_r64(destination.id, source.id)
           } else {
             buffer.encoder.x86_emit_cvtsi2sd_xmm_r64(destination.id, source.id)
           }
-          buffer.patch_local_rel32(done, buffer.position())
+          buffer.patch_local_rel8(done, buffer.position())
         }
       }
     FloatToInt(float, integer, signedness) =>
@@ -4305,16 +4346,16 @@ fn emit_instruction(
         } else {
           buffer.encoder.x86_emit_cmp_r_imm32(reg(1).id, -1)
         }
-        let divide = buffer.emit_local_jcc(RawNe)
+        let divide = buffer.emit_local_jcc_rel8(RawNe)
         if width == W32 {
           buffer.encoder.x86_emit_gpr(Xor, R32, reg(2).id, reg(2).id)
         } else {
           buffer.encoder.x86_emit_gpr(Xor, R64, reg(2).id, reg(2).id)
         }
-        let done = buffer.emit_local_jmp()
-        buffer.patch_local_rel32(divide, buffer.position())
+        let done = buffer.emit_local_jmp_rel8()
+        buffer.patch_local_rel8(divide, buffer.position())
         emit_int_binary(buffer, width, Sdiv, reg(0), reg(0), reg(1))
-        buffer.patch_local_rel32(done, buffer.position())
+        buffer.patch_local_rel8(done, buffer.position())
       } else {
         emit_int_binary(buffer, width, Udiv, reg(0), reg(0), reg(1))
       }
@@ -4324,12 +4365,12 @@ fn emit_instruction(
       } else {
         buffer.encoder.x86_emit_gpr(Test, R64, reg(0).id, reg(0).id)
       }
-      let nonzero = buffer.emit_local_jcc(RawNe)
+      let nonzero = buffer.emit_local_jcc_rel8(RawNe)
       metadata_offset = buffer.position()
       buffer.encoder.x86_emit_trap_imm16(
         X64_DIVISION_BY_ZERO_BRK.reinterpret_as_int(),
       )
-      buffer.patch_local_rel32(nonzero, buffer.position())
+      buffer.patch_local_rel8(nonzero, buffer.position())
     }
     TrapIfSignedDivOverflow(width) => {
       if width == W32 {
@@ -4337,7 +4378,7 @@ fn emit_instruction(
       } else {
         buffer.encoder.x86_emit_cmp_r_imm32(reg(1).id, -1)
       }
-      let divisor_is_safe = buffer.emit_local_jcc(RawNe)
+      let divisor_is_safe = buffer.emit_local_jcc_rel8(RawNe)
       let minimum = @vcode.PhysicalReg(10, Int)
       emit_constant(
         buffer,
@@ -4354,13 +4395,13 @@ fn emit_instruction(
       } else {
         buffer.encoder.x86_emit_gpr(Cmp, R64, reg(0).id, minimum.id)
       }
-      let dividend_is_safe = buffer.emit_local_jcc(RawNe)
+      let dividend_is_safe = buffer.emit_local_jcc_rel8(RawNe)
       metadata_offset = buffer.position()
       buffer.encoder.x86_emit_trap_imm16(
         X64_INTEGER_OVERFLOW_BRK.reinterpret_as_int(),
       )
-      buffer.patch_local_rel32(divisor_is_safe, buffer.position())
-      buffer.patch_local_rel32(dividend_is_safe, buffer.position())
+      buffer.patch_local_rel8(divisor_is_safe, buffer.position())
+      buffer.patch_local_rel8(dividend_is_safe, buffer.position())
     }
     CompareSelect(input, output, condition) => {
       buffer.encoder.x86_emit_gpr(
@@ -4510,8 +4551,8 @@ fn emit_instruction(
       buffer.encoder.x86_emit_mov_m64_r64(address.id, 0, pattern.id)
       buffer.encoder.x86_emit_add_r_imm8(address.id, 8)
       buffer.encoder.x86_emit_add_r_imm8(remaining.id, -1)
-      let retry = buffer.emit_local_jcc(RawNe)
-      buffer.patch_local_rel32(retry, loop_offset)
+      let retry = buffer.emit_local_jcc_rel8(RawNe)
+      buffer.patch_local_rel8(retry, loop_offset)
     }
     ScalarStore(width, value_type, offset) => {
       let (address, immediate) = scalar_memory_address(
@@ -5010,6 +5051,7 @@ fn max_single_inst_bytes(
       allocation.edge_edits_at(block, 1).length()).to_int64() *
       40L +
       28L
+    Switch(_, cases) => 1000L + cases.length().to_int64() * 64L
     _ => 1000L
   }
 }

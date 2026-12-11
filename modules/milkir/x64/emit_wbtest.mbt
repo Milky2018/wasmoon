@@ -455,3 +455,165 @@ test "x64 forward rel8 bound preserves Int64 distances and accounts for live-thr
   let object = emit_verified(function, allocation, frame)
   inspect(object.code().length() > 140, content="true")
 }
+
+///|
+test "x64 switch emission uses direct je below 12 cases and fall-through jump tables from 12 cases" {
+  fn emit_switch_fixture(count : Int32, with_phi_edits : Bool) -> Bytes raise {
+    let params : Array[@native.ValueType] = if with_phi_edits {
+      [I32, I32, I32]
+    } else {
+      [I32]
+    }
+    let builder : @vcode.Builder[X64Inst] = @vcode.Builder::new_with_protocol(
+      "switch_fixture",
+      Platform,
+      params,
+      [I32],
+    )
+    let entry = builder.entry_block()
+    let idx_reg = @vcode.PhysicalReg(7, Int)
+    let (_, p_idx) = builder.append_body(
+      entry,
+      IncomingReg(I32, idx_reg),
+      [@vcode.Input::fixed(builder.parameter(0), idx_reg)],
+      [@vcode.Output::any_location(I32).with_preference(idx_reg)],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    )
+    let keys : Array[UInt64] = []
+    let edges : Array[@vcode.Edge] = []
+    if with_phi_edits {
+      let a_reg = @vcode.PhysicalReg(6, Int)
+      let b_reg = @vcode.PhysicalReg(2, Int)
+      let (_, p_a) = builder.append_body(
+        entry,
+        IncomingReg(I32, a_reg),
+        [@vcode.Input::fixed(builder.parameter(1), a_reg)],
+        [@vcode.Output::any_location(I32).with_preference(a_reg)],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      let (_, p_b) = builder.append_body(
+        entry,
+        IncomingReg(I32, b_reg),
+        [@vcode.Input::fixed(builder.parameter(2), b_reg)],
+        [@vcode.Output::any_location(I32).with_preference(b_reg)],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      let join = builder.create_block([I32])
+      for i in 0..<count {
+        keys.push(i.to_uint64())
+        edges.push(Edge(join, [if i % 2 == 0 { p_a[0] } else { p_b[0] }]))
+      }
+      edges.push(Edge(join, [p_b[0]]))
+      builder.set_terminator(
+        entry,
+        Switch(W32, keys),
+        [@vcode.Input::any(p_idx[0])],
+        edges,
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      |> ignore
+      builder.append_body(
+        join,
+        OutgoingReg(I32, PhysicalReg(0, Int)),
+        [@vcode.Input::any(builder.block_parameter(join, 0))],
+        [],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      |> ignore
+      builder.set_terminator(
+        join,
+        Return,
+        [],
+        [],
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      |> ignore
+    } else {
+      let targets : Array[@vcode.Block] = []
+      for i in 0..<=count {
+        let blk = builder.create_block([])
+        let (_, v) = builder.append_body(
+          blk,
+          LoadConstant(W32, (i + 1).to_uint64()),
+          [],
+          [@vcode.Output::any(I32)],
+          [],
+          @vcode.InstructionMetadata::empty(),
+        )
+        builder.append_body(
+          blk,
+          OutgoingReg(I32, PhysicalReg(0, Int)),
+          [@vcode.Input::any(v[0])],
+          [],
+          [],
+          @vcode.InstructionMetadata::empty(),
+        )
+        |> ignore
+        builder.set_terminator(
+          blk,
+          Return,
+          [],
+          [],
+          [],
+          @vcode.InstructionMetadata::empty(),
+        )
+        |> ignore
+        targets.push(blk)
+      }
+      for i in 0..<count {
+        keys.push(i.to_uint64())
+        edges.push(Edge(targets[i], []))
+      }
+      edges.push(Edge(targets[count], []))
+      builder.set_terminator(
+        entry,
+        Switch(W32, keys),
+        [@vcode.Input::any(p_idx[0])],
+        edges,
+        [],
+        @vcode.InstructionMetadata::empty(),
+      )
+      |> ignore
+    }
+    let function = builder.finish()
+    verify_vcode(function)
+    let allocation = allocate(function)
+    let frame = plan_frame(function, allocation)
+    let object = emit(function, allocation, frame)
+    Bytes::from_array(object.code())
+  }
+
+  let small = emit_switch_fixture(11, false)
+  // Each case body starts with MOV EAX, case + 1. Resolve JE rel32 from
+  // the end of the instruction to distinguish direct edges from JMP stubs.
+  let mut case_index = 0
+  for pos in 0..<small.length() {
+    if small[pos:] is [0x0F, 0x84, i32le(displacement), ..] {
+      let target = pos + 6 + displacement
+      guard small.get_view(start=target) is Some([0xB8, i32le(value), ..]) else {
+        fail("case \{case_index}: JE does not land on its case body")
+      }
+      assert_eq(value, case_index + 1)
+      case_index += 1
+    }
+  }
+  assert_eq(case_index, 11)
+
+  let dense_hex = @hex.encode(emit_switch_fixture(12, false))
+  // From 12 cases: fall-through `jae` (`0f83`), `lea r11, [rip + disp32]` (`4c8d1d`), and `jmp r11` (`41ffe3`), without hot-path `jb` (`0f82`).
+  assert_true(dense_hex.contains("0f83"))
+  assert_true(dense_hex.contains("4c8d1d"))
+  assert_true(dense_hex.contains("41ffe3"))
+  assert_false(dense_hex.contains("0f82"))
+
+  let dense_edits_hex = @hex.encode(emit_switch_fixture(12, true))
+  assert_true(dense_edits_hex.contains("0f83"))
+  assert_true(dense_edits_hex.contains("4c8d1d"))
+  assert_true(dense_edits_hex.contains("41ffe3"))
+}

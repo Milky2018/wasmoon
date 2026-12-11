@@ -3,6 +3,7 @@ priv struct LocalStruct {
   object : @milkir.Value
   type_index : Int32
   initial : @milkir.Value
+  block : Int32
 }
 
 ///|
@@ -28,11 +29,15 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
     cfg.reverse_postorder().length() != function.blocks.length() {
     return false
   }
-  // Do not amplify arbitrary CFGs with an unbounded number of SSA parameters.
-  // BrTable has no edge arguments; leave those functions to a future pass.
+  let switches : Array[Int32] = []
+  let table_targets : Set[Int32] = Set([])
   for block in function.blocks {
-    if block.terminator is Some(BrTable(_, _, _)) {
-      return false
+    if block.terminator is Some(BrTable(_, targets, default_target)) {
+      switches.push(block.id)
+      table_targets.insert(default_target) |> ignore
+      for id in targets {
+        table_targets.insert(id) |> ignore
+      }
     }
   }
   let candidates : Array[LocalStruct] = []
@@ -44,7 +49,7 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
         inst.args is [initial] &&
         initial.ty is (I32 | I64 | Ref) &&
         inst.results is [object] {
-        candidates.push({ object, type_index, initial, })
+        candidates.push({ object, type_index, initial, block: block.id, })
       }
     }
   }
@@ -57,6 +62,15 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
     indexes[candidate.object.id] = index
   }
   let eligible = Array::make(candidates.length(), true)
+  // Every field access is dominated by its allocation. If a switch can be
+  // reached without that allocation, every path from it to an access must
+  // execute the allocation and reset the field. Its edges need no field SSA.
+  if !switches.is_empty() {
+    let dom = cfg.compute_dominance()
+    for i, candidate in candidates {
+      eligible[i] = !switches.any(id => dom.dominates(candidate.block, id))
+    }
+  }
   let reads = Array::make(candidates.length(), false)
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
@@ -122,14 +136,14 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
   entry.set_instructions(prefix + entry_instructions)
   let parameters : Map[Int32, Array[@milkir.Value]] = Map([])
   for block in function.blocks {
-    if block.id != entry.id {
+    if block.id != entry.id && !table_targets.contains(block.id) {
       parameters[block.id] = locals.map(candidate => {
         function.append_block_param(block, candidate.initial.ty)
       })
     }
   }
   for block in function.blocks {
-    let current = if block.id == entry.id {
+    let current = if block.id == entry.id || table_targets.contains(block.id) {
       seeds.copy()
     } else {
       parameters[block.id].copy()
@@ -160,23 +174,45 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
     }
     block.retain_instruction_ids(id => !removed.contains(id))
     if block.terminator is Some(term) {
+      fn args_for(
+        target : Int32,
+        args : Array[@milkir.Value],
+      ) -> Array[@milkir.Value] {
+        if table_targets.contains(target) {
+          args
+        } else {
+          args + current
+        }
+      }
       let rewritten : @milkir.Terminator = match term {
-        Jump(target, args) => Jump(target, args + current)
+        Jump(target, args) => Jump(target, args_for(target, args))
         Branch(condition, left, left_args, right, right_args) =>
           Branch(
             condition,
             left,
-            left_args + current,
+            args_for(left, left_args),
             right,
-            right_args + current,
+            args_for(right, right_args),
           )
         Brz(condition, left, right) =>
-          Branch(condition, right, current.copy(), left, current.copy())
+          Branch(
+            condition,
+            right,
+            args_for(right, []),
+            left,
+            args_for(left, []),
+          )
         Brnz(condition, left, right) =>
-          Branch(condition, left, current.copy(), right, current.copy())
+          Branch(
+            condition,
+            left,
+            args_for(left, []),
+            right,
+            args_for(right, []),
+          )
         _ => term
       }
-      block.set_terminator(rewritten)
+      block.set_terminator(rewritten, metadata=block.terminator_metadata())
     }
   }
   true

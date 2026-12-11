@@ -181,58 +181,99 @@ fn emit_switch_edges(
   cases : Array[UInt64],
   index : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
-  if cases.is_empty() {
-    emit_edge_moves(buffer, function, allocation, frame, block, 0)
-    buffer.x86_emit_jmp_rel32(
-      function
-      .block_index(
-        threaded_branch_target(
-          function,
-          allocation,
-          function.instruction_successor_target(instruction, 0).unwrap(),
-        ),
-      )
-      .unwrap(),
+  fn target(i : Int32) -> Int32 raise X64EmitError {
+    let successor = function
+      .instruction_successor_target(instruction, i)
+      .unwrap()
+    function
+    .block_index(threaded_branch_target(function, allocation, successor))
+    .unwrap()
+  }
+  fn jump(i : Int32) -> Unit raise X64EmitError {
+    emit_edge_moves(buffer, function, allocation, frame, block, i)
+    buffer.x86_emit_jmp_rel32(target(i))
+  }
+  // Wasm br_table supplies consecutive keys. Switches below twelve cases and
+  // sparse keys use the direct comparison chain below.
+  let dense = cases.length() >= 12 &&
+    (for i, key in cases {
+      if key != i.to_uint64() {
+        break false
+      }
+    } nobreak {
+      true
+    })
+  if dense {
+    let default_index = cases.length()
+    emit_switch_compare(buffer, width, index, default_index.to_uint64())
+    let default_branch = if allocation
+      .edge_edits_at(block, default_index)
+      .is_empty() {
+      buffer.x86_emit_jcc_rel32(RawHs, target(default_index))
+      None
+    } else {
+      Some(buffer.emit_local_jcc(RawHs))
+    }
+    // Spill edits can put the index in r10. Copy it before loading the
+    // table base into r11, and discard any stale upper bits of a W32 index.
+    buffer.encoder.x86_emit_gpr(
+      Mov,
+      if width == W32 {
+        R32
+      } else {
+        R64
+      },
+      10,
+      index.id,
     )
+    buffer.emit_byte(0x4C) // lea r11, [rip + disp32]
+    buffer.emit_byte(0x8D)
+    buffer.emit_byte(0x1D)
+    let displacement = buffer.position()
+    emit_u32_le(buffer.encoder, 0)
+    buffer.encoder.x86_emit_movsxd_r64_m32_indexed(10, 11, 10, 2, 0)
+    buffer.encoder.x86_emit_gpr(Add, R64, 11, 10)
+    buffer.encoder.x86_emit_jmp_r64(11)
+    let table = buffer.position()
+    buffer.patch_local_rel32(displacement, table)
+    let stubs : Array[(Int32, Int32)] = []
+    for i in 0..<cases.length() {
+      let entry = buffer.position()
+      emit_u32_le(buffer.encoder, 0)
+      if allocation.edge_edits_at(block, i).is_empty() {
+        buffer.add_x86_rel32_fixup(target(i), entry, table)
+      } else {
+        stubs.push((entry, i))
+      }
+    }
+    for (entry, i) in stubs {
+      patch_relative_branch(
+        buffer,
+        entry,
+        buffer.position(),
+        32,
+        next_instruction_offset=table,
+      )
+      jump(i)
+    }
+    if default_branch is Some(branch) {
+      buffer.patch_local_rel32(branch, buffer.position())
+      jump(default_index)
+    }
     return
   }
-  let case_branches : Array[(Int32, Int32)] = []
-  for successor_index, bits in cases {
+  let case_stubs : Array[(Int32, Int32)] = []
+  for i, bits in cases {
     emit_switch_compare(buffer, width, index, bits)
-    buffer.emit_byte(0x0F)
-    buffer.emit_byte(x86_cond_to_jcc_opcode(RawEq))
-    case_branches.push((buffer.position(), successor_index))
-    emit_u32_le(buffer.encoder, 0)
+    if allocation.edge_edits_at(block, i).is_empty() {
+      buffer.x86_emit_jcc_rel32(RawEq, target(i))
+    } else {
+      case_stubs.push((buffer.emit_local_jcc(RawEq), i))
+    }
   }
-  emit_edge_moves(buffer, function, allocation, frame, block, cases.length())
-  buffer.x86_emit_jmp_rel32(
-    function
-    .block_index(
-      threaded_branch_target(
-        function,
-        allocation,
-        function
-        .instruction_successor_target(instruction, cases.length())
-        .unwrap(),
-      ),
-    )
-    .unwrap(),
-  )
-  for (branch, successor_index) in case_branches {
-    patch_relative_branch(buffer, branch, buffer.position(), 32)
-    emit_edge_moves(buffer, function, allocation, frame, block, successor_index)
-    buffer.x86_emit_jmp_rel32(
-      function
-      .block_index(
-        threaded_branch_target(
-          function,
-          allocation,
-          function
-          .instruction_successor_target(instruction, successor_index)
-          .unwrap(),
-        ),
-      )
-      .unwrap(),
-    )
+  jump(cases.length())
+  for (branch, i) in case_stubs {
+    buffer.patch_local_rel32(branch, buffer.position())
+    jump(i)
   }
 }

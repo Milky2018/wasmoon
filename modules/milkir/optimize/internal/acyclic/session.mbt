@@ -27,6 +27,7 @@ priv struct OptimizerSession {
   union_changes : Array[(Int32, @milkir.Value?)]
   constants : Array[Int64?]
   use_counts : Array[Int32]
+  zero_tested_remainders : Set[Int32]
   mut staged_candidates : Array[@milkir.Inst]?
   stats : AcyclicRewriteStats
 }
@@ -39,6 +40,7 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
     union_changes: [],
     constants: Array::make(func.next_value_id, None),
     use_counts: compute_use_counts(func),
+    zero_tested_remainders: Set([]),
     staged_candidates: None,
     stats: AcyclicRewriteStats(),
   }
@@ -46,6 +48,22 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
       self.index_definition(inst)
+      if inst.opcode is Scalar(IntCompare(Eq | Ne)) && inst.operands is [a, b] {
+        let remainder = match (func.defining_inst(a), func.defining_inst(b)) {
+          (
+            Some({ opcode: Scalar(IntBinary(SignedRem)), .. }),
+            Some({ opcode: Scalar(IntConst(0L)), .. }),
+          ) => a
+          (
+            Some({ opcode: Scalar(IntConst(0L)), .. }),
+            Some({ opcode: Scalar(IntBinary(SignedRem)), .. }),
+          ) => b
+          _ => continue
+        }
+        if self.has_single_use(remainder) {
+          self.zero_tested_remainders.insert(remainder.id) |> ignore
+        }
+      }
     }
   }
   self

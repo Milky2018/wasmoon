@@ -169,6 +169,16 @@ fn OptimizerSession::divide_by_constant(
     self.stage_pure_candidate(Scalar(Convert(IntReduce)), [high], I32).unwrap()
   }
   let power_of_two = (divisor & (divisor - 1UL)) == 0UL
+  // Only divisibility is observable at a sole equality/inequality test with zero.
+  if power_of_two &&
+    (
+      op == UnsignedRem ||
+      (op == SignedRem && self.zero_tested_remainders.contains(result.id))
+    ) {
+    let remainder = immediate(And, numerator, divisor - 1UL)
+    self.commit_candidates(marker, prefix)
+    return self.replace_with_alias(inst, remainder)
+  }
   let mut quotient = if signed {
     let value = if power_of_two {
       let sign = immediate(SignedShiftRight, numerator, (width - 1).to_uint64())
@@ -202,11 +212,6 @@ fn OptimizerSession::divide_by_constant(
       value
     }
   } else if power_of_two {
-    if op is UnsignedRem {
-      let remainder = immediate(And, numerator, divisor - 1UL)
-      self.commit_candidates(marker, prefix)
-      return self.replace_with_alias(inst, remainder)
-    }
     immediate(UnsignedShiftRight, numerator, (63 - divisor.clz()).to_uint64())
   } else {
     let (magic, shift, add) = unsigned_division_magic(divisor, width)

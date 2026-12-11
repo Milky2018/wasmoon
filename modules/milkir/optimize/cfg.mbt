@@ -1057,3 +1057,16 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
   }
   result
 }
+
+///|
+fn conditional_edges(
+  block : @milkir.Block,
+  compact : Bool,
+) -> (@milkir.Value, Int32, Array[@milkir.Value], Int32, Array[@milkir.Value])? {
+  match block.terminator {
+    Some(Branch(c, a, aa, b, ba)) => Some((c, a, aa, b, ba))
+    Some(Brnz(c, a, b)) if compact => Some((c, a, [], b, []))
+    Some(Brz(c, a, b)) if compact => Some((c, b, [], a, []))
+    _ => None
+  }
+}
