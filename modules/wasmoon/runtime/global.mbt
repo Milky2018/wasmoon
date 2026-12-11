@@ -5,8 +5,7 @@ struct GlobalInstance {
   mut binding : ResourceBinding?
   type_ : @types.GlobalType
   mut value : @types.Value
-  mut native_storage : FixedArray[Int64]?
-  mut native : NativeGlobalBinding?
+  mut native : NativeGlobalStorage?
 }
 
 ///|
@@ -15,7 +14,7 @@ pub fn GlobalInstance::GlobalInstance(
   value : @types.Value,
 ) -> GlobalInstance raise RuntimeError {
   guard value_fits_kind(value, type_.value_type) else { raise TypeMismatch }
-  { type_, value, native: None, native_storage: None, binding: None, }
+  { type_, value, native: None, binding: None, }
 }
 
 ///|
@@ -24,7 +23,7 @@ pub fn GlobalInstance::get(
 ) -> @types.Value raise RuntimeError {
   check_resource_open(self.binding)
   match self.native {
-    Some(binding) => (binding.read)()
+    Some(state) => (state.binding.read)()
     None => self.value
   }
 }
@@ -42,7 +41,7 @@ pub fn GlobalInstance::set(
     raise TypeMismatch // attempting to mutate immutable global
   }
   match self.native {
-    Some(binding) => (binding.write)(value)
+    Some(state) => (state.binding.write)(value)
     None => self.value = value
   }
 }
@@ -72,24 +71,37 @@ pub impl Debug for NativeGlobalBinding with fn to_repr(_self) {
 pub fn GlobalInstance::native_binding(
   self : GlobalInstance,
 ) -> NativeGlobalBinding? {
-  self.native
+  self.native.map(state => state.binding)
+}
+
+///|
+#derive(Debug)
+pub struct NativeGlobalStorage {
+  binding : NativeGlobalBinding
+  words : FixedArray[Int64]?
 }
 
 ///|
 pub fn GlobalInstance::native_storage(
   self : GlobalInstance,
-) -> FixedArray[Int64]? {
-  self.native_storage
+) -> NativeGlobalStorage? {
+  self.native
+}
+
+///|
+pub fn GlobalInstance::bind_storage(
+  self : GlobalInstance,
+  storage : NativeGlobalStorage,
+) -> Unit {
+  self.native = Some(storage)
 }
 
 ///|
 pub fn GlobalInstance::bind_native(
   self : GlobalInstance,
   binding : NativeGlobalBinding,
-  storage? : FixedArray[Int64],
 ) -> Unit {
-  self.native_storage = storage
-  self.native = Some(binding)
+  self.bind_storage({ binding, words: None, })
 }
 
 ///|
@@ -98,17 +110,16 @@ fn GlobalInstance::close(self : GlobalInstance) -> Unit {
     binding.active.val = false
   }
   self.value = Null
-  if self.native is Some(binding) {
-    self.native_storage = None
+  if self.native is Some(state) {
     self.native = None
-    (binding.release)()
+    (state.binding.release)()
   }
 }
 
 ///|
 fn GlobalInstance::root(self : GlobalInstance) -> @types.Value {
   match self.native {
-    Some(binding) => (binding.root)()
+    Some(state) => (state.binding.root)()
     None => self.value
   }
 }

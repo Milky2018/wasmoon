@@ -101,8 +101,12 @@ for original source-byte positions, cache compatibility and exception delivery.
 
 Instances created from the same native `LoadedArtifact` share linked function
 bodies and lazily installed entry trampolines. Each instance has its own
-VMContext, import bindings and code quota. Closing one instance preserves the
-entries used by its siblings.
+VMContext and import bindings. Each budget pays once for the shared image and
+for each entry signature it uses. Instance-bound callables and import batches
+are charged separately. Store-bound modules remain callable by sibling modules
+until the last binding closes. Close modules and Stores on the registering
+thread after calls and continuations have finished. This
+withdraws trap ranges before releasing executable memory.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no

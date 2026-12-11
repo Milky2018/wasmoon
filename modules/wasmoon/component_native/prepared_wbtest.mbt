@@ -584,3 +584,66 @@ test "same-name imports resolve the function assigned to each instance slot" {
     assert_eq(resolved, address)
   }
 }
+
+///|
+test "rollback and both close orders return bound JIT code reservations" {
+  let module_ = @core_wat.parse("(module (func (result i32) i32.const 7))")
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
+  let loaded = verify_component_artifact(artifact)
+  for store_first in [false, true] {
+    let budget = @runtime.ResourceBudget::new()
+    let (store, instance) = @executor.instantiate_module(module_)
+    defer store.close()
+    fn bind() -> @core_jit.JITModuleContext raise {
+      let jm = @jit.JITModule::load_artifact(
+        loaded,
+        [([], [I32])],
+        resource_budget=Some(budget),
+      )
+      @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(
+        _,
+      ) {
+        false
+      }).0
+    }
+    let first = bind()
+    let baseline = budget.used(CodeBytes)
+    assert_true(baseline > 0L)
+    let original = store.lookup_jit_funcref_ptr(instance.func_addrs[0])
+    assert_true(original is Some(_))
+    store.with_instantiation(fn() -> Unit raise {
+      let second = bind()
+      assert_true(budget.used(CodeBytes) > baseline)
+      assert_not_eq(
+        store.lookup_jit_funcref_ptr(instance.func_addrs[0]),
+        original,
+      )
+      second.close()
+      raise @runtime.RuntimeError::OutOfMemory
+    }) catch {
+      @runtime.RuntimeError::OutOfMemory => ()
+      error => fail(error.to_string())
+    }
+    assert_eq(budget.used(CodeBytes), baseline)
+    assert_eq(store.lookup_jit_funcref_ptr(instance.func_addrs[0]), original)
+    let second = bind()
+    if store_first {
+      store.close()
+    } else {
+      first.close()
+      assert_eq(second.call_core_func(store, instance, 0, []), [I32(7)])
+      second.close()
+      assert_true(store.jit_funcref_entries().is_empty())
+    }
+    assert_eq(budget.used(CodeBytes), 0L)
+    assert_eq(first.jit_module.get_func_count(), 0)
+    assert_eq(second.jit_module.get_func_count(), 0)
+    first.close()
+    second.close()
+  }
+}

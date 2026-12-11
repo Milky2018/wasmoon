@@ -99,6 +99,7 @@ pub type MachineCodeBuffer = @hw.CodeBuffer
 pub using @hw {
   encode_move_wide,
   encode_register_branch,
+  encode_load_scaled_x,
   encode_imm_binary,
   AARCH64_RET,
 }

@@ -257,7 +257,7 @@ pub fn value_to_slot(@types.Value) -> @bridge.GcSlot
 
 pub fn value_type_may_hold_gc_ref(@types.ValueType) -> Bool
 
-pub fn verify_artifact(@artifact.Artifact, @loader.ArtifactCompatibility) -> LoadedArtifact raise @loader.ArtifactLoadError
+pub fn verify_artifact(@artifact.Artifact, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise @loader.ArtifactLoadError
 
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> LoadedArtifact raise @loader.ArtifactLoadError
 
@@ -671,6 +671,7 @@ pub fn NativeTarget::not_equal(Self, Self) -> Bool
 pub fn NativeTarget::to_repr(Self) -> @debug.Repr
 
 pub type NativeTrapCode
+pub fn NativeTrapCode::unregister(Self) -> Unit
 
 type NativeUncaughtException
 pub fn NativeUncaughtException::close(Self) -> Unit

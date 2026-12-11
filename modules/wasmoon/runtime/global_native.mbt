@@ -1,11 +1,10 @@
 ///|
-/// A native global retains the reference codec and module indices it needs.
+/// A native global retains its Store reference codec.
 /// The context independently retains the words when it adopts the binding.
 pub fn Store::prepare_native_global(
   self : Store,
   global : GlobalInstance,
-  functions : ReadOnlyArray[Int32],
-) -> (NativeGlobalBinding, FixedArray[Int64]) raise RuntimeError {
+) -> NativeGlobalStorage raise RuntimeError {
   guard @global_cell.NativeGlobalCell::try_alloc() is Some(cell) else {
     raise OutOfMemory
   }
@@ -22,13 +21,6 @@ pub fn Store::prepare_native_global(
         if @native_bridge.decode_store_funcref(raw) is Some(addr) {
           return FuncRef(addr)
         }
-        if @native_bridge.decode_funcref_idx(raw) is Some(index) {
-          return if index >= 0 && index < functions.length() {
-            FuncRef(functions[index])
-          } else {
-            Null
-          }
-        }
         if @native_bridge.is_funcref_ptr(raw) {
           let ptr = @native_bridge.untag_funcref_ptr(raw)
           return match references.funcref_registry.lookup_store_addr(ptr) {
@@ -36,7 +28,7 @@ pub fn Store::prepare_native_global(
             None => Null
           }
         }
-        FuncRef(raw.to_int())
+        raise InvalidHandle
       }
       ExternRef
       | RefExtern
@@ -55,18 +47,12 @@ pub fn Store::prepare_native_global(
   }
   fn write(value : @types.Value) -> Unit raise RuntimeError {
     match value {
-      FuncRef(addr) => {
-        let word = if references.funcref_registry.lookup_ptr(addr) is Some(ptr) {
-          @native_bridge.tag_funcref_ptr(ptr)
-        } else if functions[:].search(addr) is Some(index) {
-          @native_bridge.encode_funcref_idx(index)
-        } else {
-          0L
-        }
-        cell.write(word, 0L)
-      }
-      ExternRef(_) | ExnRef(_) | StructRef(_) | ArrayRef(_) | I31(_) =>
-        cell.write(references.encode_table_value(value).1, 0L)
+      FuncRef(_)
+      | ExternRef(_)
+      | ExnRef(_)
+      | StructRef(_)
+      | ArrayRef(_)
+      | I31(_) => cell.write(references.encode_table_value(value).1, 0L)
       _ => {
         let slot = @native_bridge.value_to_slot(value)
         cell.write(slot.lo, slot.hi)
@@ -81,5 +67,5 @@ pub fn Store::prepare_native_global(
     write,
     release: fn() { cell.close() },
   }
-  (binding, cell.storage())
+  { binding, words: Some(cell.storage()), }
 }

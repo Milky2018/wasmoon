@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "trap_code.h"
 #include "../memory/memory_ops.h"
 
@@ -19,10 +20,18 @@ typedef struct jit_trap_code {
 static _Thread_local jit_trap_code_t *thread_code;
 static _Thread_local uint64_t next_code_id;
 
-static void release_trap_code(void *object) {
+MOONBIT_FFI_EXPORT void wasmoon_unregister_trap_code(void *object) {
     jit_trap_code_t *code = object;
+    if (!code->link) return;
     *code->link = code->next;
     if (code->next) code->next->link = code->link;
+    code->link = NULL;
+    code->next = NULL;
+}
+
+static void release_trap_code(void *object) {
+    jit_trap_code_t *code = object;
+    wasmoon_unregister_trap_code(code);
     if (code->symbols) moonbit_decref(code->symbols);
     if (code->reachable) moonbit_decref(code->reachable);
     if (code->context) moonbit_decref(code->context);
@@ -60,6 +69,7 @@ MOONBIT_FFI_EXPORT int64_t *wasmoon_imported_code_ids(int64_t entry) {
 MOONBIT_FFI_EXPORT void *wasmoon_register_linked_code(
     void *context, int64_t *ranges, int64_t start, int32_t size, int64_t *reachable
 ) {
+    if (size < 0 || !reachable || Moonbit_array_length(reachable) == 0) abort();
     jit_trap_code_t *code = wasmoon_register_trap_code(context, NULL, ranges);
     code->entry_start = (uintptr_t)start;
     code->entry_size = (uint32_t)size;
@@ -102,6 +112,7 @@ static const jit_trap_code_t *linked_code_for(const jit_context_t *ctx) {
 
 static int reachable_from(const jit_trap_code_t *root, const jit_trap_code_t *candidate) {
     if (!root) return 1; // Store registry already scopes its members.
+    if (!root->reachable || !candidate->reachable) return 0;
     for (int i = 0; i < Moonbit_array_length(root->reachable); ++i)
         if (root->reachable[i] == candidate->reachable[0]) return 1;
     return 0;
@@ -121,6 +132,7 @@ static const jit_trap_code_t *find_owner(const jit_trap_code_t *head,
 }
 
 MOONBIT_FFI_EXPORT void *wasmoon_find_trap_symbols(jit_trap_code_t *code, int64_t pc) {
+    if (!code->link) return NULL;
     const jit_trap_code_t *owner = code->registry ?
         find_owner(code->registry->trap_code, NULL, (uintptr_t)pc, NULL) :
         find_owner(thread_code, code, (uintptr_t)pc, NULL);

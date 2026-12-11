@@ -139,25 +139,19 @@ pub fn init_jit_globals_from_store(
 
 ///|
 fn publish_global_bindings(
-  pending : Map[
-    Int32,
-    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
-  ],
+  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalStorage)],
 ) -> Unit {
   for _, pair in pending {
-    pair.0.bind_native(pair.1, storage=pair.2)
+    pair.0.bind_storage(pair.1)
   }
 }
 
 ///|
 fn discard_global_bindings(
-  pending : Map[
-    Int32,
-    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
-  ],
+  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalStorage)],
 ) -> Unit {
   for _, pair in pending {
-    (pair.1.release)()
+    (pair.1.binding.release)()
   }
 }
 
@@ -166,10 +160,7 @@ fn prepare_jit_globals(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   jit_module : @compiled_jit.JITModule,
-  pending : Map[
-    Int32,
-    (@runtime.GlobalInstance, @runtime.NativeGlobalBinding, FixedArray[Int64]),
-  ],
+  pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalStorage)],
 ) -> Int64 raise @runtime.RuntimeError {
   store.check_instance(instance)
   if jit_module.has_callable_metadata() && store.native_heap() is Some(heap) {
@@ -191,28 +182,22 @@ fn prepare_jit_globals(
   let pointers = FixedArray::make(count, 0L)
   for i, global_addr in instance.global_addrs {
     let global = store.get_global(global_addr)
-    if pending.get(global_addr) is Some((_, existing, _)) {
-      pointers[i] = existing.address
+    if pending.get(global_addr) is Some((_, state)) {
+      pointers[i] = state.binding.address
       continue
     }
-    let cell = match global.native_binding() {
-      Some(binding) => {
-        if global.native_storage() is Some(words) {
-          owners.push(words)
-        }
-        binding.address
-      }
+    let state = match global.native_storage() {
+      Some(state) => state
       None => {
-        let (binding, words) = store.prepare_native_global(
-          global,
-          instance.func_addrs,
-        )
-        owners.push(words)
-        pending[global_addr] = (global, binding, words)
-        binding.address
+        let state = store.prepare_native_global(global)
+        pending[global_addr] = (global, state)
+        state
       }
     }
-    pointers[i] = cell
+    if state.words is Some(words) {
+      owners.push(words)
+    }
+    pointers[i] = state.binding.address
   }
   jit_module.bind_globals(pointers, owners~)
 }
@@ -238,9 +223,9 @@ pub fn register_owned_instance_funcrefs_for_jit(
 ) -> FuncrefRegistration raise @runtime.RuntimeError {
   let registration = register_pending_funcrefs(jit_module, instance, store)
   errdefer registration.release()
-  store.retain_jit_callable_owner(jit_module.retain_callable_owner())
   store.native_callable_registry() |> ignore
   store.check_instance(instance)
+  jit_module.own_store_registration(store, registration.lease)
   registration
 }
 
@@ -421,20 +406,6 @@ pub fn init_bulk_segments(
     error =>
       raise LinkErrorDetail("native continuation preparation failed: \{error}")
   }
-  // Imported functions retain their actual Store type, which can be a subtype
-  // of the signature declared by this module's import.
-  let func_table_types : Array[Int32] = [
-    for address in instance.func_addrs => {
-      store.get_func_canonical_type_idx(address)
-    }
-  ]
-
-  // Build store func_addr -> module func_idx map (for GlobalGet funcref).
-  let func_addr_to_idx : Map[Int32, Int32] = Map([])
-  for i, addr in instance.func_addrs {
-    func_addr_to_idx.set(addr, i)
-  }
-
   // Initial dropped flags from the instantiated instance state.
   let data_dropped : Array[Bool] = []
   for i in 0..<mod_.datas.length() {
@@ -469,24 +440,10 @@ pub fn init_bulk_segments(
           // JIT GC refs are encoded as (gc_ref << 1), where gc_ref = idx + 1.
           raw = (idx + 1).to_int64() << 1
         ArrayRef(idx) => raw = (idx + 1).to_int64() << 1
-        FuncRef(store_addr) =>
-          match func_addr_to_idx.get(store_addr) {
-            Some(func_idx) => {
-              let ptr = jm.get_func_ptr(func_idx)
-              let t = if func_idx >= 0 && func_idx < func_table_types.length() {
-                func_table_types[func_idx]
-              } else {
-                -1
-              }
-              ty = t.to_int64()
-              raw = if ptr != 0L {
-                @wasmoon_jit.tag_funcref_ptr(ptr)
-              } else {
-                @wasmoon_jit.encode_funcref_idx(func_idx)
-              }
-            }
-            None => ()
-          }
+        FuncRef(store_addr) => {
+          raw = encode_store_funcref_for_jit(value, store, jm, instance)
+          ty = store.get_func_canonical_type_idx(store_addr).to_int64()
+        }
         // Numeric / unsupported values are not valid in element segments.
         _ => ()
       }

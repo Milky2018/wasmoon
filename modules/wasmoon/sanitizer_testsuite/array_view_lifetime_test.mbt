@@ -105,6 +105,9 @@ test "array metadata views do not root discarded objects or escape Store close" 
     }
     assert_false(heap.is_valid(object))
     assert_true(heap.verify())
+    // Keep the executable entry live to exercise the heap view after Store close.
+    let release_code = context.jit_module.retain_callable_owner()
+    defer release_code()
     for closed in [false, true] {
       if closed {
         store.close()

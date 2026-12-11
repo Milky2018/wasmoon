@@ -101,7 +101,11 @@ test "trap code follows callable registry rebinding and executable lifetime" {
   assert_true(find_trap_symbols(caller.linked_code.unwrap(), pc) is None)
   callee.bind_callable_registry(registry, [], [])
   assert_true(find_trap_symbols(code, pc) is Some(_))
+  let old_registration = callee.trap_code.unwrap()
   callee.bind_callable_registry(NativeCallableRegistry(), [], [])
+  assert_true(
+    find_trap_symbols(old_registration, caller.address_ranges[0].start) is None,
+  )
   assert_true(find_trap_symbols(code, pc) is None)
   callee.bind_callable_registry(registry, [], [])
   let release = callee.retain_callable_owner()
@@ -228,4 +232,31 @@ test "shared image and entry charges follow each budget's last lease" {
   second.release()
   y.clear()
   assert_eq(qa.used(), 0L)
+}
+
+///|
+test "image and callable admission return the same CodeBytes error" {
+  let loaded = transaction_test_loaded_artifact()
+  let probe = @runtime.ResourceBudget::new()
+  let image = loaded.acquire_image(
+    code_quota=Some(probe.native_quota(CodeBytes)),
+  )
+  let image_bytes = probe.used(CodeBytes)
+  image.release()
+  assert_true(image_bytes > 0L)
+  for limit in [0L, image_bytes] {
+    let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+    try
+      JITModule::load_artifact(loaded, [([], [])], resource_budget=Some(budget))
+    catch {
+      CodeQuotaExceeded => ()
+      error => raise error
+    } noraise {
+      jm => {
+        jm.close()
+        fail("expected CodeBytes admission failure")
+      }
+    }
+    assert_eq(budget.used(CodeBytes), 0L)
+  }
 }

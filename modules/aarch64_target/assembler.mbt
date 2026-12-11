@@ -42,6 +42,15 @@ pub fn encode_move_wide(
 }
 
 ///|
+/// LDR Xt, [Xn, Xm, LSL #3].
+pub fn encode_load_scaled_x(rt : Int32, rn : Int32, rm : Int32) -> UInt32 {
+  0xf8607800U |
+  ((rm.reinterpret_as_uint() & 31U) << 16) |
+  ((rn.reinterpret_as_uint() & 31U) << 5) |
+  (rt.reinterpret_as_uint() & 31U)
+}
+
+///|
 pub fn encode_register_branch(rn : Int32, link~ : Bool = false) -> UInt32 {
   let base = if link { 0xd63f0000U } else { 0xd61f0000U }
   base | ((rn.reinterpret_as_uint() & 31U) << 5)

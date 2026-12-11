@@ -448,7 +448,12 @@ static int init_stack_bounds(void) {
     int result = pthread_attr_getstack(&attr, &stack_addr, &stack_size);
     pthread_attr_getguardsize(&attr, &g_stack_guard_size);
     long page = sysconf(_SC_PAGESIZE);
-    if (page > 0) stack_page_size = (size_t)page;
+    if (page > 0) {
+        stack_page_size = (size_t)page;
+        // pthread attributes can report the requested, unrounded guard length.
+        size_t tail = g_stack_guard_size % stack_page_size;
+        if (tail) g_stack_guard_size += stack_page_size - tail;
+    }
     pthread_attr_destroy(&attr);
     if (result != 0 || !stack_addr || !stack_size) return 0;
     // On Linux, stack_addr is the low address.

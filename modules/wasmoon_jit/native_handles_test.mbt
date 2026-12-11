@@ -1618,4 +1618,5 @@ test "a context keeps its bound global storage across owner close" {
   let address = @jit_ffi.c_jit_read_i64(table)
   assert_eq(@jit_ffi.c_jit_read_i64(address), 17L)
   assert_eq(@jit_ffi.c_jit_read_i64(address + 8L), 23L)
+  context.bind_globals([]) |> ignore
 }

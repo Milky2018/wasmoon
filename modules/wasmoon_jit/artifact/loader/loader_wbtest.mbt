@@ -361,3 +361,40 @@ test "artifact identity indices keep forward code and external targets distinct"
     result is Err(UnknownSymbol(kind="external", name="wasm.function.2")),
   )
 }
+
+///|
+test "record limits allow a selectively compiled function at a higher source index" {
+  let original = loader_artifact()
+  let function = original.functions[0]
+  let sparse = {
+    ..original,
+    imports: [],
+    functions: [
+      {
+        ..function,
+        identity: { ..function.identity, function_index: 9, },
+        relocations: [],
+      },
+    ],
+  }
+  let limits = {
+    ..@artifact.DecodeLimits::default(),
+    max_imports: 0,
+    max_functions: 1,
+    max_function_slots: 10,
+  }
+  let compatibility = loader_compatibility(sparse)
+  load_artifact(@artifact.encode(sparse), compatibility, limits~) |> ignore
+  verify_artifact(sparse, compatibility, limits~) |> ignore
+  try
+    verify_artifact(sparse, compatibility, limits={
+      ..limits,
+      max_function_slots: 9,
+    })
+  catch {
+    Incompatible(cause=InvalidFunctionIndex(index=9)) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected the source function index to exceed the slot limit")
+  }
+}

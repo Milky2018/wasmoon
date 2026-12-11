@@ -174,13 +174,11 @@ fn verify_artifact_identities(
   expected : ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> Unit raise ArtifactIncompatible {
-  let slots = (limits.max_imports.to_int64() + limits.max_functions.to_int64()).min(
-    2147483647L,
-  )
   let function_indices : @hashset.HashSet[Int32] = HashSet([])
   let import_symbols : @hashset.HashSet[String] = HashSet([])
   for import_ in decoded.imports {
-    if import_.function_index < 0 || import_.function_index.to_int64() >= slots {
+    if import_.function_index < 0 ||
+      import_.function_index >= limits.max_function_slots {
       raise InvalidFunctionIndex(index=import_.function_index)
     }
     if !function_indices.insert_and_check(import_.function_index) {
@@ -205,7 +203,7 @@ fn verify_artifact_identities(
   let symbols = import_symbols.copy()
   for function in decoded.functions {
     if function.identity.function_index < 0 ||
-      function.identity.function_index.to_int64() >= slots {
+      function.identity.function_index >= limits.max_function_slots {
       raise InvalidFunctionIndex(index=function.identity.function_index)
     }
     if !function_indices.insert_and_check(function.identity.function_index) {

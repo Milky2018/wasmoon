@@ -1162,7 +1162,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
         (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)sizeof(jit_runtime_state_t)
     };
     size_t prefix = sizeof(native_layout_fields) + sizeof(poll_layout_fields);
-    moonbit_bytes_t bytes = moonbit_make_bytes(prefix + sizeof(inline_layout), 0);
+    moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)(prefix + sizeof(inline_layout)), 0);
     memcpy(bytes + prefix, inline_layout, sizeof(inline_layout));
     memcpy(bytes, native_layout_fields, sizeof(native_layout_fields));
     memcpy(bytes + sizeof(native_layout_fields), poll_layout_fields, sizeof(poll_layout_fields));

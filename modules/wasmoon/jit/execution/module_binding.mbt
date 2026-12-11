@@ -250,12 +250,11 @@ pub fn bind_owned_jit_module_context(
   context.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
     error => raise HostcallDispatcher(error)
   }
-  context.registration = Some(funcrefs)
-  store.retain_jit_callable_owner(jit_module.retain_callable_owner())
   store.native_callable_registry() |> ignore
   store.check_instance(instance) catch {
     error => raise FuncrefRegistration(error)
   }
+  jit_module.own_store_registration(store, funcrefs.lease)
   publish_global_bindings(pending)
   (context, funcrefs)
 }

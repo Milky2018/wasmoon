@@ -65,6 +65,11 @@ pub fn NativeCallableBatch::register_linked_code(
 pub type NativeTrapCode
 
 ///|
+/// Withdraw on the registering thread before closing the executable mappings.
+#borrow(self)
+pub extern "c" fn NativeTrapCode::unregister(self : NativeTrapCode) -> Unit = "wasmoon_unregister_trap_code"
+
+///|
 #borrow(context, view)
 #owned(ranges)
 extern "c" fn register_code_ranges(

@@ -30,6 +30,8 @@ pub(all) struct DecodeLimits {
   max_artifact_bytes : Int32
   max_imports : Int32
   max_functions : Int32
+  // Includes uncompiled slots in the source module function index space.
+  max_function_slots : Int32
   max_cpu_features : Int32
   max_string_bytes : Int32
   max_signature_values : Int32
@@ -49,6 +51,7 @@ pub fn DecodeLimits::default() -> DecodeLimits {
     max_artifact_bytes: 512 * 1024 * 1024,
     max_imports: 100_000,
     max_functions: 1_000_000,
+    max_function_slots: 1_100_000,
     max_cpu_features: 256,
     max_string_bytes: 1024 * 1024,
     max_signature_values: 10_000,

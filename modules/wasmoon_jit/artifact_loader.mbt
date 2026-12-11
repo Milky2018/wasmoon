@@ -72,9 +72,10 @@ fn prepare_loaded_artifact(
 pub fn verify_artifact(
   artifact : @artifact.Artifact,
   compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact raise ArtifactLoadError {
   prepare_loaded_artifact(
-    @artifact_loader.verify_artifact(artifact, compatibility).snapshot(),
+    @artifact_loader.verify_artifact(artifact, compatibility, limits~).snapshot(),
   )
 }
 

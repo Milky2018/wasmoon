@@ -114,6 +114,7 @@ struct AddressRange {
 struct JITModule {
   functions : Map[Int32, JITFunction]
   mut callables : @wasmoon_jit.NativeCallableBatch?
+  mut store_bindings : Array[@runtime.StoreJITBinding]
   mut callable_owners : Int32
   mut close_requested : Bool
   by_name : Map[String, Int32]
@@ -137,6 +138,7 @@ pub fn JITModule::JITModule() -> JITModule {
     functions: Map([]),
     callables: None,
     callable_owners: 0,
+    store_bindings: [],
     close_requested: false,
     by_name: Map([]),
     address_ranges: [],
@@ -163,6 +165,16 @@ fn artifact_function_name(
     function_names[function_index]
   } else {
     "func_\{function_index}"
+  }
+}
+
+///|
+fn module_install_error(
+  cause : @wasmoon_jit.JitInstallError,
+) -> JITModuleLoadError {
+  match cause {
+    CodeQuotaExceeded => CodeQuotaExceeded
+    _ => ArtifactInstallationFailed(cause~)
   }
 }
 
@@ -200,7 +212,7 @@ fn stage_artifact_imports(
             )
         }
         offsets[name] = @wasmoon_jit.append_trampoline_bytes(bytes, code) catch {
-          cause => raise ArtifactInstallationFailed(cause~)
+          cause => raise module_install_error(cause)
         }
       }
       _ =>
@@ -219,8 +231,7 @@ fn stage_artifact_imports(
     code_quota=resource_budget.map(b => b.native_quota(CodeBytes)),
   )
   let batch = installer.install_trampoline_bytes(bytes) catch {
-    CodeQuotaExceeded => raise CodeQuotaExceeded
-    error => raise ArtifactInstallationFailed(cause=error)
+    error => raise module_install_error(error)
   }
   for name, offset in offsets {
     targets[name] = batch.entry_address() + offset.to_int64()
@@ -326,7 +337,7 @@ fn load_artifact_with_imports_using_registrar(
   let installed = loaded.acquire_image(
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   ) catch {
-    error => raise ArtifactInstallationFailed(cause=error)
+    error => raise module_install_error(error)
   }
   errdefer installed.release()
   for import_ in artifact.imports {
@@ -377,7 +388,7 @@ fn load_artifact_with_imports_using_registrar(
     Array::makei(ctx.ctx.func_count(), i => ctx.ctx.func_ptr(i)),
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   ) catch {
-    cause => raise ArtifactInstallationFailed(cause~)
+    cause => raise module_install_error(cause)
   }
   for index in 0..<ctx.ctx.func_count() {
     ctx.ctx.set_func(index, callables.entry_address(index))
@@ -405,7 +416,26 @@ pub fn JITModule::close(self : JITModule) -> Unit {
   self.close_requested = true
   if self.callable_owners == 0 {
     self.release_code()
+  } else {
+    for binding in self.store_bindings {
+      binding.close()
+    }
   }
+}
+
+///|
+/// Attach a successful registration to the Store's binding lifetime.
+pub fn JITModule::own_store_registration(
+  self : JITModule,
+  store : @runtime.Store,
+  registration : @runtime.StoreFuncrefRegistration,
+) -> Unit {
+  let release = self.retain_callable_owner()
+  let binding = store.own_jit_binding(registration, fn() {
+    self.close_requested = true
+    release()
+  })
+  self.store_bindings.push(binding)
 }
 
 ///|
@@ -427,6 +457,13 @@ pub fn JITModule::retain_callable_owner(self : JITModule) -> () -> Unit {
 
 ///|
 fn JITModule::release_code(self : JITModule) -> Unit {
+  self.store_bindings = []
+  if self.linked_code is Some(code) {
+    code.unregister()
+  }
+  if self.trap_code is Some(code) {
+    code.unregister()
+  }
   self.linked_code = None
   self.trap_code = None
   if self.context is Some(context) {
@@ -1597,6 +1634,9 @@ pub fn JITModule::set_callable_types(
   tags : Array[Int32],
 ) -> Unit {
   if self.context is Some(context) {
+    if self.trap_code is Some(code) {
+      code.unregister()
+    }
     self.trap_code = None
     context.ctx.set_callable_types(local_types, parents, entries, tags)
   }
@@ -1636,6 +1676,9 @@ pub fn JITModule::bind_callable_registry(
     let ranges = self.native_code_ranges()
     let code = context.ctx.register_trap_code(registry, ranges)
     set_trap_symbols(code, self.trap_symbols())
+    if self.trap_code is Some(previous) {
+      previous.unregister()
+    }
     self.trap_code = Some(code)
   }
 }
