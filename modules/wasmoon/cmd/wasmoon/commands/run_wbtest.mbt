@@ -413,6 +413,22 @@ async test "NaN policy survives serialization and separates JIT cache entries" {
 }
 
 ///|
+test "CLI JIT signatures follow function indices with mixed imports" {
+  let code = @core_wat.parse(
+    (
+      #|(module
+      #| (import "env" "memory" (memory 1))
+      #| (import "env" "convert" (func (param i32) (result i64)))
+      #| (func (result f32) f32.const 1))
+    ),
+  )
+  debug_inspect(
+    build_jit_func_signatures(code),
+    content="[([I32], [I64]), ([], [F32])]",
+  )
+}
+
+///|
 test "CLI JIT table binding preserves authoritative GC and function entries" {
   let code = @core_wat.parse(
     (

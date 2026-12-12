@@ -981,40 +981,10 @@ async fn run_with_jit(
 }
 
 ///|
-/// Build func_signatures array for JIT module loading
-/// Returns Array[(param_types, result_types)] for each function
 fn build_jit_func_signatures(
   mod_ : @types.Module,
 ) -> Array[(Array[@types.ValueType], Array[@types.ValueType])] {
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let total_funcs = num_imports + mod_.funcs.length()
-  let signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])] = []
-  // Pre-fill with empty signatures for all functions
-  for _ in 0..<total_funcs {
-    signatures.push(([], []))
-  }
-  // Fill in signatures for import functions
-  for i, imp in mod_.imports {
-    if imp.desc is Func(type_idx) && type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[i] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  // Fill in signatures for local functions
-  for i, type_idx in mod_.funcs {
-    let func_idx = num_imports + i
-    if type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[func_idx] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  signatures
+  @core_jit.build_func_signatures(mod_)
 }
 
 ///|
