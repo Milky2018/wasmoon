@@ -126,6 +126,7 @@ pub fn CFG::get_successors(Self, Int32) -> Array[Int32]
 pub fn CFG::is_entry_or_unreachable(Self, Int32) -> Bool
 pub fn CFG::is_exit_block(Self, Int32) -> Bool
 pub fn CFG::is_valid(Self, Int32) -> Bool
+pub fn CFG::loops_with_dominance(Self, Dominance) -> Array[Loop]
 pub fn CFG::postorder(Self) -> Array[Int32]
 pub fn CFG::reverse_postorder(Self) -> Array[Int32]
 pub fn CFG::to_dot(Self, String) -> String

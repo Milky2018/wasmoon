@@ -11,6 +11,8 @@ import {
 }
 
 // Values
+pub fn independent_scalar_body(@types.FunctionCode, @types.FuncType, Bool) -> Bool
+
 pub fn scalar_callees(@translator.TranslationContext, @types.Module, include_void_leaves? : Bool, instruction_sources? : Array[Array[@types.InstructionSource]]) -> Map[Int32, @milkir.Function]
 
 pub fn translate_function(@embedding.EmbeddingEnvironment, @types.Module, Int32, name? : String, memory_max_override? : Int32?) -> @milkir.Function raise LowerError

@@ -185,6 +185,8 @@ pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @ar
 
 pub async fn load_jit_cache_for_manifest(String, @artifact.CompatibilityManifest, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
+pub async fn load_or_compile_validated_jit(@validator.ValidatedModule, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], cache_dir~ : String?, opt_level~ : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, instance_rewritten? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, dump_on_trap? : Bool, on_progress? : (CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> JITCacheResult
+
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
 pub fn memory_atomic_load(@ffi.MemoryDescriptor, Int64, Int32) -> Int64
@@ -403,6 +405,19 @@ pub(all) enum ImportFunctionResolution {
 pub fn ImportFunctionResolution::equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::not_equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
+
+pub struct JITCacheResult {
+  loaded : LoadedArtifact
+  debug_db : JITDebugDB?
+  cache_hit : Bool
+  write_result : Result[Unit, String]?
+}
+
+pub(all) enum JITCacheStage {
+  Lookup
+  Compile
+  Verify
+}
 
 pub struct JITDebugDB {
   entries : Map[Int32, JITFunctionDebug]

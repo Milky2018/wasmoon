@@ -108,3 +108,6 @@ pub fn translate_function_body(
     instruction_sources~,
   )
 }
+
+///|
+pub using @ir {independent_scalar_body}

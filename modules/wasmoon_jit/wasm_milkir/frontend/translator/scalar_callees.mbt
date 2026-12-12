@@ -82,3 +82,23 @@ pub fn TranslationContext::scalar_callees(
   }
   result
 }
+
+///|
+/// Consume the template only in module order, after all possible callers.
+/// The optimizer may mutate the returned function.
+pub fn TranslationContext::take_scalar_callee(
+  self : TranslationContext,
+  callees : Map[Int32, @milkir.Function],
+  local_index : Int32,
+) -> @milkir.Function? {
+  guard self.last_inline_users.get(local_index) is Some(last) &&
+    last < local_index else {
+    return None
+  }
+  let index = self.func_base + self.num_imports + local_index
+  let callee = callees.get(index)
+  if callee is Some(_) {
+    callees.remove(index)
+  }
+  callee
+}

@@ -1894,8 +1894,9 @@ pub fn lower_to_sink(
   verify_input~ : Bool = true,
   on_event~ : (@milkir_native.NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> Unit raise @milkir_native.NativeLowerError {
-  if environment.gc_array_regions && environment.gc_heap_field is Some(_) {
-    prepare_gc_memory(
+  let features = if environment.gc_array_regions &&
+    environment.gc_heap_field is Some(_) {
+    prepare_memory_for_lowering(
       function,
       validation_context,
       verify_input~,
@@ -1905,17 +1906,18 @@ pub fn lower_to_sink(
       error =>
         raise @milkir_native.NativeLowerError::invalid_milkir(error.to_string())
     }
+  } else {
+    { heap: true, polls: false, }
   }
-  let poll_cache = if environment.exclusive_poll_controls &&
+  let poll_cache = if features.polls &&
+    environment.exclusive_poll_controls &&
     (
       environment.poll_budget_offset is Some(_) ||
       (
         environment.safepoint_poll_layout is Some(layout) &&
         layout.budget_offset >= 0
       )
-    ) &&
-    environment.gc_array_regions &&
-    environment.gc_heap_field is Some(_) {
+    ) {
     prepare_poll_cache(function) catch {
       error =>
         raise @milkir_native.NativeLowerError::invalid_milkir(error.to_string())
@@ -1935,9 +1937,12 @@ pub fn lower_to_sink(
     Some(edit) => edit.operations
     None => Map([])
   }
-  let environment = if environment.inline_heap is Some(_) ||
-    environment.prepared_arrays ||
-    environment.gc_heap_field is Some(_) {
+  let environment = if features.heap &&
+    (
+      environment.inline_heap is Some(_) ||
+      environment.prepared_arrays ||
+      environment.gc_heap_field is Some(_)
+    ) {
     let (structs, arrays, shared_structs) = allocation_expansion_limits(
       function, validation_context,
     )
@@ -1984,7 +1989,8 @@ pub fn lower_to_sink(
   } else {
     environment
   }
-  let admission = if environment.inline_heap is Some(_) &&
+  let admission = if features.heap &&
+    environment.inline_heap is Some(_) &&
     environment.offset_refs is Some(_) {
     let sites = if environment.direct_struct_allocations {
       let sites : Map[Int32, Bool] = Map([])
@@ -2063,7 +2069,8 @@ pub fn lower_to_sink(
     }
     validate_memory_extension(view, validation_context, function.results)
   }
-  let environment = if environment.gc_array_regions &&
+  let environment = if features.heap &&
+    environment.gc_array_regions &&
     environment.offset_refs is Some(_) &&
     environment.ordinary_view_publication {
     {
@@ -2073,7 +2080,11 @@ pub fn lower_to_sink(
   } else {
     environment
   }
-  let cast_views = adjacent_cast_views(function, environment)
+  let cast_views = if features.heap {
+    adjacent_cast_views(function, environment)
+  } else {
+    Map([])
+  }
   let pending_view : Ref[(Int32, @lowering.Value)?] = Ref(None)
   fn lower(
     context : @adapter.InstructionContext,
