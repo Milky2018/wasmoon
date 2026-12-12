@@ -114,15 +114,25 @@ The component test harness enables JIT execution by default. Pass
 ### Explore Compilation
 
 ```bash
-./wasmoon explore <file.wat> [--stage <stages>] [--target <target>]
+./wasmoon explore <file.wasm|file.wat> [--invoke <export>] [--func <index>] [--stage <stage>] [--target <target>]
 ```
 
-Explore the compilation pipeline stages for debugging and analysis.
+`explore` compiles a fresh module without consulting the JIT cache, loading
+imports, linking, or executing code. The default target is `host` and uses the
+same optional CPU features as the JIT. Select `x64` or `aarch64` to inspect a
+specific backend. Cross-compilation uses the baseline CPU for that architecture.
 
-`--target` selects which native backend to inspect: `host` (default), `x64`, or
-`aarch64`. Because target VCode and later stages are target-parameterized, this
-inspects the other architecture's lowering, allocation, and machine code from
-whichever host you are on. It only prints stages; it never executes the code.
+- `--invoke NAME` uses the same reachable functions as `run --invoke NAME`,
+  including initialization roots. Omit it to compile all defined functions.
+- `--func INDEX` limits the report to one absolute function index, counting
+  imports. It leaves compilation order and reachability unchanged.
+- `--formbt` applies the MoonBit profile. Add `--open-store` to disable
+  private table specialization as for a main module with preloads or an
+  embedder that can modify tables.
+- `--enable-cancellation` inserts cancellation safepoints.
+- `--canonicalize-nans` enables arithmetic NaN canonicalization.
+- `--memory-max PAGES` supplies the bound maximum for memory 0 when its
+  imported limit differs from the declaration.
 
 Stages:
 - `source`: Function source text
@@ -131,17 +141,18 @@ Stages:
 - `vcode`: Selected target VCode before register allocation
 - `allocated-vcode`: Target VCode after allocation materialization
 - `code-object`: Verified unlinked code object and metadata
-- `mc`: Machine code (final assembly)
+- `mc`: Unlinked machine code in hexadecimal, before relocation
 
 Example:
 ```bash
 ./wasmoon explore test.wat \
-  --stage milkir opt-milkir vcode allocated-vcode code-object mc
+  --stage milkir --stage opt-milkir --stage vcode \
+  --stage allocated-vcode --stage code-object --stage mc
 ```
 
 Cross-inspect the AMD64 backend from an AArch64 host:
 ```bash
-./wasmoon explore test.wat --target x64 --stage allocated-vcode mc
+./wasmoon explore test.wat --target x64 --stage allocated-vcode --stage mc
 ```
 
 ### Disassemble
@@ -193,7 +204,8 @@ moonx scripts/run_all_wast.mbtx
 
 # View full pipeline
 ./wasmoon explore mymodule.wat \
-  --stage milkir opt-milkir vcode allocated-vcode code-object mc
+  --stage milkir --stage opt-milkir --stage vcode \
+  --stage allocated-vcode --stage code-object --stage mc
 ```
 
 ## Exit Codes

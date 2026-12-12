@@ -307,6 +307,15 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           OptionArg(
+            "invoke",
+            about="Compile the functions reachable from this export and initialization",
+          ),
+          OptionArg(
+            "memory-max",
+            about="Maximum pages of the bound memory 0",
+            allow_hyphen_values=true,
+          ),
+          OptionArg(
             "func",
             about="Function index to explore (omit to explore all functions)",
             allow_hyphen_values=true,
@@ -325,6 +334,15 @@ fn build_command() -> @argparse.Command {
         ],
         flags=[
           formbt,
+          FlagArg(
+            "open-store",
+            about="Disable private table specialization as with run --preload",
+          ),
+          FlagArg(
+            "enable-cancellation",
+            about="Compile with cancellation safepoints",
+          ),
+          FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
           FlagArg("html", about="Output HTML report"),
           FlagArg("debug", short='D', about="Enable debug output"),
         ],
@@ -508,19 +526,23 @@ async fn main {
       )
     }
     Some(("explore", sub)) => {
-      let func_idx : Int32? = match sub.values.get("func") {
-        Some([text]) =>
-          Some(@string.parse_int(text)) catch {
-            _ => {
-              @logger.error(
-                "invalid value for --func: '\{text}' (expected an integer)",
-              )
-              @env.exit(2)
-              None
-            }
+      fn integer_option(name : String) -> Int32? {
+        guard sub.values.get(name) is Some([text]) else { return None }
+        Some(@string.parse_int(text)) catch {
+          _ => {
+            @logger.error(
+              "invalid value for --\{name}: '\{text}' (expected an integer)",
+            )
+            @env.exit(2)
+            None
           }
-        None => None
-        _ => abort("argparse returned multiple values for func")
+        }
+      }
+      let func_idx = integer_option("func")
+      let actual_memory_max = integer_option("memory-max")
+      if actual_memory_max is Some(limit) && limit < 0 {
+        @logger.error("--memory-max must be non-negative")
+        @env.exit(2)
       }
       let stages = sub.values.get("stage").unwrap_or([])
       for stage in stages {
@@ -537,6 +559,11 @@ async fn main {
         debug=sub.flags.get("debug") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
+        invoke=sub.values.get("invoke").map(values => values[0]),
+        closed_store=!(sub.flags.get("open-store") is Some(true)),
+        enable_cancellation=sub.flags.get("enable-cancellation") is Some(true),
+        nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
+        actual_memory_max~,
       )
     }
     Some(("settings", _)) => @commands.run_settings()

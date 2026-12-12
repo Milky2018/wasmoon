@@ -69,9 +69,9 @@ pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[
 
 pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
-pub fn compile_validated_module_to_jit(@validator.ValidatedModule, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_validated_module_to_jit(@validator.ValidatedModule, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
 pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, function_index~ : Int32, signature~ : @native_types.Signature, context_shape? : @layout.ContextShape) -> @artifact.FunctionCode raise JitPipelineError
 
@@ -453,6 +453,11 @@ pub(all) enum JITTrapKind {
 pub fn JITTrapKind::from_code(Int32) -> Self
 pub fn JITTrapKind::message(Self) -> String
 
+pub(all) struct JitDiagnosticsObserver {
+  function_index : Int32?
+  on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
+}
+
 #derive(@debug.Debug)
 pub struct JitPipelineDiagnostics {
   target_vcode : String
@@ -488,7 +493,7 @@ pub fn NativeCallableBatch::release(Self) -> Unit
 type NativeCompiler
 pub fn NativeCompiler::NativeCompiler(NativeTarget, context_shape? : @layout.ContextShape) -> Self
 pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError
-pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode raise JitPipelineError
+pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature, on_diagnostics? : ((JitPipelineDiagnostics) -> Unit)?) -> @artifact.FunctionCode raise JitPipelineError
 pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
 pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
 pub fn NativeCompiler::emitted_cpu_features(Self) -> Array[@artifact.CpuFeature]

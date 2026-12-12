@@ -1,42 +1,28 @@
 ///|
-suberror ExpectedExploreCompileFailure
-
-///|
-async test "explore keeps an earlier compile failure after a later success" {
-  let stamp = @env.now()
-  let wat_path = @test_fs.temp_dir() + "/wasmoon-explore-status-\{stamp}.wat"
-  let html_path = @test_fs.temp_dir() + "/wasmoon-explore-status-\{stamp}.html"
-  @fs.write_text(
-    wat_path,
-    (
-      #|(module
-      #|  (func (export "first") (result i32) (i32.const 1))
-      #|  (func (export "second") (result i32) (i32.const 2)))
-    ),
-  )
-  defer (@fs.remove(wat_path) catch { _ => () })
-  defer (@fs.remove(html_path) catch { _ => () })
-  let events : Array[String] = []
-  let status = run_explore_with_compiler(
-    wat_path,
+test "explore keeps an earlier compile failure after a later success" {
+  let mod_ = @core_wat.parse("(module (func) (func))")
+  let results = []
+  let failed = collect_explore_report(
+    mod_,
     None,
-    2,
     [],
     html_output=true,
-    debug=false,
-    "x64",
-    fn(compile) raise {
-      if events.is_empty() {
-        events.push("failed")
-        raise ExpectedExploreCompileFailure
-      }
-      let diagnostics = compile()
-      events.push("succeeded")
-      diagnostics
+    results,
+    fn(observer) raise @wasmoon_jit.JITCompileError {
+      (observer.on_function)(0, "", "", Err("expected failure"))
+      let _ = compile_module_to_jit(
+        mod_,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        diagnostics=Some({ ..observer, function_index: Some(1), }),
+      )
     },
   )
-  debug_inspect(events, content="[\"failed\", \"succeeded\"]")
-  inspect(status, content="1")
+  assert_true(failed)
+  inspect(results.length(), content="2")
+  assert_true(results[0].mc.contains("expected failure"))
+  assert_false(results[1].mc.is_empty())
 }
 
 ///|
@@ -103,104 +89,51 @@ async test "explore matches production artifacts with compact context and import
   inspect(@wasmoon_jit.context_shape(mod_) != Legacy, content="true")
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
     for level in [0, 2] {
-      let expected_functions = if target == @wasmoon_jit.host_native_target() {
-        // Compare against the complete production module compiler on this host.
-        compile_module_to_jit(
+      let expected_functions = compile_module_to_jit(
           mod_,
           debug=false,
           dump_on_trap=false,
           opt_level=level,
+          target=Some(target),
         ).0.functions
-      } else {
-        // Cross-compile through the production artifact entry on the other target.
-        let shape = @wasmoon_jit.context_shape(mod_)
-        let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
-        let context = @wasm_frontend.translation_context_from_module(
-          mod_,
-          @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
-        )
-        let validation = @wasm_frontend.wasm_validation_context(context)
-        let scalar_callees = @wasm_frontend.scalar_callees(context, mod_)
-        let functions : Array[@artifact.FunctionCode] = []
-        for i, code in mod_.codes {
-          let index = i + @types.count_func_imports(mod_.imports)
-          let func_type = mod_.validated_func_type_at(mod_.funcs[i])
-          let function = @wasm_frontend.translate_function_body(
-            context,
-            get_func_name(mod_, index),
-            func_type,
-            code.locals,
-            code.body,
-          )
-          @wasm_optimize.optimize_with_level(
-            function,
-            validation,
-            @wasm_optimize.OptLevel::from_int(level),
-            scalar_callees~,
-          )
-          |> ignore
-          functions.push(
-            compiler.compile_wasm_body_artifact_function(
-              function,
-              validation,
-              function_index=index,
-              signature=@wasmoon_jit.wasm_function_signature(func_type),
-            ),
-          )
-        }
-        functions
-      }
-      // Ensure this fixture protects metadata as well as machine bytes.
-      inspect(expected_functions[0].safepoints.is_empty(), content="false")
-      inspect(expected_functions[0].relocations.is_empty(), content="false")
-      let mut index = 0
-      let status = run_explore_with_compiler(
+      assert_false(expected_functions[0].safepoints.is_empty())
+      assert_false(expected_functions[0].relocations.is_empty())
+      let status = run_explore(
         path,
         None,
         level,
         [],
         html_output=true,
         debug=false,
-        if target is X64 {
-          "x64"
-        } else {
-          "aarch64"
-        },
-        fn(compile) raise {
-          let diagnostics = compile()
-          let expected = expected_functions[index]
-          let bytes = expected.code
-            .map(byte => @types.to_hex_byte(byte.to_int()))
-            .join(" ")
-          assert_eq(diagnostics.machine_code, bytes)
-          assert_true(
-            diagnostics.code_object.contains(
-              "relocations: \{Repr(expected.relocations)}",
-            ),
-          )
-          assert_true(
-            diagnostics.code_object.contains(
-              "sources: \{Repr(expected.sources)}",
-            ),
-          )
-          assert_true(
-            diagnostics.code_object.contains("traps: \{Repr(expected.traps)}"),
-          )
-          assert_true(
-            diagnostics.code_object.contains(
-              "safepoints: \{Repr(expected.safepoints)}",
-            ),
-          )
-          assert_true(
-            diagnostics.code_object.contains("unwind: \{Repr(expected.unwind)}"),
-          )
-          index += 1
-          diagnostics
-        },
+        target_name=if target is X64 { "x64" } else { "aarch64" },
       )
       inspect(status, content="0")
-      inspect(index, content="2")
+      let report = @fs.read_text(html)
+      let sections = report.split("<section ").drop(1).collect()
+      assert_eq(sections.length(), expected_functions.length())
+      for i, expected in expected_functions {
+        assert_explore_function(sections[i].to_owned(), expected)
+      }
     }
+  }
+}
+
+///|
+fn assert_explore_function(
+  report : String,
+  expected : @artifact.FunctionCode,
+) -> Unit raise {
+  let bytes = expected.code.map(b => @types.to_hex_byte(b.to_int())).join(" ")
+  assert_true(report.contains("<pre>\{bytes}</pre>"))
+  for
+    line in [
+      "relocations: \{Repr(expected.relocations)}",
+      "sources: \{Repr(expected.sources)}",
+      "traps: \{Repr(expected.traps)}",
+      "safepoints: \{Repr(expected.safepoints)}",
+      "unwind: \{Repr(expected.unwind)}",
+    ] {
+    assert_true(report.contains(html_escape(line)))
   }
 }
 
@@ -296,4 +229,149 @@ async test "x64 compare-exchange preserves its offset address while loading the 
     ),
     content="0",
   )
+}
+
+///|
+async test "explore uses host CPU features and binary source offsets" {
+  let base = @test_fs.temp_dir() + "/wasmoon-host-explore-\{@env.now()}"
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      (
+        #|(module (memory 1 1 shared)
+        #|  (func (export "bits") (param i32) (result i32)
+        #|    i32.const 0 local.get 0 i32.atomic.rmw.add i32.popcnt))
+      ),
+    ),
+  )
+  @fs.write_binary(base + ".wasm", bytes)
+  defer (@fs.remove(base + ".wasm") catch { _ => () })
+  defer (@fs.remove(base + ".html") catch { _ => () })
+  let expected = compile_module(bytes).functions[0]
+  assert_false(expected.sources.is_empty())
+  inspect(
+    run_explore(base + ".wasm", Some(0), 2, [], html_output=true, debug=false),
+    content="0",
+  )
+  let report = @fs.read_text(base + ".html")
+  assert_explore_function(report, expected)
+}
+
+///|
+async test "explore matches standalone and open-store formbt specialization" {
+  let wat =
+    #|(module (type $f (func (param i32) (result i32))) (table 4 4 funcref)
+    #| (elem (i32.const 1) func $add)
+    #| (func $add (type $f) local.get 0 if (result i32) local.get 0 else i32.const 1 end)
+    #| (func (export "hit") (result i32) i32.const 7 i32.const 1 call_indirect (type $f))
+    #| (func (export "unused")))
+  let base = @test_fs.temp_dir() + "/wasmoon-explore-table-\{@env.now()}"
+  @fs.write_text(base + ".wat", wat)
+  defer (@fs.remove(base + ".wat") catch { _ => () })
+  defer (@fs.remove(base + ".html") catch { _ => () })
+  for closed in [true, false] {
+    let expected = compile_module_to_jit(
+        @core_wat.parse(wat),
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        formbt=true,
+        closed_table=closed,
+        local_compile_mask=Some([true, true, false]),
+      ).0
+    inspect(
+      run_explore(
+        base + ".wat",
+        None,
+        2,
+        [],
+        html_output=true,
+        debug=false,
+        formbt=true,
+        closed_store=closed,
+        invoke=Some("hit"),
+      ),
+      content="0",
+    )
+    let report = @fs.read_text(base + ".html")
+    assert_false(report.contains("unused"))
+    assert_eq(report.contains("ext.wasm.call [0]"), closed)
+    assert_explore_function(report, expected.functions[1])
+  }
+}
+
+///|
+async test "explore filters diagnostics after planning cancellation countdown calls" {
+  let reads = Array::make(32, "i32.const 17 call $load drop").join(" ")
+  let wat =
+    #|(module (memory 1)
+    #| (func (export "caller") (param i32)
+    $|   loop \{reads} local.get 0 call $load drop local.get 0 br_if 0 end)
+    #| (func $load (param i32) (result i32) local.get 0 i32.load))
+  let base = @test_fs.temp_dir() + "/wasmoon-explore-countdown-\{@env.now()}"
+  @fs.write_text(base + ".wat", wat)
+  defer (@fs.remove(base + ".wat") catch { _ => () })
+  defer (@fs.remove(base + ".html") catch { _ => () })
+  let expected = compile_module_to_jit(
+      @core_wat.parse(wat),
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+      formbt=true,
+      enable_cancellation=true,
+      target=Some(AArch64),
+    ).0.functions[0]
+  assert_true(
+    expected.relocations.any(r => r.target is Code(_) && r.addend > 0L),
+  )
+  inspect(
+    run_explore(
+      base + ".wat",
+      Some(0),
+      2,
+      [],
+      html_output=true,
+      debug=false,
+      formbt=true,
+      enable_cancellation=true,
+      target_name="aarch64",
+    ),
+    content="0",
+  )
+  let report = @fs.read_text(base + ".html")
+  assert_false(report.contains("id=\"func-1\""))
+  assert_explore_function(report, expected)
+}
+
+///|
+async test "explore forwards imported memory and NaN policies" {
+  let wat =
+    #|(module (import "env" "mem" (memory 1))
+    #| (func (export "grow") (param i32 f32) (result i32 f32)
+    #|   local.get 0 memory.grow local.get 1 f32.sqrt))
+  let base = @test_fs.temp_dir() + "/wasmoon-explore-policies-\{@env.now()}"
+  @fs.write_text(base + ".wat", wat)
+  defer (@fs.remove(base + ".wat") catch { _ => () })
+  defer (@fs.remove(base + ".html") catch { _ => () })
+  let expected = compile_module_to_jit(
+      @core_wat.parse(wat),
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+      actual_memory_max=Some(7),
+      nan_canonicalization=true,
+    ).0.functions[0]
+  inspect(
+    run_explore(
+      base + ".wat",
+      None,
+      2,
+      [],
+      html_output=true,
+      debug=false,
+      actual_memory_max=Some(7),
+      nan_canonicalization=true,
+    ),
+    content="0",
+  )
+  assert_explore_function(@fs.read_text(base + ".html"), expected)
 }

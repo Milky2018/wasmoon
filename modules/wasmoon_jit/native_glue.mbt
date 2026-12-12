@@ -11,16 +11,20 @@ pub struct JitPipelineDiagnostics {
 }
 
 ///|
-fn code_object_diagnostic_text(
+fn render_pipeline_diagnostics(
   object : @code_object.UnlinkedCodeObject,
-) -> String {
+  target_vcode : String,
+  allocated_vcode : String,
+) -> JitPipelineDiagnostics {
   let architecture = match object.architecture() {
     AArch64 => "aarch64"
     X64 => "x64"
   }
   let code = object.code()
-  let bytes = code.map(byte => @types.to_hex_byte(byte.to_int())).join(" ")
-  (
+  let machine_code = code
+    .map(byte => @types.to_hex_byte(byte.to_int()))
+    .join(" ")
+  let code_object =
     $|code-object \{architecture}
     $|  code-size: \{code.length()}
     $|  relocations: \{Repr(object.relocations())}
@@ -28,8 +32,8 @@ fn code_object_diagnostic_text(
     $|  traps: \{Repr(object.traps())}
     $|  safepoints: \{Repr(object.safepoints())}
     $|  unwind: \{Repr(object.unwind())}
-    $|  bytes: \{bytes}
-  )
+    $|  bytes: \{machine_code}
+  { target_vcode, allocated_vcode, code_object, machine_code, }
 }
 
 ///|

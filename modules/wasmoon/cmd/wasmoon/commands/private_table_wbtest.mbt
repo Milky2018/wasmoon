@@ -49,7 +49,7 @@ test "table initialization and nested writes constrain the slot proof" {
     let wat =
       $|(module (table 2 2 funcref) (func $f) (elem (i32.const 0) func $f)
       $| \{extra})
-    private_table_targets(@core_wat.parse(wat)).length()
+    @wasmoon_jit.private_table_targets(@core_wat.parse(wat)).length()
   }
   assert_eq(slots(""), 1)
   for
@@ -164,7 +164,7 @@ test "private WASI tables specialize only defined slots in a closed Store" {
       #| (func $local (type $t) local.get 0 i32.const 1 i32.add)
       #| (func (export "run") (type $t) local.get 0 i32.const 1 call_indirect (type $t)))
     let m = @core_wat.parse(source)
-    let slots = private_table_targets(m)
+    let slots = @wasmoon_jit.private_table_targets(m)
     assert_eq(slots.get(0), None)
     assert_eq(slots.get(1), if trusted { Some(1) } else { None })
     let v = validate_module_for_execution(m)

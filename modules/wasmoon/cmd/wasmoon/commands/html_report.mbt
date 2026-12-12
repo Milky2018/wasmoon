@@ -169,7 +169,7 @@ fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
       $|            <div class="column-content"><pre>\{html_escape(func.code_object)}</pre></div>
       #|          </div>
       #|          <div class="column stage-mc">
-      #|            <div class="column-header">Machine Code</div>
+      #|            <div class="column-header">Unlinked Machine Code</div>
       $|            <div class="column-content"><pre>\{html_escape(func.mc)}</pre></div>
       #|          </div>
       #|        </div>
@@ -189,7 +189,7 @@ fn generate_html_report(funcs : Array[CompiledFunc]) -> String {
     #|        <label><input type="checkbox" id="toggle-vcode" checked onchange="toggleStage('vcode')"> Target VCode</label>
     #|        <label><input type="checkbox" id="toggle-reg" onchange="toggleStage('reg')"> Allocated VCode</label>
     #|        <label><input type="checkbox" id="toggle-object" onchange="toggleStage('object')"> Code Object</label>
-    #|        <label><input type="checkbox" id="toggle-mc" checked onchange="toggleStage('mc')"> Machine Code</label>
+    #|        <label><input type="checkbox" id="toggle-mc" checked onchange="toggleStage('mc')"> Unlinked Machine Code</label>
     #|      </div>
     #|      <h2>Functions</h2>
     #|      <ul>

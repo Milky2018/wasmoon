@@ -144,17 +144,18 @@ lldb -- ./wasmoon test path/to/test.wast
 
 ### Exploring Compilation Stages
 
-`explore` observes the production native compiler, using the module's context
-layout, absolute function indices (including imports), and selected optimization
-level. Diagnostic text is generated only when requested; ordinary compilation
-uses the same pipeline without rendering checkpoints. Internal verification
-follows `VCODE_REGALLOC_VALIDATION` in both paths.
+`explore` calls the same validated module compiler as a fresh `run`. A
+`JitDiagnosticsObserver` receives MilkIR before and after optimization, target
+VCode, allocated VCode, and the unlinked object from the actual emission.
+Ordinary compilation skips diagnostic rendering. Both paths use
+`VCODE_REGALLOC_VALIDATION` for internal verification.
 
-Comparisons with `run` assume its default compilation policy. `explore` does not
-currently expose cancellation safepoints, NaN canonicalization, or an embedding's
-imported-memory maximum override. Match these settings before treating the
-output as a reproduction of a customized runtime compilation. A cross-target
-report establishes compilation behavior, not execution on that platform.
+To reproduce a run, use the same input, host, `--invoke` export (usually
+`_start`), and `--formbt` setting. Use `--open-store` for the main module
+when the run includes preloads. See the [CLI options](cli.md#explore-compilation)
+for embedding policies. The function filter applies to diagnostics only, so
+the compiler can plan cross-function optimizations such as AArch64 countdown
+calls before emitting a selected caller.
 
 ```bash
 # View MilkIR
@@ -162,9 +163,10 @@ report establishes compilation behavior, not execution on that platform.
 
 # View every native compiler boundary
 ./wasmoon explore test.wat \
-  --stage milkir opt-milkir vcode allocated-vcode code-object mc
+  --stage milkir --stage opt-milkir --stage vcode \
+  --stage allocated-vcode --stage code-object --stage mc
 
-# View machine code
+# View unlinked machine code
 ./wasmoon explore test.wat --stage mc
 
 # Compare JIT vs interpreter

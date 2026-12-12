@@ -74,12 +74,19 @@ using @wasmoon_jit {
   module_indirect_subtype_check_reason,
   compile_validated_module_to_jit,
   normalize_opt_level,
-  private_table_targets,
 }
 
 ///|
-fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  @wasmoon_jit.jit_function_name(mod_, func_idx)
+fn use_closed_table(
+  mod_ : @types.Module,
+  closed_store~ : Bool,
+  formbt~ : Bool,
+  opt_level~ : Int32,
+) -> Bool {
+  closed_store &&
+  formbt &&
+  normalize_opt_level(opt_level) >= 2 &&
+  @wasmoon_jit.standalone_table_candidate(mod_)
 }
 
 ///|
@@ -616,10 +623,7 @@ async fn run_with_jit(
     None
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
-  let closed_table = closed_store &&
-    formbt &&
-    normalize_opt_level(opt_level) >= 2 &&
-    @wasmoon_jit.standalone_table_candidate(mod_)
+  let closed_table = use_closed_table(mod_, closed_store~, formbt~, opt_level~)
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,

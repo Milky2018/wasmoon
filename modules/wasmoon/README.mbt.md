@@ -187,7 +187,8 @@ wasmoon test --help
 
 # explore
 wasmoon explore examples/add.wat \
-  --stage milkir opt-milkir vcode allocated-vcode code-object mc
+  --stage milkir --stage opt-milkir --stage vcode \
+  --stage allocated-vcode --stage code-object --stage mc
 wasmoon explore --help
 
 # component
