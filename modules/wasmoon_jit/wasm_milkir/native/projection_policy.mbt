@@ -103,9 +103,9 @@ fn inline_projection_sites(
     return empty
   }
   let cfg = @milkir.CFG::build(function)
-  let loops = cfg.find_loops()
+  let (dom, loops) = cfg.analyze_loops()
   let dominance = if reuse_only && bounded_cache && !loops.is_empty() {
-    Some(cfg.compute_dominance())
+    Some(dom)
   } else {
     None
   }

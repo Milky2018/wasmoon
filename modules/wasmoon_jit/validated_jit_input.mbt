@@ -103,40 +103,22 @@ pub async fn ValidatedJITInput::load_or_compile(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> LoadedArtifact {
-  let code = self.validated.snapshot()
-  let manifest = build_jit_artifact_manifest(
-    code,
+  let result = load_or_compile_validated_jit(
+    self.validated,
     source_module=Some(self.bytes),
-    opt_level,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  ) catch {
-    err => raise JITCompileError::ManifestFailed(err.to_string())
-  }
-  let compatibility = jit_artifact_compatibility(manifest)
-  let path = if ensure_jit_cache_dir(cache_dir) {
-    Some(jit_cache_file(cache_dir, manifest))
-  } else {
-    None
-  }
-  if path is Some(_) &&
-    load_jit_cache_for_manifest(cache_dir, manifest, compatibility)
-    is Some(loaded) {
-    return loaded
-  }
-  let artifact = compile_validated_binary_to_jit(
-    code,
-    self.bytes,
-    self.instruction_sources,
-    @perf.tick_now(),
+    instruction_sources=self.instruction_sources,
+    cache_dir=if ensure_jit_cache_dir(cache_dir) {
+      Some(cache_dir)
+    } else {
+      None
+    },
     opt_level~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
   )
-  if @perf.enabled() {
+  if !result.cache_hit && @perf.enabled() {
     let metrics_path = @env.get_env_var("WASMOON_PERF_METRICS_FILE").unwrap_or(
       "wasmoon-perf-metrics.json",
     )
@@ -144,9 +126,5 @@ pub async fn ValidatedJITInput::load_or_compile(
       _ => ()
     }
   }
-  let loaded = verify_artifact(artifact, compatibility)
-  if path is Some(file) {
-    save_jit_cache(file, artifact) |> ignore
-  }
-  loaded
+  result.loaded
 }

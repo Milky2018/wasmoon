@@ -84,6 +84,7 @@ priv struct BlockFrame {
 ///|
 /// Immutable public translation context for Wasm-to-MilkIR frontend lowering.
 struct TranslationContext {
+  last_inline_users : Array[Int32]
   function_effects : Map[Int32, @wasm_milkir.WasmFunctionEffects]
   func_types : Array[@types.FuncType]
   func_type_indices : Array[Int32]
@@ -173,12 +174,14 @@ pub fn TranslationContext::from_module(
         None
       }
   }
+  let (function_effects, last_inline_users) = if embedding_env.cancellation_safepoints {
+    (Map([]), [])
+  } else {
+    noncollecting_local_functions(mod_, num_imports, func_base)
+  }
   {
-    function_effects: if embedding_env.cancellation_safepoints {
-      Map([])
-    } else {
-      noncollecting_local_functions(mod_, num_imports, func_base)
-    },
+    function_effects,
+    last_inline_users,
     func_types: module_func_type_table(mod_.types),
     func_type_indices: mod_.funcs,
     num_imports,

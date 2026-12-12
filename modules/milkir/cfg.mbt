@@ -378,6 +378,15 @@ pub fn CFG::find_loops(self : CFG) -> Array[Loop] {
 /// Both results describe the same CFG snapshot.
 pub fn CFG::analyze_loops(self : CFG) -> (Dominance, Array[Loop]) {
   let dominance = self.compute_dominance()
+  (dominance, self.loops_with_dominance(dominance))
+}
+
+///|
+/// Reuse dominance computed for this CFG snapshot.
+pub fn CFG::loops_with_dominance(
+  self : CFG,
+  dominance : Dominance,
+) -> Array[Loop] {
   let loops : Array[Loop] = []
   let back_edges = self.back_edges_with_dominance(dominance)
   // Preserve back-edge discovery order in the public loop array.
@@ -395,7 +404,7 @@ pub fn CFG::analyze_loops(self : CFG) -> (Dominance, Array[Loop]) {
       back_edges: edges,
     })
   })
-  (dominance, loops)
+  loops
 }
 
 ///|

@@ -233,6 +233,14 @@ fn retain_block_parameters(
 /// Removes block parameters that always take the same value across all incoming edges.
 /// This mirrors Cranelift's constant-phi removal, but operates on IR block params.
 fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
+  eliminate_constant_block_params_with_analysis(func, None)
+}
+
+///|
+fn eliminate_constant_block_params_with_analysis(
+  func : @milkir.Function,
+  known : FunctionAnalysis?,
+) -> OptResult {
   let result = OptResult()
   if func.blocks.length() <= 1 {
     return result
@@ -241,7 +249,10 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
   if !body.any(block => !block.params.is_empty()) {
     return result
   }
-  let block_idx = build_block_index_array(func)
+  let block_idx = match known {
+    Some(analysis) => analysis.block_idx
+    None => build_block_index_array(func)
+  }
   let value_count = func.next_value_id
   let state : Array[PhiAbstractValue?] = Array::make(value_count, None)
   for block in body {
@@ -335,7 +346,8 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
   if propagation_pairs.any(pair => {
       state[pair.0] is Some(Many) && identical_sources[pair.0] >= 0
     }) {
-    let cfg = @milkir.CFG::build(func)
+    let analysis = known.unwrap_or_else(() => FunctionAnalysis::build(func))
+    let cfg = analysis.cfg
     for block in cfg.reverse_postorder() {
       reachable[block] = true
     }
@@ -343,7 +355,7 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
     // live-outs. Preserve LCSSA when simplifying aliases within a loop body.
     // A block can belong to nested loops. Stamp membership for each exit scan.
     let loop_membership = FixedArray::make(func.next_block_id, -1)
-    for loop_index, loop_ in cfg.find_loops() {
+    for loop_index, loop_ in analysis.natural_loops() {
       for block in loop_.blocks {
         loop_membership[block] = loop_index
       }
@@ -435,7 +447,10 @@ fn eliminate_constant_block_params(func : @milkir.Function) -> OptResult {
 /// Dead Block Parameter Elimination
 /// Removes block parameters that are never used
 /// This is crucial for eliminating unused locals that get SSA-converted to block params
-fn eliminate_dead_block_params(func : @milkir.Function) -> OptResult {
+fn eliminate_dead_block_params(
+  func : @milkir.Function,
+  analysis~ : FunctionAnalysis? = None,
+) -> OptResult {
   let result = OptResult()
 
   if !func.blocks.any(block => !block.params.is_empty()) {
@@ -443,43 +458,25 @@ fn eliminate_dead_block_params(func : @milkir.Function) -> OptResult {
   }
   // Build use counts for values in each block
   // A block parameter is "used" if it's referenced in instructions or passed to another used param
-  let block_idx = build_block_index_array(func)
+  let block_idx = match analysis {
+    Some(known) => known.block_idx
+    None => build_block_index_array(func)
+  }
   let used_params = compute_used_block_params(func, block_idx)
-
-  // Track which parameter indices to keep for each block
-  let params_to_keep : Array[Array[Int32]] = []
-  for block in func.blocks {
+  if !func.blocks.any(block => {
+      block.params.any(param => !used_params[param.0.id])
+    }) {
+    return result
+  }
+  let params_to_keep = func.blocks.map(block => {
     let keep : Array[Int32] = []
-    for i, param in block.params {
-      let (v, _) = param
-      if v.id >= 0 && v.id < used_params.length() && used_params[v.id] {
+    for i, (v, _) in block.params {
+      if used_params[v.id] {
         keep.push(i)
       }
     }
-    params_to_keep.push(keep)
-  }
-
-  // Check if any parameters will be removed
-  let mut will_change = false
-  for block in func.blocks {
-    let block_i = if block.id >= 0 && block.id < block_idx.length() {
-      block_idx[block.id]
-    } else {
-      -1
-    }
-    if block_i < 0 || block_i >= params_to_keep.length() {
-      continue
-    }
-    let keep = params_to_keep[block_i]
-    if keep.length() != block.params.length() {
-      will_change = true
-      break
-    }
-  }
-  if !will_change {
-    return result
-  }
-
+    keep
+  })
   retain_block_parameters(func, block_idx, params_to_keep, result)
   result
 }
@@ -496,16 +493,6 @@ fn compute_used_block_params(
     return []
   }
   let used = Array::make(value_count, false)
-  let propagation_edges : Array[Array[Int32]?] = Array::make(value_count, None)
-  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
-    if formal_id >= 0 && formal_id < value_count {
-      match propagation_edges[formal_id] {
-        Some(edges) => edges.push(actual_id)
-        None => propagation_edges[formal_id] = Some([actual_id])
-      }
-    }
-  }
-
   // Initialize: all function parameters are used (they come from caller)
   for (v, _) in func.params {
     if v.id >= 0 && v.id < value_count {
@@ -554,12 +541,31 @@ fn compute_used_block_params(
 
   // Worklist propagation: if a block parameter is used, propagate that mark to
   // incoming jump arguments for the corresponding edge position.
+  // Only block parameters have incoming propagation edges.
   let worklist : Array[Int32] = []
-  for value_id in 0..<value_count {
-    if used[value_id] {
-      worklist.push(value_id)
+  let mut all_used = true
+  for block in func.blocks {
+    for (param, _) in block.params {
+      if used[param.id] {
+        worklist.push(param.id)
+      } else {
+        all_used = false
+      }
     }
   }
+  if all_used {
+    return used
+  }
+  let propagation_edges : Array[Array[Int32]?] = Array::make(value_count, None)
+  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
+    if formal_id >= 0 && formal_id < value_count {
+      match propagation_edges[formal_id] {
+        Some(edges) => edges.push(actual_id)
+        None => propagation_edges[formal_id] = Some([actual_id])
+      }
+    }
+  }
+
   while worklist.length() > 0 {
     let value_id = worklist.pop().unwrap()
     if value_id < 0 || value_id >= value_count {
@@ -569,7 +575,9 @@ fn compute_used_block_params(
       for arg_id in edges {
         if arg_id >= 0 && arg_id < value_count && !used[arg_id] {
           used[arg_id] = true
-          worklist.push(arg_id)
+          if propagation_edges[arg_id] is Some(_) {
+            worklist.push(arg_id)
+          }
         }
       }
     }

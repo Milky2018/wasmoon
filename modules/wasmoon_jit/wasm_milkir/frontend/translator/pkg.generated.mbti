@@ -9,6 +9,8 @@ import {
 }
 
 // Values
+pub fn independent_scalar_body(@types.FunctionCode, @types.FuncType, Bool) -> Bool
+
 pub fn translate_function(@types.Module, Int32, @embedding.EmbeddingEnvironment, name? : String, memory_max_override? : Int32?) -> @milkir.Function
 
 pub fn translate_function_body(TranslationContext, String, @types.FuncType, ArrayView[@types.ValueType], ArrayView[@types.Instruction], instruction_sources? : Array[@types.InstructionSource]) -> @milkir.Function
@@ -20,6 +22,7 @@ type TranslationContext
 pub fn TranslationContext::from_module(@types.Module, @embedding.EmbeddingEnvironment, memory_max_override? : Int32?, func_base? : Int32, import_remap? : Array[Int32]) -> Self
 pub fn TranslationContext::scalar_callees(Self, @types.Module, include_void_leaves? : Bool, instruction_sources? : Array[Array[@types.InstructionSource]]) -> Map[Int32, @milkir.Function]
 pub fn TranslationContext::specialize_bulk_memory(Self, @milkir.Function) -> Bool
+pub fn TranslationContext::take_scalar_callee(Self, Map[Int32, @milkir.Function], Int32) -> @milkir.Function?
 pub fn TranslationContext::wasm_validation_context(Self) -> @wasm_milkir.WasmValidationContext
 
 // Type aliases

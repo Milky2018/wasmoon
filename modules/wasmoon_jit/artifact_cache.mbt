@@ -127,7 +127,23 @@ pub async fn load_jit_cache_for_manifest(
   compatibility : ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact? noraise {
-  let primary = jit_cache_file(cache_dir, manifest)
+  lookup_jit_cache(
+    cache_dir,
+    jit_cache_file(cache_dir, manifest),
+    manifest,
+    compatibility,
+    limits,
+  )
+}
+
+///|
+async fn lookup_jit_cache(
+  cache_dir : String,
+  primary : String,
+  manifest : @artifact.CompatibilityManifest,
+  compatibility : ArtifactCompatibility,
+  limits : @artifact.DecodeLimits,
+) -> LoadedArtifact? noraise {
   if load_jit_cache(primary, compatibility, limits~) is Some(loaded) {
     return Some(loaded)
   }
@@ -186,4 +202,137 @@ pub async fn save_jit_cache(
   }
   renamed = true
   Ok(())
+}
+
+///|
+pub(all) enum JITCacheStage {
+  Lookup
+  Compile
+  Verify
+}
+
+///|
+pub struct JITCacheResult {
+  loaded : LoadedArtifact
+  debug_db : JITDebugDB?
+  cache_hit : Bool
+  write_result : Result[Unit, String]?
+}
+
+///|
+/// Use the same validated snapshot and predicted manifest for lookup and
+/// compilation. Supply matching binary bytes and instruction positions, and
+/// an existing trusted directory for cached binary inputs. Mark any instance
+/// rewrites so they participate in the module identity.
+pub async fn load_or_compile_validated_jit(
+  validated : @validator.ValidatedModule,
+  source_module~ : Bytes?,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
+  cache_dir~ : String?,
+  opt_level~ : Int32,
+  actual_memory_max~ : Int32? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  instance_rewritten~ : Bool = false,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  dump_on_trap~ : Bool = false,
+  on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
+  on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
+  on_debug~ : ((String) -> Unit)? = None,
+) -> JITCacheResult {
+  let code = validated.snapshot()
+  let mask = match local_compile_mask {
+    Some(m) if m.length() == code.codes.length() && m.contains(true) =>
+      Some(m.copy())
+    _ => None
+  }
+  let manifest = build_jit_artifact_manifest(
+    code,
+    source_module~,
+    instance_rewritten~,
+    actual_memory_max~,
+    opt_level,
+    local_compile_mask=mask,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+  ) catch {
+    err => raise JITCompileError::ManifestFailed(err.to_string())
+  }
+  let compatibility = jit_artifact_compatibility(manifest)
+  let path = cache_dir.map(dir => jit_cache_file(dir, manifest))
+  if cache_dir is Some(dir) &&
+    path is Some(file) &&
+    lookup_jit_cache(
+      dir,
+      file,
+      manifest,
+      compatibility,
+      @artifact.DecodeLimits::default(),
+    )
+    is Some(loaded) {
+    if on_debug is Some(log) {
+      log("JIT: cache hit \{file}")
+    }
+    on_stage(Lookup)
+    on_stage(Verify)
+    return { loaded, debug_db: None, cache_hit: true, write_result: None, }
+  }
+  let functions = if cache_dir is Some(dir) &&
+    !@perf.enabled() &&
+    !dump_on_trap &&
+    !enable_cancellation {
+    lookup_scalar_functions(
+      dir, code, manifest, compatibility, mask, actual_memory_max, formbt, instruction_sources,
+    )
+  } else {
+    None
+  }
+  let reused = match functions {
+    Some(cache) => cache.hits
+    None => Map([])
+  }
+  if !reused.is_empty() && on_debug is Some(log) {
+    log("JIT: reused \{reused.length()} cached functions")
+  }
+  on_stage(Lookup)
+  let (artifact, debug_db) = compile_trusted_module_to_jit(
+    code,
+    prepared_manifest=manifest,
+    reused~,
+    opt_level~,
+    local_compile_mask=mask,
+    actual_memory_max~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+    instruction_sources~,
+    debug=on_debug is Some(_),
+    dump_on_trap~,
+    on_progress~,
+    on_debug~,
+  )
+  on_stage(Compile)
+  let loaded = verify_artifact(artifact, compatibility)
+  on_stage(Verify)
+  if functions is Some(cache) {
+    cache.save(artifact.functions)
+  }
+  let write_result = if path is Some(file) {
+    let result = save_jit_cache(file, artifact)
+    if result is Ok(_) && on_debug is Some(log) {
+      log("JIT: cache write \{file}")
+    }
+    Some(result)
+  } else {
+    None
+  }
+  { loaded, debug_db, cache_hit: false, write_result, }
 }

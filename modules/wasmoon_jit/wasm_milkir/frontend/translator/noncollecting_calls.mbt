@@ -3,20 +3,9 @@
 /// lowering cannot allocate guest objects, invoke host code or suspend qualify.
 fn noncollecting_instruction(instruction : @types.Instruction) -> Bool {
   match instruction {
-    Unreachable
-    | Nop
-    | Drop
-    | Select
-    | SelectTyped(_)
-    | LocalGet(_)
-    | LocalSet(_)
-    | LocalTee(_)
+    SelectTyped(_)
     | GlobalGet(_)
     | GlobalSet(_)
-    | Br(_)
-    | BrIf(_)
-    | BrTable(_, _)
-    | Return
     | RefNull(_)
     | RefIsNull
     | RefAsNonNull
@@ -32,7 +21,25 @@ fn noncollecting_instruction(instruction : @types.Instruction) -> Bool {
     | ArrayGetS(_)
     | ArrayGetU(_)
     | ArraySet(_)
-    | ArrayLen
+    | ArrayLen => true
+    _ => scalar_instruction(instruction)
+  }
+}
+
+///|
+fn scalar_instruction(instruction : @types.Instruction) -> Bool {
+  match instruction {
+    Unreachable
+    | Nop
+    | Drop
+    | Select
+    | LocalGet(_)
+    | LocalSet(_)
+    | LocalTee(_)
+    | Br(_)
+    | BrIf(_)
+    | BrTable(_, _)
+    | Return
     | I32Const(_)
     | I64Const(_)
     | F32Const(_)
@@ -189,16 +196,17 @@ fn noncollecting_local_functions(
   module_ : @types.Module,
   imports : Int32,
   base : Int32,
-) -> Map[Int32, @wasm_milkir.WasmFunctionEffects] {
+) -> (Map[Int32, @wasm_milkir.WasmFunctionEffects], Array[Int32]) {
   let count = module_.codes.length()
   if count > 65536 {
-    return Map([])
+    return (Map([]), [])
   }
   let callers : Array[Array[Int32]] = Array::makei(count, _ => [])
   let dependencies = Array::make(count, 0)
   let admitted = Array::make(count, true)
   let read_only = Array::make(count, true)
   let ready : Array[Int32] = []
+  let mut direct_only = true
   let mut work = 0
   for index, code in module_.codes {
     let pending = [code.body]
@@ -206,7 +214,7 @@ fn noncollecting_local_functions(
       for instruction in body {
         work += 1
         if work > 1048576 {
-          return Map([])
+          return (Map([]), [])
         }
         if instruction is (GlobalSet(_) | StructSet(_, _) | ArraySet(_)) {
           read_only[index] = false
@@ -225,6 +233,10 @@ fn noncollecting_local_functions(
             } else {
               admitted[index] = false
             }
+          TryTable(_, _, _) | CallRef(_) | ReturnCallRef(_) | ReturnCall(_) => {
+            direct_only = false
+            admitted[index] = false
+          }
           _ =>
             if !noncollecting_instruction(instruction) {
               admitted[index] = false
@@ -251,5 +263,72 @@ fn noncollecting_local_functions(
       }
     }
   }
-  result
+  // Callers were visited in module order. A template can be consumed by
+  // its own compilation after its last direct user has been translated.
+  let last_users = if direct_only {
+    callers.map(indices => indices.last().unwrap_or(-1))
+  } else {
+    []
+  }
+  (result, last_users)
+}
+
+///|
+/// The function cache keys scalar signatures, memory layout and numeric globals.
+/// Indexed block signatures, calls and references require other module state.
+pub fn independent_scalar_body(
+  code : @types.FunctionCode,
+  ty : @types.FuncType,
+  scalar_globals : Bool,
+) -> Bool {
+  fn numeric(t : @types.ValueType) -> Bool {
+    t is (I32 | I64 | F32 | F64)
+  }
+  guard ty.params.all(numeric) &&
+    ty.results.all(numeric) &&
+    code.locals.all(numeric) else {
+    return false
+  }
+  let pending = [code.body]
+  while pending.pop() is Some(body) {
+    for op in body {
+      match op {
+        Block(t, nested) | Loop(t, nested) | If(t, nested, _) => {
+          guard t is Empty || (t is Value(v) && numeric(v)) else {
+            return false
+          }
+          pending.push(nested)
+          if op is If(_, _, other) {
+            pending.push(other)
+          }
+        }
+        GlobalGet(_) | GlobalSet(_) => if !scalar_globals { return false }
+        I32Load(_, _, _)
+        | I64Load(_, _, _)
+        | F32Load(_, _, _)
+        | F64Load(_, _, _)
+        | I32Load8S(_, _, _)
+        | I32Load8U(_, _, _)
+        | I32Load16S(_, _, _)
+        | I32Load16U(_, _, _)
+        | I64Load8S(_, _, _)
+        | I64Load8U(_, _, _)
+        | I64Load16S(_, _, _)
+        | I64Load16U(_, _, _)
+        | I64Load32S(_, _, _)
+        | I64Load32U(_, _, _)
+        | I32Store(_, _, _)
+        | I64Store(_, _, _)
+        | F32Store(_, _, _)
+        | F64Store(_, _, _)
+        | I32Store8(_, _, _)
+        | I32Store16(_, _, _)
+        | I64Store8(_, _, _)
+        | I64Store16(_, _, _)
+        | I64Store32(_, _, _) => ()
+        _ => if !scalar_instruction(op) { return false }
+      }
+    }
+  }
+  true
 }

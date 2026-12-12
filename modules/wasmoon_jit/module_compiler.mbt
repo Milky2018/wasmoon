@@ -235,9 +235,9 @@ pub fn build_jit_artifact_manifest(
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
-  let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or(
-    module_indirect_subtype_check_reason(mod_) is Some(_),
-  )
+  let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or_else(() => {
+    module_indirect_subtype_check_reason(mod_) is Some(_)
+  })
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
   let effective_compile_mask = match local_compile_mask {
     Some(mask) if mask.length() == mod_.codes.length() &&
@@ -597,6 +597,8 @@ pub fn compile_validated_module_to_jit(
 /// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
   mod_ : @types.Module,
+  prepared_manifest? : @artifact.CompatibilityManifest,
+  reused~ : Map[Int32, @artifact.FunctionCode] = Map([]),
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
@@ -626,7 +628,7 @@ fn compile_trusted_module_to_jit(
   } else {
     None
   }
-  if target is None {
+  if prepared_manifest is None && target is None {
     let _ = host_native_target() catch {
       err => {
         let message = err.to_string()
@@ -652,7 +654,10 @@ fn compile_trusted_module_to_jit(
     Some(mask) if mask.length() == mod_.codes.length() => {
       let count = count_true_mask(mask)
       if count > 0 {
-        (Some(mask.copy()), count)
+        (
+          Some(if prepared_manifest is Some(_) { mask } else { mask.copy() }),
+          count,
+        )
       } else {
         (None, mod_.codes.length())
       }
@@ -662,25 +667,53 @@ fn compile_trusted_module_to_jit(
   if perf_on {
     @perf.reset_module(total_compile_funcs)
   }
-  let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
-  let default_use_subtype_indirect_check = subtype_check_reason is Some(_)
-  let use_subtype_indirect_check = match force_subtype_indirect_check {
-    Some(v) => v
-    None => default_use_subtype_indirect_check
-  }
   if debug && on_debug is Some(log_debug) {
-    if use_subtype_indirect_check {
+    let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
+    if force_subtype_indirect_check.unwrap_or(subtype_check_reason is Some(_)) {
       let reason = subtype_check_reason.unwrap_or("unknown")
       log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
     } else {
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
     }
   }
+  let manifest = match prepared_manifest {
+    Some(manifest) => manifest
+    None =>
+      build_jit_artifact_manifest(
+        mod_,
+        source_module~,
+        instance_rewritten~,
+        rewritten_binary~,
+        actual_memory_max~,
+        opt_level,
+        local_compile_mask=compile_mask,
+        force_subtype_indirect_check~,
+        enable_cancellation~,
+        nan_canonicalization~,
+        formbt~,
+        closed_table~,
+        target~,
+        identity_namespace~,
+      ) catch {
+        err => {
+          let message = err.to_string()
+          emit_compile_progress(
+            on_progress,
+            Failed,
+            progress_start,
+            total_compile_funcs,
+            0,
+            message=Some(message),
+          )
+          raise ManifestFailed(message)
+        }
+      }
+  }
   let translation_ctx = @wasm_frontend.translation_context_from_module(
     mod_,
     wasm_frontend_embedding_environment(
       cancellation_safepoints=enable_cancellation,
-      context_shape=context_shape(mod_),
+      context_shape=manifest.context_shape,
     ),
     memory_max_override=actual_memory_max,
   )
@@ -706,35 +739,6 @@ fn compile_trusted_module_to_jit(
     scalar_callees.values().each(@optimize.canonicalize_nans)
   }
   let mut compiled_count = 0
-  let manifest = build_jit_artifact_manifest(
-    mod_,
-    source_module~,
-    instance_rewritten~,
-    rewritten_binary~,
-    actual_memory_max~,
-    opt_level,
-    local_compile_mask=compile_mask,
-    force_subtype_indirect_check=Some(use_subtype_indirect_check),
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-    closed_table~,
-    target~,
-    identity_namespace~,
-  ) catch {
-    err => {
-      let message = err.to_string()
-      emit_compile_progress(
-        on_progress,
-        Failed,
-        progress_start,
-        total_compile_funcs,
-        compiled_count,
-        message=Some(message),
-      )
-      raise ManifestFailed(message)
-    }
-  }
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
   let native_compiler = NativeCompiler::for_manifest(manifest)
@@ -771,6 +775,11 @@ fn compile_trusted_module_to_jit(
     if check_cancel() {
       raise Cancelled
     }
+    if reused.get(num_imports + i) is Some(entry) {
+      functions.push(entry)
+      compiled_count += 1
+      continue
+    }
     let function_preparation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
     } else {
@@ -804,20 +813,28 @@ fn compile_trusted_module_to_jit(
     let function_preparation_us = function_preparation_tick.map(
       @perf.elapsed_us,
     )
-    let ir_func = @wasm_frontend.translate_function_body(
-      translation_ctx,
-      compiler_name,
-      func_type,
-      code.locals,
-      code.body,
-      instruction_sources=if i < instruction_sources.length() {
-        instruction_sources[i]
-      } else {
-        []
-      },
-    )
-    if nan_canonicalization {
-      @optimize.canonicalize_nans(ir_func)
+    let ir_func = if !closed_table &&
+      !dump_on_trap &&
+      order is None &&
+      translation_ctx.take_scalar_callee(scalar_callees, i) is Some(template) {
+      template
+    } else {
+      let translated = @wasm_frontend.translate_function_body(
+        translation_ctx,
+        compiler_name,
+        func_type,
+        code.locals,
+        code.body,
+        instruction_sources=if i < instruction_sources.length() {
+          instruction_sources[i]
+        } else {
+          []
+        },
+      )
+      if nan_canonicalization {
+        @optimize.canonicalize_nans(translated)
+      }
+      translated
     }
     let translation_us = translation_tick.map(@perf.elapsed_us)
     emit_compile_progress(
