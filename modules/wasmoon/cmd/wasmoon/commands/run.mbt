@@ -88,6 +88,28 @@ fn use_closed_table(
 }
 
 ///|
+priv struct PreloadInput {
+  name : String
+  module_ : @types.Module
+  validated : @validator.ValidatedModule
+  bytes : Bytes?
+  sources : Array[Array[@types.InstructionSource]]
+}
+
+///|
+/// Check engine restrictions for every input before a preload start can run.
+fn validate_run_input(
+  module_ : @types.Module,
+  features : @validator.WasmFeatures,
+) -> @validator.ValidatedModule raise {
+  let validated = validate_module_for_execution(module_, features~)
+  if features.stack_switching && features.gc {
+    @executor.validate_continuation_gc_storage(module_)
+  }
+  validated
+}
+
+///|
 pub(all) struct RunOptions {
   invoke : String?
   func_args : Array[String]
@@ -210,40 +232,32 @@ pub async fn run_with_options(
     variables.push((name, value))
     explicit_keys[name] = true
   }
-  let inputs = []
-  // Load preloaded modules
+  let paths = []
   for preload in preloads {
-    // Parse NAME=PATH format
-    let parts = split_assignment(preload)
-    match parts {
-      Some((name, path)) => {
-        let (preload_mod, preload_bytes, preload_sources) = load_module_with_binary_from_path(
-          path,
-          collect_sources=use_jit,
-        ) catch {
-          e => {
-            @logger.error("loading preload module '\{name}': \{e}")
-            return 1
-          }
-        }
-        let preload_validated = validate_module_for_execution(
-          preload_mod,
-          features~,
-        ) catch {
-          e => {
-            @logger.error("preload '\{name}' (\{path}): \{e}")
-            return 1
-          }
-        }
-        inputs.push(
-          (name, preload_mod, preload_validated, preload_bytes, preload_sources),
-        )
-      }
-      None => {
-        @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
-        return 2
+    guard split_assignment(preload) is Some((name, path)) && !path.is_empty() else {
+      @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
+      return 2
+    }
+    paths.push((name, path))
+  }
+  let inputs : Array[PreloadInput] = []
+  for (name, path) in paths {
+    let (module_, bytes, sources) = load_module_with_binary_from_path(
+      path,
+      collect_sources=use_jit,
+    ) catch {
+      e => {
+        @logger.error("loading preload module '\{name}': \{e}")
+        return 1
       }
     }
+    let validated = validate_run_input(module_, features) catch {
+      e => {
+        @logger.error("preload '\{name}' (\{path}): \{e}")
+        return 1
+      }
+    }
+    inputs.push({ name, module_, validated, bytes, sources, })
   }
   // Load main module
   let (mod_, wasm_binary, instruction_sources) = load_module_with_binary_from_path(
@@ -259,7 +273,7 @@ pub async fn run_with_options(
     "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
   )
   record_run_phase(run_metrics, "read_and_parse")
-  let validated = validate_module_for_execution(mod_, features~) catch {
+  let validated = validate_run_input(mod_, features) catch {
     e => {
       @logger.error("module '\{wasm_path}': \{e}")
       return 1
@@ -276,7 +290,7 @@ pub async fn run_with_options(
   defer linker.close()
   // Choose the shared representation before any initializer can allocate.
   let needs_heap = validated.declares_gc_objects() ||
-    inputs.any(input => input.2.declares_gc_objects())
+    inputs.any(input => input.validated.declares_gc_objects())
   if use_jit && needs_heap {
     linker.get_store().enable_c_heap() catch {
       error => {
@@ -288,7 +302,7 @@ pub async fn run_with_options(
 
   let store = linker.get_store()
   let needs_wasi = wasi.cli &&
-    (imports_wasi(mod_) || inputs.any(input => imports_wasi(input.1)))
+    (imports_wasi(mod_) || inputs.any(input => imports_wasi(input.module_)))
   if run_metrics is Some(metrics) {
     metrics.native_heap = store.native_heap() is Some(_)
     metrics.wasi = needs_wasi
@@ -362,11 +376,11 @@ pub async fn run_with_options(
   defer (for i in 0..<preload_contexts.length() {
     preload_contexts[preload_contexts.length() - 1 - i].close()
   })
-  for
-    (name, preload_mod, preload_validated, preload_bytes, preload_sources) in inputs {
+  for input in inputs {
+    let name = input.name
     let preload_instance = @executor.instantiate_validated_module_with_imports(
       linker.get_store(),
-      preload_validated,
+      input.validated,
       linker.build_imports(),
     ) catch {
       HostExit(code) => return code
@@ -385,15 +399,15 @@ pub async fn run_with_options(
     if use_jit {
       match
         compile_native_module_context(
-          preload_mod,
+          input.module_,
           preload_instance,
           linker.get_store(),
           opt_level,
           fn(_count) { () },
           fn(_error) { false },
-          source_module=preload_bytes,
-          instruction_sources=preload_sources,
-          prevalidated=Some(preload_validated),
+          source_module=input.bytes,
+          instruction_sources=input.sources,
+          prevalidated=Some(input.validated),
           features~,
           formbt~,
         ) {

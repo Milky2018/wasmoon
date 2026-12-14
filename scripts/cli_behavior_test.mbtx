@@ -139,6 +139,26 @@ async fn main {
     ] {
     ignore(check(["run", ..args, "missing.wasm"], 2, err_has=hints))
   }
+  for bad in ["malformed", "lib="] {
+    ignore(
+      check(
+        ["run", "--preload", "first=missing.wat", "--preload", bad, "missing.wasm"],
+        2,
+        err_has=["invalid preload format", bad],
+      ),
+    )
+  }
+  let unsupported = tmp + "/unsupported-storage.wat"
+  @fs.write_text(
+    unsupported,
+    (
+      #|(module
+      #|  (type $f (func))
+      #|  (type $c (cont $f))
+      #|  (type $s (struct (field (ref null $c))))
+      #|  (func struct.new_default $s drop))
+    ),
+  )
   let start = tmp + "/start.wat"
   @fs.write_text(
     start,
@@ -184,6 +204,16 @@ async fn main {
     )
     let preload = ["run", ..mode, "--preload", "lib=" + start]
     ignore(check([..preload, "examples/add.wat"], 7))
+    for later in [
+      [unsupported],
+      ["--preload", "later=" + unsupported, "examples/add.wat"],
+    ] {
+      ignore(
+        check([..preload, "-W", "stack-switching", ..later], 1, err_has=[
+          unsupported, "not compatible with GC storage",
+        ]),
+      )
+    }
     ignore(
       check([..preload, "-W", "gc=n", restricted], 1, err_has=[
         restricted, "disabled feature 'gc'", "type[0]: struct", "-W gc=y",
