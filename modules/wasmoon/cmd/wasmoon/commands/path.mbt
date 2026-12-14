@@ -47,12 +47,6 @@ fn validate_module_for_execution(
   features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> @validator.ValidatedModule raise CliError {
   @validator.ValidatedModule::new_with_context(mod_, features~) catch {
-    err => {
-      let message = match err {
-        WithContext(ctx) => ctx.format()
-        _ => @validator.format_validation_error(err)
-      }
-      raise ValidateModuleError(message)
-    }
+    err => raise ValidateModuleError(@options.validation_message(err))
   }
 }

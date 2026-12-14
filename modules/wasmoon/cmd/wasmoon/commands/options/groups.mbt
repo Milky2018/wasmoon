@@ -34,12 +34,23 @@ pub fn parse_switches(
         (part.to_owned(), "y"),
       )
       if !allowed.contains(key) {
-        let hint = match group {
-          "debug" => " (use -D logging for debug output)"
-          "wasm" => " (use -D debug-info for DWARF)"
-          _ => ""
+        if key.is_empty() {
+          raise OptionError(
+            "empty --\{group} option\nhelp: remove the extra comma or supply a key",
+          )
         }
-        raise OptionError("unknown --\{group} option '\{key}'\{hint}")
+        let mut hint = ""
+        let mut best = if key.length() <= 4 { 1 } else { 2 }
+        for candidate in allowed {
+          if @diff.edit_distance_str_within(key, candidate, max_distance=best)
+            is Some(distance) {
+            hint = "\nhelp: did you mean '\{candidate}'?"
+            best = distance - 1
+          }
+        }
+        raise OptionError(
+          "unknown --\{group} option '\{key}'\{hint}\nhelp: use --\{group} help to list available options",
+        )
       }
       let value = match raw {
         "y" | "true" => true
@@ -157,7 +168,9 @@ pub fn features(
 ) -> @validator.WasmFeatures raise OptionError {
   let gc = if values.get("gc-support") == Some(false) {
     if values.get("gc") == Some(true) {
-      raise OptionError("gc=y requires gc-support=y")
+      raise OptionError(
+        "gc=y requires gc-support=y\nhelp: remove gc-support=n or disable gc",
+      )
     }
     Some(false)
   } else {
@@ -185,6 +198,25 @@ pub fn features(
     sign_extension?=values.get("sign-extension"),
     saturating_float_to_int?=values.get("saturating-float-to-int"),
   ) catch {
-    FeatureConflict(path) => raise OptionError(path.join(" requires "))
+    FeatureConflict(path) => {
+      let lines = ["conflicting WebAssembly features"]
+      for i in 1..<path.length() {
+        lines.push("  \{path[i - 1]}=y requires \{path[i]}=y")
+      }
+      let disabled = path[path.length() - 1]
+      lines.push("  \{disabled}=n was explicitly specified")
+      lines.push("help: remove \{disabled}=n or disable \{path[0]}")
+      raise OptionError(lines.join("\n"))
+    }
+  }
+}
+
+///|
+/// Add CLI-specific advice without coupling the Core validator to CLI syntax.
+pub fn validation_message(error : @validator.ValidationError) -> String {
+  match error {
+    DisabledFeature(name, _) =>
+      "\{error}\nhelp: enable it with -W \{name}=y and remove conflicting settings"
+    _ => @validator.format_validation_error(error).trim_end().to_owned()
   }
 }

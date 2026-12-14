@@ -120,6 +120,25 @@ async fn main {
     ] {
     ignore(check(["run", ..bad, "missing.wasm"], 2))
   }
+  for
+    (args, hints) in [
+      (["-W", "gcs=n"], ["did you mean 'gc'?", "--wasm help"]),
+      (["-W", "simd=y,"], ["empty --wasm option"]),
+      (
+        ["-W", "reference-types=n,gc=y"],
+        [
+          "gc=y requires function-references=y", "function-references=y requires reference-types=y",
+          "remove reference-types=n",
+        ],
+      ),
+      (["-W", "simd=n,relaxed-simd=y"], ["relaxed-simd=y requires simd=y"]),
+      (["-S", "cli=n,inherit-stdin=y"], ["inherit-stdin=y requires -S cli=y"]),
+      (["--no-jit", "-D", "debug-info"], ["remove --no-jit"]),
+      (["-W"], ["-D debug-info"]),
+      (["--debug"], ["-D logging"]),
+    ] {
+    ignore(check(["run", ..args, "missing.wasm"], 2, err_has=hints))
+  }
   let start = tmp + "/start.wat"
   @fs.write_text(
     start,
@@ -167,13 +186,13 @@ async fn main {
     ignore(check([..preload, "examples/add.wat"], 7))
     ignore(
       check([..preload, "-W", "gc=n", restricted], 1, err_has=[
-        "validating main module",
+        restricted, "disabled feature 'gc'", "type[0]: struct", "-W gc=y",
       ]),
     )
     ignore(check(["run", dir + "wasi_exit.wat", ..mode], 7))
     ignore(
       check(["run", "-S", "cli=n", dir + "wasi_exit.wat", ..mode], 1, err_has=[
-        "wasi_snapshot_preview1",
+        "wasi_snapshot_preview1", "-S cli=y",
       ]),
     )
     ignore(check(["run", isolated, ..mode], 1, err_has=["spectest"]))
@@ -281,7 +300,7 @@ async fn main {
   ignore(check(["component", nested, "--validate"], 0))
   ignore(
     check(["component", nested, "--validate", "-W", "gc=n"], 1, out_has=[
-      "gc support",
+      "disabled feature 'gc'", "type[0]: struct",
     ]),
   )
   let wasm = tmp + "/references.wasm"
@@ -310,7 +329,7 @@ async fn main {
       ["run", "-W", "function-references=n", wasm, "--invoke", "indirect"],
       1,
       env={ "WASMOON_JIT_CACHE_DIR": cache },
-      err_has=["function-references"],
+      err_has=["function-references", "global[0]"],
     ),
   )
   ignore(
@@ -350,7 +369,7 @@ async fn main {
     )
     ignore(
       check(["run", "-W", "gc=n", gc_binary], 1, env=setup_env, err_has=[
-        "gc support",
+        "disabled feature 'gc'", "type[0]: struct", "-W gc=y",
       ]),
     )
     ignore(
@@ -411,7 +430,7 @@ async fn main {
       ],
       1,
       env=setup_env,
-      err_has=["gc support"],
+      err_has=["preload 'gc'", "disabled feature 'gc'", "-W gc=y"],
     ),
   )
   let wasi = tmp + "/wasi.wasm"

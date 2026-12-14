@@ -12,7 +12,8 @@ test "nested Core modules inherit the component's proposal policy" {
       ComponentValidationConfig(true, features~),
     )
   catch {
-    CoreModuleError(message) => assert_true(message.contains("gc support"))
+    CoreModuleError(message) =>
+      assert_true(message.contains("disabled feature 'gc'"))
     error => fail(error.to_string())
   } noraise {
     _ => fail("accepted a nested GC declaration")

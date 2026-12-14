@@ -22,6 +22,7 @@ pub(all) suberror FeatureConflict {
 
 #derive(@debug.Debug)
 pub(all) suberror ValidationError {
+  DisabledFeature(String, String?)
   TypeMismatch(String)
   StackUnderflow(String)
   StackHeightMismatch(String)

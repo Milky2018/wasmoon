@@ -168,7 +168,7 @@ pub fn WasmFeatures::resolve(
 ///|
 fn require_feature(enabled : Bool, name : String) -> Unit raise ValidationError {
   if !enabled {
-    raise TypeMismatch("\{name} support is not enabled")
+    raise DisabledFeature(name, None)
   }
 }
 
@@ -190,7 +190,7 @@ fn WasmFeatures::check_type(
     | RefContTyped(_)
     | RefNullContTyped(_)
     | NullContRef
-    | RefNoCont => require_feature(self.stack_switching, "stack switching")
+    | RefNoCont => require_feature(self.stack_switching, "stack-switching")
     _ => require_feature(self.gc, "gc")
   }
 }

@@ -406,6 +406,9 @@ async fn main {
   }
   let matches = build_command().parse(argv~) catch {
     err => {
+      if legacy_debug_hint(argv) is Some(hint) {
+        @logger.plain_error(hint)
+      }
       write_usage(err.to_string())
       @env.exit(2)
       return

@@ -231,7 +231,7 @@ pub async fn run_with_options(
           features~,
         ) catch {
           e => {
-            @logger.error("validating preload module '\{name}': \{e}")
+            @logger.error("preload '\{name}' (\{path}): \{e}")
             return 1
           }
         }
@@ -261,7 +261,7 @@ pub async fn run_with_options(
   record_run_phase(run_metrics, "read_and_parse")
   let validated = validate_module_for_execution(mod_, features~) catch {
     e => {
-      @logger.error("validating main module: \{e}")
+      @logger.error("module '\{wasm_path}': \{e}")
       return 1
     }
   }
@@ -372,6 +372,7 @@ pub async fn run_with_options(
       HostExit(code) => return code
       e => {
         @logger.error("instantiating preload module '\{name}': \{e}")
+        explain_disabled_wasi(e, wasi.cli)
         return 1
       }
     }
@@ -417,6 +418,7 @@ pub async fn run_with_options(
     HostExit(code) => return code
     e => {
       @logger.error("instantiating module: \{e}")
+      explain_disabled_wasi(e, wasi.cli)
       return 1
     }
   }
@@ -504,6 +506,15 @@ pub async fn run_with_options(
     return 1
   }
   0
+}
+
+///|
+fn explain_disabled_wasi(error : @runtime.RuntimeError, enabled : Bool) -> Unit {
+  if !enabled && error is UnknownImport("wasi_snapshot_preview1", _) {
+    @logger.plain_error(
+      "help: enable the Preview 1 host with -S cli=y or supply the import with --preload",
+    )
+  }
 }
 
 ///|

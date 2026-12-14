@@ -4,6 +4,7 @@
 /// Validation error types
 #derive(Debug)
 pub(all) suberror ValidationError {
+  DisabledFeature(String, String?)
   TypeMismatch(String) // Expected vs actual type mismatch
   StackUnderflow(String) // Not enough values on validation stack
   StackHeightMismatch(String) // Stack height doesn't match expected
@@ -40,7 +41,14 @@ pub(all) suberror ValidationError {
 /// Keep `Show` behavior while migrating from deprecated `derive(Show)` to
 /// `derive(Debug)`.
 pub impl Show for ValidationError with fn output(self, logger) {
-  logger.write_string(@types.compact_show_repr(Repr(self).to_string()))
+  if self is DisabledFeature(name, location) {
+    logger.write_string("requires disabled feature '\{name}'")
+    if location is Some(where_) {
+      logger.write_string("\n  --> \{where_}")
+    }
+  } else {
+    logger.write_string(@types.compact_show_repr(Repr(self).to_string()))
+  }
 }
 
 ///|
@@ -65,6 +73,7 @@ pub fn ValidationErrorContext::from_error(
   error : ValidationError,
 ) -> ValidationErrorContext {
   let msg = match error {
+    DisabledFeature(_, _) => error.to_string()
     TypeMismatch(m) => "type mismatch: \{m}"
     StackUnderflow(m) => "stack underflow: \{m}"
     StackHeightMismatch(m) => "stack height mismatch: \{m}"
@@ -156,5 +165,8 @@ pub impl Show for ValidationErrorContext with fn output(self, logger) {
 ///|
 /// Format a basic ValidationError without context
 pub fn format_validation_error(error : ValidationError) -> String {
-  ValidationErrorContext::from_error(error).format()
+  match error {
+    WithContext(context) => context.format()
+    _ => ValidationErrorContext::from_error(error).format()
+  }
 }

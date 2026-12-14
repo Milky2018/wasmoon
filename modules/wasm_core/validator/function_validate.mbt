@@ -8,8 +8,17 @@ fn validate_function(
 ) -> Unit raise ValidationError {
 
   // Validate type indices in local types
-  for local_type in code.locals {
-    ctx.features.check_type(local_type)
+  for i, local_type in code.locals {
+    ctx.features.check_type(local_type) catch {
+      DisabledFeature(name, _) if func_idx is Some(index) =>
+        raise DisabledFeature(
+          name,
+          Some(
+            "func[\{index}] local[\{func_type.params.length() + i}]: \{local_type}",
+          ),
+        )
+      error => raise error
+    }
     validate_value_type(
       local_type,
       ctx.types,
@@ -165,6 +174,13 @@ fn validate_expr(
       }
     }
   } catch {
+    DisabledFeature(name, _) if func_idx is Some(index) =>
+      raise DisabledFeature(
+        name,
+        Some(
+          "func[\{index}] instruction[\{instr_offset}]: \{instrs[instr_offset]}",
+        ),
+      )
     error =>
       if func_idx is Some(index) {
         raise WithContext(

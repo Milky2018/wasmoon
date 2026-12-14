@@ -41,7 +41,7 @@ pub async fn run_explore(
   }
   let validated = validate_module_for_execution(mod_, features~) catch {
     e => {
-      @logger.error("validating module: \{e}")
+      @logger.error("module '\{wasm_path}': \{e}")
       return 1
     }
   }

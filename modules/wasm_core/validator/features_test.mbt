@@ -148,3 +148,27 @@ test "explicit feature requests propagate or report the full conflict path" {
     _ => fail("accepted a direct conflict")
   }
 }
+
+///|
+test "disabled features identify the declaration or instruction" {
+  let features = @validator.WasmFeatures::resolve(all_proposals=false)
+  for
+    (wat, name, location) in [
+      ("(module (type (struct)))", "gc", "type[0]: struct"),
+      ("(module (memory i64 1))", "memory64", "memory[0]"),
+      (
+        "(module (func i32.const 0 i32.extend8_s drop))", "sign-extension", "func[0] instruction[1]: I32Extend8S",
+      ),
+    ] {
+    let m = @wat.parse(wat)
+    try @validator.validate_module_with_context(m, features~) catch {
+      DisabledFeature(actual, where_) => {
+        assert_eq(actual, name)
+        assert_eq(where_, Some(location))
+      }
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("expected a disabled feature")
+    }
+  }
+}

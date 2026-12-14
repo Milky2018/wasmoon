@@ -26,6 +26,8 @@ pub fn set_switch(Map[String, Bool], String, Bool) -> Unit raise OptionError
 
 pub fn split_assignment(String) -> (String, String)?
 
+pub fn validation_message(@validator.ValidationError) -> String
+
 // Errors
 pub(all) suberror OptionError {
   OptionError(String)

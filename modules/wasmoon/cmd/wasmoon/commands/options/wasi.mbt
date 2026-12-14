@@ -20,8 +20,19 @@ pub fn parse_wasi(
     }
   }
   let cli = values.get("cli").unwrap_or(true)
-  if !cli && (grants || values.values().any(v => v)) {
-    raise OptionError("WASI grants and inheritance require -S cli=y")
+  if !cli {
+    if grants {
+      raise OptionError(
+        "--dir, --dir-ro and --env require -S cli=y\nhelp: remove cli=n or omit the host grants",
+      )
+    }
+    for key, enabled in values {
+      if enabled {
+        raise OptionError(
+          "\{key}=y requires -S cli=y\nhelp: remove cli=n or disable \{key}",
+        )
+      }
+    }
   }
   {
     cli,

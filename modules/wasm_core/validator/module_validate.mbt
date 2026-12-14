@@ -154,7 +154,14 @@ fn validate_module_declarations(
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
       features=ctx.features,
-    )
+    ) catch {
+      DisabledFeature(name, _) =>
+        raise DisabledFeature(
+          name,
+          Some("global[\{num_imported_globals + i}] initializer"),
+        )
+      error => raise error
+    }
   }
 
   // Validate data segments reference valid memory and have valid offset expressions
@@ -247,7 +254,7 @@ fn decorate_validation_error(
   with_context : Bool,
   func_idx? : Int32,
 ) -> ValidationError {
-  if !with_context {
+  if !with_context || error is DisabledFeature(_, _) {
     return error
   }
   let details = ValidationErrorContext::from_error(error)
@@ -267,15 +274,19 @@ fn validate_segment_features(
   if bulk_memory {
     return
   }
-  for data in mod.datas {
+  for i, data in mod.datas {
     if data.memory_idx < 0 {
-      raise TypeMismatch("bulk memory support is not enabled")
+      raise DisabledFeature("bulk-memory", Some("data[\{i}]: passive segment"))
     }
   }
-  for elem in mod.elems {
+  for i, elem in mod.elems {
     match elem.mode {
       Active(_, _) => ()
-      _ => raise TypeMismatch("bulk memory support is not enabled")
+      _ =>
+        raise DisabledFeature(
+          "bulk-memory",
+          Some("elem[\{i}]: non-active segment"),
+        )
     }
   }
 }
@@ -303,7 +314,12 @@ fn validate_exports(
         if idx < 0 || idx >= ctx.globals.length() {
           raise UnknownExport("unknown global \{idx}")
         } else if ctx.globals[idx].mutable {
-          require_feature(ctx.features.mutable_globals, "mutable-globals")
+          if !ctx.features.mutable_globals {
+            raise DisabledFeature(
+              "mutable-globals",
+              Some("global[\{idx}] export"),
+            )
+          }
         }
       Table(idx) =>
         if idx < 0 || idx >= ctx.tables.length() {

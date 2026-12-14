@@ -9,7 +9,7 @@ async fn cmd_validate(
   @validator.validate_module_with_context(mod_, features~) catch {
     e => {
       println("\{file}: invalid")
-      println(@validator.format_validation_error(e))
+      println(@options.validation_message(e))
       @env.exit(1)
     }
   }

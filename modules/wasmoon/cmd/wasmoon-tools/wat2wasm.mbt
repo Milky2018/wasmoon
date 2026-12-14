@@ -56,9 +56,9 @@ async fn cmd_wat2wasm(
   }
 
   // Validate module
-  @validator.validate_module(mod, features?) catch {
+  @validator.validate_module_with_context(mod, features?) catch {
     e => {
-      exit_error("validation: \{@validator.format_validation_error(e)}")
+      exit_error("module '\{file}': \{@options.validation_message(e)}")
       panic()
     }
   }

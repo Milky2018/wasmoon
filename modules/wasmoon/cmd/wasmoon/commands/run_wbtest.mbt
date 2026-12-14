@@ -27,9 +27,7 @@ test "run validation seam rejects invalid decoded module" {
     fail("invalid module unexpectedly passed run validation")
   }
   inspect(
-    message.contains(
-      "validate wasm module error: validation error: invalid local index: 0",
-    ),
+    message.contains("validation error: invalid local index: 0"),
     content="true",
   )
   inspect(message.contains("in function: func[0]"), content="true")
