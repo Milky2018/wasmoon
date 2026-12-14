@@ -18,13 +18,13 @@ pub fn compile_module(Bytes, features? : @validator.WasmFeatures, opt_level? : I
 
 pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (@wasmoon_jit.CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : @wasmoon_jit.NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : @wasmoon_jit.JitDiagnosticsObserver?) -> (@artifact.Artifact, @wasmoon_jit.JITDebugDB?) raise @wasmoon_jit.JITCompileError
 
-pub async fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, @component.ComponentErrorFormat, component_implements? : Bool) -> Int32
+pub async fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, @component.ComponentErrorFormat, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub async fn run_component_invoke_command(String, String, Array[String], Bool, @component.ComponentErrorFormat, component_implements? : Bool, formbt? : Bool) -> Int32
+pub async fn run_component_invoke_command(String, String, Array[String], Bool, @component.ComponentErrorFormat, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
 
-pub async fn run_component_script(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
+pub async fn run_component_script(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub async fn run_component_script_cli(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
+pub async fn run_component_script_cli(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
 pub fn run_config(String) -> Int32
 
@@ -32,17 +32,17 @@ pub async fn run_disasm(String) -> Int32
 
 pub async fn run_explore(String, Int32?, Int32, Array[String], html_output~ : Bool, debug~ : Bool, formbt? : Bool, target_name? : String, invoke? : String?, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, features? : @validator.WasmFeatures, actual_memory_max? : Int32?) -> Int32
 
-pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, @component.ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool) -> Int32
+pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, @component.ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool, features? : @validator.WasmFeatures) -> Int32
 
 pub fn run_settings() -> Int32
 
 pub async fn run_testsuite(String, use_jit~ : Bool, show_success~ : Bool, bulk_memory? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
 
-pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, formbt? : Bool) -> Int32
+pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
 
 pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], features? : @validator.WasmFeatures, nan_canonicalization? : Bool, formbt? : Bool) -> Int32
 
-pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String]) -> Int32
+pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String], features? : @validator.WasmFeatures, component_implements? : Bool) -> Int32
 
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> @wasmoon_jit.LoadedArtifact raise @loader.ArtifactLoadError
 

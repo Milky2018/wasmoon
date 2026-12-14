@@ -237,6 +237,7 @@ priv struct ComponentRuntimeState {
   linker : @runtime_impl.ComponentLinker
   wit_names : Bool
   component_implements : Bool
+  features : @core_validator.WasmFeatures
   closed : Ref[Bool]
   execution_depth : Ref[Int32]
   teardown_complete : Ref[Bool]
@@ -285,6 +286,7 @@ pub fn ComponentRuntime::ComponentRuntime(
   engine~ : ComponentEngine = native_component_engine(),
   wit_names~ : Bool = true,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> ComponentRuntime raise ComponentRuntimeError {
   {
@@ -303,6 +305,7 @@ pub fn ComponentRuntime::ComponentRuntime(
       },
       wit_names,
       component_implements,
+      features,
       closed: Ref(false),
       execution_depth: Ref(0),
       teardown_complete: Ref(false),
@@ -423,6 +426,7 @@ pub fn ComponentRuntime::instantiate(
     bytes,
     wit_names=self.state.wit_names,
     component_implements=self.state.component_implements,
+    features=self.state.features,
   ) catch {
     @runtime_impl.ComponentRuntimeError::ResourceLimitExceeded(kind) =>
       raise ResourceLimitExceeded(kind)

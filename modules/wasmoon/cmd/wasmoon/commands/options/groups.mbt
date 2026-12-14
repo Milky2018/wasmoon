@@ -59,6 +59,8 @@ pub fn keys(command : String, group : String) -> Array[String] {
     ("run", "wasm") => proposal_keys() + ["nan-canonicalization", "gc-support"]
     ("test" | "explore", "wasm") => proposal_keys() + ["nan-canonicalization"]
     ("validate" | "wat2wasm", "wasm") => proposal_keys()
+    ("component" | "component-test" | "serve", "wasm") =>
+      proposal_keys() + ["component-implements"]
     ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
     ("explore" | "component", "debug") => ["logging"]
     ("explore", "codegen") => ["enable-cancellation"]

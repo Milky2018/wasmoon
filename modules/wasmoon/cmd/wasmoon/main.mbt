@@ -95,6 +95,7 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           optimize,
+          wasm,
           OptionArg(
             "middleware",
             action=Append,
@@ -220,6 +221,7 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           optimize,
+          wasm,
           OptionArg(
             "debug",
             short='D',
@@ -306,6 +308,7 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           optimize,
+          wasm,
           OptionArg(
             "error-format",
             about="component-test output format: text (default) or json",
@@ -452,6 +455,10 @@ async fn main {
         !(sub.flags.get("no-jit") is Some(true)),
         formbt=sub.flags.get("formbt") is Some(true),
         envs=sub.values.get("env").unwrap_or([]),
+        features~,
+        component_implements=sub.flags
+          .get("component-implements")
+          .unwrap_or(true),
       ) catch {
         error => {
           @logger.error("HTTP server failed: \{error}")
@@ -502,8 +509,9 @@ async fn main {
       }
       let component_args = sub.values.get("arg").unwrap_or([])
       let wit_names = !(sub.flags.get("no-wit-names") is Some(true))
-      let component_implements = !(sub.flags.get("no-component-implements")
-        is Some(true))
+      let component_implements = sub.flags
+        .get("component-implements")
+        .unwrap_or(true)
       if sub.values.get("invoke") is Some([export_path]) {
         @commands.run_component_invoke_command(
           file_path,
@@ -513,6 +521,7 @@ async fn main {
           error_format,
           formbt=sub.flags.get("formbt") is Some(true),
           component_implements~,
+          features~,
         )
       } else if sub.flags.get("run") is Some(true) {
         let network = match sub.values.get("network") {
@@ -533,6 +542,7 @@ async fn main {
             wit_names~,
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
+            features~,
           )
         } else {
           @commands.run_wasi_component_command(
@@ -545,6 +555,7 @@ async fn main {
             error_format,
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
+            features~,
             use_jit=!(sub.flags.get("no-jit") is Some(true)),
           )
         }
@@ -556,6 +567,7 @@ async fn main {
           wit_names~,
           error_format,
           component_implements~,
+          features~,
         )
       }
     }
@@ -571,8 +583,10 @@ async fn main {
         },
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         formbt=sub.flags.get("formbt") is Some(true),
-        component_implements=!(sub.flags.get("no-component-implements")
-          is Some(true)),
+        component_implements=sub.flags
+          .get("component-implements")
+          .unwrap_or(true),
+        features~,
       )
     }
     Some(("explore", sub)) => {

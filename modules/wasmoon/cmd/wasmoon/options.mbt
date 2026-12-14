@@ -17,6 +17,16 @@ fn resolve_options(
       @options.set_switch(switches, key, true)
     }
   }
+  if args.flags.get("no-component-implements") is Some(true) {
+    @options.set_switch(switches, "component-implements", false)
+  }
+  if command == "component" &&
+    args.values.contains("wasm") &&
+    !(args.flags.get("run") is Some(true) ||
+    args.flags.get("validate") is Some(true) ||
+    args.values.contains("invoke")) {
+    raise OptionError("component -W requires --validate, --run or --invoke")
+  }
   if args.flags.get("no-bulk-memory") is Some(true) {
     @options.set_switch(switches, "bulk-memory", false)
   }

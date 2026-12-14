@@ -20,7 +20,7 @@ fn ComponentScope::validate_core_module(
     }
     seen_imports.set(key, 1)
   }
-  @core_validator.validate_module(core_mod) catch {
+  @core_validator.validate_module(core_mod, features=self.cfg.features) catch {
     e => raise CoreModuleError("validate core module: \{e}")
   }
   let exports : Map[String, Int32] = Map([])

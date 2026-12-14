@@ -112,6 +112,7 @@ async fn run_component_command_eval(
   validate~ : Bool,
   wit_names~ : Bool,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> ComponentCommandEvalResult {
   let bytes = @fs.read_binary(file_path) catch {
     _ =>
@@ -138,7 +139,7 @@ async fn run_component_command_eval(
   if validate {
     @component_model.validate_component_with_config(
       parsed,
-      ComponentValidationConfig(wit_names, component_implements~),
+      ComponentValidationConfig(wit_names, component_implements~, features~),
     ) catch {
       e =>
         return {
@@ -183,12 +184,14 @@ pub async fn run_component_command(
   wit_names~ : Bool,
   error_format : ComponentErrorFormat,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   let result = run_component_command_eval(
     file_path,
     validate~,
     wit_names~,
     component_implements~,
+    features~,
   )
   if result.ok {
     if error_format is Json {
@@ -268,6 +271,7 @@ async fn run_component_invoke_eval(
   args : Array[String],
   wit_names : Bool,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
 ) -> ComponentInvokeEvalResult {
   let bytes = @fs.read_binary(file_path) catch {
@@ -283,6 +287,7 @@ async fn run_component_invoke_eval(
     engine=@component_runtime.native_component_engine(formbt~),
     wit_names~,
     component_implements~,
+    features~,
   ) catch {
     error =>
       return {
@@ -356,6 +361,7 @@ pub async fn run_component_invoke_command(
   wit_names : Bool,
   error_format : ComponentErrorFormat,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
 ) -> Int32 {
   let result = run_component_invoke_eval(
@@ -365,6 +371,7 @@ pub async fn run_component_invoke_command(
     wit_names,
     formbt~,
     component_implements~,
+    features~,
   )
   if !result.ok {
     return report_component_run_error(error_format, result.phase, result.detail)
@@ -504,12 +511,14 @@ async fn run_wasi_component_command_with_evidence(
   on_execution : ((@component_runtime.NativeComponentExecutionEvent) -> Unit)?,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   let parsed = run_component_command_eval(
     file_path,
     validate=true,
     wit_names~,
     component_implements~,
+    features~,
   )
   guard parsed.parsed is Some(component) else {
     return report_component_run_error(error_format, parsed.phase, parsed.detail)
@@ -526,6 +535,7 @@ async fn run_wasi_component_command_with_evidence(
     engine=component_execution_engine(use_jit~, formbt~, on_execution),
     wit_names~,
     component_implements~,
+    features~,
   ) catch {
     error =>
       return report_component_run_error(
@@ -578,6 +588,7 @@ pub async fn run_wasi_component_command(
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
 ) -> Int32 {
   run_wasi_component_command_with_evidence(
@@ -592,5 +603,6 @@ pub async fn run_wasi_component_command(
     None,
     formbt~,
     component_implements~,
+    features~,
   )
 }

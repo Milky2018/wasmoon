@@ -8,6 +8,8 @@ pub async fn serve_http(
   use_jit : Bool,
   formbt~ : Bool = false,
   envs~ : Array[String] = [],
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
+  component_implements~ : Bool = true,
 ) -> Int32 {
   try {
     let parsed_envs = envs.map(entry => {
@@ -18,10 +20,15 @@ pub async fn serve_http(
       }
       pair
     })
-    let component = load_http_service(file)
+    let config = @component_model.ComponentValidationConfig(
+      true,
+      features~,
+      component_implements~,
+    )
+    let component = load_http_service(file, config)
     let layers = []
     for path in middleware {
-      layers.push(load_http_service(path))
+      layers.push(load_http_service(path, config))
     }
     let service = @wasi_http.PreparedHttpService::new(
       component,
@@ -65,9 +72,12 @@ pub async fn serve_http(
 ///|
 async fn load_http_service(
   path : String,
+  config : @component_model.ComponentValidationConfig,
 ) -> @component_model.ValidatedComponent {
   let parsed = @component_types.parse_component(@fs.read_binary(path))
-  let validated = @component_model.validate_component_for_instantiation(parsed)
+  let validated = @component_model.validate_component_for_instantiation_with_config(
+    parsed, config,
+  )
   if !parsed.exports.any(export_ => {
       (
         export_.name is Plain(b"wasi:http/handler@0.3.0") ||
@@ -95,12 +105,13 @@ pub async fn run_http_component_command(
   error_format : ComponentErrorFormat,
   wit_names~ : Bool,
   component_implements~ : Bool,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   try {
     let parsed = @component_types.parse_component(@fs.read_binary(file))
     let validated = @component_model.validate_component_for_instantiation_with_config(
       parsed,
-      ComponentValidationConfig(wit_names, component_implements~),
+      ComponentValidationConfig(wit_names, component_implements~, features~),
     )
     let ctx = component_command_context(file, args, envs, dirs, network)
     defer ctx.close()

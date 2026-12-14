@@ -10,14 +10,16 @@
 pub struct ComponentValidationConfig {
   wit_names : Bool
   component_implements : Bool
+  features : @core_validator.WasmFeatures
 }
 
 ///|
 pub fn ComponentValidationConfig::ComponentValidationConfig(
   wit_names : Bool,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> ComponentValidationConfig {
-  { wit_names, component_implements, }
+  { wit_names, component_implements, features, }
 }
 
 ///|

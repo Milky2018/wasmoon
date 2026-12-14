@@ -12,6 +12,7 @@ priv struct ComponentScriptRuntime {
   use_jit : Bool
   formbt : Bool
   component_implements : Bool
+  features : @core_validator.WasmFeatures
   linkers : Map[Int32, @runtime_impl.ComponentLinker]
   definitions : Map[String, @component_types.Component]
   instances : Map[String, @runtime_impl.ComponentInstance]
@@ -23,11 +24,13 @@ fn ComponentScriptRuntime::ComponentScriptRuntime(
   use_jit : Bool,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> ComponentScriptRuntime {
   {
     use_jit,
     formbt,
     component_implements,
+    features,
     linkers: Map([]),
     definitions: Map([]),
     instances: Map([]),
@@ -117,6 +120,7 @@ fn ComponentScriptRuntime::instantiate(
     if component_import_evidence(
         definition,
         component_implements=self.component_implements,
+        features=self.features,
       )
       is Ok(validated) {
       try! linker.add_component(strip_identifier(definition_name), validated)
@@ -133,6 +137,7 @@ fn ComponentScriptRuntime::instantiate(
       name,
       component,
       component_implements=self.component_implements,
+      features=self.features,
     ) {
     Ok(instance) => {
       self.linkers.set(instance.resource_table.id, linker)
