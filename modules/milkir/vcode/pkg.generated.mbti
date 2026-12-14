@@ -420,7 +420,7 @@ pub fn[Inst] CheckedBuilder::value_type(Self[Inst], Value) -> @native_types.Valu
 
 type CodeSites
 pub fn CodeSites::CodeSites() -> Self
-pub fn CodeSites::build(Self, @code_object.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
+pub fn CodeSites::build(Self, @code_object.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective], inline_data? : Array[@code_object.InlineData]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
 pub fn[Inst] CodeSites::record(Self, Function[Inst], Allocation, FrameLayout, Instruction, InstructionAnnotations, Int32, Int32) -> Unit
 
 pub struct ConditionalEdgeLayout {

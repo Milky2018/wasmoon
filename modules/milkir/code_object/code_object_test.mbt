@@ -22,6 +22,7 @@ test "verified code object snapshots complete typed metadata" {
     object,
     content=(
       #|{
+      #|  inline_data: [],
       #|  architecture: AArch64,
       #|  code: [0x00, 0x00, 0x00, 0x94],
       #|  relocations: [
@@ -328,4 +329,46 @@ test "source provenance rejects overlapping overflowing and negative ranges" {
     SourceSite(0, source, length=4),
   ])
   assert_eq(object.sources()[0].length, 4)
+}
+
+///|
+test "disassembly treats inline data as data and restarts at the next instruction" {
+  let object = @code_object.build(X64, [0xcc, 0x48, 0xb8, 0xeb, 0xfb, 0xc3], inline_data=[
+    { offset: 1, length: 2, width: 2, },
+  ])
+  assert_eq(object.disassemble(), [
+    (0, "int3"),
+    (1, ".short 0xb848"),
+    (3, "jmp 0x0"),
+    (5, "ret"),
+  ])
+  let arm = @code_object.build(AArch64, [
+    0x1f, 0x20, 0x03, 0xd5, 0xff, 0xff, 0xff, 0x17,
+  ])
+  assert_eq(arm.disassemble(), [(0, "nop"), (4, "b 0x0")])
+}
+
+///|
+test "disassembly refuses to read an instruction through an embedded data boundary" {
+  let object = @code_object.build(X64, [0xc3, 0x48, 0x89, 0xc0], inline_data=[
+    { offset: 2, length: 2, width: 2, },
+  ])
+  try object.disassemble() catch {
+    error => assert_true(error.to_string().contains("0x1"))
+  } noraise {
+    _ => fail("expected a truncated instruction")
+  }
+  for
+    span in [
+      @code_object.InlineData::{ offset: 0, length: 2, width: 0, },
+      { offset: 0, length: 3, width: 2, },
+      { offset: 2, length: 4, width: 4, },
+    ] {
+    try @code_object.build(X64, [0, 0, 0, 0], inline_data=[span]) catch {
+      InvalidInlineData(index=0) => ()
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("invalid inline data")
+    }
+  }
 }

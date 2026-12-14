@@ -62,6 +62,7 @@ test "artifact loader returns verified code objects without linking" {
     loaded.code_objects()[0],
     content=(
       #|{
+      #|  inline_data: [],
       #|  architecture: AArch64,
       #|  code: [0x00, 0x00, 0x00, 0x94],
       #|  relocations: [

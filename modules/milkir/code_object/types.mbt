@@ -136,8 +136,19 @@ pub fn SafepointSite::SafepointSite(
 }
 
 ///|
+/// A run of little-endian data elements embedded between instructions.
+/// Only needed while inspecting the unlinked code, never by the installer.
+#derive(Debug)
+pub(all) struct InlineData {
+  offset : Int32
+  length : Int32
+  width : Int32
+}
+
+///|
 #derive(Debug)
 struct UnlinkedCodeObject {
+  inline_data : Array[InlineData]
   architecture : Architecture
   code : Array[Byte]
   relocations : Array[Relocation]
