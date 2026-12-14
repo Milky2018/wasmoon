@@ -129,7 +129,7 @@ struct JITModule {
   mut last_trap_report : @wasmoon_jit.TrapReport?
   mut trap_code : @wasmoon_jit.NativeTrapCode?
   // Keep generated process-local import trampolines alive.
-  owned_trampolines : Array[@wasmoon_jit.InstalledTrampoline]
+  mut import_trampolines : @wasmoon_jit.InstalledTrampoline?
   // Keep the transactionally installed artifact alive.
   mut installed_code : @wasmoon_jit.InstalledCode?
   mut store_functions : Array[Int32]
@@ -149,7 +149,7 @@ pub fn JITModule::JITModule() -> JITModule {
     debug_db: None,
     last_trap_report: None,
     trap_code: None,
-    owned_trampolines: [],
+    import_trampolines: None,
     installed_code: None,
     store_functions: [],
     cancellation_safepoints: false,
@@ -204,14 +204,14 @@ fn stage_artifact_imports(
   artifact : @artifact.Artifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   external_imports : Map[String, Map[String, Int64]],
-  owned_trampolines : Array[@wasmoon_jit.InstalledTrampoline],
   resource_budget : @runtime.ResourceBudget?,
-) -> Map[String, Int64] raise JITModuleLoadError {
+) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
   let import_targets : Map[String, Int64] = Map([])
+  guard !artifact.imports.is_empty() else { return (import_targets, None) }
   let target = artifact_target_architecture(artifact)
-  let trampoline_installer = @wasmoon_jit.JitCodeInstaller(
-    fn(_) { None },
-    code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
+  let offsets : Array[(@artifact.ImportIdentity, Int32)] = []
+  let batch = @wasmoon_jit.TrampolineBatch(
+    resource_budget.map(budget => budget.native_quota(CodeBytes)),
   )
   for import_ in artifact.imports {
     let function_index = import_.function_index
@@ -227,7 +227,7 @@ fn stage_artifact_imports(
         func_name=import_.function_name,
       )
     }
-    let pointer = if raw_pointer < 0L {
+    if raw_pointer < 0L {
       let host_func_addr = (-(raw_pointer + 1L)).to_int()
       let (param_types, result_types) = if function_index >= 0 &&
         function_index < func_signatures.length() {
@@ -246,7 +246,9 @@ fn stage_artifact_imports(
             message=error.to_string(),
           )
       }
-      let code = trampoline_installer.install_trampoline(trampoline.code) catch {
+      // AArch64 emits whole instructions and x64 allows byte alignment.
+      // Packing without padding preserves exact CodeBytes accounting.
+      let offset = batch.append(trampoline.code) catch {
         CodeQuotaExceeded => raise CodeQuotaExceeded
         _ =>
           raise ImportTrampolineAllocationFailed(
@@ -256,26 +258,41 @@ fn stage_artifact_imports(
             code_size=trampoline.code.length(),
           )
       }
-      let pointer = code.entry_address()
-      owned_trampolines.push(code)
-      pointer
+      offsets.push((import_, offset))
     } else {
-      raw_pointer
+      import_targets[import_.symbol.name] = raw_pointer
     }
-    import_targets.set(import_.symbol.name, pointer)
   }
-  import_targets
+  guard !offsets.is_empty() else { return (import_targets, None) }
+  let code = batch.install() catch {
+    TrampolineAllocationFailed(code_size~) => {
+      let first = offsets[0].0
+      raise ImportTrampolineAllocationFailed(
+        import_idx=first.function_index,
+        module_name=first.module_name,
+        func_name=first.function_name,
+        code_size~,
+      )
+    }
+    error => raise ArtifactInstallationFailed(cause=error)
+  }
+  let base = code.entry_address()
+  for (import_, offset) in offsets {
+    import_targets[import_.symbol.name] = base + offset.to_int64()
+  }
+  (import_targets, Some(code))
 }
 
 ///|
-/// Load a verified v9 artifact without exposing any partially initialized
-/// context, function table, executable mapping, or metadata registration.
+/// Instances of the same loaded artifact share host entry code by default.
+/// Pass one entry_cache to share across artifacts on the same execution thread.
 pub fn JITModule::load_artifact(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   JITModule::load_artifact_with_imports(
     loaded,
@@ -284,11 +301,13 @@ pub fn JITModule::load_artifact(
     function_names~,
     debug_db~,
     resource_budget~,
+    entry_cache~,
   )
 }
 
 ///|
 /// Load a verified artifact with embedding-provided import addresses.
+/// Only host entry code is shared. Import bindings belong to this instance.
 pub fn JITModule::load_artifact_with_imports(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
@@ -296,6 +315,7 @@ pub fn JITModule::load_artifact_with_imports(
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   load_artifact_with_imports_using_registrar(
     loaded,
@@ -305,6 +325,7 @@ pub fn JITModule::load_artifact_with_imports(
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
     resource_budget~,
+    entry_cache~,
   )
 }
 
@@ -317,13 +338,19 @@ fn load_artifact_with_imports_using_registrar(
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   let artifact = loaded.verified().metadata
   let total_funcs = artifact_context_function_count(
     artifact,
     func_signatures.length(),
   )
-  guard JITContext::try_alloc(total_funcs, loaded, resource_budget~)
+  guard JITContext::try_alloc(
+      total_funcs,
+      loaded,
+      resource_budget~,
+      entry_cache~,
+    )
     is Some(ctx) else {
     raise ContextAllocationFailed(total_funcs~)
   }
@@ -336,13 +363,10 @@ fn load_artifact_with_imports_using_registrar(
   }
   let jit_module = JITModule()
   errdefer jit_module.close()
-  let import_targets = stage_artifact_imports(
-    artifact,
-    func_signatures,
-    external_imports,
-    jit_module.owned_trampolines,
-    resource_budget,
+  let (import_targets, import_trampolines) = stage_artifact_imports(
+    artifact, func_signatures, external_imports, resource_budget,
   )
+  jit_module.import_trampolines = import_trampolines
   let runtime_symbols = @wasmoon_jit.RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
   let installer = @wasmoon_jit.JitCodeInstaller(
     fn(target) {
@@ -420,7 +444,9 @@ fn load_artifact_with_imports_using_registrar(
 }
 
 ///|
-/// Close this module and release all process-local executable mappings.
+/// Close this module. Once the last callable owner is gone, release its
+/// executable code, entry pins and per-context code charges. Shared entries
+/// stay mapped while another context or an entry cache holds them.
 ///
 /// The module is terminal after this call. The caller must first finish or
 /// cancel every invocation and continuation that can enter its code.
@@ -459,10 +485,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     callables.release()
   }
   self.callables = None
-  for trampoline in self.owned_trampolines {
+  if self.import_trampolines is Some(trampoline) {
     trampoline.release()
+    self.import_trampolines = None
   }
-  self.owned_trampolines.clear()
   if self.installed_code is Some(installed) {
     installed.release()
   }

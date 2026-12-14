@@ -5,7 +5,6 @@ import {
   "Milky2018/milkir",
   "Milky2018/milkir/aarch64",
   "Milky2018/milkir/code_object",
-  "Milky2018/milkir/native",
   "Milky2018/milkir/native_types",
   "Milky2018/milkir/vcode",
   "Milky2018/milkir/x64",
@@ -311,7 +310,7 @@ pub impl Show for JITCompileError
 
 #derive(@debug.Debug)
 pub suberror JitPipelineError {
-  NativeLoweringFailed(cause~ : @native.NativeLowerError)
+  NativeLoweringFailed(cause~ : @Milky2018/milkir/native.NativeLowerError)
   AArch64AbiInvalid(cause~ : @vcode.InternalAbiError)
   X64AbiInvalid(cause~ : @vcode.InternalAbiError)
   AArch64LoweringFailed(cause~ : @aarch64.AArch64LowerError)
@@ -385,6 +384,15 @@ pub(all) enum CompileStage {
 pub fn CompileStage::output(Self, &Logger) -> Unit
 pub fn CompileStage::to_string(Self) -> String
 pub impl Show for CompileStage
+
+type EntryTrampolineBindings
+pub fn EntryTrampolineBindings::address(Self, ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64 raise
+pub fn EntryTrampolineBindings::clear(Self) -> Unit
+
+type EntryTrampolineCache
+pub fn EntryTrampolineCache::EntryTrampolineCache() -> Self
+pub fn EntryTrampolineCache::bind(Self, @Milky2018/wasmoon_jit/native.Quota?) -> EntryTrampolineBindings
+pub fn EntryTrampolineCache::clear(Self) -> Unit
 
 pub(all) struct HostcallImportTrampolineCode {
   code : Array[Int32]
@@ -475,6 +483,7 @@ pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::bind_safepoints(Self, NativeJITContext) -> Bool
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
 pub fn LoadedArtifact::context_layout(Self) -> @layout.ContextLayout?
+pub fn LoadedArtifact::entry_trampolines(Self) -> EntryTrampolineCache
 pub fn LoadedArtifact::verified(Self) -> @loader.LoadedArtifact
 
 pub(all) struct MemoryDescriptorLayout {
@@ -834,5 +843,7 @@ pub using @execution {type NativeInvocationHandle}
 pub using @execution {type NativeInvocationPhase}
 
 pub using @ffi {type NativeTableHandle}
+
+pub using @installer {type TrampolineBatch}
 
 // Traits
