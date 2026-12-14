@@ -1,5 +1,5 @@
 ///|
-using @wasmoon_jit {compile_validated_module_to_jit, jit_artifact_compatibility}
+using @wasmoon_jit {jit_artifact_compatibility}
 
 ///|
 fn minimal_i32_const_module_bytes() -> Bytes {
@@ -422,6 +422,22 @@ async test "NaN policy survives serialization and separates JIT cache entries" {
 }
 
 ///|
+test "CLI JIT signatures follow function indices with mixed imports" {
+  let code = @core_wat.parse(
+    (
+      #|(module
+      #| (import "env" "memory" (memory 1))
+      #| (import "env" "convert" (func (param i32) (result i64)))
+      #| (func (result f32) f32.const 1))
+    ),
+  )
+  debug_inspect(
+    build_jit_func_signatures(code),
+    content="[([I32], [I64]), ([], [F32])]",
+  )
+}
+
+///|
 test "CLI JIT table binding preserves authoritative GC and function entries" {
   let code = @core_wat.parse(
     (
@@ -473,6 +489,10 @@ test "JIT names prefer function metadata then exports then indices" {
   assert_eq(build_jit_function_names(module_), ["exported"])
   module_.func_names.set(0, "叶😀")
   assert_eq(build_jit_function_names(module_), ["叶😀"])
+  module_.func_names.set(0, "")
+  assert_eq(build_jit_function_names(module_), ["exported"])
+  let unnamed = @core_wat.parse("(module (func (export \"\")))")
+  assert_eq(build_jit_function_names(unnamed), ["func_0"])
   module_.func_names.clear()
   module_.exports.clear()
   assert_eq(build_jit_function_names(module_), ["func_0"])

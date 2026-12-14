@@ -70,13 +70,21 @@ pub using @wasmoon_jit {
 ///|
 using @wasmoon_jit {
   module_indirect_subtype_check_reason,
+  compile_validated_module_to_jit,
   normalize_opt_level,
-  private_table_targets,
 }
 
 ///|
-fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  @wasmoon_jit.jit_function_name(mod_, func_idx)
+fn use_closed_table(
+  mod_ : @types.Module,
+  closed_store~ : Bool,
+  formbt~ : Bool,
+  opt_level~ : Int32,
+) -> Bool {
+  closed_store &&
+  formbt &&
+  normalize_opt_level(opt_level) >= 2 &&
+  @wasmoon_jit.standalone_table_candidate(mod_)
 }
 
 ///|
@@ -617,10 +625,7 @@ async fn run_with_jit(
     None
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
-  let closed_table = closed_store &&
-    formbt &&
-    normalize_opt_level(opt_level) >= 2 &&
-    @wasmoon_jit.standalone_table_candidate(mod_)
+  let closed_table = use_closed_table(mod_, closed_store~, formbt~, opt_level~)
   let result = @wasmoon_jit.load_or_compile_validated_jit(
     validated,
     source_module=wasm_binary,
@@ -917,40 +922,10 @@ async fn run_with_jit(
 }
 
 ///|
-/// Build func_signatures array for JIT module loading
-/// Returns Array[(param_types, result_types)] for each function
 fn build_jit_func_signatures(
   mod_ : @types.Module,
 ) -> Array[(Array[@types.ValueType], Array[@types.ValueType])] {
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let total_funcs = num_imports + mod_.funcs.length()
-  let signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])] = []
-  // Pre-fill with empty signatures for all functions
-  for _ in 0..<total_funcs {
-    signatures.push(([], []))
-  }
-  // Fill in signatures for import functions
-  for i, imp in mod_.imports {
-    if imp.desc is Func(type_idx) && type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[i] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  // Fill in signatures for local functions
-  for i, type_idx in mod_.funcs {
-    let func_idx = num_imports + i
-    if type_idx < mod_.types.length() {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      signatures[func_idx] = (
-        func_type.params[:].to_owned(),
-        func_type.results[:].to_owned(),
-      )
-    }
-  }
-  signatures
+  @core_jit.build_func_signatures(mod_)
 }
 
 ///|

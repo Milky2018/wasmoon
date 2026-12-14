@@ -38,6 +38,17 @@ pub impl Show for CompileStage with fn output(self, logger) {
 pub extend CompileStage with Show::{output}
 
 ///|
+/// Observe the actual compilation without changing its reachability or order.
+/// The callback receives the absolute function index (including imports),
+/// MilkIR before and after optimization, and the native result.
+/// The filter limits callbacks. After a native error, compilation collects
+/// the remaining diagnostics before returning the first lowering error.
+pub(all) struct JitDiagnosticsObserver {
+  function_index : Int32?
+  on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
+}
+
+///|
 /// Structured compile progress event.
 pub struct CompileProgress {
   stage : CompileStage
@@ -380,11 +391,11 @@ pub fn verify_compiled_jit_artifact(
 ///|
 /// Prefer binary/text debug names, then exports, then a stable index fallback.
 pub fn jit_function_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  if mod_.func_names.get(func_idx) is Some(name) {
+  if mod_.func_names.get(func_idx) is Some(name) && !name.is_empty() {
     return name
   }
   for exp in mod_.exports {
-    if exp.desc is Func(idx) && idx == func_idx {
+    if exp.desc is Func(idx) && idx == func_idx && !exp.name.is_empty() {
       return exp.name
     }
   }
@@ -543,6 +554,7 @@ pub fn compile_module_to_jit(
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
+  diagnostics~ : JitDiagnosticsObserver? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   if check_cancel() {
     raise Cancelled
@@ -590,6 +602,7 @@ pub fn compile_module_to_jit(
     identity_namespace~,
     check_cancel~,
     on_debug~,
+    diagnostics~,
   )
 }
 
@@ -618,6 +631,7 @@ pub fn compile_validated_module_to_jit(
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
+  diagnostics~ : JitDiagnosticsObserver? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   if check_cancel() {
     raise Cancelled
@@ -644,6 +658,7 @@ pub fn compile_validated_module_to_jit(
     identity_namespace~,
     check_cancel~,
     on_debug~,
+    diagnostics~,
   )
 }
 
@@ -675,6 +690,8 @@ fn compile_trusted_module_to_jit(
   identity_namespace~ : String = "wasm-module",
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
+  diagnostics~ : JitDiagnosticsObserver? = None,
+  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let perf_on = @perf.enabled()
@@ -806,6 +823,7 @@ fn compile_trusted_module_to_jit(
     enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
     local_compile_mask=compile_mask,
   )
+  let mut first_failure : JITCompileError? = None
   for pos in 0..<mod_.codes.length() {
     let i = if order is Some(indices) { indices[pos] } else { pos }
     let should_compile = match compile_mask {
@@ -836,11 +854,6 @@ fn compile_trusted_module_to_jit(
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
     let func_name = jit_function_name(mod_, func_idx)
-    let compiler_name = if func_name.is_empty() {
-      "func_\{func_idx}"
-    } else {
-      func_name
-    }
     emit_compile_progress(
       on_progress,
       Translate,
@@ -862,13 +875,14 @@ fn compile_trusted_module_to_jit(
     )
     let ir_func = if !closed_table &&
       !dump_on_trap &&
+      diagnostics is None &&
       order is None &&
       translation_ctx.take_scalar_callee(scalar_callees, i) is Some(template) {
       template
     } else {
       let translated = @wasm_frontend.translate_function_body(
         translation_ctx,
-        compiler_name,
+        func_name,
         func_type,
         code.locals,
         code.body,
@@ -883,6 +897,12 @@ fn compile_trusted_module_to_jit(
       }
       translated
     }
+    let observer = match diagnostics {
+      Some(d) if d.function_index is None || d.function_index == Some(func_idx) =>
+        Some(d.on_function)
+      _ => None
+    }
+    let before = if observer is Some(_) { ir_func.print() } else { "" }
     let translation_us = translation_tick.map(@perf.elapsed_us)
     emit_compile_progress(
       on_progress,
@@ -943,9 +963,14 @@ fn compile_trusted_module_to_jit(
     if optimize_tick is Some(tick) {
       @perf.record_stage_us(Optimize, @perf.elapsed_us(tick))
     }
-    let mut ir_dump : String? = None
-    if debug_db is Some(_) {
-      ir_dump = Some(ir_func.print())
+    let ir_func = match lowering_input {
+      Some(prepare) => prepare(func_idx, ir_func)
+      None => ir_func
+    }
+    let ir_dump = if debug_db is Some(_) || observer is Some(_) {
+      ir_func.print()
+    } else {
+      ""
     }
     emit_compile_progress(
       on_progress,
@@ -961,6 +986,11 @@ fn compile_trusted_module_to_jit(
       wasm_validation_context,
       function_index=func_idx,
       signature=wasm_function_signature(func_type),
+      on_diagnostics=if observer is Some(observe) {
+        Some(fn(native) { observe(func_idx, before, ir_dump, Ok(native)) })
+      } else {
+        None
+      },
     ) catch {
       err => {
         let message = err.to_string()
@@ -974,7 +1004,16 @@ fn compile_trusted_module_to_jit(
           func_name=Some(func_name),
           message=Some(message),
         )
-        raise LoweringFailed(func_idx, message)
+        if diagnostics is None {
+          raise LoweringFailed(func_idx, message)
+        }
+        if observer is Some(observe) {
+          observe(func_idx, before, ir_dump, Err(message))
+        }
+        if first_failure is None {
+          first_failure = Some(LoweringFailed(func_idx, message))
+        }
+        continue
       }
     }
     let function_finalization_tick = if perf_on && @perf.detail_enabled() {
@@ -1037,7 +1076,7 @@ fn compile_trusted_module_to_jit(
       db.set(
         func_idx,
         JITFunctionDebug(
-          ir_dump.unwrap_or(""),
+          ir_dump,
           "",
           "",
           entry.code
@@ -1054,6 +1093,9 @@ fn compile_trusted_module_to_jit(
         "JIT: Compiled \{compiled_count}/\{total_compile_funcs} functions",
       )
     }
+  }
+  if first_failure is Some(error) {
+    raise error
   }
   if order is Some(_) {
     functions.sort_by((a, b) => {

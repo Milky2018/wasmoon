@@ -198,24 +198,17 @@ async fn main {
     "benchmark_algorithms_parity",
     flags=[FlagArg("strict", long="strict")],
     options=[
-      OptionArg("wasmoon", long="wasmoon", default_values=[
-        "./wasmoon",
-      ]),
-      OptionArg("wasmtime", long="wasmtime", default_values=[
-        "wasmtime",
-      ]),
+      OptionArg("wasmoon", long="wasmoon", default_values=["./wasmoon"]),
+      OptionArg("wasmtime", long="wasmtime", default_values=["wasmtime"]),
       OptionArg("dir", long="workloads-dir", default_values=[
         "examples/algorithms",
       ]),
       OptionArg("summary", long="summary-file"),
       OptionArg("md", long="markdown-file"),
+      OptionArg("cache", long="cache-dir"),
       OptionArg("seconds", long="timeout-sec", default_values=["300"]),
-      OptionArg("value", long="value-ratio-threshold", default_values=[
-        "1.05",
-      ]),
-      OptionArg("wall", long="wall-ratio-threshold", default_values=[
-        "2.0",
-      ]),
+      OptionArg("value", long="value-ratio-threshold", default_values=["1.05"]),
+      OptionArg("wall", long="wall-ratio-threshold", default_values=["2.0"]),
     ],
   ).parse()
   let dir = args.values["dir"][0]
@@ -230,7 +223,30 @@ async fn main {
   }
   println("Summary: \{summary}")
   let parent = @path.Path(summary).dirname().to_string()
-  let cache = parent + "/jit-cache"
+  @fs.mkdir(parent, recursive=true, allow_existing=true)
+  let max_slot_len = names.fold(init=0, (acc, n) => {
+    let len = n.strip_suffix(".wasm").unwrap().length()
+    if len > acc {
+      len
+    } else {
+      acc
+    }
+  })
+  // Wasmtime nests `wasmtime/modules/wasmtime-<40-char-rev>-<ts>/<43-char-hash>.stats`
+  // (~135 chars) under `<cache>/<slot>`. Keep the default cache root short enough
+  // for Windows `MAX_PATH` (260 chars) during `@fs.walk` enumeration when
+  // `--summary-file` lives in a deep directory.
+  let cache = match args.values.get("cache") {
+    Some([path]) => path
+    _ => {
+      let sibling = @fs.realpath(parent) + "/jit-cache"
+      if sibling.length() + 1 + max_slot_len + 145 >= 255 {
+        @fs.tmpdir(prefix="wm-cache-")
+      } else {
+        sibling
+      }
+    }
+  }
   @fs.mkdir(cache, recursive=true, allow_existing=true)
   let seconds = @string.parse_int(args.values["seconds"][0])
   let value_limit = @string.parse_double(args.values["value"][0])

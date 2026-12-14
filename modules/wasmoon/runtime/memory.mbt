@@ -305,14 +305,7 @@ pub fn Memory::read_bytes(self : Memory, addr : Int32, len : Int32) -> Bytes {
 /// Legacy 32-bit page counts. Maxima wider than 32 bits are omitted.
 /// Use get_limits64 for module type compatibility.
 pub fn Memory::get_limits(self : Memory) -> (Int32, Int32?) {
-  (
-    self.size_pages(),
-    match self.max {
-      Some(value) if value >= 0L && value <= 0xFFFF_FFFFL =>
-        Some(value.to_int())
-      _ => None
-    },
-  )
+  (self.size_pages(), @types.memory_max_pages32(self.max))
 }
 
 ///|

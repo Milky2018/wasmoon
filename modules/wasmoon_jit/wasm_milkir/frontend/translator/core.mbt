@@ -161,18 +161,9 @@ pub fn TranslationContext::from_module(
   memories.append(mod_.memories)
   let memory_max : Int32? = match memory_max_override {
     Some(_) => memory_max_override
-    None =>
-      if memories.length() > 0 {
-        memories[0].limits.max.map(fn(m) {
-          if m >= 0L && m <= 0x7FFF_FFFFL {
-            m.to_int()
-          } else {
-            -1
-          }
-        })
-      } else {
-        None
-      }
+    None if !memories.is_empty() =>
+      @types.memory_max_pages32(memories[0].limits.max)
+    None => None
   }
   let (function_effects, last_inline_users) = if embedding_env.cancellation_safepoints {
     (Map([]), [])
