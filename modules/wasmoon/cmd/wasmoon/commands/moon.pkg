@@ -12,6 +12,7 @@ import {
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/perf",
   "Milky2018/wasmoon/wasi",
+  "Milky2018/wasmoon/host_io",
   "moonbitlang/core/env",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",

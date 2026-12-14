@@ -436,7 +436,7 @@ async fn main {
   // The CLI owns stdin for the duration of guest execution. Embedders retain
   // shared-input behavior unless they explicitly claim exclusive consumption.
   let exclusive_input = match matches.subcommand {
-    Some(("run", _)) | Some(("component", _)) =>
+    Some(("component", sub)) if sub.flags.get("run") is Some(true) =>
       @host_io.claim_exclusive_input(0) == 0
     _ => false
   }

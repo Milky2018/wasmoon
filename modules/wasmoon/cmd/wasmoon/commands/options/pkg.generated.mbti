@@ -16,6 +16,8 @@ pub fn parse_dir_mapping(String) -> (String, String)?
 
 pub fn parse_switches(String, Array[String], Array[String], Map[String, Bool]) -> Unit raise OptionError
 
+pub fn parse_wasi(Array[String], grants~ : Bool) -> WasiOptions raise OptionError
+
 pub fn set_switch(Map[String, Bool], String, Bool) -> Unit raise OptionError
 
 pub fn split_assignment(String) -> (String, String)?
@@ -26,6 +28,13 @@ pub(all) suberror OptionError {
 }
 
 // Types and methods
+pub struct WasiOptions {
+  cli : Bool
+  stdin : Bool
+  stdout : Bool
+  stderr : Bool
+  inherit_env : Bool
+}
 
 // Type aliases
 

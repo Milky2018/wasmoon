@@ -117,146 +117,37 @@ pub async fn run_wasm(
   @logger.debug("Loading module: \{wasm_path}")
   let jit_status = if use_jit { "enabled" } else { "disabled" }
   @logger.debug("JIT: \{jit_status}")
-  // Create linker for module linking
-  let linker = @runtime.Linker() catch {
-    error => {
-      @logger.error("Failed to initialize runtime: \{error}")
-      return 1
+  let wasi = @options.parse_wasi(
+    wasi_options,
+    grants=!dirs.is_empty() || !readonly_dirs.is_empty() || !envs.is_empty(),
+  ) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      return 2
     }
   }
-  defer linker.close()
-  if use_jit {
-    linker.get_store().enable_c_heap() catch {
-      error => {
-        @logger.error("Failed to initialize native GC heap: \{error}")
-        return 1
-      }
-    }
-  }
-
-  // Parse WASI options
-  let mut inherit_env = false
-  // Match wasmtime CLI default: stdin is inherited unless explicitly disabled.
-  let mut inherit_stdin = true
-  let mut inherit_stdout = false
-  let mut inherit_stderr = false
-  for opt in wasi_options {
-    // Support both "key" and "key=value" formats
-    let (key, value) = parse_wasi_option(opt)
-    match key {
-      "inherit-env" => inherit_env = value != "false"
-      "inherit-stdin" => inherit_stdin = value != "false"
-      "inherit-stdout" => inherit_stdout = value != "false"
-      "inherit-stderr" => inherit_stderr = value != "false"
-      "common" =>
-        // Enable common settings: inherit all stdio
-        if value != "false" {
-          inherit_stdin = true
-          inherit_stdout = true
-          inherit_stderr = true
-        }
-      _ => @logger.warn("unknown WASI option '\{key}'")
-    }
-  }
-
-  // Build WASI context with directory mappings and environment variables
-  let wasi_builder = @wasi.WasiContextBuilder()
-  // argv[0] is the basename of the wasm file (like wasmtime), followed by wasm_args
-  let program_name = get_basename(wasm_path)
-  let wasi_args = [program_name] + wasm_args
-  wasi_builder.args(wasi_args) |> ignore
-  let explicit_env_keys : Map[String, Bool] = Map([])
-  for dir in dirs {
-    let mapping = parse_dir_mapping(dir)
-    match mapping {
-      Some((host_path, guest_path)) => {
-        @logger.debug("Preopen dir: \{host_path} -> \{guest_path}")
-        wasi_builder.preopen_dir(host_path, guest_path) |> ignore
-      }
-      None => {
+  let mappings = []
+  for (entries, read_only) in [(dirs, false), (readonly_dirs, true)] {
+    for dir in entries {
+      guard parse_dir_mapping(dir) is Some((host, guest)) else {
+        let flag = if read_only { "--dir-ro" } else { "--dir" }
         @logger.error(
-          "invalid --dir format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
+          "invalid \{flag} format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
         )
-        return 1
+        return 2
       }
+      mappings.push((host, guest, read_only))
     }
   }
-  for dir in readonly_dirs {
-    guard parse_dir_mapping(dir) is Some((host, guest)) else {
-      @logger.error(
-        "invalid --dir-ro format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
-      )
-      return 1
+  let variables : Map[String, String] = Map([])
+  for entry in envs {
+    guard split_assignment(entry) is Some((name, value)) else {
+      @logger.error("invalid --env format '\{entry}', expected NAME=VALUE")
+      return 2
     }
-    wasi_builder.preopen_dir_readonly(host, guest) |> ignore
+    variables[name] = value
   }
-  for env_var in envs {
-    let parsed = split_assignment(env_var)
-    match parsed {
-      Some((key, value)) => {
-        @logger.debug("Environment: \{key}=\{value}")
-        explicit_env_keys[key] = true
-        wasi_builder.env(key, value) |> ignore
-      }
-      None => {
-        @logger.error("invalid --env format '\{env_var}', expected NAME=VALUE")
-        return 1
-      }
-    }
-  }
-  // Handle inherit-env option
-  if inherit_env {
-    @logger.debug("Inheriting host environment variables")
-    let host_envs = @env.get_env_vars()
-    let mut inherited_count = 0
-    for key, value in host_envs {
-      // Keep explicit --env values authoritative when keys overlap.
-      if explicit_env_keys.get(key) is None {
-        wasi_builder.env(key, value) |> ignore
-        inherited_count = inherited_count + 1
-      }
-    }
-    @logger.debug("Inherited \{inherited_count} host environment variables")
-  }
-  // Handle inherit-stdin/stdout/stderr options
-  if inherit_stdin {
-    @logger.debug("Inheriting stdin from host")
-    wasi_builder.inherit_stdin() |> ignore
-  }
-  if inherit_stdout {
-    @logger.debug("Inheriting stdout from host")
-    wasi_builder.inherit_stdout() |> ignore
-  }
-  if inherit_stderr {
-    @logger.debug("Inheriting stderr from host")
-    wasi_builder.inherit_stderr() |> ignore
-  }
-  let wasi_ctx = wasi_builder.build()
-
-  // Register WASI functions
-  @wasi.register_wasi(linker, wasi_ctx) catch {
-    error => {
-      @logger.error("Failed to register WASI imports: \{error}")
-      return 1
-    }
-  }
-  // Register spectest module (standard test functions)
-  let spectest_instance = @wast.create_spectest_module(linker.get_store()) catch {
-    error => {
-      @logger.error("Failed to initialize spectest imports: \{error}")
-      return 1
-    }
-  }
-  linker.register("spectest", spectest_instance) catch {
-    error => {
-      @logger.error("Failed to register spectest imports: \{error}")
-      return 1
-    }
-  }
-  let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  defer (for i in 0..<preload_contexts.length() {
-    preload_contexts[preload_contexts.length() - 1 - i].close()
-  })
+  let inputs = []
   // Load preloaded modules
   for preload in preloads {
     // Parse NAME=PATH format
@@ -281,57 +172,16 @@ pub async fn run_wasm(
             return 1
           }
         }
-        let preload_instance = @executor.instantiate_validated_module_with_imports(
-          linker.get_store(),
-          preload_validated,
-          linker.build_imports(),
-        ) catch {
-          e => {
-            @logger.error("instantiating preload module '\{name}': \{e}")
-            return 1
-          }
-        }
-        linker.register(name, preload_instance) catch {
-          error => {
-            @logger.error("Failed to register preloaded module: \{error}")
-            return 1
-          }
-        }
-        if use_jit {
-          match
-            compile_native_module_context(
-              preload_mod,
-              preload_instance,
-              linker.get_store(),
-              opt_level,
-              fn(_count) { () },
-              fn(_error) { false },
-              source_module=preload_bytes,
-              instruction_sources=preload_sources,
-              prevalidated=Some(preload_validated),
-              features~,
-              formbt~,
-            ) {
-            Ok(context) => {
-              preload_contexts.push(context)
-              if @perf.enabled() {
-                write_compile_metrics(@perf.export_json())
-              }
-            }
-            Err(message) => {
-              @logger.error("Compiling preload module '\{name}': \{message}")
-              return 1
-            }
-          }
-        }
+        inputs.push(
+          (name, preload_mod, preload_validated, preload_bytes, preload_sources),
+        )
       }
       None => {
         @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
-        return 1
+        return 2
       }
     }
   }
-  record_run_phase(run_metrics, "host_setup_and_preloads")
   // Load main module
   let (mod_, wasm_binary, instruction_sources) = load_module_with_binary_from_path(
     wasm_path,
@@ -353,12 +203,142 @@ pub async fn run_wasm(
     }
   }
   record_run_phase(run_metrics, "validate")
-  // Instantiate the main module
-  // Note: instantiate_module_with_imports already handles:
-  // - Data segment initialization
-  // - Element segment initialization
-  // - Start function execution
+  // Create linker for module linking
+  let linker = @runtime.Linker() catch {
+    error => {
+      @logger.error("Failed to initialize runtime: \{error}")
+      return 1
+    }
+  }
+  defer linker.close()
+  if use_jit {
+    linker.get_store().enable_c_heap() catch {
+      error => {
+        @logger.error("Failed to initialize native GC heap: \{error}")
+        return 1
+      }
+    }
+  }
+
   let store = linker.get_store()
+  let needs_wasi = wasi.cli &&
+    (imports_wasi(mod_) || inputs.any(input => imports_wasi(input.1)))
+  let exclusive_input = needs_wasi &&
+    wasi.stdin &&
+    @host_io.claim_exclusive_input(0) == 0
+  defer (if exclusive_input { @host_io.release_exclusive_input(0) })
+  let wasi_ctx = if needs_wasi {
+    // Build WASI context with directory mappings and environment variables
+    let wasi_builder = @wasi.WasiContextBuilder()
+    // argv[0] is the basename of the wasm file (like wasmtime), followed by wasm_args
+    let program_name = get_basename(wasm_path)
+    let wasi_args = [program_name] + wasm_args
+    wasi_builder.args(wasi_args) |> ignore
+    for (host, guest, read_only) in mappings {
+      if read_only {
+        wasi_builder.preopen_dir_readonly(host, guest) |> ignore
+      } else {
+        wasi_builder.preopen_dir(host, guest) |> ignore
+      }
+    }
+    for name, value in variables {
+      wasi_builder.env(name, value) |> ignore
+    }
+    // Handle inherit-env option
+    if wasi.inherit_env {
+      @logger.debug("Inheriting host environment variables")
+      let host_envs = @env.get_env_vars()
+      let mut inherited_count = 0
+      for key, value in host_envs {
+        // Keep explicit --env values authoritative when keys overlap.
+        if !variables.contains(key) {
+          wasi_builder.env(key, value) |> ignore
+          inherited_count = inherited_count + 1
+        }
+      }
+      @logger.debug("Inherited \{inherited_count} host environment variables")
+    }
+    // Handle inherit-stdin/stdout/stderr options
+    if wasi.stdin {
+      @logger.debug("Inheriting stdin from host")
+      wasi_builder.inherit_stdin() |> ignore
+    }
+    if wasi.stdout {
+      @logger.debug("Inheriting stdout from host")
+      wasi_builder.inherit_stdout() |> ignore
+    } else {
+      wasi_builder.stdout(_ => ()) |> ignore
+    }
+    if wasi.stderr {
+      @logger.debug("Inheriting stderr from host")
+      wasi_builder.inherit_stderr() |> ignore
+    } else {
+      wasi_builder.stderr(_ => ()) |> ignore
+    }
+    let wasi_ctx = wasi_builder.build()
+
+    // Register WASI functions
+    @wasi.register_wasi(linker, wasi_ctx) catch {
+      error => {
+        @logger.error("Failed to register WASI imports: \{error}")
+        return 1
+      }
+    }
+    Some(wasi_ctx)
+  } else {
+    None
+  }
+  let preload_contexts : Array[@core_jit.JITModuleContext] = []
+  defer (for i in 0..<preload_contexts.length() {
+    preload_contexts[preload_contexts.length() - 1 - i].close()
+  })
+  for
+    (name, preload_mod, preload_validated, preload_bytes, preload_sources) in inputs {
+    let preload_instance = @executor.instantiate_validated_module_with_imports(
+      linker.get_store(),
+      preload_validated,
+      linker.build_imports(),
+    ) catch {
+      e => {
+        @logger.error("instantiating preload module '\{name}': \{e}")
+        return 1
+      }
+    }
+    linker.register(name, preload_instance) catch {
+      error => {
+        @logger.error("Failed to register preloaded module: \{error}")
+        return 1
+      }
+    }
+    if use_jit {
+      match
+        compile_native_module_context(
+          preload_mod,
+          preload_instance,
+          linker.get_store(),
+          opt_level,
+          fn(_count) { () },
+          fn(_error) { false },
+          source_module=preload_bytes,
+          instruction_sources=preload_sources,
+          prevalidated=Some(preload_validated),
+          features~,
+          formbt~,
+        ) {
+        Ok(context) => {
+          preload_contexts.push(context)
+          if @perf.enabled() {
+            write_compile_metrics(@perf.export_json())
+          }
+        }
+        Err(message) => {
+          @logger.error("Compiling preload module '\{name}': \{message}")
+          return 1
+        }
+      }
+    }
+  }
+  record_run_phase(run_metrics, "host_setup_and_preloads")
   let imports = linker.build_imports()
   let instance = @executor.instantiate_validated_module_with_imports(
     store, validated, imports,
@@ -369,7 +349,7 @@ pub async fn run_wasm(
       return 1
     }
   }
-  if wasi_ctx.exit_code is Some(status) {
+  if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
     return status
   }
   record_run_phase(run_metrics, "instantiate_including_start")
@@ -438,7 +418,7 @@ pub async fn run_wasm(
           return 1
         }
       }
-      if wasi_ctx.exit_code is Some(status) {
+      if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
         return status
       }
       // Print results
@@ -456,10 +436,8 @@ pub async fn run_wasm(
 }
 
 ///|
-/// Parse WASI option in KEY or KEY=VALUE format
-/// Returns (key, value) where value is "true" if not specified
-fn parse_wasi_option(s : String) -> (String, String) {
-  split_assignment(s).unwrap_or((s, "true"))
+fn imports_wasi(module_ : @types.Module) -> Bool {
+  module_.imports.any(i => i.mod_name == "wasi_snapshot_preview1")
 }
 
 ///|

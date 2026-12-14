@@ -51,6 +51,11 @@ pub fn parse_switches(
 ///|
 pub fn keys(command : String, group : String) -> Array[String] {
   match (command, group) {
+    ("run", "wasi") =>
+      [
+        "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr", "inherit-env",
+        "common",
+      ]
     ("run" | "test" | "explore" | "validate" | "wat2wasm", "wasm") =>
       ["bulk-memory", "stack-switching"]
     ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
@@ -73,6 +78,7 @@ pub fn keys(command : String, group : String) -> Array[String] {
 pub fn group_help(argv : ArrayView[String]) -> String? {
   guard argv is [command, flag, "help"] else { return None }
   let group = match flag {
+    "-S" | "--wasi" => "wasi"
     "-W" | "--wasm" => "wasm"
     "-O" | "--optimize" => "optimize"
     "-D" | "--debug" => "debug"
@@ -83,7 +89,13 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
   guard !names.is_empty() else { return None }
   let lines = ["\{command} --\{group} options (key[=y|n], comma-separated)"]
   for key in names {
-    let value = if key == "bulk-memory" { "y" } else { "n" }
+    let value = if [
+        "bulk-memory", "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr",
+      ].contains(key) {
+      "y"
+    } else {
+      "n"
+    }
     lines.push("  \{key}=\{value}")
   }
   Some(lines.join("\n"))

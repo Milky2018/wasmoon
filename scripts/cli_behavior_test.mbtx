@@ -109,8 +109,19 @@ async fn main {
   assert_false(
     check(["test", dir + "unparseable.wast"], -1).contains("Passed:"),
   )
+  ignore(check(["run", "-W", "help"], 0, out_has=["bulk-memory=y"]))
+  ignore(check(["run", "-S", "help"], 0, out_has=["cli=y"]))
+  for bad in [["-S", "cli=n", "--dir", "."], ["-S", "inherit-env=typo"], ["-S", "unknown"], ["-D", "logging=n,logging=y"]] {
+    ignore(check(["run", ..bad, "missing.wasm"], 2))
+  }
+  let isolated = tmp + "/isolated.wat"
+  @fs.write_text(isolated, "(module (import \"spectest\" \"print\" (func)))")
   for mode in [[], ["--no-jit"]] {
     ignore(check(["run", dir + "wasi_exit.wat", ..mode], 7))
+    ignore(check(["run", "-S", "cli=n", dir + "wasi_exit.wat", ..mode], 1, err_has=["wasi_snapshot_preview1"]))
+    ignore(check(["run", isolated, ..mode], 1, err_has=["spectest"]))
+    ignore(check(["run", "-S", "inherit-stdout=n", "examples/hello_wasi.wat", ..mode], 0, stdout=""))
+    ignore(check(["run", "-S", "cli=n", "examples/add.wat", "--invoke", "add", "--arg", "1", "--arg", "2", ..mode], 0, stdout="3\n"))
     ignore(check(["run", dir + "unicode.wat", ..mode, "--", "猫😀"], 0))
     for name in ["indirect", "reference", "bulk"] {
       ignore(

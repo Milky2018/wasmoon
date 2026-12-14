@@ -139,6 +139,11 @@ The `phases_us` values sum to `command_us` (both use integer microseconds encode
 as JSON strings). Failed and interpreter runs can have partial phase sets;
 consumers must not accept those as complete cold JIT measurements.
 
+The `read_and_parse` phase includes argument preparation and loading and
+validating preloads. The `validate` phase covers the main module.
+`host_setup_and_preloads` runs next and includes binding the requested
+host imports, instantiating preloads and compiling their exports.
+
 The `compile` phase contains fresh artifact construction, including final
 compiler preparation/packaging. `artifact_verify` is separate. Cache hits omit
 `compile`; cache deserialization/verification is included in
