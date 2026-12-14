@@ -411,6 +411,64 @@ fn assign_instruction_results(
 }
 
 ///|
+fn lower_word_pair(
+  builder : @lowering.DirectBuilder,
+  values : Array[@lowering.Value?],
+  facts : SelectionFacts,
+  first : @milkir.Inst,
+  second : @milkir.Inst,
+) -> Bool raise NativeLowerError {
+  let (a, b, load) = match (first.opcode, second.opcode) {
+    (Memory(LoadAt(I32, a)), Memory(LoadAt(I32, b))) => (a, b, true)
+    (Memory(StoreAt(I32, a)), Memory(StoreAt(I32, b))) => (a, b, false)
+    _ => return false
+  }
+  guard second.metadata.contains(NonTrappingUnshared) &&
+    second.args[0] == first.args[0] &&
+    (
+      !load ||
+      (
+        facts.uses[first.results[0].id] > 0 &&
+        facts.uses[second.results[0].id] > 0
+      )
+    ) &&
+    memory_selection(first, facts)
+    is Some({ selection: { base, index: None, .. }, .. }) &&
+    base == first.args[0] else {
+    return false
+  }
+  let off = a.min(b)
+  guard off >= 0L && off <= 252L && off % 4L == 0L && a.max(b) == off + 4L else {
+    return false
+  }
+  let (lo, hi) = if a < b { (first, second) } else { (second, first) }
+  let source = instruction_source(first)
+  let ptr = lower_pointer_value(
+    builder,
+    values,
+    facts.value_types,
+    facts,
+    base,
+    source,
+  )
+  if load {
+    let pair = builder.emit_with_metadata(
+      LoadPair32(off.to_int()),
+      [ptr],
+      [I32, I32],
+      instruction_metadata(first, []),
+    )
+    values[lo.results[0].id] = Some(pair[0])
+    values[hi.results[0].id] = Some(pair[1])
+  } else {
+    let l = demand_value(builder, values, facts.value_types, facts, lo.args[1])
+    let h = demand_value(builder, values, facts.value_types, facts, hi.args[1])
+    builder.emit_effect(StorePair32(off.to_int()), [ptr, l, h], source)
+  }
+  true
+}
+
+///|
 fn lower_memory_instruction(
   builder : @lowering.DirectBuilder,
   values : Array[@lowering.Value?],
@@ -1183,7 +1241,11 @@ fn lower_scalar_instruction(
       emit(IntAddUnsignedI32, [base, index])
       return
     }
-    Some(CompareSelect(left, right, cc, yes, no)) => {
+    Some(CompareSelect(CompareImmediate(input, _, bits, cc), yes, no)) => {
+      emit(IntCompareSelectImmediate(cc, bits), [input, yes, no])
+      return
+    }
+    Some(CompareSelect(Compare(left, right, cc), yes, no)) => {
       emit(IntCompareSelect(cc), [left, right, yes, no])
       return
     }
@@ -1803,9 +1865,29 @@ fn lower_verified_construction(
       }
     }
     let mut terminator_replaced = false
-    for instruction_id in function.block_instruction_ids(block) {
+    let ids = function.block_instruction_ids(block)
+    let mut skip = false
+    for pos, instruction_id in ids {
+      if skip {
+        skip = false
+        continue
+      }
       let instruction = function.instruction_by_id(instruction_id).unwrap()
       if !terminator_replaced {
+        if sink.supports_memory_pairs() &&
+          pos + 1 < ids.length() &&
+          instruction.opcode is Memory(LoadAt(I32, _) | StoreAt(I32, _)) &&
+          instruction.metadata.contains(NonTrappingUnshared) &&
+          lower_word_pair(
+            builder,
+            values,
+            facts,
+            instruction,
+            function.instruction_by_id(ids[pos + 1]).unwrap(),
+          ) {
+          skip = true
+          continue
+        }
         terminator_replaced = lower_instruction(
           function,
           builder,

@@ -165,11 +165,13 @@ pub fn TranslationContext::from_module(
     None => None
   }
   {
-    function_effects: if embedding_env.cancellation_safepoints {
-      Map([])
-    } else {
-      noncollecting_local_functions(mod_, num_imports, func_base)
-    },
+    function_effects: noncollecting_local_functions(
+      mod_,
+      num_imports,
+      func_base,
+      polling=embedding_env.cancellation_safepoints,
+      linear_reads=memories is [{ is_shared: false, .. }],
+    ),
     func_types: module_func_type_table(mod_.types),
     func_type_indices: mod_.funcs,
     num_imports,

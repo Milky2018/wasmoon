@@ -266,3 +266,77 @@ test "conditional decrement keeps the cold call, the signed header and its calle
   assert_true(dump.contains("caller_func_idx: 2\n"))
   assert_true(dump.contains(debug_db.unwrap().get(2).unwrap().machine_code))
 }
+
+///|
+test "balanced RC updates preserve overflow and a potentially trapping payload read" {
+  for checked in [true, false] {
+    let before = if checked {
+      "local.get $p i32.load offset=12 drop"
+    } else {
+      ""
+    }
+    let wat =
+      $|(module (memory 1)
+      $| (func $free (param i32) unreachable)
+      $| (func $inc (param $p i32) (local $rc i32) (local $a i32)
+      $|   local.get $p i32.const 8 i32.sub local.set $a
+      $|   local.get $a i32.load local.tee $rc i32.const 32 i32.ge_s if
+      $|     local.get $a local.get $rc i32.const 32 i32.add i32.store end)
+      $| (func $dec (param $p i32) (local $rc i32) (local $a i32)
+      $|   local.get $p i32.const 8 i32.sub local.set $a
+      $|   local.get $a i32.load local.tee $rc i32.const 64 i32.ge_s if
+      $|     local.get $a local.get $rc i32.const 32 i32.sub i32.store
+      $|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+      $| (func (export "run") (param $p i32) (param $n i32) (local $x i32)
+      $|   loop $l \{before}
+      $|     local.get $p call $inc
+      $|     local.get $p i32.load offset=8 local.set $x
+      $|     local.get $p call $dec
+      $|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end
+      $|   i32.const 32 local.get $x i32.store))
+    let m = @core_wat.parse(wat)
+    let (a, db) = compile_validated_module_to_jit(
+      validate_module_for_execution(m),
+      debug=false,
+      dump_on_trap=true,
+      opt_level=2,
+      formbt=true,
+    )
+    let ir = db.unwrap().get(3).unwrap().ir
+    assert_eq(ir.contains("ext.wasm.call [0]"), !checked, msg=ir)
+    let jit = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(a),
+      build_jit_func_signatures(m),
+    )
+    defer jit.close()
+    let mem = jit.alloc_guarded_memory(1, Some(1))
+    let run = jit.get_func(3).unwrap()
+    for rc in [0L, 31L, 32L, 97L, 0x7fffffe0L, 0xffffffffL] {
+      @wasmoon_jit.memory_atomic_store(mem, 0L, 4, rc)
+      jit.call_with_context(run, [8L, 2L]) |> ignore
+      assert_eq(
+        @wasmoon_jit.memory_atomic_load(mem, 0L, 4).to_int(),
+        if rc == 0x7fffffe0L {
+          -2147483648
+        } else {
+          rc.to_int()
+        },
+      )
+    }
+    @wasmoon_jit.memory_atomic_store(mem, 65520L, 4, 32L)
+    try jit.call_with_context(run, [65528L, 1L]) catch {
+      JITTrap(MemoryOutOfBounds, _) => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("expected bounds trap")
+    }
+    assert_eq(
+      @wasmoon_jit.memory_atomic_load(mem, 65520L, 4),
+      if checked {
+        32L
+      } else {
+        64L
+      },
+    )
+  }
+}

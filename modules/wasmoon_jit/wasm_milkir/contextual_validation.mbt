@@ -1,9 +1,11 @@
 ///|
-/// Proven local call effects under an embedding with entry/loop polls disabled.
+/// Proven local call effects. Polls can suspend or reenter the embedding.
 #derive(Eq, Debug)
 pub(all) enum WasmFunctionEffects {
   NonCollectingReadOnly
   NonCollectingReadWrite
+  NonCollectingLinearReadOnly
+  ReadOnlyExceptPolls
 }
 
 ///|
@@ -63,6 +65,7 @@ pub(all) struct WasmTableContract {
 /// stored in MilkIR. Linked direct functions use their remapped global index;
 /// indexed types, tables, tags, and segments use module-local indices.
 struct WasmValidationContext {
+  memory32_min_bytes : Int64
   single_unshared_memory : Bool
   function_contract : (Int32) -> WasmFunctionContract?
   final_types : Map[Int32, Bool]
@@ -94,6 +97,7 @@ pub fn WasmValidationContext::new(
   resolvers : WasmValidationResolvers,
   final_types~ : Array[Int32] = [],
   single_unshared_memory~ : Bool = false,
+  memory32_min_bytes~ : Int64 = 0L,
   function_types~ : Map[Int32, Int32] = Map([]),
   function_effects~ : Map[Int32, WasmFunctionEffects] = Map([]),
 ) -> WasmValidationContext {
@@ -108,6 +112,7 @@ pub fn WasmValidationContext::new(
     }
   }
   {
+    memory32_min_bytes,
     single_unshared_memory,
     function_effects: known_effects,
     function_contract: resolvers.function_contract,
@@ -131,13 +136,39 @@ pub fn WasmValidationContext::has_single_unshared_memory(
 }
 
 ///|
+pub fn WasmValidationContext::memory32_min_bytes(
+  self : WasmValidationContext,
+) -> Int64 {
+  self.memory32_min_bytes
+}
+
+///|
 /// An embedding proof for a defined direct callee with no collection, reentry
 /// or suspension. Missing proofs preserve the conservative call protocol.
 pub fn WasmValidationContext::function_is_noncollecting(
   self : WasmValidationContext,
   index : Int32,
 ) -> Bool {
-  self.function_effects.contains(index)
+  self.function_effects.get(index)
+  is Some(
+    NonCollectingReadOnly
+    | NonCollectingReadWrite
+    | NonCollectingLinearReadOnly,
+  )
+}
+
+///|
+/// Linear reads are not covered by the GC-only memory epoch used for call CSE.
+pub fn WasmValidationContext::preserves_linear_memory(
+  self : WasmValidationContext,
+  index : Int32,
+  ignoring_polls~ : Bool,
+) -> Bool {
+  match self.function_effects.get(index) {
+    Some(NonCollectingReadOnly | NonCollectingLinearReadOnly) => true
+    Some(ReadOnlyExceptPolls) => ignoring_polls
+    _ => false
+  }
 }
 
 ///|

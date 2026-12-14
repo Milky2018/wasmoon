@@ -3138,16 +3138,26 @@ fn emit_instruction(
       let inverse = condition_code(condition) ^ 1U
       buffer.emit_word(0x9A9F07E0U | (inverse << 12) | reg_bits(reg(1)))
     }
-    CompareSelect(input, output, condition) => {
-      let cmp = if input == W32 { 0x6B00001FU } else { 0xEB00001FU }
-      buffer.emit_word(cmp | (reg_bits(reg(1)) << 16) | (reg_bits(reg(0)) << 5))
+    CompareSelect(input, output, condition)
+    | CompareSelectImmediate(input, output, condition, _) => {
+      let arm = if function.instruction(instruction)
+        is Some(CompareSelectImmediate(_, _, _, bits)) {
+        buffer.emit_word(encode_compare_immediate(input, bits, reg(0)))
+        1
+      } else {
+        let cmp = if input == W32 { 0x6B00001FU } else { 0xEB00001FU }
+        buffer.emit_word(
+          cmp | (reg_bits(reg(1)) << 16) | (reg_bits(reg(0)) << 5),
+        )
+        2
+      }
       let csel = if output == W32 { 0x1A800000U } else { 0x9A800000U }
       buffer.emit_word(
         csel |
-        (reg_bits(reg(3)) << 16) |
+        (reg_bits(reg(arm + 1)) << 16) |
         (condition_code(condition) << 12) |
-        (reg_bits(reg(2)) << 5) |
-        reg_bits(reg(4)),
+        (reg_bits(reg(arm)) << 5) |
+        reg_bits(reg(arm + 2)),
       )
     }
     CompareSet(width, condition) => {
@@ -3244,6 +3254,17 @@ fn emit_instruction(
       buffer.emit_word(encode_add_uxtw(reg(0), reg(1), reg(2), 0))
     AddAddressUxtw(shift) =>
       buffer.emit_word(encode_add_uxtw(reg(0), reg(1), reg(2), shift))
+    LoadPair32(off) | StorePair32(off) => {
+      let load = function.instruction(instruction) is Some(LoadPair32(_))
+      let base = if load { 0x29400000U } else { 0x29000000U }
+      buffer.emit_word(
+        base |
+        ((off / 4).reinterpret_as_uint() << 15) |
+        (reg_bits(reg(2)) << 10) |
+        (reg_bits(reg(0)) << 5) |
+        reg_bits(reg(1)),
+      )
+    }
     ScalarLoad(width, extension, result_type, offset) => {
       guard scalar_load_base(width, extension, result_type) is Some(base) else {
         raise InvalidScalarMemoryAccess

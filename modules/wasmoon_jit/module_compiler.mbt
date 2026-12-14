@@ -194,7 +194,8 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(if closed_table { 4 } else { 3 })
+    // Keep pre-specialization cached code out of the new tuned pipeline.
+    bytes.push(if closed_table { 6 } else { 5 })
   }
   Bytes::from_array(bytes)
 }

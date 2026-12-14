@@ -488,6 +488,7 @@ pub(all) enum Operation {
   IntAndNot
   IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
+  IntCompareSelectImmediate(IntComparison, UInt64)
   IntCompare(IntComparison)
   IntCompareImmediate(IntComparison, UInt64)
   FloatUnary(FloatUnaryOp)
@@ -496,6 +497,8 @@ pub(all) enum Operation {
   FloatCompare(FloatComparison)
   Convert(ConversionOp)
   Load(LoadSpec)
+  LoadPair32(Int32)
+  StorePair32(Int32)
   LoadIndexed(LoadSpec, Int32)
   Store(StoreSpec)
   StoreIndexed(StoreSpec, Int32)
@@ -580,6 +583,7 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntAndNot
     | IntWithOverflow(_)
     | IntCompareSelect(_)
+    | IntCompareSelectImmediate(_, _)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)
@@ -588,6 +592,8 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | FloatCompare(_)
     | Convert(_)
     | Load(_)
+    | LoadPair32(_)
+    | StorePair32(_)
     | LoadIndexed(_, _)
     | Store(_)
     | StoreIndexed(_, _)
@@ -1347,6 +1353,19 @@ pub fn verify_operation_contract(
       }
       None
     }
+    IntCompareSelectImmediate(_, _) =>
+      if operands is [input, yes, no] &&
+        is_integer_type(input) &&
+        is_integer_type(yes) &&
+        yes == no &&
+        results is [result] &&
+        result == yes {
+        None
+      } else {
+        operation_error(
+          "immediate compare-select needs an integer and matching integer arms",
+        )
+      }
     IntCompareSelect(_) =>
       if operands is [left, right, yes, no] &&
         results is [result] &&
@@ -1584,6 +1603,13 @@ pub fn verify_operation_contract(
       }
       require_shape(operands, results, expected.0, expected.1, "conversion")
     }
+    LoadPair32(offset) | StorePair32(offset) if offset < 0 ||
+      offset > 252 ||
+      offset % 4 != 0 => operation_error("invalid word pair displacement")
+    LoadPair32(_) =>
+      require_shape(operands, results, [Ptr64], [I32, I32], "load pair")
+    StorePair32(_) =>
+      require_shape(operands, results, [Ptr64, I32, I32], [], "store pair")
     Load(spec) =>
       match verify_load_spec(spec) {
         Some(error) => Some(error)
@@ -1740,6 +1766,8 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
       { ..@native.OperationSemantics::pure(), may_trap: true, }
     Convert(FloatToInt(_, _, _, Trapping)) =>
       { ..@native.OperationSemantics::pure(), may_trap: true, }
+    LoadPair32(_) => { ..@native.OperationSemantics::pure(), memory: Read, }
+    StorePair32(_) => { ..@native.OperationSemantics::pure(), memory: Write, }
     Load(spec) | LoadIndexed(spec, _) =>
       {
         ..@native.OperationSemantics::pure(),
@@ -1834,6 +1862,7 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntAndNot
     | IntWithOverflow(_)
     | IntCompareSelect(_)
+    | IntCompareSelectImmediate(_, _)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)

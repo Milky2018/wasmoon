@@ -954,6 +954,25 @@ fn lower_direct_operation(
         Some(width) => Some(IntBinary(width, AndNot))
         None => None
       }
+    IntCompareSelectImmediate(comparison, bits) =>
+      match
+        (
+          optional_gpr_width(operand_types.get(0)),
+          optional_gpr_width(result_types.get(0)),
+        ) {
+        (Some(input), Some(output)) => {
+          let bits = if input == W32 { bits & 0xFFFFFFFFUL } else { bits }
+          Some(
+            CompareSelectImmediate(
+              input,
+              output,
+              @vcode.select_condition(comparison),
+              bits,
+            ),
+          )
+        }
+        _ => None
+      }
     IntCompareSelect(comparison) =>
       match
         (

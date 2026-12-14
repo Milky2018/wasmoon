@@ -1,4 +1,64 @@
 ///|
+// Keep the original indirect operation (including its traps) on a miss.
+fn guarded_call(
+  function : @milkir.Function,
+  current : @milkir.Block,
+  call : @milkir.Inst,
+  index : Int32,
+  expected : @milkir.Value,
+) -> @milkir.Block {
+  let result = call.results[0]
+  let fast = function.new_block0()
+  let slow = function.new_block0()
+  let join = function.new_block0()
+  let joined = function.append_block_param(join, result.ty)
+  let condition = function.new_value(I32)
+  let guard_ = function.new_inst(
+    if expected.ty == I32 {
+      Scalar(IntCompare(Eq))
+    } else {
+      Ext(
+        @wasm_milkir.encode(ExecutableFuncRefEq),
+        Signature([CallableRef, CallableRef], [I32]),
+      )
+    },
+    [call.args[0], expected],
+    [condition],
+  )
+  let fast_result = function.new_value(result.ty)
+  let args = call.args[1:].to_owned()
+  let direct = function.new_inst(
+    Ext(
+      @wasm_milkir.encode(WasmCall(index)),
+      Signature(args.map(value => value.ty), [result.ty]),
+    ),
+    args,
+    [fast_result],
+  )
+  let slow_result = function.new_value(result.ty)
+  let indirect = function.new_inst(call.opcode, call.args.copy(), [slow_result])
+  for item in call.metadata {
+    guard_.add_metadata(item)
+    direct.add_metadata(item)
+    indirect.add_metadata(item)
+  }
+  current.append_inst(guard_)
+  current.set_terminator(
+    Branch(condition, fast.id, [], slow.id, []),
+    metadata=call.metadata.copy(),
+  )
+  fast.append_inst(direct)
+  fast.set_terminator(Jump(join.id, [fast_result]))
+  slow.append_inst(indirect)
+  slow.set_terminator(Jump(join.id, [slow_result]))
+  call.set_opcode(Scalar(Copy))
+  call.operands.clear()
+  call.operands.push(joined)
+  join.append_inst(call)
+  join
+}
+
+///|
 /// A unique small scalar implementation can be guarded by function identity.
 /// The checked comparison still resolves the original executable target. Misses
 /// retain call_ref. Field reads and polls execute on hits in callee order.
@@ -141,7 +201,7 @@ fn inline_guarded_reference_calls(
       guard expanded < 4 &&
         @wasm_milkir.decode_opcode(call.opcode) is Some(CallRef(type_index)) &&
         target(id, type_index) is Some(index) &&
-        call.results is [result] else {
+        call.results is [_] else {
         current.append_inst(call)
         continue
       }
@@ -151,52 +211,7 @@ fn inline_guarded_reference_calls(
         }
         inserted_queries = true
       }
-      let fast = function.new_block0()
-      let slow = function.new_block0()
-      let join = function.new_block0()
-      let joined = function.append_block_param(join, result.ty)
-      let condition = function.new_value(I32)
-      let guard_ = function.new_inst(
-        Ext(
-          @wasm_milkir.encode(ExecutableFuncRefEq),
-          Signature([CallableRef, CallableRef], [I32]),
-        ),
-        [call.args[0], expected[index]],
-        [condition],
-      )
-      let fast_result = function.new_value(result.ty)
-      let args = call.args[1:].to_owned()
-      let direct = function.new_inst(
-        Ext(
-          @wasm_milkir.encode(WasmCall(index)),
-          Signature(args.map(value => value.ty), [result.ty]),
-        ),
-        args,
-        [fast_result],
-      )
-      let slow_result = function.new_value(result.ty)
-      let indirect = function.new_inst(call.opcode, call.args.copy(), [
-        slow_result,
-      ])
-      for item in call.metadata {
-        guard_.add_metadata(item)
-        direct.add_metadata(item)
-        indirect.add_metadata(item)
-      }
-      current.append_inst(guard_)
-      current.set_terminator(
-        Branch(condition, fast.id, [], slow.id, []),
-        metadata=call.metadata.copy(),
-      )
-      fast.append_inst(direct)
-      fast.set_terminator(Jump(join.id, [fast_result]))
-      slow.append_inst(indirect)
-      slow.set_terminator(Jump(join.id, [slow_result]))
-      call.set_opcode(Scalar(Copy))
-      call.operands.clear()
-      call.operands.push(joined)
-      join.append_inst(call)
-      current = join
+      current = guarded_call(function, current, call, index, expected[index])
       expanded += 1
     }
     if block.id == entry.id && !inserted_queries {
@@ -221,6 +236,7 @@ fn specialize_constant_table_calls(
   scalar_budget : Ref[Int32],
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
+  let guarded : Map[Int32, (Int32, @milkir.Value)] = Map([])
   let sites : Set[Int32] = Set([])
   let templates : Map[Int32, ScalarLeaf] = Map([])
   let seen : Set[Int32] = Set([])
@@ -238,7 +254,9 @@ fn specialize_constant_table_calls(
     if slots.is_empty() {
       continue
     }
-    let mut stored : (@milkir.Value, Int64, Int64)? = None
+    let mut stored : (@milkir.Value, Int64, @milkir.Value)? = None
+    let mut needs_guard = false
+    let hints : Map[Int32, @milkir.Value] = Map([])
     for id in block.instruction_ids() {
       let call = function.instruction_by_id(id).unwrap()
       // A successful store covers precisely this load. Keep the fact local
@@ -252,10 +270,11 @@ fn specialize_constant_table_calls(
             @generic.same_address_expression(function, prev, address, 6) {
             continue
           }
+          needs_guard = false
           stored = match function.defining_inst(value) {
             Some({ opcode: Scalar(IntConst(k)), .. }) if targets.contains(
                 k.to_int(),
-              ) => Some((address, off, k))
+              ) => Some((address, off, value))
             _ => None
           }
           continue
@@ -263,10 +282,14 @@ fn specialize_constant_table_calls(
         (Memory(LoadAt(I32, off)), [address]) => {
           if call.results is [value] &&
             slots.contains(value.id) &&
-            stored is Some((prev, delta, k)) &&
+            stored is Some((prev, delta, expected)) &&
             off == delta &&
             @generic.same_address_expression(function, prev, address, 6) {
-            call.set_opcode(Scalar(IntConst(k)))
+            if needs_guard {
+              hints[value.id] = expected
+              continue
+            }
+            call.set_opcode(function.defining_inst(expected).unwrap().opcode)
             call.args.clear()
             changed = true
           }
@@ -275,19 +298,37 @@ fn specialize_constant_table_calls(
         (Scalar(_) | GlobalValue(_), _) => continue
         _ => ()
       }
+      // Suspending invalidates the proof, but the previous slot is still
+      // a useful prediction. Only the actual loaded index controls the call.
+      if @wasm_milkir.decode_opcode(call.opcode) is Some(SafepointPoll) {
+        needs_guard = true
+        continue
+      }
       guard @wasm_milkir.decode_opcode(call.opcode)
         is Some(WasmCallIndirect(ty, 0)) &&
         call.args is [slot, .. args] &&
         slot.ty == I32 &&
-        function.defining_inst(slot)
+        function.defining_inst(hints.get(slot.id).unwrap_or(slot))
         is Some({ opcode: Scalar(IntConst(k)), .. }) &&
         targets.get(k.to_int()) is Some(index) &&
         context.function_has_type_index(index, ty) else {
         stored = None
         continue
       }
-      if !context.function_is_readonly(index) {
-        stored = None
+      if !context.preserves_linear_memory(index, ignoring_polls=false) {
+        if context.preserves_linear_memory(index, ignoring_polls=true) {
+          needs_guard = true
+        } else {
+          stored = None
+        }
+      }
+      if hints.get(slot.id) is Some(expected) {
+        // The miss may call a different, writing target.
+        needs_guard = true
+        if guarded.length() < 4 && call.results is [_] {
+          guarded[id] = (index, expected)
+        }
+        continue
       }
       changed = true
       let params = args.to_owned()
@@ -338,6 +379,28 @@ fn specialize_constant_table_calls(
         }
       }
     }
+  }
+  if !guarded.is_empty() {
+    for block in function.blocks.copy() {
+      if !block.instruction_ids().any(id => guarded.contains(id)) {
+        continue
+      }
+      let ids = block.instruction_ids().to_owned()
+      let term = block.terminator.unwrap()
+      let metadata = block.terminator_metadata()
+      block.clear_instructions_for_move()
+      let mut current = block
+      for id in ids {
+        let call = function.instruction_by_id(id).unwrap()
+        if guarded.get(id) is Some((index, expected)) {
+          current = guarded_call(function, current, call, index, expected)
+        } else {
+          current.append_inst(call)
+        }
+      }
+      current.set_terminator(term, metadata~)
+    }
+    changed = true
   }
   // Only the newly direct sites can spend what remains of this caller's budget.
   if !templates.is_empty() {

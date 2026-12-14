@@ -12,6 +12,8 @@ pub fn clear_optimization_metrics_sink() -> Unit
 
 pub fn clone_region(@milkir.Function, Array[@milkir.Block], replace_instruction? : (@milkir.Inst) -> (@milkir.Opcode, Array[@milkir.Value])?, select_terminator? : (@milkir.Block) -> @milkir.Terminator, redirect? : (Int32) -> Int32?) -> Map[Int32, @milkir.Block]
 
+pub fn compute_use_counts(@milkir.Function) -> Array[Int32]
+
 pub fn hoist_loop_invariants(@milkir.Function, guard_entries? : Bool) -> OptResult
 
 pub fn install_optimization_metrics_sink(OptimizationMetricsSink) -> Unit
@@ -24,7 +26,7 @@ pub fn optimize(@milkir.Function) -> OptResult
 
 pub fn optimize_with_level(@milkir.Function, OptLevel) -> OptResult
 
-pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool) -> OptResult
+pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool, is_poll? : (@milkir.Opcode) -> Bool) -> OptResult
 
 pub fn same_address_expression(@milkir.Function, @milkir.Value, @milkir.Value, Int32) -> Bool
 
