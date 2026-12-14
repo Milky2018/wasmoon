@@ -9,7 +9,12 @@ test "explore keeps an earlier compile failure after a later success" {
     html_output=true,
     results,
     fn(observer) raise @wasmoon_jit.JITCompileError {
-      (observer.on_function)(0, "", "", Err("expected failure"))
+      (observer.on_function)({
+        index: 0,
+        milkir: None,
+        optimized: None,
+        native: Err("expected failure"),
+      })
       let _ = compile_module_to_jit(
         mod_,
         debug=false,
@@ -33,7 +38,12 @@ test "explore propagates a later fatal error after a reported lowering failure" 
     collect_explore_report(mod_, None, [], html_output=true, [], fn(
       observer,
     ) raise @wasmoon_jit.JITCompileError {
-      (observer.on_function)(0, "", "", Err("reported"))
+      (observer.on_function)({
+        index: 0,
+        milkir: None,
+        optimized: None,
+        native: Err("reported"),
+      })
       raise OptimizationFailed(1, "later failure")
     })
   catch {

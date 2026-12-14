@@ -149,19 +149,31 @@ fn collect_explore_report(
   let imports = @types.count_func_imports(mod_.imports)
   let mut render_failed = false
   let mut first_lowering_error : (Int32, String)? = None
-  fn observe(
-    index : Int32,
-    ir : String,
-    ir_opt : String,
-    native : Result[@wasmoon_jit.JitPipelineDiagnostics, String],
-  ) -> Unit {
+  fn observe(event : @wasmoon_jit.JitFunctionDiagnostics) -> Unit {
+    let index = event.index
+    let ir = event.milkir.unwrap_or("")
+    let ir_opt = event.optimized.unwrap_or("")
+    let native = event.native
     let name = @wasmoon_jit.jit_function_name(mod_, index)
     let type_str = format_func_type(
       mod_.validated_func_type_at(mod_.funcs[index - imports]),
     )
     let (vcode, regalloc, code_object, mc) = match native {
       Ok(d) =>
-        (d.target_vcode, d.allocated_vcode, d.code_object, d.machine_code)
+        (
+          d.target_vcode.unwrap_or(""),
+          d.allocated_vcode.unwrap_or(""),
+          if html_output || stages.is_empty() || stages.contains("code-object") {
+            d.code_object()
+          } else {
+            ""
+          },
+          if html_output || stages.is_empty() || stages.contains("mc") {
+            d.machine_code()
+          } else {
+            ""
+          },
+        )
       Err(message) => {
         if first_lowering_error is None {
           first_lowering_error = Some((index, message))
@@ -219,7 +231,22 @@ fn collect_explore_report(
       show(["mc"], "Unlinked Machine Code", mc)
     }
   }
-  compile({ function_index: func_index, on_function: observe, }) catch {
+  let all = html_output || stages.is_empty()
+  compile({
+    function_index: func_index,
+    on_function: observe,
+    milkir: all || stages.contains("milkir") || stages.contains("ir"),
+    optimized: all || stages.contains("opt-milkir") || stages.contains("opt-ir"),
+    vcode: if all ||
+      stages.contains("allocated-vcode") ||
+      stages.contains("regalloc") {
+      Allocated
+    } else if stages.contains("vcode") {
+      Selected
+    } else {
+      NoVCode
+    },
+  }) catch {
     LoweringFailed(index, message) if first_lowering_error ==
       Some((index, message)) => ()
     error => raise error

@@ -132,6 +132,7 @@ pub fn TrapSite::to_repr(Self) -> @debug.Repr
 type UnlinkedCodeObject
 pub fn UnlinkedCodeObject::architecture(Self) -> Architecture
 pub fn UnlinkedCodeObject::code(Self) -> Array[Byte]
+pub fn UnlinkedCodeObject::code_size(Self) -> Int32
 pub fn UnlinkedCodeObject::relocations(Self) -> Array[Relocation]
 pub fn UnlinkedCodeObject::safepoints(Self) -> Array[SafepointSite]
 pub fn UnlinkedCodeObject::sources(Self) -> Array[SourceSite]

@@ -47,11 +47,14 @@ fn check_lowering_diagnostics(
       },
       diagnostics=Some({
         function_index,
-        on_function: fn(index, _, _, result) {
-          match result {
+        milkir: false,
+        optimized: false,
+        vcode: NoVCode,
+        on_function: fn(event) {
+          let index = event.index
+          match event.native {
             Err(message) => failures.push((index, message))
-            Ok(native) =>
-              successes.push((index, !native.machine_code.is_empty()))
+            Ok(native) => successes.push((index, native.object.code_size() > 0))
           }
         },
       }),

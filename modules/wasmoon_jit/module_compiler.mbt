@@ -38,14 +38,24 @@ pub impl Show for CompileStage with fn output(self, logger) {
 pub extend CompileStage with Show::{output}
 
 ///|
-/// Observe the actual compilation without changing its reachability or order.
-/// The callback receives the absolute function index (including imports),
-/// MilkIR before and after optimization, and the native result.
-/// The filter limits callbacks. After a native error, compilation collects
-/// the remaining diagnostics before returning the first lowering error.
+/// Diagnostic data for one absolute function index, including imported functions
+/// in the numbering. Unrequested snapshots stay absent.
+pub(all) struct JitFunctionDiagnostics {
+  index : Int32
+  milkir : String?
+  optimized : String?
+  native : Result[NativeSnapshot, String]
+}
+
+///|
+/// The filter limits rendering and callbacks. After a native error, compilation
+/// collects the remaining diagnostics before returning the first lowering error.
 pub(all) struct JitDiagnosticsObserver {
   function_index : Int32?
-  on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
+  milkir : Bool
+  optimized : Bool
+  vcode : VCodeDetail
+  on_function : (JitFunctionDiagnostics) -> Unit
 }
 
 ///|
@@ -834,10 +844,14 @@ fn compile_trusted_module_to_jit(
     }
     let observer = match diagnostics {
       Some(d) if d.function_index is None || d.function_index == Some(func_idx) =>
-        Some(d.on_function)
+        Some(d)
       _ => None
     }
-    let before = if observer is Some(_) { ir_func.print() } else { "" }
+    let before = if observer is Some(d) && d.milkir {
+      Some(ir_func.print())
+    } else {
+      None
+    }
     let translation_us = translation_tick.map(@perf.elapsed_us)
     emit_compile_progress(
       on_progress,
@@ -902,10 +916,10 @@ fn compile_trusted_module_to_jit(
       Some(prepare) => prepare(func_idx, ir_func)
       None => ir_func
     }
-    let ir_dump = if debug_db is Some(_) || observer is Some(_) {
-      ir_func.print()
+    let ir_dump = if debug_db is Some(_) || (observer is Some(d) && d.optimized) {
+      Some(ir_func.print())
     } else {
-      ""
+      None
     }
     emit_compile_progress(
       on_progress,
@@ -916,16 +930,56 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
+    let debug_vcode : Ref[(String, String)?]? = debug_db.map(_ => Ref(None))
+    let native_observer : NativeObserver? = if observer is Some(_) ||
+      debug_vcode is Some(_) {
+      Some({
+        detail: if debug_vcode is Some(_) {
+          Allocated
+        } else {
+          observer.unwrap().vcode
+        },
+        on_native: fn(native) {
+          if debug_vcode is Some(saved) {
+            saved.val = Some(
+              (native.target_vcode.unwrap(), native.allocated_vcode.unwrap()),
+            )
+          }
+          if observer is Some(d) {
+            (d.on_function)({
+              index: func_idx,
+              milkir: before,
+              optimized: if d.optimized {
+                ir_dump
+              } else {
+                None
+              },
+              native: Ok({
+                ..native,
+                target_vcode: if d.vcode is NoVCode {
+                  None
+                } else {
+                  native.target_vcode
+                },
+                allocated_vcode: if d.vcode is Allocated {
+                  native.allocated_vcode
+                } else {
+                  None
+                },
+              }),
+            })
+          }
+        },
+      })
+    } else {
+      None
+    }
     let entry = native_compiler.compile_wasm_body_artifact_function(
       ir_func,
       wasm_validation_context,
       function_index=func_idx,
       signature=wasm_function_signature(func_type),
-      on_diagnostics=if observer is Some(observe) {
-        Some(fn(native) { observe(func_idx, before, ir_dump, Ok(native)) })
-      } else {
-        None
-      },
+      diagnostics=native_observer,
     ) catch {
       err => {
         let message = err.to_string()
@@ -942,8 +996,17 @@ fn compile_trusted_module_to_jit(
         if diagnostics is None {
           raise LoweringFailed(func_idx, message)
         }
-        if observer is Some(observe) {
-          observe(func_idx, before, ir_dump, Err(message))
+        if observer is Some(d) {
+          (d.on_function)({
+            index: func_idx,
+            milkir: before,
+            optimized: if d.optimized {
+              ir_dump
+            } else {
+              None
+            },
+            native: Err(message),
+          })
         }
         if first_failure is None {
           first_failure = Some(LoweringFailed(func_idx, message))
@@ -1003,12 +1066,13 @@ fn compile_trusted_module_to_jit(
       )
     }
     if debug_db is Some(db) {
+      let (vcode, allocation) = debug_vcode.unwrap().val.unwrap()
       db.set(
         func_idx,
         JITFunctionDebug(
-          ir_dump,
-          "",
-          "",
+          ir_dump.unwrap(),
+          vcode,
+          allocation,
           entry.code
           .map(fn(byte) { @types.to_hex_byte(byte.to_int()) })
           .join(" "),

@@ -1894,3 +1894,52 @@ test "VMContext reusable ABI layout matches JIT fixed prefix" {
   inspect(memory.base_offset, content="0")
   inspect(memory.current_length_offset, content="8")
 }
+
+///|
+test "selective diagnostics and trap dumps preserve the production artifact" {
+  let m = @types.Module::simple([I32], [I32], [LocalGet(0)], "id")
+  for arch in [@wasmoon_jit.NativeTarget::X64, AArch64] {
+    let target = Some(arch)
+    let expected = @wasmoon_jit.compile_module_to_jit(
+        m,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        target~,
+      ).0
+    for detail in [@wasmoon_jit.VCodeDetail::NoVCode, Selected, Allocated] {
+      for dump in [false, true] {
+        let events = []
+        let (artifact, db) = @wasmoon_jit.compile_module_to_jit(
+          m,
+          debug=false,
+          dump_on_trap=dump,
+          opt_level=2,
+          target~,
+          diagnostics=Some({
+            function_index: None,
+            milkir: false,
+            optimized: true,
+            vcode: detail,
+            on_function: event => events.push(event),
+          }),
+        )
+        assert_true(expected == artifact)
+        assert_eq(events.length(), 1)
+        let event = events[0]
+        assert_true(event.milkir is None)
+        assert_true(event.optimized is Some(_))
+        guard event.native is Ok(native) else { fail("missing native result") }
+        assert_eq(native.object.code(), expected.functions[0].code)
+        assert_eq(native.target_vcode is None, detail is NoVCode)
+        assert_eq(native.allocated_vcode is Some(_), detail is Allocated)
+        if dump {
+          let record = db.unwrap().get(0).unwrap()
+          assert_true(record.target_vcode.contains("vcode id"))
+          assert_true(record.allocated_vcode.contains("allocation id"))
+          assert_eq(record.machine_code, native.machine_code())
+        }
+      }
+    }
+  }
+}

@@ -261,7 +261,7 @@ fn NativeCompiler::compile_wasm_body(
   function_index~ : Int32,
   record_metrics~ : Bool = false,
   countdown_calls? : @aarch64_target.CountdownCalls,
-  on_diagnostics~ : ((JitPipelineDiagnostics) -> Unit)? = None,
+  diagnostics~ : NativeObserver? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   let environment_tick = detail_metrics_tick(record_metrics)
   let environment = wasmoon_native_environment(
@@ -282,7 +282,15 @@ fn NativeCompiler::compile_wasm_body(
   } else {
     fn(_) { () }
   }
-  let renderings = on_diagnostics.map(_ => Ref(None))
+  let detail = match diagnostics {
+    Some(d) => d.detail
+    None => NoVCode
+  }
+  let renderings : Ref[(String, String)?]? = if detail is NoVCode {
+    None
+  } else {
+    Some(Ref(None))
+  }
   let (object, frame_size) = self.backend.compile(
     function.name,
     Internal,
@@ -300,13 +308,22 @@ fn NativeCompiler::compile_wasm_body(
     ),
     on_event=observer,
     verify=compiler_validation,
+    include_allocation=detail is Allocated,
     on_diagnostics=renderings.map(output => {
       fn(selected, allocated) { output.val = Some((selected, allocated)) }
     }),
   )
-  if on_diagnostics is Some(observe) && renderings is Some(output) {
-    let (selected, allocated) = output.val.unwrap()
-    observe(render_pipeline_diagnostics(object, selected, allocated))
+  if diagnostics is Some(d) {
+    let strings = renderings.map(output => output.val.unwrap())
+    (d.on_native)({
+      object,
+      target_vcode: strings.map(pair => pair.0),
+      allocated_vcode: if detail is Allocated {
+        strings.map(pair => pair.1)
+      } else {
+        None
+      },
+    })
   }
   (object, frame_size)
 }
@@ -342,7 +359,17 @@ pub fn NativeCompiler::diagnose_wasm_body(
     function,
     validation_context,
     function_index~,
-    on_diagnostics=Some(fn(result) { diagnostics = Some(result) }),
+    diagnostics=Some({
+      detail: Allocated,
+      on_native: fn(snapshot) {
+        diagnostics = Some(JitPipelineDiagnostics::{
+          target_vcode: snapshot.target_vcode.unwrap(),
+          allocated_vcode: snapshot.allocated_vcode.unwrap(),
+          code_object: snapshot.code_object(),
+          machine_code: snapshot.machine_code(),
+        })
+      },
+    }),
   )
   diagnostics.unwrap()
 }

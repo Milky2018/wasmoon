@@ -199,3 +199,9 @@ pub fn UnlinkedCodeObject::unwind(
 ) -> Array[UnwindDirective] {
   self.unwind.copy()
 }
+
+///|
+/// Byte length of the emitted body without copying the code.
+pub fn UnlinkedCodeObject::code_size(self : UnlinkedCodeObject) -> Int32 {
+  self.code.length()
+}
