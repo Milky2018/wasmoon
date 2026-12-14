@@ -221,7 +221,9 @@ pub struct JITCacheResult {
 /// Use the same validated snapshot and predicted manifest for lookup and
 /// compilation. Supply matching binary bytes and instruction positions, and
 /// an existing trusted directory for cached binary inputs. Mark any instance
-/// rewrites so they participate in the module identity.
+/// rewrites so they participate in the module identity. Set `closed_table`
+/// only if the host and imported functions cannot mutate non-exported local
+/// tables in any instance using the cached code.
 pub async fn load_or_compile_validated_jit(
   validated : @validator.ValidatedModule,
   source_module~ : Bytes?,

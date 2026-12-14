@@ -51,10 +51,7 @@ pub impl Show for JITTrap with fn output(self, logger) {
 /// Memory is automatically freed when the object is garbage collected
 priv struct JITContext {
   ctx : @wasmoon_jit.NativeJITContext
-  // Trampoline cache: maps signature hash to generated trampoline
-  // Signature hash = hash of (param_types, result_types)
-  trampoline_cache : Map[Int64, @wasmoon_jit.InstalledTrampoline]
-  resource_budget : @runtime.ResourceBudget?
+  entries : @wasmoon_jit.EntryTrampolineBindings
 }
 
 ///|
@@ -62,22 +59,25 @@ priv struct JITContext {
 fn JITContext::try_alloc(
   total_funcs : Int32,
   loaded : @wasmoon_jit.LoadedArtifact,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITContext? {
   @wasmoon_jit.NativeJITContext::try_alloc(
     total_funcs,
     layout=loaded.context_layout(),
-  ).map(fn(ctx) { { ctx, trampoline_cache: Map([]), resource_budget, } })
+  ).map(fn(ctx) {
+    let entries = entry_cache.bind(
+      resource_budget.map(b => b.native_quota(CodeBytes)),
+    )
+    { ctx, entries, }
+  })
 }
 
 ///|
 fn JITContext::close(self : JITContext) -> Unit {
   self.clear_hostcall_callback()
   self.clear_cancellation_callback()
-  for entry in self.trampoline_cache {
-    entry.1.release()
-  }
-  self.trampoline_cache.clear()
+  self.entries.clear()
 }
 
 ///|
@@ -225,42 +225,21 @@ fn JITContext::entry_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
 ) -> Int64 raise JITTrap {
-  let sig_hash = @wasmoon_jit.entry_trampoline_signature_hash(
-    param_types, result_types,
-  )
-  match self.trampoline_cache.get(sig_hash) {
-    Some(trampoline) => trampoline.entry_address()
-    None => {
-      let target_arch = @wasmoon_jit.host_native_target() catch {
-        err => raise JITTrap(BackendFailure, "unsupported host target: \{err}")
-      }
-      let code_ints = @wasmoon_jit.build_entry_trampoline_for_target(
-        param_types, result_types, target_arch,
-      ) catch {
-        err =>
-          raise JITTrap(
-            BackendFailure,
-            "entry trampoline generation failed: \{err}",
-          )
-      }
-      let installer = @wasmoon_jit.JitCodeInstaller(
-        fn(_) { None },
-        code_quota=self.resource_budget.map(budget => {
-          budget.native_quota(CodeBytes)
-        }),
+  self.entries.address(param_types, result_types) catch {
+    @wasmoon_jit.JitInstallError::CodeQuotaExceeded =>
+      raise JITResourceLimit(CodeBytes)
+    @wasmoon_jit.JitInstallError::TrampolineAllocationFailed(..) as err =>
+      raise JITTrap(
+        BackendFailure,
+        "entry trampoline installation failed: \{Repr(err)}",
       )
-      let trampoline = installer.install_trampoline(code_ints) catch {
-        CodeQuotaExceeded => raise JITResourceLimit(CodeBytes)
-        err =>
-          raise JITTrap(
-            BackendFailure,
-            "entry trampoline installation failed: \{Repr(err)}",
-          )
-      }
-      let pointer = trampoline.entry_address()
-      self.trampoline_cache.set(sig_hash, trampoline)
-      pointer
-    }
+    @wasmoon_jit.JitPipelineError::UnsupportedHostArchitecture(..) as err =>
+      raise JITTrap(BackendFailure, "unsupported host target: \{err}")
+    err =>
+      raise JITTrap(
+        BackendFailure,
+        "entry trampoline generation failed: \{err}",
+      )
   }
 }
 

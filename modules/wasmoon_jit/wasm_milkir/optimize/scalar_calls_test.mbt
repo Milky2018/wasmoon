@@ -291,7 +291,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
     (known, polled, guard_count) in [
       (false, false, 1),
       (true, true, 1),
-      (false, true, 0),
+      (false, true, 1),
     ] {
     let callee = @milkir.FunctionBuilder("extend")
     callee.add_param(I64) |> ignore
@@ -366,7 +366,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
             function.instruction_by_id(id).unwrap().opcode,
           ) {
           Some(SafepointPoll) => polls += 1
-          Some(ExecutableFuncRefEq) => guards += 1
+          Some(ExecutableFuncRefEq(_)) => guards += 1
           Some(CallRef(_)) => misses += 1
           Some(WasmCall(_)) => direct += 1
           _ => ()
@@ -375,7 +375,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
     }
     assert_eq(
       (guards, misses, direct, polls),
-      (guard_count, 1, 0, if known && polled { 1 } else { 0 }),
+      (guard_count, 1, 0, if polled { 1 } else { 0 }),
     )
     @wasm_milkir.verify_function_with_context(function, context)
   }

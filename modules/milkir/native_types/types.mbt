@@ -348,6 +348,7 @@ pub(all) enum TrapReason {
 pub(all) struct InlineOrigin {
   function_index : Int32
   byte_offset : Int64?
+  caller : InlineOrigin?
 }
 
 ///|
@@ -373,11 +374,13 @@ pub fn SourceLocation::SourceLocation(
 
 ///|
 pub fn SourceLocation::is_valid(self : SourceLocation) -> Bool {
-  (match self.inline_origin {
-    Some(origin) =>
-      origin.function_index >= 0 && origin.byte_offset.unwrap_or(0L) >= 0L
-    None => true
-  }) &&
+  let mut frame = self.inline_origin
+  while frame is Some(origin) {
+    if origin.function_index < 0 || origin.byte_offset.unwrap_or(0L) < 0L {
+      return false
+    }
+    frame = origin.caller
+  }
   !self.file.is_empty() &&
   self.line >= 0 &&
   self.column >= 0 &&

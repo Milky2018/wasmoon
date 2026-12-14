@@ -164,7 +164,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|    },
       #|    required_cpu_features: [],
       #|    jit_abi_version: 8,
-      #|    codegen_revision: "direct-vcode-81",
+      #|    codegen_revision: "direct-vcode-82",
       #|    module_identity: {
       #|      name: "artifact-producer",
       #|      source_digest: sha256:211dcf04280f2ac1d686baab63a361ea45dd13543dac493b14e3af963860a86c,
@@ -571,4 +571,27 @@ test "CPU feature requirements respect target architecture and only mark genuine
     closed_reqs.any(f => f.name == "x64-popcnt"),
     @platform.target_arch() == 1 && (host_x64 & X64_POPCNT_BIT) != 0,
   )
+}
+
+///|
+test "feature selection follows the called table after imported tables" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (import "host" "table" (table 1 1 funcref))
+      #|  (table 1 1 funcref) (table 1 1 funcref)
+      #|  (elem (table 0) (i32.const 0) func 1)
+      #|  (elem (table 1) (i32.const 0) func 1)
+      #|  (elem (table 2) (i32.const 0) func 2)
+      #|  (func (type $t) i32.const 0 call_indirect 2 (type $t))
+      #|  (func (type $t) i32.const 1)
+      #|  (func (type $t) i32.const 2))
+    ),
+  )
+  let roots = Some([true, false, false])
+  assert_eq(reachable_compiled_codes(m, roots, closed_table=true), [
+    true, false, true,
+  ])
+  assert_eq(reachable_compiled_codes(m, roots), [true, false, false])
 }

@@ -266,8 +266,15 @@ test "polling loop versions preserve polls and only reuse SSA bounds" {
     b.trap(Unreachable)
     let f = b.finalize()
     let is_poll = fn(op : @milkir.Opcode) { op is Ext(ext, _) && ext == poll }
+    let cfg = @milkir.CFG::build(f)
+    let (dom, loops) = cfg.analyze_loops()
     assert_eq(
-      predicate_counted_loop_bounds(f, readonly_lengths=true, is_poll~).changed,
+      predicate_counted_loop_bounds(
+        f,
+        readonly_lengths=true,
+        is_poll~,
+        analysis=Some((cfg, dom, loops)),
+      ).changed,
       !reload,
     )
     f.verify()

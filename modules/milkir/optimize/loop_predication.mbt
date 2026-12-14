@@ -272,10 +272,12 @@ fn unroll_readonly_fast_path(
 /// signed and unsigned bounds checks. The original loop remains the complete fallback.
 /// For readonly_lengths the caller must guarantee unshared memory. This mode
 /// only versions zero-based read-only loops with two preloaded bounds.
+/// Supply analysis only for the current, unchanged control-flow graph.
 pub fn predicate_counted_loop_bounds(
   function : @milkir.Function,
   readonly_lengths~ : Bool = false,
   is_poll~ : (@milkir.Opcode) -> Bool = _ => false,
+  analysis~ : (@milkir.CFG, @milkir.Dominance, Array[@milkir.Loop])? = None,
 ) -> OptResult {
   let result = OptResult()
   if function.blocks.length() > 256 || function.next_block_id > 512 {
@@ -300,8 +302,14 @@ pub fn predicate_counted_loop_bounds(
     }) {
     return result
   }
-  let cfg = @milkir.CFG::build(function)
-  let (dominance, loops) = cfg.analyze_loops()
+  let (cfg, dominance, loops) = match analysis {
+    Some(existing) => existing
+    None => {
+      let cfg = @milkir.CFG::build(function)
+      let (dominance, loops) = cfg.analyze_loops()
+      (cfg, dominance, loops)
+    }
+  }
   if loops.is_empty() {
     return result
   }

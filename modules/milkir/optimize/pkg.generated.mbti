@@ -26,7 +26,7 @@ pub fn optimize(@milkir.Function) -> OptResult
 
 pub fn optimize_with_level(@milkir.Function, OptLevel) -> OptResult
 
-pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool, is_poll? : (@milkir.Opcode) -> Bool) -> OptResult
+pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool, is_poll? : (@milkir.Opcode) -> Bool, analysis? : (@milkir.CFG, @milkir.Dominance, Array[@milkir.Loop])?) -> OptResult
 
 pub fn same_address_expression(@milkir.Function, @milkir.Value, @milkir.Value, Int32) -> Bool
 

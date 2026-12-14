@@ -39,6 +39,14 @@ security boundary.
 | `CompilationUnits` | AST declarations, instructions, locals, type members, vector immediates, payload bytes and string code units; Component binary traversal bytes | Incremental shape admission before validation/canonicalization; retained per Core instance and Component binary | Temporary work exit; rollback/Store close | A conservative work/metadata proxy, not an IR-byte or optimizer CPU counter. Shared ASTs instantiated independently are charged independently. |
 | `compilation_depth` | Maximum nested Core expression frames / Component binary scopes | Iterative preflight before recursive validation/lowering | Per operation; default 512 with a budget | Parser/type-validator structural limits remain independent. |
 
+Host entry trampolines count once per signature in each using JIT context.
+Static integer entries and shared cache hits have the same logical charge as
+their generated equivalents. Closing the context returns its charge. The
+cache can retain generated entries until cleared or dropped. Each generated host
+import trampoline grows the batch's reservation by its machine-code length
+before staging continues. Installation transfers the reservation to the single
+mapping. Failed staging or installation returns the entire charge.
+
 Budgeted native GC heaps deliberately use the common allocator instead of
 unaccounted inline bump allocation. Unbudgeted heaps retain their existing
 fast path.

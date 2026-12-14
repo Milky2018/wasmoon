@@ -25,6 +25,8 @@ pub fn ValidatedJITInput::validated_module(
 
 ///|
 /// Compile this validated binary with its original source positions.
+/// Set `closed_table` only when the host, including all imported functions,
+/// cannot mutate non-exported local tables in any instance using this code.
 pub fn ValidatedJITInput::compile(
   self : ValidatedJITInput,
   opt_level~ : Int32 = 2,
@@ -32,6 +34,7 @@ pub fn ValidatedJITInput::compile(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
   compile_validated_binary_to_jit(
     self.validated.snapshot(),
@@ -43,6 +46,7 @@ pub fn ValidatedJITInput::compile(
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
+    closed_table~,
   )
 }
 

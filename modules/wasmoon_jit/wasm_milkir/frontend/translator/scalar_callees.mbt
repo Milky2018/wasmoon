@@ -35,7 +35,8 @@ fn count_leaf_body(
 /// embedding/linker environment. The optimizer admits scalar/vector IR by cost
 /// plus small GC reads and constructors. Semantic entry polls are preserved;
 /// tuned memory leaves may also contain bounded linear-memory stores.
-/// Imports are excluded.
+/// The formbt switch `include_void_leaves` also admits size helpers that
+/// return an i32. Imports are excluded.
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,
@@ -46,10 +47,21 @@ pub fn TranslationContext::scalar_callees(
   for index, code in module_.codes {
     // Bound translation work structurally, then let the IR cost/effect model
     // decide eligibility. Do not maintain an opcode or integer-only whitelist.
-    if code.locals.length() > 8 || code.body.length() > 24 {
+    if code.locals.length() > 8 ||
+      code.body.length() > (if include_void_leaves { 96 } else { 24 }) {
       continue
     }
     let ty = module_.validated_func_type_at(module_.funcs[index])
+    // A size-normalizing helper, a retry wrapper and a bounded allocation
+    // body can form a constant-size call chain. Never collect loops.
+    let size_helper = include_void_leaves &&
+      ty.params is [I32] &&
+      ty.results is [I32] &&
+      code.body.any(i => i is If(_, _, _)) &&
+      count_leaf_body(code.body, 96) >= 0
+    if code.body.length() > 24 && !size_helper {
+      continue
+    }
     let straight_line = (
         ty.results.length() == 1 ||
         (include_void_leaves && ty.results.is_empty())
@@ -67,7 +79,7 @@ pub fn TranslationContext::scalar_callees(
       ty.results.is_empty() &&
       code.body is [.., If(_, _, _)] &&
       count_leaf_body(code.body, 24) >= 0
-    if !straight_line && !guards_only && !conditional_store {
+    if !straight_line && !guards_only && !conditional_store && !size_helper {
       continue
     }
     let linked_index = self.func_base + self.num_imports + index
