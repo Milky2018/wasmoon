@@ -149,6 +149,23 @@ async fn main {
     ignore(check(args, -1, stdout=""))
   }
   let explore = ["explore", dir + "explorable.wat"]
+  let summary = check(explore, 0, out_has=["2 compiled / 2 defined", "Ratio", "zero", "one"])
+  assert_false(summary.contains("MilkIR"))
+  let selected = check([..explore, "--func", "one", "-s", "ir", "-s", "mc"], 0,
+    out_has=["2 compiled", "[1] one", "MilkIR", "Unlinked Machine Code"])
+  assert_false(selected.contains("[0] zero"))
+  assert_eq(check([..explore, "--func", "1", "-s", "milkir", "-s", "mc"], 0), selected)
+  let one = check([..explore, "--entry", "one"], 0, out_has=["1 compiled / 2 defined"])
+  assert_eq(check([..explore, "--invoke", "one"], 0), one)
+  ignore(check([..explore, "--entry", "one", "--invoke", "zero"], 2, stdout=""))
+  let text = tmp + "/report.txt"
+  ignore(check([..explore, "-o", text], 0, stdout=""))
+  assert_eq(@fs.read_text(text).trim_end(), summary.trim_end())
+  let missing = { "WASMOON_LLVM_OBJDUMP": tmp + "/missing-llvm-objdump" }
+  ignore(check([..explore, "--stage", "asm"], 1, stdout="", env=missing, err_has=["LLVM"]))
+  let html = tmp + "/report.html"
+  ignore(check([..explore, "--html", "-o", html], 0, stdout="", env=missing, err_has=["LLVM"]))
+  assert_true(@fs.read_text(html).contains("Assembly unavailable"))
   ignore(check([..explore, "--func", "nope"], 2, stdout="", err_has=["--func"]))
   ignore(
     check([..explore, "--func", "-1"], -1, stdout="", err_has=["out of range"]),
@@ -173,7 +190,8 @@ async fn main {
   )
   let grow = ["explore", memory64, "--stage", "opt-ir"]
   let declared = check(grow, 0, out_has=["func_0 (", "iconst -2147483648"])
-  assert_eq(check([..grow, "--memory-max", "2147483648"], 0), declared)
+  let bound = check([..grow, "--memory-max", "2147483648"], 0, out_has=["memory 0 max 2147483648 pages"])
+  assert_eq(bound.split_once("── Optimized MilkIR ──").unwrap().1, declared.split_once("── Optimized MilkIR ──").unwrap().1)
   ignore(check([..grow, "--memory-max", "4294967294"], 0, out_has=["iconst -2"]))
   ignore(check([..grow, "--memory-max", "4294967295"], 0, out_has=["iconst -1"]))
   ignore(

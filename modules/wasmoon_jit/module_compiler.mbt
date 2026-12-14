@@ -848,7 +848,7 @@ fn compile_trusted_module_to_jit(
       _ => None
     }
     let before = if observer is Some(d) && d.milkir {
-      Some(ir_func.print())
+      Some(ir_func.print(show_offsets=true))
     } else {
       None
     }
@@ -917,7 +917,7 @@ fn compile_trusted_module_to_jit(
       None => ir_func
     }
     let ir_dump = if debug_db is Some(_) || (observer is Some(d) && d.optimized) {
-      Some(ir_func.print())
+      Some(ir_func.print(show_offsets=true))
     } else {
       None
     }

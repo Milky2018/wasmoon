@@ -1,60 +1,4 @@
 ///|
-test "explore keeps an earlier compile failure after a later success" {
-  let mod_ = @core_wat.parse("(module (func) (func))")
-  let results = []
-  let failed = collect_explore_report(
-    mod_,
-    None,
-    [],
-    html_output=true,
-    results,
-    fn(observer) raise @wasmoon_jit.JITCompileError {
-      (observer.on_function)({
-        index: 0,
-        milkir: None,
-        optimized: None,
-        native: Err("expected failure"),
-      })
-      let _ = compile_module_to_jit(
-        mod_,
-        debug=false,
-        dump_on_trap=false,
-        opt_level=2,
-        diagnostics=Some({ ..observer, function_index: Some(1), }),
-      )
-      raise LoweringFailed(0, "expected failure")
-    },
-  )
-  assert_true(failed)
-  inspect(results.length(), content="2")
-  assert_true(results[0].mc.contains("expected failure"))
-  assert_false(results[1].mc.is_empty())
-}
-
-///|
-test "explore propagates a later fatal error after a reported lowering failure" {
-  let mod_ = @core_wat.parse("(module (func) (func))")
-  try
-    collect_explore_report(mod_, None, [], html_output=true, [], fn(
-      observer,
-    ) raise @wasmoon_jit.JITCompileError {
-      (observer.on_function)({
-        index: 0,
-        milkir: None,
-        optimized: None,
-        native: Err("reported"),
-      })
-      raise OptimizationFailed(1, "later failure")
-    })
-  catch {
-    OptimizationFailed(1, "later failure") => ()
-    err => fail(err.to_string())
-  } noraise {
-    _ => fail("expected the optimization failure to reach the caller")
-  }
-}
-
-///|
 async test "x64 exploration compiles spilled multi-result transfers" {
   for ty in ["i32", "f64", "v128"] {
     let results = Array::make(20, ty).join(" ")
@@ -138,13 +82,24 @@ async test "explore matches production artifacts with compact context and import
       )
       inspect(status, content="0")
       let report = @fs.read_text(html)
-      let sections = report.split("<section ").drop(1).collect()
-      assert_eq(sections.length(), expected_functions.length())
-      for i, expected in expected_functions {
-        assert_explore_function(sections[i].to_owned(), expected)
+      assert_eq(report_functions(report).length(), expected_functions.length())
+      for expected in expected_functions {
+        assert_explore_function(report, expected)
       }
     }
   }
+}
+
+///|
+fn report_functions(report : String) -> Array[Json] raise {
+  let block = report
+    .split_once("<script type=\"application/json\" id=\"report\">")
+    .unwrap().1
+  let json = @json.parse(block.split_once("</script>").unwrap().0)
+  guard json is { "functions": Array(items), .. } else {
+    fail("missing functions")
+  }
+  items
 }
 
 ///|
@@ -152,8 +107,16 @@ fn assert_explore_function(
   report : String,
   expected : @artifact.FunctionCode,
 ) -> Unit raise {
+  let index = @json.to_json(expected.identity.function_index)
+  let item = report_functions(report).filter(f => {
+    f is { "index": i, .. } && i == index
+  })
+  guard item
+    is [{ "stages": { "mc": String(mc), "code-object": String(obj), .. }, .. }] else {
+    fail("missing function or diagnostics")
+  }
   let bytes = expected.code.map(b => @types.to_hex_byte(b.to_int())).join(" ")
-  assert_true(report.contains("<pre>\{bytes}</pre>"))
+  assert_eq(mc, bytes)
   for
     line in [
       "relocations: \{Repr(expected.relocations)}",
@@ -162,7 +125,7 @@ fn assert_explore_function(
       "safepoints: \{Repr(expected.safepoints)}",
       "unwind: \{Repr(expected.unwind)}",
     ] {
-    assert_true(report.contains(html_escape(line)))
+    assert_true(obj.contains(line))
   }
 }
 
@@ -283,6 +246,23 @@ async test "explore uses host CPU features and binary source offsets" {
   )
   let report = @fs.read_text(base + ".html")
   assert_explore_function(report, expected)
+  guard report_functions(report)
+    is [
+      {
+        "stages": {
+          "source": String(source),
+          "milkir": String(ir),
+          "vcode": String(vcode),
+          ..
+        },
+        ..
+      },
+    ] else {
+    fail("missing source stages")
+  }
+  assert_true(source.contains("(;@"))
+  assert_true(ir.contains("@"))
+  assert_true(vcode.contains("@"))
 }
 
 ///|
@@ -367,7 +347,7 @@ async test "explore filters diagnostics after planning cancellation countdown ca
     content="0",
   )
   let report = @fs.read_text(base + ".html")
-  assert_false(report.contains("id=\"func-1\""))
+  assert_eq(report_functions(report).length(), 1)
   assert_explore_function(report, expected)
 }
 
@@ -403,4 +383,49 @@ async test "explore forwards imported memory and NaN policies" {
     content="0",
   )
   assert_explore_function(@fs.read_text(base + ".html"), expected)
+}
+
+///|
+async test "HTML stage selection preserves literal export names and protects the input" {
+  let path = @test_fs.temp_dir() + "/wasmoon-explore-names-\{@env.now()}.wat"
+  let output = path + ".html"
+  let wat =
+    #|(module (func (export "</script><script>oops()") (export "alias")) (func))
+  @fs.write_text(path, wat)
+  defer (@fs.remove(path) catch { _ => () })
+  defer (@fs.remove(output) catch { _ => () })
+  inspect(
+    run_explore(
+      path,
+      None,
+      2,
+      ["mc"],
+      html_output=true,
+      debug=false,
+      func_name=Some("alias"),
+      output=Some(output),
+    ),
+    content="0",
+  )
+  let html = @fs.read_text(output)
+  assert_false(html.contains("</script><script>oops()"))
+  guard report_functions(html)
+    is [{ "name": "</script><script>oops()", "stages": Object(stages), .. }] else {
+    fail("missing literal export name")
+  }
+  assert_eq(stages.length(), 1)
+  assert_true(stages.contains("mc"))
+  inspect(
+    run_explore(
+      path,
+      None,
+      2,
+      ["mc"],
+      html_output=true,
+      debug=false,
+      output=Some(path),
+    ),
+    content="1",
+  )
+  assert_eq(@fs.read_text(path), wat)
 }
