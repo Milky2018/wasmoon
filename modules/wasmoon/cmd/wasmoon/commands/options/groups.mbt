@@ -51,6 +51,8 @@ pub fn parse_switches(
 ///|
 pub fn keys(command : String, group : String) -> Array[String] {
   match (command, group) {
+    ("run" | "test" | "explore" | "validate" | "wat2wasm", "wasm") =>
+      ["bulk-memory", "stack-switching"]
     ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
     ("explore" | "component", "debug") => ["logging"]
     ("explore", "codegen") => ["enable-cancellation"]
@@ -71,6 +73,7 @@ pub fn keys(command : String, group : String) -> Array[String] {
 pub fn group_help(argv : ArrayView[String]) -> String? {
   guard argv is [command, flag, "help"] else { return None }
   let group = match flag {
+    "-W" | "--wasm" => "wasm"
     "-O" | "--optimize" => "optimize"
     "-D" | "--debug" => "debug"
     "-C" | "--codegen" => "codegen"
@@ -80,7 +83,16 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
   guard !names.is_empty() else { return None }
   let lines = ["\{command} --\{group} options (key[=y|n], comma-separated)"]
   for key in names {
-    lines.push("  \{key}=n")
+    let value = if key == "bulk-memory" { "y" } else { "n" }
+    lines.push("  \{key}=\{value}")
   }
   Some(lines.join("\n"))
+}
+
+///|
+pub fn features(values : Map[String, Bool]) -> @validator.WasmFeatures {
+  WasmFeatures(
+    bulk_memory=values.get("bulk-memory").unwrap_or(true),
+    stack_switching=values.get("stack-switching").unwrap_or(false),
+  )
 }

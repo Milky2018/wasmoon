@@ -3,7 +3,7 @@ fn switches_for(argv : Array[String]) -> Map[String, Bool] raise {
   guard build_command().parse(argv=argv[:]).subcommand is Some((name, args)) else {
     fail("missing command")
   }
-  resolve_options(name, args)
+  resolve_options(name, args) |> ignore
   args.flags
 }
 

@@ -59,6 +59,12 @@ let error_format_choices : Array[String] = ["text", "json"]
 /// no handling of its own: `@argparse` writes it to stdout and exits 0.
 fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
+  let wasm : @argparse.OptionArg = OptionArg(
+    "wasm",
+    short='W',
+    action=Append,
+    about="Core Wasm features (-W help)",
+  )
   let optimize : @argparse.OptionArg = OptionArg(
     "optimize",
     short='O',
@@ -128,6 +134,7 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           optimize,
+          wasm,
           debug,
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
@@ -179,7 +186,7 @@ fn build_command() -> @argparse.Command {
       Command(
         "test",
         about="Run WebAssembly test script (.wast format)",
-        options=[optimize],
+        options=[optimize, wasm],
         positionals=[
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
@@ -329,6 +336,7 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           optimize,
+          wasm,
           debug,
           OptionArg(
             "codegen",
@@ -400,12 +408,11 @@ async fn main {
       return
     }
   }
-  if matches.subcommand is Some((command, args)) {
-    resolve_options(command, args) catch {
-      OptionError(message) => {
-        @logger.error(message)
-        @env.exit(2)
-      }
+  guard matches.subcommand is Some((command, args)) else { return }
+  let features = resolve_options(command, args) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      @env.exit(2)
     }
   }
   let uses_http = match matches.subcommand {
@@ -469,14 +476,14 @@ async fn main {
         sub.flags.get("debug-info") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         readonly_dirs=sub.values.get("dir-ro").unwrap_or([]),
+        features~,
       )
     Some(("test", sub)) =>
       @commands.run_testsuite(
         sub.values["file"][0],
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         show_success=sub.flags.get("show-success") is Some(true),
-        bulk_memory=!(sub.flags.get("no-bulk-memory") is Some(true)),
-        stack_switching=sub.flags.get("stack-switching") is Some(true),
+        features~,
         formbt=sub.flags.get("formbt") is Some(true),
         wasmtime_validation=sub.flags.get("wasmtime-validation") is Some(true),
         nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
@@ -614,6 +621,7 @@ async fn main {
         enable_cancellation=sub.flags.get("enable-cancellation") is Some(true),
         nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
         actual_memory_max~,
+        features~,
       )
     }
     Some(("settings", _)) => @commands.run_settings()

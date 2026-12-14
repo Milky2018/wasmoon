@@ -3,6 +3,13 @@
 /// Accessors return editable section copies, never the accepted backing arrays.
 struct ValidatedModule {
   module_ : @types.Module
+  features : WasmFeatures
+}
+
+///|
+/// The policy used to validate this snapshot.
+pub fn ValidatedModule::features(self : ValidatedModule) -> WasmFeatures {
+  self.features
 }
 
 ///|
@@ -10,10 +17,11 @@ pub fn ValidatedModule::new(
   module_ : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module(module_, bulk_memory~, stack_switching~)
-  { module_, }
+  validate_module(module_, features~)
+  { module_, features, }
 }
 
 ///|
@@ -23,10 +31,11 @@ pub fn ValidatedModule::new_with_context(
   module_ : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module_with_context(module_, bulk_memory~, stack_switching~)
-  { module_, }
+  validate_module_with_context(module_, features~)
+  { module_, features, }
 }
 
 ///|

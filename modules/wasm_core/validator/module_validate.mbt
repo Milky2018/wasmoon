@@ -4,8 +4,9 @@ pub fn validate_module(
   mod : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=false)
+  validate_module_core(mod, features, with_context=false)
 }
 
 ///|
@@ -14,17 +15,18 @@ pub fn validate_module_with_context(
   mod : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=true)
+  validate_module_core(mod, features, with_context=true)
 }
 
 ///|
 fn validate_module_core(
   mod : @types.Module,
-  bulk_memory~ : Bool,
-  stack_switching~ : Bool,
+  features : WasmFeatures,
   with_context~ : Bool,
 ) -> Unit raise ValidationError {
+  let { bulk_memory, stack_switching, } = features
   let ctx = ValidationContext(mod, bulk_memory~, stack_switching~)
   validate_segment_features(mod, bulk_memory)
   validate_continuation_types(mod, stack_switching)

@@ -106,6 +106,7 @@ pub async fn run_wasm(
   opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
@@ -271,14 +272,19 @@ pub async fn run_wasm(
             return 1
           }
         }
-        let preload_validated = validate_module_for_execution(preload_mod) catch {
+        let preload_validated = validate_module_for_execution(
+          preload_mod,
+          features~,
+        ) catch {
           e => {
             @logger.error("validating preload module '\{name}': \{e}")
             return 1
           }
         }
-        let preload_instance = @executor.instantiate_with_linker(
-          linker, name, preload_mod,
+        let preload_instance = @executor.instantiate_validated_module_with_imports(
+          linker.get_store(),
+          preload_validated,
+          linker.build_imports(),
         ) catch {
           e => {
             @logger.error("instantiating preload module '\{name}': \{e}")
@@ -303,6 +309,7 @@ pub async fn run_wasm(
               source_module=preload_bytes,
               instruction_sources=preload_sources,
               prevalidated=Some(preload_validated),
+              features~,
               formbt~,
             ) {
             Ok(context) => {
@@ -339,7 +346,7 @@ pub async fn run_wasm(
     "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
   )
   record_run_phase(run_metrics, "read_and_parse")
-  let validated = validate_module_for_execution(mod_) catch {
+  let validated = validate_module_for_execution(mod_, features~) catch {
     e => {
       @logger.error("validating main module: \{e}")
       return 1
@@ -353,7 +360,9 @@ pub async fn run_wasm(
   // - Start function execution
   let store = linker.get_store()
   let imports = linker.build_imports()
-  let instance = @executor.instantiate_module_with_imports(store, mod_, imports) catch {
+  let instance = @executor.instantiate_validated_module_with_imports(
+    store, validated, imports,
+  ) catch {
     HostExit(code) => return code
     e => {
       @logger.error("instantiating module: \{e}")

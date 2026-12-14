@@ -2,10 +2,11 @@
 fn resolve_options(
   command : String,
   args : @argparse.Matches,
-) -> Unit raise @options.OptionError {
+) -> @validator.WasmFeatures raise @options.OptionError {
   let switches : Map[String, Bool] = Map([])
   for
     (name, key) in [
+      ("stack-switching", "stack-switching"),
       ("dwarf", "debug-info"),
       ("dump-on-trap", "dump-on-trap"),
       ("formbt", "formbt"),
@@ -15,7 +16,10 @@ fn resolve_options(
       @options.set_switch(switches, key, true)
     }
   }
-  for group in ["debug", "optimize", "codegen"] {
+  if args.flags.get("no-bulk-memory") is Some(true) {
+    @options.set_switch(switches, "bulk-memory", false)
+  }
+  for group in ["wasm", "debug", "optimize", "codegen"] {
     if args.values.get(group) is Some(values) {
       @options.parse_switches(
         group,
@@ -35,4 +39,5 @@ fn resolve_options(
   for key, value in switches {
     args.flags[key] = value
   }
+  @options.features(switches)
 }

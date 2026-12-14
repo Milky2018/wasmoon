@@ -9,9 +9,9 @@ import {
 // Values
 pub fn format_validation_error(ValidationError) -> String
 
-pub fn validate_module(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Unit raise ValidationError
+pub fn validate_module(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
-pub fn validate_module_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Unit raise ValidationError
+pub fn validate_module_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
 // Errors
 #derive(@debug.Debug)
@@ -53,9 +53,10 @@ pub impl Show for ValidationError
 
 // Types and methods
 type ValidatedModule
+pub fn ValidatedModule::features(Self) -> WasmFeatures
 pub fn ValidatedModule::function(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType)?
-pub fn ValidatedModule::new(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Self raise ValidationError
-pub fn ValidatedModule::new_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool) -> Self raise ValidationError
+pub fn ValidatedModule::new(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
+pub fn ValidatedModule::new_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::snapshot(Self) -> @types.Module
 pub fn ValidatedModule::start(Self) -> Int32?
 
@@ -76,6 +77,13 @@ pub fn ValidationErrorContext::with_func_idx(Self, Int32) -> Self
 pub fn ValidationErrorContext::with_instr_offset(Self, Int32) -> Self
 pub fn ValidationErrorContext::with_instruction(Self, String) -> Self
 pub impl Show for ValidationErrorContext
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WasmFeatures {
+  bulk_memory : Bool
+  stack_switching : Bool
+}
+pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool) -> Self
 
 // Type aliases
 

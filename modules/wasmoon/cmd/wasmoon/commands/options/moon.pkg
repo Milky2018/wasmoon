@@ -1,1 +1,5 @@
+import {
+  "Milky2018/wasm_core/validator",
+}
+
 supported_targets = "+native"
