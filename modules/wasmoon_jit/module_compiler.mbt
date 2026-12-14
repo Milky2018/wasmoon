@@ -204,7 +204,10 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(if closed_table { 4 } else { 3 })
+    bytes.push(5)
+  }
+  if closed_table {
+    bytes.push(4)
   }
   Bytes::from_array(bytes)
 }

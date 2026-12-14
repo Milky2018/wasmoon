@@ -182,9 +182,10 @@ available. Failures before compilation, including an exit during module
 initialization, can prevent report creation. This option conflicts with
 `--no-jit`. Unlike offline exploration, this command executes the program.
 
-To model an embedding offline, use `--formbt` for the MoonBit profile and
-`--open-store` to disable private table specialization when other modules
-can access tables. `--memory-max PAGES` supplies the bound maximum of memory
+To model an embedding offline, use `--formbt` for the MoonBit profile.
+In either profile, `--open-store` disables private table specialization
+when other modules can access tables, as with `run --preload`.
+`--memory-max PAGES` supplies the bound maximum of memory
 0 in unsigned 32-bit pages (0 through 4294967295). `--enable-cancellation`
 adds cancellation safepoints and `--canonicalize-nans` enables arithmetic
 NaN canonicalization.

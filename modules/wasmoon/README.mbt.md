@@ -141,9 +141,19 @@ wasmoon run examples/hello_wasi.wat \
   -S inherit-env
 ```
 
+At O2 and O3, both JIT profiles remove redundant signed bounds checks in
+zero-based, unit-step loops over a single unshared memory. A repeated length
+load can reuse the loop header's value when the address matches and no
+intervening operation can change it.
+
+For standalone modules without preloads, `run` can also turn an indirect call
+into a direct call when it proves the table is private and immutable, the
+slot is constant and the local target has the exact expected type. Each
+profile applies its usual inlining policy to the resulting direct calls.
+
 For MoonBit modules built with `--target wasm` (linear memory), try
 `wasmoon run --formbt program.wasm`. The profile inlines small range checks
-in loops, preserving bounds checks and traps. At O2 and O3 it doubles the
+in loops, preserving trap behavior. At O2 and O3 it doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
 and at O2 and O3 the same priority applies to single-load accessors. The

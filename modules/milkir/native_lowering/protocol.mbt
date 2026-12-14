@@ -150,6 +150,7 @@ struct TargetSink {
   supports_unsigned_extend_add : Bool
   supports_indexed_memory : Bool
   supports_wide_multiply : Bool
+  supports_memory_pairs : Bool
   supports_and_not : Bool
   folds_unsigned_index_into_memory : Bool
   parameters : () -> Array[Int32]
@@ -201,6 +202,7 @@ pub fn TargetSink::TargetSink(
   supports_unsigned_extend_add~ : Bool = false,
   supports_indexed_memory~ : Bool = false,
   supports_wide_multiply~ : Bool = false,
+  supports_memory_pairs~ : Bool = false,
   supports_and_not~ : Bool = false,
   borrows_emit_ids~ : Bool = false,
   borrows_result_types~ : Bool = false,
@@ -232,6 +234,7 @@ pub fn TargetSink::TargetSink(
     supports_unsigned_extend_add,
     supports_indexed_memory,
     supports_wide_multiply,
+    supports_memory_pairs,
     supports_and_not,
     folds_unsigned_index_into_memory,
     parameters,
@@ -286,6 +289,11 @@ pub fn TargetSink::supports_indexed_memory(self : TargetSink) -> Bool {
 /// product in a single instruction.
 pub fn TargetSink::supports_wide_multiply(self : TargetSink) -> Bool {
   self.supports_wide_multiply
+}
+
+///|
+pub fn TargetSink::supports_memory_pairs(self : TargetSink) -> Bool {
+  self.supports_memory_pairs
 }
 
 ///|

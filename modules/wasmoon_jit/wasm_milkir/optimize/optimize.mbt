@@ -50,8 +50,7 @@ pub fn optimize_with_level(
     specialize_bulk_memory is Some(specialize) &&
     specialize(function)
   let budget_before_table_calls = scalar_budget.val
-  let direct = expand_checked_leaves &&
-    optimize_calls &&
+  let direct = optimize_calls &&
     !immutable_table_zero_targets.is_empty() &&
     specialize_constant_table_calls(
       function,
@@ -59,18 +58,26 @@ pub fn optimize_with_level(
       immutable_table_zero_targets,
       scalar_callees,
       scalar_budget,
+      expand_checked_leaves,
       verify_ir~,
     )
   let optimize_bounds = optimize_calls && context.has_single_unshared_memory()
-  let bounds_changed = optimize_bounds &&
+  let balanced = optimize_bounds &&
     expand_checked_leaves &&
-    simplify_counted_bounds(function)
+    calls_changed &&
+    fold_balanced_updates(function)
+  let bounds_changed = optimize_bounds && simplify_counted_bounds(function)
   let versioned = optimize_bounds &&
-    @generic.predicate_counted_loop_bounds(function, readonly_lengths=true).changed
-  if bounds_changed || versioned {
+    @generic.predicate_counted_loop_bounds(function, readonly_lengths=true, is_poll=op => {
+      @wasm_milkir.decode_opcode(op) is Some(SafepointPoll)
+    }).changed
+  if bounds_changed || versioned || balanced {
     @generic.simplify_cfg(function) |> ignore
   }
-  if bulk || direct || bounds_changed || versioned {
+  let memory_changed = optimize_bounds &&
+    expand_checked_leaves &&
+    simplify_linear_accesses(function, context.memory32_min_bytes())
+  if bulk || direct || bounds_changed || versioned || memory_changed || balanced {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
@@ -82,6 +89,9 @@ pub fn optimize_with_level(
       O1
     }
     @generic.optimize_with_level(function, cleanup) |> ignore
+    if memory_changed {
+      @generic.simplify_cfg(function) |> ignore
+    }
   }
   // These passes need a struct allocation, a field read, or a guarded
   // reference call. Scalar functions need none of their loop analyses.
@@ -96,7 +106,9 @@ pub fn optimize_with_level(
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
       })
     }) {
-    return bulk ||
+    return balanced ||
+      memory_changed ||
+      bulk ||
       versioned ||
       direct ||
       calls_changed ||
@@ -129,6 +141,8 @@ pub fn optimize_with_level(
     }
     @generic.optimize_with_level(function, level) |> ignore
   }
+  balanced ||
+  memory_changed ||
   bulk ||
   versioned ||
   direct ||

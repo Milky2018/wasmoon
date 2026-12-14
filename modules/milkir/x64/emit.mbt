@@ -4412,35 +4412,40 @@ fn emit_instruction(
       buffer.patch_local_rel8(divisor_is_safe, buffer.position())
       buffer.patch_local_rel8(dividend_is_safe, buffer.position())
     }
-    CompareSelect(input, output, condition) => {
-      buffer.encoder.x86_emit_gpr(
-        Cmp,
-        if input == W32 {
-          R32
-        } else {
-          R64
-        },
-        reg(0).id,
-        reg(1).id,
-      )
-      let (cc, source) = if reg(4) == reg(2) {
-        (inverse_condition(condition), reg(3))
+    CompareSelect(input, output, condition)
+    | CompareSelectImmediate(input, output, condition, _) => {
+      let arm = if function.instruction(instruction)
+        is Some(CompareSelectImmediate(_, _, _, bits)) {
+        emit_int_compare_immediate(buffer, input, bits, reg(0))
+        1
       } else {
-        emit_move(buffer, integer_type(output), reg(4), reg(3))
-        (condition, reg(2))
+        buffer.encoder.x86_emit_gpr(
+          Cmp,
+          if input == W32 {
+            R32
+          } else {
+            R64
+          },
+          reg(0).id,
+          reg(1).id,
+        )
+        2
+      }
+      let dst = reg(arm + 2)
+      let (cc, source) = if dst == reg(arm) {
+        (inverse_condition(condition), reg(arm + 1))
+      } else {
+        emit_move(buffer, integer_type(output), dst, reg(arm + 1))
+        (condition, reg(arm))
       }
       if output == W32 {
         buffer.encoder.x86_emit_cmovcc_rr32(
           raw_condition(cc),
-          reg(4).id,
+          dst.id,
           source.id,
         )
       } else {
-        buffer.encoder.x86_emit_cmovcc_rr(
-          raw_condition(cc),
-          reg(4).id,
-          source.id,
-        )
+        buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
       }
     }
     CompareSet(width, condition) => {

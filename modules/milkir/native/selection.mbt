@@ -14,13 +14,7 @@ priv struct MemoryAddressMatch {
 
 ///|
 priv enum ScalarSelection {
-  CompareSelect(
-    @milkir.Value,
-    @milkir.Value,
-    @lowering.IntComparison,
-    @milkir.Value,
-    @milkir.Value,
-  )
+  CompareSelect(ComparisonSelection, @milkir.Value, @milkir.Value)
   CompareImmediate(@milkir.Value, @lowering.IntComparison, UInt64)
   IntImmediate(@milkir.Value, @lowering.IntBinaryOp, UInt64)
   IntBinaryMask(@milkir.Value, UInt64)
@@ -1095,8 +1089,7 @@ fn compute_should_defer_instruction(
         facts.function.instruction_by_id(consumer) is Some(user) &&
         user.opcode is Scalar(Select) &&
         user.args.get(0) == Some(result) {
-        select_scalar_lowering(user, facts)
-        is Some(CompareSelect(_, _, _, _, _))
+        select_scalar_lowering(user, facts) is Some(CompareSelect(_, _, _))
       } else {
         consumer == -1 && select_branch_lowering(result, facts) is Some(_)
       }
@@ -1291,8 +1284,8 @@ fn select_scalar_lowering(
       facts.constants,
       facts.supports_int_compare_immediate,
     )
-    is Some(Compare(left, right, cc)) {
-    return Some(CompareSelect(left, right, cc, yes, no))
+    is Some(comparison) {
+    return Some(CompareSelect(comparison, yes, no))
   }
   if facts.supports_bitfield_ops &&
     instruction.opcode is Scalar(IntBinary(And)) &&

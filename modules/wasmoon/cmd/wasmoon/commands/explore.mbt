@@ -94,7 +94,7 @@ pub async fn run_explore(
     "aarch64" => Some(AArch64)
     _ => None
   }
-  let closed_table = use_closed_table(mod_, closed_store~, formbt~, opt_level~)
+  let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
   let report = @explorer.Report(
     mod_,
     wasm_path,
