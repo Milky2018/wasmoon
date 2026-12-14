@@ -16,21 +16,13 @@ fn component_optimization_level(level : Int32) -> Int32 {
 
 ///|
 fn declared_component_memory_max(module_ : @types.Module) -> Int32? {
-  fn legacy_max(memory : @types.MemoryType) -> Int32? {
-    // Match Memory::get_limits rather than narrowing memory64 maxima.
-    match memory.limits.max {
-      Some(limit) if limit >= 0L && limit <= 0xFFFF_FFFFL =>
-        Some(limit.to_int())
-      _ => None
-    }
-  }
   for import_ in module_.imports {
     if import_.desc is Memory(memory) {
-      return legacy_max(memory)
+      return @types.memory_max_pages32(memory.limits.max)
     }
   }
   if module_.memories.length() > 0 {
-    legacy_max(module_.memories[0])
+    @types.memory_max_pages32(module_.memories[0].limits.max)
   } else {
     None
   }

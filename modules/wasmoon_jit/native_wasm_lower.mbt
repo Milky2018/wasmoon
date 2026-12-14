@@ -261,7 +261,7 @@ fn NativeCompiler::compile_wasm_body(
   function_index~ : Int32,
   record_metrics~ : Bool = false,
   countdown_calls? : @aarch64_target.CountdownCalls,
-  on_diagnostics~ : ((String, String) -> Unit)? = None,
+  on_diagnostics~ : ((JitPipelineDiagnostics) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   let environment_tick = detail_metrics_tick(record_metrics)
   let environment = wasmoon_native_environment(
@@ -282,7 +282,8 @@ fn NativeCompiler::compile_wasm_body(
   } else {
     fn(_) { () }
   }
-  self.backend.compile(
+  let renderings = on_diagnostics.map(_ => Ref(None))
+  let (object, frame_size) = self.backend.compile(
     function.name,
     Internal,
     signature,
@@ -299,8 +300,15 @@ fn NativeCompiler::compile_wasm_body(
     ),
     on_event=observer,
     verify=compiler_validation,
-    on_diagnostics~,
+    on_diagnostics=renderings.map(output => {
+      fn(selected, allocated) { output.val = Some((selected, allocated)) }
+    }),
   )
+  if on_diagnostics is Some(observe) && renderings is Some(output) {
+    let (selected, allocated) = output.val.unwrap()
+    observe(render_pipeline_diagnostics(object, selected, allocated))
+  }
+  (object, frame_size)
 }
 
 ///|
@@ -329,22 +337,12 @@ pub fn NativeCompiler::diagnose_wasm_body(
   validation_context : @wasm_milkir.WasmValidationContext,
   function_index~ : Int32,
 ) -> JitPipelineDiagnostics raise JitPipelineError {
-  let renderings : Ref[(String, String)] = { val: ("", ""), }
-  let (object, _) = self.compile_wasm_body(
+  let mut diagnostics = None
+  let _ = self.compile_wasm_body(
     function,
     validation_context,
     function_index~,
-    on_diagnostics=Some(fn(target_vcode, allocated_vcode) {
-      renderings.val = (target_vcode, allocated_vcode)
-    }),
+    on_diagnostics=Some(fn(result) { diagnostics = Some(result) }),
   )
-  {
-    target_vcode: renderings.val.0,
-    allocated_vcode: renderings.val.1,
-    code_object: code_object_diagnostic_text(object),
-    machine_code: object
-    .code()
-    .map(byte => @types.to_hex_byte(byte.to_int()))
-    .join(" "),
-  }
+  diagnostics.unwrap()
 }
