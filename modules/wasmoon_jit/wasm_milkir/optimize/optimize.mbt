@@ -66,18 +66,14 @@ pub fn optimize_with_level(
     expand_checked_leaves &&
     calls_changed &&
     fold_balanced_updates(function)
-  let bounds_changed = optimize_bounds && simplify_counted_bounds(function)
-  let versioned = optimize_bounds &&
-    @generic.predicate_counted_loop_bounds(function, readonly_lengths=true, is_poll=op => {
-      @wasm_milkir.decode_opcode(op) is Some(SafepointPoll)
-    }).changed
-  if bounds_changed || versioned || balanced {
+  let bounds_changed = optimize_bounds && optimize_counted_bounds(function)
+  if bounds_changed || balanced {
     @generic.simplify_cfg(function) |> ignore
   }
   let memory_changed = optimize_bounds &&
     expand_checked_leaves &&
     simplify_linear_accesses(function, context.memory32_min_bytes())
-  if bulk || direct || bounds_changed || versioned || memory_changed || balanced {
+  if bulk || direct || bounds_changed || memory_changed || balanced {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
@@ -109,7 +105,6 @@ pub fn optimize_with_level(
     return balanced ||
       memory_changed ||
       bulk ||
-      versioned ||
       direct ||
       calls_changed ||
       bounds_changed ||
@@ -144,7 +139,6 @@ pub fn optimize_with_level(
   balanced ||
   memory_changed ||
   bulk ||
-  versioned ||
   direct ||
   calls_changed ||
   bounds_changed ||
