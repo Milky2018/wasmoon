@@ -57,6 +57,7 @@ extern "c" fn allocate_heap(
   policy : FuncRef[(AllocationRequest, Int32) -> Int32],
   state : CollectionState,
   collection : FuncRef[(CollectionState, CollectionRequest, Bool) -> Int32],
+  offset_refs : Bool,
 ) -> GCHeapHandle = "wasmoon_gc_heap_new"
 
 ///|
@@ -91,6 +92,7 @@ pub fn GCHeapHandle::new(capacity : Int64) -> GCHeapHandle {
     fn(request, wide) { allocate(request, wide) },
     { visitor: None, young_visitor: None, collecting: false, },
     fn(state, request, rollback) { state.collect(request, rollback) },
+    @context_layout.offset_references_enabled(),
   )
 }
 

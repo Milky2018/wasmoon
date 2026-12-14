@@ -12,11 +12,6 @@ struct RuntimeSymbolResolver {
 }
 
 ///|
-pub fn wasm_runtime_symbols() -> @wasm_milkir.RuntimeSymbols {
-  RuntimeSymbols("wasmoon.runtime")
-}
-
-///|
 pub fn RuntimeSymbolResolver::RuntimeSymbolResolver() -> RuntimeSymbolResolver {
   { symbols: Map([]), }
 }
@@ -71,11 +66,11 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
     c_jit_get_gc_alloc_array_from_values_slow_ptr(),
   )
   resolver.add_symbol(
-    gc_function_frame_enter_symbol(),
+    @compiler.gc_function_frame_enter_symbol(),
     c_jit_get_gc_function_frame_enter_ptr(),
   )
   resolver.add_symbol(
-    gc_function_frame_leave_symbol(),
+    @compiler.gc_function_frame_leave_symbol(),
     c_jit_get_gc_function_frame_leave_ptr(),
   )
   add(MemoryGrow, c_jit_get_memory_grow_ptr())

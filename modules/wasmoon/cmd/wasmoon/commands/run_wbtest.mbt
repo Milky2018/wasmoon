@@ -1,5 +1,5 @@
 ///|
-using @wasmoon_jit {jit_artifact_compatibility}
+using @wasmoon_jit {jit_artifact_compatibility, compile_validated_module_to_jit}
 
 ///|
 fn minimal_i32_const_module_bytes() -> Bytes {

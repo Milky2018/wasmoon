@@ -3,6 +3,7 @@ name = "Milky2018/wasmoon"
 version = "0.23.0"
 
 import {
+  "Milky2018/wasmoon_compiler@0.23.0",
   "Milky2018/wasm_core@0.23.0",
   "Milky2018/wasm_component@0.23.0",
   "Milky2018/wasmoon_jit@0.23.0",

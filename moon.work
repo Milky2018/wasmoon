@@ -5,6 +5,7 @@ members = [
   "./modules/regalloc",
   "./modules/x64_target",
   "./modules/aarch64_target",
+  "./modules/wasmoon_compiler",
   "./modules/wasmoon_jit",
   "./modules/wasmoon",
 ]

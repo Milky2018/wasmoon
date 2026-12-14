@@ -1,0 +1,40 @@
+import {
+  "Milky2018/wasmoon_compiler/native/platform",
+  "Milky2018/wasmoon_compiler/native/layout" @context_layout,
+  "Milky2018/milkir/native" @milkir_native,
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/native_lowering",
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/vcode",
+  "Milky2018/wasmoon_compiler/wasm_milkir/native" @wasm_native,
+  "Milky2018/milkir/aarch64" @aarch64_target,
+  "Milky2018/milkir/x64" @x64_target,
+  "Milky2018/milkir",
+  "Milky2018/milkir/optimize",
+  "Milky2018/wasmoon_compiler/wasm_milkir",
+  "Milky2018/wasmoon_compiler/wasm_milkir/frontend" @wasm_frontend,
+  "Milky2018/wasmoon_compiler/wasm_milkir/optimize" @wasm_optimize,
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/parser",
+  "Milky2018/wasm_core/validator",
+  "Milky2018/wasm_core/encoder",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_compiler/perf",
+  "moonbitlang/x/crypto",
+  "moonbitlang/core/encoding/hex",
+}
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/env",
+}
+
+import {
+  "Milky2018/wasm_core/wat",
+  "Milky2018/wasmoon_compiler/explore",
+} for "test"
+
+import {
+  "Milky2018/wasm_core/wat" @core_wat,
+  "Milky2018/wasmoon_compiler/test_support",
+} for "wbtest"

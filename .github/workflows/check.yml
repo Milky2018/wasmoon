@@ -50,6 +50,12 @@ jobs:
             modules/wasmoon/wast/core --target wasm --warn-list +73 --deny-warn
           moon run modules/wasmoon/examples/embedding \
             --target wasm --warn-list +73 --deny-warn
+      - name: compile and render offline reports on WebAssembly
+        run: |
+          moon test --target wasm --warn-list +73 --deny-warn \
+            modules/wasmoon_compiler modules/wasmoon_compiler/explore \
+            modules/wasmoon_compiler/artifact modules/wasmoon_compiler/native/layout \
+            modules/wasmoon_compiler/wasm_milkir{,/effects,/frontend,/frontend/translator,/native,/optimize}
       - name: compare native and wasm-hosted Core WAST
         run: moonx scripts/run_portable_core_wast.mbtx --output "$RUNNER_TEMP/portable-core-wast.json"
       - uses: actions/upload-artifact@v4

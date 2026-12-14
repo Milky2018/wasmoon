@@ -1,0 +1,170 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_compiler/native/layout"
+
+import {
+  "Milky2018/wasm_core/types",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
+
+pub const EXTERNREF_TAG : Int64 = 0x4000000000000000
+
+pub const FUNCREF_TAG : Int64 = 0x2000000000000000
+
+pub const NULL_REF : Int64 = 0
+
+pub fn codegen_layout() -> Bytes
+
+pub fn decode_externref(Int64) -> Int32?
+
+pub fn decode_funcref_idx(Int64) -> Int32?
+
+pub fn decode_gc_heap_ref(Int64) -> Int32?
+
+pub fn decode_heap_ref(Int64) -> Int32
+
+pub fn decode_store_funcref(Int64) -> Int32?
+
+pub fn encode_exception_ref(Int32) -> Int64
+
+pub fn encode_externref(Int32) -> Int64
+
+pub fn encode_funcref_idx(Int32) -> Int64
+
+pub fn encode_gc_heap_ref(Int32) -> Int64
+
+pub fn encode_null_ref() -> Int64
+
+pub fn encode_store_funcref(Int32) -> Int64
+
+pub fn is_exception_ref(Int64) -> Bool
+
+pub fn is_funcref_ptr(Int64) -> Bool
+
+pub fn is_null_ref(Int64) -> Bool
+
+pub fn offset_references_enabled() -> Bool
+
+pub fn tag_funcref_ptr(Int64) -> Int64
+
+pub fn untag_funcref_ptr(Int64) -> Int64
+
+// Errors
+
+// Types and methods
+type ContextLayout
+pub fn ContextLayout::field(Self, Int32) -> Int32
+pub fn ContextLayout::new(ContextShape) -> Self?
+pub fn ContextLayout::words(Self) -> Bytes
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ContextShape {
+  Legacy
+  Module(Int32, Int32, Int32)
+}
+pub fn ContextShape::descriptor(Self) -> ReadOnlyArray[Int32]?
+pub fn ContextShape::equal(Self, Self) -> Bool
+pub fn ContextShape::from_module(@types.Module) -> Self
+pub fn ContextShape::not_equal(Self, Self) -> Bool
+pub fn ContextShape::to_repr(Self) -> @debug.Repr
+
+pub(all) enum NativeLayoutField {
+  Memory0
+  Memory0Base
+  Memory0Size
+  FunctionTable
+  Table0Base
+  Table0Elements
+  Globals
+  Tables
+  TableCount
+  FunctionCount
+  TableSizes
+  TableMaxSizes
+  Memories
+  MemoryCount
+  DebugCurrentFunctionIndex
+  GcHeapPointer
+  GcHeapLimit
+  GcHeap
+  PointerStride
+  GlobalValueStride
+  TableEntryValueOffset
+  TableEntryStride
+  FunctionTableEntryStride
+  MemoryBase
+  MemoryCurrentLength
+  CallableLocalTypes
+  CallableLocalTypeCount
+  HeapData
+  HeapSize
+  HeapCapacity
+  HeapCollectionLimit
+  HeapLayouts
+  HeapLayoutCapacity
+  HeapIdentityPages
+  HeapIdentityPageCapacity
+  HeapObjectCount
+  HeapLiveObjects
+  HeapLiveCount
+  HeapLiveCapacity
+  HeapTotalAllocations
+  HeapQuotaDenied
+  HeapByteReservation
+  HeapObjectReservation
+  HeapAllocationControl
+  AllocationControlEnabled
+  AllocationControlAttempts
+  IdentityPageOffsets
+  IdentityPageTypes
+  IdentityPageLiveCount
+  TypeLayoutKind
+  TypeLayoutCount
+  TypeLayoutSize
+  TypeLayoutPrefixShape
+  IdentityPageBits
+  HeapIdentityWindowLimit
+  HeapIdentityWindowPage
+  HeapStructViews
+  StructViewReference
+  StructViewIdentity
+  StructViewFields
+  StructViewShape
+  StructViewPayload
+  StructViewBits
+  HeapArrayViews
+  ArrayViewReference
+  ArrayViewPayload
+  ArrayViewBits
+  ArrayViewStride
+  CallableRegistry
+  RegistryParents
+  RegistryTypeCount
+  HeapOffsetIds
+  HeaderFlags
+  HeaderReserved
+  HeaderSize
+  HeapOffsetViewIds
+  OffsetStructBindings
+  RegistryFunctionOrigin
+  RegistryDirectSpan
+  RegistryFunctionPositions
+  RegistryFunctionPointers
+}
+pub fn NativeLayoutField::offset(Self) -> Int32
+
+pub(all) enum PollLayoutField {
+  Execution
+  Controls
+  Callback
+  Budget
+  FrameHead
+  PollBudget
+}
+pub fn PollLayoutField::offset(Self) -> Int32
+
+// Type aliases
+
+// Traits

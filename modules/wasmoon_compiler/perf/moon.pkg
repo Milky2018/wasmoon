@@ -1,0 +1,9 @@
+import {
+  "Milky2018/milkir/optimize",
+  "moonbitlang/core/env",
+}
+
+options(
+  targets: { "metrics_test.mbt": [ "native" ] },
+  "native-stub": [ "clock_native.c" ],
+)

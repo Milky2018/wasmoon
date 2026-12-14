@@ -1,0 +1,14 @@
+import {
+  "Milky2018/milkir",
+}
+
+rule(
+  name: "generate_wasm_opcodes",
+  command: "moonx wasm_milkir/tools/generate_wasm_opcodes.mbtx wasm_milkir/wasm_opcodes.schema \"$output\"",
+)
+
+dev_build(
+  rule: "generate_wasm_opcodes",
+  input: [ "wasm_opcodes.schema", "tools/generate_wasm_opcodes.mbtx" ],
+  output: "dialect_generated.mbt",
+)

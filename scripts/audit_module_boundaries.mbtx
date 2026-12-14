@@ -35,11 +35,12 @@ async fn main {
     ),
     ("wasm_core", []),
     ("wasm_component", ["Milky2018/wasm_core"]),
-    ("wasmoon_jit", ["Milky2018/wasm_core", "Milky2018/milkir"]),
+    ("wasmoon_compiler", ["Milky2018/wasm_core", "Milky2018/milkir"]),
+    ("wasmoon_jit", ["Milky2018/wasm_core", "Milky2018/milkir", "Milky2018/wasmoon_compiler"]),
     (
       "wasmoon",
       [
-        "Milky2018/wasm_core", "Milky2018/wasm_component", "Milky2018/wasmoon_jit",
+        "Milky2018/wasm_core", "Milky2018/wasm_component", "Milky2018/wasmoon_compiler", "Milky2018/wasmoon_jit",
       ],
     ),
   ])

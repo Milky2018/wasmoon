@@ -4,9 +4,9 @@ package "Milky2018/wasmoon_jit/artifact/loader"
 import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_compiler/native/layout",
   "Milky2018/wasmoon_jit/native/exec_memory",
-  "Milky2018/wasmoon_jit/native/layout",
   "moonbitlang/core/debug",
 }
 

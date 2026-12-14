@@ -2,23 +2,9 @@
 
 JIT integration and native runtime support for Wasmoon.
 
-`wasmoon_jit` connects the compiler pipeline to Wasmoon's runtime. It provides
-VMContext layouts, native runtime helpers, v14 artifacts, trampolines, WASI
-bridge glue, and integration planning for loading generated code.
-
-## Packages
-
-- `Milky2018/wasmoon_jit`: module-to-artifact compilation (`compile_module`,
-  `compile_module_to_jit`), `NativeCompiler`, VMContext layout, trampolines,
-  runtime symbols, and installed-code lifecycle APIs.
-- `Milky2018/wasmoon_jit/wasm_milkir` (`frontend`, `optimize`, `native`):
-  WebAssembly dialect for MilkIR, Wasm-to-MilkIR frontend, Wasm IR optimizations,
-  and streaming native lowering.
-- `Milky2018/wasmoon_jit/artifact`: target-portable v14 `.cwasm` manifests,
-  symbolic function identities, signatures, and module-relative code images.
-- `Milky2018/wasmoon_jit/native/*`: unified native JIT C runtime, managed
-  memory/table/GC/fiber handles, executable memory, and DWARF registration.
-- `Milky2018/wasmoon_jit/perf`: optional JIT performance metrics.
+Use [`wasmoon_compiler`](../wasmoon_compiler/README.mbt.md) for portable
+compilation and offline Explore. This native module reexports the compiler
+APIs through the existing root, `wasm_milkir`, `artifact`, and `perf` packages.
 
 ## When to use it
 
@@ -112,7 +98,7 @@ physical register placement belongs to the internal call planner.
 
 ## Persisted artifacts
 
-`Milky2018/wasmoon_jit/artifact` defines the v14 format. The module compiler
+`Milky2018/wasmoon_compiler/artifact` defines the v14 format. The module compiler
 fixes local relative branches after ordering the functions. Single-function
 compilation and `explore` still expose the symbolic code object before linking.
 Recompile the original Wasm to replace older artifacts.
@@ -168,7 +154,7 @@ only outside execution, including suspended execution of that context.
 
 ## Compiler pipeline
 
-JIT compilation composes `wasmoon_jit/wasm_milkir` (`frontend`, `optimize`,
+JIT compilation composes `wasmoon_compiler/wasm_milkir` (`frontend`, `optimize`,
 `native`) with `milkir` (`milkir/optimize`, `milkir/native`,
 `milkir/{x64,aarch64}`, `milkir/vcode_regalloc`, and `milkir/code_object`),
 emitting machine code through `x64_target` and `aarch64_target`. The resulting

@@ -2,7 +2,7 @@
 package "Milky2018/wasmoon_jit/artifact/test_support"
 
 import {
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
 }
 

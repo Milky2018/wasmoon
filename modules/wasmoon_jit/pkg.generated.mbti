@@ -3,26 +3,25 @@ package "Milky2018/wasmoon_jit"
 
 import {
   "Milky2018/milkir",
-  "Milky2018/milkir/aarch64",
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
-  "Milky2018/milkir/vcode",
-  "Milky2018/milkir/x64",
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_compiler/native/layout",
+  "Milky2018/wasmoon_compiler/perf",
+  "Milky2018/wasmoon_compiler/wasm_milkir",
+  "Milky2018/wasmoon_compiler/wasm_milkir/frontend/embedding",
   "Milky2018/wasmoon_jit/artifact/installer",
   "Milky2018/wasmoon_jit/artifact/loader",
+  "Milky2018/wasmoon_jit/native",
   "Milky2018/wasmoon_jit/native/bridge",
   "Milky2018/wasmoon_jit/native/callable",
   "Milky2018/wasmoon_jit/native/dwarf",
   "Milky2018/wasmoon_jit/native/execution",
   "Milky2018/wasmoon_jit/native/ffi",
   "Milky2018/wasmoon_jit/native/global_cell",
-  "Milky2018/wasmoon_jit/native/layout",
-  "Milky2018/wasmoon_jit/perf",
-  "Milky2018/wasmoon_jit/wasm_milkir",
-  "Milky2018/wasmoon_jit/wasm_milkir/frontend/embedding",
   "moonbitlang/core/debug",
 }
 
@@ -51,19 +50,19 @@ pub fn atomic_notify(@ffi.MemoryDescriptor, Int64, Int32) -> Int32
 
 pub fn atomic_wait_begin(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> @bridge.NativeAtomicWait?
 
-pub fn build_artifact_manifest(NativeTarget, @artifact.OperatingSystemAbi, module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest
+pub fn build_artifact_manifest(@wasmoon_compiler.NativeTarget, @artifact.OperatingSystemAbi, module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest
 
-pub fn build_entry_trampoline_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
+pub fn build_entry_trampoline_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
 
-pub fn build_entry_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], NativeTarget) -> Array[Int32] raise HostcallImportTrampolineError
+pub fn build_entry_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], @wasmoon_compiler.NativeTarget) -> Array[Int32] raise HostcallImportTrampolineError
 
-pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise JitPipelineError
+pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
-pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
+pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
 
-pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, NativeTarget) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError
+pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, @wasmoon_compiler.NativeTarget) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError
 
-pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
+pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : @wasmoon_compiler.NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
@@ -73,15 +72,15 @@ pub fn classify_import_function_ptr(Int64) -> ImportFunctionResolution
 
 pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[Int64]
 
-pub fn compile_module(Bytes, features? : @validator.WasmFeatures, diagnostics? : JitDiagnosticsObserver?, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn compile_module(Bytes, features? : @validator.WasmFeatures, target? : @wasmoon_compiler.NativeTarget, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise @wasmoon_compiler.JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : @wasmoon_compiler.NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?) -> (@artifact.Artifact, @wasmoon_compiler.JITDebugDB?) raise @wasmoon_compiler.JITCompileError
 
-pub fn compile_validated_module_to_jit(@validator.ValidatedModule, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_validated_module_to_jit(@validator.ValidatedModule, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : @wasmoon_compiler.NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?) -> (@artifact.Artifact, @wasmoon_compiler.JITDebugDB?) raise @wasmoon_compiler.JITCompileError
 
-pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, function_index~ : Int32, signature~ : @native_types.Signature, context_shape? : @layout.ContextShape) -> @artifact.FunctionCode raise JitPipelineError
+pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmValidationContext, @wasmoon_compiler.NativeTarget, function_index~ : Int32, signature~ : @native_types.Signature, context_shape? : @layout.ContextShape) -> @artifact.FunctionCode raise @wasmoon_compiler.JitPipelineError
 
-pub fn compile_wasm_body_diagnostics_for_target(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, context_shape? : @layout.ContextShape, function_index? : Int32) -> JitPipelineDiagnostics raise JitPipelineError
+pub fn compile_wasm_body_diagnostics_for_target(@milkir.Function, @wasm_milkir.WasmValidationContext, @wasmoon_compiler.NativeTarget, context_shape? : @layout.ContextShape, function_index? : Int32) -> @wasmoon_compiler.JitPipelineDiagnostics raise @wasmoon_compiler.JitPipelineError
 
 pub fn context_shape(@types.Module) -> @layout.ContextShape
 
@@ -147,9 +146,9 @@ pub fn get_last_trap_pcs() -> ReadOnlyArray[Int64]
 
 pub fn host_cpu_features() -> Array[@artifact.CpuFeature]
 
-pub fn host_native_target() -> NativeTarget raise JitPipelineError
+pub fn host_native_target() -> @wasmoon_compiler.NativeTarget raise @wasmoon_compiler.JitPipelineError
 
-pub fn host_operating_system_abi() -> @artifact.OperatingSystemAbi raise JitPipelineError
+pub fn host_operating_system_abi() -> @artifact.OperatingSystemAbi raise @wasmoon_compiler.JitPipelineError
 
 pub fn hostcall_value_byte_count(@types.ValueType) -> Int32
 
@@ -193,7 +192,7 @@ pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @ar
 
 pub async fn load_jit_cache_for_manifest(String, @artifact.CompatibilityManifest, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
-pub async fn load_or_compile_validated_jit(@validator.ValidatedModule, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], cache_dir~ : String?, opt_level~ : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, instance_rewritten? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, dump_on_trap? : Bool, diagnostics? : JitDiagnosticsObserver?, on_progress? : (CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> JITCacheResult
+pub async fn load_or_compile_validated_jit(@validator.ValidatedModule, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], cache_dir~ : String?, opt_level~ : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, instance_rewritten? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, dump_on_trap? : Bool, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> JITCacheResult
 
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
@@ -213,7 +212,7 @@ pub fn memory_descriptor_grow(@ffi.MemoryDescriptor, Int32, Int32) -> Int32
 
 pub fn memory_descriptor_grow64(@ffi.MemoryDescriptor, Int64) -> Int64
 
-pub fn memory_descriptor_layout() -> MemoryDescriptorLayout
+pub fn memory_descriptor_layout() -> @wasmoon_compiler.MemoryDescriptorLayout
 
 pub fn memory_descriptor_length(@ffi.MemoryDescriptor) -> Int64
 
@@ -245,7 +244,7 @@ pub fn sanitize_debug_filename(String) -> String
 
 pub async fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String] noraise
 
-pub fn shaped_vmcontext_layout(@layout.ContextShape) -> VMContextLayout
+pub fn shaped_vmcontext_layout(@layout.ContextShape) -> @wasmoon_compiler.VMContextLayout
 
 pub fn slot_to_value(@bridge.GcSlot, @types.ValueType) -> @types.Value
 
@@ -265,13 +264,13 @@ pub fn verify_artifact(@artifact.Artifact, @loader.ArtifactCompatibility, limits
 
 pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> LoadedArtifact raise @loader.ArtifactLoadError
 
-pub fn vmcontext_layout() -> VMContextLayout
+pub fn vmcontext_layout() -> @wasmoon_compiler.VMContextLayout
 
 pub fn wasm_frontend_embedding_environment(runtime_symbol_prefix? : String, hidden_context_type? : @milkir.Type?, cancellation_safepoints? : Bool, context_shape? : @layout.ContextShape) -> @embedding.EmbeddingEnvironment
 
 pub fn wasm_function_signature(@types.FuncType) -> @native_types.Signature
 
-pub fn wasm_host_cpu_requirements(@types.Module, target? : NativeTarget, local_compile_mask? : Array[Bool], allow_inlining? : Bool, closed_table? : Bool) -> Array[@artifact.CpuFeature]
+pub fn wasm_host_cpu_requirements(@types.Module, target? : @wasmoon_compiler.NativeTarget, local_compile_mask? : Array[Bool], allow_inlining? : Bool, closed_table? : Bool) -> Array[@artifact.CpuFeature]
 
 pub fn wasm_import_identity(Int32, String, String, @types.FuncType) -> @artifact.ImportIdentity
 
@@ -303,37 +302,6 @@ pub fn HostcallImportTrampolineError::output(Self, &Logger) -> Unit
 pub fn HostcallImportTrampolineError::to_repr(Self) -> @debug.Repr
 pub fn HostcallImportTrampolineError::to_string(Self) -> String
 pub impl Show for HostcallImportTrampolineError
-
-pub(all) suberror JITCompileError {
-  ParseFailed(String)
-  ValidationFailed(String)
-  TargetFailed(String)
-  ManifestFailed(String)
-  OptimizationFailed(Int32, String)
-  LoweringFailed(Int32, String)
-  Cancelled
-}
-pub fn JITCompileError::output(Self, &Logger) -> Unit
-pub fn JITCompileError::to_string(Self) -> String
-pub impl Show for JITCompileError
-
-#derive(@debug.Debug)
-pub suberror JitPipelineError {
-  NativeLoweringFailed(cause~ : @Milky2018/milkir/native.NativeLowerError)
-  AArch64AbiInvalid(cause~ : @vcode.InternalAbiError)
-  X64AbiInvalid(cause~ : @vcode.InternalAbiError)
-  AArch64LoweringFailed(cause~ : @aarch64.AArch64LowerError)
-  X64LoweringFailed(cause~ : @x64.X64LowerError)
-  AArch64CompilationFailed(cause~ : @aarch64.AArch64CompileError)
-  X64CompilationFailed(cause~ : @x64.X64CompileError)
-  UnsupportedHostArchitecture(tag~ : Int32)
-  UnsupportedHostOsAbi(tag~ : Int32)
-  InvalidFunctionIndex(index~ : Int32)
-}
-pub fn JitPipelineError::output(Self, &Logger) -> Unit
-pub fn JitPipelineError::to_repr(Self) -> @debug.Repr
-pub fn JitPipelineError::to_string(Self) -> String
-pub impl Show for JitPipelineError
 
 #derive(Eq, @debug.Debug)
 pub suberror NativeFiberError {
@@ -367,33 +335,6 @@ pub fn NativeSetupError::to_string(Self) -> String
 pub impl Show for NativeSetupError
 
 // Types and methods
-pub struct CompileProgress {
-  stage : CompileStage
-  func_idx : Int32?
-  func_name : String?
-  total_funcs : Int32
-  compiled_funcs : Int32
-  elapsed_us : Int64
-  message : String?
-}
-pub fn CompileProgress::CompileProgress(CompileStage, Int32, Int32, Int64, func_idx? : Int32?, func_name? : String?, message? : String?) -> Self
-
-pub(all) enum CompileStage {
-  Parse
-  Verify
-  Translate
-  Optimize
-  Lower
-  Regalloc
-  Codegen
-  Link
-  Done
-  Failed
-}
-pub fn CompileStage::output(Self, &Logger) -> Unit
-pub fn CompileStage::to_string(Self) -> String
-pub impl Show for CompileStage
-
 type CompiledImageLease
 pub fn CompiledImageLease::functions(Self) -> Array[@installer.InstalledFunction]
 pub fn CompiledImageLease::release(Self) -> Unit
@@ -404,7 +345,7 @@ pub fn EntryTrampolineBindings::clear(Self) -> Unit
 
 type EntryTrampolineCache
 pub fn EntryTrampolineCache::EntryTrampolineCache() -> Self
-pub fn EntryTrampolineCache::bind(Self, @Milky2018/wasmoon_jit/native.Quota?) -> EntryTrampolineBindings
+pub fn EntryTrampolineCache::bind(Self, @native.Quota?) -> EntryTrampolineBindings
 pub fn EntryTrampolineCache::clear(Self) -> Unit
 
 pub struct HostcallFrame {
@@ -437,7 +378,7 @@ pub fn ImportFunctionResolution::not_equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
 
 pub struct InstanceMetadata {
-  target : NativeTarget
+  target : @wasmoon_compiler.NativeTarget
   imports : Array[@artifact.ImportIdentity]
   function_count : Int32
   cancellation_safepoints : Bool
@@ -445,7 +386,7 @@ pub struct InstanceMetadata {
 
 pub struct JITCacheResult {
   loaded : LoadedArtifact
-  debug_db : JITDebugDB?
+  debug_db : @wasmoon_compiler.JITDebugDB?
   cache_hit : Bool
   write_result : Result[Unit, String]?
 }
@@ -455,21 +396,6 @@ pub(all) enum JITCacheStage {
   Compile
   Verify
 }
-
-pub struct JITDebugDB {
-  entries : Map[Int32, JITFunctionDebug]
-}
-pub fn JITDebugDB::JITDebugDB() -> Self
-pub fn JITDebugDB::get(Self, Int32) -> JITFunctionDebug?
-pub fn JITDebugDB::set(Self, Int32, JITFunctionDebug) -> Unit
-
-pub struct JITFunctionDebug {
-  ir : String
-  target_vcode : String
-  allocated_vcode : String
-  machine_code : String
-}
-pub fn JITFunctionDebug::JITFunctionDebug(String, String, String, String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum JITTrapKind {
@@ -505,33 +431,8 @@ pub(all) enum JITTrapKind {
 pub fn JITTrapKind::from_code(Int32) -> Self
 pub fn JITTrapKind::message(Self) -> String
 
-pub(all) struct JitDiagnosticsObserver {
-  function_index : Int32?
-  milkir : Bool
-  optimized : Bool
-  vcode : VCodeDetail
-  on_function : (JitFunctionDiagnostics) -> Unit
-}
-
-pub(all) struct JitFunctionDiagnostics {
-  index : Int32
-  milkir : String?
-  optimized : String?
-  native : Result[NativeSnapshot, String]
-}
-
-#derive(@debug.Debug)
-pub struct JitPipelineDiagnostics {
-  unlinked : @code_object.UnlinkedCodeObject
-  target_vcode : String
-  allocated_vcode : String
-  code_object : String
-  machine_code : String
-}
-pub fn JitPipelineDiagnostics::to_repr(Self) -> @debug.Repr
-
 type LoadedArtifact
-pub fn LoadedArtifact::acquire_image(Self, code_quota? : @Milky2018/wasmoon_jit/native.Quota?) -> CompiledImageLease raise @installer.JitInstallError
+pub fn LoadedArtifact::acquire_image(Self, code_quota? : @native.Quota?) -> CompiledImageLease raise @installer.JitInstallError
 pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::bind_safepoints(Self, NativeJITContext) -> Bool
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
@@ -539,11 +440,6 @@ pub fn LoadedArtifact::context_layout(Self) -> @layout.ContextLayout?
 pub fn LoadedArtifact::entry_trampolines(Self) -> EntryTrampolineCache
 pub fn LoadedArtifact::instance_metadata(Self) -> InstanceMetadata
 pub fn LoadedArtifact::verified(Self) -> @loader.LoadedArtifact
-
-pub(all) struct MemoryDescriptorLayout {
-  base_offset : Int32
-  current_length_offset : Int32
-}
 
 pub struct NativeCallable {
   context : NativeJITContext
@@ -556,15 +452,6 @@ type NativeCallableBatch
 pub fn NativeCallableBatch::entry_address(Self, Int32) -> Int64
 pub fn NativeCallableBatch::register_linked_code(Self, FixedArray[Int64], Array[Int64]) -> NativeTrapCode
 pub fn NativeCallableBatch::release(Self) -> Unit
-
-type NativeCompiler
-pub fn NativeCompiler::NativeCompiler(NativeTarget, context_shape? : @layout.ContextShape) -> Self
-pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError
-pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature, diagnostics? : NativeObserver?) -> @artifact.FunctionCode raise JitPipelineError
-pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
-pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
-pub fn NativeCompiler::emitted_cpu_features(Self) -> Array[@artifact.CpuFeature]
-pub fn NativeCompiler::for_manifest(@artifact.CompatibilityManifest) -> Self
 
 type NativeFiber
 pub fn NativeFiber::cancel(Self) -> Unit raise NativeFiberError
@@ -614,7 +501,7 @@ pub fn NativeJITContext::alloc_guarded_memory(Self, Int32, Int32?) -> @ffi.Memor
 pub fn NativeJITContext::alloc_indirect_table(Self, Int32) -> Bool
 pub fn NativeJITContext::bind_callable(Self, Int64) -> NativeCallable raise @installer.JitInstallError
 pub fn NativeJITContext::bind_callable_registry(Self, @callable.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
-pub fn NativeJITContext::bind_callables(Self, Array[Int64], code_quota? : @Milky2018/wasmoon_jit/native.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
+pub fn NativeJITContext::bind_callables(Self, Array[Int64], code_quota? : @native.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
 pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64], owners? : Array[FixedArray[Int64]]) -> Int64
 pub fn NativeJITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn NativeJITContext::call_trampoline(Self, Int64, Int64, FixedArray[Int64], Int32, Bool) -> Int32 raise NativeFiberError
@@ -690,19 +577,6 @@ pub fn NativeJITContinuationEvent::equal(Self, Self) -> Bool
 pub fn NativeJITContinuationEvent::not_equal(Self, Self) -> Bool
 pub fn NativeJITContinuationEvent::to_repr(Self) -> @debug.Repr
 
-pub(all) struct NativeObserver {
-  detail : VCodeDetail
-  on_native : (NativeSnapshot) -> Unit
-}
-
-pub struct NativeSnapshot {
-  object : @code_object.UnlinkedCodeObject
-  target_vcode : String?
-  allocated_vcode : String?
-}
-pub fn NativeSnapshot::code_object(Self) -> String
-pub fn NativeSnapshot::machine_code(Self) -> String
-
 #derive(Eq, @debug.Debug)
 pub(all) enum NativeSuspensionReason {
   HostCall
@@ -713,15 +587,6 @@ pub fn NativeSuspensionReason::equal(Self, Self) -> Bool
 pub fn NativeSuspensionReason::not_equal(Self, Self) -> Bool
 pub fn NativeSuspensionReason::to_repr(Self) -> @debug.Repr
 
-#derive(Eq, @debug.Debug)
-pub(all) enum NativeTarget {
-  X64
-  AArch64
-}
-pub fn NativeTarget::equal(Self, Self) -> Bool
-pub fn NativeTarget::not_equal(Self, Self) -> Bool
-pub fn NativeTarget::to_repr(Self) -> @debug.Repr
-
 pub type NativeTrapCode
 pub fn NativeTrapCode::unregister(Self) -> Unit
 
@@ -730,16 +595,6 @@ pub fn NativeUncaughtException::close(Self) -> Unit
 pub fn NativeUncaughtException::reference(Self) -> Int64?
 pub fn NativeUncaughtException::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for NativeUncaughtException
-
-pub(all) enum PollLayoutField {
-  Execution
-  Controls
-  Callback
-  Budget
-  FrameHead
-  PollBudget
-}
-pub fn PollLayoutField::offset(Self) -> Int32
 
 type PreparedGCEnvironment
 
@@ -799,43 +654,11 @@ pub(all) struct TrapReport {
   dump : TrapDump?
 }
 
-pub(all) enum VCodeDetail {
-  NoVCode
-  Selected
-  Allocated
-}
-
-pub(all) struct VMContextLayout {
-  memory0_offset : Int32
-  memory0_base_offset : Int32
-  memory0_size_offset : Int32
-  func_table_offset : Int32
-  table0_base_offset : Int32
-  table0_elements_offset : Int32
-  globals_offset : Int32
-  tables_offset : Int32
-  table_count_offset : Int32
-  func_count_offset : Int32
-  table_sizes_offset : Int32
-  table_max_sizes_offset : Int32
-  memories_offset : Int32
-  memory_count_offset : Int32
-  debug_current_func_idx_offset : Int32
-  gc_heap_ptr_offset : Int32
-  gc_heap_limit_offset : Int32
-  gc_heap_offset : Int32
-  pointer_stride : Int32
-  global_value_stride : Int32
-  table_entry_value_offset : Int32
-  table_entry_stride : Int32
-  func_table_entry_stride : Int32
-}
-
 type ValidatedJITInput
-pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> String raise JITCompileError
-pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise JITCompileError
-pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool) -> @artifact.Artifact raise JITCompileError
-pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
+pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> String raise @wasmoon_compiler.JITCompileError
+pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JITCompileError
+pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool) -> @artifact.Artifact raise @wasmoon_compiler.JITCompileError
+pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
 pub fn ValidatedJITInput::parse(Bytes, features? : @validator.WasmFeatures) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 
@@ -860,6 +683,10 @@ pub using @bridge {type CHeap}
 
 pub using @bridge {type CHeapError}
 
+pub using @wasmoon_compiler {type CompileProgress}
+
+pub using @wasmoon_compiler {type CompileStage}
+
 pub using @layout {type ContextLayout}
 
 pub using @layout {type ContextShape}
@@ -882,21 +709,39 @@ pub using @installer {type InstalledImport}
 
 pub using @installer {type InstalledTrampoline}
 
+pub using @wasmoon_compiler {type JITCompileError}
+
+pub using @wasmoon_compiler {type JITDebugDB}
+
+pub using @wasmoon_compiler {type JITFunctionDebug}
+
 pub using @bridge {type JITTable}
 
 pub using @bridge {type JITTableOwner}
 
 pub using @installer {type JitCodeInstaller}
 
+pub using @wasmoon_compiler {type JitDiagnosticsObserver}
+
+pub using @wasmoon_compiler {type JitFunctionDiagnostics}
+
 pub using @installer {type JitInstallError}
 
+pub using @wasmoon_compiler {type JitPipelineDiagnostics}
+
+pub using @wasmoon_compiler {type JitPipelineError}
+
 pub using @ffi {type MemoryDescriptor}
+
+pub using @wasmoon_compiler {type MemoryDescriptorLayout}
 
 pub using @bridge {type MemoryInfo}
 
 pub using @bridge {type NativeAtomicWait}
 
 pub using @callable {type NativeCallableRegistry}
+
+pub using @wasmoon_compiler {type NativeCompiler}
 
 pub using @ffi {type NativeContinuationArena}
 
@@ -912,8 +757,20 @@ pub using @execution {type NativeInvocationHandle}
 
 pub using @execution {type NativeInvocationPhase}
 
+pub using @wasmoon_compiler {type NativeObserver}
+
+pub using @wasmoon_compiler {type NativeSnapshot}
+
 pub using @ffi {type NativeTableHandle}
 
+pub using @wasmoon_compiler {type NativeTarget}
+
+pub using @layout {type PollLayoutField}
+
 pub using @installer {type TrampolineBatch}
+
+pub using @wasmoon_compiler {type VCodeDetail}
+
+pub using @wasmoon_compiler {type VMContextLayout}
 
 // Traits

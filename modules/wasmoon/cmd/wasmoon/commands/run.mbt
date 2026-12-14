@@ -68,22 +68,10 @@ pub using @wasmoon_jit {
 }
 
 ///|
-using @wasmoon_jit {
-  module_indirect_subtype_check_reason,
-  compile_validated_module_to_jit,
-  normalize_opt_level,
-}
+using @wasmoon_jit {module_indirect_subtype_check_reason}
 
 ///|
-fn use_closed_table(
-  mod_ : @types.Module,
-  closed_store~ : Bool,
-  opt_level~ : Int32,
-) -> Bool {
-  closed_store &&
-  normalize_opt_level(opt_level) >= 2 &&
-  @wasmoon_jit.standalone_table_candidate(mod_)
-}
+using @compiler {build_compile_mask, use_closed_table, find_exported_func_idx}
 
 ///|
 priv struct PreloadInput {
@@ -548,17 +536,6 @@ fn imports_wasi(module_ : @types.Module) -> Bool {
 }
 
 ///|
-/// Find the index of an exported function
-fn find_exported_func_idx(mod_ : @types.Module, func_name : String) -> Int32? {
-  for exp in mod_.exports {
-    if exp.name == func_name && exp.desc is Func(idx) {
-      return Some(idx)
-    }
-  }
-  None
-}
-
-///|
 priv struct RunJitCacheLocation {
   directory : String
   parent : String?
@@ -764,7 +741,15 @@ async fn run_with_jit(
     artifact : @artifact.Artifact?,
   ) -> Unit raise CommandFailure {
     if report is Some(r) && explore is Some(request) {
-      r.write(artifact, Some(request.output)) catch {
+      for message in r.errors {
+        @logger.error(message)
+      }
+      write_explore_report(
+        request.path,
+        true,
+        r.render(artifact),
+        Some(request.output),
+      ) catch {
         err => {
           @logger.error("writing report: \{err}")
           raise CommandFailure(1)
