@@ -7,7 +7,7 @@ let explorer_script : String =
   #|const ir = ['milkir', 'opt-milkir'];
   #|const columns = [...new Set(['source', 'opt-milkir', 'asm', 'allocated-vcode', ...stages.keys()])]
   #|  .filter(key => stages.has(key)).slice(0, 3);
-  #|let current, comparing = false;
+  #|let current, comparing = false, order = 'index';
   #|function element(tag, text, cls) {
   #|  const el = document.createElement(tag);
   #|  if (text != null) el.textContent = text;
@@ -15,12 +15,69 @@ let explorer_script : String =
   #|  return el;
   #|}
   #|
+  #|// Keep menus inside the report so a second click on the trigger always closes them.
+  #|function picker(label, choices, value, change) {
+  #|  const control = element('details', null, 'picker');
+  #|  const trigger = element('summary');
+  #|  trigger.setAttribute('aria-haspopup', 'menu');
+  #|  const menu = element('div');
+  #|  menu.setAttribute('role', 'menu');
+  #|  menu.setAttribute('aria-label', label);
+  #|  control.append(trigger, menu);
+  #|  function select(key) {
+  #|    value = key;
+  #|    trigger.textContent = choices.get(key);
+  #|    trigger.setAttribute('aria-label', label + ': ' + trigger.textContent);
+  #|    for (const item of menu.children) item.setAttribute('aria-checked', item.value === key);
+  #|  }
+  #|  function close() {
+  #|    control.open = false;
+  #|    trigger.focus({preventScroll:true});
+  #|  }
+  #|  for (const [key, title] of choices) {
+  #|    const item = element('button', title);
+  #|    item.value = key;
+  #|    item.setAttribute('role', 'menuitemradio');
+  #|    item.tabIndex = -1;
+  #|    item.onclick = () => {
+  #|      close();
+  #|      if (key === value) return;
+  #|      select(key);
+  #|      change(key);
+  #|    };
+  #|    menu.append(item);
+  #|  }
+  #|  select(value);
+  #|  const checked = () => menu.querySelector('[aria-checked=true]');
+  #|  control.ontoggle = () => {
+  #|    if (control.open && !menu.contains(document.activeElement)) checked().focus({preventScroll:true});
+  #|  };
+  #|  control.onkeydown = e => {
+  #|    if (e.key === 'Escape' && control.open) return close();
+  #|    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  #|    e.preventDefault();
+  #|    if (!control.open) { control.open = true; return; }
+  #|    const items = [...menu.children];
+  #|    const step = e.key === 'ArrowDown' ? 1 : -1;
+  #|    const from = e.target === trigger ? checked() : e.target;
+  #|    items[(items.indexOf(from) + step + items.length) % items.length].focus();
+  #|  };
+  #|  return control;
+  #|}
+  #|
+  #|function dismissMenus(e) {
+  #|  for (const control of document.querySelectorAll('.picker[open]')) {
+  #|    if (!control.contains(e.target)) control.open = false;
+  #|  }
+  #|}
+  #|document.addEventListener('pointerdown', dismissMenus);
+  #|document.addEventListener('focusin', dismissMenus);
+  #|
   #|function navigation() {
   #|  const query = $('#query').value.trim().toLowerCase();
-  #|  const key = $('#order').value;
   #|  const visible = data.functions.filter(f => f.name.toLowerCase().includes(query) ||
   #|    ('#' + f.index).includes(query));
-  #|  visible.sort((a,b) => key === 'index' ? a.index - b.index : b[key] - a[key]);
+  #|  visible.sort((a,b) => order === 'index' ? a.index - b.index : b[order] - a[order]);
   #|  $('#count').textContent = visible.length + (visible.length === 1 ? ' function' : ' functions');
   #|  const list = document.createDocumentFragment();
   #|  for (const f of visible) {
@@ -60,16 +117,22 @@ let explorer_script : String =
   #|  return counts;
   #|}
   #|
-  #|function pane(key, index, links) {
+  #|function pane(key, index, links, updateHint) {
   #|  const panel = element('section', null, 'pane');
   #|  const bar = element('div', null, 'bar');
-  #|  const select = element('select');
-  #|  select.setAttribute('aria-label', 'Stage ' + (index + 1));
-  #|  for (const [value, title] of stages) select.add(new Option(title, value));
-  #|  select.value = key;
-  #|  select.disabled = comparing || stages.size === 1;
-  #|  select.onchange = () => { columns[index] = select.value; renderPanes(); };
   #|  const copy = element('button', 'Copy');
+  #|  function listing() {
+  #|    copy.disabled = !current.stages[key];
+  #|    links[index] = new Map();
+  #|    return renderListing(key, index, links[index]);
+  #|  }
+  #|  if (comparing || stages.size === 1) bar.append(stages.get(key));
+  #|  else bar.append(picker('Stage ' + (index + 1), stages, key, next => {
+  #|    key = next;
+  #|    columns[index] = key;
+  #|    panel.querySelector('.listing').replaceWith(listing());
+  #|    updateHint();
+  #|  }));
   #|  copy.onclick = async () => {
   #|    try {
   #|      await navigator.clipboard.writeText(current.stages[key]);
@@ -77,13 +140,16 @@ let explorer_script : String =
   #|    } catch { copy.textContent = 'Copy failed'; }
   #|    setTimeout(() => copy.textContent = 'Copy', 1500);
   #|  };
-  #|  bar.append(select, copy);
+  #|  bar.append(copy);
+  #|  panel.append(bar, listing());
+  #|  return panel;
+  #|}
+  #|
+  #|function renderListing(key, index, links) {
   #|  const listing = element('div', null, 'listing');
-  #|  panel.append(bar, listing);
   #|  if (!current.stages[key]) {
-  #|    copy.disabled = true;
   #|    listing.append(element('div', current.error || 'No data for this stage', 'empty'));
-  #|    return panel;
+  #|    return listing;
   #|  }
   #|  const other = comparing && occurrences(lines(ir[1 - index]));
   #|  let site = 0;
@@ -120,23 +186,26 @@ let explorer_script : String =
   #|    }
   #|    listing.append(row);
   #|  }
-  #|  return panel;
+  #|  return listing;
   #|}
   #|
   #|function renderPanes() {
-  #|  const links = new Map();
+  #|  const links = [];
   #|  const panes = $('#panes');
-  #|  panes.replaceChildren(...(comparing ? ir : columns).map((key, i) => pane(key, i, links)));
+  #|  panes.replaceChildren(...(comparing ? ir : columns).map((key, i) => pane(key, i, links, updateHint)));
   #|  panes.scrollLeft = 0;
   #|  $('#compare').setAttribute('aria-pressed', comparing);
   #|  const hint = comparing ? 'Red and green mark lines unique to each IR stage.' :
   #|    'Native offsets are relative to the unlinked function body.';
-  #|  $('footer').textContent = hint + (links.size ?
-  #|    ' Hover to highlight a Wasm offset. Click to align panes.' : ' No mapped offsets in this view.');
+  #|  function updateHint() {
+  #|    $('footer').textContent = hint + (links.some(map => map.size) ?
+  #|      ' Hover to highlight a Wasm offset. Click to align panes.' : ' No mapped offsets in this view.');
+  #|  }
+  #|  updateHint();
   #|  let active = [];
   #|  function focus(row, scroll) {
   #|    for (const old of active) old.classList.remove('active');
-  #|    active = row ? links.get(row.dataset.source) : [];
+  #|    active = row ? links.flatMap(map => map.get(row.dataset.source) || []) : [];
   #|    const seen = new Set();
   #|    for (const match of active) {
   #|      const list = match.parentElement;
@@ -195,6 +264,8 @@ let explorer_script : String =
   #|$('#compare').hidden = !ir.every(key => stages.has(key));
   #|$('#compare').onclick = () => { comparing = !comparing; renderPanes(); };
   #|$('#query').oninput = navigation;
-  #|$('#order').onchange = navigation;
+  #|$('#sorting').append(picker('Sort functions', new Map([
+  #|  ['index', 'Index'], ['native', 'Native size'], ['wasm', 'Wasm size']
+  #|]), order, key => { order = key; navigation(); }));
   #|window.onhashchange = navigate;
   #|navigate();

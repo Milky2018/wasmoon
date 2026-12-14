@@ -11,9 +11,9 @@ let page : String =
   #|  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
   #|* { box-sizing:border-box }
   #|body { margin:0; color:var(--ink); font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; display:flex; flex-direction:column; height:100dvh }
-  #|button,select,input { font:inherit; color:inherit; background:white; border:1px solid var(--line); border-radius:6px; padding:5px 9px }
-  #|button,select { cursor:pointer }
-  #|button:hover,select:hover { border-color:var(--accent) }
+  #|button,summary,input { font:inherit; color:inherit; background:white; border:1px solid var(--line); border-radius:6px; padding:5px 9px }
+  #|button,summary { cursor:pointer }
+  #|button:hover,summary:hover { border-color:var(--accent) }
   #|:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
   #|header { background:#172238; color:white; min-height:61px; display:flex; align-items:center; gap:17px; padding:10px 18px }
   #|.brand { display:flex; align-items:center; gap:9px; font-size:16px; letter-spacing:-.45px; font-weight:650 }
@@ -25,7 +25,19 @@ let page : String =
   #|aside { background:var(--soft); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0 }
   #|#query { margin:16px 12px 10px; padding:8px 10px; min-width:0 }
   #|#sorting { display:flex; align-items:center; justify-content:space-between; padding:0 12px 10px; font-size:12px; color:var(--muted) }
-  #|#order { background:transparent; font-size:12px; padding:3px; border:0 }
+  #|.picker { position:relative; min-width:0; font-weight:600 }
+  #|.picker summary { list-style:none; display:flex; align-items:center; justify-content:space-between; gap:10px }
+  #|.picker summary::-webkit-details-marker { display:none }
+  #|.picker summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg) }
+  #|.picker[open] summary { border-color:var(--accent); color:var(--accent) }
+  #|.picker[open] summary::after { transform:translateY(2px) rotate(225deg) }
+  #|.picker [role=menu] { position:absolute; top:calc(100% + 4px); left:0; z-index:1; padding:4px; background:white; border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 20px #1722381c; width:max-content; min-width:100%; max-height:40vh; overflow:auto }
+  #|.picker button { display:block; width:100%; text-align:left; font-weight:400; color:var(--ink); border:0 }
+  #|.picker button[aria-checked=true] { background:#e1e6ff; color:#303ba9; font-weight:600 }
+  #|.picker button[aria-checked=true]::after { content:"✓"; margin-left:10px }
+  #|.picker button:hover,.picker button:focus-visible { background:var(--soft); outline-offset:-2px }
+  #|#sorting summary { background:transparent; font-weight:400; padding:3px; border:0 }
+  #|#sorting [role=menu] { left:auto; right:0 }
   #|nav { overflow:auto; border-top:1px solid var(--line); padding:5px }
   #|nav a { display:grid; grid-template-columns:36px minmax(0,1fr) auto; padding:9px 8px; align-items:center; gap:5px; border-radius:5px; text-decoration:none; font:12px var(--mono); color:inherit }
   #|nav a:hover { background:#e8ecf4 }
@@ -42,9 +54,8 @@ let page : String =
   #|#panes { display:flex; overflow:auto; min-height:0; flex:1 }
   #|.pane { display:flex; flex-direction:column; flex:1; min-width:min(300px,100%); border-right:1px solid var(--line) }
   #|.pane:last-child { border-right:0 }
-  #|.bar { background:#f7f9fc; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); padding:7px 11px }
-  #|.bar select { font-weight:600; max-width:85% }
-  #|.bar button { border:none; background:none; font-size:12px; color:var(--accent) }
+  #|.bar { background:#f7f9fc; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); padding:7px 11px; font-weight:600 }
+  #|.bar > button { font-weight:400; border:none; background:none; font-size:12px; color:var(--accent) }
   #|.listing { padding:10px 0 40px; overflow:auto; font:12px/1.72 var(--mono); tab-size:5; flex:1; counter-reset:line }
   #|.row { white-space:pre; min-width:100%; width:max-content; padding-right:16px; counter-increment:line }
   #|.row:before { content:counter(line); display:inline-block; width:3em; text-align:right; color:#8b99ac; margin-right:9px; padding-right:10px; border-right:1px solid #edf0f5; user-select:none; font-size:11px }
@@ -95,7 +106,7 @@ let page : String =
   #|<main>
   #|  <aside>
   #|    <input id="query" type="search" placeholder="Find name or index" aria-label="Find a function">
-  #|    <div id="sorting"><strong id="count"></strong><select id="order" aria-label="Sort functions"><option value="index">Index</option><option value="native">Native size</option><option value="wasm">Wasm size</option></select></div>
+  #|    <div id="sorting"><strong id="count"></strong></div>
   #|    <nav aria-label="Functions"></nav>
   #|  </aside>
   #|  <article>
