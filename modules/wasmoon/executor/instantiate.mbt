@@ -889,9 +889,10 @@ pub fn instantiate_module_with_imports(
     imports.check_store(store)
     let admission = store.reserve_instance(module_=mod)
     errdefer admission.cancel()
-    instantiate_and_start(
+    let validated = validate_execution_module(mod)
+    instantiate_validated_module_with_imports(
       store,
-      validate_execution_module(mod),
+      validated,
       imports,
       admission~,
     )
@@ -899,35 +900,25 @@ pub fn instantiate_module_with_imports(
 }
 
 ///|
-/// Instantiate a validated module and run its synchronous start in the same
-/// transaction as import binding and instance admission.
+/// Instantiate an accepted snapshot and run its start function in the same transaction.
 pub fn instantiate_validated_module_with_imports(
-  store : @runtime.Store,
-  validated : @validator.ValidatedModule,
-  imports : @runtime.Imports,
-) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
-  store.with_instantiation(() => {
-    instantiate_and_start(store, validated, imports)
-  })
-}
-
-///|
-fn instantiate_and_start(
   store : @runtime.Store,
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   admission? : @runtime.InstanceAdmission,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
-  let instance = instantiate_validated_module_with_imports_impl(
-    store,
-    validated,
-    imports,
-    admission?,
-  )
-  if validated.start() is Some(start_func_idx) {
-    call_func_by_index(store, instance, start_func_idx, []) |> ignore
-  }
-  instance
+  store.with_instantiation(fn() raise @runtime.RuntimeError {
+    let instance = instantiate_validated_module_with_imports_impl(
+      store,
+      validated,
+      imports,
+      admission?,
+    )
+    if validated.start() is Some(start_func_idx) {
+      call_func_by_index(store, instance, start_func_idx, []) |> ignore
+    }
+    instance
+  })
 }
 
 ///|

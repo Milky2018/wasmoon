@@ -5,6 +5,7 @@ fn validate_instr_simd(
   stack : OperandStack,
   instr : @types.Instruction,
 ) -> Unit raise ValidationError {
+  require_feature(ctx.features.simd, "simd")
   match instr {
     // SIMD instructions
     V128Const(bytes) => {
@@ -354,12 +355,15 @@ fn validate_instr_simd(
     | F64x2ConvertLowI32x4S
     | F64x2ConvertLowI32x4U
     | F32x4DemoteF64x2Zero
-    | F64x2PromoteLowF32x4
-    // Relaxed SIMD: v128 -> v128
-    | I32x4RelaxedTruncF32x4S
+    | F64x2PromoteLowF32x4 => {
+      stack.pop(V128)
+      stack.push(V128)
+    }
+    I32x4RelaxedTruncF32x4S
     | I32x4RelaxedTruncF32x4U
     | I32x4RelaxedTruncF64x2SZero
     | I32x4RelaxedTruncF64x2UZero => {
+      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
       stack.pop(V128)
       stack.push(V128)
     }
@@ -449,15 +453,19 @@ fn validate_instr_simd(
     | F64x2Min
     | F64x2Max
     | F64x2Pmin
-    | F64x2Pmax
-    // Relaxed SIMD: v128 v128 -> v128
-    | I8x16RelaxedSwizzle
+    | F64x2Pmax => {
+      stack.pop(V128)
+      stack.pop(V128)
+      stack.push(V128)
+    }
+    I8x16RelaxedSwizzle
     | F32x4RelaxedMin
     | F32x4RelaxedMax
     | F64x2RelaxedMin
     | F64x2RelaxedMax
     | I16x8RelaxedQ15mulrS
     | I16x8RelaxedDotI8x16I7x16S => {
+      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
       stack.pop(V128)
       stack.pop(V128)
       stack.push(V128)
@@ -482,9 +490,13 @@ fn validate_instr_simd(
     }
 
     // Bitselect: v128 v128 v128 -> v128
-    V128Bitselect
-    // Relaxed SIMD: v128 v128 v128 -> v128
-    | F32x4RelaxedMadd
+    V128Bitselect => {
+      stack.pop(V128)
+      stack.pop(V128)
+      stack.pop(V128)
+      stack.push(V128)
+    }
+    F32x4RelaxedMadd
     | F32x4RelaxedNmadd
     | F64x2RelaxedMadd
     | F64x2RelaxedNmadd
@@ -493,6 +505,7 @@ fn validate_instr_simd(
     | I32x4RelaxedLaneselect
     | I64x2RelaxedLaneselect
     | I32x4RelaxedDotI8x16I7x16AddS => {
+      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
       stack.pop(V128)
       stack.pop(V128)
       stack.pop(V128)

@@ -59,6 +59,24 @@ let error_format_choices : Array[String] = ["text", "json"]
 /// no handling of its own: `@argparse` writes it to stdout and exits 0.
 fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
+  let wasm : @argparse.OptionArg = OptionArg(
+    "wasm",
+    short='W',
+    action=Append,
+    about="Core Wasm features (-W help)",
+  )
+  let optimize : @argparse.OptionArg = OptionArg(
+    "optimize",
+    short='O',
+    action=Append,
+    about="Optimization options (-O help)",
+  )
+  let debug : @argparse.OptionArg = OptionArg(
+    "debug",
+    short='D',
+    action=Append,
+    about="Debug options (-D help)",
+  )
   let formbt : @argparse.FlagArg = FlagArg(
     "formbt",
     about="Tune JIT code generation for MoonBit linear-memory Wasm",
@@ -76,6 +94,8 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="HTTP service component", num_args=required),
         ],
         options=[
+          optimize,
+          wasm,
           OptionArg(
             "middleware",
             action=Append,
@@ -114,6 +134,9 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
+          wasm,
+          debug,
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
             "explore-output",
@@ -154,7 +177,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          FlagArg("debug", short='D', about="Enable debug output"),
           formbt,
           FlagArg(
             "dump-on-trap",
@@ -162,7 +184,6 @@ fn build_command() -> @argparse.Command {
           ),
           FlagArg(
             "dwarf",
-            short='W',
             about="Generate DWARF debug info for JIT code (enables LLDB stack traces)",
           ),
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
@@ -171,6 +192,7 @@ fn build_command() -> @argparse.Command {
       Command(
         "test",
         about="Run WebAssembly test script (.wast format)",
+        options=[optimize, wasm],
         positionals=[
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
@@ -203,6 +225,15 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="Path to component file", num_args=required),
         ],
         options=[
+          optimize,
+          wasm,
+          OptionArg(
+            "debug",
+            short='D',
+            action=Append,
+            about="HTTP diagnostics (-D logging)",
+            requires=["http"],
+          ),
           OptionArg(
             "invoke",
             about="Invoke export or interface#function with typed JSON arguments",
@@ -247,9 +278,6 @@ fn build_command() -> @argparse.Command {
           FlagArg("http", about="Enable WASI HTTP interfaces for the command", requires=[
             "run",
           ]),
-          FlagArg("debug", about="Enable HTTP command diagnostics", requires=[
-            "http",
-          ]),
           FlagArg(
             "run",
             about="Run a pinned WASI Preview 2 or Preview 3 command component",
@@ -265,7 +293,9 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         groups=[
-          ArgGroup("jit-profile", args=["formbt"], requires=["execution"]),
+          ArgGroup("jit-profile", multiple=true, args=["formbt", "optimize"], requires=[
+            "execution",
+          ]),
           ArgGroup("execution", multiple=false, args=["run", "invoke"], conflicts_with=[
             "dump", "validate",
           ]),
@@ -282,6 +312,8 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
+          wasm,
           OptionArg(
             "error-format",
             about="component-test output format: text (default) or json",
@@ -311,6 +343,15 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
+          wasm,
+          debug,
+          OptionArg(
+            "codegen",
+            short='C',
+            action=Append,
+            about="Code generation options (-C help)",
+          ),
           OptionArg(
             "entry",
             about="Compile from this export and initialization roots without running",
@@ -362,7 +403,6 @@ fn build_command() -> @argparse.Command {
             "html",
             about="Write an interactive report (default: <module>.html)",
           ),
-          FlagArg("debug", short='D', about="Enable debug output"),
         ],
       ),
       Command("settings", about="Display available compiler settings"),
@@ -377,11 +417,26 @@ fn build_command() -> @argparse.Command {
 
 ///|
 async fn main {
-  let matches = build_command().parse(argv=@env.args()[1:]) catch {
+  let argv = @env.args()[1:]
+  if @options.group_help(argv) is Some(help) {
+    println(help)
+    return
+  }
+  let matches = build_command().parse(argv~) catch {
     err => {
+      if legacy_debug_hint(argv) is Some(hint) {
+        @logger.plain_error(hint)
+      }
       write_usage(err.to_string())
       @env.exit(2)
       return
+    }
+  }
+  guard matches.subcommand is Some((command, args)) else { return }
+  let features = resolve_options(command, args) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      @env.exit(2)
     }
   }
   let uses_http = match matches.subcommand {
@@ -392,7 +447,7 @@ async fn main {
   }
   if uses_http {
     if matches.subcommand is Some(("component", sub)) &&
-      sub.flags.get("debug") is Some(true) {
+      sub.flags.get("logging") is Some(true) {
       @logger.enable_debug()
     }
     @async_native.install_event_loop() catch {
@@ -405,7 +460,7 @@ async fn main {
   // The CLI owns stdin for the duration of guest execution. Embedders retain
   // shared-input behavior unless they explicitly claim exclusive consumption.
   let exclusive_input = match matches.subcommand {
-    Some(("run", _)) | Some(("component", _)) =>
+    Some(("component", sub)) if sub.flags.get("run") is Some(true) =>
       @host_io.claim_exclusive_input(0) == 0
     _ => false
   }
@@ -421,6 +476,10 @@ async fn main {
         !(sub.flags.get("no-jit") is Some(true)),
         formbt=sub.flags.get("formbt") is Some(true),
         envs=sub.values.get("env").unwrap_or([]),
+        features~,
+        component_implements=sub.flags
+          .get("component-implements")
+          .unwrap_or(true),
       ) catch {
         error => {
           @logger.error("HTTP server failed: \{error}")
@@ -429,34 +488,37 @@ async fn main {
       }
     }
     Some(("run", sub)) =>
-      @commands.run_wasm(
-        sub.values["file"][0],
-        sub.values.get("invoke").map(values => values[0]),
-        sub.values.get("arg").unwrap_or([]),
-        sub.values.get("args").unwrap_or([]),
-        sub.values.get("preload").unwrap_or([]),
-        sub.values.get("dir").unwrap_or([]),
-        sub.values.get("env").unwrap_or([]),
-        sub.values.get("wasi").unwrap_or([]),
-        debug=sub.flags.get("debug") is Some(true),
-        explore_output=sub.values.get("explore-output").map(values => values[0]),
-        dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
-        use_jit=!(sub.flags.get("no-jit") is Some(true)),
-        2,
-        sub.flags.get("dwarf") is Some(true),
-        formbt=sub.flags.get("formbt") is Some(true),
-        readonly_dirs=sub.values.get("dir-ro").unwrap_or([]),
-      )
+      @commands.run_with_options(sub.values["file"][0], {
+        explore_output: sub.values
+        .get("explore-output")
+        .map(values => values[0]),
+        invoke: sub.values.get("invoke").map(values => values[0]),
+        func_args: sub.values.get("arg").unwrap_or([]),
+        wasm_args: sub.values.get("args").unwrap_or([]),
+        preloads: sub.values.get("preload").unwrap_or([]),
+        dirs: sub.values.get("dir").unwrap_or([]),
+        envs: sub.values.get("env").unwrap_or([]),
+        wasi_options: sub.values.get("wasi").unwrap_or([]),
+        debug: sub.flags.get("logging") is Some(true),
+        nan_canonicalization: sub.flags.get("nan-canonicalization")
+        is Some(true),
+        dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
+        use_jit: !(sub.flags.get("no-jit") is Some(true)),
+        opt_level: @options.DEFAULT_OPT_LEVEL,
+        enable_dwarf: sub.flags.get("debug-info") is Some(true),
+        formbt: sub.flags.get("formbt") is Some(true),
+        readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
+        features,
+      })
     Some(("test", sub)) =>
       @commands.run_testsuite(
         sub.values["file"][0],
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         show_success=sub.flags.get("show-success") is Some(true),
-        bulk_memory=!(sub.flags.get("no-bulk-memory") is Some(true)),
-        stack_switching=sub.flags.get("stack-switching") is Some(true),
+        features~,
         formbt=sub.flags.get("formbt") is Some(true),
         wasmtime_validation=sub.flags.get("wasmtime-validation") is Some(true),
-        nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
+        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
       )
     Some(("disasm", sub)) => @commands.run_disasm(sub.values["file"][0])
     Some(("component", sub)) => {
@@ -471,8 +533,9 @@ async fn main {
       }
       let component_args = sub.values.get("arg").unwrap_or([])
       let wit_names = !(sub.flags.get("no-wit-names") is Some(true))
-      let component_implements = !(sub.flags.get("no-component-implements")
-        is Some(true))
+      let component_implements = sub.flags
+        .get("component-implements")
+        .unwrap_or(true)
       if sub.values.get("invoke") is Some([export_path]) {
         @commands.run_component_invoke_command(
           file_path,
@@ -482,6 +545,7 @@ async fn main {
           error_format,
           formbt=sub.flags.get("formbt") is Some(true),
           component_implements~,
+          features~,
         )
       } else if sub.flags.get("run") is Some(true) {
         let network = match sub.values.get("network") {
@@ -502,6 +566,7 @@ async fn main {
             wit_names~,
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
+            features~,
           )
         } else {
           @commands.run_wasi_component_command(
@@ -514,6 +579,7 @@ async fn main {
             error_format,
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
+            features~,
             use_jit=!(sub.flags.get("no-jit") is Some(true)),
           )
         }
@@ -525,6 +591,7 @@ async fn main {
           wit_names~,
           error_format,
           component_implements~,
+          features~,
         )
       }
     }
@@ -540,8 +607,10 @@ async fn main {
         },
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         formbt=sub.flags.get("formbt") is Some(true),
-        component_implements=!(sub.flags.get("no-component-implements")
-          is Some(true)),
+        component_implements=sub.flags
+          .get("component-implements")
+          .unwrap_or(true),
+        features~,
       )
     }
     Some(("explore", sub)) => {
@@ -573,10 +642,10 @@ async fn main {
       @commands.run_explore(
         sub.values["file"][0],
         func_idx,
-        2,
+        @options.DEFAULT_OPT_LEVEL,
         stages,
         html_output=sub.flags.get("html") is Some(true),
-        debug=sub.flags.get("debug") is Some(true),
+        debug=sub.flags.get("logging") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
         invoke=match sub.values.get("entry") {
@@ -587,8 +656,9 @@ async fn main {
         output=sub.values.get("output").map(values => values[0]),
         closed_store=!(sub.flags.get("open-store") is Some(true)),
         enable_cancellation=sub.flags.get("enable-cancellation") is Some(true),
-        nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
+        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
         actual_memory_max~,
+        features~,
       )
     }
     Some(("settings", _)) => @commands.run_settings()

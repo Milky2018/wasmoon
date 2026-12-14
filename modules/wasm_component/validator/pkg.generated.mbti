@@ -77,8 +77,9 @@ pub impl Show for ComponentValidationError
 pub struct ComponentValidationConfig {
   wit_names : Bool
   component_implements : Bool
+  features : @Milky2018/wasm_core/validator.WasmFeatures
 }
-pub fn ComponentValidationConfig::ComponentValidationConfig(Bool, component_implements? : Bool) -> Self
+pub fn ComponentValidationConfig::ComponentValidationConfig(Bool, component_implements? : Bool, features? : @Milky2018/wasm_core/validator.WasmFeatures) -> Self
 pub fn ComponentValidationConfig::default() -> Self
 
 type ValidatedComponent

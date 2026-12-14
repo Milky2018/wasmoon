@@ -14,10 +14,10 @@ fn validate_continuation_types(
       _ => ()
     }
   }
-  for subtype in module_.types {
+  for i, subtype in module_.types {
     if subtype.composite is Cont(index) {
       if !enabled {
-        raise TypeMismatch("stack switching is not enabled")
+        raise DisabledFeature("stack-switching", Some("type[\{i}]: cont"))
       }
       guard module_.func_type_at(index) is Some(_) else {
         raise TypeMismatch("continuation must name a function type")
@@ -220,7 +220,7 @@ fn validate_continuation_instruction(
     | ResumeThrowRef(_, _)
     | Switch(_, _) =>
       if !ctx.stack_switching {
-        raise TypeMismatch("stack switching is not enabled")
+        raise DisabledFeature("stack-switching", None)
       }
     _ => return false
   }

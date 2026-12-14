@@ -13,6 +13,7 @@ fn prepare_native_module(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   prevalidated : @validator.ValidatedModule?,
+  features : @validator.WasmFeatures,
   source_module : Bytes?,
 ) -> Result[PreparedNativeModule, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
@@ -31,7 +32,7 @@ fn prepare_native_module(
   let validated = match prevalidated {
     Some(evidence) if !rewritten => evidence
     _ =>
-      validate_module_for_execution(lowered_mod, stack_switching=true) catch {
+      validate_module_for_execution(lowered_mod, features~) catch {
         error => return Err("JIT strict mode: \{error}")
       }
   }
@@ -62,6 +63,7 @@ async fn compile_preload(
       instance,
       store,
       Some(prevalidated),
+      prevalidated.features(),
       source_module,
     ) {
     Ok(value) => value
@@ -106,10 +108,11 @@ fn compile_native_module_context(
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let input = match
-    prepare_native_module(mod_, instance, store, None, source_module) {
+    prepare_native_module(mod_, instance, store, None, features, source_module) {
     Ok(value) => value
     Err(message) => return Err(message)
   }

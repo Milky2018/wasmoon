@@ -134,7 +134,10 @@ wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
 # 3) Interpreter mode
 wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --no-jit
 
-# 4) WASI dirs/env/options
+# 4) Restrict Core features and disable the built-in WASIp1 host
+wasmoon run -W gc=n,simd=n -S cli=n examples/add.wat --invoke add --arg 5 --arg 3
+
+# 5) WASI dirs/env/options
 wasmoon run examples/hello_wasi.wat \
   --dir . \
   --env FOO=bar \
@@ -178,10 +181,17 @@ repeated and combined with `--dir`. Descendant descriptors cannot acquire
 filesystem mutation rights. See [the rights contract](https://github.com/Milky2018/wasmoon/blob/main/docs/wasip1-rights.md)
 for the permission boundary and embedding APIs.
 
+The CLI binds Preview 1 only when the main module or a preload imports it.
+Use `-S cli=n` to disable that host. A numeric module without managed object
+types runs without a native GC heap. See the [feature controls and migration
+guide](https://github.com/Milky2018/wasmoon/blob/main/docs/feature-control.md).
+
 For detailed flags, run:
 
 ```bash
 wasmoon run --help
+wasmoon run -W help
+wasmoon run -S help
 ```
 
 ## CLI Commands (concise)
@@ -230,21 +240,21 @@ wasmoon disasm --help
 
 Use these options when diagnosing JIT failures:
 
-- `-D`: debug logging
-- `--dump-on-trap` dumps MilkIR, target VCode, allocation and machine code for the trapping function.
+- `-D logging` enables diagnostic output.
+- `-D dump-on-trap` dumps MilkIR, Target VCode and machine code on a trap.
+- `-D debug-info` registers DWARF information for LLDB.
 - `--explore-output FILE` records a fresh main-module JIT compilation in HTML and bypasses the cache.
-- `-W`: generate DWARF debug info for JIT code (better stack traces in LLDB)
 
 Example:
 
 ```bash
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 -D --dump-on-trap -W
+wasmoon run -D debug-info,logging,dump-on-trap examples/add.wat --invoke add --arg 5 --arg 3
 ```
 
 LLDB quick recipe:
 
 ```bash
-lldb -- ./wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
+lldb -- ./wasmoon run -D debug-info examples/add.wat --invoke add --arg 5 --arg 3
 (lldb) run
 (lldb) bt
 ```

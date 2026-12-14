@@ -13,7 +13,11 @@ fn derive_wasm_output_path(file : String) -> String {
 }
 
 ///|
-async fn cmd_wat2wasm(file : String, output_opt : String?) -> Unit {
+async fn cmd_wat2wasm(
+  file : String,
+  output_opt : String?,
+  features : @validator.WasmFeatures?,
+) -> Unit {
   let text = read_text_file(file)
   let output_path = if output_opt is Some(path) {
     path
@@ -28,6 +32,10 @@ async fn cmd_wat2wasm(file : String, output_opt : String?) -> Unit {
     }
   }
   if component {
+    if features is Some(_) {
+      @logger.error("-W requires Core WAT")
+      @env.exit(2)
+    }
     let bytes = @text_parser.parse_component_wat(text) catch {
       e => {
         exit_error("parsing component WAT: \{e}")
@@ -48,9 +56,9 @@ async fn cmd_wat2wasm(file : String, output_opt : String?) -> Unit {
   }
 
   // Validate module
-  @validator.validate_module(mod) catch {
+  @validator.validate_module_with_context(mod, features?) catch {
     e => {
-      exit_error("validation: \{@validator.format_validation_error(e)}")
+      exit_error("module '\{file}': \{@options.validation_message(e)}")
       panic()
     }
   }

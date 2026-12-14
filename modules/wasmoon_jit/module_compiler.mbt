@@ -461,6 +461,7 @@ pub fn normalize_opt_level(opt_level : Int32) -> Int32 {
 /// Compile module bytes into a v14 JIT artifact and emit structured progress.
 pub fn compile_module(
   module_bytes : Bytes,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   diagnostics~ : JitDiagnosticsObserver? = None,
   opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
@@ -493,7 +494,7 @@ pub fn compile_module(
     wasm_module.codes.length(),
     0,
   )
-  @validator.validate_module(wasm_module) catch {
+  @validator.validate_module(wasm_module, features~) catch {
     e => {
       let message = match e {
         WithContext(ctx) => ctx.format()
@@ -576,6 +577,7 @@ pub fn compile_module_to_jit(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   stack_switching~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(stack_switching~),
   source_module~ : Bytes? = None,
   instance_rewritten~ : Bool = false,
   rewritten_binary~ : Bytes? = None,
@@ -595,7 +597,7 @@ pub fn compile_module_to_jit(
   // compile one privately owned snapshot.
   let mod_ = mod_.snapshot()
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
-  @validator.validate_module(mod_, stack_switching~) catch {
+  @validator.validate_module(mod_, features~) catch {
     error => {
       let message = match error {
         WithContext(context) => context.format()

@@ -8,9 +8,12 @@ struct ValidatedJITInput {
 }
 
 ///|
-pub fn ValidatedJITInput::parse(bytes : Bytes) -> ValidatedJITInput raise {
+pub fn ValidatedJITInput::parse(
+  bytes : Bytes,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+) -> ValidatedJITInput raise {
   let (code, instruction_sources) = @parser.parse_module_with_sources(bytes)
-  let validated = @validator.ValidatedModule::new(code)
+  let validated = @validator.ValidatedModule::new(code, features~)
   { validated, bytes, instruction_sources, }
 }
 

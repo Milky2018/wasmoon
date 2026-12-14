@@ -3,6 +3,7 @@ package "Milky2018/wasmoon/wast/core"
 
 import {
   "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/validator",
   "Milky2018/wasm_core/wat/parser",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/wast/core/assertions",
@@ -19,7 +20,7 @@ pub fn invoke_action(CoreWastContext, @parser.WastAction) -> Array[@types.Value]
 
 pub fn invoke_script_action(@runtime.Store, WastModules, @parser.WastAction, invoke_native? : (String?, @runtime.ModuleInstance, String, Array[@types.Value]) -> Array[@types.Value]? raise @assertions.WastRunnerError) -> Array[@types.Value] raise @assertions.WastRunnerError
 
-pub fn run_script(String, stack_switching? : Bool) -> WastResult raise
+pub fn run_script(String, stack_switching? : Bool, features? : @validator.WasmFeatures) -> WastResult raise
 
 pub fn run_wast_command(CoreWastContext, @parser.WastCommand, Int32, WastResult, Bool) -> Unit
 
@@ -37,10 +38,11 @@ pub struct CoreWastContext {
   mut closed : Bool
   modules : WastModules
   stack_switching : Bool
+  features : @validator.WasmFeatures
 }
 pub fn CoreWastContext::build_imports(Self) -> @runtime.Imports
 pub fn CoreWastContext::close(Self) -> Unit
-pub fn CoreWastContext::new(stack_switching? : Bool) -> Self raise @runtime.RuntimeError
+pub fn CoreWastContext::new(stack_switching? : Bool, features? : @validator.WasmFeatures) -> Self raise @runtime.RuntimeError
 
 type WastModules
 pub fn WastModules::WastModules(Map[String, @runtime.ModuleInstance]) -> Self
