@@ -5,12 +5,15 @@ import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
   "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_jit/native/exec_memory",
   "Milky2018/wasmoon_jit/native/layout",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub fn load_artifact(Bytes, ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise ArtifactLoadError
+
+pub fn load_artifact_file(String, ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? raise ArtifactLoadError
 
 pub fn verify_artifact(@artifact.Artifact, ArtifactCompatibility) -> LoadedArtifact raise ArtifactLoadError
 
@@ -64,10 +67,13 @@ pub fn ArtifactCompatibility::not_equal(Self, Self) -> Bool
 pub fn ArtifactCompatibility::to_repr(Self) -> @debug.Repr
 
 pub struct LoadedArtifact {
-  artifact : @artifact.Artifact
+  metadata : @artifact.Artifact
+  file : @exec_memory.CodeFile?
+  layout : @artifact.ImageLayout
   context_layout : @layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]
 }
+pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
 
 // Type aliases

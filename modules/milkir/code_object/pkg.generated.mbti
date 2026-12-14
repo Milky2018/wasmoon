@@ -9,6 +9,8 @@ import {
 // Values
 pub fn build(Architecture, Array[Byte], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
 
+pub fn verify_range(Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror CodeObjectVerifyError {

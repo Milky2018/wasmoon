@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-79"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-80"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -67,7 +67,7 @@ pub fn classify_import_function_ptr(Int64) -> ImportFunctionResolution
 
 pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[Int64]
 
-pub fn compile_module(Bytes, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn compile_module(Bytes, diagnostics? : JitDiagnosticsObserver?, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
 pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
@@ -180,6 +180,8 @@ pub fn jit_function_name(@types.Module, Int32) -> String
 pub fn jit_trap_message(Int32) -> String
 
 pub fn load_artifact(Bytes, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise @loader.ArtifactLoadError
+
+pub fn load_artifact_file(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? raise @loader.ArtifactLoadError
 
 pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
@@ -460,6 +462,7 @@ pub(all) struct JitDiagnosticsObserver {
 
 #derive(@debug.Debug)
 pub struct JitPipelineDiagnostics {
+  unlinked : @code_object.UnlinkedCodeObject
   target_vcode : String
   allocated_vcode : String
   code_object : String

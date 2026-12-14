@@ -20,19 +20,21 @@ test "register countdown across leaf calls preserves visible progress" {
     #|   loop local.get 0 i32.const 1 i32.add local.tee 0 i32.const 2 i32.lt_u br_if 0 end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   fn trace_run(formbt : Bool) -> String raise {
+    let trace = PrelinkTrace({})
     let artifact = compile_module(
+      diagnostics=trace.observer(),
       bytes,
       opt_level=2,
       enable_cancellation=true,
       formbt~,
     )
     if artifact.manifest.target.architecture is AArch64 {
-      let shared = artifact.functions[1].relocations.filter(r => {
+      let shared = trace.function(artifact, 1).relocations.filter(r => {
         r.target is Code(_) && r.addend > 0L
       })
       assert_eq(!shared.is_empty(), formbt)
       assert_true(
-        artifact.functions[1].relocations.any(r => {
+        trace.function(artifact, 1).relocations.any(r => {
           r.target is Code({ name: "wasm.func.2", }) && r.addend == 0L
         }),
       )
@@ -144,7 +146,9 @@ test "forward direct edges skip shared countdown entries under register pressure
     .replace(old="PARAMS", new=params)
     .replace(old="LOADS", new=loads)
     .replace(old="REPEATED", new=Array::make(24, "local.get 0").join(" "))
+  let trace = PrelinkTrace({})
   let artifact = compile_module(
+    diagnostics=trace.observer(),
     @encoder.encode_bytes(@core_wat.parse(wat)),
     opt_level=2,
     formbt=true,
@@ -160,14 +164,14 @@ test "forward direct edges skip shared countdown entries under register pressure
     local_compile_mask=Some([false, true, false]),
   )
   assert_eq(partial.functions.length(), 1)
-  assert_true(partial.functions[0].code == artifact.functions[1].code)
+  assert_true(partial.functions[0].code == trace.function(artifact, 1).code)
   assert_true(
-    partial.functions[0].relocations == artifact.functions[1].relocations,
+    partial.functions[0].relocations == trace.function(artifact, 1).relocations,
   )
   for i, function in artifact.functions {
     assert_eq(function.identity.function_index, i + 1)
     if i < 2 {
-      let direct = function.relocations.filter(r => {
+      let direct = trace.function(artifact, i).relocations.filter(r => {
         r.target is Code({ name: "wasm.func.3", })
       })
       assert_false(direct.is_empty())

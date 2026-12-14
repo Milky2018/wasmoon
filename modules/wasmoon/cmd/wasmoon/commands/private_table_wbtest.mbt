@@ -12,14 +12,18 @@ test "only closed standalone table calls with a known valid slot become direct" 
     #| (func (export "dynamic") (param i32) (result i32) i32.const 7 local.get 0 call_indirect (type $f)))
   let m = @core_wat.parse(wat)
   let validated = validate_module_for_execution(m)
+  let baseline = PrelinkTrace({})
   let (embedded, _) = compile_validated_module_to_jit(
+    diagnostics=baseline.observer(),
     validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
     formbt=true,
   )
+  let trace = PrelinkTrace({})
   let (closed, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validated,
     debug=false,
     dump_on_trap=false,
@@ -31,10 +35,14 @@ test "only closed standalone table calls with a known valid slot become direct" 
     embedded.manifest.module_identity,
     closed.manifest.module_identity,
   )
-  for (artifact, standalone) in [(embedded, false), (closed, true)] {
+  for
+    (artifact, trace, standalone) in [
+      (embedded, baseline, false),
+      (closed, trace, true),
+    ] {
     for i in 2..<7 {
       assert_eq(
-        artifact.functions[i].relocations.any(r => {
+        trace.function(artifact, i).relocations.any(r => {
           r.target is Code({ name: "wasm.func.0", })
         }),
         standalone && i == 2,
@@ -73,14 +81,18 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
     $| (func (export "full") (type $f) local.get 0 \{calls} i32.const 1 call_indirect (type $f)))
   let m = @core_wat.parse(wat)
   let validated = validate_module_for_execution(m)
+  let baseline = PrelinkTrace({})
   let (embedded, _) = compile_validated_module_to_jit(
+    diagnostics=baseline.observer(),
     validated,
     debug=false,
     dump_on_trap=false,
     opt_level=2,
     formbt=true,
   )
+  let trace = PrelinkTrace({})
   let (closed, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validated,
     debug=false,
     dump_on_trap=false,
@@ -88,20 +100,20 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
     formbt=true,
     closed_table=true,
   )
-  assert_true(closed.functions[1].relocations.is_empty())
+  assert_true(trace.function(closed, 1).relocations.is_empty())
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
     build_jit_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [41L]), [42L])
-  let direct_calls = fn(a : @artifact.Artifact) {
-    a.functions[2].relocations
+  let direct_calls = fn(a : @artifact.Artifact, trace : PrelinkTrace) {
+    trace.function(a, 2).relocations
     .filter(r => r.target is Code({ name: "wasm.func.0", }))
     .length()
   }
-  assert_true(direct_calls(embedded) > 0)
-  assert_eq(direct_calls(closed), direct_calls(embedded) + 1)
+  assert_true(direct_calls(embedded, baseline) > 0)
+  assert_eq(direct_calls(closed, trace), direct_calls(embedded, baseline) + 1)
 }
 
 ///|
@@ -113,7 +125,9 @@ test "inlined table targets retain the faulting instruction and indirect call si
     #| (func (export "run") (type $f) local.get 0 i32.const 0 call_indirect (type $f)))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let trace = PrelinkTrace({})
   let (closed, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
@@ -123,7 +137,7 @@ test "inlined table targets retain the faulting instruction and indirect call si
     instruction_sources=sources,
   )
   assert_false(
-    closed.functions[1].relocations.any(r => {
+    trace.function(closed, 1).relocations.any(r => {
       r.target is Code({ name: "wasm.func.0", })
     }),
   )
@@ -203,7 +217,9 @@ test "inlined wrapper retains the slot across captures but reloads after a write
     #|   i32.const 16 local.get 0 i32.store offset=1
     #|   i32.const 41 i32.const 16 i32.load offset=4 call_indirect (type $t)))
   let m = @core_wat.parse(source)
+  let trace = PrelinkTrace({})
   let (a, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
@@ -211,7 +227,7 @@ test "inlined wrapper retains the slot across captures but reloads after a write
     formbt=true,
     closed_table=true,
   )
-  let sites = a.functions[3].relocations
+  let sites = trace.function(a, 3).relocations
   assert_false(sites.any(r => r.target is Code({ name: "wasm.func.2", })))
   assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
   let jit = @jit.JITModule::load_artifact(
@@ -240,7 +256,9 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
       #| (func (export "run") (param i32) (result i32) local.get 0 call $wrapper))
     ),
   )
+  let trace = PrelinkTrace({})
   let (artifact, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
@@ -248,7 +266,7 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
     formbt=true,
     closed_table=true,
   )
-  let calls = artifact.functions[2].relocations
+  let calls = trace.function(artifact, 2).relocations
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
