@@ -50,8 +50,7 @@ pub fn optimize_with_level(
     specialize_bulk_memory is Some(specialize) &&
     specialize(function)
   let budget_before_table_calls = scalar_budget.val
-  let direct = expand_checked_leaves &&
-    optimize_calls &&
+  let direct = optimize_calls &&
     !immutable_table_zero_targets.is_empty() &&
     specialize_constant_table_calls(
       function,
@@ -59,6 +58,7 @@ pub fn optimize_with_level(
       immutable_table_zero_targets,
       scalar_callees,
       scalar_budget,
+      expand_checked_leaves,
       verify_ir~,
     )
   let optimize_bounds = optimize_calls && context.has_single_unshared_memory()
@@ -66,9 +66,7 @@ pub fn optimize_with_level(
     expand_checked_leaves &&
     calls_changed &&
     fold_balanced_updates(function)
-  let bounds_changed = optimize_bounds &&
-    expand_checked_leaves &&
-    simplify_counted_bounds(function)
+  let bounds_changed = optimize_bounds && simplify_counted_bounds(function)
   let versioned = optimize_bounds &&
     @generic.predicate_counted_loop_bounds(function, readonly_lengths=true, is_poll=op => {
       @wasm_milkir.decode_opcode(op) is Some(SafepointPoll)
