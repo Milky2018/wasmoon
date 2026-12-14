@@ -132,7 +132,8 @@ specific backend. Cross-compilation uses the baseline CPU for that architecture.
 - `--enable-cancellation` inserts cancellation safepoints.
 - `--canonicalize-nans` enables arithmetic NaN canonicalization.
 - `--memory-max PAGES` supplies the bound maximum for memory 0 when its
-  imported limit differs from the declaration.
+  imported limit differs from the declaration. It accepts unsigned 32-bit page
+  counts (0 through 4294967295).
 
 Stages:
 - `source`: Function source text

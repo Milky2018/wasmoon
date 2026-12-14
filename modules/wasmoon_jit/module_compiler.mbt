@@ -336,11 +336,11 @@ pub fn verify_compiled_jit_artifact(
 ///|
 /// Prefer binary/text debug names, then exports, then a stable index fallback.
 pub fn jit_function_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  if mod_.func_names.get(func_idx) is Some(name) {
+  if mod_.func_names.get(func_idx) is Some(name) && !name.is_empty() {
     return name
   }
   for exp in mod_.exports {
-    if exp.desc is Func(idx) && idx == func_idx {
+    if exp.desc is Func(idx) && idx == func_idx && !exp.name.is_empty() {
       return exp.name
     }
   }
@@ -633,6 +633,7 @@ fn compile_trusted_module_to_jit(
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
   diagnostics~ : JitDiagnosticsObserver? = None,
+  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let perf_on = @perf.enabled()
@@ -797,11 +798,6 @@ fn compile_trusted_module_to_jit(
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
     let func_name = jit_function_name(mod_, func_idx)
-    let compiler_name = if func_name.is_empty() {
-      "func_\{func_idx}"
-    } else {
-      func_name
-    }
     emit_compile_progress(
       on_progress,
       Translate,
@@ -823,7 +819,7 @@ fn compile_trusted_module_to_jit(
     )
     let ir_func = @wasm_frontend.translate_function_body(
       translation_ctx,
-      compiler_name,
+      func_name,
       func_type,
       code.locals,
       code.body,
@@ -901,6 +897,10 @@ fn compile_trusted_module_to_jit(
     }
     if optimize_tick is Some(tick) {
       @perf.record_stage_us(Optimize, @perf.elapsed_us(tick))
+    }
+    let ir_func = match lowering_input {
+      Some(prepare) => prepare(func_idx, ir_func)
+      None => ir_func
     }
     let ir_dump = if debug_db is Some(_) || observer is Some(_) {
       ir_func.print()

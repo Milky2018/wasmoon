@@ -17,12 +17,31 @@ test "explore keeps an earlier compile failure after a later success" {
         opt_level=2,
         diagnostics=Some({ ..observer, function_index: Some(1), }),
       )
+      raise LoweringFailed(0, "expected failure")
     },
   )
   assert_true(failed)
   inspect(results.length(), content="2")
   assert_true(results[0].mc.contains("expected failure"))
   assert_false(results[1].mc.is_empty())
+}
+
+///|
+test "explore propagates a later fatal error after a reported lowering failure" {
+  let mod_ = @core_wat.parse("(module (func) (func))")
+  try
+    collect_explore_report(mod_, None, [], html_output=true, [], fn(
+      observer,
+    ) raise @wasmoon_jit.JITCompileError {
+      (observer.on_function)(0, "", "", Err("reported"))
+      raise OptimizationFailed(1, "later failure")
+    })
+  catch {
+    OptimizationFailed(1, "later failure") => ()
+    err => fail(err.to_string())
+  } noraise {
+    _ => fail("expected the optimization failure to reach the caller")
+  }
 }
 
 ///|

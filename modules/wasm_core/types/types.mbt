@@ -885,6 +885,16 @@ pub(all) struct Limits {
 }
 
 ///|
+/// Preserve the bits of an unsigned 32-bit page limit for legacy memory APIs.
+/// Wider Memory64 limits must be read from the memory descriptor.
+pub fn memory_max_pages32(maximum : Int64?) -> Int32? {
+  match maximum {
+    Some(value) if value >= 0L && value <= 0xFFFF_FFFFL => Some(value.to_int())
+    _ => None
+  }
+}
+
+///|
 pub(all) enum ImportLimitMismatch {
   MinimumTooSmall
   MaximumTooLarge

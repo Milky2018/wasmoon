@@ -312,7 +312,7 @@ fn build_command() -> @argparse.Command {
           ),
           OptionArg(
             "memory-max",
-            about="Maximum pages of the bound memory 0",
+            about="Maximum pages of the bound memory 0 (0 to 4294967295)",
             allow_hyphen_values=true,
           ),
           OptionArg(
@@ -527,11 +527,23 @@ async fn main {
     }
     Some(("explore", sub)) => {
       fn integer_option(name : String) -> Int32? {
+        let unsigned = name == "memory-max"
         guard sub.values.get(name) is Some([text]) else { return None }
-        Some(@string.parse_int(text)) catch {
+        try {
+          if unsigned {
+            Some(@string.parse_uint(text).reinterpret_as_int())
+          } else {
+            Some(@string.parse_int(text))
+          }
+        } catch {
           _ => {
+            let expected = if unsigned {
+              "0 to 4294967295"
+            } else {
+              "an integer"
+            }
             @logger.error(
-              "invalid value for --\{name}: '\{text}' (expected an integer)",
+              "invalid value for --\{name}: '\{text}' (expected \{expected})",
             )
             @env.exit(2)
             None
@@ -540,10 +552,6 @@ async fn main {
       }
       let func_idx = integer_option("func")
       let actual_memory_max = integer_option("memory-max")
-      if actual_memory_max is Some(limit) && limit < 0 {
-        @logger.error("--memory-max must be non-negative")
-        @env.exit(2)
-      }
       let stages = sub.values.get("stage").unwrap_or([])
       for stage in stages {
         require_choice("--stage", stage, stage_choices)

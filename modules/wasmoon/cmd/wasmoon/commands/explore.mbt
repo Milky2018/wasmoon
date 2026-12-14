@@ -103,7 +103,12 @@ pub async fn run_explore(
         diagnostics=Some(observer),
       )
     },
-  )
+  ) catch {
+    error => {
+      @logger.error("JIT compilation failed: \{error}")
+      true
+    }
+  }
   // Generate HTML report if requested
   if html_output {
     // Generate output path from input file: foo.wat -> foo.html
@@ -140,9 +145,10 @@ fn collect_explore_report(
   html_output~ : Bool,
   compiled_funcs : Array[CompiledFunc],
   compile : (@wasmoon_jit.JitDiagnosticsObserver) -> Unit raise @wasmoon_jit.JITCompileError,
-) -> Bool {
+) -> Bool raise @wasmoon_jit.JITCompileError {
   let imports = @types.count_func_imports(mod_.imports)
-  let mut failed = false
+  let mut render_failed = false
+  let mut first_lowering_error : (Int32, String)? = None
   fn observe(
     index : Int32,
     ir : String,
@@ -153,28 +159,30 @@ fn collect_explore_report(
     let type_str = format_func_type(
       mod_.validated_func_type_at(mod_.funcs[index - imports]),
     )
+    let (vcode, regalloc, code_object, mc) = match native {
+      Ok(d) =>
+        (d.target_vcode, d.allocated_vcode, d.code_object, d.machine_code)
+      Err(message) => {
+        if first_lowering_error is None {
+          first_lowering_error = Some((index, message))
+        }
+        let text = "Native pipeline error: \{message}"
+        @logger.error("function \{index}: \{text}")
+        (text, text, text, text)
+      }
+    }
     let source = if html_output ||
       stages.is_empty() ||
       stages.contains("source") {
       @core_wat.render_function(mod_, index) catch {
         error => {
-          failed = true
+          render_failed = true
           @logger.error("rendering function \{index} as WAT: \{error}")
           return
         }
       }
     } else {
       ""
-    }
-    let (vcode, regalloc, code_object, mc) = match native {
-      Ok(d) =>
-        (d.target_vcode, d.allocated_vcode, d.code_object, d.machine_code)
-      Err(message) => {
-        failed = true
-        let text = "Native pipeline error: \{message}"
-        @logger.error("function \{index}: \{text}")
-        (text, text, text, text)
-      }
     }
     if html_output {
       compiled_funcs.push({
@@ -212,14 +220,11 @@ fn collect_explore_report(
     }
   }
   compile({ function_index: func_index, on_function: observe, }) catch {
-    error => {
-      if !failed {
-        @logger.error("JIT compilation failed: \{error}")
-      }
-      return true
-    }
+    LoweringFailed(index, message) if first_lowering_error ==
+      Some((index, message)) => ()
+    error => raise error
   }
-  failed
+  render_failed || first_lowering_error is Some(_)
 }
 
 ///|
