@@ -202,16 +202,6 @@ fn gc_end_frame(context : JITContext) -> Unit {
 }
 
 ///|
-fn gc_function_frame_enter_symbol() -> String {
-  "wasmoon.runtime.gc.function_frame_enter"
-}
-
-///|
-fn gc_function_frame_leave_symbol() -> String {
-  "wasmoon.runtime.gc.function_frame_leave"
-}
-
-///|
 /// Merge roots into context-local scratch storage for allocation retries.
 fn gc_set_root_scratch(context : JITContext, roots : Array[Int64]) -> Bool {
   let raw_roots = FixedArray::makei(roots.length(), fn(i) { roots[i] })

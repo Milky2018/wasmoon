@@ -3,10 +3,10 @@ package "Milky2018/wasmoon_jit/native/ffi"
 
 import {
   "Milky2018/wasm_core/types",
+  "Milky2018/wasmoon_compiler/native/layout",
   "Milky2018/wasmoon_jit/native",
   "Milky2018/wasmoon_jit/native/callable",
   "Milky2018/wasmoon_jit/native/exec_memory",
-  "Milky2018/wasmoon_jit/native/layout",
   "moonbitlang/core/debug",
 }
 

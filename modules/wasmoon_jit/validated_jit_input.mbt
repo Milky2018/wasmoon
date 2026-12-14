@@ -39,18 +39,33 @@ pub fn ValidatedJITInput::compile(
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
-  compile_validated_binary_to_jit(
-    self.validated.snapshot(),
-    self.bytes,
-    self.instruction_sources,
-    @perf.tick_now(),
-    opt_level~,
-    on_progress~,
+  // An embedding can guarantee closed tables even when the standalone
+  // CLI cannot prove that property for a module with imports.
+  let progress_start = @perf.tick_now()
+  let plan = @compiler.CompilationPlan::prepare(
+    self.validated,
+    source_module=Some(self.bytes),
+    opt_level,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
     closed_table~,
-  )
+  ) catch {
+    err => raise ManifestFailed(err.to_string())
+  }
+  plan.compile(
+    debug=false,
+    dump_on_trap=false,
+    instruction_sources=self.instruction_sources,
+    progress_start~,
+    preparation_us=if @perf.enabled() {
+      @perf.elapsed_us(progress_start)
+    } else {
+      0L
+    },
+    on_progress~,
+    on_debug=None,
+  ).0
 }
 
 ///|

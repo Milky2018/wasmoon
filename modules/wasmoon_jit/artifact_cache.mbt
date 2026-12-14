@@ -244,7 +244,6 @@ pub async fn load_or_compile_validated_jit(
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> JITCacheResult {
-  let code = validated.snapshot()
   // Re-encoded ASTs lack original positions. Diagnostics need the live compiler.
   let cache_dir = if source_module is None ||
     dump_on_trap ||
@@ -254,8 +253,8 @@ pub async fn load_or_compile_validated_jit(
     cache_dir
   }
   let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
-  let plan = plan_jit_compilation(
-    code,
+  let plan = @compiler.CompilationPlan::prepare(
+    validated,
     source_module~,
     instance_rewritten~,
     actual_memory_max~,
@@ -294,17 +293,18 @@ pub async fn load_or_compile_validated_jit(
   let scalar_cache = if cache_dir is Some(dir) &&
     !@perf.enabled() &&
     !manifest.policy.cancellation_safepoints {
-    lookup_scalar_functions(dir, code, plan, compatibility, instruction_sources)
+    lookup_scalar_functions(dir, plan, compatibility, instruction_sources)
   } else {
     None
   }
   on_stage(Lookup)
-  let (artifact, debug_db) = compile_planned_module(
-    code,
-    plan,
+  let (artifact, debug_db) = plan.compile(
     progress_start=@perf.tick_now(),
     preparation_us~,
-    scalar_cache~,
+    scalar_cache=scalar_cache.map(cache => {
+      lookup: index => cache.lookup(index),
+      record: entry => cache.record(entry),
+    }),
     instruction_sources~,
     debug=on_debug is Some(_),
     dump_on_trap~,

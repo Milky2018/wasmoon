@@ -1,4 +1,3 @@
-options(
-  "native-stub": [ "host_features.c" ],
-  targets: { "host_features.mbt": [ "native" ] },
-)
+import {
+  "Milky2018/wasmoon_compiler/native/platform" @compiler,
+}

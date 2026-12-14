@@ -1,6 +1,6 @@
 # Workspace Modules
 
-The `modules` workspace contains 8 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
+The `modules` workspace contains 9 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
 
 | Module / Package | Role | Stable entry points |
 | --- | --- | --- |
@@ -12,7 +12,8 @@ The `modules` workspace contains 8 standalone publishable MoonBit modules formin
 | `Milky2018/milkir/backend` | End-to-end MilkIR-to-`UnlinkedCodeObject` compiler over internal `vcode`, `vcode_regalloc`, `x64`, `aarch64`, and `code_object`. | `compile_core_function` and `UnlinkedCodeObject`. |
 | `Milky2018/wasm_core` | Zero-dependency Core WebAssembly spec model, binary parser/encoder, validator, and WAT/WAST parser & renderer. | `types.Module`, `parser`, `encoder`, `validator.validate_module`, `ValidatedModule`, and `wat.parse`/`parse_wast`/`render`. |
 | `Milky2018/wasm_component` | Portable Component Model binary/text codec, validator, Canonical ABI model, and WIT tooling. | `parse_component`, `encode_component`, `validator.validate_component`, `text.parse_component_wat`, and `wit.*`. |
-| `Milky2018/wasmoon_jit` | Standalone native WebAssembly JIT compiler, `.cwasm` v14 artifacts, and unified JIT C runtime (`native/*`). | `compile_module`, `compile_module_to_jit`, `ValidatedJITInput`, `NativeCompiler`, `load_artifact`, `JitCodeInstaller`, `wasm_milkir/*`, and `artifact`. |
+| [`Milky2018/wasmoon_compiler`](wasmoon_compiler/README.mbt.md) | Portable Wasm compiler, v14 artifact format and offline Explorer. | `compile_module`, `compile_module_to_jit`, `NativeCompiler`, `wasm_milkir/*`, `artifact`, and `explore`. |
+| `Milky2018/wasmoon_jit` | Native JIT runtime, artifact verification, caching and installation. | `ValidatedJITInput`, `load_artifact`, `JitCodeInstaller`, and reexported compiler APIs. |
 | `Milky2018/wasmoon` | Universal WebAssembly runtime (`native+wasm`): portable Core `runtime`/`executor` on `wasm` and `native`, plus Store-bound `jit`/`jit/execution`, `wasi`, `component`, `wasi_component`, `wasi_http`, `wit_binding`, and CLIs on `native`. | `runtime.Store`, `runtime.Linker`, `executor.Function`, `jit/execution.JITModuleContext`, `component.ComponentRuntime`, and `wit_binding.bind_world`. |
 
 Native execution binds existing Store tables through `bind_instance_tables`;

@@ -1,10 +1,6 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasmoon_jit/perf"
 
-import {
-  "moonbitlang/core/json",
-}
-
 // Values
 pub fn begin_function(Int32, String, Int32, Int32) -> Unit
 
@@ -12,7 +8,7 @@ pub fn clear_milkir_metrics_sink() -> Unit
 
 pub fn detail_enabled() -> Bool
 
-pub fn elapsed_us(Instant) -> Int64
+pub fn elapsed_us(@Milky2018/wasmoon_compiler/perf.Instant) -> Int64
 
 pub fn enabled() -> Bool
 
@@ -22,9 +18,9 @@ pub fn finish_function(Int32, Int32) -> Unit
 
 pub fn install_milkir_metrics_sink() -> Unit
 
-pub fn instant_elapsed_as_secs_f64(Instant) -> Double
+pub fn instant_elapsed_as_secs_f64(@Milky2018/wasmoon_compiler/perf.Instant) -> Double
 
-pub fn instant_now() -> Instant
+pub fn instant_now() -> @Milky2018/wasmoon_compiler/perf.Instant
 
 pub fn record_compile_subphase_us(String, Int64, parent? : String) -> Unit
 
@@ -40,110 +36,35 @@ pub fn record_regalloc_phase_us(String, Int64) -> Unit
 
 pub fn record_regalloc_stats(Int32, Int32, Int32, Int32, Int32) -> Unit
 
-pub fn record_stage_us(FunctionCompileStage, Int64) -> Unit
+pub fn record_stage_us(@Milky2018/wasmoon_compiler/perf.FunctionCompileStage, Int64) -> Unit
 
 pub fn reset_module(Int32) -> Unit
 
 pub fn set_module_compile_us(Int64) -> Unit
 
-pub fn tick_now() -> Instant
+pub fn tick_now() -> @Milky2018/wasmoon_compiler/perf.Instant
 
 // Errors
 
 // Types and methods
-#derive(@json.ToJson)
-pub struct CompileSubphaseMetric {
-  name : String
-  parent : String
-  duration_us : Int64
-}
-pub fn CompileSubphaseMetric::to_json(Self) -> @json.Json
-
-pub(all) enum FunctionCompileStage {
-  Optimize
-  NativeLowering
-  TargetLowering
-  RegisterAllocation
-  FramePlanning
-  Emission
-}
-
-#derive(@json.ToJson)
-pub struct FunctionMetrics {
-  func_idx : Int32
-  func_name : String
-  opt_level : Int32
-  ir_insts_before : Int32
-  mut ir_insts_after : Int32
-  mut function_compile_us : Int64
-  mut optimize_us : Int64
-  mut lower_us : Int64
-  mut target_lower_us : Int64
-  mut regalloc_us : Int64
-  mut frame_plan_us : Int64
-  mut emit_us : Int64
-  compile_subphases : Array[CompileSubphaseMetric]
-  mut code_size : Int32
-  mut spill_slots : Int32
-  mut spills : Int32
-  mut reloads : Int32
-  mut reg_moves : Int32
-  mut spill_to_spill : Int32
-  mut regalloc_loop : RegallocLoopMetric?
-  ir_passes : Array[IRPassMetric]
-  regalloc_phases : Array[RegallocPhaseMetric]
-}
-pub fn FunctionMetrics::to_json(Self) -> @json.Json
-
-#derive(@json.ToJson)
-pub struct IRPassMetric {
-  name : String
-  duration_us : Int64
-  before_insts : Int32
-  after_insts : Int32
-  changed : Bool
-  rewrite_attempts : Int32?
-  rewrite_apps : Int32?
-  rewrite_created_insts : Int32?
-  work_done : Int32?
-  value_lookup_probes : Int32?
-  budget_exhausted : Bool?
-}
-pub fn IRPassMetric::to_json(Self) -> @json.Json
-
-#alias(PerfTick)
-type Instant
-
-#derive(@json.ToJson)
-pub struct ModuleMetricsReport {
-  schema_version : Int32
-  expected_functions : Int32
-  mut module_compile_us : Int64
-  compile_subphases : Array[CompileSubphaseMetric]
-  functions : Array[FunctionMetrics]
-}
-pub fn ModuleMetricsReport::to_json(Self) -> @json.Json
-
-#derive(@json.ToJson)
-pub struct RegallocLoopMetric {
-  queue_pops : Int32
-  register_probes : Int32
-  occupied_segments_scanned : Int32
-  conflicts : Int32
-  evictions : Int32
-  bundle_splits : Int32
-  second_chance_attempts : Int32
-  max_queue_length : Int32
-}
-pub fn RegallocLoopMetric::to_json(Self) -> @json.Json
-
-#derive(@json.ToJson)
-pub struct RegallocPhaseMetric {
-  name : String
-  duration_us : Int64
-}
-pub fn RegallocPhaseMetric::to_json(Self) -> @json.Json
 
 // Type aliases
+pub using @Milky2018/wasmoon_compiler/perf {type CompileSubphaseMetric}
+
+pub using @Milky2018/wasmoon_compiler/perf {type FunctionCompileStage}
+
+pub using @Milky2018/wasmoon_compiler/perf {type FunctionMetrics}
+
+pub using @Milky2018/wasmoon_compiler/perf {type IRPassMetric}
+
+pub using @Milky2018/wasmoon_compiler/perf {type Instant}
+
+pub using @Milky2018/wasmoon_compiler/perf {type ModuleMetricsReport}
+
+pub using @Milky2018/wasmoon_compiler/perf {type Instant as PerfTick}
+
+pub using @Milky2018/wasmoon_compiler/perf {type RegallocLoopMetric}
+
+pub using @Milky2018/wasmoon_compiler/perf {type RegallocPhaseMetric}
 
 // Traits

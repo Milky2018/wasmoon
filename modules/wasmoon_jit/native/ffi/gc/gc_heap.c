@@ -38,19 +38,6 @@ int gc_verify_env_cached = -1;
 static GcAllocationControl gc_allocation_control;
 static void refresh_allocation_control(void);
 
-// The compiler and the heap agree for the lifetime of the process. The
-// artifact key also includes the mode, so neither representation reuses
-// machine code compiled for the other.
-MOONBIT_FFI_EXPORT int32_t wasmoon_gc_offset_references_enabled(void) {
-    static atomic_int mode = -1;
-    int current = atomic_load_explicit(&mode, memory_order_relaxed);
-    if (current >= 0) return current;
-    int enabled = wasmoon_native_env_truthy(getenv("WASMOON_EXPERIMENT_OFFSET_REFS"));
-    if (atomic_compare_exchange_strong_explicit(
-            &mode, &current, enabled, memory_order_relaxed, memory_order_relaxed)) return enabled;
-    return current;
-}
-
 static int gc_verify_enabled(void) {
     if (gc_verify_env_cached < 0) {
         const char* value = getenv("WASMOON_GC_VERIFY");
@@ -386,7 +373,7 @@ int32_t wasmoon_gc_heap_is_empty(GcHeap *heap) {
     return !heap->data;
 }
 
-static GcHeap* gc_heap_new(size_t initial_capacity) {
+static GcHeap* gc_heap_new(size_t initial_capacity, int32_t offset_refs) {
     if (initial_capacity == 0) initial_capacity = DEFAULT_HEAP_CAPACITY;
     GcHeap *heap = wasmoon_gc_heap_empty();
     if (wasmoon_native_env_truthy(getenv("WASMOON_EXPERIMENT_STABLE_HEAP"))) {
@@ -394,7 +381,6 @@ static GcHeap* gc_heap_new(size_t initial_capacity) {
     } else {
         heap->data = wasmoon_native_malloc(initial_capacity);
     }
-    int offset_refs = wasmoon_gc_offset_references_enabled();
     if (offset_refs) {
         heap->offset_ids = wasmoon_native_calloc((size_t)GC_OFFSET_SLOT_MASK + 1, sizeof(uint32_t));
     }
@@ -1781,8 +1767,8 @@ void gc_heap_get_stats(GcHeap* heap, int32_t* out_total_allocations, int32_t* ou
 // These functions are exported for MoonBit FFI
 
 MOONBIT_FFI_EXPORT GcHeap *wasmoon_gc_heap_new(int64_t capacity, GcAllocationPolicy policy,
-    void *state, GcCollectionPolicy collection_policy) {
-    GcHeap* heap = gc_heap_new((size_t)capacity);
+    void *state, GcCollectionPolicy collection_policy, int32_t offset_refs) {
+    GcHeap* heap = gc_heap_new((size_t)capacity, offset_refs);
     heap->allocation_policy = policy;
     heap->collection_policy = collection_policy;
     moonbit_incref(state);
