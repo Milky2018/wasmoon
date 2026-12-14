@@ -13,6 +13,8 @@ import {
 }
 
 // Values
+pub const AARCH64_VENEER_SIZE : Int32 = 16
+
 pub fn allocate(@vcode.Function[AArch64Inst]) -> @vcode.Allocation raise AArch64AllocationError
 
 pub fn compile(@vcode.Function[AArch64Inst], on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
@@ -26,6 +28,14 @@ pub fn emit(@vcode.Function[AArch64Inst], @vcode.Allocation, AArch64Frame) -> @c
 pub fn plan_frame(@vcode.Function[AArch64Inst], @vcode.Allocation) -> AArch64Frame raise AArch64FrameError
 
 pub fn prepare_aarch64_link(@code_object.UnlinkedCodeObject) -> @aarch64_target.AArch64LinkPlan[@code_object.RelocationTarget] raise @aarch64_target.AArch64LinkError
+
+pub fn relocate_branch26(Int64, Int32, UInt32, Int64, Int32, (Int32, Int64, Int32) -> Unit) -> Bool
+
+pub fn relocate_page21(UInt32, Int64, Int64) -> UInt32?
+
+pub fn relocate_page_offset12(UInt32, Int64) -> UInt32
+
+pub fn try_patch_branch26(Array[Byte], Int32, Int64) -> Bool
 
 pub fn verify_allocation(@vcode.Function[AArch64Inst], @vcode.Allocation) -> Unit raise AArch64AllocationError
 

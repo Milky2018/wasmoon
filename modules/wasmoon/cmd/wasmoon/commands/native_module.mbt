@@ -166,7 +166,7 @@ fn bind_native_module_context(
   ) catch {
     err => return Err("JIT strict mode: failed to create JIT module: \{err}")
   }
-  on_loaded(loaded.artifact().functions.length())
+  on_loaded(loaded.verified().metadata.functions.length())
   let (jit_ctx, _) = @core_jit.bind_owned_jit_module_context(
     lowered_mod,
     jm,

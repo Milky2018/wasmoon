@@ -104,8 +104,7 @@ pub async fn load_jit_cache(
   compatibility : ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact? noraise {
-  let bytes = @fs.read_binary(cache_file) catch { _ => return None }
-  let loaded = load_artifact(bytes, compatibility, limits~) catch {
+  load_artifact_file(cache_file, compatibility, limits~) catch {
     _ => {
       @fs.remove(cache_file) catch {
         _ => ()
@@ -113,7 +112,6 @@ pub async fn load_jit_cache(
       return None
     }
   }
-  Some(loaded)
 }
 
 ///|

@@ -397,7 +397,7 @@ pub fn jit_artifact_compatibility(
 }
 
 ///|
-/// Verify a freshly compiled v13 artifact before executable installation.
+/// Verify a freshly compiled v14 artifact before executable installation.
 pub fn verify_compiled_jit_artifact(
   artifact : @artifact.Artifact,
 ) -> LoadedArtifact raise ArtifactLoadError {
@@ -448,9 +448,10 @@ pub fn normalize_opt_level(opt_level : Int32) -> Int32 {
 }
 
 ///|
-/// Compile module bytes into a v13 JIT artifact and emit structured progress.
+/// Compile module bytes into a v14 JIT artifact and emit structured progress.
 pub fn compile_module(
   module_bytes : Bytes,
+  diagnostics~ : JitDiagnosticsObserver? = None,
   opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
@@ -504,6 +505,7 @@ pub fn compile_module(
     module_bytes,
     instruction_sources,
     compile_start,
+    diagnostics~,
     opt_level~,
     on_progress~,
     enable_cancellation~,
@@ -518,6 +520,7 @@ fn compile_validated_binary_to_jit(
   module_bytes : Bytes,
   instruction_sources : Array[Array[@types.InstructionSource]],
   compile_start : @perf.PerfTick,
+  diagnostics~ : JitDiagnosticsObserver? = None,
   opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool,
@@ -534,6 +537,7 @@ fn compile_validated_binary_to_jit(
     instruction_sources~,
     on_progress~,
     compile_start=Some(compile_start),
+    diagnostics~,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
@@ -542,7 +546,7 @@ fn compile_validated_binary_to_jit(
 }
 
 ///|
-/// Compile a WASM module to a v13 JIT artifact in memory.
+/// Compile a WASM module to a v14 JIT artifact in memory.
 ///
 /// Decoded modules are untrusted at this public seam and are fully validated
 /// before frontend translation. `actual_memory_max` overrides the memory limit
@@ -1141,6 +1145,18 @@ fn compile_planned_module(
     functions.sort_by((a, b) => {
       a.identity.function_index.compare(b.identity.function_index)
     })
+  }
+  if !link_module_functions(functions) {
+    let message = "module code image exceeds the native size limit"
+    emit_compile_progress(
+      on_progress,
+      Failed,
+      progress_start,
+      total_compile_funcs,
+      compiled_count,
+      message=Some(message),
+    )
+    raise TargetFailed(message)
   }
   if module_tick is Some(tick) {
     @perf.set_module_compile_us(preparation_us + @perf.elapsed_us(tick))

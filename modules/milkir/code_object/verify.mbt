@@ -159,15 +159,26 @@ fn read_u32_le(code : Array[Byte], offset : Int32) -> UInt32 {
 
 ///|
 fn relocation_matches_encoding(
-  code : Array[Byte],
+  read_word : (Int32) -> UInt32,
   relocation : Relocation,
 ) -> Bool {
   match relocation.kind {
-    AArch64Call26 =>
-      (read_u32_le(code, relocation.offset) & 0xFC000000U) == 0x94000000U
-    AArch64Jump26 =>
-      (read_u32_le(code, relocation.offset) & 0xFC000000U) == 0x14000000U
+    AArch64Call26 => (read_word(relocation.offset) & 0xFC000000U) == 0x94000000U
+    AArch64Jump26 => (read_word(relocation.offset) & 0xFC000000U) == 0x14000000U
     _ => true
+  }
+}
+
+///|
+fn verify_size(
+  architecture : Architecture,
+  code_size : Int32,
+) -> Unit raise CodeObjectVerifyError {
+  if code_size <= 0 {
+    raise EmptyCode
+  }
+  if architecture == AArch64 && code_size % 4 != 0 {
+    raise MisalignedCodeSize(size=code_size)
   }
 }
 
@@ -175,33 +186,66 @@ fn relocation_matches_encoding(
 pub fn UnlinkedCodeObject::verify(
   self : UnlinkedCodeObject,
 ) -> Unit raise CodeObjectVerifyError {
-  let code_size = self.code.length()
-  if code_size == 0 {
-    raise EmptyCode
-  }
-  if self.architecture == AArch64 && code_size % 4 != 0 {
-    raise MisalignedCodeSize(size=code_size)
-  }
-  let relocation_offsets : @hashset.HashSet[Int32] = HashSet([])
-  for index, relocation in self.relocations {
-    let width = relocation_width(relocation.kind)
-    if !relocation_matches_architecture(self.architecture, relocation.kind) ||
-      relocation.offset < 0 ||
-      relocation.offset > code_size - width ||
-      (self.architecture == AArch64 && relocation.offset % 4 != 0) ||
-      !relocation_matches_encoding(self.code, relocation) {
-      raise InvalidRelocation(
-        index~,
-        message="kind, alignment, or range does not match the code object",
-      )
+  verify_range(
+    self.architecture,
+    self.code.length(),
+    offset => read_u32_le(self.code, offset),
+    relocations=self.relocations,
+    sources=self.sources,
+    traps=self.traps,
+    safepoints=self.safepoints,
+    unwind=self.unwind,
+  )
+}
+
+///|
+/// Verify a bounded code range, reading only instructions whose encoding
+/// constrains the relocation. The caller supplies a little-endian word reader.
+pub fn verify_range(
+  architecture : Architecture,
+  code_size : Int32,
+  read_word : (Int32) -> UInt32,
+  relocations~ : Array[Relocation],
+  sources~ : Array[SourceSite],
+  traps~ : Array[TrapSite],
+  safepoints~ : Array[SafepointSite],
+  unwind~ : Array[UnwindDirective],
+) -> Unit raise CodeObjectVerifyError {
+  verify_size(architecture, code_size)
+  if !relocations.is_empty() {
+    let relocation_offsets : @hashset.HashSet[Int32] = HashSet([])
+    for index, relocation in relocations {
+      let width = relocation_width(relocation.kind)
+      if !relocation_matches_architecture(architecture, relocation.kind) ||
+        relocation.offset < 0 ||
+        relocation.offset > code_size - width ||
+        (architecture == AArch64 && relocation.offset % 4 != 0) ||
+        !relocation_matches_encoding(read_word, relocation) {
+        raise InvalidRelocation(
+          index~,
+          message="kind, alignment, or range does not match the code object",
+        )
+      }
+      if !relocation_offsets.insert_and_check(relocation.offset) {
+        raise DuplicateRelocationOffset(offset=relocation.offset)
+      }
     }
-    if !relocation_offsets.insert_and_check(relocation.offset) {
-      raise DuplicateRelocationOffset(offset=relocation.offset)
-    }
   }
+  verify_metadata(architecture, code_size, sources, traps, safepoints, unwind)
+}
+
+///|
+fn verify_metadata(
+  architecture : Architecture,
+  code_size : Int32,
+  sources : Array[SourceSite],
+  traps : Array[TrapSite],
+  safepoints : Array[SafepointSite],
+  unwind : Array[UnwindDirective],
+) -> Unit raise CodeObjectVerifyError {
   let mut source_end = 0L
-  for index, source in self.sources {
-    if !valid_code_offset(self.architecture, code_size, source.offset) ||
+  for index, source in sources {
+    if !valid_code_offset(architecture, code_size, source.offset) ||
       source.length < 0 ||
       source.offset.to_int64() + source.length.to_int64() > code_size.to_int64() ||
       !source.source.is_valid() ||
@@ -210,14 +254,14 @@ pub fn UnlinkedCodeObject::verify(
     }
     source_end = source.offset.to_int64() + source.length.to_int64()
   }
-  for index, trap in self.traps {
-    if !valid_code_offset(self.architecture, code_size, trap.offset) ||
+  for index, trap in traps {
+    if !valid_code_offset(architecture, code_size, trap.offset) ||
       (trap.source is Some(source) && !source.is_valid()) {
       raise InvalidTrapSite(index~, offset=trap.offset)
     }
   }
-  for index, safepoint in self.safepoints {
-    if !valid_code_offset(self.architecture, code_size, safepoint.offset) ||
+  for index, safepoint in safepoints {
+    if !valid_code_offset(architecture, code_size, safepoint.offset) ||
       (safepoint.source is Some(source) && !source.is_valid()) {
       raise InvalidSafepointSite(index~, offset=safepoint.offset)
     }
@@ -238,7 +282,7 @@ pub fn UnlinkedCodeObject::verify(
     }
   }
   let stack_map_ids : @hashset.HashSet[Int32] = HashSet([])
-  for index, safepoint in self.safepoints {
+  for index, safepoint in safepoints {
     if safepoint.stack_map is Some(stack_map) {
       if !stack_map_ids.insert_and_check(stack_map.id) {
         raise InvalidStackMap(safepoint=index)
@@ -250,7 +294,7 @@ pub fn UnlinkedCodeObject::verify(
       raise InvalidStackMap(safepoint=0)
     }
   }
-  verify_unwind(self.architecture, code_size, self.unwind)
+  verify_unwind(architecture, code_size, unwind)
 }
 
 ///|

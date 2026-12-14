@@ -3,7 +3,7 @@
 JIT integration and native runtime support for Wasmoon.
 
 `wasmoon_jit` connects the compiler pipeline to Wasmoon's runtime. It provides
-VMContext layouts, native runtime helpers, v13 artifacts, trampolines, WASI
+VMContext layouts, native runtime helpers, v14 artifacts, trampolines, WASI
 bridge glue, and integration planning for loading generated code.
 
 ## Packages
@@ -14,8 +14,8 @@ bridge glue, and integration planning for loading generated code.
 - `Milky2018/wasmoon_jit/wasm_milkir` (`frontend`, `optimize`, `native`):
   WebAssembly dialect for MilkIR, Wasm-to-MilkIR frontend, Wasm IR optimizations,
   and streaming native lowering.
-- `Milky2018/wasmoon_jit/artifact`: target-portable v13 `.cwasm` manifests,
-  symbolic function identities, signatures, and unlinked code-object data.
+- `Milky2018/wasmoon_jit/artifact`: target-portable v14 `.cwasm` manifests,
+  symbolic function identities, signatures, and module-relative code images.
 - `Milky2018/wasmoon_jit/native/*`: unified native JIT C runtime, managed
   memory/table/GC/fiber handles, executable memory, and DWARF registration.
 - `Milky2018/wasmoon_jit/perf`: optional JIT performance metrics.
@@ -23,7 +23,7 @@ bridge glue, and integration planning for loading generated code.
 ## When to use it
 
 Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
-including VMContext layout, runtime helper symbols, trampolines, v13
+including VMContext layout, runtime helper symbols, trampolines, v14
 artifacts, and installed-code lifecycle management.
 
 ### Migration from legacy planning APIs
@@ -89,11 +89,20 @@ physical register placement belongs to the internal call planner.
 
 ## Persisted artifacts
 
-`Milky2018/wasmoon_jit/artifact` defines the v13 ordinary-data format. The live
-compiler produces symbolic, unlinked function code; `load_artifact` performs
-bounded decoding and exact compatibility verification; and `JitCodeInstaller`
-owns relocation, executable-memory mutation, and publication. There is no
-compatibility decoder for older artifact formats; recompile the original Wasm.
+`Milky2018/wasmoon_jit/artifact` defines the v14 format. The module compiler
+fixes local relative branches after ordering the functions. Single-function
+compilation and `explore` still expose the symbolic code object before linking.
+Recompile the original Wasm to replace older artifacts.
+
+`load_artifact` decodes bytes in memory. `load_artifact_file` pins the opened
+file and verifies its metadata and remaining fixups. `load_jit_cache` uses
+this path and removes rejected cache entries. Each install maps the code
+section privately, patches individual relocation fields and any required
+veneers, and publishes the mapping after enabling execution. On Linux, files
+on noexec mounts are treated as unavailable during lookup. Use a trusted
+cache directory on a filesystem that permits executable mappings. Publish by atomic rename,
+as `save_jit_cache` does. Never truncate or overwrite a mapped file in place.
+
 Source ranges for inlined loads retain the logical callee and the physical
 caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
@@ -117,9 +126,10 @@ trap dumps that need the compiler's in-memory debug data.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no
-safepoints allocate no native descriptor table. `loaded.verified()` exposes the
-portable loader value for `installer.install(loaded.verified())`; the
-`artifact/loader` package itself remains independent of native ownership.
+safepoints allocate no native descriptor table. Pass `loaded.verified()` to
+`installer.install`. The lower-level loader exposes `metadata`, where mapped
+functions have empty code arrays, including those with fixups. Use `artifact()` and
+`code_objects()` to materialize complete bodies for inspection or re-encoding.
 Contexts retain safepoints after the loaded artifact is released. Compatibility
 setters detach a private table before replacing a shared entry; bind metadata
 only outside execution, including suspended execution of that context.
