@@ -20,8 +20,19 @@ fn ComponentScope::validate_core_module(
     }
     seen_imports.set(key, 1)
   }
-  @core_validator.validate_module(core_mod, features=self.cfg.features) catch {
-    e => raise CoreModuleError("validate core module: \{e}")
+  @core_validator.validate_module_with_context(
+    core_mod,
+    features=self.cfg.features,
+  ) catch {
+    error => {
+      let detail = match error {
+        WithContext(ctx) => ctx.format().trim_end().to_owned()
+        _ => error.to_string()
+      }
+      raise CoreModuleError(
+        "core module[\{self.counts.core_module}]: \{detail}",
+      )
+    }
   }
   let exports : Map[String, Int32] = Map([])
   let export_types : Map[String, CoreExternType] = Map([])
@@ -364,7 +375,13 @@ fn validate_component_with_scope(
         let nested_info = validate_component_with_scope(
           nested,
           scope.nested_scope(),
-        )
+        ) catch {
+          CoreModuleError(message) =>
+            raise CoreModuleError(
+              "component[\{scope.counts.component}] / \{message}",
+            )
+          error => raise error
+        }
         scope.items.components.push(nested_info)
         scope.iface.export_size = add_type_size(
           scope.iface.export_size,

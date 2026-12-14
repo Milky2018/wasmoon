@@ -432,6 +432,8 @@ pub fn ComponentRuntime::instantiate(
       raise ResourceLimitExceeded(kind)
     @runtime_impl.ComponentRuntimeError::ComponentParseError(message) =>
       raise ParseFailed(message)
+    @component_model.ComponentValidationError::CoreModuleError(message) =>
+      raise ValidationFailed(message)
     error => raise ValidationFailed(error.to_string())
   }
   self.instantiate_validated(name, validated)

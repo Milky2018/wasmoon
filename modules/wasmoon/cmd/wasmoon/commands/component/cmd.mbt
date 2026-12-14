@@ -146,7 +146,10 @@ async fn run_component_command_eval(
           ok: false,
           code: Some(component_validation_error_code(e)),
           phase: "validate",
-          detail: e.to_string(),
+          detail: match e {
+            CoreModuleError(message) => "\{file_path}: \{message}"
+            _ => e.to_string()
+          },
           parsed: None,
           summary_lines: [],
         }
@@ -303,7 +306,10 @@ async fn run_component_invoke_eval(
       return {
         ok: false,
         phase: "instantiate",
-        detail: error.to_string(),
+        detail: match error {
+          ValidationFailed(message) => "\{file_path}: \{message}"
+          _ => error.to_string()
+        },
         values: [],
       }
   }

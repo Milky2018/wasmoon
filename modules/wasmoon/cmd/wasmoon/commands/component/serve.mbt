@@ -62,10 +62,28 @@ pub async fn serve_http(
     )
     0
   } catch {
+    @component_model.ComponentValidationError::CoreModuleError(message) => {
+      @logger.error("HTTP server failed: \{message}")
+      1
+    }
     error => {
       @logger.error("HTTP server failed: \{error}")
       1
     }
+  }
+}
+
+///|
+fn validate_http_input(
+  path : String,
+  parsed : @component_types.Component,
+  config : @component_model.ComponentValidationConfig,
+) -> @component_model.ValidatedComponent raise @component_model.ComponentValidationError {
+  @component_model.validate_component_for_instantiation_with_config(
+    parsed, config,
+  ) catch {
+    CoreModuleError(message) => raise CoreModuleError("\{path}: \{message}")
+    error => raise error
   }
 }
 
@@ -75,9 +93,7 @@ async fn load_http_service(
   config : @component_model.ComponentValidationConfig,
 ) -> @component_model.ValidatedComponent {
   let parsed = @component_types.parse_component(@fs.read_binary(path))
-  let validated = @component_model.validate_component_for_instantiation_with_config(
-    parsed, config,
-  )
+  let validated = validate_http_input(path, parsed, config)
   if !parsed.exports.any(export_ => {
       (
         export_.name is Plain(b"wasi:http/handler@0.3.0") ||
@@ -109,7 +125,8 @@ pub async fn run_http_component_command(
 ) -> Int32 {
   try {
     let parsed = @component_types.parse_component(@fs.read_binary(file))
-    let validated = @component_model.validate_component_for_instantiation_with_config(
+    let validated = validate_http_input(
+      file,
       parsed,
       ComponentValidationConfig(wit_names, component_implements~, features~),
     )
@@ -123,6 +140,8 @@ pub async fn run_http_component_command(
       formbt~,
     )
   } catch {
+    @component_model.ComponentValidationError::CoreModuleError(message) =>
+      report_component_run_error(error_format, "run", message)
     error => report_component_run_error(error_format, "run", error.to_string())
   }
 }

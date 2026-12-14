@@ -801,15 +801,10 @@ fn instantiate_component(
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Result[@runtime_impl.ComponentInstance, String] {
-  let validated = try
-    @component_model.validate_component_for_instantiation_with_config(
-      component,
-      ComponentValidationConfig(false, component_implements~, features~),
-    )
-  catch {
-    e => return Err(e.to_string())
-  } noraise {
-    value => value
+  let validated = match
+    component_import_evidence(component, component_implements~, features~) {
+    Ok(evidence) => evidence
+    Err(message) => return Err(message)
   }
   try linker.instantiate(name, validated) catch {
     e => Err(e.to_string())

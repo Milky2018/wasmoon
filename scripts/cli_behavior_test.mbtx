@@ -324,7 +324,11 @@ async fn main {
   let nested = tmp + "/nested.wasm"
   @fs.write_text(
     nested + ".wat",
-    "(component (component (core module (type (struct)))))",
+    (
+      #|(component (component (core module
+      #|  (type (struct))
+      #|  (func i32.const 0 i32.extend8_s drop))))
+    ),
   )
   ignore(@process.run(tools, ["wat2wasm", nested + ".wat", "-o", nested]))
   ignore(check(["component", nested, "--validate"], 0))
@@ -332,6 +336,44 @@ async fn main {
     check(["component", nested, "--validate", "-W", "gc=n"], 1, out_has=[
       "disabled feature 'gc'", "type[0]: struct",
     ]),
+  )
+  let deny = ["-W", "sign-extension=n"]
+  let context = [
+    "nested.wasm", "component[0]", "core module[0]", "sign-extension", "func[0] instruction[1]: I32Extend8S",
+  ]
+  let json = check(
+    ["component", nested, "--validate", "--error-format", "json", ..deny],
+    1,
+  )
+  guard @json.parse(json)
+    is {
+      "code": "COMP_VALIDATE_ERROR",
+      "phase": "validate",
+      "detail": String(detail),
+      ..
+    } else {
+    fail(json)
+  }
+  for part in context {
+    assert_true(detail.contains(part))
+  }
+  for args in [["--run"], ["--run", "--http"], ["--invoke", "entry"]] {
+    ignore(check(["component", nested, ..args, ..deny], 125, err_has=context))
+  }
+  let service = tmp + "/service.wasm"
+  @fs.write_text(
+    service + ".wat",
+    (
+      #|(component (instance $i) (export "wasi:http/handler@0.3.0" (instance $i)))
+    ),
+  )
+  ignore(@process.run(tools, ["wat2wasm", service + ".wat", "-o", service]))
+  ignore(
+    check(
+      ["serve", service, "--middleware", nested, ..deny],
+      1,
+      err_has=context,
+    ),
   )
   let wasm = tmp + "/references.wasm"
   ignore(
