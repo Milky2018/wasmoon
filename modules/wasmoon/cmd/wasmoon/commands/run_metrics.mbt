@@ -1,5 +1,5 @@
 ///|
-// Private to the command implementation: these boundaries describe run_wasm,
+// Private to the command implementation: these boundaries describe run_with_options,
 // not the reusable compiler's stage model. Collection never changes cache policy.
 priv struct RunMetrics {
   path : String
@@ -36,7 +36,7 @@ async fn finish_run_metrics(metrics : RunMetrics?) -> Unit noraise {
   if metrics is Some(m) {
     record_run_phase(metrics, "finish_or_early_return")
     let report : Json = {
-      "schema_version": 1,
+      "schema_version": 2,
       "command_us": Json(m.last_us),
       "phases_us": Json(m.phases),
       "native_gc_heap": Json(m.native_heap),

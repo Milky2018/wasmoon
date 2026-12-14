@@ -88,9 +88,27 @@ fn use_closed_table(
 }
 
 ///|
-/// Run a WASM module
-/// If invoke is specified, call that function with args
-/// Otherwise, run the start function or _start export
+pub(all) struct RunOptions {
+  invoke : String?
+  func_args : Array[String]
+  wasm_args : Array[String]
+  preloads : Array[String]
+  dirs : Array[String]
+  readonly_dirs : Array[String]
+  envs : Array[String]
+  wasi_options : Array[String]
+  debug : Bool
+  dump_on_trap : Bool
+  use_jit : Bool
+  opt_level : Int32
+  enable_dwarf : Bool
+  features : @validator.WasmFeatures
+  nan_canonicalization : Bool
+  formbt : Bool
+}
+
+///|
+/// Compatibility entry point for callers using the original command arguments.
 pub async fn run_wasm(
   wasm_path : String,
   invoke : String?,
@@ -106,10 +124,52 @@ pub async fn run_wasm(
   opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
-  features~ : @validator.WasmFeatures = WasmFeatures(),
-  nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> Int32 {
+  run_with_options(wasm_path, {
+    invoke,
+    func_args,
+    wasm_args,
+    preloads,
+    dirs,
+    readonly_dirs,
+    envs,
+    wasi_options,
+    debug,
+    dump_on_trap,
+    use_jit,
+    opt_level,
+    enable_dwarf,
+    features: WasmFeatures(),
+    nan_canonicalization: false,
+    formbt,
+  })
+}
+
+///|
+/// Validate all inputs under the same policy before binding the shared Store.
+pub async fn run_with_options(
+  wasm_path : String,
+  options : RunOptions,
+) -> Int32 {
+  let {
+    invoke,
+    func_args,
+    wasm_args,
+    preloads,
+    dirs,
+    readonly_dirs,
+    envs,
+    wasi_options,
+    debug,
+    dump_on_trap,
+    use_jit,
+    opt_level,
+    enable_dwarf,
+    features,
+    nan_canonicalization,
+    formbt,
+  } = options
   let run_metrics = begin_run_metrics()
   defer @async.protect_from_cancel(() => finish_run_metrics(run_metrics))
   if debug {
@@ -140,13 +200,15 @@ pub async fn run_wasm(
       mappings.push((host, guest, read_only))
     }
   }
-  let variables : Map[String, String] = Map([])
+  let variables = []
+  let explicit_keys : Map[String, Bool] = Map([])
   for entry in envs {
     guard split_assignment(entry) is Some((name, value)) else {
       @logger.error("invalid --env format '\{entry}', expected NAME=VALUE")
       return 2
     }
-    variables[name] = value
+    variables.push((name, value))
+    explicit_keys[name] = true
   }
   let inputs = []
   // Load preloaded modules
@@ -249,7 +311,7 @@ pub async fn run_wasm(
         wasi_builder.preopen_dir(host, guest) |> ignore
       }
     }
-    for name, value in variables {
+    for (name, value) in variables {
       wasi_builder.env(name, value) |> ignore
     }
     // Handle inherit-env option
@@ -259,7 +321,7 @@ pub async fn run_wasm(
       let mut inherited_count = 0
       for key, value in host_envs {
         // Keep explicit --env values authoritative when keys overlap.
-        if !variables.contains(key) {
+        if !explicit_keys.contains(key) {
           wasi_builder.env(key, value) |> ignore
           inherited_count = inherited_count + 1
         }
@@ -307,6 +369,7 @@ pub async fn run_wasm(
       preload_validated,
       linker.build_imports(),
     ) catch {
+      HostExit(code) => return code
       e => {
         @logger.error("instantiating preload module '\{name}': \{e}")
         return 1

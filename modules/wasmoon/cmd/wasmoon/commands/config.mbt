@@ -17,8 +17,7 @@ pub fn run_config(action : String) -> Int32 {
       println("Config file path: \{get_config_path()}")
       println("")
       println("Default settings:")
-      println("  optimization_level = 2 (run, explore), 0 (Core WAST)")
-      println("  target = \"host\"")
+      print_defaults()
       println("")
       println("Use command-line options to override defaults.")
     }

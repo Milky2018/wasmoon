@@ -1,4 +1,10 @@
 ///|
+pub const DEFAULT_OPT_LEVEL : Int32 = 2
+
+///|
+pub const WAST_OPT_LEVEL : Int32 = 0
+
+///|
 pub(all) suberror OptionError {
   OptionError(String)
 }
@@ -108,6 +114,29 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
       "n"
     }
     lines.push("  \{key}=\{value}")
+  }
+  match group {
+    "wasm" => {
+      lines.push(
+        "gc requires function-references, which requires reference-types.",
+      )
+      lines.push(
+        "relaxed-simd requires simd. all-proposals sets the Core baseline.",
+      )
+      if command == "run" {
+        lines.push("gc-support=n also disables gc.")
+      }
+    }
+    "wasi" =>
+      lines.push(
+        "common enables all standard streams. cli=n disables the built-in Preview 1 host.",
+      )
+    "debug" if command == "run" =>
+      lines.push(
+        "Use debug-info for DWARF (--dwarf) and logging for diagnostic output.",
+      )
+    "optimize" => lines.push("formbt is also available as --formbt.")
+    _ => ()
   }
   Some(lines.join("\n"))
 }

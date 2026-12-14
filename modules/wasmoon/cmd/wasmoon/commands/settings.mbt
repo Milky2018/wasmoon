@@ -1,4 +1,17 @@
 ///|
+fn print_defaults() -> Unit {
+  println(
+    "  optimization_level = \{@options.DEFAULT_OPT_LEVEL} (run, explore), \{@options.WAST_OPT_LEVEL} (Core WAST)",
+  )
+  println("  target = \"host\"")
+  for flag in ["-W", "-S", "-D", "-O"] {
+    if @options.group_help(["run", flag, "help"]) is Some(help) {
+      println(help)
+    }
+  }
+}
+
+///|
 /// Display available compiler settings
 pub fn run_settings() -> Int32 {
   println("Wasmoon Compiler Settings")
@@ -29,10 +42,7 @@ pub fn run_settings() -> Int32 {
   println("     - Loop unrolling (factor 2)")
   println("     - Strength reduction (mul/div by power of 2)")
   println("")
-  println(
-    "  Runtime policy: run and explore use level 2, Core WAST uses level 0",
-  )
-  println("  CLI override: removed")
+  print_defaults()
   println("")
   println("== Target Architectures ==")
   println("  host     Current machine (default)")

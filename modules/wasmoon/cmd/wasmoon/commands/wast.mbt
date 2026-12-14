@@ -51,7 +51,7 @@ async fn run_wast(
           mod_,
           instance,
           store,
-          0, // Keep WAST compilation within the harness deadlines.
+          @options.WAST_OPT_LEVEL, // Keep WAST compilation within the harness deadlines.
           fn(count) {
             compiled_modules += 1
             compiled_functions += count

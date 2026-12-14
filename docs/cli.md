@@ -10,6 +10,24 @@ Command-line interface for the wasmoon WebAssembly runtime.
 
 This installs `./wasmoon` and `./wasmoon-tools` in the repository root.
 
+## Feature controls
+
+Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings,
+`-D` for diagnostics, `-O` for optimization profiles and `-C` for code
+generation in `explore`. Ask the subcommand for its supported keys.
+
+```sh
+./wasmoon run -W help
+./wasmoon run -S help
+./wasmoon run -W gc=n,simd=n -S cli=n --invoke add --arg 2 --arg 3 examples/add.wat
+./wasmoon run -D debug-info,logging examples/hello_wasi.wat
+./wasmoon-tools validate -W gc=n examples/add.wat
+```
+
+**Migration**. Replace standalone `-W` with `-D debug-info` and standalone
+`-D` or `--debug` with `-D logging`. The [feature control guide](feature-control.md)
+covers defaults, dependencies, host permissions and aliases.
+
 ## Commands
 
 ### Run WebAssembly
@@ -56,7 +74,7 @@ can enter native code safely. Use `--no-jit` to force interpreter execution:
 ./wasmoon component command.component.wasm --run --no-jit
 ```
 
-For HTTP commands, `--run --http --debug` writes client completion and
+For HTTP commands, `--run --http -D logging` writes client completion and
 transport-failure diagnostics to stderr, including the exchange phase and
 the original host error before conversion to the WASI HTTP error code.
 
@@ -217,6 +235,7 @@ moonx scripts/run_all_wast.mbtx
 |------|---------|
 | 0 | Success |
 | 1 | General error |
+| 2 | Invalid CLI option, value or combination |
 | 134 | Crash (use lldb to debug) |
 
 ## Debugging Crashes

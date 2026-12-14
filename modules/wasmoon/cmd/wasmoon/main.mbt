@@ -467,25 +467,25 @@ async fn main {
       }
     }
     Some(("run", sub)) =>
-      @commands.run_wasm(
-        sub.values["file"][0],
-        sub.values.get("invoke").map(values => values[0]),
-        sub.values.get("arg").unwrap_or([]),
-        sub.values.get("args").unwrap_or([]),
-        sub.values.get("preload").unwrap_or([]),
-        sub.values.get("dir").unwrap_or([]),
-        sub.values.get("env").unwrap_or([]),
-        sub.values.get("wasi").unwrap_or([]),
-        debug=sub.flags.get("logging") is Some(true),
-        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
-        dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
-        use_jit=!(sub.flags.get("no-jit") is Some(true)),
-        2,
-        sub.flags.get("debug-info") is Some(true),
-        formbt=sub.flags.get("formbt") is Some(true),
-        readonly_dirs=sub.values.get("dir-ro").unwrap_or([]),
-        features~,
-      )
+      @commands.run_with_options(sub.values["file"][0], {
+        invoke: sub.values.get("invoke").map(values => values[0]),
+        func_args: sub.values.get("arg").unwrap_or([]),
+        wasm_args: sub.values.get("args").unwrap_or([]),
+        preloads: sub.values.get("preload").unwrap_or([]),
+        dirs: sub.values.get("dir").unwrap_or([]),
+        envs: sub.values.get("env").unwrap_or([]),
+        wasi_options: sub.values.get("wasi").unwrap_or([]),
+        debug: sub.flags.get("logging") is Some(true),
+        nan_canonicalization: sub.flags.get("nan-canonicalization")
+        is Some(true),
+        dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
+        use_jit: !(sub.flags.get("no-jit") is Some(true)),
+        opt_level: @options.DEFAULT_OPT_LEVEL,
+        enable_dwarf: sub.flags.get("debug-info") is Some(true),
+        formbt: sub.flags.get("formbt") is Some(true),
+        readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
+        features,
+      })
     Some(("test", sub)) =>
       @commands.run_testsuite(
         sub.values["file"][0],
@@ -625,7 +625,7 @@ async fn main {
       @commands.run_explore(
         sub.values["file"][0],
         func_idx,
-        2,
+        @options.DEFAULT_OPT_LEVEL,
         stages,
         html_output=sub.flags.get("html") is Some(true),
         debug=sub.flags.get("logging") is Some(true),

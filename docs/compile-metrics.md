@@ -133,8 +133,10 @@ Set `WASMOON_PERF_METRICS=1` and `WASMOON_PERF_METRICS_FILE=<path>` on the Wasmo
 `WASMOON_RUN_METRICS_FILE=<path>` enables separate, lightweight command-phase
 metrics for core `wasmoon run`. Unlike `WASMOON_PERF_METRICS`, it does **not**
 bypass or otherwise alter cache policy. It records a disjoint partition from
-entry into `run_wasm` to its return; argument parsing, executable startup,
-report serialization and some final destruction are outside this interval.
+entry into `run_with_options` to its return. Argument parsing, executable
+startup, report serialization and some final destruction are outside this
+interval. Schema version 2 moves preload validation into `read_and_parse`
+and records host setup after main validation.
 The `phases_us` values sum to `command_us` (both use integer microseconds encoded
 as JSON strings). Failed and interpreter runs can have partial phase sets;
 consumers must not accept those as complete cold JIT measurements.

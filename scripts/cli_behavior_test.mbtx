@@ -111,17 +111,89 @@ async fn main {
   )
   ignore(check(["run", "-W", "help"], 0, out_has=["bulk-memory=y"]))
   ignore(check(["run", "-S", "help"], 0, out_has=["cli=y"]))
-  for bad in [["-S", "cli=n", "--dir", "."], ["-S", "inherit-env=typo"], ["-S", "unknown"], ["-D", "logging=n,logging=y"]] {
+  for
+    bad in [
+      ["-S", "cli=n", "--dir", "."],
+      ["-S", "inherit-env=typo"],
+      ["-S", "unknown"],
+      ["-D", "logging=n,logging=y"],
+    ] {
     ignore(check(["run", ..bad, "missing.wasm"], 2))
   }
+  let start = tmp + "/start.wat"
+  @fs.write_text(
+    start,
+    (
+      #|(module
+      #|  (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+      #|  (func $init i32.const 7 call $exit)
+      #|  (start $init))
+    ),
+  )
+  let provider = tmp + "/provider.wat"
+  let consumer = tmp + "/consumer.wat"
+  @fs.write_text(
+    provider, "(module (func (export \"answer\") (result i32) i32.const 42))",
+  )
+  @fs.write_text(
+    consumer,
+    (
+      #|(module
+      #|  (import "wasi_snapshot_preview1" "answer" (func $a (result i32)))
+      #|  (func (export "_start") (result i32) call $a))
+    ),
+  )
+  let restricted = tmp + "/restricted.wat"
+  @fs.write_text(restricted, "(module (type (struct)))")
   let isolated = tmp + "/isolated.wat"
   @fs.write_text(isolated, "(module (import \"spectest\" \"print\" (func)))")
   for mode in [[], ["--no-jit"]] {
+    ignore(
+      check(
+        [
+          "run",
+          ..mode,
+          "-S",
+          "cli=n",
+          "--preload",
+          "wasi_snapshot_preview1=" + provider,
+          consumer,
+        ],
+        0,
+        stdout="42\n",
+      ),
+    )
+    let preload = ["run", ..mode, "--preload", "lib=" + start]
+    ignore(check([..preload, "examples/add.wat"], 7))
+    ignore(
+      check([..preload, "-W", "gc=n", restricted], 1, err_has=[
+        "validating main module",
+      ]),
+    )
     ignore(check(["run", dir + "wasi_exit.wat", ..mode], 7))
-    ignore(check(["run", "-S", "cli=n", dir + "wasi_exit.wat", ..mode], 1, err_has=["wasi_snapshot_preview1"]))
+    ignore(
+      check(["run", "-S", "cli=n", dir + "wasi_exit.wat", ..mode], 1, err_has=[
+        "wasi_snapshot_preview1",
+      ]),
+    )
     ignore(check(["run", isolated, ..mode], 1, err_has=["spectest"]))
-    ignore(check(["run", "-S", "inherit-stdout=n", "examples/hello_wasi.wat", ..mode], 0, stdout=""))
-    ignore(check(["run", "-S", "cli=n", "examples/add.wat", "--invoke", "add", "--arg", "1", "--arg", "2", ..mode], 0, stdout="3\n"))
+    ignore(
+      check(
+        ["run", "-S", "inherit-stdout=n", "examples/hello_wasi.wat", ..mode],
+        0,
+        stdout="",
+      ),
+    )
+    ignore(
+      check(
+        [
+          "run", "-S", "cli=n", "examples/add.wat", "--invoke", "add", "--arg", "1",
+          "--arg", "2", ..mode,
+        ],
+        0,
+        stdout="3\n",
+      ),
+    )
     ignore(check(["run", dir + "unicode.wat", ..mode, "--", "猫😀"], 0))
     for name in ["indirect", "reference", "bulk"] {
       ignore(
@@ -200,6 +272,18 @@ async fn main {
   } else {
     "./wasmoon-tools"
   }
+  let nested = tmp + "/nested.wasm"
+  @fs.write_text(
+    nested + ".wat",
+    "(component (component (core module (type (struct)))))",
+  )
+  ignore(@process.run(tools, ["wat2wasm", nested + ".wat", "-o", nested]))
+  ignore(check(["component", nested, "--validate"], 0))
+  ignore(
+    check(["component", nested, "--validate", "-W", "gc=n"], 1, out_has=[
+      "gc support",
+    ]),
+  )
   let wasm = tmp + "/references.wasm"
   ignore(
     @process.run(tools, ["wat2wasm", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
@@ -221,27 +305,123 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
-  ignore(check(["run", "-W", "function-references=n", wasm, "--invoke", "indirect"], 1, env={"WASMOON_JIT_CACHE_DIR": cache}, err_has=["function-references"]))
-  ignore(check(["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={"WASMOON_JIT_CACHE_DIR":cache, "WASMOON_JIT_CACHE_REPORT":report}))
+  ignore(
+    check(
+      ["run", "-W", "function-references=n", wasm, "--invoke", "indirect"],
+      1,
+      env={ "WASMOON_JIT_CACHE_DIR": cache },
+      err_has=["function-references"],
+    ),
+  )
+  ignore(
+    check(
+      ["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
+      0,
+      stdout="42\n",
+      env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
+    ),
+  )
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
+  ignore(
+    check(
+      ["run", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
+      0,
+      stdout="42\n",
+      env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
+    ),
+  )
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
   let gc_wat = tmp + "/gc.wat"
   let gc_binary = tmp + "/gc.wasm"
   let setup = tmp + "/setup.json"
-  let setup_env = {"WASMOON_RUN_METRICS_FILE": setup, "WASMOON_JIT_CACHE_DIR": cache}
-  @fs.write_text(gc_wat, "(module (type $s (struct (field i32))) (func (export \"_start\") (result i32) i32.const 42 struct.new $s struct.get $s 0))")
+  let setup_env = {
+    "WASMOON_RUN_METRICS_FILE": setup,
+    "WASMOON_JIT_CACHE_DIR": cache,
+  }
+  @fs.write_text(
+    gc_wat, "(module (type $s (struct (field i32))) (func (export \"_start\") (result i32) i32.const 42 struct.new $s struct.get $s 0))",
+  )
   ignore(@process.run(tools, ["wat2wasm", gc_wat, "-o", gc_binary]))
   for _ in 0..<2 {
     ignore(check(["run", gc_binary], 0, stdout="42\n", env=setup_env))
-    assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": true, "wasip1": false, .. })
-    ignore(check(["run", "-W", "gc=n", gc_binary], 1, env=setup_env, err_has=["gc support"]))
-    ignore(check(["run", "-W", "gc-support=n", wasm, "--invoke", "reference"], 0, stdout="42\n", env=setup_env))
-    assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": false, "wasip1": false, .. })
+    assert_true(
+      @json.parse(@fs.read_text(setup))
+      is { "native_gc_heap": true, "wasip1": false, .. },
+    )
+    ignore(
+      check(["run", "-W", "gc=n", gc_binary], 1, env=setup_env, err_has=[
+        "gc support",
+      ]),
+    )
+    ignore(
+      check(
+        ["run", "-W", "gc-support=n", wasm, "--invoke", "reference"],
+        0,
+        stdout="42\n",
+        env=setup_env,
+      ),
+    )
+    assert_true(
+      @json.parse(@fs.read_text(setup))
+      is { "native_gc_heap": false, "wasip1": false, .. },
+    )
   }
   ignore(check(["run", "-W", "gc-support=n,gc=y", gc_binary], 2))
-  ignore(check(["run", "--preload", "gc=" + gc_binary, wasm, "--invoke", "bulk"], 0, stdout="42\n", env=setup_env))
-  assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": true, .. })
-  ignore(check(["run", "--preload", "p1=" + dir + "wasi_exit.wat", wasm, "--invoke", "bulk"], 0, stdout="42\n", env=setup_env))
-  assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": false, "wasip1": true, .. })
+  ignore(
+    check(
+      ["run", "--preload", "gc=" + gc_binary, wasm, "--invoke", "bulk"],
+      0,
+      stdout="42\n",
+      env=setup_env,
+    ),
+  )
+  assert_true(
+    @json.parse(@fs.read_text(setup)) is { "native_gc_heap": true, .. },
+  )
+  ignore(
+    check(
+      [
+        "run",
+        "--preload",
+        "p1=" + dir + "wasi_exit.wat",
+        wasm,
+        "--invoke",
+        "bulk",
+      ],
+      0,
+      stdout="42\n",
+      env=setup_env,
+    ),
+  )
+  assert_true(
+    @json.parse(@fs.read_text(setup))
+    is { "native_gc_heap": false, "wasip1": true, .. },
+  )
+  ignore(
+    check(
+      [
+        "run",
+        "-W",
+        "gc=n",
+        "--preload",
+        "gc=" + gc_binary,
+        wasm,
+        "--invoke",
+        "bulk",
+      ],
+      1,
+      env=setup_env,
+      err_has=["gc support"],
+    ),
+  )
+  let wasi = tmp + "/wasi.wasm"
+  ignore(@process.run(tools, ["wat2wasm", dir + "wasi_exit.wat", "-o", wasi]))
+  ignore(check(["run", wasi], 7, env=setup_env))
+  ignore(
+    check(["run", "-S", "cli=n", wasi], 1, env=setup_env, err_has=[
+      "wasi_snapshot_preview1",
+    ]),
+  )
   let dump = "jit-trap-0-fail.log"
   @fs.write_text(
     tmp + "/trap.wat",
