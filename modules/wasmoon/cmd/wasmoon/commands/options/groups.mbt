@@ -155,46 +155,36 @@ fn proposal_keys() -> Array[String] {
 pub fn features(
   values : Map[String, Bool],
 ) -> @validator.WasmFeatures raise OptionError {
-  let all = values.get("all-proposals")
-  fn enabled(key : String) -> Bool {
-    values.get(key).unwrap_or(all.unwrap_or(key != "stack-switching"))
-  }
-  fn prerequisite(key : String, required : Bool) -> Bool raise OptionError {
-    if required && values.get(key) is Some(false) {
-      raise OptionError("an enabled proposal requires \{key}")
+  let gc = if values.get("gc-support") == Some(false) {
+    if values.get("gc") == Some(true) {
+      raise OptionError("gc=y requires gc-support=y")
     }
-    required || enabled(key)
+    Some(false)
+  } else {
+    values.get("gc")
   }
-  let gc = values.get("gc") is Some(true)
-  let heap = values.get("gc-support").unwrap_or(true)
-  if !heap && gc {
-    raise OptionError("gc=y requires gc-support=y")
+  @validator.WasmFeatures::resolve(
+    all_proposals?=values.get("all-proposals"),
+    bulk_memory?=values.get("bulk-memory"),
+    stack_switching?=values.get("stack-switching"),
+    gc?,
+    function_references?=values.get("function-references"),
+    reference_types?=values.get("reference-types"),
+    simd?=values.get("simd"),
+    relaxed_simd?=values.get("relaxed-simd"),
+    multi_memory?=values.get("multi-memory"),
+    memory64?=values.get("memory64"),
+    custom_page_sizes?=values.get("custom-page-sizes"),
+    threads?=values.get("threads"),
+    shared_memory?=values.get("shared-memory"),
+    exceptions?=values.get("exceptions"),
+    tail_call?=values.get("tail-call"),
+    multi_value?=values.get("multi-value"),
+    extended_const?=values.get("extended-const"),
+    mutable_globals?=values.get("mutable-globals"),
+    sign_extension?=values.get("sign-extension"),
+    saturating_float_to_int?=values.get("saturating-float-to-int"),
+  ) catch {
+    FeatureConflict(path) => raise OptionError(path.join(" requires "))
   }
-  let functions = prerequisite("function-references", gc)
-  let references = prerequisite(
-    "reference-types",
-    gc || values.get("function-references") is Some(true),
-  )
-  let simd = prerequisite("simd", values.get("relaxed-simd") is Some(true))
-  WasmFeatures(
-    bulk_memory=enabled("bulk-memory"),
-    stack_switching=enabled("stack-switching"),
-    reference_types=references,
-    function_references=functions,
-    gc=heap && enabled("gc"),
-    simd~,
-    relaxed_simd=enabled("relaxed-simd"),
-    multi_memory=enabled("multi-memory"),
-    memory64=enabled("memory64"),
-    custom_page_sizes=enabled("custom-page-sizes"),
-    threads=enabled("threads"),
-    shared_memory=enabled("shared-memory"),
-    exceptions=enabled("exceptions"),
-    tail_call=enabled("tail-call"),
-    multi_value=enabled("multi-value"),
-    extended_const=enabled("extended-const"),
-    mutable_globals=enabled("mutable-globals"),
-    sign_extension=enabled("sign-extension"),
-    saturating_float_to_int=enabled("saturating-float-to-int"),
-  )
 }

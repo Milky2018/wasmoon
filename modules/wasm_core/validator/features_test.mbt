@@ -1,6 +1,6 @@
 ///|
 test "validation evidence retains the configured proposal policy" {
-  let features = @validator.WasmFeatures(
+  let features = @validator.WasmFeatures::resolve(
     bulk_memory=false,
     stack_switching=true,
   )
@@ -19,53 +19,77 @@ test "validation evidence retains the configured proposal policy" {
 test "feature checks cover unused declarations, initializers and nested instructions" {
   for
     (features, source) in [
-      (@validator.WasmFeatures(gc=false), "(module (type (struct)))"),
+      (@validator.WasmFeatures::resolve(gc=false), "(module (type (struct)))"),
       (
-        WasmFeatures(gc=false),
+        @validator.WasmFeatures::resolve(gc=false),
         "(module (global i31ref (ref.i31 (i32.const 1))))",
       ),
-      (WasmFeatures(reference_types=false), "(module (func (param externref)))"),
       (
-        WasmFeatures(function_references=false),
+        @validator.WasmFeatures::resolve(reference_types=false),
+        "(module (func (param externref)))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(function_references=false),
         "(module (type $t (func)) (func (param (ref null $t))))",
       ),
-      (WasmFeatures(simd=false), "(module (func (local v128)))"),
-      (WasmFeatures(simd=false), "(module (func unreachable i32x4.add drop))"),
       (
-        WasmFeatures(relaxed_simd=false),
+        @validator.WasmFeatures::resolve(simd=false),
+        "(module (func (local v128)))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(simd=false),
+        "(module (func unreachable i32x4.add drop))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(relaxed_simd=false),
         "(module (func unreachable i8x16.relaxed_swizzle drop))",
       ),
-      (WasmFeatures(multi_memory=false), "(module (memory 0) (memory 0))"),
-      (WasmFeatures(memory64=false), "(module (memory i64 1))"),
       (
-        WasmFeatures(custom_page_sizes=false),
+        @validator.WasmFeatures::resolve(multi_memory=false),
+        "(module (memory 0) (memory 0))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(memory64=false),
+        "(module (memory i64 1))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(custom_page_sizes=false),
         "(module (memory 1 (pagesize 1)))",
       ),
-      (WasmFeatures(shared_memory=false), "(module (memory 0 1 shared))"),
       (
-        WasmFeatures(threads=false),
+        @validator.WasmFeatures::resolve(shared_memory=false),
+        "(module (memory 0 1 shared))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(threads=false),
         "(module (memory 0 1 shared) (func unreachable i32.atomic.load drop))",
       ),
-      (WasmFeatures(exceptions=false), "(module (tag (param i32)))"),
-      (WasmFeatures(tail_call=false), "(module (func (block (return_call 0))))"),
       (
-        WasmFeatures(multi_value=false),
+        @validator.WasmFeatures::resolve(exceptions=false),
+        "(module (tag (param i32)))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(tail_call=false),
+        "(module (func (block (return_call 0))))",
+      ),
+      (
+        @validator.WasmFeatures::resolve(multi_value=false),
         "(module (type (func (result i32 i32))))",
       ),
       (
-        WasmFeatures(extended_const=false),
+        @validator.WasmFeatures::resolve(extended_const=false),
         "(module (global i32 (i32.add (i32.const 1) (i32.const 2))))",
       ),
       (
-        WasmFeatures(mutable_globals=false),
+        @validator.WasmFeatures::resolve(mutable_globals=false),
         "(module (global (export \"g\") (mut i32) (i32.const 0)))",
       ),
       (
-        WasmFeatures(sign_extension=false),
+        @validator.WasmFeatures::resolve(sign_extension=false),
         "(module (func unreachable i32.extend8_s drop))",
       ),
       (
-        WasmFeatures(saturating_float_to_int=false),
+        @validator.WasmFeatures::resolve(saturating_float_to_int=false),
         "(module (func unreachable i32.trunc_sat_f32_s drop))",
       ),
     ] {
@@ -88,6 +112,39 @@ test "relaxed SIMD and reference gates preserve baseline instructions" {
     @wat.parse(
       "(module (table 1 funcref) (func $f unreachable f64x2.pmax drop) (elem (i32.const 0) func $f))",
     ),
-    features=WasmFeatures(relaxed_simd=false, reference_types=false),
+    features=@validator.WasmFeatures::resolve(
+      relaxed_simd=false,
+      reference_types=false,
+    ),
   )
+}
+
+///|
+test "explicit feature requests propagate or report the full conflict path" {
+  let defaults = @validator.WasmFeatures::resolve()
+  assert_true(defaults == WasmFeatures())
+  let restricted = @validator.WasmFeatures::resolve(
+    reference_types=false,
+    simd=false,
+  )
+  assert_false(
+    restricted.gc || restricted.function_references || restricted.relaxed_simd,
+  )
+  let relaxed = @validator.WasmFeatures::resolve(
+    all_proposals=false,
+    relaxed_simd=true,
+  )
+  assert_true(relaxed.simd && relaxed.relaxed_simd)
+  assert_false(relaxed.gc || relaxed.reference_types)
+  try @validator.WasmFeatures::resolve(gc=true, reference_types=false) catch {
+    FeatureConflict(path) =>
+      assert_eq(path, ["gc", "function-references", "reference-types"])
+  } noraise {
+    _ => fail("accepted a transitive conflict")
+  }
+  try @validator.WasmFeatures::resolve(simd=false, relaxed_simd=true) catch {
+    FeatureConflict(path) => assert_eq(path, ["relaxed-simd", "simd"])
+  } noraise {
+    _ => fail("accepted a direct conflict")
+  }
 }

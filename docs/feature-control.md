@@ -135,7 +135,7 @@ The following excerpt assumes `bytes`, a Store and imports supplied by the
 host, and a function that can raise errors.
 
 ```moonbit
-let features = @validator.WasmFeatures(gc=false, simd=false)
+let features = @validator.WasmFeatures::resolve(gc=false, simd=false)
 let input = @wasmoon_jit.ValidatedJITInput::parse(bytes, features~)
 let validated = input.validated_module()
 let instance = @executor.instantiate_validated_module_with_imports(

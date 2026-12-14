@@ -5,10 +5,11 @@ test "nested Core modules inherit the component's proposal policy" {
   )
   let parsed = @model.parse_component(bytes)
   @validator.validate_component(parsed)
+  let features = @core_validator.WasmFeatures::resolve(gc=false)
   try
     @validator.validate_component_for_instantiation_with_config(
       parsed,
-      ComponentValidationConfig(true, features=WasmFeatures(gc=false)),
+      ComponentValidationConfig(true, features~),
     )
   catch {
     CoreModuleError(message) => assert_true(message.contains("gc support"))

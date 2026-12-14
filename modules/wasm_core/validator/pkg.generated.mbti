@@ -9,11 +9,17 @@ import {
 // Values
 pub fn format_validation_error(ValidationError) -> String
 
+pub fn proposal_dependencies() -> Array[(String, String)]
+
 pub fn validate_module(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
 pub fn validate_module_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
 // Errors
+pub(all) suberror FeatureConflict {
+  FeatureConflict(Array[String])
+}
+
 #derive(@debug.Debug)
 pub(all) suberror ValidationError {
   TypeMismatch(String)
@@ -101,7 +107,8 @@ pub struct WasmFeatures {
   sign_extension : Bool
   saturating_float_to_int : Bool
 }
-pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool, gc? : Bool, function_references? : Bool, reference_types? : Bool, simd? : Bool, relaxed_simd? : Bool, multi_memory? : Bool, memory64? : Bool, custom_page_sizes? : Bool, threads? : Bool, shared_memory? : Bool, exceptions? : Bool, tail_call? : Bool, multi_value? : Bool, extended_const? : Bool, mutable_globals? : Bool, sign_extension? : Bool, saturating_float_to_int? : Bool) -> Self
+pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool) -> Self
+pub fn WasmFeatures::resolve(all_proposals? : Bool, bulk_memory? : Bool, stack_switching? : Bool, gc? : Bool, function_references? : Bool, reference_types? : Bool, simd? : Bool, relaxed_simd? : Bool, multi_memory? : Bool, memory64? : Bool, custom_page_sizes? : Bool, threads? : Bool, shared_memory? : Bool, exceptions? : Bool, tail_call? : Bool, multi_value? : Bool, extended_const? : Bool, mutable_globals? : Bool, sign_extension? : Bool, saturating_float_to_int? : Bool) -> Self raise FeatureConflict
 
 // Type aliases
 
