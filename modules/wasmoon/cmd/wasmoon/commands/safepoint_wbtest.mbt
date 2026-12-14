@@ -121,7 +121,9 @@ test "full and partial native artifacts emit one direct call" {
     #|  local.get 0 struct.get $n 1 i64.add))
   let module_ = @core_wat.parse(source)
   for partial in [false, true] {
+    let trace = PrelinkTrace({})
     let (artifact, _) = compile_module_to_jit(
+      diagnostics=trace.observer(),
       module_,
       debug=false,
       dump_on_trap=false,
@@ -133,7 +135,8 @@ test "full and partial native artifacts emit one direct call" {
       is [caller] else {
       fail("expected exactly one compiled caller")
     }
-    let calls = caller.relocations
+    let body = if partial { caller } else { trace.function(artifact, 2) }
+    let calls = body.relocations
       .filter(relocation => {
         relocation.target is Code(symbol) && symbol.name == "wasm.func.1"
       })

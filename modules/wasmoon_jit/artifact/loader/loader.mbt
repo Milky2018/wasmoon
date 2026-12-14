@@ -57,18 +57,40 @@ pub fn ArtifactLoadError::native_preparation_failed(
 }
 
 ///|
-/// A decoded artifact whose manifest and every code object have been checked.
+/// A verified image. In a file-backed image, all functions
+/// reside only in the file until explicitly requested through artifact().
 pub struct LoadedArtifact {
-  artifact : @artifact.Artifact
+  metadata : @artifact.Artifact
+  file : @exec_memory.CodeFile?
+  layout : @artifact.ImageLayout
   context_layout : @context_layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]
+}
+
+///|
+/// Materialize file-backed code for callers that inspect or re-encode it.
+pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
+  guard self.file is Some(file) else { return self.metadata }
+  let start = file.size().to_int() - self.layout.size
+  let functions = self.metadata.functions.mapi((i, f) => {
+    let bytes = file.read_code(
+      start + self.layout.offsets[i],
+      self.layout.body_lengths[i],
+    )
+    { ..f, code: Array::from_fixed_array(bytes), }
+  })
+  { ..self.metadata, functions, }
 }
 
 ///|
 pub fn LoadedArtifact::code_objects(
   self : LoadedArtifact,
 ) -> Array[@code_object.UnlinkedCodeObject] {
-  self.code_objects.copy()
+  if self.file is Some(_) {
+    try! build_verified_code_objects(self.artifact())
+  } else {
+    self.code_objects.copy()
+  }
 }
 
 ///|
@@ -196,24 +218,50 @@ fn verify_artifact_identities(
 }
 
 ///|
+fn build_object(
+  architecture : @code_object.Architecture,
+  function : @artifact.FunctionCode,
+) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError {
+  @code_object.build(
+    architecture,
+    function.code,
+    relocations=function.relocations,
+    sources=function.sources,
+    traps=function.traps,
+    safepoints=function.safepoints,
+    unwind=function.unwind,
+  )
+}
+
+///|
 fn build_verified_code_objects(
   decoded : @artifact.Artifact,
 ) -> Array[@code_object.UnlinkedCodeObject] raise @code_object.CodeObjectVerifyError {
-  let code_objects : Array[@code_object.UnlinkedCodeObject] = []
-  for function in decoded.functions {
-    code_objects.push(
-      @code_object.build(
-        decoded.manifest.target.architecture,
-        function.code,
-        relocations=function.relocations,
-        sources=function.sources,
-        traps=function.traps,
-        safepoints=function.safepoints,
-        unwind=function.unwind,
-      ),
+  decoded.functions.map(f => {
+    build_object(decoded.manifest.target.architecture, f)
+  })
+}
+
+///|
+fn verify_file(
+  decoded : @artifact.Artifact,
+  layout : @artifact.ImageLayout,
+  file : @exec_memory.CodeFile,
+) -> Unit raise @code_object.CodeObjectVerifyError {
+  let image = file.size().to_int() - layout.size
+  for i, function in decoded.functions {
+    let start = image + layout.offsets[i]
+    @code_object.verify_range(
+      decoded.manifest.target.architecture,
+      layout.body_lengths[i],
+      offset => file.word(start + offset),
+      relocations=function.relocations,
+      sources=function.sources,
+      traps=function.traps,
+      safepoints=function.safepoints,
+      unwind=function.unwind,
     )
   }
-  code_objects
 }
 
 ///|
@@ -225,22 +273,71 @@ pub fn verify_artifact(
   decoded : @artifact.Artifact,
   compatibility : ArtifactCompatibility,
 ) -> LoadedArtifact raise ArtifactLoadError {
-  verify_artifact_compatibility(decoded, compatibility) catch {
+  guard @artifact.image_layout(decoded.functions) is Some(layout) else {
+    raise NativePreparationFailed(
+      message="module code image exceeds the native size limit",
+    )
+  }
+  verify_image(decoded, compatibility, layout, None)
+}
+
+///|
+fn verify_image(
+  decoded : @artifact.Artifact,
+  expected : ArtifactCompatibility,
+  layout : @artifact.ImageLayout,
+  file : @exec_memory.CodeFile?,
+) -> LoadedArtifact raise ArtifactLoadError {
+  verify_artifact_compatibility(decoded, expected) catch {
     error => raise Incompatible(cause=error)
   }
-  verify_artifact_identities(decoded, compatibility) catch {
+  verify_artifact_identities(decoded, expected) catch {
     error => raise Incompatible(cause=error)
   }
-  let code_objects = build_verified_code_objects(decoded) catch {
+  let code_objects = try {
+    if file is Some(file) {
+      verify_file(decoded, layout, file)
+      []
+    } else {
+      build_verified_code_objects(decoded)
+    }
+  } catch {
     error => raise CodeObjectInvalid(cause=error)
   }
   {
-    artifact: decoded,
+    metadata: decoded,
+    file,
+    layout,
     code_objects,
     context_layout: @context_layout.ContextLayout::new(
       decoded.manifest.context_shape,
     ),
   }
+}
+
+///|
+/// Pin one immutable cache file for validation and private executable views.
+/// Missing files are cache misses. Invalid files follow the normal decode path.
+pub fn load_artifact_file(
+  path : String,
+  compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
+) -> LoadedArtifact? raise ArtifactLoadError {
+  if path.contains("\u0000") {
+    return None
+  }
+  let file = @exec_memory.CodeFile::open(path, limits.max_artifact_bytes)
+  if !file.available() {
+    return None
+  }
+  let (decoded, layout) = @artifact.decode_mapped(
+    file.size(),
+    (offset, count) => file.read(offset, count),
+    limits~,
+  ) catch {
+    error => raise DecodeFailed(cause=error)
+  }
+  Some(verify_image(decoded, compatibility, layout, Some(file)))
 }
 
 ///|

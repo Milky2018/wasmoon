@@ -231,68 +231,92 @@ priv enum InstallFailurePoint {
 }
 
 ///|
-priv enum PreparedLink {
-  PreparedAArch64(
-    @aarch64_target.AArch64LinkPlan[@code_object.RelocationTarget],
-  )
-  PreparedX64(@x64_target.X64LinkPlan[@code_object.RelocationTarget])
-}
-
-///|
-fn PreparedLink::code(self : PreparedLink) -> Array[Byte] {
-  match self {
-    PreparedAArch64(plan) => plan.code()
-    PreparedX64(plan) => plan.code()
-  }
-}
-
-///|
-fn PreparedLink::link(
-  self : PreparedLink,
+fn link_function(
+  object : @code_object.UnlinkedCodeObject,
+  function_index : Int32,
   code_address : Int64,
   resolver : (@code_object.RelocationTarget) -> Int64?,
 ) -> Array[Byte] raise JitInstallError {
-  match self {
-    PreparedAArch64(plan) =>
-      plan.link(code_address, resolver) catch {
+  match object.architecture() {
+    AArch64 =>
+      @aarch64_target.prepare_aarch64_link(object).link(code_address, resolver) catch {
         error =>
-          raise RelocationFailed(function_index=-1, message=error.to_string())
+          raise RelocationFailed(function_index~, message=error.to_string())
       }
-    PreparedX64(plan) =>
-      plan.link(code_address, resolver) catch {
+    X64 =>
+      @x64_target.prepare_x64_link(object).link(code_address, resolver) catch {
         error =>
-          raise RelocationFailed(function_index=-1, message=error.to_string())
+          raise RelocationFailed(function_index~, message=error.to_string())
       }
   }
 }
 
 ///|
-fn prepare_links(
-  loaded : LoadedArtifact,
-) -> Array[PreparedLink] raise JitInstallError {
-  let architecture = loaded.artifact.manifest.target.architecture
-  let plans : Array[PreparedLink] = []
-  let functions = loaded.artifact.functions
-  for index, object in loaded.code_objects() {
-    let function_index = functions[index].identity.function_index
-    match architecture {
-      AArch64 => {
-        let plan = @aarch64_target.prepare_aarch64_link(object) catch {
-          error =>
-            raise RelocationFailed(function_index~, message=error.to_string())
-        }
-        plans.push(PreparedAArch64(plan))
+/// Apply only the fields touched by the target linker. Offsets are relative
+/// to the function in both the read-only image and the private view.
+fn patch_mapped_function(
+  function : @artifact.FunctionCode,
+  address : Int64,
+  veneers : Array[Int32],
+  resolved : Map[@code_object.RelocationTarget, Int64],
+  read : (Int32) -> UInt32,
+  write : (Int32, Int64, Int32) -> Unit,
+) -> Unit raise JitInstallError {
+  let function_index = function.identity.function_index
+  for i, r in function.relocations {
+    guard resolved.get(r.target) is Some(symbol) else {
+      raise RelocationFailed(
+        function_index~,
+        message="unresolved relocation \{i}",
+      )
+    }
+    let target = symbol + r.addend
+    let at = r.offset
+    let ok = match r.kind {
+      Absolute64 => {
+        write(at, target, 8)
+        true
       }
-      X64 => {
-        let plan = @x64_target.prepare_x64_link(object) catch {
-          error =>
-            raise RelocationFailed(function_index~, message=error.to_string())
+      X64PcRelative32 =>
+        @x64_target.relocate_rel32(address, at, target, veneers[i], write)
+      AArch64Call26 | AArch64Jump26 =>
+        @aarch64_target.relocate_branch26(
+          address,
+          at,
+          read(at),
+          target,
+          veneers[i],
+          write,
+        )
+      AArch64Page21 =>
+        match
+          @aarch64_target.relocate_page21(
+            read(at),
+            address + at.to_int64(),
+            target,
+          ) {
+          Some(word) => {
+            write(at, word.to_int64(), 4)
+            true
+          }
+          None => false
         }
-        plans.push(PreparedX64(plan))
+      AArch64PageOffset12 => {
+        write(
+          at,
+          @aarch64_target.relocate_page_offset12(read(at), target).to_int64(),
+          4,
+        )
+        true
       }
     }
+    if !ok {
+      raise RelocationFailed(
+        function_index~,
+        message="relocation \{i} out of range",
+      )
+    }
   }
-  plans
 }
 
 ///|
@@ -332,7 +356,7 @@ fn resolve_static_targets(
   loaded : LoadedArtifact,
 ) -> Map[@code_object.RelocationTarget, Int64] raise JitInstallError {
   let resolved : Map[@code_object.RelocationTarget, Int64] = Map([])
-  let artifact = loaded.artifact
+  let artifact = loaded.metadata
   for import_ in artifact.imports {
     let external_target = @code_object.RelocationTarget::External(
       import_.symbol,
@@ -392,9 +416,9 @@ fn build_installed_imports(
 fn build_installed_function(
   source : @artifact.FunctionCode,
   code_address : Int64,
-  linked_code : Array[Byte],
+  code_size : Int32,
 ) -> InstalledFunction raise JitInstallError {
-  if source.entry_offset < 0 || source.entry_offset >= linked_code.length() {
+  if source.entry_offset < 0 || source.entry_offset >= code_size {
     raise RegistrationFailed(
       function_index=source.identity.function_index,
       message="entry offset is outside linked code",
@@ -404,7 +428,7 @@ fn build_installed_function(
     identity: source.identity,
     code_address,
     entry_address: code_address + source.entry_offset.to_int64(),
-    code_size: linked_code.length(),
+    code_size,
     entry_offset: source.entry_offset,
     frame_size: source.frame_size,
     sources: source.sources.copy(),
@@ -420,33 +444,19 @@ fn install_artifact_with_failure(
   loaded : LoadedArtifact,
   failure? : InstallFailurePoint,
 ) -> InstalledCode raise JitInstallError {
-  let artifact = loaded.artifact
+  let artifact = loaded.metadata
   let function_index = first_function_index(artifact)
   if failure == Some(Resolution) {
     raise ResolutionFailed(kind="injected", name="resolution")
   }
   let resolved = resolve_static_targets(installer, loaded)
-  let plans = prepare_links(loaded)
+  let { offsets, size, code_bytes, lengths, veneer_offsets, .. } = loaded.layout
   let staged : Array[ExecCode] = []
   errdefer release_staged_code(staged)
-  // Lay out the artifact before allocating any executable address. Padding is
-  // physical storage; code quota continues to charge the linked code bytes.
-  let offsets : Array[Int32] = []
-  let mut size = 0
-  let mut code_bytes = 0
-  for plan in plans {
-    let length = plan.code().length()
-    if size > 0x7fff_ffff - 63 || length > 0x7fff_ffff - ((size + 63) & -64) {
-      raise AllocationFailed(function_index~)
-    }
-    size = (size + 63) & -64
-    offsets.push(size)
-    size += length
-    code_bytes += length
-  }
   if size > 0 {
     let reservation = installer.reserve_code(code_bytes)
-    let code = match ExecCode::try_stage(size, code_bytes~, reservation~) {
+    let code = match
+      ExecCode::try_stage(size, file=loaded.file, code_bytes~, reservation~) {
       Some(code) => code
       None => raise AllocationFailed(function_index~)
     }
@@ -456,26 +466,67 @@ fn install_artifact_with_failure(
     }
   }
   let base = if staged.is_empty() { 0L } else { staged[0].ptr() }
-  for index, source in artifact.functions {
-    let address = base +
-      offsets[index].to_int64() +
-      source.entry_offset.to_int64()
-    resolved[Code(source.identity.symbol)] = address
+  if artifact.functions.any(f => f.relocations.any(r => r.target is Code(_))) {
+    for index, source in artifact.functions {
+      let address = base +
+        offsets[index].to_int64() +
+        source.entry_offset.to_int64()
+      resolved[Code(source.identity.symbol)] = address
+    }
   }
   if failure == Some(Relocation) {
     raise RelocationFailed(function_index~, message="injected failure")
   }
-  let linked_code : Array[Array[Byte]] = []
-  for index, plan in plans {
-    let current_index = artifact.functions[index].identity.function_index
-    let bytes = plan.link(base + offsets[index].to_int64(), target => {
-      resolved.get(target)
-    }) catch {
-      RelocationFailed(function_index=_, message~) =>
-        raise RelocationFailed(function_index=current_index, message~)
-      error => raise error
+  // Only live code needs a staging buffer.
+  let image = if loaded.file is None {
+    Some(FixedArray::make(size, b'\x00'))
+  } else {
+    None
+  }
+  for index, function in artifact.functions {
+    let offset = offsets[index]
+    let function_index = function.identity.function_index
+    if loaded.file is Some(file) {
+      if function.relocations.is_empty() {
+        continue
+      }
+      let start = file.size().to_int() - size + offset
+      let mut ok = true
+      patch_mapped_function(
+        function,
+        base + offset.to_int64(),
+        veneer_offsets[index],
+        resolved,
+        at => file.word(start + at),
+        (at, value, width) => {
+          if !staged[0].0.patch_mapped(offset + at, value, width) {
+            ok = false
+          }
+        },
+      )
+      if !ok {
+        raise RelocationFailed(
+          function_index~,
+          message="mapped code patch failed",
+        )
+      }
+      continue
     }
-    linked_code.push(bytes)
+    let object = loaded.code_objects[index]
+    let bytes = if function.relocations.is_empty() {
+      object.code()
+    } else {
+      link_function(object, function_index, base + offset.to_int64(), target => {
+        resolved.get(target)
+      })
+    }
+    if bytes.length() != lengths[index] {
+      raise RelocationFailed(
+        function_index~,
+        message="link plan does not match image layout",
+      )
+    }
+    image.unwrap().mut_view(start=offset).blit_from_array(bytes[:])
   }
   if failure == Some(Registration) {
     raise RegistrationFailed(function_index~, message="injected failure")
@@ -486,7 +537,7 @@ fn install_artifact_with_failure(
       build_installed_function(
         source,
         base + offsets[index].to_int64(),
-        linked_code[index],
+        lengths[index],
       ),
     )
   }
@@ -495,12 +546,6 @@ fn install_artifact_with_failure(
     raise ProtectionFailed(function_index~)
   }
   if size > 0 {
-    let image = Array::make(size, b'\x00')
-    for index, bytes in linked_code {
-      for at, byte in bytes {
-        image[offsets[index] + at] = byte
-      }
-    }
     if !staged[0].finalize(image) {
       raise ProtectionFailed(function_index~)
     }

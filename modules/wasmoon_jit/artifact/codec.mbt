@@ -7,7 +7,7 @@ pub suberror ArtifactEncodeError {
 ///|
 #derive(Eq, Debug)
 pub suberror ArtifactDecodeError {
-  ArtifactTooLarge(size~ : Int32, limit~ : Int32)
+  ArtifactTooLarge(size~ : Int64, limit~ : Int32)
   BadMagic
   UnsupportedVersion(version~ : Int32)
   Truncated(
@@ -139,11 +139,6 @@ fn ByteWriter::write_bytes(self : ByteWriter, value : Bytes) -> Unit {
   for byte in value {
     self.bytes.push(byte)
   }
-}
-
-///|
-fn ByteWriter::write_byte_array(self : ByteWriter, value : Array[Byte]) -> Unit {
-  self.bytes.append(value)
 }
 
 ///|
@@ -306,12 +301,9 @@ fn ByteReader::read_raw(
   if count > remaining {
     raise Truncated(field~, offset=self.position, needed=count, remaining~)
   }
-  let result : Array[Byte] = []
-  for i in 0..<count {
-    result.push(self.data[self.position + i])
-  }
+  let start = self.position
   self.position += count
-  Bytes::from_array(result)
+  self.data[start:self.position].to_owned()
 }
 
 ///|
@@ -941,7 +933,6 @@ fn write_manifest(
       message="expected version \{FORMAT_VERSION}",
     )
   }
-  writer.write_u32(manifest.format_version, "manifest.format_version")
   write_architecture(writer, manifest.target.architecture)
   write_os_abi(writer, manifest.target.operating_system_abi)
   write_endianness(writer, manifest.target.endianness)
@@ -990,10 +981,6 @@ fn write_manifest(
 fn read_manifest(
   reader : ByteReader,
 ) -> CompatibilityManifest raise ArtifactDecodeError {
-  let format_version = reader.read_u32("manifest.format_version")
-  if format_version != FORMAT_VERSION {
-    raise UnsupportedVersion(version=format_version)
-  }
   let target : TargetSpec = {
     architecture: read_architecture(reader),
     operating_system_abi: read_os_abi(reader),
@@ -1044,7 +1031,7 @@ fn read_manifest(
   }
   {
     context_shape,
-    format_version,
+    format_version: FORMAT_VERSION,
     target,
     required_cpu_features,
     jit_abi_version,
@@ -1095,7 +1082,6 @@ fn write_function(
   writer.write_u32(function.entry_offset, "function.entry_offset")
   writer.write_u32(function.frame_size, "function.frame_size")
   writer.write_u32(function.code.length(), "function.code.length")
-  writer.write_byte_array(function.code)
   writer.write_u32(function.relocations.length(), "function.relocations.length")
   for relocation in function.relocations {
     writer.write_u32(relocation.offset, "function.relocation.offset")
@@ -1148,6 +1134,7 @@ fn read_function(
   reader : ByteReader,
   architecture : @code_object.Architecture,
   total_code_bytes : Ref[Int32],
+  lengths : Array[Int32],
 ) -> FunctionCode raise ArtifactDecodeError {
   let identity : FunctionIdentity = {
     function_index: reader.read_u32("function.identity.function_index"),
@@ -1168,7 +1155,7 @@ fn read_function(
     )
   }
   total_code_bytes.val += code_count
-  let code = reader.read_raw(code_count, "function.code").to_array()
+  lengths.push(code_count)
   let entry_alignment = if architecture == AArch64 { 4 } else { 1 }
   if entry_offset >= code_count || entry_offset % entry_alignment != 0 {
     raise InvalidValue(
@@ -1265,7 +1252,7 @@ fn read_function(
     identity,
     entry_offset,
     frame_size,
-    code,
+    code: [],
     relocations,
     sources,
     traps,
@@ -1275,12 +1262,27 @@ fn read_function(
 }
 
 ///|
-/// Encode one v13 Cwasm artifact without resolving symbolic relocations.
+/// Keep metadata off the executable pages. The code section extends to EOF.
+fn image_start(position : Int32, target : TargetSpec) -> Int32 {
+  let alignment = match target.operating_system_abi {
+    MacOS => 16384
+    WindowsMsvc => 65536
+    LinuxGnu | LinuxMusl =>
+      if target.architecture is AArch64 {
+        65536
+      } else {
+        4096
+      }
+  }
+  (position + alignment - 1) & -alignment
+}
+
+///|
+/// Encode a v14 Cwasm artifact with zeroed padding and veneer reservations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   let mut estimated = 256 + artifact.imports.length() * 64
   for function in artifact.functions {
     estimated += 128 +
-      function.code.length() +
       function.relocations.length() * 24 +
       function.sources.length() * 32 +
       function.traps.length() * 16 +
@@ -1288,7 +1290,9 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
       function.unwind.length() * 12
   }
   let writer = ByteWriter::with_capacity(estimated)
-  writer.write_byte_array([b'c', b'w', b'a', b's'])
+  writer.write_bytes(b"cwas")
+  writer.write_u32(FORMAT_VERSION, "manifest.format_version")
+  writer.write_u32(0, "artifact.metadata_size")
   write_manifest(writer, artifact.manifest)
   writer.write_u32(artifact.imports.length(), "artifact.imports.length")
   for import_ in artifact.imports {
@@ -1298,11 +1302,36 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   for function in artifact.functions {
     write_function(writer, function)
   }
-  writer.finish()
+  let metadata_size = writer.bytes.length()
+  for shift in 0..<4 {
+    writer.bytes[8 + shift] = (metadata_size >> (shift * 8)).to_byte()
+  }
+  if artifact.functions.is_empty() {
+    return writer.finish()
+  }
+  guard image_layout(artifact.functions) is Some(layout) else {
+    raise InvalidArtifactField(
+      field="artifact.image",
+      message="code image too large",
+    )
+  }
+  let start = image_start(metadata_size, artifact.manifest.target)
+  if start < 0 || layout.size > 0x7fffffff - start {
+    raise InvalidArtifactField(
+      field="artifact.image",
+      message="artifact too large",
+    )
+  }
+  let image = Array::make(start + layout.size, b'\x00')
+  writer.bytes[:].blit_to(image)
+  for i, function in artifact.functions {
+    function.code[:].blit_to(image, dst_offset=start + layout.offsets[i])
+  }
+  Bytes::from_array(image)
 }
 
 ///|
-/// Decode untrusted v13 Cwasm bytes into ordinary artifact data.
+/// Decode untrusted v14 Cwasm bytes into ordinary artifact data.
 ///
 /// This function performs bounded structural decoding only. The native
 /// `wasmoon_jit` facade performs compatibility and code-object verification
@@ -1311,14 +1340,62 @@ pub fn decode(
   data : Bytes,
   limits~ : DecodeLimits = DecodeLimits::default(),
 ) -> Artifact raise ArtifactDecodeError {
-  if data.length() > limits.max_artifact_bytes {
-    raise ArtifactTooLarge(size=data.length(), limit=limits.max_artifact_bytes)
+  decode_image(data, data.length(), limits, mapped=false).0
+}
+
+///|
+/// Decode only metadata. All bodies stay in the mapped image.
+pub fn decode_mapped(
+  size : Int64,
+  read : (Int32, Int32) -> Bytes,
+  limits~ : DecodeLimits = DecodeLimits::default(),
+) -> (Artifact, ImageLayout) raise ArtifactDecodeError {
+  if size < 0L {
+    raise InvalidValue(field="artifact.size", message="negative file size")
   }
-  let reader = ByteReader(data, limits)
+  if size > limits.max_artifact_bytes.to_int64() {
+    raise ArtifactTooLarge(size~, limit=limits.max_artifact_bytes)
+  }
+  let size = size.to_int()
+  let header = ByteReader(read(0, Int32::min(12, size)), limits)
+  let count = read_header(header)
+  if count < 12 || count > size {
+    raise InvalidValue(
+      field="artifact.metadata_size",
+      message="invalid metadata extent",
+    )
+  }
+  decode_image(read(0, count), size, limits, mapped=true)
+}
+
+///|
+fn read_header(reader : ByteReader) -> Int32 raise ArtifactDecodeError {
   let magic = reader.read_raw(4, "magic")
   if magic != Bytes::from_array([b'c', b'w', b'a', b's']) {
     raise BadMagic
   }
+  let version = reader.read_u32("manifest.format_version")
+  if version != FORMAT_VERSION {
+    raise UnsupportedVersion(version~)
+  }
+  reader.read_u32("artifact.metadata_size")
+}
+
+///|
+fn decode_image(
+  data : Bytes,
+  size : Int32,
+  limits : DecodeLimits,
+  mapped~ : Bool,
+) -> (Artifact, ImageLayout) raise ArtifactDecodeError {
+  if size > limits.max_artifact_bytes {
+    raise ArtifactTooLarge(
+      size=size.to_int64(),
+      limit=limits.max_artifact_bytes,
+    )
+  }
+  let reader = ByteReader(data, limits)
+  let metadata_size = read_header(reader)
   let manifest = read_manifest(reader)
   let import_count = reader.read_count(
     "artifact.imports.length",
@@ -1333,14 +1410,50 @@ pub fn decode(
     limits.max_functions,
   )
   let functions : Array[FunctionCode] = []
+  let lengths = []
   let total_code_bytes = Ref(0)
   for _ in 0..<function_count {
     functions.push(
-      read_function(reader, manifest.target.architecture, total_code_bytes),
+      read_function(
+        reader,
+        manifest.target.architecture,
+        total_code_bytes,
+        lengths,
+      ),
     )
   }
-  if reader.remaining() != 0 {
-    raise TrailingBytes(count=reader.remaining())
+  if reader.position != metadata_size {
+    raise InvalidValue(
+      field="artifact.metadata_size",
+      message="incorrect metadata extent",
+    )
   }
-  { manifest, imports, functions, }
+  let start = if functions.is_empty() {
+    reader.position
+  } else {
+    image_start(reader.position, manifest.target)
+  }
+  guard start >= reader.position &&
+    image_layout_with_lengths(functions, Some(lengths)) is Some(layout) else {
+    raise InvalidValue(field="artifact.image", message="code image too large")
+  }
+  if layout.size > size - start {
+    raise Truncated(
+      field="artifact.image",
+      offset=start,
+      needed=layout.size,
+      remaining=Int32::max(0, size - start),
+    )
+  }
+  if start + layout.size != size {
+    raise TrailingBytes(count=size - start - layout.size)
+  }
+  if !mapped {
+    for i, function in functions {
+      let offset = start + layout.offsets[i]
+      let code = data[offset:offset + lengths[i]].to_array()
+      functions[i] = { ..function, code, }
+    }
+  }
+  ({ manifest, imports, functions, }, layout)
 }

@@ -17,7 +17,7 @@ struct LoadedArtifact {
 fn prepare_loaded_artifact(
   verified : @artifact_loader.LoadedArtifact,
 ) -> LoadedArtifact raise ArtifactLoadError {
-  let functions = verified.artifact.functions
+  let functions = verified.metadata.functions
   let safepoints = if functions.any(f => !f.safepoints.is_empty()) {
     let mut count = 0
     for function in functions {
@@ -76,7 +76,22 @@ pub fn load_artifact(
 }
 
 ///|
-/// Portable verified input for code installation and inspection.
+/// Pin a trusted, immutable .cwasm file for direct mapping at installation.
+/// An unavailable file returns None. Verification errors leave the file intact.
+pub fn load_artifact_file(
+  path : String,
+  compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
+) -> LoadedArtifact? raise ArtifactLoadError {
+  guard @artifact_loader.load_artifact_file(path, compatibility, limits~)
+    is Some(verified) else {
+    return None
+  }
+  Some(prepare_loaded_artifact(verified))
+}
+
+///|
+/// Verified input for code installation and inspection.
 pub fn LoadedArtifact::verified(
   self : LoadedArtifact,
 ) -> @artifact_loader.LoadedArtifact {
@@ -85,7 +100,7 @@ pub fn LoadedArtifact::verified(
 
 ///|
 pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
-  self.verified.artifact
+  self.verified.artifact()
 }
 
 ///|
