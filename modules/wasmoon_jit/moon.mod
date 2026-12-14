@@ -1,6 +1,6 @@
 name = "Milky2018/wasmoon_jit"
 
-version = "0.22.0"
+version = "0.23.0"
 
 readme = "README.mbt.md"
 
@@ -14,8 +14,8 @@ description = "Standalone WebAssembly JIT compiler, artifact installer, and nati
 
 import {
   "moonbitlang/x@0.5.9",
-  "Milky2018/wasm_core@0.22.0",
-  "Milky2018/milkir@0.22.0",
+  "Milky2018/wasm_core@0.23.0",
+  "Milky2018/milkir@0.23.0",
 }
 
 preferred_target = "native"
