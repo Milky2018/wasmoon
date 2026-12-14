@@ -128,9 +128,9 @@ specific backend. Cross-compilation uses the baseline CPU for that architecture.
   imports. It leaves compilation order and reachability unchanged. If native
   lowering fails for another function, `explore` continues collecting the
   requested diagnostics and exits with a nonzero status.
-- `--formbt` applies the MoonBit profile. Add `--open-store` to disable
-  private table specialization as for a main module with preloads or an
-  embedder that can modify tables.
+- `--formbt` applies the MoonBit profile.
+- `--open-store` disables private table specialization in either profile,
+  matching a main module with preloads or an embedder that can modify tables.
 - `--enable-cancellation` inserts cancellation safepoints.
 - `--canonicalize-nans` enables arithmetic NaN canonicalization.
 - `--memory-max PAGES` supplies the bound maximum for memory 0 when its
