@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
   "moonbitlang/core/json",
+  "moonbitlang/core/path",
 }
 ----
 
@@ -31,6 +32,7 @@ async fn main {
     wasm, b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x0a\x01\x06_start\x00\x00\x0a\x06\x01\x04\x00\x41\x2a\x0b",
   )
   async fn run(
+    directory : String,
     label : String,
     fresh : Bool,
     hit : Bool,
@@ -42,7 +44,7 @@ async fn main {
         binary,
         ["run", wasm],
         extra_env={
-          "WASMOON_JIT_CACHE_DIR": cache,
+          "WASMOON_JIT_CACHE_DIR": directory,
           "WASMOON_JIT_CACHE_REPORT": report,
         },
         stdout=Collect,
@@ -67,7 +69,7 @@ async fn main {
     }
     println("\{label}: " + actual.stringify())
   }
-  run("cold", true, false, Some(true))
+  run(cache, "cold", true, false, Some(true))
   guard @fs.readdir(cache) is [name] else {
     fail("expected exactly one cache artifact")
   }
@@ -75,17 +77,32 @@ async fn main {
   let entry = cache + "/" + name
   let original = @fs.read_binary(entry)
   let modified = @fs.mtime(entry)
-  run("warm", false, true, None)
+  run(cache, "warm", false, true, None)
   assert_true(
     @fs.read_binary(entry) == original && @fs.mtime(entry) == modified,
   )
   @fs.write_binary(entry, b"corrupt artifact")
-  run("corrupt", true, false, Some(true))
+  run(cache, "corrupt", true, false, Some(true))
   assert_true(@fs.read_binary(entry) == original)
   @fs.remove(entry)
   @fs.mkdir(entry)
-  run("write-failed", true, false, Some(false))
+  run(cache, "write-failed", true, false, Some(false))
   @fs.remove(cache, recursive=true)
   @fs.write_binary(cache, b"not a cache directory")
-  run("cache-unavailable", true, false, None)
+  run(cache, "cache-unavailable", true, false, None)
+  if @async.platform is Linux &&
+    @fs.read_text("/proc/self/mounts")
+    .split("\n")
+    .any(line => {
+      let fields = line.split(" ").to_array()
+      fields.length() >= 4 &&
+      fields[1] == "/dev/shm" &&
+      fields[3].split(",").any(opt => opt == "noexec")
+    }) {
+    let directory = "/dev/shm/" + @path.Path(root).basename().to_owned()
+    @fs.mkdir(directory)
+    defer @fs.remove(directory, recursive=true)
+    run(directory, "noexec cold", true, false, Some(true))
+    run(directory, "noexec warm", true, false, Some(true))
+  }
 }

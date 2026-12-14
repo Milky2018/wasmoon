@@ -18,6 +18,8 @@ pub const X64_INTEGER_OVERFLOW_BRK : UInt32 = 5
 
 pub const X64_INVALID_CONVERSION_BRK : UInt32 = 3
 
+pub const X64_VENEER_SIZE : Int32 = 14
+
 pub fn decode_instruction(ArrayView[Byte], offset? : Int32) -> (Int32, String)?
 
 pub fn emit_modrm(CodeBuffer, Int32, Int32, Int32) -> Unit
@@ -32,6 +34,8 @@ pub fn fits_signed_imm8(Int32) -> Bool
 
 pub fn[Target : Eq] prepare_x64_link(Array[Byte], Array[X64Reloc[Target]]) -> X64LinkPlan[Target] raise X64LinkError
 
+pub fn relocate_rel32(Int64, Int32, Int64, Int32, (Int32, Int64, Int32) -> Unit) -> Bool
+
 pub let sysv_callee_saved_gprs : ReadOnlyArray[Int32]
 
 pub let sysv_caller_saved_gprs : ReadOnlyArray[Int32]
@@ -39,6 +43,8 @@ pub let sysv_caller_saved_gprs : ReadOnlyArray[Int32]
 pub let sysv_int_arg_regs : ReadOnlyArray[Int32]
 
 pub let sysv_int_result_regs : ReadOnlyArray[Int32]
+
+pub fn try_patch_rel32(Array[Byte], Int32, Int64) -> Bool
 
 pub let win64_int_arg_regs : ReadOnlyArray[Int32]
 

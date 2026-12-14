@@ -689,7 +689,7 @@ async fn run_with_jit(
     }
   }
   record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-  // Compile and verify the same v13 artifact shape used by persisted cache hits.
+  // Compile and verify the same v14 artifact shape used by persisted cache hits.
   let (loaded, debug_db, fresh_artifact) = match cached_artifact {
     Some(loaded) => (loaded, None, None)
     None => {

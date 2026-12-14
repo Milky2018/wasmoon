@@ -4,6 +4,7 @@
 /// their target modules and do not cross this diagnostics facade.
 #derive(Debug)
 pub struct JitPipelineDiagnostics {
+  unlinked : @code_object.UnlinkedCodeObject
   target_vcode : String
   allocated_vcode : String
   code_object : String

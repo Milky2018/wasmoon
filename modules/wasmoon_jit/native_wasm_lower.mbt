@@ -363,6 +363,7 @@ pub fn NativeCompiler::diagnose_wasm_body(
       detail: Allocated,
       on_native: fn(snapshot) {
         diagnostics = Some(JitPipelineDiagnostics::{
+          unlinked: snapshot.object,
           target_vcode: snapshot.target_vcode.unwrap(),
           allocated_vcode: snapshot.allocated_vcode.unwrap(),
           code_object: snapshot.code_object(),

@@ -23,15 +23,6 @@ fn decode_error(
 }
 
 ///|
-fn prefix(bytes : Bytes, length : Int32) -> Bytes {
-  let result : Array[Byte] = []
-  for i in 0..<length {
-    result.push(bytes[i])
-  }
-  Bytes::from_array(result)
-}
-
-///|
 fn replace_i64_payload(
   bytes : Bytes,
   old_value : Int64,
@@ -100,13 +91,13 @@ test "decoder returns structured format errors" {
   let old_version = encoded.to_array()
   old_version[4] = b'\x08'
   let unknown_architecture = encoded.to_array()
-  unknown_architecture[8] = b'\xFF'
+  unknown_architecture[12] = b'\xFF'
   let excessive_feature_count = encoded.to_array()
-  for index in 12..<16 {
+  for index in 16..<20 {
     excessive_feature_count[index] = b'\xFF'
   }
   let invalid_utf8 = encoded.to_array()
-  invalid_utf8[20] = b'\xFF'
+  invalid_utf8[24] = b'\xFF'
   let trailing = encoded.to_array()
   trailing.push(b'\x00')
   let artifact = sample_artifact()
@@ -248,7 +239,7 @@ test "decoder enforces every variable-length resource class" {
     ],
     content=(
       #|[
-      #|  ArtifactTooLarge(size=434, limit=433),
+      #|  ArtifactTooLarge(size=16404, limit=16403),
       #|  LimitExceeded(
       #|    field="manifest.required_cpu_features.length",
       #|    count=1,
@@ -287,8 +278,49 @@ test "decoder enforces every variable-length resource class" {
 test "every proper encoded prefix is rejected as truncated" {
   let encoded = @artifact.encode(sample_artifact())
   for length in 0..<encoded.length() {
-    assert_true(decode_result(prefix(encoded, length)) is Some(_))
+    assert_true(decode_result(encoded[:length].to_owned()) is Some(_))
   }
+}
+
+///|
+test "mapped decoding bounds the image before reading any function bytes" {
+  let a = sample_artifact()
+  let raw = @artifact.encode(a)
+  let reads = []
+  fn decode(
+    data : Bytes,
+  ) -> @artifact.Artifact raise @artifact.ArtifactDecodeError {
+    let (metadata, _) = @artifact.decode_mapped(data.length().to_int64(), (
+      offset,
+      count,
+    ) => {
+      reads.push((offset, count))
+      data.exact_view(start=offset, end=offset + count).to_owned()
+    })
+    metadata
+  }
+  let bad_extent = raw.to_array()
+  bad_extent[8] = 0
+  bad_extent[9] = 0
+  for
+    data in [
+      Bytes::from_array(bad_extent),
+      raw[:raw.length() - 1].to_owned(),
+      raw + b"x",
+    ] {
+    try decode(data) catch {
+      InvalidValue(..) | Truncated(..) | TrailingBytes(..) => ()
+      e => fail("\{Repr(e)}")
+    } noraise {
+      _ => fail("accepted an invalid image extent")
+    }
+  }
+  assert_true(reads.all(r => r.0 == 0 && r.1 < 16384))
+  reads.clear()
+  assert_true(decode(raw).functions.all(f => f.code.is_empty()))
+  assert_eq(reads[0], (0, 12))
+  assert_eq(reads.length(), 2)
+  assert_true(reads[1].1 < 16384)
 }
 
 ///|

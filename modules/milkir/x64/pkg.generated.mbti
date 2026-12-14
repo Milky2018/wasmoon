@@ -13,6 +13,8 @@ import {
 }
 
 // Values
+pub const X64_VENEER_SIZE : Int32 = 14
+
 pub fn allocate(@vcode.Function[X64Inst]) -> @vcode.Allocation raise X64AllocationError
 
 pub fn compile(@vcode.Function[X64Inst], features? : X64Features, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
@@ -26,6 +28,10 @@ pub fn emit(@vcode.Function[X64Inst], @vcode.Allocation, X64Frame) -> @code_obje
 pub fn plan_frame(@vcode.Function[X64Inst], @vcode.Allocation) -> X64Frame raise X64FrameError
 
 pub fn prepare_x64_link(@code_object.UnlinkedCodeObject) -> @x64_target.X64LinkPlan[@code_object.RelocationTarget] raise @x64_target.X64LinkError
+
+pub fn relocate_rel32(Int64, Int32, Int64, Int32, (Int32, Int64, Int32) -> Unit) -> Bool
+
+pub fn try_patch_rel32(Array[Byte], Int32, Int64) -> Bool
 
 pub fn verify_allocation(@vcode.Function[X64Inst], @vcode.Allocation) -> Unit raise X64AllocationError
 
