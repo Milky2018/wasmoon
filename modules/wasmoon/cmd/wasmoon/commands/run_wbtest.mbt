@@ -370,7 +370,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-81", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-82", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(@wasmoon_jit.save_jit_cache(path, previous) is Ok(_), content="true")
@@ -380,13 +380,12 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   )
   debug_inspect(
     (
-      current.manifest.codegen_revision,
-      previous.manifest.codegen_revision,
+      current.manifest.codegen_revision != previous.manifest.codegen_revision,
       loaded is None,
       @fs.exists(path),
     ),
     content=(
-      #|("direct-vcode-82", "direct-vcode-81", true, false)
+      #|(true, true, false)
     ),
   )
 }
@@ -451,7 +450,7 @@ test "CLI JIT signatures follow function indices with mixed imports" {
     ),
   )
   debug_inspect(
-    build_jit_func_signatures(code),
+    @core_jit.build_func_signatures(code),
     content="[([I32], [I64]), ([], [F32])]",
   )
 }
@@ -648,6 +647,8 @@ async test "mapped module retains local calls across file replacement and repeat
   assert_true(verified.file is Some(_))
   assert_true(verified.metadata.functions.all(f => f.code.is_empty()))
   assert_true(verified.code_objects.is_empty())
+  verified.layout.offsets.clear()
+  verified.metadata.functions[0].identity.signature.results.clear()
   assert_eq(loaded.artifact(), a)
   assert_eq(loaded.code_objects()[0].code(), a.functions[0].code)
   let other = compile_module(minimal_i32_const_module_bytes())
@@ -664,7 +665,7 @@ async test "mapped module retains local calls across file replacement and repeat
     _ => fail("accepted the replacement with the original module identity")
   }
   assert_true(@fs.exists(path))
-  let signatures = build_jit_func_signatures(m)
+  let signatures = @core_jit.build_func_signatures(m)
   let first = @jit.JITModule::load_artifact(loaded, signatures)
   defer first.close()
   let second = @jit.JITModule::load_artifact(loaded, signatures)
@@ -694,7 +695,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     verify_compiled_jit_artifact(
       compile_module(@encoder.encode_bytes(provider)),
     ),
-    build_jit_func_signatures(provider),
+    @core_jit.build_func_signatures(provider),
   )
   defer host.close()
   async fn run(
@@ -710,7 +711,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     let code = input.validated_module().snapshot()
     let instance = @jit.JITModule::load_artifact_with_imports(
       loaded,
-      build_jit_func_signatures(code),
+      @core_jit.build_func_signatures(code),
       { "env": { "value": host.get_func_ptr(provider_index) } },
     )
     defer instance.close()
@@ -721,6 +722,30 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     fail("expected one cache entry")
   }
   debug_inspect(run(input, 1, false), content="(false, [42])")
+  // The same file-backed image must dispatch through each instance's imports.
+  let mapped = input.load_or_compile(cache_dir~, formbt=false)
+  assert_true(mapped.verified().file is Some(_))
+  let signatures = @core_jit.build_func_signatures(
+    input.validated_module().snapshot(),
+  )
+  let budget = @runtime.ResourceBudget::new()
+  fn bind(index : Int32) -> @jit.JITModule raise {
+    @jit.JITModule::load_artifact_with_imports(
+      mapped,
+      signatures,
+      { "env": { "value": host.get_func_ptr(index) } },
+      resource_budget=Some(budget),
+    )
+  }
+  let first = bind(0)
+  defer first.close()
+  let second = bind(1)
+  defer second.close()
+  assert_eq(first.call_with_context(first.get_func(1).unwrap(), []), [41L])
+  first.close()
+  assert_eq(second.call_with_context(second.get_func(1).unwrap(), []), [42L])
+  second.close()
+  assert_eq(budget.used(CodeBytes), 0L)
   debug_inspect(run(input, 0, true), content="(true, [41])")
   debug_inspect(run(input, 1, true), content="(false, [42])")
   let changed = @core_wat.parse(

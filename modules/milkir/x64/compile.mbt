@@ -59,6 +59,7 @@ fn CompilationSession::compile_selected_function(
   function : @vcode.Function[X64Inst],
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
+  include_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
   verify_feature_requirements(function, self.features) catch {
@@ -103,7 +104,14 @@ fn CompilationSession::compile_selected_function(
   on_event(EmissionFinished)
   if on_diagnostics is Some(observe) {
     let selected_text = function.summary()
-    observe(selected_text, selected_text + allocation.summary())
+    observe(
+      selected_text,
+      if include_allocation {
+        selected_text + allocation.summary()
+      } else {
+        ""
+      },
+    )
   }
   (object, frame.frame_size())
 }
@@ -132,12 +140,14 @@ pub fn CompilationSession::compile_selected(
   selected : SelectedFunction,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
+  include_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError {
   self.compile_selected_function(
     selected.constructed.function,
     on_event~,
     verify_allocation~,
+    include_allocation~,
     on_diagnostics~,
   )
 }

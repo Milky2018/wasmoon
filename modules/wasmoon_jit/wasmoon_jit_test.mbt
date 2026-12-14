@@ -109,6 +109,55 @@ test "native diagnostics stream MilkIR directly into both targets" {
 }
 
 ///|
+test "selective diagnostics and trap dumps preserve the production artifact" {
+  let m = @types.Module::simple([I32], [I32], [LocalGet(0)], "id")
+  for arch in [@wasmoon_jit.NativeTarget::X64, AArch64] {
+    let target = Some(arch)
+    let expected = @wasmoon_jit.compile_module_to_jit(
+        m,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        target~,
+      ).0
+    for detail in [@wasmoon_jit.VCodeDetail::NoVCode, Selected, Allocated] {
+      for dump in [false, true] {
+        let events = []
+        let (artifact, db) = @wasmoon_jit.compile_module_to_jit(
+          m,
+          debug=false,
+          dump_on_trap=dump,
+          opt_level=2,
+          target~,
+          diagnostics=Some({
+            function_index: None,
+            milkir: false,
+            optimized: true,
+            vcode: detail,
+            on_function: event => events.push(event),
+          }),
+        )
+        assert_true(expected == artifact)
+        assert_eq(events.length(), 1)
+        let event = events[0]
+        assert_true(event.milkir is None)
+        assert_true(event.optimized is Some(_))
+        guard event.native is Ok(native) else { fail("missing native result") }
+        assert_eq(native.object.code(), expected.functions[0].code)
+        assert_eq(native.target_vcode is None, detail is NoVCode)
+        assert_eq(native.allocated_vcode is Some(_), detail is Allocated)
+        if dump {
+          let record = db.unwrap().get(0).unwrap()
+          assert_true(record.target_vcode.contains("vcode id"))
+          assert_true(record.allocated_vcode.contains("allocation id"))
+          assert_eq(record.machine_code, native.machine_code())
+        }
+      }
+    }
+  }
+}
+
+///|
 test "JIT diagnostics return invalid Wasm dialect errors" {
   let builder = @milkir.FunctionBuilder("invalid_wasm_dialect")
   builder.add_param(Ptr) |> ignore
@@ -410,18 +459,13 @@ test "hostcall trampolines support V128 registers" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
+  // XMM0 and RSP need no REX prefix.
   let mut x64_has_store = false
   let mut x64_has_load = false
-  for i in 0..<(x64_host.code.length() - 3) {
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x7f {
-      x64_has_store = true
-    }
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x6f {
-      x64_has_load = true
+  for i in 0..<(x64_host.code.length() - 2) {
+    if x64_host.code[i] == 0xf3 && x64_host.code[i + 1] == 0x0f {
+      x64_has_store = x64_has_store || x64_host.code[i + 2] == 0x7f
+      x64_has_load = x64_has_load || x64_host.code[i + 2] == 0x6f
     }
   }
   inspect(x64_has_store, content="true")
@@ -457,7 +501,8 @@ fn code_contains_x64_rsp_int_load(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x8b &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -486,7 +531,8 @@ fn code_contains_x64_rsp_int_store(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -502,7 +548,8 @@ fn code_contains_x64_r11_store_to_r12(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4d &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x9c &&
+      (code[i + 2] & 0x3f) == 0x1c &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -516,7 +563,10 @@ fn code_contains_x64_r14_int_load(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x8b && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x8b &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }
@@ -529,7 +579,10 @@ fn code_contains_x64_r14_int_store(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x89 && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x89 &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }

@@ -75,3 +75,15 @@ fn image_layout_with_lengths(
     code_bytes,
   })
 }
+
+///|
+/// Detach editable inspection data from the verified installation layout.
+pub fn ImageLayout::copy(self : ImageLayout) -> ImageLayout {
+  {
+    ..self,
+    offsets: self.offsets.copy(),
+    lengths: self.lengths.copy(),
+    body_lengths: self.body_lengths.copy(),
+    veneer_offsets: self.veneer_offsets.map(offsets => offsets.copy()),
+  }
+}

@@ -12,6 +12,7 @@ import {
 
 #cfg(target="native")
 import {
+  "Milky2018/wasmoon_jit/native/global_cell",
   "Milky2018/wasmoon_jit/native/bridge" @native_bridge,
   "Milky2018/wasmoon_jit/native/ffi" @jit_ffi,
 }
@@ -29,6 +30,7 @@ options(
     "store_references_native.mbt": [ "native" ],
     "store_references_wasm.mbt": [ "wasm" ],
     "table_native_test.mbt": [ "native" ],
+    "global_native.mbt": [ "native" ],
     "table_native.mbt": [ "native" ],
     "table_wasm.mbt": [ "wasm" ],
     "resource_budget_wasm.mbt": [ "wasm" ],

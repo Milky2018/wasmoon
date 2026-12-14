@@ -23,6 +23,7 @@ fn compile_component_artifact(
   actual_memory_max : Int32?,
   opt_level : Int32,
   source_bytes~ : Bytes,
+  nan_canonicalization~ : Bool,
   rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
@@ -48,6 +49,7 @@ fn compile_component_artifact(
   }
   let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
     module_,
+    nan_canonicalization~,
     debug=false,
     dump_on_trap=false,
     actual_memory_max~,
@@ -89,6 +91,18 @@ fn compile_component_artifact(
 }
 
 ///|
+fn verify_component_artifact(
+  artifact : @artifact.Artifact,
+) -> @wasmoon_jit.LoadedArtifact raise @runtime_impl.ComponentRuntimeError {
+  @wasmoon_jit.verify_compiled_jit_artifact(artifact) catch {
+    error =>
+      raise NativeCompilationFailed(
+        "compiled artifact verification failed: \{Repr(error)}",
+      )
+  }
+}
+
+///|
 fn load_component_jit_context(
   definition : @runtime_impl.CoreModuleDefinition,
   instance : @runtime.ModuleInstance,
@@ -100,7 +114,7 @@ fn load_component_jit_context(
   prepared_code~ : NativeComponentCode? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = EntryTrampolineCache(),
   on_compile~ : () -> Unit = fn() { () },
-) -> (@core_jit.JITModuleContext, @core_jit.FuncrefRegistration) raise @runtime_impl.ComponentRuntimeError {
+) -> @core_jit.JITModuleContext raise @runtime_impl.ComponentRuntimeError {
   // Checkpoints and compile hooks may reenter caller code. Keep effect proofs,
   // compiled bodies and the later installation metadata on the same snapshot.
   let (module_, source_bytes) = match definition {
@@ -133,53 +147,46 @@ fn load_component_jit_context(
   let rewritten_binary = if physical_equal(lowered_module, module_) {
     None
   } else {
-    let binary = @encoder.encode_bytes(lowered_module)
-    if binary == @encoder.encode_bytes(module_) {
-      None
-    } else {
-      Some(binary)
-    }
+    Some(@encoder.encode_bytes(lowered_module))
   }
   let prepared = match (prepared_code, source_bytes) {
     (Some(code), Some(bytes)) if code.target == target &&
       code.opt_level == opt_level &&
       code.formbt == formbt &&
+      code.nan_canonicalization == store.nan_canonicalization &&
       rewritten_binary is None => code.artifacts.get((bytes, actual_memory_max))
     _ => None
   }
-  let artifact = match prepared {
-    Some(artifact) => artifact
+  let loaded = match prepared {
+    Some(loaded) => loaded
     None => {
       on_compile()
       let instruction_sources = match definition {
         BinaryModule(decoded) => decoded.instruction_sources()
         HostModule(_) => []
       }
-      compile_component_artifact(
-        lowered_module,
-        target,
-        actual_memory_max,
-        opt_level,
-        source_bytes=source_bytes.unwrap_or_else(() => {
-          @encoder.encode_bytes(module_)
-        }),
-        rewritten_binary~,
-        instruction_sources~,
-        checkpoint~,
-        formbt~,
+      verify_component_artifact(
+        compile_component_artifact(
+          lowered_module,
+          target,
+          actual_memory_max,
+          opt_level,
+          source_bytes=source_bytes.unwrap_or_else(() => {
+            @encoder.encode_bytes(module_)
+          }),
+          rewritten_binary~,
+          nan_canonicalization=store.nan_canonicalization,
+          instruction_sources~,
+          checkpoint~,
+          formbt~,
+        ),
       )
     }
   }
-  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact) catch {
-    error =>
-      raise NativeCompilationFailed(
-        "compiled artifact verification failed: \{Repr(error)}",
-      )
-  }
-  let jit_module = @jit.JITModule::load_artifact_with_imports(
+  let jit_module = @jit.JITModule::load_with_import_resolver(
     loaded,
     @core_jit.build_func_signatures(lowered_module),
-    @core_jit.build_external_imports_for_jit(lowered_module, instance, store),
+    @core_jit.jit_import_resolver(instance, store),
     resource_budget=store.resource_budget,
     entry_cache~,
     function_names=Array::makei(
@@ -189,8 +196,7 @@ fn load_component_jit_context(
     ),
   ) catch {
     CodeQuotaExceeded => raise ResourceLimitExceeded(CodeBytes)
-    ContextAllocationFailed(..)
-    | ImportTrampolineAllocationFailed(..) as error =>
+    ContextAllocationFailed(..) as error =>
       raise ResourceExhausted(error.to_string())
     ArtifactInstallationFailed(cause~) as error =>
       match cause {
@@ -205,17 +211,16 @@ fn load_component_jit_context(
     error =>
       raise NativeCompilationFailed("artifact installation failed: \{error}")
   }
-  errdefer jit_module.close()
-  @core_jit.bind_owned_jit_module_context(
+  let (context, _) = @core_jit.bind_owned_jit_module_context(
     lowered_module,
     jit_module,
     instance,
     store,
     classify_suspension~,
   ) catch {
-    GlobalInit(error) | SegmentInit(error) =>
-      raise NativeCompilationFailed("reference transfer failed: \{error}")
-    FuncrefRegistration(error)
+    GlobalInit(error)
+    | SegmentInit(error)
+    | FuncrefRegistration(error)
     | MemoryInit(error)
     | TableInit(error)
     | HostcallDispatcher(error) =>
@@ -225,4 +230,5 @@ fn load_component_jit_context(
         "JIT native fiber stack configuration failed",
       )
   }
+  context
 }

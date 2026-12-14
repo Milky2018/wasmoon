@@ -25,6 +25,7 @@ priv struct ConstPoolFixup {
 priv struct CodeBuffer {
   encoder : @encoding.CodeBuffer
   code : Array[Byte]
+  inline_data : Array[@code_object.InlineData]
   x64_fixups : Array[X64RelativeFixup]
   relocations : Array[@code_object.Relocation]
   features : X64Features
@@ -80,6 +81,7 @@ fn CodeBuffer::CodeBuffer(
   {
     code,
     encoder: CodeBuffer(code),
+    inline_data: [],
     x64_fixups: [],
     relocations: [],
     features,
@@ -115,6 +117,12 @@ fn CodeBuffer::intern_pool_128(
 }
 
 ///|
+fn CodeBuffer::emit_trap(self : CodeBuffer, payload : Int32) -> Unit {
+  self.inline_data.push({ offset: self.position() + 1, length: 2, width: 2, })
+  self.encoder.x86_emit_trap_imm16(payload)
+}
+
+///|
 fn CodeBuffer::emit_u64_le_data(self : CodeBuffer, value : UInt64) -> Unit {
   for shift in [0, 8, 16, 24, 32, 40, 48, 56] {
     self.code.push(((value >> shift) & 0xFFUL).to_byte())
@@ -131,6 +139,11 @@ fn CodeBuffer::flush_constant_pool(
   while (self.position() & 7) != 0 {
     self.emit_byte(0xCC)
   }
+  self.inline_data.push({
+    offset: self.position(),
+    length: self.pool_128.length() * 16,
+    width: 8,
+  })
   let offsets_128 : Array[Int32] = Array::make(self.pool_128.length(), 0)
   for index, entry in self.pool_128 {
     offsets_128[index] = self.position()
@@ -3455,7 +3468,7 @@ fn emit_float_trap(
   } else {
     X64_INTEGER_OVERFLOW_BRK
   }
-  buffer.encoder.x86_emit_trap_imm16(payload.reinterpret_as_int())
+  buffer.emit_trap(payload.reinterpret_as_int())
   buffer.patch_local_rel8(skip, buffer.position())
   trap_offset
 }
@@ -4367,9 +4380,7 @@ fn emit_instruction(
       }
       let nonzero = buffer.emit_local_jcc_rel8(RawNe)
       metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_trap_imm16(
-        X64_DIVISION_BY_ZERO_BRK.reinterpret_as_int(),
-      )
+      buffer.emit_trap(X64_DIVISION_BY_ZERO_BRK.reinterpret_as_int())
       buffer.patch_local_rel8(nonzero, buffer.position())
     }
     TrapIfSignedDivOverflow(width) => {
@@ -4397,9 +4408,7 @@ fn emit_instruction(
       }
       let dividend_is_safe = buffer.emit_local_jcc_rel8(RawNe)
       metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_trap_imm16(
-        X64_INTEGER_OVERFLOW_BRK.reinterpret_as_int(),
-      )
+      buffer.emit_trap(X64_INTEGER_OVERFLOW_BRK.reinterpret_as_int())
       buffer.patch_local_rel8(divisor_is_safe, buffer.position())
       buffer.patch_local_rel8(dividend_is_safe, buffer.position())
     }
@@ -4947,9 +4956,7 @@ fn emit_instruction(
       )
     Trap(reason) => {
       metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_trap_imm16(
-        reason.native_payload().reinterpret_as_int(),
-      )
+      buffer.emit_trap(reason.native_payload().reinterpret_as_int())
     }
     Return => {
       emit_epilogue(buffer, frame)
@@ -5287,7 +5294,13 @@ fn emit_verified_with_features(
   }
   patch_branches(buffer, function, block_offsets)
   buffer.flush_constant_pool()
-  let object = sites.build(X64, buffer.code, buffer.relocations, unwind) catch {
+  let object = sites.build(
+    X64,
+    buffer.code,
+    buffer.relocations,
+    unwind,
+    inline_data=buffer.inline_data,
+  ) catch {
     error => raise InvalidCodeObject(cause=error)
   }
   (object, buffer.emitted_features)

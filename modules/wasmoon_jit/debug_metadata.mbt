@@ -25,11 +25,11 @@ pub(all) struct TrapReport {
   signal : Int32
   signal_name : String
   pc : Int64
-  lr : Int64
+  link_register : Int64
   fp : Int64
-  frame_lr : Int64
+  frame_return_address : Int64
   fault_addr : Int64
-  brk_imm : Int32
+  trap_immediate : Int32
   wasm_func_idx : Int32?
   wasm_func_name : String?
   wasm_offset : Int64?
@@ -136,17 +136,19 @@ pub fn format_trap_report_message(report : TrapReport) -> String {
   if report.pc != 0L {
     fields.push("pc=\{format_u64_hex(report.pc)}")
   }
-  if report.lr != 0L {
-    fields.push("lr=\{format_u64_hex(report.lr)}")
+  if report.link_register != 0L {
+    fields.push("link_register=\{format_u64_hex(report.link_register)}")
   }
-  if report.frame_lr != 0L {
-    fields.push("frame_lr=\{format_u64_hex(report.frame_lr)}")
+  if report.frame_return_address != 0L {
+    fields.push(
+      "frame_return_address=\{format_u64_hex(report.frame_return_address)}",
+    )
   }
   if report.fault_addr != 0L {
     fields.push("addr=\{format_u64_hex(report.fault_addr)}")
   }
-  if report.brk_imm >= 0 {
-    fields.push("brk_imm=\{report.brk_imm}")
+  if report.trap_immediate >= 0 {
+    fields.push("trap_immediate=\{report.trap_immediate}")
   }
   if report.wasm_func_idx is Some(func_idx) {
     match (report.wasm_func_name, report.wasm_offset) {

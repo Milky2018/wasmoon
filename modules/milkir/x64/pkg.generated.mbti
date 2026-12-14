@@ -132,7 +132,7 @@ pub(all) struct CompilationDiagnostics {
 
 type CompilationSession
 pub fn CompilationSession::CompilationSession(features? : X64Features) -> Self
-pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
+pub fn CompilationSession::compile_selected(Self, SelectedFunction, on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool, include_allocation? : Bool, on_diagnostics? : ((String, String) -> Unit)?) -> (@code_object.UnlinkedCodeObject, Int32) raise X64CompileError
 pub fn CompilationSession::emitted_features(Self) -> X64Features
 pub fn CompilationSession::features(Self) -> X64Features
 
@@ -319,6 +319,8 @@ pub using @vcode {type InternalAbiError}
 pub using @vcode {type InternalCallPlan}
 
 pub using @vcode {type LoweringContext}
+
+pub using @x64_target {type CodeBuffer as MachineCodeBuffer}
 
 pub using @vcode {type TargetVCodeVerifyError}
 

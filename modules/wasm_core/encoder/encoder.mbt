@@ -1350,6 +1350,44 @@ fn encode_element_expressions(
 }
 
 ///|
+/// Size in bytes of the canonical binary body, including locals and the
+/// terminating end instruction, excluding the section's length prefix.
+pub fn encoded_body_size(code : @types.FunctionCode) -> Int32 {
+  encode_body(code).length()
+}
+
+///|
+fn encode_body(code : @types.FunctionCode) -> @binary.Writer {
+  // Encode function body
+  let body_writer = @binary.Writer()
+
+  // Compress locals: group consecutive same-type locals
+  let compressed_locals : Array[(Int32, @types.ValueType)] = []
+  let mut i = 0
+  while i < code.locals.length() {
+    let vt = code.locals[i]
+    let mut count = 1
+    while i + count < code.locals.length() && code.locals[i + count] == vt {
+      count += 1
+    }
+    compressed_locals.push((count, vt))
+    i += count
+  }
+
+  // Write locals
+  body_writer.write_u32(compressed_locals.length())
+  for (count, vt) in compressed_locals {
+    body_writer.write_u32(count)
+    encode_valtype(body_writer, vt)
+  }
+
+  // Write body
+  encode_instructions(body_writer, code.body)
+  body_writer.write_byte(0x0B) // end
+  body_writer
+}
+
+///|
 /// Encode the code section
 fn encode_code_section(out : @binary.Writer, mod : @types.Module) -> Unit {
   if mod.codes.is_empty() {
@@ -1358,33 +1396,7 @@ fn encode_code_section(out : @binary.Writer, mod : @types.Module) -> Unit {
   let w = @binary.Writer()
   w.write_u32(mod.codes.length())
   for code in mod.codes {
-    // Encode function body
-    let body_writer = @binary.Writer()
-
-    // Compress locals: group consecutive same-type locals
-    let compressed_locals : Array[(Int32, @types.ValueType)] = []
-    let mut i = 0
-    while i < code.locals.length() {
-      let vt = code.locals[i]
-      let mut count = 1
-      while i + count < code.locals.length() && code.locals[i + count] == vt {
-        count += 1
-      }
-      compressed_locals.push((count, vt))
-      i += count
-    }
-
-    // Write locals
-    body_writer.write_u32(compressed_locals.length())
-    for (count, vt) in compressed_locals {
-      body_writer.write_u32(count)
-      encode_valtype(body_writer, vt)
-    }
-
-    // Write body
-    encode_instructions(body_writer, code.body)
-    body_writer.write_byte(0x0B) // end
-
+    let body_writer = encode_body(code)
     // Write function body with size prefix
     w.write_u32(body_writer.length())
     w.write_buffer(body_writer)

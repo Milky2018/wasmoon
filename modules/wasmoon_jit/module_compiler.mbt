@@ -38,14 +38,24 @@ pub impl Show for CompileStage with fn output(self, logger) {
 pub extend CompileStage with Show::{output}
 
 ///|
-/// Observe the actual compilation without changing its reachability or order.
-/// The callback receives the absolute function index (including imports),
-/// MilkIR before and after optimization, and the native result.
-/// The filter limits callbacks. After a native error, compilation collects
-/// the remaining diagnostics before returning the first lowering error.
+/// Diagnostic data for one absolute function index, including imported functions
+/// in the numbering. Unrequested snapshots stay absent.
+pub(all) struct JitFunctionDiagnostics {
+  index : Int32
+  milkir : String?
+  optimized : String?
+  native : Result[NativeSnapshot, String]
+}
+
+///|
+/// The filter limits rendering and callbacks. After a native error, compilation
+/// collects the remaining diagnostics before returning the first lowering error.
 pub(all) struct JitDiagnosticsObserver {
   function_index : Int32?
-  on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
+  milkir : Bool
+  optimized : Bool
+  vcode : VCodeDetail
+  on_function : (JitFunctionDiagnostics) -> Unit
 }
 
 ///|
@@ -686,6 +696,43 @@ pub fn compile_validated_module_to_jit(
 }
 
 ///|
+/// The compile mask controls which bodies exist in the artifact. A diagnostics
+/// filter only controls observation. Finish the plan after a lowering failure
+/// when collecting diagnostics, then reject the entire partial artifact.
+fn compile_planned_functions(
+  body_count : Int32,
+  imports : Int32,
+  order : Array[Int32]?,
+  mask : Array[Bool]?,
+  diagnostics : JitDiagnosticsObserver?,
+  compile : (Int32, Int32, JitDiagnosticsObserver?) -> Unit raise JITCompileError,
+) -> Unit raise JITCompileError {
+  let mut first_failure : JITCompileError? = None
+  for pos in 0..<body_count {
+    let body = if order is Some(indices) { indices[pos] } else { pos }
+    if mask is Some(enabled) && !enabled[body] {
+      continue
+    }
+    let index = imports + body
+    let observer = match diagnostics {
+      Some(d) if d.function_index is None || d.function_index == Some(index) =>
+        Some(d)
+      _ => None
+    }
+    compile(body, index, observer) catch {
+      LoweringFailed(_, _) as err if diagnostics is Some(_) =>
+        if first_failure is None {
+          first_failure = Some(err)
+        }
+      err => raise err
+    }
+  }
+  if first_failure is Some(error) {
+    raise error
+  }
+}
+
+///|
 /// Compile an already validated, privately owned `mod_` snapshot. Callers that
 /// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
@@ -711,7 +758,6 @@ fn compile_trusted_module_to_jit(
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
@@ -772,7 +818,6 @@ fn compile_trusted_module_to_jit(
     check_cancel~,
     on_debug~,
     diagnostics~,
-    lowering_input~,
   )
 }
 
@@ -790,7 +835,6 @@ fn compile_planned_module(
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)?,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let perf_on = @perf.enabled()
   let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
@@ -877,24 +921,18 @@ fn compile_planned_module(
     enabled=formbt && enable_cancellation && opt_level >= 2,
     local_compile_mask=compile_mask,
   )
-  let mut first_failure : JITCompileError? = None
-  for pos in 0..<mod_.codes.length() {
-    let i = if order is Some(indices) { indices[pos] } else { pos }
-    let should_compile = match compile_mask {
-      Some(mask) => mask[i]
-      None => true
-    }
-    if !should_compile {
-      continue
-    }
+  fn compile_body(
+    i : Int32,
+    func_idx : Int32,
+    observer : JitDiagnosticsObserver?,
+  ) -> Unit raise JITCompileError {
     if check_cancel() {
       raise Cancelled
     }
-    let func_idx = num_imports + i
     if scalar_cache is Some(cache) && cache.lookup(func_idx) is Some(entry) {
       functions.push(entry)
       compiled_count += 1
-      continue
+      return
     }
     let function_preparation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
@@ -946,12 +984,11 @@ fn compile_planned_module(
       }
       translated
     }
-    let observer = match diagnostics {
-      Some(d) if d.function_index is None || d.function_index == Some(func_idx) =>
-        Some(d.on_function)
-      _ => None
+    let before = if observer is Some(d) && d.milkir {
+      Some(ir_func.print(show_offsets=true))
+    } else {
+      None
     }
-    let before = if observer is Some(_) { ir_func.print() } else { "" }
     let translation_us = translation_tick.map(@perf.elapsed_us)
     emit_compile_progress(
       on_progress,
@@ -1012,14 +1049,10 @@ fn compile_planned_module(
     if optimize_tick is Some(tick) {
       @perf.record_stage_us(Optimize, @perf.elapsed_us(tick))
     }
-    let ir_func = match lowering_input {
-      Some(prepare) => prepare(func_idx, ir_func)
-      None => ir_func
-    }
-    let ir_dump = if debug_db is Some(_) || observer is Some(_) {
-      ir_func.print()
+    let ir_dump = if debug_db is Some(_) || (observer is Some(d) && d.optimized) {
+      Some(ir_func.print(show_offsets=true))
     } else {
-      ""
+      None
     }
     emit_compile_progress(
       on_progress,
@@ -1030,16 +1063,56 @@ fn compile_planned_module(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
+    let debug_vcode : Ref[(String, String)?]? = debug_db.map(_ => Ref(None))
+    let native_observer : NativeObserver? = if observer is Some(_) ||
+      debug_vcode is Some(_) {
+      Some({
+        detail: if debug_vcode is Some(_) {
+          Allocated
+        } else {
+          observer.unwrap().vcode
+        },
+        on_native: fn(native) {
+          if debug_vcode is Some(saved) {
+            saved.val = Some(
+              (native.target_vcode.unwrap(), native.allocated_vcode.unwrap()),
+            )
+          }
+          if observer is Some(d) {
+            (d.on_function)({
+              index: func_idx,
+              milkir: before,
+              optimized: if d.optimized {
+                ir_dump
+              } else {
+                None
+              },
+              native: Ok({
+                ..native,
+                target_vcode: if d.vcode is NoVCode {
+                  None
+                } else {
+                  native.target_vcode
+                },
+                allocated_vcode: if d.vcode is Allocated {
+                  native.allocated_vcode
+                } else {
+                  None
+                },
+              }),
+            })
+          }
+        },
+      })
+    } else {
+      None
+    }
     let entry = native_compiler.compile_wasm_body_artifact_function(
       ir_func,
       wasm_validation_context,
       function_index=func_idx,
       signature=wasm_function_signature(func_type),
-      on_diagnostics=if observer is Some(observe) {
-        Some(fn(native) { observe(func_idx, before, ir_dump, Ok(native)) })
-      } else {
-        None
-      },
+      diagnostics=native_observer,
     ) catch {
       err => {
         let message = err.to_string()
@@ -1053,16 +1126,19 @@ fn compile_planned_module(
           func_name=Some(func_name),
           message=Some(message),
         )
-        if diagnostics is None {
-          raise LoweringFailed(func_idx, message)
+        if observer is Some(d) {
+          (d.on_function)({
+            index: func_idx,
+            milkir: before,
+            optimized: if d.optimized {
+              ir_dump
+            } else {
+              None
+            },
+            native: Err(message),
+          })
         }
-        if observer is Some(observe) {
-          observe(func_idx, before, ir_dump, Err(message))
-        }
-        if first_failure is None {
-          first_failure = Some(LoweringFailed(func_idx, message))
-        }
-        continue
+        raise LoweringFailed(func_idx, message)
       }
     }
     let function_finalization_tick = if perf_on && @perf.detail_enabled() {
@@ -1120,12 +1196,13 @@ fn compile_planned_module(
       )
     }
     if debug_db is Some(db) {
+      let (vcode, allocation) = debug_vcode.unwrap().val.unwrap()
       db.set(
         func_idx,
         JITFunctionDebug(
-          ir_dump,
-          "",
-          "",
+          ir_dump.unwrap(),
+          vcode,
+          allocation,
           entry.code
           .map(fn(byte) { @types.to_hex_byte(byte.to_int()) })
           .join(" "),
@@ -1141,9 +1218,14 @@ fn compile_planned_module(
       )
     }
   }
-  if first_failure is Some(error) {
-    raise error
-  }
+  compile_planned_functions(
+    mod_.codes.length(),
+    num_imports,
+    order,
+    compile_mask,
+    diagnostics,
+    compile_body,
+  )
   if order is Some(_) {
     functions.sort_by((a, b) => {
       a.identity.function_index.compare(b.identity.function_index)

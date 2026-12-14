@@ -332,7 +332,7 @@ pub fn Function::new_block0(Self) -> Block
 pub fn Function::new_inst(Self, Opcode, Array[Value], Array[Value]) -> Inst
 pub fn Function::new_value(Self, Type) -> Value
 pub fn Function::param(Self, Int32) -> Value?
-pub fn Function::print(Self) -> String
+pub fn Function::print(Self, show_offsets? : Bool) -> String
 pub fn Function::retain_block_params(Self, Block, Array[Int32]) -> Unit
 pub fn Function::retain_blocks(Self, (Block) -> Bool) -> Unit
 pub fn Function::signature(Self) -> Signature

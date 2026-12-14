@@ -154,10 +154,8 @@ fn bind_native_module_context(
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
-  let external_imports = @core_jit.build_external_imports_for_jit(
-    lowered_mod, instance, store,
-  )
-  let jm = @jit.JITModule::load_artifact_with_imports(
+  let external_imports = @core_jit.jit_import_resolver(instance, store)
+  let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
     func_signatures,
     external_imports,
@@ -175,19 +173,7 @@ fn bind_native_module_context(
     classify_suspension~,
     require_fiber_stack=true,
   ) catch {
-    FuncrefRegistration(error) | HostcallDispatcher(error) => {
-      jm.close()
-      return Err("JIT instance binding failed: \{error}")
-    }
-    FiberStackConfiguration => {
-      jm.close()
-      return Err("JIT native fiber stack configuration failed")
-    }
-    MemoryInit(error) =>
-      return Err("JIT strict mode: memory initialization failed: \{error}")
-    GlobalInit(error) | SegmentInit(error) =>
-      return Err("JIT reference transfer failed: \{error}")
-    TableInit(error) => return Err("JIT table preparation failed: \{error}")
+    error => return Err("JIT instance binding failed: \{Repr(error)}")
   }
   Ok(jit_ctx)
 }

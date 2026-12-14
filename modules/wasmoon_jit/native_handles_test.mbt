@@ -821,6 +821,15 @@ test "callable batches preserve empty slots and release only their own installat
     empty.release()
     empty.release()
   }
+  try context.bind_callable(0L) catch {
+    TrampolineAllocationFailed(code_size=0) => ()
+    error => raise error
+  } noraise {
+    entry => {
+      entry.release()
+      fail("expected a null standalone target to be rejected")
+    }
+  }
   let standalone = context.bind_callable(16L)
   defer standalone.release()
   let batch = context.bind_callables([16L, 0L, 32L])
@@ -1606,4 +1615,17 @@ test "exact Store call slots reflect identity and executable changes" {
   assert_eq(lookup(first, 1), 64L)
   registry.clear()
   assert_eq(lookup(first, 1), 0L)
+}
+
+///|
+test "a context keeps its bound global storage across owner close" {
+  let cell = @wasmoon_jit.NativeGlobalCell::try_alloc().unwrap()
+  cell.write(17L, 23L)
+  let context = @wasmoon_jit.NativeJITContext::try_alloc(0).unwrap()
+  let table = context.bind_globals([cell.address()], owners=[cell.storage()])
+  cell.close()
+  let address = @jit_ffi.c_jit_read_i64(table)
+  assert_eq(@jit_ffi.c_jit_read_i64(address), 17L)
+  assert_eq(@jit_ffi.c_jit_read_i64(address + 8L), 23L)
+  context.bind_globals([]) |> ignore
 }

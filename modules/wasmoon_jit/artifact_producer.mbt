@@ -8,7 +8,21 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-82"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-83"
+
+///|
+extern "c" fn codegen_layout() -> Bytes = "wasmoon_codegen_layout"
+
+///|
+let native_codegen_revision : String = {
+  let layout = @hex.encode(Bytes::from_array(@crypto.sha256(codegen_layout())))
+  let mode = if offset_reference_codegen_enabled {
+    "-offset-experiment-11"
+  } else {
+    ""
+  }
+  "\{WASMOON_CODEGEN_REVISION}-\{layout}\{mode}"
+}
 
 ///|
 const AARCH64_LSE_FEATURE : String = "aarch64-lse"
@@ -1313,11 +1327,7 @@ pub fn build_artifact_manifest(
     },
     required_cpu_features: required_cpu_features.copy(),
     jit_abi_version: WASMOON_JIT_ABI_VERSION,
-    codegen_revision: if offset_reference_codegen_enabled {
-      WASMOON_CODEGEN_REVISION + "-offset-experiment-11"
-    } else {
-      WASMOON_CODEGEN_REVISION
-    },
+    codegen_revision: native_codegen_revision,
     module_identity,
     policy,
     context_shape,
@@ -1365,7 +1375,7 @@ pub fn artifact_compatibility(
     target: manifest.target,
     available_cpu_features: available_cpu_features.copy(),
     jit_abi_version: WASMOON_JIT_ABI_VERSION,
-    codegen_revision: manifest.codegen_revision,
+    codegen_revision: native_codegen_revision,
     module_identity: manifest.module_identity,
     policy: manifest.policy,
     context_shape: manifest.context_shape,
@@ -1592,7 +1602,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   validation_context : @wasm_milkir.WasmValidationContext,
   function_index~ : Int32,
   signature~ : @native.Signature,
-  on_diagnostics~ : ((JitPipelineDiagnostics) -> Unit)? = None,
+  diagnostics~ : NativeObserver? = None,
 ) -> @artifact.FunctionCode raise JitPipelineError {
   if function_index < 0 {
     raise InvalidFunctionIndex(index=function_index)
@@ -1611,7 +1621,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
       validation_context,
       function_index~,
       countdown_calls?=calls,
-      on_diagnostics~,
+      diagnostics~,
       record_metrics=@perf.enabled(),
     )
   }

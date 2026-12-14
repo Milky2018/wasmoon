@@ -111,6 +111,9 @@ test "struct view hints do not root provisional objects or survive heap close" {
   )
   rollback()
   assert_false(heap.is_valid(object))
+  // Keep the executable entry live to exercise the heap view after Store close.
+  let release_code = context.jit_module.retain_callable_owner()
+  defer release_code()
   for closed in [false, true] {
     if closed {
       store.close()

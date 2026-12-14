@@ -34,12 +34,19 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_ctx_set_memory(int64_t ctx_ptr, wasmoon_memo
 
 // ============ GC-managed JITContext ============
 
+typedef struct {
+    int64_t ptr;
+    void *global_owners;
+} managed_context_t;
+
 static void finalize_jit_context(void *self) {
-    int64_t *ptr = (int64_t *)self;
-    if (*ptr != 0) {
-        free_context_internal((jit_context_t *)*ptr);
-        *ptr = 0;
+    managed_context_t *managed = self;
+    if (managed->ptr != 0) {
+        free_context_internal((jit_context_t *)managed->ptr);
+        managed->ptr = 0;
     }
+    if (managed->global_owners) moonbit_decref(managed->global_owners);
+    managed->global_owners = NULL;
 }
 
 static void *wrap_jit_context(int64_t ctx_ptr) {
@@ -47,13 +54,13 @@ static void *wrap_jit_context(int64_t ctx_ptr) {
         return NULL;
     }
 
-    int64_t *payload = (int64_t *)moonbit_make_external_object(finalize_jit_context, sizeof(int64_t));
+    managed_context_t *payload = moonbit_make_external_object(finalize_jit_context, sizeof(*payload));
     if (!payload) {
         free_context_internal((jit_context_t *)ctx_ptr);
         return NULL;
     }
 
-    *payload = ctx_ptr;
+    *payload = (managed_context_t){.ptr = ctx_ptr};
     return payload;
 }
 
@@ -99,12 +106,20 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_ctx_set_memory_managed(
 }
 
 // Consume a MoonBit Int64 array of borrowed cell addresses.
-MOONBIT_FFI_EXPORT int64_t wasmoon_jit_bind_globals_managed(
-    void *jit_context, int64_t *globals
+MOONBIT_FFI_EXPORT int64_t wasmoon_jit_bind_owned_globals(
+    managed_context_t *jit_context, int64_t *globals, void *owners
 ) {
     jit_context_t *ctx = (jit_context_t *)wasmoon_jit_context_ptr(jit_context);
     ctx_set_globals_internal(ctx, globals);
+    if (ctx) {
+        if (jit_context->global_owners) moonbit_decref(jit_context->global_owners);
+        jit_context->global_owners = owners;
+    } else if (owners) moonbit_decref(owners);
     return ctx ? (int64_t)ctx_globals(ctx) : 0;
+}
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_jit_bind_globals_managed(void *context, int64_t *globals) {
+    return wasmoon_jit_bind_owned_globals(context, globals, NULL);
 }
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_ctx_get_func_table_managed(

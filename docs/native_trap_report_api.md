@@ -14,7 +14,7 @@ Wasmoon now exposes a structured trap report for JIT execution:
 ## `TrapReport` fields
 
 - `trap_kind` carries the decoded `JITTrapKind`. `message` carries the diagnostic text.
-- Native context: `signal`, `signal_name`, `pc`, `lr`, `fp`, `frame_lr`, `fault_addr`, `brk_imm`
+- The native context includes `signal`, `signal_name`, `pc`, `link_register`, `fp`, `frame_return_address`, `fault_addr`, and `trap_immediate`. Register dumps use the executing architecture’s register names.
 - Resolved wasm location: `wasm_func_idx`, `wasm_func_name`, `wasm_offset`
 - Caller chain: `wasm_frames : Array[WasmTrapFrame]`
 - Optional host frame bucket: `host_frames` (reserved for future expansion)

@@ -7,6 +7,10 @@ import {
   "Milky2018/wasmoon_jit/wasm_milkir",
 }
 
+import {
+  "Milky2018/wasm_core/wat",
+} for "wbtest"
+
 options(
   targets: { "ffi_jit.mbt": [ "native" ], "jit_runtime.mbt": [ "native" ] },
 )

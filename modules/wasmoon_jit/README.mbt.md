@@ -144,8 +144,17 @@ and compilation policy. Loading rebinds the function index and original byte
 positions before module verification.
 The CLI's cache report describes the whole module. Use `run --debug` to see
 how many functions were reused on a miss. `load_or_compile_validated_jit`
-bypasses both caches for AST inputs without original binary bytes and for
-trap dumps that need the compiler's in-memory debug data.
+bypasses both caches for AST inputs without original binary bytes, trap
+dumps and compiler diagnostics.
+
+Instances created from the same native `LoadedArtifact` share linked function
+bodies and lazily installed entry trampolines. Each instance has its own
+VMContext and import bindings. Each budget pays once for the shared image and
+for each entry signature it uses. Instance-bound callables and import batches
+are charged separately. Store-bound modules remain callable by sibling modules
+until the last binding closes. Close modules and Stores on the registering
+thread after calls and continuations have finished. This
+withdraws trap ranges before releasing executable memory.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no

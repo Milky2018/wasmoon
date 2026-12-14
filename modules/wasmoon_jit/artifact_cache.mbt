@@ -239,13 +239,16 @@ pub async fn load_or_compile_validated_jit(
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
   dump_on_trap~ : Bool = false,
+  diagnostics~ : JitDiagnosticsObserver? = None,
   on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> JITCacheResult {
   let code = validated.snapshot()
-  // Re-encoded ASTs lack original byte positions. Trap dumps need the live IR.
-  let cache_dir = if source_module is None || dump_on_trap {
+  // Re-encoded ASTs lack original positions. Diagnostics need the live compiler.
+  let cache_dir = if source_module is None ||
+    dump_on_trap ||
+    diagnostics is Some(_) {
     None
   } else {
     cache_dir
@@ -305,6 +308,7 @@ pub async fn load_or_compile_validated_jit(
     instruction_sources~,
     debug=on_debug is Some(_),
     dump_on_trap~,
+    diagnostics~,
     on_progress~,
     on_debug~,
   )
