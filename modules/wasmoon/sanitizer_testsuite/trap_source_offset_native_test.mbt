@@ -252,7 +252,9 @@ test "loop accessor inlines both reads and reports the faulting leaf and call si
           sites.any(site => {
             site.source.byte_offset == Some(offset) &&
             site.source.inline_origin
-            is Some({ function_index: 0, byte_offset: Some(0x31L), })
+            is Some(
+              { function_index: 0, byte_offset: Some(0x31L), caller: None, },
+            )
           }),
         )
       }

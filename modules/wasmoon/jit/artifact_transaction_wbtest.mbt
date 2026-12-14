@@ -2,7 +2,9 @@
 extern "c" fn executable_mapping_count() -> Int32 = "wasmoon_jit_exec_mapping_count"
 
 ///|
-fn transaction_test_artifact() -> @artifact.Artifact raise @wasmoon_jit.JitPipelineError {
+fn transaction_test_artifact(
+  signature~ : @artifact.Signature = Signature([], []),
+) -> @artifact.Artifact raise @wasmoon_jit.JitPipelineError {
   let code = match @wasmoon_jit.host_native_target() {
     X64 => [b'\xc3']
     AArch64 => [b'\xc0', b'\x03', b'\x5f', b'\xd6']
@@ -27,7 +29,7 @@ fn transaction_test_artifact() -> @artifact.Artifact raise @wasmoon_jit.JitPipel
         identity: {
           function_index: 0,
           symbol: CodeSymbol("wasm.func.0"),
-          signature: Signature([], []),
+          signature,
         },
         entry_offset: 0,
         frame_size: 0,
@@ -43,8 +45,10 @@ fn transaction_test_artifact() -> @artifact.Artifact raise @wasmoon_jit.JitPipel
 }
 
 ///|
-fn transaction_test_loaded_artifact() -> @wasmoon_jit.LoadedArtifact raise {
-  let artifact = transaction_test_artifact()
+fn transaction_test_loaded_artifact(
+  signature~ : @artifact.Signature = Signature([], []),
+) -> @wasmoon_jit.LoadedArtifact raise {
+  let artifact = transaction_test_artifact(signature~)
   @wasmoon_jit.verify_artifact(
     artifact,
     @wasmoon_jit.artifact_compatibility(
@@ -227,12 +231,12 @@ test "shared image and entry charges follow each budget's last lease" {
   let image_bytes = qa.used()
   assert_true(image_bytes > 0L)
   assert_eq(qb.used(), image_bytes)
-  let x = loaded.open_entries(Some(qa))
-  let y = loaded.open_entries(Some(qa))
-  let entry = x.entry([], [])
+  let x = loaded.entry_trampolines().bind(Some(qa))
+  let y = loaded.entry_trampolines().bind(Some(qa))
+  let entry = x.address([], [])
   let total = qa.used()
   assert_true(total > image_bytes)
-  assert_eq(y.entry([], []), entry)
+  assert_eq(y.address([], []), entry)
   assert_eq(qa.used(), total)
   first.release()
   x.clear()
@@ -269,4 +273,231 @@ test "image and callable admission return the same CodeBytes error" {
     }
     assert_eq(budget.used(CodeBytes), 0L)
   }
+}
+
+///|
+test "entry code is shared across instances and outlives the first context" {
+  let baseline = executable_mapping_count()
+  let loaded = transaction_test_loaded_artifact(signature=Signature([F64], []))
+  let first = JITModule::load_artifact(loaded, [([F64], [])])
+  defer first.close()
+  let second = JITModule::load_artifact(loaded, [([F64], [])])
+  defer second.close()
+  let before = executable_mapping_count()
+  let address = first.context.unwrap().entry_trampoline([F64], [])
+  assert_eq(second.context.unwrap().entry_trampoline([F64], []), address)
+  assert_eq(executable_mapping_count(), before + 1)
+  first.close()
+  assert_eq(second.call_with_context(second.get_func(0).unwrap(), [0L]), [])
+  second.close()
+  let next = JITModule::load_artifact(loaded, [([F64], [])])
+  defer next.close()
+  assert_eq(next.context.unwrap().entry_trampoline([F64], []), address)
+  loaded.entry_trampolines().clear()
+  assert_eq(next.call_with_context(next.get_func(0).unwrap(), [0L]), [])
+  next.close()
+  assert_eq(executable_mapping_count(), baseline)
+}
+
+///|
+test "an explicit entry cache shares code across independently verified artifacts" {
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let first = JITModule::load_artifact(
+    transaction_test_loaded_artifact(signature=Signature([F64], [])),
+    [([F64], [])],
+    entry_cache=cache,
+  )
+  let address = first.context.unwrap().entry_trampoline([F64], [])
+  first.close()
+  let second = JITModule::load_artifact_with_imports(
+    transaction_test_loaded_artifact(signature=Signature([F64], [])),
+    [([F64], [])],
+    Map([]),
+    entry_cache=cache,
+  )
+  defer second.close()
+  assert_eq(second.context.unwrap().entry_trampoline([F64], []), address)
+  assert_eq(second.call_with_context(second.get_func(0).unwrap(), [0L]), [])
+}
+
+///|
+test "shared entries are charged once per budget and reject insufficient budgets" {
+  for params in [[], [@types.ValueType::F64]] {
+    let loaded = transaction_test_loaded_artifact(
+      signature=if params.is_empty() {
+        Signature([], [])
+      } else {
+        Signature([F64], [])
+      },
+    )
+    let budget = @runtime.ResourceBudget::new()
+    let first = JITModule::load_artifact(
+      loaded,
+      [(params, [])],
+      resource_budget=Some(budget),
+    )
+    defer first.close()
+    let base = budget.used(CodeBytes)
+    let address = first.context.unwrap().entry_trampoline(params, [])
+    let charge = budget.used(CodeBytes) - base
+    assert_true(charge > 0L)
+    let limited = @runtime.ResourceBudget::new(code_bytes=base + charge - 1L)
+    let denied = JITModule::load_artifact(
+      loaded,
+      [(params, [])],
+      resource_budget=Some(limited),
+    )
+    defer denied.close()
+    try denied.context.unwrap().entry_trampoline(params, []) catch {
+      JITResourceLimit(CodeBytes) => ()
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("cached entry bypassed the code quota")
+    }
+    assert_eq(limited.used(CodeBytes), base)
+    let second = JITModule::load_artifact(
+      loaded,
+      [(params, [])],
+      resource_budget=Some(budget),
+    )
+    defer second.close()
+    for _ in 0..<2 {
+      assert_eq(second.context.unwrap().entry_trampoline(params, []), address)
+    }
+    // Only the bound callable is private to the second context.
+    let body = loaded.artifact().functions[0].code.length().to_int64()
+    assert_eq(budget.used(CodeBytes), 2L * base - body + charge)
+    first.close()
+    assert_eq(budget.used(CodeBytes), base + charge)
+    second.close()
+    assert_eq(budget.used(CodeBytes), 0L)
+  }
+}
+
+///|
+test "integer entries need no executable installation" {
+  let original = executable_mapping_count()
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let entries = cache.bind(None)
+  for params in 0..<3 {
+    for results in 0..<2 {
+      assert_true(
+        entries.address(Array::make(params, I32), Array::make(results, I64)) !=
+        0L,
+      )
+    }
+  }
+  assert_eq(executable_mapping_count(), original)
+}
+
+///|
+fn transaction_test_imports() -> @artifact.Artifact raise {
+  let artifact = transaction_test_artifact()
+  for i in 0..<3 {
+    artifact.imports.push({
+      function_index: i,
+      module_name: "env",
+      function_name: "f\{i}",
+      symbol: ExternalSymbol("wasm.func.\{i}"),
+      signature: Signature([], []),
+    })
+  }
+  artifact
+}
+
+///|
+fn transaction_test_import_size() -> Int64 raise {
+  let target = @wasmoon_jit.host_native_target()
+  @wasmoon_jit.build_hostcall_import_trampoline_for_target([], [], 0, target).code
+  .length()
+  .to_int64()
+}
+
+///|
+test "host import quota stops staging before a later missing import and rolls back" {
+  let artifact = transaction_test_imports()
+  let imports = Map([("env", Map([("f0", -1L), ("f1", -2L)]))])
+  let size = transaction_test_import_size()
+  let before = executable_mapping_count()
+  for limit in [0L, size, 2L * size] {
+    let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+    try
+      stage_artifact_imports(
+        artifact.imports,
+        @wasmoon_jit.host_native_target(),
+        [([], []), ([], []), ([], [])],
+        fn(i) {
+          @wasmoon_jit.resolve_import_function(
+            imports,
+            i.module_name,
+            i.function_name,
+          )
+        },
+        Some(budget),
+      )
+    catch {
+      CodeQuotaExceeded => assert_true(limit < 2L * size)
+      UnsupportedImport(import_idx=2, module_name=_, func_name=_) =>
+        assert_eq(limit, 2L * size)
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("expected import staging failure")
+    }
+    assert_eq(budget.used(CodeBytes), 0L)
+    assert_eq(executable_mapping_count(), before)
+  }
+}
+
+///|
+test "host import batch packs code around direct bindings and charges exactly once" {
+  let artifact = transaction_test_imports()
+  let imports = Map([("env", Map([("f0", -1L), ("f1", 123L), ("f2", -2L)]))])
+  let size = transaction_test_import_size()
+  let before = executable_mapping_count()
+  let denied = @runtime.ResourceBudget::new(code_bytes=2L * size - 1L)
+  try
+    stage_artifact_imports(
+      artifact.imports,
+      @wasmoon_jit.host_native_target(),
+      [([], []), ([], []), ([], [])],
+      fn(i) {
+        @wasmoon_jit.resolve_import_function(
+          imports,
+          i.module_name,
+          i.function_name,
+        )
+      },
+      Some(denied),
+    )
+  catch {
+    CodeQuotaExceeded => ()
+    err => fail(err.to_string())
+  } noraise {
+    _ => fail("expected code quota rejection")
+  }
+  assert_eq(denied.used(CodeBytes), 0L)
+  assert_eq(executable_mapping_count(), before)
+  let budget = @runtime.ResourceBudget::new(code_bytes=2L * size)
+  let (targets, batch) = stage_artifact_imports(
+    artifact.imports,
+    @wasmoon_jit.host_native_target(),
+    [([], []), ([], []), ([], [])],
+    fn(i) {
+      @wasmoon_jit.resolve_import_function(
+        imports,
+        i.module_name,
+        i.function_name,
+      )
+    },
+    Some(budget),
+  )
+  let code = batch.unwrap()
+  assert_eq(executable_mapping_count(), before + 1)
+  assert_eq(targets["wasm.func.0"], code.entry_address())
+  assert_eq(targets["wasm.func.1"], 123L)
+  assert_eq(targets["wasm.func.2"], code.entry_address() + size)
+  assert_eq(budget.used(CodeBytes), 2L * size)
+  code.release()
+  assert_eq(budget.used(CodeBytes), 0L)
+  assert_eq(executable_mapping_count(), before)
 }

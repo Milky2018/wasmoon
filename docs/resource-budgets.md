@@ -39,6 +39,14 @@ security boundary.
 | `CompilationUnits` | AST declarations, instructions, locals, type members, vector immediates, payload bytes and string code units; Component binary traversal bytes | Incremental shape admission before validation/canonicalization; retained per Core instance and Component binary | Temporary work exit; rollback/Store close | A conservative work/metadata proxy, not an IR-byte or optimizer CPU counter. Shared ASTs instantiated independently are charged independently. |
 | `compilation_depth` | Maximum nested Core expression frames / Component binary scopes | Iterative preflight before recursive validation/lowering | Per operation; default 512 with a budget | Parser/type-validator structural limits remain independent. |
 
+Host entry trampolines count once per normalized signature and budget in
+each shared cache. Static integer entries have the same logical charge as
+their generated equivalents. The last live binding returns the charge.
+The cache can retain generated entries until cleared or dropped. Each generated host
+import trampoline grows the batch's reservation by its machine-code length
+before staging continues. Installation transfers the reservation to the single
+mapping. Failed staging or installation returns the entire charge.
+
 Budgeted native GC heaps deliberately use the common allocator instead of
 unaccounted inline bump allocation. Unbudgeted heaps retain their existing
 fast path.
@@ -96,7 +104,7 @@ the lower-level compiler explicitly keep `Store::admit_module_work(module)` aliv
 through validation/compilation and pass `store.resource_budget` to
 the JIT module loader. A `LoadedArtifact` retains the shared image and entry
 cache. A `CompiledImageLease` retains the budget's admission to that image.
-`InstanceEntries` does the same for each used signature. Closing the last
+`EntryTrampolineBindings` does the same for each used signature. Closing the last
 instance using a piece of code in a budget returns that charge even if the
 prepared artifact or an instance in another budget keeps the mapping alive.
 Loading code without a budget is an

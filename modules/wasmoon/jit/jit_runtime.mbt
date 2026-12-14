@@ -180,16 +180,18 @@ fn module_install_error(
 
 ///|
 fn stage_artifact_imports(
-  artifact : @wasmoon_jit.InstanceMetadata,
+  imports : Array[@artifact.ImportIdentity],
+  target : @wasmoon_jit.NativeTarget,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   resource_budget : @runtime.ResourceBudget?,
 ) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
   let targets : Map[String, Int64] = Map([])
   let offsets : Map[String, Int32] = Map([])
-  let bytes : Array[Byte] = []
-  let target = artifact.target
-  for import_ in artifact.imports {
+  let staging = @wasmoon_jit.TrampolineBatch(
+    resource_budget.map(budget => budget.native_quota(CodeBytes)),
+  )
+  for import_ in imports {
     let name = import_.symbol.name
     let index = import_.function_index
     match external_imports(import_) {
@@ -211,7 +213,7 @@ fn stage_artifact_imports(
               message=error.to_string(),
             )
         }
-        offsets[name] = @wasmoon_jit.append_trampoline_bytes(bytes, code) catch {
+        offsets[name] = staging.append_bytes(code) catch {
           cause => raise module_install_error(cause)
         }
       }
@@ -223,14 +225,10 @@ fn stage_artifact_imports(
         )
     }
   }
-  if bytes.is_empty() {
+  if offsets.is_empty() {
     return (targets, None)
   }
-  let installer = @wasmoon_jit.JitCodeInstaller(
-    fn(_) { None },
-    code_quota=resource_budget.map(b => b.native_quota(CodeBytes)),
-  )
-  let batch = installer.install_trampoline_bytes(bytes) catch {
+  let batch = staging.install() catch {
     error => raise module_install_error(error)
   }
   for name, offset in offsets {
@@ -248,6 +246,7 @@ pub fn JITModule::load_artifact(
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   JITModule::load_artifact_with_imports(
     loaded,
@@ -256,11 +255,13 @@ pub fn JITModule::load_artifact(
     function_names~,
     debug_db~,
     resource_budget~,
+    entry_cache~,
   )
 }
 
 ///|
 /// Load a verified artifact with embedding-provided import addresses.
+/// Function bodies and host entries are shared. Imports belong to this instance.
 pub fn JITModule::load_artifact_with_imports(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
@@ -268,6 +269,7 @@ pub fn JITModule::load_artifact_with_imports(
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   JITModule::load_with_import_resolver(
     loaded,
@@ -282,6 +284,7 @@ pub fn JITModule::load_artifact_with_imports(
     function_names~,
     debug_db~,
     resource_budget~,
+    entry_cache~,
   )
 }
 
@@ -293,6 +296,7 @@ pub fn JITModule::load_with_import_resolver(
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   load_artifact_with_imports_using_registrar(
     loaded,
@@ -302,6 +306,7 @@ pub fn JITModule::load_with_import_resolver(
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
     resource_budget~,
+    entry_cache~,
   )
 }
 
@@ -314,10 +319,16 @@ fn load_artifact_with_imports_using_registrar(
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   let artifact = loaded.instance_metadata()
   let total_funcs = artifact.function_count.max(func_signatures.length())
-  guard JITContext::try_alloc(total_funcs, loaded, resource_budget~)
+  guard JITContext::try_alloc(
+      total_funcs,
+      loaded,
+      resource_budget~,
+      entry_cache~,
+    )
     is Some(ctx) else {
     raise ContextAllocationFailed(total_funcs~)
   }
@@ -331,7 +342,11 @@ fn load_artifact_with_imports_using_registrar(
   let jit_module = JITModule()
   errdefer jit_module.close()
   let (import_targets, batch) = stage_artifact_imports(
-    artifact, func_signatures, external_imports, resource_budget,
+    artifact.imports,
+    artifact.target,
+    func_signatures,
+    external_imports,
+    resource_budget,
   )
   jit_module.import_batch = batch
   let installed = loaded.acquire_image(
@@ -407,7 +422,9 @@ fn load_artifact_with_imports_using_registrar(
 }
 
 ///|
-/// Close this module and release all process-local executable mappings.
+/// Close this module. Once the last callable owner is gone, release its
+/// executable code, entry pins and budget leases. Shared entries
+/// stay mapped while another context or an entry cache holds them.
 ///
 /// The module is terminal after this call. The caller must first finish or
 /// cancel every invocation and continuation that can enter its code.
@@ -993,6 +1010,26 @@ fn JITModule::build_trap_report(
     frames.push(frame)
   }
 
+  fn add_inline_frames(
+    owner : TrapCodeOwner,
+    site : @artifact.SourceSite,
+    pc : Int64,
+  ) -> Unit {
+    let mut frame = site.source.inline_origin
+    while frame is Some(origin) {
+      wasm_frames.push({
+        pc,
+        func_idx: origin.function_index,
+        func_name: owner.functions
+        .get(origin.function_index)
+        .map(f => f.name)
+        .unwrap_or("func_\{origin.function_index}"),
+        wasm_offset: origin.byte_offset,
+        native_offset: None,
+      })
+      frame = origin.caller
+    }
+  }
   let mut fault_owner = self.trap_symbols()
   match self.trap_code_owner(details.pc) {
     Some((owner, func_idx, f, offset)) => {
@@ -1002,20 +1039,9 @@ fn JITModule::build_trap_report(
       let site = f.source_site(offset)
       wasm_offset = site.bind(s => s.source.byte_offset)
       native_offset = Some(offset.to_int64())
-      if site is Some(site) && site.source.inline_origin is Some(origin) {
-        let name = match owner.functions.get(origin.function_index) {
-          Some(callee) => callee.name
-          None => "func_\{origin.function_index}"
-        }
-        let frame : @wasmoon_jit.WasmTrapFrame = {
-          pc: details.pc,
-          func_idx: origin.function_index,
-          func_name: name,
-          wasm_offset: origin.byte_offset,
-          native_offset: None,
-        }
-        inline_frame = Some(frame)
-        wasm_frames.push(frame)
+      if site is Some(site) {
+        add_inline_frames(owner, site, details.pc)
+        inline_frame = wasm_frames.get(0)
       }
       add_unique_frame(wasm_frames, {
         pc: details.pc,
@@ -1056,18 +1082,8 @@ fn JITModule::build_trap_report(
       if physical_caller is None {
         physical_caller = Some((owner, func_idx, pc))
       }
-      if function_.source_site(offset) is Some(site) &&
-        site.source.inline_origin is Some(origin) {
-        wasm_frames.push({
-          pc,
-          func_idx: origin.function_index,
-          func_name: owner.functions
-          .get(origin.function_index)
-          .map(f => f.name)
-          .unwrap_or("func_\{origin.function_index}"),
-          wasm_offset: origin.byte_offset,
-          native_offset: None,
-        })
+      if function_.source_site(offset) is Some(site) {
+        add_inline_frames(owner, site, pc)
       }
       wasm_frames.push({
         pc,

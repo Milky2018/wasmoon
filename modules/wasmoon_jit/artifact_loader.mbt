@@ -15,9 +15,17 @@ struct LoadedArtifact {
   verified : @artifact_loader.LoadedArtifact
   mut image : InstalledCode?
   admissions : CodeAdmissions
-  entries : Map[(Bytes, Bytes), SharedEntry]
   mut image_bytes : Int32
   safepoints : @jit_ffi.PreparedSafepoints?
+  entries : EntryTrampolineCache
+}
+
+///|
+/// Host entry code shared by instances of this verified artifact.
+pub fn LoadedArtifact::entry_trampolines(
+  self : LoadedArtifact,
+) -> EntryTrampolineCache {
+  self.entries
 }
 
 ///|
@@ -64,7 +72,7 @@ fn prepare_loaded_artifact(
     image: None,
     image_bytes: 0,
     admissions: { charges: [], },
-    entries: Map([]),
+    entries: EntryTrampolineCache(),
   }
 }
 

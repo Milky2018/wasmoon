@@ -12,6 +12,8 @@ import {
 // Values
 pub fn append_trampoline_bytes(Array[Byte], Array[Byte]) -> Int32 raise JitInstallError
 
+pub fn reserve_code(@native.Quota?, Int32) -> @native.Reservation? raise JitInstallError
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub(all) suberror JitInstallError {
@@ -63,6 +65,12 @@ pub fn JitCodeInstaller::current(Self) -> InstalledCode?
 pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact, dispatch? : Map[String, Array[Byte]], admit? : (Int32) -> Unit raise JitInstallError) -> InstalledCode raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline(Self, Array[Int32]) -> InstalledTrampoline raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline_bytes(Self, Array[Byte]) -> InstalledTrampoline raise JitInstallError
+
+type TrampolineBatch
+pub fn TrampolineBatch::TrampolineBatch(@native.Quota?) -> Self
+pub fn TrampolineBatch::append(Self, Array[Int32]) -> Int32 raise JitInstallError
+pub fn TrampolineBatch::append_bytes(Self, Array[Byte]) -> Int32 raise JitInstallError
+pub fn TrampolineBatch::install(Self) -> InstalledTrampoline raise JitInstallError
 
 // Type aliases
 

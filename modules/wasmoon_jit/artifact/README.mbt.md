@@ -33,3 +33,9 @@ legacy point metadata establish no instruction extent. Source offsets are
 independent of native instruction offsets. Invalid, overlapping or out-of-code
 ranges are rejected during code-object verification before installation. Older
 artifact versions are rejected.
+
+Source sites store the physical offset flag in the low bit and the inline
+depth in the upper seven bits. Up to 127 logical frames follow in outermost
+to innermost order. Sites with zero or one frame retain their previous
+encoding. Readers predating codegen revision `direct-vcode-82` reject sites
+with multiple frames. The JIT cache checks the codegen revision before reuse.

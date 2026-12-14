@@ -29,7 +29,7 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-82"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-83"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 8
 
@@ -396,6 +396,15 @@ type CompiledImageLease
 pub fn CompiledImageLease::functions(Self) -> Array[@installer.InstalledFunction]
 pub fn CompiledImageLease::release(Self) -> Unit
 
+type EntryTrampolineBindings
+pub fn EntryTrampolineBindings::address(Self, ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64 raise
+pub fn EntryTrampolineBindings::clear(Self) -> Unit
+
+type EntryTrampolineCache
+pub fn EntryTrampolineCache::EntryTrampolineCache() -> Self
+pub fn EntryTrampolineCache::bind(Self, @Milky2018/wasmoon_jit/native.Quota?) -> EntryTrampolineBindings
+pub fn EntryTrampolineCache::clear(Self) -> Unit
+
 pub struct HostcallFrame {
   function : Int32
   arguments : Int32
@@ -424,10 +433,6 @@ pub(all) enum ImportFunctionResolution {
 pub fn ImportFunctionResolution::equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::not_equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
-
-type InstanceEntries
-pub fn InstanceEntries::clear(Self) -> Unit
-pub fn InstanceEntries::entry(Self, ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64 raise @installer.JitInstallError
 
 pub struct InstanceMetadata {
   target : NativeTarget
@@ -506,8 +511,8 @@ pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::bind_safepoints(Self, NativeJITContext) -> Bool
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
 pub fn LoadedArtifact::context_layout(Self) -> @layout.ContextLayout?
+pub fn LoadedArtifact::entry_trampolines(Self) -> EntryTrampolineCache
 pub fn LoadedArtifact::instance_metadata(Self) -> InstanceMetadata
-pub fn LoadedArtifact::open_entries(Self, @Milky2018/wasmoon_jit/native.Quota?) -> InstanceEntries
 pub fn LoadedArtifact::verified(Self) -> @loader.LoadedArtifact
 
 pub(all) struct MemoryDescriptorLayout {
@@ -863,5 +868,7 @@ pub using @execution {type NativeInvocationHandle}
 pub using @execution {type NativeInvocationPhase}
 
 pub using @ffi {type NativeTableHandle}
+
+pub using @installer {type TrampolineBatch}
 
 // Traits

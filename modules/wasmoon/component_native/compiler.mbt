@@ -112,6 +112,7 @@ fn load_component_jit_context(
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = EntryTrampolineCache(),
   on_compile~ : () -> Unit = fn() { () },
 ) -> @core_jit.JITModuleContext raise @runtime_impl.ComponentRuntimeError {
   // Checkpoints and compile hooks may reenter caller code. Keep effect proofs,
@@ -187,6 +188,7 @@ fn load_component_jit_context(
     @core_jit.build_func_signatures(lowered_module),
     @core_jit.jit_import_resolver(instance, store),
     resource_budget=store.resource_budget,
+    entry_cache~,
     function_names=Array::makei(
       @types.count_func_imports(lowered_module.imports) +
       lowered_module.funcs.length(),

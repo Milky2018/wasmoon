@@ -15,6 +15,20 @@
 
 typedef int (*entry_trampoline_fn)(jit_context_t *vmctx, int64_t *values_vec, void *func_ptr);
 
+// Addresses only. The entry caller below handles the host-to-guest ABI.
+extern void wasmoon_entry_00(void), wasmoon_entry_01(void);
+extern void wasmoon_entry_10(void), wasmoon_entry_11(void);
+extern void wasmoon_entry_20(void), wasmoon_entry_21(void);
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_integer_entry(int32_t params, int32_t results) {
+    static void (*const entries[3][2])(void) = {
+        {wasmoon_entry_00, wasmoon_entry_01},
+        {wasmoon_entry_10, wasmoon_entry_11},
+        {wasmoon_entry_20, wasmoon_entry_21},
+    };
+    return (int64_t)(uintptr_t)entries[params][results];
+}
+
 #if defined(__x86_64__) || defined(_M_X64)
 // ABI-safe wrapper implemented in `trampoline_call_x86_64.S`.
 // JIT-generated entry trampolines intentionally use reserved callee-saved

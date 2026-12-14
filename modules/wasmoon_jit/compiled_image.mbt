@@ -46,13 +46,6 @@ fn CodeAdmissions::acquire(
 }
 
 ///|
-priv struct SharedEntry {
-  trampoline : InstalledTrampoline
-  size : Int32
-  admissions : CodeAdmissions
-}
-
-///|
 /// A Store's admission to one immutable native image. All instance-specific
 /// import bindings are reached through the caller's function table.
 struct CompiledImageLease {
@@ -114,71 +107,4 @@ pub fn CompiledImageLease::release(self : CompiledImageLease) -> Unit {
   if self.reservation is Some(lease) {
     lease.close()
   }
-}
-
-///|
-/// Entry code belongs to the prepared artifact. Instances sharing a quota pool
-/// share admission for each signature and release their leases independently.
-struct InstanceEntries {
-  shared : Map[(Bytes, Bytes), SharedEntry]
-  admitted : Map[(Bytes, Bytes), (Int64, @jit_ffi.CleanupOwner?)]
-  quota : @jit_ffi.Quota?
-}
-
-///|
-pub fn LoadedArtifact::open_entries(
-  self : LoadedArtifact,
-  quota : @jit_ffi.Quota?,
-) -> InstanceEntries {
-  { shared: self.entries, admitted: Map([]), quota, }
-}
-
-///|
-pub fn InstanceEntries::entry(
-  self : InstanceEntries,
-  params : ArrayView[@types.ValueType],
-  results : ArrayView[@types.ValueType],
-) -> Int64 raise JitInstallError {
-  fn codes(types : ArrayView[@types.ValueType]) -> Bytes {
-    Bytes::makei(types.length(), i => {
-      entry_trampoline_value_type_code(types[i]).to_byte()
-    })
-  }
-  let key = (codes(params), codes(results))
-  if self.admitted.get(key) is Some((pointer, _)) {
-    return pointer
-  }
-  let (entry, reservation) = match self.shared.get(key) {
-    Some(shared) =>
-      (shared.trampoline, shared.admissions.acquire(self.quota, shared.size))
-    None => {
-      let target = host_native_target() catch {
-        err => raise PublicationFailed(message=err.to_string())
-      }
-      let bytes = build_entry_trampoline_bytes(params, results, target) catch {
-        err => raise PublicationFailed(message=err.to_string())
-      }
-      let size = bytes.length()
-      let admissions = CodeAdmissions::{ charges: [], }
-      let admission = admissions.acquire(self.quota, size)
-      let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(
-        bytes,
-      )
-      self.shared[key] = { trampoline: entry, size, admissions, }
-      (entry, admission)
-    }
-  }
-  let pointer = entry.entry_address()
-  self.admitted[key] = (pointer, reservation)
-  pointer
-}
-
-///|
-pub fn InstanceEntries::clear(self : InstanceEntries) -> Unit {
-  for _, pair in self.admitted {
-    if pair.1 is Some(lease) {
-      lease.close()
-    }
-  }
-  self.admitted.clear()
 }

@@ -6,5 +6,6 @@ pub using @installer {
   type InstalledFunction,
   type InstalledCode,
   type InstalledTrampoline,
+  type TrampolineBatch,
   type JitCodeInstaller,
 }

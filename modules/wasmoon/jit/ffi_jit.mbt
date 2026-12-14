@@ -51,7 +51,7 @@ pub impl Show for JITTrap with fn output(self, logger) {
 /// Memory is automatically freed when the object is garbage collected
 priv struct JITContext {
   ctx : @wasmoon_jit.NativeJITContext
-  entries : @wasmoon_jit.InstanceEntries
+  entries : @wasmoon_jit.EntryTrampolineBindings
 }
 
 ///|
@@ -59,18 +59,17 @@ priv struct JITContext {
 fn JITContext::try_alloc(
   total_funcs : Int32,
   loaded : @wasmoon_jit.LoadedArtifact,
+  entry_cache~ : @wasmoon_jit.EntryTrampolineCache,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITContext? {
   @wasmoon_jit.NativeJITContext::try_alloc(
     total_funcs,
     layout=loaded.context_layout(),
   ).map(fn(ctx) {
-    {
-      ctx,
-      entries: loaded.open_entries(
-        resource_budget.map(budget => budget.native_quota(CodeBytes)),
-      ),
-    }
+    let entries = entry_cache.bind(
+      resource_budget.map(b => b.native_quota(CodeBytes)),
+    )
+    { ctx, entries, }
   })
 }
 
@@ -226,9 +225,21 @@ fn JITContext::entry_trampoline(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
 ) -> Int64 raise JITTrap {
-  self.entries.entry(param_types, result_types) catch {
-    CodeQuotaExceeded => raise JITResourceLimit(CodeBytes)
-    error => raise JITTrap(BackendFailure, "entry trampoline: \{Repr(error)}")
+  self.entries.address(param_types, result_types) catch {
+    @wasmoon_jit.JitInstallError::CodeQuotaExceeded =>
+      raise JITResourceLimit(CodeBytes)
+    @wasmoon_jit.JitInstallError::TrampolineAllocationFailed(..) as err =>
+      raise JITTrap(
+        BackendFailure,
+        "entry trampoline installation failed: \{Repr(err)}",
+      )
+    @wasmoon_jit.JitPipelineError::UnsupportedHostArchitecture(..) as err =>
+      raise JITTrap(BackendFailure, "unsupported host target: \{err}")
+    err =>
+      raise JITTrap(
+        BackendFailure,
+        "entry trampoline generation failed: \{err}",
+      )
   }
 }
 
