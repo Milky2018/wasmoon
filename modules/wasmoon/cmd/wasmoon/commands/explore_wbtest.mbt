@@ -276,7 +276,7 @@ async test "explore uses host CPU features and binary source offsets" {
 }
 
 ///|
-async test "explore matches standalone and open-store formbt specialization" {
+async test "explore matches standalone and open-store table specialization" {
   let wat =
     #|(module (type $f (func (param i32) (result i32))) (table 4 4 funcref)
     #| (elem (i32.const 1) func $add)
@@ -287,13 +287,19 @@ async test "explore matches standalone and open-store formbt specialization" {
   @fs.write_text(base + ".wat", wat)
   defer (@fs.remove(base + ".wat") catch { _ => () })
   defer (@fs.remove(base + ".html") catch { _ => () })
-  for closed in [true, false] {
+  for
+    (closed, formbt) in [
+      (true, false),
+      (false, false),
+      (true, true),
+      (false, true),
+    ] {
     let expected = compile_module_to_jit(
         @core_wat.parse(wat),
         debug=false,
         dump_on_trap=false,
         opt_level=2,
-        formbt=true,
+        formbt~,
         closed_table=closed,
         local_compile_mask=Some([true, true, false]),
       ).0
@@ -305,7 +311,7 @@ async test "explore matches standalone and open-store formbt specialization" {
         [],
         html_output=true,
         debug=false,
-        formbt=true,
+        formbt~,
         closed_store=closed,
         invoke=Some("hit"),
       ),
