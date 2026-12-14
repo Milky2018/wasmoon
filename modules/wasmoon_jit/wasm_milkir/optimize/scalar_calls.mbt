@@ -3,7 +3,7 @@ priv enum LeafKind {
   ScalarLeafBody
   LoopLoad(simple~ : Bool, accessor~ : Bool)
   Accessor
-  IndirectWrapper
+  IndirectWrapper(needs_store~ : Bool)
 }
 
 ///|
@@ -12,7 +12,7 @@ priv enum LeafKind {
 fn classify_leaf(
   function : @milkir.Function,
   expand_accessors : Bool,
-  private_table~ : Bool = false,
+  private_table~ : (Int32) -> Bool = _ => false,
 ) -> (Int32, LeafKind)? {
   guard function.blocks is [block] &&
     block.params.is_empty() &&
@@ -38,6 +38,7 @@ fn classify_leaf(
     return None
   }
   let mut indirect = 0
+  let mut needs_store = true
   let mut cost = 0
   let mut accesses = 0
   let mut references_heap = false
@@ -81,8 +82,12 @@ fn classify_leaf(
       }
       Ext(_, _) =>
         match @wasm_milkir.decode_opcode(inst.opcode) {
-          Some(WasmCallIndirect(_, 0)) if private_table && !returns_void => {
+          Some(WasmCallIndirect(_, t)) if private_table(t) && !returns_void => {
             indirect += 1
+            if !(function.defining_inst(inst.args[0])
+              is Some({ opcode: Memory(Load(I32) | LoadAt(I32, _)), .. })) {
+              needs_store = false
+            }
             4
           }
           Some(SafepointPoll) => 8
@@ -112,7 +117,7 @@ fn classify_leaf(
       indirect <= 2 &&
       block.instruction_count() <= 16 &&
       cost <= 32 {
-      Some((cost, IndirectWrapper))
+      Some((cost, IndirectWrapper(needs_store~)))
     } else {
       None
     }
@@ -207,14 +212,20 @@ fn inline_leaf_calls(
   fn inline_block(block : @milkir.Block, admit : (LeafKind) -> Bool) -> Unit {
     let ids = function.block_instruction_ids(block).to_owned()
     block.clear_instructions_for_move()
+    let mut has_slot_store = false
     for id in ids {
       let inst = function.instruction_by_id(id).unwrap()
+      if inst.opcode is Memory(Store(I32) | StoreAt(I32, _)) {
+        has_slot_store = true
+      }
       if budget.val > 0 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
         !(sites is Some(eligible) && !eligible.contains(id)) &&
         templates.get(index) is Some({ body: callee, cost, kind, }) &&
         admit(kind) &&
         cost <= budget.val &&
+        // A loaded closure slot needs a preceding store for local forwarding.
+        (has_slot_store || !(kind is IndirectWrapper(needs_store=true))) &&
         (match (inst.results, callee.results) {
           ([], []) => true
           ([result], [ty]) => result.ty == ty
@@ -257,7 +268,7 @@ fn inline_leaf_calls(
                 cloned.add_metadata(metadata)
               }
             }
-            if kind is IndirectWrapper ||
+            if kind is IndirectWrapper(..) ||
               sites is Some(_) ||
               @effects.analyze(original.opcode).may_trap {
               let mut offset = None
@@ -296,7 +307,7 @@ fn inline_leaf_calls(
       match kind {
         ScalarLeafBody => true
         LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
-        Accessor | IndirectWrapper => false
+        Accessor | IndirectWrapper(..) => false
       }
     })
     if expand_accessors &&
@@ -318,7 +329,7 @@ fn inline_leaf_calls(
     templates
     .values()
     .any(t => {
-      t.kind is (Accessor | IndirectWrapper | LoopLoad(accessor=true, ..))
+      t.kind is (Accessor | IndirectWrapper(..) | LoopLoad(accessor=true, ..))
     }) {
     for block in function.blocks {
       if budget.val <= 0 {
@@ -326,7 +337,7 @@ fn inline_leaf_calls(
       }
       if smallest_loop.get(block.id).unwrap_or(0) <= 10 {
         inline_block(block, kind => {
-          kind is (Accessor | IndirectWrapper | LoopLoad(accessor=true, ..))
+          kind is (Accessor | IndirectWrapper(..) | LoopLoad(accessor=true, ..))
         })
       }
     }
