@@ -1,7 +1,23 @@
 ///|
 test "module diagnostics continue after lowering errors and reject partial artifacts" {
+  check_lowering_diagnostics(None, [0, 1], [(2, true)])
+}
+
+///|
+test "filtering diagnostics still visits functions after earlier lowering errors" {
+  check_lowering_diagnostics(Some(2), [], [(2, true)])
+  check_lowering_diagnostics(Some(1), [1], [])
+}
+
+///|
+fn check_lowering_diagnostics(
+  function_index : Int32?,
+  expected_failures : Array[Int32],
+  expected_successes : Array[(Int32, Bool)],
+) -> Unit raise {
   let mod_ = @core_wat.parse("(module (func) (func) (func))")
   @validator.validate_module(mod_)
+  let attempts = []
   let failures = []
   let successes = []
   let mut done = false
@@ -13,6 +29,7 @@ test "module diagnostics continue after lowering errors and reject partial artif
       opt_level=2,
       // Exercise native rejection after Wasm and optimizer validation.
       lowering_input=Some(fn(index, ir) {
+        attempts.push(index)
         if index == 2 {
           return ir
         }
@@ -29,7 +46,7 @@ test "module diagnostics continue after lowering errors and reject partial artif
         None
       },
       diagnostics=Some({
-        function_index: None,
+        function_index,
         on_function: fn(index, _, _, result) {
           match result {
             Err(message) => failures.push((index, message))
@@ -45,9 +62,13 @@ test "module diagnostics continue after lowering errors and reject partial artif
   } noraise {
     _ => fail("returned a partial artifact after lowering failed")
   }
-  assert_eq(failures.map(f => f.0), [0, 1])
-  assert_eq(first, failures[0])
+  assert_eq(attempts, [0, 1, 2])
+  assert_eq(failures.map(f => f.0), expected_failures)
+  assert_eq(first.0, 0)
+  if function_index is None {
+    assert_eq(first, failures[0])
+  }
   assert_true(first.1.contains("NativeLoweringFailed"))
-  assert_eq(successes, [(2, true)])
+  assert_eq(successes, expected_successes)
   assert_false(done)
 }

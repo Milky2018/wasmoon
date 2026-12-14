@@ -125,7 +125,9 @@ specific backend. Cross-compilation uses the baseline CPU for that architecture.
 - `--invoke NAME` uses the same reachable functions as `run --invoke NAME`,
   including initialization roots. Omit it to compile all defined functions.
 - `--func INDEX` limits the report to one absolute function index, counting
-  imports. It leaves compilation order and reachability unchanged.
+  imports. It leaves compilation order and reachability unchanged. If native
+  lowering fails for another function, `explore` continues collecting the
+  requested diagnostics and exits with a nonzero status.
 - `--formbt` applies the MoonBit profile. Add `--open-store` to disable
   private table specialization as for a main module with preloads or an
   embedder that can modify tables.

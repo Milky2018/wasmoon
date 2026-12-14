@@ -152,7 +152,9 @@ Ordinary compilation skips diagnostic rendering. Both paths use
 
 To reproduce a run, use the same input, host, `--invoke` export (usually
 `_start`), and `--formbt` setting. Use `--open-store` for the main module
-when the run includes preloads. See the [CLI options](cli.md#explore-compilation)
+when the run includes preloads. If a preload supplies memory 0 with a
+lower maximum than the declared import limit, also pass that maximum in
+pages via `--memory-max`. See the [CLI options](cli.md#explore-compilation)
 for embedding policies. The function filter applies to diagnostics only, so
 the compiler can plan cross-function optimizations such as AArch64 countdown
 calls before emitting a selected caller.

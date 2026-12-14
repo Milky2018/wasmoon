@@ -41,8 +41,8 @@ pub extend CompileStage with Show::{output}
 /// Observe the actual compilation without changing its reachability or order.
 /// The callback receives the absolute function index (including imports),
 /// MilkIR before and after optimization, and the native result.
-/// A native error is reported alongside the MilkIR,
-/// and compilation still fails after collecting the remaining diagnostics.
+/// The filter limits callbacks. After a native error, compilation collects
+/// the remaining diagnostics before returning the first lowering error.
 pub(all) struct JitDiagnosticsObserver {
   function_index : Int32?
   on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
@@ -939,14 +939,16 @@ fn compile_trusted_module_to_jit(
           func_name=Some(func_name),
           message=Some(message),
         )
+        if diagnostics is None {
+          raise LoweringFailed(func_idx, message)
+        }
         if observer is Some(observe) {
           observe(func_idx, before, ir_dump, Err(message))
-          if first_failure is None {
-            first_failure = Some(LoweringFailed(func_idx, message))
-          }
-          continue
         }
-        raise LoweringFailed(func_idx, message)
+        if first_failure is None {
+          first_failure = Some(LoweringFailed(func_idx, message))
+        }
+        continue
       }
     }
     let function_finalization_tick = if perf_on && @perf.detail_enabled() {
