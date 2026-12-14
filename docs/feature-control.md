@@ -117,8 +117,10 @@ help: enable it with -W gc=y and remove conflicting settings
 ```
 
 For function bodies the location identifies the function and its enclosing
-top-level instruction. Component commands retain their output and guest
-status conventions. Use `settings` or `config show` to inspect the defaults.
+top-level instruction. Nested component errors include the path to the Core
+module, such as `component[0] / core module[1]`. For HTTP middleware, the file
+name identifies the failing input. Component commands retain their output and
+guest status conventions. Use `settings` or `config show` to inspect the defaults.
 
 ### Migration
 
@@ -196,6 +198,16 @@ uses both. The validator checks these cases when it encounters the input.
 
 Neither memory setting grants a host thread API.
 
+With `-W gc=n`, a function signature can refer to an earlier function type
+when function references are enabled. A signature that refers to itself
+requires GC, even in a group of one.
+
+`-W all-proposals=n,stack-switching=y` allows a continuation to name a
+function signature without enabling typed function references. Stack switching
+and GC can be enabled together. The engine rejects instructions that operate
+on structs or arrays with continuation reference fields. An unused declaration
+alone does not trigger this restriction.
+
 ## Embedding
 
 Pass a `WasmFeatures` value to the [Core validator](../modules/wasm_core/validator)
@@ -232,8 +244,10 @@ Use `@wasi.register_wasi` explicitly when embedding.
 
 ## Core host and heap lifetime
 
-The CLI validates preloads and main before running any initializer. If a
-later input is invalid, earlier preload start functions no longer run.
+The CLI checks all `--preload NAME=PATH` arguments before opening files.
+Before running any initializer, it validates every preload and the main module
+and checks the engine's continuation storage restriction. A failure at either
+stage prevents earlier preload start functions from running.
 Valid preloads instantiate in argument order. A Preview 1 `proc_exit` in a
 preload start function ends the command with the requested exit code.
 
