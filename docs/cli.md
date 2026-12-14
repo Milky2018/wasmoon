@@ -165,11 +165,12 @@ require the full set explicitly. Large reports can be narrowed with `--func`.
 | `mc` | Unlinked machine code in hexadecimal |
 
 Assembly shows bytes before relocation. Call targets may still be placeholders.
-It requires LLVM's disassembler with support for the chosen target. Wasmoon
-invokes `/usr/bin/objdump` on macOS or `llvm-objdump` on other platforms.
-Set `WASMOON_LLVM_OBJDUMP` to select another LLVM executable. If decoding
-fails, default HTML reports include a warning and omit assembly. Explicit
-`--stage asm` and `--stage all` fail instead. Other stages work without LLVM.
+Wasmoon decodes the emitted x64 and AArch64 instructions directly, including
+when inspecting the other architecture. No external disassembler is required.
+Inline x64 trap payloads, jump tables and constant pools appear as data
+directives (`.short`, `.long` and `.quad`). The decoders cover the instructions
+emitted by the backends. An unknown or truncated encoding reports its function
+index and byte offset and causes a nonzero exit.
 
 #### Capturing a run
 

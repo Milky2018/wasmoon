@@ -260,7 +260,7 @@ let explorer_script : String =
   #|$('#module').textContent = data.module.split(/[\\/]/).pop();
   #|$('#module').title = data.module;
   #|$('#heading').textContent = data.heading;
-  #|$('#notice').textContent = [data.notice, ...data.errors].filter(Boolean).join('\n');
+  #|$('#notice').textContent = data.errors.join('\n');
   #|$('#compare').hidden = !ir.every(key => stages.has(key));
   #|$('#compare').onclick = () => { comparing = !comparing; renderPanes(); };
   #|$('#query').oninput = navigation;

@@ -7,11 +7,6 @@ import {
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon/logger",
   "moonbitlang/core/async/fs",
-  "moonbitlang/core/async",
-  "moonbitlang/core/async/process",
-  "moonbitlang/core/buffer",
-  "moonbitlang/core/string",
-  "moonbitlang/core/env",
 }
 
 supported_targets = "+native"

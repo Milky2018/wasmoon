@@ -27,11 +27,8 @@ fn Report::html_report(self : Report, heading : String) -> String {
     "module": self.path,
     "heading": heading,
     "errors": @json.to_json(self.errors),
-    "notice": @json.to_json(self.notice),
     "functions": @json.to_json(functions),
-    "stages": @json.to_json(
-      self.stages.filter(stage => stage.0 != "asm" || self.notice is None),
-    ),
+    "stages": @json.to_json(self.stages),
   }
   let payload = data.stringify().replace_all(old="<", new="\\u003c")
   page +

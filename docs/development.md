@@ -160,10 +160,10 @@ rendering. Both paths honor `VCODE_REGALLOC_VALIDATION`.
 # View MilkIR
 ./wasmoon explore test.wat --stage milkir
 
-# View native compiler boundaries without requiring LLVM
+# View native compiler boundaries and the built-in disassembly
 ./wasmoon explore test.wat \
   --stage milkir --stage opt-milkir --stage vcode \
-  --stage allocated-vcode --stage code-object --stage mc
+  --stage allocated-vcode --stage code-object --stage asm --stage mc
 
 # View unlinked machine code
 ./wasmoon explore test.wat --stage mc

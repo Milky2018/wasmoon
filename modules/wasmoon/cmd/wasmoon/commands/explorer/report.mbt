@@ -29,8 +29,6 @@ pub struct Report {
   priv path : String
   priv stages : Array[(String, String)]
   priv html : Bool
-  priv explicit_asm : Bool
-  priv mut notice : String?
   priv imports : Int32
   priv policy : String
   priv functions : Array[FunctionReport]
@@ -97,8 +95,6 @@ pub fn Report::Report(
     path,
     html,
     sources,
-    explicit_asm: !stages.is_empty(),
-    notice: None,
     policy: options.join(" · "),
     imports: @types.count_func_imports(module_.imports),
     stages: pipeline.filter(stage => all || requested.contains(stage.0)),
@@ -197,11 +193,18 @@ fn Report::record(
       if self.wants("code-object") {
         stages["code-object"] = d.code_object()
       }
+      if self.wants("asm") {
+        try d.object.disassemble() catch {
+          err => self.error("disassembling function \{index}: \{err}")
+        } noraise {
+          lines => stages["asm"] = format_assembly(d.object.code(), lines)
+        }
+      }
       if self.wants("mc") {
         stages["mc"] = d.machine_code()
       }
       (
-        if self.wants("asm") || self.stages.is_empty() {
+        if (self.html && self.wants("asm")) || self.stages.is_empty() {
           Some(d)
         } else {
           None
@@ -305,18 +308,6 @@ pub async fn Report::write(
   artifact : @artifact.Artifact?,
   output : String?,
 ) -> Unit {
-  if self.wants("asm") {
-    self.disassemble() catch {
-      err => {
-        let msg = "Assembly unavailable. Install LLVM or set WASMOON_LLVM_OBJDUMP. \{err}"
-        if self.explicit_asm {
-          fail(msg)
-        }
-        self.notice = Some(msg)
-        @logger.warn(msg)
-      }
-    }
-  }
   let heading = self.heading(artifact)
   let text = if self.html {
     self.html_report(heading)

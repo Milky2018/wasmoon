@@ -161,11 +161,20 @@ async fn main {
   let text = tmp + "/report.txt"
   ignore(check([..explore, "-o", text], 0, stdout=""))
   assert_eq(@fs.read_text(text).trim_end(), summary.trim_end())
-  let missing = { "WASMOON_LLVM_OBJDUMP": tmp + "/missing-llvm-objdump" }
-  ignore(check([..explore, "--stage", "asm"], 1, stdout="", env=missing, err_has=["LLVM"]))
   let html = tmp + "/report.html"
-  ignore(check([..explore, "--html", "-o", html], 0, stdout="", env=missing, err_has=["LLVM"]))
-  assert_true(@fs.read_text(html).contains("Assembly unavailable"))
+  for (arch, first, last) in [
+    ("x64", "0000  55", "c3"),
+    ("aarch64", "0000  fd 7b bf a9", "c0 03 5f d6"),
+  ] {
+    let target = [..explore, "--target", arch]
+    ignore(check([..target, "--stage", "asm"], 0, env={ "PATH": tmp }, out_has=[
+      "Assembly", first, last, "ret",
+    ]))
+    ignore(check([..target, "--html", "-s", "all", "-o", html], 0, stdout=""))
+    let report_html = @fs.read_text(html)
+    assert_true(report_html.contains("\"asm\":\"" + first))
+    assert_true(report_html.contains("ret"))
+  }
   ignore(check([..explore, "--func", "nope"], 2, stdout="", err_has=["--func"]))
   ignore(
     check([..explore, "--func", "-1"], -1, stdout="", err_has=["out of range"]),
@@ -240,7 +249,9 @@ async fn main {
   } else {
     fail("recording must skip both reading and writing the JIT cache")
   }
-  assert_true(@fs.read_text(run_report).contains("Run · fresh JIT"))
+  let recorded = @fs.read_text(run_report)
+  assert_true(recorded.contains("Run · fresh JIT"))
+  assert_true(recorded.contains("\"asm\":\"0000  "))
   let provider = tmp + "/provider.wat"
   let consumer = tmp + "/consumer.wat"
   @fs.write_text(provider, "(module (memory (export \"m\") 1 4))")
