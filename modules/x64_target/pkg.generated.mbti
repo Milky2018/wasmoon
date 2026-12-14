@@ -18,6 +18,8 @@ pub const X64_INTEGER_OVERFLOW_BRK : UInt32 = 5
 
 pub const X64_INVALID_CONVERSION_BRK : UInt32 = 3
 
+pub fn decode_instruction(ArrayView[Byte], offset? : Int32) -> (Int32, String)?
+
 pub fn emit_modrm(CodeBuffer, Int32, Int32, Int32) -> Unit
 
 pub fn emit_rex_w(CodeBuffer, Int32, Int32) -> Unit
