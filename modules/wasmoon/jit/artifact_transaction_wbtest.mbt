@@ -155,6 +155,16 @@ test "one native image dispatches to the importing instance after its sibling cl
   artifact.imports.clear()
   loaded.verified().artifact.functions.clear()
   loaded.artifact().imports.clear()
+  let lease = loaded.acquire_image()
+  let sibling = loaded.acquire_image()
+  lease.functions()[0].identity().signature.results.clear()
+  assert_eq(sibling.functions()[0].identity().signature.results.length(), 1)
+  assert_eq(
+    loaded.artifact().functions[0].identity.signature.results.length(),
+    1,
+  )
+  lease.release()
+  sibling.release()
   let a = bind(17)
   defer a.close()
   let b = bind(42)

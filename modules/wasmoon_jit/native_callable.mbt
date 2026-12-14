@@ -130,6 +130,7 @@ pub fn NativeJITContext::bind_callable(
   self : NativeJITContext,
   target : Int64,
 ) -> NativeCallable raise JitInstallError {
+  guard target != 0L else { raise TrampolineAllocationFailed(code_size=0) }
   let code = bound_entry_bytes(context_address(self.handle), target)
   let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(code)
   { context: self, entry, }

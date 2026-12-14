@@ -133,6 +133,19 @@ pub fn init_jit_globals_from_store(
   let pending = Map([])
   errdefer discard_global_bindings(pending)
   let address = prepare_jit_globals(instance, store, jit_module, pending)
+  // Standalone callers can initialize globals without first binding an instance.
+  // Shared funcref cells contain Store addresses, even for local ref.func values.
+  if !jit_module.has_callable_metadata() {
+    for global_addr in instance.global_addrs {
+      match store.get_global(global_addr).get_type().value_type {
+        FuncRef | RefFunc | RefFuncTyped(_) | RefNullFuncTyped(_) => {
+          register_instance_funcrefs_for_jit(jit_module, instance, store)
+          break
+        }
+        _ => ()
+      }
+    }
+  }
   publish_global_bindings(pending)
   address
 }
@@ -403,6 +416,7 @@ pub fn init_bulk_segments(
 ) -> Unit raise @runtime.RuntimeError {
   store.check_instance(instance)
   jm.prepare_continuations(mod_.types, store.native_execution) catch {
+    JITResourceLimit(kind) => raise ResourceLimitExceeded(kind)
     error =>
       raise LinkErrorDetail("native continuation preparation failed: \{error}")
   }

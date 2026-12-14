@@ -821,6 +821,15 @@ test "callable batches preserve empty slots and release only their own installat
     empty.release()
     empty.release()
   }
+  try context.bind_callable(0L) catch {
+    TrampolineAllocationFailed(code_size=0) => ()
+    error => raise error
+  } noraise {
+    entry => {
+      entry.release()
+      fail("expected a null standalone target to be rejected")
+    }
+  }
   let standalone = context.bind_callable(16L)
   defer standalone.release()
   let batch = context.bind_callables([16L, 0L, 32L])

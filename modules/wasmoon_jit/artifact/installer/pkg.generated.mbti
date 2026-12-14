@@ -41,6 +41,7 @@ pub fn InstalledFunction::code_size(Self) -> Int32
 pub fn InstalledFunction::entry_address(Self) -> Int64
 pub fn InstalledFunction::entry_offset(Self) -> Int32
 pub fn InstalledFunction::frame_size(Self) -> Int32
+pub fn InstalledFunction::function_index(Self) -> Int32
 pub fn InstalledFunction::identity(Self) -> @artifact.FunctionIdentity
 pub fn InstalledFunction::safepoints(Self) -> Array[@code_object.SafepointSite]
 pub fn InstalledFunction::sources(Self) -> Array[@code_object.SourceSite]

@@ -23,7 +23,11 @@ struct InstalledImport {
 pub fn InstalledImport::identity(
   self : InstalledImport,
 ) -> @artifact.ImportIdentity {
-  self.identity
+  let signature = self.identity.signature
+  {
+    ..self.identity,
+    signature: Signature(signature.params, signature.results),
+  }
 }
 
 ///|
@@ -53,7 +57,16 @@ struct InstalledFunction {
 pub fn InstalledFunction::identity(
   self : InstalledFunction,
 ) -> @artifact.FunctionIdentity {
-  self.identity
+  let signature = self.identity.signature
+  {
+    ..self.identity,
+    signature: Signature(signature.params, signature.results),
+  }
+}
+
+///|
+pub fn InstalledFunction::function_index(self : InstalledFunction) -> Int32 {
+  self.identity.function_index
 }
 
 ///|

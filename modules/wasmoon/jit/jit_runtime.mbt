@@ -344,8 +344,7 @@ fn load_artifact_with_imports_using_registrar(
     ctx.set_func(import_.function_index, import_targets[import_.symbol.name])
   }
   for function in installed.functions() {
-    let identity = function.identity()
-    let function_index = identity.function_index
+    let function_index = function.function_index()
     ctx.set_func(function_index, function.entry_address())
     let (param_types, result_types) = if function_index >= 0 &&
       function_index < func_signatures.length() {

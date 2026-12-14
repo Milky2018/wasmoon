@@ -225,3 +225,25 @@ test "current type graph snapshots preserve recursive partition and rollback" {
   assert_eq(observed.val, [0, 1])
   assert_eq(store.current_type_graph().1, [0, 0])
 }
+
+///|
+#cfg(target="native")
+test "rolling back an instance withdraws its published function reference type" {
+  let store = Store()
+  defer store.close()
+  let address = store.alloc_host_func(fn(_) { [] })
+  let reference = @native_bridge.encode_store_funcref(address)
+  let published = Ref(false)
+  store.bind_native_callable_view(fn(_, entries) {
+    published.val = entries.any(entry => entry.0 == reference)
+  })
+  let transaction = InstantiationTransaction()
+  store.register_rollback(transaction.registrar())
+  store.host_call_instance(address) |> ignore
+  store.native_callable_registry() |> ignore
+  assert_true(published.val)
+  transaction.rollback()
+  assert_false(published.val)
+  store.host_call_instance(address) |> ignore
+  assert_true(published.val)
+}

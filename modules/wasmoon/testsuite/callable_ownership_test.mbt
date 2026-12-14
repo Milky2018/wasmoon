@@ -55,10 +55,13 @@ test "two JIT instances read an uncompiled function from a shared global" {
   let linker = @runtime.Linker()
   let store = linker.get_store()
   defer store.close()
+  store.enable_c_heap()
   let owner_module = @wat.parse(
     (
-      #|(module (global (export "g") (mut funcref) (ref.null func))
-      #| (func (export "get") (result funcref) global.get 0))
+      #|(module (type $t (func))
+      #| (global (export "g") (mut funcref) (ref.null func))
+      #| (func (export "get") (result funcref) global.get 0)
+      #| (func (export "check") (result i32) global.get 0 ref.test (ref $t)))
     ),
   )
   let owner = @executor.instantiate_with_linker(linker, "owner", owner_module)
@@ -86,5 +89,31 @@ test "two JIT instances read an uncompiled function from a shared global" {
   global.set(FuncRef(address))
   assert_eq(global.get(), FuncRef(address))
   assert_eq(first.call_core_func(store, owner, 0, []), [FuncRef(address)])
+  assert_eq(first.call_core_func(store, owner, 1, []), [I32(1)])
   assert_eq(second.call_core_func(store, importer, 1, []), [FuncRef(address)])
+}
+
+///|
+test "standalone JIT globals resolve ref.func through the Store" {
+  let m = @wat.parse(
+    (
+      #|(module (type $t (func (result i32)))
+      #| (func $f (type $t) i32.const 42)
+      #| (global (ref $t) (ref.func $f))
+      #| (func (export "run") (result i32) global.get 0 call_ref $t))
+    ),
+  )
+  let (store, instance) = @executor.instantiate_module(m)
+  defer store.close()
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    m,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
+  let jm = @jit.JITModule::load_artifact(loaded, @wast.build_func_signatures(m))
+  defer jm.close()
+  @wast.init_jit_globals_from_store(instance, store, jm) |> ignore
+  assert_eq(jm.call_with_context(jm.get_func(1).unwrap(), []), [42L])
 }

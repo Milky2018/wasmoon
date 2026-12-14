@@ -647,3 +647,56 @@ test "rollback and both close orders return bound JIT code reservations" {
     second.close()
   }
 }
+
+///|
+test "Core binding preserves code quota errors during continuation preparation" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $f (func)) (type $c (cont $f)) (func (export "run")))
+    ),
+  )
+  @validator.validate_module(m, stack_switching=true)
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    m,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+    stack_switching=true,
+  )
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let probe = @runtime.ResourceBudget::new()
+  fn load(budget : @runtime.ResourceBudget) -> @jit.JITModule raise {
+    @jit.JITModule::load_artifact(
+      loaded,
+      @core_jit.build_func_signatures(m),
+      resource_budget=Some(budget),
+    )
+  }
+  let healthy = load(probe)
+  let used = probe.used(CodeBytes)
+  healthy.close()
+  assert_true(used > 0L)
+  let budget = @runtime.ResourceBudget::new(code_bytes=used)
+  let jm = load(budget)
+  defer jm.close()
+  try
+    @core_jit.bind_owned_jit_module_context(m, jm, instance, store, classify_suspension=fn(
+      _,
+    ) {
+      false
+    })
+  catch {
+    SegmentInit(ResourceLimitExceeded(CodeBytes)) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected continuation code quota denial")
+  }
+  assert_eq(budget.used(CodeBytes), 0L)
+}

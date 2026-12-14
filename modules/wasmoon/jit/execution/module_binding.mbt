@@ -117,6 +117,19 @@ pub fn rewrite_module_alias_indices_for_jit(
   instance : @runtime.ModuleInstance,
 ) -> @types.Module {
   let global_aliases = build_address_alias_map(instance.global_addrs)
+  // Immutable imports may expose one address at different reference supertypes.
+  // Only mutable globals need a common index for reads following writes.
+  if !global_aliases.is_empty() {
+    let mut index = 0
+    for import_ in module_.imports {
+      if import_.desc is Global(ty) {
+        if !ty.mutable {
+          global_aliases.remove(index)
+        }
+        index += 1
+      }
+    }
+  }
   let tag_aliases = build_address_alias_map(instance.tag_addrs)
   if global_aliases.is_empty() && tag_aliases.is_empty() {
     return module_
