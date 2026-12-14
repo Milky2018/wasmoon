@@ -81,76 +81,59 @@ test "far branch reservations move local targets before the final patch" {
 }
 
 ///|
-test "module diagnostics continue after lowering errors and reject partial artifacts" {
-  check_lowering_diagnostics(None, [0, 1], [(2, true)])
-}
-
-///|
-test "filtering diagnostics still visits functions after earlier lowering errors" {
-  check_lowering_diagnostics(Some(2), [], [(2, true)])
-  check_lowering_diagnostics(Some(1), [1], [])
-}
-
-///|
-fn check_lowering_diagnostics(
-  function_index : Int32?,
-  expected_failures : Array[Int32],
-  expected_successes : Array[(Int32, Bool)],
-) -> Unit raise {
-  let mod_ = @core_wat.parse("(module (func) (func) (func))")
-  @validator.validate_module(mod_)
-  let attempts = []
-  let failures = []
-  let successes = []
-  let mut done = false
-  let first = try
-    compile_trusted_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-      opt_level=2,
-      // Exercise native rejection after Wasm and optimizer validation.
-      lowering_input=Some(fn(index, ir) {
-        attempts.push(index)
-        if index == 2 {
-          return ir
-        }
-        let builder = @milkir.FunctionBuilder("invalid_wasm_dialect")
-        builder.add_param(Ptr) |> ignore
-        builder.emit_void_ext_inst(ExtOp("wasm", "typo", []), [])
-        builder.return_([])
-        builder.get_function()
-      }),
-      on_progress=fn(event) {
-        if event.stage is Done {
-          done = true
-        }
-        None
-      },
-      diagnostics=Some({
-        function_index,
-        on_function: fn(index, _, _, result) {
-          match result {
-            Err(message) => failures.push((index, message))
-            Ok(native) =>
-              successes.push((index, !native.machine_code.is_empty()))
+test "diagnostics finish the plan after lowering failures and reject partial results" {
+  // One imported function, a skipped body and a leaf compiled before its caller.
+  for filter in [None, Some(1), Some(4)] {
+    let attempts = []
+    let observed = []
+    let diagnostics : JitDiagnosticsObserver = {
+      function_index: filter,
+      milkir: false,
+      optimized: false,
+      vcode: NoVCode,
+      on_function: _ => (),
+    }
+    try
+      compile_planned_functions(
+        4,
+        1,
+        Some([2, 0, 1, 3]),
+        Some([true, false, true, true]),
+        Some(diagnostics),
+        (body, index, observer) => {
+          attempts.push(body)
+          if observer is Some(_) {
+            observed.push(index)
+          }
+          if index != 4 {
+            raise LoweringFailed(index, "native rejection")
           }
         },
-      }),
-    )
+      )
+    catch {
+      LoweringFailed(3, "native rejection") => ()
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("accepted a partial result")
+    }
+    assert_eq(attempts, [2, 0, 3])
+    assert_eq(observed, if filter is Some(index) { [index] } else { [3, 1, 4] })
+  }
+}
+
+///|
+test "ordinary compilation stops at the first lowering failure" {
+  let attempts = []
+  try
+    compile_planned_functions(2, 0, None, None, None, (_, index, _) => {
+      attempts.push(index)
+      raise LoweringFailed(index, "native rejection")
+    })
   catch {
-    LoweringFailed(index, message) => (index, message)
+    LoweringFailed(0, _) => ()
     err => fail(err.to_string())
   } noraise {
-    _ => fail("returned a partial artifact after lowering failed")
+    _ => fail("accepted a partial result")
   }
-  assert_eq(attempts, [0, 1, 2])
-  assert_eq(failures.map(f => f.0), expected_failures)
-  assert_eq(first.0, 0)
-  if function_index is None {
-    assert_eq(first, failures[0])
-  }
-  assert_true(first.1.contains("NativeLoweringFailed"))
-  assert_eq(successes, expected_successes)
-  assert_false(done)
+  assert_eq(attempts, [0])
 }

@@ -96,6 +96,7 @@ fn NativeBackend::compile(
   countdown_calls? : @aarch64_target.CountdownCalls,
   preserve_live_for? : @native.ExternalSymbol,
   verify~ : () -> Bool = fn() { true },
+  include_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   match self {
@@ -119,6 +120,7 @@ fn NativeBackend::compile(
         selected,
         on_event~,
         verify_allocation=verify(),
+        include_allocation~,
         on_diagnostics~,
       ) catch {
         error => raise X64CompilationFailed(cause=error)
@@ -145,6 +147,7 @@ fn NativeBackend::compile(
         countdown_calls?,
         on_event~,
         verify_allocation=verify(),
+        include_allocation~,
         on_diagnostics~,
       ) catch {
         error => raise AArch64CompilationFailed(cause=error)

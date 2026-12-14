@@ -82,9 +82,12 @@ test "paired word accesses and reversed immediate selects preserve operand order
     formbt=true,
     diagnostics=Some({
       function_index: None,
-      on_function: (i, _, _, result) => {
-        if result is Ok(native) {
-          code[i] = native.target_vcode
+      milkir: false,
+      optimized: false,
+      vcode: Selected,
+      on_function: event => {
+        if event.native is Ok(native) {
+          code[event.index] = native.target_vcode.unwrap()
         }
       },
     }),

@@ -281,6 +281,32 @@ async fn main {
     ignore(check(args, -1, stdout=""))
   }
   let explore = ["explore", dir + "explorable.wat"]
+  let summary = check(explore, 0, out_has=["2 compiled / 2 defined", "Ratio", "zero", "one"])
+  assert_false(summary.contains("MilkIR"))
+  let selected = check([..explore, "--func", "one", "-s", "ir", "-s", "mc"], 0,
+    out_has=["2 compiled", "[1] one", "MilkIR", "Unlinked Machine Code"])
+  assert_false(selected.contains("[0] zero"))
+  assert_eq(check([..explore, "--func", "1", "-s", "milkir", "-s", "mc"], 0), selected)
+  let one = check([..explore, "--entry", "one"], 0, out_has=["1 compiled / 2 defined"])
+  assert_eq(check([..explore, "--invoke", "one"], 0), one)
+  ignore(check([..explore, "--entry", "one", "--invoke", "zero"], 2, stdout=""))
+  let text = tmp + "/report.txt"
+  ignore(check([..explore, "-o", text], 0, stdout=""))
+  assert_eq(@fs.read_text(text).trim_end(), summary.trim_end())
+  let html = tmp + "/report.html"
+  for (arch, first, last) in [
+    ("x64", "0000  55", "c3"),
+    ("aarch64", "0000  fd 7b bf a9", "c0 03 5f d6"),
+  ] {
+    let target = [..explore, "--target", arch]
+    ignore(check([..target, "--stage", "asm"], 0, env={ "PATH": tmp }, out_has=[
+      "Assembly", first, last, "ret",
+    ]))
+    ignore(check([..target, "--html", "-s", "all", "-o", html], 0, stdout=""))
+    let report_html = @fs.read_text(html)
+    assert_true(report_html.contains("\"asm\":\"" + first))
+    assert_true(report_html.contains("ret"))
+  }
   ignore(check([..explore, "--func", "nope"], 2, stdout="", err_has=["--func"]))
   ignore(
     check([..explore, "--func", "-1"], -1, stdout="", err_has=["out of range"]),
@@ -305,7 +331,8 @@ async fn main {
   )
   let grow = ["explore", memory64, "--stage", "opt-ir"]
   let declared = check(grow, 0, out_has=["func_0 (", "iconst -2147483648"])
-  assert_eq(check([..grow, "--memory-max", "2147483648"], 0), declared)
+  let bound = check([..grow, "--memory-max", "2147483648"], 0, out_has=["memory 0 max 2147483648 pages"])
+  assert_eq(bound.split_once("── Optimized MilkIR ──").unwrap().1, declared.split_once("── Optimized MilkIR ──").unwrap().1)
   ignore(check([..grow, "--memory-max", "4294967294"], 0, out_has=["iconst -2"]))
   ignore(check([..grow, "--memory-max", "4294967295"], 0, out_has=["iconst -1"]))
   ignore(
@@ -402,6 +429,44 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
+  let run_report = tmp + "/run.html"
+  let recording = ["run", wasm, "--invoke", "indirect", "--explore-output", run_report]
+  ignore(check([..recording, "--no-jit"], 2, stdout=""))
+  ignore(check(recording, 0, stdout="42\n", env={
+    "WASMOON_JIT_CACHE_DIR": cache,
+    "WASMOON_JIT_CACHE_REPORT": report,
+  }))
+  guard @json.parse(@fs.read_text(report)) is {
+    "freshly_compiled": true, "cache_hit": false, "cache_write_succeeded": Null, ..
+  } else {
+    fail("recording must skip both reading and writing the JIT cache")
+  }
+  let recorded = @fs.read_text(run_report)
+  assert_true(recorded.contains("Run · fresh JIT"))
+  assert_true(recorded.contains("\"asm\":\"0000  "))
+  let memory_provider = tmp + "/memory-provider.wat"
+  let memory_consumer = tmp + "/memory-consumer.wat"
+  @fs.write_text(memory_provider, "(module (memory (export \"m\") 1 4))")
+  @fs.write_text(memory_consumer, (
+    #|(module (import "p" "m" (memory 1 10))
+    #|  (func (export "grow") (param i32) (result i32) local.get 0 memory.grow)
+    #|  (func (export "unused")))
+  ))
+  ignore(
+    check(
+      [
+        "run", memory_consumer, "--preload", "p=" + memory_provider, "--invoke",
+        "grow", "--arg", "4", "--explore-output", run_report, "-W", "nan-canonicalization",
+      ],
+      0,
+      stdout="-1\n",
+    ),
+  )
+  let captured = @fs.read_text(run_report)
+  assert_true(captured.contains("canonical NaNs"))
+  assert_true(captured.contains("memory 0 max 4 pages"))
+  assert_true(captured.contains("1 compiled / 2 defined"))
+  assert_false(captured.contains("unused"))
   ignore(
     check(
       ["run", "-W", "function-references=n", wasm, "--invoke", "indirect"],
@@ -527,14 +592,18 @@ async fn main {
   let metrics = tmp + "/compile.json"
   ignore(
     check(
-      ["run", "--dump-on-trap", "trap.wat"],
+      ["run", "--dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
       1,
       cwd=tmp,
       err_has=["dump=" + dump],
       env={ "WASMOON_PERF_METRICS": "1", "WASMOON_PERF_METRICS_FILE": metrics },
     ),
   )
-  assert_true(@fs.read_text(tmp + "/" + dump).contains("== Machine Code =="))
+  let trap_log = @fs.read_text(tmp + "/" + dump)
+  for section in ["vcode fail", "allocation fail", "== Machine Code =="] {
+    assert_true(trap_log.contains(section))
+  }
+  assert_true(@fs.read_text(tmp + "/trap.html").contains("unreachable"))
   guard @json.parse(@fs.read_text(metrics)) is { "expected_functions": 1, .. } else {
     fail("missing compile metrics for the trapping module")
   }

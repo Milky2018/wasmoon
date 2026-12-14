@@ -1031,6 +1031,9 @@ test "x64 modern ISA features, 3-part LEA, deduplicated v128 RIP pool, and AVX b
     fma: false,
   })
   let bytes = object.code()
+  let assembly = object.disassemble()
+  assert_eq(assembly.filter(row => row.1.has_prefix(".quad ")).length(), 2)
+  assert_true(assembly.any(row => row.1.has_prefix("vmovdqu ")))
   // Trailing deduplicated 16-byte constant pool appears exactly once at the end.
   inspect(bytes.length() >= 32, content="true")
   let tail = bytes[bytes.length() - 16:].to_owned()

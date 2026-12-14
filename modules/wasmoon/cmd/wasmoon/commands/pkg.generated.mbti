@@ -30,7 +30,7 @@ pub fn run_config(String) -> Int32
 
 pub async fn run_disasm(String) -> Int32
 
-pub async fn run_explore(String, Int32?, Int32, Array[String], html_output~ : Bool, debug~ : Bool, formbt? : Bool, target_name? : String, invoke? : String?, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, features? : @validator.WasmFeatures, actual_memory_max? : Int32?) -> Int32
+pub async fn run_explore(String, Int32?, Int32, Array[String], html_output~ : Bool, debug~ : Bool, formbt? : Bool, target_name? : String, invoke? : String?, func_name? : String?, output? : String?, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, features? : @validator.WasmFeatures, actual_memory_max? : Int32?) -> Int32
 
 pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, @component.ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool, features? : @validator.WasmFeatures) -> Int32
 
@@ -40,7 +40,7 @@ pub async fn run_testsuite(String, use_jit~ : Bool, show_success~ : Bool, bulk_m
 
 pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
 
-pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], formbt? : Bool) -> Int32
+pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], explore_output? : String?, formbt? : Bool) -> Int32
 
 pub async fn run_with_options(String, RunOptions) -> Int32
 
@@ -65,6 +65,7 @@ pub(all) struct RunOptions {
   use_jit : Bool
   opt_level : Int32
   enable_dwarf : Bool
+  explore_output : String?
   features : @validator.WasmFeatures
   nan_canonicalization : Bool
   formbt : Bool

@@ -9,6 +9,8 @@ register allocator, or WebAssembly runtime:
 - `CodeBuffer`: mechanical 32-bit word assembler with local labels and
   two-word `imm19` conditional branch relaxation (`b.cond` / `cbz` / `cbnz`
   inverted over `imm26` `b`).
+- `decode_instruction` renders an A64 instruction word and resolves branch
+  targets relative to a byte offset. It covers the compiler instruction subset.
 - Hardware immediate legality and bitmask immediate encoding
   (`logical_immediate_bits`, `add_sub_immediate_shift`, `valid_imm_binary`,
   `encode_imm_binary`) plus AAPCS64 ABI register constants.
@@ -23,6 +25,10 @@ test "assemble and link an AArch64 return sequence" {
   let buf = @aarch64_target.CodeBuffer::new()
   buf.emit_word(@aarch64_target.encode_imm_binary(W32, Add, 1UL, 0, 0))
   buf.emit_word(@aarch64_target.AARCH64_RET)
+  assert_eq(
+    @aarch64_target.decode_instruction(@aarch64_target.AARCH64_RET),
+    Some("ret"),
+  )
   let linked = @aarch64_target.prepare_aarch64_link(buf.code(), []).link(
     0x1000L,
     (_ : String) => None,

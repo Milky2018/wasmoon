@@ -12,35 +12,49 @@ pub struct JitPipelineDiagnostics {
 }
 
 ///|
-fn render_pipeline_diagnostics(
-  object : @code_object.UnlinkedCodeObject,
-  target_vcode : String,
-  allocated_vcode : String,
-) -> JitPipelineDiagnostics {
+/// The object owns its bytes and source maps. Text is optional and the
+/// target's reusable allocation state never escapes its compilation.
+pub struct NativeSnapshot {
+  object : @code_object.UnlinkedCodeObject
+  target_vcode : String?
+  allocated_vcode : String?
+}
+
+///|
+pub(all) enum VCodeDetail {
+  NoVCode
+  Selected
+  Allocated
+}
+
+///|
+pub(all) struct NativeObserver {
+  detail : VCodeDetail
+  on_native : (NativeSnapshot) -> Unit
+}
+
+///|
+pub fn NativeSnapshot::machine_code(self : NativeSnapshot) -> String {
+  self.object.code().map(byte => @types.to_hex_byte(byte.to_int())).join(" ")
+}
+
+///|
+pub fn NativeSnapshot::code_object(self : NativeSnapshot) -> String {
+  let object = self.object
   let architecture = match object.architecture() {
     AArch64 => "aarch64"
     X64 => "x64"
   }
-  let code = object.code()
-  let machine_code = code
-    .map(byte => @types.to_hex_byte(byte.to_int()))
-    .join(" ")
-  let code_object =
+  (
     $|code-object \{architecture}
-    $|  code-size: \{code.length()}
+    $|  code-size: \{object.code_size()}
     $|  relocations: \{Repr(object.relocations())}
     $|  sources: \{Repr(object.sources())}
     $|  traps: \{Repr(object.traps())}
     $|  safepoints: \{Repr(object.safepoints())}
     $|  unwind: \{Repr(object.unwind())}
-    $|  bytes: \{machine_code}
-  {
-    unlinked: object,
-    target_vcode,
-    allocated_vcode,
-    code_object,
-    machine_code,
-  }
+    $|  bytes: \{self.machine_code()}
+  )
 }
 
 ///|

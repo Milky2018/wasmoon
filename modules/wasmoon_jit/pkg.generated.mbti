@@ -492,7 +492,17 @@ pub fn JITTrapKind::message(Self) -> String
 
 pub(all) struct JitDiagnosticsObserver {
   function_index : Int32?
-  on_function : (Int32, String, String, Result[JitPipelineDiagnostics, String]) -> Unit
+  milkir : Bool
+  optimized : Bool
+  vcode : VCodeDetail
+  on_function : (JitFunctionDiagnostics) -> Unit
+}
+
+pub(all) struct JitFunctionDiagnostics {
+  index : Int32
+  milkir : String?
+  optimized : String?
+  native : Result[NativeSnapshot, String]
 }
 
 #derive(@debug.Debug)
@@ -535,7 +545,7 @@ pub fn NativeCallableBatch::release(Self) -> Unit
 type NativeCompiler
 pub fn NativeCompiler::NativeCompiler(NativeTarget, context_shape? : @layout.ContextShape) -> Self
 pub fn NativeCompiler::compile_core(Self, @milkir.Function) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError
-pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature, on_diagnostics? : ((JitPipelineDiagnostics) -> Unit)?) -> @artifact.FunctionCode raise JitPipelineError
+pub fn NativeCompiler::compile_wasm_body_artifact_function(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32, signature~ : @native_types.Signature, diagnostics? : NativeObserver?) -> @artifact.FunctionCode raise JitPipelineError
 pub fn NativeCompiler::countdown_compile_order(Self, @types.Module, enabled~ : Bool, local_compile_mask? : Array[Bool]?) -> Array[Int32]?
 pub fn NativeCompiler::diagnose_wasm_body(Self, @milkir.Function, @wasm_milkir.WasmValidationContext, function_index~ : Int32) -> JitPipelineDiagnostics raise JitPipelineError
 pub fn NativeCompiler::emitted_cpu_features(Self) -> Array[@artifact.CpuFeature]
@@ -665,6 +675,19 @@ pub fn NativeJITContinuationEvent::equal(Self, Self) -> Bool
 pub fn NativeJITContinuationEvent::not_equal(Self, Self) -> Bool
 pub fn NativeJITContinuationEvent::to_repr(Self) -> @debug.Repr
 
+pub(all) struct NativeObserver {
+  detail : VCodeDetail
+  on_native : (NativeSnapshot) -> Unit
+}
+
+pub struct NativeSnapshot {
+  object : @code_object.UnlinkedCodeObject
+  target_vcode : String?
+  allocated_vcode : String?
+}
+pub fn NativeSnapshot::code_object(Self) -> String
+pub fn NativeSnapshot::machine_code(Self) -> String
+
 #derive(Eq, @debug.Debug)
 pub(all) enum NativeSuspensionReason {
   HostCall
@@ -759,6 +782,12 @@ pub(all) struct TrapReport {
   wasm_frames : Array[WasmTrapFrame]
   host_frames : Array[String]
   dump : TrapDump?
+}
+
+pub(all) enum VCodeDetail {
+  NoVCode
+  Selected
+  Allocated
 }
 
 pub(all) struct VMContextLayout {

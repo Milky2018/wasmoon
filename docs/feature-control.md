@@ -276,5 +276,6 @@ validation policies once the module passes the selected policy. Imports bind
 at runtime. NaN canonicalization, cancellation, target, memory limits, code
 selection, profile and table specialization keep their existing roles in
 [artifact identity](../modules/wasmoon_jit/module_compiler.mbt). DWARF is
-registered on loaded code. Trap dumps and compiler metrics bypass the cache.
+registered on loaded code. Trap dumps, compiler metrics and
+[`run --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
 See [command metrics](compile-metrics.md) for host and native heap evidence.

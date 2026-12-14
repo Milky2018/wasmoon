@@ -1,6 +1,7 @@
 ///|
 #derive(Eq, Debug)
 pub suberror CodeObjectVerifyError {
+  InvalidInlineData(index~ : Int32)
   EmptyCode
   MisalignedCodeSize(size~ : Int32)
   InvalidRelocation(index~ : Int32, message~ : String)
@@ -196,6 +197,17 @@ pub fn UnlinkedCodeObject::verify(
     safepoints=self.safepoints,
     unwind=self.unwind,
   )
+  let mut data_end = 0
+  for index, region in self.inline_data {
+    if region.offset < data_end ||
+      region.length <= 0 ||
+      region.offset > self.code.length() - region.length ||
+      !(region.width is (2 | 4 | 8)) ||
+      region.length % region.width != 0 {
+      raise InvalidInlineData(index~)
+    }
+    data_end = region.offset + region.length
+  }
 }
 
 ///|
@@ -301,6 +313,7 @@ fn verify_metadata(
 pub fn build(
   architecture : Architecture,
   code : Array[Byte],
+  inline_data~ : Array[InlineData] = [],
   relocations~ : Array[Relocation] = [],
   sources~ : Array[SourceSite] = [],
   traps~ : Array[TrapSite] = [],
@@ -310,6 +323,7 @@ pub fn build(
   let object = {
     architecture,
     code: code.copy(),
+    inline_data: inline_data.copy(),
     relocations: relocations.copy(),
     sources: sources.copy(),
     traps: traps.copy(),

@@ -1602,7 +1602,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   validation_context : @wasm_milkir.WasmValidationContext,
   function_index~ : Int32,
   signature~ : @native.Signature,
-  on_diagnostics~ : ((JitPipelineDiagnostics) -> Unit)? = None,
+  diagnostics~ : NativeObserver? = None,
 ) -> @artifact.FunctionCode raise JitPipelineError {
   if function_index < 0 {
     raise InvalidFunctionIndex(index=function_index)
@@ -1621,7 +1621,7 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
       validation_context,
       function_index~,
       countdown_calls?=calls,
-      on_diagnostics~,
+      diagnostics~,
       record_metrics=@perf.enabled(),
     )
   }

@@ -10,6 +10,8 @@ pub fn encode(@types.Module) -> Array[Int32]
 
 pub fn encode_bytes(@types.Module) -> Bytes
 
+pub fn encoded_body_size(@types.FunctionCode) -> Int32
+
 // Errors
 
 // Types and methods

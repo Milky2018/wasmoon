@@ -45,7 +45,8 @@ Explicitly disabling either prerequisite conflicts with that request. See the
 Execute a WebAssembly module. Supports both binary (.wasm) and text (.wat) formats.
 
 Options:
-- `--no-jit`: Run in interpreter-only mode (disable JIT)
+- `--no-jit` runs the interpreter.
+- `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
 
 ### Run WAST Tests
 
@@ -138,49 +139,80 @@ The component test harness enables JIT execution by default. Pass
 ### Explore Compilation
 
 ```bash
-./wasmoon explore <file.wasm|file.wat> [--invoke <export>] [--func <index>] [--stage <stage>] [--target <target>]
+./wasmoon explore examples/algorithms/onetimeauth.wasm
+./wasmoon explore examples/algorithms/onetimeauth.wasm --func 50 -s milkir -s opt-milkir
+./wasmoon explore examples/add.wat --entry add --func add --target x64 -s asm
+./wasmoon explore examples/algorithms/onetimeauth.wasm --html -o report.html
+./wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 ```
 
-`explore` compiles a fresh module without consulting the JIT cache, loading
-imports, linking, or executing code. The default target is `host` and uses the
-same optional CPU features as the JIT. Select `x64` or `aarch64` to inspect a
-specific backend. Cross-compilation uses the baseline CPU for that architecture.
+Use `explore` to compile offline without loading imports, linking, executing
+guest code or using the JIT cache. By default it prints the target, required
+CPU features, compilation options, function counts, total native bytes and
+the ten largest bodies. Wasm size is the re-encoded binary body including
+locals and the final `end`, excluding the size prefix. The ratio divides
+native bytes by Wasm bytes. Use `-o FILE` to save text instead of printing it.
 
-- `--invoke NAME` uses the same reachable functions as `run --invoke NAME`,
-  including initialization roots. Omit it to compile all defined functions.
-- `--func INDEX` limits the report to one absolute function index, counting
-  imports. It leaves compilation order and reachability unchanged. If native
-  lowering fails for another function, `explore` continues collecting the
-  requested diagnostics and exits with a nonzero status.
-- `--formbt` applies the MoonBit profile.
-- `--open-store` disables private table specialization in either profile,
-  matching a main module with preloads or an embedder that can modify tables.
-- `--enable-cancellation` inserts cancellation safepoints.
-- `--canonicalize-nans` enables arithmetic NaN canonicalization.
-- `--memory-max PAGES` supplies the bound maximum for memory 0 when its
-  imported limit differs from the declaration. It accepts unsigned 32-bit page
-  counts (0 through 4294967295).
+- `--entry EXPORT` compiles functions reachable from this export and
+  initialization roots. Omit it to compile all definitions. The old
+  `--invoke` spelling remains an alias.
+- `--func INDEX|NAME` filters the report only. Absolute decimal indices count
+  imported functions, which have no body to display. A name can be a debug
+  name, export alias or generated function label. Use the index to resolve
+  an ambiguous name. A body outside the compilation is an error. If lowering
+  fails elsewhere, the compiler still collects later diagnostics and the
+  command exits with a nonzero status.
+- `--target host` uses the host JIT feature policy. Select `x64` or
+  `aarch64` to inspect a specific backend. Cross-compilation uses its
+  baseline CPU.
+- `--html` writes a self-contained report next to the input by default.
+  Override the path with `-o FILE`. Search and sort functions, bookmark
+  `#func-INDEX`, switch stages, compare MilkIR lines before and after
+  optimization, or inspect object metadata. For binary input, hover over
+  a mapped line to highlight matching Wasm byte offsets and click to align
+  the panes. Text input has no binary offsets. Some instructions, such as
+  prologues, have no source mapping.
 
-Stages:
-- `source`: Function source text
-- `milkir`: MilkIR SSA before optimization (`ir` is retained as a CLI alias)
-- `opt-milkir`: Optimized MilkIR (`opt-ir` is retained as a CLI alias)
-- `vcode`: Selected target VCode before register allocation
-- `allocated-vcode`: Target VCode after allocation materialization
-- `code-object`: Verified unlinked code object and metadata
-- `mc`: Unlinked machine code in hexadecimal, before relocation
+#### Selecting stages
 
-Example:
-```bash
-./wasmoon explore test.wat \
-  --stage milkir --stage opt-milkir --stage vcode \
-  --stage allocated-vcode --stage code-object --stage mc
-```
+Repeat `-s STAGE` or `--stage STAGE` to request specific stages in text or
+HTML. HTML includes all available stages by default. Use `--stage all` to
+require the full set explicitly. Large reports can be narrowed with `--func`.
 
-Cross-inspect the AMD64 backend from an AArch64 host:
-```bash
-./wasmoon explore test.wat --target x64 --stage allocated-vcode --stage mc
-```
+| Stage | Contents |
+| --- | --- |
+| `source` | WAT reconstructed from the module |
+| `milkir`, `opt-milkir` | SSA before and after optimization (aliases `ir`, `opt-ir`) |
+| `vcode`, `allocated-vcode` | Selected target instructions and register allocation (`regalloc` aliases the latter) |
+| `code-object` | Verified unlinked object, relocations, source sites, traps, safepoints and unwind information |
+| `asm` | Native instructions with function-relative addresses and bytes |
+| `mc` | Unlinked machine code in hexadecimal |
+
+Assembly shows bytes before relocation. Call targets may still be placeholders.
+Wasmoon decodes the emitted x64 and AArch64 instructions directly, including
+when inspecting the other architecture. No external disassembler is required.
+Inline x64 trap payloads, jump tables and constant pools appear as data
+directives (`.short`, `.long` and `.quad`). The decoders cover the instructions
+emitted by the backends. An unknown or truncated encoding reports its function
+index and byte offset and causes a nonzero exit.
+
+#### Capturing a run
+
+`run --explore-output FILE` records the main module's fresh JIT compilation
+with the actual entry, preload bindings and memory limits. It bypasses cache
+reads and writes and produces the HTML file before invoking the requested
+export. Program output remains on stdout. A later trap leaves the report
+available. Failures before compilation, including an exit during module
+initialization, can prevent report creation. This option conflicts with
+`--no-jit`. Unlike offline exploration, this command executes the program.
+
+To model an embedding offline, use `--formbt` for the MoonBit profile.
+In either profile, `--open-store` disables private table specialization
+when other modules can access tables, as with `run --preload`.
+`--memory-max PAGES` supplies the bound maximum of memory
+0 in unsigned 32-bit pages (0 through 4294967295). `--enable-cancellation`
+adds cancellation safepoints and `--canonicalize-nans` enables arithmetic
+NaN canonicalization.
 
 ### Disassemble
 

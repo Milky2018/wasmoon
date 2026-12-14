@@ -205,10 +205,11 @@ wasmoon run --help
 wasmoon test tests/upstream/core-spec/i32.wast
 wasmoon test --help
 
-# explore
-wasmoon explore examples/add.wat \
-  --stage milkir --stage opt-milkir --stage vcode \
-  --stage allocated-vcode --stage code-object --stage mc
+# Inspect a module, focus on one function, or capture an actual invocation
+wasmoon explore examples/add.wat
+wasmoon explore examples/add.wat --func add -s milkir -s opt-milkir
+wasmoon explore examples/add.wat --html -o report.html
+wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 wasmoon explore --help
 
 # component
@@ -242,6 +243,7 @@ Use these options when diagnosing JIT failures:
 - `-D logging` enables diagnostic output.
 - `-D dump-on-trap` dumps MilkIR, Target VCode and machine code on a trap.
 - `-D debug-info` registers DWARF information for LLDB.
+- `--explore-output FILE` records a fresh main-module JIT compilation in HTML and bypasses the cache.
 
 Example:
 
