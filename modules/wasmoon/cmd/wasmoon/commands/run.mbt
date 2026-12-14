@@ -107,6 +107,7 @@ pub async fn run_wasm(
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
   features~ : @validator.WasmFeatures = WasmFeatures(),
+  nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
@@ -204,7 +205,7 @@ pub async fn run_wasm(
   }
   record_run_phase(run_metrics, "validate")
   // Create linker for module linking
-  let linker = @runtime.Linker() catch {
+  let linker = @runtime.Linker::with_store(Store(nan_canonicalization~)) catch {
     error => {
       @logger.error("Failed to initialize runtime: \{error}")
       return 1
@@ -612,6 +613,7 @@ async fn run_with_jit(
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
+    nan_canonicalization=store.nan_canonicalization,
     formbt~,
     closed_table~,
     actual_memory_max~,
@@ -667,6 +669,7 @@ async fn run_with_jit(
         opt_level~,
         local_compile_mask~,
         source_module=wasm_binary,
+        nan_canonicalization=store.nan_canonicalization,
         formbt~,
         closed_table~,
         instruction_sources~,

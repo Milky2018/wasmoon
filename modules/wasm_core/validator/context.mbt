@@ -15,6 +15,7 @@ priv enum LabelKind {
 ///|
 /// Validation context for a module
 priv struct ValidationContext {
+  features : WasmFeatures
   bulk_memory : Bool
   stack_switching : Bool
   types : Array[@types.SubType] // GC: now stores SubType
@@ -147,9 +148,9 @@ fn collect_declared_funcs(
 ///|
 fn ValidationContext::ValidationContext(
   mod : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> ValidationContext raise ValidationError {
+  let stack_switching = features.stack_switching
   if mod.funcs.length() != mod.codes.length() {
     raise TypeMismatch("function and code section lengths differ")
   }
@@ -162,6 +163,9 @@ fn ValidationContext::ValidationContext(
   let mut previous_group = -1
   for group in mod.type_rec_groups {
     guard group >= 0 else { raise TypeMismatch("negative recursive group ID") }
+    if group == previous_group {
+      require_feature(features.gc, "gc")
+    }
     if group != previous_group {
       guard !groups.contains(group) else {
         raise TypeMismatch("non-contiguous recursive group")
@@ -171,6 +175,14 @@ fn ValidationContext::ValidationContext(
     }
   }
   for index, subtype in mod.types {
+    if !subtype.final_ ||
+      !subtype.supertypes.is_empty() ||
+      subtype.composite is (Struct(_) | Array(_)) {
+      require_feature(features.gc, "gc")
+    }
+    if subtype.composite is Func(ft) && ft.results.length() > 1 {
+      require_feature(features.multi_value, "multi-value")
+    }
     guard subtype.supertypes.length() <= 1 else {
       raise TypeMismatch("multiple supertypes are not supported by Core Wasm")
     }
@@ -180,6 +192,7 @@ fn ValidationContext::ValidationContext(
       }
     }
     for type_ in collect_value_types_from_subtype(subtype) {
+      features.check_type(type_)
       validate_value_type(type_, mod.types, stack_switching~)
       validate_type_forward_refs(type_, index, mod.type_rec_groups)
     }
@@ -223,10 +236,27 @@ fn ValidationContext::ValidationContext(
     }
   }
   mems.append(mod.memories)
+  if mems.length() > 1 {
+    require_feature(features.multi_memory, "multi-memory")
+  }
+  for mem in mems {
+    if mem.is_memory64 {
+      require_feature(features.memory64, "memory64")
+    }
+    if mem.is_shared {
+      require_feature(features.shared_memory, "shared-memory")
+    }
+    if mem.page_size_log2 != 16 {
+      require_feature(features.custom_page_sizes, "custom-page-sizes")
+    }
+  }
   // Collect globals
   let globals : Array[@types.GlobalType] = []
   for imp in mod.imports {
     if imp.desc is Global(global_type) {
+      if global_type.mutable {
+        require_feature(features.mutable_globals, "mutable-globals")
+      }
       globals.push(global_type)
     }
   }
@@ -234,9 +264,19 @@ fn ValidationContext::ValidationContext(
     globals.push(global.type_)
   }
   for global in globals {
+    features.check_type(global.value_type)
     validate_value_type(global.value_type, mod.types, stack_switching~)
   }
+  if tables.length() > 1 {
+    require_feature(features.reference_types, "reference-types")
+  }
   for table in tables {
+    if table.is_table64 {
+      require_feature(features.memory64, "memory64")
+    }
+    if table.elem_type != FuncRef {
+      features.check_type(table.elem_type)
+    }
     validate_value_type(table.elem_type, mod.types, stack_switching~)
     guard (match table.elem_type {
       I32 | I64 | F32 | F64 | V128 => false
@@ -247,6 +287,12 @@ fn ValidationContext::ValidationContext(
     validate_table_limits(table.limits, is_table64=table.is_table64)
   }
   for element in mod.elems {
+    // Index-form elements encode non-null RefFunc entries even in MVP modules.
+    if element.type_ != FuncRef &&
+      !(element.type_ == RefFunc &&
+      element.init.iter().all(expr => expr is [RefFunc(_)])) {
+      features.check_type(element.type_)
+    }
     validate_value_type(element.type_, mod.types, stack_switching~)
   }
   // Collect elem segment types
@@ -257,6 +303,7 @@ fn ValidationContext::ValidationContext(
   // than a crash on the way in.
   let tags : Array[@types.FuncType] = []
   fn tag_type(type_idx : Int32) -> @types.FuncType raise ValidationError {
+    require_feature(features.exceptions, "exceptions")
     guard mod.func_type_at(type_idx) is Some(ft) else {
       raise TypeMismatch("tag type at index \{type_idx} is not a function type")
     }
@@ -305,7 +352,8 @@ fn ValidationContext::ValidationContext(
     globals,
     tags,
     elems,
-    bulk_memory,
+    features,
+    bulk_memory: features.bulk_memory,
     stack_switching,
     data_count: mod.datas.length(),
     locals: [],

@@ -9,6 +9,7 @@ fn validate_function(
 
   // Validate type indices in local types
   for local_type in code.locals {
+    ctx.features.check_type(local_type)
     validate_value_type(
       local_type,
       ctx.types,
@@ -87,6 +88,7 @@ fn validate_expr(
             if record_offset {
               instr_offset = sequence_offset + index
             }
+            ctx.features.check_instruction(instr)
             let (bt, body, alternative, kind, exit_name) = match instr {
               Block(bt, body) => (bt, body, None, BlockLabel, "block exit")
               Loop(bt, body) => (bt, body, None, LoopLabel, "loop exit")
@@ -103,6 +105,15 @@ fn validate_expr(
             }
             let results = get_block_results(ctx, bt)
             let params = get_block_params(ctx, bt)
+            if results.length() > 1 || !params.is_empty() {
+              require_feature(ctx.features.multi_value, "multi-value")
+            }
+            for t in results {
+              ctx.features.check_type(t)
+            }
+            for t in params {
+              ctx.features.check_type(t)
+            }
             for i = params.length() - 1; i >= 0; i = i - 1 {
               current.pop(params[i])
             }

@@ -40,7 +40,7 @@ pub async fn run_testsuite(String, use_jit~ : Bool, show_success~ : Bool, bulk_m
 
 pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, @component.ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, formbt? : Bool) -> Int32
 
-pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
+pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], features? : @validator.WasmFeatures, nan_canonicalization? : Bool, formbt? : Bool) -> Int32
 
 pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String]) -> Int32
 

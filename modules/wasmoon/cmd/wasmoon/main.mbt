@@ -470,6 +470,7 @@ async fn main {
         sub.values.get("env").unwrap_or([]),
         sub.values.get("wasi").unwrap_or([]),
         debug=sub.flags.get("logging") is Some(true),
+        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
         dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         2,
@@ -486,7 +487,7 @@ async fn main {
         features~,
         formbt=sub.flags.get("formbt") is Some(true),
         wasmtime_validation=sub.flags.get("wasmtime-validation") is Some(true),
-        nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
+        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
       )
     Some(("disasm", sub)) => @commands.run_disasm(sub.values["file"][0])
     Some(("component", sub)) => {
@@ -619,7 +620,7 @@ async fn main {
         invoke=sub.values.get("invoke").map(values => values[0]),
         closed_store=!(sub.flags.get("open-store") is Some(true)),
         enable_cancellation=sub.flags.get("enable-cancellation") is Some(true),
-        nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
+        nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
         actual_memory_max~,
         features~,
       )

@@ -79,11 +79,28 @@ pub fn ValidationErrorContext::with_instruction(Self, String) -> Self
 pub impl Show for ValidationErrorContext
 
 #derive(Eq, @debug.Debug)
-pub(all) struct WasmFeatures {
+pub struct WasmFeatures {
   bulk_memory : Bool
   stack_switching : Bool
+  gc : Bool
+  function_references : Bool
+  reference_types : Bool
+  simd : Bool
+  relaxed_simd : Bool
+  multi_memory : Bool
+  memory64 : Bool
+  custom_page_sizes : Bool
+  threads : Bool
+  shared_memory : Bool
+  exceptions : Bool
+  tail_call : Bool
+  multi_value : Bool
+  extended_const : Bool
+  mutable_globals : Bool
+  sign_extension : Bool
+  saturating_float_to_int : Bool
 }
-pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool) -> Self
+pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool, gc? : Bool, function_references? : Bool, reference_types? : Bool, simd? : Bool, relaxed_simd? : Bool, multi_memory? : Bool, memory64? : Bool, custom_page_sizes? : Bool, threads? : Bool, shared_memory? : Bool, exceptions? : Bool, tail_call? : Bool, multi_value? : Bool, extended_const? : Bool, mutable_globals? : Bool, sign_extension? : Bool, saturating_float_to_int? : Bool) -> Self
 
 // Type aliases
 

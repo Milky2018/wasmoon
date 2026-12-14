@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn features(Map[String, Bool]) -> @validator.WasmFeatures
+pub fn features(Map[String, Bool]) -> @validator.WasmFeatures raise OptionError
 
 pub fn group_help(ArrayView[String]) -> String?
 

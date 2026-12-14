@@ -26,8 +26,8 @@ fn validate_module_core(
   features : WasmFeatures,
   with_context~ : Bool,
 ) -> Unit raise ValidationError {
-  let { bulk_memory, stack_switching, } = features
-  let ctx = ValidationContext(mod, bulk_memory~, stack_switching~)
+  let { bulk_memory, stack_switching, .. } = features
+  let ctx = ValidationContext(mod, features~)
   validate_segment_features(mod, bulk_memory)
   validate_continuation_types(mod, stack_switching)
   validate_module_declarations(mod, ctx, stack_switching) catch {
@@ -153,7 +153,7 @@ fn validate_module_declarations(
       funcs=ctx.funcs,
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
-      stack_switching=ctx.stack_switching,
+      features=ctx.features,
     )
   }
 
@@ -174,7 +174,7 @@ fn validate_module_declarations(
       offset_type,
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
-      stack_switching=ctx.stack_switching,
+      features=ctx.features,
     )
   }
 
@@ -205,7 +205,7 @@ fn validate_module_declarations(
         offset_type,
         types=ctx.types,
         subtyping_ctx=Some(ctx.subtyping_ctx),
-        stack_switching=ctx.stack_switching,
+        features=ctx.features,
       )
     }
     // Validate each init expression is a constant expression producing the element type
@@ -217,7 +217,8 @@ fn validate_module_declarations(
         funcs=ctx.funcs,
         types=ctx.types,
         subtyping_ctx=Some(ctx.subtyping_ctx),
-        stack_switching=ctx.stack_switching,
+        features=ctx.features,
+        element_init=true,
       )
     }
   }
@@ -301,6 +302,8 @@ fn validate_exports(
       Global(idx) =>
         if idx < 0 || idx >= ctx.globals.length() {
           raise UnknownExport("unknown global \{idx}")
+        } else if ctx.globals[idx].mutable {
+          require_feature(ctx.features.mutable_globals, "mutable-globals")
         }
       Table(idx) =>
         if idx < 0 || idx >= ctx.tables.length() {

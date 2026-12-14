@@ -56,8 +56,9 @@ pub fn keys(command : String, group : String) -> Array[String] {
         "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr", "inherit-env",
         "common",
       ]
-    ("run" | "test" | "explore" | "validate" | "wat2wasm", "wasm") =>
-      ["bulk-memory", "stack-switching"]
+    ("run" | "test" | "explore", "wasm") =>
+      proposal_keys() + ["nan-canonicalization"]
+    ("validate" | "wat2wasm", "wasm") => proposal_keys()
     ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
     ("explore" | "component", "debug") => ["logging"]
     ("explore", "codegen") => ["enable-cancellation"]
@@ -89,9 +90,17 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
   guard !names.is_empty() else { return None }
   let lines = ["\{command} --\{group} options (key[=y|n], comma-separated)"]
   for key in names {
-    let value = if [
-        "bulk-memory", "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr",
-      ].contains(key) {
+    let value = if key == "all-proposals" {
+      "per proposal"
+    } else if group == "wasm" {
+      if key == "stack-switching" || key == "nan-canonicalization" {
+        "n"
+      } else {
+        "y"
+      }
+    } else if ["cli", "inherit-stdin", "inherit-stdout", "inherit-stderr"].contains(
+        key,
+      ) {
       "y"
     } else {
       "n"
@@ -102,9 +111,55 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
 }
 
 ///|
-pub fn features(values : Map[String, Bool]) -> @validator.WasmFeatures {
+fn proposal_keys() -> Array[String] {
+  [
+    "all-proposals", "bulk-memory", "stack-switching", "gc", "function-references",
+    "reference-types", "simd", "relaxed-simd", "multi-memory", "memory64", "custom-page-sizes",
+    "threads", "shared-memory", "exceptions", "tail-call", "multi-value", "extended-const",
+    "mutable-globals", "sign-extension", "saturating-float-to-int",
+  ]
+}
+
+///|
+pub fn features(
+  values : Map[String, Bool],
+) -> @validator.WasmFeatures raise OptionError {
+  let all = values.get("all-proposals")
+  fn enabled(key : String) -> Bool {
+    values.get(key).unwrap_or(all.unwrap_or(key != "stack-switching"))
+  }
+  fn prerequisite(key : String, required : Bool) -> Bool raise OptionError {
+    if required && values.get(key) is Some(false) {
+      raise OptionError("an enabled proposal requires \{key}")
+    }
+    required || enabled(key)
+  }
+  let gc = values.get("gc") is Some(true)
+  let functions = prerequisite("function-references", gc)
+  let references = prerequisite(
+    "reference-types",
+    gc || values.get("function-references") is Some(true),
+  )
+  let simd = prerequisite("simd", values.get("relaxed-simd") is Some(true))
   WasmFeatures(
-    bulk_memory=values.get("bulk-memory").unwrap_or(true),
-    stack_switching=values.get("stack-switching").unwrap_or(false),
+    bulk_memory=enabled("bulk-memory"),
+    stack_switching=enabled("stack-switching"),
+    reference_types=references,
+    function_references=functions,
+    gc=enabled("gc"),
+    simd~,
+    relaxed_simd=enabled("relaxed-simd"),
+    multi_memory=enabled("multi-memory"),
+    memory64=enabled("memory64"),
+    custom_page_sizes=enabled("custom-page-sizes"),
+    threads=enabled("threads"),
+    shared_memory=enabled("shared-memory"),
+    exceptions=enabled("exceptions"),
+    tail_call=enabled("tail-call"),
+    multi_value=enabled("multi-value"),
+    extended_const=enabled("extended-const"),
+    mutable_globals=enabled("mutable-globals"),
+    sign_extension=enabled("sign-extension"),
+    saturating_float_to_int=enabled("saturating-float-to-int"),
   )
 }

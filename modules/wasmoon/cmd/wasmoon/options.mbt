@@ -7,6 +7,7 @@ fn resolve_options(
   for
     (name, key) in [
       ("stack-switching", "stack-switching"),
+      ("canonicalize-nans", "nan-canonicalization"),
       ("dwarf", "debug-info"),
       ("dump-on-trap", "dump-on-trap"),
       ("formbt", "formbt"),

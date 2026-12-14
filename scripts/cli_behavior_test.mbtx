@@ -221,6 +221,9 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
+  ignore(check(["run", "-W", "function-references=n", wasm, "--invoke", "indirect"], 1, env={"WASMOON_JIT_CACHE_DIR": cache}, err_has=["function-references"]))
+  ignore(check(["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={"WASMOON_JIT_CACHE_DIR":cache, "WASMOON_JIT_CACHE_REPORT":report}))
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   let dump = "jit-trap-0-fail.log"
   @fs.write_text(
     tmp + "/trap.wat",

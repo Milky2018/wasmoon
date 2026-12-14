@@ -175,7 +175,12 @@ fn main {
       }
     }
   }
-  let features = @options.features(switches)
+  let features = @options.features(switches) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      @env.exit(2)
+    }
+  }
   match matches.subcommand {
     Some(("json-from-wast", sub)) => {
       let script = @text_parser.component_wast_to_json(
