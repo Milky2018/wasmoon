@@ -494,6 +494,7 @@ pub(all) enum Metadata {
   SourceLoc(String)
   SourceByteOffset(Int64)
   InlinedFunction(Int32, Int64?) // Logical callee and original instruction offset.
+  NonTrappingUnshared // Proven ordinary access, eligible for adjacent pairing.
   Comment(String)
 }
 

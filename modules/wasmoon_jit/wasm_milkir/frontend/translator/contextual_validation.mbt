@@ -129,6 +129,11 @@ pub fn TranslationContext::wasm_validation_context(
     },
     final_types~,
     single_unshared_memory=self.memory_is_shared is [false],
+    memory32_min_bytes=if self.memory_is_64 is [false] {
+      self.memory_mins[0]
+    } else {
+      0L
+    },
     function_types~,
     function_effects=self.function_effects,
   )

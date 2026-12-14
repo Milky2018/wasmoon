@@ -642,6 +642,7 @@ pub(all) enum Metadata {
   SourceLoc(String)
   SourceByteOffset(Int64)
   InlinedFunction(Int32, Int64?)
+  NonTrappingUnshared
   Comment(String)
 }
 pub fn Metadata::equal(Self, Self) -> Bool

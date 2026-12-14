@@ -191,11 +191,13 @@ fn scalar_instruction(instruction : @types.Instruction) -> Bool {
 ///|
 /// A least fixed point admits only closed acyclic local call chains. Imports,
 /// recursion, unknown operations and exhausted analysis bounds keep full roots.
-/// Entry/loop polling is excluded by the enclosing embedding-mode check.
+/// Keep polling summaries separate from the noncollecting call protocol.
 fn noncollecting_local_functions(
   module_ : @types.Module,
   imports : Int32,
   base : Int32,
+  polling~ : Bool,
+  linear_reads~ : Bool,
 ) -> (Map[Int32, @wasm_milkir.WasmFunctionEffects], Array[Int32]) {
   let count = module_.codes.length()
   if count > 65536 {
@@ -205,8 +207,9 @@ fn noncollecting_local_functions(
   let dependencies = Array::make(count, 0)
   let admitted = Array::make(count, true)
   let read_only = Array::make(count, true)
+  let reads_memory = Array::make(count, false)
   let ready : Array[Int32] = []
-  let mut direct_only = true
+  let mut can_track_last_users = true
   let mut work = 0
   for index, code in module_.codes {
     let pending = [code.body]
@@ -220,12 +223,30 @@ fn noncollecting_local_functions(
           read_only[index] = false
         }
         match instruction {
+          I32Load(0, _, _)
+          | I64Load(0, _, _)
+          | F32Load(0, _, _)
+          | F64Load(0, _, _)
+          | I32Load8S(0, _, _)
+          | I32Load8U(0, _, _)
+          | I32Load16S(0, _, _)
+          | I32Load16U(0, _, _)
+          | I64Load8S(0, _, _)
+          | I64Load8U(0, _, _)
+          | I64Load16S(0, _, _)
+          | I64Load16U(0, _, _)
+          | I64Load32S(0, _, _)
+          | I64Load32U(0, _, _) if linear_reads => reads_memory[index] = true
           Block(_, nested) | Loop(_, nested) => pending.push(nested)
           If(_, yes, no) => {
             pending.push(yes)
             pending.push(no)
           }
-          Call(target) =>
+          Call(target) | ReturnCall(target) => {
+            // Tail calls have a known target but keep their existing GC protocol.
+            if instruction is ReturnCall(_) {
+              admitted[index] = false
+            }
             if target >= imports && target - imports < count {
               let callee_index = target - imports
               dependencies[index] += 1
@@ -233,8 +254,9 @@ fn noncollecting_local_functions(
             } else {
               admitted[index] = false
             }
-          TryTable(_, _, _) | CallRef(_) | ReturnCallRef(_) | ReturnCall(_) => {
-            direct_only = false
+          }
+          TryTable(_, _, _) | CallRef(_) | ReturnCallRef(_) => {
+            can_track_last_users = false
             admitted[index] = false
           }
           _ =>
@@ -250,13 +272,20 @@ fn noncollecting_local_functions(
   }
   let result : Map[Int32, @wasm_milkir.WasmFunctionEffects] = Map([])
   while ready.pop() is Some(index) {
-    result[base + imports + index] = if read_only[index] {
-      NonCollectingReadOnly
-    } else {
-      NonCollectingReadWrite
+    if !polling || read_only[index] {
+      result[base + imports + index] = if polling {
+        ReadOnlyExceptPolls
+      } else if !read_only[index] {
+        NonCollectingReadWrite
+      } else if reads_memory[index] {
+        NonCollectingLinearReadOnly
+      } else {
+        NonCollectingReadOnly
+      }
     }
     for caller in callers[index] {
       read_only[caller] = read_only[caller] && read_only[index]
+      reads_memory[caller] = reads_memory[caller] || reads_memory[index]
       dependencies[caller] -= 1
       if admitted[caller] && dependencies[caller] == 0 {
         ready.push(caller)
@@ -265,7 +294,7 @@ fn noncollecting_local_functions(
   }
   // Callers were visited in module order. A template can be consumed by
   // its own compilation after its last direct user has been translated.
-  let last_users = if direct_only {
+  let last_users = if can_track_last_users {
     callers.map(indices => indices.last().unwrap_or(-1))
   } else {
     []

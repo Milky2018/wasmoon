@@ -134,6 +134,7 @@ pub(all) enum AArch64Inst {
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
   CompareSelect(GprWidth, GprWidth, AArch64Condition)
+  CompareSelectImmediate(GprWidth, GprWidth, AArch64Condition, UInt64)
   CompareSet(GprWidth, AArch64Condition)
   CompareSetImmediate(GprWidth, AArch64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, AArch64Condition)
@@ -160,6 +161,8 @@ pub(all) enum AArch64Inst {
     Int32,
   )
   ScalarStore(@native.AccessWidth, @native.ValueType, UInt64)
+  LoadPair32(Int32)
+  StorePair32(Int32)
   StoreRepeated64(UInt64, UInt32, UInt64)
   ScalarStoreUxtw(@native.AccessWidth, @native.ValueType, Int32)
   VectorLoad128Uxtw(Int32)
@@ -454,6 +457,16 @@ fn verify_target_vcode(
         }
         check.shape([integer_type(width)], [I32])
       }
+      CompareSelectImmediate(input, output, _, bits) => {
+        if add_sub_immediate_shift(bits) is None {
+          raise InvalidInstruction(
+            instruction~,
+            message="comparison immediate cannot be encoded",
+          )
+        }
+        let ty = integer_type(output)
+        check.shape([integer_type(input), ty, ty], [ty])
+      }
       CompareSelect(input, output, _) => {
         let cmp = integer_type(input)
         let ty = integer_type(output)
@@ -494,6 +507,13 @@ fn verify_target_vcode(
         }
         check.shape([Ptr64, I32], [Ptr64])
       }
+      LoadPair32(off) | StorePair32(off) if off < 0 || off > 252 || off % 4 != 0 =>
+        raise InvalidInstruction(
+          instruction~,
+          message="invalid AArch64 word pair displacement",
+        )
+      LoadPair32(_) => check.shape([Ptr64], [I32, I32])
+      StorePair32(_) => check.shape([Ptr64, I32, I32], [])
       ScalarLoad(width, extension, result_type, _) =>
         check.scalar_load(width, extension, result_type, target="AArch64")
       ScalarLoadUxtw(width, extension, result_type, shift) => {

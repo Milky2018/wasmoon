@@ -165,11 +165,13 @@ pub fn TranslationContext::from_module(
       @types.memory_max_pages32(memories[0].limits.max)
     None => None
   }
-  let (function_effects, last_inline_users) = if embedding_env.cancellation_safepoints {
-    (Map([]), [])
-  } else {
-    noncollecting_local_functions(mod_, num_imports, func_base)
-  }
+  let (function_effects, last_inline_users) = noncollecting_local_functions(
+    mod_,
+    num_imports,
+    func_base,
+    polling=embedding_env.cancellation_safepoints,
+    linear_reads=memories is [{ is_shared: false, .. }],
+  )
   {
     function_effects,
     last_inline_users,

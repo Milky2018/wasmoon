@@ -232,3 +232,54 @@ test "a side exit can reach the original bare return with a live accumulator" {
   predicate_counted_loop_bounds(f, readonly_lengths=true) |> ignore
   f.verify()
 }
+
+///|
+test "polling loop versions preserve polls and only reuse SSA bounds" {
+  for reload in [false, true] {
+    let b = @milkir.FunctionBuilder("poll_bounds")
+    let base = b.add_param(I64)
+    let limit = b.add_param(I32)
+    let header = b.create_block()
+    let i = b.add_block_param(header, I32)
+    let first = b.create_block()
+    let second = b.create_block()
+    let latch = b.create_block()
+    let exit = b.create_block()
+    let trap = b.create_block()
+    let x = b.load_ptr_at(I32, base, 0L)
+    let y = b.load_ptr_at(I32, base, 4L)
+    b.jump(header, [b.iconst_i32(0)])
+    b.switch_to_block(header)
+    let poll = @milkir.ExtOp("test", "poll", [])
+    b.emit_void_ext_inst(poll, [])
+    b.brnz(b.icmp_slt(i, limit), first, exit)
+    b.switch_to_block(first)
+    let bound = if reload { b.load_ptr_at(I32, base, 0L) } else { x }
+    b.brnz(b.icmp_sle(i, b.isub(bound, b.iconst_i32(1))), second, trap)
+    b.switch_to_block(second)
+    b.brnz(b.icmp_sle(i, b.isub(y, b.iconst_i32(1))), latch, trap)
+    b.switch_to_block(latch)
+    b.jump(header, [b.iadd(i, b.iconst_i32(1))])
+    b.switch_to_block(exit)
+    b.return_([])
+    b.switch_to_block(trap)
+    b.trap(Unreachable)
+    let f = b.finalize()
+    let is_poll = fn(op : @milkir.Opcode) { op is Ext(ext, _) && ext == poll }
+    assert_eq(
+      predicate_counted_loop_bounds(f, readonly_lengths=true, is_poll~).changed,
+      !reload,
+    )
+    f.verify()
+    for loop_ in @milkir.CFG::build(f).find_loops() {
+      assert_true(
+        f.blocks.any(block => {
+          loop_.contains(block.id) &&
+          block
+          .instruction_ids()
+          .any(id => is_poll(f.instruction_by_id(id).unwrap().opcode))
+        }),
+      )
+    }
+  }
+}
