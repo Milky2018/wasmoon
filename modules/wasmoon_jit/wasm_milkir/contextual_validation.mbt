@@ -853,7 +853,13 @@ fn WasmValidationContext::check_opcode(
           "unknown linked function index \{function_index}",
         )
       }
-    ExecutableFuncRefEq => ()
+    ExecutableFuncRefEq(index) =>
+      if (self.function_contract)(index) is None {
+        raise InvalidExtension(
+          "executable_funcref_eq",
+          "unknown linked function index \{index}",
+        )
+      }
     StructNew(type_index) =>
       validate_struct_new("struct_new", view, self, type_index, false)
     StructNewDefault(type_index) =>

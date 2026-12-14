@@ -56,6 +56,11 @@ pub fn optimize_with_level(
       verify_ir,
       private_table=t => immutable_tables.contains(t),
     )
+  let fixed_size = optimize_calls &&
+    expand_checked_leaves &&
+    context.has_single_unshared_memory() &&
+    !scalar_callees.is_empty() &&
+    inline_fixed_allocation(function, scalar_callees, context, verify_ir)
   let generic_result = @generic.optimize_with_level(function, level)
   let bulk = optimize_calls &&
     specialize_bulk_memory is Some(specialize) &&
@@ -84,7 +89,14 @@ pub fn optimize_with_level(
   let memory_changed = optimize_bounds &&
     expand_checked_leaves &&
     simplify_linear_accesses(function, context.memory32_min_bytes())
-  if bulk || direct || bounds_changed || memory_changed || balanced {
+  let needs_cleanup = bulk ||
+    direct ||
+    bounds_changed ||
+    memory_changed ||
+    balanced ||
+    fixed_size
+  let changed = needs_cleanup || calls_changed || generic_result.changed
+  if needs_cleanup {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
@@ -110,16 +122,10 @@ pub fn optimize_with_level(
         @wasm_milkir.decode_opcode(
           function.instruction_by_id(id).unwrap().opcode,
         )
-        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
+        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq(_))
       })
     }) {
-    return balanced ||
-      memory_changed ||
-      bulk ||
-      direct ||
-      calls_changed ||
-      bounds_changed ||
-      generic_result.changed
+    return changed
   }
   let local_changed = promote_local_structs(function)
   if local_changed {
@@ -147,13 +153,7 @@ pub fn optimize_with_level(
     }
     @generic.optimize_with_level(function, level) |> ignore
   }
-  balanced ||
-  memory_changed ||
-  bulk ||
-  direct ||
-  calls_changed ||
-  bounds_changed ||
-  generic_result.changed ||
+  changed ||
   reference_changed ||
   constructor_changed ||
   local_changed ||
@@ -206,11 +206,16 @@ fn inline_calls(
   let scalar_templates : Map[Int32, ScalarLeaf] = Map([])
   let checked_templates : Map[Int32, (@milkir.Function, Int32)] = Map([])
   let seen : Set[Int32] = Set([])
+  let mut has_constructor = false
   let has_environment = function.params is [(_, I64), ..]
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
       let inst = function.instruction_by_id(id).unwrap()
-      guard @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
+      let op = @wasm_milkir.decode_opcode(inst.opcode)
+      if op is Some(StructNew(_)) {
+        has_constructor = true
+      }
+      guard op is Some(WasmCall(index)) &&
         !seen.contains(index) &&
         callees.get(index) is Some(callee) else {
         continue
@@ -255,6 +260,13 @@ fn inline_calls(
       }
     }
   }
+  let fresh_sites : Set[Int32] = Set([])
+  let fresh = has_constructor &&
+    optimize_calls &&
+    has_environment &&
+    inline_fresh_closures(
+      function, callees, context, scalar_templates, fresh_sites, verify_ir,
+    )
   let guarded = optimize_calls &&
     inline_guarded_reference_calls(
       function,
@@ -268,14 +280,19 @@ fn inline_calls(
     @generic.simplify_cfg(function).changed
   let scalar = !scalar_templates.is_empty() &&
     inline_leaf_calls(
-      function, scalar_templates, context, expand_checked_leaves, scalar_budget,
+      function,
+      scalar_templates,
+      context,
+      expand_checked_leaves,
+      scalar_budget,
+      fresh_sites~,
     )
   let checked = !checked_templates.is_empty() &&
     inline_checked_leaf_calls(
       function, checked_templates, expand_checked_leaves,
     )
-  if (guarded || checked) && verify_ir {
+  if (fresh || guarded || checked) && verify_ir {
     @wasm_milkir.verify_function_with_context(function, context)
   }
-  guarded || cfg_changed || scalar || checked
+  fresh || guarded || cfg_changed || scalar || checked
 }

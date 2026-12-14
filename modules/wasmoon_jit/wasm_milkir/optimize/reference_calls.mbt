@@ -18,7 +18,7 @@ fn guarded_call(
       Scalar(IntCompare(Eq))
     } else {
       Ext(
-        @wasm_milkir.encode(ExecutableFuncRefEq),
+        @wasm_milkir.encode(ExecutableFuncRefEq(index)),
         Signature([CallableRef, CallableRef], [I32]),
       )
     },
@@ -59,6 +59,26 @@ fn guarded_call(
 }
 
 ///|
+fn reference_leaf_cost(body : @milkir.Function, polling~ : Bool) -> Int32? {
+  guard classify_leaf(body, false, reference_target=true)
+    is Some((cost, ScalarLeafBody)) else {
+    return None
+  }
+  for id in body.blocks[0].instruction_ids() {
+    let op = body.instruction_by_id(id).unwrap().opcode
+    if op is Scalar(_) {
+      continue
+    }
+    match @wasm_milkir.decode_opcode(op) {
+      Some(StructGet(_, _) | RefCast(_, _)) => ()
+      Some(SafepointPoll) if polling => ()
+      _ => return None
+    }
+  }
+  Some(cost)
+}
+
+///|
 /// A unique small scalar implementation can be guarded by function identity.
 /// The checked comparison still resolves the original executable target. Misses
 /// retain call_ref. Field reads and polls execute on hits in callee order.
@@ -82,8 +102,6 @@ fn inline_guarded_reference_calls(
       guard @wasm_milkir.decode_opcode(call.opcode) is Some(CallRef(type_index)) else {
         continue
       }
-      // The extra executable lookup on a miss costs more than the getter.
-      // Only extend the old scalar policy when this site names the target.
       if known_sites.length() < 4 &&
         call.args is [ref_, ..] &&
         function.defining_inst(ref_) is Some(def) &&
@@ -91,15 +109,7 @@ fn inline_guarded_reference_calls(
         context.function_has_type_index(index, type_index) &&
         callees.get(index) is Some(callee) &&
         context.admits_function_body(index, callee) &&
-        classify_leaf(callee, false) is Some((cost, ScalarLeafBody)) &&
-        callee.blocks[0]
-        .instruction_ids()
-        .all(i => {
-          let op = callee.instruction_by_id(i).unwrap().opcode
-          op is Scalar(_) ||
-          @wasm_milkir.decode_opcode(op)
-          is Some(SafepointPoll | StructGet(_, _))
-        }) {
+        reference_leaf_cost(callee, polling=true) is Some(cost) {
         if verify_ir {
           @wasm_milkir.verify_function_with_context(callee, context)
         }
@@ -120,10 +130,7 @@ fn inline_guarded_reference_calls(
         if verify_ir {
           callee.verify()
         }
-        guard classify_leaf(callee, false) is Some((cost, ScalarLeafBody)) &&
-          callee.blocks[0]
-          .instruction_ids()
-          .all(id => callee.instruction_by_id(id).unwrap().opcode is Scalar(_)) else {
+        guard reference_leaf_cost(callee, polling=true) is Some(cost) else {
           continue
         }
         if verify_ir {
@@ -342,8 +349,8 @@ fn specialize_constant_table_calls(
       )
       call.args.clear()
       call.args.append(params)
-      // Source sites encode one logical callee. A potentially trapping inner
-      // target keeps its physical frame when the wrapper is already inlined.
+      // Keep the private-table policy conservative. Only nest simple,
+      // nontrapping scalar bodies inside an already inlined wrapper.
       if call.metadata.any(m => m is InlinedFunction(_, _)) &&
         !(callees.get(index) is Some(body) &&
         body.blocks is [b] &&

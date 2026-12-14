@@ -165,6 +165,7 @@ pub fn FloatType::to_repr(Self) -> @debug.Repr
 pub(all) struct InlineOrigin {
   function_index : Int32
   byte_offset : Int64?
+  caller : InlineOrigin?
 }
 
 #derive(Eq, Hash, @debug.Debug)

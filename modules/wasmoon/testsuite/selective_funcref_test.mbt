@@ -72,6 +72,13 @@ test "selectively uncompiled functions preserve reference identity and type" {
 
 ///|
 test "stable function table identities survive executable registration withdrawal" {
+  for level in [0, 2] {
+    check_table_registration(level)
+  }
+}
+
+///|
+fn check_table_registration(level : Int32) -> Unit raise {
   let mod_ = @wat.parse(
     (
       #|(module
@@ -91,6 +98,8 @@ test "stable function table identities survive executable registration withdrawa
     mod_,
     instance,
     store,
+    opt_level=level,
+    cooperative=level == 2,
     local_compile_mask=Some([false, true]),
   )
   defer context.close()
@@ -123,6 +132,69 @@ test "stable function table identities survive executable registration withdrawa
       error => raise error
     } noraise {
       _ => fail("withdrawn executable must not be called")
+    }
+  }
+}
+
+///|
+test "fresh closure observes rebinding and reloads a mutated slot after a miss" {
+  let source =
+    #|(module
+    #| (rec (type $t (func (param (ref $box) i32) (result i32)))
+    #|      (type $box (struct (field (mut (ref $t))) (field i32))))
+    #| (func $add (type $t)
+    #|   local.get 0 struct.get $box 1 local.get 1 i32.add)
+    #| (func $twice (type $t)
+    #|   local.get 0 local.get 0 local.get 1 local.get 0 struct.get $box 0 call_ref $t
+    #|   local.get 0 struct.get $box 0 call_ref $t)
+    #| (func $change (type $t)
+    #|   local.get 0 ref.func $next struct.set $box 0 i32.const 76)
+    #| (func $next (type $t) local.get 1 i32.const 1 i32.add)
+    #| (elem declare func $add $next $change)
+    #| (func (export "run") (param i32) (result i32)
+    #|   ref.func $add i32.const 7 struct.new $box local.get 0 call $twice)
+    #| (func (export "change") (param i32) (result i32)
+    #|   ref.func $change i32.const 7 struct.new $box local.get 0 call $twice))
+  for name in ["run", "change"] {
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(source, name, [I32(10)], 2),
+      content="matched",
+    )
+  }
+  for compiled in [false, true] {
+    let mod_ = @wat.parse(source)
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let instance = @executor.instantiate_module_with_imports(
+      store,
+      mod_,
+      Imports(store),
+    )
+    let ctx = prepare_async_jit_context(
+      mod_,
+      instance,
+      store,
+      opt_level=2,
+      local_compile_mask=Some([compiled, true, true, true, true, true]),
+    )
+    defer ctx.close()
+    let lease = store.register_jit_funcrefs([
+      StoreFuncrefEntry(
+        store_addr=instance.func_addrs[0],
+        func_ptr=ctx.jit_module.get_func_ptr(2),
+      ),
+    ])
+    assert_eq(ctx.call_core_func(store, instance, 4, [I32(10)]), [I32(77)])
+    lease.release()
+    if compiled {
+      assert_eq(ctx.call_core_func(store, instance, 4, [I32(10)]), [I32(24)])
+    } else {
+      try ctx.call_core_func(store, instance, 4, [I32(10)]) catch {
+        Trap(BackendFailure, _) => ()
+        error => raise error
+      } noraise {
+        _ => fail("withdrawn executable must not be called")
+      }
     }
   }
 }
