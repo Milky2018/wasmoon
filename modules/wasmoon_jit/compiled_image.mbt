@@ -70,7 +70,7 @@ pub fn LoadedArtifact::acquire_image(
     reservation = self.admissions.acquire(code_quota, bytes)
   }
   if self.image is None {
-    let artifact = self.verified.artifact
+    let artifact = self.verified.metadata
     let layout = shaped_vmcontext_layout(artifact.manifest.context_shape)
     let dispatch : Map[String, Array[Byte]] = Map([])
     for import_ in artifact.imports {

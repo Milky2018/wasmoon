@@ -134,7 +134,7 @@ test "compile api: parse failure emits failed stage" {
 
 ///|
 test "run JIT cache version tracks the artifact format" {
-  inspect(@wasmoon_jit.jit_cache_version(), content="v13")
+  inspect(@wasmoon_jit.jit_cache_version(), content="v14")
 }
 
 ///|
@@ -217,7 +217,7 @@ test "run JIT cache override is authoritative and missing user dirs disable cach
 
 ///|
 fn cache_test_file(label : String) -> String {
-  @test_fs.temp_dir() + "/wasmoon-v13-cache-\{label}.cwasm"
+  @test_fs.temp_dir() + "/wasmoon-v14-cache-\{label}.cwasm"
 }
 
 ///|
@@ -231,7 +231,7 @@ async fn write_cache_test_bytes(path : String, bytes : Bytes) -> Unit {
 }
 
 ///|
-async test "run JIT cache accepts an exactly compatible v13 artifact" {
+async test "run JIT cache accepts an exactly compatible v14 artifact" {
   let artifact = compile_module(minimal_i32_const_module_bytes())
   let deterministic_manifest = {
     ..artifact.manifest,
@@ -285,6 +285,7 @@ async test "run JIT cache removes corrupt and old entries" {
   let outcomes : Array[(String, Bool, Bool)] = []
   for
     fixture in [
+      ("empty", b""),
       ("corrupt", Bytes::from_array([b'n', b'o', b'p', b'e'])),
       ("old", Bytes::from_array([b'c', b'w', b'a', b's', 8, 0, 0, 0])),
     ] {
@@ -297,7 +298,11 @@ async test "run JIT cache removes corrupt and old entries" {
   debug_inspect(
     outcomes,
     content=(
-      #|[("corrupt", true, false), ("old", true, false)]
+      #|[
+      #|  ("empty", true, false),
+      #|  ("corrupt", true, false),
+      #|  ("old", true, false),
+      #|]
     ),
   )
 }
@@ -318,14 +323,24 @@ async test "run JIT cache removes incompatible and oversized entries" {
   )
   let oversized_path = cache_test_file("oversized")
   write_cache_test_bytes(oversized_path, bytes)
-  let oversized = load_run_jit_cache(
-    oversized_path,
-    jit_artifact_compatibility(artifact.manifest),
-    limits={
-      ..@artifact.DecodeLimits::default(),
-      max_artifact_bytes: bytes.length() - 1,
-    },
-  )
+  let limits = {
+    ..@artifact.DecodeLimits::default(),
+    max_artifact_bytes: bytes.length() - 1,
+  }
+  let compatibility = jit_artifact_compatibility(artifact.manifest)
+  try
+    @wasmoon_jit.load_artifact_file(oversized_path, compatibility, limits~)
+  catch {
+    DecodeFailed(cause=ArtifactTooLarge(size~, limit~)) => {
+      assert_eq(size, bytes.length().to_int64())
+      assert_eq(limit, limits.max_artifact_bytes)
+    }
+    error => fail("\{Repr(error)}")
+  } noraise {
+    _ => fail("expected a file size error")
+  }
+  assert_true(@fs.exists(oversized_path))
+  let oversized = load_run_jit_cache(oversized_path, compatibility, limits~)
   debug_inspect(
     [
       ("incompatible", incompatible is None, @fs.exists(incompatible_path)),
@@ -342,7 +357,7 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
   let current = compile_module(minimal_i32_const_module_bytes())
   let previous : @artifact.Artifact = {
     ..current,
-    manifest: { ..current.manifest, codegen_revision: "direct-vcode-80", },
+    manifest: { ..current.manifest, codegen_revision: "direct-vcode-81", },
   }
   let path = cache_test_file("previous-codegen")
   inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
@@ -595,6 +610,58 @@ test "validated JIT input keeps original bytes and owns its module" {
 }
 
 ///|
+async test "mapped module retains local calls across file replacement and repeated installs" {
+  let root = @fs.tmpdir(prefix="wasmoon-mapped-")
+  defer @fs.remove(root, recursive=true)
+  let path = root + "/module.cwasm"
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #| (func $entry (result i32) call $forward i32.const 1 i32.add)
+      #| (func $answer (result i32) i32.const 41)
+      #| (func $forward (result i32) return_call $answer))
+    ),
+  )
+  let a = compile_module(@encoder.encode_bytes(m), opt_level=0)
+  assert_true(a.functions.all(f => f.relocations.is_empty()))
+  assert_true(save_run_jit_cache(path, a) is Ok(_))
+  let loaded = load_run_jit_cache(path, jit_artifact_compatibility(a.manifest)).unwrap()
+  let verified = loaded.verified()
+  assert_true(verified.file is Some(_))
+  assert_true(verified.metadata.functions.all(f => f.code.is_empty()))
+  assert_true(verified.code_objects.is_empty())
+  verified.layout.offsets.clear()
+  verified.metadata.functions[0].identity.signature.results.clear()
+  assert_eq(loaded.artifact(), a)
+  assert_eq(loaded.code_objects()[0].code(), a.functions[0].code)
+  let other = compile_module(minimal_i32_const_module_bytes())
+  assert_true(save_run_jit_cache(path, other) is Ok(_))
+  try
+    @wasmoon_jit.load_artifact_file(
+      path,
+      jit_artifact_compatibility(a.manifest),
+    )
+  catch {
+    Incompatible(..) => ()
+    e => fail("\{Repr(e)}")
+  } noraise {
+    _ => fail("accepted the replacement with the original module identity")
+  }
+  assert_true(@fs.exists(path))
+  let signatures = @core_jit.build_func_signatures(m)
+  let first = @jit.JITModule::load_artifact(loaded, signatures)
+  defer first.close()
+  let second = @jit.JITModule::load_artifact(loaded, signatures)
+  defer second.close()
+  assert_not_eq(first.get_func_ptr(0), second.get_func_ptr(0))
+  for instance in [first, second] {
+    assert_eq(instance.call_with_context(instance.get_func(0).unwrap(), []), [
+      42L,
+    ])
+  }
+}
+
+///|
 async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
   let root = @fs.tmpdir(prefix="wasmoon-embed-")
   defer @fs.remove(root, recursive=true)
@@ -638,6 +705,30 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     fail("expected one cache entry")
   }
   debug_inspect(run(input, 1, false), content="(false, [42])")
+  // The same file-backed image must dispatch through each instance's imports.
+  let mapped = input.load_or_compile(cache_dir~, formbt=false)
+  assert_true(mapped.verified().file is Some(_))
+  let signatures = @core_jit.build_func_signatures(
+    input.validated_module().snapshot(),
+  )
+  let budget = @runtime.ResourceBudget::new()
+  fn bind(index : Int32) -> @jit.JITModule raise {
+    @jit.JITModule::load_artifact_with_imports(
+      mapped,
+      signatures,
+      { "env": { "value": host.get_func_ptr(index) } },
+      resource_budget=Some(budget),
+    )
+  }
+  let first = bind(0)
+  defer first.close()
+  let second = bind(1)
+  defer second.close()
+  assert_eq(first.call_with_context(first.get_func(1).unwrap(), []), [41L])
+  first.close()
+  assert_eq(second.call_with_context(second.get_func(1).unwrap(), []), [42L])
+  second.close()
+  assert_eq(budget.used(CodeBytes), 0L)
   debug_inspect(run(input, 0, true), content="(true, [41])")
   debug_inspect(run(input, 1, true), content="(false, [42])")
   let changed = @core_wat.parse(
@@ -733,15 +824,30 @@ test "formbt expands loop checks and preserves the failing call's source" {
     #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for (level, default_calls) in [(0, 4), (2, 2)] {
-    let default = compile_module(bytes, opt_level=level)
-    let tuned = compile_module(bytes, opt_level=level, formbt=true)
+    let baseline = PrelinkTrace({})
+    let default = compile_module(
+      bytes,
+      diagnostics=baseline.observer(),
+      opt_level=level,
+    )
+    let trace = PrelinkTrace({})
+    let tuned = compile_module(
+      bytes,
+      diagnostics=trace.observer(),
+      opt_level=level,
+      formbt=true,
+    )
     assert_not_eq(
       default.manifest.module_identity,
       tuned.manifest.module_identity,
     )
     let traces = []
-    for (artifact, expected_calls) in [(default, default_calls), (tuned, 0)] {
-      let calls = artifact.functions[1].relocations.filter(r => {
+    for
+      (artifact, trace, expected_calls) in [
+        (default, baseline, default_calls),
+        (tuned, trace, 0),
+      ] {
+      let calls = trace.function(artifact, 1).relocations.filter(r => {
         r.target is Code(symbol) && symbol.name == "wasm.func.0"
       })
       assert_eq(calls.length(), expected_calls)
@@ -802,8 +908,14 @@ test "formbt inlines array length and range checks in a fragmented loop" {
     #|     local.get $i i32.const 1 i32.add local.set $i br $loop
     #|   end end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let artifact = compile_module(bytes, opt_level=2, formbt=true)
-  let calls = artifact.functions[2].relocations
+  let trace = PrelinkTrace({})
+  let artifact = compile_module(
+    bytes,
+    diagnostics=trace.observer(),
+    opt_level=2,
+    formbt=true,
+  )
+  let calls = trace.function(artifact, 2).relocations
   for name in ["wasm.func.0", "wasm.func.1"] {
     assert_false(
       calls.any(r => r.target is Code(symbol) && symbol.name == name),
@@ -847,8 +959,14 @@ test "formbt spends only the remaining inline budget on wider loops" {
       $|    local.get $x))
     let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
     for formbt in [false, true] {
-      let artifact = compile_module(bytes, opt_level=2, formbt~)
-      let calls = artifact.functions[2].relocations
+      let trace = PrelinkTrace({})
+      let artifact = compile_module(
+        bytes,
+        diagnostics=trace.observer(),
+        opt_level=2,
+        formbt~,
+      )
+      let calls = trace.function(artifact, 2).relocations
       let early_calls = calls.filter(r => {
         r.target is Code(symbol) && symbol.name == "wasm.func.0"
       })

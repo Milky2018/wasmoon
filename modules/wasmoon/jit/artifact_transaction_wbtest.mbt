@@ -153,7 +153,7 @@ test "one native image dispatches to the importing instance after its sibling cl
   }
   // Mutating the original input or an inspection copy cannot change the verified image.
   artifact.imports.clear()
-  loaded.verified().artifact.functions.clear()
+  loaded.verified().metadata.functions.clear()
   loaded.artifact().imports.clear()
   let lease = loaded.acquire_image()
   let sibling = loaded.acquire_image()

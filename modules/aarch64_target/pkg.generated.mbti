@@ -18,6 +18,8 @@ pub const AARCH64_NOP : UInt32 = 0xD503201F
 
 pub const AARCH64_RET : UInt32 = 0xD65F03C0
 
+pub const AARCH64_VENEER_SIZE : Int32 = 16
+
 pub const FIXED_SPAN_LIMIT : Int32 = 64
 
 pub const FP_REG : Int32 = 29
@@ -73,6 +75,14 @@ pub fn patch_relative_branch(CodeBuffer, Int32, Int32, Int32) -> Unit raise AArc
 pub fn patch_wide_conditional_branch(CodeBuffer, Int32, Int32) -> Unit raise AArch64BranchError
 
 pub fn[Target : Eq] prepare_aarch64_link(Array[Byte], Array[AArch64Reloc[Target]]) -> AArch64LinkPlan[Target] raise AArch64LinkError
+
+pub fn relocate_branch26(Int64, Int32, UInt32, Int64, Int32, (Int32, Int64, Int32) -> Unit) -> Bool
+
+pub fn relocate_page21(UInt32, Int64, Int64) -> UInt32?
+
+pub fn relocate_page_offset12(UInt32, Int64) -> UInt32
+
+pub fn try_patch_branch26(Array[Byte], Int32, Int64) -> Bool
 
 pub fn valid_imm_binary(GprWidth, AArch64ImmOp, UInt64) -> Bool
 

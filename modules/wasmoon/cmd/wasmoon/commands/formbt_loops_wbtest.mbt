@@ -13,13 +13,15 @@ test "conditional RC stores keep the entry poll, signed header and trap frames" 
     #|   i32.const 0 i32.load))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for tuned in [false, true] {
+    let trace = PrelinkTrace({})
     let artifact = compile_module(
+      diagnostics=trace.observer(),
       bytes,
       opt_level=2,
       formbt=tuned,
       enable_cancellation=true,
     )
-    let calls = artifact.functions[1].relocations
+    let calls = trace.function(artifact, 1).relocations
     assert_eq(
       calls.any(r => r.target is Code({ name: "wasm.func.0", })),
       !tuned,
@@ -207,16 +209,18 @@ test "polled range checks take priority and one leaves room for an RC pair" {
     #|     local.get $p i32.load offset=8 local.set $v
     #|     local.get $p call $dec
     #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end local.get $v))
+  let trace = PrelinkTrace({})
   let artifact = compile_module(
+    diagnostics=trace.observer(),
     @encoder.encode_bytes(@core_wat.parse(wat)),
     opt_level=2,
     formbt=true,
     enable_cancellation=true,
   )
-  let calls = artifact.functions[2].relocations
+  let calls = trace.function(artifact, 2).relocations
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   assert_true(calls.any(r => r.target is Code({ name: "wasm.func.0", })))
-  let pair = artifact.functions[5].relocations
+  let pair = trace.function(artifact, 5).relocations
   assert_false(pair.any(r => r.target is Code({ name: "wasm.func.1", })))
   assert_false(pair.any(r => r.target is Code({ name: "wasm.func.0", })))
   assert_false(pair.any(r => r.target is Code({ name: "wasm.func.4", })))
@@ -236,7 +240,9 @@ test "conditional decrement keeps the cold call, the signed header and its calle
     #|   local.get $n i32.const 1 i32.sub local.tee $n br_if $l end i32.const 0 i32.load))
   let bytes = @encoder.encode_bytes(@core_wat.parse(source))
   let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let trace = PrelinkTrace({})
   let (artifact, debug_db) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
@@ -244,7 +250,7 @@ test "conditional decrement keeps the cold call, the signed header and its calle
     formbt=true,
     instruction_sources=sources,
   )
-  let sites = artifact.functions[2].relocations
+  let sites = trace.function(artifact, 2).relocations
   assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
   assert_false(sites.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(

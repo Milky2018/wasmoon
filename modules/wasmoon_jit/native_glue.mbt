@@ -4,6 +4,7 @@
 /// their target modules and do not cross this diagnostics facade.
 #derive(Debug)
 pub struct JitPipelineDiagnostics {
+  unlinked : @code_object.UnlinkedCodeObject
   target_vcode : String
   allocated_vcode : String
   code_object : String
@@ -33,7 +34,13 @@ fn render_pipeline_diagnostics(
     $|  safepoints: \{Repr(object.safepoints())}
     $|  unwind: \{Repr(object.unwind())}
     $|  bytes: \{machine_code}
-  { target_vcode, allocated_vcode, code_object, machine_code, }
+  {
+    unlinked: object,
+    target_vcode,
+    allocated_vcode,
+    code_object,
+    machine_code,
+  }
 }
 
 ///|
