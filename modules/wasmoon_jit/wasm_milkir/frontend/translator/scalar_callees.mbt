@@ -35,7 +35,8 @@ fn count_leaf_body(
 /// embedding/linker environment. The optimizer admits scalar/vector IR by cost
 /// plus small GC reads and constructors. Semantic entry polls are preserved;
 /// tuned memory leaves may also contain bounded linear-memory stores.
-/// Imports are excluded.
+/// The formbt switch `include_void_leaves` also admits size helpers that
+/// return an i32. Imports are excluded.
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,

@@ -27,6 +27,10 @@ test "fixed allocations fold size arithmetic but preserve retry, overflow traps 
       #|   loop $l local.get 0 call $new drop local.get 0 br_if $l end))
     ),
   )
+  let (interp, instance) = @executor.instantiate_module(m)
+  defer interp.close()
+  let expected = @executor.call_func_by_index(interp, instance, 5, [I32(2)])
+  assert_eq(expected, [I32(68)])
   for (formbt, polling) in [(false, false), (true, false), (true, true)] {
     let (a, db) = compile_validated_module_to_jit(
       validate_module_for_execution(m),
@@ -50,12 +54,17 @@ test "fixed allocations fold size arithmetic but preserve retry, overflow traps 
     )
     defer jit.close()
     assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
-    assert_eq(jit.call_with_context(jit.get_func(5).unwrap(), [2L]), [68L])
+    let actual = jit.call_with_context(jit.get_func(5).unwrap(), [2L])
+    assert_eq(expected, [I32(actual[0].to_int())])
     try jit.call_with_context(jit.get_func(6).unwrap(), [0L]) catch {
       JITTrap(Unreachable, _) => ()
       e => fail(e.to_string())
     } noraise {
       _ => fail("lost size trap")
+    }
+    if formbt {
+      let frames = jit.get_last_trap_report().unwrap().wasm_frames
+      assert_eq(frames.map(f => f.func_idx), [0, 1, 3, 4, 6])
     }
   }
 }
@@ -96,7 +105,7 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
     )
     let ir = db.unwrap().get(2).unwrap().ir
     let run = db.unwrap().get(3).unwrap().ir
-    assert_eq(run.contains("ext.wasm.call [2]"), polling, msg=run)
+    assert_true(run.contains("ext.wasm.call [2]"), msg=run)
     assert_true(run.contains("ext.wasm.struct_new"))
     assert_false(run.contains("ext.wasm.struct_get"), msg=run)
     assert_false(run.contains("ext.wasm.call_ref"))
@@ -133,4 +142,52 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
   } noraise {
     _ => fail("lost closure cast trap")
   }
+}
+
+///|
+test "nested closure traps retain the wrapper and its call site" {
+  let source =
+    #|(module
+    #| (rec (type $t (func (param (ref $box) i32) (result i32)))
+    #|      (type $box (struct (field (ref $t)) (field i32))))
+    #| (func $divide (type $t)
+    #|    local.get 0 struct.get $box 1 local.get 1 i32.div_u)
+    #| (elem declare func $divide)
+    #| (func $apply (type $t)
+    #|    local.get 0 local.get 1 local.get 0 struct.get $box 0 call_ref $t)
+    #| (func (export "run") (param i32) (result i32)
+    #|    ref.func $divide i32.const 7 struct.new $box local.get 0 call $apply))
+  let m = @core_wat.parse(source)
+  let bytes = @encoder.encode_bytes(m)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let artifact = @artifact.decode(@artifact.encode(compile_module(bytes)))
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(artifact),
+    build_jit_func_signatures(m),
+  )
+  let (ctx, _) = @core_jit.bind_owned_jit_module_context(
+    m,
+    jit,
+    instance,
+    store,
+    classify_suspension=_ => false,
+  )
+  defer ctx.close()
+  try ctx.call_core_func(store, instance, 2, [I32(0)]) catch {
+    Trap(IntegerDivisionByZero, _) => ()
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("lost closure division trap")
+  }
+  let frames = ctx.jit_module.get_last_trap_report().unwrap().wasm_frames
+  assert_eq(frames.map(f => f.func_idx), [0, 1, 2])
+  assert_eq(frames.map(f => bytes[f.wasm_offset.unwrap().to_int()]), [
+    b'\x6e', b'\x14', b'\x10',
+  ])
 }

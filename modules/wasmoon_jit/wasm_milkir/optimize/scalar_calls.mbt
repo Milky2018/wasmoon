@@ -187,6 +187,7 @@ fn inline_leaf_calls(
   expand_accessors : Bool,
   budget : Ref[Int32],
   sites? : Set[Int32],
+  fresh_sites? : Set[Int32],
 ) -> Bool raise @milkir.VerifyError {
   let has_memory_leaf = templates
     .values()
@@ -239,6 +240,22 @@ fn inline_leaf_calls(
           let body = callee.blocks[0]
           for callee_id in callee.block_instruction_ids(body) {
             let original = callee.instruction_by_id(callee_id).unwrap()
+            // The receiver escapes on the guard miss only. Within the hit
+            // arm the constructor fields still have their initial values.
+            if fresh_sites is Some(fresh) &&
+              fresh.contains(id) &&
+              @wasm_milkir.decode_opcode(original.opcode)
+              is Some(StructGet(t, field)) &&
+              original.args is [ref_] &&
+              values[ref_.id] == inst.args[0] &&
+              function.defining_inst(inst.args[0]) is Some(ctor) &&
+              @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
+              t == actual &&
+              ctor.args.get(field) is Some(initial) &&
+              initial.ty == original.results[0].ty {
+              values[original.results[0].id] = initial
+              continue
+            }
             if @wasm_milkir.decode_opcode(original.opcode)
               is Some(RefCast(t, _)) &&
               original.args is [ref_] &&
@@ -264,7 +281,8 @@ fn inline_leaf_calls(
               results,
             )
             for metadata in inst.metadata {
-              if metadata is (SourceLoc(_) | SourceByteOffset(_)) {
+              if metadata
+                is (SourceLoc(_) | SourceByteOffset(_) | InlinedFunction(_, _)) {
                 cloned.add_metadata(metadata)
               }
             }

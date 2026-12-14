@@ -366,7 +366,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
             function.instruction_by_id(id).unwrap().opcode,
           ) {
           Some(SafepointPoll) => polls += 1
-          Some(ExecutableFuncRefEq) => guards += 1
+          Some(ExecutableFuncRefEq(_)) => guards += 1
           Some(CallRef(_)) => misses += 1
           Some(WasmCall(_)) => direct += 1
           _ => ()

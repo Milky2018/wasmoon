@@ -18,7 +18,7 @@ fn guarded_call(
       Scalar(IntCompare(Eq))
     } else {
       Ext(
-        @wasm_milkir.encode(ExecutableFuncRefEq),
+        @wasm_milkir.encode(ExecutableFuncRefEq(index)),
         Signature([CallableRef, CallableRef], [I32]),
       )
     },
@@ -347,8 +347,8 @@ fn specialize_constant_table_calls(
       )
       call.args.clear()
       call.args.append(params)
-      // Source sites encode one logical callee. A potentially trapping inner
-      // target keeps its physical frame when the wrapper is already inlined.
+      // Keep the private-table policy conservative. Only nest simple,
+      // nontrapping scalar bodies inside an already inlined wrapper.
       if call.metadata.any(m => m is InlinedFunction(_, _)) &&
         !(callees.get(index) is Some(body) &&
         body.blocks is [b] &&

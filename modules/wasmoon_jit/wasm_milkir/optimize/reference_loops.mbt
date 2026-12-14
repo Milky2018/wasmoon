@@ -69,7 +69,7 @@ fn specialize_reference_loop_at(
     guard_block.terminator
     is Some(Branch(condition, hit, hit_args, miss, miss_args)) &&
     producers.get(condition.id) is Some(check) &&
-    @wasm_milkir.decode_opcode(check.opcode) is Some(ExecutableFuncRefEq) &&
+    @wasm_milkir.decode_opcode(check.opcode) is Some(ExecutableFuncRefEq(_)) &&
     check.args is [reference, expected] &&
     !loop_.contains(definitions.get(expected.id).unwrap_or(-1)) else {
     return false

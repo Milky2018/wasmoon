@@ -7,6 +7,13 @@ priv enum AllocationStage {
 }
 
 ///|
+priv struct AllocationStep {
+  site : Int32
+  index : Int32
+  body : @milkir.Function
+}
+
+///|
 /// Follow the size argument from a header-writing wrapper through the first
 /// allocation attempt to the checked rounding helper. Clone only this path.
 /// The original retry and growth calls keep their original control flow.
@@ -14,8 +21,8 @@ fn allocation_chain(
   site : @milkir.Inst,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
-) -> Array[(Int32, Int32, @milkir.Function)]? {
-  let chain : Array[(Int32, Int32, @milkir.Function)] = []
+) -> Array[AllocationStep]? {
+  let chain : Array[AllocationStep] = []
   let mut call = site
   for
     (stage, blocks, cost) in [
@@ -31,10 +38,10 @@ fn allocation_chain(
       context.admits_function_body(index, body) &&
       body.blocks[0].params.is_empty() &&
       body.blocks.length() <= blocks &&
-      !chain.any(entry => entry.1 == index) else {
+      !chain.any(entry => entry.index == index) else {
       return None
     }
-    chain.push((call.id, index, body))
+    chain.push({ site: call.id, index, body, })
     let mut next : @milkir.Inst? = None
     let mut stores = 0
     let mut retry = false
@@ -133,7 +140,7 @@ fn inline_fixed_allocation(
         @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(_)) &&
         f.defining_inst(arg) is Some({ opcode: Scalar(IntConst(_)), .. }) &&
         allocation_chain(call, callees, context)
-        is Some([(_, index, body), .. nested]) &&
+        is Some([{ index, body, .. }, .. nested]) &&
         @milkir.CFG::build(f)
         .find_loops()
         .any(loop_ => loop_.contains(block.id)) else {
@@ -141,8 +148,8 @@ fn inline_fixed_allocation(
       }
       if verify_ir {
         @wasm_milkir.verify_function_with_context(body, context)
-        for (_, _, inner) in nested {
-          @wasm_milkir.verify_function_with_context(inner, context)
+        for inner in nested {
+          @wasm_milkir.verify_function_with_context(inner.body, context)
         }
       }
       inline_result_call(

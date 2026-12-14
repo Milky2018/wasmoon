@@ -84,13 +84,15 @@ pub fn optimize_with_level(
   let memory_changed = optimize_bounds &&
     expand_checked_leaves &&
     simplify_linear_accesses(function, context.memory32_min_bytes())
-  if bulk ||
+  let needs_cleanup = bulk ||
     direct ||
     bounds_changed ||
     versioned ||
     memory_changed ||
     balanced ||
-    fixed_size {
+    fixed_size
+  let changed = needs_cleanup || calls_changed || generic_result.changed
+  if needs_cleanup {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
@@ -116,18 +118,10 @@ pub fn optimize_with_level(
         @wasm_milkir.decode_opcode(
           function.instruction_by_id(id).unwrap().opcode,
         )
-        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq)
+        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq(_))
       })
     }) {
-    return fixed_size ||
-      balanced ||
-      memory_changed ||
-      bulk ||
-      versioned ||
-      direct ||
-      calls_changed ||
-      bounds_changed ||
-      generic_result.changed
+    return changed
   }
   let local_changed = promote_local_structs(function)
   if local_changed {
@@ -155,15 +149,7 @@ pub fn optimize_with_level(
     }
     @generic.optimize_with_level(function, level) |> ignore
   }
-  fixed_size ||
-  balanced ||
-  memory_changed ||
-  bulk ||
-  versioned ||
-  direct ||
-  calls_changed ||
-  bounds_changed ||
-  generic_result.changed ||
+  changed ||
   reference_changed ||
   constructor_changed ||
   local_changed ||
@@ -270,11 +256,12 @@ fn inline_calls(
       }
     }
   }
+  let fresh_sites : Set[Int32] = Set([])
   let fresh = has_constructor &&
     optimize_calls &&
     has_environment &&
     inline_fresh_closures(
-      function, callees, context, scalar_templates, verify_ir,
+      function, callees, context, scalar_templates, fresh_sites, verify_ir,
     )
   let guarded = optimize_calls &&
     inline_guarded_reference_calls(
@@ -289,7 +276,12 @@ fn inline_calls(
     @generic.simplify_cfg(function).changed
   let scalar = !scalar_templates.is_empty() &&
     inline_leaf_calls(
-      function, scalar_templates, context, expand_checked_leaves, scalar_budget,
+      function,
+      scalar_templates,
+      context,
+      expand_checked_leaves,
+      scalar_budget,
+      fresh_sites~,
     )
   let checked = !checked_templates.is_empty() &&
     inline_checked_leaf_calls(

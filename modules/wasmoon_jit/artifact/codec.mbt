@@ -575,15 +575,28 @@ fn write_source(
   writer.write_string_suffix(source.file, field, ".file")
   writer.write_u32_suffix(source.line, field, ".line")
   writer.write_u32_suffix(source.column, field, ".column")
-  // Bit 0 carries the physical function's source offset. Bit 1 adds a
-  // logical inline frame. Ordinary source sites still need only one tag.
+  // The upper seven bits count inline frames, outermost first. Zero and
+  // one frame retain their original encoding.
   let offset_flag = if source.byte_offset is Some(_) { 1 } else { 0 }
-  let inline_flag = if source.inline_origin is Some(_) { 2 } else { 0 }
-  writer.write_u8(offset_flag | inline_flag)
+  let mut frame = source.inline_origin
+  let mut depth = 0
+  while frame is Some(origin) {
+    depth += 1
+    if depth > 127 {
+      raise InvalidArtifactField(field~, message="too many inline frames")
+    }
+    frame = origin.caller
+  }
+  writer.write_u8(offset_flag | (depth << 1))
   if source.byte_offset is Some(offset) {
     writer.write_i64(offset)
   }
-  if source.inline_origin is Some(origin) {
+  fn write_origin(
+    origin : @native.InlineOrigin,
+  ) -> Unit raise ArtifactEncodeError {
+    if origin.caller is Some(caller) {
+      write_origin(caller)
+    }
     writer.write_u32_suffix(
       origin.function_index,
       field,
@@ -593,6 +606,9 @@ fn write_source(
     if origin.byte_offset is Some(offset) {
       writer.write_i64(offset)
     }
+  }
+  if source.inline_origin is Some(origin) {
+    write_origin(origin)
   }
 }
 
@@ -605,15 +621,13 @@ fn read_source(
   let line = reader.read_u32(field + ".line")
   let column = reader.read_u32(field + ".column")
   let flags = reader.read_u8(field + ".flags")
-  if flags > 3 {
-    raise InvalidTag(field=field + ".flags", tag=flags)
-  }
   let byte_offset = if (flags & 1) != 0 {
     Some(reader.read_i64(field + ".byte_offset"))
   } else {
     None
   }
-  let inline_origin = if (flags & 2) != 0 {
+  let mut inline_origin = None
+  for _ in 0..<(flags >> 1) {
     let function_index = reader.read_u32(
       field + ".inline_origin.function_index",
     )
@@ -624,9 +638,11 @@ fn read_source(
     } else {
       None
     }
-    Some(@native.InlineOrigin::{ function_index, byte_offset, })
-  } else {
-    None
+    inline_origin = Some(@native.InlineOrigin::{
+      function_index,
+      byte_offset,
+      caller: inline_origin,
+    })
   }
   SourceLocation(file, line, column, byte_offset~, inline_origin~)
 }

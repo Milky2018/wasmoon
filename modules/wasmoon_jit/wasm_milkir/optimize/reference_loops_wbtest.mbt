@@ -90,7 +90,7 @@ test "checked reference loop versions preserve first allocation and opaque backe
         }
         for id in function.block_instruction_ids(block) {
           let opcode = function.instruction_by_id(id).unwrap().opcode
-          if @wasm_milkir.decode_opcode(opcode) is Some(ExecutableFuncRefEq) ||
+          if @wasm_milkir.decode_opcode(opcode) is Some(ExecutableFuncRefEq(_)) ||
             !@effects.analyze(opcode).preserves_checked_references() {
             unknown = true
           }
