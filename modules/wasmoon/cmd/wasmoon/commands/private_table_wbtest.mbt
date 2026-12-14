@@ -210,7 +210,7 @@ test "private WASI tables specialize only defined slots in a closed Store" {
 }
 
 ///|
-test "inlined wrapper reloads the slot written by its first indirect target" {
+test "inlined wrapper retains the slot across captures but reloads after a write" {
   let source =
     #|(module (type $t (func (param i32) (result i32)))
     #| (memory 1) (table 2 2 funcref) (elem (i32.const 0) func $write $inc)
@@ -220,7 +220,13 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
     #|   local.get $x local.get $p i32.load call_indirect (type $t)
     #|   local.get $p i32.load call_indirect (type $t))
     #| (func (export "run") (type $t) i32.const 16 i32.const 0 i32.store
-    #|   i32.const 16 local.get 0 call $apply))
+    #|   i32.const 16 local.get 0 i32.store offset=12
+    #|   i32.const 16 local.get 0 i32.store offset=4
+    #|   i32.const 16 local.get 0 i32.store offset=8
+    #|   i32.const 16 local.get 0 call $apply)
+    #| (func (export "overlap") (type $t) i32.const 16 i32.const 0 i32.store offset=4
+    #|   i32.const 16 local.get 0 i32.store offset=1
+    #|   i32.const 41 i32.const 16 i32.load offset=4 call_indirect (type $t)))
   let m = @core_wat.parse(source)
   let (a, _) = compile_validated_module_to_jit(
     validate_module_for_execution(m),
@@ -241,6 +247,10 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
   jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
   assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [41L]), [42L])
+  // The high byte of the unaligned store replaces the low byte of the slot.
+  assert_eq(jit.call_with_context(jit.get_func(4).unwrap(), [0x01000000L]), [
+    42L,
+  ])
 }
 
 ///|
@@ -271,4 +281,71 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [7L]), [5L])
+}
+
+///|
+test "readonly captures keep both calls direct and polled calls recheck the slot" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $t (func (param i32) (result i32)))
+      #| (memory 1) (table 2 2 funcref) (elem (i32.const 0) func $add $sub)
+      #| (func $add (type $t) local.get 0 i32.const 16 i32.load offset=4 i32.add)
+      #| (func $sub (type $t) local.get 0 i32.const 1 i32.sub)
+      #| (func $apply (param $p i32) (param $x i32) (result i32)
+      #|   local.get $x local.get $p i32.load call_indirect (type $t)
+      #|   local.get $p i32.load call_indirect (type $t))
+      #| (func (export "run") (type $t)
+      #|   i32.const 16 i32.const 0 i32.store
+      #|   i32.const 16 local.get 0 i32.store offset=4
+      #|   i32.const 16 local.get 0 call $apply))
+    ),
+  )
+  for polling in [false, true] {
+    let (a, db) = compile_validated_module_to_jit(
+      validate_module_for_execution(m),
+      debug=false,
+      dump_on_trap=true,
+      opt_level=2,
+      formbt=true,
+      closed_table=true,
+      enable_cancellation=polling,
+    )
+    let ir = db.unwrap().get(3).unwrap().ir
+    assert_eq(ir.split("ext.wasm.call [0]").count(), 3)
+    assert_eq(ir.contains("call_indirect"), polling)
+    let jit = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(a),
+      build_jit_func_signatures(m),
+    )
+    defer jit.close()
+    let mem = jit.alloc_guarded_memory(1, Some(1))
+    assert_false(mem.is_null())
+    jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
+    let run = jit.get_func(3).unwrap()
+    assert_eq(jit.call_with_context(run, [10L]), [30L])
+    if polling {
+      assert_true(jit.set_cooperative_scheduling(true, quantum=2))
+      fn resume_with_slot(slot : Int64) -> @jit.JITContinuationOutcome raise {
+        let mut outcome = jit.start_continuation_call(run, [10L])
+        guard outcome is JITSuspended(CooperativeYield, first) else {
+          fail("expected wrapper entry poll")
+        }
+        @wasmoon_jit.memory_atomic_store(mem, 16L, 4, slot)
+        outcome = first.continue_execution()
+        while outcome is JITSuspended(CooperativeYield, cont) {
+          outcome = cont.continue_execution()
+        }
+        outcome
+      }
+      guard resume_with_slot(1L) is JITReturned([8L]) else {
+        fail("stale slot after yield")
+      }
+      try resume_with_slot(2L) catch {
+        @jit.JITTrap(TableOutOfBounds, _) => ()
+        e => fail(e.to_string())
+      } noraise {
+        _ => fail("lost indirect call trap after yield")
+      }
+    }
+  }
 }

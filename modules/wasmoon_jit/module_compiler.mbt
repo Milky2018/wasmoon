@@ -194,7 +194,7 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(3)
+    bytes.push(5)
   }
   if closed_table {
     bytes.push(4)
