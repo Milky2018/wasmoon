@@ -9,16 +9,20 @@ import {
 }
 
 // Values
-pub const FORMAT_VERSION : Int32 = 13
+pub const FORMAT_VERSION : Int32 = 14
 
 pub fn decode(Bytes, limits? : DecodeLimits) -> Artifact raise ArtifactDecodeError
 
+pub fn decode_mapped(Int64, (Int32, Int32) -> Bytes, limits? : DecodeLimits) -> (Artifact, ImageLayout) raise ArtifactDecodeError
+
 pub fn encode(Artifact) -> Bytes raise ArtifactEncodeError
+
+pub fn image_layout(Array[FunctionCode]) -> ImageLayout?
 
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror ArtifactDecodeError {
-  ArtifactTooLarge(size~ : Int32, limit~ : Int32)
+  ArtifactTooLarge(size~ : Int64, limit~ : Int32)
   BadMagic
   UnsupportedVersion(version~ : Int32)
   Truncated(field~ : String, offset~ : Int32, needed~ : Int32, remaining~ : Int32)
@@ -161,6 +165,15 @@ pub(all) struct FunctionIdentity {
 pub fn FunctionIdentity::equal(Self, Self) -> Bool
 pub fn FunctionIdentity::not_equal(Self, Self) -> Bool
 pub fn FunctionIdentity::to_repr(Self) -> @debug.Repr
+
+pub struct ImageLayout {
+  offsets : Array[Int32]
+  lengths : Array[Int32]
+  body_lengths : Array[Int32]
+  veneer_offsets : Array[Array[Int32]]
+  size : Int32
+  code_bytes : Int32
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportIdentity {

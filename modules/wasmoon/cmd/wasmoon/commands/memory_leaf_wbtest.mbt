@@ -14,7 +14,9 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   let traces = []
   for formbt in [false, true] {
+    let trace = PrelinkTrace({})
     let a = compile_module(
+      diagnostics=trace.observer(),
       bytes,
       opt_level=2,
       enable_cancellation=true,
@@ -22,7 +24,7 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     )
     for (caller, callee) in [(2, 0), (3, 1)] {
       assert_eq(
-        a.functions[caller].relocations.any(r => {
+        trace.function(a, caller).relocations.any(r => {
           r.target is Code(symbol) && symbol.name == "wasm.func.\{callee}"
         }),
         !formbt,
@@ -115,10 +117,16 @@ test "formbt bounds memory leaf effects and call depth" {
     #|   local.get 0 i32.const 0 i32.const 0 i32.const 0 call $four_args drop))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for level in [1, 2] {
-    let a = compile_module(bytes, opt_level=level, formbt=true)
+    let trace = PrelinkTrace({})
+    let a = compile_module(
+      bytes,
+      diagnostics=trace.observer(),
+      opt_level=level,
+      formbt=true,
+    )
     for index in 0..<6 {
       let name = "wasm.func.\{index}"
-      let called = a.functions[6].relocations.any(r => {
+      let called = trace.function(a, 6).relocations.any(r => {
         r.target is Code(symbol) && symbol.name == name
       })
       assert_eq(called, level == 1 || index >= 2)
@@ -137,14 +145,16 @@ test "canonical NaNs survive inlining a float store" {
     #|   i32.const 0 i32.load))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   for formbt in [false, true] {
+    let trace = PrelinkTrace({})
     let a = compile_module(
+      diagnostics=trace.observer(),
       bytes,
       opt_level=2,
       nan_canonicalization=true,
       formbt~,
     )
     assert_eq(
-      a.functions[1].relocations.any(r => {
+      trace.function(a, 1).relocations.any(r => {
         r.target is Code(symbol) && symbol.name == "wasm.func.0"
       }),
       !formbt,

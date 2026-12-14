@@ -333,6 +333,106 @@ test "executable quota admits before staging and preserves published code on den
 }
 
 ///|
+test "mapped writes match both target linkers for shared veneers and distinct addends" {
+  let template = loader_artifact().functions[0]
+  let symbol = template.relocations[0].target
+  let near = @code_object.RelocationTarget::Data(DataSymbol("near"))
+  let base = 0x10000L
+  let resolved = Map([(symbol, 0x100000000L), (near, base + 0x1234L)])
+  for arm in [true, false] {
+    let code = Array::make(65536, b'\x00')
+    let kind : @code_object.RelocationKind = if arm {
+      AArch64Call26
+    } else {
+      X64PcRelative32
+    }
+    let relocations : Array[@code_object.Relocation] = [
+      Relocation(0, kind, symbol),
+      Relocation(4, if arm { AArch64Jump26 } else { kind }, symbol),
+      Relocation(8, kind, symbol, addend=4L),
+      Relocation(12, Absolute64, near),
+    ]
+    if arm {
+      code[3] = b'\x94'
+      code[7] = b'\x14'
+      code[11] = b'\x94'
+      code[23] = b'\x90'
+      code[27] = b'\x91'
+      relocations.push(Relocation(20, AArch64Page21, near))
+      relocations.push(Relocation(24, AArch64PageOffset12, near))
+    }
+    let f = { ..template, code, relocations, }
+    let layout = @artifact.image_layout([f]).unwrap()
+    let object = @code_object.build(
+      if arm {
+        AArch64
+      } else {
+        X64
+      },
+      code,
+      relocations~,
+    )
+    let expected = link_function(object, 1, base, target => resolved.get(target))
+    assert_eq(layout.lengths[0], expected.length())
+    let patched = Array::make(expected.length(), b'\x00')
+    code[:].blit_to(patched)
+    let mut written = 0
+    patch_mapped_function(
+      f,
+      base,
+      layout.veneer_offsets[0],
+      resolved,
+      at => code[at + 3].to_uint() << 24,
+      (at, value, width) => {
+        written += width
+        for i in 0..<width {
+          patched[at + i] = (value >> (8 * i)).to_byte()
+        }
+      },
+    )
+    assert_true(written < 100)
+    assert_true(patched == expected)
+  }
+}
+
+///|
+async test "private mapped fixups preserve the file and release quota on rollback" {
+  let dir = @fs.tmpdir(prefix="wasmoon-fixups-")
+  defer @fs.remove(dir, recursive=true)
+  let path = dir + "/image.cwasm"
+  let a = loader_artifact()
+  // Use the largest file mapping granularity for this non-executed fixture.
+  let manifest = {
+    ..a.manifest,
+    target: { ..a.manifest.target, operating_system_abi: WindowsMsvc, },
+  }
+  let a = { ..a, manifest, }
+  let bytes = @artifact.encode(a)
+  @fs.write_binary(path, bytes)
+  let loaded = @loader.load_artifact_file(path, loader_compatibility(a)).unwrap()
+  assert_true(loaded.metadata.functions[0].code.is_empty())
+  assert_eq(loaded.artifact(), a)
+  assert_eq(loaded.code_objects()[0].code(), a.functions[0].code)
+  let quota = @jit_ffi.Quota(20L)
+  let installer = JitCodeInstaller(
+    _ => Some(0x100000000L),
+    code_quota=Some(quota),
+  )
+  let before = executable_mapping_count()
+  for point in [Allocation, Relocation, Registration, Protection, Publication] {
+    install_error_for_tests(installer, loaded, point) |> ignore
+    assert_eq(quota.used(), 0L)
+    assert_eq(executable_mapping_count(), before)
+    assert_true(installer.current() is None)
+  }
+  let installed = installer.install(loaded)
+  defer installed.release()
+  assert_eq(quota.used(), 20L)
+  assert_eq(executable_mapping_count(), before + 1)
+  assert_eq(@fs.read_binary(path), bytes)
+}
+
+///|
 test "artifact functions share one compact mapping and retain logical code quota" {
   let original = loader_artifact()
   let first = original.functions[0]
