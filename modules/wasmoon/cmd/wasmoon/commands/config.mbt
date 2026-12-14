@@ -17,10 +17,10 @@ pub fn run_config(action : String) -> Int32 {
       println("Config file path: \{get_config_path()}")
       println("")
       println("Default settings:")
-      println("  optimization_level = 1")
-      println("  target = \"aarch64\"")
+      println("  optimization_level = 2 (run, explore), 0 (Core WAST)")
+      println("  target = \"host\"")
       println("")
-      println("Use 'wasmoon config init' to create a config file.")
+      println("Use command-line options to override defaults.")
     }
     "path" => println(get_config_path())
     "init" => {
@@ -30,9 +30,9 @@ pub fn run_config(action : String) -> Int32 {
       println("")
       println("# Wasmoon configuration file")
       println("[optimization]")
-      println("level = 1  # 0=none, 1=basic, 2=default, 3=aggressive")
+      println("level = 2  # 0=none, 1=basic, 2=default, 3=aggressive")
       println("")
-      println("Note: Config file support is currently read-only.")
+      println("Example only. Configuration files are not loaded or written.")
       println("Use command-line flags for full control.")
     }
     _ => {

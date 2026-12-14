@@ -29,12 +29,15 @@ pub fn run_settings() -> Int32 {
   println("     - Loop unrolling (factor 2)")
   println("     - Strength reduction (mul/div by power of 2)")
   println("")
-  println("  Runtime policy: fixed to level 2")
+  println(
+    "  Runtime policy: run and explore use level 2, Core WAST uses level 0",
+  )
   println("  CLI override: removed")
   println("")
   println("== Target Architectures ==")
-  println("  aarch64  ARM 64-bit (default)")
-  println("  x86_64   Intel/AMD 64-bit (planned)")
+  println("  host     Current machine (default)")
+  println("  aarch64  ARM 64-bit")
+  println("  x64      Intel/AMD 64-bit")
   println("")
   println("== File Formats ==")
   println("  .wasm   WebAssembly binary format")

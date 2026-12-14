@@ -2,11 +2,22 @@
 package "Milky2018/wasmoon/cmd/wasmoon/commands/options"
 
 // Values
+pub fn group_help(ArrayView[String]) -> String?
+
+pub fn keys(String, String) -> Array[String]
+
 pub fn parse_dir_mapping(String) -> (String, String)?
+
+pub fn parse_switches(String, Array[String], Array[String], Map[String, Bool]) -> Unit raise OptionError
+
+pub fn set_switch(Map[String, Bool], String, Bool) -> Unit raise OptionError
 
 pub fn split_assignment(String) -> (String, String)?
 
 // Errors
+pub(all) suberror OptionError {
+  OptionError(String)
+}
 
 // Types and methods
 

@@ -59,6 +59,18 @@ let error_format_choices : Array[String] = ["text", "json"]
 /// no handling of its own: `@argparse` writes it to stdout and exits 0.
 fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
+  let optimize : @argparse.OptionArg = OptionArg(
+    "optimize",
+    short='O',
+    action=Append,
+    about="Optimization options (-O help)",
+  )
+  let debug : @argparse.OptionArg = OptionArg(
+    "debug",
+    short='D',
+    action=Append,
+    about="Debug options (-D help)",
+  )
   let formbt : @argparse.FlagArg = FlagArg(
     "formbt",
     about="Tune JIT code generation for MoonBit linear-memory Wasm",
@@ -76,6 +88,7 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="HTTP service component", num_args=required),
         ],
         options=[
+          optimize,
           OptionArg(
             "middleware",
             action=Append,
@@ -114,6 +127,8 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
+          debug,
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
             "arg",
@@ -149,7 +164,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          FlagArg("debug", short='D', about="Enable debug output"),
           formbt,
           FlagArg(
             "dump-on-trap",
@@ -157,7 +171,6 @@ fn build_command() -> @argparse.Command {
           ),
           FlagArg(
             "dwarf",
-            short='W',
             about="Generate DWARF debug info for JIT code (enables LLDB stack traces)",
           ),
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
@@ -166,6 +179,7 @@ fn build_command() -> @argparse.Command {
       Command(
         "test",
         about="Run WebAssembly test script (.wast format)",
+        options=[optimize],
         positionals=[
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
@@ -198,6 +212,14 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="Path to component file", num_args=required),
         ],
         options=[
+          optimize,
+          OptionArg(
+            "debug",
+            short='D',
+            action=Append,
+            about="HTTP diagnostics (-D logging)",
+            requires=["http"],
+          ),
           OptionArg(
             "invoke",
             about="Invoke export or interface#function with typed JSON arguments",
@@ -242,9 +264,6 @@ fn build_command() -> @argparse.Command {
           FlagArg("http", about="Enable WASI HTTP interfaces for the command", requires=[
             "run",
           ]),
-          FlagArg("debug", about="Enable HTTP command diagnostics", requires=[
-            "http",
-          ]),
           FlagArg(
             "run",
             about="Run a pinned WASI Preview 2 or Preview 3 command component",
@@ -260,7 +279,9 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         groups=[
-          ArgGroup("jit-profile", args=["formbt"], requires=["execution"]),
+          ArgGroup("jit-profile", multiple=true, args=["formbt", "optimize"], requires=[
+            "execution",
+          ]),
           ArgGroup("execution", multiple=false, args=["run", "invoke"], conflicts_with=[
             "dump", "validate",
           ]),
@@ -277,6 +298,7 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
           OptionArg(
             "error-format",
             about="component-test output format: text (default) or json",
@@ -306,6 +328,14 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
+          optimize,
+          debug,
+          OptionArg(
+            "codegen",
+            short='C',
+            action=Append,
+            about="Code generation options (-C help)",
+          ),
           OptionArg(
             "invoke",
             about="Compile the functions reachable from this export and initialization",
@@ -344,7 +374,6 @@ fn build_command() -> @argparse.Command {
           ),
           FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
           FlagArg("html", about="Output HTML report"),
-          FlagArg("debug", short='D', about="Enable debug output"),
         ],
       ),
       Command("settings", about="Display available compiler settings"),
@@ -359,11 +388,24 @@ fn build_command() -> @argparse.Command {
 
 ///|
 async fn main {
-  let matches = build_command().parse(argv=@env.args()[1:]) catch {
+  let argv = @env.args()[1:]
+  if @options.group_help(argv) is Some(help) {
+    println(help)
+    return
+  }
+  let matches = build_command().parse(argv~) catch {
     err => {
       write_usage(err.to_string())
       @env.exit(2)
       return
+    }
+  }
+  if matches.subcommand is Some((command, args)) {
+    resolve_options(command, args) catch {
+      OptionError(message) => {
+        @logger.error(message)
+        @env.exit(2)
+      }
     }
   }
   let uses_http = match matches.subcommand {
@@ -374,7 +416,7 @@ async fn main {
   }
   if uses_http {
     if matches.subcommand is Some(("component", sub)) &&
-      sub.flags.get("debug") is Some(true) {
+      sub.flags.get("logging") is Some(true) {
       @logger.enable_debug()
     }
     @async_native.install_event_loop() catch {
@@ -420,11 +462,11 @@ async fn main {
         sub.values.get("dir").unwrap_or([]),
         sub.values.get("env").unwrap_or([]),
         sub.values.get("wasi").unwrap_or([]),
-        debug=sub.flags.get("debug") is Some(true),
+        debug=sub.flags.get("logging") is Some(true),
         dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         2,
-        sub.flags.get("dwarf") is Some(true),
+        sub.flags.get("debug-info") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         readonly_dirs=sub.values.get("dir-ro").unwrap_or([]),
       )
@@ -564,7 +606,7 @@ async fn main {
         2,
         stages,
         html_output=sub.flags.get("html") is Some(true),
-        debug=sub.flags.get("debug") is Some(true),
+        debug=sub.flags.get("logging") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
         invoke=sub.values.get("invoke").map(values => values[0]),
