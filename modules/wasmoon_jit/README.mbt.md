@@ -26,6 +26,14 @@ Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
 including VMContext layout, runtime helper symbols, trampolines, v14
 artifacts, and installed-code lifecycle management.
 
+At O2 and O3, an embedder can call `ValidatedJITInput::compile` with
+`closed_table=true` if the host and its imports never modify non-exported
+local tables in any instance using the artifact. The default is false.
+The compiler checks each fixed-size table independently. It requires a
+single active initializer at a known offset and no guest writes to that
+table. A constant slot can then call a local function of the exact expected
+type directly. For `table.copy`, only the destination is written.
+
 ### Migration from legacy planning APIs
 
 The unused `CompilationMode`, `CompilationRequest`, `CompilationQueue`,

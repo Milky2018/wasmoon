@@ -197,7 +197,7 @@ fn jit_semantic_feature_bytes(
     bytes.push(5)
   }
   if closed_table {
-    bytes.push(4)
+    bytes.push(7)
   }
   Bytes::from_array(bytes)
 }
@@ -458,6 +458,7 @@ fn compile_validated_binary_to_jit(
   enable_cancellation~ : Bool,
   nan_canonicalization~ : Bool,
   formbt~ : Bool = false,
+  closed_table~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
   let (artifact, _) = compile_trusted_module_to_jit(
     wasm_module,
@@ -473,6 +474,7 @@ fn compile_validated_binary_to_jit(
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
+    closed_table~,
   )
   artifact
 }
@@ -549,7 +551,7 @@ pub fn compile_module_to_jit(
     rewritten_binary~,
     instruction_sources~,
     formbt~,
-    closed_table~,
+    closed_table=closed_table && standalone_table_candidate(mod_),
     target~,
     identity_namespace~,
     check_cancel~,
@@ -588,8 +590,9 @@ pub fn compile_validated_module_to_jit(
   if check_cancel() {
     raise Cancelled
   }
+  let mod_ = validated.snapshot()
   compile_trusted_module_to_jit(
-    validated.snapshot(),
+    mod_,
     debug~,
     dump_on_trap~,
     actual_memory_max~,
@@ -605,7 +608,7 @@ pub fn compile_validated_module_to_jit(
     rewritten_binary~,
     instruction_sources~,
     formbt~,
-    closed_table~,
+    closed_table=closed_table && standalone_table_candidate(mod_),
     target~,
     identity_namespace~,
     check_cancel~,
@@ -711,8 +714,8 @@ fn compile_trusted_module_to_jit(
   let wasm_validation_context = @wasm_frontend.wasm_validation_context(
     translation_ctx,
   )
-  let immutable_table_zero_targets = if closed_table {
-    private_table_targets(mod_)
+  let immutable_tables = if closed_table {
+    private_tables(mod_)
   } else {
     Map([])
   }
@@ -877,7 +880,7 @@ fn compile_trusted_module_to_jit(
       @optimize.OptLevel::from_int(normalized_opt_level),
       scalar_callees~,
       specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
-      immutable_table_zero_targets~,
+      immutable_tables~,
       expand_checked_leaves=formbt,
       verify_ir=compiler_validation(),
     ) catch {

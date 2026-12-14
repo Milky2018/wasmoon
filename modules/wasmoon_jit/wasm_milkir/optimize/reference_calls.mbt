@@ -238,7 +238,7 @@ fn inline_guarded_reference_calls(
 fn specialize_constant_table_calls(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
-  targets : Map[Int32, Int32],
+  tables : Map[Int32, Map[Int32, Int32]],
   callees : Map[Int32, @milkir.Function],
   scalar_budget : Ref[Int32],
   expand_accessors : Bool,
@@ -254,7 +254,8 @@ fn specialize_constant_table_calls(
     let slots : Set[Int32] = Set([])
     for id in block.instruction_ids() {
       let inst = function.instruction_by_id(id).unwrap()
-      if @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCallIndirect(_, 0)) &&
+      if @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCallIndirect(_, t)) &&
+        tables.contains(t) &&
         inst.args is [slot, ..] {
         slots.insert(slot.id) |> ignore
       }
@@ -280,9 +281,8 @@ fn specialize_constant_table_calls(
           }
           needs_guard = false
           stored = match function.defining_inst(value) {
-            Some({ opcode: Scalar(IntConst(k)), .. }) if targets.contains(
-                k.to_int(),
-              ) => Some((address, off, value))
+            Some({ opcode: Scalar(IntConst(_)), .. }) =>
+              Some((address, off, value))
             _ => None
           }
           continue
@@ -313,7 +313,8 @@ fn specialize_constant_table_calls(
         continue
       }
       guard @wasm_milkir.decode_opcode(call.opcode)
-        is Some(WasmCallIndirect(ty, 0)) &&
+        is Some(WasmCallIndirect(ty, t)) &&
+        tables.get(t) is Some(targets) &&
         call.args is [slot, .. args] &&
         slot.ty == I32 &&
         function.defining_inst(hints.get(slot.id).unwrap_or(slot))

@@ -18,18 +18,29 @@ const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
 /// checked memory lowering and its general GVN/LICM run at the native seam;
 /// there are no independent GC read/loop caches here. Immutable table targets
 /// must be proven for the lifetime of every instance using the resulting code.
+/// The table-zero argument is shorthand for a single entry in `immutable_tables`.
 pub fn optimize_with_level(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   level : @generic.OptLevel,
   expand_checked_leaves~ : Bool = false,
   specialize_bulk_memory? : (@milkir.Function) -> Bool,
-  immutable_table_zero_targets~ : Map[Int32, Int32] = Map([]),
+  immutable_table_zero_targets? : Map[Int32, Int32],
+  immutable_tables~ : Map[Int32, Map[Int32, Int32]] = Map([]),
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   if verify_ir {
     @wasm_milkir.verify_function_with_context(function, context)
+  }
+  let immutable_tables = if immutable_table_zero_targets is Some(slots) &&
+    !slots.is_empty() &&
+    !immutable_tables.contains(0) {
+    let tables = immutable_tables.copy()
+    tables[0] = slots
+    tables
+  } else {
+    immutable_tables
   }
   let optimize_calls = level is (O2 | O3)
   let scalar_budget = Ref(256)
@@ -43,7 +54,7 @@ pub fn optimize_with_level(
       expand_checked_leaves,
       scalar_budget,
       verify_ir,
-      private_table=!immutable_table_zero_targets.is_empty(),
+      private_table=t => immutable_tables.contains(t),
     )
   let fixed_size = optimize_calls &&
     expand_checked_leaves &&
@@ -56,11 +67,11 @@ pub fn optimize_with_level(
     specialize(function)
   let budget_before_table_calls = scalar_budget.val
   let direct = optimize_calls &&
-    !immutable_table_zero_targets.is_empty() &&
+    !immutable_tables.is_empty() &&
     specialize_constant_table_calls(
       function,
       context,
-      immutable_table_zero_targets,
+      immutable_tables,
       scalar_callees,
       scalar_budget,
       expand_checked_leaves,
@@ -71,12 +82,8 @@ pub fn optimize_with_level(
     expand_checked_leaves &&
     calls_changed &&
     fold_balanced_updates(function)
-  let bounds_changed = optimize_bounds && simplify_counted_bounds(function)
-  let versioned = optimize_bounds &&
-    @generic.predicate_counted_loop_bounds(function, readonly_lengths=true, is_poll=op => {
-      @wasm_milkir.decode_opcode(op) is Some(SafepointPoll)
-    }).changed
-  if bounds_changed || versioned || balanced {
+  let bounds_changed = optimize_bounds && optimize_counted_bounds(function)
+  if bounds_changed || balanced {
     @generic.simplify_cfg(function) |> ignore
   }
   let memory_changed = optimize_bounds &&
@@ -85,7 +92,6 @@ pub fn optimize_with_level(
   let needs_cleanup = bulk ||
     direct ||
     bounds_changed ||
-    versioned ||
     memory_changed ||
     balanced ||
     fixed_size
@@ -169,7 +175,7 @@ fn scalar_leaf(
   has_environment : Bool,
   context : @wasm_milkir.WasmValidationContext,
   expand : Bool,
-  private_table~ : Bool = false,
+  private_table~ : (Int32) -> Bool = _ => false,
   verify_ir~ : Bool = true,
 ) -> ScalarLeaf? raise @milkir.VerifyError {
   guard classify_leaf(callee, expand, private_table~) is Some((cost, kind)) &&
@@ -194,7 +200,7 @@ fn inline_calls(
   expand_checked_leaves : Bool,
   scalar_budget : Ref[Int32],
   verify_ir : Bool,
-  private_table~ : Bool,
+  private_table~ : (Int32) -> Bool,
 ) -> Bool raise @milkir.VerifyError {
   // Validate the original call sites before any rewriting can merge or remove them.
   let scalar_templates : Map[Int32, ScalarLeaf] = Map([])

@@ -1104,8 +1104,7 @@ fn collect_body_callees(
   body : ReadOnlyArray[@types.Instruction],
   num_imports : Int32,
   num_codes : Int32,
-  table_callees : Array[Int32],
-  table_enqueued : Ref[Bool],
+  pending_tables : Map[Int32, Map[Int32, Int32]],
   reachable : Array[Bool],
   worklist : Array[Int32],
 ) -> Unit {
@@ -1113,16 +1112,14 @@ fn collect_body_callees(
     match instruction {
       Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
         collect_body_callees(
-          inner, num_imports, num_codes, table_callees, table_enqueued, reachable,
-          worklist,
+          inner, num_imports, num_codes, pending_tables, reachable, worklist,
         )
       If(_, yes, no) => {
         collect_body_callees(
-          yes, num_imports, num_codes, table_callees, table_enqueued, reachable,
-          worklist,
+          yes, num_imports, num_codes, pending_tables, reachable, worklist,
         )
         collect_body_callees(
-          no, num_imports, num_codes, table_callees, table_enqueued, reachable, worklist,
+          no, num_imports, num_codes, pending_tables, reachable, worklist,
         )
       }
       Call(func_idx) | ReturnCall(func_idx) | RefFunc(func_idx) => {
@@ -1132,11 +1129,11 @@ fn collect_body_callees(
           worklist.push(callee)
         }
       }
-      CallIndirect(_, _) | ReturnCallIndirect(_, _) =>
-        if !table_enqueued.val {
-          table_enqueued.val = true
-          for callee in table_callees {
-            if !reachable[callee] {
+      CallIndirect(_, t) | ReturnCallIndirect(_, t) =>
+        if pending_tables.remove_and_get(t) is Some(slots) {
+          for target in slots.values() {
+            let callee = target - num_imports
+            if callee >= 0 && callee < num_codes && !reachable[callee] {
               reachable[callee] = true
               worklist.push(callee)
             }
@@ -1170,25 +1167,13 @@ fn reachable_compiled_codes(
     }
   }
   let num_imports = @types.count_func_imports(mod_.imports)
-  let table_callees : Array[Int32] = []
-  if closed_table {
-    let seen_table = Array::make(num_codes, false)
-    for target_idx in private_table_targets(mod_).values() {
-      let callee = target_idx - num_imports
-      if callee >= 0 && callee < num_codes && !seen_table[callee] {
-        seen_table[callee] = true
-        table_callees.push(callee)
-      }
-    }
-  }
-  let table_enqueued = Ref(table_callees.is_empty())
+  let pending_tables = if closed_table { private_tables(mod_) } else { Map([]) }
   while worklist.pop() is Some(code_idx) {
     collect_body_callees(
       mod_.codes[code_idx].body,
       num_imports,
       num_codes,
-      table_callees,
-      table_enqueued,
+      pending_tables,
       reachable,
       worklist,
     )
