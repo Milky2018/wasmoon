@@ -70,7 +70,7 @@ pub async fn run_explore(
     "aarch64" => Some(AArch64)
     _ => None
   }
-  let closed_table = use_closed_table(mod_, closed_store~, formbt~, opt_level~)
+  let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
   if !html_output {
     println("Exploring compilation: \{wasm_path}")
     println("=".repeat(60))

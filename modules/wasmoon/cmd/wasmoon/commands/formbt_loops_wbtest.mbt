@@ -76,6 +76,7 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     step : Int32,
     tuned : Bool,
     secondary_offset : Int32,
+    level : @wasm_optimize.OptLevel,
   ) -> Int32 raise {
     let wat =
       $|(module (memory \{memory})
@@ -103,21 +104,25 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     @wasm_optimize.optimize_with_level(
       f,
       @wasm_frontend.wasm_validation_context(ctx),
-      O2,
+      level,
       expand_checked_leaves=tuned,
     )
     |> ignore
     f.blocks.filter(b => b.terminator is Some(Trap(_, _))).length()
   }
-  assert_eq(trap_count("1", 0, 1, true, 0), 0)
-  assert_eq(trap_count("1", 0, 1, true, 4), 1)
+  for tuned in [false, true] {
+    for level in [@wasm_optimize.OptLevel::O2, O3] {
+      assert_eq(trap_count("1", 0, 1, tuned, 0, level), 0)
+      assert_eq(trap_count("1", 0, 1, tuned, 4, level), 1)
+    }
+    assert_true(trap_count("1", 0, 1, tuned, 0, O1) > 0)
+  }
   for
     (memory, initial, step) in [("1", -1, 1), ("1", 0, 2), ("1 1 shared", 0, 1)] {
-    guard trap_count(memory, initial, step, true, 0) > 0 else {
+    guard trap_count(memory, initial, step, true, 0, O2) > 0 else {
       fail("eliminated check for \{memory}, \{initial}, \{step}")
     }
   }
-  assert_true(trap_count("1", 0, 1, false, 0) > 0)
 }
 
 ///|
@@ -147,24 +152,26 @@ test "changed and unrelated lengths trap at the upper check on the first iterati
     guard traps is [upper, _] else {
       fail("expected two unreachable instructions")
     }
-    let artifact = compile_module(bytes, opt_level=2, formbt=true)
-    let jit = @jit.JITModule::load_artifact(
-      verify_compiled_jit_artifact(artifact),
-      [([I32], [])],
-    )
-    defer jit.close()
-    assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
-    try jit.call_with_context(jit.get_func(0).unwrap(), [0L]) catch {
-      JITTrap(Unreachable, _) => ()
-      e => fail(e.to_string())
-    } noraise {
-      _ => fail("JIT missed the upper check")
+    for formbt in [false, true] {
+      let artifact = compile_module(bytes, opt_level=2, formbt~)
+      let jit = @jit.JITModule::load_artifact(
+        verify_compiled_jit_artifact(artifact),
+        [([I32], [])],
+      )
+      defer jit.close()
+      assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+      try jit.call_with_context(jit.get_func(0).unwrap(), [0L]) catch {
+        JITTrap(Unreachable, _) => ()
+        e => fail(e.to_string())
+      } noraise {
+        _ => fail("JIT missed the upper check")
+      }
+      guard jit.get_last_trap_report().unwrap().wasm_frames
+        is [{ func_idx: 0, wasm_offset: Some(at), .. }, ..] else {
+        fail("missing upper-check location")
+      }
+      assert_eq(at, upper.byte_offset.to_int64())
     }
-    guard jit.get_last_trap_report().unwrap().wasm_frames
-      is [{ func_idx: 0, wasm_offset: Some(at), .. }, ..] else {
-      fail("missing upper-check location")
-    }
-    assert_eq(at, upper.byte_offset.to_int64())
   }
 }
 

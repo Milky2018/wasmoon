@@ -234,6 +234,7 @@ fn specialize_constant_table_calls(
   targets : Map[Int32, Int32],
   callees : Map[Int32, @milkir.Function],
   scalar_budget : Ref[Int32],
+  expand_accessors : Bool,
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   let guarded : Map[Int32, (Int32, @milkir.Value)] = Map([])
@@ -371,7 +372,7 @@ fn specialize_constant_table_calls(
             callee,
             has_environment,
             context,
-            true,
+            expand_accessors,
             verify_ir~,
           )
           is Some(leaf) {
@@ -404,7 +405,14 @@ fn specialize_constant_table_calls(
   }
   // Only the newly direct sites can spend what remains of this caller's budget.
   if !templates.is_empty() {
-    inline_leaf_calls(function, templates, context, true, scalar_budget, sites~)
+    inline_leaf_calls(
+      function,
+      templates,
+      context,
+      expand_accessors,
+      scalar_budget,
+      sites~,
+    )
     |> ignore
   }
   changed

@@ -12,34 +12,59 @@ test "only closed standalone table calls with a known valid slot become direct" 
     #| (func (export "dynamic") (param i32) (result i32) i32.const 7 local.get 0 call_indirect (type $f)))
   let m = @core_wat.parse(wat)
   let validated = validate_module_for_execution(m)
-  let (embedded, _) = compile_validated_module_to_jit(
-    validated,
-    debug=false,
-    dump_on_trap=false,
-    opt_level=2,
-    formbt=true,
-  )
-  let (closed, _) = compile_validated_module_to_jit(
-    validated,
-    debug=false,
-    dump_on_trap=false,
-    opt_level=2,
-    formbt=true,
-    closed_table=true,
-  )
-  assert_not_eq(
-    embedded.manifest.module_identity,
-    closed.manifest.module_identity,
-  )
-  for (artifact, standalone) in [(embedded, false), (closed, true)] {
-    for i in 2..<7 {
-      assert_eq(
-        artifact.functions[i].relocations.any(r => {
-          r.target is Code({ name: "wasm.func.0", })
-        }),
-        standalone && i == 2,
+  let identities = []
+  for formbt in [false, true] {
+    for closed_table in [false, true] {
+      let (artifact, _) = compile_validated_module_to_jit(
+        validated,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        formbt~,
+        closed_table~,
       )
+      let identity = artifact.manifest.module_identity
+      assert_false(identities.contains(identity))
+      identities.push(identity)
+      for i in 2..<7 {
+        assert_eq(
+          artifact.functions[i].relocations.any(r => {
+            r.target is Code({ name: "wasm.func.0", })
+          }),
+          closed_table && i == 2,
+        )
+      }
     }
+  }
+}
+
+///|
+test "a stored constant slot becomes direct with the profile's usual getter budget" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $t (func (param i32) (result i32)))
+      #| (memory 1) (table 2 2 funcref) (elem (i32.const 1) func $get)
+      #| (func $get (type $t) local.get 0 i32.load)
+      #| (func (export "run") (param i32 i32) (result i32)
+      #|   local.get 0 i32.const 1 i32.store offset=4
+      #|   local.get 1 local.get 0 i32.load offset=4 call_indirect (type $t)))
+    ),
+  )
+  let validated = validate_module_for_execution(m)
+  for formbt in [false, true] {
+    let (artifact, _) = compile_validated_module_to_jit(
+      validated,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=3,
+      formbt~,
+      closed_table=true,
+    )
+    let calls = artifact.functions[1].relocations
+    assert_eq(
+      calls.any(r => r.target is Code({ name: "wasm.func.0", })),
+      !formbt,
+    )
   }
 }
 
