@@ -291,7 +291,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
     (known, polled, guard_count) in [
       (false, false, 1),
       (true, true, 1),
-      (false, true, 0),
+      (false, true, 1),
     ] {
     let callee = @milkir.FunctionBuilder("extend")
     callee.add_param(I64) |> ignore
@@ -375,7 +375,7 @@ test "reference inlining guards one exact scalar target and retains the indirect
     }
     assert_eq(
       (guards, misses, direct, polls),
-      (guard_count, 1, 0, if known && polled { 1 } else { 0 }),
+      (guard_count, 1, 0, if polled { 1 } else { 0 }),
     )
     @wasm_milkir.verify_function_with_context(function, context)
   }

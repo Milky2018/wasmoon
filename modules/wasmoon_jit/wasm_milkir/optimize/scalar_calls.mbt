@@ -13,6 +13,7 @@ fn classify_leaf(
   function : @milkir.Function,
   expand_accessors : Bool,
   private_table~ : Bool = false,
+  reference_target~ : Bool = false,
 ) -> (Int32, LeafKind)? {
   guard function.blocks is [block] &&
     block.params.is_empty() &&
@@ -86,6 +87,7 @@ fn classify_leaf(
             4
           }
           Some(SafepointPoll) => 8
+          Some(RefCast(_, _)) if reference_target => 3
           Some(
             StructNew(_)
             | StructGet(_, _)
@@ -237,6 +239,15 @@ fn inline_leaf_calls(
           let body = callee.blocks[0]
           for callee_id in callee.block_instruction_ids(body) {
             let original = callee.instruction_by_id(callee_id).unwrap()
+            if @wasm_milkir.decode_opcode(original.opcode)
+              is Some(RefCast(t, _)) &&
+              original.args is [ref_] &&
+              function.defining_inst(values[ref_.id]) is Some(ctor) &&
+              @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
+              t == actual {
+              values[original.results[0].id] = values[ref_.id]
+              continue
+            }
             let results = original.results.map(r => function.new_value(r.ty))
             let opcode : @milkir.Opcode = match original.opcode {
               GlobalValue(global) =>
