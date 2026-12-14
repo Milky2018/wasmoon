@@ -635,6 +635,25 @@ fn lower_direct_operation(
         None => None
       }
     IntAddUnsignedI32 => Some(IntAddUnsignedI32)
+    IntCompareSelectImmediate(comparison, bits) =>
+      match
+        (
+          optional_gpr_width(operand_types.get(0)),
+          optional_gpr_width(result_types.get(0)),
+        ) {
+        (Some(input), Some(output)) => {
+          let bits = if input == W32 { bits & 0xFFFFFFFFUL } else { bits }
+          Some(
+            CompareSelectImmediate(
+              input,
+              output,
+              @vcode.select_condition(comparison),
+              bits,
+            ),
+          )
+        }
+        _ => None
+      }
     IntCompareSelect(comparison) =>
       match
         (
@@ -697,6 +716,8 @@ fn lower_direct_operation(
         None => None
       }
     PointerOffset => Some(AddAddress)
+    LoadPair32(off) => Some(LoadPair32(off))
+    StorePair32(off) => Some(StorePair32(off))
     Load(spec) if spec.endianness == Little && spec.width == W128 =>
       Some(VectorLoad128(spec.offset))
     Load(spec) if spec.endianness == Little =>
@@ -1227,6 +1248,7 @@ pub fn DirectLoweringSession::sink(
     supports_shifted_add=true,
     supports_unsigned_extend_add=true,
     supports_indexed_memory=true,
+    supports_memory_pairs=true,
     borrows_emit_ids=true,
     borrows_result_types=true,
     folds_unsigned_index_into_memory=true,

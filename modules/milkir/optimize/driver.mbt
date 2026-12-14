@@ -251,9 +251,18 @@ fn run_acyclic_pipeline_after_normalization(
 
 ///|
 fn prepare_integer_diamonds(func : @milkir.Function) -> OptResult {
+  let tags = fold_join_tags(func)
+  if tags {
+    canonicalize_aliases(func) |> ignore
+    eliminate_dead_block_params(func) |> ignore
+    eliminate_dead_code(func) |> ignore
+  }
   let result = run_opt_pass(
     func, "convert_integer_diamonds", convert_integer_diamonds,
   )
+  if tags {
+    result.mark_changed()
+  }
   if result.changed {
     run_opt_pass(
       func, "const_block_param_elim", eliminate_constant_block_params,

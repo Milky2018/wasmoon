@@ -275,6 +275,7 @@ fn unroll_readonly_fast_path(
 pub fn predicate_counted_loop_bounds(
   function : @milkir.Function,
   readonly_lengths~ : Bool = false,
+  is_poll~ : (@milkir.Opcode) -> Bool = _ => false,
 ) -> OptResult {
   let result = OptResult()
   if function.blocks.length() > 256 || function.next_block_id > 512 {
@@ -414,6 +415,7 @@ pub fn predicate_counted_loop_bounds(
     let decreasing_bounds : Array[(@milkir.Value, Int32, @milkir.Value)] = []
     let reloads : Map[Int32, @milkir.Value] = Map([])
     let available : Array[@milkir.Inst] = []
+    let mut polling = false
     if readonly_lengths {
       if !increasing ||
         !(function.defining_inst(start)
@@ -423,9 +425,13 @@ pub fn predicate_counted_loop_bounds(
           block
           .instruction_ids()
           .any(id => {
-            !predication_readonly(
-              function.instruction_by_id(id).unwrap().opcode,
-            )
+            let op = function.instruction_by_id(id).unwrap().opcode
+            if is_poll(op) {
+              polling = true
+              false
+            } else {
+              !predication_readonly(op)
+            }
           })
         }) {
         continue
@@ -476,7 +482,10 @@ pub fn predicate_counted_loop_bounds(
         _ => continue
       }
       let mut length = predication_resolve(raw_length, aliases)
+      // SSA lengths captured before the loop survive suspension. A fresh
+      // read after a poll must still observe changes made by the host.
       if readonly_lengths &&
+        !polling &&
         loop_.contains(definitions[length.id]) &&
         function.defining_inst(length) is Some(load) &&
         load.args is [addr] {
@@ -554,8 +563,7 @@ pub fn predicate_counted_loop_bounds(
       continue
     }
     let fast_body = body.filter(block => reached.contains(block.id))
-    // The fast region must contain no moving/reentrant operation. Original
-    // collecting or trapping fallback operations remain on the general path.
+    // Polling paths retain the original polls and never substitute a reload.
     if fast_body.any(block => {
         function
         .block_instruction_ids(block)
@@ -564,6 +572,7 @@ pub fn predicate_counted_loop_bounds(
           opcode is Call(_) ||
           (
             opcode is Ext(op, _) &&
+            !(polling && is_poll(opcode)) &&
             (op.effects is None || op.effects.unwrap().invalidates_addresses)
           )
         })
@@ -681,6 +690,7 @@ pub fn predicate_counted_loop_bounds(
     }
     dispatch.set_terminator(Jump(copies[header_id].id, initial))
     if readonly_lengths &&
+      !polling &&
       function.defining_inst(limit)
       is Some({ opcode: Scalar(IntConst(bits)), .. }) &&
       bits.to_int() > 1 &&

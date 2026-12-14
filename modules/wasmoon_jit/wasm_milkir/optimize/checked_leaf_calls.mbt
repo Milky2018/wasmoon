@@ -77,7 +77,7 @@ fn checked_leaf_cost(
         _ => return -1
       }
     }
-    if cost > (if conditional_store { 40 } else { 32 }) {
+    if cost > (if conditional_store { 48 } else { 32 }) {
       return -1
     }
   }
@@ -218,7 +218,8 @@ fn inline_checked_leaf_calls(
   if loops.is_empty() {
     return false
   }
-  let allowance = if expand_checked_leaves { 48 } else { 24 }
+  // Leave room for a range check and an incref/decref pair with entry polls.
+  let allowance = if expand_checked_leaves { 96 } else { 24 }
   let mut budget = allowance
   let small : Array[@milkir.Block] = []
   let wide : Array[@milkir.Block] = []

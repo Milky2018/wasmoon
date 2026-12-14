@@ -173,6 +173,7 @@ pub(all) enum X64Inst {
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
   CompareSelect(GprWidth, GprWidth, X64Condition)
+  CompareSelectImmediate(GprWidth, GprWidth, X64Condition, UInt64)
   CompareSet(GprWidth, X64Condition)
   CompareSetImmediate(GprWidth, X64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, X64Condition)
@@ -568,6 +569,16 @@ fn verify_target_vcode(
       TrapIfZero(width) => check.trap_if_zero(integer_type(width))
       TrapIfSignedDivOverflow(width) =>
         check.trap_if_signed_div_overflow(integer_type(width))
+      CompareSelectImmediate(input, output, _, bits) => {
+        if !valid_int_compare_immediate(input, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="comparison immediate cannot be encoded",
+          )
+        }
+        let ty = integer_type(output)
+        check.shape([integer_type(input), ty, ty], [ty])
+      }
       CompareSelect(input, output, _) => {
         let cmp = integer_type(input)
         let ty = integer_type(output)

@@ -821,7 +821,7 @@ test "formbt spends only the remaining inline budget on wider loops" {
   let load_body = "(param i32) (result i32) local.get 0 i32.const 4 i32.sub i32.load"
   for
     (body, count, args, use_result) in [
-      (guard_body, 6, "local.get $n i32.const 0 local.get $x", ""),
+      (guard_body, 12, "local.get $n i32.const 0 local.get $x", ""),
       (load_body, 32, "local.get $x", "local.set $x"),
       ("\{load_body} i32.const 1 i32.add", 32, "local.get $x", "local.set $x"),
     ] {

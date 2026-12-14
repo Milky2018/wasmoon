@@ -220,6 +220,8 @@ pub fn WasmFunctionContract::to_repr(Self) -> @debug.Repr
 pub(all) enum WasmFunctionEffects {
   NonCollectingReadOnly
   NonCollectingReadWrite
+  NonCollectingLinearReadOnly
+  ReadOnlyExceptPolls
 }
 pub fn WasmFunctionEffects::equal(Self, Self) -> Bool
 pub fn WasmFunctionEffects::not_equal(Self, Self) -> Bool
@@ -399,7 +401,9 @@ pub fn WasmValidationContext::function_is_noncollecting(Self, Int32) -> Bool
 pub fn WasmValidationContext::function_is_readonly(Self, Int32) -> Bool
 pub fn WasmValidationContext::has_single_unshared_memory(Self) -> Bool
 pub fn WasmValidationContext::is_final_type(Self, Int32) -> Bool
-pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], single_unshared_memory? : Bool, function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
+pub fn WasmValidationContext::memory32_min_bytes(Self) -> Int64
+pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], single_unshared_memory? : Bool, memory32_min_bytes? : Int64, function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
+pub fn WasmValidationContext::preserves_linear_memory(Self, Int32, ignoring_polls~ : Bool) -> Bool
 pub fn WasmValidationContext::struct_field(Self, Int32, Int32) -> WasmFieldContract?
 pub fn WasmValidationContext::struct_fields(Self, Int32) -> ArrayView[WasmFieldContract]?
 pub fn WasmValidationContext::validate_extension(Self, @milkir.ExtensionInstView, Array[@milkir.Type]) -> String?

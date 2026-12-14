@@ -169,13 +169,13 @@ test "changed and unrelated lengths trap at the upper check on the first iterati
 }
 
 ///|
-test "an earlier conditional store leaves the range-check budget intact" {
+test "polled range checks take priority and one leaves room for an RC pair" {
   let wat =
     #|(module (memory 1)
-    #| (func $inc (param $p i32) (local $v i32)
-    #|   local.get $p i32.const 8 i32.sub local.set $p
-    #|   local.get $p i32.load local.tee $v i32.const 32 i32.ge_s if
-    #|     local.get $p local.get $v i32.const 32 i32.add i32.store end)
+    #| (func $inc (param $p i32) (local $v i32) (local $addr i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $addr
+    #|   local.get $addr i32.load local.tee $v i32.const 32 i32.ge_s if
+    #|     local.get $addr local.get $v i32.const 32 i32.add i32.store end)
     #| (func $guard (param $i i32) (param $lo i32) (param $hi i32)
     #|   local.get $i local.get $hi i32.le_s if
     #|     local.get $i local.get $lo i32.ge_s if else unreachable end
@@ -187,15 +187,33 @@ test "an earlier conditional store leaves the range-check budget intact" {
     #|   local.get $i i32.const 1 i32.add i32.const 0 local.get $hi call $guard
     #|   local.get $i i32.const 2 i32.add i32.const 0 local.get $hi call $guard
     #|   local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
-    #|   local.get $i i32.const 1 i32.add local.set $i br $next end end))
+    #|   local.get $i i32.const 1 i32.add local.set $i br $next end end)
+    #| (func $free (param i32) unreachable)
+    #| (func $dec (param $p i32) (local $rc i32) (local $addr i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $addr
+    #|   local.get $addr i32.load local.tee $rc i32.const 64 i32.ge_s if
+    #|     local.get $addr local.get $rc i32.const 32 i32.sub i32.store
+    #|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+    #| (func (export "pair") (param $p i32) (param $n i32) (result i32) (local $v i32)
+    #|   loop $l local.get $p call $inc
+    #|     local.get $n i32.const 0 i32.const 100 call $guard
+    #|     local.get $p i32.load offset=8 local.set $v
+    #|     local.get $p call $dec
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end local.get $v))
   let artifact = compile_module(
     @encoder.encode_bytes(@core_wat.parse(wat)),
     opt_level=2,
     formbt=true,
+    enable_cancellation=true,
   )
   let calls = artifact.functions[2].relocations
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   assert_true(calls.any(r => r.target is Code({ name: "wasm.func.0", })))
+  let pair = artifact.functions[5].relocations
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.1", })))
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.0", })))
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.4", })))
+  assert_true(pair.any(r => r.target is Code({ name: "wasm.func.3", })))
 }
 
 ///|
@@ -247,4 +265,78 @@ test "conditional decrement keeps the cold call, the signed header and its calle
   let dump = report.dump.unwrap().contents
   assert_true(dump.contains("caller_func_idx: 2\n"))
   assert_true(dump.contains(debug_db.unwrap().get(2).unwrap().machine_code))
+}
+
+///|
+test "balanced RC updates preserve overflow and a potentially trapping payload read" {
+  for checked in [true, false] {
+    let before = if checked {
+      "local.get $p i32.load offset=12 drop"
+    } else {
+      ""
+    }
+    let wat =
+      $|(module (memory 1)
+      $| (func $free (param i32) unreachable)
+      $| (func $inc (param $p i32) (local $rc i32) (local $a i32)
+      $|   local.get $p i32.const 8 i32.sub local.set $a
+      $|   local.get $a i32.load local.tee $rc i32.const 32 i32.ge_s if
+      $|     local.get $a local.get $rc i32.const 32 i32.add i32.store end)
+      $| (func $dec (param $p i32) (local $rc i32) (local $a i32)
+      $|   local.get $p i32.const 8 i32.sub local.set $a
+      $|   local.get $a i32.load local.tee $rc i32.const 64 i32.ge_s if
+      $|     local.get $a local.get $rc i32.const 32 i32.sub i32.store
+      $|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+      $| (func (export "run") (param $p i32) (param $n i32) (local $x i32)
+      $|   loop $l \{before}
+      $|     local.get $p call $inc
+      $|     local.get $p i32.load offset=8 local.set $x
+      $|     local.get $p call $dec
+      $|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end
+      $|   i32.const 32 local.get $x i32.store))
+    let m = @core_wat.parse(wat)
+    let (a, db) = compile_validated_module_to_jit(
+      validate_module_for_execution(m),
+      debug=false,
+      dump_on_trap=true,
+      opt_level=2,
+      formbt=true,
+    )
+    let ir = db.unwrap().get(3).unwrap().ir
+    assert_eq(ir.contains("ext.wasm.call [0]"), !checked, msg=ir)
+    let jit = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(a),
+      @core_jit.build_func_signatures(m),
+    )
+    defer jit.close()
+    let mem = jit.alloc_guarded_memory(1, Some(1))
+    let run = jit.get_func(3).unwrap()
+    for rc in [0L, 31L, 32L, 97L, 0x7fffffe0L, 0xffffffffL] {
+      @wasmoon_jit.memory_atomic_store(mem, 0L, 4, rc)
+      jit.call_with_context(run, [8L, 2L]) |> ignore
+      assert_eq(
+        @wasmoon_jit.memory_atomic_load(mem, 0L, 4).to_int(),
+        if rc == 0x7fffffe0L {
+          -2147483648
+        } else {
+          rc.to_int()
+        },
+      )
+    }
+    @wasmoon_jit.memory_atomic_store(mem, 65520L, 4, 32L)
+    try jit.call_with_context(run, [65528L, 1L]) catch {
+      JITTrap(MemoryOutOfBounds, _) => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("expected bounds trap")
+    }
+    assert_eq(
+      @wasmoon_jit.memory_atomic_load(mem, 65520L, 4),
+      if checked {
+        32L
+      } else {
+        64L
+      },
+    )
+  }
 }
