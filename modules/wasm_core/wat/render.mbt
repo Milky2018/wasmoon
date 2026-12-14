@@ -5,6 +5,7 @@
 /// meets shapes a validated module cannot have. It used to abort on them,
 /// which killed the process on the way to a diagnostic (ISS-396).
 pub(all) suberror WatPrintError {
+  InvalidSourceMap(Int32)
   NotAFunctionType(Int32)
   FunctionCodeCountMismatch(declarations~ : Int32, bodies~ : Int32)
   FunctionIndexOutOfBounds(Int32)
@@ -20,6 +21,7 @@ pub(all) suberror WatPrintError {
 ///|
 pub fn WatPrintError::to_string(self : WatPrintError) -> String {
   match self {
+    InvalidSourceMap(idx) => "instruction offsets do not match function \{idx}"
     NotAFunctionType(idx) => "type \{idx} is not a function type"
     FunctionCodeCountMismatch(declarations~, bodies~) =>
       "function declaration count \{declarations} does not match code body count \{bodies}"
@@ -160,6 +162,7 @@ fn render_defined_function(
   function_index : Int32,
   imported : Int32,
   indent : Int32,
+  instruction_sources~ : ArrayView[@types.InstructionSource] = [],
 ) -> String raise WatPrintError {
   if function_index < 0 || function_index >= imported + mod_.funcs.length() {
     raise FunctionIndexOutOfBounds(function_index)
@@ -173,6 +176,10 @@ fn render_defined_function(
     raise NotAFunctionType(type_index)
   }
   let code = mod_.codes[local_index]
+  if !instruction_sources.is_empty() &&
+    !@types.validate_instruction_sources(code.body, instruction_sources) {
+    raise InvalidSourceMap(function_index)
+  }
   let outer_indent = "  ".repeat(indent)
   let sb = StringBuilder()
   sb.write_string(outer_indent)
@@ -188,7 +195,17 @@ fn render_defined_function(
     sb.write_string(outer_indent)
     sb.write_string("  (local \{value_type_to_wat(local_ty)})\n")
   }
-  sb.write_string(instrs_to_wat(code.body, indent + 1))
+  let mut cursor = 0
+  let next_offset = if instruction_sources.is_empty() {
+    None
+  } else {
+    Some(fn() {
+      let offset = instruction_sources[cursor].byte_offset
+      cursor += 1
+      offset
+    })
+  }
+  sb.write_string(instrs_to_wat(code.body, indent + 1, next_offset))
   sb.write_string(outer_indent)
   sb.write_string(")\n")
   sb.to_string()
@@ -199,6 +216,7 @@ fn render_defined_function(
 pub fn render_function(
   mod_ : @types.Module,
   function_index : Int32,
+  instruction_sources~ : ArrayView[@types.InstructionSource] = [],
 ) -> String raise WatPrintError {
   validate_module_shape(mod_)
   render_defined_function(
@@ -206,6 +224,7 @@ pub fn render_function(
     function_index,
     imported_function_count(mod_),
     0,
+    instruction_sources~,
   )
 }
 
@@ -793,31 +812,35 @@ fn format_v128_bytes(bytes : Bytes) -> String {
 fn instrs_to_wat(
   instrs : ArrayView[@types.Instruction],
   indent : Int32,
+  next_offset : (() -> Int32)?,
 ) -> String {
   let sb = StringBuilder()
   let indent_str = "  ".repeat(indent)
   for instr in instrs {
+    if next_offset is Some(offset) {
+      sb.write_string("(;@\{offset()};) ")
+    }
     sb.write_string(indent_str)
     sb.write_string(instr_to_wat(instr))
     sb.write_string("\n")
     match instr {
       Block(_, body) | Loop(_, body) => {
-        sb.write_string(instrs_to_wat(body, indent + 1))
+        sb.write_string(instrs_to_wat(body, indent + 1, next_offset))
         sb.write_string(indent_str)
         sb.write_string("end\n")
       }
       If(_, then_body, else_body) => {
-        sb.write_string(instrs_to_wat(then_body, indent + 1))
+        sb.write_string(instrs_to_wat(then_body, indent + 1, next_offset))
         if !else_body.is_empty() {
           sb.write_string(indent_str)
           sb.write_string("else\n")
-          sb.write_string(instrs_to_wat(else_body, indent + 1))
+          sb.write_string(instrs_to_wat(else_body, indent + 1, next_offset))
         }
         sb.write_string(indent_str)
         sb.write_string("end\n")
       }
       TryTable(_, _, body) => {
-        sb.write_string(instrs_to_wat(body, indent + 1))
+        sb.write_string(instrs_to_wat(body, indent + 1, next_offset))
         sb.write_string(indent_str)
         sb.write_string("end\n")
       }

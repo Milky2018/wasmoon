@@ -72,6 +72,10 @@ pub fn[Inst : Debug] Function::summary(self : Function[Inst]) -> String {
     }
     for instruction in instructions {
       let data = self.instructions[instruction.id]
+      if data.metadata.source is Some(source) &&
+        source.byte_offset is Some(offset) {
+        output += "@\{offset} "
+      }
       output += "  i\{instruction.id} \{Repr(data.inst)}"
       let operands = self.instruction_operands(instruction)
       let uses = operands.filter(operand => operand.role == Use)

@@ -23,10 +23,11 @@ pub fn parse_wast(String) -> @parser.WastScript raise @parser.WatError
 
 pub fn render(@types.Module) -> String raise WatPrintError
 
-pub fn render_function(@types.Module, Int32) -> String raise WatPrintError
+pub fn render_function(@types.Module, Int32, instruction_sources? : ArrayView[@types.InstructionSource]) -> String raise WatPrintError
 
 // Errors
 pub(all) suberror WatPrintError {
+  InvalidSourceMap(Int32)
   NotAFunctionType(Int32)
   FunctionCodeCountMismatch(declarations~ : Int32, bodies~ : Int32)
   FunctionIndexOutOfBounds(Int32)

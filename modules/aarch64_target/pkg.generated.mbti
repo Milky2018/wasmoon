@@ -50,6 +50,8 @@ pub fn branch_reaches(Int32, Int32, Int32) -> Bool
 
 pub fn condition_code(AArch64Condition) -> UInt32
 
+pub fn decode_instruction(UInt32, offset? : Int32) -> String?
+
 pub fn encode_imm_binary(GprWidth, AArch64ImmOp, UInt64, Int32, Int32) -> UInt32
 
 pub fn encode_load_scaled_x(Int32, Int32, Int32) -> UInt32

@@ -7,13 +7,14 @@ import {
 }
 
 // Values
-pub fn build(Architecture, Array[Byte], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
+pub fn build(Architecture, Array[Byte], inline_data? : Array[InlineData], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
 
 pub fn verify_range(Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
 
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror CodeObjectVerifyError {
+  InvalidInlineData(index~ : Int32)
   EmptyCode
   MisalignedCodeSize(size~ : Int32)
   InvalidRelocation(index~ : Int32, message~ : String)
@@ -41,6 +42,13 @@ pub(all) enum Architecture {
 pub fn Architecture::equal(Self, Self) -> Bool
 pub fn Architecture::not_equal(Self, Self) -> Bool
 pub fn Architecture::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct InlineData {
+  offset : Int32
+  length : Int32
+  width : Int32
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RegisterBank {
@@ -134,6 +142,8 @@ pub fn TrapSite::to_repr(Self) -> @debug.Repr
 type UnlinkedCodeObject
 pub fn UnlinkedCodeObject::architecture(Self) -> Architecture
 pub fn UnlinkedCodeObject::code(Self) -> Array[Byte]
+pub fn UnlinkedCodeObject::code_size(Self) -> Int32
+pub fn UnlinkedCodeObject::disassemble(Self) -> Array[(Int32, String)] raise
 pub fn UnlinkedCodeObject::relocations(Self) -> Array[Relocation]
 pub fn UnlinkedCodeObject::safepoints(Self) -> Array[SafepointSite]
 pub fn UnlinkedCodeObject::sources(Self) -> Array[SourceSite]

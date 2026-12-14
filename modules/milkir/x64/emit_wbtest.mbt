@@ -586,6 +586,8 @@ test "x64 switch emission uses direct je below 12 cases and fall-through jump ta
     let allocation = allocate(function)
     let frame = plan_frame(function, allocation)
     let object = emit(function, allocation, frame)
+    let table = object.disassemble().filter(row => row.1.has_prefix(".long "))
+    assert_eq(table.length(), if count < 12 { 0 } else { count })
     Bytes::from_array(object.code())
   }
 

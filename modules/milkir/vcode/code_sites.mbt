@@ -90,10 +90,12 @@ pub fn CodeSites::build(
   code : Array[Byte],
   relocations : Array[@code_object.Relocation],
   unwind : Array[@code_object.UnwindDirective],
+  inline_data~ : Array[@code_object.InlineData] = [],
 ) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError {
   @code_object.build(
     architecture,
     code,
+    inline_data~,
     relocations~,
     sources=self.sources,
     traps=self.traps,

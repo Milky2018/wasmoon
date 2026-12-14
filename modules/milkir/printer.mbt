@@ -601,7 +601,15 @@ fn format_terminator(term : Terminator) -> String {
 
 ///|
 /// Print a basic block
-fn format_block(func : Function, block : Block) -> String {
+fn format_block(func : Function, block : Block, show_offsets : Bool) -> String {
+  fn marker(metadata : Array[Metadata]) -> String {
+    for item in metadata {
+      if item is SourceByteOffset(value) {
+        return "@\{value} "
+      }
+    }
+    ""
+  }
   let sb = StringBuilder()
   // Block header with parameters
   if block.params.length() > 0 {
@@ -618,9 +626,15 @@ fn format_block(func : Function, block : Block) -> String {
   // Instructions
   for inst_id in block.instructions {
     let inst = func.instructions[inst_id]
+    if show_offsets {
+      sb.write_string(marker(inst.metadata))
+    }
     sb.write_string("    \{format_inst(inst)}\n")
   }
   // Terminator
+  if show_offsets {
+    sb.write_string(marker(block.terminator_metadata()))
+  }
   match block.terminator {
     Some(term) => sb.write_string("    \{format_terminator(term)}\n")
     None => sb.write_string("    ; (no terminator)\n")
@@ -630,7 +644,7 @@ fn format_block(func : Function, block : Block) -> String {
 
 ///|
 /// Print a function
-pub fn Function::print(self : Function) -> String {
+pub fn Function::print(self : Function, show_offsets~ : Bool = false) -> String {
   let sb = StringBuilder()
   // Function signature
   let params_str = self.params
@@ -654,7 +668,7 @@ pub fn Function::print(self : Function) -> String {
   }
   // Blocks
   for block in self.blocks {
-    sb.write_string(format_block(self, block))
+    sb.write_string(format_block(self, block, show_offsets))
   }
   sb.write_string("}\n")
   sb.to_string()

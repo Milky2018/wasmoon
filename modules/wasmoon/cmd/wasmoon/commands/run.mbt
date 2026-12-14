@@ -106,6 +106,7 @@ pub async fn run_wasm(
   opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
+  explore_output~ : String? = None,
   formbt~ : Bool = false,
 ) -> Int32 {
   let run_metrics = begin_run_metrics()
@@ -271,6 +272,12 @@ pub async fn run_wasm(
             return 1
           }
         }
+        if explore_output is Some(file) &&
+          @fs.exists(file) &&
+          @fs.realpath(file) == @fs.realpath(path) {
+          @logger.error("report path is a preloaded module")
+          return 1
+        }
         let preload_validated = validate_module_for_execution(preload_mod) catch {
           e => {
             @logger.error("validating preload module '\{name}': \{e}")
@@ -410,6 +417,11 @@ pub async fn run_wasm(
         instruction_sources,
         formbt~,
         closed_store=preloads.is_empty(),
+        explore=explore_output.map(output => {
+          path: wasm_path,
+          entry: func_name,
+          output,
+        }),
       ) catch {
         CommandFailure(status) => return status
       }
@@ -587,6 +599,13 @@ fn should_use_run_jit_cache(
 }
 
 ///|
+priv struct RunExploration {
+  path : String
+  entry : String
+  output : String
+}
+
+///|
 /// Run a function using JIT compilation
 async fn run_with_jit(
   mod_ : @types.Module,
@@ -604,6 +623,7 @@ async fn run_with_jit(
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
   closed_store~ : Bool = false,
+  explore~ : RunExploration? = None,
 ) -> Array[@types.Value] raise CommandFailure {
   @logger.debug("JIT: Compiling module...")
   // Get actual memory max from the store (for imported memories)
@@ -654,7 +674,8 @@ async fn run_with_jit(
   let compatibility = jit_artifact_compatibility(expected_manifest)
   let mut cache_path : String? = None
   let mut cached_artifact : @wasmoon_jit.LoadedArtifact? = None
-  if should_use_run_jit_cache(
+  if explore is None &&
+    should_use_run_jit_cache(
       dump_on_trap~,
       perf_metrics_enabled=@perf.enabled(),
     ) {
@@ -687,6 +708,38 @@ async fn run_with_jit(
   let (loaded, debug_db, fresh_artifact) = match cached_artifact {
     Some(loaded) => (loaded, None, None)
     None => {
+      let report = explore.map(request => {
+        @explorer.Report(
+          mod_,
+          request.path,
+          [],
+          html=true,
+          entry=Some(request.entry),
+          opt_level~,
+          formbt~,
+          closed_table~,
+          memory_max=actual_memory_max,
+          cancellation=false,
+          canonicalize_nans=false,
+          sources=instruction_sources,
+          running=true,
+        )
+      })
+      async fn write_report(
+        artifact : @artifact.Artifact?,
+      ) -> Unit raise CommandFailure {
+        if report is Some(r) && explore is Some(request) {
+          r.write(artifact, Some(request.output)) catch {
+            err => {
+              @logger.error("writing report: \{err}")
+              raise CommandFailure(1)
+            }
+          }
+          if !r.errors.is_empty() {
+            raise CommandFailure(1)
+          }
+        }
+      }
       let (artifact, debug_db) = compile_validated_module_to_jit(
         validated,
         debug~,
@@ -700,6 +753,7 @@ async fn run_with_jit(
         formbt~,
         closed_table~,
         instruction_sources~,
+        diagnostics=report.map(r => r.observer(None)),
         on_debug=if @logger.is_debug_enabled() {
           Some(@logger.debug)
         } else {
@@ -708,7 +762,12 @@ async fn run_with_jit(
       ) catch {
         err => {
           record_run_phase(run_metrics, "compile")
-          @logger.error("JIT compilation failed: \{err}")
+          if report is Some(r) {
+            r.failed(err)
+            write_report(None)
+          } else {
+            @logger.error("JIT compilation failed: \{err}")
+          }
           raise CommandFailure(1)
         }
       }
@@ -722,6 +781,7 @@ async fn run_with_jit(
           raise CommandFailure(1)
         }
       }
+      write_report(Some(artifact))
       (loaded, debug_db, Some(artifact))
     }
   }

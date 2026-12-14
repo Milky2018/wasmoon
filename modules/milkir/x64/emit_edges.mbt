@@ -235,6 +235,11 @@ fn emit_switch_edges(
     buffer.encoder.x86_emit_gpr(Add, R64, 11, 10)
     buffer.encoder.x86_emit_jmp_r64(11)
     let table = buffer.position()
+    buffer.inline_data.push({
+      offset: table,
+      length: cases.length() * 4,
+      width: 4,
+    })
     buffer.patch_local_rel32(displacement, table)
     let stubs : Array[(Int32, Int32)] = []
     for i in 0..<cases.length() {

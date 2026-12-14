@@ -39,8 +39,8 @@ fn require_choice(
 ///|
 /// Values accepted by `explore --stage`.
 let stage_choices : Array[String] = [
-  "source", "ir", "opt-ir", "vcode", "allocated-vcode", "regalloc", "code-object",
-  "mc", "milkir", "opt-milkir",
+  "asm", "all", "source", "ir", "opt-ir", "vcode", "allocated-vcode", "regalloc",
+  "code-object", "mc", "milkir", "opt-milkir",
 ]
 
 ///|
@@ -115,6 +115,11 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           OptionArg("invoke", about="Function to invoke"),
+          OptionArg(
+            "explore-output",
+            about="Write a fresh JIT report for the main module to this HTML file (bypasses cache)",
+            conflicts_with=["no-jit"],
+          ),
           OptionArg(
             "arg",
             action=Append,
@@ -297,7 +302,7 @@ fn build_command() -> @argparse.Command {
       ),
       Command(
         "explore",
-        about="Explore WASM compilation process",
+        about="Inspect fresh JIT compilation without executing the module",
         positionals=[
           PositionArg(
             "file",
@@ -307,28 +312,35 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           OptionArg(
-            "invoke",
-            about="Compile the functions reachable from this export and initialization",
+            "entry",
+            about="Compile from this export and initialization roots without running",
+            conflicts_with=["invoke"],
           ),
+          OptionArg("invoke", hidden=true),
           OptionArg(
-            "memory-max",
-            about="Maximum pages of the bound memory 0 (0 to 4294967295)",
-            allow_hyphen_values=true,
+            "output",
+            short='o',
+            about="Write text or HTML to this file",
           ),
           OptionArg(
             "func",
-            about="Function index to explore (omit to explore all functions)",
+            allow_hyphen_values=true,
+            about="Show one function by absolute index, debug name or export",
+          ),
+          OptionArg(
+            "memory-max",
+            about="Advanced: maximum pages of memory 0 (0 to 4294967295)",
             allow_hyphen_values=true,
           ),
           OptionArg(
             "stage",
             short='s',
             action=Append,
-            about="Stages to show: source, milkir, opt-milkir, vcode, allocated-vcode, code-object, mc (default all; ir, opt-ir, and regalloc are aliases)",
+            about="Repeat for source, milkir, opt-milkir, vcode, allocated-vcode, code-object, asm, mc or all (default summary in text, all in HTML)",
           ),
           OptionArg(
             "target",
-            about="Native target to inspect: host, x64, aarch64 (default: host)",
+            about="Native target to inspect: host, x64, aarch64",
             default_values=["host"],
           ),
         ],
@@ -336,14 +348,20 @@ fn build_command() -> @argparse.Command {
           formbt,
           FlagArg(
             "open-store",
-            about="Disable private table specialization as with run --preload",
+            about="Advanced: disable private table specialization as with run --preload",
           ),
           FlagArg(
             "enable-cancellation",
-            about="Compile with cancellation safepoints",
+            about="Advanced: compile with cancellation safepoints",
           ),
-          FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
-          FlagArg("html", about="Output HTML report"),
+          FlagArg(
+            "canonicalize-nans",
+            about="Advanced: canonicalize arithmetic NaNs",
+          ),
+          FlagArg(
+            "html",
+            about="Write an interactive report (default: <module>.html)",
+          ),
           FlagArg("debug", short='D', about="Enable debug output"),
         ],
       ),
@@ -421,6 +439,7 @@ async fn main {
         sub.values.get("env").unwrap_or([]),
         sub.values.get("wasi").unwrap_or([]),
         debug=sub.flags.get("debug") is Some(true),
+        explore_output=sub.values.get("explore-output").map(values => values[0]),
         dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         2,
@@ -526,32 +545,25 @@ async fn main {
       )
     }
     Some(("explore", sub)) => {
-      fn integer_option(name : String) -> Int32? {
-        let unsigned = name == "memory-max"
-        guard sub.values.get(name) is Some([text]) else { return None }
-        try {
-          if unsigned {
-            Some(@string.parse_uint(text).reinterpret_as_int())
-          } else {
-            Some(@string.parse_int(text))
-          }
-        } catch {
+      let selector = sub.values.get("func").map(values => values[0])
+      let func_idx = selector.bind(text => {
+        Some(@string.parse_int(text, radix=10)) catch {
+          _ => None
+        }
+      })
+      let actual_memory_max = if sub.values.get("memory-max") is Some([text]) {
+        Some(@string.parse_uint(text).reinterpret_as_int()) catch {
           _ => {
-            let expected = if unsigned {
-              "0 to 4294967295"
-            } else {
-              "an integer"
-            }
             @logger.error(
-              "invalid value for --\{name}: '\{text}' (expected \{expected})",
+              "invalid value for --memory-max: '\{text}' (expected 0 to 4294967295)",
             )
             @env.exit(2)
             None
           }
         }
+      } else {
+        None
       }
-      let func_idx = integer_option("func")
-      let actual_memory_max = integer_option("memory-max")
       let stages = sub.values.get("stage").unwrap_or([])
       for stage in stages {
         require_choice("--stage", stage, stage_choices)
@@ -567,7 +579,12 @@ async fn main {
         debug=sub.flags.get("debug") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
-        invoke=sub.values.get("invoke").map(values => values[0]),
+        invoke=match sub.values.get("entry") {
+          Some([name]) => Some(name)
+          _ => sub.values.get("invoke").map(values => values[0])
+        },
+        func_name=if func_idx is None { selector } else { None },
+        output=sub.values.get("output").map(values => values[0]),
         closed_store=!(sub.flags.get("open-store") is Some(true)),
         enable_cancellation=sub.flags.get("enable-cancellation") is Some(true),
         nan_canonicalization=sub.flags.get("canonicalize-nans") is Some(true),
