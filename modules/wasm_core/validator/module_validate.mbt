@@ -4,8 +4,9 @@ pub fn validate_module(
   mod : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=false)
+  validate_module_core(mod, features, with_context=false)
 }
 
 ///|
@@ -14,18 +15,19 @@ pub fn validate_module_with_context(
   mod : @types.Module,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> Unit raise ValidationError {
-  validate_module_core(mod, bulk_memory~, stack_switching~, with_context=true)
+  validate_module_core(mod, features, with_context=true)
 }
 
 ///|
 fn validate_module_core(
   mod : @types.Module,
-  bulk_memory~ : Bool,
-  stack_switching~ : Bool,
+  features : WasmFeatures,
   with_context~ : Bool,
 ) -> Unit raise ValidationError {
-  let ctx = ValidationContext(mod, bulk_memory~, stack_switching~)
+  let { bulk_memory, stack_switching, .. } = features
+  let ctx = ValidationContext(mod, features~)
   validate_segment_features(mod, bulk_memory)
   validate_continuation_types(mod, stack_switching)
   validate_module_declarations(mod, ctx, stack_switching) catch {
@@ -151,8 +153,15 @@ fn validate_module_declarations(
       funcs=ctx.funcs,
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
-      stack_switching=ctx.stack_switching,
-    )
+      features=ctx.features,
+    ) catch {
+      DisabledFeature(name, _) =>
+        raise DisabledFeature(
+          name,
+          Some("global[\{num_imported_globals + i}] initializer"),
+        )
+      error => raise error
+    }
   }
 
   // Validate data segments reference valid memory and have valid offset expressions
@@ -172,7 +181,7 @@ fn validate_module_declarations(
       offset_type,
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
-      stack_switching=ctx.stack_switching,
+      features=ctx.features,
     )
   }
 
@@ -203,7 +212,7 @@ fn validate_module_declarations(
         offset_type,
         types=ctx.types,
         subtyping_ctx=Some(ctx.subtyping_ctx),
-        stack_switching=ctx.stack_switching,
+        features=ctx.features,
       )
     }
     // Validate each init expression is a constant expression producing the element type
@@ -215,7 +224,8 @@ fn validate_module_declarations(
         funcs=ctx.funcs,
         types=ctx.types,
         subtyping_ctx=Some(ctx.subtyping_ctx),
-        stack_switching=ctx.stack_switching,
+        features=ctx.features,
+        element_init=true,
       )
     }
   }
@@ -244,7 +254,7 @@ fn decorate_validation_error(
   with_context : Bool,
   func_idx? : Int32,
 ) -> ValidationError {
-  if !with_context {
+  if !with_context || error is DisabledFeature(_, _) {
     return error
   }
   let details = ValidationErrorContext::from_error(error)
@@ -264,15 +274,19 @@ fn validate_segment_features(
   if bulk_memory {
     return
   }
-  for data in mod.datas {
+  for i, data in mod.datas {
     if data.memory_idx < 0 {
-      raise TypeMismatch("bulk memory support is not enabled")
+      raise DisabledFeature("bulk-memory", Some("data[\{i}]: passive segment"))
     }
   }
-  for elem in mod.elems {
+  for i, elem in mod.elems {
     match elem.mode {
       Active(_, _) => ()
-      _ => raise TypeMismatch("bulk memory support is not enabled")
+      _ =>
+        raise DisabledFeature(
+          "bulk-memory",
+          Some("elem[\{i}]: non-active segment"),
+        )
     }
   }
 }
@@ -299,6 +313,13 @@ fn validate_exports(
       Global(idx) =>
         if idx < 0 || idx >= ctx.globals.length() {
           raise UnknownExport("unknown global \{idx}")
+        } else if ctx.globals[idx].mutable {
+          if !ctx.features.mutable_globals {
+            raise DisabledFeature(
+              "mutable-globals",
+              Some("global[\{idx}] export"),
+            )
+          }
         }
       Table(idx) =>
         if idx < 0 || idx >= ctx.tables.length() {

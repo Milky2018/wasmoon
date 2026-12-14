@@ -10,6 +10,7 @@ fn compile_native_module_context(
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   prevalidated~ : @validator.ValidatedModule? = None,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
@@ -28,7 +29,7 @@ fn compile_native_module_context(
   let validated = match prevalidated {
     Some(evidence) if physical_equal(mod_, lowered_mod) => evidence
     _ =>
-      validate_module_for_execution(lowered_mod, stack_switching=true) catch {
+      validate_module_for_execution(lowered_mod, features~) catch {
         error => return Err("JIT strict mode: \{error}")
       }
   }

@@ -13,12 +13,15 @@ fn prepare_wast_module(
   name : String?,
   cooperative~ : Bool = false,
 ) -> PreparedWastModule raise WastRunnerError {
-  ctx.validate_core_module(module_) catch {
+  let validated = @validator.ValidatedModule::new(
+    module_,
+    features=ctx.features,
+  ) catch {
     error => raise RuntimeError("module validation failed: \{error}")
   }
-  let instance = @executor.instantiate_module_with_imports_unstarted(
+  let instance = @executor.instantiate_validated_module_with_imports_unstarted(
     ctx.store,
-    module_,
+    validated,
     ctx.build_imports(),
   ) catch {
     error => raise classify_runtime_failure(error)

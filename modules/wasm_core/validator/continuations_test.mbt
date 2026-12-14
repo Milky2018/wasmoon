@@ -63,8 +63,8 @@ test "continuation frontend: feature gate and hierarchy isolation" {
     #|(module (type $f (func)) (type $c (cont $f)))
   let module_ = @wat.parse(source)
   try @validator.validate_module(module_) catch {
-    error =>
-      inspect(error, content="TypeMismatch(\"stack switching is not enabled\")")
+    DisabledFeature("stack-switching", Some("type[1]: cont")) => ()
+    error => fail(error.to_string())
   } noraise {
     _ => fail("expected the feature gate to reject continuation types")
   }

@@ -73,9 +73,9 @@ pub fn classify_import_function_ptr(Int64) -> ImportFunctionResolution
 
 pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[Int64]
 
-pub fn compile_module(Bytes, diagnostics? : JitDiagnosticsObserver?, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn compile_module(Bytes, features? : @validator.WasmFeatures, diagnostics? : JitDiagnosticsObserver?, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
 
-pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn compile_module_to_jit(@types.Module, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
 pub fn compile_validated_module_to_jit(@validator.ValidatedModule, debug~ : Bool, dump_on_trap~ : Bool, actual_memory_max? : Int32?, opt_level~ : Int32, on_progress? : (CompileProgress) -> Unit?, compile_start? : @perf.Instant?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String, check_cancel? : () -> Bool, on_debug? : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 
@@ -648,6 +648,7 @@ pub fn NativeJITContext::set_table_pointers(Self, Array[@bridge.JITTable?]) -> U
 pub fn NativeJITContext::setup_gc(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_gc_environment(Self, @bridge.CHeap, PreparedGCEnvironment) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_gc_with_func_table(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32], Int64, Int32) -> Unit raise GCSetupError
+pub fn NativeJITContext::setup_reference_metadata(Self, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_segments(Self, Array[@types.Data], Array[Array[Int64]], data_dropped? : Array[Bool], elem_dropped? : Array[Bool]) -> Unit raise NativeSetupError
 pub fn NativeJITContext::start_continuation(Self, Int64, Int64, FixedArray[Int64], Int32, stack_size? : Int64, capture_exceptions? : Bool) -> NativeJITContinuation raise NativeFiberError
 pub fn NativeJITContext::take_wasi_exit_code(Self) -> Int32
@@ -820,7 +821,7 @@ pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int
 pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise JITCompileError
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool) -> @artifact.Artifact raise JITCompileError
 pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
-pub fn ValidatedJITInput::parse(Bytes) -> Self raise
+pub fn ValidatedJITInput::parse(Bytes, features? : @validator.WasmFeatures) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 
 pub(all) struct WasmTrapFrame {

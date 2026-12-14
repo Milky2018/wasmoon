@@ -15,6 +15,7 @@ priv enum LabelKind {
 ///|
 /// Validation context for a module
 priv struct ValidationContext {
+  features : WasmFeatures
   bulk_memory : Bool
   stack_switching : Bool
   types : Array[@types.SubType] // GC: now stores SubType
@@ -110,7 +111,7 @@ fn collect_value_types_from_subtype(
 ) -> Array[@types.ValueType] {
   let result : Array[@types.ValueType] = []
   match subtype.composite {
-    Cont(index) => result.push(RefFuncTyped(index))
+    Cont(_) => ()
     Func(ft) => {
       result.append(ft.params)
       result.append(ft.results)
@@ -145,11 +146,25 @@ fn collect_declared_funcs(
 }
 
 ///|
+fn WasmFeatures::check_declared_type(
+  self : WasmFeatures,
+  ty : @types.ValueType,
+  section : String,
+  index : Int32,
+) -> Unit raise ValidationError {
+  self.check_type(ty) catch {
+    DisabledFeature(name, _) =>
+      raise DisabledFeature(name, Some("\{section}[\{index}]: \{ty}"))
+    error => raise error
+  }
+}
+
+///|
 fn ValidationContext::ValidationContext(
   mod : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> ValidationContext raise ValidationError {
+  let stack_switching = features.stack_switching
   if mod.funcs.length() != mod.codes.length() {
     raise TypeMismatch("function and code section lengths differ")
   }
@@ -160,8 +175,11 @@ fn ValidationContext::ValidationContext(
   // A recursive group occupies one contiguous range in the type index space.
   let groups : @hashset.HashSet[Int32] = HashSet([])
   let mut previous_group = -1
-  for group in mod.type_rec_groups {
+  for index, group in mod.type_rec_groups {
     guard group >= 0 else { raise TypeMismatch("negative recursive group ID") }
+    if group == previous_group && !features.gc {
+      raise DisabledFeature("gc", Some("type[\{index}]: recursive group"))
+    }
     if group != previous_group {
       guard !groups.contains(group) else {
         raise TypeMismatch("non-contiguous recursive group")
@@ -171,6 +189,26 @@ fn ValidationContext::ValidationContext(
     }
   }
   for index, subtype in mod.types {
+    if !features.gc {
+      let kind = match subtype.composite {
+        Struct(_) => Some("struct")
+        Array(_) => Some("array")
+        _ if !subtype.final_ || !subtype.supertypes.is_empty() =>
+          Some("subtype")
+        _ => None
+      }
+      if kind is Some(kind) {
+        raise DisabledFeature("gc", Some("type[\{index}]: \{kind}"))
+      }
+    }
+    if !features.multi_value &&
+      subtype.composite is Func(ft) &&
+      ft.results.length() > 1 {
+      raise DisabledFeature(
+        "multi-value",
+        Some("type[\{index}]: multiple results"),
+      )
+    }
     guard subtype.supertypes.length() <= 1 else {
       raise TypeMismatch("multiple supertypes are not supported by Core Wasm")
     }
@@ -179,9 +217,16 @@ fn ValidationContext::ValidationContext(
         raise TypeMismatch("supertypes must be defined before subtypes")
       }
     }
+    // A continuation names a signature by index. It declares no funcref value.
+    if subtype.composite is Cont(target) {
+      validate_type_reference(target, index, mod.type_rec_groups, features.gc)
+    }
     for type_ in collect_value_types_from_subtype(subtype) {
+      features.check_declared_type(type_, "type", index)
       validate_value_type(type_, mod.types, stack_switching~)
-      validate_type_forward_refs(type_, index, mod.type_rec_groups)
+      if referenced_type_index(type_) is Some(target) {
+        validate_type_reference(target, index, mod.type_rec_groups, features.gc)
+      }
     }
   }
   for data in mod.datas {
@@ -223,20 +268,50 @@ fn ValidationContext::ValidationContext(
     }
   }
   mems.append(mod.memories)
+  if mems.length() > 1 && !features.multi_memory {
+    raise DisabledFeature("multi-memory", Some("memory[1]"))
+  }
+  for i, mem in mems {
+    if mem.is_memory64 && !features.memory64 {
+      raise DisabledFeature("memory64", Some("memory[\{i}]"))
+    }
+    if mem.is_shared && !features.shared_memory {
+      raise DisabledFeature("shared-memory", Some("memory[\{i}]"))
+    }
+    if mem.page_size_log2 != 16 && !features.custom_page_sizes {
+      raise DisabledFeature("custom-page-sizes", Some("memory[\{i}]"))
+    }
+  }
   // Collect globals
   let globals : Array[@types.GlobalType] = []
   for imp in mod.imports {
     if imp.desc is Global(global_type) {
+      if global_type.mutable && !features.mutable_globals {
+        raise DisabledFeature(
+          "mutable-globals",
+          Some("import '\{imp.mod_name}.\{imp.name}'"),
+        )
+      }
       globals.push(global_type)
     }
   }
   for global in mod.globals {
     globals.push(global.type_)
   }
-  for global in globals {
+  for i, global in globals {
+    features.check_declared_type(global.value_type, "global", i)
     validate_value_type(global.value_type, mod.types, stack_switching~)
   }
-  for table in tables {
+  if tables.length() > 1 && !features.reference_types {
+    raise DisabledFeature("reference-types", Some("table[1]"))
+  }
+  for i, table in tables {
+    if table.is_table64 && !features.memory64 {
+      raise DisabledFeature("memory64", Some("table[\{i}]"))
+    }
+    if table.elem_type != FuncRef {
+      features.check_declared_type(table.elem_type, "table", i)
+    }
     validate_value_type(table.elem_type, mod.types, stack_switching~)
     guard (match table.elem_type {
       I32 | I64 | F32 | F64 | V128 => false
@@ -246,7 +321,13 @@ fn ValidationContext::ValidationContext(
     }
     validate_table_limits(table.limits, is_table64=table.is_table64)
   }
-  for element in mod.elems {
+  for i, element in mod.elems {
+    // Index-form elements encode non-null RefFunc entries even in MVP modules.
+    if element.type_ != FuncRef &&
+      !(element.type_ == RefFunc &&
+      element.init.iter().all(expr => expr is [RefFunc(_)])) {
+      features.check_declared_type(element.type_, "elem", i)
+    }
     validate_value_type(element.type_, mod.types, stack_switching~)
   }
   // Collect elem segment types
@@ -257,6 +338,9 @@ fn ValidationContext::ValidationContext(
   // than a crash on the way in.
   let tags : Array[@types.FuncType] = []
   fn tag_type(type_idx : Int32) -> @types.FuncType raise ValidationError {
+    if !features.exceptions {
+      raise DisabledFeature("exceptions", Some("tag[\{tags.length()}]"))
+    }
     guard mod.func_type_at(type_idx) is Some(ft) else {
       raise TypeMismatch("tag type at index \{type_idx} is not a function type")
     }
@@ -305,7 +389,8 @@ fn ValidationContext::ValidationContext(
     globals,
     tags,
     elems,
-    bulk_memory,
+    features,
+    bulk_memory: features.bulk_memory,
     stack_switching,
     data_count: mod.datas.length(),
     locals: [],
@@ -363,19 +448,9 @@ fn validate_value_type(
   stack_switching~ : Bool = false,
 ) -> Unit raise ValidationError {
   if ty.is_continuation_ref() && !stack_switching {
-    raise TypeMismatch("stack switching is not enabled")
+    raise DisabledFeature("stack-switching", None)
   }
-  let idx : Int32? = match ty {
-    RefFuncTyped(i)
-    | RefNullFuncTyped(i)
-    | RefContTyped(i)
-    | RefNullContTyped(i) => Some(i)
-    // Ref(Null)Struct/Array(-1) encode abstract heap types (struct/array),
-    // which do not refer to a concrete type index.
-    RefStruct(i) | RefNullStruct(i) => if i == -1 { None } else { Some(i) }
-    RefArray(i) | RefNullArray(i) => if i == -1 { None } else { Some(i) }
-    _ => None
-  }
+  let idx = referenced_type_index(ty)
   if idx is Some(i) && (i < 0 || i >= types.length()) {
     raise InvalidTypeIndex(i)
   }
@@ -394,15 +469,8 @@ fn validate_value_type(
 }
 
 ///|
-/// Validate that forward type references are only allowed within rec groups.
-/// For a type at index `type_idx`, any reference to a type with higher index
-/// must be in the same rec group.
-fn validate_type_forward_refs(
-  ty : @types.ValueType,
-  type_idx : Int32,
-  type_rec_groups : Array[Int32],
-) -> Unit raise ValidationError {
-  let ref_idx : Int32? = match ty {
+fn referenced_type_index(ty : @types.ValueType) -> Int32? {
+  match ty {
     RefFuncTyped(i)
     | RefNullFuncTyped(i)
     | RefContTyped(i)
@@ -412,8 +480,19 @@ fn validate_type_forward_refs(
     RefArray(i) | RefNullArray(i) => if i == -1 { None } else { Some(i) }
     _ => None
   }
-  guard ref_idx is Some(ref_idx) else { return }
-  // Forward reference: ref_idx > type_idx
+}
+
+///|
+/// An implicit singleton group can still be recursive through its signature.
+fn validate_type_reference(
+  ref_idx : Int32,
+  type_idx : Int32,
+  type_rec_groups : Array[Int32],
+  gc : Bool,
+) -> Unit raise ValidationError {
+  if ref_idx == type_idx && !gc {
+    raise DisabledFeature("gc", Some("type[\{type_idx}]: recursive group"))
+  }
   if ref_idx > type_idx {
     // Must be in the same rec group
     if type_idx < type_rec_groups.length() && ref_idx < type_rec_groups.length() {

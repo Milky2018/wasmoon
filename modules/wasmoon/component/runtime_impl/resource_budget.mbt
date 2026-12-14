@@ -6,6 +6,7 @@ pub fn ComponentLinker::validate_input(
   bytes : Bytes,
   wit_names~ : Bool = true,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> @component_validator.ValidatedComponent raise {
   self.core_execution_lifecycle.ensure_open()
   let store = self.get_store()
@@ -69,6 +70,6 @@ pub fn ComponentLinker::validate_input(
   }
   @component_validator.validate_component_for_instantiation_with_config(
     component,
-    ComponentValidationConfig(wit_names, component_implements~),
+    ComponentValidationConfig(wit_names, component_implements~, features~),
   )
 }

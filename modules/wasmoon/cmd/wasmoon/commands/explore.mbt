@@ -15,6 +15,7 @@ pub async fn run_explore(
   closed_store~ : Bool = true,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   actual_memory_max~ : Int32? = None,
 ) -> Int32 {
   if debug {
@@ -29,9 +30,9 @@ pub async fn run_explore(
       return 1
     }
   }
-  let validated = validate_module_for_execution(mod_) catch {
+  let validated = validate_module_for_execution(mod_, features~) catch {
     e => {
-      @logger.error("validating module: \{e}")
+      @logger.error("module '\{wasm_path}': \{e}")
       return 1
     }
   }

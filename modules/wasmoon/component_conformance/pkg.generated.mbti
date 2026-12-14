@@ -2,13 +2,14 @@
 package "Milky2018/wasmoon/component_conformance"
 
 import {
+  "Milky2018/wasm_core/validator",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub async fn run_component_script(String, ComponentTestOutputFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
+pub async fn run_component_script(String, ComponentTestOutputFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub async fn run_component_script_cli(String, ComponentTestOutputFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool) -> Int32
+pub async fn run_component_script_cli(String, ComponentTestOutputFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
 // Errors
 

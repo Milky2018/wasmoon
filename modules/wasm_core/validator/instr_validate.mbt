@@ -16,8 +16,7 @@ fn validate_leaf_instr(
       | MemoryFill(_)
       | TableInit(_, _)
       | ElemDrop(_)
-      | TableCopy(_, _) =>
-        raise TypeMismatch("bulk memory support is not enabled")
+      | TableCopy(_, _) => raise DisabledFeature("bulk-memory", None)
       _ => ()
     }
   }

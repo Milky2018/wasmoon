@@ -300,8 +300,7 @@ fn shared_thread_context(
 ) -> WastContext raise WastRunnerError {
   let child = WastContext(
     parent.use_jit,
-    bulk_memory=parent.bulk_memory,
-    stack_switching=parent.stack_switching,
+    features=parent.features,
     nan_canonicalization=parent.store.nan_canonicalization,
     jit_compiler=parent.jit_compiler,
     register_named_modules=parent.register_named_modules,

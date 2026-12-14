@@ -8,6 +8,12 @@ fn write_usage(message : String) -> Unit {
 ///|
 fn build_command() -> @argparse.Command {
   let required = @argparse.ValueRange::single()
+  let wasm : @argparse.OptionArg = OptionArg(
+    "wasm",
+    short='W',
+    action=Append,
+    about="Core Wasm features (-W help)",
+  )
   Command(
     "wasmoon-tools",
     about="WebAssembly Utility Tools",
@@ -28,9 +34,18 @@ fn build_command() -> @argparse.Command {
           ),
         ],
       ),
-      Command("validate", about="Validate a WebAssembly module", positionals=[
-        PositionArg("file", about="Path to WASM or WAT file", num_args=required),
-      ]),
+      Command(
+        "validate",
+        options=[wasm],
+        about="Validate a WebAssembly module",
+        positionals=[
+          PositionArg(
+            "file",
+            about="Path to WASM or WAT file",
+            num_args=required,
+          ),
+        ],
+      ),
       Command(
         "wit",
         about="Parse and resolve WIT packages and print as normalized text/JSON",
@@ -99,6 +114,7 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="Path to WAT file", num_args=required),
         ],
         options=[
+          wasm,
           OptionArg(
             "output",
             short='o',
@@ -128,6 +144,10 @@ fn match_flag(matches : @argparse.Matches, name : String) -> Bool {
 fn main {
   let command = build_command()
   let argv = @env.args()[1:]
+  if @options.group_help(argv, tools=true) is Some(help) {
+    println(help)
+    return
+  }
   if argv.length() == 0 {
     println(command.render_help())
     return
@@ -137,6 +157,28 @@ fn main {
       write_usage(err.to_string())
       @env.exit(2)
       return
+    }
+  }
+  let switches : Map[String, Bool] = Map([])
+  if matches.subcommand is Some((name, sub)) &&
+    sub.values.get("wasm") is Some(values) &&
+    (name == "validate" || name == "wat2wasm") {
+    @options.parse_switches(
+      "wasm",
+      values,
+      @options.keys(name, "wasm"),
+      switches,
+    ) catch {
+      OptionError(message) => {
+        @logger.error(message)
+        @env.exit(2)
+      }
+    }
+  }
+  let features = @options.features(switches) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      @env.exit(2)
     }
   }
   match matches.subcommand {
@@ -155,7 +197,7 @@ fn main {
         None => println(output)
       }
     }
-    Some(("validate", sub)) => cmd_validate(sub.values["file"][0])
+    Some(("validate", sub)) => cmd_validate(sub.values["file"][0], features)
     Some(("wit", sub)) =>
       cmd_wit(
         match_value(sub, "input"),
@@ -171,7 +213,15 @@ fn main {
     Some(("wasm2wat", sub)) =>
       cmd_wasm2wat(sub.values["file"][0], match_value(sub, "output"))
     Some(("wat2wasm", sub)) =>
-      cmd_wat2wasm(sub.values["file"][0], match_value(sub, "output"))
+      cmd_wat2wasm(
+        sub.values["file"][0],
+        match_value(sub, "output"),
+        if switches.is_empty() {
+          None
+        } else {
+          Some(features)
+        },
+      )
     Some((name, _)) => abort("invalid argparse matches for \{name}")
     None => abort("argparse omitted the required subcommand")
   }

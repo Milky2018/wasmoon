@@ -176,14 +176,17 @@ fn prepare_jit_globals(
   pending : Map[Int32, (@runtime.GlobalInstance, @runtime.NativeGlobalStorage)],
 ) -> Int64 raise @runtime.RuntimeError {
   store.check_instance(instance)
-  if jit_module.has_callable_metadata() && store.native_heap() is Some(heap) {
-    jit_module.setup_gc(
-      heap,
-      instance.types[:].to_owned(),
-      instance.canonical_type_indices[:].to_owned(),
-      instance.func_type_indices[:].to_owned(),
-    ) catch {
-      error => raise LinkErrorDetail("native GC metadata: \{error}")
+  if jit_module.has_callable_metadata() {
+    let types = instance.types[:].to_owned()
+    let canonical = instance.canonical_type_indices[:].to_owned()
+    let functions = instance.func_type_indices[:].to_owned()
+    try {
+      match store.native_heap() {
+        Some(heap) => jit_module.setup_gc(heap, types, canonical, functions)
+        None => jit_module.setup_reference_metadata(types, canonical, functions)
+      }
+    } catch {
+      error => raise LinkErrorDetail("native reference metadata: \{error}")
     }
   }
   let count = instance.global_addrs.length()

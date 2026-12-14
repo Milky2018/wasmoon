@@ -307,7 +307,7 @@ pub impl Show for GCSetupError with fn output(self, logger) {
 /// `func_type_indices`, `func_table_ptr`, and `num_funcs` are required to keep
 /// typed funcref/ref.func operations safe and deterministic.
 fn gc_setup(
-  heap : CHeap,
+  heap : CHeap?,
   types : Array[@types.SubType],
   canonical_indices : Array[Int32],
   context~ : JITContext,
@@ -321,7 +321,9 @@ fn gc_setup(
     func_table_ptr,
     num_funcs,
   )
-  gc_set_heap(context, heap)
+  if heap is Some(h) {
+    gc_set_heap(context, h)
+  }
   context.bind_gc_metadata(
     gc_type_data(types[:]),
     FixedArray::from_array(canonical_indices),
@@ -335,6 +337,25 @@ fn gc_setup(
 }
 
 ///|
+/// Bind type and callable metadata without attaching a managed object heap.
+pub fn NativeJITContext::setup_reference_metadata(
+  self : NativeJITContext,
+  types : Array[@types.SubType],
+  canonical_indices : Array[Int32],
+  func_type_indices : Array[Int32],
+) -> Unit raise GCSetupError {
+  gc_setup(
+    None,
+    types,
+    canonical_indices,
+    context=self.handle,
+    func_type_indices~,
+    func_table_ptr=context_func_table_ptr(self.handle),
+    num_funcs=context_func_count(self.handle),
+  )
+}
+
+///|
 pub fn NativeJITContext::setup_gc(
   self : NativeJITContext,
   heap : CHeap,
@@ -344,7 +365,7 @@ pub fn NativeJITContext::setup_gc(
 ) -> Unit raise GCSetupError {
   let num_funcs = context_func_count(self.handle)
   gc_setup(
-    heap,
+    Some(heap),
     types,
     canonical_indices,
     context=self.handle,
@@ -365,7 +386,7 @@ pub fn NativeJITContext::setup_gc_with_func_table(
   num_funcs : Int32,
 ) -> Unit raise GCSetupError {
   gc_setup(
-    heap,
+    Some(heap),
     types,
     canonical_indices,
     context=self.handle,
