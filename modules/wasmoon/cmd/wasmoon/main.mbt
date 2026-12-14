@@ -116,6 +116,11 @@ fn build_command() -> @argparse.Command {
         options=[
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
+            "explore-output",
+            about="Write a fresh JIT report for the main module to this HTML file (bypasses cache)",
+            conflicts_with=["no-jit"],
+          ),
+          OptionArg(
             "arg",
             action=Append,
             about="Arguments to pass to the function (can be repeated)",
@@ -434,6 +439,7 @@ async fn main {
         sub.values.get("env").unwrap_or([]),
         sub.values.get("wasi").unwrap_or([]),
         debug=sub.flags.get("debug") is Some(true),
+        explore_output=sub.values.get("explore-output").map(values => values[0]),
         dump_on_trap=sub.flags.get("dump-on-trap") is Some(true),
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
         2,

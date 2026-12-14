@@ -228,6 +228,33 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
+  let run_report = tmp + "/run.html"
+  let recording = ["run", wasm, "--invoke", "indirect", "--explore-output", run_report]
+  ignore(check([..recording, "--no-jit"], 2, stdout=""))
+  ignore(check(recording, 0, stdout="42\n", env={
+    "WASMOON_JIT_CACHE_DIR": cache,
+    "WASMOON_JIT_CACHE_REPORT": report,
+  }))
+  guard @json.parse(@fs.read_text(report)) is {
+    "freshly_compiled": true, "cache_hit": false, "cache_write_succeeded": Null, ..
+  } else {
+    fail("recording must skip both reading and writing the JIT cache")
+  }
+  assert_true(@fs.read_text(run_report).contains("Run · fresh JIT"))
+  let provider = tmp + "/provider.wat"
+  let consumer = tmp + "/consumer.wat"
+  @fs.write_text(provider, "(module (memory (export \"m\") 1 4))")
+  @fs.write_text(consumer, (
+    #|(module (import "p" "m" (memory 1 10))
+    #|  (func (export "grow") (param i32) (result i32) local.get 0 memory.grow)
+    #|  (func (export "unused")))
+  ))
+  ignore(check(["run", consumer, "--preload", "p=" + provider, "--invoke", "grow",
+    "--arg", "4", "--explore-output", run_report], 0, stdout="-1\n"))
+  let captured = @fs.read_text(run_report)
+  assert_true(captured.contains("memory 0 max 4 pages"))
+  assert_true(captured.contains("1 compiled / 2 defined"))
+  assert_false(captured.contains("unused"))
   let dump = "jit-trap-0-fail.log"
   @fs.write_text(
     tmp + "/trap.wat",
@@ -236,14 +263,18 @@ async fn main {
   let metrics = tmp + "/compile.json"
   ignore(
     check(
-      ["run", "--dump-on-trap", "trap.wat"],
+      ["run", "--dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
       1,
       cwd=tmp,
       err_has=["dump=" + dump],
       env={ "WASMOON_PERF_METRICS": "1", "WASMOON_PERF_METRICS_FILE": metrics },
     ),
   )
-  assert_true(@fs.read_text(tmp + "/" + dump).contains("== Machine Code =="))
+  let trap_log = @fs.read_text(tmp + "/" + dump)
+  for section in ["vcode fail", "allocation fail", "== Machine Code =="] {
+    assert_true(trap_log.contains(section))
+  }
+  assert_true(@fs.read_text(tmp + "/trap.html").contains("unreachable"))
   guard @json.parse(@fs.read_text(metrics)) is { "expected_functions": 1, .. } else {
     fail("missing compile metrics for the trapping module")
   }
