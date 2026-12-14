@@ -50,7 +50,7 @@ test "fixed allocations fold size arithmetic but preserve retry, overflow traps 
     }
     let jit = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(a),
-      build_jit_func_signatures(m),
+      @core_jit.build_func_signatures(m),
     )
     defer jit.close()
     assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
@@ -169,7 +169,7 @@ test "nested closure traps retain the wrapper and its call site" {
   let artifact = @artifact.decode(@artifact.encode(compile_module(bytes)))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
     m,

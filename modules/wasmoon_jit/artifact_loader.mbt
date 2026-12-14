@@ -1,4 +1,7 @@
 ///|
+pub using @artifact {type ImportIdentity}
+
+///|
 pub using @artifact_loader {
   type ArtifactCompatibility,
   type ArtifactIncompatible,
@@ -10,6 +13,9 @@ pub using @artifact_loader {
 /// immutable safepoint owner independently of this wrapper.
 struct LoadedArtifact {
   verified : @artifact_loader.LoadedArtifact
+  mut image : InstalledCode?
+  admissions : CodeAdmissions
+  mut image_bytes : Int32
   safepoints : @jit_ffi.PreparedSafepoints?
   entries : EntryTrampolineCache
 }
@@ -60,16 +66,24 @@ fn prepare_loaded_artifact(
   } else {
     None
   }
-  { verified, safepoints, entries: EntryTrampolineCache(), }
+  {
+    verified,
+    safepoints,
+    image: None,
+    image_bytes: 0,
+    admissions: { charges: [], },
+    entries: EntryTrampolineCache(),
+  }
 }
 
 ///|
 pub fn verify_artifact(
   artifact : @artifact.Artifact,
   compatibility : ArtifactCompatibility,
+  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact raise ArtifactLoadError {
   prepare_loaded_artifact(
-    @artifact_loader.verify_artifact(artifact, compatibility),
+    @artifact_loader.verify_artifact(artifact, compatibility, limits~).snapshot(),
   )
 }
 
@@ -104,12 +118,48 @@ pub fn load_artifact_file(
 pub fn LoadedArtifact::verified(
   self : LoadedArtifact,
 ) -> @artifact_loader.LoadedArtifact {
-  self.verified
+  self.verified.snapshot()
 }
 
 ///|
 pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
-  self.verified.artifact()
+  self.verified.snapshot().artifact()
+}
+
+///|
+/// Instance binding reads import names and indices without copying code bytes.
+pub struct InstanceMetadata {
+  target : NativeTarget
+  imports : Array[@artifact.ImportIdentity]
+  function_count : Int32
+  cancellation_safepoints : Bool
+}
+
+///|
+pub fn LoadedArtifact::instance_metadata(
+  self : LoadedArtifact,
+) -> InstanceMetadata {
+  let artifact = self.verified.metadata
+  let imports = artifact.imports.map(i => {
+    ..i,
+    signature: Signature(i.signature.params, i.signature.results),
+  })
+  let mut function_count = 0
+  for i in imports {
+    function_count = function_count.max(i.function_index + 1)
+  }
+  for f in artifact.functions {
+    function_count = function_count.max(f.identity.function_index + 1)
+  }
+  {
+    target: match artifact.manifest.target.architecture {
+      X64 => X64
+      AArch64 => AArch64
+    },
+    imports,
+    function_count,
+    cancellation_safepoints: artifact.manifest.policy.cancellation_safepoints,
+  }
 }
 
 ///|

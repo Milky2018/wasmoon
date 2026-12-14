@@ -483,6 +483,8 @@ pub fn Store::host_call_instance(
           }
         })
       }
+      self.refresh_native_funcref_types(instance)
+      self.check_instance(instance)
       instance
     }
   }

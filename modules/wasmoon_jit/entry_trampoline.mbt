@@ -91,10 +91,17 @@ pub fn entry_trampoline_signature_hash(
 }
 
 ///|
+priv struct SharedEntry {
+  trampoline : InstalledTrampoline?
+  size : Int32
+  admissions : CodeAdmissions
+}
+
+///|
 /// Host-only entry code receives both vmctx and the callee at invocation.
-/// Share within one execution thread. No instance or quota is retained here.
+/// Share within one execution thread. Live bindings own their budget leases.
 struct EntryTrampolineCache {
-  entries : Map[Bytes, (InstalledTrampoline, Int32)]
+  entries : Map[Bytes, SharedEntry]
 }
 
 ///|
@@ -109,11 +116,11 @@ pub fn EntryTrampolineCache::clear(self : EntryTrampolineCache) -> Unit {
 }
 
 ///|
-/// Each context admits its own logical code bytes, including on shared hits.
+/// A signature is charged once per quota pool until its last binding retires.
 /// The native mapping is finalized when its last managed reference goes away.
 struct EntryTrampolineBindings {
   shared : EntryTrampolineCache
-  bindings : Map[Bytes, (InstalledTrampoline?, @jit_ffi.Reservation?)]
+  bindings : Map[Bytes, (SharedEntry, @jit_ffi.CleanupOwner?)]
   quota : @jit_ffi.Quota?
 }
 
@@ -139,6 +146,11 @@ pub fn EntryTrampolineCache::bind(
 ///|
 /// Release context reservations and pins after its last invocation retires.
 pub fn EntryTrampolineBindings::clear(self : EntryTrampolineBindings) -> Unit {
+  for _, binding in self.bindings {
+    if binding.1 is Some(lease) {
+      lease.close()
+    }
+  }
   self.bindings.clear()
 }
 
@@ -151,7 +163,8 @@ extern "c" fn integer_entry(params : Int32, results : Int32) -> Int64 = "wasmoon
 fn integer_entry_charge(target : NativeTarget, slots : Int32) -> Int32 {
   match target {
     AArch64 => 72 + 4 * slots
-    X64 => 46 + 7 * slots
+    // The first R14 slot has no displacement. Later slots use disp8.
+    X64 => if slots == 0 { 46 } else { 46 + 3 + 4 * (slots - 1) }
   }
 }
 
@@ -180,33 +193,41 @@ pub fn EntryTrampolineBindings::address(
       entry_trampoline_value_type_code(results[i - split - 1]).to_byte()
     }
   })
-  if direct {
-    if !self.bindings.contains(key) {
-      let size = integer_entry_charge(
-        host_native_target(),
-        split + results.length(),
-      )
-      self.bindings[key] = (None, @installer.reserve_code(self.quota, size))
+  fn address(entry : SharedEntry) -> Int64 {
+    match entry.trampoline {
+      Some(code) => code.entry_address()
+      None => integer_entry(split, results.length())
     }
-    return integer_entry(split, results.length())
   }
-  if self.bindings.get(key) is Some((Some(entry), _)) {
-    return entry.entry_address()
+  if self.bindings.get(key) is Some((entry, _)) {
+    return address(entry)
   }
   let binding = match self.shared.entries.get(key) {
-    Some((entry, size)) => (entry, @installer.reserve_code(self.quota, size))
+    Some(entry) => (entry, entry.admissions.acquire(self.quota, entry.size))
     None => {
-      let code = build_entry_trampoline_for_target(
-        params,
-        results,
-        host_native_target(),
-      )
-      let reservation = @installer.reserve_code(self.quota, code.length())
-      let entry = JitCodeInstaller(fn(_) { None }).install_trampoline(code)
-      self.shared.entries[key] = (entry, code.length())
-      (entry, reservation)
+      let target = host_native_target()
+      let bytes = if direct {
+        []
+      } else {
+        build_entry_trampoline_bytes(params, results, target)
+      }
+      let size = if direct {
+        integer_entry_charge(target, split + results.length())
+      } else {
+        bytes.length()
+      }
+      let admissions = CodeAdmissions::{ charges: [], }
+      let lease = admissions.acquire(self.quota, size)
+      let trampoline = if direct {
+        None
+      } else {
+        Some(JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(bytes))
+      }
+      let entry = SharedEntry::{ trampoline, size, admissions, }
+      self.shared.entries[key] = entry
+      (entry, lease)
     }
   }
-  self.bindings[key] = (Some(binding.0), binding.1)
-  binding.0.entry_address()
+  self.bindings[key] = binding
+  address(binding.0)
 }

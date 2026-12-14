@@ -269,7 +269,7 @@ test "component compilation reentry cannot replace the owned core module" {
   let (store, instance) = @executor.instantiate_module(module_)
   defer store.close()
   let changed = Ref(false)
-  let (context, registration) = load_component_jit_context(
+  let context = load_component_jit_context(
     HostModule(module_),
     instance,
     store,
@@ -282,7 +282,6 @@ test "component compilation reentry cannot replace the owned core module" {
     },
   )
   defer context.close()
-  defer registration.release()
   assert_true(changed.val)
   assert_eq(module_.codes[0], replacement.codes[0])
   assert_eq(context.call_core_func(store, instance, 0, []), [I32(42)])
@@ -314,7 +313,9 @@ test "component preparation applies the range-check profile at O0" {
       fail("expected one core module")
     }
     assert_eq(
-      artifact.functions[1].sources.any(s => s.source.inline_origin is Some(_)),
+      artifact.artifact().functions[1].sources.any(s => {
+        s.source.inline_origin is Some(_)
+      }),
       formbt,
     )
   }
@@ -349,7 +350,9 @@ test "inlined component stores retain the original core instruction offsets" {
   assert_eq(prepared.artifacts.length(), 2)
   for _, artifact in prepared.artifacts {
     assert_true(
-      artifact.functions[1].sources.any(s => s.source.inline_origin is Some(_)),
+      artifact.artifact().functions[1].sources.any(s => {
+        s.source.inline_origin is Some(_)
+      }),
     )
   }
   for code in [Some(prepared), None] {
@@ -450,4 +453,252 @@ test "an exported binary core module retains trap offsets across linkers" {
   let bytes = @component.parse_component(provider.component_bytes()).core_modules[0]
   assert_eq(bytes[store.to_int()], b'\x36')
   assert_eq(bytes[call.to_int()], b'\x10')
+}
+
+///|
+test "a prepared Component applies the calling Store's NaN policy" {
+  let component = prepared_test_component(
+    (
+      #|(component
+      #| (core module $m (func (export "bits") (result i32)
+      #|   f32.const nan:0x400001 f32.const 1 f32.add i32.reinterpret_f32))
+      #| (core instance $i (instantiate $m))
+      #| (func (export "bits") (result u32) (canon lift (core func $i "bits"))))
+    ),
+  )
+  for policy in [false, true] {
+    let prepared = prepare_native_component_code(
+      [component],
+      nan_canonicalization=policy,
+    )
+    let compiled = Ref(0)
+    let (engine, _) = native_component_session_with_contexts(
+      2,
+      fn(_) { () },
+      prepared_code=Some(prepared),
+      on_compile=fn() { compiled.val += 1 },
+    )
+    let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+      engine,
+    )
+    defer linker.close()
+    let instance = linker.instantiate("root", component)
+    let bits = instance.call_exported_func("bits", [])
+    guard bits is [U32(value)] else { fail("expected NaN bits") }
+    assert_eq(value.reinterpret_as_uint() & 0x7f80_0000U, 0x7f80_0000U)
+    assert_eq(
+      compiled.val,
+      if policy == linker.get_store().nan_canonicalization {
+        0
+      } else {
+        1
+      },
+    )
+  }
+}
+
+///|
+extern "c" fn fail_binding_allocation(attempt : Int32) -> Unit = "wasmoon_native_fail_allocation_for_tests"
+
+///|
+test "failed global binding publishes neither cells nor callable registrations" {
+  let module_ = @core_wat.parse(
+    (
+      #|(module (global (mut i32) (i32.const 7)) (global (mut i32) (i32.const 9))
+      #| (func (export "run") (result i32) global.get 1))
+    ),
+  )
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
+  let loaded = verify_component_artifact(artifact)
+  let mut global_failures = 0
+  for attempt in 1..<=12 {
+    let (store, instance) = @executor.instantiate_module(module_)
+    defer store.close()
+    fn load() -> @jit.JITModule raise {
+      @jit.JITModule::load_artifact(loaded, [([], [I32])])
+    }
+    let jm = load()
+    let candidate = jm.get_func_ptr(0)
+    fail_binding_allocation(attempt)
+    let result = Ok(
+      @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(
+        _,
+      ) {
+        false
+      }),
+    ) catch {
+      error => Err(error)
+    }
+    fail_binding_allocation(0)
+    match result {
+      Ok((context, _)) => context.close()
+      Err(error) => {
+        if error is GlobalInit(OutOfMemory) {
+          global_failures += 1
+        }
+        assert_true(store.jit_funcref_entries().is_empty())
+        let published = Ref(false)
+        store.bind_native_callable_view(fn(_, entries) {
+          published.val = entries.any(entry => entry.0 == candidate)
+        })
+        assert_false(published.val)
+        for address in instance.global_addrs {
+          assert_true(store.get_global(address).native_binding() is None)
+        }
+        let (context, _) = @core_jit.bind_owned_jit_module_context(
+          module_,
+          load(),
+          instance,
+          store,
+          classify_suspension=fn(_) { false },
+        )
+        defer context.close()
+        assert_eq(context.call_core_func(store, instance, 0, []), [I32(9)])
+      }
+    }
+  }
+  assert_true(global_failures >= 2)
+}
+
+///|
+test "same-name imports resolve the function assigned to each instance slot" {
+  let provider = @core_wat.parse(
+    "(module (func (param i32)) (func (param f64)))",
+  )
+  let (store, instance) = @executor.instantiate_module(provider)
+  defer store.close()
+  let resolve = @core_jit.jit_import_resolver(instance, store)
+  for index, address in instance.func_addrs {
+    let import_ = @wasmoon_jit.wasm_import_identity(
+      index,
+      "env",
+      "f",
+      store.get_func_type(address),
+    )
+    guard resolve(import_) is HostImportFunctionAddr(resolved) else {
+      fail("expected a Store function")
+    }
+    assert_eq(resolved, address)
+  }
+}
+
+///|
+test "rollback and both close orders return bound JIT code reservations" {
+  let module_ = @core_wat.parse("(module (func (result i32) i32.const 7))")
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+  )
+  let loaded = verify_component_artifact(artifact)
+  for store_first in [false, true] {
+    let budget = @runtime.ResourceBudget::new()
+    let (store, instance) = @executor.instantiate_module(module_)
+    defer store.close()
+    fn bind() -> @core_jit.JITModuleContext raise {
+      let jm = @jit.JITModule::load_artifact(
+        loaded,
+        [([], [I32])],
+        resource_budget=Some(budget),
+      )
+      @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(
+        _,
+      ) {
+        false
+      }).0
+    }
+    let first = bind()
+    let baseline = budget.used(CodeBytes)
+    assert_true(baseline > 0L)
+    let original = store.lookup_jit_funcref_ptr(instance.func_addrs[0])
+    assert_true(original is Some(_))
+    store.with_instantiation(fn() -> Unit raise {
+      let second = bind()
+      assert_true(budget.used(CodeBytes) > baseline)
+      assert_not_eq(
+        store.lookup_jit_funcref_ptr(instance.func_addrs[0]),
+        original,
+      )
+      second.close()
+      raise @runtime.RuntimeError::OutOfMemory
+    }) catch {
+      @runtime.RuntimeError::OutOfMemory => ()
+      error => fail(error.to_string())
+    }
+    assert_eq(budget.used(CodeBytes), baseline)
+    assert_eq(store.lookup_jit_funcref_ptr(instance.func_addrs[0]), original)
+    let second = bind()
+    if store_first {
+      store.close()
+    } else {
+      first.close()
+      assert_eq(second.call_core_func(store, instance, 0, []), [I32(7)])
+      second.close()
+      assert_true(store.jit_funcref_entries().is_empty())
+    }
+    assert_eq(budget.used(CodeBytes), 0L)
+    assert_eq(first.jit_module.get_func_count(), 0)
+    assert_eq(second.jit_module.get_func_count(), 0)
+    first.close()
+    second.close()
+  }
+}
+
+///|
+test "Core binding preserves code quota errors during continuation preparation" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $f (func)) (type $c (cont $f)) (func (export "run")))
+    ),
+  )
+  @validator.validate_module(m, stack_switching=true)
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    m,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=0,
+    stack_switching=true,
+  )
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let probe = @runtime.ResourceBudget::new()
+  fn load(budget : @runtime.ResourceBudget) -> @jit.JITModule raise {
+    @jit.JITModule::load_artifact(
+      loaded,
+      @core_jit.build_func_signatures(m),
+      resource_budget=Some(budget),
+    )
+  }
+  let healthy = load(probe)
+  let used = probe.used(CodeBytes)
+  healthy.close()
+  assert_true(used > 0L)
+  let budget = @runtime.ResourceBudget::new(code_bytes=used)
+  let jm = load(budget)
+  defer jm.close()
+  try
+    @core_jit.bind_owned_jit_module_context(m, jm, instance, store, classify_suspension=fn(
+      _,
+    ) {
+      false
+    })
+  catch {
+    SegmentInit(ResourceLimitExceeded(CodeBytes)) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected continuation code quota denial")
+  }
+  assert_eq(budget.used(CodeBytes), 0L)
 }

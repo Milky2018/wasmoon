@@ -119,7 +119,6 @@ fn prepare_jit_core_environment(
       } catch {
         error => raise GcSetupFailed(error.to_string())
       }
-      context.jit_module.set_gc_heap(heap.get_ptr())
       store.begin_gc_tracing()
       true
     }

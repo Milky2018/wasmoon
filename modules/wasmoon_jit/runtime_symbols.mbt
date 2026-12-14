@@ -7,8 +7,8 @@ pub(all) struct RuntimeSymbol {
 
 ///|
 #derive(Debug)
-pub(all) struct RuntimeSymbolResolver {
-  symbols : Array[RuntimeSymbol]
+struct RuntimeSymbolResolver {
+  symbols : Map[String, RuntimeSymbol]
 }
 
 ///|
@@ -18,7 +18,7 @@ pub fn wasm_runtime_symbols() -> @wasm_milkir.RuntimeSymbols {
 
 ///|
 pub fn RuntimeSymbolResolver::RuntimeSymbolResolver() -> RuntimeSymbolResolver {
-  { symbols: [], }
+  { symbols: Map([]), }
 }
 
 ///|
@@ -33,10 +33,7 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
   add(GcTryArrayWide, c_jit_get_gc_try_array_wide_ptr())
   add(GcRefTest, c_jit_get_gc_ref_test_ptr())
   add(GcRefCast, c_jit_get_gc_ref_cast_ptr())
-  resolver.add_symbol(
-    "wasmoon.runtime.gc.struct_new",
-    c_jit_get_gc_struct_new_ptr(),
-  )
+  add(GcStructNew, c_jit_get_gc_struct_new_ptr())
   add(GcStructGetHeap, c_jit_get_gc_struct_get_heap_ptr())
   add(GcStructSetHeap, c_jit_get_gc_struct_set_heap_ptr())
   add(GcArrayDataHeap, c_jit_get_gc_array_data_heap_ptr())
@@ -54,10 +51,7 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
   add(GcAllocStructWideSlow, c_jit_get_gc_alloc_struct_wide_slow_ptr())
   add(GcAllocArrayWideSlow, c_jit_get_gc_alloc_array_wide_slow_ptr())
   add(GcAllocArrayFromSlotsSlow, c_jit_get_gc_alloc_array_from_slots_slow_ptr())
-  resolver.add_symbol(
-    "wasmoon.runtime.gc.array_new",
-    c_jit_get_gc_array_new_ptr(),
-  )
+  add(GcArrayNew, c_jit_get_gc_array_new_ptr())
   add(GcArrayGet, c_jit_get_gc_array_get_ptr())
   add(GcArraySet, c_jit_get_gc_array_set_ptr())
   add(GcArrayLen, c_jit_get_gc_array_len_ptr())
@@ -99,7 +93,7 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
   add(TableCopy, c_jit_get_table_copy_ptr())
   add(TableInit, c_jit_get_table_init_ptr())
   add(ElemDrop, c_jit_get_elem_drop_ptr())
-  resolver.add_symbol("wasmoon.runtime.hostcall", c_jit_get_hostcall_ptr())
+  add(Hostcall, c_jit_get_hostcall_ptr())
   add(CancelPoll, c_jit_get_cancel_poll_ptr())
   add(AtomicWait32, c_jit_get_atomic_wait32_ptr())
   add(AtomicWait64, c_jit_get_atomic_wait64_ptr())
@@ -128,9 +122,11 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> RuntimeSymbolRes
 ///|
 /// Stable external-symbol whitelist accepted by Wasmoon artifacts.
 pub fn wasmoon_runtime_external_symbols() -> Array[@native.ExternalSymbol] {
-  RuntimeSymbolResolver::with_wasmoon_runtime_symbols().symbols.map(symbol => {
-    ExternalSymbol(symbol.name)
-  })
+  [
+    for name, _ in RuntimeSymbolResolver::with_wasmoon_runtime_symbols().symbols => {
+      ExternalSymbol(name)
+    }
+  ]
 }
 
 ///|
@@ -139,7 +135,9 @@ pub fn RuntimeSymbolResolver::add_symbol(
   name : String,
   address : Int64,
 ) -> Unit {
-  self.symbols.push({ name, address, })
+  if !self.symbols.contains(name) {
+    self.symbols[name] = { name, address, }
+  }
 }
 
 ///|
@@ -147,12 +145,7 @@ pub fn RuntimeSymbolResolver::resolve_symbol(
   self : RuntimeSymbolResolver,
   name : String,
 ) -> RuntimeSymbol? {
-  for symbol in self.symbols {
-    if symbol.name == name {
-      return Some(symbol)
-    }
-  }
-  None
+  self.symbols.get(name)
 }
 
 ///|

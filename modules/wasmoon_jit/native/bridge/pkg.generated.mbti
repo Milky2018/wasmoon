@@ -96,6 +96,10 @@ pub fn memory_descriptor_write(@ffi.MemoryDescriptor, Int64, FixedArray[Byte], I
 
 pub fn memory_descriptor_write_bytes(@ffi.MemoryDescriptor, Int64, Bytes, Int32) -> Int32
 
+pub fn native_value_slot_read(Int64, Int32) -> Int64
+
+pub fn native_value_slot_write(Int64, Int32, Int64) -> Unit
+
 pub fn slot_to_value(GcSlot, @types.ValueType) -> @types.Value
 
 pub fn supported() -> Bool

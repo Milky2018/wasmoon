@@ -34,7 +34,7 @@ test "masked loads and adjacent stores retain the full Wasm access checks" {
     }
     let jit = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(a),
-      build_jit_func_signatures(m),
+      @core_jit.build_func_signatures(m),
     )
     defer jit.close()
     let mem = jit.alloc_guarded_memory(1, Some(1))
@@ -95,7 +95,7 @@ test "paired word accesses and reversed immediate selects preserve operand order
   assert_true(code[2].contains("CompareSelectImmediate"))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(a),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   let mem = jit.alloc_guarded_memory(1, Some(1))

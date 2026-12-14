@@ -15,14 +15,14 @@ test "native storage uses the shared module descriptor and inline arrays" {
     MemoryInfo(memory, 65536L, Some(2)),
   ])
   a.set_table_pointers([Some(table.table()), Some(table.table())])
-  inspect(@native_test_support.context_storage_bytes(a.handle), content="440")
+  inspect(@native_test_support.context_storage_bytes(a.handle), content="448")
   a.set_memory_pointers([])
   a.set_table_pointers([])
   let cases : Array[(ContextShape, Int32)] = [
-    (Module(0, 0, 0), 288),
-    (Module(1, 0, 0), 336),
-    (Module(0, 1, 0), 360),
-    (Module(300, 257, 1), 8944),
+    (Module(0, 0, 0), 296),
+    (Module(1, 0, 0), 344),
+    (Module(0, 1, 0), 368),
+    (Module(300, 257, 1), 8952),
   ]
   for (shape, bytes) in cases {
     let context = NativeJITContext::try_alloc(

@@ -410,18 +410,13 @@ test "hostcall trampolines support V128 registers" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
+  // XMM0 and RSP need no REX prefix.
   let mut x64_has_store = false
   let mut x64_has_load = false
-  for i in 0..<(x64_host.code.length() - 3) {
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x7f {
-      x64_has_store = true
-    }
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x6f {
-      x64_has_load = true
+  for i in 0..<(x64_host.code.length() - 2) {
+    if x64_host.code[i] == 0xf3 && x64_host.code[i + 1] == 0x0f {
+      x64_has_store = x64_has_store || x64_host.code[i + 2] == 0x7f
+      x64_has_load = x64_has_load || x64_host.code[i + 2] == 0x6f
     }
   }
   inspect(x64_has_store, content="true")
@@ -457,7 +452,8 @@ fn code_contains_x64_rsp_int_load(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x8b &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -486,7 +482,8 @@ fn code_contains_x64_rsp_int_store(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -502,7 +499,8 @@ fn code_contains_x64_r11_store_to_r12(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4d &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x9c &&
+      (code[i + 2] & 0x3f) == 0x1c &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -516,7 +514,10 @@ fn code_contains_x64_r14_int_load(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x8b && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x8b &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }
@@ -529,7 +530,10 @@ fn code_contains_x64_r14_int_store(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x89 && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x89 &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }
