@@ -56,7 +56,7 @@ pub(all) enum WasmOpcode {
   ContResume(Int, Int, Int, Int)
   ContSwitch(Int, Int)
   SafepointPoll
-  ExecutableFuncRefEq
+  ExecutableFuncRefEq(Int)
 }
 
 ///|
@@ -585,7 +585,7 @@ let wasm_opcode_specs : Array[WasmOpcodeSpec] = [
     id: 52,
     typed_constructor: "ExecutableFuncRefEq",
     wire_name: "executable_funcref_eq",
-    immediate_kinds: [],
+    immediate_kinds: [IntegerImmediate],
     operand_types: [ExactType(CallableRef), ExactType(CallableRef)],
     result_types: [ExactType(I32)],
     variadic_operands: false,
@@ -648,7 +648,7 @@ fn opcode_payload(opcode : WasmOpcode) -> (Int, FixedArray[Int]) {
     ContResume(imm0, imm1, imm2, imm3) => (49, imm([imm0, imm1, imm2, imm3]))
     ContSwitch(imm0, imm1) => (50, imm([imm0, imm1]))
     SafepointPoll => (51, imm([]))
-    ExecutableFuncRefEq => (52, imm([]))
+    ExecutableFuncRefEq(imm0) => (52, imm([imm0]))
   }
 }
 
@@ -710,7 +710,7 @@ fn opcode_from_payload(
     49 => Some(ContResume(imms[0], imms[1], imms[2], imms[3]))
     50 => Some(ContSwitch(imms[0], imms[1]))
     51 => Some(SafepointPoll)
-    52 => Some(ExecutableFuncRefEq)
+    52 => Some(ExecutableFuncRefEq(imms[0]))
     _ => None
   }
 }

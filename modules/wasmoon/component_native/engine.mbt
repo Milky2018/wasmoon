@@ -109,6 +109,7 @@ fn native_component_session_with_contexts(
   on_compile~ : () -> Unit = fn() { () },
 ) -> (@runtime_impl.CoreExecutionEngine, Map[Int32, ComponentJITContext]) {
   let contexts : Map[Int32, ComponentJITContext] = Map([])
+  let entry_cache = @wasmoon_jit.EntryTrampolineCache()
   let rollback_registrar : Ref[@runtime.RollbackRegistrar?] = Ref(None)
   let interpreter = @runtime_impl.interpreter_core_execution_engine()
   let target = try @wasmoon_jit.host_native_target() catch {
@@ -166,6 +167,7 @@ fn native_component_session_with_contexts(
         },
         formbt~,
         prepared_code~,
+        entry_cache~,
         on_compile~,
       )
       let instance_idx = instance.store_index()
@@ -256,6 +258,7 @@ fn native_component_session_with_contexts(
         context.close()
       }
       contexts.clear()
+      entry_cache.clear()
     },
   )
   (engine, contexts)

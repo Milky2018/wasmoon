@@ -109,6 +109,55 @@ test "native diagnostics stream MilkIR directly into both targets" {
 }
 
 ///|
+test "selective diagnostics and trap dumps preserve the production artifact" {
+  let m = @types.Module::simple([I32], [I32], [LocalGet(0)], "id")
+  for arch in [@wasmoon_jit.NativeTarget::X64, AArch64] {
+    let target = Some(arch)
+    let expected = @wasmoon_jit.compile_module_to_jit(
+        m,
+        debug=false,
+        dump_on_trap=false,
+        opt_level=2,
+        target~,
+      ).0
+    for detail in [@wasmoon_jit.VCodeDetail::NoVCode, Selected, Allocated] {
+      for dump in [false, true] {
+        let events = []
+        let (artifact, db) = @wasmoon_jit.compile_module_to_jit(
+          m,
+          debug=false,
+          dump_on_trap=dump,
+          opt_level=2,
+          target~,
+          diagnostics=Some({
+            function_index: None,
+            milkir: false,
+            optimized: true,
+            vcode: detail,
+            on_function: event => events.push(event),
+          }),
+        )
+        assert_true(expected == artifact)
+        assert_eq(events.length(), 1)
+        let event = events[0]
+        assert_true(event.milkir is None)
+        assert_true(event.optimized is Some(_))
+        guard event.native is Ok(native) else { fail("missing native result") }
+        assert_eq(native.object.code(), expected.functions[0].code)
+        assert_eq(native.target_vcode is None, detail is NoVCode)
+        assert_eq(native.allocated_vcode is Some(_), detail is Allocated)
+        if dump {
+          let record = db.unwrap().get(0).unwrap()
+          assert_true(record.target_vcode.contains("vcode id"))
+          assert_true(record.allocated_vcode.contains("allocation id"))
+          assert_eq(record.machine_code, native.machine_code())
+        }
+      }
+    }
+  }
+}
+
+///|
 test "JIT diagnostics return invalid Wasm dialect errors" {
   let builder = @milkir.FunctionBuilder("invalid_wasm_dialect")
   builder.add_param(Ptr) |> ignore
@@ -1896,50 +1945,61 @@ test "VMContext reusable ABI layout matches JIT fixed prefix" {
 }
 
 ///|
-test "selective diagnostics and trap dumps preserve the production artifact" {
-  let m = @types.Module::simple([I32], [I32], [LocalGet(0)], "id")
-  for arch in [@wasmoon_jit.NativeTarget::X64, AArch64] {
-    let target = Some(arch)
-    let expected = @wasmoon_jit.compile_module_to_jit(
-        m,
-        debug=false,
-        dump_on_trap=false,
-        opt_level=2,
-        target~,
-      ).0
-    for detail in [@wasmoon_jit.VCodeDetail::NoVCode, Selected, Allocated] {
-      for dump in [false, true] {
-        let events = []
-        let (artifact, db) = @wasmoon_jit.compile_module_to_jit(
-          m,
-          debug=false,
-          dump_on_trap=dump,
-          opt_level=2,
-          target~,
-          diagnostics=Some({
-            function_index: None,
-            milkir: false,
-            optimized: true,
-            vcode: detail,
-            on_function: event => events.push(event),
-          }),
-        )
-        assert_true(expected == artifact)
-        assert_eq(events.length(), 1)
-        let event = events[0]
-        assert_true(event.milkir is None)
-        assert_true(event.optimized is Some(_))
-        guard event.native is Ok(native) else { fail("missing native result") }
-        assert_eq(native.object.code(), expected.functions[0].code)
-        assert_eq(native.target_vcode is None, detail is NoVCode)
-        assert_eq(native.allocated_vcode is Some(_), detail is Allocated)
-        if dump {
-          let record = db.unwrap().get(0).unwrap()
-          assert_true(record.target_vcode.contains("vcode id"))
-          assert_true(record.allocated_vcode.contains("allocation id"))
-          assert_eq(record.machine_code, native.machine_code())
-        }
-      }
-    }
+test "entry bindings share normalized ABI signatures and distinguish result positions" {
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let a = cache.bind(None)
+  let b = cache.bind(None)
+  let entry = a.address([I64, F32], [V128])
+  assert_eq(b.address([ExternRef, F32], [V128]), entry)
+  assert_true(b.address([I64], [F32, V128]) != entry)
+  assert_true(b.address([I64, F64], [V128]) != entry)
+  cache.clear()
+  assert_true(cache.bind(None).address([I64, F32], [V128]) != entry)
+  assert_eq(a.address([I64, F32], [V128]), entry)
+}
+
+///|
+test "failed entry installation returns its quota and leaves no cache entry" {
+  let quota = @jit_ffi.Quota(4096L)
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let entries = cache.bind(Some(quota))
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try entries.address([F64], []) catch {
+    @wasmoon_jit.JitInstallError::TrampolineAllocationFailed(..) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("expected an entry allocation failure")
   }
+  assert_eq(quota.used(), 0L)
+  fail_native_allocation_for_tests(0)
+  assert_true(entries.address([F64], []) != 0L)
+  assert_true(quota.used() > 0L)
+  entries.clear()
+  assert_eq(quota.used(), 0L)
+}
+
+///|
+test "trampoline batch transfers its charge once and refunds failed installation" {
+  let quota = @jit_ffi.Quota(12L)
+  let batch = @wasmoon_jit.TrampolineBatch(Some(quota))
+  let code = [0, 0, 0, 0]
+  assert_eq(batch.append(code), 0)
+  assert_eq(batch.append(code), 4)
+  assert_eq(quota.used(), 8L)
+  let installed = batch.install()
+  defer installed.release()
+  assert_eq(batch.append(code), 0)
+  assert_eq(quota.used(), 12L)
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try batch.install() catch {
+    TrampolineAllocationFailed(code_size=4) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected a batch allocation failure")
+  }
+  assert_eq(quota.used(), 8L)
+  installed.release()
+  assert_eq(quota.used(), 0L)
 }

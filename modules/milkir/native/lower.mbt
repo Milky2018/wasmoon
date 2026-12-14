@@ -256,7 +256,11 @@ fn metadata_source(
   for entry in metadata {
     match entry {
       InlinedFunction(index, byte_offset) => {
-        inline_origin = Some({ function_index: index, byte_offset, })
+        inline_origin = Some({
+          function_index: index,
+          byte_offset,
+          caller: inline_origin,
+        })
         known = true
       }
       SourceLoc(source) => {

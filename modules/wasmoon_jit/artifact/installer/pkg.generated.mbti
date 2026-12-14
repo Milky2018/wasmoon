@@ -10,6 +10,7 @@ import {
 }
 
 // Values
+pub fn reserve_code(@native.Quota?, Int32) -> @native.Reservation? raise JitInstallError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -59,6 +60,11 @@ pub fn JitCodeInstaller::JitCodeInstaller((@code_object.RelocationTarget) -> Int
 pub fn JitCodeInstaller::current(Self) -> InstalledCode?
 pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact) -> InstalledCode raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline(Self, Array[Int32]) -> InstalledTrampoline raise JitInstallError
+
+type TrampolineBatch
+pub fn TrampolineBatch::TrampolineBatch(@native.Quota?) -> Self
+pub fn TrampolineBatch::append(Self, Array[Int32]) -> Int32 raise JitInstallError
+pub fn TrampolineBatch::install(Self) -> InstalledTrampoline raise JitInstallError
 
 // Type aliases
 
