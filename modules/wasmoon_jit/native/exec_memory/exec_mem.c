@@ -2,6 +2,12 @@
 // Executable memory management for JIT runtime
 // Handles mmap/VirtualAlloc for code allocation and cache flushing
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#ifdef __linux__
+#include <sys/statvfs.h>
+#endif
 #include "../ownership/quota.h"
 #include "../ownership/native_alloc.h"
 #include <string.h>
@@ -12,6 +18,8 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -26,6 +34,7 @@
 typedef struct {
     void *code;
     size_t size;
+    int mapped;
 } jit_code_block_t;
 
 // Start small and grow on demand. This avoids hard limits for large modules.
@@ -142,6 +151,7 @@ static int64_t alloc_exec_internal(int size) {
 
     code_blocks[num_code_blocks].code = ptr;
     code_blocks[num_code_blocks].size = alloc_size;
+    code_blocks[num_code_blocks].mapped = 0;
     num_code_blocks++;
 #ifndef _WIN32
     next_exec_hint = (void *)((uint8_t *)ptr + alloc_size);
@@ -249,7 +259,8 @@ static int free_exec_internal(int64_t ptr_i64) {
     for (int i = 0; i < num_code_blocks; i++) {
         if (code_blocks[i].code == ptr) {
 #ifdef _WIN32
-            VirtualFree(ptr, 0, MEM_RELEASE);
+            if (code_blocks[i].mapped) UnmapViewOfFile(ptr);
+            else VirtualFree(ptr, 0, MEM_RELEASE);
 #else
             munmap(ptr, code_blocks[i].size);
 #endif
@@ -286,6 +297,7 @@ typedef struct {
     int32_t size;
     int32_t finalized;
     int32_t code_bytes; // Logical code size, excluding inter-function alignment.
+    int mapped;
     wasmoon_reservation_t *reservation;
 } managed_exec_code_t;
 
@@ -311,8 +323,146 @@ static void *make_managed_exec_code(int64_t ptr, int size, int finalized) {
     payload->size = size;
     payload->code_bytes = size;
     payload->finalized = finalized;
+    payload->mapped = 0;
     payload->reservation = NULL;
     return payload;
+}
+
+// Retain the opened cache file across validation and any number of private
+// installations. An atomic replacement of the path cannot change this handle.
+typedef struct {
+#ifdef _WIN32
+    HANDLE mapping;
+#else
+    int fd;
+#endif
+    void *view;
+    int64_t size;
+    int available;
+} code_file_t;
+
+static void close_code_file(void *object) {
+    code_file_t *file = object;
+#ifdef _WIN32
+    if (file->view) UnmapViewOfFile(file->view);
+    if (file->mapping) CloseHandle(file->mapping);
+#else
+    if (file->view) munmap(file->view, file->size);
+    if (file->fd >= 0) close(file->fd);
+#endif
+}
+
+MOONBIT_FFI_EXPORT void *wasmoon_code_file_open(const void *path, int limit) {
+    code_file_t *file = moonbit_make_external_object(close_code_file, sizeof(code_file_t));
+    memset(file, 0, sizeof(*file));
+#ifdef _WIN32
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_EXECUTE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return file;
+    LARGE_INTEGER length;
+    if (!GetFileSizeEx(h, &length)) {
+        CloseHandle(h);
+        return file;
+    }
+    file->size = length.QuadPart;
+    if (file->size > 0 && file->size <= limit)
+        file->mapping = CreateFileMappingW(h, NULL, PAGE_EXECUTE_WRITECOPY, 0, 0, NULL);
+    CloseHandle(h);
+    if (file->mapping) file->view = MapViewOfFile(file->mapping, FILE_MAP_READ, 0, 0, 0);
+#else
+    file->fd = open(path, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (file->fd < 0 || fstat(file->fd, &st) || !S_ISREG(st.st_mode)) return file;
+#ifdef __linux__
+    // A private writable mapping on noexec cannot be sealed RX at installation.
+    struct statvfs fs;
+    if (fstatvfs(file->fd, &fs) || (fs.f_flag & ST_NOEXEC)) return file;
+#endif
+    file->size = st.st_size;
+    if (file->size > 0 && file->size <= limit) {
+        file->view = mmap(NULL, file->size, PROT_READ, MAP_PRIVATE, file->fd, 0);
+        if (file->view == MAP_FAILED) file->view = NULL;
+    }
+#endif
+    // Empty and oversized files still go through the decoder for diagnostics.
+    file->available = file->view != NULL || file->size == 0 || file->size > limit;
+    return file;
+}
+
+MOONBIT_FFI_EXPORT int wasmoon_code_file_available(code_file_t *file) {
+    return file->available;
+}
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_code_file_size(code_file_t *file) {
+    return file->size;
+}
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_code_file_read(code_file_t *file, int offset, int size) {
+    if (!file->view || offset < 0 || size < 0 || offset > file->size - size)
+        return moonbit_make_bytes(0, 0);
+    moonbit_bytes_t result = moonbit_make_bytes_raw(size);
+    memcpy(result, (uint8_t *)file->view + offset, size);
+    return result;
+}
+
+MOONBIT_FFI_EXPORT void *wasmoon_stage_code_file(code_file_t *file, int offset, int size, int code_bytes) {
+    if (!file->view || offset < 0 || size <= 0 || offset != file->size - size ||
+        code_bytes < 0 || code_bytes > size || !wasmoon_native_allocation_allowed()) return NULL;
+    lock_code_blocks();
+    if (!ensure_code_block_capacity()) { unlock_code_blocks(); return NULL; }
+#ifdef _WIN32
+    void *ptr = MapViewOfFile(file->mapping, FILE_MAP_COPY | FILE_MAP_EXECUTE, 0, offset, size);
+    DWORD old;
+    if (ptr && !VirtualProtect(ptr, size, PAGE_WRITECOPY, &old)) {
+        UnmapViewOfFile(ptr);
+        ptr = NULL;
+    }
+#else
+    void *ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, file->fd, offset);
+    if (ptr == MAP_FAILED) ptr = NULL;
+#endif
+    if (!ptr) { unlock_code_blocks(); return NULL; }
+    code_blocks[num_code_blocks++] = (jit_code_block_t){ptr, (size_t)size, 1};
+    unlock_code_blocks();
+    managed_exec_code_t *code = make_managed_exec_code((int64_t)ptr, size, 0);
+    if (code) {
+        code->mapped = 1;
+        code->code_bytes = code_bytes;
+    }
+    return code;
+}
+
+MOONBIT_FFI_EXPORT uint32_t wasmoon_code_file_word(code_file_t *file, int offset) {
+    uint32_t word;
+    if (!file->view || offset < 0 || offset > file->size - 4) return 0;
+    memcpy(&word, (uint8_t *)file->view + offset, sizeof(word));
+    return word;
+}
+
+MOONBIT_FFI_EXPORT int wasmoon_patch_code_file(managed_exec_code_t *code, int offset, int64_t value, int size) {
+    if (!code || !code->ptr || !code->mapped || code->finalized ||
+        size <= 0 || size > 8 || offset < 0 || offset > code->size - size) return 0;
+    memcpy((uint8_t *)code->ptr + offset, &value, (size_t)size);
+    return 1;
+}
+
+MOONBIT_FFI_EXPORT int wasmoon_seal_code_file(managed_exec_code_t *code) {
+    if (!code || !code->ptr || !code->mapped || code->finalized) return 0;
+    void *ptr = (void *)code->ptr;
+#ifdef _WIN32
+    DWORD old;
+    if (!VirtualProtect(ptr, code->size, PAGE_EXECUTE_READ, &old) ||
+        !FlushInstructionCache(GetCurrentProcess(), ptr, code->size)) return 0;
+#else
+    if (mprotect(ptr, code->size, PROT_READ | PROT_EXEC)) return 0;
+#if defined(__APPLE__)
+    sys_icache_invalidate(ptr, code->size);
+#elif defined(__aarch64__)
+    __builtin___clear_cache(ptr, (char *)ptr + code->size);
+#endif
+#endif
+    code->finalized = 1;
+    return 1;
 }
 
 MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_exec_managed(moonbit_bytes_t code, int size) {
@@ -351,7 +501,7 @@ MOONBIT_FFI_EXPORT int wasmoon_jit_finalize_exec_managed(
 ) {
     if (!exec_code || !code) return -1;
     managed_exec_code_t *payload = (managed_exec_code_t *)exec_code;
-    if (payload->ptr == 0 || payload->finalized || size != payload->size) return -1;
+    if (payload->ptr == 0 || payload->mapped || payload->finalized || size != payload->size) return -1;
     if (copy_code_internal(payload->ptr, code, size) != 0) return -1;
     payload->finalized = 1;
     return 0;

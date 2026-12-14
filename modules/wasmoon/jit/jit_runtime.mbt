@@ -340,7 +340,7 @@ fn load_artifact_with_imports_using_registrar(
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
-  let artifact = loaded.artifact()
+  let artifact = loaded.verified().metadata
   let total_funcs = artifact_context_function_count(
     artifact,
     func_signatures.length(),

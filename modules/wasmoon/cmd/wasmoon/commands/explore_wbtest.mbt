@@ -108,13 +108,18 @@ async test "explore matches production artifacts with compact context and import
   inspect(@wasmoon_jit.context_shape(mod_) != Legacy, content="true")
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
     for level in [0, 2] {
-      let expected_functions = compile_module_to_jit(
+      let trace = PrelinkTrace({})
+      let compiled = compile_module_to_jit(
+          diagnostics=trace.observer(),
           mod_,
           debug=false,
           dump_on_trap=false,
           opt_level=level,
           target=Some(target),
-        ).0.functions
+        ).0
+      let expected_functions = Array::makei(compiled.functions.length(), i => {
+        trace.function(compiled, i)
+      })
       assert_false(expected_functions[0].safepoints.is_empty())
       assert_false(expected_functions[0].relocations.is_empty())
       let status = run_explore(
@@ -276,7 +281,7 @@ async test "explore uses host CPU features and binary source offsets" {
 }
 
 ///|
-async test "explore matches standalone and open-store formbt specialization" {
+async test "explore matches standalone and open-store table specialization" {
   let wat =
     #|(module (type $f (func (param i32) (result i32))) (table 4 4 funcref)
     #| (elem (i32.const 1) func $add)
@@ -287,13 +292,21 @@ async test "explore matches standalone and open-store formbt specialization" {
   @fs.write_text(base + ".wat", wat)
   defer (@fs.remove(base + ".wat") catch { _ => () })
   defer (@fs.remove(base + ".html") catch { _ => () })
-  for closed in [true, false] {
+  for
+    (closed, formbt) in [
+      (true, false),
+      (false, false),
+      (true, true),
+      (false, true),
+    ] {
+    let trace = PrelinkTrace({})
     let expected = compile_module_to_jit(
+        diagnostics=trace.observer(),
         @core_wat.parse(wat),
         debug=false,
         dump_on_trap=false,
         opt_level=2,
-        formbt=true,
+        formbt~,
         closed_table=closed,
         local_compile_mask=Some([true, true, false]),
       ).0
@@ -305,7 +318,7 @@ async test "explore matches standalone and open-store formbt specialization" {
         [],
         html_output=true,
         debug=false,
-        formbt=true,
+        formbt~,
         closed_store=closed,
         invoke=Some("hit"),
       ),
@@ -314,7 +327,7 @@ async test "explore matches standalone and open-store formbt specialization" {
     let report = @fs.read_text(base + ".html")
     assert_false(report.contains("unused"))
     assert_eq(report.contains("ext.wasm.call [0]"), closed)
-    assert_explore_function(report, expected.functions[1])
+    assert_explore_function(report, trace.function(expected, 1))
   }
 }
 
@@ -330,7 +343,9 @@ async test "explore filters diagnostics after planning cancellation countdown ca
   @fs.write_text(base + ".wat", wat)
   defer (@fs.remove(base + ".wat") catch { _ => () })
   defer (@fs.remove(base + ".html") catch { _ => () })
-  let expected = compile_module_to_jit(
+  let trace = PrelinkTrace({})
+  let compiled = compile_module_to_jit(
+      diagnostics=trace.observer(),
       @core_wat.parse(wat),
       debug=false,
       dump_on_trap=false,
@@ -338,7 +353,8 @@ async test "explore filters diagnostics after planning cancellation countdown ca
       formbt=true,
       enable_cancellation=true,
       target=Some(AArch64),
-    ).0.functions[0]
+    ).0
+  let expected = trace.function(compiled, 0)
   assert_true(
     expected.relocations.any(r => r.target is Code(_) && r.addend > 0L),
   )

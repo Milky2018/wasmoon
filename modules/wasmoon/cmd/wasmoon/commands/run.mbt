@@ -80,11 +80,9 @@ using @wasmoon_jit {
 fn use_closed_table(
   mod_ : @types.Module,
   closed_store~ : Bool,
-  formbt~ : Bool,
   opt_level~ : Int32,
 ) -> Bool {
   closed_store &&
-  formbt &&
   normalize_opt_level(opt_level) >= 2 &&
   @wasmoon_jit.standalone_table_candidate(mod_)
 }
@@ -623,7 +621,7 @@ async fn run_with_jit(
     None
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
-  let closed_table = use_closed_table(mod_, closed_store~, formbt~, opt_level~)
+  let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
   let expected_manifest = build_jit_artifact_manifest(
     mod_,
     source_module=wasm_binary,
@@ -670,7 +668,7 @@ async fn run_with_jit(
     }
   }
   record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-  // Compile and verify the same v13 artifact shape used by persisted cache hits.
+  // Compile and verify the same v14 artifact shape used by persisted cache hits.
   let (loaded, debug_db, fresh_artifact) = match cached_artifact {
     Some(loaded) => (loaded, None, None)
     None => {

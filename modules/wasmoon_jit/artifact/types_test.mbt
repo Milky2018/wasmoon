@@ -80,7 +80,7 @@ test "artifact preserves the complete unlinked function contract" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 13,
+      #|    format_version: 14,
       #|    target: {
       #|      architecture: AArch64,
       #|      operating_system_abi: MacOS,

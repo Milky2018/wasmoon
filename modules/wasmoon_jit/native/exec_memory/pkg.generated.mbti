@@ -19,8 +19,19 @@ pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> ExecCodeHandle
 // Errors
 
 // Types and methods
+type CodeFile
+pub fn CodeFile::available(Self) -> Bool
+pub fn CodeFile::open(String, Int32) -> Self
+pub fn CodeFile::read(Self, Int32, Int32) -> Bytes
+pub fn CodeFile::read_code(Self, Int32, Int32) -> FixedArray[Byte]
+pub fn CodeFile::size(Self) -> Int64
+pub fn CodeFile::stage(Self, Int32, Int32, Int32) -> ExecCodeHandle
+pub fn CodeFile::word(Self, Int32) -> UInt32
+
 type ExecCodeHandle
 pub fn ExecCodeHandle::bind_reservation(Self, @native.Reservation) -> Bool
+pub fn ExecCodeHandle::patch_mapped(Self, Int32, Int64, Int32) -> Bool
+pub fn ExecCodeHandle::seal_mapped(Self) -> Bool
 
 // Type aliases
 

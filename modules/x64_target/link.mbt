@@ -77,13 +77,24 @@ pub fn[Target] X64LinkPlan::veneer_offsets(
 }
 
 ///|
+pub const X64_VENEER_SIZE = 14
+
+///|
+const JMP_RIP_INDIRECT = 0x25ffL
+
+///|
 fn append_call_veneer(code : Array[Byte]) -> Int32 {
   let offset = code.length()
   // jmp qword ptr [rip + 0], followed by the absolute target address.
-  code.append([
-    b'\xff', b'\x25', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
-    b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
-  ])
+  for i in 0..<X64_VENEER_SIZE {
+    code.push(
+      if i < 2 {
+        (JMP_RIP_INDIRECT >> (8 * i)).to_byte()
+      } else {
+        b'\x00'
+      },
+    )
+  }
   offset
 }
 
@@ -144,11 +155,48 @@ fn write_u32(code : Array[Byte], offset : Int32, value : UInt32) -> Unit {
 }
 
 ///|
-fn write_address(code : Array[Byte], offset : Int32, address : Int64) -> Unit {
-  let bits = address.reinterpret_as_uint64()
-  for byte in 0..<8 {
-    code[offset + byte] = ((bits >> (byte * 8)) & 0xFFUL).to_byte()
+/// Patch a signed rel32 field in place. The displacement is relative to
+/// the end of the field.
+pub fn try_patch_rel32(
+  code : Array[Byte],
+  offset : Int32,
+  displacement : Int64,
+) -> Bool {
+  if offset < 0 || offset > code.length() - 4 || !fits_rel32(displacement) {
+    return false
   }
+  write_u32(code, offset, displacement.to_int().reinterpret_as_uint())
+  true
+}
+
+///|
+fn fits_rel32(delta : Int64) -> Bool {
+  delta >= -0x80000000L && delta <= 0x7FFFFFFFL
+}
+
+///|
+/// Emit little-endian writes for a verified rel32 site and its reserved veneer.
+pub fn relocate_rel32(
+  base : Int64,
+  offset : Int32,
+  target : Int64,
+  veneer : Int32,
+  write : (Int32, Int64, Int32) -> Unit,
+) -> Bool {
+  let next = offset.to_int64() + 4L
+  let delta = target - (base + next)
+  if fits_rel32(delta) {
+    write(offset, delta, 4)
+  } else {
+    let jump = veneer.to_int64() - next
+    if veneer < 0 || !fits_rel32(jump) {
+      return false
+    }
+    write(offset, jump, 4)
+    write(veneer, JMP_RIP_INDIRECT, X64_VENEER_SIZE - 8)
+    write(veneer + X64_VENEER_SIZE - 8, target, 8)
+  }
+  true
 }
 
 ///|
@@ -161,42 +209,28 @@ pub fn[Target] X64LinkPlan::link(
     raise InvalidCodeBase(address=code_address)
   }
   let code = self.code.copy()
+  fn write(offset : Int32, value : Int64, width : Int32) -> Unit {
+    for i in 0..<width {
+      code[offset + i] = (value >> (8 * i)).to_byte()
+    }
+  }
   for index, relocation in self.relocations {
     guard resolve(relocation.target) is Some(resolved) else {
       raise UnresolvedRelocation(index~)
     }
     let target = resolved + relocation.addend
     match relocation.kind {
-      Absolute64 => write_address(code, relocation.offset, target)
-      PcRelative32 => {
-        let next_instruction = code_address + relocation.offset.to_int64() + 4L
-        let displacement = target - next_instruction
-        if displacement >= -0x80000000L && displacement <= 0x7FFFFFFFL {
-          write_u32(
-            code,
+      Absolute64 => write(relocation.offset, target, 8)
+      PcRelative32 =>
+        if !relocate_rel32(
+            code_address,
             relocation.offset,
-            displacement.to_int().reinterpret_as_uint(),
-          )
-        } else {
-          let veneer = self.veneer_offsets[index]
-          if veneer < 0 {
-            raise RelocationOutOfRange(index~)
-          }
-          let veneer_displacement = veneer.to_int64() -
-            relocation.offset.to_int64() -
-            4L
-          if veneer_displacement < -0x80000000L ||
-            veneer_displacement > 0x7FFFFFFFL {
-            raise RelocationOutOfRange(index~)
-          }
-          write_u32(
-            code,
-            relocation.offset,
-            veneer_displacement.to_int().reinterpret_as_uint(),
-          )
-          write_address(code, veneer + 6, target)
+            target,
+            self.veneer_offsets[index],
+            write,
+          ) {
+          raise RelocationOutOfRange(index~)
         }
-      }
     }
   }
   code

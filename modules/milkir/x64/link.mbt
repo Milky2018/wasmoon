@@ -1,5 +1,11 @@
 ///|
-pub using @encoding {type X64LinkError, type X64LinkPlan}
+pub using @encoding {
+  type X64LinkError,
+  type X64LinkPlan,
+  try_patch_rel32,
+  relocate_rel32,
+  X64_VENEER_SIZE,
+}
 
 ///|
 fn x64_access_width(width : @native.AccessWidth) -> @encoding.X64AccessWidth {

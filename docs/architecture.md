@@ -15,7 +15,7 @@ core Wasm binary ───────→ wasm_core/parser ──┴→ wasm_cor
                                                                           → register allocation (milkir/vcode_regalloc → regalloc)
                                                                           → target emission (x64_target / aarch64_target assemblers)
                                                                           → verified code object (milkir/code_object)
-                                                                          → v13 artifact (wasmoon_jit/artifact)
+                                                                          → v14 artifact (wasmoon_jit/artifact)
                                                                           → wasmoon_jit installer & native runtime
 
 WAST test script → wasm_core/wat → wasmoon/wast runner → the same validation and execution paths
@@ -44,7 +44,7 @@ Reusable modules and packages must not import `Milky2018/wasmoon` or `Milky2018/
 
 | Module | Targets & internal dependencies | Responsibility |
 | --- | --- | --- |
-| `wasmoon_jit` | `native`; depends on `wasm_core`, `milkir` | Standalone WebAssembly JIT compiler and native execution layer: Wasm MilkIR dialect/frontend/optimizer/native lowering (`wasmoon_jit/wasm_milkir/*`), module-to-artifact compilation (`compile_module`, `compile_module_to_jit`), bounded v13 `.cwasm` artifacts (`wasmoon_jit/artifact`), VMContext layout, trampolines, transactional code installation, and unified JIT C runtime & managed descriptors (`wasmoon_jit/native/*`). Zero dependency on `wasmoon`. |
+| `wasmoon_jit` | `native`; depends on `wasm_core`, `milkir` | Standalone WebAssembly JIT compiler and native execution layer: Wasm MilkIR dialect/frontend/optimizer/native lowering (`wasmoon_jit/wasm_milkir/*`), module-to-artifact compilation (`compile_module`, `compile_module_to_jit`), bounded v14 `.cwasm` artifacts (`wasmoon_jit/artifact`), VMContext layout, trampolines, transactional code installation, and unified JIT C runtime & managed descriptors (`wasmoon_jit/native/*`). Zero dependency on `wasmoon`. |
 | `wasmoon` | `native+wasm`; depends on `wasm_core`, `wasm_component`, and `#cfg(target="native")` `wasmoon_jit` | Universal WebAssembly runtime: portable Core `runtime` and `executor` on both `wasm` and `native`; Store-integrated `jit`/`jit/execution`, `host_io`, WASI Preview 1 (`wasi`), Component runtime facade (`component`), WASI Preview 2/0.3 (`wasi_component`, `wasi_http`), `wit_binding`, WAST runners, and CLIs (`wasmoon`, `wasmoon-tools`) on `native`. |
 
 ## Parsing and Validation
@@ -56,7 +56,7 @@ Reusable modules and packages must not import `Milky2018/wasmoon` or `Milky2018/
 | `.wast` script | `wasm_core/wat` plus `wasmoon/wast` runner | Test commands and modules |
 | Component binary | `wasm_component` plus `wasm_component/validator` | Validated portable component model |
 | Component text | `wasm_component/text` plus `wasm_component/validator` | Validated portable component model |
-| Persisted JIT artifact | `wasmoon_jit/artifact` | Verified v13 ordinary-data artifact |
+| Persisted JIT artifact | `wasmoon_jit/artifact` | Verified v14 ordinary-data artifact |
 
 Core modules pass through `wasm_core/validator` before the CLI instantiates or
 compiles them. Portable component syntax and validation live in
@@ -80,8 +80,8 @@ that validated model with product-owned execution.
 4. Stream verified core and WebAssembly-dialect MilkIR operations directly into an AArch64 or x64 lowering session (`milkir/aarch64` or `milkir/x64`), which constructs verified Target VCode.
 5. Expose Target VCode directly through the read-only `regalloc.FunctionView`, run the verified backtracking allocator through `milkir/vcode_regalloc`, materialize its `AllocationPlan`, and construct a verified target frame.
 6. Emit machine code via the zero-dependency `aarch64_target` or `x64_target` assembler along with relocations, traps, and safepoint metadata into a `milkir/code_object.UnlinkedCodeObject`.
-7. Package compiled functions as an in-memory or serialized v13 artifact (`wasmoon_jit/artifact`) with symbolic relocations and an exact compatibility manifest.
-8. Let `wasmoon_jit` verify compatibility, resolve runtime symbols, transactionally install code, initialize VMContext state, and enter native code through trampolines; `wasmoon/jit/execution` binds the resulting execution context to a `wasmoon/runtime.Store`.
+7. Lay out the final function order and patch in-range, module-local calls and tail calls. The v14 artifact stores this image with its remaining symbolic relocations and exact compatibility manifest.
+8. Verify the manifest and code metadata in `wasmoon_jit`. Install live code from a staging buffer or map the code section of a trusted cache file privately. Resolve imports and runtime symbols, apply remaining fixups and publish executable code. Then initialize VMContext state and enter through trampolines. `wasmoon/jit/execution` binds this context to a `wasmoon/runtime.Store`.
 
 At O3, MilkIR may unroll only canonical constant-trip natural loops after checked signed/unsigned I32 or I64 trip analysis and complete SSA/effect remapping. Unsupported shapes, dynamic bounds, possible arithmetic wraparound, and transformations beyond the code-growth budget remain unchanged.
 

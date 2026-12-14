@@ -1,5 +1,13 @@
 ///|
-pub using @hw {type AArch64LinkError, type AArch64LinkPlan}
+pub using @hw {
+  type AArch64LinkError,
+  type AArch64LinkPlan,
+  try_patch_branch26,
+  relocate_branch26,
+  relocate_page21,
+  relocate_page_offset12,
+  AARCH64_VENEER_SIZE,
+}
 
 ///|
 fn hw_width(width : GprWidth) -> @hw.GprWidth {

@@ -5,8 +5,8 @@ pub using @code_object {type SourceSite, type Relocation, type RelocationTarget}
 pub using @native {type Signature, type ExternalSymbol}
 
 ///|
-/// Cwasm format including logical inline origins on native source ranges.
-pub const FORMAT_VERSION : Int32 = 13
+/// Cwasm format with a contiguous, module-relative code image.
+pub const FORMAT_VERSION : Int32 = 14
 
 ///|
 /// Operating-system ABI assumed by generated code and unwind metadata.
@@ -145,11 +145,10 @@ pub(all) struct FunctionIdentity {
 }
 
 ///|
-/// Serializable ordinary-data form of one unlinked target code object.
+/// Serializable function body in module image order.
 ///
-/// This record deliberately contains symbolic relocations and no resolved
-/// process or executable-memory address. The Wasmoon JIT root reconstructs and
-/// verifies `UnlinkedCodeObject` values from these fields before installation.
+/// Local relative calls are fixed up by the module compiler. The remaining
+/// relocations are symbolic. No process address is persisted.
 #derive(Eq, Debug)
 pub(all) struct FunctionCode {
   identity : FunctionIdentity
