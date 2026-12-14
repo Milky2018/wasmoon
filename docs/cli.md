@@ -24,9 +24,15 @@ generation in `explore`. Ask the subcommand for its supported keys.
 ./wasmoon-tools validate -W gc=n examples/add.wat
 ```
 
-**Migration**. Replace standalone `-W` with `-D debug-info` and standalone
-`-D` or `--debug` with `-D logging`. The [feature control guide](feature-control.md)
-covers defaults, dependencies, host permissions and aliases.
+Replace standalone `-W` with `-D debug-info` and standalone `-D` or `--debug`
+with `-D logging`. See the [migration table](feature-control.md#migration)
+for retained aliases.
+
+Explicit settings override the Core baseline. For example,
+`-W all-proposals=n,gc=y` also enables function references and reference types.
+Explicitly disabling either prerequisite conflicts with that request. See the
+[dependency table](feature-control.md#core-feature-policy) and
+[diagnostic examples](feature-control.md#reading-a-diagnostic).
 
 ## Commands
 

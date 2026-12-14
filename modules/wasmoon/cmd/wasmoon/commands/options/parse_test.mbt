@@ -26,3 +26,19 @@ test "proposal group defaults and transitive dependencies" {
     _ => fail("accepted contradictory feature settings")
   }
 }
+
+///|
+test "group help reports dependencies and defaults in the command scope" {
+  let run = @options.group_help(["run", "-W", "help"]).unwrap()
+  assert_true(run.contains("Requires function-references, gc-support"))
+  assert_true(run.contains("Requires reference-types"))
+  assert_true(run.contains("Requires simd"))
+  assert_true(run.contains("stack-switching=n"))
+  let tools = @options.group_help(["validate", "--wasm", "help"]).unwrap()
+  assert_true(tools.contains("Requires function-references"))
+  assert_false(
+    tools.contains("gc-support") || tools.contains("nan-canonicalization"),
+  )
+  assert_true(@options.group_help(["validate", "-D", "help"]) is None)
+  assert_true(@options.group_help(["run", "--", "-W", "help"]) is None)
+}

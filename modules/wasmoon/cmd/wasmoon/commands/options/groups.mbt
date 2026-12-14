@@ -67,20 +67,107 @@ pub fn parse_switches(
 
 ///|
 pub fn keys(command : String, group : String) -> Array[String] {
+  definitions(command, group).map(item => item.0)
+}
+
+///|
+/// The parser and help use the same command-specific option list. Only the
+/// all-proposals baseline lacks a single boolean default.
+fn definitions(
+  command : String,
+  group : String,
+) -> Array[(String, Bool?, String)] {
   match (command, group) {
     ("run", "wasi") =>
       [
-        "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr", "inherit-env",
-        "common",
+        ("cli", Some(true), "Bind Preview 1 when a module imports it"),
+        (
+          "inherit-stdin",
+          Some(true),
+          "Read host stdin. Disabled reads return EOF",
+        ),
+        (
+          "inherit-stdout",
+          Some(true),
+          "Forward guest stdout. Disabled writes are discarded",
+        ),
+        (
+          "inherit-stderr",
+          Some(true),
+          "Forward guest stderr. Disabled writes are discarded",
+        ),
+        (
+          "inherit-env",
+          Some(false),
+          "Inherit host variables. Explicit --env wins",
+        ),
+        (
+          "common",
+          Some(false),
+          "Shorthand for enabling all three standard streams",
+        ),
       ]
-    ("run", "wasm") => proposal_keys() + ["nan-canonicalization", "gc-support"]
-    ("test" | "explore", "wasm") => proposal_keys() + ["nan-canonicalization"]
-    ("validate" | "wat2wasm", "wasm") => proposal_keys()
+    ("run", "wasm") =>
+      proposals() +
+      [
+        ("nan-canonicalization", Some(false), "Canonicalize arithmetic NaNs"),
+        (
+          "gc-support",
+          Some(true),
+          "Permit a native object heap. Disabling also turns off gc",
+        ),
+      ]
+    ("test" | "explore", "wasm") =>
+      proposals() +
+      [
+        (
+          "nan-canonicalization",
+          Some(false),
+          "Canonicalize arithmetic NaNs (--canonicalize-nans)",
+        ),
+      ]
+    ("validate" | "wat2wasm", "wasm") => proposals()
     ("component" | "component-test" | "serve", "wasm") =>
-      proposal_keys() + ["component-implements"]
-    ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
-    ("explore" | "component", "debug") => ["logging"]
-    ("explore", "codegen") => ["enable-cancellation"]
+      proposals() +
+      [
+        (
+          "component-implements",
+          Some(true),
+          "Check component implements declarations",
+        ),
+      ]
+    ("run", "debug") =>
+      [
+        ("logging", Some(false), "Print runtime diagnostics"),
+        (
+          "debug-info",
+          Some(false),
+          "Register DWARF information (--dwarf). Requires JIT",
+        ),
+        (
+          "dump-on-trap",
+          Some(false),
+          "Dump IR and machine code on traps. Requires JIT",
+        ),
+      ]
+    ("explore", "debug") =>
+      [("logging", Some(false), "Print compiler diagnostics")]
+    ("component", "debug") =>
+      [
+        (
+          "logging",
+          Some(false),
+          "Print HTTP diagnostics. Requires --run --http",
+        ),
+      ]
+    ("explore", "codegen") =>
+      [
+        (
+          "enable-cancellation",
+          Some(false),
+          "Emit cancellation checks (--enable-cancellation)",
+        ),
+      ]
     (
       "run"
       | "test"
@@ -89,9 +176,79 @@ pub fn keys(command : String, group : String) -> Array[String] {
       | "component"
       | "component-test",
       "optimize",
-    ) => ["formbt"]
+    ) =>
+      [
+        (
+          "formbt",
+          Some(false),
+          "Tune JIT code for MoonBit linear memory (--formbt)",
+        ),
+      ]
     _ => []
   }
+}
+
+///|
+fn proposals() -> Array[(String, Bool?, String)] {
+  let d = @validator.WasmFeatures()
+  [
+    ("all-proposals", None, "Set the Core baseline before individual overrides"),
+    ("bulk-memory", Some(d.bulk_memory), "Bulk operations and passive segments"),
+    (
+      "reference-types",
+      Some(d.reference_types),
+      "Reference values and table operations",
+    ),
+    (
+      "function-references",
+      Some(d.function_references),
+      "Typed function references and call_ref",
+    ),
+    ("gc", Some(d.gc), "Structs, arrays, casts and GC reference types"),
+    ("simd", Some(d.simd), "128-bit vector types and operations"),
+    ("relaxed-simd", Some(d.relaxed_simd), "Relaxed SIMD operations"),
+    ("multi-memory", Some(d.multi_memory), "Multiple linear memories"),
+    ("memory64", Some(d.memory64), "64-bit memory and table indices"),
+    (
+      "custom-page-sizes",
+      Some(d.custom_page_sizes),
+      "Nonstandard memory page sizes",
+    ),
+    ("threads", Some(d.threads), "Atomic instructions"),
+    ("shared-memory", Some(d.shared_memory), "Shared memory declarations"),
+    (
+      "exceptions",
+      Some(d.exceptions),
+      "Exception tags, references and handlers",
+    ),
+    ("tail-call", Some(d.tail_call), "Tail calls"),
+    (
+      "multi-value",
+      Some(d.multi_value),
+      "Multiple results and block parameters",
+    ),
+    ("extended-const", Some(d.extended_const), "Extended constant expressions"),
+    (
+      "mutable-globals",
+      Some(d.mutable_globals),
+      "Mutable global imports and exports",
+    ),
+    (
+      "sign-extension",
+      Some(d.sign_extension),
+      "Integer sign-extension instructions",
+    ),
+    (
+      "saturating-float-to-int",
+      Some(d.saturating_float_to_int),
+      "Saturating float-to-integer conversions",
+    ),
+    (
+      "stack-switching",
+      Some(d.stack_switching),
+      "Continuations and stack switching",
+    ),
+  ]
 }
 
 ///|
@@ -105,61 +262,45 @@ pub fn group_help(argv : ArrayView[String]) -> String? {
     "-C" | "--codegen" => "codegen"
     _ => return None
   }
-  let names = keys(command, group)
-  guard !names.is_empty() else { return None }
-  let lines = ["\{command} --\{group} options (key[=y|n], comma-separated)"]
-  for key in names {
-    let value = if key == "all-proposals" {
-      "per proposal"
-    } else if group == "wasm" {
-      if key == "stack-switching" || key == "nan-canonicalization" {
-        "n"
-      } else {
-        "y"
-      }
-    } else if ["cli", "inherit-stdin", "inherit-stdout", "inherit-stderr"].contains(
-        key,
-      ) {
-      "y"
-    } else {
-      "n"
+  let entries = definitions(command, group)
+  guard !entries.is_empty() else { return None }
+  let lines = [
+    "\{command} --\{group} options (defaults shown)",
+    "Repeat \{flag} or use commas. A bare key means y. Values: y, n, true, false.",
+  ]
+  let dependencies = @validator.proposal_dependencies()
+  for (key, default_, description) in entries {
+    let label = match default_ {
+      Some(true) => key + "=y"
+      Some(false) => key + "=n"
+      None => key + "=per proposal"
     }
-    lines.push("  \{key}=\{value}")
+    lines.push("  " + label.pad_end(29, ' ') + description)
+    for (dependent, required) in dependencies {
+      if key == dependent {
+        let extra = if key == "gc" && command == "run" {
+          ", gc-support"
+        } else {
+          ""
+        }
+        lines.push("  " + " ".repeat(29) + "Requires \{required}\{extra}")
+      }
+    }
   }
   match group {
     "wasm" => {
       lines.push(
-        "gc requires function-references, which requires reference-types.",
+        "Explicit requests enable implicit prerequisites. Disabling a prerequisite",
       )
       lines.push(
-        "relaxed-simd requires simd. all-proposals sets the Core baseline.",
+        "turns off implicit dependents. Conflicting explicit settings are errors.",
       )
-      if command == "run" {
-        lines.push("gc-support=n also disables gc.")
-      }
     }
     "wasi" =>
-      lines.push(
-        "common enables all standard streams. cli=n disables the built-in Preview 1 host.",
-      )
-    "debug" if command == "run" =>
-      lines.push(
-        "Use debug-info for DWARF (--dwarf) and logging for diagnostic output.",
-      )
-    "optimize" => lines.push("formbt is also available as --formbt.")
+      lines.push("Inheritance, --env, --dir and --dir-ro require cli=y.")
     _ => ()
   }
   Some(lines.join("\n"))
-}
-
-///|
-fn proposal_keys() -> Array[String] {
-  [
-    "all-proposals", "bulk-memory", "stack-switching", "gc", "function-references",
-    "reference-types", "simd", "relaxed-simd", "multi-memory", "memory64", "custom-page-sizes",
-    "threads", "shared-memory", "exceptions", "tail-call", "multi-value", "extended-const",
-    "mutable-globals", "sign-extension", "saturating-float-to-int",
-  ]
 }
 
 ///|

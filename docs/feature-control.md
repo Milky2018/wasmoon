@@ -7,8 +7,11 @@ See also the [CLI guide](cli.md).
 
 ## Command line
 
-Use the [Wasmtime option groups](https://docs.wasmtime.dev/cli-options.html)
-for equivalent settings. This is a subset with Wasmoon-specific keys.
+Use `wasmoon run -W help` for Core settings and `wasmoon run -S help` for
+Preview 1. Each group lists the defaults, a short description and its
+requirements for the selected command. The spelling follows a subset of
+[Wasmtime option groups](https://docs.wasmtime.dev/cli-options.html) with
+additional Wasmoon-specific keys.
 
 ```sh
 wasmoon run -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
@@ -41,42 +44,81 @@ required cancellation checks.
 | Command | Accepted settings |
 | --- | --- |
 | `run` | All Core `-W` settings, all `-S` and `-D` keys, `-O formbt`, `--no-jit` |
-| `test` | Core proposals, NaN canonicalization, `-O formbt`, `--no-jit`. Keep the WAST host fixtures and `--wasmtime-validation` separate. |
-| `explore` | Core proposals, NaN canonicalization, `-D logging`, `-O formbt`, `-C enable-cancellation`. Compile without linking, executing, or reading the cache. |
-| `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Reject Core flags for component text conversion until that path validates nested modules. |
-| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and `-W component-implements` where enforced. Keep `-O formbt` for execution and existing `--no-jit` scopes. Apply the same Core policy to middleware. |
-| `component --run --http` | Additionally accept `-D logging` for HTTP diagnostics. Preserve `--http`, `--network`, and Preview 2/3 host selection. |
-| Parse-only commands, `disasm`, `wasm2wat`, WIT and JSON conversion | No execution or validation switches. Preserve the ability to inspect unsupported input. |
+| `test` | Core proposals, NaN canonicalization, `-O formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
+| `explore` | Core proposals, NaN canonicalization, `-D logging`, `-O formbt`, `-C enable-cancellation`. Compiles without executing or reading the cache. |
+| `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
+| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `-O formbt`. |
+| `component --run --http` | Also accepts `-D logging` for HTTP diagnostics. Network grants and Preview 2/3 host selection remain separate. |
+| Parse-only commands, `disasm`, `wasm2wat`, WIT and JSON conversion | No execution or validation switches. Unsupported input can still be inspected. |
 
 The `gc-support` setting applies to `run`. WAST and component Stores can grow
 as the script or host adds modules. They keep their existing heap provisioning.
 
-### Parsing and diagnostics
+## Resolving dependencies
 
-- Repeat groups or separate keys with commas. A bare key means `y`.
-  Accepted values are `y`, `n`, `true` and `false`. After `--`, the guest
-  receives the remaining arguments unchanged, including `-W` and `-D`.
-- Resolution starts with defaults, applies `all-proposals`, then applies
-  explicit keys independent of order. Equal duplicates coalesce. Conflicting
-  values for a key, including aliases, fail. A disabled prerequisite turns
-  off implicit dependents. Enabling a dependent explicitly enables implicit
-  prerequisites, including after `all-proposals=n`.
-- Invalid options and conflicting dependencies produce a diagnostic and
-  exit code 2. A module using a disabled proposal fails validation. Component
-  commands retain their existing output and guest status conventions.
-- Use `wasmoon run -W help`, `wasmoon run -S help` and similar commands to see
-  the applicable keys and defaults. `settings` and `config show` include the
-  defaults for `run`.
-- `debug-info` and `dump-on-trap` require the JIT. `formbt` has no effect
-  in interpreter mode.
+A bare key means `y`. Accepted values are `y`, `n`, `true` and `false`. Repeat
+groups or separate keys with commas. After `--`, the guest receives the
+remaining arguments unchanged, including `-W` and `-D`.
 
-| Example | Expected outcome |
+1. Start with the defaults in the [feature table](#core-feature-policy).
+   `all-proposals` sets a baseline for Core proposals only.
+2. Apply individual settings. Equal duplicates coalesce. Conflicting values
+   for a key, including aliases, fail. Argument order never breaks a tie.
+3. An explicit `y` enables omitted prerequisites. An explicit `n` disables
+   implicit dependents. Both rules propagate through the entire chain.
+   A conflict between explicit settings is a usage error.
+
+| Command options | Result |
 | --- | --- |
-| `-W all-proposals=n,gc=y` | Enable GC, function references and reference types. All other Core proposal switches stay off. |
-| `-W simd=n,relaxed-simd=y` | Exit 2. Relaxed SIMD requires SIMD. |
-| `-S cli=n --dir .` | Exit 2. A directory grant requires the built-in host. |
-| `-W gc=n` with a valid, unused struct declaration | Validation fails before linking. |
-| `-S cli=n` with an unresolved P1 import | Linking fails, even with a cache entry. |
+| `-W all-proposals=n,gc=y` | Enables only GC, function references and reference types among Core proposals. |
+| `-W reference-types=n` | Also disables function references and GC. |
+| `-W gc=n` | Keeps function references and reference types available. |
+| `-W simd=n` | Also disables relaxed SIMD. |
+| `-W simd=n -W relaxed-simd=y` | Exits with 2 in either order. |
+| `-W gc-support=n,gc=y` | Exits with 2. Core `run` requires heap permission for GC. |
+| `-S cli=n --dir .` | Exits with 2. A directory grant requires the built-in host. |
+| `-S cli=n` with an unresolved Preview 1 import | Linking fails even with a warm cache. |
+
+### Host, debugging and execution options
+
+| Setting | Default | Requirement or effect |
+| --- | --- | --- |
+| `-S cli` | y | Disabling skips the built-in Preview 1 host and turns off implicit stream inheritance. |
+| `-S inherit-stdin`, `inherit-stdout`, `inherit-stderr` | y with `cli=y` | Explicit inheritance requires `cli=y`. |
+| `-S inherit-env` | n | Requires `cli=y`. Explicit `--env` values take precedence. |
+| `-S common` | n | Enables all three streams. Explicitly disabling any of them conflicts. |
+| `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
+| `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
+| `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
+| `-O formbt` | n | Tunes JIT code. Has no effect in interpreter mode. |
+| `-C enable-cancellation` | n | Applies only to `explore`. Execution retains required checks. |
+
+### Reading a diagnostic
+
+Invalid options and conflicting settings exit with 2. For example,
+`wasmoon run -W gc=y,reference-types=n app.wasm` reports the entire chain.
+
+```text
+Error: conflicting WebAssembly features
+  gc=y requires function-references=y
+  function-references=y requires reference-types=y
+  reference-types=n was explicitly specified
+help: remove reference-types=n or disable gc
+```
+
+A valid policy can still reject a module. For example, a module declaring a
+struct at type index zero fails with exit code 1 under `-W gc=n`, even if
+the struct is unused. `run` identifies the main file or the named preload.
+
+```text
+Error: module 'app.wasm': requires disabled feature 'gc'
+  --> type[0]: struct
+help: enable it with -W gc=y and remove conflicting settings
+```
+
+For function bodies the location identifies the function and its enclosing
+top-level instruction. Component commands retain their output and guest
+status conventions. Use `settings` or `config show` to inspect the defaults.
 
 ### Migration
 
@@ -105,27 +147,54 @@ Disabling a proposal rejects its use even in unused declarations and unreachable
 instructions. The policy operates on decoded modules. Equivalent encodings that
 decode to the same Core constructs share the same policy.
 
-| Core proposal keys | Default | Coverage |
+The last column lists settings that turn off automatically when the row is
+disabled. Explicitly requesting one of those settings instead causes a
+conflict. A dash means there is no configuration-level dependency.
+
+| Core proposal | Default | Enables | Requires | Disabling also turns off |
+| --- | --- | --- | --- | --- |
+| `reference-types` | y | Reference values and table operations | — | `function-references`, `gc` |
+| `function-references` | y | Typed function references and calls | `reference-types` | `gc` |
+| `gc` | y | Structs, arrays, subtyping, recursive groups, casts and i31 | `function-references`, plus `gc-support` in Core run | — |
+| `simd` | y | v128 types and operations | — | `relaxed-simd` |
+| `relaxed-simd` | y | Relaxed vector operations | `simd` | — |
+| `bulk-memory` | y | Bulk operations and passive segments | — | — |
+| `multi-memory` | y | Multiple linear memories | — | — |
+| `memory64` | y | 64-bit tables and memories | — | — |
+| `custom-page-sizes` | y | Nonstandard memory page sizes | — | — |
+| `threads` | y | Atomic instructions | — | — |
+| `shared-memory` | y | Shared memory declarations | — | — |
+| `exceptions` | y | Tags, handlers and exception references | — | — |
+| `tail-call` | y | Tail calls | — | — |
+| `multi-value` | y | Multiple results and block parameters | — | — |
+| `extended-const` | y | Extended initializers | — | — |
+| `mutable-globals` | y | Mutable global imports and exports | — | — |
+| `sign-extension` | y | Scalar sign extension | — | — |
+| `saturating-float-to-int` | y | Saturating conversions | — | — |
+| `stack-switching` | n | Continuations and handlers | — | — |
+
+`all-proposals` covers those 19 rows, including stack switching. It does
+not enforce every original MVP binary encoding rule. MVP funcref tables
+and indirect calls remain available with `reference-types=n`.
+
+| Additional `-W` key | Default | Effect outside `all-proposals` |
 | --- | --- | --- |
-| `gc` | on | Struct, array, subtyping, recursive groups, GC heap types, casts, i31, conversions and constant expressions |
-| `function-references`, `reference-types` | on | Typed function references and calls, reference values, tables, elements and instructions. Preserve MVP funcref tables and indirect calls. |
-| `bulk-memory` | on | Reuse existing instruction and segment rules, including passive data and elements |
-| `simd`, `relaxed-simd` | on | v128 types and operations, relaxed opcodes separately |
-| `multi-memory`, `memory64`, `custom-page-sizes` | on | Imported and defined memories, indices, 64-bit tables and memories, page size |
-| `threads`, `shared-memory` | on | Atomic instructions and shared memory declarations respectively. Neither grants a thread host import. |
-| `exceptions`, `tail-call`, `multi-value` | on | Tags, handlers and exception references, return calls, multi-result signatures and block parameters |
-| `extended-const`, `mutable-globals`, `sign-extension`, `saturating-float-to-int` | on | Extended initializers, mutable global imports and exports, scalar sign extension and non-trapping conversions |
-| `stack-switching` | off | Continuation types, references, instructions and handlers |
+| `gc-support` | y | Core `run` only. Disabling it also disables implicit `gc`. Enabling it permits heap use without forcing allocation. |
+| `nan-canonicalization` | n | Controls arithmetic NaNs in `run`, `test` and `explore`. |
+| `component-implements` | y | Checks component implements declarations in component commands. |
 
-`all-proposals` changes the Core rows above, including stack switching. It
-does not change host grants, engine choice, NaN handling, heap permission,
-component options or debug settings. The group controls the listed proposals.
-It does not enforce every binary encoding rule of the original Wasm MVP.
+### Instructions with multiple requirements
 
-Relaxed SIMD requires SIMD. GC requires function references, which require
-reference types. A `return_call_ref` instruction needs both tail calls and
-function references. Bulk memory remains independently configurable.
-`component-implements` defaults on and belongs to component validation.
+Some settings can be selected independently even though a particular module
+uses both. The validator checks these cases when it encounters the input.
+
+| Module construct | Required proposals |
+| --- | --- |
+| `return_call_ref` | `tail-call` and `function-references` |
+| `resume_throw` | `stack-switching` and `exceptions` |
+| An atomic operation on a declared shared memory | `threads` for the instruction and `shared-memory` for the declaration |
+
+Neither memory setting grants a host thread API.
 
 ## Embedding
 
@@ -142,6 +211,17 @@ let instance = @executor.instantiate_validated_module_with_imports(
   store, validated, imports,
 )
 ```
+
+The CLI and embedders share `WasmFeatures::resolve`. An omitted named
+argument inherits its value. Passing `true` or `false` is explicit.
+For example, `WasmFeatures::resolve(all_proposals=false, gc=true)` enables
+the same three proposals as `-W all-proposals=n,gc=y`. Passing
+`gc=true, reference_types=false` raises `FeatureConflict` with the path
+`["gc", "function-references", "reference-types"]`. The CLI presents that
+path as a usage error. Embedders handle the error before validation.
+`WasmFeatures()` retains the ordinary defaults and the legacy
+`bulk_memory` and `stack_switching` arguments. Heap permission, host grants
+and debug flags belong to the caller and are separate from Core validation.
 
 For parsed input, use `@validator.ValidatedModule::new(module_, features~)`.
 The validated snapshot retains its policy. A supplied `features` argument
