@@ -318,7 +318,7 @@ fn load_artifact_with_imports_using_registrar(
   register_safepoints : (JITContext) -> Bool,
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule raise JITModuleLoadError {
-  let artifact = loaded.artifact()
+  let artifact = loaded.verified().metadata
   let total_funcs = artifact_context_function_count(
     artifact,
     func_signatures.length(),

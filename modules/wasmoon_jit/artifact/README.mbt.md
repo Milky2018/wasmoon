@@ -3,11 +3,19 @@
 Target-portable ordinary data for Wasmoon Cwasm files and persistent JIT cache
 entries.
 
-The package defines the compatibility manifest, stable import and function
-identities, logical signatures, and the complete unlinked code-object payload.
-Relocations remain symbolic. Artifacts never contain process addresses,
-executable-memory addresses, linked images, MilkIR, Target VCode,
-allocation results, or frame-planning objects.
+Format 14 separates the manifest, identities, signatures and per-function
+metadata from a contiguous code section. The first 12 bytes contain the
+`cwas` magic, version and metadata extent including the header. The code
+section starts at the next target mapping boundary and extends to EOF.
+Each function starts at a 64-byte boundary. Gaps and space for the target
+linker's remaining veneers are zero-filled. Padding between functions is
+excluded from the executable code quota.
+
+Local calls and tail calls within branch range use relative displacements.
+Function order, body lengths and veneer reservations determine those
+displacements and must be preserved together. Imports, runtime symbols,
+address-dependent references and out-of-range branches retain symbolic
+relocations. The file contains no process addresses.
 
 Decoding and encoding belong to this package. Compatibility checks, target
 code-object verification, symbol resolution, executable-memory allocation, and
@@ -19,15 +27,15 @@ and safepoint roots before allocation. Malformed input, incompatible versions,
 invalid UTF-8, unknown tags, truncation, and limit violations are reported as
 structured `ArtifactDecodeError` values.
 
-Format 13 retains optional original source-byte offsets and bounded native
-source ranges. A range covers `[offset, offset + length)`; gaps and zero-length
+The format retains optional original source-byte offsets and bounded native
+source ranges. A range covers `[offset, offset + length)`. Gaps and zero-length
 legacy point metadata establish no instruction extent. Source offsets are
 independent of native instruction offsets. Invalid, overlapping or out-of-code
 ranges are rejected during code-object verification before installation. Older
-artifact versions are rejected rather than interpreted with the new schema.
+artifact versions are rejected.
 
 Source sites store the physical offset flag in the low bit and the inline
 depth in the upper seven bits. Up to 127 logical frames follow in outermost
 to innermost order. Sites with zero or one frame retain their previous
-encoding. Readers predating codegen revision `direct-vcode-81` reject sites
+encoding. Readers predating codegen revision `direct-vcode-82` reject sites
 with multiple frames. The JIT cache checks the codegen revision before reuse.

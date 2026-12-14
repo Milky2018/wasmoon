@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon_jit/native/exec_memory",
   "Milky2018/wasmoon_jit/native/layout" @context_layout,
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/milkir/native_types" @native,

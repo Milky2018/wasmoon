@@ -154,7 +154,7 @@ test "live artifact and encoded artifact share verification" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 13,
+      #|    format_version: 14,
       #|    target: {
       #|      architecture: X64,
       #|      operating_system_abi: MacOS,

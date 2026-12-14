@@ -313,10 +313,10 @@ test "component preparation applies the range-check profile at O0" {
     guard prepared.artifacts.values().to_array() is [artifact] else {
       fail("expected one core module")
     }
-    let calls = artifact.functions[1].relocations.filter(r => {
-      r.target is Code(symbol) && symbol.name == "wasm.func.0"
-    })
-    assert_eq(calls.length(), if formbt { 0 } else { 1 })
+    assert_eq(
+      artifact.functions[1].sources.any(s => s.source.inline_origin is Some(_)),
+      formbt,
+    )
   }
 }
 
@@ -348,10 +348,8 @@ test "inlined component stores retain the original core instruction offsets" {
   )
   assert_eq(prepared.artifacts.length(), 2)
   for _, artifact in prepared.artifacts {
-    assert_false(
-      artifact.functions[1].relocations.any(r => {
-        r.target is Code({ name: "wasm.func.0", })
-      }),
+    assert_true(
+      artifact.functions[1].sources.any(s => s.source.inline_origin is Some(_)),
     )
   }
   for code in [Some(prepared), None] {
