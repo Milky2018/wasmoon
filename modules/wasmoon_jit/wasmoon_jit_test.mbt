@@ -1894,3 +1894,38 @@ test "VMContext reusable ABI layout matches JIT fixed prefix" {
   inspect(memory.base_offset, content="0")
   inspect(memory.current_length_offset, content="8")
 }
+
+///|
+test "entry bindings share normalized ABI signatures and distinguish result positions" {
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let a = cache.bind(None)
+  let b = cache.bind(None)
+  let entry = a.address([I64, F32], [V128])
+  assert_eq(b.address([ExternRef, F32], [V128]), entry)
+  assert_true(b.address([I64], [F32, V128]) != entry)
+  assert_true(b.address([I64, F64], [V128]) != entry)
+  cache.clear()
+  assert_true(cache.bind(None).address([I64, F32], [V128]) != entry)
+  assert_eq(a.address([I64, F32], [V128]), entry)
+}
+
+///|
+test "failed entry installation returns its quota and leaves no cache entry" {
+  let quota = @jit_ffi.Quota(4096L)
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let entries = cache.bind(Some(quota))
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try entries.address([F64], []) catch {
+    @wasmoon_jit.JitInstallError::TrampolineAllocationFailed(..) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("expected an entry allocation failure")
+  }
+  assert_eq(quota.used(), 0L)
+  fail_native_allocation_for_tests(0)
+  assert_true(entries.address([F64], []) != 0L)
+  assert_true(quota.used() > 0L)
+  entries.clear()
+  assert_eq(quota.used(), 0L)
+}

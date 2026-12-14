@@ -68,3 +68,19 @@ test "x64 hostcall trampolines align the stack before C bridge calls" {
   inspect(x64_hostcall_stack_adjust(16), content="24")
   inspect(x64_hostcall_stack_adjust(17), content="40")
 }
+
+///|
+test "static integer entries charge the same logical bytes as generated code" {
+  for target in [NativeTarget::AArch64, X64] {
+    for params in 0..<3 {
+      for results in 0..<2 {
+        let code = build_entry_trampoline_for_target(
+          Array::make(params, I64),
+          Array::make(results, I32),
+          target,
+        )
+        assert_eq(integer_entry_charge(target, params + results), code.length())
+      }
+    }
+  }
+}

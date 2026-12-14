@@ -11,6 +11,15 @@ pub using @artifact_loader {
 struct LoadedArtifact {
   verified : @artifact_loader.LoadedArtifact
   safepoints : @jit_ffi.PreparedSafepoints?
+  entries : EntryTrampolineCache
+}
+
+///|
+/// Host entry code shared by instances of this verified artifact.
+pub fn LoadedArtifact::entry_trampolines(
+  self : LoadedArtifact,
+) -> EntryTrampolineCache {
+  self.entries
 }
 
 ///|
@@ -51,7 +60,7 @@ fn prepare_loaded_artifact(
   } else {
     None
   }
-  { verified, safepoints, }
+  { verified, safepoints, entries: EntryTrampolineCache(), }
 }
 
 ///|
