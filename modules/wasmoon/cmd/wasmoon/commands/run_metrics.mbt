@@ -6,6 +6,8 @@ priv struct RunMetrics {
   origin : @perf.PerfTick
   mut last_us : Int64
   phases : Map[String, Int64]
+  mut native_heap : Bool
+  mut wasi : Bool
 }
 
 ///|
@@ -15,6 +17,8 @@ fn begin_run_metrics() -> RunMetrics? {
     origin: @perf.tick_now(),
     last_us: 0L,
     phases: {},
+    native_heap: false,
+    wasi: false,
   })
 }
 
@@ -35,6 +39,8 @@ async fn finish_run_metrics(metrics : RunMetrics?) -> Unit noraise {
       "schema_version": 1,
       "command_us": Json(m.last_us),
       "phases_us": Json(m.phases),
+      "native_gc_heap": Json(m.native_heap),
+      "wasip1": Json(m.wasi),
     }
     @fs.write_text(m.path, report.stringify()) catch {
       message => @logger.warn("Failed to write run metrics: \{message}")

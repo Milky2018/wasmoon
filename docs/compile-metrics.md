@@ -138,6 +138,8 @@ report serialization and some final destruction are outside this interval.
 The `phases_us` values sum to `command_us` (both use integer microseconds encoded
 as JSON strings). Failed and interpreter runs can have partial phase sets;
 consumers must not accept those as complete cold JIT measurements.
+The `native_gc_heap` and `wasip1` booleans report whether the shared Store
+created a native heap and whether the command selected the Preview 1 host.
 
 The `read_and_parse` phase includes argument preparation and loading and
 validating preloads. The `validate` phase covers the main module.

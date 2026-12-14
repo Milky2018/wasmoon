@@ -13,6 +13,13 @@ pub fn ValidatedModule::features(self : ValidatedModule) -> WasmFeatures {
 }
 
 ///|
+/// A closed set of Core modules with no host-provided GC objects can only
+/// construct managed objects if one of them declares a struct or array type.
+pub fn ValidatedModule::declares_gc_objects(self : ValidatedModule) -> Bool {
+  self.module_.types.any(t => t.composite is (Struct(_) | Array(_)))
+}
+
+///|
 pub fn ValidatedModule::new(
   module_ : @types.Module,
   bulk_memory~ : Bool = true,

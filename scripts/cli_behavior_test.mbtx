@@ -224,6 +224,24 @@ async fn main {
   ignore(check(["run", "-W", "function-references=n", wasm, "--invoke", "indirect"], 1, env={"WASMOON_JIT_CACHE_DIR": cache}, err_has=["function-references"]))
   ignore(check(["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={"WASMOON_JIT_CACHE_DIR":cache, "WASMOON_JIT_CACHE_REPORT":report}))
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
+  let gc_wat = tmp + "/gc.wat"
+  let gc_binary = tmp + "/gc.wasm"
+  let setup = tmp + "/setup.json"
+  let setup_env = {"WASMOON_RUN_METRICS_FILE": setup, "WASMOON_JIT_CACHE_DIR": cache}
+  @fs.write_text(gc_wat, "(module (type $s (struct (field i32))) (func (export \"_start\") (result i32) i32.const 42 struct.new $s struct.get $s 0))")
+  ignore(@process.run(tools, ["wat2wasm", gc_wat, "-o", gc_binary]))
+  for _ in 0..<2 {
+    ignore(check(["run", gc_binary], 0, stdout="42\n", env=setup_env))
+    assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": true, "wasip1": false, .. })
+    ignore(check(["run", "-W", "gc=n", gc_binary], 1, env=setup_env, err_has=["gc support"]))
+    ignore(check(["run", "-W", "gc-support=n", wasm, "--invoke", "reference"], 0, stdout="42\n", env=setup_env))
+    assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": false, "wasip1": false, .. })
+  }
+  ignore(check(["run", "-W", "gc-support=n,gc=y", gc_binary], 2))
+  ignore(check(["run", "--preload", "gc=" + gc_binary, wasm, "--invoke", "bulk"], 0, stdout="42\n", env=setup_env))
+  assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": true, .. })
+  ignore(check(["run", "--preload", "p1=" + dir + "wasi_exit.wat", wasm, "--invoke", "bulk"], 0, stdout="42\n", env=setup_env))
+  assert_true(@json.parse(@fs.read_text(setup)) is { "native_gc_heap": false, "wasip1": true, .. })
   let dump = "jit-trap-0-fail.log"
   @fs.write_text(
     tmp + "/trap.wat",

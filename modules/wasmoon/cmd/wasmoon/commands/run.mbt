@@ -212,7 +212,10 @@ pub async fn run_wasm(
     }
   }
   defer linker.close()
-  if use_jit {
+  // Choose the shared representation before any initializer can allocate.
+  let needs_heap = validated.declares_gc_objects() ||
+    inputs.any(input => input.2.declares_gc_objects())
+  if use_jit && needs_heap {
     linker.get_store().enable_c_heap() catch {
       error => {
         @logger.error("Failed to initialize native GC heap: \{error}")
@@ -224,6 +227,10 @@ pub async fn run_wasm(
   let store = linker.get_store()
   let needs_wasi = wasi.cli &&
     (imports_wasi(mod_) || inputs.any(input => imports_wasi(input.1)))
+  if run_metrics is Some(metrics) {
+    metrics.native_heap = store.native_heap() is Some(_)
+    metrics.wasi = needs_wasi
+  }
   let exclusive_input = needs_wasi &&
     wasi.stdin &&
     @host_io.claim_exclusive_input(0) == 0
@@ -844,10 +851,13 @@ async fn run_with_jit(
             }
           }
           @logger.debug("JIT: Calling function \{func_idx}")
-          store.begin_gc_tracing()
-          defer store.end_gc_tracing()
+          let heap = store.native_heap()
+          if heap is Some(_) {
+            store.begin_gc_tracing()
+          }
+          defer (if heap is Some(_) { store.end_gc_tracing() })
           // Set up GC heap for JIT execution if c_heap is available
-          match store.native_heap() {
+          match heap {
             Some(heap) => {
               // Compute canonical type indices for proper type equivalence checking
               let (types, groups) = store.current_type_graph()

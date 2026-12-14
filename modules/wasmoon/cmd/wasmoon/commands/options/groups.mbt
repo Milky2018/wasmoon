@@ -56,8 +56,8 @@ pub fn keys(command : String, group : String) -> Array[String] {
         "cli", "inherit-stdin", "inherit-stdout", "inherit-stderr", "inherit-env",
         "common",
       ]
-    ("run" | "test" | "explore", "wasm") =>
-      proposal_keys() + ["nan-canonicalization"]
+    ("run", "wasm") => proposal_keys() + ["nan-canonicalization", "gc-support"]
+    ("test" | "explore", "wasm") => proposal_keys() + ["nan-canonicalization"]
     ("validate" | "wat2wasm", "wasm") => proposal_keys()
     ("run", "debug") => ["logging", "debug-info", "dump-on-trap"]
     ("explore" | "component", "debug") => ["logging"]
@@ -135,6 +135,10 @@ pub fn features(
     required || enabled(key)
   }
   let gc = values.get("gc") is Some(true)
+  let heap = values.get("gc-support").unwrap_or(true)
+  if !heap && gc {
+    raise OptionError("gc=y requires gc-support=y")
+  }
   let functions = prerequisite("function-references", gc)
   let references = prerequisite(
     "reference-types",
@@ -146,7 +150,7 @@ pub fn features(
     stack_switching=enabled("stack-switching"),
     reference_types=references,
     function_references=functions,
-    gc=enabled("gc"),
+    gc=heap && enabled("gc"),
     simd~,
     relaxed_simd=enabled("relaxed-simd"),
     multi_memory=enabled("multi-memory"),

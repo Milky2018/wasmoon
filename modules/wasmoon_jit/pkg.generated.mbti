@@ -594,6 +594,7 @@ pub fn NativeJITContext::set_table_pointers(Self, Array[@bridge.JITTable?]) -> U
 pub fn NativeJITContext::setup_gc(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_gc_environment(Self, @bridge.CHeap, PreparedGCEnvironment) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_gc_with_func_table(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32], Int64, Int32) -> Unit raise GCSetupError
+pub fn NativeJITContext::setup_reference_metadata(Self, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise GCSetupError
 pub fn NativeJITContext::setup_segments(Self, Array[@types.Data], Array[Array[Int64]], data_dropped? : Array[Bool], elem_dropped? : Array[Bool]) -> Unit raise NativeSetupError
 pub fn NativeJITContext::start_continuation(Self, Int64, Int64, FixedArray[Int64], Int32, stack_size? : Int64, capture_exceptions? : Bool) -> NativeJITContinuation raise NativeFiberError
 pub fn NativeJITContext::take_wasi_exit_code(Self) -> Int32

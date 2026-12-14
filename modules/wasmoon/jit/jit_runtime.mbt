@@ -1348,6 +1348,19 @@ pub fn JITModule::throw_store_exception_values(
 }
 
 ///|
+pub fn JITModule::setup_reference_metadata(
+  self : JITModule,
+  types : Array[@types.SubType],
+  canonical_indices : Array[Int32],
+  func_type_indices : Array[Int32],
+) -> Unit raise @wasmoon_jit.GCSetupError {
+  guard self.context is Some(context) else { raise MissingJITContext }
+  context.ctx.setup_reference_metadata(
+    types, canonical_indices, func_type_indices,
+  )
+}
+
+///|
 pub fn JITModule::setup_gc(
   self : JITModule,
   heap : @wasmoon_jit.CHeap,
