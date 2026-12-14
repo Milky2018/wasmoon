@@ -37,13 +37,17 @@ fn ExecCode::try_alloc(
 ///|
 fn ExecCode::try_stage(
   size : Int32,
+  file~ : @exec_memory.CodeFile? = None,
   code_bytes~ : Int32 = size,
   reservation~ : @jit_ffi.Reservation? = None,
 ) -> ExecCode? {
   if size <= 0 {
     return None
   }
-  let code = stage_exec_managed(size, code_bytes~)
+  let code = match file {
+    Some(file) => file.stage(file.size().to_int() - size, size, code_bytes)
+    None => stage_exec_managed(size, code_bytes~)
+  }
   if exec_code_pointer(code) == 0L {
     None
   } else {
@@ -55,10 +59,11 @@ fn ExecCode::try_stage(
 }
 
 ///|
-fn ExecCode::finalize(self : ExecCode, code : Array[Byte]) -> Bool {
-  let size = code.length()
-  let bytes = FixedArray::makei(size, i => code[i])
-  finalize_exec_managed(self.0, bytes, size) == 0
+fn ExecCode::finalize(self : ExecCode, image : FixedArray[Byte]?) -> Bool {
+  match image {
+    Some(bytes) => finalize_exec_managed(self.0, bytes, bytes.length()) == 0
+    None => self.0.seal_mapped()
+  }
 }
 
 ///|

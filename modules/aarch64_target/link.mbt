@@ -82,12 +82,24 @@ pub fn[Target] AArch64LinkPlan::veneer_offsets(
 }
 
 ///|
+pub const AARCH64_VENEER_SIZE = 16
+
+///|
+// ldr x16, #8 followed by br x16.
+const BRANCH_VENEER = 0xd61f020058000050UL
+
+///|
 fn append_branch_veneer(code : Array[Byte]) -> Int32 {
   let offset = code.length()
-  code.append([
-    b'\x50', b'\x00', b'\x00', b'\x58', b'\x00', b'\x02', b'\x1f', b'\xd6', b'\x00',
-    b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00', b'\x00',
-  ])
+  for i in 0..<AARCH64_VENEER_SIZE {
+    code.push(
+      if i < 8 {
+        (BRANCH_VENEER >> (8 * i)).to_byte()
+      } else {
+        b'\x00'
+      },
+    )
+  }
   offset
 }
 
@@ -179,64 +191,78 @@ fn write_word(code : Array[Byte], offset : Int32, word : UInt32) -> Unit {
 }
 
 ///|
-fn write_address(code : Array[Byte], offset : Int32, address : Int64) -> Unit {
-  let bits = address.reinterpret_as_uint64()
-  for byte in 0..<8 {
-    code[offset + byte] = ((bits >> (byte * 8)) & 0xFFUL).to_byte()
-  }
+fn fits_branch26(delta : Int64) -> Bool {
+  delta % 4L == 0L && delta >= -0x8000000L && delta < 0x8000000L
 }
 
 ///|
-fn patch_branch(
+fn branch_word(word : UInt32, delta : Int64) -> UInt32 {
+  (word & 0xFC000000U) |
+  ((delta / 4L).to_int() & 0x3FFFFFF).reinterpret_as_uint()
+}
+
+///|
+/// Patch a B or BL in place when its byte displacement fits imm26.
+pub fn try_patch_branch26(
   code : Array[Byte],
   offset : Int32,
   delta : Int64,
-  relocation_index : Int32,
-) -> Unit raise AArch64LinkError {
-  if delta % 4L != 0L {
-    raise RelocationOutOfRange(index=relocation_index)
+) -> Bool {
+  if offset < 0 ||
+    offset > code.length() - 4 ||
+    offset % 4 != 0 ||
+    !fits_branch26(delta) {
+    return false
   }
-  let words = delta / 4L
-  if words < -0x2000000L || words > 0x1FFFFFFL {
-    raise RelocationOutOfRange(index=relocation_index)
-  }
-  let immediate = words.to_int() & 0x3FFFFFF
-  let word = (read_word(code, offset) & 0xFC000000U) |
-    immediate.reinterpret_as_uint()
-  write_word(code, offset, word)
+  write_word(code, offset, branch_word(read_word(code, offset), delta))
+  true
 }
 
 ///|
-fn patch_page21(
-  code : Array[Byte],
-  offset : Int32,
-  pc : Int64,
-  target : Int64,
-  relocation_index : Int32,
-) -> Unit raise AArch64LinkError {
+pub fn relocate_page21(word : UInt32, pc : Int64, target : Int64) -> UInt32? {
   let delta = (target >> 12) - (pc >> 12)
   if delta < -0x100000L || delta > 0xFFFFFL {
-    raise RelocationOutOfRange(index=relocation_index)
+    return None
   }
   let bits = delta.to_int() & 0x1FFFFF
   let immlo = bits & 0x3
   let immhi = (bits >> 2) & 0x7FFFF
-  let word = (read_word(code, offset) & 0x9F00001FU) |
+  Some(
+    (word & 0x9F00001FU) |
     (immlo << 29).reinterpret_as_uint() |
-    (immhi << 5).reinterpret_as_uint()
-  write_word(code, offset, word)
+    (immhi << 5).reinterpret_as_uint(),
+  )
 }
 
 ///|
-fn patch_page_offset12(
-  code : Array[Byte],
-  offset : Int32,
-  target : Int64,
-) -> Unit {
+pub fn relocate_page_offset12(word : UInt32, target : Int64) -> UInt32 {
   let immediate = (target.reinterpret_as_uint64() & 0xFFFUL).to_int()
-  let word = (read_word(code, offset) & 0xFFC003FFU) |
-    (immediate << 10).reinterpret_as_uint()
-  write_word(code, offset, word)
+  (word & 0xFFC003FFU) | (immediate << 10).reinterpret_as_uint()
+}
+
+///|
+/// Emit little-endian writes for a verified branch and its reserved veneer.
+pub fn relocate_branch26(
+  base : Int64,
+  offset : Int32,
+  word : UInt32,
+  target : Int64,
+  veneer : Int32,
+  write : (Int32, Int64, Int32) -> Unit,
+) -> Bool {
+  let delta = target - (base + offset.to_int64())
+  if fits_branch26(delta) {
+    write(offset, branch_word(word, delta).to_int64(), 4)
+  } else {
+    let jump = veneer.to_int64() - offset.to_int64()
+    if veneer < 0 || !fits_branch26(jump) {
+      return false
+    }
+    write(offset, branch_word(word, jump).to_int64(), 4)
+    write(veneer, BRANCH_VENEER.reinterpret_as_int64(), 8)
+    write(veneer + 8, target, 8)
+  }
+  true
 }
 
 ///|
@@ -249,43 +275,46 @@ pub fn[Target] AArch64LinkPlan::link(
     raise InvalidCodeBase(address=code_address)
   }
   let code = self.code.copy()
+  fn write(offset : Int32, value : Int64, width : Int32) -> Unit {
+    for i in 0..<width {
+      code[offset + i] = (value >> (8 * i)).to_byte()
+    }
+  }
   for index, relocation in self.relocations {
     guard resolve(relocation.target) is Some(resolved) else {
       raise UnresolvedRelocation(index~)
     }
     let target = resolved + relocation.addend
     match relocation.kind {
-      Call26 | Jump26 => {
-        let pc = code_address + relocation.offset.to_int64()
-        let direct_delta = target - pc
-        if direct_delta % 4L == 0L &&
-          direct_delta / 4L >= -0x2000000L &&
-          direct_delta / 4L <= 0x1FFFFFFL {
-          patch_branch(code, relocation.offset, direct_delta, index)
-        } else {
-          let veneer = self.veneer_offsets[index]
-          if veneer < 0 {
-            raise RelocationOutOfRange(index~)
-          }
-          patch_branch(
-            code,
+      Call26 | Jump26 =>
+        if !relocate_branch26(
+            code_address,
             relocation.offset,
-            veneer.to_int64() - relocation.offset.to_int64(),
-            index,
-          )
-          write_address(code, veneer + 8, target)
+            read_word(code, relocation.offset),
+            target,
+            self.veneer_offsets[index],
+            write,
+          ) {
+          raise RelocationOutOfRange(index~)
         }
+      Page21 => {
+        guard relocate_page21(
+            read_word(code, relocation.offset),
+            code_address + relocation.offset.to_int64(),
+            target,
+          )
+          is Some(word) else {
+          raise RelocationOutOfRange(index~)
+        }
+        write_word(code, relocation.offset, word)
       }
-      Page21 =>
-        patch_page21(
+      PageOffset12 =>
+        write_word(
           code,
           relocation.offset,
-          code_address + relocation.offset.to_int64(),
-          target,
-          index,
+          relocate_page_offset12(read_word(code, relocation.offset), target),
         )
-      PageOffset12 => patch_page_offset12(code, relocation.offset, target)
-      Absolute64 => write_address(code, relocation.offset, target)
+      Absolute64 => write(relocation.offset, target, 8)
     }
   }
   code
