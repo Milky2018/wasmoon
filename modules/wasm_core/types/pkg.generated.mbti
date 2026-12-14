@@ -76,6 +76,8 @@ pub fn int64_pair_to_v128_le(Int64, Int64) -> Bytes
 
 pub fn int_to_hex(Int32) -> String
 
+pub fn memory_max_pages32(Int64?) -> Int32?
+
 pub fn simd_plain_opcodes() -> ReadOnlyArray[(Int32, Instruction)]
 
 pub fn to_hex_byte(Int32) -> String
