@@ -144,7 +144,7 @@ fn match_flag(matches : @argparse.Matches, name : String) -> Bool {
 fn main {
   let command = build_command()
   let argv = @env.args()[1:]
-  if @options.group_help(argv) is Some(help) {
+  if @options.group_help(argv, tools=true) is Some(help) {
     println(help)
     return
   }

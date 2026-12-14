@@ -252,8 +252,12 @@ fn proposals() -> Array[(String, Bool?, String)] {
 }
 
 ///|
-pub fn group_help(argv : ArrayView[String]) -> String? {
+pub fn group_help(argv : ArrayView[String], tools~ : Bool = false) -> String? {
   guard argv is [command, flag, "help"] else { return None }
+  // This runs before argparse checks the executable's subcommand list.
+  if tools != (command is ("validate" | "wat2wasm")) {
+    return None
+  }
   let group = match flag {
     "-S" | "--wasi" => "wasi"
     "-W" | "--wasm" => "wasm"

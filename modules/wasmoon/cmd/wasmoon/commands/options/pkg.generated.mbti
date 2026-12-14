@@ -12,7 +12,7 @@ pub const WAST_OPT_LEVEL : Int32 = 0
 
 pub fn features(Map[String, Bool]) -> @validator.WasmFeatures raise OptionError
 
-pub fn group_help(ArrayView[String]) -> String?
+pub fn group_help(ArrayView[String], tools? : Bool) -> String?
 
 pub fn keys(String, String) -> Array[String]
 

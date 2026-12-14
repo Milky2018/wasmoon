@@ -34,11 +34,15 @@ test "group help reports dependencies and defaults in the command scope" {
   assert_true(run.contains("Requires reference-types"))
   assert_true(run.contains("Requires simd"))
   assert_true(run.contains("stack-switching=n"))
-  let tools = @options.group_help(["validate", "--wasm", "help"]).unwrap()
+  assert_true(@options.group_help(["validate", "-W", "help"]) is None)
+  assert_true(@options.group_help(["run", "-S", "help"], tools=true) is None)
+  let tools = @options.group_help(["validate", "--wasm", "help"], tools=true).unwrap()
   assert_true(tools.contains("Requires function-references"))
   assert_false(
     tools.contains("gc-support") || tools.contains("nan-canonicalization"),
   )
-  assert_true(@options.group_help(["validate", "-D", "help"]) is None)
+  assert_true(
+    @options.group_help(["validate", "-D", "help"], tools=true) is None,
+  )
   assert_true(@options.group_help(["run", "--", "-W", "help"]) is None)
 }

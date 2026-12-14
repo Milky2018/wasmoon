@@ -321,6 +321,12 @@ async fn main {
   } else {
     "./wasmoon-tools"
   }
+  ignore(check(["validate", "-W", "help"], 2, stdout=""))
+  ignore(
+    @process.run(tools, ["run", "-S", "help"], stderr=Collect, accepted_exit_code=code => {
+      code == 2
+    }),
+  )
   let nested = tmp + "/nested.wasm"
   @fs.write_text(
     nested + ".wat",
