@@ -1,11 +1,22 @@
 ///|
-/// Only large leaf bodies amortize a separate cache read and write.
 const MIN_CACHED_INSTRUCTIONS : Int32 = 256
 
 ///|
+/// Constant folding can reduce a large Wasm body to a tiny return sequence.
+const MIN_PERSISTED_CODE_BYTES : Int32 = 64
+
+///|
+/// All occurrences of a key share one entry, relative to its first instruction.
+priv struct ScalarSlot {
+  mut entry : @artifact.FunctionCode?
+  mut repeated : Bool
+}
+
+///|
 priv struct ScalarCache {
-  hits : Map[Int32, @artifact.FunctionCode]
-  misses : Map[Int32, (String, @artifact.CompatibilityManifest, Int64)]
+  slots : Map[Int32, (ScalarSlot, Int64)]
+  misses : Array[(String, @artifact.CompatibilityManifest, ScalarSlot)]
+  mut reused : Int32
 }
 
 ///|
@@ -49,7 +60,7 @@ async fn lookup_scalar_functions(
   // Per-function feature usage is not recorded by the native compiler.
   // Reuse only baseline code so the module's emitted feature set stays exact.
   guard manifest.required_cpu_features.is_empty() &&
-    !code.imports.any(i => i.desc is Memory(_)) else {
+    sources.any(positions => positions.length() >= MIN_CACHED_INSTRUCTIONS) else {
     return None
   }
   let imports = @types.count_func_imports(code.imports)
@@ -58,6 +69,12 @@ async fn lookup_scalar_functions(
       g.init is [I32Const(_) | I64Const(_) | F32Const(_) | F64Const(_)]
     })
   let layout = @types.Module()
+  // Match the frontend's memory index space, including imported memories.
+  for imp in code.imports {
+    if imp.desc is Memory(memory) {
+      layout.memories.push(memory)
+    }
+  }
   layout.memories.append(code.memories)
   if scalar_globals {
     layout.globals.append(code.globals)
@@ -74,11 +91,14 @@ async fn lookup_scalar_functions(
   }
   let layout_bytes = @encoder.encode_bytes(layout)
   append_i64_identity_bytes(features, layout_bytes.length().to_int64())
-  let prefix = Bytes::from_array(features) + layout_bytes
+  let layout_digest = Bytes::from_array(
+    @crypto.sha256(Bytes::from_array(features) + layout_bytes),
+  )
   let unit = @types.Module()
   unit.type_rec_groups.push(0)
   unit.funcs.push(0)
-  let cache : ScalarCache = { hits: {}, misses: {}, }
+  let cache : ScalarCache = { slots: {}, misses: [], reused: 0, }
+  let by_path : Map[String, ScalarSlot] = Map([])
   for i, body in code.codes {
     guard sources.get(i) is Some(positions) &&
       positions.length() >= MIN_CACHED_INSTRUCTIONS &&
@@ -110,39 +130,41 @@ async fn lookup_scalar_functions(
     let identity = artifact_module_identity(
       "scalar-function",
       @encoder.encode_bytes(unit),
-      prefix + Bytes::from_array(spacing),
+      layout_digest + Bytes::from_array(spacing),
     )
     let key = { ..manifest, module_identity: identity, }
     let path = jit_cache_file(dir, key) + ".func"
-    let index = imports + i
-    if load_jit_cache(path, { ..compatibility, module_identity: identity, })
-      is Some(loaded) &&
-      loaded.artifact().functions is [entry] {
-      cache.hits[index] = relocate_scalar(entry, index, base.to_int64())
-    } else {
-      cache.misses[index] = (path, key, base.to_int64())
+    let slot = match by_path.get(path) {
+      Some(slot) => {
+        slot.repeated = true
+        slot
+      }
+      None => {
+        let slot : ScalarSlot = { entry: None, repeated: false, }
+        if load_jit_cache(path, { ..compatibility, module_identity: identity, })
+          is Some(loaded) &&
+          loaded.artifact().functions is [entry] {
+          slot.entry = Some(entry)
+        } else {
+          cache.misses.push((path, key, slot))
+        }
+        by_path[path] = slot
+        slot
+      }
     }
+    cache.slots[imports + i] = (slot, base.to_int64())
   }
   Some(cache)
 }
 
 ///|
-async fn ScalarCache::save(
-  self : ScalarCache,
-  functions : Array[@artifact.FunctionCode],
-) -> Unit noraise {
-  for entry in functions {
-    guard self.misses.get(entry.identity.function_index)
-      is Some((path, manifest, base)) &&
-      entry.relocations.is_empty() &&
-      entry.safepoints.is_empty() else {
+async fn ScalarCache::save(self : ScalarCache) -> Unit noraise {
+  for (path, manifest, slot) in self.misses {
+    guard slot.entry is Some(entry) &&
+      (slot.repeated || entry.code.length() >= MIN_PERSISTED_CODE_BYTES) else {
       continue
     }
-    save_jit_cache(path, {
-      manifest,
-      imports: [],
-      functions: [relocate_scalar(entry, 0, -base)],
-    })
+    save_jit_cache(path, { manifest, imports: [], functions: [entry], })
     |> ignore
   }
 }

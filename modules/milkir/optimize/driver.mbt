@@ -328,23 +328,26 @@ fn optimize_o1(func : @milkir.Function) -> OptResult {
 }
 
 ///|
-/// Run default optimizations (Cranelift-aligned O2 path).
-pub fn optimize(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-  // Mandatory passes are independent of function size and run before budgets
-  // are selected, so dead and aliased IR does not consume expensive work.
-  let mut analysis = FunctionAnalysis::build(func)
-  let pre_cleanup = run_optimized_mandatory_pre_cleanup(
+/// Instruction cleanup preserves the graph. Diamond conversion can change it.
+fn normalize_for_optimization(
+  func : @milkir.Function,
+) -> (OptResult, FunctionAnalysis) {
+  let analysis = FunctionAnalysis::build(func)
+  let result = run_optimized_mandatory_pre_cleanup(
     func,
     analysis=Some(analysis),
   )
-  if pre_cleanup.changed {
-    result.mark_changed()
-  }
   if prepare_integer_diamonds(func).changed {
     result.mark_changed()
-    analysis = FunctionAnalysis::build(func)
+    return (result, FunctionAnalysis::build(func))
   }
+  (result, analysis)
+}
+
+///|
+/// Run default optimizations (Cranelift-aligned O2 path).
+pub fn optimize(func : @milkir.Function) -> OptResult {
+  let (result, analysis) = normalize_for_optimization(func)
   if hoist_single_block_arithmetic(func, analysis) {
     result.mark_changed()
   }
@@ -357,22 +360,7 @@ pub fn optimize(func : @milkir.Function) -> OptResult {
 ///|
 /// O3: Aggressive optimizations including loop optimizations
 fn optimize_o3(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-  // Normalize once so loop transforms do not spend work on dead or aliased
-  // input. The full acyclic rewrite/GVN pipeline runs only after structural
-  // loop transforms have exposed their final expression graph.
-  let mut analysis = FunctionAnalysis::build(func)
-  let normalization = run_optimized_mandatory_pre_cleanup(
-    func,
-    analysis=Some(analysis),
-  )
-  if normalization.changed {
-    result.mark_changed()
-  }
-  if prepare_integer_diamonds(func).changed {
-    result.mark_changed()
-    analysis = FunctionAnalysis::build(func)
-  }
+  let (result, analysis) = normalize_for_optimization(func)
   let cfg = analysis.cfg
   let loops = analysis.natural_loops()
   let definitions = if loops.is_empty() {
@@ -406,8 +394,10 @@ fn optimize_o3(func : @milkir.Function) -> OptResult {
   let loop_changed = licm_result.changed ||
     unroll_result.changed ||
     sr_result.changed
-  if unroll_result.changed {
-    analysis = FunctionAnalysis::build(func)
+  let analysis = if unroll_result.changed {
+    FunctionAnalysis::build(func)
+  } else {
+    analysis
   }
   if run_acyclic_pipeline_after_normalization(func, loop_changed, O3, analysis).changed {
     result.mark_changed()

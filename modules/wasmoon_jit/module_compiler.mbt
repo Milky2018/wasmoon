@@ -235,14 +235,60 @@ pub fn build_jit_artifact_manifest(
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
+  plan_jit_compilation(
+    mod_,
+    source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
+    actual_memory_max~,
+    opt_level,
+    local_compile_mask~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+    target~,
+    identity_namespace~,
+  ).manifest
+}
+
+///|
+priv struct CompilationPlan {
+  manifest : @artifact.CompatibilityManifest
+  mask : Array[Bool]?
+  count : Int32
+}
+
+///|
+fn plan_jit_compilation(
+  mod_ : @types.Module,
+  source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
+  actual_memory_max~ : Int32? = None,
+  opt_level : Int32,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  target~ : NativeTarget? = None,
+  identity_namespace~ : String = "wasm-module",
+) -> CompilationPlan raise JitPipelineError {
   let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or_else(() => {
     module_indirect_subtype_check_reason(mod_) is Some(_)
   })
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
-  let effective_compile_mask = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() &&
-      count_true_mask(mask) > 0 => Some(mask)
-    _ => None
+  let selected = match local_compile_mask {
+    Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
+    _ => 0
+  }
+  let effective_compile_mask = if selected > 0 {
+    local_compile_mask.map(m => m.copy())
+  } else {
+    None
   }
   let allow_inlining = normalize_opt_level(opt_level) >= 2 || formbt
   let features = jit_semantic_feature_bytes(
@@ -267,7 +313,7 @@ pub fn build_jit_artifact_manifest(
     enable_cancellation,
     nan_canonicalization~,
   )
-  match target {
+  let manifest = match target {
     Some(target) =>
       build_artifact_manifest(
         target,
@@ -295,6 +341,15 @@ pub fn build_jit_artifact_manifest(
         ),
         policy~,
       )
+  }
+  {
+    manifest,
+    mask: effective_compile_mask,
+    count: if selected > 0 {
+      selected
+    } else {
+      mod_.codes.length()
+    },
   }
 }
 
@@ -597,8 +652,9 @@ pub fn compile_validated_module_to_jit(
 /// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
   mod_ : @types.Module,
-  prepared_manifest? : @artifact.CompatibilityManifest,
-  reused~ : Map[Int32, @artifact.FunctionCode] = Map([]),
+  prepared? : CompilationPlan,
+  preparation_us~ : Int64 = 0L,
+  scalar_cache~ : ScalarCache? = None,
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
@@ -628,7 +684,7 @@ fn compile_trusted_module_to_jit(
   } else {
     None
   }
-  if prepared_manifest is None && target is None {
+  if prepared is None && target is None {
     let _ = host_native_target() catch {
       err => {
         let message = err.to_string()
@@ -650,43 +706,17 @@ fn compile_trusted_module_to_jit(
     None
   }
   let num_imports = @types.count_func_imports(mod_.imports)
-  let (compile_mask, total_compile_funcs) = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() => {
-      let count = count_true_mask(mask)
-      if count > 0 {
-        (
-          Some(if prepared_manifest is Some(_) { mask } else { mask.copy() }),
-          count,
-        )
-      } else {
-        (None, mod_.codes.length())
-      }
-    }
-    _ => (None, mod_.codes.length())
-  }
-  if perf_on {
-    @perf.reset_module(total_compile_funcs)
-  }
-  if debug && on_debug is Some(log_debug) {
-    let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
-    if force_subtype_indirect_check.unwrap_or(subtype_check_reason is Some(_)) {
-      let reason = subtype_check_reason.unwrap_or("unknown")
-      log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
-    } else {
-      log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
-    }
-  }
-  let manifest = match prepared_manifest {
-    Some(manifest) => manifest
+  let plan = match prepared {
+    Some(plan) => plan
     None =>
-      build_jit_artifact_manifest(
+      plan_jit_compilation(
         mod_,
         source_module~,
         instance_rewritten~,
         rewritten_binary~,
         actual_memory_max~,
         opt_level,
-        local_compile_mask=compile_mask,
+        local_compile_mask~,
         force_subtype_indirect_check~,
         enable_cancellation~,
         nan_canonicalization~,
@@ -701,13 +731,26 @@ fn compile_trusted_module_to_jit(
             on_progress,
             Failed,
             progress_start,
-            total_compile_funcs,
+            mod_.codes.length(),
             0,
             message=Some(message),
           )
           raise ManifestFailed(message)
         }
       }
+  }
+  let { manifest, mask: compile_mask, count: total_compile_funcs, } = plan
+  if perf_on {
+    @perf.reset_module(total_compile_funcs)
+  }
+  if debug && on_debug is Some(log_debug) {
+    let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
+    if force_subtype_indirect_check.unwrap_or(subtype_check_reason is Some(_)) {
+      let reason = subtype_check_reason.unwrap_or("unknown")
+      log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
+    } else {
+      log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
+    }
   }
   let translation_ctx = @wasm_frontend.translation_context_from_module(
     mod_,
@@ -755,7 +798,7 @@ fn compile_trusted_module_to_jit(
   if module_preparation_tick is Some(tick) {
     @perf.record_module_subphase_us(
       "module_preparation",
-      @perf.elapsed_us(tick),
+      preparation_us + @perf.elapsed_us(tick),
     )
   }
   let order = native_compiler.countdown_compile_order(
@@ -775,8 +818,13 @@ fn compile_trusted_module_to_jit(
     if check_cancel() {
       raise Cancelled
     }
-    if reused.get(num_imports + i) is Some(entry) {
-      functions.push(entry)
+    let func_idx = num_imports + i
+    let candidate = scalar_cache.bind(cache => cache.slots.get(func_idx))
+    if candidate is Some((slot, base)) && slot.entry is Some(entry) {
+      functions.push(relocate_scalar(entry, func_idx, base))
+      if scalar_cache is Some(cache) {
+        cache.reused += 1
+      }
       compiled_count += 1
       continue
     }
@@ -785,7 +833,6 @@ fn compile_trusted_module_to_jit(
     } else {
       None
     }
-    let func_idx = num_imports + i
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
     let func_name = jit_function_name(mod_, func_idx)
@@ -953,6 +1000,11 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
+    if candidate is Some((slot, base)) &&
+      entry.relocations.is_empty() &&
+      entry.safepoints.is_empty() {
+      slot.entry = Some(relocate_scalar(entry, 0, -base))
+    }
     functions.push(entry)
     if check_cancel() {
       raise Cancelled
@@ -1009,7 +1061,7 @@ fn compile_trusted_module_to_jit(
     })
   }
   if module_tick is Some(tick) {
-    @perf.set_module_compile_us(@perf.elapsed_us(tick))
+    @perf.set_module_compile_us(preparation_us + @perf.elapsed_us(tick))
   }
   emit_compile_progress(
     on_progress,

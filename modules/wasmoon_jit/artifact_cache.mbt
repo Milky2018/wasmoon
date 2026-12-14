@@ -244,18 +244,16 @@ pub async fn load_or_compile_validated_jit(
   on_debug~ : ((String) -> Unit)? = None,
 ) -> JITCacheResult {
   let code = validated.snapshot()
-  let mask = match local_compile_mask {
-    Some(m) if m.length() == code.codes.length() && m.contains(true) =>
-      Some(m.copy())
-    _ => None
-  }
-  let manifest = build_jit_artifact_manifest(
+  // Trap dumps require the in-memory IR, which cached artifacts do not retain.
+  let cache_dir = if dump_on_trap { None } else { cache_dir }
+  let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
+  let plan = plan_jit_compilation(
     code,
     source_module~,
     instance_rewritten~,
     actual_memory_max~,
     opt_level,
-    local_compile_mask=mask,
+    local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -264,6 +262,9 @@ pub async fn load_or_compile_validated_jit(
   ) catch {
     err => raise JITCompileError::ManifestFailed(err.to_string())
   }
+  // Attribute manifest construction to compilation, excluding cache I/O.
+  let preparation_us = plan_tick.map(@perf.elapsed_us).unwrap_or(0L)
+  let manifest = plan.manifest
   let compatibility = jit_artifact_compatibility(manifest)
   let path = cache_dir.map(dir => jit_cache_file(dir, manifest))
   if cache_dir is Some(dir) &&
@@ -283,30 +284,29 @@ pub async fn load_or_compile_validated_jit(
     on_stage(Verify)
     return { loaded, debug_db: None, cache_hit: true, write_result: None, }
   }
-  let functions = if cache_dir is Some(dir) &&
+  let scalar_cache = if cache_dir is Some(dir) &&
     !@perf.enabled() &&
-    !dump_on_trap &&
     !enable_cancellation {
     lookup_scalar_functions(
-      dir, code, manifest, compatibility, mask, actual_memory_max, formbt, instruction_sources,
+      dir,
+      code,
+      manifest,
+      compatibility,
+      plan.mask,
+      actual_memory_max,
+      formbt,
+      instruction_sources,
     )
   } else {
     None
   }
-  let reused = match functions {
-    Some(cache) => cache.hits
-    None => Map([])
-  }
-  if !reused.is_empty() && on_debug is Some(log) {
-    log("JIT: reused \{reused.length()} cached functions")
-  }
   on_stage(Lookup)
   let (artifact, debug_db) = compile_trusted_module_to_jit(
     code,
-    prepared_manifest=manifest,
-    reused~,
+    prepared=plan,
+    preparation_us~,
+    scalar_cache~,
     opt_level~,
-    local_compile_mask=mask,
     actual_memory_max~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -322,8 +322,11 @@ pub async fn load_or_compile_validated_jit(
   on_stage(Compile)
   let loaded = verify_artifact(artifact, compatibility)
   on_stage(Verify)
-  if functions is Some(cache) {
-    cache.save(artifact.functions)
+  if scalar_cache is Some(cache) {
+    if cache.reused > 0 && on_debug is Some(log) {
+      log("JIT: reused \{cache.reused} cached functions")
+    }
+    cache.save()
   }
   let write_result = if path is Some(file) {
     let result = save_jit_cache(file, artifact)

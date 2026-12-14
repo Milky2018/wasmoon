@@ -101,13 +101,18 @@ for original source-byte positions, cache compatibility and exception delivery.
 
 `wasmoon run` caches binary preloads and the main module separately. On a
 module miss, the CLI and `ValidatedJITInput::load_or_compile` can reuse large
-scalar functions from related binaries in the same trusted cache directory.
+scalar functions from the same module or related binaries in the same trusted
+cache directory. Functions with at least 256 Wasm instructions are candidates.
+Identical keys share a single lookup, compilation and write. A unique body
+that emits fewer than 64 native code bytes skips the separate file write.
 The `.cwasm.func` files contain unlinked baseline code without relocations or
 safepoints. Their keys include the function signature, locals, body, memory
-layout, numeric globals, instruction spacing and compilation policy. Loading
+layout (including imported memories), numeric globals, instruction spacing
+and compilation policy. Loading
 rebinds the function index and original byte positions before module verification.
 The CLI's cache report describes the whole module. Use `run --debug` to see
-how many functions were reused on a miss.
+how many functions were reused on a miss. Trap dumps bypass both caches
+because they need the compiler's in-memory debug data.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no
