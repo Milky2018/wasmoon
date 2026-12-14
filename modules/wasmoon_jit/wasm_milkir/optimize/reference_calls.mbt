@@ -246,6 +246,12 @@ fn specialize_constant_table_calls(
       match (call.opcode, call.args) {
         (Memory(StoreAt(I32, off)), [address, value]) if context.has_single_unshared_memory() &&
           heap_i32_address(function, call) is Some(_) => {
+          // A closure's capture fields can follow its table slot.
+          if stored is Some((prev, delta, _)) &&
+            (off + 4L <= delta || delta + 4L <= off) &&
+            @generic.same_address_expression(function, prev, address, 6) {
+            continue
+          }
           stored = match function.defining_inst(value) {
             Some({ opcode: Scalar(IntConst(k)), .. }) if targets.contains(
                 k.to_int(),

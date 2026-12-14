@@ -169,13 +169,13 @@ test "changed and unrelated lengths trap at the upper check on the first iterati
 }
 
 ///|
-test "an earlier conditional store leaves the range-check budget intact" {
+test "polled range checks take priority and one leaves room for an RC pair" {
   let wat =
     #|(module (memory 1)
-    #| (func $inc (param $p i32) (local $v i32)
-    #|   local.get $p i32.const 8 i32.sub local.set $p
-    #|   local.get $p i32.load local.tee $v i32.const 32 i32.ge_s if
-    #|     local.get $p local.get $v i32.const 32 i32.add i32.store end)
+    #| (func $inc (param $p i32) (local $v i32) (local $addr i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $addr
+    #|   local.get $addr i32.load local.tee $v i32.const 32 i32.ge_s if
+    #|     local.get $addr local.get $v i32.const 32 i32.add i32.store end)
     #| (func $guard (param $i i32) (param $lo i32) (param $hi i32)
     #|   local.get $i local.get $hi i32.le_s if
     #|     local.get $i local.get $lo i32.ge_s if else unreachable end
@@ -187,15 +187,33 @@ test "an earlier conditional store leaves the range-check budget intact" {
     #|   local.get $i i32.const 1 i32.add i32.const 0 local.get $hi call $guard
     #|   local.get $i i32.const 2 i32.add i32.const 0 local.get $hi call $guard
     #|   local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
-    #|   local.get $i i32.const 1 i32.add local.set $i br $next end end))
+    #|   local.get $i i32.const 1 i32.add local.set $i br $next end end)
+    #| (func $free (param i32) unreachable)
+    #| (func $dec (param $p i32) (local $rc i32) (local $addr i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $addr
+    #|   local.get $addr i32.load local.tee $rc i32.const 64 i32.ge_s if
+    #|     local.get $addr local.get $rc i32.const 32 i32.sub i32.store
+    #|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+    #| (func (export "pair") (param $p i32) (param $n i32) (result i32) (local $v i32)
+    #|   loop $l local.get $p call $inc
+    #|     local.get $n i32.const 0 i32.const 100 call $guard
+    #|     local.get $p i32.load offset=8 local.set $v
+    #|     local.get $p call $dec
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end local.get $v))
   let artifact = compile_module(
     @encoder.encode_bytes(@core_wat.parse(wat)),
     opt_level=2,
     formbt=true,
+    enable_cancellation=true,
   )
   let calls = artifact.functions[2].relocations
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   assert_true(calls.any(r => r.target is Code({ name: "wasm.func.0", })))
+  let pair = artifact.functions[5].relocations
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.1", })))
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.0", })))
+  assert_false(pair.any(r => r.target is Code({ name: "wasm.func.4", })))
+  assert_true(pair.any(r => r.target is Code({ name: "wasm.func.3", })))
 }
 
 ///|

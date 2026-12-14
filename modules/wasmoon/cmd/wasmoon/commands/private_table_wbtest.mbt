@@ -185,7 +185,7 @@ test "private WASI tables specialize only defined slots in a closed Store" {
 }
 
 ///|
-test "inlined wrapper reloads the slot written by its first indirect target" {
+test "inlined wrapper retains the slot across captures but reloads after a write" {
   let source =
     #|(module (type $t (func (param i32) (result i32)))
     #| (memory 1) (table 2 2 funcref) (elem (i32.const 0) func $write $inc)
@@ -195,7 +195,13 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
     #|   local.get $x local.get $p i32.load call_indirect (type $t)
     #|   local.get $p i32.load call_indirect (type $t))
     #| (func (export "run") (type $t) i32.const 16 i32.const 0 i32.store
-    #|   i32.const 16 local.get 0 call $apply))
+    #|   i32.const 16 local.get 0 i32.store offset=12
+    #|   i32.const 16 local.get 0 i32.store offset=4
+    #|   i32.const 16 local.get 0 i32.store offset=8
+    #|   i32.const 16 local.get 0 call $apply)
+    #| (func (export "overlap") (type $t) i32.const 16 i32.const 0 i32.store offset=4
+    #|   i32.const 16 local.get 0 i32.store offset=1
+    #|   i32.const 41 i32.const 16 i32.load offset=4 call_indirect (type $t)))
   let m = @core_wat.parse(source)
   let (a, _) = compile_validated_module_to_jit(
     validate_module_for_execution(m),
@@ -216,6 +222,10 @@ test "inlined wrapper reloads the slot written by its first indirect target" {
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
   jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
   assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [41L]), [42L])
+  // The high byte of the unaligned store replaces the low byte of the slot.
+  assert_eq(jit.call_with_context(jit.get_func(4).unwrap(), [0x01000000L]), [
+    42L,
+  ])
 }
 
 ///|
