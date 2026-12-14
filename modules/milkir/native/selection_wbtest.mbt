@@ -881,6 +881,21 @@ test "trap lowering preserves the typed reason independently of its message" {
 }
 
 ///|
+test "compare select folds a reversed immediate without materializing the condition" {
+  let b = @milkir.FunctionBuilder("compare_select_immediate")
+  let x = b.add_param(I32)
+  let yes = b.add_param(I64)
+  let no = b.add_param(I64)
+  b.add_result(I64)
+  b.return_([b.select(b.icmp_slt(b.iconst_i32(42), x), yes, no)])
+  let trace = trace_lowering(b.finalize(), compare_immediates=true)
+  assert_true(
+    trace.operations is [IntCompareSelectImmediate(SignedGreaterThan, 42UL)],
+  )
+  assert_eq(trace.operands[0].length(), 3)
+}
+
+///|
 test "compare select accepts wider arms and retains a shared condition" {
   for share in [false, true] {
     let builder = @milkir.FunctionBuilder("compare_select")
