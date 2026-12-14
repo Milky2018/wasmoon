@@ -144,26 +144,23 @@ lldb -- ./wasmoon test path/to/test.wast
 
 ### Exploring Compilation Stages
 
-`explore` calls the same validated module compiler as a fresh `run`. A
-`JitDiagnosticsObserver` receives MilkIR before and after optimization, target
-VCode, allocated VCode, and the unlinked object from the actual emission.
-Ordinary compilation skips diagnostic rendering. Both paths use
-`VCODE_REGALLOC_VALIDATION` for internal verification.
+`explore` and `run --explore-output FILE` use the same validated JIT
+compiler. The latter captures a live compilation even when a matching cache
+entry exists. For offline inspection use `explore --entry EXPORT` with the
+same host and `--formbt` setting. See the [CLI options](cli.md#explore-compilation)
+for reproducing preload effects and other embedding policies.
 
-To reproduce a run, use the same input, host, `--invoke` export (usually
-`_start`), and `--formbt` setting. Use `--open-store` for the main module
-when the run includes preloads. If a preload supplies memory 0 with a
-lower maximum than the declared import limit, also pass that maximum in
-pages via `--memory-max`. See the [CLI options](cli.md#explore-compilation)
-for embedding policies. The function filter applies to diagnostics only, so
-the compiler can plan cross-function optimizations such as AArch64 countdown
-calls before emitting a selected caller.
+`JitDiagnosticsObserver` selects a function and the snapshots to render.
+The compiler plans cross-function optimizations before filtering reports.
+The native observer receives the actual unlinked object, so assembly and
+hex dumps reflect the same emission. Ordinary compilation skips diagnostic
+rendering. Both paths honor `VCODE_REGALLOC_VALIDATION`.
 
 ```bash
 # View MilkIR
 ./wasmoon explore test.wat --stage milkir
 
-# View every native compiler boundary
+# View native compiler boundaries without requiring LLVM
 ./wasmoon explore test.wat \
   --stage milkir --stage opt-milkir --stage vcode \
   --stage allocated-vcode --stage code-object --stage mc
