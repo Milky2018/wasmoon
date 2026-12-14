@@ -259,19 +259,73 @@ pub fn build_jit_artifact_manifest(
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
-  let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or(
-    module_indirect_subtype_check_reason(mod_) is Some(_),
-  )
-  let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
-  let effective_compile_mask = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() &&
-      count_true_mask(mask) > 0 => Some(mask)
-    _ => None
+  plan_jit_compilation(
+    mod_,
+    source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
+    actual_memory_max~,
+    opt_level,
+    local_compile_mask~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+    target~,
+    identity_namespace~,
+  ).manifest
+}
+
+///|
+priv struct CompilationPlan {
+  manifest : @artifact.CompatibilityManifest
+  mask : Array[Bool]?
+  count : Int32
+  opt_level : Int32
+  actual_memory_max : Int32?
+  subtype_reason : String?
+  formbt : Bool
+  closed_table : Bool
+}
+
+///|
+fn plan_jit_compilation(
+  mod_ : @types.Module,
+  source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
+  rewritten_binary~ : Bytes? = None,
+  actual_memory_max~ : Int32? = None,
+  opt_level : Int32,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  target~ : NativeTarget? = None,
+  identity_namespace~ : String = "wasm-module",
+) -> CompilationPlan raise JitPipelineError {
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("forced")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(mod_)
   }
-  let allow_inlining = normalize_opt_level(opt_level) >= 2 || formbt
+  let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
+  let selected = match local_compile_mask {
+    Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
+    _ => 0
+  }
+  let effective_compile_mask = if selected > 0 {
+    local_compile_mask.map(m => m.copy())
+  } else {
+    None
+  }
+  let opt_level = normalize_opt_level(opt_level)
+  let allow_inlining = opt_level >= 2 || formbt
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
-    use_subtype_indirect_check,
+    subtype_reason is Some(_),
     effective_compile_mask,
     formbt~,
     closed_table~,
@@ -291,7 +345,7 @@ pub fn build_jit_artifact_manifest(
     enable_cancellation,
     nan_canonicalization~,
   )
-  match target {
+  let manifest = match target {
     Some(target) =>
       build_artifact_manifest(
         target,
@@ -319,6 +373,20 @@ pub fn build_jit_artifact_manifest(
         ),
         policy~,
       )
+  }
+  {
+    manifest,
+    opt_level,
+    actual_memory_max,
+    subtype_reason,
+    formbt,
+    closed_table,
+    mask: effective_compile_mask,
+    count: if selected > 0 {
+      selected
+    } else {
+      mod_.codes.length()
+    },
   }
 }
 
@@ -694,13 +762,7 @@ fn compile_trusted_module_to_jit(
   diagnostics~ : JitDiagnosticsObserver? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
-  let perf_on = @perf.enabled()
-  let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
-  let module_preparation_tick = if perf_on && @perf.detail_enabled() {
-    Some(@perf.tick_now())
-  } else {
-    None
-  }
+  let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
   if target is None {
     let _ = host_native_target() catch {
       err => {
@@ -717,79 +779,15 @@ fn compile_trusted_module_to_jit(
       }
     }
   }
-  let debug_db : JITDebugDB? = if dump_on_trap {
-    Some(JITDebugDB())
-  } else {
-    None
-  }
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let (compile_mask, total_compile_funcs) = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() => {
-      let count = count_true_mask(mask)
-      if count > 0 {
-        (Some(mask.copy()), count)
-      } else {
-        (None, mod_.codes.length())
-      }
-    }
-    _ => (None, mod_.codes.length())
-  }
-  if perf_on {
-    @perf.reset_module(total_compile_funcs)
-  }
-  let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
-  let default_use_subtype_indirect_check = subtype_check_reason is Some(_)
-  let use_subtype_indirect_check = match force_subtype_indirect_check {
-    Some(v) => v
-    None => default_use_subtype_indirect_check
-  }
-  if debug && on_debug is Some(log_debug) {
-    if use_subtype_indirect_check {
-      let reason = subtype_check_reason.unwrap_or("unknown")
-      log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
-    } else {
-      log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
-    }
-  }
-  let translation_ctx = @wasm_frontend.translation_context_from_module(
-    mod_,
-    wasm_frontend_embedding_environment(
-      cancellation_safepoints=enable_cancellation,
-      context_shape=context_shape(mod_),
-    ),
-    memory_max_override=actual_memory_max,
-  )
-  let wasm_validation_context = @wasm_frontend.wasm_validation_context(
-    translation_ctx,
-  )
-  let immutable_tables = if closed_table {
-    private_tables(mod_)
-  } else {
-    Map([])
-  }
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
-    @wasm_frontend.scalar_callees(
-      translation_ctx,
-      mod_,
-      instruction_sources~,
-      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
-    )
-  } else {
-    Map([])
-  }
-  if nan_canonicalization {
-    scalar_callees.values().each(@optimize.canonicalize_nans)
-  }
-  let mut compiled_count = 0
-  let manifest = build_jit_artifact_manifest(
+  let plan = plan_jit_compilation(
     mod_,
     source_module~,
     instance_rewritten~,
     rewritten_binary~,
     actual_memory_max~,
     opt_level,
-    local_compile_mask=compile_mask,
-    force_subtype_indirect_check=Some(use_subtype_indirect_check),
+    local_compile_mask~,
+    force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
@@ -803,13 +801,104 @@ fn compile_trusted_module_to_jit(
         on_progress,
         Failed,
         progress_start,
-        total_compile_funcs,
-        compiled_count,
+        mod_.codes.length(),
+        0,
         message=Some(message),
       )
       raise ManifestFailed(message)
     }
   }
+  compile_planned_module(
+    mod_,
+    plan,
+    preparation_us=plan_tick.map(@perf.elapsed_us).unwrap_or(0L),
+    progress_start~,
+    debug~,
+    dump_on_trap~,
+    instruction_sources~,
+    on_progress~,
+    check_cancel~,
+    on_debug~,
+    diagnostics~,
+  )
+}
+
+///|
+fn compile_planned_module(
+  mod_ : @types.Module,
+  plan : CompilationPlan,
+  preparation_us~ : Int64,
+  progress_start~ : @perf.PerfTick,
+  scalar_cache~ : ScalarCache? = None,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
+  on_progress~ : (CompileProgress) -> Unit?,
+  check_cancel~ : () -> Bool = fn() { false },
+  on_debug~ : ((String) -> Unit)?,
+  diagnostics~ : JitDiagnosticsObserver? = None,
+) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
+  let perf_on = @perf.enabled()
+  let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
+  let module_preparation_tick = if perf_on && @perf.detail_enabled() {
+    module_tick
+  } else {
+    None
+  }
+  let debug_db = if dump_on_trap { Some(JITDebugDB()) } else { None }
+  let num_imports = @types.count_func_imports(mod_.imports)
+  let {
+    manifest,
+    mask: compile_mask,
+    count: total_compile_funcs,
+    opt_level,
+    actual_memory_max,
+    formbt,
+    closed_table,
+    subtype_reason,
+  } = plan
+  let enable_cancellation = manifest.policy.cancellation_safepoints
+  let nan_canonicalization = manifest.policy.nan_canonicalization
+  if perf_on {
+    @perf.reset_module(total_compile_funcs)
+  }
+  if debug && on_debug is Some(log_debug) {
+    if subtype_reason is Some(reason) {
+      log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
+    } else {
+      log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
+    }
+  }
+  let translation_ctx = @wasm_frontend.translation_context_from_module(
+    mod_,
+    wasm_frontend_embedding_environment(
+      cancellation_safepoints=enable_cancellation,
+      context_shape=manifest.context_shape,
+    ),
+    memory_max_override=actual_memory_max,
+  )
+  let wasm_validation_context = @wasm_frontend.wasm_validation_context(
+    translation_ctx,
+  )
+  let immutable_tables = if closed_table {
+    private_tables(mod_)
+  } else {
+    Map([])
+  }
+  let scalar_callees = if opt_level >= 2 || formbt {
+    @wasm_frontend.scalar_callees(
+      translation_ctx,
+      mod_,
+      instruction_sources~,
+      include_void_leaves=formbt && opt_level >= 2,
+    )
+  } else {
+    Map([])
+  }
+  if nan_canonicalization {
+    scalar_callees.values().each(@optimize.canonicalize_nans)
+  }
+  let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
   let native_compiler = NativeCompiler::for_manifest(manifest)
@@ -826,12 +915,12 @@ fn compile_trusted_module_to_jit(
   if module_preparation_tick is Some(tick) {
     @perf.record_module_subphase_us(
       "module_preparation",
-      @perf.elapsed_us(tick),
+      preparation_us + @perf.elapsed_us(tick),
     )
   }
   let order = native_compiler.countdown_compile_order(
     mod_,
-    enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
+    enabled=formbt && enable_cancellation && opt_level >= 2,
     local_compile_mask=compile_mask,
   )
   fn compile_body(
@@ -841,6 +930,11 @@ fn compile_trusted_module_to_jit(
   ) -> Unit raise JITCompileError {
     if check_cancel() {
       raise Cancelled
+    }
+    if scalar_cache is Some(cache) && cache.lookup(func_idx) is Some(entry) {
+      functions.push(entry)
+      compiled_count += 1
+      return
     }
     let function_preparation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
@@ -859,7 +953,6 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
-    let normalized_opt_level = normalize_opt_level(opt_level)
     let code = mod_.codes[i]
     let translation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
@@ -869,20 +962,29 @@ fn compile_trusted_module_to_jit(
     let function_preparation_us = function_preparation_tick.map(
       @perf.elapsed_us,
     )
-    let ir_func = @wasm_frontend.translate_function_body(
-      translation_ctx,
-      func_name,
-      func_type,
-      code.locals,
-      code.body,
-      instruction_sources=if i < instruction_sources.length() {
-        instruction_sources[i]
-      } else {
-        []
-      },
-    )
-    if nan_canonicalization {
-      @optimize.canonicalize_nans(ir_func)
+    let ir_func = if !closed_table &&
+      !dump_on_trap &&
+      diagnostics is None &&
+      order is None &&
+      translation_ctx.take_scalar_callee(scalar_callees, i) is Some(template) {
+      template
+    } else {
+      let translated = @wasm_frontend.translate_function_body(
+        translation_ctx,
+        func_name,
+        func_type,
+        code.locals,
+        code.body,
+        instruction_sources=if i < instruction_sources.length() {
+          instruction_sources[i]
+        } else {
+          []
+        },
+      )
+      if nan_canonicalization {
+        @optimize.canonicalize_nans(translated)
+      }
+      translated
     }
     let before = if observer is Some(d) && d.milkir {
       Some(ir_func.print(show_offsets=true))
@@ -904,7 +1006,7 @@ fn compile_trusted_module_to_jit(
       @perf.begin_function(
         func_idx,
         func_name,
-        normalized_opt_level,
+        opt_level,
         @optimize.instruction_count(ir_func),
       )
       if function_preparation_us is Some(duration_us) {
@@ -918,7 +1020,7 @@ fn compile_trusted_module_to_jit(
     let _ = @wasm_optimize.optimize_with_level(
       ir_func,
       wasm_validation_context,
-      @optimize.OptLevel::from_int(normalized_opt_level),
+      @optimize.OptLevel::from_int(opt_level),
       scalar_callees~,
       specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
       immutable_tables~,
@@ -1064,6 +1166,9 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
+    if scalar_cache is Some(cache) {
+      cache.record(entry)
+    }
     functions.push(entry)
     if check_cancel() {
       raise Cancelled
@@ -1141,7 +1246,7 @@ fn compile_trusted_module_to_jit(
     raise TargetFailed(message)
   }
   if module_tick is Some(tick) {
-    @perf.set_module_compile_us(@perf.elapsed_us(tick))
+    @perf.set_module_compile_us(preparation_us + @perf.elapsed_us(tick))
   }
   emit_compile_progress(
     on_progress,

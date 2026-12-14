@@ -51,10 +51,9 @@ priv struct MemoryAccess {
 
 ///|
 fn memory_access(
-  inst : @milkir.Inst,
+  opcode : @wasm_milkir.WasmOpcode?,
   context : @wasm_milkir.WasmValidationContext,
 ) -> MemoryAccess? {
-  let opcode = @wasm_milkir.decode_opcode(inst.opcode)
   let (contract, projection, array, write, length, signed) = match opcode {
     Some(ArrayLen) =>
       (
@@ -284,6 +283,30 @@ pub fn prepare_gc_memory(
   verify_input~ : Bool = true,
   on_event~ : (@milkir_native.NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> Unit raise @milkir.VerifyError {
+  prepare_memory_for_lowering(
+    function,
+    context,
+    split_array_payload~,
+    verify_input~,
+    on_event~,
+  )
+  |> ignore
+}
+
+///|
+priv struct LoweringFeatures {
+  heap : Bool
+  polls : Bool
+}
+
+///|
+fn prepare_memory_for_lowering(
+  function : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  split_array_payload~ : Bool,
+  verify_input~ : Bool,
+  on_event~ : (@milkir_native.NativeLowerEvent) -> Unit,
+) -> LoweringFeatures raise @milkir.VerifyError {
   fn validate(view : @milkir.ExtensionInstView) -> String? {
     validate_memory_extension(view, context, function.results)
   }
@@ -299,26 +322,36 @@ pub fn prepare_gc_memory(
     )
   }
   on_event(PreparationStarted(name="gc_memory_scan"))
-  let has_access = function.blocks.any(block => {
-    function
-    .block_instruction_ids(block)
-    .any(id => {
+  let mut has_access = false
+  let mut already_prepared = false
+  let mut allocations = false
+  let mut polls = false
+  for block in function.blocks {
+    for id in block.instruction_ids() {
       let inst = function.instruction_by_id(id).unwrap()
-      memory_access(inst, context) is Some(_) ||
-      @wasm_milkir.decode_opcode(inst.opcode)
-      is Some(RefCast(_, _) | RefTest(_, _))
-    })
-  })
-  let already_prepared = function.blocks.any(block => {
-    function
-    .block_instruction_ids(block)
-    .any(id => {
-      function.instruction_by_id(id).unwrap().opcode is Ext(extension, _) &&
-      (extension.effects is Some(_) || extension.reads_address_epoch)
-    })
-  })
+      guard inst.opcode is Ext(extension, _) else { continue }
+      if extension.effects is Some(_) || extension.reads_address_epoch {
+        already_prepared = true
+      }
+      match @wasm_milkir.decode(extension) {
+        Some(SafepointPoll) => polls = true
+        Some(
+          StructNew(_)
+          | StructNewDefault(_)
+          | ArrayNew(_)
+          | ArrayNewDefault(_),
+        ) => allocations = true
+        Some(RefCast(_, _) | RefTest(_, _)) => has_access = true
+        opcode =>
+          if !has_access && memory_access(opcode, context) is Some(_) {
+            has_access = true
+          }
+      }
+    }
+  }
+  let features = { heap: allocations || has_access || already_prepared, polls, }
   if !verify_input && !has_access && !already_prepared {
-    return
+    return features
   }
   let old_blocks = function.blocks.copy()
   let expand = has_access &&
@@ -362,7 +395,10 @@ pub fn prepare_gc_memory(
       let mut current = block
       for id in ids {
         let inst = function.instruction_by_id(id).unwrap()
-        let access = memory_access(inst, context)
+        let access = memory_access(
+          @wasm_milkir.decode_opcode(inst.opcode),
+          context,
+        )
         if inst.opcode is Ext(extension, signature) {
           inst.set_opcode(
             Ext(
@@ -406,33 +442,37 @@ pub fn prepare_gc_memory(
     }
     let order = cfg.reverse_postorder()
     function.blocks.clear()
+    let mut has_cycle = false
     for id in order {
       function.blocks.push(blocks[id])
       blocks.remove(id)
+      // In reverse postorder an edge to an already scheduled block closes a cycle.
+      if !has_cycle && cfg.successors[id].any(next => !blocks.contains(next)) {
+        has_cycle = true
+      }
     }
     for _, block in blocks {
       function.blocks.push(block)
     }
     on_event(PreparationStarted(name="gc_memory_physical_optimization"))
     @generic.optimize_with_level(function, O3) |> ignore
-    on_event(PreparationStarted(name="gc_memory_placement"))
-    if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
-      // Finish scalar cleanup once, after CFG-aware placement converges.
-      on_event(PreparationStarted(name="gc_memory_cleanup"))
-      @generic.optimize_with_level(function, O2) |> ignore
+    if has_cycle {
+      on_event(PreparationStarted(name="gc_memory_placement"))
+      if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
+        on_event(PreparationStarted(name="gc_memory_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      if @generic.predicate_counted_loop_bounds(function).changed {
+        on_event(PreparationStarted(name="gc_memory_predication_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      if @generic.unroll_dynamic_memory_loop(function).changed {
+        on_event(PreparationStarted(name="gc_memory_dynamic_unroll_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      on_event(PreparationStarted(name="gc_memory_loop_materializations"))
+      @generic.localize_loop_materializations(function) |> ignore
     }
-  }
-  if expand && @generic.predicate_counted_loop_bounds(function).changed {
-    on_event(PreparationStarted(name="gc_memory_predication_cleanup"))
-    @generic.optimize_with_level(function, O2) |> ignore
-  }
-  if expand && @generic.unroll_dynamic_memory_loop(function).changed {
-    on_event(PreparationStarted(name="gc_memory_dynamic_unroll_cleanup"))
-    @generic.optimize_with_level(function, O2) |> ignore
-  }
-  if expand {
-    on_event(PreparationStarted(name="gc_memory_loop_materializations"))
-    @generic.localize_loop_materializations(function) |> ignore
   }
   if expand && verify_input {
     on_event(PreparationStarted(name="gc_memory_output_validation"))
@@ -451,4 +491,5 @@ pub fn prepare_gc_memory(
       )
     }
   }
+  features
 }

@@ -31,8 +31,7 @@ pub fn localize_loop_materializations(function : @milkir.Function) -> OptResult 
     return result
   }
   let cfg = @milkir.CFG::build(function)
-  let dominance = cfg.compute_dominance()
-  let loops = cfg.find_loops()
+  let (dominance, loops) = cfg.analyze_loops()
   let definitions = loop_definition_blocks(function)
   for loop_ in loops {
     if loops.any(inner => {

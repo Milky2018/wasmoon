@@ -69,8 +69,6 @@ pub using @wasmoon_jit {
 
 ///|
 using @wasmoon_jit {
-  build_jit_artifact_manifest,
-  jit_artifact_compatibility,
   module_indirect_subtype_check_reason,
   compile_validated_module_to_jit,
   normalize_opt_level,
@@ -408,18 +406,16 @@ pub async fn run_with_options(
     }
     if use_jit {
       match
-        compile_native_module_context(
+        compile_preload(
           input.module_,
+          input.validated,
           preload_instance,
-          linker.get_store(),
+          store,
           opt_level,
-          fn(_count) { () },
-          fn(_error) { false },
-          source_module=input.bytes,
-          instruction_sources=input.sources,
-          prevalidated=Some(input.validated),
-          features~,
-          formbt~,
+          input.bytes,
+          input.sources,
+          formbt,
+          dump_on_trap,
         ) {
         Ok(context) => {
           preload_contexts.push(context)
@@ -622,35 +618,10 @@ fn run_jit_cache_location() -> RunJitCacheLocation? {
 }
 
 ///|
-fn run_jit_cache_file(
-  cache_dir : String,
-  manifest : @artifact.CompatibilityManifest,
-) -> String {
-  @wasmoon_jit.jit_cache_file(cache_dir, manifest)
-}
-
-///|
 async fn ensure_run_jit_cache_dir(
   location : RunJitCacheLocation,
 ) -> Bool noraise {
   @wasmoon_jit.ensure_jit_cache_dir(location.directory, parent=location.parent)
-}
-
-///|
-async fn load_run_jit_cache(
-  cache_file : String,
-  compatibility : @wasmoon_jit.ArtifactCompatibility,
-  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
-) -> @wasmoon_jit.LoadedArtifact? noraise {
-  @wasmoon_jit.load_jit_cache(cache_file, compatibility, limits~)
-}
-
-///|
-async fn save_run_jit_cache(
-  cache_file : String,
-  artifact : @artifact.Artifact,
-) -> Result[Unit, String] noraise {
-  @wasmoon_jit.save_jit_cache(cache_file, artifact)
 }
 
 ///|
@@ -682,6 +653,37 @@ fn should_use_run_jit_cache(
   perf_metrics_enabled~ : Bool,
 ) -> Bool {
   !dump_on_trap && !perf_metrics_enabled
+}
+
+///|
+async fn run_cache_directory(
+  binary : Bytes?,
+  dump_on_trap : Bool,
+) -> String? noraise {
+  if binary is Some(_) &&
+    should_use_run_jit_cache(
+      dump_on_trap~,
+      perf_metrics_enabled=@perf.enabled(),
+    ) &&
+    run_jit_cache_location() is Some(location) &&
+    ensure_run_jit_cache_dir(location) {
+    Some(location.directory)
+  } else {
+    None
+  }
+}
+
+///|
+fn report_cache_write(result : Result[Unit, String]?) -> Bool? {
+  result.map(write => {
+    match write {
+      Ok(_) => true
+      Err(message) => {
+        @logger.warn("Failed to write JIT cache: \{message}")
+        false
+      }
+    }
+  })
 }
 
 ///|
@@ -741,153 +743,91 @@ async fn run_with_jit(
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
   let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
-  let expected_manifest = build_jit_artifact_manifest(
-    mod_,
+  let report = explore.map(request => {
+    @explorer.Report(
+      mod_,
+      request.path,
+      [],
+      html=true,
+      entry=Some(request.entry),
+      opt_level~,
+      formbt~,
+      closed_table~,
+      memory_max=actual_memory_max,
+      cancellation=false,
+      canonicalize_nans=store.nan_canonicalization,
+      sources=instruction_sources,
+      running=true,
+    )
+  })
+  async fn write_report(
+    artifact : @artifact.Artifact?,
+  ) -> Unit raise CommandFailure {
+    if report is Some(r) && explore is Some(request) {
+      r.write(artifact, Some(request.output)) catch {
+        err => {
+          @logger.error("writing report: \{err}")
+          raise CommandFailure(1)
+        }
+      }
+      if !r.errors.is_empty() {
+        raise CommandFailure(1)
+      }
+    }
+  }
+  let result = @wasmoon_jit.load_or_compile_validated_jit(
+    validated,
     source_module=wasm_binary,
+    cache_dir=if explore is None {
+      run_cache_directory(wasm_binary, dump_on_trap)
+    } else {
+      None
+    },
+    diagnostics=report.map(r => r.observer(None)),
+    opt_level~,
+    actual_memory_max~,
+    local_compile_mask~,
     instance_rewritten=rewritten,
     nan_canonicalization=store.nan_canonicalization,
     formbt~,
     closed_table~,
-    actual_memory_max~,
-    opt_level,
-    local_compile_mask~,
+    instruction_sources~,
+    dump_on_trap~,
+    on_debug=if debug || @logger.is_debug_enabled() {
+      Some(@logger.debug)
+    } else {
+      None
+    },
+    on_stage=stage => {
+      match stage {
+        Lookup => record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
+        Compile => record_run_phase(run_metrics, "compile")
+        Verify => record_run_phase(run_metrics, "artifact_verify")
+      }
+    },
   ) catch {
+    @wasmoon_jit.JITCompileError::_ as err if report is Some(r) => {
+      r.failed(err)
+      write_report(None)
+      raise CommandFailure(1)
+    }
     err => {
-      @logger.error("Failed to build JIT artifact manifest: \{err}")
+      @logger.error("JIT compilation failed: \{err}")
       raise CommandFailure(1)
     }
   }
-  let compatibility = jit_artifact_compatibility(expected_manifest)
-  let mut cache_path : String? = None
-  let mut cached_artifact : @wasmoon_jit.LoadedArtifact? = None
-  if explore is None &&
-    should_use_run_jit_cache(
-      dump_on_trap~,
-      perf_metrics_enabled=@perf.enabled(),
-    ) {
-    match wasm_binary {
-      Some(_) =>
-        match run_jit_cache_location() {
-          Some(location) if ensure_run_jit_cache_dir(location) => {
-            let path = run_jit_cache_file(location.directory, expected_manifest)
-            cache_path = Some(path)
-            cached_artifact = match load_run_jit_cache(path, compatibility) {
-              Some(loaded) => Some(loaded)
-              None =>
-                @wasmoon_jit.load_jit_cache_for_manifest(
-                  location.directory,
-                  expected_manifest,
-                  compatibility,
-                )
-            }
-            if cached_artifact is Some(_) && debug {
-              @logger.debug("JIT: cache hit \{path}")
-            }
-          }
-          _ => ()
-        }
-      None => ()
-    }
+  if @perf.enabled() {
+    write_compile_metrics(@perf.export_json())
   }
-  record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-  // Compile and verify the same v14 artifact shape used by persisted cache hits.
-  let (loaded, debug_db, fresh_artifact) = match cached_artifact {
-    Some(loaded) => (loaded, None, None)
-    None => {
-      let report = explore.map(request => {
-        @explorer.Report(
-          mod_,
-          request.path,
-          [],
-          html=true,
-          entry=Some(request.entry),
-          opt_level~,
-          formbt~,
-          closed_table~,
-          memory_max=actual_memory_max,
-          cancellation=false,
-          canonicalize_nans=store.nan_canonicalization,
-          sources=instruction_sources,
-          running=true,
-        )
-      })
-      async fn write_report(
-        artifact : @artifact.Artifact?,
-      ) -> Unit raise CommandFailure {
-        if report is Some(r) && explore is Some(request) {
-          r.write(artifact, Some(request.output)) catch {
-            err => {
-              @logger.error("writing report: \{err}")
-              raise CommandFailure(1)
-            }
-          }
-          if !r.errors.is_empty() {
-            raise CommandFailure(1)
-          }
-        }
-      }
-      let (artifact, debug_db) = compile_validated_module_to_jit(
-        validated,
-        debug~,
-        dump_on_trap~,
-        actual_memory_max~,
-        opt_level~,
-        local_compile_mask~,
-        source_module=wasm_binary,
-        instance_rewritten=rewritten,
-        nan_canonicalization=store.nan_canonicalization,
-        formbt~,
-        closed_table~,
-        instruction_sources~,
-        diagnostics=report.map(r => r.observer(None)),
-        on_debug=if @logger.is_debug_enabled() {
-          Some(@logger.debug)
-        } else {
-          None
-        },
-      ) catch {
-        err => {
-          record_run_phase(run_metrics, "compile")
-          if report is Some(r) {
-            r.failed(err)
-            write_report(None)
-          } else {
-            @logger.error("JIT compilation failed: \{err}")
-          }
-          raise CommandFailure(1)
-        }
-      }
-      record_run_phase(run_metrics, "compile")
-      if @perf.enabled() {
-        write_compile_metrics(@perf.export_json())
-      }
-      let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
-        err => {
-          @logger.error("Fresh JIT artifact failed validation: \{Repr(err)}")
-          raise CommandFailure(1)
-        }
-      }
-      write_report(Some(artifact))
-      (loaded, debug_db, Some(artifact))
-    }
+  let loaded = result.loaded
+  let debug_db = result.debug_db
+  if report is Some(_) {
+    write_report(Some(loaded.artifact()))
   }
-  record_run_phase(run_metrics, "artifact_verify")
-  let mut cache_write_succeeded : Bool? = None
-  if fresh_artifact is Some(artifact) && cache_path is Some(path) {
-    match save_run_jit_cache(path, artifact) {
-      Ok(_) => {
-        cache_write_succeeded = Some(true)
-        if debug {
-          @logger.debug("JIT: cache write \{path}")
-        }
-      }
-      Err(message) => {
-        cache_write_succeeded = Some(false)
-        @logger.warn("Failed to write JIT cache '\{path}': \{message}")
-      }
-    }
-  }
-  report_run_jit_cache(fresh_artifact is Some(_), cache_write_succeeded)
+  report_run_jit_cache(
+    !result.cache_hit,
+    report_cache_write(result.write_result),
+  )
   record_run_phase(run_metrics, "cache_write_and_report")
   // Build func_signatures array for JITModule::load
   let func_signatures = @core_jit.build_func_signatures(mod_)

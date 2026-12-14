@@ -316,16 +316,6 @@ fn prepare_poll_cache(
   if function.blocks.length() < 2 ||
     !function.blocks.any(block => {
       block.terminator is Some(term) && term.targets().any(id => id <= block.id)
-    }) ||
-    !function.blocks.any(block => {
-      function
-      .block_instruction_ids(block)
-      .any(id => {
-        @wasm_milkir.decode_opcode(
-          function.instruction_by_id(id).unwrap().opcode,
-        )
-        is Some(SafepointPoll)
-      })
     }) {
     return None
   }

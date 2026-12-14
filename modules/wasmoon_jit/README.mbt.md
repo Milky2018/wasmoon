@@ -131,6 +131,22 @@ caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
 for original source-byte positions, cache compatibility and exception delivery.
 
+`wasmoon run` caches binary preloads and the main module separately. On a
+module miss, the CLI and `ValidatedJITInput::load_or_compile` can reuse large
+scalar functions from the same module or related binaries in the same trusted
+cache directory. Functions with at least 256 Wasm instructions are candidates.
+Identical keys share a single lookup, compilation and write. A unique body
+that emits fewer than 64 native code bytes skips the separate file write.
+The `.cwasm.func` files contain unlinked baseline code without relocations or
+safepoints. Their keys include the function signature, locals, body, memory
+layout (including imported memories), numeric globals, instruction spacing
+and compilation policy. Loading rebinds the function index and original byte
+positions before module verification.
+The CLI's cache report describes the whole module. Use `run --debug` to see
+how many functions were reused on a miss. `load_or_compile_validated_jit`
+bypasses both caches for AST inputs without original binary bytes, trap
+dumps and compiler diagnostics.
+
 Instances created from the same native `LoadedArtifact` share linked function
 bodies and lazily installed entry trampolines. Each instance has its own
 VMContext and import bindings. Each budget pays once for the shared image and
