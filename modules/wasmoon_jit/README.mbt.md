@@ -108,11 +108,12 @@ that emits fewer than 64 native code bytes skips the separate file write.
 The `.cwasm.func` files contain unlinked baseline code without relocations or
 safepoints. Their keys include the function signature, locals, body, memory
 layout (including imported memories), numeric globals, instruction spacing
-and compilation policy. Loading
-rebinds the function index and original byte positions before module verification.
+and compilation policy. Loading rebinds the function index and original byte
+positions before module verification.
 The CLI's cache report describes the whole module. Use `run --debug` to see
-how many functions were reused on a miss. Trap dumps bypass both caches
-because they need the compiler's in-memory debug data.
+how many functions were reused on a miss. `load_or_compile_validated_jit`
+bypasses both caches for AST inputs without original binary bytes and for
+trap dumps that need the compiler's in-memory debug data.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no

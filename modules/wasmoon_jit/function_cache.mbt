@@ -50,13 +50,11 @@ fn relocate_scalar(
 async fn lookup_scalar_functions(
   dir : String,
   code : @types.Module,
-  manifest : @artifact.CompatibilityManifest,
+  plan : CompilationPlan,
   compatibility : ArtifactCompatibility,
-  mask : Array[Bool]?,
-  actual_memory_max : Int32?,
-  formbt : Bool,
   sources : Array[Array[@types.InstructionSource]],
 ) -> ScalarCache? noraise {
+  let manifest = plan.manifest
   // Per-function feature usage is not recorded by the native compiler.
   // Reuse only baseline code so the module's emitted feature set stays exact.
   guard manifest.required_cpu_features.is_empty() &&
@@ -80,10 +78,10 @@ async fn lookup_scalar_functions(
     layout.globals.append(code.globals)
   }
   let features = jit_semantic_feature_bytes(
-    actual_memory_max,
+    plan.actual_memory_max,
     false,
     None,
-    formbt~,
+    formbt=plan.formbt,
   ).to_array()
   if manifest.context_shape is Module(_, tables, globals) {
     append_i64_identity_bytes(features, tables.to_int64())
@@ -102,7 +100,7 @@ async fn lookup_scalar_functions(
   for i, body in code.codes {
     guard sources.get(i) is Some(positions) &&
       positions.length() >= MIN_CACHED_INSTRUCTIONS &&
-      !(mask is Some(selected) && !selected[i]) else {
+      !(plan.mask is Some(selected) && !selected[i]) else {
       continue
     }
     let ty = code.validated_func_type_at(code.funcs[i])
@@ -155,6 +153,30 @@ async fn lookup_scalar_functions(
     cache.slots[imports + i] = (slot, base.to_int64())
   }
   Some(cache)
+}
+
+///|
+fn ScalarCache::lookup(
+  self : ScalarCache,
+  index : Int32,
+) -> @artifact.FunctionCode? {
+  guard self.slots.get(index) is Some((slot, base)) && slot.entry is Some(entry) else {
+    return None
+  }
+  self.reused += 1
+  Some(relocate_scalar(entry, index, base))
+}
+
+///|
+fn ScalarCache::record(
+  self : ScalarCache,
+  entry : @artifact.FunctionCode,
+) -> Unit {
+  if self.slots.get(entry.identity.function_index) is Some((slot, base)) &&
+    entry.relocations.is_empty() &&
+    entry.safepoints.is_empty() {
+    slot.entry = Some(relocate_scalar(entry, 0, -base))
+  }
 }
 
 ///|

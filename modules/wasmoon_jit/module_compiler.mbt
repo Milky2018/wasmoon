@@ -270,6 +270,11 @@ priv struct CompilationPlan {
   manifest : @artifact.CompatibilityManifest
   mask : Array[Bool]?
   count : Int32
+  opt_level : Int32
+  actual_memory_max : Int32?
+  subtype_reason : String?
+  formbt : Bool
+  closed_table : Bool
 }
 
 ///|
@@ -289,9 +294,11 @@ fn plan_jit_compilation(
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> CompilationPlan raise JitPipelineError {
-  let use_subtype_indirect_check = force_subtype_indirect_check.unwrap_or_else(() => {
-    module_indirect_subtype_check_reason(mod_) is Some(_)
-  })
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("forced")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(mod_)
+  }
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
   let selected = match local_compile_mask {
     Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
@@ -302,10 +309,11 @@ fn plan_jit_compilation(
   } else {
     None
   }
-  let allow_inlining = normalize_opt_level(opt_level) >= 2 || formbt
+  let opt_level = normalize_opt_level(opt_level)
+  let allow_inlining = opt_level >= 2 || formbt
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
-    use_subtype_indirect_check,
+    subtype_reason is Some(_),
     effective_compile_mask,
     formbt~,
     closed_table~,
@@ -356,6 +364,11 @@ fn plan_jit_compilation(
   }
   {
     manifest,
+    opt_level,
+    actual_memory_max,
+    subtype_reason,
+    formbt,
+    closed_table,
     mask: effective_compile_mask,
     count: if selected > 0 {
       selected
@@ -668,9 +681,6 @@ pub fn compile_validated_module_to_jit(
 /// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
   mod_ : @types.Module,
-  prepared? : CompilationPlan,
-  preparation_us~ : Int64 = 0L,
-  scalar_cache~ : ScalarCache? = None,
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
@@ -695,14 +705,8 @@ fn compile_trusted_module_to_jit(
   lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
-  let perf_on = @perf.enabled()
-  let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
-  let module_preparation_tick = if perf_on && @perf.detail_enabled() {
-    Some(@perf.tick_now())
-  } else {
-    None
-  }
-  if prepared is None && target is None {
+  let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
+  if target is None {
     let _ = host_native_target() catch {
       err => {
         let message = err.to_string()
@@ -718,53 +722,93 @@ fn compile_trusted_module_to_jit(
       }
     }
   }
-  let debug_db : JITDebugDB? = if dump_on_trap {
-    Some(JITDebugDB())
+  let plan = plan_jit_compilation(
+    mod_,
+    source_module~,
+    instance_rewritten~,
+    rewritten_binary~,
+    actual_memory_max~,
+    opt_level,
+    local_compile_mask~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+    target~,
+    identity_namespace~,
+  ) catch {
+    err => {
+      let message = err.to_string()
+      emit_compile_progress(
+        on_progress,
+        Failed,
+        progress_start,
+        mod_.codes.length(),
+        0,
+        message=Some(message),
+      )
+      raise ManifestFailed(message)
+    }
+  }
+  compile_planned_module(
+    mod_,
+    plan,
+    preparation_us=plan_tick.map(@perf.elapsed_us).unwrap_or(0L),
+    progress_start~,
+    debug~,
+    dump_on_trap~,
+    instruction_sources~,
+    on_progress~,
+    check_cancel~,
+    on_debug~,
+    diagnostics~,
+    lowering_input~,
+  )
+}
+
+///|
+fn compile_planned_module(
+  mod_ : @types.Module,
+  plan : CompilationPlan,
+  preparation_us~ : Int64,
+  progress_start~ : @perf.PerfTick,
+  scalar_cache~ : ScalarCache? = None,
+  debug~ : Bool,
+  dump_on_trap~ : Bool,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
+  on_progress~ : (CompileProgress) -> Unit?,
+  check_cancel~ : () -> Bool = fn() { false },
+  on_debug~ : ((String) -> Unit)?,
+  diagnostics~ : JitDiagnosticsObserver? = None,
+  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
+) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
+  let perf_on = @perf.enabled()
+  let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
+  let module_preparation_tick = if perf_on && @perf.detail_enabled() {
+    module_tick
   } else {
     None
   }
+  let debug_db = if dump_on_trap { Some(JITDebugDB()) } else { None }
   let num_imports = @types.count_func_imports(mod_.imports)
-  let plan = match prepared {
-    Some(plan) => plan
-    None =>
-      plan_jit_compilation(
-        mod_,
-        source_module~,
-        instance_rewritten~,
-        rewritten_binary~,
-        actual_memory_max~,
-        opt_level,
-        local_compile_mask~,
-        force_subtype_indirect_check~,
-        enable_cancellation~,
-        nan_canonicalization~,
-        formbt~,
-        closed_table~,
-        target~,
-        identity_namespace~,
-      ) catch {
-        err => {
-          let message = err.to_string()
-          emit_compile_progress(
-            on_progress,
-            Failed,
-            progress_start,
-            mod_.codes.length(),
-            0,
-            message=Some(message),
-          )
-          raise ManifestFailed(message)
-        }
-      }
-  }
-  let { manifest, mask: compile_mask, count: total_compile_funcs, } = plan
+  let {
+    manifest,
+    mask: compile_mask,
+    count: total_compile_funcs,
+    opt_level,
+    actual_memory_max,
+    formbt,
+    closed_table,
+    subtype_reason,
+  } = plan
+  let enable_cancellation = manifest.policy.cancellation_safepoints
+  let nan_canonicalization = manifest.policy.nan_canonicalization
   if perf_on {
     @perf.reset_module(total_compile_funcs)
   }
   if debug && on_debug is Some(log_debug) {
-    let subtype_check_reason = module_indirect_subtype_check_reason(mod_)
-    if force_subtype_indirect_check.unwrap_or(subtype_check_reason is Some(_)) {
-      let reason = subtype_check_reason.unwrap_or("unknown")
+    if subtype_reason is Some(reason) {
       log_debug("JIT: indirect-call subtype check mode enabled (\{reason})")
     } else {
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
@@ -786,12 +830,12 @@ fn compile_trusted_module_to_jit(
   } else {
     Map([])
   }
-  let scalar_callees = if normalize_opt_level(opt_level) >= 2 || formbt {
+  let scalar_callees = if opt_level >= 2 || formbt {
     @wasm_frontend.scalar_callees(
       translation_ctx,
       mod_,
       instruction_sources~,
-      include_void_leaves=formbt && normalize_opt_level(opt_level) >= 2,
+      include_void_leaves=formbt && opt_level >= 2,
     )
   } else {
     Map([])
@@ -821,7 +865,7 @@ fn compile_trusted_module_to_jit(
   }
   let order = native_compiler.countdown_compile_order(
     mod_,
-    enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
+    enabled=formbt && enable_cancellation && opt_level >= 2,
     local_compile_mask=compile_mask,
   )
   let mut first_failure : JITCompileError? = None
@@ -838,12 +882,8 @@ fn compile_trusted_module_to_jit(
       raise Cancelled
     }
     let func_idx = num_imports + i
-    let candidate = scalar_cache.bind(cache => cache.slots.get(func_idx))
-    if candidate is Some((slot, base)) && slot.entry is Some(entry) {
-      functions.push(relocate_scalar(entry, func_idx, base))
-      if scalar_cache is Some(cache) {
-        cache.reused += 1
-      }
+    if scalar_cache is Some(cache) && cache.lookup(func_idx) is Some(entry) {
+      functions.push(entry)
       compiled_count += 1
       continue
     }
@@ -864,7 +904,6 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
-    let normalized_opt_level = normalize_opt_level(opt_level)
     let code = mod_.codes[i]
     let translation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
@@ -919,7 +958,7 @@ fn compile_trusted_module_to_jit(
       @perf.begin_function(
         func_idx,
         func_name,
-        normalized_opt_level,
+        opt_level,
         @optimize.instruction_count(ir_func),
       )
       if function_preparation_us is Some(duration_us) {
@@ -933,7 +972,7 @@ fn compile_trusted_module_to_jit(
     let _ = @wasm_optimize.optimize_with_level(
       ir_func,
       wasm_validation_context,
-      @optimize.OptLevel::from_int(normalized_opt_level),
+      @optimize.OptLevel::from_int(opt_level),
       scalar_callees~,
       specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
       immutable_table_zero_targets~,
@@ -1040,10 +1079,8 @@ fn compile_trusted_module_to_jit(
       func_idx=Some(func_idx),
       func_name=Some(func_name),
     )
-    if candidate is Some((slot, base)) &&
-      entry.relocations.is_empty() &&
-      entry.safepoints.is_empty() {
-      slot.entry = Some(relocate_scalar(entry, 0, -base))
+    if scalar_cache is Some(cache) {
+      cache.record(entry)
     }
     functions.push(entry)
     if check_cancel() {

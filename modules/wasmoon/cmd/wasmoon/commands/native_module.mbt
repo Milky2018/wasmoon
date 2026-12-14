@@ -1,10 +1,20 @@
 ///|
+priv struct PreparedNativeModule {
+  lowered : @types.Module
+  validated : @validator.ValidatedModule
+  actual_memory_max : Int32?
+  local_compile_mask : Array[Bool]?
+  instance_rewritten : Bool
+}
+
+///|
 fn prepare_native_module(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   prevalidated : @validator.ValidatedModule?,
-) -> Result[(@types.Module, @validator.ValidatedModule, Int32?), String] {
+  source_module : Bytes?,
+) -> Result[PreparedNativeModule, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
     mod_, instance,
   )
@@ -17,14 +27,21 @@ fn prepare_native_module(
   } else {
     None
   }
+  let rewritten = !physical_equal(mod_, lowered_mod)
   let validated = match prevalidated {
-    Some(evidence) if physical_equal(mod_, lowered_mod) => evidence
+    Some(evidence) if !rewritten => evidence
     _ =>
       validate_module_for_execution(lowered_mod, stack_switching=true) catch {
         error => return Err("JIT strict mode: \{error}")
       }
   }
-  Ok((lowered_mod, validated, actual_memory_max))
+  Ok({
+    lowered: lowered_mod,
+    validated,
+    actual_memory_max,
+    local_compile_mask: build_export_compile_mask(lowered_mod),
+    instance_rewritten: source_module is Some(_) && rewritten,
+  })
 }
 
 ///|
@@ -39,32 +56,37 @@ async fn compile_preload(
   formbt : Bool,
   dump_on_trap : Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let (lowered_mod, validated, actual_memory_max) = match
-    prepare_native_module(mod_, instance, store, Some(prevalidated)) {
+  let input = match
+    prepare_native_module(
+      mod_,
+      instance,
+      store,
+      Some(prevalidated),
+      source_module,
+    ) {
     Ok(value) => value
     Err(message) => return Err(message)
   }
   let result = @wasmoon_jit.load_or_compile_validated_jit(
-    validated,
+    input.validated,
     source_module~,
     instruction_sources~,
     opt_level~,
     formbt~,
     cache_dir=run_cache_directory(source_module, dump_on_trap),
-    actual_memory_max~,
-    local_compile_mask=build_export_compile_mask(lowered_mod),
+    actual_memory_max=input.actual_memory_max,
+    local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
     nan_canonicalization=store.nan_canonicalization,
-    instance_rewritten=source_module is Some(_) &&
-      !physical_equal(mod_, lowered_mod),
+    instance_rewritten=input.instance_rewritten,
     on_debug=if @logger.is_debug_enabled() { Some(@logger.debug) } else { None },
   ) catch {
     err => return Err("JIT strict mode: compilation failed: \{err}")
   }
   report_cache_write(result.write_result) |> ignore
   bind_native_module_context(
-    lowered_mod,
+    input.lowered,
     instance,
     store,
     result.loaded,
@@ -86,26 +108,25 @@ fn compile_native_module_context(
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let (lowered_mod, validated, actual_memory_max) = match
-    prepare_native_module(mod_, instance, store, None) {
+  let input = match
+    prepare_native_module(mod_, instance, store, None, source_module) {
     Ok(value) => value
     Err(message) => return Err(message)
   }
   let (artifact, _) = @wasmoon_jit.compile_validated_module_to_jit(
-    validated,
+    input.validated,
     debug=false,
     dump_on_trap=false,
-    actual_memory_max~,
+    actual_memory_max=input.actual_memory_max,
     opt_level~,
-    local_compile_mask=build_export_compile_mask(lowered_mod),
+    local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=Some(true),
     formbt~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=true,
     source_module~,
     instruction_sources~,
-    instance_rewritten=source_module is Some(_) &&
-      !physical_equal(mod_, lowered_mod),
+    instance_rewritten=input.instance_rewritten,
   ) catch {
     err => return Err("JIT strict mode: compilation failed: \{err}")
   }
@@ -114,7 +135,12 @@ fn compile_native_module_context(
       return Err("JIT strict mode: artifact verification failed: \{Repr(err)}")
   }
   bind_native_module_context(
-    lowered_mod, instance, store, loaded, on_loaded, classify_suspension,
+    input.lowered,
+    instance,
+    store,
+    loaded,
+    on_loaded,
+    classify_suspension,
   )
 }
 

@@ -442,33 +442,37 @@ fn prepare_memory_for_lowering(
     }
     let order = cfg.reverse_postorder()
     function.blocks.clear()
+    let mut has_cycle = false
     for id in order {
       function.blocks.push(blocks[id])
       blocks.remove(id)
+      // In reverse postorder an edge to an already scheduled block closes a cycle.
+      if !has_cycle && cfg.successors[id].any(next => !blocks.contains(next)) {
+        has_cycle = true
+      }
     }
     for _, block in blocks {
       function.blocks.push(block)
     }
     on_event(PreparationStarted(name="gc_memory_physical_optimization"))
     @generic.optimize_with_level(function, O3) |> ignore
-    on_event(PreparationStarted(name="gc_memory_placement"))
-    if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
-      // Finish scalar cleanup once, after CFG-aware placement converges.
-      on_event(PreparationStarted(name="gc_memory_cleanup"))
-      @generic.optimize_with_level(function, O2) |> ignore
+    if has_cycle {
+      on_event(PreparationStarted(name="gc_memory_placement"))
+      if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
+        on_event(PreparationStarted(name="gc_memory_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      if @generic.predicate_counted_loop_bounds(function).changed {
+        on_event(PreparationStarted(name="gc_memory_predication_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      if @generic.unroll_dynamic_memory_loop(function).changed {
+        on_event(PreparationStarted(name="gc_memory_dynamic_unroll_cleanup"))
+        @generic.optimize_with_level(function, O2) |> ignore
+      }
+      on_event(PreparationStarted(name="gc_memory_loop_materializations"))
+      @generic.localize_loop_materializations(function) |> ignore
     }
-  }
-  if expand && @generic.predicate_counted_loop_bounds(function).changed {
-    on_event(PreparationStarted(name="gc_memory_predication_cleanup"))
-    @generic.optimize_with_level(function, O2) |> ignore
-  }
-  if expand && @generic.unroll_dynamic_memory_loop(function).changed {
-    on_event(PreparationStarted(name="gc_memory_dynamic_unroll_cleanup"))
-    @generic.optimize_with_level(function, O2) |> ignore
-  }
-  if expand {
-    on_event(PreparationStarted(name="gc_memory_loop_materializations"))
-    @generic.localize_loop_materializations(function) |> ignore
   }
   if expand && verify_input {
     on_event(PreparationStarted(name="gc_memory_output_validation"))

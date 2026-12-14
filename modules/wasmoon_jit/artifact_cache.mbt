@@ -244,8 +244,12 @@ pub async fn load_or_compile_validated_jit(
   on_debug~ : ((String) -> Unit)? = None,
 ) -> JITCacheResult {
   let code = validated.snapshot()
-  // Trap dumps require the in-memory IR, which cached artifacts do not retain.
-  let cache_dir = if dump_on_trap { None } else { cache_dir }
+  // Re-encoded ASTs lack original byte positions. Trap dumps need the live IR.
+  let cache_dir = if source_module is None || dump_on_trap {
+    None
+  } else {
+    cache_dir
+  }
   let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
   let plan = plan_jit_compilation(
     code,
@@ -286,33 +290,18 @@ pub async fn load_or_compile_validated_jit(
   }
   let scalar_cache = if cache_dir is Some(dir) &&
     !@perf.enabled() &&
-    !enable_cancellation {
-    lookup_scalar_functions(
-      dir,
-      code,
-      manifest,
-      compatibility,
-      plan.mask,
-      actual_memory_max,
-      formbt,
-      instruction_sources,
-    )
+    !manifest.policy.cancellation_safepoints {
+    lookup_scalar_functions(dir, code, plan, compatibility, instruction_sources)
   } else {
     None
   }
   on_stage(Lookup)
-  let (artifact, debug_db) = compile_trusted_module_to_jit(
+  let (artifact, debug_db) = compile_planned_module(
     code,
-    prepared=plan,
+    plan,
+    progress_start=@perf.tick_now(),
     preparation_us~,
     scalar_cache~,
-    opt_level~,
-    actual_memory_max~,
-    force_subtype_indirect_check~,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-    closed_table~,
     instruction_sources~,
     debug=on_debug is Some(_),
     dump_on_trap~,
