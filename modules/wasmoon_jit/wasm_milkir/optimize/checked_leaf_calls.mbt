@@ -107,10 +107,17 @@ fn inline_metadata(
     }
   }
   let source = call.metadata.filter(entry => {
-    entry is (SourceLoc(_) | SourceByteOffset(_))
+    entry is (SourceLoc(_) | SourceByteOffset(_) | InlinedFunction(_, _))
   })
   source.push(InlinedFunction(index, offset))
   source
+}
+
+///|
+priv enum InlinePlan {
+  Checked
+  Allocation(Array[AllocationStep])
+  Closure(ClosurePlan)
 }
 
 ///|
@@ -120,6 +127,7 @@ fn clone_checked_leaf_call(
   call : @milkir.Inst,
   callee : @milkir.Function,
   inline_origin : Int32?,
+  plan~ : InlinePlan = Checked,
 ) -> @milkir.Block {
   let continuation = function.new_block0()
   let copies : Map[Int32, @milkir.Block] = Map([])
@@ -147,7 +155,7 @@ fn clone_checked_leaf_call(
     copies[block].id
   }
   for block in callee.blocks {
-    let copy = copies[block.id]
+    let mut copy = copies[block.id]
     for id in callee.block_instruction_ids(block) {
       let inst = callee.instruction_by_id(id).unwrap()
       let opcode = match inst.opcode {
@@ -164,6 +172,7 @@ fn clone_checked_leaf_call(
       )
       if inline_origin is Some(index) &&
         (
+          @effects.analyze(inst.opcode).may_trap ||
           inst.opcode is Memory(_) ||
           @wasm_milkir.decode_opcode(inst.opcode)
           is Some(WasmCall(_) | SafepointPoll)
@@ -176,7 +185,29 @@ fn clone_checked_leaf_call(
           cloned.add_metadata(metadata)
         }
       }
-      copy.append_inst(cloned)
+      if plan is Allocation([{ site, index, body, }, .. rest]) && site == id {
+        copy = clone_checked_leaf_call(
+          function,
+          copy,
+          cloned,
+          body,
+          Some(index),
+          plan=Allocation(rest.to_owned()),
+        )
+      } else {
+        if plan is Closure(closure) {
+          copy = resolve_closure_instruction(
+            function,
+            copy,
+            cloned,
+            closure,
+            first=id == closure.first,
+            call,
+            continuation,
+          )
+        }
+        copy.append_inst(cloned)
+      }
     }
     let term : @milkir.Terminator = match block.terminator.unwrap() {
       Jump(next, args) => Jump(target(next), args.map(value))
@@ -191,7 +222,7 @@ fn clone_checked_leaf_call(
       Brz(cond, yes, no) => Brz(value(cond), target(yes), target(no))
       Brnz(cond, yes, no) => Brnz(value(cond), target(yes), target(no))
       Trap(_, _) as trap => trap
-      Return(_) => Jump(continuation.id, [])
+      Return(args) => Jump(continuation.id, args.map(value))
       _ => abort("checked leaf contains an unadmitted terminator")
     }
     let metadata = if term is Trap(_, _) && inline_origin is Some(index) {
@@ -205,6 +236,13 @@ fn clone_checked_leaf_call(
     Jump(copies[callee.blocks[0].id].id, []),
     metadata=call.metadata.copy(),
   )
+  if call.results is [result] {
+    let joined = function.append_block_param(continuation, result.ty)
+    call.set_opcode(Scalar(Copy))
+    call.args.clear()
+    call.args.push(joined)
+    continuation.append_inst(call)
+  }
   continuation
 }
 
@@ -269,31 +307,63 @@ fn inline_checked_leaf_calls(
     if !block.instruction_ids().any(id => selected.contains(id)) {
       continue
     }
-    let ids = block.instruction_ids().to_owned()
-    let term = block.terminator.unwrap()
-    let metadata = block.terminator_metadata()
-    block.clear_instructions_for_move()
-    let mut current = block
-    for id in ids {
-      let inst = function.instruction_by_id(id).unwrap()
-      if selected.get(id) is Some((callee, index)) {
-        current = clone_checked_leaf_call(
-          function,
-          current,
-          inst,
-          callee,
-          if expand_checked_leaves {
-            Some(index)
-          } else {
-            None
-          },
-        )
-        function.discard_inst(inst)
-      } else {
-        current.append_inst(inst)
-      }
-    }
-    current.set_terminator(term, metadata~)
+    inline_selected_calls(
+      function,
+      block,
+      selected,
+      expand_checked_leaves,
+      Checked,
+    )
   }
   !selected.is_empty()
+}
+
+///|
+fn inline_result_call(
+  f : @milkir.Function,
+  block : @milkir.Block,
+  call : @milkir.Inst,
+  body : @milkir.Function,
+  index : Int32,
+  plan : InlinePlan,
+) -> Unit {
+  inline_selected_calls(f, block, Map([(call.id, (body, index))]), true, plan)
+}
+
+///|
+fn inline_selected_calls(
+  f : @milkir.Function,
+  block : @milkir.Block,
+  selected : Map[Int32, (@milkir.Function, Int32)],
+  track_origin : Bool,
+  plan : InlinePlan,
+) -> Unit {
+  let ids = block.instruction_ids().to_owned()
+  let term = block.terminator.unwrap()
+  let metadata = block.terminator_metadata()
+  block.clear_instructions_for_move()
+  let mut current = block
+  for id in ids {
+    let call = f.instruction_by_id(id).unwrap()
+    if selected.get(id) is Some((body, index)) {
+      current = clone_checked_leaf_call(
+        f,
+        current,
+        call,
+        body,
+        if track_origin {
+          Some(index)
+        } else {
+          None
+        },
+        plan~,
+      )
+      if call.results.is_empty() {
+        f.discard_inst(call)
+      }
+    } else {
+      current.append_inst(call)
+    }
+  }
+  current.set_terminator(term, metadata~)
 }

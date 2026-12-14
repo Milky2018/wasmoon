@@ -1005,6 +1005,26 @@ fn JITModule::build_trap_report(
     frames.push(frame)
   }
 
+  fn add_inline_frames(
+    owner : TrapCodeOwner,
+    site : @artifact.SourceSite,
+    pc : Int64,
+  ) -> Unit {
+    let mut frame = site.source.inline_origin
+    while frame is Some(origin) {
+      wasm_frames.push({
+        pc,
+        func_idx: origin.function_index,
+        func_name: owner.functions
+        .get(origin.function_index)
+        .map(f => f.name)
+        .unwrap_or("func_\{origin.function_index}"),
+        wasm_offset: origin.byte_offset,
+        native_offset: None,
+      })
+      frame = origin.caller
+    }
+  }
   let mut fault_owner = self.trap_symbols()
   match self.trap_code_owner(details.pc) {
     Some((owner, func_idx, f, offset)) => {
@@ -1014,20 +1034,9 @@ fn JITModule::build_trap_report(
       let site = f.source_site(offset)
       wasm_offset = site.bind(s => s.source.byte_offset)
       native_offset = Some(offset.to_int64())
-      if site is Some(site) && site.source.inline_origin is Some(origin) {
-        let name = match owner.functions.get(origin.function_index) {
-          Some(callee) => callee.name
-          None => "func_\{origin.function_index}"
-        }
-        let frame : @wasmoon_jit.WasmTrapFrame = {
-          pc: details.pc,
-          func_idx: origin.function_index,
-          func_name: name,
-          wasm_offset: origin.byte_offset,
-          native_offset: None,
-        }
-        inline_frame = Some(frame)
-        wasm_frames.push(frame)
+      if site is Some(site) {
+        add_inline_frames(owner, site, details.pc)
+        inline_frame = wasm_frames.get(0)
       }
       add_unique_frame(wasm_frames, {
         pc: details.pc,
@@ -1068,18 +1077,8 @@ fn JITModule::build_trap_report(
       if physical_caller is None {
         physical_caller = Some((owner, func_idx, pc))
       }
-      if function_.source_site(offset) is Some(site) &&
-        site.source.inline_origin is Some(origin) {
-        wasm_frames.push({
-          pc,
-          func_idx: origin.function_index,
-          func_name: owner.functions
-          .get(origin.function_index)
-          .map(f => f.name)
-          .unwrap_or("func_\{origin.function_index}"),
-          wasm_offset: origin.byte_offset,
-          native_offset: None,
-        })
+      if function_.source_site(offset) is Some(site) {
+        add_inline_frames(owner, site, pc)
       }
       wasm_frames.push({
         pc,
