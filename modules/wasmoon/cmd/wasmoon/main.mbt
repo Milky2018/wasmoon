@@ -177,10 +177,7 @@ fn build_command() -> @argparse.Command {
         flags=[
           formbt,
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
-          FlagArg(
-            "canonicalize-nans",
-            about="Advanced: canonicalize arithmetic NaNs",
-          ),
+          FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
           FlagArg("stack-switching", about="Enable typed continuations"),
           FlagArg(
             "wasmtime-validation",
@@ -357,7 +354,10 @@ fn build_command() -> @argparse.Command {
             "enable-cancellation",
             about="Advanced: compile with cancellation safepoints",
           ),
-          FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
+          FlagArg(
+            "canonicalize-nans",
+            about="Advanced: canonicalize arithmetic NaNs",
+          ),
           FlagArg(
             "html",
             about="Write an interactive report (default: <module>.html)",

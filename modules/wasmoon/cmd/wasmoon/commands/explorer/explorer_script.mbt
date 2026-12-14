@@ -20,7 +20,7 @@ let explorer_script : String =
   #|  const key = $('#order').value;
   #|  const visible = data.functions.filter(f => f.name.toLowerCase().includes(query) ||
   #|    ('#' + f.index).includes(query));
-  #|  if (key !== 'index') visible.sort((a,b) => b[key] - a[key]);
+  #|  visible.sort((a,b) => key === 'index' ? a.index - b.index : b[key] - a[key]);
   #|  $('#count').textContent = visible.length + (visible.length === 1 ? ' function' : ' functions');
   #|  const list = document.createDocumentFragment();
   #|  for (const f of visible) {

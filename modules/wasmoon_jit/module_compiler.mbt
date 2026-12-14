@@ -618,6 +618,43 @@ pub fn compile_validated_module_to_jit(
 }
 
 ///|
+/// The compile mask controls which bodies exist in the artifact. A diagnostics
+/// filter only controls observation. Finish the plan after a lowering failure
+/// when collecting diagnostics, then reject the entire partial artifact.
+fn compile_planned_functions(
+  body_count : Int32,
+  imports : Int32,
+  order : Array[Int32]?,
+  mask : Array[Bool]?,
+  diagnostics : JitDiagnosticsObserver?,
+  compile : (Int32, Int32, JitDiagnosticsObserver?) -> Unit raise JITCompileError,
+) -> Unit raise JITCompileError {
+  let mut first_failure : JITCompileError? = None
+  for pos in 0..<body_count {
+    let body = if order is Some(indices) { indices[pos] } else { pos }
+    if mask is Some(enabled) && !enabled[body] {
+      continue
+    }
+    let index = imports + body
+    let observer = match diagnostics {
+      Some(d) if d.function_index is None || d.function_index == Some(index) =>
+        Some(d)
+      _ => None
+    }
+    compile(body, index, observer) catch {
+      LoweringFailed(_, _) as err if diagnostics is Some(_) =>
+        if first_failure is None {
+          first_failure = Some(err)
+        }
+      err => raise err
+    }
+  }
+  if first_failure is Some(error) {
+    raise error
+  }
+}
+
+///|
 /// Compile an already validated, privately owned `mod_` snapshot. Callers that
 /// still expose `mod_` to external mutation must snapshot before calling this.
 fn compile_trusted_module_to_jit(
@@ -643,7 +680,6 @@ fn compile_trusted_module_to_jit(
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)? = None,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  lowering_input~ : ((Int32, @milkir.Function) -> @milkir.Function)? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
   let progress_start = compile_start.unwrap_or(@perf.tick_now())
   let perf_on = @perf.enabled()
@@ -786,16 +822,11 @@ fn compile_trusted_module_to_jit(
     enabled=formbt && enable_cancellation && normalize_opt_level(opt_level) >= 2,
     local_compile_mask=compile_mask,
   )
-  let mut first_failure : JITCompileError? = None
-  for pos in 0..<mod_.codes.length() {
-    let i = if order is Some(indices) { indices[pos] } else { pos }
-    let should_compile = match compile_mask {
-      Some(mask) => mask[i]
-      None => true
-    }
-    if !should_compile {
-      continue
-    }
+  fn compile_body(
+    i : Int32,
+    func_idx : Int32,
+    observer : JitDiagnosticsObserver?,
+  ) -> Unit raise JITCompileError {
     if check_cancel() {
       raise Cancelled
     }
@@ -804,7 +835,6 @@ fn compile_trusted_module_to_jit(
     } else {
       None
     }
-    let func_idx = num_imports + i
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
     let func_name = jit_function_name(mod_, func_idx)
@@ -841,11 +871,6 @@ fn compile_trusted_module_to_jit(
     )
     if nan_canonicalization {
       @optimize.canonicalize_nans(ir_func)
-    }
-    let observer = match diagnostics {
-      Some(d) if d.function_index is None || d.function_index == Some(func_idx) =>
-        Some(d)
-      _ => None
     }
     let before = if observer is Some(d) && d.milkir {
       Some(ir_func.print(show_offsets=true))
@@ -911,10 +936,6 @@ fn compile_trusted_module_to_jit(
     }
     if optimize_tick is Some(tick) {
       @perf.record_stage_us(Optimize, @perf.elapsed_us(tick))
-    }
-    let ir_func = match lowering_input {
-      Some(prepare) => prepare(func_idx, ir_func)
-      None => ir_func
     }
     let ir_dump = if debug_db is Some(_) || (observer is Some(d) && d.optimized) {
       Some(ir_func.print(show_offsets=true))
@@ -993,9 +1014,6 @@ fn compile_trusted_module_to_jit(
           func_name=Some(func_name),
           message=Some(message),
         )
-        if diagnostics is None {
-          raise LoweringFailed(func_idx, message)
-        }
         if observer is Some(d) {
           (d.on_function)({
             index: func_idx,
@@ -1008,10 +1026,7 @@ fn compile_trusted_module_to_jit(
             native: Err(message),
           })
         }
-        if first_failure is None {
-          first_failure = Some(LoweringFailed(func_idx, message))
-        }
-        continue
+        raise LoweringFailed(func_idx, message)
       }
     }
     let function_finalization_tick = if perf_on && @perf.detail_enabled() {
@@ -1088,9 +1103,14 @@ fn compile_trusted_module_to_jit(
       )
     }
   }
-  if first_failure is Some(error) {
-    raise error
-  }
+  compile_planned_functions(
+    mod_.codes.length(),
+    num_imports,
+    order,
+    compile_mask,
+    diagnostics,
+    compile_body,
+  )
   if order is Some(_) {
     functions.sort_by((a, b) => {
       a.identity.function_index.compare(b.identity.function_index)
