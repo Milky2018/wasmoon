@@ -4,6 +4,7 @@ options(
   "native-stub": [
     "dwarf/dwarf.c",
     "exec_memory/exec_mem.c",
+    "ffi/abi/entry_integer.S",
     "ffi/abi/msvc_guest_bridges.S",
     "ffi/abi/stack_switch_aarch64.S",
     "ffi/abi/stack_switch_x86_64.S",

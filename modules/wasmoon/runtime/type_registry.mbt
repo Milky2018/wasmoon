@@ -206,6 +206,13 @@ pub fn Store::native_callable_registry(
       changed = true
       let registry = @native_bridge.NativeCallableRegistry()
       self.native_types.native_registry = Some(registry)
+      // Seed existing functions once. Subsequent instance changes update their
+      // own addresses, including functions that never acquire native code.
+      for address in 0..<self.funcs.length() {
+        let identity = self.get_func_canonical_type_idx(address)
+        guard !self.closed.val else { return None }
+        self.native_types.set_funcref_type(address, identity) |> ignore
+      }
       registry
     }
   }
@@ -215,29 +222,60 @@ pub fn Store::native_callable_registry(
   }
   for entry in self.jit_funcref_entries() {
     let identity = self.get_func_canonical_type_idx(entry.store_addr)
+    guard !self.closed.val else { return None }
     if self.native_types.entries.get(entry.func_ptr) != Some(identity) {
       self.native_types.entries[entry.func_ptr] = identity
-      changed = true
-    }
-  }
-  // Type identity does not depend on whether executable code is registered.
-  for address in 0..<self.funcs.length() {
-    let identity = self.get_func_canonical_type_idx(address)
-    let reference = @native_bridge.encode_store_funcref(address)
-    if identity >= 0 {
-      if self.native_types.entries.get(reference) != Some(identity) {
-        self.native_types.entries[reference] = identity
-        changed = true
-      }
-    } else if self.native_types.entries.get(reference) is Some(_) {
-      self.native_types.entries.remove(reference)
       changed = true
     }
   }
   if changed {
     self.native_types.publish()
   }
-  Some(registry)
+  if self.closed.val {
+    None
+  } else {
+    Some(registry)
+  }
+}
+
+///|
+#cfg(target="native")
+fn StoreTypeRegistry::set_funcref_type(
+  self : StoreTypeRegistry,
+  address : Int32,
+  identity : Int32,
+) -> Bool {
+  let reference = @native_bridge.encode_store_funcref(address)
+  if identity < 0 {
+    guard self.entries.contains(reference) else { return false }
+    self.entries.remove(reference)
+  } else {
+    guard self.entries.get(reference) != Some(identity) else { return false }
+    self.entries[reference] = identity
+  }
+  true
+}
+
+///|
+#cfg(target="native")
+fn Store::refresh_native_funcref_types(
+  self : Store,
+  instance : ModuleInstance,
+) -> Unit {
+  guard self.native_types.native_registry is Some(_) else { return }
+  let index = instance.store_idx
+  let mut changed = false
+  for address in instance.func_addrs {
+    let identity = self.get_func_canonical_type_idx(address)
+    // Registering the type graph can invoke a view that closes or rolls back.
+    guard !self.closed.val && instance.store_idx == index else { return }
+    if self.native_types.set_funcref_type(address, identity) {
+      changed = true
+    }
+  }
+  if changed {
+    self.native_types.publish()
+  }
 }
 
 ///|

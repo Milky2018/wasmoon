@@ -255,7 +255,7 @@ test "conditional decrement keeps the cold call, the signed header and its calle
   assert_false(sites.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
     debug_db~,
   )
   defer jit.close()
@@ -319,7 +319,7 @@ test "balanced RC updates preserve overflow and a potentially trapping payload r
     assert_eq(ir.contains("ext.wasm.call [0]"), !checked, msg=ir)
     let jit = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(a),
-      build_jit_func_signatures(m),
+      @core_jit.build_func_signatures(m),
     )
     defer jit.close()
     let mem = jit.alloc_guarded_memory(1, Some(1))

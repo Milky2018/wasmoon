@@ -98,7 +98,7 @@ fn promote_local_structs(function : @milkir.Function) -> Bool {
         reads.contains(object.id) &&
         !ineligible.contains(object.id) &&
         inst.args.length() <= field_budget - fields.length() &&
-        inst.args.all(v => v.ty is (I32 | I64 | F32 | F64 | Ref)) {
+        inst.args.all(v => v.ty is (I32 | I64 | F32 | F64 | Ref | CallableRef)) {
         indexes[object.id] = fields.length()
         fields.append(inst.args)
       }

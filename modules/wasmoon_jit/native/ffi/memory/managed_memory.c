@@ -36,6 +36,30 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_alloc_memory(int64_t size) {
     return (int64_t)mem;
 }
 
+MOONBIT_FFI_EXPORT void wasmoon_close_global_cell(void *managed) {
+    int64_t **words = managed;
+    if (*words) moonbit_decref(*words);
+    *words = NULL;
+}
+
+MOONBIT_FFI_EXPORT void *wasmoon_new_global_cell(void) {
+    int64_t *words = wasmoon_native_allocation_allowed() ? moonbit_make_int64_array(2, 0) : NULL;
+    int64_t **cell = moonbit_make_external_object(wasmoon_close_global_cell, sizeof(*cell));
+    *cell = words;
+    return cell;
+}
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_global_cell_address(void *cell) {
+    return (int64_t)(uintptr_t)*(int64_t **)cell;
+}
+
+MOONBIT_FFI_EXPORT int64_t *wasmoon_global_cell_storage(void *cell) {
+    int64_t *words = *(int64_t **)cell;
+    if (!words) return moonbit_make_int64_array(0, 0);
+    moonbit_incref(words);
+    return words;
+}
+
 static _Atomic int64_t g_memory_descriptor_live_count = 0;
 
 static void finalize_memory_descriptor(void *object) {

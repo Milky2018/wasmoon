@@ -164,7 +164,7 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
     // Native ref tests/casts only inspect retained type metadata and identity
     // tables. They neither allocate nor invoke managed/guest code; a cast's
     // failure trap remains observable and may not be speculated.
-    ExecutableFuncRefEq => Effects(read=Some(Unknown), may_trap=true)
+    ExecutableFuncRefEq(_) => Effects(read=Some(Unknown), may_trap=true)
     RefTest(_, _) => Effects(read=Some(ReferenceType))
     RefCast(_, _) => Effects(read=Some(ReferenceType), may_trap=true)
     // These operations remain conservative until their embedding contracts

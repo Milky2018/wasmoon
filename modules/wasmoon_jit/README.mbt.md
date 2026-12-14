@@ -26,6 +26,14 @@ Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
 including VMContext layout, runtime helper symbols, trampolines, v14
 artifacts, and installed-code lifecycle management.
 
+At O2 and O3, an embedder can call `ValidatedJITInput::compile` with
+`closed_table=true` if the host and its imports never modify non-exported
+local tables in any instance using the artifact. The default is false.
+The compiler checks each fixed-size table independently. It requires a
+single active initializer at a known offset and no guest writes to that
+table. A constant slot can then call a local function of the exact expected
+type directly. For `table.copy`, only the destination is written.
+
 ### Migration from legacy planning APIs
 
 The unused `CompilationMode`, `CompilationRequest`, `CompilationQueue`,
@@ -77,10 +85,25 @@ test "compile a small MilkIR function for x64" {
 
 ## Native bridge layout
 
-The compiler, hostcall trampolines, and entry trampolines share the same
+The compiler, hostcall trampolines, and generated entry trampolines share the same
 Wasm-internal call planner. Overflow integer slots precede aligned floating
 point and vector slots for both arguments and result areas. Platform C register
 assignments and stack alignment remain target-specific.
+
+Host entries with up to two parameters and one result use statically linked
+bridges when every slot is an integer or reference. These bridges use fixed
+register assignments that follow the same Wasm-internal ABI. Other signatures use
+entry trampolines generated on first use. Instances of one `LoadedArtifact`
+reuse those trampolines by normalized parameter and result ABI.
+To share across artifacts, pass the same
+`EntryTrampolineCache` as `entry_cache` to the runtime's module loaders on one
+execution thread. Component sessions do this for their Core instances.
+Each context reserves its own logical code bytes on first use. Closing the
+context returns that charge. The cache retains only executable code and
+signature metadata until it is cleared or dropped. Clearing it leaves active
+bindings valid. Each instance installs its generated host import trampolines
+together in one executable mapping. Direct native imports use their supplied
+addresses.
 
 `plan_hostcall_import_trampoline_layout` now takes only parameter and result
 types and describes the values buffer. Its unused register-limit parameters,
@@ -107,6 +130,15 @@ Source ranges for inlined loads retain the logical callee and the physical
 caller so that a cached artifact can report both locations on a trap.
 See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
 for original source-byte positions, cache compatibility and exception delivery.
+
+Instances created from the same native `LoadedArtifact` share linked function
+bodies and lazily installed entry trampolines. Each instance has its own
+VMContext and import bindings. Each budget pays once for the shared image and
+for each entry signature it uses. Instance-bound callables and import batches
+are charged separately. Store-bound modules remain callable by sibling modules
+until the last binding closes. Close modules and Stores on the registering
+thread after calls and continuations have finished. This
+withdraws trap ranges before releasing executable memory.
 
 The root package's `LoadedArtifact` also retains immutable prepared native
 safepoints, shared by contexts bound from that artifact. Modules with no

@@ -10,6 +10,7 @@ const GC_SLOT_BYTES : Int32 = 16
 /// Symbols remain unresolved and target-neutral. Address resolution belongs to
 /// the embedding product after target emission.
 struct Environment {
+  function_table_field : @native_types.EnvironmentField
   indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
   ordinary_view_publication : Bool
@@ -61,7 +62,7 @@ struct Environment {
 pub fn Environment::Environment(
   function_symbol : (Int32) -> @native_types.CodeSymbol,
   memory_base_field : (Int32) -> @native_types.EnvironmentField,
-  _function_table_field : @native_types.EnvironmentField,
+  function_table_field : @native_types.EnvironmentField,
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
@@ -81,6 +82,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
+    function_table_field,
     indirect_targets,
     function_symbol,
     memory_base_field,
@@ -1546,16 +1548,43 @@ fn lower_extension(
       lower_get_function_reference(context, function_index, environment)
       None
     }
-    ExecutableFuncRefEq => {
+    ExecutableFuncRefEq(index) => {
       let reference = context.operands()[0]
       // Keep the original executable-target check, including null, Store owner
       // resolution and the missing-backend trap, before admitting an inline.
-      untag_callable_reference(context, reference, environment) |> ignore
+      let entry = untag_callable_reference(context, reference, environment)
+      // A stable Store handle may be rebound even when this instance also
+      // compiled the function. Only its own callable entry admits this body.
+      let table = context.emit_value(
+        EnvironmentField(environment.function_table_field, Mutable),
+        context.environment(),
+        Ptr64,
+      )
+      let local_entry = context.emit_value(
+        Load(LoadSpec(W64, None, I64, index.to_uint64() << 3, Little, None)),
+        [table],
+        I64,
+      )
+      let entry_bits = context.emit_value(
+        Convert(Bitcast(Ptr64, I64)),
+        [entry],
+        I64,
+      )
+      let same_entry = context.emit_value(
+        IntCompare(Equal),
+        [entry_bits, local_entry],
+        I32,
+      )
       let address = context.emit(GcRefAddress, [reference], [Ptr64])[0]
       let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [address], [I64])[0]
       let address = context.emit(GcRefAddress, [context.operands()[1]], [Ptr64])[0]
       let expected = context.emit(Convert(Bitcast(Ptr64, I64)), [address], [I64])[0]
-      context.finish_operation(IntCompare(Equal), [bits, expected])
+      let same_ref = context.emit_value(
+        IntCompare(Equal),
+        [bits, expected],
+        I32,
+      )
+      context.finish_operation(IntBinary(And), [same_ref, same_entry])
       None
     }
     WasmCall(function_index) => {

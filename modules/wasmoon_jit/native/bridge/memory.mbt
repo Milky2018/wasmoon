@@ -341,3 +341,19 @@ pub fn memory_descriptor_grow64(
 pub fn borrow_table(pointer : NativeTableHandle, max : Int64?) -> JITTable {
   { table_ptr: pointer, max, }
 }
+
+///|
+/// The caller must own a readable native allocation containing this slot.
+pub fn native_value_slot_read(base : Int64, slot : Int32) -> Int64 {
+  @jit_ffi.c_jit_read_i64(base + slot.to_int64() * 8L)
+}
+
+///|
+/// The caller must own a writable native data allocation containing this slot.
+pub fn native_value_slot_write(
+  base : Int64,
+  slot : Int32,
+  value : Int64,
+) -> Unit {
+  @jit_ffi.c_jit_write_i64(base + slot.to_int64() * 8L, value)
+}

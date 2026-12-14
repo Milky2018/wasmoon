@@ -107,3 +107,33 @@ test "hostcall trampolines preserve mixed register overflow results" {
     content="[I64(118)]",
   )
 }
+
+///|
+test "static entry bridges preserve integer arguments and wide results" {
+  let source =
+    #|(module
+    #|  (func (export "zero"))
+    #|  (func (export "constant") (result i64) i64.const 4294967299)
+    #|  (func (export "one") (param i64)
+    #|    local.get 0 i64.const 4294967299 i64.ne if unreachable end)
+    #|  (func (export "identity") (param i64) (result i64) local.get 0)
+    #|  (func (export "two") (param i32 i64)
+    #|    local.get 0 i32.const 7 i32.ne if unreachable end
+    #|    local.get 1 i64.const 4294967299 i64.ne if unreachable end)
+    #|  (func (export "subtract") (param i32 i64) (result i64)
+    #|    local.get 1 local.get 0 i64.extend_i32_u i64.sub))
+  let cases : Array[(String, Array[@types.Value])] = [
+    ("zero", []),
+    ("constant", []),
+    ("one", [I64(4294967299L)]),
+    ("identity", [I64(4294967299L)]),
+    ("two", [I32(7), I64(4294967299L)]),
+    ("subtract", [I32(7), I64(4294967299L)]),
+  ]
+  for (name, args) in cases {
+    inspect(
+      @testsuite.compare_jit_interp(source, name, args),
+      content="matched",
+    )
+  }
+}

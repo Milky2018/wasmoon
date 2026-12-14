@@ -162,12 +162,25 @@ fn fold_counted_body(
 }
 
 ///|
-fn simplify_counted_bounds(function : @milkir.Function) -> Bool {
-  if function.blocks.length() < 3 || function.blocks.length() > 256 {
+fn optimize_counted_bounds(function : @milkir.Function) -> Bool {
+  // Both passes require a signed comparison on an i32 header parameter.
+  if function.blocks.length() < 3 ||
+    function.blocks.length() > 256 ||
+    !function.blocks.any(block => {
+      !block.params.is_empty() &&
+      branch_edges(block) is Some((cond, _, _, _, _)) &&
+      function.defining_inst(cond)
+      is Some({ opcode: Scalar(IntCompare(Slt | Sge)), args: [i, _], .. }) &&
+      i.ty == I32 &&
+      block.params.any(p => p.0 == i)
+    }) {
     return false
   }
   let cfg = @milkir.CFG::build(function)
   let (dom, loops) = cfg.analyze_loops()
+  if loops.is_empty() {
+    return false
+  }
   let blocks = Map::from_iter(function.blocks.iter().map(b => (b.id, b)))
   let mut changed = false
   for loop_ in loops {
@@ -213,5 +226,12 @@ fn simplify_counted_bounds(function : @milkir.Function) -> Bool {
       }
     }
   }
-  changed
+  // Folding a branch can remove edges. Versioning must see the new graph.
+  let versioned = @generic.predicate_counted_loop_bounds(
+    function,
+    readonly_lengths=true,
+    is_poll=op => @wasm_milkir.decode_opcode(op) is Some(SafepointPoll),
+    analysis=if changed { None } else { Some((cfg, dom, loops)) },
+  )
+  changed || versioned.changed
 }

@@ -1264,7 +1264,10 @@ pub fn Store::register_instance(
     self.native_types.mappings.remove(instance_idx)
     self.instances.truncate(instance_idx)
     self.instances.shrink_to_fit()
+    self.refresh_native_funcref_types(instance)
   })
+  self.refresh_native_funcref_types(instance)
+  self.check_instance(instance)
   instance_idx
 }
 

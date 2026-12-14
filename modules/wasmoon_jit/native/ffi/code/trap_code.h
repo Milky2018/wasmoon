@@ -3,6 +3,6 @@
 
 #include "../context/jit_context.h"
 
-jit_context_t *trap_context_for_pc(const jit_callable_registry_t *registry, uintptr_t pc);
+int jit_owns_pc(jit_context_t *ctx, uintptr_t pc);
 
 #endif

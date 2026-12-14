@@ -410,18 +410,13 @@ test "hostcall trampolines support V128 registers" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
+  // XMM0 and RSP need no REX prefix.
   let mut x64_has_store = false
   let mut x64_has_load = false
-  for i in 0..<(x64_host.code.length() - 3) {
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x7f {
-      x64_has_store = true
-    }
-    if x64_host.code[i] == 0xf3 &&
-      x64_host.code[i + 2] == 0x0f &&
-      x64_host.code[i + 3] == 0x6f {
-      x64_has_load = true
+  for i in 0..<(x64_host.code.length() - 2) {
+    if x64_host.code[i] == 0xf3 && x64_host.code[i + 1] == 0x0f {
+      x64_has_store = x64_has_store || x64_host.code[i + 2] == 0x7f
+      x64_has_load = x64_has_load || x64_host.code[i + 2] == 0x6f
     }
   }
   inspect(x64_has_store, content="true")
@@ -457,7 +452,8 @@ fn code_contains_x64_rsp_int_load(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x8b &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -486,7 +482,8 @@ fn code_contains_x64_rsp_int_store(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4c &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x94 &&
+      (code[i + 2] & 0x3f) == 0x14 &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -502,7 +499,8 @@ fn code_contains_x64_r11_store_to_r12(code : Array[Int32]) -> Bool {
   for i in 0..<(code.length() - 3) {
     if code[i] == 0x4d &&
       code[i + 1] == 0x89 &&
-      code[i + 2] == 0x9c &&
+      (code[i + 2] & 0x3f) == 0x1c &&
+      code[i + 2] < 0xc0 &&
       code[i + 3] == 0x24 {
       return true
     }
@@ -516,7 +514,10 @@ fn code_contains_x64_r14_int_load(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x8b && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x8b &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }
@@ -529,7 +530,10 @@ fn code_contains_x64_r14_int_store(code : Array[Int32]) -> Bool {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d && code[i + 1] == 0x89 && code[i + 2] == 0x96 {
+    if code[i] == 0x4d &&
+      code[i + 1] == 0x89 &&
+      (code[i + 2] & 0x3f) == 0x16 &&
+      code[i + 2] < 0xc0 {
       return true
     }
   }
@@ -1893,4 +1897,64 @@ test "VMContext reusable ABI layout matches JIT fixed prefix" {
   let memory = @wasmoon_jit.memory_descriptor_layout()
   inspect(memory.base_offset, content="0")
   inspect(memory.current_length_offset, content="8")
+}
+
+///|
+test "entry bindings share normalized ABI signatures and distinguish result positions" {
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let a = cache.bind(None)
+  let b = cache.bind(None)
+  let entry = a.address([I64, F32], [V128])
+  assert_eq(b.address([ExternRef, F32], [V128]), entry)
+  assert_true(b.address([I64], [F32, V128]) != entry)
+  assert_true(b.address([I64, F64], [V128]) != entry)
+  cache.clear()
+  assert_true(cache.bind(None).address([I64, F32], [V128]) != entry)
+  assert_eq(a.address([I64, F32], [V128]), entry)
+}
+
+///|
+test "failed entry installation returns its quota and leaves no cache entry" {
+  let quota = @jit_ffi.Quota(4096L)
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let entries = cache.bind(Some(quota))
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try entries.address([F64], []) catch {
+    @wasmoon_jit.JitInstallError::TrampolineAllocationFailed(..) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("expected an entry allocation failure")
+  }
+  assert_eq(quota.used(), 0L)
+  fail_native_allocation_for_tests(0)
+  assert_true(entries.address([F64], []) != 0L)
+  assert_true(quota.used() > 0L)
+  entries.clear()
+  assert_eq(quota.used(), 0L)
+}
+
+///|
+test "trampoline batch transfers its charge once and refunds failed installation" {
+  let quota = @jit_ffi.Quota(12L)
+  let batch = @wasmoon_jit.TrampolineBatch(Some(quota))
+  let code = [0, 0, 0, 0]
+  assert_eq(batch.append(code), 0)
+  assert_eq(batch.append(code), 4)
+  assert_eq(quota.used(), 8L)
+  let installed = batch.install()
+  defer installed.release()
+  assert_eq(batch.append(code), 0)
+  assert_eq(quota.used(), 12L)
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try batch.install() catch {
+    TrampolineAllocationFailed(code_size=4) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected a batch allocation failure")
+  }
+  assert_eq(quota.used(), 8L)
+  installed.release()
+  assert_eq(quota.used(), 0L)
 }

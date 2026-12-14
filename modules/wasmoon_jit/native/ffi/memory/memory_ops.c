@@ -132,18 +132,10 @@ uint8_t *alloc_shared_memory_external(wasmoon_memory_t *memory, size_t initial_s
     return alloc_reserved_memory(memory, initial_size, max_size);
 }
 
-static int in_memory_guard(wasmoon_memory_t *memory, uintptr_t fault) {
+int in_memory_guard(wasmoon_memory_t *memory, uintptr_t fault) {
     if (!memory || !memory->is_guarded || !memory->alloc_base) return 0;
     uintptr_t offset = fault - (uintptr_t)memory->alloc_base;
     return offset >= memory->guard_start && offset < memory->alloc_size;
-}
-
-int is_memory_guard_page_access(jit_context_t *ctx, uintptr_t pc, void *addr) {
-    if (!ctx) return 0;
-    uintptr_t fault = (uintptr_t)addr;
-    if (in_memory_guard(ctx_memory0(ctx), fault)) return 1;
-    jit_context_t *owner = trap_context_for_pc(ctx_runtime(ctx)->callable_registry, pc);
-    return owner && in_memory_guard(ctx_memory0(owner), fault);
 }
 
 // ============ Descriptor-Only Operations (no ctx) ============

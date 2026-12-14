@@ -15,6 +15,20 @@
 
 typedef int (*entry_trampoline_fn)(jit_context_t *vmctx, int64_t *values_vec, void *func_ptr);
 
+// Addresses only. The entry caller below handles the host-to-guest ABI.
+extern void wasmoon_entry_00(void), wasmoon_entry_01(void);
+extern void wasmoon_entry_10(void), wasmoon_entry_11(void);
+extern void wasmoon_entry_20(void), wasmoon_entry_21(void);
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_integer_entry(int32_t params, int32_t results) {
+    static void (*const entries[3][2])(void) = {
+        {wasmoon_entry_00, wasmoon_entry_01},
+        {wasmoon_entry_10, wasmoon_entry_11},
+        {wasmoon_entry_20, wasmoon_entry_21},
+    };
+    return (int64_t)(uintptr_t)entries[params][results];
+}
+
 #if defined(__x86_64__) || defined(_M_X64)
 // ABI-safe wrapper implemented in `trampoline_call_x86_64.S`.
 // JIT-generated entry trampolines intentionally use reserved callee-saved
@@ -48,11 +62,15 @@ static int invoke_trampoline_caught(
     // Darwin siglongjmp with savemask=1 changes every thread's mask.
     // Capture the recovery stack before entering guest code, including fibers.
     pthread_sigmask(SIG_SETMASK, NULL, &activation->signal_mask);
+#endif
+#ifndef _WIN32
 #if defined(__aarch64__)
     __asm__ volatile("mov %0, sp" : "=r"(activation->signal_landing_sp));
 #elif defined(__x86_64__)
     __asm__ volatile("movq %%rsp, %0" : "=r"(activation->signal_landing_sp));
 #endif
+#endif
+#ifdef __APPLE__
     if (sigsetjmp(activation->jmp_buf, 0) != 0) {
         pthread_sigmask(SIG_SETMASK, &activation->signal_mask, NULL);
 #else
@@ -178,40 +196,4 @@ MOONBIT_FFI_EXPORT int wasmoon_jit_call_trampoline_managed(
     if (!jit_context) return -1;
     int64_t ctx_ptr = wasmoon_jit_context_ptr(jit_context);
     return wasmoon_jit_call_trampoline(trampoline_ptr, ctx_ptr, func_ptr, values_vec, values_len);
-}
-
-// Generate a leaf context-binding entry. No guest argument, result-area register,
-// return address or stack slot is modified except the explicit VMContext argument.
-MOONBIT_FFI_EXPORT int wasmoon_jit_write_bound_entry_code(
-    void *managed_context, int64_t target, uint8_t *output
-) {
-    uint64_t context = (uint64_t)wasmoon_jit_context_ptr(managed_context);
-    if (!context || !target) return 0;
-#if defined(__aarch64__) || defined(_M_ARM64)
-    uint64_t values[2] = {context, (uint64_t)target};
-    unsigned registers[2] = {0, 16};
-    int offset = 0;
-    for (int value = 0; value < 2; value++) {
-        for (unsigned half = 0; half < 4; half++) {
-            uint32_t instruction = (half == 0 ? 0xd2800000u : 0xf2800000u)
-                | (half << 21)
-                | ((uint32_t)((values[value] >> (half * 16)) & 0xffffu) << 5)
-                | registers[value];
-            memcpy(output + offset, &instruction, 4);
-            offset += 4;
-        }
-    }
-    uint32_t branch = 0xd61f0200u; // br x16
-    memcpy(output + offset, &branch, 4);
-    return offset + 4;
-#elif defined(__x86_64__) || defined(_M_X64)
-    output[0] = 0x48; output[1] = 0xbf; // movabs rdi, context
-    memcpy(output + 2, &context, 8);
-    output[10] = 0x49; output[11] = 0xbb; // movabs r11, target
-    memcpy(output + 12, &target, 8);
-    output[20] = 0x41; output[21] = 0xff; output[22] = 0xe3; // jmp r11
-    return 23;
-#else
-    return 0;
-#endif
 }

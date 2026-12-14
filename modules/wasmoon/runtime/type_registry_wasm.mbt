@@ -53,3 +53,11 @@ fn Store::gc_runtime_type_id(self : Store, reference : Int32) -> Int32 {
 fn Store::prepare_native_gc_layouts(_self : Store) -> Bool {
   true
 }
+
+///|
+fn Store::refresh_native_funcref_types(
+  _self : Store,
+  _instance : ModuleInstance,
+) -> Unit {
+  ()
+}

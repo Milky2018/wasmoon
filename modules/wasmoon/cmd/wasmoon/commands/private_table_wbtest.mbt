@@ -1,4 +1,113 @@
 ///|
+test "a validated host can close a local function table beside mutable externrefs" {
+  let source =
+    #|(module (type $t (func (param i32) (result i32)))
+    #| (import "host" "write" (func))
+    #| (table 0 externref) (table 2 2 funcref)
+    #| (elem (table 1) (i32.const 1) func $local)
+    #| (func $local (type $t) local.get 0 if (result i32) i32.const 7 else i32.const 9 end)
+    #| (func (export "run") (type $t)
+    #|   ref.null extern i32.const 1 table.grow 0 drop
+    #|   i32.const 0 ref.null extern table.set 0
+    #|   local.get 0 i32.const 1 call_indirect 1 (type $t)))
+  let m = @core_wat.parse(source)
+  assert_false(use_closed_table(m, closed_store=true, opt_level=2))
+  let input = @wasmoon_jit.ValidatedJITInput::parse(@encoder.encode_bytes(m))
+  for formbt in [true, false] {
+    let open = input.compile(formbt~)
+    let closed = input.compile(formbt~, closed_table=true)
+    assert_false(
+      open.manifest.module_identity == closed.manifest.module_identity,
+    )
+    // Prelinking resolves local calls but leaves the indirect dispatch helper.
+    for (artifact, indirect) in [(open, true), (closed, false)] {
+      assert_eq(
+        artifact.functions[1].relocations.any(r => {
+          r.target is External({ name: "wasmoon.runtime.table_call_target", })
+        }),
+        indirect,
+      )
+    }
+  }
+}
+
+///|
+test "a loaded nonzero-table slot needs a preceding store to justify wrapper inlining" {
+  let m = @core_wat.parse(
+    (
+      #|(module (type $t (func (param i32) (result i32)))
+      #| (memory 1) (table 0 externref) (table 1 1 funcref)
+      #| (elem (table 1) (i32.const 0) func $target)
+      #| (func $target (type $t) local.get 0 if (result i32) i32.const 7 else i32.const 9 end)
+      #| (func $apply (type $t)
+      #|   local.get 0 local.get 0 i32.load call_indirect 1 (type $t))
+      #| (func (export "dynamic") (type $t) local.get 0 call $apply)
+      #| (func (export "known") (type $t)
+      #|   local.get 0 i32.const 0 i32.store local.get 0 call $apply))
+    ),
+  )
+  let trace = PrelinkTrace({})
+  let (artifact, _) = compile_validated_module_to_jit(
+    diagnostics=trace.observer(),
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    closed_table=true,
+  )
+  assert_true(
+    trace.function(artifact, 2).relocations.any(r => {
+      r.target is Code({ name: "wasm.func.1", })
+    }),
+  )
+  assert_true(
+    trace.function(artifact, 3).relocations.any(r => {
+      r.target is Code({ name: "wasm.func.0", })
+    }),
+  )
+}
+
+///|
+test "equal slots in separate tables use their own target and mutation proof" {
+  for
+    (extra, first, second) in [
+      ("", true, true),
+      ("(export \"mutable\" (table 1))", true, false),
+      ("(elem (table 1) (i32.const 0) func $a)", true, false),
+      ("(func i32.const 0 i32.const 0 i32.const 1 table.copy 0 1)", false, true),
+      ("(func block i32.const 0 ref.func $a table.set 1 end)", true, false),
+    ] {
+    let source =
+      #|(module (type $t (func (param i32) (result i32)))
+      #| (table 1 1 funcref) (table 1 1 funcref)
+      #| (elem (table 0) (i32.const 0) func $a)
+      #| (elem (table 1) (i32.const 0) func $b)
+      #| (func $a (type $t) local.get 0 if (result i32) i32.const 1 else i32.const 2 end)
+      #| (func $b (type $t) local.get 0 if (result i32) i32.const 3 else i32.const 4 end)
+      #| (func (export "run") (type $t)
+      #|   local.get 0 i32.const 0 call_indirect 0 (type $t)
+      #|   local.get 0 i32.const 0 call_indirect 1 (type $t) i32.add)
+      $| \{extra})
+    let trace = PrelinkTrace({})
+    let (artifact, _) = compile_validated_module_to_jit(
+      validate_module_for_execution(@core_wat.parse(source)),
+      diagnostics=trace.observer(),
+      debug=false,
+      dump_on_trap=false,
+      opt_level=3,
+      closed_table=true,
+    )
+    let calls = trace.function(artifact, 2).relocations
+    assert_eq(calls.any(r => r.target is Code({ name: "wasm.func.0", })), first)
+    assert_eq(
+      calls.any(r => r.target is Code({ name: "wasm.func.1", })),
+      second,
+    )
+  }
+}
+
+///|
 test "only closed standalone table calls with a known valid slot become direct" {
   let wat =
     #|(module (type $f (func (param i32) (result i32))) (table 4 4 funcref)
@@ -124,7 +233,7 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
   assert_true(trace.function(closed, 1).relocations.is_empty())
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [41L]), [42L])
@@ -164,7 +273,7 @@ test "inlined table targets retain the faulting instruction and indirect call si
   )
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(closed),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   try jit.call_with_context(jit.get_func(1).unwrap(), [0L]) catch {
@@ -253,7 +362,7 @@ test "inlined wrapper retains the slot across captures but reloads after a write
   assert_true(sites.any(r => r.target is Code({ name: "wasm.func.0", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(a),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
@@ -291,7 +400,7 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
   assert_false(calls.any(r => r.target is Code({ name: "wasm.func.1", })))
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    build_jit_func_signatures(m),
+    @core_jit.build_func_signatures(m),
   )
   defer jit.close()
   assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [7L]), [5L])
@@ -329,7 +438,7 @@ test "readonly captures keep both calls direct and polled calls recheck the slot
     assert_eq(ir.contains("call_indirect"), polling)
     let jit = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(a),
-      build_jit_func_signatures(m),
+      @core_jit.build_func_signatures(m),
     )
     defer jit.close()
     let mem = jit.alloc_guarded_memory(1, Some(1))

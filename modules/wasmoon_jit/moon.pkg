@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon_jit/native/global_cell",
   "Milky2018/wasmoon_jit/native/dwarf",
   "Milky2018/wasmoon_jit/native/platform",
   "Milky2018/wasmoon_jit/native/bridge" @runtime_bridge,

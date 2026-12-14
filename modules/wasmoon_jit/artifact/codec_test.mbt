@@ -363,7 +363,11 @@ test "artifact roundtrip keeps bounded native ranges and original byte provenanc
     0,
     0,
     byte_offset=Some(0x1234L),
-    inline_origin=Some({ function_index: 0, byte_offset: Some(17L), }),
+    inline_origin=Some({
+      function_index: 0,
+      byte_offset: Some(17L),
+      caller: Some({ function_index: 1, byte_offset: None, caller: None, }),
+    }),
   )
   let updated = {
     ..original,
@@ -385,4 +389,39 @@ test "artifact roundtrip keeps bounded native ranges and original byte provenanc
     ],
   }
   assert_eq(@artifact.decode(@artifact.encode(updated)), updated)
+}
+
+///|
+test "source tags bound inline depth without wrapping" {
+  let original = sample_artifact()
+  let mut inline_origin : @native.InlineOrigin? = None
+  for depth in 1..<=128 {
+    inline_origin = Some({
+      function_index: depth,
+      byte_offset: None,
+      caller: inline_origin,
+    })
+    if depth < 127 {
+      continue
+    }
+    let site = @artifact.SourceSite(
+      0,
+      SourceLocation("nested", 0, 0, inline_origin~, byte_offset=Some(1L)),
+      length=4,
+    )
+    let updated = {
+      ..original,
+      functions: [{ ..original.functions[0], sources: [site], }],
+    }
+    if depth == 127 {
+      assert_eq(@artifact.decode(@artifact.encode(updated)), updated)
+    } else {
+      try @artifact.encode(updated) catch {
+        InvalidArtifactField(message="too many inline frames", ..) => ()
+        e => raise e
+      } noraise {
+        _ => fail("inline depth wrapped")
+      }
+    }
+  }
 }

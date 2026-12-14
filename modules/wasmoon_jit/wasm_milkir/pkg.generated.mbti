@@ -281,7 +281,7 @@ pub(all) enum WasmOpcode {
   ContResume(Int32, Int32, Int32, Int32)
   ContSwitch(Int32, Int32)
   SafepointPoll
-  ExecutableFuncRefEq
+  ExecutableFuncRefEq(Int32)
 }
 pub fn WasmOpcode::equal(Self, Self) -> Bool
 pub fn WasmOpcode::hash(Self) -> Int32
@@ -319,6 +319,9 @@ pub(all) enum WasmRuntimeHelper {
   GcStructData
   GcArraySetHeap
   GcArrayLenHeap
+  GcStructNew
+  GcArrayNew
+  Hostcall
   GcStructGet
   GcStructSet
   GcArrayGet

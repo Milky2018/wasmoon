@@ -23,7 +23,11 @@ struct InstalledImport {
 pub fn InstalledImport::identity(
   self : InstalledImport,
 ) -> @artifact.ImportIdentity {
-  self.identity
+  let signature = self.identity.signature
+  {
+    ..self.identity,
+    signature: Signature(signature.params, signature.results),
+  }
 }
 
 ///|
@@ -53,7 +57,16 @@ struct InstalledFunction {
 pub fn InstalledFunction::identity(
   self : InstalledFunction,
 ) -> @artifact.FunctionIdentity {
-  self.identity
+  let signature = self.identity.signature
+  {
+    ..self.identity,
+    signature: Signature(signature.params, signature.results),
+  }
+}
+
+///|
+pub fn InstalledFunction::function_index(self : InstalledFunction) -> Int32 {
+  self.identity.function_index
 }
 
 ///|
@@ -168,12 +181,18 @@ pub fn InstalledCode::release(self : InstalledCode) -> Unit {
 ///|
 /// Opaque ownership of process-local executable trampoline code.
 struct InstalledTrampoline {
+  code_size : Int32
   executable_code : ExecCode
 }
 
 ///|
 pub fn InstalledTrampoline::entry_address(self : InstalledTrampoline) -> Int64 {
   self.executable_code.ptr()
+}
+
+///|
+pub fn InstalledTrampoline::code_size(self : InstalledTrampoline) -> Int32 {
+  self.code_size
 }
 
 ///|
@@ -211,12 +230,84 @@ pub fn JitCodeInstaller::install_trampoline(
   self : JitCodeInstaller,
   code : Array[Int32],
 ) -> InstalledTrampoline raise JitInstallError {
-  self.resolver |> ignore
-  let reservation = self.reserve_code(code.length())
+  self.install_trampoline_bytes(code.map(Int32::to_byte))
+}
+
+///|
+pub fn JitCodeInstaller::install_trampoline_bytes(
+  self : JitCodeInstaller,
+  code : Array[Byte],
+) -> InstalledTrampoline raise JitInstallError {
+  install_reserved_trampoline(
+    code,
+    reserve_code(self.code_quota, code.length()),
+  )
+}
+
+///|
+fn install_reserved_trampoline(
+  code : Array[Byte],
+  reservation : @jit_ffi.Reservation?,
+) -> InstalledTrampoline raise JitInstallError {
   match ExecCode::try_alloc(code, reservation~) {
-    Some(executable_code) => { executable_code, }
+    Some(executable_code) => { executable_code, code_size: code.length(), }
     None => raise TrampolineAllocationFailed(code_size=code.length())
   }
+}
+
+///|
+/// A packed trampoline image and its single, growing code reservation.
+struct TrampolineBatch {
+  quota : @jit_ffi.Quota?
+  mut reservation : @jit_ffi.Reservation?
+  mut image : Array[Byte]
+}
+
+///|
+pub fn TrampolineBatch::TrampolineBatch(
+  quota : @jit_ffi.Quota?,
+) -> TrampolineBatch {
+  { quota, reservation: None, image: [], }
+}
+
+///|
+/// Admit the bytes before retaining them and return the entry offset.
+pub fn TrampolineBatch::append(
+  self : TrampolineBatch,
+  code : Array[Int32],
+) -> Int32 raise JitInstallError {
+  self.append_bytes(code.map(Int32::to_byte))
+}
+
+///|
+pub fn TrampolineBatch::append_bytes(
+  self : TrampolineBatch,
+  code : Array[Byte],
+) -> Int32 raise JitInstallError {
+  let offset = self.image.length()
+  guard code.length() <= 0x7fff_ffff - offset else {
+    raise TrampolineAllocationFailed(code_size=code.length())
+  }
+  let size = offset + code.length()
+  if self.reservation is Some(reservation) {
+    guard reservation.resize(size.to_int64()) else { raise CodeQuotaExceeded }
+  } else if self.quota is Some(_) {
+    self.reservation = reserve_code(self.quota, size)
+  }
+  self.image.append(code)
+  offset
+}
+
+///|
+/// Detach the reservation so later appends cannot resize a live mapping's charge.
+pub fn TrampolineBatch::install(
+  self : TrampolineBatch,
+) -> InstalledTrampoline raise JitInstallError {
+  let image = self.image
+  let reservation = self.reservation
+  self.image = []
+  self.reservation = None
+  install_reserved_trampoline(image, reservation)
 }
 
 ///|
@@ -354,10 +445,14 @@ fn resolve_target_before_allocation(
 fn resolve_static_targets(
   installer : JitCodeInstaller,
   loaded : LoadedArtifact,
+  dispatch : Map[String, Array[Byte]],
 ) -> Map[@code_object.RelocationTarget, Int64] raise JitInstallError {
   let resolved : Map[@code_object.RelocationTarget, Int64] = Map([])
   let artifact = loaded.metadata
   for import_ in artifact.imports {
+    if dispatch.contains(import_.symbol.name) {
+      continue
+    }
     let external_target = @code_object.RelocationTarget::External(
       import_.symbol,
     )
@@ -370,6 +465,7 @@ fn resolve_static_targets(
     for relocation in function.relocations {
       match relocation.target {
         Code(_) => ()
+        External(symbol) if dispatch.contains(symbol.name) => ()
         target =>
           resolve_target_before_allocation(installer, resolved, target)
           |> ignore
@@ -439,24 +535,81 @@ fn build_installed_function(
 }
 
 ///|
+fn aligned_code_offset(
+  size : Int32,
+  length : Int32,
+  alignment : Int32,
+) -> Int32? {
+  let start = (size.to_int64() + alignment.to_int64() - 1L) &
+    -alignment.to_int64()
+  if start + length.to_int64() > 2147483647L {
+    None
+  } else {
+    Some(start.to_int())
+  }
+}
+
+///|
+/// Append a native callable entry and return its aligned byte offset.
+pub fn append_trampoline_bytes(
+  image : Array[Byte],
+  code : Array[Byte],
+) -> Int32 raise JitInstallError {
+  guard aligned_code_offset(image.length(), code.length(), 16) is Some(start) else {
+    raise TrampolineAllocationFailed(code_size=code.length())
+  }
+  while image.length() < start {
+    image.push(b'\x00')
+  }
+  image.append(code)
+  start
+}
+
+///|
 fn install_artifact_with_failure(
   installer : JitCodeInstaller,
   loaded : LoadedArtifact,
   failure? : InstallFailurePoint,
+  dispatch~ : Map[String, Array[Byte]] = Map([]),
+  admit~ : (Int32) -> Unit raise JitInstallError = fn(_) { () },
 ) -> InstalledCode raise JitInstallError {
   let artifact = loaded.metadata
   let function_index = first_function_index(artifact)
   if failure == Some(Resolution) {
     raise ResolutionFailed(kind="injected", name="resolution")
   }
-  let resolved = resolve_static_targets(installer, loaded)
-  let { offsets, size, code_bytes, lengths, veneer_offsets, .. } = loaded.layout
+  let resolved = resolve_static_targets(installer, loaded, dispatch)
+  let { offsets, lengths, veneer_offsets, .. } = loaded.layout
   let staged : Array[ExecCode] = []
   errdefer release_staged_code(staged)
-  if size > 0 {
-    let reservation = installer.reserve_code(code_bytes)
+  // A mapped v14 image has a fixed length. Keep its generated dispatch
+  // entries in a second allocation owned by the same installation.
+  let mapped = loaded.file is Some(_)
+  let buffer_start = if mapped { loaded.layout.size } else { 0 }
+  let mut size = loaded.layout.size
+  let mut code_bytes = loaded.layout.code_bytes
+  let dispatch_offsets : Map[String, Int32] = Map([])
+  for name, bytes in dispatch {
+    guard aligned_code_offset(size, bytes.length(), 4) is Some(start) else {
+      raise AllocationFailed(function_index~)
+    }
+    size = start
+    dispatch_offsets[name] = size - buffer_start
+    size += bytes.length()
+    code_bytes += bytes.length()
+  }
+  admit(code_bytes)
+  let body_size = if mapped { loaded.layout.size } else { size }
+  let body_charge = if mapped { loaded.layout.code_bytes } else { code_bytes }
+  if body_size > 0 {
+    let reservation = reserve_code(installer.code_quota, body_charge)
     let code = match
-      ExecCode::try_stage(size, file=loaded.file, code_bytes~, reservation~) {
+      ExecCode::try_stage(
+        body_size,
+        file=loaded.file,
+        code_bytes=body_charge,
+        reservation~,
+      ) {
       Some(code) => code
       None => raise AllocationFailed(function_index~)
     }
@@ -466,6 +619,32 @@ fn install_artifact_with_failure(
     }
   }
   let base = if staged.is_empty() { 0L } else { staged[0].ptr() }
+  let image = FixedArray::make(size - buffer_start, b'\x00')
+  for name, bytes in dispatch {
+    image.mut_view(start=dispatch_offsets[name]).blit_from_array(bytes[:])
+  }
+  let dispatch_base = if mapped && !image.is_empty() {
+    let charge = code_bytes - body_charge
+    let reservation = reserve_code(installer.code_quota, charge)
+    guard ExecCode::try_stage(image.length(), code_bytes=charge, reservation~)
+      is Some(code) else {
+      raise AllocationFailed(function_index~)
+    }
+    staged.push(code)
+    if !code.finalize(Some(image)) {
+      raise ProtectionFailed(function_index~)
+    }
+    code.ptr()
+  } else {
+    base
+  }
+  for import_ in artifact.imports {
+    if dispatch_offsets.get(import_.symbol.name) is Some(offset) {
+      let address = dispatch_base + offset.to_int64()
+      resolved[External(import_.symbol)] = address
+      resolved[Code(CodeSymbol(import_.symbol.name))] = address
+    }
+  }
   if artifact.functions.any(f => f.relocations.any(r => r.target is Code(_))) {
     for index, source in artifact.functions {
       let address = base +
@@ -477,12 +656,6 @@ fn install_artifact_with_failure(
   if failure == Some(Relocation) {
     raise RelocationFailed(function_index~, message="injected failure")
   }
-  // Only live code needs a staging buffer.
-  let image = if loaded.file is None {
-    Some(FixedArray::make(size, b'\x00'))
-  } else {
-    None
-  }
   for index, function in artifact.functions {
     let offset = offsets[index]
     let function_index = function.identity.function_index
@@ -490,7 +663,7 @@ fn install_artifact_with_failure(
       if function.relocations.is_empty() {
         continue
       }
-      let start = file.size().to_int() - size + offset
+      let start = file.size().to_int() - body_size + offset
       let mut ok = true
       patch_mapped_function(
         function,
@@ -526,7 +699,7 @@ fn install_artifact_with_failure(
         message="link plan does not match image layout",
       )
     }
-    image.unwrap().mut_view(start=offset).blit_from_array(bytes[:])
+    image.mut_view(start=offset).blit_from_array(bytes[:])
   }
   if failure == Some(Registration) {
     raise RegistrationFailed(function_index~, message="injected failure")
@@ -545,8 +718,8 @@ fn install_artifact_with_failure(
   if failure == Some(Protection) {
     raise ProtectionFailed(function_index~)
   }
-  if size > 0 {
-    if !staged[0].finalize(image) {
+  if body_size > 0 {
+    if !staged[0].finalize(if mapped { None } else { Some(image) }) {
       raise ProtectionFailed(function_index~)
     }
   }
@@ -563,16 +736,19 @@ fn install_artifact_with_failure(
 pub fn JitCodeInstaller::install(
   self : JitCodeInstaller,
   loaded : LoadedArtifact,
+  dispatch~ : Map[String, Array[Byte]] = Map([]),
+  admit~ : (Int32) -> Unit raise JitInstallError = fn(_) { () },
 ) -> InstalledCode raise JitInstallError {
-  install_artifact_with_failure(self, loaded)
+  install_artifact_with_failure(self, loaded, dispatch~, admit~)
 }
 
 ///|
-fn JitCodeInstaller::reserve_code(
-  self : JitCodeInstaller,
+/// Reserve a logical code charge for a mapping or an entry binding.
+pub fn reserve_code(
+  code_quota : @jit_ffi.Quota?,
   size : Int32,
 ) -> @jit_ffi.Reservation? raise JitInstallError {
-  match self.code_quota {
+  match code_quota {
     Some(quota) => {
       let reservation = @jit_ffi.Reservation::new(quota, size.to_int64())
       guard reservation.valid() else { raise CodeQuotaExceeded }

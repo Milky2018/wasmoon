@@ -328,6 +328,7 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_bind_prepared_safepoints(void *context, v
 
 void free_context_internal(jit_context_t *ctx) {
     if (!ctx) return;
+    if (ctx_runtime(ctx)->code_ranges) moonbit_decref(ctx_runtime(ctx)->code_ranges);
     continuation_arena_release(ctx_runtime(ctx)->continuation_arena);
     continuation_types_free(ctx);
     exception_arena_release(ctx_runtime(ctx)->exception_arena);
@@ -960,92 +961,92 @@ void table_publish_layout(wasmoon_table_t *table, void **entries, size_t size) {
 }
 
 // Compiler layout is derived from the native declarations, once at startup.
+static const int32_t native_layout_fields[] = {
+    offsetof(jit_context_t, memory0),
+    offsetof(jit_context_t, memory0_base),
+    offsetof(jit_context_t, memory0_size),
+    offsetof(jit_context_t, func_table),
+    offsetof(jit_context_t, table0_base),
+    offsetof(jit_context_t, table0_elements),
+    offsetof(jit_context_t, globals),
+    offsetof(jit_context_t, tables),
+    offsetof(jit_context_t, table_count),
+    offsetof(jit_context_t, func_count),
+    offsetof(jit_context_t, table_sizes),
+    offsetof(jit_context_t, table_max_sizes),
+    offsetof(jit_context_t, memories),
+    offsetof(jit_context_t, memory_count),
+    offsetof(jit_context_t, debug_current_func_idx),
+    offsetof(jit_context_t, gc_heap_ptr),
+    offsetof(jit_context_t, gc_heap_limit),
+    offsetof(jit_context_t, gc_heap),
+    sizeof(void *),
+    sizeof(int64_t),
+    0,
+    2 * sizeof(void *),
+    sizeof(void *),
+    offsetof(wasmoon_memory_t, base),
+    offsetof(wasmoon_memory_t, current_length),
+    (int32_t)offsetof(jit_runtime_state_t, callable_local_types) - (int32_t)offsetof(jit_context_owner_t, abi),
+    (int32_t)offsetof(jit_runtime_state_t, callable_local_type_count) - (int32_t)offsetof(jit_context_owner_t, abi),
+    offsetof(GcHeap, data),
+    offsetof(GcHeap, size),
+    offsetof(GcHeap, capacity),
+    offsetof(GcHeap, collection_limit),
+    offsetof(GcHeap, layouts),
+    offsetof(GcHeap, layout_capacity),
+    offsetof(GcHeap, identity_pages),
+    offsetof(GcHeap, identity_page_capacity),
+    offsetof(GcHeap, object_count),
+    offsetof(GcHeap, live_objects),
+    offsetof(GcHeap, live_count),
+    offsetof(GcHeap, live_capacity),
+    offsetof(GcHeap, total_allocations),
+    offsetof(GcHeap, quota_denied),
+    offsetof(GcHeap, byte_reservation),
+    offsetof(GcHeap, object_reservation),
+    offsetof(GcHeap, allocation_control),
+    offsetof(GcAllocationControl, enabled),
+    offsetof(GcAllocationControl, attempts),
+    offsetof(GcIdentityPage, offsets),
+    offsetof(GcIdentityPage, runtime_types),
+    offsetof(GcIdentityPage, live_count),
+    offsetof(GcTypeLayout, kind),
+    offsetof(GcTypeLayout, count),
+    offsetof(GcTypeLayout, size),
+    offsetof(GcTypeLayout, prefix_shape),
+    GC_ID_PAGE_BITS,
+    offsetof(GcHeap, identity_window_limit),
+    offsetof(GcHeap, identity_window_page),
+    offsetof(GcHeap, struct_views),
+    offsetof(GcStructViewCache, reference),
+    offsetof(GcStructViewCache, identity),
+    offsetof(GcStructViewCache, fields),
+    offsetof(GcStructViewCache, shape),
+    offsetof(GcStructViewCache, payload),
+    GC_STRUCT_VIEW_CACHE_BITS,
+    offsetof(GcHeap, array_views),
+    offsetof(GcArrayViewCache, reference),
+    offsetof(GcArrayViewCache, view),
+    GC_ARRAY_VIEW_CACHE_BITS,
+    sizeof(GcArrayViewCache),
+    (int32_t)offsetof(jit_runtime_state_t, callable_registry) - (int32_t)offsetof(jit_context_owner_t, abi),
+    offsetof(jit_callable_registry_t, parents),
+    offsetof(jit_callable_registry_t, type_count),
+    offsetof(GcHeap, offset_ids),
+    offsetof(GcHeader, flags),
+    offsetof(GcHeader, reserved),
+    sizeof(GcHeader),
+    offsetof(GcHeap, offset_view_ids),
+    (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)offsetof(jit_context_owner_t, abi),
+    offsetof(jit_callable_registry_t, function_origin),
+    offsetof(jit_callable_registry_t, direct_span),
+    offsetof(jit_callable_registry_t, function_positions),
+    offsetof(jit_callable_registry_t, function_pointers),
+};
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_layout_field(int32_t index) {
-    static const int32_t fields[] = {
-        offsetof(jit_context_t, memory0),
-        offsetof(jit_context_t, memory0_base),
-        offsetof(jit_context_t, memory0_size),
-        offsetof(jit_context_t, func_table),
-        offsetof(jit_context_t, table0_base),
-        offsetof(jit_context_t, table0_elements),
-        offsetof(jit_context_t, globals),
-        offsetof(jit_context_t, tables),
-        offsetof(jit_context_t, table_count),
-        offsetof(jit_context_t, func_count),
-        offsetof(jit_context_t, table_sizes),
-        offsetof(jit_context_t, table_max_sizes),
-        offsetof(jit_context_t, memories),
-        offsetof(jit_context_t, memory_count),
-        offsetof(jit_context_t, debug_current_func_idx),
-        offsetof(jit_context_t, gc_heap_ptr),
-        offsetof(jit_context_t, gc_heap_limit),
-        offsetof(jit_context_t, gc_heap),
-        sizeof(void *),
-        sizeof(int64_t),
-        0,
-        2 * sizeof(void *),
-        sizeof(void *),
-        offsetof(wasmoon_memory_t, base),
-        offsetof(wasmoon_memory_t, current_length),
-        (int32_t)offsetof(jit_runtime_state_t, callable_local_types) - (int32_t)offsetof(jit_context_owner_t, abi),
-        (int32_t)offsetof(jit_runtime_state_t, callable_local_type_count) - (int32_t)offsetof(jit_context_owner_t, abi),
-        offsetof(GcHeap, data),
-        offsetof(GcHeap, size),
-        offsetof(GcHeap, capacity),
-        offsetof(GcHeap, collection_limit),
-        offsetof(GcHeap, layouts),
-        offsetof(GcHeap, layout_capacity),
-        offsetof(GcHeap, identity_pages),
-        offsetof(GcHeap, identity_page_capacity),
-        offsetof(GcHeap, object_count),
-        offsetof(GcHeap, live_objects),
-        offsetof(GcHeap, live_count),
-        offsetof(GcHeap, live_capacity),
-        offsetof(GcHeap, total_allocations),
-        offsetof(GcHeap, quota_denied),
-        offsetof(GcHeap, byte_reservation),
-        offsetof(GcHeap, object_reservation),
-        offsetof(GcHeap, allocation_control),
-        offsetof(GcAllocationControl, enabled),
-        offsetof(GcAllocationControl, attempts),
-        offsetof(GcIdentityPage, offsets),
-        offsetof(GcIdentityPage, runtime_types),
-        offsetof(GcIdentityPage, live_count),
-        offsetof(GcTypeLayout, kind),
-        offsetof(GcTypeLayout, count),
-        offsetof(GcTypeLayout, size),
-        offsetof(GcTypeLayout, prefix_shape),
-        GC_ID_PAGE_BITS,
-        offsetof(GcHeap, identity_window_limit),
-        offsetof(GcHeap, identity_window_page),
-        offsetof(GcHeap, struct_views),
-        offsetof(GcStructViewCache, reference),
-        offsetof(GcStructViewCache, identity),
-        offsetof(GcStructViewCache, fields),
-        offsetof(GcStructViewCache, shape),
-        offsetof(GcStructViewCache, payload),
-        GC_STRUCT_VIEW_CACHE_BITS,
-        offsetof(GcHeap, array_views),
-        offsetof(GcArrayViewCache, reference),
-        offsetof(GcArrayViewCache, view),
-        GC_ARRAY_VIEW_CACHE_BITS,
-        sizeof(GcArrayViewCache),
-        (int32_t)offsetof(jit_runtime_state_t, callable_registry) - (int32_t)offsetof(jit_context_owner_t, abi),
-        offsetof(jit_callable_registry_t, parents),
-        offsetof(jit_callable_registry_t, type_count),
-        offsetof(GcHeap, offset_ids),
-        offsetof(GcHeader, flags),
-        offsetof(GcHeader, reserved),
-        sizeof(GcHeader),
-        offsetof(GcHeap, offset_view_ids),
-        (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)offsetof(jit_context_owner_t, abi),
-        offsetof(jit_callable_registry_t, function_origin),
-        offsetof(jit_callable_registry_t, direct_span),
-        offsetof(jit_callable_registry_t, function_positions),
-        offsetof(jit_callable_registry_t, function_pointers),
-    };
-    assert(index >= 0 && (size_t)index < sizeof(fields) / sizeof(fields[0]));
-    return fields[index];
+    assert(index >= 0 && (size_t)index < sizeof(native_layout_fields) / sizeof(int32_t));
+    return native_layout_fields[index];
 }
 
 // Managed callable binding shares the context lifecycle translation unit.
@@ -1097,10 +1098,12 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_bind_gc_metadata(
     types = type_slots ? types : NULL;
     canonical = canonical_count ? canonical : NULL;
     functions = function_count ? functions : NULL;
+    jit_runtime_state_t *state = ctx_runtime(ctx);
+    if (types == state->gc_type_cache && canonical == state->gc_canonical_indices &&
+        functions == state->gc_func_type_indices) return;
     if (types) moonbit_incref(types);
     if (canonical) moonbit_incref(canonical);
     if (functions) moonbit_incref(functions);
-    jit_runtime_state_t *state = ctx_runtime(ctx);
     if (state->gc_type_cache) moonbit_decref(state->gc_type_cache);
     if (state->gc_canonical_indices) moonbit_decref(state->gc_canonical_indices);
     if (state->gc_func_type_indices) moonbit_decref(state->gc_func_type_indices);
@@ -1127,6 +1130,7 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_bind_gc_function_addresses(
     if (!ctx) return;
     int32_t count = Moonbit_array_length(addresses);
     addresses = count ? addresses : NULL;
+    if (addresses == ctx_runtime(ctx)->gc_func_table) return;
     if (addresses) moonbit_incref(addresses);
     if (ctx_runtime(ctx)->gc_func_table) moonbit_decref(ctx_runtime(ctx)->gc_func_table);
     ctx_runtime(ctx)->gc_func_table = addresses;
@@ -1135,16 +1139,34 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_bind_gc_function_addresses(
 
 // These offsets describe the embedding's private prefix without adding fields
 // to the module-shaped public VMContext. The codegen revision pins the protocol.
+static const int32_t poll_layout_fields[] = {
+    (int32_t)offsetof(jit_runtime_state_t, execution) - (int32_t)sizeof(jit_runtime_state_t),
+    (int32_t)offsetof(jit_execution_state_t, poll_controls),
+    (int32_t)offsetof(jit_invocation_controls_t, cancellation_callback),
+    (int32_t)offsetof(jit_invocation_controls_t, scheduling_budget),
+    (int32_t)offsetof(jit_execution_state_t, gc_function_frame_head),
+    (int32_t)offsetof(jit_runtime_state_t, poll_budget) - (int32_t)sizeof(jit_runtime_state_t)
+};
 MOONBIT_FFI_EXPORT int32_t wasmoon_jit_poll_layout_field(int32_t index) {
-    const int32_t offsets[] = {
-        (int32_t)offsetof(jit_runtime_state_t, execution) - (int32_t)sizeof(jit_runtime_state_t),
-        (int32_t)offsetof(jit_execution_state_t, poll_controls),
-        (int32_t)offsetof(jit_invocation_controls_t, cancellation_callback),
-        (int32_t)offsetof(jit_invocation_controls_t, scheduling_budget),
-        (int32_t)offsetof(jit_execution_state_t, gc_function_frame_head),
-        (int32_t)offsetof(jit_runtime_state_t, poll_budget) - (int32_t)sizeof(jit_runtime_state_t)
+    return index >= 0 && (size_t)index < sizeof(poll_layout_fields) / sizeof(int32_t) ? poll_layout_fields[index] : 0;
+}
+
+// Supported JIT targets are little-endian. Hash the same tables used by lowering.
+MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
+    static const int32_t inline_layout[] = {
+        sizeof(gc_offset_struct_binding_t), offsetof(gc_offset_struct_binding_t, header),
+        offsetof(gc_offset_struct_binding_t, prefix_shape), sizeof(GcStructViewCache),
+        sizeof(wasmoon_gc_function_frame_t), offsetof(wasmoon_gc_function_frame_t, prev),
+        offsetof(wasmoon_gc_function_frame_t, roots), offsetof(wasmoon_gc_function_frame_t, mask),
+        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved),
+        (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)sizeof(jit_runtime_state_t)
     };
-    return index >= 0 && index < 6 ? offsets[index] : 0;
+    size_t prefix = sizeof(native_layout_fields) + sizeof(poll_layout_fields);
+    moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)(prefix + sizeof(inline_layout)), 0);
+    memcpy(bytes + prefix, inline_layout, sizeof(inline_layout));
+    memcpy(bytes, native_layout_fields, sizeof(native_layout_fields));
+    memcpy(bytes + sizeof(native_layout_fields), poll_layout_fields, sizeof(poll_layout_fields));
+    return bytes;
 }
 
 #if defined(_MSC_VER) && !defined(__clang__)
