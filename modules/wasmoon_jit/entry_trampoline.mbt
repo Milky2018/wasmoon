@@ -143,17 +143,6 @@ pub fn EntryTrampolineBindings::clear(self : EntryTrampolineBindings) -> Unit {
 }
 
 ///|
-fn EntryTrampolineBindings::reserve(
-  self : EntryTrampolineBindings,
-  size : Int32,
-) -> @jit_ffi.Reservation? raise JitInstallError {
-  guard self.quota is Some(quota) else { return None }
-  let reservation = @jit_ffi.Reservation::new(quota, size.to_int64())
-  guard reservation.valid() else { raise CodeQuotaExceeded }
-  Some(reservation)
-}
-
-///|
 extern "c" fn integer_entry(params : Int32, results : Int32) -> Int64 = "wasmoon_integer_entry"
 
 ///|
@@ -197,7 +186,7 @@ pub fn EntryTrampolineBindings::address(
         host_native_target(),
         split + results.length(),
       )
-      self.bindings[key] = (None, self.reserve(size))
+      self.bindings[key] = (None, @installer.reserve_code(self.quota, size))
     }
     return integer_entry(split, results.length())
   }
@@ -205,14 +194,14 @@ pub fn EntryTrampolineBindings::address(
     return entry.entry_address()
   }
   let binding = match self.shared.entries.get(key) {
-    Some((entry, size)) => (entry, self.reserve(size))
+    Some((entry, size)) => (entry, @installer.reserve_code(self.quota, size))
     None => {
       let code = build_entry_trampoline_for_target(
         params,
         results,
         host_native_target(),
       )
-      let reservation = self.reserve(code.length())
+      let reservation = @installer.reserve_code(self.quota, code.length())
       let entry = JitCodeInstaller(fn(_) { None }).install_trampoline(code)
       self.shared.entries[key] = (entry, code.length())
       (entry, reservation)

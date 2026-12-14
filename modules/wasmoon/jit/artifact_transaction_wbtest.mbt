@@ -226,7 +226,7 @@ test "integer entries need no executable installation" {
 }
 
 ///|
-test "host import batch packs code around direct bindings and charges exactly once" {
+fn transaction_test_imports() -> @artifact.Artifact raise {
   let artifact = transaction_test_artifact()
   for i in 0..<3 {
     artifact.imports.push({
@@ -237,16 +237,50 @@ test "host import batch packs code around direct bindings and charges exactly on
       signature: Signature([], []),
     })
   }
-  let imports = Map([("env", Map([("f0", -1L), ("f1", 123L), ("f2", -2L)]))])
+  artifact
+}
+
+///|
+fn transaction_test_import_size() -> Int64 raise {
   let target = @wasmoon_jit.host_native_target()
-  let size = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
-      [],
-      [],
-      0,
-      target,
-    ).code
-    .length()
-    .to_int64()
+  @wasmoon_jit.build_hostcall_import_trampoline_for_target([], [], 0, target).code
+  .length()
+  .to_int64()
+}
+
+///|
+test "host import quota stops staging before a later missing import and rolls back" {
+  let artifact = transaction_test_imports()
+  let imports = Map([("env", Map([("f0", -1L), ("f1", -2L)]))])
+  let size = transaction_test_import_size()
+  let before = executable_mapping_count()
+  for limit in [0L, size, 2L * size] {
+    let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+    try
+      stage_artifact_imports(
+        artifact,
+        [([], []), ([], []), ([], [])],
+        imports,
+        Some(budget),
+      )
+    catch {
+      CodeQuotaExceeded => assert_true(limit < 2L * size)
+      UnsupportedImport(import_idx=2, module_name=_, func_name=_) =>
+        assert_eq(limit, 2L * size)
+      err => fail(err.to_string())
+    } noraise {
+      _ => fail("expected import staging failure")
+    }
+    assert_eq(budget.used(CodeBytes), 0L)
+    assert_eq(executable_mapping_count(), before)
+  }
+}
+
+///|
+test "host import batch packs code around direct bindings and charges exactly once" {
+  let artifact = transaction_test_imports()
+  let imports = Map([("env", Map([("f0", -1L), ("f1", 123L), ("f2", -2L)]))])
+  let size = transaction_test_import_size()
   let before = executable_mapping_count()
   let denied = @runtime.ResourceBudget::new(code_bytes=2L * size - 1L)
   try

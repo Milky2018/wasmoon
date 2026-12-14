@@ -1929,3 +1929,28 @@ test "failed entry installation returns its quota and leaves no cache entry" {
   entries.clear()
   assert_eq(quota.used(), 0L)
 }
+
+///|
+test "trampoline batch transfers its charge once and refunds failed installation" {
+  let quota = @jit_ffi.Quota(12L)
+  let batch = @wasmoon_jit.TrampolineBatch(Some(quota))
+  let code = [0, 0, 0, 0]
+  assert_eq(batch.append(code), 0)
+  assert_eq(batch.append(code), 4)
+  assert_eq(quota.used(), 8L)
+  let installed = batch.install()
+  defer installed.release()
+  assert_eq(batch.append(code), 0)
+  assert_eq(quota.used(), 12L)
+  fail_native_allocation_for_tests(1)
+  defer fail_native_allocation_for_tests(0)
+  try batch.install() catch {
+    TrampolineAllocationFailed(code_size=4) => ()
+    error => raise error
+  } noraise {
+    _ => fail("expected a batch allocation failure")
+  }
+  assert_eq(quota.used(), 8L)
+  installed.release()
+  assert_eq(quota.used(), 0L)
+}

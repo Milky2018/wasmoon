@@ -841,4 +841,6 @@ pub using @execution {type NativeInvocationPhase}
 
 pub using @ffi {type NativeTableHandle}
 
+pub using @installer {type TrampolineBatch}
+
 // Traits

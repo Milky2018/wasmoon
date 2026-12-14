@@ -207,9 +207,12 @@ fn stage_artifact_imports(
   resource_budget : @runtime.ResourceBudget?,
 ) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
   let import_targets : Map[String, Int64] = Map([])
+  guard !artifact.imports.is_empty() else { return (import_targets, None) }
   let target = artifact_target_architecture(artifact)
   let offsets : Array[(@artifact.ImportIdentity, Int32)] = []
-  let mut image : Array[Int32] = []
+  let batch = @wasmoon_jit.TrampolineBatch(
+    resource_budget.map(budget => budget.native_quota(CodeBytes)),
+  )
   for import_ in artifact.imports {
     let function_index = import_.function_index
     let resolved = @wasmoon_jit.resolve_import_function_ptr(
@@ -245,40 +248,33 @@ fn stage_artifact_imports(
       }
       // AArch64 emits whole instructions and x64 allows byte alignment.
       // Packing without padding preserves exact CodeBytes accounting.
-      if trampoline.code.length() > 0x7fff_ffff - image.length() {
-        raise ImportTrampolineAllocationFailed(
-          import_idx=function_index,
-          module_name=import_.module_name,
-          func_name=import_.function_name,
-          code_size=trampoline.code.length(),
-        )
+      let offset = batch.append(trampoline.code) catch {
+        CodeQuotaExceeded => raise CodeQuotaExceeded
+        _ =>
+          raise ImportTrampolineAllocationFailed(
+            import_idx=function_index,
+            module_name=import_.module_name,
+            func_name=import_.function_name,
+            code_size=trampoline.code.length(),
+          )
       }
-      offsets.push((import_, image.length()))
-      if image.is_empty() {
-        image = trampoline.code
-      } else {
-        image.append(trampoline.code)
-      }
+      offsets.push((import_, offset))
     } else {
       import_targets[import_.symbol.name] = raw_pointer
     }
   }
   guard !offsets.is_empty() else { return (import_targets, None) }
-  let installer = @wasmoon_jit.JitCodeInstaller(
-    fn(_) { None },
-    code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
-  )
-  let code = installer.install_trampoline(image) catch {
-    CodeQuotaExceeded => raise CodeQuotaExceeded
-    _ => {
+  let code = batch.install() catch {
+    TrampolineAllocationFailed(code_size~) => {
       let first = offsets[0].0
       raise ImportTrampolineAllocationFailed(
         import_idx=first.function_index,
         module_name=first.module_name,
         func_name=first.function_name,
-        code_size=image.length(),
+        code_size~,
       )
     }
+    error => raise ArtifactInstallationFailed(cause=error)
   }
   let base = code.entry_address()
   for (import_, offset) in offsets {
@@ -448,7 +444,9 @@ fn load_artifact_with_imports_using_registrar(
 }
 
 ///|
-/// Close this module and release all process-local executable mappings.
+/// Close this module. Once the last callable owner is gone, release its
+/// executable code, entry pins and per-context code charges. Shared entries
+/// stay mapped while another context or an entry cache holds them.
 ///
 /// The module is terminal after this call. The caller must first finish or
 /// cancel every invocation and continuation that can enter its code.

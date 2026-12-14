@@ -211,12 +211,68 @@ pub fn JitCodeInstaller::install_trampoline(
   self : JitCodeInstaller,
   code : Array[Int32],
 ) -> InstalledTrampoline raise JitInstallError {
-  self.resolver |> ignore
-  let reservation = self.reserve_code(code.length())
+  install_reserved_trampoline(
+    code,
+    reserve_code(self.code_quota, code.length()),
+  )
+}
+
+///|
+fn install_reserved_trampoline(
+  code : Array[Int32],
+  reservation : @jit_ffi.Reservation?,
+) -> InstalledTrampoline raise JitInstallError {
   match ExecCode::try_alloc(code, reservation~) {
     Some(executable_code) => { executable_code, }
     None => raise TrampolineAllocationFailed(code_size=code.length())
   }
+}
+
+///|
+/// A packed trampoline image and its single, growing code reservation.
+struct TrampolineBatch {
+  quota : @jit_ffi.Quota?
+  mut reservation : @jit_ffi.Reservation?
+  mut image : Array[Int32]
+}
+
+///|
+pub fn TrampolineBatch::TrampolineBatch(
+  quota : @jit_ffi.Quota?,
+) -> TrampolineBatch {
+  { quota, reservation: None, image: [], }
+}
+
+///|
+/// Admit the bytes before retaining them and return the entry offset.
+pub fn TrampolineBatch::append(
+  self : TrampolineBatch,
+  code : Array[Int32],
+) -> Int32 raise JitInstallError {
+  let offset = self.image.length()
+  guard code.length() <= 0x7fff_ffff - offset else {
+    raise TrampolineAllocationFailed(code_size=code.length())
+  }
+  let size = offset + code.length()
+  if self.reservation is Some(reservation) {
+    guard reservation.resize(size.to_int64()) else { raise CodeQuotaExceeded }
+  } else if self.quota is Some(_) {
+    self.reservation = reserve_code(self.quota, size)
+  }
+  self.image.append(code)
+  offset
+}
+
+///|
+/// Detach the reservation so later appends cannot resize a live mapping's charge.
+pub fn TrampolineBatch::install(
+  self : TrampolineBatch,
+) -> InstalledTrampoline raise JitInstallError {
+  let image = self.image
+  let reservation = self.reservation
+  self.image = []
+  self.reservation = None
+  install_reserved_trampoline(image, reservation)
 }
 
 ///|
@@ -445,7 +501,7 @@ fn install_artifact_with_failure(
     code_bytes += length
   }
   if size > 0 {
-    let reservation = installer.reserve_code(code_bytes)
+    let reservation = reserve_code(installer.code_quota, code_bytes)
     let code = match ExecCode::try_stage(size, code_bytes~, reservation~) {
       Some(code) => code
       None => raise AllocationFailed(function_index~)
@@ -523,11 +579,12 @@ pub fn JitCodeInstaller::install(
 }
 
 ///|
-fn JitCodeInstaller::reserve_code(
-  self : JitCodeInstaller,
+/// Reserve a logical code charge for a mapping or an entry binding.
+pub fn reserve_code(
+  code_quota : @jit_ffi.Quota?,
   size : Int32,
 ) -> @jit_ffi.Reservation? raise JitInstallError {
-  match self.code_quota {
+  match code_quota {
     Some(quota) => {
       let reservation = @jit_ffi.Reservation::new(quota, size.to_int64())
       guard reservation.valid() else { raise CodeQuotaExceeded }

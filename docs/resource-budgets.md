@@ -42,8 +42,10 @@ security boundary.
 Host entry trampolines count once per signature in each using JIT context.
 Static integer entries and shared cache hits have the same logical charge as
 their generated equivalents. Closing the context returns its charge. The
-cache can retain generated entries until cleared or dropped. A batch of host
-import trampolines is charged the sum of its machine-code lengths.
+cache can retain generated entries until cleared or dropped. Each generated host
+import trampoline grows the batch's reservation by its machine-code length
+before staging continues. Installation transfers the reservation to the single
+mapping. Failed staging or installation returns the entire charge.
 
 Budgeted native GC heaps deliberately use the common allocator instead of
 unaccounted inline bump allocation. Unbudgeted heaps retain their existing
