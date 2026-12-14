@@ -80,11 +80,12 @@ remove or override it when comparing workloads.
 
 ## Module Boundaries
 
-The workspace consists of 9 standalone publishable modules forming a strict acyclic DAG:
+The workspace consists of 10 standalone publishable modules forming a strict acyclic DAG:
 
 - **Zero-dependency foundations**: `x64_target`, `aarch64_target` (pure platform ISA assemblers, ABI layouts, immediate rules, and relocation/veneer linkers), `regalloc` (machine-IR-independent register allocator), and `wasm_core` (Core Wasm spec model, codec, validator, WAT/WAST).
 - **Portable Component & WIT layer**: `wasm_component` (depends only on `wasm_core`).
-- **General compiler backend**: `milkir` (depends only on `regalloc`, `x64_target`, `aarch64_target`), including SSA IR, optimizer, streaming native lowering (`native`, `native_types`, `native_lowering`), internal VCode (`vcode`, `vcode_regalloc`, `x64`, `aarch64`), `code_object`, and `backend`.
+- **Portable disassembler**: `objdump` depends only on `x64_target` and `aarch64_target`. It provides the machine code listing used by Explore and a standalone CLI for native and Wasm hosts.
+- **General compiler backend**: `milkir` (depends only on `regalloc`, `x64_target`, `aarch64_target`, `objdump`), including SSA IR, optimizer, streaming native lowering (`native`, `native_types`, `native_lowering`), internal VCode (`vcode`, `vcode_regalloc`, `x64`, `aarch64`), `code_object`, and `backend`.
 - **Portable Wasm compiler**: `wasmoon_compiler` depends on `wasm_core` and `milkir`. It owns the Wasm dialect, native lowering, VMContext ABI, artifacts, and offline reports.
 - **Native Wasm JIT**: `wasmoon_jit` depends on `wasmoon_compiler`, `wasm_core`, and `milkir`. It reexports the compiler APIs and owns the executable runtime.
 - **Universal Wasm runtime**: `wasmoon` (`native+wasm`, depends on `wasm_core`, `wasm_component`, and on native only, `wasmoon_compiler` and `wasmoon_jit`).

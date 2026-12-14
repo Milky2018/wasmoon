@@ -4,6 +4,7 @@ package "Milky2018/wasmoon_compiler/artifact"
 import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
+  "Milky2018/objdump",
   "Milky2018/wasmoon_compiler/native/layout",
   "moonbitlang/core/debug",
 }
@@ -231,7 +232,7 @@ pub fn PointerWidth::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TargetSpec {
-  architecture : @code_object.Architecture
+  architecture : @objdump.Architecture
   operating_system_abi : OperatingSystemAbi
   endianness : @native_types.Endianness
   pointer_width : PointerWidth

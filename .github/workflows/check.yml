@@ -53,6 +53,7 @@ jobs:
       - name: compile and render offline reports on WebAssembly
         run: |
           moon test --target wasm --warn-list +73 --deny-warn \
+            modules/objdump modules/x64_target modules/aarch64_target modules/milkir/code_object \
             modules/wasmoon_compiler modules/wasmoon_compiler/explore \
             modules/wasmoon_compiler/artifact modules/wasmoon_compiler/native/layout \
             modules/wasmoon_compiler/wasm_milkir{,/effects,/frontend,/frontend/translator,/native,/optimize}

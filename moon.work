@@ -1,6 +1,7 @@
 members = [
   "./modules/wasm_core",
   "./modules/wasm_component",
+  "./modules/objdump",
   "./modules/milkir",
   "./modules/regalloc",
   "./modules/x64_target",

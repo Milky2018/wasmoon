@@ -1,11 +1,12 @@
 # Workspace Modules
 
-The `modules` workspace contains 9 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
+The `modules` workspace contains 10 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
 
 | Module / Package | Role | Stable entry points |
 | --- | --- | --- |
 | `Milky2018/x64_target` | Zero-dependency x64 hardware platform module: ISA assembler, immediate/addressing predicates, SysV/Win64 ABI constants, and relocation/veneer linker. | `CodeBuffer`, `x86_emit_*`, `X64Reloc`, `X64LinkPlan`, and `prepare_x64_link`. |
 | `Milky2018/aarch64_target` | Zero-dependency AArch64 hardware platform module: ISA assembler (with conditional branch relaxation), immediate/bitmask encoders, AAPCS64 ABI constants, and relocation/veneer linker. | `CodeBuffer`, `emit_*`, `AArch64Reloc`, `AArch64LinkPlan`, and `prepare_aarch64_link`. |
+| [`Milky2018/objdump`](objdump/README.mbt.md) | Portable x64 and AArch64 disassembly with inline data support. | `disassemble`, `dump`, and the `objdump` CLI on native and Wasm hosts. |
 | `Milky2018/regalloc` | Zero-dependency, machine-IR-independent register allocator and basic allocation types. | Read-only `FunctionView`, `MachineEnv`, `RegallocConfig`, `AllocationSink`, and verified `AllocationPlan`. |
 | `Milky2018/milkir` | Cranelift-like SSA IR and general native compiler backend. | `Function`, `FunctionBuilder`, `Signature`, `Type`, verification, CFG, and `milkir/optimize` passes. |
 | `Milky2018/milkir/native` | Direct MilkIR-to-native-target streaming producer (`native_types`, `native_lowering`). | `lower_core_to_sink`, `TargetSink`, `DirectBuilder`, `function_signature`, and dialect-adapter entry points. |

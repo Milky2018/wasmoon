@@ -1,12 +1,5 @@
 ///|
 #derive(Eq, Debug)
-pub(all) enum Architecture {
-  AArch64
-  X64
-}
-
-///|
-#derive(Eq, Debug)
 pub(all) enum RegisterBank {
   Int
   FpVector
@@ -133,16 +126,6 @@ pub fn SafepointSite::SafepointSite(
   stack_map? : @native.StackMapMetadata,
 ) -> SafepointSite {
   { offset, kind, roots: roots.copy(), source, stack_map, }
-}
-
-///|
-/// A run of little-endian data elements embedded between instructions.
-/// Only needed while inspecting the unlinked code, never by the installer.
-#derive(Debug)
-pub(all) struct InlineData {
-  offset : Int32
-  length : Int32
-  width : Int32
 }
 
 ///|

@@ -25,7 +25,7 @@ The `wasmoon run` command and public Core executor instantiation APIs validate m
 
 ## Workspace and Ownership
 
-The repository is a `moon.work` workspace containing 9 independently publishable MoonBit modules forming a strict acyclic DAG.
+The repository is a `moon.work` workspace containing 10 independently publishable MoonBit modules forming a strict acyclic DAG.
 
 ### Reusable platform, specification, and compiler infrastructure
 
@@ -34,11 +34,12 @@ The repository is a `moon.work` workspace containing 9 independently publishable
 | `x64_target` | None (0 deps) | Pure x64 hardware platform module: ISA assembler (`CodeBuffer`, `x86_emit_*`), immediate/addressing predicates, SysV/Win64 ABI constants, and relocation/RIP-veneer linker (`prepare_x64_link`). |
 | `aarch64_target` | None (0 deps) | Pure AArch64 hardware platform module: ISA assembler (`CodeBuffer`, local labels, `imm19` conditional branch relaxation), immediate/bitmask encoders, AAPCS64 ABI constants, and relocation/16B-veneer linker (`prepare_aarch64_link`). |
 | `regalloc` | None (0 deps) | Machine-IR-independent backtracking register allocator and basic allocation types (`allocation_types`). |
-| `milkir` | `regalloc`, `x64_target`, `aarch64_target` | General-purpose SSA IR and native compiler backend: IR & verification (`milkir`), optimization (`milkir/optimize`), streaming lowering (`milkir/native`, `native_types`, `native_lowering`), dense Target VCode (`milkir/vcode`, `milkir/vcode_regalloc`), target instruction selection/frames/emission (`milkir/x64`, `milkir/aarch64`), verified unlinked machine code (`milkir/code_object`), and end-to-end compilation (`milkir/backend`). |
+| [`objdump`](../modules/objdump/README.mbt.md) | `x64_target`, `aarch64_target` | Decodes raw machine code with optional inline data and formats listings for Explore and the standalone CLI. |
+| `milkir` | `regalloc`, `x64_target`, `aarch64_target`, `objdump` | General-purpose SSA IR and native compiler backend: IR & verification (`milkir`), optimization (`milkir/optimize`), streaming lowering (`milkir/native`, `native_types`, `native_lowering`), dense Target VCode (`milkir/vcode`, `milkir/vcode_regalloc`), target instruction selection/frames/emission (`milkir/x64`, `milkir/aarch64`), verified unlinked machine code (`milkir/code_object`), and end-to-end compilation (`milkir/backend`). |
 | `wasm_core` | None (0 deps) | Core WebAssembly specification data model, binary codec, validator, and WAT/WAST parser & renderer. |
 | `wasm_component` | `wasm_core` | Portable Component Model syntax, binary and text codecs, Canonical ABI modeling, validation, and WIT tooling. |
 
-Reusable modules and packages must not import `Milky2018/wasmoon` or `Milky2018/wasmoon_jit`. `scripts/audit_module_boundaries.mbtx` enforces the complete 9-module dependency DAG and internal package seam rules.
+Reusable modules and packages must not import `Milky2018/wasmoon` or `Milky2018/wasmoon_jit`. `scripts/audit_module_boundaries.mbtx` enforces the complete 10-module dependency DAG and internal package seam rules.
 
 ### WebAssembly JIT and universal runtime modules
 

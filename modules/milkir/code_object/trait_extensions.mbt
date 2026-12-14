@@ -1,10 +1,4 @@
 ///|
-pub extend Architecture with Debug::{to_repr}
-
-///|
-pub extend Architecture with Eq::{not_equal, equal}
-
-///|
 pub extend CodeObjectVerifyError with Debug::{to_repr}
 
 ///|
