@@ -172,3 +172,48 @@ test "disabled features identify the declaration or instruction" {
     }
   }
 }
+
+///|
+test "GC restrictions reject singleton recursion but allow earlier function types" {
+  let features = @validator.WasmFeatures::resolve(gc=false)
+  for
+    source in [
+      "(module (rec (type $t (func (param (ref null $t))))))", "(module (type $t (func (result (ref $t)))))",
+    ] {
+    let text = @wat.parse(source)
+    for m in [text, @parser.parse_module(@encoder.encode_bytes(text))] {
+      @validator.validate_module(m)
+      try @validator.validate_module(m, features~) catch {
+        DisabledFeature("gc", Some("type[0]: recursive group")) => ()
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("accepted a recursive function signature without gc")
+      }
+    }
+  }
+  @validator.validate_module(
+    @wat.parse("(module (type $f (func)) (type (func (param (ref null $f)))))"),
+    features~,
+  )
+}
+
+///|
+test "continuation signatures do not imply typed function references" {
+  let features = @validator.WasmFeatures::resolve(
+    all_proposals=false,
+    stack_switching=true,
+  )
+  let text = @wat.parse("(module (type $f (func)) (type $c (cont $f)))")
+  for m in [text, @parser.parse_module(@encoder.encode_bytes(text))] {
+    @validator.validate_module(m, features~)
+  }
+  let wrong = @wat.parse(
+    "(module (type $f (func)) (type $c (cont $f)) (type (cont $c)))",
+  )
+  try @validator.validate_module(wrong, features~) catch {
+    TypeMismatch(_) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("accepted a continuation targeting another continuation")
+  }
+}

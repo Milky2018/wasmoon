@@ -111,7 +111,7 @@ fn collect_value_types_from_subtype(
 ) -> Array[@types.ValueType] {
   let result : Array[@types.ValueType] = []
   match subtype.composite {
-    Cont(index) => result.push(RefFuncTyped(index))
+    Cont(_) => ()
     Func(ft) => {
       result.append(ft.params)
       result.append(ft.results)
@@ -217,10 +217,16 @@ fn ValidationContext::ValidationContext(
         raise TypeMismatch("supertypes must be defined before subtypes")
       }
     }
+    // A continuation names a signature by index. It declares no funcref value.
+    if subtype.composite is Cont(target) {
+      validate_type_reference(target, index, mod.type_rec_groups, features.gc)
+    }
     for type_ in collect_value_types_from_subtype(subtype) {
       features.check_declared_type(type_, "type", index)
       validate_value_type(type_, mod.types, stack_switching~)
-      validate_type_forward_refs(type_, index, mod.type_rec_groups)
+      if referenced_type_index(type_) is Some(target) {
+        validate_type_reference(target, index, mod.type_rec_groups, features.gc)
+      }
     }
   }
   for data in mod.datas {
@@ -444,17 +450,7 @@ fn validate_value_type(
   if ty.is_continuation_ref() && !stack_switching {
     raise DisabledFeature("stack-switching", None)
   }
-  let idx : Int32? = match ty {
-    RefFuncTyped(i)
-    | RefNullFuncTyped(i)
-    | RefContTyped(i)
-    | RefNullContTyped(i) => Some(i)
-    // Ref(Null)Struct/Array(-1) encode abstract heap types (struct/array),
-    // which do not refer to a concrete type index.
-    RefStruct(i) | RefNullStruct(i) => if i == -1 { None } else { Some(i) }
-    RefArray(i) | RefNullArray(i) => if i == -1 { None } else { Some(i) }
-    _ => None
-  }
+  let idx = referenced_type_index(ty)
   if idx is Some(i) && (i < 0 || i >= types.length()) {
     raise InvalidTypeIndex(i)
   }
@@ -473,15 +469,8 @@ fn validate_value_type(
 }
 
 ///|
-/// Validate that forward type references are only allowed within rec groups.
-/// For a type at index `type_idx`, any reference to a type with higher index
-/// must be in the same rec group.
-fn validate_type_forward_refs(
-  ty : @types.ValueType,
-  type_idx : Int32,
-  type_rec_groups : Array[Int32],
-) -> Unit raise ValidationError {
-  let ref_idx : Int32? = match ty {
+fn referenced_type_index(ty : @types.ValueType) -> Int32? {
+  match ty {
     RefFuncTyped(i)
     | RefNullFuncTyped(i)
     | RefContTyped(i)
@@ -491,8 +480,19 @@ fn validate_type_forward_refs(
     RefArray(i) | RefNullArray(i) => if i == -1 { None } else { Some(i) }
     _ => None
   }
-  guard ref_idx is Some(ref_idx) else { return }
-  // Forward reference: ref_idx > type_idx
+}
+
+///|
+/// An implicit singleton group can still be recursive through its signature.
+fn validate_type_reference(
+  ref_idx : Int32,
+  type_idx : Int32,
+  type_rec_groups : Array[Int32],
+  gc : Bool,
+) -> Unit raise ValidationError {
+  if ref_idx == type_idx && !gc {
+    raise DisabledFeature("gc", Some("type[\{type_idx}]: recursive group"))
+  }
   if ref_idx > type_idx {
     // Must be in the same rec group
     if type_idx < type_rec_groups.length() && ref_idx < type_rec_groups.length() {
