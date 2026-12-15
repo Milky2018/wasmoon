@@ -1229,6 +1229,25 @@ pub fn CodeBuffer::x86_emit_ret(self : CodeBuffer) -> Unit {
 }
 
 ///|
+/// Return and discard the argument area without clobbering result registers.
+pub fn CodeBuffer::x86_emit_ret_pop(self : CodeBuffer, size : Int32) -> Unit {
+  if size == 0 {
+    self.x86_emit_ret()
+  } else if size <= 0xffff {
+    self.emit_byte(0xc2)
+    self.emit_byte(size & 0xff)
+    self.emit_byte(size >> 8)
+  } else {
+    // POP computes its destination after advancing RSP by eight bytes.
+    // Place the return address at the original RSP + size for RET.
+    self.emit_byte(0x8f)
+    self.emit_memory_operand(0, 4, size - 8)
+    self.x86_emit_add_rsp_imm32(size - 8)
+    self.x86_emit_ret()
+  }
+}
+
+///|
 pub fn x86_cond_to_jcc_opcode(cond : RawCondition) -> Int32 {
   match cond {
     // Signed/unsigned conditions match the usual interpretation after CMP.
