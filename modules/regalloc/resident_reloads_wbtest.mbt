@@ -366,6 +366,47 @@ test "intra-block reload forwards without cycle across non-cyclic batch edits" {
       edit.to == reg_location(r0)
     }),
   )
+  // Negative check: when another batch edit reads r0 and writes r1, forwarding
+  // v0 from r1 -> r0 would form a cycle, so the stack reload must be preserved.
+  plan.edits.clear()
+  plan.edits.push({
+    value: v0,
+    from: reg_location(r1),
+    to: spill_location(s0),
+    position: After(0),
+  })
+  plan.edits.push({
+    value: v0,
+    from: spill_location(s0),
+    to: reg_location(r0),
+    position: Before(1),
+  })
+  plan.edits.push({
+    value: v1,
+    from: reg_location(r0),
+    to: reg_location(r1),
+    position: Before(1),
+  })
+  place_split_transfers(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    PhysicalRegisterIndex::for_session(
+      AllocationSession(),
+      env.allocatable_regs,
+    ),
+    [[]],
+    [false],
+    [0],
+  )
+  assert_true(
+    plan.edits.any(edit => {
+      edit.position == Before(1) &&
+      edit.value == v0 &&
+      edit.from == spill_location(s0) &&
+      edit.to == reg_location(r0)
+    }),
+  )
 }
 
 ///|

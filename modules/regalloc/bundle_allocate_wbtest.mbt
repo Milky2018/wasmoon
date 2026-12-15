@@ -1540,3 +1540,118 @@ test "bundle splitting prefers latest conflict at equal loop depth" {
     }),
   )
 }
+
+///|
+test "second-chance recovers a free short gap in the preceding segment register" {
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let v0 : VirtualReg = { id: 0, class: Int, }
+  let v1 : VirtualReg = { id: 1, class: Int, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Int, Int],
+    blocks: [[0, 1, 2, 3, 4]],
+    successors: [[]],
+    clobbers: [[], [], [], [], []],
+    operands: [
+      [Operand::def(v0)],
+      [Operand::def(v1)],
+      [Operand::use_reg(v1)],
+      [Operand::use_reg(v0)],
+      [Operand::use_reg(v0)],
+    ],
+  }
+  let env = MachineEnv([r0, r1], [])
+  let ranges = LiveRangeSet([0])
+  ranges.blocks_by_order.push(0)
+  ranges.record_block_ends([8])
+  let segments : Array[AllocationSegment] = [
+    {
+      id: 0,
+      value: v0,
+      range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 1)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: Some(SegmentReg(r0)),
+    },
+    {
+      id: 1,
+      value: v0,
+      range: ProgramRange(ProgramPoint(0, 2), ProgramPoint(0, 5)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: None,
+    },
+    {
+      id: 2,
+      value: v0,
+      range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 8)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: None,
+    },
+    {
+      id: 3,
+      value: v1,
+      range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 8)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: Some(SegmentReg(r0)),
+    },
+  ]
+  let context = test_allocation_context([[0], [1, 2], [3]], segments, [0, 0, 1])
+  context.states[0] = BundleReg(r0)
+  context.states[1] = BundleDeferredSpill
+  context.states[2] = BundleReg(r0)
+  let owners = [0, 1, 1, 2]
+  let spill_sets : Array[SpillSet] = [
+    { hint: 0, spill_bundle: Some(1), splits: 1, split_limit: 2, },
+    { hint: 0, spill_bundle: None, splits: 0, split_limit: 2, },
+  ]
+  let occupied = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    2,
+    segments,
+    owners,
+    Array::make(context.states.length(), 0),
+    [0],
+  )
+  occupied.insert(0, 0)
+  occupied.insert(0, 3)
+  let register_indexes = PhysicalRegisterIndex::for_session(
+    AllocationSession(),
+    env.allocatable_regs,
+  )
+  let clobbers = build_register_clobber_index(
+    function,
+    env,
+    ranges.block_order,
+    register_indexes,
+    index=RegisterClobberIndex(env.allocatable_regs.length()),
+  )
+  allocate_split_spill_segments(
+    function,
+    1,
+    context,
+    env,
+    register_indexes,
+    segments,
+    [[0, 1, 2], [3]],
+    owners,
+    occupied,
+    clobbers,
+    ranges,
+    [0, 0],
+    spill_sets,
+    BundleAllocationCounters(),
+  )
+  assert_true(segments[1].location is Some(SegmentReg(reg)) && reg == r0)
+  assert_true(segments[2].location is Some(SegmentSpill))
+}
