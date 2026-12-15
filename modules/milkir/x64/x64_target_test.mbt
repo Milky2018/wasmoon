@@ -1114,3 +1114,64 @@ test "x64 baseline CompilationSession rejects BMI2 variable shifts before emissi
   inspect(rejected, content="true")
   inspect(saw_emission.val, content="false")
 }
+
+///|
+test "x64 lowers wide immediate subtraction as negated addition and reuses two-address registers" {
+  let abi = @x64.InternalAbi::new(
+    7,
+    12,
+    [6, 2, 1, 8, 9],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+    [0, 2, 1, 8, 9, 6, 7, 10],
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  )
+  let session = @x64.DirectLoweringSession::new(
+    "wide_sub_and_reuse",
+    Platform,
+    [I64, I64, I64],
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new([I64, I64, I64], session.sink())
+  let params = builder.parameters()
+  let sum = builder.emit_with_metadata(
+      IntBinary(Add),
+      [params[0], params[1]],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let rotated = builder.emit_with_metadata(
+      IntShiftImmediate(RotateLeft, 7),
+      [sum],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let xored = builder.emit_with_metadata(
+      IntBinary(Xor),
+      [params[2], rotated],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  let adjusted = builder.emit_with_metadata(
+      IntBinaryImmediate(Sub, 0x4498517a7b3558c5UL),
+      [xored],
+      [I64],
+      @lowering.InstructionMetadata::empty(),
+    )[0]
+  builder.return_([adjusted])
+  builder.finish()
+  let selected = session.finish_selected()
+  let diagnostics = @x64.diagnose_selected(selected)
+  inspect(
+    diagnostics.target_vcode.contains("IntBinary(W64, Sub)"),
+    content="false",
+  )
+  inspect(
+    diagnostics.target_vcode.contains("13503953896175478587"),
+    content="true",
+  )
+  let uses_r10 = diagnostics.object
+    .disassemble()
+    .any(entry => entry.1.contains("r10"))
+  inspect(uses_r10, content="false")
+}

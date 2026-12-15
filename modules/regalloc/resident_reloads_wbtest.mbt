@@ -202,3 +202,87 @@ test "edge reloads preserve aliased sources of successor entry moves" {
   let env = MachineEnv([f0, x0, x1], []).with_fixed_operand_regs([f2])
   allocate_function(function, env) |> ignore
 }
+
+///|
+test "single-block spilled value reuses its resident register and drops dead spill" {
+  let value : VirtualReg = { id: 0, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 1,
+    blocks: [[0, 1]],
+    operands: [
+      [Operand::def(value).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(value)],
+    ],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let plan = AllocationPlan(1)
+  plan.assign_value(value, spill_location(plan.create_spill_slot(8, 8)))
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  for segment in segments {
+    segment.location = Some(SegmentSpill)
+  }
+  let env = MachineEnv([r0, r1], [])
+  assign_segment_operands(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    segments,
+    by_value,
+    block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
+  )
+  verify_function_allocation(function, env, plan)
+  assert_eq(plan.edits.length(), 0)
+  assert_eq(plan.operand_location(1, 0), Some(reg_location(r1)))
+}
+
+///|
+test "single-block fixed-register change forwards from resident register without stack traffic" {
+  let value : VirtualReg = { id: 0, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 1,
+    blocks: [[0, 1]],
+    operands: [
+      [Operand::def(value).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(value).with_constraint(FixedReg(r0))],
+    ],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let plan = AllocationPlan(1)
+  plan.assign_value(value, spill_location(plan.create_spill_slot(8, 8)))
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  for segment in segments {
+    segment.location = Some(SegmentSpill)
+  }
+  let env = MachineEnv([r0, r1], [])
+  assign_segment_operands(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    segments,
+    by_value,
+    block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
+  )
+  verify_function_allocation(function, env, plan)
+  assert_eq(plan.edits.length(), 1)
+  assert_eq(plan.edits[0].from, reg_location(r1))
+  assert_eq(plan.edits[0].to, reg_location(r0))
+  assert_eq(plan.edits[0].position, Before(1))
+}

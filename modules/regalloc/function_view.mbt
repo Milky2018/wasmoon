@@ -26,6 +26,7 @@ pub(open) trait FunctionView {
   fn instruction_operands(Self, Int32) -> ArrayView[Operand]
   fn instruction_clobbers(Self, Int32) -> ArrayView[PhysicalReg]
   fn instruction_reads_value_homes(Self, Int32) -> Bool = _
+  fn instruction_reusable_inputs(Self, Int32) -> Int32 = _
 }
 
 ///|
@@ -33,6 +34,14 @@ pub(open) trait FunctionView {
 /// group of parallel transfers from canonical homes declare those extra reads.
 impl FunctionView with fn instruction_reads_value_homes(_self, _instruction) {
   false
+}
+
+///|
+/// Targets with two-address destructive encodings return a bitmask of input
+/// operand indices (0..30) whose register the first output prefers to reuse
+/// when their lifetimes do not overlap.
+impl FunctionView with fn instruction_reusable_inputs(_self, _instruction) {
+  0
 }
 
 ///|
