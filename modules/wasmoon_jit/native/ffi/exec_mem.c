@@ -8,8 +8,8 @@
 #ifdef __linux__
 #include <sys/statvfs.h>
 #endif
-#include "ownership/quota.h"
-#include "ownership/native_alloc.h"
+#include "quota.h"
+#include "native_alloc.h"
 #include <string.h>
 #include <stdlib.h>
 #ifdef _WIN32

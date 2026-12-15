@@ -13,7 +13,7 @@
 | Continuation identities, admission, marks, retirement and sealing | MoonBit `ContinuationState`; an RC bridge retains it | RC physical storage owns bodies, buffers and root/quota leases. Active native cancellation scopes pin bodies directly. Saved machine stacks, platform contexts and stack transfers remain native primitives. |
 | Immutable callable metadata | MoonBit registry with RC-retained native array view | Existing example of one logical owner and direct native reads without a second mutable registry. |
 | Builtin/import semantics and typed values | MoonBit Store host functions plus the shared hostcall trampoline | Native code transports typed value slots and performs ABI entry/exit; import names do not select duplicate C host implementations. |
-| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native/ffi` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
+| Tests that allocate private activation layouts | `native/ffi/*_test_support.c` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
 
 ## Native source ownership
 
@@ -42,7 +42,7 @@ and the shared allocator. GNU ld scans package archives once in dependency
 order. A single archive lets each MoonBit API package link independently
 and keeps the allocator's failure counter unique per thread.
 
-The test helpers in `native/ffi/testing` share the JIT headers but compile
+The test helpers in `native/ffi` share the JIT headers but compile
 as separate archive members. MSVC builds use separate guest bridges for
 tests so production links can omit the test objects.
 
@@ -54,12 +54,12 @@ make decisions in C.
 
 | Path under `native/ffi` | Decision retained in C | Ownership constraint |
 | --- | --- | --- |
-| `control/hostcall.c`, `control/trap.c`, `control/fiber.c` | Check slot bounds, interpret resume status, deliver a pending exception before a trap, decrement and refill the poll counter, and detach or abandon activations. | MoonBit supplies the host result, cancellation predicate and scheduling settings. Native activations pin the invocation's controls across reentry. Generated polls can address the counter directly. The standalone native scheduling default of 1024 still duplicates the high-level default. |
-| `control/exception.c`, `control/guest_continuation.c` | Select a handler, restore root scopes, forward a suspension, and release pins on failed transfer or cancellation. | These decisions depend on the current machine stack and its handler chain. Registry operations must return before a jump or stack switch. |
-| `code/trap_code.c`, `control/trap.c` | Attribute a fault to reachable code and a guarded memory, then recover or pass the fault on. | Installation supplies code ranges and import reachability. Signal handling cannot call a managed visitor or allocate. |
-| `gc/gc_type_cache.c`, `gc/gc_ops.c` | Classify encoded references, test cached subtypes and raise cast, null and bounds traps. | The Store supplies canonical types. Compiled helpers consume native words and metadata directly. These checks still need parity tests against the interpreter. |
-| `memory/segment_ops.c` | Check dropped segments and bounds before admission. A packed data constructor can request one collection and must re-read the segment and layout afterward. | A visitor can change the binding. Keeping a borrowed source across collection or using the ordinary retry loop would change lifetime or trap ordering. |
-| `memory/memory_ops.c`, `memory/managed_table.c`, `memory/atomic_wait.c` | Enforce growth limits, resize reservations, publish aliased table views, expire or wake waiters and release them on cancellation. | The Store sets limits and owns logical resources. Shared memory growth and waiter transitions must stay synchronized with native publication. Atomic quota counters and physical leases live in `native/ffi/ownership`. |
+| `hostcall.c`, `trap.c`, `fiber.c` | Check slot bounds, interpret resume status, deliver a pending exception before a trap, decrement and refill the poll counter, and detach or abandon activations. | MoonBit supplies the host result, cancellation predicate and scheduling settings. Native activations pin the invocation's controls across reentry. Generated polls can address the counter directly. The standalone native scheduling default of 1024 still duplicates the high-level default. |
+| `exception.c`, `guest_continuation.c` | Select a handler, restore root scopes, forward a suspension, and release pins on failed transfer or cancellation. | These decisions depend on the current machine stack and its handler chain. Registry operations must return before a jump or stack switch. |
+| `trap_code.c`, `trap.c` | Attribute a fault to reachable code and a guarded memory, then recover or pass the fault on. | Installation supplies code ranges and import reachability. Signal handling cannot call a managed visitor or allocate. |
+| `gc_type_cache.c`, `gc_ops.c` | Classify encoded references, test cached subtypes and raise cast, null and bounds traps. | The Store supplies canonical types. Compiled helpers consume native words and metadata directly. These checks still need parity tests against the interpreter. |
+| `segment_ops.c` | Check dropped segments and bounds before admission. A packed data constructor can request one collection and must re-read the segment and layout afterward. | A visitor can change the binding. Keeping a borrowed source across collection or using the ordinary retry loop would change lifetime or trap ordering. |
+| `memory_ops.c`, `managed_table.c`, `atomic_wait.c` | Enforce growth limits, resize reservations, publish aliased table views, expire or wake waiters and release them on cancellation. | The Store sets limits and owns logical resources. Shared memory growth and waiter transitions must stay synchronized with native publication. Atomic quota counters and physical leases live in `native/ffi/quota.c`. |
 
 These are limits on the migration. In particular, the interpreter and JIT
 still implement separate instruction checks. Moving those checks requires

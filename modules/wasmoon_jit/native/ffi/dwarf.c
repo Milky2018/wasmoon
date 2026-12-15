@@ -12,7 +12,7 @@
 
 #include <moonbit.h>
 #include "dwarf.h"
-#include "ownership/native_alloc.h"
+#include "native_alloc.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
