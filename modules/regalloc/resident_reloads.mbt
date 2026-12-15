@@ -323,24 +323,31 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
               Some(tracked_owners[src_slot]) {
               let src_loc = reg_location(src_reg)
               let dst_loc = edit_rec.to
-              let mut writes_src = false
-              let mut reads_dst = false
-              for j in batch_start..<batch_end {
-                if j == edit || redundant[j] {
-                  continue
-                }
-                let other = plan.edits[j]
-                if other.position != edit_rec.position {
-                  continue
-                }
-                if move_aliases(other.to, src_loc) {
-                  writes_src = true
-                }
-                if move_aliases(other.from, dst_loc) {
-                  reads_dst = true
+              let stack : Array[Location] = [dst_loc]
+              let mut creates_cycle = false
+              let mut cursor = 0
+              while cursor < stack.length() && !creates_cycle {
+                let current = stack[cursor]
+                cursor += 1
+                for j in batch_start..<batch_end {
+                  if j == edit || redundant[j] {
+                    continue
+                  }
+                  let other = plan.edits[j]
+                  if other.position != edit_rec.position ||
+                    !move_aliases(other.from, current) {
+                    continue
+                  }
+                  if move_aliases(other.to, src_loc) {
+                    creates_cycle = true
+                    break
+                  }
+                  if !stack.any(loc => move_aliases(loc, other.to)) {
+                    stack.push(other.to)
+                  }
                 }
               }
-              if !writes_src || !reads_dst {
+              if !creates_cycle {
                 plan.edits[edit] = { ..edit_rec, from: src_loc, }
               }
             }

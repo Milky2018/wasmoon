@@ -1499,3 +1499,44 @@ test "an early read can borrow a register before its alias is clobbered" {
   }
   assert_true(late_plan is Err(ScratchRegisterUnavailable(message=_)))
 }
+
+///|
+test "bundle splitting prefers latest conflict at equal loop depth" {
+  let split_v : VirtualReg = { id: 0, class: Int, }
+  let occ0 : VirtualReg = { id: 1, class: Int, }
+  let occ1 : VirtualReg = { id: 2, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Int, Int, Int],
+    blocks: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
+    successors: [[]],
+    clobbers: [[], [], [], [], [], [], [], [], [], [], [], []],
+    operands: [
+      [Operand::def(split_v)],
+      [Operand::def(occ0).with_constraint(FixedReg(r0))],
+      [Operand::use_reg(split_v)],
+      [Operand::def(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(split_v)],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+      [Operand::use_reg(occ0).with_constraint(FixedReg(r0))],
+      [Operand::use_reg(occ1).with_constraint(FixedReg(r1))],
+    ],
+  }
+  let env = MachineEnv([r0, r1], [])
+  let plan = allocate_function(function, env)
+  // Splitting on r1's later conflict (inst 3) keeps inst 0..2 of split_v together in r1.
+  assert_eq(plan.operand_location(0, 0), Some(reg_location(r1)))
+  assert_eq(plan.operand_location(2, 0), Some(reg_location(r1)))
+  assert_false(
+    plan.edits.any(edit => {
+      edit.value == split_v &&
+      edit.position == Before(2) &&
+      edit.from.is_spill()
+    }),
+  )
+}

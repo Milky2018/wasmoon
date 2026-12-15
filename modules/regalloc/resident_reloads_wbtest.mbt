@@ -286,3 +286,132 @@ test "single-block fixed-register change forwards from resident register without
   assert_eq(plan.edits[0].to, reg_location(r0))
   assert_eq(plan.edits[0].position, Before(1))
 }
+
+///|
+test "intra-block reload forwards without cycle across non-cyclic batch edits" {
+  let v0 : VirtualReg = { id: 0, class: Int, }
+  let v1 : VirtualReg = { id: 1, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let r2 : PhysicalReg = { id: 2, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 2,
+    blocks: [[0, 1]],
+    operands: [
+      [Operand::def(v0).with_constraint(FixedReg(r1))],
+      [
+        Operand::use_reg(v0).with_constraint(FixedReg(r0)),
+        Operand::use_reg(v1).with_constraint(FixedReg(r1)),
+      ],
+    ],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let plan = AllocationPlan(2)
+  let s0 = plan.create_spill_slot(8, 8)
+  let s1 = plan.create_spill_slot(8, 8)
+  plan.assign_value(v0, spill_location(s0))
+  plan.assign_value(v1, spill_location(s1))
+  plan.assign_operand(0, 0, reg_location(r1))
+  plan.assign_operand(1, 0, reg_location(r0))
+  plan.assign_operand(1, 1, reg_location(r1))
+  plan.edits.push({
+    value: v0,
+    from: spill_location(s0),
+    to: reg_location(r0),
+    position: Before(1),
+  })
+  plan.edits.push({
+    value: v1,
+    from: spill_location(s1),
+    to: reg_location(r1),
+    position: Before(1),
+  })
+  let env = MachineEnv([r0, r1, r2], [])
+  // Seed v0 residency in r1 at inst 0, then run place_split_transfers:
+  // v1 writes r1 (src) while v0 targets r0 (no path back to r1), so v0 forwards.
+  let edits_before = [
+    {
+      value: v0,
+      from: reg_location(r1),
+      to: spill_location(s0),
+      position: After(0),
+    },
+    plan.edits[0],
+    plan.edits[1],
+  ]
+  plan.edits.clear()
+  plan.edits.append(edits_before)
+  place_split_transfers(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    PhysicalRegisterIndex::for_session(
+      AllocationSession(),
+      env.allocatable_regs,
+    ),
+    [[]],
+    [false],
+    [0],
+  )
+  assert_true(
+    plan.edits.any(edit => {
+      edit.position == Before(1) &&
+      edit.value == v0 &&
+      edit.from == reg_location(r1) &&
+      edit.to == reg_location(r0)
+    }),
+  )
+}
+
+///|
+test "borrowed registers use LRU selection so interleaved spilled values stay cached" {
+  let v0 : VirtualReg = { id: 0, class: Int, }
+  let v1 : VirtualReg = { id: 1, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 2,
+    blocks: [[0, 1, 2, 3]],
+    operands: [
+      [Operand::def(v0)],
+      [Operand::def(v1)],
+      [Operand::use_reg(v0)],
+      [Operand::use_reg(v1)],
+    ],
+    successors: [[]],
+    entry_values: [],
+    parameters: [[]],
+    edge_arguments: [[]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let plan = AllocationPlan(2)
+  plan.assign_value(v0, spill_location(plan.create_spill_slot(8, 8)))
+  plan.assign_value(v1, spill_location(plan.create_spill_slot(8, 8)))
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  for segment in segments {
+    segment.location = Some(SegmentSpill)
+  }
+  let env = MachineEnv([r0, r1], [])
+  assign_segment_operands(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    segments,
+    by_value,
+    block_order=ranges.block_order,
+    loop_depths=ranges.loop_depths,
+  )
+  verify_function_allocation(function, env, plan)
+  // Both v0 and v1 should stay resident in r0 and r1 without stack reloads.
+  assert_false(
+    plan.edits.any(edit => edit.from.is_spill() && edit.to.is_register()),
+  )
+  assert_not_eq(plan.operand_location(2, 0), plan.operand_location(3, 0))
+}

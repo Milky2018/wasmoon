@@ -1629,9 +1629,8 @@ fn[F : FunctionView] allocate_bundles(
         conflict_marks.push(0)
       }
       probe_id = probe_id + 1
-      let conflict_policy = if split is Some(best_split) &&
-        eviction is Some(best_eviction) {
-        limited_conflicts(best_eviction.cost.max(best_split.cost))
+      let conflict_policy = if eviction is Some(best_eviction) {
+        limited_conflicts(best_eviction.cost)
       } else {
         unlimited_conflicts()
       }
@@ -1651,30 +1650,25 @@ fn[F : FunctionView] allocate_bundles(
         statistics,
         conflict_policy~,
       )
-      if probe.cutoff_exceeded {
-        continue
-      }
-      if !probe.clobbered && probe.conflicts.is_empty() {
-        free_register = Some(register)
-        break
-      }
-      if !probe.clobbered &&
-        !probe.conflicts.is_empty() &&
-        !(eviction is Some(best) && best.cost <= probe.conflict_cost) {
-        eviction = Some({ register, cost: probe.conflict_cost, })
-        eviction_conflicts.clear()
-        eviction_conflicts.append(probe.conflicts)
+      if !probe.cutoff_exceeded {
+        if !probe.clobbered && probe.conflicts.is_empty() {
+          free_register = Some(register)
+          break
+        }
+        if !probe.clobbered &&
+          !probe.conflicts.is_empty() &&
+          !(eviction is Some(best) && best.cost <= probe.conflict_cost) {
+          eviction = Some({ register, cost: probe.conflict_cost, })
+          eviction_conflicts.clear()
+          eviction_conflicts.append(probe.conflicts)
+        }
       }
       if probe.has_first_conflict && !context.minimals[bundle] {
         let conflict_point = probe.first_conflict
         let move_cost = use_weight(conflict_point, LiveDef, AnyReg, loop_depths)
-        let candidate_cost = (probe.conflict_cost.to_int64() +
-          move_cost.to_int64())
-          .min(2_147_483_647L)
-          .to_int()
         let candidate : SplitCandidate = {
           register,
-          cost: candidate_cost,
+          cost: move_cost,
           point: conflict_point,
         }
         if candidate.preferred_to(split, ranges.block_order) {
@@ -1854,6 +1848,45 @@ fn[F : FunctionView] allocate_bundles(
         bundle, context, free_register, environment, segments, occupied, preferred_by_value,
         spill_sets,
       )
+    } else if context.segments[bundle].length() > 1 {
+      // A multi-gap spill bundle fails when any long gap overflows; still keep
+      // shorter gaps in the preceding segment's register when free so nearby
+      // uses avoid stack reloads.
+      let gap_segments = context.segments[bundle].copy()
+      context.states[bundle] = BundleSplit
+      statistics.bundle_splits = statistics.bundle_splits + 1
+      let spill_set = context.spill_sets[bundle]
+      for seg_id in gap_segments {
+        let child = context.add_bundle([seg_id], segments, spill_set, ranges~)
+        segment_owner[seg_id] = child
+        let segment = segments[seg_id]
+        let mut kept_register = -1
+        for peer_id in segments_by_value[segment.value.id] {
+          let peer = segments[peer_id]
+          if peer.range.end.block == segment.range.start.block &&
+            peer.range.end.inst + 1 == segment.range.start.inst &&
+            peer.location is Some(SegmentReg(reg)) &&
+            register_indexes.find(environment.allocatable_regs, reg)
+            is Some(slot) {
+            let assigned = occupied.seek_key(slot, occupied.starts[seg_id])
+            let busy = assigned >= 0 &&
+              occupied.starts[assigned] <= occupied.ends[seg_id]
+            if !busy &&
+              !clobbers.first_intersection(slot, [seg_id], occupied).present {
+              kept_register = slot
+              break
+            }
+          }
+        }
+        if kept_register >= 0 {
+          record_bundle_allocation(
+            child, context, kept_register, environment, segments, occupied, preferred_by_value,
+            spill_sets,
+          )
+        } else {
+          force_spill_bundle(child, context, segments)
+        }
+      }
     } else {
       force_spill_bundle(bundle, context, segments)
     }

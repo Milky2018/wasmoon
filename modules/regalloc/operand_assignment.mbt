@@ -38,8 +38,9 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
   borrow_slots : Array[Int32?],
-  restored_residents : Array[(Int32, Int32, Int32)],
+  restored_residents : Array[(Int32, Int32, Int32, Int32)],
   recent_value_by_register : Array[Int32],
+  recent_use_tick_by_register : Array[Int32],
   block : Int32,
   instruction_index : Int32,
   block_order : Array[Int32],
@@ -84,6 +85,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
       return Some(reg)
     }
   }
+  let mut best_free : (PhysicalReg, Int32, Int32)? = None
   let mut occupied_candidate : (PhysicalReg, Int32, VirtualReg)? = None
   for reg in environment.allocatable_regs {
     if reg.class != class ||
@@ -99,13 +101,14 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     let register_index = register_indexes
       .find(environment.allocatable_regs, reg)
       .unwrap()
-    // A cached copy of a spill home can be discarded. Restoring it after
-    // the instruction could overwrite a result defined in this register.
-    match
+    // A cached copy of a spill home can be discarded. Prefer uncached or
+    // least-recently-used free registers so spilled values stay cached across
+    // interleaved instructions instead of thrashing on the first register.
+    let can_take_free = match
       live_home_value_at(
         register_home_segments, segments, register_index, point, block_order,
       ) {
-      None => return Some(reg)
+      None => true
       Some(value) =>
         if function
           .instruction_operands(instruction)
@@ -114,17 +117,36 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
             function, block, instruction_index, value, segments, segments_by_value,
             block_order,
           ) {
-          // A restore is needed only for an incoming value that survives the instruction.
-          return Some(reg)
-        } else if occupied_candidate is None {
-          occupied_candidate = Some((reg, register_index, value))
+          true
+        } else {
+          if occupied_candidate is None {
+            occupied_candidate = Some((reg, register_index, value))
+          }
+          false
         }
     }
+    if can_take_free {
+      if recent_value_by_register[register_index] < 0 {
+        return Some(reg)
+      }
+      let tick = recent_use_tick_by_register[register_index]
+      if !(best_free is Some((_, _, best_tick)) && best_tick <= tick) {
+        best_free = Some((reg, register_index, tick))
+      }
+    }
+  }
+  if best_free is Some((reg, _, _)) {
+    return Some(reg)
   }
   guard occupied_candidate is Some((reg, index, occupant)) else { return None }
   let occupant_location = reg_location({ ..reg, class: occupant.class, })
   restored_residents.push(
-    (index, resident_by_register[index], recent_value_by_register[index]),
+    (
+      index,
+      resident_by_register[index],
+      recent_value_by_register[index],
+      recent_use_tick_by_register[index],
+    ),
   )
   let slot = match borrow_slots[occupant.id] {
     Some(slot) => slot
@@ -345,7 +367,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let operand_segments : Array[Int32?] = []
   let blocked_temps : Array[PhysicalReg] = []
   let preferred_borrow_regs : Array[PhysicalReg] = []
-  let restored_residents : Array[(Int32, Int32, Int32)] = []
+  let restored_residents : Array[(Int32, Int32, Int32, Int32)] = []
   let tie_slot_by_id : Map[Int32, Int32] = Map([])
   let operand_tie_slots : Array[Int32?] = []
   let crosses_clobber : Array[Bool] = []
@@ -368,9 +390,14 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     environment.allocatable_regs.length(),
     -1,
   )
+  let recent_use_tick_by_register = Array::make(
+    environment.allocatable_regs.length(),
+    -2,
+  )
   for block in 0..<function.block_count() {
     resident_by_register.fill(-1)
     recent_value_by_register.fill(-1)
+    recent_use_tick_by_register.fill(-2)
     if has_predecessor[block] {
       for segment_id in block_entry_segments[block] {
         guard segments[segment_id].location is Some(SegmentReg(reg)) else {
@@ -380,6 +407,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           is Some(index) {
           resident_by_register[index] = segment_id
           recent_value_by_register[index] = segments[segment_id].value.id
+          recent_use_tick_by_register[index] = -1
         }
       }
     }
@@ -967,6 +995,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                         borrow_slots,
                         restored_residents,
                         recent_value_by_register,
+                        recent_use_tick_by_register,
                         block,
                         instruction_index,
                         block_order,
@@ -1025,6 +1054,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               register_indexes.find(environment.allocatable_regs, reg)
               is Some(index) {
               recent_value_by_register[index] = operand.vreg.id
+              recent_use_tick_by_register[index] = instruction_index
             }
             match resident_operand_segments[operand_index] {
               Some(segment) => {
@@ -1096,6 +1126,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           for slot, occupant in recent_value_by_register {
             if occupant == operand.vreg.id {
               recent_value_by_register[slot] = -1
+              recent_use_tick_by_register[slot] = -2
             }
           }
           if selected.register() is Some(reg) &&
@@ -1103,6 +1134,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             is Some(index) {
             resident_by_register[index] = resident.unwrap_or(-1)
             recent_value_by_register[index] = operand.vreg.id
+            recent_use_tick_by_register[index] = instruction_index
           }
         }
         if timing == Early {
@@ -1111,13 +1143,15 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               is Some(index) {
               resident_by_register[index] = -1
               recent_value_by_register[index] = -1
+              recent_use_tick_by_register[index] = -2
             }
           }
         }
       }
-      for (register, resident, recent) in restored_residents {
+      for (register, resident, recent, recent_tick) in restored_residents {
         resident_by_register[register] = resident
         recent_value_by_register[register] = recent
+        recent_use_tick_by_register[register] = recent_tick
       }
     }
   }
