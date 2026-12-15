@@ -1229,8 +1229,7 @@ pub fn CodeBuffer::x86_emit_ret(self : CodeBuffer) -> Unit {
 }
 
 ///|
-/// Return and discard the argument area. For sizes beyond RET's unsigned
-/// immediate, move the return address using the caller-saved R11 scratch.
+/// Return and discard the argument area without clobbering result registers.
 pub fn CodeBuffer::x86_emit_ret_pop(self : CodeBuffer, size : Int32) -> Unit {
   if size == 0 {
     self.x86_emit_ret()
@@ -1239,9 +1238,11 @@ pub fn CodeBuffer::x86_emit_ret_pop(self : CodeBuffer, size : Int32) -> Unit {
     self.emit_byte(size & 0xff)
     self.emit_byte(size >> 8)
   } else {
-    self.x86_emit_mov_r64_m64(11, 4, 0)
-    self.x86_emit_mov_m64_r64(4, size, 11)
-    self.x86_emit_add_rsp_imm32(size)
+    // POP computes its destination after advancing RSP by eight bytes.
+    // Place the return address at the original RSP + size for RET.
+    self.emit_byte(0x8f)
+    self.emit_memory_operand(0, 4, size - 8)
+    self.x86_emit_add_rsp_imm32(size - 8)
     self.x86_emit_ret()
   }
 }

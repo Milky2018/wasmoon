@@ -7,8 +7,7 @@ test "x64 callee cleanup handles argument areas beyond the RET immediate" {
   let mut offset = 0
   for
     expected in [
-      "ret 65520", "mov r11, qword ptr [rsp]", "mov qword ptr [rsp + 65536], r11",
-      "add rsp, 65536", "ret",
+      "ret 65520", "pop qword ptr [rsp + 65528]", "add rsp, 65528", "ret",
     ] {
     let (size, text) = @x64_target.decode_instruction(code[offset:]).unwrap()
     assert_eq(text, expected)

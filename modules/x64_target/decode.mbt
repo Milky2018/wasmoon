@@ -270,6 +270,7 @@ fn Decoder::instruction(
       0x89 => pair("mov", width)
       0x8b => "mov \{r}, \{m}"
       0x8d if mode != 3 => "lea \{r}, \{address}"
+      0x8f if ext == 0 => "pop " + operand(if prefix == 1 { 16 } else { 64 })
       0xc7 if ext == 0 => "mov \{m}, \{self.imm(4)}"
       0xc1 | 0xd3 => {
         let shift = ["rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "sar"][ext]

@@ -97,11 +97,14 @@ pub fn X64Frame::tail_args_size(self : X64Frame) -> Int32 {
 ///|
 /// Keep the high end of the argument area fixed across the entire tail chain.
 /// The saved frame pointer and return address sit directly below the arguments.
-fn X64Frame::tail_record_offset(
+fn X64Frame::tail_call_offsets(
   self : X64Frame,
   callee_args_size : Int32,
-) -> Int32 {
-  self.allocation_size() + self.incoming_args_size - callee_args_size
+) -> (Int32, Int32) {
+  let record = self.allocation_size() +
+    self.incoming_args_size -
+    callee_args_size
+  (record, record + 16)
 }
 
 ///|
@@ -155,7 +158,7 @@ pub fn X64Frame::saved_registers(
 pub fn X64Frame::summary(self : X64Frame) -> String {
   let mut output = "x64 frame size=\{self.frame_size()} align=\{self.alignment()}\n"
   if self.tail_args_size > self.incoming_args_size {
-    let base = self.tail_record_offset(self.tail_args_size) + 16
+    let (_, base) = self.tail_call_offsets(self.tail_args_size)
     output += "  tail-args \{self.tail_args_size} bytes at sp+\{base} (incoming \{self.incoming_args_size})\n"
   }
   output + self.storage.summary(self.outgoing_args_size)

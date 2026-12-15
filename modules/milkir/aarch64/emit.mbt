@@ -2583,14 +2583,14 @@ fn prepare_tail_call(
   buffer : CodeBuffer,
   frame : AArch64Frame,
   stack_size : Int32,
-) -> Int32 raise AArch64EmitError {
-  let offset = frame.tail_record_offset(stack_size)
+) -> (Int32, Int32) raise AArch64EmitError {
+  let (offset, stack_base) = frame.tail_call_offsets(stack_size)
   if offset != frame.allocation_size() {
     let scratch = fp_transfer_scratch()
     emit_stack_access(buffer, true, V128, scratch, frame.allocation_size())
     emit_stack_access(buffer, false, V128, scratch, offset)
   }
-  offset
+  (offset, stack_base)
 }
 
 ///|
@@ -3594,7 +3594,11 @@ fn emit_instruction(
       let result_area = plan
         .result_area_register()
         .map(destination => (signature.params.length(), destination))
-      let record_offset = prepare_tail_call(buffer, frame, plan.stack_size)
+      let (record_offset, stack_base) = prepare_tail_call(
+        buffer,
+        frame,
+        plan.stack_size,
+      )
       emit_call_arguments(
         buffer,
         allocation,
@@ -3603,7 +3607,7 @@ fn emit_instruction(
         signature.params,
         plan.arguments,
         plan.stack_size,
-        stack_base=record_offset + 16,
+        stack_base~,
         result_area?,
       )
       emit_epilogue(buffer, frame, record_offset)
@@ -3618,7 +3622,11 @@ fn emit_instruction(
       let result_area = plan
         .result_area_register()
         .map(destination => (signature.params.length() + 1, destination))
-      let record_offset = prepare_tail_call(buffer, frame, plan.stack_size)
+      let (record_offset, stack_base) = prepare_tail_call(
+        buffer,
+        frame,
+        plan.stack_size,
+      )
       emit_call_arguments(
         buffer,
         allocation,
@@ -3628,7 +3636,7 @@ fn emit_instruction(
         plan.arguments,
         plan.stack_size,
         operand_start=1,
-        stack_base=record_offset + 16,
+        stack_base~,
         callee=(0, callee_register),
         result_area?,
       )
