@@ -208,10 +208,13 @@ async fn lookup_jit_cache(
 }
 
 ///|
-async fn save_encoded_jit_cache(
+pub async fn save_jit_cache(
   cache_file : String,
-  bytes : Bytes,
+  artifact : @artifact.Artifact,
 ) -> Result[Unit, String] noraise {
+  let bytes = @artifact.encode(artifact) catch {
+    err => return Err("\{Repr(err)}")
+  }
   // Publish a complete artifact in one rename so another process can read it
   // while this process is compiling or writing the same key.
   guard @env.rand(16) is Some(nonce) else {
@@ -235,17 +238,6 @@ async fn save_encoded_jit_cache(
   }
   renamed = true
   Ok(())
-}
-
-///|
-pub async fn save_jit_cache(
-  cache_file : String,
-  artifact : @artifact.Artifact,
-) -> Result[Unit, String] noraise {
-  let bytes = @artifact.encode(artifact) catch {
-    err => return Err("\{Repr(err)}")
-  }
-  save_encoded_jit_cache(cache_file, bytes)
 }
 
 ///|
@@ -369,51 +361,21 @@ pub async fn load_or_compile_validated_jit(
   on_stage(Compile)
   let loaded = verify_artifact(artifact, compatibility)
   on_stage(Verify)
-  let scalar_saves = match scalar_cache {
-    Some(cache) => {
+  let write_result = if path is Some(file) {
+    // Publish the module before best-effort function writes consume descriptors.
+    let saved = save_jit_cache(file, artifact)
+    if scalar_cache is Some(cache) {
       if cache.reused > 0 && on_debug is Some(log) {
         log("JIT: reused \{cache.reused} cached functions")
       }
-      cache.encoded_saves()
+      cache.save()
     }
-    None => []
-  }
-  let encoded_main : Result[Bytes, String]? = path.map(_ => {
-    try @artifact.encode(artifact) catch {
-      err => Err("\{Repr(err)}")
-    } noraise {
-      bytes => Ok(bytes)
+    if saved is Ok(_) && on_debug is Some(log) {
+      log("JIT: cache write \{file}")
     }
-  })
-  async fn persist_main_cache(file : String) -> Result[Unit, String] noraise {
-    match encoded_main {
-      Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
-      Some(Err(message)) => Err(message)
-      None => Ok(())
-    }
-  }
-  let mut write_result : Result[Unit, String]? = None
-  if !scalar_saves.is_empty() && path is Some(file) {
-    @async.with_task_group(group => {
-      for (func_path, func_bytes) in scalar_saves {
-        group.spawn_bg(async fn() {
-          save_encoded_jit_cache(func_path, func_bytes) |> ignore
-        })
-      }
-      group.spawn_bg(async fn() {
-        write_result = Some(persist_main_cache(file))
-      })
-    })
+    Some(saved)
   } else {
-    for (func_path, func_bytes) in scalar_saves {
-      save_encoded_jit_cache(func_path, func_bytes) |> ignore
-    }
-    if path is Some(file) {
-      write_result = Some(persist_main_cache(file))
-    }
-  }
-  if path is Some(file) && write_result is Some(Ok(_)) && on_debug is Some(log) {
-    log("JIT: cache write \{file}")
+    None
   }
   { loaded, debug_db, cache_hit: false, write_result, }
 }

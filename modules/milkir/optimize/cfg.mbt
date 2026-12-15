@@ -765,17 +765,16 @@ fn rewrite_jump_args_through_block(
   if block_params.is_empty() || outgoing_args.is_empty() {
     return Some(outgoing_args)
   }
-  let rewritten : Array[@milkir.Value] = Array::makei(outgoing_args.length(), i => {
-    let arg = outgoing_args[i]
-    let mut mapped = arg
-    for param_idx, pair in block_params {
-      if pair.0.id == arg.id {
-        mapped = incoming_args[param_idx]
-        break
-      }
-    }
-    mapped
-  })
+  let param_to_arg : @hashmap.HashMap[Int32, @milkir.Value] = HashMap(
+    [],
+    capacity=block_params.length(),
+  )
+  for i, (param, _) in block_params {
+    param_to_arg.set(param.id, incoming_args[i])
+  }
+  let rewritten : Array[@milkir.Value] = [
+    for arg in outgoing_args => param_to_arg.get(arg.id).unwrap_or(arg)
+  ]
   Some(rewritten)
 }
 

@@ -36,19 +36,15 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   has_predecessor : Array[Bool],
   loop_depths : Array[Int32],
 ) -> Unit {
-  if successors.length() <= 1 {
+  if successors.length() <= 1 || plan.edits.is_empty() {
     return
   }
   let registers = environment.allocatable_regs
   let destinations : Array[Int32?] = Array::make(registers.length(), None)
   let tracked_ids : Array[Int32] = []
-  let values = FixedArray::make(function.value_count(), false)
-  let stores : FixedArray[SpillWriteback?] = FixedArray::make(
-    function.value_count(),
-    None,
-  )
+  let mut values : FixedArray[Bool] = []
+  let mut stores : FixedArray[SpillWriteback?] = []
   let store_order : Array[Int32] = []
-  let mut has_transfers = false
   fn track(reg : PhysicalReg) -> Unit {
     if register_indexes.find(registers, reg) is Some(index) &&
       destinations[index] is None {
@@ -64,15 +60,20 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       home == Some(edit.from) &&
       edit.to.register() is Some(reg) {
       track(reg)
-      values[value] = true
-      has_transfers = true
     } else if edit.position is After(_) &&
       edit.to.is_spill() &&
       home == Some(edit.to) &&
       edit.from.register() is Some(reg) {
       track(reg)
-      values[value] = true
-      has_transfers = true
+    } else {
+      continue
+    }
+    if values.is_empty() {
+      values = FixedArray::make(function.value_count(), false)
+      stores = FixedArray::make(function.value_count(), None)
+    }
+    values[value] = true
+    if edit.position is After(_) {
       if stores[value] is None {
         store_order.push(value)
       }
@@ -85,7 +86,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       })
     }
   }
-  if !has_transfers {
+  if values.is_empty() {
     return
   }
   fn destination(reg : PhysicalReg) -> Int32? {

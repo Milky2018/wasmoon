@@ -882,6 +882,34 @@ async test "validated JIT cache persists and reuses large scalar functions acros
 }
 
 ///|
+async test "validated JIT cache finishes multiple batches of scalar writes before returning" {
+  let cache_dir = @fs.tmpdir(prefix="wasmoon-scalar-batches-")
+  defer @fs.remove(cache_dir, recursive=true)
+  let functions = Array::makei(12, index => {
+    let rounds = Array::makei(36, i => {
+      "local.get 0 i64.const \{index + i + 1} i64.add local.get 0 i64.const 7 i64.shr_u i64.xor local.set 0"
+    }).join(" ")
+    "(func (export \"mix\{index}\") (param i64) (result i64) \{rounds} local.get 0)"
+  }).join(" ")
+  let input = ValidatedJITInput::parse(
+    @encoder.encode_bytes(@core_wat.parse("(module \{functions})")),
+  )
+  input.load_or_compile(cache_dir~) |> ignore
+  let entries = @fs.readdir(cache_dir)
+  inspect(
+    entries.filter(name => name.has_suffix(".cwasm.func")).length(),
+    content="12",
+  )
+  let mut compiled = false
+  input.load_or_compile(cache_dir~, on_progress=fn(_) {
+    compiled = true
+    None
+  })
+  |> ignore
+  assert_false(compiled)
+}
+
+///|
 test "validated JIT input rejects a parsed but invalid binary" {
   let module_ = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let bytes = @encoder.encode_bytes(module_)
