@@ -12,51 +12,52 @@ filesystem combinations.
 
 ## Imports
 
-The following imports are implemented and covered by the platform matrix.
+The table maps implemented imports to regression coverage. The [P1 suite](../tests/wasi-p1/README.md)
+uses local MoonBit ports of Wasmtime 49.0.1 tests. See the exclusions below.
 
 | Import | Contract / evidence |
 | --- | --- |
-| `args_get` | Native ABI/rights regressions and external P1 gate. |
-| `args_sizes_get` | Native ABI/rights regressions and external P1 gate. |
+| `args_get` | Native ABI and rights tests, P1 suite. |
+| `args_sizes_get` | Native ABI and rights tests, P1 suite. |
 | `clock_res_get` | Native CPU clocks and host yield; explicit host signal policy. |
 | `clock_time_get` | Native CPU clocks and host yield; explicit host signal policy. |
-| `environ_get` | Native ABI/rights regressions and external P1 gate. |
-| `environ_sizes_get` | Native ABI/rights regressions and external P1 gate. |
-| `fd_advise` | Native ABI/rights regressions and external P1 gate. |
-| `fd_allocate` | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_close` | Native ABI/rights regressions and external P1 gate. |
-| `fd_datasync` | Native ABI/rights regressions and external P1 gate. |
-| `fd_fdstat_get` | Native ABI/rights regressions and external P1 gate. |
-| `fd_fdstat_set_flags` | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_fdstat_set_rights` | Native ABI/rights regressions and external P1 gate. |
-| `fd_filestat_get` | Native ABI/rights regressions and external P1 gate. |
-| `fd_filestat_set_size` | Native ABI/rights regressions and external P1 gate. |
-| `fd_filestat_set_times` | Native ABI/rights regressions and external P1 gate. |
-| `fd_pread` | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_prestat_dir_name` | Native ABI/rights regressions and external P1 gate. |
-| `fd_prestat_get` | Native ABI/rights regressions and external P1 gate. |
-| `fd_pwrite` | Allocation, logical cursors, append and synchronization have native and external coverage. |
-| `fd_read` | Native ABI/rights regressions and external P1 gate. |
-| `fd_readdir` | Native ABI/rights regressions and external P1 gate. |
-| `fd_renumber` | Native ABI/rights regressions and external P1 gate. |
-| `fd_seek` | Native ABI/rights regressions and external P1 gate. |
-| `fd_sync` | Native ABI/rights regressions and external P1 gate. |
-| `fd_tell` | Native ABI/rights regressions and external P1 gate. |
-| `fd_write` | Native ABI/rights regressions and external P1 gate. |
-| `path_create_directory` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_filestat_get` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_filestat_set_times` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_link` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_open` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_readlink` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_remove_directory` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_rename` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_symlink` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `path_unlink_file` | Held-directory operations and shared engine dispatch; race and permission matrix passed. |
-| `poll_oneoff` | Native ABI/rights regressions and external P1 gate. |
-| `proc_exit` | Native ABI/rights regressions and external P1 gate. |
+| `environ_get` | Native ABI and rights tests, P1 suite. |
+| `environ_sizes_get` | Native ABI and rights tests, P1 suite. |
+| `fd_advise` | Native ABI and rights tests, P1 suite. |
+| `fd_allocate` | Native and P1 suite tests for allocation, cursors, append and synchronization. |
+| `fd_close` | Native ABI and rights tests, P1 suite. |
+| `fd_datasync` | Native ABI and rights tests, P1 suite. |
+| `fd_fdstat_get` | Native ABI and rights tests, P1 suite. |
+| `fd_fdstat_set_flags` | Native and P1 suite tests for allocation, cursors, append and synchronization. |
+| `fd_fdstat_set_rights` | Native ABI and rights tests, P1 suite. |
+| `fd_filestat_get` | Native ABI and rights tests, P1 suite. |
+| `fd_filestat_set_size` | Native ABI and rights tests, P1 suite. |
+| `fd_filestat_set_times` | Native ABI and rights tests, P1 suite. |
+| `fd_pread` | Native and P1 suite tests for allocation, cursors, append and synchronization. |
+| `fd_prestat_dir_name` | Native ABI and rights tests, P1 suite. |
+| `fd_prestat_get` | Native ABI and rights tests, P1 suite. |
+| `fd_pwrite` | Native and P1 suite tests for allocation, cursors, append and synchronization. |
+| `fd_read` | Native ABI and rights tests, P1 suite. |
+| `fd_readdir` | Native ABI and rights tests, P1 suite. |
+| `fd_renumber` | Native ABI and rights tests, P1 suite. |
+| `fd_seek` | Native ABI and rights tests, P1 suite. |
+| `fd_sync` | Native ABI and rights tests, P1 suite. |
+| `fd_tell` | Native ABI and rights tests, P1 suite. |
+| `fd_write` | Native ABI and rights tests, P1 suite. |
+| `path_create_directory` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_filestat_get` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_filestat_set_times` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_link` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_open` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_readlink` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_remove_directory` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_rename` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_symlink` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `path_unlink_file` | Held-directory operations and shared engine dispatch; race and permission tests. |
+| `poll_oneoff` | Native ABI and rights tests, P1 suite. |
+| `proc_exit` | Native ABI and rights tests, P1 suite. |
 | `proc_raise` | Native CPU clocks and host yield; explicit host signal policy. |
-| `random_get` | Native ABI/rights regressions and external P1 gate. |
+| `random_get` | Native ABI and rights tests, P1 suite. |
 | `sched_yield` | Native CPU clocks and host yield; explicit host signal policy. |
 | `sock_accept` | Host-injected stream/datagram sockets, rights and P1 flags. |
 | `sock_recv` | Host-injected stream/datagram sockets, rights and P1 flags. |
@@ -142,7 +143,7 @@ API references: [Apple fcntl](https://developer.apple.com/library/archive/docume
 [Windows allocation](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_allocation_info),
 [Windows flushing](https://learn.microsoft.com/en-us/windows/win32/fileio/file-caching).
 
-The capabilities external profile changes only the upstream NOTSUP expectations
+Compared with `explicit-rights`, `capabilities` also changes the NOTSUP expectations
 for allocation and SYNC. The upstream and explicit-rights profiles
 remain available; their failures on those two programs are intentional behavior
 differences. See the [profile description](../tests/wasi-p1/README.md#profiles).
@@ -193,15 +194,15 @@ less than 2 GiB, independent of where their guest data resides.
 
 ## Platform-specific fixture coverage
 
-The external P1 runner uses the pinned upstream platform environment, not a
-per-test expected-failure list. The reported pass count includes programs whose
+The [local runner](../scripts/run_wasmtime_p1.mbtx) sets platform-specific
+environment flags for the ported guests. The reported pass count includes programs whose
 own platform guards omit assertions. In particular, on Windows:
 
-| Upstream setting | Effect in the pinned P1 programs |
+| Runner setting | Effect in the local P1 programs |
 | --- | --- |
 | `ERRNO_MODE_WINDOWS` | Selects Windows-specific errno assertions; Unix and macOS runs select their own errno profiles. |
 | `NO_DANGLING_FILESYSTEM` | Omits the main bodies of `p1_dangling_fd`, `p1_dangling_symlink`, and `p1_symlink_loop`; also omits dangling/loop hardlink cases in `p1_path_link`, dangling creation in `p1_path_symlink_trailing_slashes`, and read-only descriptor timestamp updates in `p1_fd_filestat_set`. |
-| `NO_RENAME_DIR_TO_EMPTY_DIR` | Retained upstream configuration; no P1 program in this snapshot calls its accessor. It does not remove an executed P1 assertion. |
+| `NO_RENAME_DIR_TO_EMPTY_DIR` | No current guest reads this setting. It does not remove an executed P1 assertion. |
 | `RENAME_DIR_ONTO_FILE` | Requires directory-over-file rename success in `p1_path_rename`; Unix instead requires `NOTDIR`. |
 
 These guards are not proof of omitted behavior, nor do the upstream flag names
@@ -217,7 +218,3 @@ Windows symlink creation uses a private privilege scope covering both handle
 creation and reparse setup. It restores the original thread token and never adds
 a privilege absent from the caller token. If neither the granted privilege nor
 Developer Mode permits creation, the call returns a permission error.
-
-The misc runner's `script_only` verdict means the module/action script completed
-but contained no assertion commands. These entries are executed, not skipped,
-and are reported separately from assertion-bearing passes.

@@ -1,7 +1,7 @@
 # Native WASI and async event-loop integration
 
 The native implementation and its private platform headers ship together in
-`Milky2018/wasmoon_jit/host_io/reactor`. It uses kqueue on macOS, epoll/timerfd/
+`Milky2018/wasmoon/host_io/reactor`. It uses kqueue on macOS, epoll/timerfd/
 eventfd on Linux, and the interruptible descriptor adapter on Windows.
 Registrations are opaque and one-shot. Descriptor registrations own independent
 close-on-exec duplicates; monotonic tokens reject stale events after cancellation.

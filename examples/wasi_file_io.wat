@@ -106,8 +106,8 @@
         (i32.const 512)       ;; path ptr "test_output.txt"
         (i32.const 15)        ;; path_len
         (i32.const 9)         ;; oflags: CREATE(1) | TRUNC(8)
-        (i64.const 0x1FFFFFFF) ;; rights_base (all valid rights)
-        (i64.const 0x1FFFFFFF) ;; rights_inheriting
+        (i64.const 64)        ;; FD_WRITE
+        (i64.const 0)         ;; rights_inheriting
         (i32.const 0)         ;; fdflags
         (i32.const 16)        ;; opened_fd ptr
       )
@@ -173,8 +173,8 @@
         (i32.const 512)       ;; path ptr
         (i32.const 15)        ;; path_len
         (i32.const 0)         ;; oflags: none (just open)
-        (i64.const 0x1FFFFFFF) ;; rights_base
-        (i64.const 0x1FFFFFFF) ;; rights_inheriting
+        (i64.const 2)         ;; FD_READ
+        (i64.const 0)         ;; rights_inheriting
         (i32.const 0)         ;; fdflags
         (i32.const 16)        ;; opened_fd ptr
       )

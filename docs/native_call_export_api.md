@@ -1,6 +1,8 @@
-# Native Controlled `call_export` API
+# Controlled Core calls
 
-Wasmoon now provides a structured export-invocation API in the `executor` package:
+The [executor](../modules/wasmoon/executor/pkg.generated.mbti) provides controlled
+interpreter calls on native and wasm. The [JIT API](../modules/wasmoon/jit/pkg.generated.mbti)
+requires a native build.
 
 - Package: `Milky2018/wasmoon/executor`
 - API: `call_exported_func_with_options(store, instance, name, args, options?)`
@@ -47,7 +49,7 @@ Current support level:
 - A synchronous blocking host function is not interrupted while it runs; embedders must bound blocking host work separately.
 - `timeout_ms` uses monotonic elapsed time from invocation entry, including host work and time parked by the engine. Zero times out before guest execution; negative values return `InvalidOption`.
 - Deadlines are cooperative: they are checked at safepoints and before returning successful results. A blocking host call can exceed the deadline before returning. Traps and host failures retain their classification; timeout does not roll back guest or host side effects.
-- `fuel` and `budget` still return `UnsupportedOption`.
+- `fuel` and `budget` return `UnsupportedOption`. Use [resource budgets and scoped execution limits](resource-budgets.md) for logical quotas and cooperative checkpoints.
 
 ## JIT cancellation
 
