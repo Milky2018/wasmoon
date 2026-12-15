@@ -1313,26 +1313,33 @@ fn[F : FunctionView] allocate_split_spill_segments(
       if peer.range.end.block == segment.range.start.block &&
         peer.range.end.inst + 1 == segment.range.start.inst &&
         peer.location is Some(SegmentReg(reg)) &&
-        register_indexes.find(environment.allocatable_regs, reg) is Some(slot) {
-        let clobbered_at_handoff = peer.range.end.inst >= 0 &&
-          peer.range.end.inst % 2 == 0 &&
-          contains_physical_register(
-            function.instruction_clobbers(
-              function.block_instruction_at(
-                peer.range.end.block,
-                peer.range.end.inst / 2,
+        register_indexes.find(environment.allocatable_regs, reg) is Some(owner) {
+        let typed_slot = if environment.allocatable_regs[owner] == reg {
+          Some(owner)
+        } else {
+          environment.allocatable_regs.search(reg)
+        }
+        if typed_slot is Some(slot) {
+          let clobbered_at_handoff = peer.range.end.inst >= 0 &&
+            peer.range.end.inst % 2 == 0 &&
+            contains_physical_register(
+              function.instruction_clobbers(
+                function.block_instruction_at(
+                  peer.range.end.block,
+                  peer.range.end.inst / 2,
+                ),
               ),
-            ),
-            reg,
-          )
-        let assigned = occupied.seek_key(slot, occupied.starts[seg_id])
-        let busy = assigned >= 0 &&
-          occupied.starts[assigned] <= occupied.ends[seg_id]
-        if !clobbered_at_handoff &&
-          !busy &&
-          !clobbers.first_intersection(slot, [seg_id], occupied).present {
-          kept_register = slot
-          break
+              reg,
+            )
+          let assigned = occupied.seek_key(slot, occupied.starts[seg_id])
+          let busy = assigned >= 0 &&
+            occupied.starts[assigned] <= occupied.ends[seg_id]
+          if !clobbered_at_handoff &&
+            !busy &&
+            !clobbers.first_intersection(slot, [seg_id], occupied).present {
+            kept_register = slot
+            break
+          }
         }
       }
     }
@@ -1874,7 +1881,9 @@ fn[F : FunctionView] allocate_bundles(
         bundle, context, free_register, environment, segments, occupied, preferred_by_value,
         spill_sets,
       )
-    } else if context.segments[bundle].length() > 1 {
+    } else if spill_sets[context.spill_sets[bundle]].spill_bundle ==
+      Some(bundle) &&
+      context.segments[bundle].length() > 1 {
       allocate_split_spill_segments(
         function, bundle, context, environment, register_indexes, segments, segments_by_value,
         segment_owner, occupied, clobbers, ranges, preferred_by_value, spill_sets,

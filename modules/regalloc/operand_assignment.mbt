@@ -52,10 +52,31 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   let instruction = function.block_instruction_at(block, instruction_index)
   let point = operand_program_point(block, instruction_index, Early)
   let clobbers = function.instruction_clobbers(instruction)
+  fn live_borrow_occupant(register_index : Int32) -> VirtualReg? {
+    match
+      live_home_value_at(
+        register_home_segments, segments, register_index, point, block_order,
+      ) {
+      None => None
+      Some(value) =>
+        if function
+          .instruction_operands(instruction)
+          .any(op => op.vreg == value && !(op.role is Use)) ||
+          !value_live_after_instruction(
+            function, block, instruction_index, value, segments, segments_by_value,
+            block_order,
+          ) {
+          None
+        } else {
+          Some(value)
+        }
+    }
+  }
   fn can_borrow_without_restore(reg : PhysicalReg) -> Bool {
     if reg.class != class ||
       contains_physical_register(used, reg) ||
-      contains_physical_register(excluded, reg) {
+      contains_physical_register(excluded, reg) ||
+      !environment.allocatable_regs.contains(reg) {
       return false
     }
     if contains_physical_register(clobbers, reg) {
@@ -65,27 +86,14 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
       is Some(register_index) else {
       return false
     }
-    match
-      live_home_value_at(
-        register_home_segments, segments, register_index, point, block_order,
-      ) {
-      None => true
-      Some(value) =>
-        function
-        .instruction_operands(instruction)
-        .any(op => op.vreg == value && !(op.role is Use)) ||
-        !value_live_after_instruction(
-          function, block, instruction_index, value, segments, segments_by_value,
-          block_order,
-        )
-    }
+    live_borrow_occupant(register_index) is None
   }
   for reg in preferred {
     if can_borrow_without_restore(reg) {
       return Some(reg)
     }
   }
-  let mut best_free : (PhysicalReg, Int32, Int32)? = None
+  let mut best_free : (PhysicalReg, Int32)? = None
   let mut occupied_candidate : (PhysicalReg, Int32, VirtualReg)? = None
   for reg in environment.allocatable_regs {
     if reg.class != class ||
@@ -104,38 +112,23 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     // A cached copy of a spill home can be discarded. Prefer uncached or
     // least-recently-used free registers so spilled values stay cached across
     // interleaved instructions instead of thrashing on the first register.
-    let can_take_free = match
-      live_home_value_at(
-        register_home_segments, segments, register_index, point, block_order,
-      ) {
-      None => true
+    match live_borrow_occupant(register_index) {
+      None => {
+        if recent_value_by_register[register_index] < 0 {
+          return Some(reg)
+        }
+        let tick = recent_use_tick_by_register[register_index]
+        if !(best_free is Some((_, best_tick)) && best_tick <= tick) {
+          best_free = Some((reg, tick))
+        }
+      }
       Some(value) =>
-        if function
-          .instruction_operands(instruction)
-          .any(op => op.vreg == value && !(op.role is Use)) ||
-          !value_live_after_instruction(
-            function, block, instruction_index, value, segments, segments_by_value,
-            block_order,
-          ) {
-          true
-        } else {
-          if occupied_candidate is None {
-            occupied_candidate = Some((reg, register_index, value))
-          }
-          false
+        if occupied_candidate is None {
+          occupied_candidate = Some((reg, register_index, value))
         }
     }
-    if can_take_free {
-      if recent_value_by_register[register_index] < 0 {
-        return Some(reg)
-      }
-      let tick = recent_use_tick_by_register[register_index]
-      if !(best_free is Some((_, _, best_tick)) && best_tick <= tick) {
-        best_free = Some((reg, register_index, tick))
-      }
-    }
   }
-  if best_free is Some((reg, _, _)) {
+  if best_free is Some((reg, _)) {
     return Some(reg)
   }
   guard occupied_candidate is Some((reg, index, occupant)) else { return None }

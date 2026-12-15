@@ -265,6 +265,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       continue
     }
     redundant[i] = true
+    if incoming[block] is Some(entry_state) {
+      entry_state[dest] = value
+    }
     for (source, successor) in edges {
       if exits[source][dest] == value {
         continue
@@ -323,11 +326,11 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
               Some(tracked_owners[src_slot]) {
               let src_loc = reg_location(src_reg)
               let dst_loc = edit_rec.to
-              let stack : Array[Location] = [dst_loc]
+              let worklist : Array[Location] = [dst_loc]
               let mut creates_cycle = false
               let mut cursor = 0
-              while cursor < stack.length() && !creates_cycle {
-                let current = stack[cursor]
+              while cursor < worklist.length() && !creates_cycle {
+                let current = worklist[cursor]
                 cursor += 1
                 for j in batch_start..<batch_end {
                   if j == edit || redundant[j] {
@@ -342,8 +345,8 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
                     creates_cycle = true
                     break
                   }
-                  if !stack.any(loc => move_aliases(loc, other.to)) {
-                    stack.push(other.to)
+                  if !worklist.any(loc => move_aliases(loc, other.to)) {
+                    worklist.push(other.to)
                   }
                 }
               }

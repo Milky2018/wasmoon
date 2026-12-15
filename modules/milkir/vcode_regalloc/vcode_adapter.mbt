@@ -78,8 +78,10 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
 }
 
 ///|
-/// A target identifies instructions whose emitter reads canonical operand homes
-/// directly. Without an opcode classifier every input home is observable.
+/// A target classifies instructions whose emitter reads canonical operand homes
+/// directly (`reads_value_homes`) and instructions whose destructive two-address
+/// encoding prefers reusing a non-overlapping input register (`reusable_inputs`).
+/// Without `reads_value_homes`, every input home is treated as observable.
 pub fn[Inst] AllocationSession::allocate_selected_vcode(
   self : AllocationSession,
   function : @vcode.Function[Inst],

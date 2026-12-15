@@ -1655,3 +1655,140 @@ test "second-chance recovers a free short gap in the preceding segment register"
   assert_true(segments[1].location is Some(SegmentReg(reg)) && reg == r0)
   assert_true(segments[2].location is Some(SegmentSpill))
 }
+
+///|
+test "second-chance recovery preserves Float class alias and respects Early clobber handoff" {
+  let vec0 : PhysicalReg = { id: 0, class: FpVector, }
+  let flt0 : PhysicalReg = { id: 0, class: Float, }
+  let flt1 : PhysicalReg = { id: 1, class: Float, }
+  let fval : VirtualReg = { id: 0, class: Float, }
+  let cval : VirtualReg = { id: 1, class: Float, }
+  let function : ClobberIndexTestFunction = {
+    classes: [Float, Float],
+    blocks: [[0, 1, 2]],
+    successors: [[]],
+    clobbers: [[], [flt1], []],
+    operands: [
+      [Operand::def(fval), Operand::def(cval)],
+      [Operand::use_reg(cval).with_timing(Early)],
+      [Operand::use_reg(fval), Operand::use_reg(cval)],
+    ],
+  }
+  // vec0 is first in allocatable_regs so owner(flt0) is slot 0 (FpVector),
+  // whereas flt0 itself is typed slot 1 (Float).
+  let env = MachineEnv([vec0, flt0, flt1], [])
+  let ranges = LiveRangeSet([0])
+  ranges.blocks_by_order.push(0)
+  ranges.record_block_ends([5])
+  let segments : Array[AllocationSegment] = [
+    {
+      id: 0,
+      value: fval,
+      range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 1)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: Some(SegmentReg(flt0)),
+    },
+    {
+      id: 1,
+      value: fval,
+      range: ProgramRange(ProgramPoint(0, 2), ProgramPoint(0, 4)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: None,
+    },
+    {
+      id: 2,
+      value: cval,
+      range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 2)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: Some(SegmentReg(flt1)),
+    },
+    {
+      id: 3,
+      value: cval,
+      range: ProgramRange(ProgramPoint(0, 3), ProgramPoint(0, 4)),
+      weight: 1,
+      has_fixed_constraint: false,
+      fixed_hint: None,
+      preference_hint: None,
+      location: None,
+    },
+  ]
+  let context = test_allocation_context([[0], [1], [2], [3]], segments, [
+    0, 0, 1, 1,
+  ])
+  context.states[0] = BundleReg(flt0)
+  context.states[1] = BundleDeferredSpill
+  context.states[2] = BundleReg(flt1)
+  context.states[3] = BundleDeferredSpill
+  let owners = [0, 1, 2, 3]
+  let spill_sets : Array[SpillSet] = [
+    { hint: 1, spill_bundle: Some(1), splits: 1, split_limit: 2, },
+    { hint: 2, spill_bundle: Some(3), splits: 1, split_limit: 2, },
+  ]
+  let occupied = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    3,
+    segments,
+    owners,
+    Array::make(context.states.length(), 0),
+    [0],
+  )
+  occupied.insert(1, 0)
+  occupied.insert(2, 2)
+  let register_indexes = PhysicalRegisterIndex::for_session(
+    AllocationSession(),
+    env.allocatable_regs,
+  )
+  let clobbers = build_register_clobber_index(
+    function,
+    env,
+    ranges.block_order,
+    register_indexes,
+    index=RegisterClobberIndex(env.allocatable_regs.length()),
+  )
+  allocate_split_spill_segments(
+    function,
+    1,
+    context,
+    env,
+    register_indexes,
+    segments,
+    [[0, 1], [2, 3]],
+    owners,
+    occupied,
+    clobbers,
+    ranges,
+    [1, 2],
+    spill_sets,
+    BundleAllocationCounters(),
+  )
+  assert_true(segments[1].location is Some(SegmentReg(reg)) && reg == flt0)
+  // seg 3 starts at Late(inst 1) = 3 right after peer seg 2 ends at Early(inst 1) = 2
+  // on clobbering flt1, so clobbered_at_handoff must leave seg 3 spilled.
+  allocate_split_spill_segments(
+    function,
+    3,
+    context,
+    env,
+    register_indexes,
+    segments,
+    [[0, 1], [2, 3]],
+    owners,
+    occupied,
+    clobbers,
+    ranges,
+    [1, 2],
+    spill_sets,
+    BundleAllocationCounters(),
+  )
+  assert_true(segments[3].location is Some(SegmentSpill))
+}

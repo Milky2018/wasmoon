@@ -326,16 +326,27 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
     IntBinary(_, Sub | Ror | Rol) => 1
     IntBinary(_, Lsl | Asr | Lsr) => if features.bmi2 { 0 } else { 1 }
     IntBinary(_, Mul | And | Orr | Eor) => 3
-    FloatBinary(_, Add | Mul) | VectorBitwise(And | Or | Xor) =>
+    FloatBinary(_, Add | Sub | Mul | Div) | VectorBitwise(And | Or | Xor) =>
       if features.avx {
         0
       } else {
-        3
+        1
       }
-    FloatBinary(_, Sub | Div)
-    | VectorIntBinary(_, _)
-    | VectorIntShift(_, _)
-    | VectorFloatBinary(_, _) => if features.avx { 0 } else { 1 }
+    VectorFloatBinary(_, PseudoMin | PseudoMax) =>
+      if features.avx {
+        0
+      } else {
+        2
+      }
+    VectorFloatBinary(_, Min | Max)
+    | VectorIntBinary(I64x2, Mul | Min(_) | Max(_)) => 0
+    VectorFloatBinary(_, Add | Sub | Mul | Div) | VectorIntBinary(_, _) =>
+      if features.avx {
+        0
+      } else {
+        1
+      }
+    VectorIntShift(_, _) => 1
     _ => 0
   }
 }
