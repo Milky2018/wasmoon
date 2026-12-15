@@ -88,21 +88,26 @@ fn ByteWriter::write_u8(self : ByteWriter, value : Int32) -> Unit {
 }
 
 ///|
+fn ByteWriter::write_u32_unchecked(self : ByteWriter, value : Int32) -> Unit {
+  self.bytes.push((value & 0xFF).to_byte())
+  self.bytes.push(((value >> 8) & 0xFF).to_byte())
+  self.bytes.push(((value >> 16) & 0xFF).to_byte())
+  self.bytes.push(((value >> 24) & 0xFF).to_byte())
+}
+
+///|
 fn ByteWriter::write_u32(
   self : ByteWriter,
   value : Int32,
   field : String,
 ) -> Unit raise ArtifactEncodeError {
-  if value < 0 || value.to_int64() > 0xFFFF_FFFFL {
+  if value < 0 {
     raise InvalidArtifactField(
       field~,
       message="expected an unsigned 32-bit value",
     )
   }
-  self.write_u8(value)
-  self.write_u8(value >> 8)
-  self.write_u8(value >> 16)
-  self.write_u8(value >> 24)
+  self.write_u32_unchecked(value)
 }
 
 ///|
@@ -112,16 +117,13 @@ fn ByteWriter::write_u32_suffix(
   prefix : String,
   suffix : String,
 ) -> Unit raise ArtifactEncodeError {
-  if value < 0 || value.to_int64() > 0xFFFF_FFFFL {
+  if value < 0 {
     raise InvalidArtifactField(
       field=prefix + suffix,
       message="expected an unsigned 32-bit value",
     )
   }
-  self.write_u8(value)
-  self.write_u8(value >> 8)
-  self.write_u8(value >> 16)
-  self.write_u8(value >> 24)
+  self.write_u32_unchecked(value)
 }
 
 ///|
@@ -162,6 +164,10 @@ fn ByteWriter::write_string(
   value : String,
   field : String,
 ) -> Unit raise ArtifactEncodeError {
+  if value.is_empty() {
+    self.write_u32_unchecked(0)
+    return
+  }
   let encoded = self.encode_string_cached(value)
   self.write_u32(encoded.length(), field)
   self.write_bytes(encoded)
@@ -174,6 +180,10 @@ fn ByteWriter::write_string_suffix(
   prefix : String,
   suffix : String,
 ) -> Unit raise ArtifactEncodeError {
+  if value.is_empty() {
+    self.write_u32_unchecked(0)
+    return
+  }
   let encoded = self.encode_string_cached(value)
   self.write_u32_suffix(encoded.length(), prefix, suffix)
   self.write_bytes(encoded)
@@ -1300,6 +1310,7 @@ fn image_start(position : Int32, target : TargetSpec) -> Int32 {
 /// Encode a v14 Cwasm artifact with zeroed padding and veneer reservations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   let mut estimated = 256 + artifact.imports.length() * 64
+  let mut estimated_code = 0
   for function in artifact.functions {
     estimated += 128 +
       function.relocations.length() * 24 +
@@ -1307,8 +1318,22 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
       function.traps.length() * 16 +
       function.safepoints.length() * 24 +
       function.unwind.length() * 12
+    if function.code.length() > 0 &&
+      estimated_code <= 0x3fffffff - function.code.length() {
+      estimated_code += function.code.length() + 16
+    }
   }
-  let writer = ByteWriter::with_capacity(estimated)
+  let initial_capacity = if artifact.functions.is_empty() {
+    estimated
+  } else {
+    let aligned_est = image_start(estimated, artifact.manifest.target)
+    if aligned_est > 0 && estimated_code <= 0x7fffffff - aligned_est {
+      aligned_est + estimated_code
+    } else {
+      estimated
+    }
+  }
+  let writer = ByteWriter::with_capacity(initial_capacity)
   writer.write_bytes(b"cwas")
   writer.write_u32(FORMAT_VERSION, "manifest.format_version")
   writer.write_u32(0, "artifact.metadata_size")
@@ -1341,12 +1366,11 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
       message="artifact too large",
     )
   }
-  let image = Array::make(start + layout.size, b'\x00')
-  writer.bytes[:].blit_to(image)
+  writer.bytes.resize(start + layout.size, b'\x00')
   for i, function in artifact.functions {
-    function.code[:].blit_to(image, dst_offset=start + layout.offsets[i])
+    function.code[:].blit_to(writer.bytes, dst_offset=start + layout.offsets[i])
   }
-  Bytes::from_array(image)
+  Bytes::from_array(writer.bytes)
 }
 
 ///|

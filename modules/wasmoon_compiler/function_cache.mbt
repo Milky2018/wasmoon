@@ -21,6 +21,28 @@ pub fn CompilationPlan::scalar_cache_keys(
     code.globals.all(g => {
       g.init is [I32Const(_) | I64Const(_) | F32Const(_) | F64Const(_)]
     })
+  let candidates : Array[
+    (
+      Int32,
+      @types.FunctionCode,
+      @types.FuncType,
+      Array[@types.InstructionSource],
+    ),
+  ] = []
+  for i, body in code.codes {
+    guard sources.get(i) is Some(positions) &&
+      positions.length() >= MIN_CACHED_INSTRUCTIONS &&
+      !(self.mask is Some(selected) && !selected[i]) else {
+      continue
+    }
+    let ty = code.validated_func_type_at(code.funcs[i])
+    if @wasm_frontend.independent_scalar_body(body, ty, scalar_globals) {
+      candidates.push((i, body, ty, positions))
+    }
+  }
+  if candidates.is_empty() {
+    return []
+  }
   let layout = @types.Module()
   // Match the frontend's memory index space, including imported memories.
   for imp in code.imports {
@@ -51,16 +73,7 @@ pub fn CompilationPlan::scalar_cache_keys(
   unit.type_rec_groups.push(0)
   unit.funcs.push(0)
   let keys = []
-  for i, body in code.codes {
-    guard sources.get(i) is Some(positions) &&
-      positions.length() >= MIN_CACHED_INSTRUCTIONS &&
-      !(self.mask is Some(selected) && !selected[i]) else {
-      continue
-    }
-    let ty = code.validated_func_type_at(code.funcs[i])
-    guard @wasm_frontend.independent_scalar_body(body, ty, scalar_globals) else {
-      continue
-    }
+  for (i, body, ty, positions) in candidates {
     unit.types.clear()
     unit.types.push(@types.SubType::from_func(ty))
     unit.codes.clear()

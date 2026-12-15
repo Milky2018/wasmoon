@@ -26,6 +26,7 @@ priv struct OptimizerSession {
   union_parents : Array[@milkir.Value?]
   union_changes : Array[(Int32, @milkir.Value?)]
   constants : Array[Int64?]
+  byte_lane_candidates : Array[Bool]
   use_counts : Array[Int32]
   zero_tested_remainders : Set[Int32]
   mut staged_candidates : Array[@milkir.Inst]?
@@ -39,6 +40,7 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
     union_parents: Array::make(func.next_value_id, None),
     union_changes: [],
     constants: Array::make(func.next_value_id, None),
+    byte_lane_candidates: Array::make(func.next_value_id, false),
     use_counts: compute_use_counts(func),
     zero_tested_remainders: Set([]),
     staged_candidates: None,
@@ -47,7 +49,7 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
-      self.index_definition(inst)
+      self.index_constant_definition(inst)
       if inst.opcode is Scalar(IntCompare(Eq | Ne)) && inst.operands is [a, b] {
         let remainder = match (func.defining_inst(a), func.defining_inst(b)) {
           (
@@ -211,6 +213,7 @@ fn OptimizerSession::ensure_value_capacity(
   while self.union_parents.length() <= value_id {
     self.union_parents.push(None)
     self.constants.push(None)
+    self.byte_lane_candidates.push(false)
     self.use_counts.push(0)
   }
 }
@@ -244,7 +247,7 @@ fn OptimizerSession::canonical_value(
 }
 
 ///|
-fn OptimizerSession::index_definition(
+fn OptimizerSession::index_constant_definition(
   self : OptimizerSession,
   inst : @milkir.Inst,
 ) -> Unit {
@@ -262,6 +265,19 @@ fn OptimizerSession::index_definition(
       )
     _ => ()
   }
+}
+
+///|
+fn OptimizerSession::index_definition(
+  self : OptimizerSession,
+  inst : @milkir.Inst,
+) -> Unit {
+  guard inst.first_result() is Some(result) else { return }
+  self.index_constant_definition(inst)
+  self.byte_lane_candidates[result.id] = self.compute_byte_lane_candidate(
+    inst,
+    result.ty,
+  )
 }
 
 ///|

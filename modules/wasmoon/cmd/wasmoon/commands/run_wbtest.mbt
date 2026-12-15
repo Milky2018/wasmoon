@@ -811,6 +811,72 @@ async test "validated JIT cache hits when prewarmed via either input.cache_file 
 }
 
 ///|
+async test "validated JIT cache persists and reuses large scalar functions across modules" {
+  let root = @fs.tmpdir(prefix="wasmoon-scalar-cache-")
+  defer @fs.remove(root, recursive=true)
+  let cache_dir = root + "/cache"
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(cache_dir), content="true")
+  let rounds = Array::makei(90, i => {
+    "local.get 0 i64.const \{i + 1} i64.add local.get 0 i64.const 7 i64.rotr i64.xor local.set 0"
+  }).join(" ")
+  let wat_a =
+    $|(module
+    $|  (func $mix (param i64) (result i64) \{rounds} local.get 0)
+    $|  (func (export "run") (param i64) (result i64)
+    $|    local.get 0 call $mix i64.const 1 i64.add))
+  let wat_b =
+    $|(module
+    $|  (func $mix (param i64) (result i64) \{rounds} local.get 0)
+    $|  (func (export "run") (param i64) (result i64)
+    $|    local.get 0 call $mix i64.const 2 i64.add))
+  let input_a = ValidatedJITInput::parse(
+    @encoder.encode_bytes(@core_wat.parse(wat_a)),
+  )
+  let input_b = ValidatedJITInput::parse(
+    @encoder.encode_bytes(@core_wat.parse(wat_b)),
+  )
+  let translated_a : Array[Int32] = []
+  let loaded_a = input_a.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
+    event,
+  ) {
+    if event.stage is Translate && event.func_idx is Some(idx) {
+      translated_a.push(idx)
+    }
+    None
+  })
+  debug_inspect(translated_a, content="[0, 1]")
+  let entries_after_a = @fs.readdir(cache_dir)
+  inspect(
+    entries_after_a.any(name => name.has_suffix(".cwasm.func")),
+    content="true",
+  )
+  let translated_b : Array[Int32] = []
+  let loaded_b = input_b.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
+    event,
+  ) {
+    if event.stage is Translate && event.func_idx is Some(idx) {
+      translated_b.push(idx)
+    }
+    None
+  })
+  // Function 0 ($mix) is reused from its .cwasm.func entry; only wrapper function 1 translates.
+  debug_inspect(translated_b, content="[1]")
+  let mod_a = @jit.JITModule::load_artifact(loaded_a, [
+    ([I64], [I64]),
+    ([I64], [I64]),
+  ])
+  defer mod_a.close()
+  let mod_b = @jit.JITModule::load_artifact(loaded_b, [
+    ([I64], [I64]),
+    ([I64], [I64]),
+  ])
+  defer mod_b.close()
+  let out_a = mod_a.call_with_context(mod_a.get_func(1).unwrap(), [42L])
+  let out_b = mod_b.call_with_context(mod_b.get_func(1).unwrap(), [42L])
+  assert_eq(out_b[0] - out_a[0], 1L)
+}
+
+///|
 test "validated JIT input rejects a parsed but invalid binary" {
   let module_ = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let bytes = @encoder.encode_bytes(module_)

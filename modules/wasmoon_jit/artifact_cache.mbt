@@ -22,11 +22,7 @@ pub fn cache_revision_file_tag(revision : String) -> String {
 }
 
 ///|
-/// Compute the bounded `.cwasm` cache file path for `manifest` inside `cache_dir`.
-pub fn jit_cache_file(
-  cache_dir : String,
-  manifest : @artifact.CompatibilityManifest,
-) -> String {
+fn jit_cache_filename(manifest : @artifact.CompatibilityManifest) -> String {
   let source_digest = manifest.module_identity.source_digest.bytes
   let semantic_digest = manifest.module_identity.semantic_features_digest.bytes
   let target_tag = match manifest.target.architecture {
@@ -74,12 +70,25 @@ pub fn jit_cache_file(
   let key = @hex.encode(
     Bytes::from_array(@crypto.sha256(@utf8.encode(identity))),
   )
-  let file_name = "\{jit_cache_version_str}-\{key}.cwasm"
+  "\{jit_cache_version_str}-\{key}.cwasm"
+}
+
+///|
+fn join_cache_path(cache_dir : String, file_name : String) -> String {
   if cache_dir.has_suffix("/") {
     "\{cache_dir}\{file_name}"
   } else {
     "\{cache_dir}/\{file_name}"
   }
+}
+
+///|
+/// Compute the bounded `.cwasm` cache file path for `manifest` inside `cache_dir`.
+pub fn jit_cache_file(
+  cache_dir : String,
+  manifest : @artifact.CompatibilityManifest,
+) -> String {
+  join_cache_path(cache_dir, jit_cache_filename(manifest))
 }
 
 ///|
@@ -119,6 +128,12 @@ pub async fn load_jit_cache(
 /// key first and then canonical proper subsets of `required_cpu_features` so
 /// caches prewarmed from `jit_cache_file(cache_dir, artifact.manifest)` after
 /// optimizer folding hit consistently.
+async fn list_cache_dir_entries(cache_dir : String) -> Set[String]? noraise {
+  let names = @fs.readdir(cache_dir) catch { _ => return None }
+  Some(Set::from_array(names))
+}
+
+///|
 pub async fn load_jit_cache_for_manifest(
   cache_dir : String,
   manifest : @artifact.CompatibilityManifest,
@@ -131,7 +146,7 @@ pub async fn load_jit_cache_for_manifest(
     manifest,
     compatibility,
     limits,
-  )
+  ).0
 }
 
 ///|
@@ -141,14 +156,18 @@ async fn lookup_jit_cache(
   manifest : @artifact.CompatibilityManifest,
   compatibility : ArtifactCompatibility,
   limits : @artifact.DecodeLimits,
-) -> LoadedArtifact? noraise {
+) -> (LoadedArtifact?, Set[String]?) noraise {
   if load_jit_cache(primary, compatibility, limits~) is Some(loaded) {
-    return Some(loaded)
+    return (Some(loaded), None)
   }
   let predicted = manifest.required_cpu_features
   let count = predicted.length()
   if count == 0 || count > 6 {
-    return None
+    return (None, None)
+  }
+  let entries = list_cache_dir_entries(cache_dir)
+  guard entries is Some(names) && !names.is_empty() else {
+    return (None, entries)
   }
   let full_mask = (1 << count) - 1
   for mask in 0..<full_mask {
@@ -158,25 +177,26 @@ async fn lookup_jit_cache(
         subset.push(predicted[bit])
       }
     }
-    let candidate = jit_cache_file(cache_dir, {
+    let file_name = jit_cache_filename({
       ..manifest,
       required_cpu_features: subset,
     })
+    if !names.contains(file_name) {
+      continue
+    }
+    let candidate = join_cache_path(cache_dir, file_name)
     if load_jit_cache(candidate, compatibility, limits~) is Some(loaded) {
-      return Some(loaded)
+      return (Some(loaded), Some(names))
     }
   }
-  None
+  (None, Some(names))
 }
 
 ///|
-pub async fn save_jit_cache(
+async fn save_encoded_jit_cache(
   cache_file : String,
-  artifact : @artifact.Artifact,
+  bytes : Bytes,
 ) -> Result[Unit, String] noraise {
-  let bytes = @artifact.encode(artifact) catch {
-    err => return Err("\{Repr(err)}")
-  }
   // Publish a complete artifact in one rename so another process can read it
   // while this process is compiling or writing the same key.
   guard @env.rand(16) is Some(nonce) else {
@@ -200,6 +220,17 @@ pub async fn save_jit_cache(
   }
   renamed = true
   Ok(())
+}
+
+///|
+pub async fn save_jit_cache(
+  cache_file : String,
+  artifact : @artifact.Artifact,
+) -> Result[Unit, String] noraise {
+  let bytes = @artifact.encode(artifact) catch {
+    err => return Err("\{Repr(err)}")
+  }
+  save_encoded_jit_cache(cache_file, bytes)
 }
 
 ///|
@@ -273,27 +304,35 @@ pub async fn load_or_compile_validated_jit(
   let manifest = plan.manifest
   let compatibility = jit_artifact_compatibility(manifest)
   let path = cache_dir.map(dir => jit_cache_file(dir, manifest))
-  if cache_dir is Some(dir) &&
-    path is Some(file) &&
-    lookup_jit_cache(
+  let mut existing_entries : Set[String]? = None
+  if cache_dir is Some(dir) && path is Some(file) {
+    let (cached, entries) = lookup_jit_cache(
       dir,
       file,
       manifest,
       compatibility,
       @artifact.DecodeLimits::default(),
     )
-    is Some(loaded) {
-    if on_debug is Some(log) {
-      log("JIT: cache hit \{file}")
+    existing_entries = entries
+    if cached is Some(loaded) {
+      if on_debug is Some(log) {
+        log("JIT: cache hit \{file}")
+      }
+      on_stage(Lookup)
+      on_stage(Verify)
+      return { loaded, debug_db: None, cache_hit: true, write_result: None, }
     }
-    on_stage(Lookup)
-    on_stage(Verify)
-    return { loaded, debug_db: None, cache_hit: true, write_result: None, }
   }
   let scalar_cache = if cache_dir is Some(dir) &&
     !@perf.enabled() &&
     !manifest.policy.cancellation_safepoints {
-    lookup_scalar_functions(dir, plan, compatibility, instruction_sources)
+    lookup_scalar_functions(
+      dir,
+      plan,
+      compatibility,
+      instruction_sources,
+      existing_entries~,
+    )
   } else {
     None
   }
@@ -315,20 +354,54 @@ pub async fn load_or_compile_validated_jit(
   on_stage(Compile)
   let loaded = verify_artifact(artifact, compatibility)
   on_stage(Verify)
-  if scalar_cache is Some(cache) {
-    if cache.reused > 0 && on_debug is Some(log) {
-      log("JIT: reused \{cache.reused} cached functions")
+  let scalar_saves = match scalar_cache {
+    Some(cache) => {
+      if cache.reused > 0 && on_debug is Some(log) {
+        log("JIT: reused \{cache.reused} cached functions")
+      }
+      cache.encoded_saves()
     }
-    cache.save()
+    None => []
   }
-  let write_result = if path is Some(file) {
-    let result = save_jit_cache(file, artifact)
-    if result is Ok(_) && on_debug is Some(log) {
-      log("JIT: cache write \{file}")
+  let encoded_main : Result[Bytes, String]? = path.map(_ => {
+    try @artifact.encode(artifact) catch {
+      err => Err("\{Repr(err)}")
+    } noraise {
+      bytes => Ok(bytes)
     }
-    Some(result)
+  })
+  let mut write_result : Result[Unit, String]? = None
+  if !scalar_saves.is_empty() && path is Some(file) {
+    @async.with_task_group(group => {
+      for (func_path, func_bytes) in scalar_saves {
+        group.spawn_bg(async fn() {
+          save_encoded_jit_cache(func_path, func_bytes) |> ignore
+        })
+      }
+      group.spawn_bg(async fn() {
+        let result = match encoded_main {
+          Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
+          Some(Err(message)) => Err(message)
+          None => Ok(())
+        }
+        write_result = Some(result)
+      })
+    })
   } else {
-    None
+    for (func_path, func_bytes) in scalar_saves {
+      save_encoded_jit_cache(func_path, func_bytes) |> ignore
+    }
+    if path is Some(file) {
+      let result = match encoded_main {
+        Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
+        Some(Err(message)) => Err(message)
+        None => Ok(())
+      }
+      write_result = Some(result)
+    }
+  }
+  if path is Some(file) && write_result is Some(Ok(_)) && on_debug is Some(log) {
+    log("JIT: cache write \{file}")
   }
   { loaded, debug_db, cache_hit: false, write_result, }
 }

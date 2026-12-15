@@ -261,11 +261,47 @@ fn OptimizerSession::mask_extension(
 }
 
 ///|
+const EMPTY_BYTE_LANE : UInt32 = 0xFU
+
+///|
+const IDENTITY_LANES_I32 : UInt32 = 0xFFFF_3210U
+
+///|
+const IDENTITY_LANES_I64 : UInt32 = 0x7654_3210U
+
+///|
+const REVERSED_LANES_I32 : UInt32 = 0xFFFF_0123U
+
+///|
+const REVERSED_LANES_I64 : UInt32 = 0x0123_4567U
+
+///|
+#valtype
 priv struct ByteProvenance {
   source : @milkir.Value
-  // For each output byte 0..<byte_count: -1 means guaranteed 0x00, otherwise
-  // the index 0..<byte_count of the corresponding byte in `source`.
-  lanes : FixedArray[Int32]
+  // Packed 4-bit lanes for output bytes 0..<byte_count: 0xF means guaranteed
+  // 0x00, otherwise 0..7 is the corresponding byte index in `source`.
+  lanes : UInt32
+}
+
+///|
+fn byte_lane_at(lanes : UInt32, index : Int32) -> UInt32 {
+  (lanes >> (index * 4)) & 0xFU
+}
+
+///|
+fn set_byte_lane(lanes : UInt32, index : Int32, lane : UInt32) -> UInt32 {
+  let shift = index * 4
+  (lanes & (0xFFFF_FFFFU ^ (0xFU << shift))) | ((lane & 0xFU) << shift)
+}
+
+///|
+fn identity_byte_lanes(byte_count : Int32) -> UInt32 {
+  if byte_count == 4 {
+    IDENTITY_LANES_I32
+  } else {
+    IDENTITY_LANES_I64
+  }
 }
 
 ///|
@@ -273,7 +309,7 @@ fn identity_byte_provenance(
   source : @milkir.Value,
   byte_count : Int32,
 ) -> ByteProvenance {
-  { source, lanes: FixedArray::makei(byte_count, i => i), }
+  { source, lanes: identity_byte_lanes(byte_count), }
 }
 
 ///|
@@ -292,16 +328,23 @@ fn is_byte_aligned_mask(mask : Int64, byte_count : Int32) -> Bool {
 }
 
 ///|
-fn lanes_have_no_duplicates(
-  lanes : FixedArray[Int32],
-  byte_count : Int32,
-) -> Bool {
-  let mut seen = 0
+fn lanes_are_all_present(lanes : UInt32, byte_count : Int32) -> Bool {
   for i in 0..<byte_count {
-    let lane = lanes[i]
-    if lane >= 0 {
-      let bit = 1 << lane
-      if (seen & bit) != 0 {
+    if byte_lane_at(lanes, i) == EMPTY_BYTE_LANE {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn lanes_have_no_duplicates(lanes : UInt32, byte_count : Int32) -> Bool {
+  let mut seen = 0U
+  for i in 0..<byte_count {
+    let lane = byte_lane_at(lanes, i)
+    if lane != EMPTY_BYTE_LANE {
+      let bit = 1U << lane.reinterpret_as_int()
+      if (seen & bit) != 0U {
         return false
       }
       seen = seen | bit
@@ -311,35 +354,57 @@ fn lanes_have_no_duplicates(
 }
 
 ///|
-fn is_reversed_byte_lanes(
-  lanes : FixedArray[Int32],
-  byte_count : Int32,
-) -> Bool {
-  for i in 0..<byte_count {
-    if lanes[i] != byte_count - 1 - i {
-      return false
-    }
-  }
-  true
+fn is_reversed_byte_lanes(lanes : UInt32, byte_count : Int32) -> Bool {
+  lanes ==
+  (if byte_count == 4 { REVERSED_LANES_I32 } else { REVERSED_LANES_I64 })
 }
 
 ///|
-fn can_contribute_byte_swap_term(definition : @milkir.Inst?) -> Bool {
-  guard definition is Some(def) else { return false }
-  match def.opcode {
-    Scalar(
-      IntBinary(
-        Or
-        | Xor
-        | Add
-        | And
-        | ShiftLeft
-        | UnsignedShiftRight
-        | RotateLeft
-        | RotateRight,
-      )
-      | IntUnary(ReverseBytes),
-    ) => true
+fn OptimizerSession::may_have_byte_lanes(
+  self : OptimizerSession,
+  value : @milkir.Value,
+) -> Bool {
+  let canonical = self.canonical_value(value)
+  canonical.id >= 0 &&
+  canonical.id < self.byte_lane_candidates.length() &&
+  self.byte_lane_candidates[canonical.id]
+}
+
+///|
+fn OptimizerSession::compute_byte_lane_candidate(
+  self : OptimizerSession,
+  inst : @milkir.Inst,
+  result_ty : @milkir.Type,
+) -> Bool {
+  guard integer_width(result_ty) is Some(width) else { return false }
+  let byte_count = width / 8
+  match (inst.opcode, inst.operands) {
+    (Scalar(IntUnary(ReverseBytes)), [_]) => true
+    (Scalar(IntBinary(And)), [a, b]) =>
+      match (self.int_constant(b), self.int_constant(a)) {
+        (Some(mask), _) | (None, Some(mask)) =>
+          is_byte_aligned_mask(mask, byte_count)
+        (None, None) => false
+      }
+    (Scalar(IntBinary(ShiftLeft | UnsignedShiftRight)), [_, amt]) =>
+      match self.int_constant(amt) {
+        Some(c) => {
+          let shift = normalized_shift(c, width)
+          shift > 0 && shift % 8 == 0
+        }
+        None => false
+      }
+    (Scalar(IntBinary(RotateLeft | RotateRight)), [inner, amt]) =>
+      match self.int_constant(amt) {
+        Some(c) => {
+          let shift = normalized_shift(c, width)
+          shift > 0 && shift % 8 == 0 && self.may_have_byte_lanes(inner)
+        }
+        None => false
+      }
+    (Scalar(IntBinary(Or | Xor | Add)), [left, right]) =>
+      self.may_have_byte_lanes(left) && self.may_have_byte_lanes(right)
+    (Scalar(Copy), [source]) => self.may_have_byte_lanes(source)
     _ => false
   }
 }
@@ -370,10 +435,15 @@ fn OptimizerSession::analyze_byte_provenance(
         depth - 1,
         budget,
       )
-      {
-        source: p.source,
-        lanes: FixedArray::makei(byte_count, i => p.lanes[byte_count - 1 - i]),
+      let mut lanes = 0xFFFF_FFFFU
+      for i in 0..<byte_count {
+        lanes = set_byte_lane(
+          lanes,
+          i,
+          byte_lane_at(p.lanes, byte_count - 1 - i),
+        )
       }
+      { source: p.source, lanes, }
     }
     (Scalar(IntBinary(And)), [a, b]) => {
       let pair = match (self.int_constant(b), self.int_constant(a)) {
@@ -393,13 +463,12 @@ fn OptimizerSession::analyze_byte_provenance(
         budget,
       )
       let bits = mask.reinterpret_as_uint64()
-      let lanes = FixedArray::makei(byte_count, i => {
+      let mut lanes = 0xFFFF_FFFFU
+      for i in 0..<byte_count {
         if ((bits >> (i * 8)) & 0xFFUL) == 0xFFUL {
-          p.lanes[i]
-        } else {
-          -1
+          lanes = set_byte_lane(lanes, i, byte_lane_at(p.lanes, i))
         }
-      })
+      }
       { source: p.source, lanes, }
     }
     (Scalar(IntBinary(ShiftLeft | UnsignedShiftRight as shift_op)), [inner, amt]
@@ -420,22 +489,15 @@ fn OptimizerSession::analyze_byte_provenance(
         depth - 1,
         budget,
       )
-      let lanes = if shift_op == ShiftLeft {
-        FixedArray::makei(byte_count, i => {
-          if i >= byte_shift {
-            p.lanes[i - byte_shift]
-          } else {
-            -1
-          }
-        })
+      let mut lanes = 0xFFFF_FFFFU
+      if shift_op == ShiftLeft {
+        for i in byte_shift..<byte_count {
+          lanes = set_byte_lane(lanes, i, byte_lane_at(p.lanes, i - byte_shift))
+        }
       } else {
-        FixedArray::makei(byte_count, i => {
-          if i + byte_shift < byte_count {
-            p.lanes[i + byte_shift]
-          } else {
-            -1
-          }
-        })
+        for i in 0..<(byte_count - byte_shift) {
+          lanes = set_byte_lane(lanes, i, byte_lane_at(p.lanes, i + byte_shift))
+        }
       }
       { source: p.source, lanes, }
     }
@@ -460,12 +522,20 @@ fn OptimizerSession::analyze_byte_provenance(
         depth - 1,
         budget,
       )
-      let lanes = FixedArray::makei(byte_count, i => {
-        p.lanes[(i - byte_rot + byte_count) % byte_count]
-      })
+      let mut lanes = 0xFFFF_FFFFU
+      for i in 0..<byte_count {
+        lanes = set_byte_lane(
+          lanes,
+          i,
+          byte_lane_at(p.lanes, (i - byte_rot + byte_count) % byte_count),
+        )
+      }
       { source: p.source, lanes, }
     }
     (Scalar(IntBinary(Or | Xor | Add)), [left, right]) => {
+      if !self.may_have_byte_lanes(left) || !self.may_have_byte_lanes(right) {
+        return identity_byte_provenance(canonical, byte_count)
+      }
       let lp = self.analyze_byte_provenance(
         left,
         byte_count,
@@ -473,6 +543,9 @@ fn OptimizerSession::analyze_byte_provenance(
         depth - 1,
         budget,
       )
+      if lanes_are_all_present(lp.lanes, byte_count) {
+        return identity_byte_provenance(canonical, byte_count)
+      }
       let rp = self.analyze_byte_provenance(
         right,
         byte_count,
@@ -483,18 +556,23 @@ fn OptimizerSession::analyze_byte_provenance(
       if lp.source.id != rp.source.id || lp.source.ty != rp.source.ty {
         return identity_byte_provenance(canonical, byte_count)
       }
+      let mut lanes = 0xFFFF_FFFFU
       for i in 0..<byte_count {
-        if lp.lanes[i] != -1 && rp.lanes[i] != -1 {
+        let ll = byte_lane_at(lp.lanes, i)
+        let rl = byte_lane_at(rp.lanes, i)
+        if ll != EMPTY_BYTE_LANE && rl != EMPTY_BYTE_LANE {
           return identity_byte_provenance(canonical, byte_count)
         }
+        lanes = set_byte_lane(
+          lanes,
+          i,
+          if ll != EMPTY_BYTE_LANE {
+            ll
+          } else {
+            rl
+          },
+        )
       }
-      let lanes = FixedArray::makei(byte_count, i => {
-        if lp.lanes[i] != -1 {
-          lp.lanes[i]
-        } else {
-          rp.lanes[i]
-        }
-      })
       if !lanes_have_no_duplicates(lanes, byte_count) {
         return identity_byte_provenance(canonical, byte_count)
       }
@@ -516,8 +594,7 @@ fn OptimizerSession::try_rewrite_byte_swap(
   let byte_count = width / 8
   let needs_rotate_only = match (inst.opcode, inst.operands) {
     (Scalar(IntBinary(Or | Xor | Add)), [left, right]) => {
-      if !can_contribute_byte_swap_term(self.definition(left)) ||
-        !can_contribute_byte_swap_term(self.definition(right)) {
+      if !self.may_have_byte_lanes(left) || !self.may_have_byte_lanes(right) {
         return false
       }
       false
@@ -525,9 +602,7 @@ fn OptimizerSession::try_rewrite_byte_swap(
     (Scalar(IntBinary(RotateLeft | RotateRight)), [inner, amt]) => {
       guard self.int_constant(amt) is Some(c) else { return false }
       let shift = normalized_shift(c, width)
-      if shift <= 0 ||
-        shift % 8 != 0 ||
-        !can_contribute_byte_swap_term(self.definition(inner)) {
+      if shift <= 0 || shift % 8 != 0 || !self.may_have_byte_lanes(inner) {
         return false
       }
       true

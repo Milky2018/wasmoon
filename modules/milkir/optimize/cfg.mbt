@@ -629,7 +629,8 @@ fn simplify_branches(func : @milkir.Function) -> OptResult {
 /// Removes blocks that cannot be reached from the entry block
 fn eliminate_unreachable_code(func : @milkir.Function) -> OptResult {
   let result = OptResult()
-  if func.blocks.length() == 0 {
+  if func.blocks.length() == 0 ||
+    (func.blocks.length() == 1 && func.blocks[0].id == 0) {
     return result
   }
   let block_idx = build_block_index_array(func)
@@ -761,14 +762,20 @@ fn rewrite_jump_args_through_block(
   if block_params.length() != incoming_args.length() {
     return None
   }
-  let param_to_arg : @hashmap.HashMap[Int32, @milkir.Value] = HashMap([])
-  for i in 0..<block_params.length() {
-    let (param, _) = block_params[i]
-    param_to_arg.set(param.id, incoming_args[i])
+  if block_params.is_empty() || outgoing_args.is_empty() {
+    return Some(outgoing_args)
   }
-  let rewritten : Array[@milkir.Value] = [
-    for arg in outgoing_args => param_to_arg.get(arg.id).unwrap_or(arg)
-  ]
+  let rewritten : Array[@milkir.Value] = Array::makei(outgoing_args.length(), i => {
+    let arg = outgoing_args[i]
+    let mut mapped = arg
+    for param_idx, pair in block_params {
+      if pair.0.id == arg.id {
+        mapped = incoming_args[param_idx]
+        break
+      }
+    }
+    mapped
+  })
   Some(rewritten)
 }
 
@@ -777,18 +784,29 @@ fn resolve_jump_target_with_args(
   target : Int32,
   args : Array[@milkir.Value],
   func : @milkir.Function,
-  block_idx : @hashmap.HashMap[Int32, Int32],
+  block_idx : Array[Int32],
   empty_jump_targets : Array[Int32],
   forward_only_params : Array[Bool],
+  visited_stamp : Array[Int32],
+  visit_epoch : Ref[Int32],
+  empty_path : Array[Int32],
 ) -> (Int32, Array[@milkir.Value]) {
-  if args.length() == 0 &&
-    target >= 0 &&
-    target < empty_jump_targets.length() &&
-    empty_jump_targets[target] >= 0 {
+  if target < 0 || target >= block_idx.length() || block_idx[target] < 0 {
+    return (target, args)
+  }
+  if args.length() == 0 && empty_jump_targets[target] >= 0 {
     return (empty_jump_targets[target], [])
   }
-  let visited : @hashmap.HashMap[Int32, Bool] = HashMap([])
-  let empty_path : Array[Int32] = []
+  let first_block = func.blocks[block_idx[target]]
+  if first_block.instruction_ids().length() != 0 {
+    if args.length() == 0 {
+      empty_jump_targets[target] = target
+    }
+    return (target, args)
+  }
+  let stamp = visit_epoch.val + 1
+  visit_epoch.val = stamp
+  empty_path.clear()
   let mut current_target = target
   let mut current_args = args
   let mut cacheable = args.length() == 0
@@ -804,24 +822,21 @@ fn resolve_jump_target_with_args(
       done = true
       continue
     }
-    if visited.get(current_target).unwrap_or(false) {
+    if current_target < 0 ||
+      current_target >= block_idx.length() ||
+      block_idx[current_target] < 0 {
+      break
+    }
+    if visited_stamp[current_target] == stamp {
       cyclic = true
       break
     }
-    visited.set(current_target, true)
-    let block = match block_idx.get(current_target) {
-      Some(idx) => func.blocks[idx]
-      None => break
-    }
+    visited_stamp[current_target] = stamp
+    let block = func.blocks[block_idx[current_target]]
     if block.instruction_ids().length() != 0 {
       break
     }
-    if block.params.length() != 0 &&
-      (
-        current_target < 0 ||
-        current_target >= forward_only_params.length() ||
-        !forward_only_params[current_target]
-      ) {
+    if block.params.length() != 0 && !forward_only_params[current_target] {
       break
     }
     if conditional_steps < 8 &&
@@ -871,51 +886,68 @@ fn resolve_jump_target_with_args(
 /// Bypasses blocks that only contain an unconditional jump
 fn thread_jumps(func : @milkir.Function) -> OptResult {
   let result = OptResult()
-  let block_idx : @hashmap.HashMap[Int32, Int32] = HashMap([])
-  for i, block in func.blocks {
-    block_idx.set(block.id, i)
+  if func.blocks.length() <= 1 {
+    return result
   }
+  let mut has_empty_block = false
+  let mut has_empty_param_block = false
+  for block in func.blocks {
+    if block.instruction_count() == 0 {
+      has_empty_block = true
+      if !block.params.is_empty() {
+        has_empty_param_block = true
+      }
+    }
+  }
+  if !has_empty_block {
+    return result
+  }
+  let block_idx = build_block_index_array(func)
   // Only empty dispatch blocks can forward parameters to a successor.
-  let use_counts = if func.blocks.any(block => {
-      block.instruction_count() == 0 && !block.params.is_empty()
-    }) {
+  let use_counts = if has_empty_param_block {
     compute_use_counts(func)
   } else {
     []
   }
   let forward_only_params = Array::make(func.next_block_id, false)
-  for block in func.blocks {
-    if block.instruction_count() != 0 ||
-      block.params.is_empty() ||
-      block.id < 0 ||
-      block.id >= forward_only_params.length() {
-      continue
-    }
-    let outgoing_args = match block.terminator {
-      Some(Jump(_, args)) => Some(args)
-      Some(Branch(condition, _, yes, _, no)) => Some([condition] + yes + no)
-      Some(Brz(condition, _, _) | Brnz(condition, _, _)) => Some([condition])
-      _ => None
-    }
-    if outgoing_args is Some(outgoing_args) {
-      forward_only_params[block.id] = block.params.all(fn(param) {
-        let mut outgoing_uses = 0
-        for arg in outgoing_args {
-          if arg.id == param.0.id {
-            outgoing_uses = outgoing_uses + 1
+  if has_empty_param_block {
+    for block in func.blocks {
+      if block.instruction_count() != 0 ||
+        block.params.is_empty() ||
+        block.id < 0 ||
+        block.id >= forward_only_params.length() {
+        continue
+      }
+      let outgoing_args = match block.terminator {
+        Some(Jump(_, args)) => Some(args)
+        Some(Branch(condition, _, yes, _, no)) => Some([condition] + yes + no)
+        Some(Brz(condition, _, _) | Brnz(condition, _, _)) => Some([condition])
+        _ => None
+      }
+      if outgoing_args is Some(outgoing_args) {
+        forward_only_params[block.id] = block.params.all(fn(param) {
+          let mut outgoing_uses = 0
+          for arg in outgoing_args {
+            if arg.id == param.0.id {
+              outgoing_uses = outgoing_uses + 1
+            }
           }
-        }
-        use_counts.get(param.0.id).unwrap_or(0) == outgoing_uses
-      })
+          use_counts.get(param.0.id).unwrap_or(0) == outgoing_uses
+        })
+      }
     }
   }
   let empty_jump_targets = Array::make(func.next_block_id, -1)
+  let visited_stamp = Array::make(func.next_block_id, 0)
+  let visit_epoch = Ref(0)
+  let empty_path : Array[Int32] = []
   // Update terminators to skip intermediate jump blocks
   for block in func.blocks {
     match block.terminator {
       Some(Jump(target, args)) => {
         let (final_target, final_args) = resolve_jump_target_with_args(
           target, args, func, block_idx, empty_jump_targets, forward_only_params,
+          visited_stamp, visit_epoch, empty_path,
         )
         if final_target != target || !block_arg_arrays_equal(final_args, args) {
           block.set_terminator(
@@ -933,6 +965,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
           block_idx,
           empty_jump_targets,
           forward_only_params,
+          visited_stamp,
+          visit_epoch,
+          empty_path,
         )
         let (resolved_else, else_args) = resolve_jump_target_with_args(
           else_target,
@@ -941,6 +976,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
           block_idx,
           empty_jump_targets,
           forward_only_params,
+          visited_stamp,
+          visit_epoch,
+          empty_path,
         )
         let new_then = if then_args.length() == 0 {
           resolved_then
@@ -968,6 +1006,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
           block_idx,
           empty_jump_targets,
           forward_only_params,
+          visited_stamp,
+          visit_epoch,
+          empty_path,
         )
         let (resolved_else, else_args) = resolve_jump_target_with_args(
           else_target,
@@ -976,6 +1017,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
           block_idx,
           empty_jump_targets,
           forward_only_params,
+          visited_stamp,
+          visit_epoch,
+          empty_path,
         )
         let new_then = if then_args.length() == 0 {
           resolved_then
@@ -998,9 +1042,11 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
       Some(Branch(cond, true_target, true_args, false_target, false_args)) => {
         let (resolved_true, resolved_true_args) = resolve_jump_target_with_args(
           true_target, true_args, func, block_idx, empty_jump_targets, forward_only_params,
+          visited_stamp, visit_epoch, empty_path,
         )
         let (resolved_false, resolved_false_args) = resolve_jump_target_with_args(
           false_target, false_args, func, block_idx, empty_jump_targets, forward_only_params,
+          visited_stamp, visit_epoch, empty_path,
         )
         if resolved_true != true_target ||
           !block_arg_arrays_equal(resolved_true_args, true_args) ||
@@ -1026,6 +1072,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
             block_idx,
             empty_jump_targets,
             forward_only_params,
+            visited_stamp,
+            visit_epoch,
+            empty_path,
           )
           let new_t = if resolved_args.length() == 0 { resolved_t } else { t }
           new_targets.push(new_t)
@@ -1040,6 +1089,9 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
           block_idx,
           empty_jump_targets,
           forward_only_params,
+          visited_stamp,
+          visit_epoch,
+          empty_path,
         )
         let new_default = if default_args.length() == 0 {
           resolved_default

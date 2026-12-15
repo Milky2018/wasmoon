@@ -1,9 +1,8 @@
 ///|
-fn is_cheap_rematerializable_value(
+fn is_cheap_rematerializable_inst(
   func : @milkir.Function,
-  value : @milkir.Value,
+  inst : @milkir.Inst,
 ) -> Bool {
-  guard func.defining_inst(value) is Some(inst) else { return false }
   if is_cheap_rematerializable_constant(inst) {
     return true
   }
@@ -28,14 +27,23 @@ fn sink_single_use_materializations(
   }
   let original_value_count = func.next_value_id
   let defining_blocks = Array::make(original_value_count, -1)
+  let sinkable = Array::make(original_value_count, false)
   let uses = compute_use_counts(func)
+  let mut any_sinkable = false
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
       if inst.results is [value] {
         defining_blocks[value.id] = block.id
+        if uses[value.id] == 1 && is_cheap_rematerializable_inst(func, inst) {
+          sinkable[value.id] = true
+          any_sinkable = true
+        }
       }
     }
+  }
+  if !any_sinkable {
+    return result
   }
 
   let mut depths : Array[Int32]? = None
@@ -58,14 +66,15 @@ fn sink_single_use_materializations(
   }
 
   for block in func.blocks {
-    let rewritten : Array[@milkir.Inst] = []
+    let ids = block.instruction_ids()
+    let mut rewritten : Array[@milkir.Inst]? = None
+    let pending_clones : Array[@milkir.Inst] = []
     fn sink(value : @milkir.Value) -> @milkir.Value {
       if value.id < 0 ||
         value.id >= original_value_count ||
-        uses[value.id] != 1 ||
+        !sinkable[value.id] ||
         defining_blocks[value.id] < 0 ||
-        defining_blocks[value.id] == block.id ||
-        !is_cheap_rematerializable_value(func, value) {
+        defining_blocks[value.id] == block.id {
         return value
       }
       // Avoid repeating a materialization that LICM moved out of a loop.
@@ -81,12 +90,12 @@ fn sink_single_use_materializations(
       for metadata in definition.metadata {
         clone.add_metadata(metadata)
       }
-      rewritten.push(clone)
+      pending_clones.push(clone)
       result.mark_changed()
       localized
     }
 
-    for inst_id in block.instruction_ids() {
+    for inst_index, inst_id in ids {
       let inst = func.instruction_by_id(inst_id).unwrap()
       for index, operand in inst.operands {
         let replacement = sink(operand)
@@ -94,14 +103,48 @@ fn sink_single_use_materializations(
           inst.operands[index] = replacement
         }
       }
-      rewritten.push(inst)
+      if !pending_clones.is_empty() {
+        let output = match rewritten {
+          Some(existing) => existing
+          None => {
+            let prefix = Array::makei(inst_index, i => {
+              func.instruction_by_id(ids[i]).unwrap()
+            })
+            rewritten = Some(prefix)
+            prefix
+          }
+        }
+        for clone in pending_clones {
+          output.push(clone)
+        }
+        pending_clones.clear()
+      }
+      if rewritten is Some(output) {
+        output.push(inst)
+      }
     }
     if block.terminator is Some(term) &&
       rewrite_terminator_values(term, sink) is Some(replacement) {
+      if !pending_clones.is_empty() {
+        let output = match rewritten {
+          Some(existing) => existing
+          None => {
+            let prefix = Array::makei(ids.length(), i => {
+              func.instruction_by_id(ids[i]).unwrap()
+            })
+            rewritten = Some(prefix)
+            prefix
+          }
+        }
+        for clone in pending_clones {
+          output.push(clone)
+        }
+        pending_clones.clear()
+      }
       block.set_terminator(replacement, metadata=block.terminator_metadata())
     }
-    if rewritten.length() != block.instruction_ids().length() {
-      block.set_instructions(rewritten)
+    if rewritten is Some(output) {
+      block.set_instructions(output)
     }
   }
   result

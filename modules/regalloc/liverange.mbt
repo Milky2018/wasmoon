@@ -159,16 +159,50 @@ fn LiveRange::add_range(self : LiveRange, range : ProgramRange) -> Unit {
 }
 
 ///|
-fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit {
-  guard self.ranges.length() > 1 else { return }
-  self.ranges.sort_by(fn(a, b) {
-    let by_start = a.start.compare_with_order(b.start, block_order)
-    if by_start != 0 {
-      by_start
-    } else {
-      a.end.compare_with_order(b.end, block_order)
+fn LiveRange::sort_uses(self : LiveRange, block_order : Array[Int32]) -> Unit {
+  let count = self.uses.length()
+  guard count > 1 else { return }
+  let mut sorted = true
+  for i in 1..<count {
+    if self.uses[i - 1].point.compare_with_order(
+        self.uses[i].point,
+        block_order,
+      ) >
+      0 {
+      sorted = false
+      break
     }
-  })
+  }
+  if !sorted {
+    self.uses.sort_by((a, b) => a.point.compare_with_order(b.point, block_order))
+  }
+}
+
+///|
+fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit {
+  let count = self.ranges.length()
+  guard count > 1 else { return }
+  let mut sorted = true
+  for i in 1..<count {
+    let prev = self.ranges[i - 1]
+    let curr = self.ranges[i]
+    let by_start = prev.start.compare_with_order(curr.start, block_order)
+    if by_start > 0 ||
+      (by_start == 0 && prev.end.compare_with_order(curr.end, block_order) > 0) {
+      sorted = false
+      break
+    }
+  }
+  if !sorted {
+    self.ranges.sort_by(fn(a, b) {
+      let by_start = a.start.compare_with_order(b.start, block_order)
+      if by_start != 0 {
+        by_start
+      } else {
+        a.end.compare_with_order(b.end, block_order)
+      }
+    })
+  }
 }
 
 ///|

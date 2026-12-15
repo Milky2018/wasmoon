@@ -531,11 +531,12 @@ fn canonicalize_aliases_with_analysis(
   }
   // Active alias environment for the current dominator-tree path.
   let aliases : Array[@milkir.Value?] = Array::make(func.next_value_id, None)
-  fn enter(block_id : Int32) -> (Array[Int32], Bool) {
+  let alias_stack : Array[Int32] = []
+  fn enter(block_id : Int32) -> (Int32, Bool) {
     let idx = analysis.block_idx[block_id]
     let block = func.blocks[idx]
-    // Track aliases introduced in this block so we can pop on exit.
-    let local_aliases : Array[Int32] = []
+    // Record stack depth so aliases introduced in this block pop on exit.
+    let marker = alias_stack.length()
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
       // Canonicalize operands through currently visible alias chain.
@@ -551,7 +552,7 @@ fn canonicalize_aliases_with_analysis(
         inst.first_result() is Some(dest) &&
         inst.operands.length() > 0 {
         aliases[dest.id] = Some(inst.operands[0])
-        local_aliases.push(dest.id)
+        alias_stack.push(dest.id)
       }
     }
     // Canonicalize terminator operands as well.
@@ -561,14 +562,14 @@ fn canonicalize_aliases_with_analysis(
       block.set_terminator(updated, metadata=block.terminator_metadata())
       result.mark_changed()
     }
-    (local_aliases, true)
+    (marker, true)
   }
 
   // Walk dominated children, then pop this block's aliases.
   if analysis.cfg.is_valid(0) {
-    @milkir.visit_dominator_tree(analysis.domtree, 0, enter, fn(local_aliases) {
-      for id in local_aliases {
-        aliases[id] = None
+    @milkir.visit_dominator_tree(analysis.domtree, 0, enter, fn(marker) {
+      while alias_stack.length() > marker {
+        aliases[alias_stack.pop().unwrap()] = None
       }
     })
   }

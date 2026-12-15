@@ -49,15 +49,21 @@ async fn lookup_scalar_functions(
   plan : @compiler.CompilationPlan,
   compatibility : ArtifactCompatibility,
   sources : Array[Array[@types.InstructionSource]],
+  existing_entries~ : Set[String]? = None,
 ) -> ScalarCache? noraise {
   let manifest = plan.manifest
   let keys = plan.scalar_cache_keys(sources)
   guard !keys.is_empty() else { return None }
+  let entries = match existing_entries {
+    Some(set) => Some(set)
+    None => list_cache_dir_entries(dir)
+  }
   let cache : ScalarCache = { slots: {}, misses: [], reused: 0, }
   let by_path : Map[String, ScalarSlot] = Map([])
   for (index, base, identity) in keys {
     let key = { ..manifest, module_identity: identity, }
-    let path = jit_cache_file(dir, key) + ".func"
+    let file_name = jit_cache_filename(key) + ".func"
+    let path = join_cache_path(dir, file_name)
     let slot = match by_path.get(path) {
       Some(slot) => {
         slot.repeated = true
@@ -65,7 +71,12 @@ async fn lookup_scalar_functions(
       }
       None => {
         let slot : ScalarSlot = { entry: None, repeated: false, }
-        if load_jit_cache(path, { ..compatibility, module_identity: identity, })
+        let may_exist = match entries {
+          Some(names) => names.contains(file_name)
+          None => false
+        }
+        if may_exist &&
+          load_jit_cache(path, { ..compatibility, module_identity: identity, })
           is Some(loaded) &&
           loaded.artifact().functions is [entry] {
           slot.entry = Some(entry)
@@ -106,13 +117,23 @@ fn ScalarCache::record(
 }
 
 ///|
-async fn ScalarCache::save(self : ScalarCache) -> Unit noraise {
+fn ScalarCache::encoded_saves(self : ScalarCache) -> Array[(String, Bytes)] {
+  let saves : Array[(String, Bytes)] = []
   for (path, manifest, slot) in self.misses {
     guard slot.entry is Some(entry) &&
       (slot.repeated || entry.code.length() >= MIN_PERSISTED_CODE_BYTES) else {
       continue
     }
-    save_jit_cache(path, { manifest, imports: [], functions: [entry], })
-    |> ignore
+    if (try
+        @artifact.encode({ manifest, imports: [], functions: [entry], })
+      catch {
+        _ => None
+      } noraise {
+        bytes => Some(bytes)
+      })
+      is Some(bytes) {
+      saves.push((path, bytes))
+    }
   }
+  saves
 }
