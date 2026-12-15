@@ -142,7 +142,9 @@ fn[F : FunctionView] build_function_range_fragments(
   let block_ends = Array::make(function.block_count(), 0)
   let open_ends = Array::make(function.value_count(), no_program_point())
   let open_values : Array[Int32] = []
-  for block in 0..<function.block_count() {
+  // Visit blocks in the same reverse order as instructions within each block.
+  for order = ranges.blocks_by_order.length() - 1; order >= 0; order = order - 1 {
+    let block = ranges.blocks_by_order[order]
     let instruction_count = function.block_instruction_count(block)
     let block_start = ProgramPoint(block, -1)
     let block_end = ProgramPoint(block, instruction_count * 2)
@@ -284,7 +286,7 @@ fn[F : FunctionView] build_function_range_fragments(
   ranges.record_block_ends(block_ends)
   for range in ranges.ranges {
     range.sort_uses(ranges.block_order)
-    range.sort_ranges(ranges.block_order)
+    range.ranges.rev_in_place()
     range.coalesce_contiguous_ranges(ranges.block_order, block_ends)
   }
 }
@@ -294,26 +296,7 @@ fn[F : FunctionView] build_function_live_ranges(function : F) -> LiveRangeSet {
   let ranges = LiveRangeSet(Array::make(function.block_count(), -1))
   let live_out = collect_function_liveness(function, ranges)
   build_function_range_fragments(ranges, function, live_out)
-  ranges.ranges.sort_by(fn(a, b) {
-    if a.ranges.is_empty() {
-      if b.ranges.is_empty() {
-        a.vreg.id - b.vreg.id
-      } else {
-        1
-      }
-    } else if b.ranges.is_empty() {
-      -1
-    } else {
-      let by_point = a.ranges[0].start.compare_with_order(
-        b.ranges[0].start,
-        ranges.block_order,
-      )
-      if by_point != 0 {
-        by_point
-      } else {
-        a.vreg.id - b.vreg.id
-      }
-    }
-  })
+  // Allocation orders fragments within each value and bundle. Keep independent
+  // values in discovery order so their indices stay equal to their range IDs.
   ranges
 }

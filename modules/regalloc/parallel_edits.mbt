@@ -8,7 +8,11 @@ priv struct PlanMove {
 
 ///|
 fn move_aliases(lhs : Location, rhs : Location) -> Bool {
-  location_key(lhs) == location_key(rhs)
+  if lhs.is_register() && rhs.is_register() {
+    same_physical_register(lhs.register_unchecked(), rhs.register_unchecked())
+  } else {
+    lhs == rhs
+  }
 }
 
 ///|

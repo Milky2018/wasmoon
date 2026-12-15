@@ -568,9 +568,53 @@ test "production allocation evicts then splits a cheaper long bundle" {
     ),
   )
   inspect(statistics.queue_pops > 0, content="true")
-  inspect(statistics.register_probes > 0, content="true")
+  // With one register the eviction and split decisions can reuse the first
+  // occupancy lookup on every attempt, including the second chance.
+  inspect(
+    statistics.register_probes,
+    content=(statistics.queue_pops + statistics.second_chance_attempts).to_string(),
+  )
   inspect(statistics.occupied_segments_scanned > 0, content="true")
   inspect(statistics.bundle_splits > 0, content="true")
+}
+
+///|
+test "eviction keeps the first equal cost and accepts a cheaper later register" {
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let function : BundleTestFunction = {
+    classes: [Int, Int, Int],
+    spill_kinds: [0, 0, 0],
+    successors: [[]],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  for (cost, expected) in [(4, r0), (3, r1)] {
+    let ranges = LiveRangeSet([0])
+    ranges.add_range(bundle_test_range(0, Int, 0, 10, []))
+    ranges.add_range(bundle_test_range(1, Int, 0, 10, []))
+    ranges.add_range(bundle_test_range(2, Int, 4, 5, []))
+    let (segments, by_value) = build_allocation_segments(ranges)
+    for id, weight in [4, cost, 10] {
+      segments[id] = { ..segments[id], weight, }
+    }
+    let plan = build_production_bundle_plan_from_range_edges(ranges, segments, [])
+    allocate_bundles(
+      function,
+      MachineEnv([r0, r1], []),
+      ranges,
+      segments,
+      by_value,
+      [0],
+      plan,
+      AllocationSession(),
+    )
+    |> ignore
+    guard segments[2].location is Some(SegmentReg(actual)) else {
+      fail("expected the more expensive range to evict an occupant")
+    }
+    assert_eq(actual, expected)
+  }
 }
 
 ///|
@@ -1114,7 +1158,7 @@ test "late inputs avoid clobbered aliases in homes and scratch registers" {
 
 ///|
 test "clobber intersection includes starts and excludes ends" {
-  let index = RegisterClobberIndex(1)
+  let index = RegisterClobberIndex(2)
   let points = index.by_register[0]
   for instruction in [1, 3, 5, 7, 9] {
     points.events.push({
@@ -1149,7 +1193,7 @@ test "clobber intersection includes starts and excludes ends" {
   ]
   let occupied = RegisterAllocationIndex::for_session(
     AllocationSession(),
-    1,
+    2,
     segments,
     [0, 0],
     [0],
@@ -1162,6 +1206,26 @@ test "clobber intersection includes starts and excludes ends" {
     content="Some({ block: 0, inst: 1 })",
   )
   inspect(index.first_intersection(0, [1], occupied).present, content="false")
+  // A cursor near the end of register 0's list cannot skip a shorter
+  // list, or a fixed operand at the same point as a dying input.
+  let other = index.by_register[1]
+  let end = ProgramPoint(0, 9)
+  let key = ordered_program_point_key(end, [0])
+  other.events.push({ point: end, reservation: InstructionClobber, })
+  other.keys.push(key)
+  other.events.push({ point: end, reservation: FixedOperand(1), })
+  other.keys.push(key)
+  for register in [1, 0, 1] {
+    let hit = index.first_intersection(register, [1], occupied)
+    assert_eq(hit.present, register == 1)
+    if hit.present {
+      assert_eq(hit.point, end)
+    }
+  }
+  assert_eq(
+    index.first_intersection(0, [0], occupied).point,
+    ProgramPoint(0, 1),
+  )
 }
 
 ///|

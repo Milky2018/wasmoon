@@ -21,6 +21,7 @@ priv struct RegisterClobberPoints {
 ///|
 priv struct RegisterClobberIndex {
   by_register : Array[RegisterClobberPoints]
+  mut lower_bound_hint : Int32
 }
 
 ///|
@@ -159,7 +160,7 @@ fn RegisterClobberIndex::RegisterClobberIndex(
   for _ in 0..<register_count {
     by_register.push({ events: [], keys: [], })
   }
-  { by_register, }
+  { by_register, lower_bound_hint: 0, }
 }
 
 ///|
@@ -167,6 +168,7 @@ fn RegisterClobberIndex::reset(
   self : RegisterClobberIndex,
   register_count : Int32,
 ) -> Unit {
+  self.lower_bound_hint = 0
   while self.by_register.length() < register_count {
     self.by_register.push({ events: [], keys: [], })
   }
@@ -263,21 +265,33 @@ fn RegisterClobberIndex::first_intersection(
 ) -> OptionalProgramPoint {
   guard !segment_ids.is_empty() else { return no_program_point() }
   let clobbers = self.by_register[register]
+  let keys = clobbers.keys
+  guard !keys.is_empty() else { return no_program_point() }
+  let start = occupied.starts[segment_ids[0]]
   let mut lo = 0
-  let mut hi = clobbers.events.length()
-  let first_segment = segment_ids[0]
+  let mut hi = keys.length()
+  // Calls often reserve several registers at the same points. Check both
+  // sides in this register's own list before reusing a lower bound.
+  let hint = self.lower_bound_hint
+  if hint <= hi &&
+    (hint == 0 || keys[hint - 1] < start) &&
+    (hint == hi || keys[hint] >= start) {
+    lo = hint
+    hi = hint
+  }
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if clobbers.keys[mid] < occupied.starts[first_segment] {
+    if keys[mid] < start {
       lo = mid + 1
     } else {
       hi = mid
     }
   }
+  self.lower_bound_hint = lo
   let mut segment_index = 0
-  while lo < clobbers.events.length() && segment_index < segment_ids.length() {
+  while lo < keys.length() && segment_index < segment_ids.length() {
     let segment = segment_ids[segment_index]
-    let key = clobbers.keys[lo]
+    let key = keys[lo]
     if key > occupied.ends[segment] {
       segment_index += 1
       continue

@@ -439,6 +439,14 @@ fn earlier_conflict_point(
 }
 
 ///|
+#valtype
+priv enum BundleProbeStart {
+  Unsearched
+  Occupied(Int32)
+  Reserved(ProgramPoint)
+}
+
+///|
 fn probe_bundle_register(
   bundle : Int32,
   register : Int32,
@@ -454,29 +462,28 @@ fn probe_bundle_register(
   result : BundleRegisterProbe,
   statistics : BundleAllocationCounters,
   conflict_policy~ : BundleProbeConflictPolicy,
+  start~ : BundleProbeStart = Unsearched,
 ) -> Unit {
-  statistics.register_probes = statistics.register_probes + 1
   conflicts.clear()
   result.conflict_cost = 0
   result.has_first_conflict = false
   result.clobbered = false
   result.cutoff_exceeded = false
   let bundle_segments = context.segments[bundle]
-  let clobber = clobbers.first_intersection(register, bundle_segments, occupied)
-  if clobber.present {
-    result.clobbered = true
-    result.has_first_conflict = true
-    result.first_conflict = clobber.point
-  }
-  if result.clobbered && conflict_policy.kind == 2 {
-    result.cutoff_exceeded = true
-    return
-  }
   guard !bundle_segments.is_empty() else { return }
-  let mut assigned = occupied.seek_key(
-    register,
-    occupied.starts[bundle_segments[0]],
-  )
+  let mut assigned = match start {
+    Unsearched => {
+      statistics.register_probes += 1
+      occupied.seek_key(register, occupied.starts[bundle_segments[0]])
+    }
+    Occupied(segment) => segment
+    Reserved(point) => {
+      result.clobbered = true
+      result.has_first_conflict = true
+      result.first_conflict = point
+      return
+    }
+  }
   let mut bundle_index = 0
   let mut skipped_occupied = 0
   let mut skipped_bundle = 0
@@ -520,15 +527,16 @@ fn probe_bundle_register(
       conflicts.push(owner)
       statistics.conflicts = statistics.conflicts + 1
       result.conflict_cost = result.conflict_cost.max(context.weights[owner])
-      let current = segments[current_segment]
-      let conflict = segments[conflict_segment]
-      result.first_conflict = earlier_conflict_point(
-        result.has_first_conflict,
-        result.first_conflict,
-        later_point(current.range.start, conflict.range.start, block_order),
-        block_order,
-      )
-      result.has_first_conflict = true
+      // Both streams are ordered. Later overlaps can raise the cost but
+      // cannot move the split point earlier.
+      if !result.has_first_conflict {
+        result.first_conflict = later_point(
+          segments[current_segment].range.start,
+          segments[conflict_segment].range.start,
+          block_order,
+        )
+        result.has_first_conflict = true
+      }
       let cutoff_exceeded = conflict_policy.kind == 2 ||
         (
           conflict_policy.kind == 1 &&
@@ -549,6 +557,20 @@ fn probe_bundle_register(
     } else {
       bundle_index = bundle_index + 1
     }
+  }
+  // A clobber can only rule out eviction or change the split point. A
+  // candidate that exceeded the cost limit needs neither query.
+  let clobber = clobbers.first_intersection(register, bundle_segments, occupied)
+  if clobber.present {
+    result.clobbered = true
+    result.cutoff_exceeded = conflict_policy.kind == 2
+    result.first_conflict = earlier_conflict_point(
+      result.has_first_conflict,
+      result.first_conflict,
+      clobber.point,
+      block_order,
+    )
+    result.has_first_conflict = true
   }
 }
 
@@ -892,18 +914,19 @@ fn split_segment_around_gap(
   } else {
     ranges.block_ends[point.block]
   }
-  let mut at_use = false
-  for use_ in live_range.uses {
-    if use_.point.block != point.block {
-      continue
+  let next_use = live_range.first_use_at_or_after(point, ranges.block_order)
+  let uses = live_range.uses
+  let at_use = next_use < uses.length() && uses[next_use].point == point
+  if next_use > 0 {
+    let prev = uses[next_use - 1].point
+    if prev.block == point.block {
+      gap_start = gap_start.max(prev.inst + 1)
     }
-    if use_.point.inst == point.inst {
-      at_use = true
-      break
-    } else if use_.point.inst < point.inst {
-      gap_start = gap_start.max(use_.point.inst + 1)
-    } else {
-      gap_end = gap_end.min(use_.point.inst - 1)
+  }
+  if next_use < uses.length() {
+    let next = uses[next_use].point
+    if next.block == point.block {
+      gap_end = gap_end.min(next.inst - 1)
     }
   }
   // Keep a conflicting use in an allocatable child. Either child can then
@@ -968,13 +991,19 @@ fn segment_carries_no_use(
   segment : AllocationSegment,
   ranges : LiveRangeSet,
 ) -> Bool {
-  match ranges.get_by_vreg(segment.value) {
-    Some(live_range) =>
-      !live_range.uses.any(use_ => {
-        segment.range.contains(use_.point, ranges.block_order)
-      })
-    None => false
+  guard ranges.get_by_vreg(segment.value) is Some(live_range) else {
+    return false
   }
+  let first = live_range.first_use_at_or_after(
+    segment.range.start,
+    ranges.block_order,
+  )
+  first == live_range.uses.length() ||
+  live_range.uses[first].point.compare_with_order(
+    segment.range.end,
+    ranges.block_order,
+  ) >
+  0
 }
 
 ///|
@@ -1059,30 +1088,19 @@ fn split_bundle_at_conflict(
     spill_sets[spill_set].splits = spill_sets[spill_set].splits + 1
     context.states[bundle] = BundleSplit
     statistics.bundle_splits = statistics.bundle_splits + 1
+    // The spill partition is empty, so every segment above carried a use.
     for segment_id in bundle_segments {
-      if segment_carries_no_use(segments[segment_id], ranges) {
-        add_to_spill_bundle(
-          spill_set,
-          segment_id,
-          context,
-          segment_owner,
-          spill_sets,
-          segments,
-          ranges~,
-        )
-      } else {
-        enqueue_child_bundle(
-          context,
-          segment_owner,
-          queue,
-          segments,
-          [segment_id],
-          ranges,
-          hint,
-          spill_set,
-          boundary_cost~,
-        )
-      }
+      enqueue_child_bundle(
+        context,
+        segment_owner,
+        queue,
+        segments,
+        [segment_id],
+        ranges,
+        hint,
+        spill_set,
+        boundary_cost~,
+      )
     }
     return true
   }
@@ -1127,13 +1145,6 @@ fn split_bundle_at_conflict(
     )
   }
   true
-}
-
-///|
-#valtype
-priv struct EvictionCandidate {
-  register : Int32
-  cost : Int32
 }
 
 ///|
@@ -1321,6 +1332,11 @@ fn[F : FunctionView] allocate_bundles(
   let mut probe_id = 0
   let queue = BundleQueue::for_session(session, context.states.length())
   let initial = InitialBundleQueue(queue, context)
+  let min_move_cost = use_weight(ProgramPoint(0, 0), LiveDef, AnyReg, [])
+  let probe_starts = FixedArray::make(
+    environment.allocatable_regs.length(),
+    BundleProbeStart::Unsearched,
+  )
   statistics.max_queue_length = context.states.length()
   while initial.pop(queue) is Some((bundle, queue_hint)) {
     statistics.queue_pops = statistics.queue_pops + 1
@@ -1343,7 +1359,7 @@ fn[F : FunctionView] allocate_bundles(
       register_order_marks,
     )
     let mut free_register : Int32? = None
-    let mut eviction : EvictionCandidate? = None
+    let mut eviction : Int32? = None
     eviction_conflicts.clear()
     let mut split : SplitCandidate? = None
     let class = bundle_class(bundle, context, segments)
@@ -1351,7 +1367,9 @@ fn[F : FunctionView] allocate_bundles(
       environment.allocatable_regs.length()
     // A single range can usually take a free register. In that case there
     // is no need to compute split points or eviction costs for earlier choices.
-    if context.segments[bundle] is [only] {
+    let single = context.segments[bundle].length() == 1
+    if single {
+      let only = context.segments[bundle][0]
       for candidate in 0..<register_count {
         let register = bundle_register_candidate(
           register_order, register_order_marks, candidate,
@@ -1361,24 +1379,42 @@ fn[F : FunctionView] allocate_bundles(
         }
         statistics.register_probes += 1
         let assigned = occupied.seek_key(register, occupied.starts[only])
+        // Scoring revisits these slots before any allocation changes.
         if assigned >= 0 {
           statistics.occupied_segments_scanned += 1
           if occupied.starts[assigned] <= occupied.ends[only] {
+            probe_starts[register] = Occupied(assigned)
             continue
           }
         }
-        if !clobbers.first_intersection(
-            register,
-            context.segments[bundle],
-            occupied,
-          ).present {
+        let clobber = clobbers.first_intersection(
+          register,
+          context.segments[bundle],
+          occupied,
+        )
+        if !clobber.present {
           free_register = Some(register)
           break
         }
+        // No allocated segment overlaps. Only this reservation can split us.
+        probe_starts[register] = Reserved(clobber.point)
       }
     }
+    let minimal = context.minimals[bundle]
+    let spill_set = spill_sets[context.spill_sets[bundle]]
+    let can_split = !minimal && spill_set.splits < spill_set.split_limit
+    let eviction_limit = if !minimal || context.fixed_constraints[bundle] {
+      context.weights[bundle] - 1
+    } else {
+      -1
+    }
+    let mut conflict_policy = if can_split {
+      unlimited_conflicts()
+    } else {
+      limited_conflicts(eviction_limit)
+    }
     for candidate in 0..<register_count {
-      if free_register is Some(_) {
+      if free_register is Some(_) || (single && eviction_limit < 0) {
         break
       }
       let register = bundle_register_candidate(
@@ -1395,12 +1431,6 @@ fn[F : FunctionView] allocate_bundles(
         conflict_marks.push(0)
       }
       probe_id = probe_id + 1
-      let conflict_policy = if split is Some(best_split) &&
-        eviction is Some(best_eviction) {
-        limited_conflicts(best_eviction.cost.max(best_split.cost))
-      } else {
-        unlimited_conflicts()
-      }
       probe_bundle_register(
         bundle,
         register,
@@ -1416,6 +1446,7 @@ fn[F : FunctionView] allocate_bundles(
         probe,
         statistics,
         conflict_policy~,
+        start=if single { probe_starts[register] } else { Unsearched },
       )
       if probe.cutoff_exceeded {
         continue
@@ -1424,14 +1455,14 @@ fn[F : FunctionView] allocate_bundles(
         free_register = Some(register)
         break
       }
-      if !probe.clobbered &&
-        !probe.conflicts.is_empty() &&
-        !(eviction is Some(best) && best.cost <= probe.conflict_cost) {
-        eviction = Some({ register, cost: probe.conflict_cost, })
+      if !probe.clobbered && probe.conflict_cost <= eviction_limit {
+        // A legal eviction always wins over splitting. Only a strictly
+        // cheaper eviction or a free register can improve this choice.
+        eviction = Some(register)
+        conflict_policy = limited_conflicts(probe.conflict_cost - 1)
         eviction_conflicts.clear()
         eviction_conflicts.append(probe.conflicts)
-      }
-      if probe.has_first_conflict && !context.minimals[bundle] {
+      } else if eviction is None && can_split && probe.has_first_conflict {
         let conflict_point = probe.first_conflict
         let move_cost = use_weight(conflict_point, LiveDef, AnyReg, loop_depths)
         let candidate_cost = (probe.conflict_cost.to_int64() +
@@ -1445,6 +1476,13 @@ fn[F : FunctionView] allocate_bundles(
         }
         if candidate.preferred_to(split, ranges.block_order) {
           split = Some(candidate)
+          // Equal costs may still win on split position. Saturation also
+          // makes higher raw costs tie, so leave those probes unbounded.
+          if candidate_cost < 2_147_483_647 {
+            conflict_policy = limited_conflicts(
+              eviction_limit.max(candidate_cost - min_move_cost),
+            )
+          }
         }
       }
     }
@@ -1455,35 +1493,7 @@ fn[F : FunctionView] allocate_bundles(
       )
       continue
     }
-    if split is Some(candidate) &&
-      !(eviction is Some(best_eviction) &&
-      context.weights[bundle] > best_eviction.cost) {
-      if split_bundle_at_conflict(
-          bundle,
-          candidate.point,
-          candidate.register,
-          context,
-          segment_owner,
-          queue,
-          segments,
-          segments_by_value,
-          segment_spill_set,
-          spill_sets,
-          occupied,
-          ranges,
-          loop_depths,
-          environment.allocatable_regs,
-          statistics,
-        ) {
-        statistics.max_queue_length = statistics.max_queue_length.max(
-          queue.items.length() + initial.remaining,
-        )
-        continue
-      }
-    }
-    if eviction is Some(candidate) &&
-      context.weights[bundle] > candidate.cost &&
-      (!context.minimals[bundle] || context.fixed_constraints[bundle]) {
+    if eviction is Some(register) {
       evict_bundle_conflicts(
         eviction_conflicts, context, environment, segments, occupied, queue, statistics,
       )
@@ -1491,13 +1501,7 @@ fn[F : FunctionView] allocate_bundles(
         queue.items.length() + initial.remaining,
       )
       record_bundle_allocation(
-        bundle,
-        context,
-        candidate.register,
-        environment,
-        segments,
-        occupied,
-        preferred_by_value,
+        bundle, context, register, environment, segments, occupied, preferred_by_value,
         spill_sets,
       )
       continue

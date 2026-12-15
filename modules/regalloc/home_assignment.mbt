@@ -47,21 +47,30 @@ fn[F : FunctionView] build_spill_home_groups(
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
   let groups : Array[Array[VirtualReg]] = []
-  let values_by_spill_set : Array[Array[VirtualReg]] = [
-    for _ in spill_sets => []
-  ]
+  let values_by_spill_set : Array[Array[VirtualReg]?] = Array::make(
+    spill_sets.length(),
+    None,
+  )
   for segment in segments {
+    if !needs_spill[segment.value.id] {
+      continue
+    }
     let spill_set = segment_spill_set[segment.id]
-    if spill_set >= 0 && !values_by_spill_set[spill_set].contains(segment.value) {
-      values_by_spill_set[spill_set].push(segment.value)
+    if spill_set < 0 {
+      continue
+    }
+    match values_by_spill_set[spill_set] {
+      None => values_by_spill_set[spill_set] = Some([segment.value])
+      Some(values) =>
+        if !values.contains(segment.value) {
+          values.push(segment.value)
+        }
     }
   }
-  for values in values_by_spill_set {
+  for candidates in values_by_spill_set {
+    guard candidates is Some(values) && values.length() > 1 else { continue }
     let compatible_groups : Array[Array[VirtualReg]] = []
     for value in values {
-      if !needs_spill[value.id] {
-        continue
-      }
       let mut selected = -1
       for index, group in compatible_groups {
         let compatible = group.all(grouped_value => {

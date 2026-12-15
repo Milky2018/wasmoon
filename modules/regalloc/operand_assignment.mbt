@@ -46,6 +46,41 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   used : Array[PhysicalReg],
   excluded : ArrayView[PhysicalReg],
 ) -> PhysicalReg? {
+  // Only build the home index when reserved scratch registers run out.
+  // Homes and segment boundaries are fixed throughout operand assignment.
+  if register_home_segments.is_empty() {
+    for _ in environment.allocatable_regs {
+      register_home_segments.push([])
+    }
+    for segment in segments {
+      if segment.location is Some(_) &&
+        plan.sink.value_location(segment.value.id) is Some(home) &&
+        home.is_register() &&
+        register_indexes.find(
+          environment.allocatable_regs,
+          home.register_unchecked(),
+        )
+        is Some(index) {
+        register_home_segments[index].push(segment.id)
+      }
+    }
+    for home_segments in register_home_segments {
+      home_segments.sort_by(fn(left, right) {
+        let left_range = segments[left].range
+        let right_range = segments[right].range
+        let end_order = left_range.end.compare_with_order(
+          right_range.end,
+          block_order,
+        )
+        if end_order != 0 {
+          end_order
+        } else {
+          left_range.start.compare_with_order(right_range.start, block_order)
+        }
+      })
+    }
+    borrow_slots.resize(function.value_count(), None)
+  }
   let instruction = function.block_instruction_at(block, instruction_index)
   let point = operand_program_point(block, instruction_index, Early)
   let clobbers = function.instruction_clobbers(instruction)
@@ -191,10 +226,10 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
   segments : Array[AllocationSegment],
   segments_by_value : Array[Array[Int32]],
   block_order : Array[Int32],
-  assigned : Array[Location?],
+  locations : Array[Location],
   resident_operand_segments : Array[Int32?],
 ) -> Bool {
-  assigned.clear()
+  locations.clear()
   resident_operand_segments.clear()
   let mut early_def = false
   let mut late_use = false
@@ -234,10 +269,18 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
         return false
       }
     }
-    assigned.push(Some(home))
+    locations.push(home)
     resident_operand_segments.push(segment)
   }
   true
+}
+
+///|
+#valtype
+priv struct PlacedOperand {
+  index : Int32
+  location : Location
+  next : Int32
 }
 
 ///|
@@ -254,29 +297,17 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   if try_assign_home_operands(plan, function, segments) {
     return
   }
-  let borrow_slots : Array[Int32?] = Array::make(function.value_count(), None)
+  let borrow_slots : Array[Int32?] = []
   let register_indexes = PhysicalRegisterIndex::for_session(
     session,
     environment.allocatable_regs,
   )
-  let register_home_segments : Array[Array[Int32]] = [
-    for _ in environment.allocatable_regs => []
-  ]
+  let register_home_segments : Array[Array[Int32]] = []
   let block_entry_segments : Array[Array[Int32]] = []
   for _ in 0..<function.block_count() {
     block_entry_segments.push([])
   }
   for segment in segments {
-    if segment.location is Some(_) &&
-      plan.sink.value_location(segment.value.id) is Some(home) &&
-      home.is_register() &&
-      register_indexes.find(
-        environment.allocatable_regs,
-        home.register_unchecked(),
-      )
-      is Some(index) {
-      register_home_segments[index].push(segment.id)
-    }
     if segment.range.start.inst == -1 &&
       segment.range.start.block >= 0 &&
       segment.range.start.block < function.block_count() &&
@@ -285,25 +316,12 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       block_entry_segments[segment.range.start.block].push(segment.id)
     }
   }
-  for home_segments in register_home_segments {
-    home_segments.sort_by(fn(left, right) {
-      let left_range = segments[left].range
-      let right_range = segments[right].range
-      let end_order = left_range.end.compare_with_order(
-        right_range.end,
-        block_order,
-      )
-      if end_order != 0 {
-        end_order
-      } else {
-        left_range.start.compare_with_order(right_range.start, block_order)
-      }
-    })
-  }
+  let placement_heads : Array[Int32] = []
+  let placements : Array[PlacedOperand] = []
   let forwarded : Array[Bool] = []
   let assignment_order : Array[Int32] = []
-  let assigned : Array[Location?] = []
-  let natural_locations : Array[Location] = []
+  let assigned : Array[Bool] = []
+  let locations : Array[Location] = []
   let candidates : Array[Location?] = []
   let operand_segments : Array[Int32?] = []
   let blocked_temps : Array[PhysicalReg] = []
@@ -314,6 +332,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let ties : Array[OperandTie] = []
   let protected_tied_homes : Array[(Int32, Location)] = []
   let resident_operand_segments : Array[Int32?] = []
+  let timings : FixedArray[OperandTiming] = [Early, Late]
   let has_predecessor = Array::make(function.block_count(), false)
   let successors = Array::makei(function.block_count(), block => {
     Array::makei(function.block_successor_count(block), index => {
@@ -363,25 +382,16 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         segments,
         segments_by_value,
         block_order,
-        assigned,
+        locations,
         resident_operand_segments,
       )
-      if register_homes_only {
-        restored_residents.clear()
-        for operand in 0..<operands.length() {
-          plan.sink.assign_operand(
-            instruction,
-            operand,
-            assigned[operand].unwrap(),
-          )
-        }
-      } else {
+      restored_residents.clear()
+      if !register_homes_only {
         assignment_order.clear()
         assigned.clear()
-        natural_locations.clear()
+        locations.clear()
         candidates.clear()
         operand_segments.clear()
-        restored_residents.clear()
         tie_slot_by_id.clear()
         operand_tie_slots.clear()
         ties.clear()
@@ -395,7 +405,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               operand, operands, late, segments, segments_by_value, block_order,
             )
           crosses_clobber.push(crosses)
-          assigned.push(None)
+          assigned.push(false)
           resident_operand_segments.push(None)
           let tie_slot = if operand.tie_id < 0 {
             None
@@ -527,7 +537,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               }
             None => home
           }
-          natural_locations.push(natural)
+          locations.push(natural)
           let any_location = if operand.role is Def { home } else { natural }
           let tie_slot = operand_tie_slots[operand_index]
           let constraint = match tie_slot {
@@ -763,40 +773,54 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         ) -> Location? {
           match (operand_tie_slots[index], assigned[index]) {
             (Some(slot), _) => ties[slot].location
-            (None, Some(_) as placed) => placed
-            (None, None) if include_candidates ||
+            (None, true) => Some(locations[index])
+            (None, false) if include_candidates ||
               operands[index].constraint is FixedReg(_) ||
               operands[index].constraint is PreservedHome => candidates[index]
             _ => None
           }
         }
-        // Fixed operands and ties with chosen locations constrain even the
-        // first operand. Index them and subsequent assignments by physical slot.
-        let placed_by_location : Map[(Int32, Int32), Array[Int32]] = Map([])
+        // Reuse one bucket per operand, independent of the register ID space.
+        // Aliased register classes must land in the same bucket.
+        placements.clear()
+        reset_dense_array(placement_heads, operands.length(), -1)
+        fn placement_bucket(location : Location) -> Int32 {
+          let id = if location.is_register() {
+            location.register_unchecked().id
+          } else {
+            location.spill_index_unchecked()
+          }
+          (id.hash() & 0x7fffffff) % placement_heads.length()
+        }
         fn record_placement(index : Int32, location : Location) -> Unit {
-          let key = location_key(location)
-          match placed_by_location.get(key) {
-            None => placed_by_location[key] = [index]
-            Some(peers) => {
-              // Repeated reads with identical phases impose the same constraint.
-              let phases = operand_phases(index)
-              if !peers.any(other => operand_phases(other) == phases) {
-                peers.push(index)
-              }
+          let bucket = placement_bucket(location)
+          let head = placement_heads[bucket]
+          for i = head; i >= 0; i = placements[i].next {
+            let peer = placements[i]
+            if move_aliases(peer.location, location) &&
+              operand_phases(peer.index) == operand_phases(index) {
+              return
             }
           }
+          placement_heads[bucket] = placements.length()
+          placements.push({ index, location, next: head, })
         }
+        // Fixed operands and ties constrain even the first assignment.
         for index in 0..<operands.length() {
           if peer_location(index, false) is Some(location) {
             record_placement(index, location)
           }
         }
         fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
-          guard placed_by_location.get(location_key(location)) is Some(peers) else {
-            return false
+          let head = placement_heads[placement_bucket(location)]
+          for i = head; i >= 0; i = placements[i].next {
+            let peer = placements[i]
+            if move_aliases(peer.location, location) &&
+              operand_phases(index).interferes(operand_phases(peer.index)) {
+              return true
+            }
           }
-          let phases = operand_phases(index)
-          peers.any(other => phases.interferes(operand_phases(other)))
+          false
         }
         // Reserve surviving scratch registers before assigning the other operands.
         if assignment_order.length() < operands.length() {
@@ -905,31 +929,30 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           if peer_location(operand_index, false) is None {
             record_placement(operand_index, selected)
           }
-          assigned[operand_index] = Some(selected)
+          assigned[operand_index] = true
           if tie_slot is Some(slot) {
             ties[slot].location = Some(selected)
           }
           resident_operand_segments[operand_index] = match
             operand_segments[operand_index] {
-            Some(segment) if natural_locations[operand_index] == selected =>
+            Some(segment) if locations[operand_index] == selected =>
               Some(segment)
             _ => None
           }
-        }
-        for operand_index, location in assigned {
-          plan.sink.assign_operand(
-            instruction,
-            operand_index,
-            location.unwrap(),
-          )
+          // Once placed, peers need the selected location instead of the
+          // original segment location. Keep both paths unboxed in one buffer.
+          locations[operand_index] = selected
         }
       }
-      for timing in [OperandTiming::Early, Late] {
+      for operand_index, location in locations {
+        plan.sink.assign_operand(instruction, operand_index, location)
+      }
+      for timing in timings {
         for operand_index, operand in operands {
           if operand.timing != timing {
             continue
           }
-          let selected = assigned[operand_index].unwrap()
+          let selected = locations[operand_index]
           let home = if register_homes_only {
             selected
           } else {
@@ -977,7 +1000,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             !(operand.role is Def || operand.role is UseDef) {
             continue
           }
-          let selected = assigned[operand_index].unwrap()
+          let selected = locations[operand_index]
           let home = if register_homes_only {
             selected
           } else {

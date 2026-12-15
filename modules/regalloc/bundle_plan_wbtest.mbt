@@ -222,6 +222,27 @@ test "segment metadata follows custom block order in one use pass" {
 }
 
 ///|
+test "split metadata includes every use at the boundary in program order" {
+  let reg : PhysicalReg = { id: 0, class: Int, }
+  let ranges = LiveRangeSet([1, 0])
+  let range = LiveRange(0, { id: 0, class: Int, })
+  let point = ProgramPoint(0, 2)
+  range.add_use(UsePosition(ProgramPoint(1, 3), LiveUse, AnyReg))
+  range.add_use(UsePosition(point, LiveUse, FixedReg(reg)))
+  range.add_use(UsePosition(point, LiveUse, AnyReg))
+  range.add_use(UsePosition(ProgramPoint(0, 3), LiveDef, AnyReg))
+  let metadata = segment_metadata(
+    range,
+    ProgramRange(point, point),
+    [],
+    ranges,
+    [reg],
+  )
+  assert_eq(metadata.weight, 5000)
+  assert_eq(metadata.fixed_hint, Some(reg))
+}
+
+///|
 test "production bundle plan follows transitive SSA edge affinities" {
   let ranges = LiveRangeSet([0, 1, 2])
   let first = bundle_test_range(0, Int, 0, 2, [])
@@ -237,10 +258,18 @@ test "production bundle plan follows transitive SSA edge affinities" {
     parameters: [[], [{ id: 1, class: Int, }], [{ id: 2, class: Int, }]],
     edge_arguments: [[[{ id: 0, class: Int, }]], [[{ id: 1, class: Int, }]], []],
   }
+  let verified = build_production_bundle_plan(function, ranges, segments)
+  let unchecked = build_production_bundle_plan(
+    function,
+    ranges,
+    segments,
+    verify=false,
+  )
+  assert_eq(unchecked.bundle_segments, verified.bundle_segments)
+  assert_true(unchecked.bundle_ranges.is_empty())
+  assert_true(unchecked.segment_to_bundle.is_empty())
   debug_inspect(
-    bundle_plan_snapshot(
-      build_production_bundle_plan(function, ranges, segments),
-    ),
+    bundle_plan_snapshot(verified),
     content=(
       #|{
       #|  range_to_bundle: [0, 0, 0],
