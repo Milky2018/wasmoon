@@ -3,14 +3,16 @@
 priv struct VCodeFunctionView[Inst] {
   function : @vcode.Function[Inst]
   reads_value_homes : (Inst) -> Bool
+  reusable_inputs : (Inst) -> Int32
 }
 
 ///|
 fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> VCodeFunctionView[Inst] {
-  { function, reads_value_homes, }
+  { function, reads_value_homes, reusable_inputs, }
 }
 
 ///|
@@ -186,4 +188,13 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instructio
 ) -> Bool {
   let handle = self.function.instruction_at(instruction).unwrap()
   (self.reads_value_homes)(self.function.instruction(handle).unwrap())
+}
+
+///|
+impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instruction_reusable_inputs(
+  self,
+  instruction,
+) -> Int32 {
+  let handle = self.function.instruction_at(instruction).unwrap()
+  (self.reusable_inputs)(self.function.instruction(handle).unwrap())
 }

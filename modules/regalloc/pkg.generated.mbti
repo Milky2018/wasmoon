@@ -187,4 +187,5 @@ pub(open) trait FunctionView {
   fn instruction_operands(Self, Int32) -> ArrayView[@allocation_types.AllocationOperand]
   fn instruction_clobbers(Self, Int32) -> ArrayView[@allocation_types.PhysicalReg]
   fn instruction_reads_value_homes(Self, Int32) -> Bool = _
+  fn instruction_reusable_inputs(Self, Int32) -> Int32 = _
 }

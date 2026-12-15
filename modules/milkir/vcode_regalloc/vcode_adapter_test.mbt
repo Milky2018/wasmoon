@@ -448,3 +448,45 @@ test "a tied output inherits its input's fixed-only register" {
     allocation.operand_location(inst, 0),
   )
 }
+
+///|
+test "both stateless entry points forward the reusable-inputs classifier" {
+  let r0 = @vcode.PhysicalReg(0, Int)
+  let r1 = @vcode.PhysicalReg(1, Int)
+  let builder : @vcode.Builder[Int32] = Builder("reuse_inputs", [I64, I64])
+  let entry = builder.entry_block()
+  let (_, out) = builder.append_body(
+    entry,
+    1,
+    [
+      @vcode.Input::any(builder.parameter(0)),
+      @vcode.Input::any(builder.parameter(1)),
+    ],
+    [@vcode.Output::any(I64)],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  builder.set_terminator(
+    entry,
+    0,
+    [@vcode.Input::any(out[0])],
+    [],
+    [],
+    @vcode.InstructionMetadata::empty(),
+  )
+  |> ignore
+  let function = builder.finish()
+  let environment = @vcode_regalloc.VCodeAllocationEnvironment([r0, r1], [])
+  // Without reusable_inputs, r0 is free first and assigned to out[0].
+  let plain = @vcode_regalloc.allocate_vcode(function, environment)
+  assert_eq(plain.value_location(out[0]), Some(Register(r0)))
+  // With reusable_inputs selecting input 1 (parameter 1 in r1), out[0] prefers r1.
+  let hinted = @vcode_regalloc.allocate_vcode(function, environment, reusable_inputs=op => {
+    if op == 1 {
+      2
+    } else {
+      0
+    }
+  })
+  assert_eq(hinted.value_location(out[0]), Some(Register(r1)))
+}

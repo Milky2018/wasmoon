@@ -78,8 +78,10 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
 }
 
 ///|
-/// A target identifies instructions whose emitter reads canonical operand homes
-/// directly. Without an opcode classifier every input home is observable.
+/// A target classifies instructions whose emitter reads canonical operand homes
+/// directly (`reads_value_homes`) and instructions whose destructive two-address
+/// encoding prefers reusing a non-overlapping input register (`reusable_inputs`).
+/// Without `reads_value_homes`, every input home is treated as observable.
 pub fn[Inst] AllocationSession::allocate_selected_vcode(
   self : AllocationSession,
   function : @vcode.Function[Inst],
@@ -88,6 +90,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   // Translate the allocator's phase enum to a name here so neither the
   // allocator nor the event enum has to know about the other (ISS-371).
@@ -123,7 +126,11 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   if on_phase is Some(notify) {
     notify(Some("function_view"))
   }
-  let function_view = VCodeFunctionView(function, reads_value_homes~)
+  let function_view = VCodeFunctionView(
+    function,
+    reads_value_homes~,
+    reusable_inputs~,
+  )
   if on_phase is Some(notify) {
     notify(Some("output_storage"))
   }
@@ -174,6 +181,7 @@ pub fn[Inst] allocate_selected_vcode(
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   AllocationSession().allocate_selected_vcode(
     function,
@@ -182,6 +190,7 @@ pub fn[Inst] allocate_selected_vcode(
     on_statistics~,
     verify~,
     reads_value_homes~,
+    reusable_inputs~,
   )
 }
 
@@ -190,9 +199,15 @@ pub fn[Inst] allocate_vcode(
   function : @vcode.Function[Inst],
   environment : VCodeAllocationEnvironment,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   @vcode.verify_selected(function) catch {
     error => raise InvalidSelected(cause=error)
   }
-  allocate_selected_vcode(function, environment, reads_value_homes~)
+  allocate_selected_vcode(
+    function,
+    environment,
+    reads_value_homes~,
+    reusable_inputs~,
+  )
 }

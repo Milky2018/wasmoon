@@ -390,6 +390,7 @@ fn lower_direct_operation(
     let (selected, selected_bits) = match binary {
       UnsignedRem if bits > 1UL && (bits & (bits - 1UL)) == 0UL =>
         (And, bits - 1UL)
+      Sub => (Add, negated_bits)
       _ =>
         match lower_binary(binary) {
           Some(selected) => (selected, bits)
