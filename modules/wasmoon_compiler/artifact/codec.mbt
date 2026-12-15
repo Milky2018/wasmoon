@@ -1309,8 +1309,7 @@ fn image_start(position : Int32, target : TargetSpec) -> Int32 {
 ///|
 /// Encode a v14 Cwasm artifact with zeroed padding and veneer reservations.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
-  let mut estimated = 256 + artifact.imports.length() * 64
-  let mut estimated_code = 0
+  let mut estimated = 512 + artifact.imports.length() * 64
   for function in artifact.functions {
     estimated += 128 +
       function.relocations.length() * 24 +
@@ -1318,20 +1317,22 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
       function.traps.length() * 16 +
       function.safepoints.length() * 24 +
       function.unwind.length() * 12
-    if function.code.length() > 0 &&
-      estimated_code <= 0x3fffffff - function.code.length() {
-      estimated_code += function.code.length() + 16
-    }
   }
-  let initial_capacity = if artifact.functions.is_empty() {
-    estimated
+  let precomputed_layout = if artifact.functions.is_empty() {
+    None
   } else {
-    let aligned_est = image_start(estimated, artifact.manifest.target)
-    if aligned_est > 0 && estimated_code <= 0x7fffffff - aligned_est {
-      aligned_est + estimated_code
-    } else {
-      estimated
+    image_layout(artifact.functions)
+  }
+  let initial_capacity = match precomputed_layout {
+    Some(layout) => {
+      let aligned_est = image_start(estimated, artifact.manifest.target)
+      if aligned_est > 0 && layout.size <= 0x7fffffff - aligned_est {
+        aligned_est + layout.size
+      } else {
+        estimated
+      }
     }
+    None => estimated
   }
   let writer = ByteWriter::with_capacity(initial_capacity)
   writer.write_bytes(b"cwas")
@@ -1353,7 +1354,7 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   if artifact.functions.is_empty() {
     return writer.finish()
   }
-  guard image_layout(artifact.functions) is Some(layout) else {
+  guard precomputed_layout is Some(layout) else {
     raise InvalidArtifactField(
       field="artifact.image",
       message="code image too large",

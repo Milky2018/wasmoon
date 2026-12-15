@@ -45,7 +45,7 @@ test "source validation resumes after nested arms and checks leaf boundaries" {
   let sources : Array[@types.InstructionSource] = [
     for i, end in [4, 2, 3, 4, 5] => { byte_offset: i, subtree_end: end, }
   ]
-  assert_true(@types.validate_instruction_sources(body, sources))
+  inspect(@types.validate_instruction_sources(body, sources), content="true")
   sources[2] = { byte_offset: 2, subtree_end: 4, }
-  assert_false(@types.validate_instruction_sources(body, sources))
+  inspect(@types.validate_instruction_sources(body, sources), content="false")
 }

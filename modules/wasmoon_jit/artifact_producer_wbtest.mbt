@@ -273,3 +273,55 @@ test "artifact producer preserves symbolic imported and internal code targets" {
   defer installed.release()
   debug_inspect(installed.entry_address(0), content="Some(42)")
 }
+
+///|
+async test "cache directory listing distinguishes missing directories and unreadable fallback" {
+  let root = @fs.tmpdir(prefix="wasmoon-cache-listing-")
+  defer @fs.remove(root, recursive=true)
+  let missing_dir = root + "/missing"
+  inspect(list_cache_dir_entries(missing_dir) is Missing, content="true")
+  let cache_dir = root + "/cache"
+  inspect(ensure_jit_cache_dir(cache_dir), content="true")
+  inspect(
+    list_cache_dir_entries(cache_dir) is Entries(names) && names.is_empty(),
+    content="true",
+  )
+
+  // Build a baseline Wasm binary with a >128-instruction independent scalar
+  // function so `.cwasm.func` is persisted, then verify direct-open fallback
+  // when directory listing is `Unreadable`.
+  let wasm : Array[Byte] = [
+    b'\x00', b'\x61', b'\x73', b'\x6d', b'\x01', b'\x00', b'\x00', b'\x00', b'\x01',
+    b'\x06', b'\x01', b'\x60', b'\x01', b'\x7e', b'\x01', b'\x7e', b'\x03', b'\x02',
+    b'\x01', b'\x00', b'\x0a', b'\x93', b'\x06', b'\x01', b'\x90', b'\x06', b'\x00',
+  ]
+  for _ in 0..<60 {
+    for
+      op in [
+        b'\x20', b'\x00', b'\x42', b'\x01', b'\x7c', b'\x20', b'\x00', b'\x42', b'\x07',
+        b'\x88', b'\x85', b'\x21', b'\x00',
+      ] {
+      wasm.push(op)
+    }
+  }
+  for op in [b'\x20', b'\x00', b'\x0b'] {
+    wasm.push(op)
+  }
+  let bytes = Bytes::from_array(wasm)
+  let input = ValidatedJITInput::parse(bytes)
+  let _ = input.load_or_compile(cache_dir~, opt_level=2)
+  let plan = @compiler.CompilationPlan::prepare(
+    input.validated,
+    source_module=Some(input.bytes),
+    2,
+  )
+  let compatibility = jit_artifact_compatibility(plan.manifest)
+  let scalar = lookup_scalar_functions(
+    cache_dir,
+    plan,
+    compatibility,
+    input.instruction_sources,
+    cache_listing=Unreadable,
+  )
+  inspect(scalar is Some(cache) && cache.lookup(0) is Some(_), content="true")
+}

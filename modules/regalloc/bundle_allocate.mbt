@@ -469,13 +469,14 @@ fn probe_bundle_register(
   result.has_first_conflict = false
   result.clobbered = false
   result.cutoff_exceeded = false
+  if start is Unsearched {
+    statistics.register_probes += 1
+  }
   let bundle_segments = context.segments[bundle]
   guard !bundle_segments.is_empty() else { return }
   let mut assigned = match start {
-    Unsearched => {
-      statistics.register_probes += 1
+    Unsearched =>
       occupied.seek_key(register, occupied.starts[bundle_segments[0]])
-    }
     Occupied(segment) => segment
     Reserved(point) => {
       result.clobbered = true

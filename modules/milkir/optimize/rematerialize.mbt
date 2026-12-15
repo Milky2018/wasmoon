@@ -95,6 +95,26 @@ fn sink_single_use_materializations(
       localized
     }
 
+    fn flush_pending_clones(prefix_len : Int32) -> Unit {
+      if pending_clones.is_empty() {
+        return
+      }
+      let output = match rewritten {
+        Some(existing) => existing
+        None => {
+          let prefix = Array::makei(prefix_len, i => {
+            func.instruction_by_id(ids[i]).unwrap()
+          })
+          rewritten = Some(prefix)
+          prefix
+        }
+      }
+      for clone in pending_clones {
+        output.push(clone)
+      }
+      pending_clones.clear()
+    }
+
     for inst_index, inst_id in ids {
       let inst = func.instruction_by_id(inst_id).unwrap()
       for index, operand in inst.operands {
@@ -103,44 +123,14 @@ fn sink_single_use_materializations(
           inst.operands[index] = replacement
         }
       }
-      if !pending_clones.is_empty() {
-        let output = match rewritten {
-          Some(existing) => existing
-          None => {
-            let prefix = Array::makei(inst_index, i => {
-              func.instruction_by_id(ids[i]).unwrap()
-            })
-            rewritten = Some(prefix)
-            prefix
-          }
-        }
-        for clone in pending_clones {
-          output.push(clone)
-        }
-        pending_clones.clear()
-      }
+      flush_pending_clones(inst_index)
       if rewritten is Some(output) {
         output.push(inst)
       }
     }
     if block.terminator is Some(term) &&
       rewrite_terminator_values(term, sink) is Some(replacement) {
-      if !pending_clones.is_empty() {
-        let output = match rewritten {
-          Some(existing) => existing
-          None => {
-            let prefix = Array::makei(ids.length(), i => {
-              func.instruction_by_id(ids[i]).unwrap()
-            })
-            rewritten = Some(prefix)
-            prefix
-          }
-        }
-        for clone in pending_clones {
-          output.push(clone)
-        }
-        pending_clones.clear()
-      }
+      flush_pending_clones(ids.length())
       block.set_terminator(replacement, metadata=block.terminator_metadata())
     }
     if rewritten is Some(output) {

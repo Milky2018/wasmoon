@@ -571,8 +571,9 @@ test "production allocation evicts then splits a cheaper long bundle" {
   // With one register the eviction and split decisions can reuse the first
   // occupancy lookup on every attempt, including the second chance.
   inspect(
-    statistics.register_probes,
-    content=(statistics.queue_pops + statistics.second_chance_attempts).to_string(),
+    statistics.register_probes ==
+    statistics.queue_pops + statistics.second_chance_attempts,
+    content="true",
   )
   inspect(statistics.occupied_segments_scanned > 0, content="true")
   inspect(statistics.bundle_splits > 0, content="true")

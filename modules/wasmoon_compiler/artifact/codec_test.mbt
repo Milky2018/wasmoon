@@ -425,3 +425,18 @@ test "source tags bound inline depth without wrapping" {
     }
   }
 }
+
+///|
+test "encode pre-reserves multi-function 64-byte alignment and branch veneers" {
+  let original = sample_artifact()
+  let base = original.functions[0]
+  let functions = Array::makei(8, i => {
+    ..base,
+    identity: { ..base.identity, function_index: i, },
+  })
+  let multi = { ..original, functions, }
+  let layout = @artifact.image_layout(functions).unwrap()
+  let encoded = @artifact.encode(multi)
+  inspect(encoded.length() >= layout.size, content="true")
+  inspect(@artifact.decode(encoded) == multi, content="true")
+}

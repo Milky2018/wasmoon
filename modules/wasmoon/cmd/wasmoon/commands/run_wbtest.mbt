@@ -836,8 +836,9 @@ async test "validated JIT cache persists and reuses large scalar functions acros
   let input_b = ValidatedJITInput::parse(
     @encoder.encode_bytes(@core_wat.parse(wat_b)),
   )
-  assert_true(
+  inspect(
     input_a.cache_manifest(opt_level=2).required_cpu_features.is_empty(),
+    content="true",
   )
   let translated_a : Array[Int32] = []
   let loaded_a = input_a.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
@@ -877,7 +878,7 @@ async test "validated JIT cache persists and reuses large scalar functions acros
   defer mod_b.close()
   let out_a = mod_a.call_with_context(mod_a.get_func(1).unwrap(), [42L])
   let out_b = mod_b.call_with_context(mod_b.get_func(1).unwrap(), [42L])
-  assert_eq(out_b[0] - out_a[0], 1L)
+  inspect(out_b[0] - out_a[0], content="1")
 }
 
 ///|

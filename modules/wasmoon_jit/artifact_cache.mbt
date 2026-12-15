@@ -124,16 +124,29 @@ pub async fn load_jit_cache(
 }
 
 ///|
+priv enum CacheDirListing {
+  Unlisted
+  Entries(Set[String])
+  Missing
+  Unreadable
+}
+
+///|
+async fn list_cache_dir_entries(cache_dir : String) -> CacheDirListing noraise {
+  let names = @fs.readdir(cache_dir) catch {
+    _ => {
+      let exists = @fs.exists(cache_dir) catch { _ => false }
+      return if exists { Unreadable } else { Missing }
+    }
+  }
+  Entries(Set::from_array(names))
+}
+
+///|
 /// Look up a cached artifact matching `manifest`, trying the predicted manifest
 /// key first and then canonical proper subsets of `required_cpu_features` so
 /// caches prewarmed from `jit_cache_file(cache_dir, artifact.manifest)` after
 /// optimizer folding hit consistently.
-async fn list_cache_dir_entries(cache_dir : String) -> Set[String]? noraise {
-  let names = @fs.readdir(cache_dir) catch { _ => return None }
-  Some(Set::from_array(names))
-}
-
-///|
 pub async fn load_jit_cache_for_manifest(
   cache_dir : String,
   manifest : @artifact.CompatibilityManifest,
@@ -156,18 +169,20 @@ async fn lookup_jit_cache(
   manifest : @artifact.CompatibilityManifest,
   compatibility : ArtifactCompatibility,
   limits : @artifact.DecodeLimits,
-) -> (LoadedArtifact?, Set[String]?) noraise {
+) -> (LoadedArtifact?, CacheDirListing) noraise {
   if load_jit_cache(primary, compatibility, limits~) is Some(loaded) {
-    return (Some(loaded), None)
+    return (Some(loaded), Unlisted)
   }
   let predicted = manifest.required_cpu_features
   let count = predicted.length()
   if count == 0 || count > 6 {
-    return (None, None)
+    return (None, Unlisted)
   }
-  let entries = list_cache_dir_entries(cache_dir)
-  guard entries is Some(names) && !names.is_empty() else {
-    return (None, entries)
+  let listing = list_cache_dir_entries(cache_dir)
+  match listing {
+    Missing => return (None, Missing)
+    Entries(names) if names.is_empty() => return (None, listing)
+    _ => ()
   }
   let full_mask = (1 << count) - 1
   for mask in 0..<full_mask {
@@ -181,15 +196,15 @@ async fn lookup_jit_cache(
       ..manifest,
       required_cpu_features: subset,
     })
-    if !names.contains(file_name) {
+    if listing is Entries(names) && !names.contains(file_name) {
       continue
     }
     let candidate = join_cache_path(cache_dir, file_name)
     if load_jit_cache(candidate, compatibility, limits~) is Some(loaded) {
-      return (Some(loaded), Some(names))
+      return (Some(loaded), listing)
     }
   }
-  (None, Some(names))
+  (None, listing)
 }
 
 ///|
@@ -304,16 +319,16 @@ pub async fn load_or_compile_validated_jit(
   let manifest = plan.manifest
   let compatibility = jit_artifact_compatibility(manifest)
   let path = cache_dir.map(dir => jit_cache_file(dir, manifest))
-  let mut existing_entries : Set[String]? = None
+  let mut cache_listing = CacheDirListing::Unlisted
   if cache_dir is Some(dir) && path is Some(file) {
-    let (cached, entries) = lookup_jit_cache(
+    let (cached, listing) = lookup_jit_cache(
       dir,
       file,
       manifest,
       compatibility,
       @artifact.DecodeLimits::default(),
     )
-    existing_entries = entries
+    cache_listing = listing
     if cached is Some(loaded) {
       if on_debug is Some(log) {
         log("JIT: cache hit \{file}")
@@ -331,7 +346,7 @@ pub async fn load_or_compile_validated_jit(
       plan,
       compatibility,
       instruction_sources,
-      existing_entries~,
+      cache_listing~,
     )
   } else {
     None
@@ -370,6 +385,13 @@ pub async fn load_or_compile_validated_jit(
       bytes => Ok(bytes)
     }
   })
+  async fn persist_main_cache(file : String) -> Result[Unit, String] noraise {
+    match encoded_main {
+      Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
+      Some(Err(message)) => Err(message)
+      None => Ok(())
+    }
+  }
   let mut write_result : Result[Unit, String]? = None
   if !scalar_saves.is_empty() && path is Some(file) {
     @async.with_task_group(group => {
@@ -379,12 +401,7 @@ pub async fn load_or_compile_validated_jit(
         })
       }
       group.spawn_bg(async fn() {
-        let result = match encoded_main {
-          Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
-          Some(Err(message)) => Err(message)
-          None => Ok(())
-        }
-        write_result = Some(result)
+        write_result = Some(persist_main_cache(file))
       })
     })
   } else {
@@ -392,12 +409,7 @@ pub async fn load_or_compile_validated_jit(
       save_encoded_jit_cache(func_path, func_bytes) |> ignore
     }
     if path is Some(file) {
-      let result = match encoded_main {
-        Some(Ok(bytes)) => save_encoded_jit_cache(file, bytes)
-        Some(Err(message)) => Err(message)
-        None => Ok(())
-      }
-      write_result = Some(result)
+      write_result = Some(persist_main_cache(file))
     }
   }
   if path is Some(file) && write_result is Some(Ok(_)) && on_debug is Some(log) {

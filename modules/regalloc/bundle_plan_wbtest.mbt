@@ -238,8 +238,8 @@ test "split metadata includes every use at the boundary in program order" {
     ranges,
     [reg],
   )
-  assert_eq(metadata.weight, 5000)
-  assert_eq(metadata.fixed_hint, Some(reg))
+  inspect(metadata.weight, content="5000")
+  debug_inspect(metadata.fixed_hint, content="Some(p0:int)")
 }
 
 ///|
@@ -265,9 +265,9 @@ test "production bundle plan follows transitive SSA edge affinities" {
     segments,
     verify=false,
   )
-  assert_eq(unchecked.bundle_segments, verified.bundle_segments)
-  assert_true(unchecked.bundle_ranges.is_empty())
-  assert_true(unchecked.segment_to_bundle.is_empty())
+  inspect(unchecked.bundle_segments == verified.bundle_segments, content="true")
+  inspect(unchecked.bundle_ranges.is_empty(), content="true")
+  inspect(unchecked.segment_to_bundle.is_empty(), content="true")
   debug_inspect(
     bundle_plan_snapshot(verified),
     content=(

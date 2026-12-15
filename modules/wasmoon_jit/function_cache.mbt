@@ -49,14 +49,14 @@ async fn lookup_scalar_functions(
   plan : @compiler.CompilationPlan,
   compatibility : ArtifactCompatibility,
   sources : Array[Array[@types.InstructionSource]],
-  existing_entries~ : Set[String]? = None,
+  cache_listing~ : CacheDirListing = Unlisted,
 ) -> ScalarCache? noraise {
   let manifest = plan.manifest
   let keys = plan.scalar_cache_keys(sources)
   guard !keys.is_empty() else { return None }
-  let entries = match existing_entries {
-    Some(set) => Some(set)
-    None => list_cache_dir_entries(dir)
+  let listing = match cache_listing {
+    Unlisted => list_cache_dir_entries(dir)
+    known => known
   }
   let cache : ScalarCache = { slots: {}, misses: [], reused: 0, }
   let by_path : Map[String, ScalarSlot] = Map([])
@@ -71,9 +71,10 @@ async fn lookup_scalar_functions(
       }
       None => {
         let slot : ScalarSlot = { entry: None, repeated: false, }
-        let may_exist = match entries {
-          Some(names) => names.contains(file_name)
-          None => false
+        let may_exist = match listing {
+          Entries(names) => names.contains(file_name)
+          Unreadable | Unlisted => true
+          Missing => false
         }
         if may_exist &&
           load_jit_cache(path, { ..compatibility, module_identity: identity, })

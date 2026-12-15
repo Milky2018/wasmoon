@@ -12,6 +12,64 @@ fn operand_program_point(
 }
 
 ///|
+fn record_phase_liveness(
+  operands : ArrayView[Operand],
+  timing : OperandTiming,
+  definitions : SparseVRegSet,
+  uses : SparseVRegSet,
+) -> Unit {
+  for operand in operands {
+    if operand.timing == timing &&
+      !(operand.role is Def) &&
+      !definitions.contains(operand.vreg.id) {
+      uses.set(operand.vreg.id, true)
+    }
+  }
+  for operand in operands {
+    if operand.timing == timing && !(operand.role is Use) {
+      definitions.set(operand.vreg.id, true)
+    }
+  }
+}
+
+///|
+fn record_phase_fragments(
+  ranges : LiveRangeSet,
+  operands : ArrayView[Operand],
+  timing : OperandTiming,
+  point : ProgramPoint,
+  open_ends : Array[OptionalProgramPoint],
+  open_values : Array[Int32],
+) -> Unit {
+  for operand in operands {
+    if operand.timing == timing &&
+      (operand.role is Def || operand.role is UseDef) {
+      let end = open_ends[operand.vreg.id]
+      add_live_range_fragment(
+        ranges,
+        operand.vreg,
+        point,
+        if end.present {
+          end.point
+        } else {
+          point
+        },
+      )
+      open_ends[operand.vreg.id] = no_program_point()
+    }
+  }
+  for operand in operands {
+    if operand.timing == timing &&
+      (operand.role is Use || operand.role is UseDef) {
+      if !open_ends[operand.vreg.id].present {
+        open_values.push(operand.vreg.id)
+        open_ends[operand.vreg.id] = some_program_point(point)
+      }
+    }
+  }
+}
+
+///|
 fn[F : FunctionView] collect_function_liveness(
   function : F,
   ranges : LiveRangeSet,
@@ -69,31 +127,9 @@ fn[F : FunctionView] collect_function_liveness(
         })
       }
       // Reads precede writes at each phase, including the read of a UseDef.
-      for operand in operands {
-        if operand.timing is Early &&
-          !(operand.role is Def) &&
-          !definitions.contains(operand.vreg.id) {
-          uses.set(operand.vreg.id, true)
-        }
-      }
-      for operand in operands {
-        if operand.timing is Early && !(operand.role is Use) {
-          definitions.set(operand.vreg.id, true)
-        }
-      }
+      record_phase_liveness(operands, Early, definitions, uses)
       if has_late {
-        for operand in operands {
-          if operand.timing is Late &&
-            !(operand.role is Def) &&
-            !definitions.contains(operand.vreg.id) {
-            uses.set(operand.vreg.id, true)
-          }
-        }
-        for operand in operands {
-          if operand.timing is Late && !(operand.role is Use) {
-            definitions.set(operand.vreg.id, true)
-          }
-        }
+        record_phase_liveness(operands, Late, definitions, uses)
       }
     }
     let successor_count = function.block_successor_count(block)
@@ -181,61 +217,23 @@ fn[F : FunctionView] build_function_range_fragments(
         }
       }
       if has_late {
-        let late_point = ProgramPoint(block, instruction_index * 2 + 1)
-        for operand in operands {
-          if operand.timing is Late &&
-            (operand.role is Def || operand.role is UseDef) {
-            let end = open_ends[operand.vreg.id]
-            add_live_range_fragment(
-              ranges,
-              operand.vreg,
-              late_point,
-              if end.present {
-                end.point
-              } else {
-                late_point
-              },
-            )
-            open_ends[operand.vreg.id] = no_program_point()
-          }
-        }
-        for operand in operands {
-          if operand.timing is Late &&
-            (operand.role is Use || operand.role is UseDef) {
-            if !open_ends[operand.vreg.id].present {
-              open_values.push(operand.vreg.id)
-              open_ends[operand.vreg.id] = some_program_point(late_point)
-            }
-          }
-        }
+        record_phase_fragments(
+          ranges,
+          operands,
+          Late,
+          ProgramPoint(block, instruction_index * 2 + 1),
+          open_ends,
+          open_values,
+        )
       }
-      let early_point = ProgramPoint(block, instruction_index * 2)
-      for operand in operands {
-        if operand.timing is Early &&
-          (operand.role is Def || operand.role is UseDef) {
-          let end = open_ends[operand.vreg.id]
-          add_live_range_fragment(
-            ranges,
-            operand.vreg,
-            early_point,
-            if end.present {
-              end.point
-            } else {
-              early_point
-            },
-          )
-          open_ends[operand.vreg.id] = no_program_point()
-        }
-      }
-      for operand in operands {
-        if operand.timing is Early &&
-          (operand.role is Use || operand.role is UseDef) {
-          if !open_ends[operand.vreg.id].present {
-            open_values.push(operand.vreg.id)
-            open_ends[operand.vreg.id] = some_program_point(early_point)
-          }
-        }
-      }
+      record_phase_fragments(
+        ranges,
+        operands,
+        Early,
+        ProgramPoint(block, instruction_index * 2),
+        open_ends,
+        open_values,
+      )
     }
     for parameter_index in 0..<function.block_parameter_count(block) {
       let parameter = function.block_parameter_at(block, parameter_index)
