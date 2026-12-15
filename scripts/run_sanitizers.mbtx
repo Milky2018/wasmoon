@@ -258,7 +258,7 @@ async fn main {
       "-I",
       home + "/include",
       "-I",
-      sources + "/wasmoon/host_io/wasi",
+      sources + "/wasmoon/host_io/stubs/wasi",
       repo + "/scripts/tests/native/resolver_lifecycle.c",
       "-o",
       out + "/resolver-lifecycle",

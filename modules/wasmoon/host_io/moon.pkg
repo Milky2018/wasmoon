@@ -1,5 +1,21 @@
+// Keep all consumers of the Windows headers here so Moon tracks their inputs.
 options(
-  "native-stub": [ "windows_fs.c", "windows_input.c", "windows_io.c" ],
+  "native-stub": [
+    "stubs/reactor/external_loop.c",
+    "stubs/reactor/reactor.c",
+    "stubs/reactor/reactor_windows.c",
+    "stubs/wasi/directory_native.c",
+    "stubs/wasi/ffi_native.c",
+    "stubs/wasi/file_semantics_native.c",
+    "stubs/wasi/poll_native.c",
+    "stubs/wasi/process_native.c",
+    "stubs/wasi/resolver_native.c",
+    "stubs/wasi/socket_native.c",
+    "stubs/wasi/socket_semantics_native.c",
+    "stubs/windows_fs.c",
+    "stubs/windows_input.c",
+    "stubs/windows_io.c",
+  ],
   targets: { "platform.mbt": [ "native" ] },
 )
 

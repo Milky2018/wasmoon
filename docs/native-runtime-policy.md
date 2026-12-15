@@ -12,21 +12,21 @@
 | Continuation identities, admission, marks, retirement and sealing | MoonBit `ContinuationState`; an RC bridge retains it | RC physical storage owns bodies, buffers and root/quota leases. Active native cancellation scopes pin bodies directly. Saved machine stacks, platform contexts and stack transfers remain native primitives. |
 | Immutable callable metadata | MoonBit registry with RC-retained native array view | Existing example of one logical owner and direct native reads without a second mutable registry. |
 | Builtin/import semantics and typed values | MoonBit Store host functions plus the shared hostcall trampoline | Native code transports typed value slots and performs ABI entry/exit; import names do not select duplicate C host implementations. |
-| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
+| Tests that allocate private activation layouts | `native/stubs/testing`, compiled by `native` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
 
 ## Native source ownership
 
 The `wasmoon_jit/native` packages own quota reservations, cleanup callbacks
 and fallible allocations (`ownership`), executable mappings (`exec_memory`),
 host feature queries (`platform`), and debug metadata registration (`dwarf`).
-The WASI and reactor packages in `wasmoon` build their own stubs and share the
-descriptor code in `wasmoon/host_io`.
+The WASI and reactor packages in `wasmoon` use the `wasmoon/host_io` archive
+for their C stubs and shared Windows descriptor code.
 
 The JIT context, trap activation, parked roots and guest-call helpers share
 private state during a single invocation. The native package builds one archive
-for these C objects, executable memory, DWARF registration and the shared
-allocator. GNU ld scans package archives once in dependency order. Keeping the C
-call graph in one archive allows each MoonBit API package to link independently
+for these C objects, the callable view, executable memory, DWARF registration
+and the shared allocator. GNU ld scans package archives once in dependency
+order. A single archive lets each MoonBit API package link independently
 and keeps the allocator's failure counter unique per thread. The `context`,
 `control`, `memory` and `gc` directories own the corresponding layouts and
 operations. `code` owns the entry trampoline, and `abi` contains the platform
@@ -212,15 +212,23 @@ the earlier defect independently of the registry migration.
 ## Native test ownership and shared headers
 
 The C helpers and platform assembly that inspect private JIT layouts live
-under `native/ffi/testing` without a second package declaration. Their object
+under `native/stubs/testing` without a second package declaration. Their object
 files remain separate archive members. Production linking must leave their
 unreferenced objects out; the local release symbol check verifies this rather
 than assuming it. Their MSVC guest bridges remain a separate generated object,
 so production bridge references do not pull test targets into an application.
 The MoonBit facade keeps its original package and imports.
 
-C code that crosses a package boundary includes the owner's header. Examples
-include quota reservations, fallible allocations, the callable registry view
-and Windows descriptor operations. The VMContext and trap activation layouts
-stay inside the FFI package. Header dependency tracking is covered by
-[issue #595](https://github.com/Milky2018/wasmoon/issues/595).
+Moon 0.1.20261207 tracks package-local headers as inputs to every C stub in
+that package. Its scan stops at nested package manifests, even when the
+parent lists the child's C files in `native-stub`. Keep shared headers and
+their consumers under the same build owner, either `wasmoon_jit/native` or
+`wasmoon/host_io`. A header edit rebuilds that package's stubs together.
+The MoonBit APIs can remain in separate packages.
+
+Run `moonx scripts/check_native_headers.mbtx` to check for a regression of
+[issue #595](https://github.com/Milky2018/wasmoon/issues/595) in a temporary
+workspace. It changes only headers between builds and compares
+the activation sizes and Windows descriptor markers with clean debug and
+release builds. For older checkouts, use a clean build after shared header
+changes to avoid [mixing layouts](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/docs/evidence/runtime-failures-2026-10-15/abi-cache-before.log).

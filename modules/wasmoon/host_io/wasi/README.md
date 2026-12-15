@@ -29,16 +29,15 @@ fork/spawn lock or a pipe-plus-fcntl race.
 
 The C translation units separate filesystem/capability traversal, sockets,
 resolver worker ownership, polling, process operations, and directory encoding.
-They remain in one package because they implement one native ABI consumed by the
-same adapter; splitting them into public packages would expose platform details
-without reducing caller responsibilities. Each worker's private state stays in
-its owning translation unit. Shared Windows descriptor ownership lives in the
-parent package.
+The parent `host_io` package compiles them from `stubs/wasi` alongside the
+reactor and Windows descriptor code so that changes to shared headers
+invalidate all consumers. Each worker's private state stays in its owning
+translation unit.
 
 JIT guest calls use the same host through the hostcall bridge. VMContext contains
 no duplicate WASI argument, environment, descriptor, preopen, or stdio state.
-Only host exit status transport remains in `jit_ffi/host_exit.c`. The fixed-offset
-prefix accessed by generated code is unchanged.
+Only host exit status transport remains in `native/stubs/context/host_exit.c`.
+The fixed-offset prefix accessed by generated code is unchanged.
 
 ## Native API migration
 

@@ -1,4 +1,8 @@
+#cfg(target="native")
+import {
+  "Milky2018/wasmoon_jit/native" @_,
+}
+
 options(
-  "native-stub": [ "registry.c" ],
   targets: { "view.mbt": [ "native" ], "view_wasm.mbt": [ "wasm" ] },
 )
