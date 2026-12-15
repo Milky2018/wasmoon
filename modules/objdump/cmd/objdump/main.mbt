@@ -16,7 +16,7 @@ async fn main {
         "arch",
         short='a',
         required=true,
-        about="Instruction set (x64 or aarch64)",
+        about="Instruction set (x64, x86_64, amd64, aarch64 or arm64)",
       ),
     ],
     flags=[
@@ -42,7 +42,7 @@ async fn main {
     Parsed(args) => args
   }
   let arch : @disasm.Architecture = match args.values["arch"][0] {
-    "x64" | "x86_64" => X64
+    "x64" | "x86_64" | "amd64" => X64
     "aarch64" | "arm64" => AArch64
     name => {
       die(2, "unknown architecture '\{name}' (expected x64 or aarch64)")

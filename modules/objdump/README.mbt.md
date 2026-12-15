@@ -36,6 +36,9 @@ the two target emitters. Unsupported or truncated instructions raise
 
 ## CLI
 
+`--arch` accepts `x64`, `x86_64` and `amd64` for x86-64, and `aarch64` and
+`arm64` for AArch64.
+
 From the workspace root, install into a local directory to keep the
 executable separate from your system's `objdump`.
 

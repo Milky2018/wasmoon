@@ -113,6 +113,16 @@ async fn main {
   for result in [native, wasm] {
     assert_eq(result.stdout_text().trim(), "0000  c0 03 5f d6              ret")
   }
+  for arch in ["x64", "x86_64", "amd64"] {
+    let listing = @process.run(
+      tool,
+      ["--arch", arch, "--hex", "c3"],
+      cwd=stage,
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    assert_eq(listing.stdout_text().trim(), "0000  c3                       ret")
+  }
   let partial = @process.run(
     tool,
     ["-a", "x64", "--hex", "55 48"],
