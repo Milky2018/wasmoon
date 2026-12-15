@@ -76,6 +76,7 @@ fn CompilationSession::compile_selected_function(
     }),
     on_statistics=Some(statistics => on_event(RegallocLoopMeasured(statistics))),
     verify_allocation~,
+    features=self.features,
     allocation_session=self.allocation,
     allocation_environment=self.allocation_environment,
   ) catch {

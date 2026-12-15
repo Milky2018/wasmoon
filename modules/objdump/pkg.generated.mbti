@@ -1,43 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/objdump"
 
-import {
-  "moonbitlang/core/debug",
-}
-
 // Values
-pub fn disassemble(Architecture, ArrayView[Byte], inline_data? : ArrayView[InlineData]) -> Array[(Int32, String)] raise DisassemblyError
-
-pub fn dump(Architecture, ArrayView[Byte], inline_data? : ArrayView[InlineData]) -> String raise DisassemblyError
-
-pub fn invalid_inline_data(Int32, ArrayView[InlineData]) -> Int32?
 
 // Errors
-#derive(Eq, @debug.Debug)
-pub(all) suberror DisassemblyError {
-  InvalidInlineData(index~ : Int32)
-  UnknownInstruction(Architecture, offset~ : Int32)
-}
-pub fn DisassemblyError::output(Self, &Logger) -> Unit
-pub fn DisassemblyError::to_string(Self) -> String
-pub impl Show for DisassemblyError
 
 // Types and methods
-#derive(Eq, @debug.Debug)
-pub(all) enum Architecture {
-  AArch64
-  X64
-}
-pub fn Architecture::equal(Self, Self) -> Bool
-pub fn Architecture::not_equal(Self, Self) -> Bool
-pub fn Architecture::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-pub(all) struct InlineData {
-  offset : Int32
-  length : Int32
-  width : Int32
-}
 
 // Type aliases
 

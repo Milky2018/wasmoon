@@ -116,9 +116,10 @@ trap transport, and GC integration.
   packages.
 - MilkIR is the only target-independent retained program graph in native
   compilation.
-- `vcode/native_types`, `vcode/native_lowering`, `milkir/native`,
-  `wasm_milkir/native`, `vcode`, `regalloc`, `vcode_regalloc`, and both target
-  modules are reusable and do not import Wasmoon-owned packages.
+- `milkir/native_types`, `milkir/native_lowering`, `milkir/native`,
+  `milkir/vcode`, `regalloc`, `milkir/vcode_regalloc`, and both target
+  modules are independent of Wasmoon. The WebAssembly lowering adapter
+  lives in `wasmoon_compiler/wasm_milkir/native`.
 - A Native Lowering Stream is consumed once. It is not printable, optimizable,
   serializable, or exposed as a compatibility representation.
 - A target session explicitly maps transient stream handles to target-owned
@@ -141,8 +142,8 @@ trap transport, and GC integration.
 - Stack-object offsets, spill offsets, outgoing areas, prologues, and epilogues
   are derived only by target frame planning.
 - External symbols remain symbolic until Wasmoon JIT installation.
-- A future portable interpreter is a separate executable target with its own
-  instruction semantics. It is added only when a real consumer requires it.
+- The [portable Core interpreter](docs/portable-interpreter.md) shares
+  `wasmoon/runtime` and `wasmoon/executor` between native and wasm hosts.
 
 ## Native Pipeline
 

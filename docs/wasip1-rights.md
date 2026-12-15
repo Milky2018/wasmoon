@@ -7,7 +7,7 @@ for its children. `fd_fdstat_set_rights` can only reduce capabilities, and
 attempted additions return `NOTCAPABLE`. This follows the
 [legacy Preview 1 contract](https://github.com/WebAssembly/WASI/blob/a2b96e81c0586125cc4dc79a5be0b78d9a059925/legacy/preview1/docs.md#path_open).
 
-The pinned Wasmtime implementation layers P1 over P2. Its `path_open` uses
+The historical Wasmtime revision linked below layers P1 over P2. Its `path_open` uses
 `FD_READ` and `FD_WRITE` as access modes, ignores the inheriting mask, and does
 not store full P1 rights masks. Its `fd_fdstat_set_rights` returns `NOTSUP`.
 [Wasmtime source](https://github.com/bytecodealliance/wasmtime/blob/668016926adfd1b8a79dbce894f1e203d8892599/crates/wasi/src/p1.rs#L2054).
@@ -43,7 +43,9 @@ its own `FD_FILESTAT_GET` right.
 Both affected guests run their blocking and nonblocking variants. The adapted
 profile is a legacy-rights regression gate, including all subsequent operation
 assertions. Its errno expectations intentionally differ from Wasmtime's P2-backed
-implementation; use `upstream` for unchanged Wasmtime compatibility comparisons.
+implementation; use `upstream` to check original rights expectations in the
+MoonBit ports. All [three profiles](../tests/wasi-p1/README.md#profiles) use
+local guest sources.
 
 The independent `wasi_rights_contract_wbtest.mbt` guest verifies zero rights,
 positive requested rights, inheritance bounds, reduction and failed

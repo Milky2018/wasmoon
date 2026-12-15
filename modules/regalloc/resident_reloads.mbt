@@ -1,9 +1,16 @@
 ///|
 #valtype
 priv enum ResidencyEffect {
+  SnapshotBefore
   ForgetValue(Int32)
   Write(register~ : Int32, value~ : Int32)
-  Reload(register~ : Int32, value~ : Int32, edit~ : Int32)
+  Reload(
+    register~ : Int32,
+    value~ : Int32,
+    edit~ : Int32,
+    batch_start~ : Int32,
+    batch_end~ : Int32,
+  )
 }
 
 ///|
@@ -36,12 +43,13 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   has_predecessor : Array[Bool],
   loop_depths : Array[Int32],
 ) -> Unit {
-  if successors.length() <= 1 || plan.edits.is_empty() {
+  if successors.is_empty() || plan.edits.is_empty() {
     return
   }
   let registers = environment.allocatable_regs
   let destinations : Array[Int32?] = Array::make(registers.length(), None)
   let tracked_ids : Array[Int32] = []
+  let tracked_owners : Array[Int32] = []
   let mut values : FixedArray[Bool] = []
   let mut stores : FixedArray[SpillWriteback?] = []
   let store_order : Array[Int32] = []
@@ -50,6 +58,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       destinations[index] is None {
       destinations[index] = Some(tracked_ids.length())
       tracked_ids.push(reg.id)
+      tracked_owners.push(index)
     }
   }
   for i, edit in plan.edits {
@@ -88,6 +97,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   }
   if values.is_empty() {
     return
+  }
+  for reg in registers {
+    track(reg)
   }
   fn destination(reg : PhysicalReg) -> Int32? {
     match register_indexes.find(registers, reg) {
@@ -163,7 +175,15 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
             if position is Before(_) &&
               edit.from.is_spill() &&
               plan.sink.value_location(value) == Some(edit.from) {
-              block_effects.push(Reload(register~, value~, edit=i))
+              block_effects.push(
+                Reload(
+                  register~,
+                  value~,
+                  edit=i,
+                  batch_start=first,
+                  batch_end=next_edit,
+                ),
+              )
               // At the first instruction the reload can move to incoming edges
               // if no other parallel copy still needs the old destination.
               if index == 0 &&
@@ -192,6 +212,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
             }
           }
         }
+      }
+      if first < next_edit {
+        block_effects.push(SnapshotBefore)
       }
       record_edits(Before(inst))
       let operands = function.instruction_operands(inst)
@@ -228,7 +251,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       record_edits(After(inst))
     }
   }
-  let (redundant, exits) = redundant_reloads_at_block_entries(
+  let (redundant, incoming, exits) = redundant_reloads_at_block_entries(
     effects,
     successors,
     has_predecessor,
@@ -259,6 +282,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       continue
     }
     redundant[i] = true
+    if incoming[block] is Some(entry_state) {
+      entry_state[dest] = value
+    }
     for (source, successor) in edges {
       if exits[source][dest] == value {
         continue
@@ -281,6 +307,74 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
           successor_index=successor,
         ),
       })
+    }
+  }
+  // Forward remaining intra-block reloads from any other register holding the
+  // same value before the parallel edit batch when doing so cannot form a cycle.
+  let before_resident = Array::make(tracked_ids.length(), -1)
+  for block, block_effects in effects {
+    guard incoming[block] is Some(entry_state) else { continue }
+    let resident = entry_state.copy()
+    for slot, occupant in resident {
+      before_resident[slot] = occupant
+    }
+    for effect in block_effects {
+      match effect {
+        SnapshotBefore =>
+          for slot, occupant in resident {
+            before_resident[slot] = occupant
+          }
+        ForgetValue(value) =>
+          for reg, occupant in resident {
+            if occupant == value {
+              resident[reg] = -1
+            }
+          }
+        Write(register~, value~) => resident[register] = value
+        Reload(register~, value~, edit~, batch_start~, batch_end~) => {
+          if !redundant[edit] && before_resident.search(value) is Some(src_slot) {
+            let edit_rec = plan.edits[edit]
+            let src_reg : PhysicalReg = {
+              id: tracked_ids[src_slot],
+              class: edit_rec.value.class,
+            }
+            if registers.contains(src_reg) &&
+              register_indexes.find(registers, src_reg) ==
+              Some(tracked_owners[src_slot]) {
+              let src_loc = reg_location(src_reg)
+              let dst_loc = edit_rec.to
+              let worklist : Array[Location] = [dst_loc]
+              let mut creates_cycle = false
+              let mut cursor = 0
+              while cursor < worklist.length() && !creates_cycle {
+                let current = worklist[cursor]
+                cursor += 1
+                for j in batch_start..<batch_end {
+                  if j == edit || redundant[j] {
+                    continue
+                  }
+                  let other = plan.edits[j]
+                  if other.position != edit_rec.position ||
+                    !move_aliases(other.from, current) {
+                    continue
+                  }
+                  if move_aliases(other.to, src_loc) {
+                    creates_cycle = true
+                    break
+                  }
+                  if !worklist.any(loc => move_aliases(loc, other.to)) {
+                    worklist.push(other.to)
+                  }
+                }
+              }
+              if !creates_cycle {
+                plan.edits[edit] = { ..edit_rec, from: src_loc, }
+              }
+            }
+          }
+          resident[register] = value
+        }
+      }
     }
   }
   // After forwarding reloads, materialize a single-definition value only on
@@ -346,7 +440,7 @@ fn redundant_reloads_at_block_entries(
   has_predecessor : Array[Bool],
   register_count : Int32,
   edit_count : Int32,
-) -> (Array[Bool], Array[Array[Int32]]) {
+) -> (Array[Bool], Array[Array[Int32]?], Array[Array[Int32]]) {
   let order = @allocation_types.verification_block_order(
     successors,
     has_predecessor,
@@ -380,6 +474,7 @@ fn redundant_reloads_at_block_entries(
       let resident = incoming[block].unwrap().copy()
       for effect in effects[block] {
         match effect {
+          SnapshotBefore => ()
           ForgetValue(value) =>
             for reg, occupant in resident {
               if occupant == value {
@@ -387,7 +482,7 @@ fn redundant_reloads_at_block_entries(
               }
             }
           Write(register~, value~) => resident[register] = value
-          Reload(register~, value~, edit~) => {
+          Reload(register~, value~, edit~, ..) => {
             redundant[edit] = resident[register] == value
             resident[register] = value
           }
@@ -414,5 +509,5 @@ fn redundant_reloads_at_block_entries(
       }
     }
   }
-  (redundant, exits)
+  (redundant, incoming, exits)
 }

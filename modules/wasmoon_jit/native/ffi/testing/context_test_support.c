@@ -2,7 +2,7 @@
 #include "../control/hostcall.h"
 #include "../gc/gc_roots.h"
 #include "../gc/gc_ops.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include "../context/callable_lookup.h"
 #include "../gc/gc_access.h"

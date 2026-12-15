@@ -63,17 +63,18 @@ request `InterpreterOnly` explicitly.
 ## Async Host Contract
 
 The component scheduler is a cooperative, single-threaded event loop. Component
-tasks and MoonBit processes are logical tasks; Wasmoon does not create or model
-operating-system threads. A Store and every continuation derived from it remain
-on the thread that created them. Parked continuations may coexist, but only one
-component entry chain is active at a time; nested native entry is tracked as
+tasks and MoonBit processes are logical tasks. Native I/O helpers may use
+worker threads without entering the Store. A Store and its continuations
+remain on the thread that created them. Parked continuations may coexist.
+Only one component entry chain is active at a time. Nested native entry is
 part of that chain.
 
 Host async functions return pollable futures. Polling must be non-blocking.
 `wasmoon/async_native` owns opaque native registrations and translates macOS
-kqueue or Linux epoll events directly into `Pending`, `Ready`, or `Cancelled`
-state without retaining guest state. When no guest task can progress, the WASI
-host waits in that reactor. The component runtime owns guest-visible task and
+kqueue, Linux epoll or [Windows descriptor events](windows.md#descriptor-readiness)
+into `Pending`, `Ready`, or `Cancelled` state without retaining guest state.
+When no guest task can progress, the WASI host waits in that reactor.
+The component runtime owns guest-visible task and
 waitable identity and resumes the stored continuation after observing
 readiness.
 
@@ -96,8 +97,8 @@ state machine, not separate execution implementations.
 ## Supported Native Contract
 
 The supported native WASI 0.3 targets are macOS AArch64, Linux AMD64 and
-Windows AMD64 (Clang/MSVC). The
-stable `ComponentRuntime` owns every call and continuation created through it.
+Windows AMD64 (Clang/MSVC). See the [acceptance scope](support.md#test-evidence).
+The stable `ComponentRuntime` owns every call and continuation created through it.
 Its terminal, idempotent `close` cancels outstanding calls and installed host
 operations before releasing native code, trampoline mappings, and Store
 resources. Retained aliases share the closed state and cannot re-enter the
@@ -111,7 +112,6 @@ packages.
 
 The following are explicit non-goals:
 
-- Windows native Component Async execution;
 - multi-threaded access to one Store;
 - moving a continuation to another thread;
 - serializing or persisting a live continuation;
@@ -119,12 +119,7 @@ The following are explicit non-goals:
 
 ## Validation
 
-Run the component package tests with `moon test modules/wasm_component --target native`.
-
-Known unsupported specification features are recorded in
-`docs/component/unsupported-matrix.md`.
-
-Adversarial validation, the pinned current-Wasmtime differential, logical
-resource cleanup, and generated large-component campaigns are documented in
-`docs/component-security.md`. These gates are regression evidence, not a claim
-that the runtime is safe for untrusted production workloads.
+Run `moon test modules/wasm_component/text modules/wasm_component/validator`
+for portable parsing and validation. Run `moon test modules/wasmoon/component`
+for the native facade. See the [unsupported matrix](component/unsupported-matrix.md)
+and [security validation scope](component-security.md) for the limits of this evidence.

@@ -1,12 +1,12 @@
 # Workspace Modules
 
-The `modules` workspace contains 10 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
+The [current workspace](../moon.work) contains 10 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
 
 | Module / Package | Role | Stable entry points |
 | --- | --- | --- |
 | `Milky2018/x64_target` | Zero-dependency x64 hardware platform module: ISA assembler, immediate/addressing predicates, SysV/Win64 ABI constants, and relocation/veneer linker. | `CodeBuffer`, `x86_emit_*`, `X64Reloc`, `X64LinkPlan`, and `prepare_x64_link`. |
 | `Milky2018/aarch64_target` | Zero-dependency AArch64 hardware platform module: ISA assembler (with conditional branch relaxation), immediate/bitmask encoders, AAPCS64 ABI constants, and relocation/veneer linker. | `CodeBuffer`, `emit_*`, `AArch64Reloc`, `AArch64LinkPlan`, and `prepare_aarch64_link`. |
-| [`Milky2018/objdump`](objdump/README.mbt.md) | Portable x64 and AArch64 disassembly with inline data support. | `disassemble`, `dump`, and the `objdump` CLI on native and Wasm hosts. |
+| [`Milky2018/objdump`](objdump/disasm/README.mbt.md) | Portable x64 and AArch64 disassembly with inline data support. | `objdump` CLI on native and Wasm hosts, `disassemble` and `dump` in `Milky2018/objdump/disasm`. |
 | `Milky2018/regalloc` | Zero-dependency, machine-IR-independent register allocator and basic allocation types. | Read-only `FunctionView`, `MachineEnv`, `RegallocConfig`, `AllocationSink`, and verified `AllocationPlan`. |
 | `Milky2018/milkir` | Cranelift-like SSA IR and general native compiler backend. | `Function`, `FunctionBuilder`, `Signature`, `Type`, verification, CFG, and `milkir/optimize` passes. |
 | `Milky2018/milkir/native` | Direct MilkIR-to-native-target streaming producer (`native_types`, `native_lowering`). | `lower_core_to_sink`, `TargetSink`, `DirectBuilder`, `function_signature`, and dialect-adapter entry points. |
@@ -20,17 +20,19 @@ The `modules` workspace contains 10 standalone publishable MoonBit modules formi
 Native execution binds existing Store tables through `bind_instance_tables`;
 instantiation owns element initialization.
 
+For published packages, check the [release comparison](../docs/support.md#source-and-release).
+
 ## Tested READMEs
 
-Each publishable module README is written as `README.mbt.md` with executable
-`moonbit check` examples. Run them before publishing documentation changes:
+From the workspace root, run the checked examples on native and repeat the
+portable embedding, compiler and disassembly examples on wasm. Fences marked
+`skip` or `nocheck` require separate review in their enclosing application.
 
 ```bash
-for d in modules/*; do
-  if [ -f "$d/README.mbt.md" ]; then
-    moon -C "$d" test README.mbt.md --target native --warn-list +73 --diagnostic-limit=200
-  fi
-done
+moon test $(git ls-files 'modules/**/README.mbt.md') --target native --warn-list +73 --deny-warn
+moon test modules/wasmoon/README.mbt.md modules/wasmoon/executor/README.mbt.md \
+  modules/wasmoon_compiler/README.mbt.md modules/objdump/disasm/README.mbt.md \
+  --target wasm --deny-warn
 ```
 
 Use these examples as user-facing smoke tests. They should demonstrate normal

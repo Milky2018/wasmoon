@@ -34,18 +34,3 @@ pub fn NativeJITContext::define_continuation_type(
     buffer,
   )
 }
-
-///|
-extern "c" fn cont_new_ptr() -> Int64 = "wasmoon_cont_new_ptr"
-
-///|
-extern "c" fn cont_bind_ptr() -> Int64 = "wasmoon_cont_bind_ptr"
-
-///|
-extern "c" fn cont_suspend_ptr() -> Int64 = "wasmoon_cont_suspend_ptr"
-
-///|
-extern "c" fn cont_resume_ptr() -> Int64 = "wasmoon_cont_resume_ptr"
-
-///|
-extern "c" fn cont_switch_ptr() -> Int64 = "wasmoon_cont_switch_ptr"

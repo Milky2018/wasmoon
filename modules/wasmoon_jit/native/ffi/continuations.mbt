@@ -114,7 +114,7 @@ fn ContinuationState::ContinuationState() -> ContinuationState {
     dead: 0,
     closed: false,
     quota_bound: false,
-    quota: @ownership.unlimited(),
+    quota: unlimited(),
   }
 }
 
@@ -243,13 +243,11 @@ fn ContinuationState::create(
   if self.quota_bound {
     self.reclaim()
   }
-  guard !self.quota_bound || @ownership.acquire(self.quota, 1L) else {
-    return 27L
-  }
+  guard !self.quota_bound || acquire(self.quota, 1L) else { return 27L }
   let body = self.storage.create(request, self.quota)
   guard body != 0L else {
     if self.quota_bound {
-      @ownership.release(self.quota, 1L)
+      release(self.quota, 1L)
     }
     return 9L
   }

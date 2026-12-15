@@ -32,7 +32,7 @@ pub fn JITContext::new(func_count : Int32) -> JITContext {
 #borrow(context, view, locals, tags, functions)
 extern "c" fn bind_callable_view(
   context : JITContext,
-  view : @callable.NativeCallableView,
+  view : NativeCallableView,
   locals : FixedArray[Int32],
   tags : FixedArray[Int32],
   functions : FixedArray[Int32],
@@ -44,7 +44,7 @@ extern "c" fn bind_callable_view(
 /// Callers must not mutate these mappings during guest execution.
 pub fn JITContext::bind_callable_registry(
   self : JITContext,
-  registry : @callable.NativeCallableRegistry,
+  registry : NativeCallableRegistry,
   locals : FixedArray[Int32],
   tags : FixedArray[Int32],
   functions~ : FixedArray[Int32] = [],
@@ -63,7 +63,7 @@ pub fn JITContext::bind_callable_registry(
 /// Bind an owned snapshot of the local types for exact native struct access.
 pub fn JITContext::bind_callable_registry_snapshot(
   self : JITContext,
-  registry : @callable.NativeCallableRegistry,
+  registry : NativeCallableRegistry,
   locals : ArrayView[Int32],
   tags : FixedArray[Int32],
   functions : FixedArray[Int32],
@@ -117,3 +117,23 @@ pub extern "c" fn JITContext::bind_owned_globals(
   globals : FixedArray[Int64],
   owners : FixedArray[FixedArray[Int64]],
 ) -> Int64 = "wasmoon_jit_bind_owned_globals"
+
+///|
+#borrow(context)
+pub extern "c" fn JITContext::set_cooperative_scheduling(
+  context : JITContext,
+  enabled : Bool,
+) -> Unit = "wasmoon_jit_set_cooperative_scheduling_managed"
+
+///|
+#borrow(context)
+pub extern "c" fn JITContext::set_cooperative_quantum(
+  context : JITContext,
+  quantum : Int32,
+) -> Bool = "wasmoon_jit_set_cooperative_quantum_managed"
+
+///|
+#borrow(context)
+pub extern "c" fn JITContext::has_callable_metadata(
+  context : JITContext,
+) -> Bool = "wasmoon_jit_has_callable_metadata"

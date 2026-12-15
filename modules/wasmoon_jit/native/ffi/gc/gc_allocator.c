@@ -50,7 +50,8 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_gc_allocation_attempt(void *raw_request) {
     return reference;
 }
 
-static int32_t collect_for_allocation(gc_allocation_request_t *request, int prefer_young) {
+MOONBIT_FFI_EXPORT int32_t wasmoon_gc_allocation_collect(void *raw_request, int32_t prefer_young) {
+    gc_allocation_request_t *request = raw_request;
     int array = request->layout != GC_ALLOC_STRUCT_WORDS && request->layout != GC_ALLOC_STRUCT_SLOTS;
     GcTypeLayout *layout = NULL;
     if (request->ctx && request->type_idx >= 0 &&
@@ -61,17 +62,12 @@ static int32_t collect_for_allocation(gc_allocation_request_t *request, int pref
     }
     int32_t collected = gc_collect_for_alloc_indexed_internal(
         request->ctx, request->roots, request->root_count, request->root_indices,
-        prefer_young, layout, array);
+        prefer_young ? GC_COLLECTION_ALLOCATION : GC_COLLECTION_EXPLICIT, layout, array);
     if (collected >= 0) {
         request->result.retry_count++;
         request->result.collected_objects += collected;
     }
     return collected;
-}
-
-MOONBIT_FFI_EXPORT int32_t wasmoon_gc_allocation_collect(void *raw_request) {
-    // After physical failure, a full collection can reclaim dead mature nodes.
-    return collect_for_allocation(raw_request, 0);
 }
 
 MOONBIT_FFI_EXPORT int32_t wasmoon_gc_allocation_denial(void *raw_request) {
@@ -107,13 +103,11 @@ static int allocation_needs_collection(const gc_allocation_request_t *request) {
 int32_t gc_allocate(gc_allocation_request_t *request) {
     // Only collect where the Store's precise visitor and the allocation's
     // staged inputs are available. Low-level heaps retain their explicit-GC API.
-    if (allocation_needs_collection(request)) {
-        if (collect_for_allocation(request, 1) < 0) return -10;
+    int pressure = allocation_needs_collection(request);
+    if (!pressure) {
+        int32_t reference = wasmoon_gc_allocation_attempt(request);
+        if (reference > 0) return reference;
     }
-    // The successful fast path remains native. Physical failure still enters
-    // the closed MoonBit retry policy with its distinct quota/trap outcomes.
-    int32_t reference = wasmoon_gc_allocation_attempt(request);
-    if (reference > 0) return reference;
     return request->heap->allocation_policy(request,
-        request->layout >= GC_ALLOC_STRUCT_SLOTS);
+        request->layout >= GC_ALLOC_STRUCT_SLOTS, pressure);
 }

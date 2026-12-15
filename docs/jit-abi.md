@@ -62,6 +62,19 @@ statistic, and frames that do not need it do not reserve it.
 4. **Stack parameters**:
    - When registers are exhausted, remaining parameters go to the stack (16-byte aligned).
 
+### Stack arguments and tail calls
+
+In JIT ABI v9, internal callees on AArch64 and x64 pop their aligned stack
+argument area on return. An ordinary caller then reclaims that space in its
+outgoing call area. The entry trampoline reads any overflow results at the
+returned stack pointer. Platform C calls keep their platform convention.
+
+A tail call keeps the high end of the argument area fixed. Before writing
+the new arguments, the emitter moves the saved frame pointer and return
+address together by the incoming size minus the outgoing size. The callee
+returns directly to the original caller. Stack use depends on the largest
+frame and argument area in the chain, independent of the number of calls.
+
 ### Return Values
 
 - Integer returns: `X0-X7` (up to 8 values)
@@ -116,6 +129,7 @@ mov x21, x0                  // Pin vmctx in x21 (enable_pinned_reg)
 ```asm
 // Restore callee-saved registers
 ldp x29, x30, [sp], #16     // Restore FP and LR
+// Pop the aligned incoming stack argument area, if present
 ret                          // Return
 ```
 

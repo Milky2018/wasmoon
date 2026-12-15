@@ -107,5 +107,5 @@ pub extern "c" fn exec_code_pointer(exec_code : ExecCodeHandle) -> Int64 = "wasm
 #borrow(self, reservation)
 pub extern "c" fn ExecCodeHandle::bind_reservation(
   self : ExecCodeHandle,
-  reservation : @ownership.Reservation,
+  reservation : Reservation,
 ) -> Bool = "wasmoon_exec_bind_reservation"

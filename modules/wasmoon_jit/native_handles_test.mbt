@@ -1629,3 +1629,24 @@ test "a context keeps its bound global storage across owner close" {
   assert_eq(@jit_ffi.c_jit_read_i64(address + 8L), 23L)
   context.bind_globals([]) |> ignore
 }
+
+///|
+priv extenum @wasmoon_jit.TrapSymbols += {
+  TestSymbols(String)
+}
+
+///|
+test "trap symbols outlive replacement when retained by a lookup" {
+  let context = @wasmoon_jit.NativeJITContext::try_alloc(0).unwrap()
+  let registry = @wasmoon_jit.NativeCallableRegistry()
+  let code = context.register_trap_code(registry, [10L, 20L])
+  assert_true(code.find_symbols(10L) is None)
+  code.set_symbols(TestSymbols("first"))
+  let retained = code.find_symbols(10L)
+  code.set_symbols(TestSymbols("second"))
+  assert_true(code.find_symbols(19L) is Some(TestSymbols("second")))
+  assert_true(code.find_symbols(20L) is None)
+  code.unregister()
+  assert_true(code.find_symbols(10L) is None)
+  assert_true(retained is Some(TestSymbols("first")))
+}

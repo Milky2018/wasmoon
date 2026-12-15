@@ -874,15 +874,6 @@ fn CodeBuffer::patch_local_rel32(
 }
 
 ///|
-fn CodeBuffer::patch_local_rip_disp32(
-  self : CodeBuffer,
-  displacement_offset : Int32,
-  target : Int32,
-) -> Unit {
-  self.patch_local_rel32(displacement_offset, target)
-}
-
-///|
 fn CodeBuffer::emit_local_jmp(self : CodeBuffer) -> Int32 {
   self.emit_byte(0xE9)
   let displacement = self.position()
@@ -3792,13 +3783,14 @@ fn emit_prologue(
 fn emit_epilogue(
   buffer : CodeBuffer,
   frame : X64Frame,
+  record_offset : Int32,
 ) -> Unit raise X64EmitError {
   let saved = frame.saved_registers()
   for reverse_index in 0..<saved.length() {
     let (reg, offset) = saved[saved.length() - reverse_index - 1]
     emit_register_save_or_restore(buffer, true, reg, offset)
   }
-  emit_sp_adjust(buffer, false, frame.allocation_size())
+  emit_sp_adjust(buffer, false, record_offset)
   if frame.has_setup_area {
     buffer.encoder.x86_emit_pop_r64(5)
   }
@@ -3833,12 +3825,8 @@ fn emit_call_arguments(
   frame : X64Frame,
   instruction : @vcode.Instruction,
   inst : X64Inst,
+  stack_base~ : Int32 = 0,
 ) -> Unit raise X64EmitError {
-  let stack_base = match inst {
-    TailCallDirect(_, _, plan) | TailCallIndirect(_, plan) =>
-      frame.tail_call_plan(plan.stack_size).stack_argument_base
-    _ => 0
-  }
   guard (instruction_call_plan(inst, allocation, instruction, stack_base~) catch {
       error => raise InvalidCallTransfer(cause=error)
     })
@@ -3856,34 +3844,20 @@ fn emit_call_arguments(
 }
 
 ///|
-fn emit_tail_return_thunk_setup(
+/// Move the frame record before stack arguments can overwrite it. The
+/// transfer scratch is reserved and has no live value between transfers.
+fn prepare_tail_call(
   buffer : CodeBuffer,
-  plan : TailCallFramePlan,
-) -> Int32? raise X64EmitError {
-  if plan.synthetic_return_size > 0 {
-    emit_sp_adjust(buffer, true, plan.transfer_size)
-    emit_rex_w(buffer.encoder, 1, 0)
-    buffer.emit_byte(0x8D)
-    emit_modrm(buffer.encoder, 0, 10, 5)
-    let displacement = buffer.position()
-    emit_u32_le(buffer.encoder, 0)
-    buffer.encoder.x86_emit_mov_m64_r64(4, 0, 10)
-    return Some(displacement)
+  frame : X64Frame,
+  stack_size : Int32,
+) -> (Int32, Int32) raise X64EmitError {
+  let (offset, stack_base) = frame.tail_call_offsets(stack_size)
+  if offset != frame.allocation_size() {
+    let scratch = fp_transfer_scratch()
+    emit_stack_access(buffer, true, V128, scratch, frame.allocation_size())
+    emit_stack_access(buffer, false, V128, scratch, offset)
   }
-  None
-}
-
-///|
-fn emit_tail_return_thunk(
-  buffer : CodeBuffer,
-  plan : TailCallFramePlan,
-  thunk_address : Int32?,
-) -> Unit raise X64EmitError {
-  if plan.synthetic_return_size > 0 {
-    buffer.patch_local_rip_disp32(thunk_address.unwrap(), buffer.position())
-    emit_sp_adjust(buffer, false, plan.thunk_cleanup_size)
-    buffer.encoder.x86_emit_ret()
-  }
+  (offset, stack_base)
 }
 
 ///|
@@ -4092,7 +4066,8 @@ fn emit_instruction(
     }
   }
   let mut metadata_offset = buffer.position()
-  match function.instruction(instruction).unwrap() {
+  let inst = function.instruction(instruction).unwrap()
+  match inst {
     IncomingReg(_, _) | IncomingStack(_, _) | IncomingResultArea(_) =>
       emit_incoming_values(
         buffer,
@@ -4808,13 +4783,7 @@ fn emit_instruction(
       buffer.emit_byte(0x90)
     }
     PlatformCall(target, _) | ReturnsTwicePlatformCall(target, _) => {
-      emit_call_arguments(
-        buffer,
-        allocation,
-        frame,
-        instruction,
-        function.instruction(instruction).unwrap(),
-      )
+      emit_call_arguments(buffer, allocation, frame, instruction, inst)
       metadata_offset = buffer.position()
       buffer.emit_byte(0xE8)
       let displacement = buffer.position()
@@ -4823,14 +4792,8 @@ fn emit_instruction(
         Relocation(displacement, X64PcRelative32, External(target)),
       )
     }
-    InternalCall(target, _, plan) => {
-      emit_call_arguments(
-        buffer,
-        allocation,
-        frame,
-        instruction,
-        function.instruction(instruction).unwrap(),
-      )
+    InternalCall(_, _, plan) | InternalCallIndirect(_, plan) => {
+      emit_call_arguments(buffer, allocation, frame, instruction, inst)
       if plan.result_area_register() is Some(destination) {
         guard frame.result_area_offset() is Some(offset) else {
           raise MissingResultArea
@@ -4838,66 +4801,47 @@ fn emit_instruction(
         emit_stack_address(buffer, destination, offset)
       }
       metadata_offset = buffer.position()
-      buffer.emit_byte(0xE8)
-      let displacement = buffer.position()
-      emit_u32_le(buffer.encoder, 0)
-      buffer.relocations.push(
-        Relocation(displacement, X64PcRelative32, Code(target)),
-      )
-    }
-    InternalCallIndirect(_, plan) => {
-      let callee_register = @vcode.PhysicalReg(0, Int)
-      emit_call_arguments(
-        buffer,
-        allocation,
-        frame,
-        instruction,
-        function.instruction(instruction).unwrap(),
-      )
-      if plan.result_area_register() is Some(destination) {
-        guard frame.result_area_offset() is Some(offset) else {
-          raise MissingResultArea
-        }
-        emit_stack_address(buffer, destination, offset)
+      if inst is InternalCall(target, _, _) {
+        buffer.emit_byte(0xE8)
+        let displacement = buffer.position()
+        emit_u32_le(buffer.encoder, 0)
+        buffer.relocations.push(
+          Relocation(displacement, X64PcRelative32, Code(target)),
+        )
+      } else {
+        buffer.encoder.x86_emit_call_r64(0)
       }
-      metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_call_r64(callee_register.id)
+      if plan.stack_size > 0 {
+        // Internal callees pop their arguments. Reclaim the outgoing area.
+        buffer.encoder.x86_emit_sub_rsp_imm32(plan.stack_size)
+      }
     }
-    TailCallDirect(target, _, plan) => {
-      let tail_frame = frame.tail_call_plan(plan.stack_size)
+    TailCallDirect(_, _, plan) | TailCallIndirect(_, plan) => {
+      let (record_offset, stack_base) = prepare_tail_call(
+        buffer,
+        frame,
+        plan.stack_size,
+      )
       emit_call_arguments(
         buffer,
         allocation,
         frame,
         instruction,
-        function.instruction(instruction).unwrap(),
+        inst,
+        stack_base~,
       )
-      emit_epilogue(buffer, frame)
-      let thunk_address = emit_tail_return_thunk_setup(buffer, tail_frame)
+      emit_epilogue(buffer, frame, record_offset)
       metadata_offset = buffer.position()
-      buffer.emit_byte(0xE9)
-      let displacement = buffer.position()
-      emit_u32_le(buffer.encoder, 0)
-      buffer.relocations.push(
-        Relocation(displacement, X64PcRelative32, Code(target)),
-      )
-      emit_tail_return_thunk(buffer, tail_frame, thunk_address)
-    }
-    TailCallIndirect(_, plan) => {
-      let tail_frame = frame.tail_call_plan(plan.stack_size)
-      let callee_register = @vcode.PhysicalReg(0, Int)
-      emit_call_arguments(
-        buffer,
-        allocation,
-        frame,
-        instruction,
-        function.instruction(instruction).unwrap(),
-      )
-      emit_epilogue(buffer, frame)
-      let thunk_address = emit_tail_return_thunk_setup(buffer, tail_frame)
-      metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_jmp_r64(callee_register.id)
-      emit_tail_return_thunk(buffer, tail_frame, thunk_address)
+      if inst is TailCallDirect(target, _, _) {
+        buffer.emit_byte(0xE9)
+        let displacement = buffer.position()
+        emit_u32_le(buffer.encoder, 0)
+        buffer.relocations.push(
+          Relocation(displacement, X64PcRelative32, Code(target)),
+        )
+      } else {
+        buffer.encoder.x86_emit_jmp_r64(0)
+      }
     }
     Jump => {
       emit_edge_moves(buffer, function, allocation, frame, block, 0)
@@ -4959,9 +4903,13 @@ fn emit_instruction(
       buffer.emit_trap(reason.native_payload().reinterpret_as_int())
     }
     Return => {
-      emit_epilogue(buffer, frame)
+      emit_epilogue(buffer, frame, frame.allocation_size())
       metadata_offset = buffer.position()
-      buffer.encoder.x86_emit_ret()
+      if function.protocol() == Internal {
+        buffer.encoder.x86_emit_ret_pop(frame.incoming_args_size())
+      } else {
+        buffer.encoder.x86_emit_ret()
+      }
     }
   }
   metadata_offset

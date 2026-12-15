@@ -230,14 +230,13 @@ fn a64_emit_store_result_to_values_vec(
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
-  return_area_offset : Int32,
 ) -> Unit raise HostcallImportTrampolineError {
   match location {
     CallResultRegister(preg) =>
       a64_emit_memory_slot(code, ty, preg.id, 19, values_offset)
     CallResultArea(offset, _) => {
       let scratch = 16
-      a64_emit_load_slot(code, ty, scratch, return_area_offset + offset)
+      a64_emit_load_slot(code, ty, scratch, offset)
       a64_emit_memory_slot(code, ty, scratch, 19, values_offset)
     }
   }
@@ -293,7 +292,7 @@ fn build_aarch64_hostcall_import_trampoline(
   if frame_size > 0 {
     a64_emit_load_slot(code, I64, 23, frame_size - 16)
     a64_emit_load_slot(code, I64, 30, frame_size - 8)
-    a64_emit_adjust_imm(code, 31, 31, frame_size)
+    a64_emit_adjust_imm(code, 31, 31, frame_size + plan.stack_size)
   }
   a64_emit_ret(code)
   code.code()
@@ -392,14 +391,13 @@ fn x64_emit_store_result_to_values_vec(
   ty : @types.ValueType,
   location : @vcode.CallResultLocation,
   values_offset : Int32,
-  return_area_offset : Int32,
 ) -> Unit {
   match location {
     CallResultRegister(preg) =>
       x64_emit_store_slot_base(code, ty, preg.id, 14, values_offset)
     CallResultArea(offset, _) => {
       let scratch = if is_hostcall_int_class(ty) { 10 } else { 15 }
-      x64_emit_load_slot(code, ty, scratch, return_area_offset + offset)
+      x64_emit_load_slot(code, ty, scratch, offset)
       x64_emit_store_slot_base(code, ty, scratch, 14, values_offset)
     }
   }
@@ -453,7 +451,7 @@ fn build_x64_hostcall_import_trampoline(
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
   code.x86_emit_add_rsp_imm32(frame_size)
-  code.x86_emit_ret()
+  code.x86_emit_ret_pop(plan.stack_size)
   code.code()
 }
 
@@ -515,6 +513,7 @@ fn build_aarch64_entry_trampoline(
     value_offset = value_offset + hostcall_value_byte_count(ty)
   }
   a64_emit_blr(code, 20)
+  // The callee popped the arguments, leaving SP at the result area.
   let mut result_offset = value_offset
   for i, ty in result_types {
     a64_emit_store_result_to_values_vec(
@@ -522,16 +521,15 @@ fn build_aarch64_entry_trampoline(
       ty,
       result_locations[i],
       result_offset,
-      return_area_offset,
     )
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
   a64_emit_load_imm64_fixed(code, 0, 0L)
-  a64_emit_load_slot(code, I64, 19, save_area_offset)
-  a64_emit_load_slot(code, I64, 20, save_area_offset + 8)
-  a64_emit_load_slot(code, I64, 23, save_area_offset + 16)
-  a64_emit_load_slot(code, I64, 30, save_area_offset + 24)
-  a64_emit_adjust_imm(code, 31, 31, frame_size)
+  a64_emit_load_slot(code, I64, 19, return_area_size)
+  a64_emit_load_slot(code, I64, 20, return_area_size + 8)
+  a64_emit_load_slot(code, I64, 23, return_area_size + 16)
+  a64_emit_load_slot(code, I64, 30, return_area_size + 24)
+  a64_emit_adjust_imm(code, 31, 31, frame_size - outgoing_stack_size)
   a64_emit_ret(code)
   code.code()
 }
@@ -588,6 +586,7 @@ fn build_x64_entry_trampoline(
     value_offset = value_offset + hostcall_value_byte_count(ty)
   }
   code.x86_emit_call_r64(13)
+  // The callee popped the arguments, leaving RSP at the result area.
   let mut result_offset = value_offset
   for i, ty in result_types {
     x64_emit_store_result_to_values_vec(
@@ -595,12 +594,11 @@ fn build_x64_entry_trampoline(
       ty,
       result_locations[i],
       result_offset,
-      return_area_offset,
     )
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
   code.x86_emit_mov_imm64(0, 0L)
-  code.x86_emit_add_rsp_imm32(stack_adjust)
+  code.x86_emit_add_rsp_imm32(return_area_size)
   code.x86_emit_pop_r64(14)
   code.x86_emit_pop_r64(13)
   code.x86_emit_pop_r64(12)

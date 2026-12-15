@@ -5,34 +5,65 @@
 | State or operation | Current owner | Why native storage or control remains |
 | --- | --- | --- |
 | Wasm objects, object identities, contiguous payload, mark/sweep/compaction | Managed `GCHeapHandle` and native heap implementation | Generated code directly addresses this layout; moving payloads requires refreshing native heap pointers. Logical Store reachability is expanded by MoonBit. |
-| Allocation retries and classification of collection failure, quota denial and exhaustion | MoonBit `native/ffi/gc_heap.mbt::allocate` | Three call-scoped primitives attempt a physical allocation, collect pinned roots, and read the last physical admission result. C has no retry loop. |
+| Ordinary struct and array allocation under pressure or after failure | MoonBit `native/ffi/gc_heap.mbt::allocate` | C detects pressure against the published limit, attempts physical allocation, assembles pinned roots and reports admission. MoonBit orders collections and retries and classifies failures. |
+| Collection cadence and next allocation allowance | MoonBit `native/ffi/gc_collection.mbt` | C reports generation eligibility and occupancy, maintains remembered edges and translates an allowance into a byte limit for generated code. |
 | Explicit, live activation, spilled, table and parked roots | Native activation/root registrations plus MoonBit Store visitor | Native stack maps and parked stacks contain machine addresses. The Store visitor traces MoonBit wrappers, exceptions and continuations; its closure exists only during an execution/collection scope. |
-| Collection/rollback protocol, visitor ownership and reentry | MoonBit `CollectionState` | Native code copies root spans and mutates physical object storage. A cached precision flag occupies existing padding and is written from MoonBit outside an active collection; no duplicate visitor or phase machine remains in C. |
+| Collection/rollback protocol, visitor ownership and reentry | MoonBit `CollectionState` | Native code copies root spans and mutates physical object storage. MoonBit updates the cached precision flag outside an active collection. |
 | Stable exception identity, tag layouts, payload registry, admission and reclamation | MoonBit `ExceptionState` with packed numeric metadata and an RC-retained native callback view | One RC storage owner holds fallible payload buffers and physical root/quota leases. C has no identity registry or reclamation decisions. Handler jump buffers remain a control-transfer primitive. |
 | Continuation identities, admission, marks, retirement and sealing | MoonBit `ContinuationState`; an RC bridge retains it | RC physical storage owns bodies, buffers and root/quota leases. Active native cancellation scopes pin bodies directly. Saved machine stacks, platform contexts and stack transfers remain native primitives. |
 | Immutable callable metadata | MoonBit registry with RC-retained native array view | Existing example of one logical owner and direct native reads without a second mutable registry. |
 | Builtin/import semantics and typed values | MoonBit Store host functions plus the shared hostcall trampoline | Native code transports typed value slots and performs ABI entry/exit; import names do not select duplicate C host implementations. |
-| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
+| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native/ffi` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
 
 ## Native source ownership
 
-The `wasmoon_jit/native` packages own quota reservations, cleanup callbacks
-and fallible allocations (`ownership`), executable mappings (`exec_memory`),
-host feature queries (`platform`), and debug metadata registration (`dwarf`).
-The WASI and reactor packages in `wasmoon` build their own stubs and share the
-descriptor code in `wasmoon/host_io`.
+Moon 0.1.20261207 stops scanning for headers at nested package manifests.
+Compiling C stubs in the same package as their shared headers lets Moon
+rebuild all affected objects after a header edit, avoiding
+[mixed layouts](https://github.com/Milky2018/wasmoon/issues/595).
+Other packages use the MoonBit bindings.
+
+- `wasmoon_jit/native/ffi` owns the JIT bindings and managed handles.
+  The `native`, `callable`, `exec_memory`, `global_cell` and `dwarf` packages
+  re-export their existing interfaces. The runtime extends
+  `TrapSymbols` with its private symbol data. The JIT retains that data for
+  the registration's lifetime without depending on the runtime.
+- `wasmoon/host_io` owns the shared Windows descriptors, WASI buffer checks
+  and reactor bindings. The `wasi` subpackage re-exports the checked APIs.
+
+The `native/bridge` heap and `host_io/reactor` registration logic use
+`#internal` bindings from their respective owners. They define their errors
+locally so callers can still qualify constructors with the original package.
 
 The JIT context, trap activation, parked roots and guest-call helpers share
-private state during a single invocation. The native package builds one archive
-for these C objects, executable memory, DWARF registration and the shared
-allocator. GNU ld scans package archives once in dependency order. Keeping the C
-call graph in one archive allows each MoonBit API package to link independently
-and keeps the allocator's failure counter unique per thread. The `context`,
-`control`, `memory` and `gc` directories own the corresponding layouts and
-operations. `code` owns the entry trampoline, and `abi` contains the platform
-assembly and generated guest bridges. Each translation unit includes the
-contracts it uses. Test fixtures that inspect these layouts compile as separate
-archive members in `testing`.
+private state during a single invocation. The FFI package builds one archive
+for these C objects, the callable view, executable memory, DWARF registration
+and the shared allocator. GNU ld scans package archives once in dependency
+order. A single archive lets each MoonBit API package link independently
+and keeps the allocator's failure counter unique per thread.
+
+The test helpers in `native/ffi/testing` share the JIT headers but compile
+as separate archive members. MSVC builds use separate guest bridges for
+tests so production links can omit the test objects.
+
+## Remaining native decisions after the migrations
+
+The boundary for [#596 (ISS-635)](https://github.com/Milky2018/wasmoon/issues/596)
+is the point where the caller can safely regain control. These paths still
+make decisions in C.
+
+| Path under `native/ffi` | Decision retained in C | Ownership constraint |
+| --- | --- | --- |
+| `control/hostcall.c`, `control/trap.c`, `control/fiber.c` | Check slot bounds, interpret resume status, deliver a pending exception before a trap, decrement and refill the poll counter, and detach or abandon activations. | MoonBit supplies the host result, cancellation predicate and scheduling settings. Native activations pin the invocation's controls across reentry. Generated polls can address the counter directly. The standalone native scheduling default of 1024 still duplicates the high-level default. |
+| `control/exception.c`, `control/guest_continuation.c` | Select a handler, restore root scopes, forward a suspension, and release pins on failed transfer or cancellation. | These decisions depend on the current machine stack and its handler chain. Registry operations must return before a jump or stack switch. |
+| `code/trap_code.c`, `control/trap.c` | Attribute a fault to reachable code and a guarded memory, then recover or pass the fault on. | Installation supplies code ranges and import reachability. Signal handling cannot call a managed visitor or allocate. |
+| `gc/gc_type_cache.c`, `gc/gc_ops.c` | Classify encoded references, test cached subtypes and raise cast, null and bounds traps. | The Store supplies canonical types. Compiled helpers consume native words and metadata directly. These checks still need parity tests against the interpreter. |
+| `memory/segment_ops.c` | Check dropped segments and bounds before admission. A packed data constructor can request one collection and must re-read the segment and layout afterward. | A visitor can change the binding. Keeping a borrowed source across collection or using the ordinary retry loop would change lifetime or trap ordering. |
+| `memory/memory_ops.c`, `memory/managed_table.c`, `memory/atomic_wait.c` | Enforce growth limits, resize reservations, publish aliased table views, expire or wake waiters and release them on cancellation. | The Store sets limits and owns logical resources. Shared memory growth and waiter transitions must stay synchronized with native publication. Atomic quota counters and physical leases live in `native/ffi/ownership`. |
+
+These are limits on the migration. In particular, the interpreter and JIT
+still implement separate instruction checks. Moving those checks requires
+preserving guest trap ordering, callback lifetimes and hot-path costs.
 
 ## Synchronous GC allocation call
 
@@ -42,14 +73,16 @@ archive members in `testing`.
    one of struct words, array fill word, array words, struct slots, array fill
    slot or array slots. These formats describe native storage, not a generic
    runtime opcode dispatcher.
-3. After the first physical allocation fails, the heap calls a closed MoonBit
-   `FuncRef`. It captures no Store, heap or
+3. On pressure before the first attempt, or after a failed ordinary attempt,
+   the heap calls a closed MoonBit `FuncRef`. It captures no Store, heap or
    closure and creates no RC cycle. The request uses `#external`: it is a
    borrowed C stack address, not an external object that MoonBit can finalize.
-4. MoonBit decides whether to collect and retry after that initial failure. The
-   existing budgets remain three collections for word inputs and one for full
-   slots. A collection failure returns trap 10, independently of allocation
-   exhaustion (9), payload quota (25) and identity quota (26).
+4. MoonBit permits a young collection before the initial attempt under
+   pressure. A failed allocation requires full collection. The retry budgets
+   remain three for word inputs and one for full slots, independent of any
+   initial pressure collection. A collection failure returns trap 10,
+   independently of allocation exhaustion (9), payload quota (25) and
+   identity quota (26).
 5. The callback returns either a positive object identity or a negative trap
    code. The native caller releases temporary root/default buffers before
    raising a trap. Neither allocation primitives nor the callback transfer
@@ -60,21 +93,26 @@ buffers reside in the bridge/caller storage, not inside the movable Wasm heap.
 The context retains its heap; collection additionally retains the heap while
 invoking a visitor that can retire owners. Canonical runtime type binding is
 performed on every successful physical attempt, for word and slot layouts.
-Activation root assembly remains in `gc_collect_for_alloc_internal`; its
+Activation root assembly remains in `gc_collect_for_alloc_indexed_internal`. Its
 guard protects native scratch preparation before the heap-wide coordinator
 is entered.
-The non-callback physical root-copy, sweep and compaction loops capture a
-stable native scan span: their writes cannot resize descriptor storage or
-change its object count. This removes descriptor reloads forced by potential
-C aliasing. The policy pointer is appended to the heap descriptor, preserving
-all existing field offsets. Neither change reuses identities or changes which
-objects are marked or reclaimed.
 A failed visitor receives the existing abort phase before the error returns.
 
-This fixes an existing difference: word allocation helpers used to collapse a
-failed collection into allocation exhaustion, while wide helpers reported
-missing precise roots. Regression tests now require the precise-root error
-and successful subsequent reuse for all six allocation formats.
+## Allocation allowance
+
+The initial allowance is 64 MiB. After a successful full collection or
+rollback, MoonBit allows the larger of 64 MiB and live payload bytes.
+Generational collections, including periodic majors, keep a 16 MiB nursery.
+If the young visitor declines, the full collection uses the live-set rule.
+An aborted trace leaves the previous limit intact. Publication precedes
+auxiliary cleanup and the completion visitor, which can allocate again.
+
+The moving heap caps the resulting end offset at `INT32_MAX`. The experimental
+stable heap counts live bytes without holes, adds the allowance to the end of
+the payload, and debits it when recycling a hole. Both use the same MoonBit
+decision even when rollback empties the heap and skips physical compaction.
+Previously that path retained the old limit, including any nursery allowance
+and the size of discarded objects.
 
 ## Collection and rollback protocol
 
@@ -110,11 +148,9 @@ The borrowed request is neither RC-managed nor retained past the callback.
 No trap or stack switch occurs while a MoonBit coordinator frame is active.
 
 Native code retains root-span copying, stack-map access, physical mark/sweep,
-compaction, rollback mutation and accounting primitives. The cached precision
-view uses an existing 4-byte gap before the allocation-policy pointer: the
-macOS ARM64 native heap descriptor stays 160B, with allocation field offsets
-unchanged. There is one additional managed coordinator per heap, not per object
-or allocation; JIT context layout is unchanged. Private test helpers receive a
+compaction, rollback mutation and accounting primitives. The precision flag
+and limit remain in the existing heap layout. There is one managed coordinator
+per heap. Private test helpers receive a
 heap made by the managed constructor, so tests do not have a second collector
 without its state. The raw physical constructor is now private to its C file.
 
@@ -124,7 +160,7 @@ native callback contract; no public registry/layout getters are introduced.
 
 ## Exception registry and native control transfer
 
-`jit_ffi/exceptions.mbt` owns an `Array` of unboxed identity/liveness/mark
+`native/ffi/exceptions.mbt` owns an `Array` of unboxed identity/liveness/mark
 records, immutable reference-bearing tag masks, sealing and quota admission.
 Identities remain monotonic across reclamation. Lookup first estimates a slot
 from monotonic identities, validates the complete live identity, then falls
@@ -209,18 +245,23 @@ continuation leases now have separate idempotent counters; unregistering the
 last lease clears only the matching borrowed adapter. The regression reproduces
 the earlier defect independently of the registry migration.
 
-## Native test ownership and shared headers
+## Validation scope
 
-The C helpers and platform assembly that inspect private JIT layouts live
-under `native/ffi/testing` without a second package declaration. Their object
-files remain separate archive members. Production linking must leave their
-unreferenced objects out; the local release symbol check verifies this rather
-than assuming it. Their MSVC guest bridges remain a separate generated object,
-so production bridge references do not pull test targets into an application.
-The MoonBit facade keeps its original package and imports.
+The original migration runs passed on macOS ARM64, Linux AMD64, Linux
+ASan/UBSan and Windows AMD64 with both Clang and MSVC.
 
-C code that crosses a package boundary includes the owner's header. Examples
-include quota reservations, fallible allocations, the callable registry view
-and Windows descriptor operations. The VMContext and trap activation layouts
-stay inside the FFI package. Header dependency tracking is covered by
-[issue #595](https://github.com/Milky2018/wasmoon/issues/595).
+| Accepted change | Historical CI | Measurements and limitations |
+| --- | --- | --- |
+| Initial allocation policy and exception registry | [#541, d581acd5](https://github.com/Milky2018/wasmoon/actions/runs/39189010862) | [Exception timings](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/docs/evidence/exception-performance-2026-10-16/README.md) retain overhead for snapshots and rethrows. |
+| Collection, continuation lifecycle and private layouts | [#542, c6c92283](https://github.com/Milky2018/wasmoon/actions/runs/39200929903) | [Collection](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/docs/evidence/gc-coordination-2026-10-19/README.md) and [continuation](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/docs/evidence/continuation-lifecycle-2026-10-19/README.md) timings describe specific local workloads. |
+| Builtin routing and x64 overflow results | [#543, 80e0994b](https://github.com/Milky2018/wasmoon/actions/runs/39207442031) | The [x64 probe](https://github.com/Milky2018/wasmoon/blob/b27debaf5907d5cdafa5a25c2b79809ea642a9af/docs/evidence/builtin-routing-2026-10-19/README.md) ran under Rosetta. Windows coverage comes from the two CI jobs. |
+
+Those results apply only to the listed revisions. For changes to allocation
+or collection, run the shared fixtures in `modules/wasmoon/sanitizer_testsuite`
+and `moonx scripts/run_sanitizers.mbtx`. They cover allocation failures,
+reentry, parked roots, cancellation and rollback. Exercise the Core GC suite
+on both engines and repeat the allowance tests with
+`WASMOON_EXPERIMENT_STABLE_HEAP=1`. The sanitizer runner instruments native
+stubs and generated application C. JIT machine code and MoonBit runtime
+objects are excluded. Leak detection requires Linux. Changes to callback
+signatures also need fresh Windows Clang and MSVC runs.

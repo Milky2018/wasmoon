@@ -8,7 +8,7 @@
 #include "memory_ops.h"
 #include "table.h"
 #include "../context/callable_lookup.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include <stdlib.h>
 #ifdef _WIN32

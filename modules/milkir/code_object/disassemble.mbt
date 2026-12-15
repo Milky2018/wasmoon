@@ -1,12 +1,12 @@
 ///|
-pub using @objdump {type Architecture, type InlineData}
+pub using @disasm {type Architecture, type InlineData}
 
 ///|
 /// Decode emitted bytes at function-relative addresses.
 pub fn UnlinkedCodeObject::disassemble(
   self : UnlinkedCodeObject,
 ) -> Array[(Int32, String)] raise {
-  @objdump.disassemble(
+  @disasm.disassemble(
     self.architecture,
     self.code,
     inline_data=self.inline_data,
@@ -18,5 +18,5 @@ pub fn UnlinkedCodeObject::disassemble(
 pub fn UnlinkedCodeObject::format_assembly(
   self : UnlinkedCodeObject,
 ) -> String raise {
-  @objdump.dump(self.architecture, self.code, inline_data=self.inline_data)
+  @disasm.dump(self.architecture, self.code, inline_data=self.inline_data)
 }

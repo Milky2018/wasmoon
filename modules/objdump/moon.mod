@@ -2,7 +2,7 @@ name = "Milky2018/objdump"
 
 version = "0.23.0"
 
-readme = "README.mbt.md"
+readme = "disasm/README.mbt.md"
 
 repository = "https://github.com/Milky2018/wasmoon.git"
 

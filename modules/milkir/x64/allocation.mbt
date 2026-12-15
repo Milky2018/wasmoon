@@ -293,11 +293,71 @@ fn verify_target_allocation(
 }
 
 ///|
+fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
+  match inst {
+    Move(_)
+    | CarrierMove(_, _)
+    | Convert(WrapI64ToI32 | ZeroExtendKnownI32)
+    | IntUnary(_, Mvn | Neg | Rev)
+    | FloatUnary(_, Negate | Absolute)
+    | VectorReplaceLane(_, _)
+    | VectorBitwise(Not | BitSelect) => 1
+    IntShiftImmediate(_, Lsl | Asr | Lsr, amount) =>
+      if amount > 0 {
+        1
+      } else {
+        0
+      }
+    IntShiftImmediate(_, Ror | Rol, amount) =>
+      if amount > 0 && !features.bmi2 {
+        1
+      } else {
+        0
+      }
+    IntBinaryImmediate(width, And, bits) =>
+      if (width == W64 && bits == 0xFFFFFFFFUL) ||
+        bits == 0xFFUL ||
+        bits == 0xFFFFUL {
+        0
+      } else {
+        1
+      }
+    IntBinaryImmediate(_, Orr | Eor, _) => 1
+    IntBinary(_, Sub | Ror | Rol) => 1
+    IntBinary(_, Lsl | Asr | Lsr) => if features.bmi2 { 0 } else { 1 }
+    IntBinary(_, Mul | And | Orr | Eor) => 3
+    FloatBinary(_, Add | Sub | Mul | Div) | VectorBitwise(And | Or | Xor) =>
+      if features.avx {
+        0
+      } else {
+        1
+      }
+    VectorFloatBinary(_, PseudoMin | PseudoMax) =>
+      if features.avx {
+        0
+      } else {
+        2
+      }
+    VectorFloatBinary(_, Min | Max)
+    | VectorIntBinary(I64x2, Mul | Min(_) | Max(_)) => 0
+    VectorFloatBinary(_, Add | Sub | Mul | Div) | VectorIntBinary(_, _) =>
+      if features.avx {
+        0
+      } else {
+        1
+      }
+    VectorIntShift(_, _) => 1
+    _ => 0
+  }
+}
+
+///|
 fn allocate_verified(
   function : @vcode.Function[X64Inst],
   on_phase~ : ((String?) -> Unit)? = None,
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify_allocation~ : Bool = true,
+  features~ : X64Features = X64Features::baseline(),
   allocation_session~ : @vcode_regalloc.AllocationSession = AllocationSession(),
   allocation_environment~ : @vcode_regalloc.VCodeAllocationEnvironment = @vcode_regalloc.VCodeAllocationEnvironment(
     allocatable_physical_regs(),
@@ -311,6 +371,7 @@ fn allocate_verified(
     on_statistics~,
     verify=verify_allocation,
     reads_value_homes=is_function_output,
+    reusable_inputs=inst => x64_reusable_inputs(features, inst),
   ) catch {
     error => raise AllocatorFailure(cause=error)
   }

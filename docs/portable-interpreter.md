@@ -22,21 +22,13 @@ The guest stores and loads its argument, invokes the callback, and returns 43.
 The example also verifies the callback argument, stored memory and budget
 restoration. It uses `defer` for resource cleanup.
 
-The module is included in the lockstep release group. The command above uses
-workspace sources; use the matching module version when embedding from the
-registry. See the [0.18.0 release notes](releases/0.18.0.md) for migration details.
+The command uses workspace sources. Check [release scope](support.md#source-and-release)
+when using a published module.
 
 ## Dependency and implementation boundaries
 
-`wasmoon` is a dual-target (`native+wasm`) universal runtime module that depends
-on `wasmoon_jit` only when targeting `native`:
-
-```text
-wasmoon (native+wasm) -> wasm_core, wasm_component
-wasmoon [native only] -> wasmoon_jit -> milkir -> {regalloc, x64_target, aarch64_target}
-```
-
-Arrows point from consumers to their dependencies. On `--target wasm`, neither
+See the [workspace dependencies](architecture.md#workspace-and-ownership)
+for module ownership. On `--target wasm`, neither
 `wasmoon/runtime` nor `wasmoon/executor` imports `wasmoon_jit` or links native C
 archives.
 
@@ -155,19 +147,17 @@ declare that native-only error effect; `native` constructors retain their effect
 ## Verification
 
 ```sh
-moon check modules/wasmoon/runtime modules/wasmoon/executor \
-  modules/wasmoon/wast/core modules/wasmoon/cmd/core-wast \
-  modules/wasmoon/examples/embedding --target wasm --warn-list +73 --deny-warn
-moon test modules/wasmoon/runtime modules/wasmoon/executor \
-  modules/wasmoon/wast/core --target wasm --warn-list +73 --deny-warn
+moon check --target wasm --warn-list +73 --deny-warn
+moon test --target wasm --warn-list +73 --deny-warn
+moon run modules/wasmoon/examples/embedding --target wasm --warn-list +73 --deny-warn
 moonx scripts/run_portable_core_wast.mbtx
 ```
 
 The corpus runner builds two actual executables from the same interpreter,
 executes every selected WAST file on both targets, checks exit statuses and
 assertion counts, and retains per-file source hashes and diagnostics. The
-`Wasm interpreter` CI job explicitly selects these runtime packages and the
-embedding, so filtering native packages out cannot create a false green.
+`Wasm interpreter` CI job checks and tests the workspace on wasm and runs
+the embedding separately.
 Platform-native CI and sanitizer acceptance remain separate requirements.
 
 ### Strict text validation

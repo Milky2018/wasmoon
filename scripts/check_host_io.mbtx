@@ -18,7 +18,7 @@ async fn main {
   ).parse()
   let tmp = @fs.tmpdir(prefix="wasmoon-host-io-")
   defer @fs.remove(tmp, recursive=true)
-  let host = @fs.realpath("modules/wasmoon/host_io")
+  let host = @fs.realpath("modules/wasmoon/host_io/stubs")
   guard @async.platform is Windows else { fail("requires Windows") }
   let probes = @fs.realpath("scripts/tests/native")
   let root = tmp + "/root"

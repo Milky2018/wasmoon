@@ -72,6 +72,10 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
     eviction_conflicts: [],
     register_order: [],
     register_order_marks: [],
+    reuse_register_order: [],
+    reuse_peer_offsets: [],
+    reuse_peer_counts: [],
+    reuse_peer_targets: [],
     physical_register_indexes: [],
     clobber_index: RegisterClobberIndex(0),
     queue_items: [],
@@ -617,6 +621,121 @@ fn push_bundle_register_index(
   if candidate >= 0 && !order_marks[candidate] {
     order_marks[candidate] = true
     order.push(candidate)
+  }
+}
+
+///|
+const MAX_REUSE_PEERS_PER_VALUE : Int32 = 8
+
+///|
+fn[F : FunctionView] for_each_reusable_pair(
+  function : F,
+  visit : (Int32, Int32) -> Unit,
+) -> Unit {
+  for block in 0..<function.block_count() {
+    for inst_idx in 0..<function.block_instruction_count(block) {
+      let inst = function.block_instruction_at(block, inst_idx)
+      let mask = function.instruction_reusable_inputs(inst)
+      if mask == 0 {
+        continue
+      }
+      let operands = function.instruction_operands(inst)
+      let mut def_vreg : VirtualReg? = None
+      for op in operands {
+        if op.role is Def || op.role is UseDef {
+          def_vreg = Some(op.vreg)
+          break
+        }
+      }
+      guard def_vreg is Some(def) else { continue }
+      for use_idx, op in operands {
+        if use_idx >= 31 {
+          break
+        }
+        if (mask & (1 << use_idx)) != 0 &&
+          (op.role is Use || op.role is UseDef) &&
+          op.vreg != def &&
+          op.vreg.class == def.class {
+          visit(def.id, op.vreg.id)
+        }
+      }
+    }
+  }
+}
+
+///|
+fn[F : FunctionView] build_reuse_peer_index(
+  function : F,
+  session : AllocationSession,
+) -> Bool {
+  let value_count = function.value_count()
+  let counts = session.reuse_peer_counts
+  reset_dense_array(counts, value_count, 0)
+  let mut has_edges = false
+  for_each_reusable_pair(function, (def_id, use_id) => {
+    if counts[def_id] < MAX_REUSE_PEERS_PER_VALUE &&
+      counts[use_id] < MAX_REUSE_PEERS_PER_VALUE {
+      counts[def_id] += 1
+      counts[use_id] += 1
+      has_edges = true
+    }
+  })
+  if !has_edges {
+    return false
+  }
+  let offsets = session.reuse_peer_offsets
+  reset_dense_array(offsets, value_count + 1, 0)
+  let mut total = 0
+  for id in 0..<value_count {
+    offsets[id] = total
+    total += counts[id]
+    counts[id] = 0
+  }
+  offsets[value_count] = total
+  let targets = session.reuse_peer_targets
+  reset_dense_array(targets, total, -1)
+  for_each_reusable_pair(function, (def_id, use_id) => {
+    if offsets[def_id] + counts[def_id] < offsets[def_id + 1] &&
+      offsets[use_id] + counts[use_id] < offsets[use_id + 1] {
+      targets[offsets[def_id] + counts[def_id]] = use_id
+      counts[def_id] += 1
+      targets[offsets[use_id] + counts[use_id]] = def_id
+      counts[use_id] += 1
+    }
+  })
+  true
+}
+
+///|
+fn collect_bundle_reuse_registers(
+  bundle : Int32,
+  context : AllocationContext,
+  segments : Array[AllocationSegment],
+  preferred_by_value : Array[Int32],
+  order_marks : Array[Bool],
+  has_reuse_peers : Bool,
+  reuse_offsets : Array[Int32],
+  reuse_counts : Array[Int32],
+  reuse_targets : Array[Int32],
+  reuse_order : Array[Int32],
+) -> Unit {
+  reuse_order.clear()
+  if !has_reuse_peers {
+    return
+  }
+  for segment_id in context.segments[bundle] {
+    let v = segments[segment_id].value.id
+    let start = reuse_offsets[v]
+    let end = start + reuse_counts[v]
+    for i in start..<end {
+      let peer = reuse_targets[i]
+      if peer >= 0 {
+        let reg = preferred_by_value[peer]
+        if reg >= 0 && !order_marks[reg] && !reuse_order.contains(reg) {
+          reuse_order.push(reg)
+        }
+      }
+    }
   }
 }
 
@@ -1186,6 +1305,80 @@ fn SplitCandidate::preferred_to(
 }
 
 ///|
+/// Recover individual gaps from a failed multi-segment spill bundle when the
+/// preceding segment's register stays free and unclobbered across the gap.
+fn[F : FunctionView] allocate_split_spill_segments(
+  function : F,
+  bundle : Int32,
+  context : AllocationContext,
+  environment : MachineEnv,
+  register_indexes : PhysicalRegisterIndex,
+  segments : Array[AllocationSegment],
+  segments_by_value : Array[Array[Int32]],
+  segment_owner : Array[Int32],
+  occupied : RegisterAllocationIndex,
+  clobbers : RegisterClobberIndex,
+  ranges : LiveRangeSet,
+  preferred_by_value : Array[Int32],
+  spill_sets : Array[SpillSet],
+  statistics : BundleAllocationCounters,
+) -> Unit {
+  let gap_segments = context.segments[bundle].copy()
+  context.states[bundle] = BundleSplit
+  statistics.bundle_splits = statistics.bundle_splits + 1
+  let spill_set = context.spill_sets[bundle]
+  for seg_id in gap_segments {
+    let child = context.add_bundle([seg_id], segments, spill_set, ranges~)
+    segment_owner[seg_id] = child
+    let segment = segments[seg_id]
+    let mut kept_register = -1
+    for peer_id in segments_by_value[segment.value.id] {
+      let peer = segments[peer_id]
+      if peer.range.end.block == segment.range.start.block &&
+        peer.range.end.inst + 1 == segment.range.start.inst &&
+        peer.location is SegmentReg(reg) &&
+        register_indexes.find(environment.allocatable_regs, reg) is Some(owner) {
+        let typed_slot = if environment.allocatable_regs[owner] == reg {
+          Some(owner)
+        } else {
+          environment.allocatable_regs.search(reg)
+        }
+        if typed_slot is Some(slot) {
+          let clobbered_at_handoff = peer.range.end.inst >= 0 &&
+            peer.range.end.inst % 2 == 0 &&
+            contains_physical_register(
+              function.instruction_clobbers(
+                function.block_instruction_at(
+                  peer.range.end.block,
+                  peer.range.end.inst / 2,
+                ),
+              ),
+              reg,
+            )
+          let assigned = occupied.seek_key(slot, occupied.starts[seg_id])
+          let busy = assigned >= 0 &&
+            occupied.starts[assigned] <= occupied.ends[seg_id]
+          if !clobbered_at_handoff &&
+            !busy &&
+            !clobbers.first_intersection(slot, [seg_id], occupied).present {
+            kept_register = slot
+            break
+          }
+        }
+      }
+    }
+    if kept_register >= 0 {
+      record_bundle_allocation(
+        child, context, kept_register, environment, segments, occupied, preferred_by_value,
+        spill_sets,
+      )
+    } else {
+      force_spill_bundle(child, context, segments)
+    }
+  }
+}
+
+///|
 /// Check that allocation left every bundle resolved and every segment owned.
 ///
 /// Like `ProductionBundlePlan::validate`, a violation here is a defect in this
@@ -1341,10 +1534,12 @@ fn[F : FunctionView] allocate_bundles(
     environment.allocatable_regs.length(),
     false,
   )
+  let has_reuse_peers = build_reuse_peer_index(function, session)
+  let reuse_order = session.reuse_register_order
+  reuse_order.clear()
   let mut probe_id = 0
   let queue = BundleQueue::for_session(session, context.states.length())
   let initial = InitialBundleQueue(queue, context)
-  let min_move_cost = use_weight(ProgramPoint(0, 0), LiveDef, AnyReg, [])
   let probe_starts = FixedArray::make(
     environment.allocatable_regs.length(),
     BundleProbeStart::Unsearched,
@@ -1370,6 +1565,18 @@ fn[F : FunctionView] allocate_bundles(
       register_order,
       register_order_marks,
     )
+    collect_bundle_reuse_registers(
+      bundle,
+      context,
+      segments,
+      preferred_by_value,
+      register_order_marks,
+      has_reuse_peers,
+      session.reuse_peer_offsets,
+      session.reuse_peer_counts,
+      session.reuse_peer_targets,
+      reuse_order,
+    )
     let mut free_register : Int32? = None
     let mut eviction : Int32? = None
     eviction_conflicts.clear()
@@ -1382,12 +1589,9 @@ fn[F : FunctionView] allocate_bundles(
     let single = context.segments[bundle].length() == 1
     if single {
       let only = context.segments[bundle][0]
-      for candidate in 0..<register_count {
-        let register = bundle_register_candidate(
-          register_order, register_order_marks, candidate,
-        )
+      fn check_single_free(register : Int32) -> Bool {
         if register < 0 || environment.allocatable_regs[register].class != class {
-          continue
+          return false
         }
         statistics.register_probes += 1
         let assigned = occupied.seek_key(register, occupied.starts[only])
@@ -1396,7 +1600,7 @@ fn[F : FunctionView] allocate_bundles(
           statistics.occupied_segments_scanned += 1
           if occupied.starts[assigned] <= occupied.ends[only] {
             probe_starts[register] = Occupied(assigned)
-            continue
+            return false
           }
         }
         let clobber = clobbers.first_intersection(
@@ -1405,11 +1609,75 @@ fn[F : FunctionView] allocate_bundles(
           occupied,
         )
         if !clobber.present {
-          free_register = Some(register)
-          break
+          return true
         }
         // No allocated segment overlaps. Only this reservation can split us.
         probe_starts[register] = Reserved(clobber.point)
+        false
+      }
+      for register in register_order {
+        if check_single_free(register) {
+          free_register = Some(register)
+          break
+        }
+      }
+      if free_register is None {
+        for register in reuse_order {
+          if check_single_free(register) {
+            free_register = Some(register)
+            break
+          }
+        }
+      }
+      if free_register is None {
+        for candidate in register_order.length()..<register_count {
+          let register = bundle_register_candidate(
+            register_order, register_order_marks, candidate,
+          )
+          if register < 0 || reuse_order.contains(register) {
+            continue
+          }
+          if check_single_free(register) {
+            free_register = Some(register)
+            break
+          }
+        }
+      }
+    } else if !reuse_order.is_empty() {
+      let probe_first_free_in = fn(order : Array[Int32]) -> Int32? {
+        for register in order {
+          if environment.allocatable_regs[register].class != class {
+            continue
+          }
+          while conflict_marks.length() < context.states.length() {
+            conflict_marks.push(0)
+          }
+          probe_id = probe_id + 1
+          probe_bundle_register(
+            bundle,
+            register,
+            context,
+            segments,
+            segment_owner,
+            occupied,
+            clobbers,
+            ranges.block_order,
+            conflict_marks,
+            probe_id,
+            probe_conflicts,
+            probe,
+            statistics,
+            conflict_policy=reject_conflicts(),
+          )
+          if !probe.clobbered && probe.conflicts.is_empty() {
+            return Some(register)
+          }
+        }
+        None
+      }
+      free_register = probe_first_free_in(register_order)
+      if free_register is None {
+        free_register = probe_first_free_in(reuse_order)
       }
     }
     let minimal = context.minimals[bundle]
@@ -1477,24 +1745,13 @@ fn[F : FunctionView] allocate_bundles(
       } else if eviction is None && can_split && probe.has_first_conflict {
         let conflict_point = probe.first_conflict
         let move_cost = use_weight(conflict_point, LiveDef, AnyReg, loop_depths)
-        let candidate_cost = (probe.conflict_cost.to_int64() +
-          move_cost.to_int64())
-          .min(2_147_483_647L)
-          .to_int()
         let candidate : SplitCandidate = {
           register,
-          cost: candidate_cost,
+          cost: move_cost,
           point: conflict_point,
         }
         if candidate.preferred_to(split, ranges.block_order) {
           split = Some(candidate)
-          // Equal costs may still win on split position. Saturation also
-          // makes higher raw costs tie, so leave those probes unbounded.
-          if candidate_cost < 2_147_483_647 {
-            conflict_policy = limited_conflicts(
-              eviction_limit.max(candidate_cost - min_move_cost),
-            )
-          }
         }
       }
     }
@@ -1577,6 +1834,21 @@ fn[F : FunctionView] allocate_bundles(
       register_order,
       register_order_marks,
     )
+    collect_bundle_reuse_registers(
+      bundle,
+      context,
+      segments,
+      preferred_by_value,
+      register_order_marks,
+      has_reuse_peers,
+      session.reuse_peer_offsets,
+      session.reuse_peer_counts,
+      session.reuse_peer_targets,
+      reuse_order,
+    )
+    for register in reuse_order {
+      push_bundle_register_index(register_order, register_order_marks, register)
+    }
     let mut free_register = -1
     for
       candidate in 0..<(register_order.length() +
@@ -1620,6 +1892,14 @@ fn[F : FunctionView] allocate_bundles(
       record_bundle_allocation(
         bundle, context, free_register, environment, segments, occupied, preferred_by_value,
         spill_sets,
+      )
+    } else if spill_sets[context.spill_sets[bundle]].spill_bundle ==
+      Some(bundle) &&
+      context.segments[bundle].length() > 1 {
+      allocate_split_spill_segments(
+        function, bundle, context, environment, register_indexes, segments, segments_by_value,
+        segment_owner, occupied, clobbers, ranges, preferred_by_value, spill_sets,
+        statistics,
       )
     } else {
       force_spill_bundle(bundle, context, segments)

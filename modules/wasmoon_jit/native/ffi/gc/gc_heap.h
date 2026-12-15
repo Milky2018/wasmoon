@@ -31,7 +31,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "../../ownership/quota.h"
+#include "../ownership/quota.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,7 +51,7 @@ extern "C" {
 #define GC_EXCEPTION_REF_TAG INT64_C(0x1000000000000000)
 
 struct native_exception_arena;
-typedef int32_t (*GcAllocationPolicy)(void *, int32_t);
+typedef int32_t (*GcAllocationPolicy)(void *, int32_t wide, int32_t pressure);
 typedef int32_t (*GcCollectionPolicy)(void *, void *, int32_t);
 
 /**

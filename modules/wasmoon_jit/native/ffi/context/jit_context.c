@@ -9,7 +9,7 @@
 #include "../control/exception.h"
 #include "../control/continuation.h"
 #include "../gc/gc_types.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>

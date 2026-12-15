@@ -28,8 +28,8 @@ test {
 }
 ```
 
-Reference results keep their Store and guest object alive. MoonBit RC releases
-roots automatically; `close()` releases them early. Calls reject closed or
+Reference results keep their Store and guest object alive. Close handles
+explicitly on both targets. Native RC also releases roots on finalization. Calls reject closed or
 rolled-back instances and references from another Store. Async host imports use
 `Function.call_async`, whose temporary argument roots also cover suspension and
 cancellation.

@@ -6,7 +6,7 @@ A WebAssembly runtime written in MoonBit with JIT compilation support.
 
 > **Note**: JIT optimization is actively improving. Performance depends on workload and platform; benchmark your target programs for an accurate comparison.
 
-See the [0.18.0 migration and release notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md) for embedding API and JIT-cache changes.
+This README follows [main](https://github.com/Milky2018/wasmoon/blob/main/docs/support.md). Check the [published package](https://mooncakes.io/docs/Milky2018/wasmoon) for release APIs. A matching version string alone does not establish JIT cache compatibility.
 
 ## Features
 
@@ -18,7 +18,7 @@ See the [0.18.0 migration and release notes](https://github.com/Milky2018/wasmoo
 - **GC Proposal Support**: i31/struct/array/ref operations in interpreter and JIT
 - **Component Model**: Component parser, validator, runtime, and stable WIT-shaped facade
 - **WASI HTTP 0.3**: Streaming HTTP/HTTPS client, service and middleware worlds; `wasmoon serve` with interpreter or JIT
-- **WASI Components**: Preview 2 and WASI 0.3 hosts with native Component Async JIT on macOS AArch64 and Linux AMD64
+- **WASI Components**: Preview 2 and WASI 0.3 hosts with native Component Async JIT on macOS AArch64, Linux AMD64 and Windows AMD64 (Clang/MSVC)
 
 See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/main/docs/portable-interpreter.md) for wasm embedding and host requirements.
 
@@ -31,18 +31,13 @@ See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/m
 
 ## Installation
 
-### Path A: Global install (recommended)
+### Path A: Global install from Mooncakes
+
+These commands select the latest published release. Append `@0.23.0` to each package path to reproduce that release.
 
 ```bash
 moon install Milky2018/wasmoon/cmd/wasmoon
 moon install Milky2018/wasmoon/cmd/wasmoon-tools
-```
-
-To use unreleased changes directly from the Git repository:
-
-```bash
-moon install https://github.com/Milky2018/wasmoon.git cmd/wasmoon
-moon install https://github.com/Milky2018/wasmoon.git cmd/wasmoon-tools
 ```
 
 Verify binaries are on `PATH`:
@@ -65,26 +60,30 @@ cd wasmoon
 ./install.sh
 ```
 
+Run the examples below from the checkout root. For the local build, use
+`./wasmoon` and `./wasmoon-tools` in place of the global names.
+
 `./install.sh` uses `moon install` to build and install `./wasmoon` and
 `./wasmoon-tools` in the repository root.
 
 After code changes, re-run `./install.sh` to refresh both executables.
 
-### Standalone disassembler
+### Standalone disassembler (main)
 
-Explore uses [`Milky2018/objdump`](https://github.com/Milky2018/wasmoon/tree/main/modules/objdump)
+Explore uses [`Milky2018/objdump/disasm`](https://github.com/Milky2018/wasmoon/blob/main/modules/objdump/disasm/README.mbt.md)
 to display x64 and AArch64 machine code. To disassemble raw bytes directly,
 run the standalone CLI from the repository root on a native or Wasm host.
 
 ```bash
-moon run modules/objdump/cmd/objdump --target native -- -a x64 --hex '55 48 89 e5 5d c3'
-moon run modules/objdump/cmd/objdump --target wasm -- -a aarch64 --hex 'c0 03 5f d6'
+moon run modules/objdump --target native -- -a x64 --hex '55 48 89 e5 5d c3'
+moon run modules/objdump --target wasm -- -a aarch64 --hex 'c0 03 5f d6'
 ```
 
 ### As Library
 
 ```bash
 moon add Milky2018/wasmoon
+moon add Milky2018/wasm_core  # WAT parser used below
 ```
 
 ### Async host functions
@@ -93,6 +92,10 @@ Register an async import with `Linker::add_async_host_func`, then enter Wasm
 through an async call API. Wasm observes an ordinary blocking import call, while
 the host future is awaited only after the interpreter continuation or JIT native
 fiber has been parked.
+
+Inside an async function, register the import before instantiating the guest.
+This excerpt assumes a Core Linker and a parsed module exporting `run`.
+Import `moonbitlang/core/async` for `@async.sleep`.
 
 ```moonbit nocheck
 linker.add_async_host_func(
@@ -108,6 +111,7 @@ linker.add_async_host_func(
   func_type={ params: [I32], results: [I32], },
 )
 
+let instance = @executor.instantiate_with_linker_async(linker, "guest", module_)
 let values = @executor.call_exported_func_async(
   linker.get_store(), instance, "run", [I32(21)],
 )
@@ -133,11 +137,11 @@ structured child task and parks Wasm once on the first encounter, even when the
 host function completes without awaiting. Subsequent waiting and resumption do
 not block the host thread.
 
-## Quick Start (60 seconds)
+## Quick Start
 
 ```bash
-# 1) Run with default _start
-wasmoon run examples/add.wat
+# 1) Run a WASI command with the default _start
+wasmoon run examples/hello_wasi.wat
 
 # 2) Invoke an export with arguments
 wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
@@ -311,7 +315,7 @@ Wasmoon is licensed under Apache-2.0. Some test suites, benchmark workloads,
 and generated diagnostic artifacts are imported from third-party projects under
 their own compatible licenses. See `THIRD_PARTY_NOTICES.md`.
 
-## Validation / CI-equivalent Checks
+## Selected checks from the repository root
 
 ```bash
 moon check
@@ -321,8 +325,9 @@ moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec
 ```
 
 The [WASI Preview 1 suite](https://github.com/Milky2018/wasmoon/blob/main/tests/wasi-p1/README.md)
-compiles 58 MoonBit guest programs and runs them on the interpreter and JIT.
-To run the same profile as CI:
+contains 58 local MoonBit ports of Wasmtime 49.0.1 guests. The CI profile
+uses Wasmoon-specific rights expectations and excludes Wasmtime-only hostcall
+fuel from the pass count. The following command runs both engines.
 
 ```bash
 moonx scripts/run_wasmtime_p1.mbtx --profile capabilities
@@ -336,49 +341,27 @@ moonx scripts/run_wasmtime_misc.mbtx --check
 moonx scripts/run_wasmtime_misc.mbtx
 ```
 
-Regular CI runs the Core misc suite, including high-memory cases. Assertion-bearing
+Local runs defer high-memory cases by default. CI adds `--include-high-memory`. Assertion-bearing
 passes and successfully executed scripts without assertions are reported separately.
 The suite is pinned to Wasmtime 49.0.1.
 
 ## Library Usage
 
-### API changes in 0.17.0
-
-Version 0.17.0 removes the migration-era `RuntimeAssembly`, `RuntimeComponent`,
-`CompilerInfrastructureAssembly`, and `WasmCompilerPipelineError` types, plus
-`runtime_assembly`, `compiler_infrastructure_assembly`, and
-`plan_wasm_function_with_compiler_infra`. These were exported in earlier 0.x
-releases; the removal is a source-breaking change in 0.17.0. External callers
-must migrate before upgrading from 0.16.x.
-
-Use the [architecture documentation](https://github.com/Milky2018/wasmoon/blob/main/docs/architecture.md) and package
-imports for ownership information. For compilation, create a translation
-context through `wasmoon_jit/wasm_milkir/frontend` with
-`wasmoon_jit.wasm_frontend_embedding_environment` (re-exported as `wasmoon.wasm_frontend_embedding_environment`), then use
-`wasmoon_jit.NativeCompiler::compile_wasm_body_artifact_function`, as the
-production core and component compilers do. This preserves explicit target,
-context shape, validation, and structured compiler errors rather than routing
-through a separate probe pipeline. The embedding-environment API is unchanged.
+The examples below use numeric values. Import `Milky2018/wasm_core/wat`,
+`Milky2018/wasmoon/runtime` and `Milky2018/wasmoon/executor`. For reference-bearing
+calls, use the [checked embedding example](https://github.com/Milky2018/wasmoon/blob/main/modules/wasmoon/examples/embedding/main.mbt)
+and follow the [ownership and validation rules](https://github.com/Milky2018/wasmoon/blob/main/docs/core-embedding.md).
 
 ### Calling compiled functions
 
-The unused tuple facade `jit.JITModule::call_with_context_poly`, `Single`,
-`DynamicArgs`, `DynamicReturn`, and `PolycallError` has been removed. Use
-`jit/execution.JITModuleContext::call_core_func` with `Array[Value]` for the
+Use `jit/execution.JITModuleContext::call_core_func` with `Array[Value]` for the
 Store-aware entry point, or `jit.JITModule::call_with_context` with explicit
 raw argument slots for low-level calls. Numeric bit-conversion traits remain
 available in `wasm_core/types`.
 
-### JIT GC Setup
-
-Call `@jit.gc_setup(...)` with the VMContext and function-table data used by typed function references:
-
-- `ctx_ptr`
-- `func_type_indices`
-- `func_table_ptr`
-- `num_funcs`
-
-The setup associates GC runtime state with `ctx_ptr`. Pass the same pointer to `@jit.gc_teardown(...)` when releasing that state. Incomplete or inconsistent setup data raises `GCSetupError`.
+For compilation on main, see the [portable compiler example](https://github.com/Milky2018/wasmoon/blob/main/modules/wasmoon_compiler/README.mbt.md)
+and the [native installer and cache contract](https://github.com/Milky2018/wasmoon/blob/main/modules/wasmoon_jit/README.mbt.md#persisted-artifacts).
+Only execute artifacts from a trusted producer and storage location.
 
 ### Basic Example
 
@@ -393,6 +376,7 @@ test "basic add" {
     #|    i32.add))
   let mod = @wat.parse(wat)
   let (store, instance) = @executor.instantiate_module(mod)
+  defer store.close()
   let result = @executor.call_exported_func(store, instance, "add", [
     I32(5),
     I32(3),
@@ -415,6 +399,7 @@ test "memory" {
     #|    local.get 0 i32.load))
   let mod = @wat.parse(wat)
   let (store, instance) = @executor.instantiate_module(mod)
+  defer store.close()
   @executor.call_exported_func(store, instance, "store", [I32(0), I32(42)])
   |> ignore
   let result = @executor.call_exported_func(store, instance, "load", [I32(0)])
@@ -428,6 +413,7 @@ test "memory" {
 ///|
 test "cross-module" {
   let linker = @runtime.Linker()
+  defer linker.close()
   let mod_a =
     #|(module (func (export "add") (param i32 i32) (result i32)
     #|  local.get 0 local.get 1 i32.add))
@@ -457,6 +443,7 @@ test "cross-module" {
 ///|
 test "host function" {
   let linker = @runtime.Linker()
+  defer linker.close()
   // Register a host function that doubles an i32
   linker.add_host_func(
     "env",
@@ -484,25 +471,13 @@ test "host function" {
 }
 ```
 
-## Project Status
+### Earlier releases
 
-- [x] WebAssembly 1.0 core specification
-- [x] JIT compiler (AArch64, amd64)
-- [x] Multi-value returns
-- [x] Reference types (funcref, externref)
-- [x] Tail calls
-- [x] Cross-module function calls
-- [x] WASI Preview 1 support
-- [x] GC proposal support (experimental subset)
-- [x] Component Model support
-- [x] JIT optimizations (constant folding, dead code elimination, etc.)
+For upgrades from older versions see the [0.17.0 API removals](https://github.com/Milky2018/wasmoon/blob/8f99719a69d32e79325edf06785039f4d3fbf071/modules/wasmoon/README.mbt.md#api-changes-in-0170)
+and [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md).
 
 ## Contributor Note
 
 - Report bugs and track work in [GitHub Issues](https://github.com/Milky2018/wasmoon/issues).
-- Edit `README.mbt.md` as the source of truth.
-- `README.md` is a symlink to `README.mbt.md`.
-
-## License
-
-Apache-2.0
+- Edit `modules/wasmoon/README.mbt.md`. The root `README.md` is a symlink.
+- Follow the [documentation review checklist](https://github.com/Milky2018/wasmoon/blob/main/docs/support.md#review-with-the-change).

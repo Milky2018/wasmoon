@@ -4,7 +4,7 @@
 #include "../control/trap.h"
 #include "../gc/gc_roots.h"
 #include "../control/trap_codes.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <stdio.h>
 #include "../support/native_env.h"
 #include "../gc/gc_access.h"

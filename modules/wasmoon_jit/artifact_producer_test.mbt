@@ -162,7 +162,7 @@ test "live artifact and encoded artifact share verification" {
       #|      pointer_width: Bits64,
       #|    },
       #|    required_cpu_features: [],
-      #|    jit_abi_version: 8,
+      #|    jit_abi_version: 9,
       $|    codegen_revision: "\{manifest.codegen_revision}",
       #|    module_identity: {
       #|      name: "artifact-producer",

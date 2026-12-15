@@ -119,6 +119,10 @@ struct AllocationSession {
   eviction_conflicts : Array[Int32]
   register_order : Array[Int32]
   register_order_marks : Array[Bool]
+  reuse_register_order : Array[Int32]
+  reuse_peer_offsets : Array[Int32]
+  reuse_peer_counts : Array[Int32]
+  reuse_peer_targets : Array[Int32]
   physical_register_indexes : Array[Int32]
   clobber_index : RegisterClobberIndex
   queue_items : Array[BundleQueueEntry]

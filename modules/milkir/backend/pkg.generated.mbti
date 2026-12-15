@@ -9,12 +9,12 @@ import {
   "Milky2018/milkir/native_types",
   "Milky2018/milkir/vcode",
   "Milky2018/milkir/x64",
-  "Milky2018/objdump",
+  "Milky2018/objdump/disasm",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn compile_core_function(@milkir.Function, @objdump.Architecture, @vcode.InternalAbi, protocol? : @native_types.CallProtocol, optimize? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError
+pub fn compile_core_function(@milkir.Function, @disasm.Architecture, @vcode.InternalAbi, protocol? : @native_types.CallProtocol, optimize? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError
 
 // Errors
 #derive(@debug.Debug)

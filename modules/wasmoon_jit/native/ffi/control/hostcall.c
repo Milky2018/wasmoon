@@ -3,7 +3,7 @@
 #include "trap.h"
 #include "fiber.h"
 #include "exception.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/ffi_callbacks.h"
 #include <string.h>
 #include <stdlib.h>
 
