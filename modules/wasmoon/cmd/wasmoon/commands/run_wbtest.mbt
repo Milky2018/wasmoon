@@ -816,8 +816,9 @@ async test "validated JIT cache persists and reuses large scalar functions acros
   defer @fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
   inspect(@wasmoon_jit.ensure_jit_cache_dir(cache_dir), content="true")
+  // Scalar cache entries require baseline code. A constant rotate can use BMI2 on x64.
   let rounds = Array::makei(90, i => {
-    "local.get 0 i64.const \{i + 1} i64.add local.get 0 i64.const 7 i64.rotr i64.xor local.set 0"
+    "local.get 0 i64.const \{i + 1} i64.add local.get 0 i64.const 7 i64.shr_u i64.xor local.set 0"
   }).join(" ")
   let wat_a =
     $|(module
@@ -834,6 +835,9 @@ async test "validated JIT cache persists and reuses large scalar functions acros
   )
   let input_b = ValidatedJITInput::parse(
     @encoder.encode_bytes(@core_wat.parse(wat_b)),
+  )
+  assert_true(
+    input_a.cache_manifest(opt_level=2).required_cpu_features.is_empty(),
   )
   let translated_a : Array[Int32] = []
   let loaded_a = input_a.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
