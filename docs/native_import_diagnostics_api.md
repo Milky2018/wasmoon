@@ -1,8 +1,8 @@
 # Native Strict Import Diagnostics API
 
-Wasmoon now provides structured import diagnostics in the `executor` package:
+The [executor interface](../modules/wasmoon/executor/pkg.generated.mbti) provides two operations.
 
-- `validate_imports_with_diagnostics(store, module, imports) -> ImportDiagnosticsResult`
+- `validate_imports_with_diagnostics(store, module, imports) -> ImportDiagnosticsResult raise RuntimeError`
 - `instantiate_module_with_import_diagnostics(store, module, imports) -> InstantiateWithImportDiagnosticsResult`
 
 ## Diagnostic model
@@ -28,7 +28,7 @@ Wasmoon now provides structured import diagnostics in the `executor` package:
 
 - `Ok(instance)` when import checks and instantiation succeed.
 - `ImportError(diagnostics)` when imports are missing/mismatched.
-- `RuntimeFailure(runtime_error)` when imports pass but instantiation/start fails at runtime.
+- `RuntimeFailure(runtime_error)` for Store mismatch, resource admission or module validation errors, as well as instantiation/start failures.
 
 ## Compatibility
 

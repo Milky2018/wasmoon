@@ -1,9 +1,9 @@
 # Native WASI host ABI
 
-This package owns platform operations consumed by Wasmoon's shared WASI host.
+This package re-exports platform operations from `host_io` for Wasmoon's WASI host.
 Guest-memory decoding, rights policy, and engine dispatch belong to the caller.
-This package re-exports the MoonBit wrappers from `host_io`, which checks array
-extents and output capacities before entering private raw externs.
+The MoonBit wrappers check array extents and output capacities before calling
+private raw externs.
 Resolver handles are opaque MoonBit external objects.
 Explicit close is idempotent, and finalization closes an abandoned lookup. A
 closed handle rejects further reads. Worker state is separately allocated: the

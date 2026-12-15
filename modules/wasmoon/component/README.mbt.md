@@ -35,46 +35,32 @@ context or its imports.
 
 The stable facade validates before instantiation and returns structured
 `ComponentRuntimeError` values for parse, validation, linking, binding, value,
-and invocation failures:
+and invocation failures.
+
+Inside a function that can raise `ComponentRuntimeError`, given component
+bytes exporting `math#increment`, use the following sequence.
 
 ```moonbit skip
-///|
 let runtime = @component.ComponentRuntime()
-
-///|
+defer runtime.close()
 let instance = runtime.instantiate("demo", component_bytes)
-
-///|
 let increment = instance.bind("math#increment")
-
-///|
 let results = increment.call([@component.ComponentValue::U32(41U)])
-
-///|
-runtime.close()
 ```
 
-`call(args)` is the blocking convenience form of `start(args).wait()`. Use
-`start` when the embedding needs an explicit invocation lifetime:
+`call(args)` is the blocking convenience form of `start(args).wait()`.
+In an async function, replace the last line with the following to poll once
+and join if needed. Use `call.cancel()` to abandon pending work.
 
 ```moonbit skip
 ///|
 let call = increment.start([@component.ComponentValue::U32(41U)])
 
 ///|
-match call.poll() {
-  Pending => ()
-  Ready(results) => consume(results)
+let results = match call.poll() {
+  Pending => call.join()
+  Ready(values) => values
 }
-
-///|
-let results = call.wait()
-
-///|
-let async_results = call.join()
-
-///|
-call.cancel()
 ```
 
 `poll` performs bounded guest progress and a zero-timeout host-event drain; it
@@ -158,15 +144,16 @@ runtime target, but does not itself emit MoonBit source.
 `ComponentRuntime()` uses Wasmoon's strict native engine. Native compilation or
 target failures are structured errors and never trigger an implicit
 interpreter fallback. Use
-`ComponentRuntime(engine=interpreter_component_engine())` when portable
-interpreter execution is required. Advanced embedders can retain and reuse a
+`ComponentRuntime(engine=interpreter_component_engine())` for interpreter
+execution on a native host. The Component runtime is unavailable on the MoonBit
+`wasm` target. Advanced embedders can retain and reuse a
 `ComponentEngine`; it is an immutable configuration produced by a concrete
 facade constructor, and each runtime opens an independent execution session.
 The facade does not expose a generic session factory.
 
 The `wasmoon component --run` WASI command path and component conformance runner
-use Wasmoon's native JIT by default on macOS AArch64 and Linux AMD64, with
-`--no-jit` for explicit interpreter execution. Native callback steps return to
+use Wasmoon's native JIT by default on macOS AArch64, Linux AMD64 and
+Windows AMD64, with `--no-jit` for explicit interpreter execution. Native callback steps return to
 the scheduler normally. Stackful calls park an opaque continuation and resume
 the original native activation after the suspending hostcall; they are not
 replayed and do not silently fall back to the interpreter.
@@ -188,9 +175,5 @@ structured errors, but the Component Model runtime has not completed an
 independent security audit. It must not be treated as a production sandbox for
 untrusted components.
 
-Repository hardening includes deterministic malformed-binary and generated
-valid-component fuzzing, an official Wasmtime 45.0.0 semantic differential,
-logical stream/future/resource lifecycle checks, source-boundary auditing, and
-large generated component stress workloads. See
-`docs/component-security.md` for the exact threat model, commands, CI budgets,
-and retained evidence.
+See [component security validation](https://github.com/Milky2018/wasmoon/blob/main/docs/component-security.md)
+for the current validation limits, cleanup tests and sanitizer coverage.

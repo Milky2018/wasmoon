@@ -58,7 +58,7 @@ The compiler emits symbolic relocations so these modules can work independently 
 | `.wast` script | `wasm_core/wat` plus `wasmoon/wast` runner | Test commands and modules |
 | Component binary | `wasm_component` plus `wasm_component/validator` | Validated portable component model |
 | Component text | `wasm_component/text` plus `wasm_component/validator` | Validated portable component model |
-| Persisted JIT artifact | `wasmoon_compiler/artifact` | Verified v14 ordinary-data artifact |
+| Persisted JIT artifact | `wasmoon_compiler/artifact` | Decoded v14 data, subject to native verification and producer trust |
 
 Core modules pass through `wasm_core/validator` before the CLI instantiates or
 compiles them. Portable component syntax and validation live in
@@ -90,6 +90,11 @@ and uses the baseline Linux GNU ABI. Step 8 requires the native runtime.
 6. Emit machine code via the zero-dependency `aarch64_target` or `x64_target` assembler along with relocations, traps, and safepoint metadata into a `milkir/code_object.UnlinkedCodeObject`.
 7. Lay out the final function order and patch in-range, module-local calls and tail calls. The v14 artifact stores this image with its remaining symbolic relocations and exact compatibility manifest.
 8. Verify the manifest and code metadata in `wasmoon_jit`. Install live code from a staging buffer or map the code section of a trusted cache file privately. Resolve imports and runtime symbols, apply remaining fixups and publish executable code. Then initialize VMContext state and enter through trampolines. `wasmoon/jit/execution` binds this context to a `wasmoon/runtime.Store`.
+
+The [artifact codec](../modules/wasmoon_compiler/artifact/README.mbt.md)
+bounds decoding. The [native loader](../modules/wasmoon_jit/README.mbt.md#persisted-artifacts)
+checks compatibility and metadata. Neither authenticates the producer or
+proves that arbitrary machine instructions respect the Wasm sandbox.
 
 At O3, MilkIR may unroll only canonical constant-trip natural loops after checked signed/unsigned I32 or I64 trip analysis and complete SSA/effect remapping. Unsupported shapes, dynamic bounds, possible arithmetic wraparound, and transformations beyond the code-growth budget remain unchanged.
 
@@ -141,9 +146,9 @@ the first call.
 Component async execution uses one cooperative host event loop. MoonBit
 processes and component tasks are logical scheduling units, not operating-system
 threads. `component/runtime_impl` owns guest-visible tasks, waitables, and
-continuations. The native adapter translates kqueue on macOS and epoll on Linux
-into opaque `Pending`, `Ready`, or `Cancelled` host registrations. Host futures
-observe those registrations through non-blocking `poll` and idempotent
+continuations. The native adapter translates kqueue on macOS, epoll on Linux and the
+interruptible descriptor wait on Windows into opaque `Pending`, `Ready`, or
+`Cancelled` host registrations. Host futures observe those registrations through non-blocking `poll` and idempotent
 `cancel` operations; the component scheduler resumes the stored continuation
 when a host event becomes ready.
 
@@ -153,11 +158,12 @@ time. Cancellation is cooperative at scheduler and hostcall boundaries; it
 releases the host registration, native stack, and parked GC roots without
 arbitrary-instruction preemption.
 
-Native WASI 0.3 execution is supported on macOS AArch64 and Linux AMD64.
-Windows, multi-threaded Store access, cross-thread continuation migration,
-continuation serialization, and arbitrary-instruction preemption are explicit
-non-goals. Embeddings must finish or cancel outstanding continuations before
-the terminal, idempotent `ComponentLinker::close` call.
+Native WASI 0.3 runs on macOS AArch64, Linux AMD64 and Windows AMD64.
+See the [threading limits](component-model-plan.md#supported-native-contract).
+Use `ComponentCall::cancel` to abandon an invocation. The public
+[`ComponentRuntime::close`](../modules/wasmoon/component/runtime_facade.mbt)
+marks the runtime closed and cancels outstanding calls. If called during
+execution, final cleanup waits for the active entry to unwind.
 
 ## IR and ABI Boundaries
 
@@ -182,7 +188,7 @@ The repository includes broad implementation and test coverage for core WebAssem
 
 Wasmoon is primarily developed with AI assistance and has not received the security review expected of a production WebAssembly sandbox. The interpreter, JIT native glue, process-level trap handling, WASI host access, component runtime, and proposal implementations should be treated as experimental unless independently audited for the intended deployment. Do not use the project as a security boundary or in production merely because a feature is listed as supported.
 
-Current capability and command summaries live in the root README. Component-model limitations are tracked in [component/unsupported-matrix.md](component/unsupported-matrix.md), and development validation commands are documented in [development.md](development.md).
+See the [support and evidence inventory](support.md) for current capability and command owners. Component-model limitations are tracked in [component/unsupported-matrix.md](component/unsupported-matrix.md), and development validation commands are documented in [development.md](development.md).
 
 The native JIT uses the same verified register-allocation seam on both targets.
 Target correctness, ABI behavior, metadata, and artifact validity are enforced

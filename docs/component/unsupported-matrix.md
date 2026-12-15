@@ -1,42 +1,40 @@
-# Component Unsupported Matrix (Wasmoon vs Wasmtime)
+# Component acceptance and rejection examples
 
-This document tracks `unsupported` paths in Wasmoon component-model code and classifies them with Wasmtime behavior.
+These examples distinguish text conversion, validation and execution. They
+cover selected cases, not every unsupported branch. From the checkout root,
+save one input as `case.wat` and run the commands separately.
 
-## Method
+```sh
+./wasmoon-tools wat2wasm case.wat -o case.wasm
+# Only after successful conversion
+./wasmoon component case.wasm --validate
+```
 
-- Wasmoon-side behavior checked with `moon run cmd/wasmoon-tools -- wat2wasm`.
-- Runtime/validator notes are mapped to source-level constraints and tested via existing component tests.
+## Text conversion
 
-## Legend
+Checked at [2f44d28c](https://github.com/Milky2018/wasmoon/commit/2f44d28caa1a41ce5abc025027fcd743ebf6ccdd).
+`wasm-tools parse` 1.254.0 gave the same five conversion outcomes.
+`wasmtime compile` 49.0.1 also performs validation and rejected all five.
 
-- **Decision = Implement**: Wasmtime accepts; Wasmoon must accept.
-- **Decision = Structured Reject**: Wasmtime rejects; Wasmoon may reject but with stable/observable error.
+| Component text | Wasmoon conversion | Parser |
+| --- | --- | --- |
+| `(component (import "模块/函数" (func)))` | Accept UTF-8 bytes. Validation then rejects the external name with `InvalidKebabName`. | [Imports](../../modules/wasm_component/text/import_export.mbt) |
+| `(component (type (func (result u32) (result u32))))` | Reject multiple result fields | [Types](../../modules/wasm_component/text/types.mbt) |
+| `(component (type (future u32 u32)))` | Reject more than one future or stream payload | [Types](../../modules/wasm_component/text/types.mbt) |
+| `(component (type (resource (rep i32) (foo 0))))` | Reject unknown resource option | [Types](../../modules/wasm_component/text/types.mbt) |
+| `(component (import "a" (func) (value u32)))` | Reject multiple descriptors | [Imports](../../modules/wasm_component/text/import_export.mbt) |
 
-## Matrix
+## Other boundaries
 
-| Area | Source location | Minimal repro | Wasmtime behavior | Wasmoon behavior | Decision |
-|---|---|---|---|---|---|
-| Parser UTF-8 names | `component/text_parser/component_wat.mbt:516` | `(component (import "模块/函数" (func)))` | Accept | Accept (after this PR) | Implement ✅ |
-| Parser multiple result fields | `component/text_parser/component_wat.mbt:1045` | `(component (type (func (result u32) (result u32))))` | Reject | Reject | Structured Reject ✅ |
-| Parser `future/stream` payload arity | `component/text_parser/component_wat.mbt:3303` | `(component (type (future u32 u32)))` | Reject | Reject | Structured Reject ✅ |
-| Parser resource unknown option | `component/text_parser/component_wat.mbt:3323` | `(component (type (resource (rep i32) (foo 0))))` | Reject | Reject | Structured Reject ✅ |
-| Parser import extra descriptors | `component/text_parser/component_wat.mbt:2705` | `(component (import "a" (func) (value u32)))` | Reject | Reject | Structured Reject ✅ |
-| Validator unsupported core sort | `validator/component_model/component_type_sig.mbt:538` | Binary with unknown `core sort` tag | Reject | Reject (`UnsupportedCoreSort`) | Structured Reject ✅ |
-| Runtime stream payload narrowing | `component/runtime_impl/type_mapping.mbt:21` | stream payload as unsupported valtype | Reject/Trap | Reject (`HostCallError`) | Structured Reject ✅ |
-| Runtime unsupported param/result conversion | `component/runtime_impl/canon_convert.mbt:685` | canonical conversion with non-flattenable unsupported shape | Reject/Trap | Reject (`HostCallError`) | Structured Reject ✅ |
-| CLI component-test unknown command | `component_conformance/component_script.mbt` | `{ "type": "assert_magic_typo", ... }` | N/A | Fail with `COMP_TEST_UNSUPPORTED_COMMAND` | Structured Reject ✅ |
+These are source-level diagnostics. A malformed input may fail earlier.
 
-## Remaining sweep buckets
+| Boundary | Condition | Diagnostic |
+| --- | --- | --- |
+| [Validator](../../modules/wasm_component/validator/scope.mbt) | Unknown core sort in scope resolution | `UnsupportedCoreSort` |
+| [Stream mapping](../../modules/wasmoon/component/runtime_impl/type_mapping.mbt) | An owned stream element does not resolve to a resource | `HostCallError` |
+| [Canonical conversion](../../modules/wasmoon/component/runtime_impl/canon_convert.mbt) | Unsupported GC canonical ABI value type | `HostCallError` |
+| [Test harness](../../modules/wasmoon/component_conformance/component_script_test.mbt) | Unknown JSON command such as `assert_magic_typo` | `COMP_TEST_UNSUPPORTED_COMMAND` |
 
-Large `unsupported` inventories still exist in these buckets and should continue to be tracked as explicit follow-ups:
-
-1. **Type descriptor expansion** in `component_wat.mbt` (inline type/alias/import combinations).
-2. **Runtime canonical lowering/lifting edge shapes** in `canon_convert.mbt`.
-3. **Validator detail classification** for currently coarse unsupported branches.
-
-Each new item must include:
-
-- minimal repro,
-- Wasmtime behavior evidence,
-- explicit implement/reject decision,
-- regression test.
+For new cases record a minimal input, failure stage, versioned comparison,
+decision and regression test. See [component architecture](../component-model-plan.md)
+for the supported embedding surface.

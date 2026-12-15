@@ -82,10 +82,11 @@ integer address cannot revive an old handle. A closed Store rejects entry.
 `Function::from_export(store, instance, name)` binds the checked triple. Its
 `call`/`call_async` methods use opaque `RootedValue` arguments and results.
 Primitive values can cross Stores; references cannot. A reference result owns a
-GC root lease. MoonBit RC releases that lease when the last owning value is
-dropped, using a managed native finalizer; `close()` releases it early and is
-idempotent. Roots protect arguments through async suspension and are retired on
-cancellation. `Store.close()` retires outstanding roots. Scalar extraction never
+GC root lease. Close returned roots and function handles explicitly. Aliases
+share the closed state. Native RC also releases the lease at finalization.
+On [wasm](portable-interpreter.md#resource-lifetimes), dropping a handle does
+not release its logical reservation. Temporary argument roots cover async
+suspension and are retired on cancellation. `Store.close()` retires outstanding roots. Scalar extraction never
 returns a raw reference index.
 
 A retained `Function` or reference `RootedValue` keeps its Store reachable;
@@ -104,6 +105,21 @@ instance. Reusing an instance index in a second Store or after rollback cannot
 reuse its context. Component engine entry checks membership before dispatch;
 native sessions additionally reject reuse with a different Store or after close.
 
+## Closing an embedding
+
+Close the [Store](../modules/wasmoon/runtime/store_lifecycle.mbt) after active
+entries return. Closing a [Linker](../modules/wasmoon/runtime/linker.mbt)
+also closes its Store, even when supplied by `Linker::with_store`. Store close
+cancels registered suspended interpreter calls and invalidates Store handles.
+For native calls, finish or cancel continuations and close the
+[`JITModuleContext`](../modules/wasmoon/jit/execution/context.mbt) on the owning
+thread before Store teardown. Context close does not close the Store.
+The [component facade](../modules/wasmoon/component/README.mbt.md#execution-policy)
+owns its calls and cancels them on close.
+
+[Cancellation and timeouts](native_call_export_api.md) are cooperative.
+They cannot interrupt a blocking host callback or undo side effects.
+
 ## Defined failures
 
 - Malformed syntax: validation error, mapped to `InvalidModule` by executor APIs.
@@ -116,7 +132,7 @@ native sessions additionally reject reuse with a different Store or after close.
 
 ## Compatibility and release notes
 
-The 0.18.0 minor release adds optional original-byte trap positions and owned
+The 0.18.0 minor release added optional original-byte trap positions and owned
 uncaught JIT exceptions. See the [migration notes](releases/0.18.0.md) for the
 source-breaking diagnostics fields and the additive exception-aware APIs. The
 Wasm binary format is unchanged. The guidance below also covers earlier Core
