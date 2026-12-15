@@ -1,4 +1,23 @@
 ///|
+test "x64 callee cleanup handles argument areas beyond the RET immediate" {
+  let code : Array[Byte] = []
+  let buffer = @x64_target.CodeBuffer(code)
+  buffer.x86_emit_ret_pop(65520)
+  buffer.x86_emit_ret_pop(65536)
+  let mut offset = 0
+  for
+    expected in [
+      "ret 65520", "mov r11, qword ptr [rsp]", "mov qword ptr [rsp + 65536], r11",
+      "add rsp, 65536", "ret",
+    ] {
+    let (size, text) = @x64_target.decode_instruction(code[offset:]).unwrap()
+    assert_eq(text, expected)
+    offset += size
+  }
+  assert_eq(offset, code.length())
+}
+
+///|
 test "x64 pairwise i16 add uses horizontal lane semantics" {
   let code : Array[Byte] = []
   let buffer = @x64_target.CodeBuffer(code)

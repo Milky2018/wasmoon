@@ -197,6 +197,7 @@ fn Decoder::instruction(
         let immediate = self.imm(width / 8)
         return "mov \{gpr(embedded,width,true)}, \{immediate}"
       }
+      0xc2 => return "ret \{self.imm(2) & 0xffffL}"
       0xc3 => return "ret"
       0xcc => return "int3"
       0xe8 => return relative("call", 4)

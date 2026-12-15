@@ -1,4 +1,56 @@
 ///|
+test "mutual tail calls reuse stack space across different parameter counts" {
+  let source =
+    #|(module
+    #|  (type $wide (func (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+    #|  (table (export "table") 1 funcref)
+    #|  (elem (i32.const 0) $wide)
+    #|  (func $wide (type $wide)
+    #|    local.get 0 i32.eqz if local.get 7 return end
+    #|    local.get 0 i32.const 1 i32.sub
+    #|    local.get 7
+    #|    return_call $narrow)
+    #|  (func $narrow (export "run") (param i32 i32) (result i32)
+    #|    local.get 1 if
+    #|      local.get 0 i32.const 1 i32.const 2 i32.const 3
+    #|      i32.const 4 i32.const 5 i32.const 6 local.get 1
+    #|      i32.const 0 return_call_indirect (type $wide)
+    #|    end
+    #|    local.get 0 i32.const 1 i32.const 2 i32.const 3
+    #|    i32.const 4 i32.const 5 i32.const 6 local.get 1
+    #|    return_call $wide))
+  for mode in [0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(source, "run", [I32(1_000_000), I32(mode)]),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "shrinking a tail call preserves the ordinary caller's stack" {
+  let source =
+    #|(module
+    #|  (func $small (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+    #|    local.get 0 local.get 7 i32.add)
+    #|  (func $large (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+    #|    local.get 11 local.get 10 local.get 9 local.get 8
+    #|    local.get 7 local.get 6 local.get 5 local.get 4
+    #|    return_call $small)
+    #|  (func (export "run") (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 0 i32.const 1 i32.const 2 i32.const 3
+    #|    i32.const 4 i32.const 5 i32.const 6 i32.const 7
+    #|    i32.const 8 i32.const 9 i32.const 10 i32.const 11
+    #|    call $large
+    #|    i32.add))
+  inspect(
+    @testsuite.compare_jit_interp(source, "run", [I32(27)]),
+    content="matched",
+  )
+}
+
+///|
 test "tail call with stack overflow args (direct)" {
   let source =
     #|(module
