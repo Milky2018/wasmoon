@@ -1,4 +1,10 @@
 ///|
+const MAJOR_MIN_ALLOWANCE : Int64 = 64L * 1024L * 1024L
+
+///|
+const NURSERY_ALLOWANCE : Int64 = 16L * 1024L * 1024L
+
+///|
 // The native heap retains this state. It never retains the heap itself; a Store
 // visitor is installed only within the existing execution/collection scope.
 priv struct CollectionState {
@@ -84,7 +90,6 @@ extern "c" fn CollectionRequest::generation(
 extern "c" fn CollectionRequest::prepare(
   self : CollectionRequest,
   young : Bool,
-  budget : Int64,
 ) -> Unit = "wasmoon_gc_collection_prepare"
 
 ///|
@@ -113,7 +118,19 @@ extern "c" fn CollectionRequest::reset_auxiliary_marks(
 ) -> Unit = "wasmoon_gc_collection_reset_auxiliary_marks"
 
 ///|
-extern "c" fn CollectionRequest::sweep(self : CollectionRequest) -> Int32 = "wasmoon_gc_collection_sweep"
+extern "c" fn CollectionRequest::sweep(
+  self : CollectionRequest,
+  trim_tail : Bool,
+) -> Int32 = "wasmoon_gc_collection_sweep"
+
+///|
+extern "c" fn CollectionRequest::live_bytes(self : CollectionRequest) -> Int64 = "wasmoon_gc_collection_live_bytes"
+
+///|
+extern "c" fn CollectionRequest::set_allowance(
+  self : CollectionRequest,
+  bytes : Int64,
+) -> Unit = "wasmoon_gc_collection_set_allowance"
 
 ///|
 extern "c" fn CollectionRequest::rollback(self : CollectionRequest) -> Unit = "wasmoon_gc_collection_rollback"
@@ -169,41 +186,38 @@ fn trace_and_reclaim(
 ) -> Int32 {
   // Retain one visitor for the entire protocol. Binding changes apply only to
   // the next collection; the native mark mode is updated by the outer scope.
+  let mut use_nursery = false
   match visitor {
     Some(visit) => {
-      let budget = 16L * 1024L * 1024L
       // Keep major cadence independent of nursery size: shrinking the nursery
       // must not multiply full-graph scans for the same nominal allocation.
-      let max_young_cycles = 1024L * 1024L * 1024L / budget
-      let mut allocation_budget = 0L
+      let max_young_cycles = 1024L * 1024L * 1024L / NURSERY_ALLOWANCE
       let mut expanded : FixedArray[Int64]? = None
       if !rollback && young_visitor is Some(young_visit) {
         let state = request.generation()
-        let growth_budget = state[3].max(budget)
+        let growth_budget = state[3].max(NURSERY_ALLOWANCE)
         if state[0] != 0L && state[1] != 0L {
           // A periodic major must keep the nursery allowance. Reverting to a
           // live-set-sized budget makes large heaps allocate another mature
           // heap's worth of garbage before the next young collection.
-          allocation_budget = budget
+          use_nursery = true
           // Bound mature garbage retention even when promotion is almost empty.
           if state[4] < max_young_cycles && state[2] - state[3] < growth_budget {
-            request.prepare(true, budget)
+            request.prepare(true)
             let seeds = request.seeds()
             expanded = if roots_unavailable(seeds) {
               Some(seeds)
             } else {
               young_visit(seeds)
             }
-            if expanded is None {
-              allocation_budget = 0L
-            }
+            use_nursery = expanded is Some(_)
           }
         }
       }
       let expanded = match expanded {
         Some(roots) => roots
         None => {
-          request.prepare(false, allocation_budget)
+          request.prepare(false)
           let seeds = request.seeds()
           if roots_unavailable(seeds) {
             seeds
@@ -220,7 +234,7 @@ fn trace_and_reclaim(
       request.mark(expanded)
     }
     None => {
-      request.prepare(false, 0L)
+      request.prepare(false)
       request.mark_conservative()
     }
   }
@@ -228,8 +242,17 @@ fn trace_and_reclaim(
     request.rollback()
     1
   } else {
-    request.sweep()
+    request.sweep(!use_nursery)
   }
+  // Publish only after successful reclamation, including rollback to zero.
+  // The completion visitor must see the allowance for the new live set.
+  request.set_allowance(
+    if use_nursery {
+      NURSERY_ALLOWANCE
+    } else {
+      request.live_bytes().max(MAJOR_MIN_ALLOWANCE)
+    },
+  )
   match visitor {
     Some(visit) => {
       request.sweep_exceptions()
