@@ -27,9 +27,10 @@ priv enum ValueDefinition {
 }
 
 ///|
+#valtype
 priv struct ValueData {
   ty : Type
-  mut definition : ValueDefinition
+  definition : ValueDefinition
 }
 
 ///|
@@ -1376,7 +1377,7 @@ fn Function::define_value(
     self.record_construction_error(DuplicateValueDefinition(value_id=value.id))
     return
   }
-  self.values[value.id].definition = definition
+  self.values[value.id] = { ..self.values[value.id], definition, }
 }
 
 ///|
@@ -1445,13 +1446,19 @@ pub fn Function::retain_block_params(
     }
   }
   for item in old_params {
-    self.values[item.0.id].definition = Undefined
+    self.values[item.0.id] = {
+      ..self.values[item.0.id],
+      definition: Undefined,
+    }
   }
   block.params.clear()
   for new_index, old_index in keep {
     let item = old_params[old_index]
     block.params.push(item)
-    self.values[item.0.id].definition = BlockParameter(block.id, new_index)
+    self.values[item.0.id] = {
+      ..self.values[item.0.id],
+      definition: BlockParameter(block.id, new_index),
+    }
   }
 }
 

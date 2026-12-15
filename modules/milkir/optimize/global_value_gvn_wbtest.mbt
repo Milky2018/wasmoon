@@ -292,6 +292,42 @@ test "GVN reloads mutable context globals after calls" {
 }
 
 ///|
+test "GVN restores the parent binding and reuse count between siblings" {
+  let (b, context, global) = context_global_fixture("sibling_reuse", Stable, 0)
+  let cond = b.add_param(I32)
+  b.add_result(I64)
+  let parent = b.global_value(global, context)
+  let left = b.create_block()
+  let right = b.create_block()
+  b.brnz(cond, left, right)
+  for block in [left, right] {
+    b.switch_to_block(block)
+    let first = b.global_value(global, context)
+    let second = b.global_value(global, context)
+    b.return_([b.iadd(first, second)])
+  }
+  let func = b.finalize()
+  run_acyclic_optimization_with_budget_and_analysis(
+    func,
+    0,
+    FunctionAnalysis::build(func),
+  )
+  |> ignore
+  for block in [left, right] {
+    let first = func.block_instruction_at(block, 0).unwrap()
+    inspect(
+      first.opcode is Scalar(Copy) && first.operands == [parent],
+      content="true",
+    )
+    inspect(
+      func.block_instruction_at(block, 1).unwrap().opcode is GlobalValue(_),
+      content="true",
+    )
+  }
+  func.verify()
+}
+
+///|
 test "GVN probes one scoped value candidate after each invalidation" {
   let (builder, context, global) = context_global_fixture(
     "scoped_global_probe_bound",
