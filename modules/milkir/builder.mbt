@@ -192,11 +192,14 @@ fn FunctionBuilder::append_new_inst(
   operands : Array[Value],
   results : Array[Value],
 ) -> Unit {
-  guard self.func.try_new_inst(opcode, operands, results) is Some(inst) else {
+  guard self.func.try_new_inst(
+      opcode,
+      operands,
+      results,
+      metadata=self.source_metadata(),
+    )
+    is Some(inst) else {
     return
-  }
-  if self.source_byte_offset is Some(offset) {
-    inst.add_metadata(SourceByteOffset(offset))
   }
   // The builder owns the current block and try_new_inst checked every operand.
   self.current_block.instructions.push(inst.id)

@@ -444,10 +444,10 @@ test "operand assignment reuses a tied group's resident register" {
     allocatable=[r0],
   )
   for segment in segments_by_value[spilled.id] {
-    segments[segment].location = Some(SegmentSpill)
+    segments[segment].location = SegmentSpill
   }
   for segment in segments_by_value[resident.id] {
-    segments[segment].location = Some(SegmentReg(r0))
+    segments[segment].location = SegmentReg(r0)
   }
   assign_segment_operands(
     { sink: plan, edits: plan.edits, },
@@ -731,7 +731,7 @@ test "any-location definitions materialize in their stable home" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(register)),
+      location: SegmentReg(register),
     },
   ]
   assign_segment_operands(
@@ -777,7 +777,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -787,7 +787,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 2,
@@ -797,7 +797,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 3,
@@ -807,7 +807,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let allocations = RegisterAllocationIndex::for_session(
@@ -1095,7 +1095,7 @@ test "ordered segment identities retain a shallow allocation index" {
     has_fixed_constraint: false,
     fixed_hint: None,
     preference_hint: None,
-    location: None,
+    location: Unassigned,
   })
   for reversed in [false, true] {
     let index = RegisterAllocationIndex::for_session(

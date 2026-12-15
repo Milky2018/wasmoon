@@ -53,7 +53,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
       register_home_segments.push([])
     }
     for segment in segments {
-      if segment.location is Some(_) &&
+      if !(segment.location is Unassigned) &&
         plan.sink.value_location(segment.value.id) is Some(home) &&
         home.is_register() &&
         register_indexes.find(
@@ -166,7 +166,7 @@ fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
   segments : Array[AllocationSegment],
 ) -> Bool {
   for segment in segments {
-    guard segment.location is Some(SegmentReg(reg)) &&
+    guard segment.location is SegmentReg(reg) &&
       plan.sink.value_location(segment.value.id) is Some(home) &&
       home == reg_location(reg) else {
       return false
@@ -264,8 +264,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
       block_order,
     )
     if segment is Some(id) {
-      guard segments[id].location is Some(SegmentReg(allocated)) &&
-        allocated == reg else {
+      guard segments[id].location is SegmentReg(allocated) && allocated == reg else {
         return false
       }
     }
@@ -311,7 +310,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     if segment.range.start.inst == -1 &&
       segment.range.start.block >= 0 &&
       segment.range.start.block < function.block_count() &&
-      segment.location is Some(SegmentReg(reg)) &&
+      segment.location is SegmentReg(reg) &&
       plan.sink.value_location(segment.value.id) == Some(reg_location(reg)) {
       block_entry_segments[segment.range.start.block].push(segment.id)
     }
@@ -349,9 +348,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     resident_by_register.fill(-1)
     if has_predecessor[block] {
       for segment_id in block_entry_segments[block] {
-        guard segments[segment_id].location is Some(SegmentReg(reg)) else {
-          continue
-        }
+        guard segments[segment_id].location is SegmentReg(reg) else { continue }
         if register_indexes.find(environment.allocatable_regs, reg)
           is Some(index) {
           resident_by_register[index] = segment_id
@@ -532,8 +529,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           let natural = match segment {
             Some(segment) =>
               match segments[segment].location {
-                Some(SegmentReg(reg)) => reg_location(reg)
-                Some(SegmentSpill) | None => home
+                SegmentReg(reg) => reg_location(reg)
+                SegmentSpill | Unassigned => home
               }
             None => home
           }
@@ -1021,7 +1018,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           if !register_homes_only &&
             resident is None &&
             operand_segments[operand_index] is Some(segment) &&
-            segments[segment].location is Some(SegmentReg(reg)) &&
+            segments[segment].location is SegmentReg(reg) &&
             register_indexes.find(environment.allocatable_regs, reg)
             is Some(index) &&
             resident_by_register[index] == segment {

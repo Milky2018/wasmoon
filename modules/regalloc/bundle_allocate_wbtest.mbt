@@ -107,12 +107,12 @@ fn snapshot_bundle_state(state : AllocationBundleState) -> BundleStateSnapshot {
 
 ///|
 fn snapshot_segment_location(
-  location : SegmentLocation?,
+  location : SegmentLocation,
 ) -> SegmentLocationSnapshot {
   match location {
-    None => SnapshotUnallocated
-    Some(SegmentReg(reg)) => SnapshotSegmentReg(reg)
-    Some(SegmentSpill) => SnapshotSegmentSpill
+    Unassigned => SnapshotUnallocated
+    SegmentReg(reg) => SnapshotSegmentReg(reg)
+    SegmentSpill => SnapshotSegmentSpill
   }
 }
 
@@ -240,7 +240,7 @@ test "spill bundle is normalized before conflict probes" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(r0)),
+      location: SegmentReg(r0),
     },
     {
       id: 1,
@@ -250,7 +250,7 @@ test "spill bundle is normalized before conflict probes" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 2,
@@ -260,7 +260,7 @@ test "spill bundle is normalized before conflict probes" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let context = test_allocation_context([[0]], segments, [0, 1])
@@ -473,7 +473,7 @@ test "production allocation evicts then splits a cheaper long bundle" {
       has_fixed_constraint: true,
       fixed_hint: Some(r0),
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -483,7 +483,7 @@ test "production allocation evicts then splits a cheaper long bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 2,
@@ -493,7 +493,7 @@ test "production allocation evicts then splits a cheaper long bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let plan : ProductionBundlePlan = {
@@ -611,7 +611,7 @@ test "eviction keeps the first equal cost and accepts a cheaper later register" 
       AllocationSession(),
     )
     |> ignore
-    guard segments[2].location is Some(SegmentReg(actual)) else {
+    guard segments[2].location is SegmentReg(actual) else {
       fail("expected the more expensive range to evict an occupant")
     }
     assert_eq(actual, expected)
@@ -630,7 +630,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(r0)),
+      location: SegmentReg(r0),
     },
     {
       id: 1,
@@ -640,7 +640,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(r0)),
+      location: SegmentReg(r0),
     },
     {
       id: 2,
@@ -650,7 +650,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 3,
@@ -660,7 +660,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let context = test_allocation_context([[0], [1], [2, 3]], segments, [0])
@@ -840,7 +840,7 @@ test "production bundle queue keeps live extent separate from spill weight" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -850,7 +850,7 @@ test "production bundle queue keeps live extent separate from spill weight" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 2,
@@ -860,7 +860,7 @@ test "production bundle queue keeps live extent separate from spill weight" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let context = test_allocation_context([[0], [1], [2]], segments, [0])
@@ -926,7 +926,7 @@ test "two-fragment bundle keeps density eviction cost" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -936,7 +936,7 @@ test "two-fragment bundle keeps density eviction cost" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let context = test_allocation_context([[0, 1]], segments, [0, 1])
@@ -1179,7 +1179,7 @@ test "clobber intersection includes starts and excludes ends" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -1189,7 +1189,7 @@ test "clobber intersection includes starts and excludes ends" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let occupied = RegisterAllocationIndex::for_session(
@@ -1252,7 +1252,7 @@ test "bundle queue preserves ordering hints and membership through repeated sift
     has_fixed_constraint: false,
     fixed_hint: None,
     preference_hint: None,
-    location: None,
+    location: Unassigned,
   })
   let context = test_allocation_context(
     Array::makei(count, id => [id]),
@@ -1389,7 +1389,7 @@ test "evicting a bundle clears its FpVector allocation slot" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(vector_reg)),
+      location: SegmentReg(vector_reg),
     },
   ]
   let context = test_allocation_context([[0]], segments, [0])

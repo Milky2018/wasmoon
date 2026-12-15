@@ -1,6 +1,7 @@
 ///|
 #valtype
 priv enum SegmentLocation {
+  Unassigned
   SegmentReg(PhysicalReg)
   SegmentSpill
 }
@@ -14,7 +15,7 @@ priv struct AllocationSegment {
   has_fixed_constraint : Bool
   fixed_hint : PhysicalReg?
   preference_hint : PhysicalReg?
-  mut location : SegmentLocation?
+  mut location : SegmentLocation
 }
 
 ///|
@@ -244,7 +245,7 @@ fn build_allocation_segments(
         has_fixed_constraint: metadata.has_fixed_constraint,
         fixed_hint: metadata.fixed_hint,
         preference_hint: metadata.preference_hint,
-        location: None,
+        location: Unassigned,
       })
       segments_by_value[range.vreg.id].push(id)
     }

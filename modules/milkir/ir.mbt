@@ -753,8 +753,9 @@ fn Inst::Inst(
   opcode : Opcode,
   args : Array[Value],
   results : Array[Value],
+  metadata~ : Array[Metadata] = [],
 ) -> Inst {
-  { owner, id, results, opcode, args, operands: args, metadata: [], }
+  { owner, id, results, opcode, args, operands: args, metadata, }
 }
 
 ///|
@@ -1515,13 +1516,21 @@ fn Function::try_new_inst(
   opcode : Opcode,
   args : Array[Value],
   results : Array[Value],
+  metadata~ : Array[Metadata] = [],
 ) -> Inst? {
   if reject_foreign_values(self.owner, args) ||
     reject_foreign_values(self.owner, results) ||
     reject_foreign_opcode_entities(self.owner, opcode) {
     return None
   }
-  let inst = Inst(self.owner, self.next_inst_id, opcode, args, results)
+  let inst = Inst(
+    self.owner,
+    self.next_inst_id,
+    opcode,
+    args,
+    results,
+    metadata~,
+  )
   self.next_inst_id = self.next_inst_id + 1
   self.instructions.push(inst)
   for result_index, result in results {

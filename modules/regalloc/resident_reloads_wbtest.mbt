@@ -17,13 +17,11 @@ fn loop_reload_positions(
     build_function_live_ranges(function),
   )
   for segment in segments {
-    segment.location = Some(
-      if segment.value.id == 0 {
-        SegmentReg(reg)
-      } else {
-        SegmentSpill
-      },
-    )
+    segment.location = if segment.value.id == 0 {
+      SegmentReg(reg)
+    } else {
+      SegmentSpill
+    }
   }
   let work = { sink: plan, edits: plan.edits, }
   assign_segment_operands(work, function, environment, segments, by_value)
@@ -110,7 +108,7 @@ test "a register change across an edge forwards the value without stack traffic"
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
   for segment in segments {
-    segment.location = Some(SegmentReg(target))
+    segment.location = SegmentReg(target)
   }
   let env = MachineEnv([source, target], [])
   assign_segment_operands(
@@ -155,9 +153,7 @@ test "a shared physical register forwards the resident's typed register view" {
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
   for segment in segments {
-    segment.location = Some(
-      SegmentReg(if segment.value == v { f0 } else { x1 }),
-    )
+    segment.location = SegmentReg(if segment.value == v { f0 } else { x1 })
   }
   let env = MachineEnv([f0, x0, x1], [])
   assign_segment_operands(

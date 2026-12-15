@@ -307,12 +307,20 @@ fn reject_conflicts() -> BundleProbeConflictPolicy {
 }
 
 ///|
+#valtype
+priv struct BundleMetrics {
+  priority : Int32
+  weight : Int32
+  has_fixed_constraint : Bool
+}
+
+///|
 fn allocation_bundle_metrics(
   segment_ids : Array[Int32],
   segments : Array[AllocationSegment],
   boundary_cost~ : Int32 = 0,
   ranges~ : LiveRangeSet = LiveRangeSet([]),
-) -> (Int32, Int32, Bool) {
+) -> BundleMetrics {
   let mut priority = 0
   let mut weighted_cost = 0L
   let mut has_fixed_constraint = false
@@ -332,7 +340,11 @@ fn allocation_bundle_metrics(
     normalized_priority.to_int64())
     .min(2_147_483_647L)
     .to_int()
-  (normalized_priority, weight.max(1), has_fixed_constraint)
+  {
+    priority: normalized_priority,
+    weight: weight.max(1),
+    has_fixed_constraint,
+  }
 }
 
 ///|
@@ -372,7 +384,7 @@ fn AllocationContext::add_bundle(
   if id == self.segments.length() {
     self.segments.push(segment_ids)
   }
-  let (priority, weight, has_fixed_constraint) = allocation_bundle_metrics(
+  let { priority, weight, has_fixed_constraint, } = allocation_bundle_metrics(
     segment_ids,
     segments,
     boundary_cost~,
@@ -687,7 +699,7 @@ fn evict_bundle_conflicts(
         let slot = environment.allocatable_regs.search(reg).unwrap()
         for segment_id in context.segments[conflict] {
           occupied.remove(slot, segment_id)
-          segments[segment_id].location = None
+          segments[segment_id].location = Unassigned
         }
         context.states[conflict] = BundlePending
         slot
@@ -713,7 +725,7 @@ fn record_bundle_allocation(
   let reg = environment.allocatable_regs[register]
   for segment_id in context.segments[bundle] {
     let segment = segments[segment_id]
-    segment.location = Some(SegmentReg(reg))
+    segment.location = SegmentReg(reg)
     preferred_by_value[segment.value.id] = register
     occupied.insert(register, segment_id)
   }
@@ -728,7 +740,7 @@ fn force_spill_bundle(
   segments : Array[AllocationSegment],
 ) -> Unit {
   for segment_id in context.segments[bundle] {
-    segments[segment_id].location = Some(SegmentSpill)
+    segments[segment_id].location = SegmentSpill
   }
   context.states[bundle] = BundleSpill
 }
@@ -740,7 +752,7 @@ fn refresh_bundle_metrics(
   segments : Array[AllocationSegment],
   ranges : LiveRangeSet,
 ) -> Unit {
-  let (priority, weight, fixed) = allocation_bundle_metrics(
+  let { priority, weight, has_fixed_constraint: fixed, } = allocation_bundle_metrics(
     context.segments[bundle],
     segments,
     ranges~,
@@ -874,7 +886,7 @@ fn append_split_segment(
     has_fixed_constraint: metadata.has_fixed_constraint,
     fixed_hint: metadata.fixed_hint,
     preference_hint: metadata.preference_hint,
-    location: None,
+    location: Unassigned,
   })
   segments_by_value[segment.value.id].push(id)
   segment_owner.push(segment_owner[source])
@@ -1206,7 +1218,7 @@ fn validate_bundle_allocations(
         )
       }
     }
-    let (priority, weight, has_fixed_constraint) = allocation_bundle_metrics(
+    let { priority, weight, has_fixed_constraint, } = allocation_bundle_metrics(
       bundle_segments,
       segments,
       boundary_cost=context.boundary_costs[bundle],
@@ -1255,9 +1267,8 @@ fn validate_bundle_allocations(
       )
     }
     match (context.states[owner], segment.location) {
-      (BundleReg(expected), Some(SegmentReg(actual))) if expected == actual =>
-        ()
-      (BundleSpill, Some(SegmentSpill)) => ()
+      (BundleReg(expected), SegmentReg(actual)) if expected == actual => ()
+      (BundleSpill, SegmentSpill) => ()
       _ =>
         raise InvalidPlan(
           message="incomplete atomic bundle allocation for segment \{segment.id} in bundle \{owner}",
