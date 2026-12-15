@@ -223,3 +223,140 @@ test "acyclic rewrite saturates combined signed shifts at the sign bit" {
   )
   inspect(func.verify(), content="()")
 }
+
+///|
+test "acyclic rewrite recognizes 32-bit and rotate-assisted byte swaps" {
+  let builder = @milkir.FunctionBuilder("bswap32_shift_mask")
+  let x = builder.add_param(I32)
+  builder.add_result(I32)
+  let c8 = builder.iconst_i32(8)
+  let c24 = builder.iconst_i32(24)
+  let m1 = builder.iconst_i32(0x0000_FF00)
+  let m2 = builder.iconst_i32(0x00FF_0000)
+  let b3 = builder.ishl(x, c24)
+  let b2 = builder.band(builder.ishl(x, c8), m2)
+  let b1 = builder.band(builder.ushr(x, c8), m1)
+  let b0 = builder.ushr(x, c24)
+  let swapped = builder.bor(builder.bor(b3, b2), builder.bor(b1, b0))
+  builder.return_([swapped])
+  let func = builder.get_function()
+  optimize_with_level(func, O2) |> ignore
+  inspect(
+    func.print(),
+    content=(
+      #|function bswap32_shift_mask(v0:i32) -> i32 {
+      #|block0:
+      #|    v13:i32 = bswap v0
+      #|    return v13
+      #|}
+      #|
+    ),
+  )
+  inspect(func.verify(), content="()")
+
+  let rot_builder = @milkir.FunctionBuilder("bswap32_rotate_pair")
+  let y = rot_builder.add_param(I32)
+  rot_builder.add_result(I32)
+  let r8 = rot_builder.iconst_i32(8)
+  let r16 = rot_builder.iconst_i32(16)
+  let hi_mask = rot_builder.iconst_i32(-16711936) // 0xFF00FF00
+  let lo_mask = rot_builder.iconst_i32(0x00FF_00FF)
+  let pair_swap = rot_builder.bor(
+    rot_builder.ushr(rot_builder.band(y, hi_mask), r8),
+    rot_builder.ishl(rot_builder.band(y, lo_mask), r8),
+  )
+  let rot_swapped = rot_builder.rotr(pair_swap, r16)
+  rot_builder.return_([rot_swapped])
+  let rot_func = rot_builder.get_function()
+  optimize_with_level(rot_func, O2) |> ignore
+  inspect(
+    rot_func.print(),
+    content=(
+      #|function bswap32_rotate_pair(v0:i32) -> i32 {
+      #|block0:
+      #|    v10:i32 = bswap v0
+      #|    return v10
+      #|}
+      #|
+    ),
+  )
+  inspect(rot_func.verify(), content="()")
+}
+
+///|
+test "acyclic rewrite recognizes 64-bit byte swap and skips unmasked add-xor-rotate DAGs" {
+  let builder = @milkir.FunctionBuilder("bswap64_add_xor")
+  let x = builder.add_param(I64)
+  builder.add_result(I64)
+  let mut acc : @milkir.Value? = None
+  for lane in 0..<8 {
+    let target_lane = 7 - lane
+    let mask = builder.iconst_i64(0xFFL << (lane * 8))
+    let masked = builder.band(x, mask)
+    let term = if target_lane > lane {
+      builder.ishl(
+        masked,
+        builder.iconst_i64(((target_lane - lane) * 8).to_int64()),
+      )
+    } else {
+      builder.ushr(
+        masked,
+        builder.iconst_i64(((lane - target_lane) * 8).to_int64()),
+      )
+    }
+    acc = match acc {
+      None => Some(term)
+      Some(prev) =>
+        Some(
+          if lane % 2 == 0 {
+            builder.iadd(prev, term)
+          } else {
+            builder.bxor(prev, term)
+          },
+        )
+    }
+  }
+  builder.return_([acc.unwrap()])
+  let func = builder.get_function()
+  optimize_with_level(func, O2) |> ignore
+  inspect(
+    func.print(),
+    content=(
+      #|function bswap64_add_xor(v0:i64) -> i64 {
+      #|block0:
+      #|    v39:i64 = bswap v0
+      #|    return v39
+      #|}
+      #|
+    ),
+  )
+  inspect(func.verify(), content="()")
+
+  // Deep BLAKE2b-like mixing DAG of add/xor/rotr(32, 24, 16, 63) has no byte masks
+  // or logical byte shifts and must stay untouched without superlinear scans.
+  let mix = @milkir.FunctionBuilder("blake2b_mix_dag")
+  let mut a = mix.add_param(I64)
+  let mut b = mix.add_param(I64)
+  let mut c = mix.add_param(I64)
+  let mut d = mix.add_param(I64)
+  mix.add_result(I64)
+  let r32 = mix.iconst_i64(32L)
+  let r24 = mix.iconst_i64(24L)
+  let r16 = mix.iconst_i64(16L)
+  let r63 = mix.iconst_i64(63L)
+  for _ in 0..<12 {
+    a = mix.iadd(a, b)
+    d = mix.rotr(mix.bxor(d, a), r32)
+    c = mix.iadd(c, d)
+    b = mix.rotr(mix.bxor(b, c), r24)
+    a = mix.iadd(a, b)
+    d = mix.rotr(mix.bxor(d, a), r16)
+    c = mix.iadd(c, d)
+    b = mix.rotr(mix.bxor(b, c), r63)
+  }
+  mix.return_([mix.bxor(mix.bxor(a, b), mix.bxor(c, d))])
+  let mix_func = mix.get_function()
+  optimize_with_level(mix_func, O2) |> ignore
+  assert_false(mix_func.print().contains("bswap"))
+  inspect(mix_func.verify(), content="()")
+}

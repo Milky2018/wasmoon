@@ -1,6 +1,7 @@
 ///|
 #valtype
 priv enum SegmentLocation {
+  Unassigned
   SegmentReg(PhysicalReg)
   SegmentSpill
 }
@@ -14,10 +15,11 @@ priv struct AllocationSegment {
   has_fixed_constraint : Bool
   fixed_hint : PhysicalReg?
   preference_hint : PhysicalReg?
-  mut location : SegmentLocation?
+  mut location : SegmentLocation
 }
 
 ///|
+#valtype
 priv struct SegmentMetadata {
   weight : Int32
   has_fixed_constraint : Bool
@@ -43,10 +45,7 @@ fn use_weight(
   if depth > 10 {
     depth = 10
   }
-  let mut hot_bonus = 1000
-  for _ in 0..<depth {
-    hot_bonus = hot_bonus * 4
-  }
+  let hot_bonus = 1000 << (2 * depth)
   let def_bonus = match kind {
     LiveDef | LiveUseDef => 2000
     LiveUse => 0
@@ -57,6 +56,26 @@ fn use_weight(
     FixedReg(_) => 2000
   }
   hot_bonus + def_bonus + constraint_weight
+}
+
+///|
+/// Allocation sorts use positions in program order before any splits.
+fn LiveRange::first_use_at_or_after(
+  self : LiveRange,
+  point : ProgramPoint,
+  block_order : Array[Int32],
+) -> Int32 {
+  let mut lo = 0
+  let mut hi = self.uses.length()
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if self.uses[mid].point.compare_with_order(point, block_order) < 0 {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
 }
 
 ///|
@@ -76,37 +95,47 @@ fn segment_metadata(
   let mut fixed_hint : PhysicalReg? = None
   let mut preference_regs : Array[PhysicalReg]? = None
   let mut preference_counts : Array[Int32]? = None
+  // Initial construction already clipped the interval. Split children
+  // need only the uses between their inclusive endpoints.
+  let start = if use_end < 0 {
+    range.first_use_at_or_after(fragment.start, ranges.block_order)
+  } else {
+    use_start
+  }
   let end = if use_end < 0 { range.uses.length() } else { use_end }
-  for use_index in use_start..<end {
+  for use_index in start..<end {
     let use_position = range.uses[use_index]
-    if fragment.contains(use_position.point, ranges.block_order) {
-      use_cost = use_cost +
-        use_weight(
-          use_position.point,
-          use_position.kind,
-          use_position.constraint,
-          loop_depths,
-        ).to_int64()
-      if use_position.constraint is FixedReg(_) {
-        has_fixed_constraint = true
+    if use_end < 0 &&
+      use_position.point.compare_with_order(fragment.end, ranges.block_order) >
+      0 {
+      break
+    }
+    use_cost = use_cost +
+      use_weight(
+        use_position.point,
+        use_position.kind,
+        use_position.constraint,
+        loop_depths,
+      ).to_int64()
+    if use_position.constraint is FixedReg(_) {
+      has_fixed_constraint = true
+    }
+    if fixed_hint is None && use_position.constraint is FixedReg(reg) {
+      fixed_hint = Some(reg)
+    }
+    if use_position.preference is Preferred(preference) &&
+      allocatable.contains(preference) {
+      if preference_regs is None {
+        preference_regs = Some([])
+        preference_counts = Some([])
       }
-      if fixed_hint is None && use_position.constraint is FixedReg(reg) {
-        fixed_hint = Some(reg)
-      }
-      if use_position.preference is Preferred(preference) &&
-        allocatable.contains(preference) {
-        if preference_regs is None {
-          preference_regs = Some([])
-          preference_counts = Some([])
-        }
-        let regs = preference_regs.unwrap()
-        let counts = preference_counts.unwrap()
-        if regs.search(preference) is Some(index) {
-          counts[index] = counts[index] + 1
-        } else {
-          regs.push(preference)
-          counts.push(1)
-        }
+      let regs = preference_regs.unwrap()
+      let counts = preference_counts.unwrap()
+      if regs.search(preference) is Some(index) {
+        counts[index] = counts[index] + 1
+      } else {
+        regs.push(preference)
+        counts.push(1)
       }
     }
   }
@@ -164,23 +193,20 @@ fn build_allocation_segments(
   allocatable~ : Array[PhysicalReg] = [],
   preordered~ : Bool = false,
 ) -> (Array[AllocationSegment], Array[Array[Int32]]) {
-  let segments : Array[AllocationSegment] = []
-  let segments_by_value : Array[Array[Int32]] = []
+  let segments : Array[AllocationSegment] = Array(capacity=ranges.length())
   let mut max_value = -1
   for range in ranges.ranges {
     if range.vreg.id > max_value {
       max_value = range.vreg.id
     }
   }
-  for _ in 0..<(max_value + 1) {
-    segments_by_value.push([])
-  }
+  let segments_by_value : Array[Array[Int32]] = Array::makei(max_value + 1, _ => {
+    []
+  })
   for range in ranges.ranges {
     if !preordered {
       range.sort_ranges(ranges.block_order)
-      range.uses.sort_by(fn(left, right) {
-        left.point.compare_with_order(right.point, ranges.block_order)
-      })
+      range.sort_uses(ranges.block_order)
     }
     let mut use_start = 0
     for fragment in range.ranges {
@@ -219,7 +245,7 @@ fn build_allocation_segments(
         has_fixed_constraint: metadata.has_fixed_constraint,
         fixed_hint: metadata.fixed_hint,
         preference_hint: metadata.preference_hint,
-        location: None,
+        location: Unassigned,
       })
       segments_by_value[range.vreg.id].push(id)
     }

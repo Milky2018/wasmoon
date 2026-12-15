@@ -1,4 +1,5 @@
 ///|
+#valtype
 priv enum ResidencyEffect {
   SnapshotBefore
   ForgetValue(Int32)
@@ -42,15 +43,16 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   has_predecessor : Array[Bool],
   loop_depths : Array[Int32],
 ) -> Unit {
-  if successors.is_empty() {
+  if successors.is_empty() || plan.edits.is_empty() {
     return
   }
   let registers = environment.allocatable_regs
   let destinations : Array[Int32?] = Array::make(registers.length(), None)
   let tracked_ids : Array[Int32] = []
   let tracked_owners : Array[Int32] = []
-  let values : Set[Int32] = Set([])
-  let stores : Map[Int32, SpillWriteback] = Map([])
+  let mut values : FixedArray[Bool] = []
+  let mut stores : FixedArray[SpillWriteback?] = []
+  let store_order : Array[Int32] = []
   fn track(reg : PhysicalReg) -> Unit {
     if register_indexes.find(registers, reg) is Some(index) &&
       destinations[index] is None {
@@ -67,20 +69,30 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       home == Some(edit.from) &&
       edit.to.register() is Some(reg) {
       track(reg)
-      values.insert(value)
     } else if edit.position is After(_) &&
       edit.to.is_spill() &&
       home == Some(edit.to) &&
       edit.from.register() is Some(reg) {
       track(reg)
-      values.insert(value)
-      stores[value] = {
+    } else {
+      continue
+    }
+    if values.is_empty() {
+      values = FixedArray::make(function.value_count(), false)
+      stores = FixedArray::make(function.value_count(), None)
+    }
+    values[value] = true
+    if edit.position is After(_) {
+      if stores[value] is None {
+        store_order.push(value)
+      }
+      stores[value] = Some({
         edit: i,
         definitions: 0,
         definition_block: -1,
         read_block: None,
         multiple_read_blocks: false,
-      }
+      })
     }
   }
   if values.is_empty() {
@@ -90,24 +102,29 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     track(reg)
   }
   fn destination(reg : PhysicalReg) -> Int32? {
-    register_indexes.find(registers, reg).bind(index => destinations[index])
+    match register_indexes.find(registers, reg) {
+      Some(index) => destinations[index]
+      None => None
+    }
   }
   let effects : Array[Array[ResidencyEffect]] = []
   let mut next_edit = 0
   let blocks_of_edits = Array::make(plan.edits.length(), -1)
   let entry_reloads : Array[(Int32, Int32)] = []
+  let timings : FixedArray[OperandTiming] = [Early, Late]
   for block in 0..<function.block_count() {
     let block_effects : Array[ResidencyEffect] = []
     effects.push(block_effects)
     fn record_definition(value : VirtualReg, location : Location) -> Unit {
-      if stores.get(value.id) is Some(store) {
+      if stores[value.id] is Some(store) {
         store.definitions += 1
         store.definition_block = block
       }
-      if values.contains(value.id) {
+      if values[value.id] {
         block_effects.push(ForgetValue(value.id))
       }
-      if location.register() is Some(reg) && destination(reg) is Some(register) {
+      if location.is_register() &&
+        destination(location.register_unchecked()) is Some(register) {
         block_effects.push(Write(register~, value=value.id))
       }
     }
@@ -116,15 +133,14 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     if block == 0 {
       for i in 0..<function.entry_value_count() {
         let value = function.entry_value_at(i)
-        if stores.get(value.id) is Some(store) {
+        if stores[value.id] is Some(store) {
           store.definitions += 1
         }
       }
     }
     for succ in 0..<successors[block].length() {
       for i in 0..<function.edge_argument_count(block, succ) {
-        if stores.get(function.edge_argument_at(block, succ, i).id)
-          is Some(store) {
+        if stores[function.edge_argument_at(block, succ, i).id] is Some(store) {
           store.read_in(block)
         }
       }
@@ -201,11 +217,12 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
         block_effects.push(SnapshotBefore)
       }
       record_edits(Before(inst))
-      for timing in [OperandTiming::Early, Late] {
-        for operand_index, operand in function.instruction_operands(inst) {
+      let operands = function.instruction_operands(inst)
+      for timing in timings {
+        for operand_index, operand in operands {
           if operand.timing == timing &&
             !(operand.role is Def) &&
-            stores.get(operand.vreg.id) is Some(store) &&
+            stores[operand.vreg.id] is Some(store) &&
             (
               reads_homes ||
               operand.constraint is PreservedHome ||
@@ -276,7 +293,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
         Some(index) =>
           reg_location({ id: tracked_ids[index], class: edit.value.class, })
         None => {
-          if stores.get(value) is Some(store) {
+          if stores[value] is Some(store) {
             store.read_in(source)
           }
           edit.from
@@ -367,11 +384,12 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     if !redundant[i] &&
       edit.from.is_spill() &&
       plan.sink.value_location(edit.value.id) == Some(edit.from) &&
-      stores.get(edit.value.id) is Some(store) {
+      stores[edit.value.id] is Some(store) {
       store.read_in(blocks_of_edits[i])
     }
   }
-  for value, store in stores {
+  for value in store_order {
+    let store = stores[value].unwrap()
     if store.definitions != 1 || store.multiple_read_blocks {
       continue
     }

@@ -1473,6 +1473,8 @@ struct NativeCompiler {
   countdown_entries : Set[@native.CodeSymbol]
   backend : NativeBackend
   context_layout : VMContextLayout
+  mut default_environment : (WasmoonNativeEnvironment, @vcode.LoweringContext)?
+  mut countdown_environment : (WasmoonNativeEnvironment, @vcode.LoweringContext)?
 }
 
 ///|
@@ -1555,6 +1557,8 @@ fn native_compiler(
     countdown_entries: Set([]),
     backend: NativeBackend::new(target, lse_atomic_add~, x64_features~),
     context_layout: shaped_vmcontext_layout(context_shape),
+    default_environment: None,
+    countdown_environment: None,
   }
 }
 

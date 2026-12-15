@@ -655,6 +655,36 @@ test "an untied late definition preserves a live early result" {
 }
 
 ///|
+test "wide fixed assignments stay independent across instruction widths" {
+  let width = 32
+  let fixed = Array::makei(width, i => int_reg(1000 + i))
+  let instructions = [
+    for (start, count) in [(0, width), (width, 1), (width + 1, width)] => {
+      [
+        for i in 0..<count => {
+          @regalloc.Operand::def(value(start + i)).with_constraint(
+            FixedReg(fixed[i]),
+          )
+        }
+      ]
+    }
+  ]
+  let function = single_block(width * 2 + 1, instructions, [[], [], []])
+  let env = @regalloc.MachineEnv(Array::makei(width, int_reg), []).with_fixed_operand_regs(
+    fixed,
+  )
+  let plan = @regalloc.allocate_function(function, env)
+  for index, operands in instructions {
+    for i in 0..<operands.length() {
+      assert_eq(
+        plan.operand_location(index, i),
+        Some(@regalloc.Location::reg(fixed[i])),
+      )
+    }
+  }
+}
+
+///|
 test "untied outputs cannot require the same register in one phase" {
   let fixed = @regalloc.OperandConstraint::FixedReg(int_reg(0))
   let a = @regalloc.Operand::def(value(0)).with_constraint(fixed)

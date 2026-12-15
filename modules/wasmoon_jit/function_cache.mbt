@@ -49,15 +49,21 @@ async fn lookup_scalar_functions(
   plan : @compiler.CompilationPlan,
   compatibility : ArtifactCompatibility,
   sources : Array[Array[@types.InstructionSource]],
+  cache_listing~ : CacheDirListing = Unlisted,
 ) -> ScalarCache? noraise {
   let manifest = plan.manifest
   let keys = plan.scalar_cache_keys(sources)
   guard !keys.is_empty() else { return None }
+  let listing = match cache_listing {
+    Unlisted => list_cache_dir_entries(dir)
+    known => known
+  }
   let cache : ScalarCache = { slots: {}, misses: [], reused: 0, }
   let by_path : Map[String, ScalarSlot] = Map([])
   for (index, base, identity) in keys {
     let key = { ..manifest, module_identity: identity, }
-    let path = jit_cache_file(dir, key) + ".func"
+    let file_name = jit_cache_filename(key) + ".func"
+    let path = join_cache_path(dir, file_name)
     let slot = match by_path.get(path) {
       Some(slot) => {
         slot.repeated = true
@@ -65,7 +71,13 @@ async fn lookup_scalar_functions(
       }
       None => {
         let slot : ScalarSlot = { entry: None, repeated: false, }
-        if load_jit_cache(path, { ..compatibility, module_identity: identity, })
+        let may_exist = match listing {
+          Entries(names) => names.contains(file_name)
+          Unreadable | Unlisted => true
+          Missing => false
+        }
+        if may_exist &&
+          load_jit_cache(path, { ..compatibility, module_identity: identity, })
           is Some(loaded) &&
           loaded.artifact().functions is [entry] {
           slot.entry = Some(entry)
@@ -106,13 +118,24 @@ fn ScalarCache::record(
 }
 
 ///|
-async fn ScalarCache::save(self : ScalarCache) -> Unit noraise {
-  for (path, manifest, slot) in self.misses {
-    guard slot.entry is Some(entry) &&
-      (slot.repeated || entry.code.length() >= MIN_PERSISTED_CODE_BYTES) else {
-      continue
-    }
-    save_jit_cache(path, { manifest, imports: [], functions: [entry], })
-    |> ignore
+async fn ScalarCache::save(self : ScalarCache) -> Unit {
+  if self.misses.is_empty() {
+    return
   }
+  // Acquire before spawning to bound tasks, encoded buffers and open files.
+  let writers = @async.Semaphore(4)
+  @async.with_task_group(group => {
+    for (path, manifest, slot) in self.misses {
+      guard slot.entry is Some(entry) &&
+        (slot.repeated || entry.code.length() >= MIN_PERSISTED_CODE_BYTES) else {
+        continue
+      }
+      writers.acquire()
+      group.spawn_bg(async fn() {
+        defer writers.release()
+        save_jit_cache(path, { manifest, imports: [], functions: [entry], })
+        |> ignore
+      })
+    }
+  })
 }

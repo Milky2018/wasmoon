@@ -27,9 +27,10 @@ priv enum ValueDefinition {
 }
 
 ///|
+#valtype
 priv struct ValueData {
   ty : Type
-  mut definition : ValueDefinition
+  definition : ValueDefinition
 }
 
 ///|
@@ -752,8 +753,9 @@ fn Inst::Inst(
   opcode : Opcode,
   args : Array[Value],
   results : Array[Value],
+  metadata~ : Array[Metadata] = [],
 ) -> Inst {
-  { owner, id, results, opcode, args, operands: args, metadata: [], }
+  { owner, id, results, opcode, args, operands: args, metadata, }
 }
 
 ///|
@@ -1376,7 +1378,7 @@ fn Function::define_value(
     self.record_construction_error(DuplicateValueDefinition(value_id=value.id))
     return
   }
-  self.values[value.id].definition = definition
+  self.values[value.id] = { ..self.values[value.id], definition, }
 }
 
 ///|
@@ -1445,13 +1447,19 @@ pub fn Function::retain_block_params(
     }
   }
   for item in old_params {
-    self.values[item.0.id].definition = Undefined
+    self.values[item.0.id] = {
+      ..self.values[item.0.id],
+      definition: Undefined,
+    }
   }
   block.params.clear()
   for new_index, old_index in keep {
     let item = old_params[old_index]
     block.params.push(item)
-    self.values[item.0.id].definition = BlockParameter(block.id, new_index)
+    self.values[item.0.id] = {
+      ..self.values[item.0.id],
+      definition: BlockParameter(block.id, new_index),
+    }
   }
 }
 
@@ -1508,13 +1516,21 @@ fn Function::try_new_inst(
   opcode : Opcode,
   args : Array[Value],
   results : Array[Value],
+  metadata~ : Array[Metadata] = [],
 ) -> Inst? {
   if reject_foreign_values(self.owner, args) ||
     reject_foreign_values(self.owner, results) ||
     reject_foreign_opcode_entities(self.owner, opcode) {
     return None
   }
-  let inst = Inst(self.owner, self.next_inst_id, opcode, args, results)
+  let inst = Inst(
+    self.owner,
+    self.next_inst_id,
+    opcode,
+    args,
+    results,
+    metadata~,
+  )
   self.next_inst_id = self.next_inst_id + 1
   self.instructions.push(inst)
   for result_index, result in results {

@@ -376,13 +376,19 @@ fn instruction_memory_write_scope(
 fn update_last_store_state(
   state : LastStoreState,
   inst : @milkir.Inst,
-  inst_version : StoreVersion,
+  block_id : Int32,
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> Unit {
-  if @analysis.invalidates_addresses(inst) {
+  let invalidates = @analysis.invalidates_addresses(inst)
+  let scope = instruction_memory_write_scope(inst, ptr_base_infos)
+  if !invalidates && scope is NoWrite {
+    return
+  }
+  let inst_version = { block_id, inst_id: inst.id, }
+  if invalidates {
     state.address_epoch = Some(inst_version)
   }
-  match instruction_memory_write_scope(inst, ptr_base_infos) {
+  match scope {
     NoWrite => ()
     WriteRegion(region) => state.set_region_token(region, inst_version)
     WriteAll => state.set_all_tokens(inst_version)
@@ -414,12 +420,7 @@ fn compute_block_input_last_store_states(
     }
     for inst_id in block_instructions(block_id) {
       let inst = func.instruction_by_id(inst_id).unwrap()
-      update_last_store_state(
-        state,
-        inst,
-        { block_id, inst_id: inst.id, },
-        ptr_base_infos,
-      )
+      update_last_store_state(state, inst, block_id, ptr_base_infos)
     }
     for succ in cfg.get_successors(block_id) {
       let succ_idx = block_idx[succ]
@@ -595,14 +596,6 @@ priv struct AvailableExpression {
 }
 
 ///|
-/// One reversible mutation of a scoped available-expression stack. The stack
-/// object is recorded directly so rollback never has to hash a mutable `Inst`.
-priv enum ValueTableChange {
-  Inserted(Array[AvailableExpression])
-  Updated(Array[AvailableExpression], Int32, AvailableExpression)
-}
-
-///|
 priv struct AcyclicOptimizer {
   func : @milkir.Function
   analysis : FunctionAnalysis
@@ -610,8 +603,10 @@ priv struct AcyclicOptimizer {
   memory_work_budget : Int32
   ptr_base_infos : Array[@milkir.AliasRegion?]
   block_input_state : @hashmap.HashMap[Int32, LastStoreState]
-  value_table : @hashmap.HashMap[@milkir.Inst, Array[AvailableExpression]]
-  value_table_changes : Array[ValueTableChange]
+  // Only the nearest definition is visible. Save the old binding in the
+  // scope log so rollback does not need to hash a mutable instruction.
+  value_table : @hashmap.HashMap[@milkir.Inst, Ref[AvailableExpression?]]
+  value_table_changes : Array[(Ref[AvailableExpression?], AvailableExpression?)]
   memory_values : @hashmap.HashMap[MemoryValueKey, MemoryValueEntry]
   mut changed : Bool
   mut work_done : Int32
@@ -690,7 +685,7 @@ fn AcyclicOptimizer::new(
     memory_work_budget,
     ptr_base_infos,
     block_input_state,
-    value_table: HashMap([]),
+    value_table: HashMap([], capacity=total_instructions),
     value_table_changes: [],
     memory_values: HashMap([]),
     changed: false,
@@ -712,29 +707,19 @@ fn AcyclicOptimizer::end_value_scope(
   marker : Int32,
 ) -> Unit {
   while self.value_table_changes.length() > marker {
-    match self.value_table_changes.pop().unwrap() {
-      Inserted(entries) => entries.pop() |> ignore
-      Updated(entries, index, previous) => entries[index] = previous
-    }
+    let (slot, previous) = self.value_table_changes.pop().unwrap()
+    slot.val = previous
   }
 }
 
 ///|
-fn AcyclicOptimizer::insert_available_expression(
+fn AcyclicOptimizer::bind_expression(
   self : AcyclicOptimizer,
-  inst : @milkir.Inst,
+  slot : Ref[AvailableExpression?],
   entry : AvailableExpression,
 ) -> Unit {
-  let entries = match self.value_table.get(inst) {
-    Some(entries) => entries
-    None => {
-      let entries : Array[AvailableExpression] = []
-      self.value_table.set(inst, entries)
-      entries
-    }
-  }
-  entries.push(entry)
-  self.value_table_changes.push(Inserted(entries))
+  self.value_table_changes.push((slot, slot.val))
+  slot.val = Some(entry)
 }
 
 ///|
@@ -875,12 +860,7 @@ fn AcyclicOptimizer::process_inst(
   // Memory forwarding is budgeted, but dependency versioning is not: an
   // effect after the precision budget must still prevent reusing a mutable
   // context/global expression across that effect.
-  update_last_store_state(
-    last_store_state,
-    inst,
-    { block_id, inst_id: inst.id, },
-    self.ptr_base_infos,
-  )
+  update_last_store_state(last_store_state, inst, block_id, self.ptr_base_infos)
   if replaced_by_memory || !is_gvn_candidate(inst) {
     self.session.record_definition(inst)
     return
@@ -898,32 +878,22 @@ fn AcyclicOptimizer::process_inst(
   }
   let bounded_stable_global = !within_memory_budget &&
     needs_bounded_global_reuse(self.func, inst)
-  let mut reusable_entries : Array[AvailableExpression]? = None
-  let mut reusable_index = -1
-  if self.value_table.get(inst) is Some(entries) && !entries.is_empty() {
-    // Dominator-scoped rollback guarantees that the last entry is the nearest
-    // definition on the current dominance path. If its memory version differs,
-    // every older entry precedes the same invalidating effect and is stale too.
-    let index = entries.length() - 1
-    let entry = entries[index]
+  let slot = self.value_table.get_or_init(inst, () => Ref(None))
+  if slot.val is Some(existing) {
+    // If the nearest definition is stale, all earlier definitions on the
+    // dominance path precede the same invalidating effect.
     self.value_lookup_probes = self.value_lookup_probes + 1
-    if entry.dependency == dependency &&
-      entry.memory_version == memory_version &&
-      entry.address_epoch == address_epoch &&
+    if existing.dependency == dependency &&
+      existing.memory_version == memory_version &&
+      existing.address_epoch == address_epoch &&
       inst_dominates(
-        entry.def_block_id,
-        entry.def_inst_index,
+        existing.def_block_id,
+        existing.def_inst_index,
         block_id,
         inst_index,
         self.analysis.dominance,
-      ) {
-      reusable_entries = Some(entries)
-      reusable_index = index
-    }
-  }
-  if reusable_index >= 0 && reusable_entries is Some(entries) {
-    let existing = entries[reusable_index]
-    if existing.value.ty == result_val.ty &&
+      ) &&
+      existing.value.ty == result_val.ty &&
       (
         !bounded_stable_global ||
         (
@@ -944,13 +914,10 @@ fn AcyclicOptimizer::process_inst(
       }
       self.changed = true
       if bounded_stable_global {
-        self.value_table_changes.push(
-          Updated(entries, reusable_index, existing),
-        )
-        entries[reusable_index] = {
+        self.bind_expression(slot, {
           ..existing,
           reuse_count: existing.reuse_count + 1,
-        }
+        })
       }
       return
     }
@@ -965,7 +932,7 @@ fn AcyclicOptimizer::process_inst(
     position,
     reuse_count: 0,
   }
-  self.insert_available_expression(inst, entry)
+  self.bind_expression(slot, entry)
   self.session.record_definition(inst)
 }
 

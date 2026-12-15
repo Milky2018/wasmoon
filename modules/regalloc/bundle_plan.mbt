@@ -1,14 +1,9 @@
 ///|
+#valtype
 priv struct BundlePlanSpan {
   start : ProgramPoint
   start_before : ProgramPoint
   end : ProgramPoint
-}
-
-///|
-priv struct BundleRangeFact {
-  class : RegClass
-  range : LiveRange
 }
 
 ///|
@@ -140,17 +135,8 @@ fn compare_bundle_span_point(lhs : ProgramPoint, rhs : ProgramPoint) -> Int32 {
 }
 
 ///|
-fn build_bundle_range_facts(ranges : LiveRangeSet) -> Array[BundleRangeFact] {
-  let facts : Array[BundleRangeFact?] = Array::make(ranges.length(), None)
-  for range in ranges.ranges {
-    facts[range.id] = Some({ class: range.vreg.class, range, })
-  }
-  facts.map(fact => fact.unwrap())
-}
-
-///|
 fn bundle_span_runs_for_root(
-  facts : Array[BundleRangeFact],
+  by_id : FixedArray[LiveRange?],
   span_cache : Array[BundleSpanRuns?],
   root : Int32,
   block_order : Array[Int32],
@@ -159,7 +145,7 @@ fn bundle_span_runs_for_root(
     Some(runs) => runs
     None => {
       let spans : Array[BundlePlanSpan] = []
-      for range in facts[root].range.ranges {
+      for range in by_id[root].unwrap().ranges {
         spans.push(bundle_span(range, block_order))
       }
       let runs : BundleSpanRuns = { levels: [Some(spans)], }
@@ -294,7 +280,7 @@ fn BundleSpanRuns::merge_from(
 ///|
 fn try_merge_bundle_edge(
   union_find : @unionfind.UnionFind,
-  facts : Array[BundleRangeFact],
+  by_id : FixedArray[LiveRange?],
   edge : (Int32, Int32),
   fixed_reg_cache : Array[PhysicalReg?],
   fixed_conflict_cache : Array[Bool],
@@ -306,20 +292,21 @@ fn try_merge_bundle_edge(
   let (target, source) = edge
   if target < 0 ||
     source < 0 ||
-    target >= facts.length() ||
-    source >= facts.length() {
+    target >= by_id.length() ||
+    source >= by_id.length() {
     return
   }
   let target_root = union_find.find(target)
   let source_root = union_find.find(source)
   if target_root == source_root ||
-    facts[target_root].class != facts[source_root].class {
+    by_id[target_root].unwrap().vreg.class !=
+    by_id[source_root].unwrap().vreg.class {
     return
   }
   for root in [target_root, source_root] {
     if !fixed_initialized[root] {
       let (fixed_reg, fixed_conflict, has_fixed_def) = bundle_range_fixed_contract(
-        facts[root].range,
+        by_id[root].unwrap(),
       )
       fixed_reg_cache[root] = fixed_reg
       fixed_conflict_cache[root] = fixed_conflict
@@ -335,10 +322,10 @@ fn try_merge_bundle_edge(
     _ => ()
   }
   let target_spans = bundle_span_runs_for_root(
-    facts, span_cache, target_root, block_order,
+    by_id, span_cache, target_root, block_order,
   )
   let source_spans = bundle_span_runs_for_root(
-    facts, span_cache, source_root, block_order,
+    by_id, span_cache, source_root, block_order,
   )
   if target_spans.conflicts(
       fixed_def_cache[target_root],
@@ -370,56 +357,67 @@ fn build_production_bundle_plan_from_range_edges(
   edges : Array[(Int32, Int32)],
   verify~ : Bool = true,
 ) -> ProductionBundlePlan raise VerifyError {
-  let facts = build_bundle_range_facts(ranges)
-  let union_find = @unionfind.UnionFind(facts.length())
-  let fixed_reg_cache : Array[PhysicalReg?] = []
-  let fixed_conflict_cache : Array[Bool] = []
-  let fixed_def_cache : Array[Bool] = []
-  let fixed_initialized = Array::make(facts.length(), false)
-  let span_cache : Array[BundleSpanRuns?] = Array::make(facts.length(), None)
-  for _ in facts {
-    fixed_reg_cache.push(None)
-    fixed_conflict_cache.push(false)
-    fixed_def_cache.push(false)
+  let count = ranges.length()
+  let union_find = @unionfind.UnionFind(count)
+  if !edges.is_empty() {
+    let by_id : FixedArray[LiveRange?] = FixedArray::make(count, None)
+    for range in ranges.ranges {
+      by_id[range.id] = Some(range)
+    }
+    let fixed_reg_cache = Array::make(count, None)
+    let fixed_conflict_cache = Array::make(count, false)
+    let fixed_def_cache = Array::make(count, false)
+    let fixed_initialized = Array::make(count, false)
+    let span_cache = Array::make(count, None)
+    for edge in edges {
+      try_merge_bundle_edge(
+        union_find,
+        by_id,
+        edge,
+        fixed_reg_cache,
+        fixed_conflict_cache,
+        fixed_def_cache,
+        fixed_initialized,
+        span_cache,
+        ranges.block_order,
+      )
+    }
   }
-  for edge in edges {
-    try_merge_bundle_edge(
-      union_find,
-      facts,
-      edge,
-      fixed_reg_cache,
-      fixed_conflict_cache,
-      fixed_def_cache,
-      fixed_initialized,
-      span_cache,
-      ranges.block_order,
-    )
-  }
-  let range_to_bundle = Array::make(facts.length(), -1)
-  let root_to_bundle = Array::make(facts.length(), -1)
+  let range_to_bundle = Array::make(count, -1)
+  let root_to_bundle = Array::make(count, -1)
+  let bundle_segments : Array[Array[Int32]] = []
+  // Allocation only consumes bundle_segments. Build the inverse mappings
+  // used by validate only when verification is enabled.
   let bundle_ranges : Array[Array[Int32]] = []
-  for range_id in 0..<facts.length() {
+  for range_id in 0..<count {
     let root = union_find.find(range_id)
     let bundle = if root_to_bundle[root] >= 0 {
       root_to_bundle[root]
     } else {
-      let bundle = bundle_ranges.length()
+      let bundle = bundle_segments.length()
       root_to_bundle[root] = bundle
-      bundle_ranges.push([])
+      bundle_segments.push(Array(capacity=1))
+      if verify {
+        bundle_ranges.push([])
+      }
       bundle
     }
     range_to_bundle[range_id] = bundle
-    bundle_ranges[bundle].push(range_id)
+    if verify {
+      bundle_ranges[bundle].push(range_id)
+    }
   }
-  let segment_to_bundle = Array::make(segments.length(), -1)
-  let bundle_segments : Array[Array[Int32]] = Array::makei(
-    bundle_ranges.length(),
-    _ => [],
-  )
+  let segment_to_bundle = if verify {
+    Array::make(segments.length(), -1)
+  } else {
+    []
+  }
   for segment in segments {
     let range = ranges.get_by_vreg(segment.value).unwrap()
     let bundle = range_to_bundle[range.id]
-    segment_to_bundle[segment.id] = bundle
+    if verify {
+      segment_to_bundle[segment.id] = bundle
+    }
     bundle_segments[bundle].push(segment.id)
   }
   for segment_ids in bundle_segments {
@@ -445,7 +443,7 @@ fn build_production_bundle_plan_from_range_edges(
     bundle_segments,
   }
   if verify {
-    plan.validate(facts.length(), segments.length())
+    plan.validate(count, segments.length())
   }
   plan
 }

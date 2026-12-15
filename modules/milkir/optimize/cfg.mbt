@@ -629,7 +629,8 @@ fn simplify_branches(func : @milkir.Function) -> OptResult {
 /// Removes blocks that cannot be reached from the entry block
 fn eliminate_unreachable_code(func : @milkir.Function) -> OptResult {
   let result = OptResult()
-  if func.blocks.length() == 0 {
+  if func.blocks.length() == 0 ||
+    (func.blocks.length() == 1 && func.blocks[0].id == 0) {
     return result
   }
   let block_idx = build_block_index_array(func)
@@ -761,9 +762,14 @@ fn rewrite_jump_args_through_block(
   if block_params.length() != incoming_args.length() {
     return None
   }
-  let param_to_arg : @hashmap.HashMap[Int32, @milkir.Value] = HashMap([])
-  for i in 0..<block_params.length() {
-    let (param, _) = block_params[i]
+  if block_params.is_empty() || outgoing_args.is_empty() {
+    return Some(outgoing_args)
+  }
+  let param_to_arg : @hashmap.HashMap[Int32, @milkir.Value] = HashMap(
+    [],
+    capacity=block_params.length(),
+  )
+  for i, (param, _) in block_params {
     param_to_arg.set(param.id, incoming_args[i])
   }
   let rewritten : Array[@milkir.Value] = [
@@ -773,22 +779,40 @@ fn rewrite_jump_args_through_block(
 }
 
 ///|
-fn resolve_jump_target_with_args(
+priv struct JumpThreadContext {
+  func : @milkir.Function
+  block_idx : Array[Int32]
+  empty_jump_targets : Array[Int32]
+  forward_only_params : Array[Bool]
+  visited_stamp : Array[Int32]
+  mut visit_epoch : Int32
+  empty_path : Array[Int32]
+}
+
+///|
+fn JumpThreadContext::resolve(
+  self : JumpThreadContext,
   target : Int32,
   args : Array[@milkir.Value],
-  func : @milkir.Function,
-  block_idx : @hashmap.HashMap[Int32, Int32],
-  empty_jump_targets : Array[Int32],
-  forward_only_params : Array[Bool],
 ) -> (Int32, Array[@milkir.Value]) {
-  if args.length() == 0 &&
-    target >= 0 &&
-    target < empty_jump_targets.length() &&
-    empty_jump_targets[target] >= 0 {
-    return (empty_jump_targets[target], [])
+  if target < 0 ||
+    target >= self.block_idx.length() ||
+    self.block_idx[target] < 0 {
+    return (target, args)
   }
-  let visited : @hashmap.HashMap[Int32, Bool] = HashMap([])
-  let empty_path : Array[Int32] = []
+  if args.length() == 0 && self.empty_jump_targets[target] >= 0 {
+    return (self.empty_jump_targets[target], [])
+  }
+  let first_block = self.func.blocks[self.block_idx[target]]
+  if first_block.instruction_ids().length() != 0 {
+    if args.length() == 0 {
+      self.empty_jump_targets[target] = target
+    }
+    return (target, args)
+  }
+  let stamp = self.visit_epoch + 1
+  self.visit_epoch = stamp
+  self.empty_path.clear()
   let mut current_target = target
   let mut current_args = args
   let mut cacheable = args.length() == 0
@@ -798,38 +822,35 @@ fn resolve_jump_target_with_args(
   while !done {
     if cacheable &&
       current_target >= 0 &&
-      current_target < empty_jump_targets.length() &&
-      empty_jump_targets[current_target] >= 0 {
-      current_target = empty_jump_targets[current_target]
+      current_target < self.empty_jump_targets.length() &&
+      self.empty_jump_targets[current_target] >= 0 {
+      current_target = self.empty_jump_targets[current_target]
       done = true
       continue
     }
-    if visited.get(current_target).unwrap_or(false) {
+    if current_target < 0 ||
+      current_target >= self.block_idx.length() ||
+      self.block_idx[current_target] < 0 {
+      break
+    }
+    if self.visited_stamp[current_target] == stamp {
       cyclic = true
       break
     }
-    visited.set(current_target, true)
-    let block = match block_idx.get(current_target) {
-      Some(idx) => func.blocks[idx]
-      None => break
-    }
+    self.visited_stamp[current_target] = stamp
+    let block = self.func.blocks[self.block_idx[current_target]]
     if block.instruction_ids().length() != 0 {
       break
     }
-    if block.params.length() != 0 &&
-      (
-        current_target < 0 ||
-        current_target >= forward_only_params.length() ||
-        !forward_only_params[current_target]
-      ) {
+    if block.params.length() != 0 && !self.forward_only_params[current_target] {
       break
     }
     if conditional_steps < 8 &&
-      thread_constant_branch(func, block, current_args)
+      thread_constant_branch(self.func, block, current_args)
       is Some((next_target, next_args)) {
       conditional_steps += 1
       cacheable = false
-      empty_path.clear()
+      self.empty_path.clear()
       current_target = next_target
       current_args = next_args
       continue
@@ -843,10 +864,10 @@ fn resolve_jump_target_with_args(
               block.params.length() == 0 &&
               current_args.length() == 0 &&
               next_args.length() == 0 {
-              empty_path.push(current_target)
+              self.empty_path.push(current_target)
             } else {
               cacheable = false
-              empty_path.clear()
+              self.empty_path.clear()
             }
             current_target = next_target
             current_args = rewritten_args
@@ -857,9 +878,9 @@ fn resolve_jump_target_with_args(
     }
   }
   if cacheable && !cyclic && current_args.length() == 0 {
-    for path_target in empty_path {
-      if path_target >= 0 && path_target < empty_jump_targets.length() {
-        empty_jump_targets[path_target] = current_target
+    for path_target in self.empty_path {
+      if path_target >= 0 && path_target < self.empty_jump_targets.length() {
+        self.empty_jump_targets[path_target] = current_target
       }
     }
   }
@@ -871,52 +892,71 @@ fn resolve_jump_target_with_args(
 /// Bypasses blocks that only contain an unconditional jump
 fn thread_jumps(func : @milkir.Function) -> OptResult {
   let result = OptResult()
-  let block_idx : @hashmap.HashMap[Int32, Int32] = HashMap([])
-  for i, block in func.blocks {
-    block_idx.set(block.id, i)
+  if func.blocks.length() <= 1 {
+    return result
   }
+  let mut has_empty_block = false
+  let mut has_empty_param_block = false
+  for block in func.blocks {
+    if block.instruction_count() == 0 {
+      has_empty_block = true
+      if !block.params.is_empty() {
+        has_empty_param_block = true
+      }
+    }
+  }
+  if !has_empty_block {
+    return result
+  }
+  let block_idx = build_block_index_array(func)
   // Only empty dispatch blocks can forward parameters to a successor.
-  let use_counts = if func.blocks.any(block => {
-      block.instruction_count() == 0 && !block.params.is_empty()
-    }) {
+  let use_counts = if has_empty_param_block {
     compute_use_counts(func)
   } else {
     []
   }
   let forward_only_params = Array::make(func.next_block_id, false)
-  for block in func.blocks {
-    if block.instruction_count() != 0 ||
-      block.params.is_empty() ||
-      block.id < 0 ||
-      block.id >= forward_only_params.length() {
-      continue
-    }
-    let outgoing_args = match block.terminator {
-      Some(Jump(_, args)) => Some(args)
-      Some(Branch(condition, _, yes, _, no)) => Some([condition] + yes + no)
-      Some(Brz(condition, _, _) | Brnz(condition, _, _)) => Some([condition])
-      _ => None
-    }
-    if outgoing_args is Some(outgoing_args) {
-      forward_only_params[block.id] = block.params.all(fn(param) {
-        let mut outgoing_uses = 0
-        for arg in outgoing_args {
-          if arg.id == param.0.id {
-            outgoing_uses = outgoing_uses + 1
+  if has_empty_param_block {
+    for block in func.blocks {
+      if block.instruction_count() != 0 ||
+        block.params.is_empty() ||
+        block.id < 0 ||
+        block.id >= forward_only_params.length() {
+        continue
+      }
+      let outgoing_args = match block.terminator {
+        Some(Jump(_, args)) => Some(args)
+        Some(Branch(condition, _, yes, _, no)) => Some([condition] + yes + no)
+        Some(Brz(condition, _, _) | Brnz(condition, _, _)) => Some([condition])
+        _ => None
+      }
+      if outgoing_args is Some(outgoing_args) {
+        forward_only_params[block.id] = block.params.all(fn(param) {
+          let mut outgoing_uses = 0
+          for arg in outgoing_args {
+            if arg.id == param.0.id {
+              outgoing_uses = outgoing_uses + 1
+            }
           }
-        }
-        use_counts.get(param.0.id).unwrap_or(0) == outgoing_uses
-      })
+          use_counts.get(param.0.id).unwrap_or(0) == outgoing_uses
+        })
+      }
     }
   }
-  let empty_jump_targets = Array::make(func.next_block_id, -1)
+  let threader : JumpThreadContext = {
+    func,
+    block_idx,
+    empty_jump_targets: Array::make(func.next_block_id, -1),
+    forward_only_params,
+    visited_stamp: Array::make(func.next_block_id, 0),
+    visit_epoch: 0,
+    empty_path: [],
+  }
   // Update terminators to skip intermediate jump blocks
   for block in func.blocks {
     match block.terminator {
       Some(Jump(target, args)) => {
-        let (final_target, final_args) = resolve_jump_target_with_args(
-          target, args, func, block_idx, empty_jump_targets, forward_only_params,
-        )
+        let (final_target, final_args) = threader.resolve(target, args)
         if final_target != target || !block_arg_arrays_equal(final_args, args) {
           block.set_terminator(
             Jump(final_target, final_args),
@@ -926,22 +966,8 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
         }
       }
       Some(Brz(cond, then_target, else_target)) => {
-        let (resolved_then, then_args) = resolve_jump_target_with_args(
-          then_target,
-          [],
-          func,
-          block_idx,
-          empty_jump_targets,
-          forward_only_params,
-        )
-        let (resolved_else, else_args) = resolve_jump_target_with_args(
-          else_target,
-          [],
-          func,
-          block_idx,
-          empty_jump_targets,
-          forward_only_params,
-        )
+        let (resolved_then, then_args) = threader.resolve(then_target, [])
+        let (resolved_else, else_args) = threader.resolve(else_target, [])
         let new_then = if then_args.length() == 0 {
           resolved_then
         } else {
@@ -961,22 +987,8 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
         }
       }
       Some(Brnz(cond, then_target, else_target)) => {
-        let (resolved_then, then_args) = resolve_jump_target_with_args(
-          then_target,
-          [],
-          func,
-          block_idx,
-          empty_jump_targets,
-          forward_only_params,
-        )
-        let (resolved_else, else_args) = resolve_jump_target_with_args(
-          else_target,
-          [],
-          func,
-          block_idx,
-          empty_jump_targets,
-          forward_only_params,
-        )
+        let (resolved_then, then_args) = threader.resolve(then_target, [])
+        let (resolved_else, else_args) = threader.resolve(else_target, [])
         let new_then = if then_args.length() == 0 {
           resolved_then
         } else {
@@ -996,11 +1008,11 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
         }
       }
       Some(Branch(cond, true_target, true_args, false_target, false_args)) => {
-        let (resolved_true, resolved_true_args) = resolve_jump_target_with_args(
-          true_target, true_args, func, block_idx, empty_jump_targets, forward_only_params,
+        let (resolved_true, resolved_true_args) = threader.resolve(
+          true_target, true_args,
         )
-        let (resolved_false, resolved_false_args) = resolve_jump_target_with_args(
-          false_target, false_args, func, block_idx, empty_jump_targets, forward_only_params,
+        let (resolved_false, resolved_false_args) = threader.resolve(
+          false_target, false_args,
         )
         if resolved_true != true_target ||
           !block_arg_arrays_equal(resolved_true_args, true_args) ||
@@ -1019,27 +1031,16 @@ fn thread_jumps(func : @milkir.Function) -> OptResult {
         let new_targets : Array[Int32] = []
         let mut any_changed = false
         for t in targets {
-          let (resolved_t, resolved_args) = resolve_jump_target_with_args(
-            t,
-            [],
-            func,
-            block_idx,
-            empty_jump_targets,
-            forward_only_params,
-          )
+          let (resolved_t, resolved_args) = threader.resolve(t, [])
           let new_t = if resolved_args.length() == 0 { resolved_t } else { t }
           new_targets.push(new_t)
           if new_t != t {
             any_changed = true
           }
         }
-        let (resolved_default, default_args) = resolve_jump_target_with_args(
+        let (resolved_default, default_args) = threader.resolve(
           default_target,
           [],
-          func,
-          block_idx,
-          empty_jump_targets,
-          forward_only_params,
         )
         let new_default = if default_args.length() == 0 {
           resolved_default

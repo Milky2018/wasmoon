@@ -43,25 +43,34 @@ fn[F : FunctionView] build_spill_home_groups(
   segments : Array[AllocationSegment],
   spill_sets : Array[SpillSet],
   segment_spill_set : Array[Int32],
-  needs_spill : Array[Bool],
+  register_homes : Array[PhysicalReg?],
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
   let groups : Array[Array[VirtualReg]] = []
-  let values_by_spill_set : Array[Array[VirtualReg]] = [
-    for _ in spill_sets => []
-  ]
+  let values_by_spill_set : Array[Array[VirtualReg]?] = Array::make(
+    spill_sets.length(),
+    None,
+  )
   for segment in segments {
+    if register_homes[segment.value.id] is Some(_) {
+      continue
+    }
     let spill_set = segment_spill_set[segment.id]
-    if spill_set >= 0 && !values_by_spill_set[spill_set].contains(segment.value) {
-      values_by_spill_set[spill_set].push(segment.value)
+    if spill_set < 0 {
+      continue
+    }
+    match values_by_spill_set[spill_set] {
+      None => values_by_spill_set[spill_set] = Some([segment.value])
+      Some(values) =>
+        if !values.contains(segment.value) {
+          values.push(segment.value)
+        }
     }
   }
-  for values in values_by_spill_set {
+  for candidates in values_by_spill_set {
+    guard candidates is Some(values) && values.length() > 1 else { continue }
     let compatible_groups : Array[Array[VirtualReg]] = []
     for value in values {
-      if !needs_spill[value.id] {
-        continue
-      }
       let mut selected = -1
       for index, group in compatible_groups {
         let compatible = group.all(grouped_value => {
@@ -170,7 +179,6 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   spill_sets : Array[SpillSet],
   segment_spill_set : Array[Int32],
 ) -> Unit {
-  let needs_spill = Array::make(function.value_count(), false)
   let forbidden_home_regs : Array[Array[PhysicalReg]?] = Array::make(
     function.value_count(),
     None,
@@ -243,71 +251,68 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
       }
     }
   }
+  // Values without a common register need a spill home.
   let register_homes : Array[PhysicalReg?] = Array::make(
     function.value_count(),
     None,
   )
   for value in 0..<function.value_count() {
-    let mut common : PhysicalReg? = None
-    let mut split = false
+    let mut common : SegmentLocation = Unassigned
     if value < segments_by_value.length() {
       let ids = segments_by_value[value]
       for index, segment_id in ids {
         let segment = segments[segment_id]
-        match segment.location {
-          Some(SegmentReg(reg)) =>
-            match common {
-              None => common = Some(reg)
-              Some(previous) =>
-                if previous != reg {
-                  split = true
-                } else if index > 0 {
-                  // A cut between Early and Late can leave both children in
-                  // the same caller-saved register on opposite sides of a call.
-                  let left = segments[ids[index - 1]].range.end
-                  let right = segment.range.start
-                  if left.block == right.block &&
-                    left.inst >= 0 &&
-                    left.inst % 2 == 0 &&
-                    right.inst == left.inst + 1 &&
-                    contains_physical_register(
-                      function.instruction_clobbers(
-                        function.block_instruction_at(left.block, left.inst / 2),
-                      ),
-                      reg,
-                    ) {
-                    split = true
-                  }
-                }
-            }
-          Some(SegmentSpill) | None => split = true
+        guard segment.location is SegmentReg(reg) else {
+          common = SegmentSpill
+          break
         }
-      }
-    }
-    if common is Some(reg) && home_reg_is_forbidden(value, reg) {
-      split = true
-    }
-    if split {
-      needs_spill[value] = true
-    } else if common is Some(reg) {
-      register_homes[value] = Some(reg)
-    } else {
-      for reg in environment.allocatable_regs {
-        if reg.class == function.value_class(value) &&
-          !home_reg_is_forbidden(value, reg) {
-          register_homes[value] = Some(reg)
+        if index == 0 {
+          common = segment.location
+          continue
+        }
+        guard common is SegmentReg(previous) && previous == reg else {
+          common = SegmentSpill
+          break
+        }
+        // A cut between Early and Late can leave both children in
+        // the same caller-saved register on opposite sides of a call.
+        let left = segments[ids[index - 1]].range.end
+        let right = segment.range.start
+        if left.block == right.block &&
+          left.inst >= 0 &&
+          left.inst % 2 == 0 &&
+          right.inst == left.inst + 1 &&
+          contains_physical_register(
+            function.instruction_clobbers(
+              function.block_instruction_at(left.block, left.inst / 2),
+            ),
+            reg,
+          ) {
+          common = SegmentSpill
           break
         }
       }
-      if register_homes[value] is None {
-        needs_spill[value] = true
-      }
+    }
+    match common {
+      SegmentSpill => continue
+      SegmentReg(reg) =>
+        if !home_reg_is_forbidden(value, reg) {
+          register_homes[value] = Some(reg)
+        }
+      Unassigned =>
+        for reg in environment.allocatable_regs {
+          if reg.class == function.value_class(value) &&
+            !home_reg_is_forbidden(value, reg) {
+            register_homes[value] = Some(reg)
+            break
+          }
+        }
     }
   }
 
   let slots : Array[SpillHomeSlot] = []
   let (group_by_value, spill_home_groups) = build_spill_home_groups(
-    function, segments, spill_sets, segment_spill_set, needs_spill,
+    function, segments, spill_sets, segment_spill_set, register_homes,
   )
   let group_slots : Array[Int32?] = Array::make(
     spill_home_groups.length(),
@@ -315,8 +320,8 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   )
   for value in 0..<function.value_count() {
     let vreg : VirtualReg = { id: value, class: function.value_class(value), }
-    if !needs_spill[value] {
-      plan.sink.assign_value(vreg, reg_location(register_homes[value].unwrap()))
+    if register_homes[value] is Some(reg) {
+      plan.sink.assign_value(vreg, reg_location(reg))
       continue
     }
     let group = group_by_value[value]

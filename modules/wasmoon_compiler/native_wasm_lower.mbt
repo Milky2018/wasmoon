@@ -247,6 +247,36 @@ fn lower_wasm_body_to_sink(
 }
 
 ///|
+fn NativeCompiler::wasm_lowering_environment(
+  self : NativeCompiler,
+  debit_bound_counter~ : Bool,
+) -> (WasmoonNativeEnvironment, @vcode.LoweringContext) raise JitPipelineError {
+  let cached = if debit_bound_counter {
+    self.countdown_environment
+  } else {
+    self.default_environment
+  }
+  if cached is Some(existing) {
+    return existing
+  }
+  let environment = wasmoon_native_environment(
+    self.context_layout,
+    debit_bound_counter~,
+  )
+  let context = native_lowering_context(self.backend.target()).with_environment_field_resolver(field => {
+      environment.field_paths.get(field.name)
+    },
+  )
+  let pair = (environment, context)
+  if debit_bound_counter {
+    self.countdown_environment = Some(pair)
+  } else {
+    self.default_environment = Some(pair)
+  }
+  pair
+}
+
+///|
 fn NativeCompiler::compile_wasm_body(
   self : NativeCompiler,
   function : @milkir.Function,
@@ -257,13 +287,8 @@ fn NativeCompiler::compile_wasm_body(
   diagnostics~ : NativeObserver? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   let environment_tick = detail_metrics_tick(record_metrics)
-  let environment = wasmoon_native_environment(
-    self.context_layout,
+  let (environment, context) = self.wasm_lowering_environment(
     debit_bound_counter=countdown_calls is Some(_),
-  )
-  let context = native_lowering_context(self.backend.target()).with_environment_field_resolver(field => {
-      environment.field_paths.get(field.name)
-    },
   )
   record_compile_subphase("native_environment", environment_tick)
   let signature = @milkir_native.function_signature(function, environment_parameters=[

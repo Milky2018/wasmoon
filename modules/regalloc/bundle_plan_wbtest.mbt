@@ -222,6 +222,27 @@ test "segment metadata follows custom block order in one use pass" {
 }
 
 ///|
+test "split metadata includes every use at the boundary in program order" {
+  let reg : PhysicalReg = { id: 0, class: Int, }
+  let ranges = LiveRangeSet([1, 0])
+  let range = LiveRange(0, { id: 0, class: Int, })
+  let point = ProgramPoint(0, 2)
+  range.add_use(UsePosition(ProgramPoint(1, 3), LiveUse, AnyReg))
+  range.add_use(UsePosition(point, LiveUse, FixedReg(reg)))
+  range.add_use(UsePosition(point, LiveUse, AnyReg))
+  range.add_use(UsePosition(ProgramPoint(0, 3), LiveDef, AnyReg))
+  let metadata = segment_metadata(
+    range,
+    ProgramRange(point, point),
+    [],
+    ranges,
+    [reg],
+  )
+  inspect(metadata.weight, content="5000")
+  debug_inspect(metadata.fixed_hint, content="Some(p0:int)")
+}
+
+///|
 test "production bundle plan follows transitive SSA edge affinities" {
   let ranges = LiveRangeSet([0, 1, 2])
   let first = bundle_test_range(0, Int, 0, 2, [])
@@ -237,10 +258,18 @@ test "production bundle plan follows transitive SSA edge affinities" {
     parameters: [[], [{ id: 1, class: Int, }], [{ id: 2, class: Int, }]],
     edge_arguments: [[[{ id: 0, class: Int, }]], [[{ id: 1, class: Int, }]], []],
   }
+  let verified = build_production_bundle_plan(function, ranges, segments)
+  let unchecked = build_production_bundle_plan(
+    function,
+    ranges,
+    segments,
+    verify=false,
+  )
+  inspect(unchecked.bundle_segments == verified.bundle_segments, content="true")
+  inspect(unchecked.bundle_ranges.is_empty(), content="true")
+  inspect(unchecked.segment_to_bundle.is_empty(), content="true")
   debug_inspect(
-    bundle_plan_snapshot(
-      build_production_bundle_plan(function, ranges, segments),
-    ),
+    bundle_plan_snapshot(verified),
     content=(
       #|{
       #|  range_to_bundle: [0, 0, 0],
@@ -281,7 +310,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       segments,
       spill_sets,
       plan.segment_to_bundle,
-      [true, true, true],
+      [None, None, None],
     ),
     content="([0, 0, -1], [[{ id: 0, class: Int }, { id: 1, class: Int }]])",
   )
@@ -291,7 +320,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       segments,
       spill_sets,
       plan.segment_to_bundle,
-      [true, true, true],
+      [None, None, None],
     ),
     content="([-1, -1, -1], [])",
   )

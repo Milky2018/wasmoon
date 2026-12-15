@@ -384,6 +384,37 @@ test "liveness coalesces contiguous cross-block fragments" {
 }
 
 ///|
+test "liveness orders repeated definitions across out-of-order blocks" {
+  let v : VirtualReg = { id: 0, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 1,
+    blocks: [[0], [1], [2, 3]],
+    operands: [
+      [],
+      [Operand::use_reg(v)],
+      [Operand::use_reg(v)],
+      [Operand::def(v)],
+    ],
+    successors: [[2], [], [1]],
+    entry_values: [v],
+    parameters: [[], [], []],
+    edge_arguments: [[[]], [], [[]]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let range = build_function_live_ranges(function).get_by_vreg(v).unwrap()
+  debug_inspect(
+    range.ranges,
+    content=(
+      #|[
+      #|  { start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } },
+      #|  { start: { block: 2, inst: 3 }, end: { block: 1, inst: 0 } },
+      #|]
+    ),
+  )
+}
+
+///|
 test "operand assignment reuses a tied group's resident register" {
   let spilled : VirtualReg = { id: 0, class: Int, }
   let resident : VirtualReg = { id: 1, class: Int, }
@@ -413,10 +444,10 @@ test "operand assignment reuses a tied group's resident register" {
     allocatable=[r0],
   )
   for segment in segments_by_value[spilled.id] {
-    segments[segment].location = Some(SegmentSpill)
+    segments[segment].location = SegmentSpill
   }
   for segment in segments_by_value[resident.id] {
-    segments[segment].location = Some(SegmentReg(r0))
+    segments[segment].location = SegmentReg(r0)
   }
   assign_segment_operands(
     { sink: plan, edits: plan.edits, },
@@ -700,7 +731,7 @@ test "any-location definitions materialize in their stable home" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: Some(SegmentReg(register)),
+      location: SegmentReg(register),
     },
   ]
   assign_segment_operands(
@@ -746,7 +777,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 1,
@@ -756,7 +787,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 2,
@@ -766,7 +797,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
     {
       id: 3,
@@ -776,7 +807,7 @@ test "production register allocation index orders updates by range end" {
       has_fixed_constraint: false,
       fixed_hint: None,
       preference_hint: None,
-      location: None,
+      location: Unassigned,
     },
   ]
   let allocations = RegisterAllocationIndex::for_session(
@@ -1064,7 +1095,7 @@ test "ordered segment identities retain a shallow allocation index" {
     has_fixed_constraint: false,
     fixed_hint: None,
     preference_hint: None,
-    location: None,
+    location: Unassigned,
   })
   for reversed in [false, true] {
     let index = RegisterAllocationIndex::for_session(

@@ -1,9 +1,8 @@
 ///|
-fn is_cheap_rematerializable_value(
+fn is_cheap_rematerializable_inst(
   func : @milkir.Function,
-  value : @milkir.Value,
+  inst : @milkir.Inst,
 ) -> Bool {
-  guard func.defining_inst(value) is Some(inst) else { return false }
   if is_cheap_rematerializable_constant(inst) {
     return true
   }
@@ -28,14 +27,23 @@ fn sink_single_use_materializations(
   }
   let original_value_count = func.next_value_id
   let defining_blocks = Array::make(original_value_count, -1)
+  let sinkable = Array::make(original_value_count, false)
   let uses = compute_use_counts(func)
+  let mut any_sinkable = false
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
       let inst = func.instruction_by_id(inst_id).unwrap()
       if inst.results is [value] {
         defining_blocks[value.id] = block.id
+        if uses[value.id] == 1 && is_cheap_rematerializable_inst(func, inst) {
+          sinkable[value.id] = true
+          any_sinkable = true
+        }
       }
     }
+  }
+  if !any_sinkable {
+    return result
   }
 
   let mut depths : Array[Int32]? = None
@@ -57,51 +65,70 @@ fn sink_single_use_materializations(
     known
   }
 
-  for block in func.blocks {
-    let rewritten : Array[@milkir.Inst] = []
-    fn sink(value : @milkir.Value) -> @milkir.Value {
-      if value.id < 0 ||
-        value.id >= original_value_count ||
-        uses[value.id] != 1 ||
-        defining_blocks[value.id] < 0 ||
-        defining_blocks[value.id] == block.id ||
-        !is_cheap_rematerializable_value(func, value) {
-        return value
-      }
-      // Avoid repeating a materialization that LICM moved out of a loop.
-      let depth = loop_depths()
-      if depth[block.id] > depth[defining_blocks[value.id]] {
-        return value
-      }
-      guard func.defining_inst(value) is Some(definition) else { return value }
-      let localized = func.new_value(value.ty)
-      let clone = func.new_inst(definition.opcode, definition.operands.copy(), [
-        localized,
-      ])
-      for metadata in definition.metadata {
-        clone.add_metadata(metadata)
-      }
-      rewritten.push(clone)
-      result.mark_changed()
-      localized
+  // set_instructions copies the IDs, so all blocks can reuse this buffer.
+  let rewritten : Array[@milkir.Inst] = []
+  fn sink(
+    value : @milkir.Value,
+    block : @milkir.Block,
+    prefix_len : Int32,
+  ) -> @milkir.Value {
+    if value.id < 0 ||
+      value.id >= original_value_count ||
+      !sinkable[value.id] ||
+      defining_blocks[value.id] < 0 ||
+      defining_blocks[value.id] == block.id {
+      return value
     }
+    // Avoid repeating a materialization that LICM moved out of a loop.
+    let depth = loop_depths()
+    if depth[block.id] > depth[defining_blocks[value.id]] {
+      return value
+    }
+    guard func.defining_inst(value) is Some(definition) else { return value }
+    let localized = func.new_value(value.ty)
+    let clone = func.new_inst(definition.opcode, definition.operands.copy(), [
+      localized,
+    ])
+    for metadata in definition.metadata {
+      clone.add_metadata(metadata)
+    }
+    if rewritten.is_empty() {
+      for id in block.instruction_ids()[:prefix_len] {
+        rewritten.push(func.instruction_by_id(id).unwrap())
+      }
+    }
+    rewritten.push(clone)
+    result.mark_changed()
+    localized
+  }
 
-    for inst_id in block.instruction_ids() {
+  // Share one callback across terminators instead of capturing each block.
+  let mut term_block = func.blocks[0]
+  let sink_term_operand = value => {
+    sink(value, term_block, term_block.instruction_count())
+  }
+  for block in func.blocks {
+    let ids = block.instruction_ids()
+    for inst_index, inst_id in ids {
       let inst = func.instruction_by_id(inst_id).unwrap()
       for index, operand in inst.operands {
-        let replacement = sink(operand)
+        let replacement = sink(operand, block, inst_index)
         if replacement.id != operand.id {
           inst.operands[index] = replacement
         }
       }
-      rewritten.push(inst)
+      if !rewritten.is_empty() {
+        rewritten.push(inst)
+      }
     }
+    term_block = block
     if block.terminator is Some(term) &&
-      rewrite_terminator_values(term, sink) is Some(replacement) {
+      rewrite_terminator_values(term, sink_term_operand) is Some(replacement) {
       block.set_terminator(replacement, metadata=block.terminator_metadata())
     }
-    if rewritten.length() != block.instruction_ids().length() {
+    if !rewritten.is_empty() {
       block.set_instructions(rewritten)
+      rewritten.clear()
     }
   }
   result

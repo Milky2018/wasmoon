@@ -378,6 +378,10 @@ fn RegisterAllocationIndex::seek_key(
   let mut candidate = -1
   while current >= 0 {
     if self.ends[current] >= point_key {
+      // Disjoint ranges make a containing node the first possible overlap.
+      if self.starts[current] <= point_key {
+        return current
+      }
       candidate = current
       current = self.left[current]
     } else {

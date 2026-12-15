@@ -65,6 +65,29 @@ test "single-use materialization sinks without cloning multi-use values" {
 }
 
 ///|
+test "sinking preserves each block prefix and places clones before their uses" {
+  let b = @milkir.FunctionBuilder("sink_multiple_blocks")
+  let cond = b.add_param(I32)
+  b.add_result(I32)
+  let yes = b.create_block()
+  let no = b.create_block()
+  let a = b.iconst_i32(11)
+  let c = b.iconst_i32(22)
+  let fallback = b.iconst_i32(33)
+  b.brnz(cond, yes, no)
+  b.switch_to_block(yes)
+  let prefix = b.iadd(cond, cond)
+  b.return_([b.iadd(prefix, b.imul(a, c))])
+  b.switch_to_block(no)
+  b.return_([fallback])
+  let func = b.finalize()
+  assert_true(sink_single_use_materializations(func).changed)
+  inspect(yes.instruction_count(), content="5")
+  inspect(no.instruction_count(), content="1")
+  func.verify()
+}
+
+///|
 test "O2 keeps repeated cheap address recipes local" {
   let builder = @milkir.FunctionBuilder("local_address_recipes")
   builder.add_result(I64)
