@@ -27,6 +27,11 @@ and safepoint roots before allocation. Malformed input, incompatible versions,
 invalid UTF-8, unknown tags, truncation, and limit violations are reported as
 structured `ArtifactDecodeError` values.
 
+Successful decoding authorizes no execution. Even native metadata verification
+cannot establish the provenance or sandbox safety of machine code. Follow
+the [native cache trust requirements](../../wasmoon_jit/README.mbt.md#persisted-artifacts)
+before installation.
+
 The format retains optional original source-byte offsets and bounded native
 source ranges. A range covers `[offset, offset + length)`. Gaps and zero-length
 legacy point metadata establish no instruction extent. Source offsets are

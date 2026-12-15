@@ -14,7 +14,7 @@ Use `moonx` from the MoonBit toolchain to run repository scripts.
 
 ```bash
 # Clone the repository
-git clone https://github.com/user/wasmoon.git
+git clone https://github.com/Milky2018/wasmoon.git
 cd wasmoon
 
 # Set up git hooks
@@ -39,7 +39,7 @@ git config core.hooksPath .githooks
 
 ```bash
 # Before committing
-moon fmt && moon info && moon check --target native
+moon info && moon fmt && moon check --warn-list +73 --deny-warn
 
 # Run tests
 moon test
@@ -52,32 +52,15 @@ With git hooks enabled (`core.hooksPath=.githooks`), `git commit` runs:
 
 - `moon fmt`
 - `moon info`
-- `moon check --target native`
+- `moon check --target native --warn-list +73 --deny-warn`
+- `moonx scripts/audit_module_boundaries.mbtx`
 
 ## Project Structure
 
-The target-portable binary parser lives in `modules/wasm_core/parser`; the
-native runtime and command-line packages live under `modules/wasmoon`:
-
-```
-wasmoon/
-├── cmd/wasmoon/    # wasmoon CLI entry point
-├── cmd/wasmoon-tools/ # wasmoon-tools CLI entry point
-├── wat/            # WAT parser
-├── wast/           # WAST parser
-├── validator/      # Module validation
-├── runtime/        # Runtime structures
-├── executor/       # Interpreter
-├── ir/             # SSA-based IR
-├── vcode/          # VCode and register allocation
-│   ├── abi/        # ABI definitions
-│   ├── instr/      # VCode instructions
-│   └── lower/      # IR to VCode lowering
-├── jit/            # Machine code emission
-├── wasi/           # WASI implementation
-├── testsuite/      # Tests
-└── docs/           # Documentation
-```
+Use the [module inventory](../modules/README.md) and [architecture](architecture.md)
+for package responsibilities. The CLIs live under `modules/wasmoon/cmd`.
+Review [support claims and release evidence](support.md#review-with-the-change)
+when changing a public API, default, target, artifact or test profile.
 
 ## Testing
 
@@ -88,7 +71,7 @@ wasmoon/
 moon test
 
 # Run specific package tests
-moon test -p testsuite -f i32_test.mbt
+moon test modules/wasmoon/testsuite/i32_wbtest.mbt
 
 # Update snapshots (use sparingly)
 moon test -p <package> -f <file> --update
@@ -100,8 +83,8 @@ moon test -p <package> -f <file> --update
 # Run single WAST file
 ./wasmoon test tests/upstream/core-spec/i32.wast
 
-# Run all WAST tests
-moonx scripts/run_all_wast.mbtx
+# Run the Core suite recursively
+moonx scripts/run_all_wast.mbtx --rec
 
 # Run without JIT
 ./wasmoon test --no-jit tests/upstream/core-spec/i32.wast
@@ -238,11 +221,10 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`
 
 ## Adding New Instructions
 
-1. Add instruction to `ir/inst.mbt`
-2. Add lowering in `vcode/lower/lower.mbt`
-3. Add machine code emission in `vcode/lower/codegen.mbt`
-4. Add interpreter support in `executor/`
-5. Add tests in `testsuite/`
+Follow the [execution paths](architecture.md#execution-paths) from
+`modules/wasm_core` parsing and validation through `modules/wasmoon/executor`
+and `modules/wasmoon_compiler/wasm_milkir`. Keep generic backend changes in
+`modules/milkir` and exercise both engines in `modules/wasmoon/testsuite`.
 
 ## Common Issues
 

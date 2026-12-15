@@ -11,6 +11,7 @@ For binary parsing and WebAssembly validation, use
 For native compilation checks, use the production frontend and
 `wasmoon_jit.NativeCompiler::compile_wasm_body_artifact_function` with the
 intended target and embedding context. See the
-[library migration guidance](../modules/wasmoon/README.mbt.md#library-usage).
+[compiler interface](../modules/wasmoon_compiler/pkg.generated.mbti) and
+[compilation example](../modules/wasmoon_compiler/README.mbt.md#compile-a-binary).
 Compilation produces code objects; installation and execution remain separate
 operations. There is no second preflight pipeline or stage-report vocabulary.

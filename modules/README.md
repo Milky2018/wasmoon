@@ -1,6 +1,6 @@
 # Workspace Modules
 
-The `modules` workspace contains 10 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
+The [current workspace](../moon.work) contains 10 standalone publishable MoonBit modules forming a strict acyclic dependency graph across hardware targets, compiler infrastructure, WebAssembly specifications, JIT compilation, and universal runtime execution:
 
 | Module / Package | Role | Stable entry points |
 | --- | --- | --- |
@@ -20,14 +20,19 @@ The `modules` workspace contains 10 standalone publishable MoonBit modules formi
 Native execution binds existing Store tables through `bind_instance_tables`;
 instantiation owns element initialization.
 
+For published packages, check the [release comparison](../docs/support.md#source-and-release).
+
 ## Tested READMEs
 
-Each publishable module README is written as `README.mbt.md` with executable
-`moonbit check` examples. Run them before publishing documentation changes:
+From the workspace root, run the checked examples on native and repeat the
+portable embedding, compiler and disassembly examples on wasm. Fences marked
+`skip` or `nocheck` require separate review in their enclosing application.
 
 ```bash
-moon test modules/*/README.mbt.md modules/objdump/disasm/README.mbt.md \
-  --target native --warn-list +73 --diagnostic-limit=200
+moon test $(git ls-files 'modules/**/README.mbt.md') --target native --warn-list +73 --deny-warn
+moon test modules/wasmoon/README.mbt.md modules/wasmoon/executor/README.mbt.md \
+  modules/wasmoon_compiler/README.mbt.md modules/objdump/disasm/README.mbt.md \
+  --target wasm --deny-warn
 ```
 
 Use these examples as user-facing smoke tests. They should demonstrate normal

@@ -3,7 +3,8 @@
 Wasmoon configures Core validation independently of host imports and native
 heap allocation. For example, enabling the GC proposal permits GC instructions.
 A numeric program still runs without allocating a native object heap.
-See also the [CLI guide](cli.md).
+The [runtime capability API](native_runtime_capability_api.md) reports build
+support independently of these settings. See also the [CLI guide](cli.md).
 
 ## Command line
 
@@ -271,11 +272,12 @@ preload start function ends the command with the requested exit code.
 
 ## Cache behavior
 
+Use only a [trusted native cache](../modules/wasmoon_jit/README.mbt.md#persisted-artifacts).
 Source validation precedes cache lookup. Compatible code can be shared across
 validation policies once the module passes the selected policy. Imports bind
 at runtime. NaN canonicalization, cancellation, target, memory limits, code
 selection, profile and table specialization keep their existing roles in
-[artifact identity](../modules/wasmoon_jit/module_compiler.mbt). DWARF is
+[artifact identity](../modules/wasmoon_compiler/module_compiler.mbt). DWARF is
 registered on loaded code. Trap dumps, compiler metrics and
 [`run --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
 See [command metrics](compile-metrics.md) for host and native heap evidence.
