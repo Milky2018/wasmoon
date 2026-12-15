@@ -197,7 +197,7 @@ pub fn UnlinkedCodeObject::verify(
     safepoints=self.safepoints,
     unwind=self.unwind,
   )
-  if @objdump.invalid_inline_data(self.code.length(), self.inline_data)
+  if @disasm.invalid_inline_data(self.code.length(), self.inline_data)
     is Some(index) {
     raise InvalidInlineData(index~)
   }

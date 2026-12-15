@@ -65,7 +65,7 @@ async fn main {
     }
     @fs.remove(archive)
     match name {
-      "Milky2018/objdump" => objdump = dest + "/cmd/objdump"
+      "Milky2018/objdump" => objdump = dest
       "Milky2018/wasmoon" => {
         product = dest
         embedding = dest + "/examples/embedding"

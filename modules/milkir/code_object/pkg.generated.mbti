@@ -3,14 +3,14 @@ package "Milky2018/milkir/code_object"
 
 import {
   "Milky2018/milkir/native_types",
-  "Milky2018/objdump",
+  "Milky2018/objdump/disasm",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn build(@objdump.Architecture, Array[Byte], inline_data? : Array[@objdump.InlineData], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
+pub fn build(@disasm.Architecture, Array[Byte], inline_data? : Array[@disasm.InlineData], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
 
-pub fn verify_range(@objdump.Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
+pub fn verify_range(@disasm.Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -125,7 +125,7 @@ pub fn TrapSite::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type UnlinkedCodeObject
-pub fn UnlinkedCodeObject::architecture(Self) -> @objdump.Architecture
+pub fn UnlinkedCodeObject::architecture(Self) -> @disasm.Architecture
 pub fn UnlinkedCodeObject::code(Self) -> Array[Byte]
 pub fn UnlinkedCodeObject::code_size(Self) -> Int32
 pub fn UnlinkedCodeObject::disassemble(Self) -> Array[(Int32, String)] raise
@@ -159,8 +159,8 @@ pub fn UnwindOperation::not_equal(Self, Self) -> Bool
 pub fn UnwindOperation::to_repr(Self) -> @debug.Repr
 
 // Type aliases
-pub using @objdump {type Architecture}
+pub using @disasm {type Architecture}
 
-pub using @objdump {type InlineData}
+pub using @disasm {type InlineData}
 
 // Traits

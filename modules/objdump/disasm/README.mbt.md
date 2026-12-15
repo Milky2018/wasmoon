@@ -6,7 +6,8 @@ It runs on the Wasm target without LLVM, an external disassembler or a JIT.
 
 ## Library
 
-Import `Milky2018/objdump` in `moon.pkg`. Use `disassemble` for byte offsets
+Add the module with `moon add Milky2018/objdump` and import
+`Milky2018/objdump/disasm` in `moon.pkg`. Use `disassemble` for byte offsets
 and assembly strings, or `dump` for a listing with machine code bytes.
 Pass a byte array or slice. For an input of type `Bytes`, use `bytes.to_array()`.
 
@@ -14,14 +15,14 @@ Pass a byte array or slice. For an input of type `Bytes`, use `bytes.to_array()`
 ///|
 test "disassemble a function" {
   let code : Array[Byte] = [0x55, 0x48, 0x89, 0xe5, 0x5d, 0xc3]
-  assert_eq(@objdump.disassemble(X64, code), [
+  assert_eq(@disasm.disassemble(X64, code), [
     (0, "push rbp"),
     (1, "mov rbp, rsp"),
     (4, "pop rbp"),
     (5, "ret"),
   ])
   inspect(
-    @objdump.dump(AArch64, [0xc0, 0x03, 0x5f, 0xd6]),
+    @disasm.dump(AArch64, [0xc0, 0x03, 0x5f, 0xd6]),
     content="0000  c0 03 5f d6              ret\n",
   )
 }
@@ -36,6 +37,8 @@ the two target emitters. Unsupported or truncated instructions raise
 
 ## CLI
 
+Install the CLI from Mooncakes with `moon install Milky2018/objdump`.
+
 `--arch` accepts `x64`, `x86_64` and `amd64` for x86-64, and `aarch64` and
 `arm64` for AArch64.
 
@@ -43,7 +46,7 @@ From the workspace root, install into a local directory to keep the
 executable separate from your system's `objdump`.
 
 ```sh
-moon install ./modules/objdump/cmd/objdump --bin ./_build/bin
+moon install ./modules/objdump --bin ./_build/bin
 ./_build/bin/objdump --arch x64 --hex '55 48 89 e5 5d c3'
 ./_build/bin/objdump --arch aarch64 code.bin
 ./_build/bin/objdump -a x64 - < code.bin
@@ -52,7 +55,7 @@ moon install ./modules/objdump/cmd/objdump --bin ./_build/bin
 Run the CLI on MoonBit's Wasm host with the same arguments.
 
 ```sh
-moon run modules/objdump/cmd/objdump --target wasm -- --arch aarch64 --hex '1f2003d5 c0035fd6'
+moon run modules/objdump --target wasm -- --arch aarch64 --hex '1f2003d5 c0035fd6'
 ```
 
 ```text
