@@ -1,14 +1,46 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasmoon/cmd/wasmoon/commands/options"
 
+import {
+  "Milky2018/wasm_core/validator",
+}
+
 // Values
+pub const DEFAULT_OPT_LEVEL : Int32 = 2
+
+pub const WAST_OPT_LEVEL : Int32 = 0
+
+pub fn features(Map[String, Bool]) -> @validator.WasmFeatures raise OptionError
+
+pub fn group_help(ArrayView[String], tools? : Bool) -> String?
+
+pub fn keys(String, String) -> Array[String]
+
 pub fn parse_dir_mapping(String) -> (String, String)?
+
+pub fn parse_switches(String, Array[String], Array[String], Map[String, Bool]) -> Unit raise OptionError
+
+pub fn parse_wasi(Array[String], grants~ : Bool) -> WasiOptions raise OptionError
+
+pub fn set_switch(Map[String, Bool], String, Bool) -> Unit raise OptionError
 
 pub fn split_assignment(String) -> (String, String)?
 
+pub fn validation_message(@validator.ValidationError) -> String
+
 // Errors
+pub(all) suberror OptionError {
+  OptionError(String)
+}
 
 // Types and methods
+pub struct WasiOptions {
+  cli : Bool
+  stdin : Bool
+  stdout : Bool
+  stderr : Bool
+  inherit_env : Bool
+}
 
 // Type aliases
 

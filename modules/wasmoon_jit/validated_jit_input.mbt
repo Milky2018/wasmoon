@@ -8,9 +8,12 @@ struct ValidatedJITInput {
 }
 
 ///|
-pub fn ValidatedJITInput::parse(bytes : Bytes) -> ValidatedJITInput raise {
+pub fn ValidatedJITInput::parse(
+  bytes : Bytes,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+) -> ValidatedJITInput raise {
   let (code, instruction_sources) = @parser.parse_module_with_sources(bytes)
-  let validated = @validator.ValidatedModule::new(code)
+  let validated = @validator.ValidatedModule::new(code, features~)
   { validated, bytes, instruction_sources, }
 }
 
@@ -36,18 +39,33 @@ pub fn ValidatedJITInput::compile(
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
-  compile_validated_binary_to_jit(
-    self.validated.snapshot(),
-    self.bytes,
-    self.instruction_sources,
-    @perf.tick_now(),
-    opt_level~,
-    on_progress~,
+  // An embedding can guarantee closed tables even when the standalone
+  // CLI cannot prove that property for a module with imports.
+  let progress_start = @perf.tick_now()
+  let plan = @compiler.CompilationPlan::prepare(
+    self.validated,
+    source_module=Some(self.bytes),
+    opt_level,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
     closed_table~,
-  )
+  ) catch {
+    err => raise ManifestFailed(err.to_string())
+  }
+  plan.compile(
+    debug=false,
+    dump_on_trap=false,
+    instruction_sources=self.instruction_sources,
+    progress_start~,
+    preparation_us=if @perf.enabled() {
+      @perf.elapsed_us(progress_start)
+    } else {
+      0L
+    },
+    on_progress~,
+    on_debug=None,
+  ).0
 }
 
 ///|
@@ -107,40 +125,22 @@ pub async fn ValidatedJITInput::load_or_compile(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> LoadedArtifact {
-  let code = self.validated.snapshot()
-  let manifest = build_jit_artifact_manifest(
-    code,
+  let result = load_or_compile_validated_jit(
+    self.validated,
     source_module=Some(self.bytes),
-    opt_level,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  ) catch {
-    err => raise JITCompileError::ManifestFailed(err.to_string())
-  }
-  let compatibility = jit_artifact_compatibility(manifest)
-  let path = if ensure_jit_cache_dir(cache_dir) {
-    Some(jit_cache_file(cache_dir, manifest))
-  } else {
-    None
-  }
-  if path is Some(_) &&
-    load_jit_cache_for_manifest(cache_dir, manifest, compatibility)
-    is Some(loaded) {
-    return loaded
-  }
-  let artifact = compile_validated_binary_to_jit(
-    code,
-    self.bytes,
-    self.instruction_sources,
-    @perf.tick_now(),
+    instruction_sources=self.instruction_sources,
+    cache_dir=if ensure_jit_cache_dir(cache_dir) {
+      Some(cache_dir)
+    } else {
+      None
+    },
     opt_level~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
   )
-  if @perf.enabled() {
+  if !result.cache_hit && @perf.enabled() {
     let metrics_path = @env.get_env_var("WASMOON_PERF_METRICS_FILE").unwrap_or(
       "wasmoon-perf-metrics.json",
     )
@@ -148,9 +148,5 @@ pub async fn ValidatedJITInput::load_or_compile(
       _ => ()
     }
   }
-  let loaded = verify_artifact(artifact, compatibility)
-  if path is Some(file) {
-    save_jit_cache(file, artifact) |> ignore
-  }
-  loaded
+  result.loaded
 }

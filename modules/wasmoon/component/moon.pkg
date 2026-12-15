@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasm_core/validator" @core_validator,
   "Milky2018/wasm_component" @model,
   "Milky2018/wasmoon/component_native",
   "Milky2018/wasmoon/runtime",

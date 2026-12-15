@@ -14,37 +14,43 @@ priv struct HttpInput {
 }
 
 ///|
-async fn HttpInput::read(self : HttpInput, maximum : Int32) -> Bytes? {
-  if self.offset == self.buffer.length() {
-    async fn read_chunk() -> Bytes? {
-      guard self.reader.peek() is Some(bytes) else { return None }
-      Some(self.reader.read_exactly(Int32::min(bytes.length(), 65536)))
-    }
+async fn HttpInput::refill(self : HttpInput) -> Bool {
+  async fn read_chunk() -> Bytes? {
+    guard self.reader.peek() is Some(bytes) else { return None }
+    Some(self.reader.read_exactly(Int32::min(bytes.length(), 65536)))
+  }
 
-    let result = if self.body_deadline is Some(timer) {
-      let mut chunk = None
-      @async.with_task_group(async fn(group) {
-        group.spawn_bg(no_wait=true, async fn() {
-          timer.wait()
-          raise HttpTransportError(9, "HTTP body progress timeout")
-        })
-        chunk = read_chunk()
+  let result = if self.body_deadline is Some(timer) {
+    let mut chunk = None
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(no_wait=true, async fn() {
+        timer.wait()
+        raise HttpTransportError(9, "HTTP body progress timeout")
       })
-      chunk
-    } else {
-      match self.timeout {
-        Some(millis) =>
-          @async.with_timeout(
-            millis,
-            read_chunk,
-            error=HttpTransportError(9, "HTTP read timeout"),
-          )
-        None => read_chunk()
-      }
+      chunk = read_chunk()
+    })
+    chunk
+  } else {
+    match self.timeout {
+      Some(millis) =>
+        @async.with_timeout(
+          millis,
+          read_chunk,
+          error=HttpTransportError(9, "HTTP read timeout"),
+        )
+      None => read_chunk()
     }
-    guard result is Some(bytes) else { return None }
-    self.buffer = bytes
-    self.offset = 0
+  }
+  guard result is Some(bytes) else { return false }
+  self.buffer = bytes
+  self.offset = 0
+  true
+}
+
+///|
+async fn HttpInput::read(self : HttpInput, maximum : Int32) -> Bytes? {
+  if self.offset == self.buffer.length() && !self.refill() {
+    return None
   }
   let count = Int32::min(maximum, self.buffer.length() - self.offset)
   let bytes = self.buffer[self.offset:self.offset + count].to_owned()
@@ -53,29 +59,40 @@ async fn HttpInput::read(self : HttpInput, maximum : Int32) -> Bytes? {
 }
 
 ///|
-async fn HttpInput::line(self : HttpInput) -> Bytes {
-  let bytes : Array[Byte] = []
-  while true {
-    guard self.read(1) is Some(byte) else {
-      raise HttpTransportError(25, "unexpected end of HTTP message")
-    }
-    if byte[0] == 10 {
-      if bytes.last() != Some(b'\r') {
-        raise HttpTransportError(35, "HTTP requires CRLF")
-      }
-      bytes.pop() |> ignore
-      return Bytes::from_array(bytes)
-    }
-    bytes.push(byte[0])
-    if bytes.length() > 65536 {
+async fn HttpInput::line(self : HttpInput) -> BytesView {
+  let mut partial : Buffer? = None
+  while self.offset < self.buffer.length() || self.refill() {
+    let window = self.buffer[self.offset:]
+    let lf = window.find(b"\n")
+    let count = lf.unwrap_or(window.length())
+    // The line budget includes CR but excludes LF.
+    if count + partial.map(b => b.length()).unwrap_or(0) > 65536 {
       raise HttpTransportError(26, "HTTP line limit exceeded")
     }
+    self.offset += count
+    if lf is None {
+      let buf = partial.unwrap_or_else(fn() { Buffer() })
+      buf.write_bytesview(window)
+      partial = Some(buf)
+      continue
+    }
+    self.offset += 1
+    let line = if partial is Some(buf) {
+      buf.write_bytesview(window[:count])
+      buf.to_bytes()[:]
+    } else {
+      window[:count]
+    }
+    guard line.strip_suffix(b"\r") is Some(content) else {
+      raise HttpTransportError(35, "HTTP requires CRLF")
+    }
+    return content
   }
-  abort("unreachable")
+  raise HttpTransportError(25, "unexpected end of HTTP message")
 }
 
 ///|
-fn ascii_text(bytes : Bytes) -> String raise {
+fn ascii_text(bytes : BytesView) -> String raise {
   for byte in bytes {
     if byte >= 128 {
       raise HttpTransportError(35, "non-ASCII HTTP syntax")
@@ -100,7 +117,7 @@ async fn HttpInput::fields(self : HttpInput) -> HttpFields {
     guard line.find(b":") is Some(colon) && colon > 0 else {
       raise HttpTransportError(35, "invalid HTTP field")
     }
-    let name = ascii_text(line[:colon].to_owned())
+    let name = ascii_text(line[:colon])
     if !field_token(name) {
       raise HttpTransportError(35, "invalid HTTP field name")
     }
@@ -183,7 +200,7 @@ fn message_framing(
 }
 
 ///|
-fn chunk_length(line : Bytes) -> Int64 raise {
+fn chunk_length(line : BytesView) -> Int64 raise {
   let mut index = 0
   let mut length = 0L
   while index < line.length() {

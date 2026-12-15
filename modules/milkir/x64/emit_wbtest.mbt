@@ -15,6 +15,44 @@ test "x64 Spectre guard emits a branch-free conditional move" {
 }
 
 ///|
+test "large internal returns preserve the result in R11" {
+  // Model only the last argument of an 8192-slot incoming area.
+  let builder : @vcode.Builder[X64Inst] = @vcode.Builder::new_with_protocol(
+    "large_return",
+    Internal,
+    [I64],
+    [I64],
+  )
+  let entry = builder.entry_block()
+  let metadata = @vcode.InstructionMetadata::empty()
+  let (_, value) = builder.append_body(
+    entry,
+    IncomingStack(I64, 65528),
+    [],
+    [@vcode.Output::any_location(I64)],
+    [],
+    metadata,
+  )
+  builder.append_body(
+    entry,
+    OutgoingReg(I64, PhysicalReg(11, Int)),
+    [@vcode.Input::any(value[0])],
+    [],
+    [],
+    metadata,
+  )
+  |> ignore
+  builder.set_terminator(entry, Return, [], [], [], metadata) |> ignore
+  let function = builder.finish()
+  let allocation = allocate(function)
+  let frame = plan_frame(function, allocation)
+  assert_eq(frame.incoming_args_size(), 65536)
+  let code = emit(function, allocation, frame).disassemble()
+  let writes = code.filter(row => row.1.has_prefix("mov r11, "))
+  assert_eq(writes.length(), 1)
+}
+
+///|
 test "x64 stack allocation probes every guard-page interval" {
   let buffer = CodeBuffer()
   emit_sp_adjust(buffer, true, 8192)

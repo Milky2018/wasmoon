@@ -62,8 +62,8 @@ fn ExceptionState::ExceptionState() -> ExceptionState {
     closed: false,
     traced: false,
     quotas_bound: false,
-    bytes: @ownership.unlimited(),
-    objects: @ownership.unlimited(),
+    bytes: unlimited(),
+    objects: unlimited(),
     quota_denied: 0,
   }
 }
@@ -179,12 +179,12 @@ fn ExceptionState::insert(
     None => [] // Empty mask preserves conservative roots for unknown tags.
   }
   let amount = 16L + count.to_int64() * 16L
-  guard !self.quotas_bound || @ownership.acquire(self.bytes, amount) else {
+  guard !self.quotas_bound || acquire(self.bytes, amount) else {
     self.quota_denied = 25
     return -25
   }
-  guard !self.quotas_bound || @ownership.acquire(self.objects, 1L) else {
-    @ownership.release(self.bytes, amount)
+  guard !self.quotas_bound || acquire(self.objects, 1L) else {
+    release(self.bytes, amount)
     self.quota_denied = 26
     return -26
   }
@@ -206,8 +206,8 @@ fn ExceptionState::insert(
   )
   guard copied else {
     if self.quotas_bound {
-      @ownership.release(self.bytes, amount)
-      @ownership.release(self.objects, 1L)
+      release(self.bytes, amount)
+      release(self.objects, 1L)
     }
     return -9
   }

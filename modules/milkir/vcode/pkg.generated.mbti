@@ -5,6 +5,7 @@ import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_lowering",
   "Milky2018/milkir/native_types",
+  "Milky2018/objdump/disasm",
   "Milky2018/regalloc/allocation_types",
   "moonbitlang/core/debug",
 }
@@ -420,7 +421,7 @@ pub fn[Inst] CheckedBuilder::value_type(Self[Inst], Value) -> @native_types.Valu
 
 type CodeSites
 pub fn CodeSites::CodeSites() -> Self
-pub fn CodeSites::build(Self, @code_object.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective], inline_data? : Array[@code_object.InlineData]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
+pub fn CodeSites::build(Self, @disasm.Architecture, Array[Byte], Array[@code_object.Relocation], Array[@code_object.UnwindDirective], inline_data? : Array[@disasm.InlineData]) -> @code_object.UnlinkedCodeObject raise @code_object.CodeObjectVerifyError
 pub fn[Inst] CodeSites::record(Self, Function[Inst], Allocation, FrameLayout, Instruction, InstructionAnnotations, Int32, Int32) -> Unit
 
 pub struct ConditionalEdgeLayout {

@@ -2479,6 +2479,7 @@ fn emit_prologue(
 fn emit_epilogue(
   buffer : CodeBuffer,
   frame : AArch64Frame,
+  record_offset : Int32,
 ) -> Unit raise AArch64EmitError {
   let saved = frame.saved_registers()
   let mut remaining = saved.length()
@@ -2501,7 +2502,7 @@ fn emit_epilogue(
       remaining -= 1
     }
   }
-  emit_sp_adjust(buffer, false, frame.allocation_size())
+  emit_sp_adjust(buffer, false, record_offset)
   if frame.has_frame_record {
     buffer.emit_word(0xA8C17BFDU) // LDP X29, X30, [SP], #16
   }
@@ -2576,38 +2577,20 @@ fn emit_call_arguments(
 }
 
 ///|
-fn emit_tail_return_thunk_setup(
+/// Move the frame record before stack arguments can overwrite it. The
+/// transfer scratch is reserved and has no live value between transfers.
+fn prepare_tail_call(
   buffer : CodeBuffer,
   frame : AArch64Frame,
-  callee_args_size : Int32,
-) -> Unit raise AArch64EmitError {
-  if callee_args_size > frame.incoming_args_size() {
-    emit_sp_adjust(buffer, true, callee_args_size + 16)
-    emit_stack_access(
-      buffer,
-      false,
-      I64,
-      PhysicalReg(30, Int),
-      callee_args_size,
-    )
-    // ADR X30, +8: the branch is the next instruction and the cleanup thunk
-    // starts immediately after it.
-    buffer.emit_word(0x1000005EU)
+  stack_size : Int32,
+) -> (Int32, Int32) raise AArch64EmitError {
+  let (offset, stack_base) = frame.tail_call_offsets(stack_size)
+  if offset != frame.allocation_size() {
+    let scratch = fp_transfer_scratch()
+    emit_stack_access(buffer, true, V128, scratch, frame.allocation_size())
+    emit_stack_access(buffer, false, V128, scratch, offset)
   }
-}
-
-///|
-fn emit_tail_return_thunk(
-  buffer : CodeBuffer,
-  frame : AArch64Frame,
-  callee_args_size : Int32,
-) -> Unit raise AArch64EmitError {
-  if callee_args_size > frame.incoming_args_size() {
-    let return_address = @vcode.PhysicalReg(16, Int)
-    emit_stack_access(buffer, true, I64, return_address, callee_args_size)
-    emit_sp_adjust(buffer, false, callee_args_size + 16)
-    buffer.emit_word(@hw.encode_register_branch(return_address.id))
-  }
+  (offset, stack_base)
 }
 
 ///|
@@ -3575,6 +3558,8 @@ fn emit_instruction(
       if !shared && buffer.countdown_calls is Some(_) {
         buffer.emit_word(INVALIDATE_COUNTDOWN)
       }
+      // Internal callees pop their arguments. Reclaim the outgoing area.
+      emit_sp_adjust(buffer, true, plan.stack_size)
     }
     InternalCallIndirect(signature, plan) => {
       let callee_register = @vcode.PhysicalReg(17, Int)
@@ -3602,11 +3587,18 @@ fn emit_instruction(
       if buffer.countdown_calls is Some(_) {
         buffer.emit_word(INVALIDATE_COUNTDOWN)
       }
+      // Internal callees pop their arguments. Reclaim the outgoing area.
+      emit_sp_adjust(buffer, true, plan.stack_size)
     }
     TailCallDirect(target, signature, plan) => {
       let result_area = plan
         .result_area_register()
         .map(destination => (signature.params.length(), destination))
+      let (record_offset, stack_base) = prepare_tail_call(
+        buffer,
+        frame,
+        plan.stack_size,
+      )
       emit_call_arguments(
         buffer,
         allocation,
@@ -3615,23 +3607,26 @@ fn emit_instruction(
         signature.params,
         plan.arguments,
         plan.stack_size,
-        stack_base=frame.tail_call_stack_base(plan.stack_size),
+        stack_base~,
         result_area?,
       )
-      emit_epilogue(buffer, frame)
-      emit_tail_return_thunk_setup(buffer, frame, plan.stack_size)
+      emit_epilogue(buffer, frame, record_offset)
       metadata_offset = buffer.position()
       buffer.emit_word(0x14000000U)
       buffer.relocations.push(
         Relocation(metadata_offset, AArch64Jump26, Code(target)),
       )
-      emit_tail_return_thunk(buffer, frame, plan.stack_size)
     }
     TailCallIndirect(signature, plan) => {
       let callee_register = @vcode.PhysicalReg(17, Int)
       let result_area = plan
         .result_area_register()
         .map(destination => (signature.params.length() + 1, destination))
+      let (record_offset, stack_base) = prepare_tail_call(
+        buffer,
+        frame,
+        plan.stack_size,
+      )
       emit_call_arguments(
         buffer,
         allocation,
@@ -3641,15 +3636,13 @@ fn emit_instruction(
         plan.arguments,
         plan.stack_size,
         operand_start=1,
-        stack_base=frame.tail_call_stack_base(plan.stack_size),
+        stack_base~,
         callee=(0, callee_register),
         result_area?,
       )
-      emit_epilogue(buffer, frame)
-      emit_tail_return_thunk_setup(buffer, frame, plan.stack_size)
+      emit_epilogue(buffer, frame, record_offset)
       metadata_offset = buffer.position()
       buffer.emit_word(@hw.encode_register_branch(callee_register.id))
-      emit_tail_return_thunk(buffer, frame, plan.stack_size)
     }
     Jump => {
       emit_edge_moves(buffer, function, allocation, frame, block, 0)
@@ -3724,7 +3717,10 @@ fn emit_instruction(
       buffer.emit_word(0xD4200000U | (reason.native_payload() << 5))
     }
     Return => {
-      emit_epilogue(buffer, frame)
+      emit_epilogue(buffer, frame, frame.allocation_size())
+      if function.protocol() == Internal {
+        emit_sp_adjust(buffer, false, frame.incoming_args_size())
+      }
       metadata_offset = buffer.position()
       buffer.emit_word(@hw.AARCH64_RET)
     }

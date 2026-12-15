@@ -197,16 +197,9 @@ pub fn UnlinkedCodeObject::verify(
     safepoints=self.safepoints,
     unwind=self.unwind,
   )
-  let mut data_end = 0
-  for index, region in self.inline_data {
-    if region.offset < data_end ||
-      region.length <= 0 ||
-      region.offset > self.code.length() - region.length ||
-      !(region.width is (2 | 4 | 8)) ||
-      region.length % region.width != 0 {
-      raise InvalidInlineData(index~)
-    }
-    data_end = region.offset + region.length
+  if @disasm.invalid_inline_data(self.code.length(), self.inline_data)
+    is Some(index) {
+    raise InvalidInlineData(index~)
   }
 }
 

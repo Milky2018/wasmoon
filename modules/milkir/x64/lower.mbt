@@ -17,11 +17,6 @@ pub impl Show for X64LowerError with fn output(self, logger) {
 }
 
 ///|
-fn align_up(value : Int32, alignment : Int32) -> Int32 {
-  (value + alignment - 1) / alignment * alignment
-}
-
-///|
 fn gpr_width(ty : @native.ValueType) -> GprWidth? {
   match ty {
     I32 => Some(W32)

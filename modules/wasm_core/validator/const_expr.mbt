@@ -9,7 +9,8 @@ fn validate_const_expr(
   funcs~ : Array[Int32] = [],
   types~ : Array[@types.SubType] = [],
   subtyping_ctx~ : @types.SubtypingContext? = None,
-  stack_switching~ : Bool = false,
+  features~ : WasmFeatures,
+  element_init~ : Bool = false,
 ) -> Unit raise ValidationError {
   if expr.is_empty() {
     raise TypeMismatch("empty constant expression")
@@ -30,19 +31,27 @@ fn validate_const_expr(
     }
   }
   for instr in expr {
+    // Legacy element indices also decode to ref.func.
+    if !(element_init && instr is RefFunc(_)) {
+      features.check_instruction(instr)
+    }
+    if instr is (I32Add | I32Sub | I32Mul | I64Add | I64Sub | I64Mul) {
+      require_feature(features.extended_const, "extended-const")
+    }
     match instr {
       I32Const(_) => type_stack.push(I32)
       I64Const(_) => type_stack.push(I64)
       F32Const(_) => type_stack.push(F32)
       F64Const(_) => type_stack.push(F64)
       V128Const(bytes) => {
+        require_feature(features.simd, "simd")
         if bytes.length() != 16 {
           raise TypeMismatch("v128 constant requires 16 bytes")
         }
         type_stack.push(V128)
       }
       RefNull(t) => {
-        validate_value_type(t, types, stack_switching~)
+        validate_value_type(t, types, stack_switching=features.stack_switching)
         type_stack.push(t)
       }
       RefFunc(func_idx) => {

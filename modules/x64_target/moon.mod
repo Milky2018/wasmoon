@@ -1,6 +1,6 @@
 name = "Milky2018/x64_target"
 
-version = "0.22.0"
+version = "0.23.0"
 
 readme = "README.mbt.md"
 

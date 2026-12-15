@@ -2,7 +2,7 @@
 package "Milky2018/wasmoon_jit/native/callable"
 
 import {
-  "moonbitlang/core/debug",
+  "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
@@ -10,18 +10,10 @@ import {
 // Errors
 
 // Types and methods
-type NativeCallableRegistry
-pub fn NativeCallableRegistry::NativeCallableRegistry() -> Self
-pub fn NativeCallableRegistry::clear(Self) -> Unit
-pub fn NativeCallableRegistry::native_view(Self) -> NativeCallableView
-pub fn NativeCallableRegistry::replace(Self, Array[Int32], Array[(Int64, Int32)]) -> Unit
-pub fn NativeCallableRegistry::replace_functions(Self, Array[(Int32, Int64)], Array[(Int64, Int32)]) -> Unit
-#deprecated
-pub fn NativeCallableRegistry::to_repr(Self) -> @debug.Repr
-pub impl @debug.Debug for NativeCallableRegistry
-
-pub type NativeCallableView
 
 // Type aliases
+pub using @ffi {type NativeCallableRegistry}
+
+pub using @ffi {type NativeCallableView}
 
 // Traits

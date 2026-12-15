@@ -45,10 +45,10 @@ extern "C" fn matches_indirect_target_layout(
 test "indirect call field IDs select the corresponding native registry members" {
   assert_eq(
     matches_indirect_target_layout(
-      native_layout_field(RegistryFunctionOrigin),
-      native_layout_field(RegistryDirectSpan),
-      native_layout_field(RegistryFunctionPositions),
-      native_layout_field(RegistryFunctionPointers),
+      @layout.NativeLayoutField::RegistryFunctionOrigin.offset(),
+      @layout.NativeLayoutField::RegistryDirectSpan.offset(),
+      @layout.NativeLayoutField::RegistryFunctionPositions.offset(),
+      @layout.NativeLayoutField::RegistryFunctionPointers.offset(),
     ),
     1,
   )

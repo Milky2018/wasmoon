@@ -114,6 +114,7 @@ fn validate_table_type(
   validate_table_limits(table.type_.limits, is_table64=table.type_.is_table64)
   // Validate table init expression if present
   if table.init is Some(init_expr) {
+    require_feature(ctx.features.function_references, "function-references")
     // Validate the init expression produces the correct type
     validate_const_expr(
       imported_globals,
@@ -122,7 +123,7 @@ fn validate_table_type(
       funcs=ctx.funcs,
       types=ctx.types,
       subtyping_ctx=Some(ctx.subtyping_ctx),
-      stack_switching=ctx.stack_switching,
+      features=ctx.features,
     )
   } else if is_non_nullable_ref_type(table.type_.elem_type) {
     // If no init expression and element type is non-nullable, this is always an error

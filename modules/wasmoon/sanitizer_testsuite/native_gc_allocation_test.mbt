@@ -40,10 +40,27 @@ test "all native allocation layouts retry and preserve payloads" {
   )
   let context = build_gc_root_context(module_, instance, store)
   defer context.close()
+  let heap = store.native_heap().unwrap()
   defer @wasmoon_jit.gc_debug_set_fail_alloc(0)
   for index in 0..<6 {
-    @wasmoon_jit.gc_debug_set_fail_alloc(1)
-    assert_eq(context.call_core_func(store, instance, index, []), [I32(42)])
+    // Pressure triggers a collection before the first attempt. It must not
+    // consume the retry after a physical allocation failure.
+    for pressure in [false, true] {
+      if pressure {
+        set_allocation_budget(heap.get_ptr(), 0L)
+      }
+      let before = heap.get_total_collections()
+      @wasmoon_jit.gc_debug_set_fail_alloc(1)
+      assert_eq(context.call_core_func(store, instance, index, []), [I32(42)])
+      assert_eq(
+        heap.get_total_collections() - before,
+        if pressure {
+          2
+        } else {
+          1
+        },
+      )
+    }
     @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
     try context.call_core_func(store, instance, index, []) catch {
       Trap(_, message) => assert_eq(message, "out of memory")

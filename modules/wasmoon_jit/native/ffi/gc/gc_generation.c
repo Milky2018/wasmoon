@@ -1,6 +1,6 @@
 // Stable-identity generation metadata. Root coordination and policy are MoonBit.
 #include "gc_heap.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>

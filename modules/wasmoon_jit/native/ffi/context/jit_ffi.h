@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdatomic.h>
-#include "../../ownership/quota.h"
+#include "../ownership/quota.h"
 
 // Guest machine code uses the private SysV helper ABI on x64. C callers use
 // their host ABI; Clang emits the crossing when calling these declarations.

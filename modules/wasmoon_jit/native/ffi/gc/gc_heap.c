@@ -9,8 +9,8 @@
 #include "gc_heap.h"
 #include "../support/native_env.h"
 #include "gc_access.h"
-#include "../../ownership/native_alloc.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/native_alloc.h"
+#include "../ownership/ffi_callbacks.h"
 #include <moonbit.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +28,6 @@
 #define DEFAULT_HEAP_CAPACITY (1024 * 1024)  // 1MB
 #define DEFAULT_OBJECT_CAPACITY 1024
 #define DEFAULT_FREE_CAPACITY 256
-#define MIN_COLLECTION_BUDGET (64 * 1024 * 1024)
 
 // Alignment
 #define ALIGN_UP(x, align) (((x) + (align) - 1) & ~((align) - 1))
@@ -37,19 +36,6 @@
 int gc_verify_env_cached = -1;
 static GcAllocationControl gc_allocation_control;
 static void refresh_allocation_control(void);
-
-// The compiler and the heap agree for the lifetime of the process. The
-// artifact key also includes the mode, so neither representation reuses
-// machine code compiled for the other.
-MOONBIT_FFI_EXPORT int32_t wasmoon_gc_offset_references_enabled(void) {
-    static atomic_int mode = -1;
-    int current = atomic_load_explicit(&mode, memory_order_relaxed);
-    if (current >= 0) return current;
-    int enabled = wasmoon_native_env_truthy(getenv("WASMOON_EXPERIMENT_OFFSET_REFS"));
-    if (atomic_compare_exchange_strong_explicit(
-            &mode, &current, enabled, memory_order_relaxed, memory_order_relaxed)) return enabled;
-    return current;
-}
 
 static int gc_verify_enabled(void) {
     if (gc_verify_env_cached < 0) {
@@ -386,7 +372,7 @@ int32_t wasmoon_gc_heap_is_empty(GcHeap *heap) {
     return !heap->data;
 }
 
-static GcHeap* gc_heap_new(size_t initial_capacity) {
+static GcHeap* gc_heap_new(size_t initial_capacity, int32_t offset_refs) {
     if (initial_capacity == 0) initial_capacity = DEFAULT_HEAP_CAPACITY;
     GcHeap *heap = wasmoon_gc_heap_empty();
     if (wasmoon_native_env_truthy(getenv("WASMOON_EXPERIMENT_STABLE_HEAP"))) {
@@ -394,7 +380,6 @@ static GcHeap* gc_heap_new(size_t initial_capacity) {
     } else {
         heap->data = wasmoon_native_malloc(initial_capacity);
     }
-    int offset_refs = wasmoon_gc_offset_references_enabled();
     if (offset_refs) {
         heap->offset_ids = wasmoon_native_calloc((size_t)GC_OFFSET_SLOT_MASK + 1, sizeof(uint32_t));
     }
@@ -408,7 +393,6 @@ static GcHeap* gc_heap_new(size_t initial_capacity) {
     heap->allocation_control = &gc_allocation_control;
     if (heap->offset_ids && !gc_verify_enabled()) heap->offset_view_ids = heap->offset_ids;
     heap->capacity = initial_capacity;
-    heap->collection_limit = MIN_COLLECTION_BUDGET;
     heap->free_capacity = DEFAULT_FREE_CAPACITY;
     return heap;
 }
@@ -550,7 +534,6 @@ typedef struct {
     int32_t rollback_boundary;
     int32_t allocation_collection;
     int32_t young;
-    size_t allocation_budget;
 } GcCollectionRequest;
 
 MOONBIT_FFI_EXPORT void *wasmoon_gc_heap_collection_state(GcHeap *heap) {
@@ -655,10 +638,9 @@ MOONBIT_FFI_EXPORT void wasmoon_gc_heap_enable_generations(GcHeap *heap) {
 }
 
 MOONBIT_FFI_EXPORT void wasmoon_gc_collection_prepare(
-    GcCollectionRequest *request, int32_t young, int64_t budget
+    GcCollectionRequest *request, int32_t young
 ) {
     request->young = young;
-    request->allocation_budget = (size_t)budget;
     if (young) {
         gc_heap_maybe_verify(request->heap, "young collection admission");
         gc_generation_prepare_young(request->heap);
@@ -719,7 +701,7 @@ static WASMOON_NO_FUNCTION_SANITIZE int32_t gc_run_collection(
     // heap and root span only until the synchronous coordinator returns.
     moonbit_incref(heap);
     int previous_young_trace = heap->generation.tracing_young;
-    GcCollectionRequest request = {heap, roots, count, rollback_boundary, allocation_collection, 0, 0};
+    GcCollectionRequest request = {heap, roots, count, rollback_boundary, allocation_collection, 0};
     int32_t result = heap->collection_policy(heap->collection_state, &request, rollback_boundary >= 0);
     if (rollback_boundary < 0 && result >= 0) {
         heap->total_collections++;
@@ -1284,7 +1266,7 @@ static int32_t sort_reclaimed_spans(GcHeap *heap, int32_t head) {
     return merge_free_spans(heap, left, right);
 }
 
-static void rebuild_stable_payload(GcHeap *heap, int young, size_t allocation_budget) {
+static void rebuild_stable_payload(GcHeap *heap, int young, int trim_tail) {
     forget_identity_window(heap);
     gc_heap_forget_views(heap);
     int32_t reclaimed = sort_reclaimed_spans(heap, heap->reclaimed_payload_head);
@@ -1307,9 +1289,7 @@ static void rebuild_stable_payload(GcHeap *heap, int young, size_t allocation_bu
         if (end > heap->size || (next && (size_t)(next - 1) < end)) abort();
         if (end == heap->size) {
             heap->size = start;
-            // Allocation-triggered collections retain the committed runway.
-            // An explicit collection can return unused tail pages to the OS.
-            if (!allocation_budget) trim_stable_payload(heap);
+            if (trim_tail) trim_stable_payload(heap);
             break;
         }
         *header = (GcHeader){.kind = GC_KIND_FREE, .size = (uint32_t)(end - start)};
@@ -1322,9 +1302,6 @@ static void rebuild_stable_payload(GcHeap *heap, int young, size_t allocation_bu
     }
     size_t used = gc_heap_payload_bytes(heap);
     if (heap->byte_reservation) wasmoon_reservation_resize(heap->byte_reservation, (int64_t)used);
-    size_t allowance = allocation_budget ? allocation_budget :
-        used > MIN_COLLECTION_BUDGET ? used : MIN_COLLECTION_BUDGET;
-    heap->collection_limit = heap->size + allowance;
     heap->free_count = 0;
     for (int32_t i = young ? heap->generation.old_count : 0; i < heap->live_count; ++i) {
         int32_t ref = heap->live_objects[i];
@@ -1336,10 +1313,10 @@ static void rebuild_stable_payload(GcHeap *heap, int young, size_t allocation_bu
     gc_generation_promote(heap, young);
 }
 
-static void gc_heap_compact_mode(GcHeap *heap, int young, size_t allocation_budget) {
+static void gc_heap_compact(GcHeap *heap, int young, int trim_tail) {
     if (!heap) return;
     if (heap->payload_reservation) {
-        rebuild_stable_payload(heap, young, allocation_budget);
+        rebuild_stable_payload(heap, young, trim_tail);
         return;
     }
     if (heap->object_count == 0) {
@@ -1389,29 +1366,31 @@ static void gc_heap_compact_mode(GcHeap *heap, int young, size_t allocation_budg
     heap->size = new_offset;
     if (heap->byte_reservation) wasmoon_reservation_resize(heap->byte_reservation, (int64_t)new_offset);
 
-    // Keep a live-set-sized allocation allowance, rather than waiting for a
-    // physical realloc failure. The minimum amortizes fixed tracing costs.
-    size_t allowance = allocation_budget ? allocation_budget
-        : heap->size > MIN_COLLECTION_BUDGET ? heap->size : MIN_COLLECTION_BUDGET;
-    heap->collection_limit = heap->size > (size_t)INT32_MAX - allowance
-        ? INT32_MAX : heap->size + allowance;
     // Clear free list (no more free slots after compaction)
     heap->free_count = 0;
     gc_generation_promote(heap, young);
 }
 
-void gc_heap_compact(GcHeap *heap) {
-    gc_heap_compact_mode(heap, 0, 0);
+MOONBIT_FFI_EXPORT int64_t wasmoon_gc_collection_live_bytes(GcCollectionRequest *request) {
+    return (int64_t)gc_heap_payload_bytes(request->heap);
 }
 
-MOONBIT_FFI_EXPORT int32_t wasmoon_gc_collection_sweep(GcCollectionRequest *request) {
+MOONBIT_FFI_EXPORT void wasmoon_gc_collection_set_allowance(GcCollectionRequest *request, int64_t bytes) {
+    GcHeap *heap = request->heap;
+    // Stable heaps can reuse holes below the high-water mark. Only moving
+    // heaps must fit the entire allowance into the remaining offset range.
+    size_t limit = heap->size + (size_t)bytes;
+    heap->collection_limit = !heap->payload_reservation && limit > INT32_MAX ? INT32_MAX : limit;
+}
+
+MOONBIT_FFI_EXPORT int32_t wasmoon_gc_collection_sweep(GcCollectionRequest *request, int32_t trim_tail) {
     GcHeap *heap = request->heap;
     // Completion callbacks may publish full read-only graphs for the next GC.
     heap->generation.tracing_young = 0;
     int discard_dead_payload = request->allocation_collection == GC_COLLECTION_PACKED_SEGMENT &&
         heap->precise_roots;
     int32_t collected = gc_heap_sweep_mode(heap, request->young, discard_dead_payload);
-    gc_heap_compact_mode(heap, request->young, request->allocation_budget);
+    gc_heap_compact(heap, request->young, trim_tail);
     return collected;
 }
 
@@ -1750,7 +1729,7 @@ MOONBIT_FFI_EXPORT void wasmoon_gc_collection_rollback(GcCollectionRequest *requ
         heap->largest_free_payload = 0;
         if (heap->payload_reservation) trim_stable_payload(heap);
     } else {
-        gc_heap_compact(heap);
+        gc_heap_compact(heap, 0, 1);
     }
     gc_heap_undo_admission(heap);
 }
@@ -1781,8 +1760,9 @@ void gc_heap_get_stats(GcHeap* heap, int32_t* out_total_allocations, int32_t* ou
 // These functions are exported for MoonBit FFI
 
 MOONBIT_FFI_EXPORT GcHeap *wasmoon_gc_heap_new(int64_t capacity, GcAllocationPolicy policy,
-    void *state, GcCollectionPolicy collection_policy) {
-    GcHeap* heap = gc_heap_new((size_t)capacity);
+    void *state, GcCollectionPolicy collection_policy, int32_t offset_refs, int64_t initial_allowance) {
+    GcHeap* heap = gc_heap_new((size_t)capacity, offset_refs);
+    heap->collection_limit = (size_t)initial_allowance;
     heap->allocation_policy = policy;
     heap->collection_policy = collection_policy;
     moonbit_incref(state);

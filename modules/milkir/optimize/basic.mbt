@@ -72,7 +72,7 @@ fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
 ///|
 /// Constant Folding
 /// Evaluates constant expressions at compile time
-fn fold_constants(func : @milkir.Function) -> OptResult {
+fn fold_constants(func : @milkir.Function, has_copy : Ref[Bool]) -> OptResult {
   let result = OptResult()
   // Map from value id to constant value (if known)
   let constants : Array[ConstValue?] = Array::make(func.next_value_id, None)
@@ -81,6 +81,7 @@ fn fold_constants(func : @milkir.Function) -> OptResult {
       let inst = func.instruction_by_id(inst_id).unwrap()
       // First, record any constant instruction
       match inst.opcode {
+        Scalar(Copy) => has_copy.val = true
         Scalar(IntConst(v)) =>
           match inst.first_result() {
             Some(r) =>
@@ -512,12 +513,15 @@ fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
 fn canonicalize_aliases_with_analysis(
   func : @milkir.Function,
   known_analysis : FunctionAnalysis?,
+  has_copy? : Bool,
 ) -> OptResult {
   let result = OptResult()
-  if !func.blocks.any(block => {
-      block
-      .instruction_ids()
-      .any(id => func.instruction_by_id(id).unwrap().opcode is Scalar(Copy))
+  if !has_copy.unwrap_or_else(() => {
+      func.blocks.any(block => {
+        block
+        .instruction_ids()
+        .any(id => func.instruction_by_id(id).unwrap().opcode is Scalar(Copy))
+      })
     }) {
     return result
   }

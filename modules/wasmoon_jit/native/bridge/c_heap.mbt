@@ -28,10 +28,6 @@ const GC_KIND_STRUCT : Int32 = 1
 const GC_KIND_ARRAY : Int32 = 2
 
 ///|
-/// Managed GC heap handle. Copies retain the heap independently of its owner.
-pub using @jit_ffi {type GCHeapHandle}
-
-///|
 /// Logical owner of a shared managed GC heap.
 #derive(Debug)
 struct CHeap {
@@ -60,10 +56,6 @@ pub fn CHeap::free(self : CHeap) -> Unit {
 pub fn CHeap::get_ptr(self : CHeap) -> GCHeapHandle {
   self.ptr
 }
-
-///|
-#borrow(heap)
-extern "C" fn c_heap_ref_word(heap : GCHeapHandle, reference : Int32) -> Int64 = "wasmoon_gc_heap_ref_word"
 
 ///|
 /// Encode a Store-owned object at the native ABI boundary.
@@ -497,21 +489,6 @@ pub fn gc_debug_set_fail_alloc(
 }
 
 ///|
-#borrow(pointer)
-extern "c" fn get_runtime_type(
-  pointer : GCHeapHandle,
-  reference : Int32,
-) -> Int32 = "wasmoon_gc_heap_get_runtime_type"
-
-///|
-#borrow(pointer)
-extern "c" fn set_runtime_type(
-  pointer : GCHeapHandle,
-  reference : Int32,
-  identity : Int32,
-) -> Unit = "wasmoon_gc_heap_set_runtime_type"
-
-///|
 pub fn CHeap::runtime_type(self : CHeap, index : Int32) -> Int32 {
   get_runtime_type(self.ptr, index + 1)
 }
@@ -541,3 +518,6 @@ pub fn CHeap::bind_generational_root_visitor(
 ) -> Unit {
   self.ptr.bind_generational_root_visitor(visitor, young_visitor)
 }
+
+///|
+pub extend CHeap with Debug::{to_repr}

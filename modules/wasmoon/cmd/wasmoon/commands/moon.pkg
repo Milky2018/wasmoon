@@ -1,5 +1,6 @@
 import {
-  "Milky2018/wasmoon/cmd/wasmoon/commands/explorer",
+  "Milky2018/wasmoon_compiler" @compiler,
+  "Milky2018/wasmoon_compiler/explore" @explorer,
   "Milky2018/wasmoon/jit/execution" @core_jit,
   "Milky2018/wasmoon/cmd/wasmoon/commands/component" @component_commands,
   "Milky2018/wasmoon/cmd/wasmoon/commands/options",
@@ -13,6 +14,7 @@ import {
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/perf",
   "Milky2018/wasmoon/wasi",
+  "Milky2018/wasmoon/host_io",
   "moonbitlang/core/env",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",

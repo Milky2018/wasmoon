@@ -40,14 +40,12 @@ jobs:
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh \
             | bash -s "$MOONBIT_TOOLCHAIN_VERSION"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-      - name: check and execute portable runtime packages
+      - name: check and test the workspace on WebAssembly
         run: |
           moon version --all
           moon update
-          moon check modules/wasmoon/runtime modules/wasmoon/executor \
-            --target wasm --warn-list +73 --deny-warn
-          moon test modules/wasmoon/runtime modules/wasmoon/executor \
-            modules/wasmoon/wast/core --target wasm --warn-list +73 --deny-warn
+          moon check --target wasm --warn-list +73 --deny-warn
+          moon test --target wasm --warn-list +73 --deny-warn
           moon run modules/wasmoon/examples/embedding \
             --target wasm --warn-list +73 --deny-warn
       - name: compare native and wasm-hosted Core WAST
@@ -109,7 +107,6 @@ jobs:
             base="$(git rev-parse HEAD^)"
           fi
           git diff --check "$base" "${{ github.event.pull_request.head.sha || github.sha }}"
-          moonx scripts/audit_module_boundaries.mbtx
           moonx scripts/run_wasmtime_p1.mbtx --check
           moonx scripts/run_wasmtime_misc.mbtx --check
           moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
@@ -133,9 +130,9 @@ jobs:
         id: build
         run: |
           moon build --target native --release
-          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_jit/native/libnative.a)
+          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_jit/native/ffi/libffi.a)
           if [[ "$symbols" == *live_gc_frame_count* ]]; then
-            echo "release libnative.a contains test-only GC frame counters"
+            echo "release libffi.a contains test-only GC frame counters"
             exit 1
           fi
           ./install.sh

@@ -99,3 +99,91 @@ async test "HTTP body read timeout wakes without readiness polling" {
     _ => fail("missing read timeout")
   }
 }
+
+///|
+async test "HTTP fields, chunks and trailers survive every input split" {
+  let wire = b"X-Mix: \t\xff \r\nx-mix: b\r\n\r\n3;ext=\"a;b\"\r\nabc\r\n0\r\nEnd: yes\r\n\r\nnext\r\n"
+  for split in 0..<=wire.length() {
+    let reader = @io.MemoryReader(async fn(writer) {
+      writer.write(wire[split:])
+    })
+    defer reader.close()
+    let input = HttpInput::{
+      reader,
+      buffer: wire[:split].to_owned(),
+      offset: 0,
+      timeout: None,
+      body_deadline: None,
+    }
+    let fields = input.fields()
+    let body = Buffer()
+    let trailers = input.body(Chunked, fn(bytes) { body.write_bytesview(bytes) })
+    assert_eq(ascii_text(input.line()), "next")
+    assert_eq(fields.entries, [("X-Mix", b"\xff"), ("x-mix", b"b")])
+    assert_eq(body.to_bytes(), b"abc")
+    assert_eq(trailers.entries, [("End", b"yes")])
+  }
+}
+
+///|
+async test "HTTP line limit counts CR but excludes LF across refills" {
+  let prefix = b"a".repeat(65535)
+  for
+    (suffix, expected) in [
+      (b"\r\n", 0),
+      (b"a\r\n", 26),
+      (b"a\n", 35),
+      (b"\r", 25),
+    ] {
+    let reader = @io.MemoryReader(async fn(writer) { writer.write(suffix[1:]) })
+    defer reader.close()
+    let input = HttpInput::{
+      reader,
+      buffer: prefix + suffix[:1].to_owned(),
+      offset: 0,
+      timeout: None,
+      body_deadline: None,
+    }
+    try input.line() catch {
+      HttpTransportError(code, _) => assert_eq(code, expected)
+      error => raise error
+    } noraise {
+      line => {
+        assert_eq(expected, 0)
+        assert_eq(line.length(), prefix.length())
+      }
+    }
+  }
+}
+
+///|
+async test "HTTP field section limits count wire bytes and entries" {
+  for
+    (field, count) in [
+      (b"X:" + b"v".repeat(65532) + b"\r\n", 1),
+      (b"X:\r\n", 1024),
+    ] {
+    for extra in [b"", b"Y:\r\n"] {
+      let reader = @io.MemoryReader(async fn(writer) {
+        writer.write(extra + b"\r\n")
+      })
+      defer reader.close()
+      let input = HttpInput::{
+        reader,
+        buffer: field.repeat(count),
+        offset: 0,
+        timeout: None,
+        body_deadline: None,
+      }
+      try input.fields() catch {
+        HttpTransportError(26, _) => assert_false(extra.is_empty())
+        error => raise error
+      } noraise {
+        fields => {
+          assert_true(extra.is_empty())
+          assert_eq(fields.entries.length(), count)
+        }
+      }
+    }
+  }
+}

@@ -6,8 +6,8 @@
 #include "../context/callable_lookup.h"
 #include "trap_codes.h"
 #include "fiber_protocol.h"
-#include "../../ownership/native_alloc.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/native_alloc.h"
+#include "../ownership/ffi_callbacks.h"
 #include <string.h>
 #include <stdlib.h>
 

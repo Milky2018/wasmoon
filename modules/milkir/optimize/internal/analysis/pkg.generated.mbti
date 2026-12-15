@@ -30,9 +30,10 @@ pub struct FunctionAnalysis {
   dominance : @milkir.Dominance
   domtree : Array[Array[Int32]]
   block_idx : Array[Int32]
+  // private fields
 }
 pub fn FunctionAnalysis::build(@milkir.Function) -> Self
-pub fn FunctionAnalysis::from_control_flow(@milkir.Function, @milkir.CFG, @milkir.Dominance) -> Self
+pub fn FunctionAnalysis::natural_loops(Self) -> Array[@milkir.Loop]
 
 pub(all) enum MemoryEffect {
   None

@@ -20,15 +20,6 @@ pub extend ImportFunctionResolution with Debug::{to_repr}
 pub extend ImportFunctionResolution with Eq::{not_equal, equal}
 
 ///|
-pub extend JitPipelineDiagnostics with Debug::{to_repr}
-
-///|
-pub extend JitPipelineError with Debug::{to_repr}
-
-///|
-pub extend JitPipelineError with Show::{to_string, output}
-
-///|
 pub extend NativeFiber with Debug::{to_repr}
 
 ///|
@@ -63,12 +54,6 @@ pub extend NativeJITContinuationEvent with Debug::{to_repr}
 
 ///|
 pub extend NativeJITContinuationEvent with Eq::{not_equal, equal}
-
-///|
-pub extend NativeTarget with Debug::{to_repr}
-
-///|
-pub extend NativeTarget with Eq::{not_equal, equal}
 
 ///|
 pub extend RuntimeSymbol with Debug::{to_repr}

@@ -4,9 +4,9 @@ package "Milky2018/wasmoon_jit/artifact/loader"
 import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
-  "Milky2018/wasmoon_jit/artifact",
-  "Milky2018/wasmoon_jit/native/exec_memory",
-  "Milky2018/wasmoon_jit/native/layout",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_compiler/native/layout",
+  "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
 }
 
@@ -68,7 +68,7 @@ pub fn ArtifactCompatibility::to_repr(Self) -> @debug.Repr
 
 pub struct LoadedArtifact {
   metadata : @artifact.Artifact
-  file : @exec_memory.CodeFile?
+  file : @ffi.CodeFile?
   layout : @artifact.ImageLayout
   context_layout : @layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]

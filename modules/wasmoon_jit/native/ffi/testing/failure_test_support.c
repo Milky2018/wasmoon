@@ -1,7 +1,7 @@
 #include "../control/trap.h"
 #include "../gc/gc_roots.h"
 #include "../control/exception.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 
 static int run_exception_failure(jit_trap_activation_t *activation, int mode) {
     if (sigsetjmp(activation->jmp_buf, 1) == 0) {

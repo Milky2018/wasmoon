@@ -3,7 +3,6 @@ package "Milky2018/wasmoon_jit/native/bridge"
 
 import {
   "Milky2018/wasm_core/types",
-  "Milky2018/wasmoon_jit/native/callable",
   "Milky2018/wasmoon_jit/native/execution",
   "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
@@ -28,9 +27,9 @@ pub fn atomic_fence() -> Unit
 
 pub fn atomic_notify(@ffi.MemoryDescriptor, Int64, Int32) -> Int32
 
-pub fn atomic_wait_begin(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> NativeAtomicWait?
+pub fn atomic_wait_begin(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> @ffi.NativeAtomicWait?
 
-pub fn borrow_table(@ffi.NativeTableHandle, Int64?) -> JITTable
+pub fn borrow_table(@ffi.NativeTableHandle, Int64?) -> @ffi.JITTable
 
 pub fn cooperative_idle() -> Unit
 
@@ -172,44 +171,22 @@ pub fn GcSlot::equal(Self, Self) -> Bool
 pub fn GcSlot::not_equal(Self, Self) -> Bool
 pub fn GcSlot::to_repr(Self) -> @debug.Repr
 
-#derive(@debug.Debug)
-type JITTable
-pub fn JITTable::get_entry_type(Self, Int32) -> Int32
-pub fn JITTable::get_entry_value(Self, Int32) -> Int64
-pub fn JITTable::get_max(Self) -> Int64?
-pub fn JITTable::get_size(Self) -> Int32
-pub fn JITTable::raw_ptr(Self) -> @ffi.NativeTableHandle
-pub fn JITTable::refresh_layout(Self, @ffi.NativeTableHandle, Int32) -> Unit
-pub fn JITTable::set(Self, Int32, Int64, Int32) -> Unit
-pub fn JITTable::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type JITTableOwner
-pub fn JITTableOwner::close(Self) -> Unit
-pub fn JITTableOwner::table(Self) -> JITTable
-pub fn JITTableOwner::to_repr(Self) -> @debug.Repr
-pub fn JITTableOwner::try_alloc(Int32, Int64?) -> Self?
-
-pub struct MemoryInfo {
-  ptr : @ffi.MemoryDescriptor
-  size : Int64
-  max_pages : Int32?
-}
-pub fn MemoryInfo::MemoryInfo(@ffi.MemoryDescriptor, Int64, Int32?) -> Self
-
-pub type NativeAtomicWait
-pub fn NativeAtomicWait::cancel(Self) -> Unit
-pub fn NativeAtomicWait::pause(Self) -> Unit
-pub fn NativeAtomicWait::poll(Self) -> Int32
-
 // Type aliases
 pub using @ffi {type GCHeapHandle}
 
+pub using @ffi {type JITTable}
+
+pub using @ffi {type JITTableOwner}
+
 pub using @ffi {type MemoryDescriptor}
+
+pub using @ffi {type MemoryInfo}
 
 pub using @ffi {type NativeAllocationError}
 
-pub using @callable {type NativeCallableRegistry}
+pub using @ffi {type NativeAtomicWait}
+
+pub using @ffi {type NativeCallableRegistry}
 
 pub using @execution {type NativeExecutionState}
 

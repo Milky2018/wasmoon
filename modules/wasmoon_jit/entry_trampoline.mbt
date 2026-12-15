@@ -155,9 +155,6 @@ pub fn EntryTrampolineBindings::clear(self : EntryTrampolineBindings) -> Unit {
 }
 
 ///|
-extern "c" fn integer_entry(params : Int32, results : Int32) -> Int64 = "wasmoon_integer_entry"
-
-///|
 /// Preserve the logical charge of the register-only bridge emitted by
 /// build_entry_trampoline_for_target, even when it is linked statically.
 fn integer_entry_charge(target : NativeTarget, slots : Int32) -> Int32 {

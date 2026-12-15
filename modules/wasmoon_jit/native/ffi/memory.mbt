@@ -1,14 +1,4 @@
 ///|
-pub using @exec_memory {
-  type ExecCodeHandle,
-  alloc_exec_managed,
-  stage_exec_managed,
-  finalize_exec_managed,
-  release_exec_managed,
-  exec_code_pointer,
-}
-
-///|
 /// Shared managed linear-memory allocation. Each handle keeps the descriptor
 /// and its backing memory alive independently of a Store or JIT context.
 pub type MemoryDescriptor

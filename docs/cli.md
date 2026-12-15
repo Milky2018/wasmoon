@@ -8,7 +8,33 @@ Command-line interface for the wasmoon WebAssembly runtime.
 ./install.sh
 ```
 
-This installs `./wasmoon` and `./wasmoon-tools` in the repository root.
+Run this from the checkout root. All commands below use the two local binaries.
+For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
+[release differences](support.md#source-and-release) before using main-only options.
+
+## Feature controls
+
+Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings,
+`-D` for diagnostics, `-O` for optimization profiles and `-C` for code
+generation in `explore`. Ask the subcommand for its supported keys.
+
+```sh
+./wasmoon run -W help
+./wasmoon run -S help
+./wasmoon run -W gc=n,simd=n -S cli=n --invoke add --arg 2 --arg 3 examples/add.wat
+./wasmoon run -D debug-info,logging examples/hello_wasi.wat
+./wasmoon-tools validate -W gc=n examples/add.wat
+```
+
+Replace standalone `-W` with `-D debug-info` and standalone `-D` or `--debug`
+with `-D logging`. See the [migration table](feature-control.md#migration)
+for retained aliases.
+
+Explicit settings override the Core baseline. For example,
+`-W all-proposals=n,gc=y` also enables function references and reference types.
+Explicitly disabling either prerequisite conflicts with that request. See the
+[dependency table](feature-control.md#core-feature-policy) and
+[diagnostic examples](feature-control.md#reading-a-diagnostic).
 
 ## Commands
 
@@ -57,7 +83,7 @@ can enter native code safely. Use `--no-jit` to force interpreter execution:
 ./wasmoon component command.component.wasm --run --no-jit
 ```
 
-For HTTP commands, `--run --http --debug` writes client completion and
+For HTTP commands, `--run --http -D logging` writes client completion and
 transport-failure diagnostics to stderr, including the exchange phase and
 the original host error before conversion to the WASI HTTP error code.
 
@@ -81,10 +107,10 @@ Commands that also import WASI HTTP can opt in with `--http`:
 ./wasmoon component command.component.wasm --run --http --network loopback
 ```
 
-HTTP types and client imports share the command's resource tables. This path
-is experimental: concurrent HTTP and native WASI socket/stdin waits need the
-reactor integration tracked in [ISS-572](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/issues/ISS-572.md). The HTTP service
-world uses its own integrated async driver.
+HTTP types and client imports share the command's resource tables. The CLI
+[installs the shared event loop](../modules/wasmoon/cmd/wasmoon/main.mbt)
+for HTTP commands and servers. Embedders combining HTTP with native WASI waits
+must [install it before async starts](../modules/wasmoon/async_native/README.mbt.md).
 
 Stable import versions use semver-compatible tracks with structural validation;
 exact registrations win. Prerelease and build-metadata names require exact
@@ -212,7 +238,7 @@ Disassemble a binary WebAssembly file to text format.
 ```
 
 ```bash
-./wasmoon run hello.wat
+./wasmoon run hello.wat --invoke add --arg 5 --arg 3
 ```
 
 ### Running WAST Tests
@@ -221,8 +247,8 @@ Disassemble a binary WebAssembly file to text format.
 # Run a single test file
 ./wasmoon test tests/upstream/core-spec/i32.wast
 
-# Run all tests
-moonx scripts/run_all_wast.mbtx
+# Include subdirectories of the checked-in Core suite
+moonx scripts/run_all_wast.mbtx --rec
 
 # Run without JIT (interpreter only)
 ./wasmoon test --no-jit tests/upstream/core-spec/i32.wast
@@ -249,7 +275,11 @@ moonx scripts/run_all_wast.mbtx
 |------|---------|
 | 0 | Success |
 | 1 | General error |
-| 134 | Crash (use lldb to debug) |
+| 2 | Invalid CLI option, value or combination |
+| 125 | Component initialization or runtime failure, or a guest exit with this status |
+
+Guest programs can return their own exit codes. Check the diagnostic before
+interpreting a status as a CLI error.
 
 ## Debugging Crashes
 

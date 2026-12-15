@@ -25,6 +25,7 @@ async fn main {
   let members = []
   let mut product = ""
   let mut embedding = ""
+  let mut objdump = ""
   let publish_dir = stage + "/package-build/publish"
   for entry in modules {
     guard entry
@@ -64,6 +65,7 @@ async fn main {
     }
     @fs.remove(archive)
     match name {
+      "Milky2018/objdump" => objdump = dest
       "Milky2018/wasmoon" => {
         product = dest
         embedding = dest + "/examples/embedding"
@@ -71,8 +73,8 @@ async fn main {
       _ => ()
     }
   }
-  guard product != "" && embedding != "" else {
-    fail("workspace lacks a product or runtime module")
+  guard product != "" && embedding != "" && objdump != "" else {
+    fail("workspace lacks wasmoon or objdump")
   }
   @fs.write_text(
     stage + "/moon.work",
@@ -80,6 +82,57 @@ async fn main {
   )
   let build = stage + "/build"
   let bin = stage + "/bin"
+  ignore(
+    @process.run(
+      "moon",
+      ["install", objdump, "--bin", bin, "--target-dir", build],
+      cwd=stage,
+      accepted_exit_code=code => code == 0,
+    ),
+  )
+  let tool = bin +
+    (if @async.platform is Windows { "/objdump.exe" } else { "/objdump" })
+  @fs.write_binary(stage + "/code.bin", b"\xc0\x03\x5f\xd6")
+  let native = @process.run(
+    tool,
+    ["--arch", "aarch64", "code.bin"],
+    cwd=stage,
+    stdout=Collect,
+    accepted_exit_code=code => code == 0,
+  )
+  let wasm = @process.run(
+    "moon",
+    [
+      "run", objdump, "--target", "wasm", "--target-dir", build, "--", "-a",
+      "aarch64", "--hex", "c0 03 5f d6",
+    ],
+    cwd=stage,
+    stdout=Collect,
+    accepted_exit_code=code => code == 0,
+  )
+  for result in [native, wasm] {
+    assert_eq(result.stdout_text().trim(), "0000  c0 03 5f d6              ret")
+  }
+  for arch in ["x64", "x86_64", "amd64"] {
+    let listing = @process.run(
+      tool,
+      ["--arch", arch, "--hex", "c3"],
+      cwd=stage,
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    )
+    assert_eq(listing.stdout_text().trim(), "0000  c3                       ret")
+  }
+  let partial = @process.run(
+    tool,
+    ["-a", "x64", "--hex", "55 48"],
+    cwd=stage,
+    stdout=Collect,
+    stderr=Collect,
+    accepted_exit_code=code => code == 1,
+  )
+  assert_eq(partial.stdout_text(), "")
+  assert_true(partial.stderr_text().contains("instruction at 0x1"))
   ignore(
     @process.run(
       "moon",

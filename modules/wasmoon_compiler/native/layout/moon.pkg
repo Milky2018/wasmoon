@@ -1,0 +1,8 @@
+import {
+  "Milky2018/wasm_core/types",
+}
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/env",
+}

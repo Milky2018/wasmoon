@@ -168,7 +168,7 @@ fn gc_type_data(types : ArrayView[@types.SubType]) -> FixedArray[Int32] {
 ///|
 /// Clean up GC context after JIT execution
 fn gc_teardown(context : JITContext) -> Unit {
-  if context_has_callable_metadata(context) {
+  if context.has_callable_metadata() {
     return
   }
   // Clear the type cache
@@ -199,16 +199,6 @@ fn gc_begin_frame(
 /// End a GC frame scope for current JIT context.
 fn gc_end_frame(context : JITContext) -> Unit {
   c_jit_gc_end_frame_managed(context)
-}
-
-///|
-fn gc_function_frame_enter_symbol() -> String {
-  "wasmoon.runtime.gc.function_frame_enter"
-}
-
-///|
-fn gc_function_frame_leave_symbol() -> String {
-  "wasmoon.runtime.gc.function_frame_leave"
 }
 
 ///|
@@ -307,7 +297,7 @@ pub impl Show for GCSetupError with fn output(self, logger) {
 /// `func_type_indices`, `func_table_ptr`, and `num_funcs` are required to keep
 /// typed funcref/ref.func operations safe and deterministic.
 fn gc_setup(
-  heap : CHeap,
+  heap : CHeap?,
   types : Array[@types.SubType],
   canonical_indices : Array[Int32],
   context~ : JITContext,
@@ -321,7 +311,9 @@ fn gc_setup(
     func_table_ptr,
     num_funcs,
   )
-  gc_set_heap(context, heap)
+  if heap is Some(h) {
+    gc_set_heap(context, h)
+  }
   context.bind_gc_metadata(
     gc_type_data(types[:]),
     FixedArray::from_array(canonical_indices),
@@ -335,6 +327,25 @@ fn gc_setup(
 }
 
 ///|
+/// Bind type and callable metadata without attaching a managed object heap.
+pub fn NativeJITContext::setup_reference_metadata(
+  self : NativeJITContext,
+  types : Array[@types.SubType],
+  canonical_indices : Array[Int32],
+  func_type_indices : Array[Int32],
+) -> Unit raise GCSetupError {
+  gc_setup(
+    None,
+    types,
+    canonical_indices,
+    context=self.handle,
+    func_type_indices~,
+    func_table_ptr=context_func_table_ptr(self.handle),
+    num_funcs=context_func_count(self.handle),
+  )
+}
+
+///|
 pub fn NativeJITContext::setup_gc(
   self : NativeJITContext,
   heap : CHeap,
@@ -344,7 +355,7 @@ pub fn NativeJITContext::setup_gc(
 ) -> Unit raise GCSetupError {
   let num_funcs = context_func_count(self.handle)
   gc_setup(
-    heap,
+    Some(heap),
     types,
     canonical_indices,
     context=self.handle,
@@ -365,7 +376,7 @@ pub fn NativeJITContext::setup_gc_with_func_table(
   num_funcs : Int32,
 ) -> Unit raise GCSetupError {
   gc_setup(
-    heap,
+    Some(heap),
     types,
     canonical_indices,
     context=self.handle,
@@ -458,12 +469,8 @@ pub fn NativeJITContext::gc_environment_is_clear(
 }
 
 ///|
-#borrow(context)
-extern "c" fn context_has_callable_metadata(context : JITContext) -> Bool = "wasmoon_jit_has_callable_metadata"
-
-///|
 pub fn NativeJITContext::has_callable_metadata(self : NativeJITContext) -> Bool {
-  context_has_callable_metadata(self.handle)
+  self.handle.has_callable_metadata()
 }
 
 ///|

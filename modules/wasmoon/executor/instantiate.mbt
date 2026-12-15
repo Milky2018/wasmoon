@@ -890,11 +890,29 @@ pub fn instantiate_module_with_imports(
     let admission = store.reserve_instance(module_=mod)
     errdefer admission.cancel()
     let validated = validate_execution_module(mod)
-    let instance = instantiate_validated_module_with_imports_unstarted(
+    instantiate_validated_module_with_imports(
       store,
       validated,
       imports,
       admission~,
+    )
+  })
+}
+
+///|
+/// Instantiate an accepted snapshot and run its start function in the same transaction.
+pub fn instantiate_validated_module_with_imports(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  imports : @runtime.Imports,
+  admission? : @runtime.InstanceAdmission,
+) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
+  store.with_instantiation(fn() raise @runtime.RuntimeError {
+    let instance = instantiate_validated_module_with_imports_impl(
+      store,
+      validated,
+      imports,
+      admission?,
     )
     if validated.start() is Some(start_func_idx) {
       call_func_by_index(store, instance, start_func_idx, []) |> ignore

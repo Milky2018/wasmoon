@@ -109,27 +109,16 @@ pub fn AArch64Frame::tail_args_size(self : AArch64Frame) -> Int32 {
 }
 
 ///|
-fn AArch64Frame::tail_call_stack_base(
+/// Keep the high end of the argument area fixed across the entire tail chain.
+/// The saved frame pointer and return address sit directly below the arguments.
+fn AArch64Frame::tail_call_offsets(
   self : AArch64Frame,
   callee_args_size : Int32,
-) -> Int32 {
-  if callee_args_size <= self.incoming_args_size {
-    self.frame_size()
-  } else {
-    self.frame_size() - callee_args_size - 16
-  }
-}
-
-///|
-fn tail_cleanup_area_size(
-  incoming_args_size : Int32,
-  tail_args_size : Int32,
-) -> Int32 {
-  if tail_args_size > incoming_args_size {
-    tail_args_size + 16
-  } else {
-    0
-  }
+) -> (Int32, Int32) {
+  let record = self.allocation_size() +
+    self.incoming_args_size -
+    callee_args_size
+  (record, record + 16)
 }
 
 ///|
@@ -183,7 +172,8 @@ pub fn AArch64Frame::saved_registers(
 pub fn AArch64Frame::summary(self : AArch64Frame) -> String {
   let mut output = "aarch64 frame size=\{self.frame_size()} align=\{self.alignment()}\n"
   if self.tail_args_size > self.incoming_args_size {
-    output += "  tail-args \{self.tail_args_size} bytes at sp+\{self.storage.local_size()} (incoming \{self.incoming_args_size})\n"
+    let (_, base) = self.tail_call_offsets(self.tail_args_size)
+    output += "  tail-args \{self.tail_args_size} bytes at sp+\{base} (incoming \{self.incoming_args_size})\n"
   }
   output + self.storage.summary(self.outgoing_args_size)
 }
@@ -226,9 +216,7 @@ fn verify_target_frame(
   }
   let expected_incoming = requirements.incoming_args_size
   let expected_tail = requirements.tail_args_size
-  let expected_tail_area = tail_cleanup_area_size(
-    expected_incoming, expected_tail,
-  )
+  let expected_tail_area = expected_tail - expected_incoming
   if frame.incoming_args_size != expected_incoming ||
     frame.tail_args_size != expected_tail ||
     frame.storage.local_size() + expected_tail_area != frame.allocation_size() {
@@ -282,9 +270,7 @@ fn plan_frame_verified(
   let local_size = storage.local_size()
   let incoming_args_size = requirements.incoming_args_size
   let tail_args_size = requirements.tail_args_size
-  let tail_area_size = tail_cleanup_area_size(
-    incoming_args_size, tail_args_size,
-  )
+  let tail_area_size = tail_args_size - incoming_args_size
   let layout = @vcode.FrameLayout(
     function,
     allocation,

@@ -1,4 +1,7 @@
 ///|
+using @wasmoon_jit {jit_artifact_compatibility, compile_validated_module_to_jit}
+
+///|
 fn minimal_i32_const_module_bytes() -> Bytes {
   Bytes::from_array([
     // Magic + version
@@ -27,9 +30,7 @@ test "run validation seam rejects invalid decoded module" {
     fail("invalid module unexpectedly passed run validation")
   }
   inspect(
-    message.contains(
-      "validate wasm module error: validation error: invalid local index: 0",
-    ),
+    message.contains("validation error: invalid local index: 0"),
     content="true",
   )
   inspect(message.contains("in function: func[0]"), content="true")
@@ -241,13 +242,13 @@ async test "run JIT cache accepts an exactly compatible v14 artifact" {
       operating_system_abi: MacOS,
     },
   }
-  let filename = run_jit_cache_file("", deterministic_manifest)
+  let filename = @wasmoon_jit.jit_cache_file("", deterministic_manifest)
   inspect(filename.length() <= 255, content="true")
   let long_revision = {
     ..deterministic_manifest,
     codegen_revision: "../".repeat(200),
   }
-  let long_path = run_jit_cache_file("", long_revision)
+  let long_path = @wasmoon_jit.jit_cache_file("", long_revision)
   inspect(long_path.length() <= 255, content="true")
   inspect(long_path != filename, content="true")
   inspect(long_path.contains(".."), content="false")
@@ -255,10 +256,16 @@ async test "run JIT cache accepts an exactly compatible v14 artifact" {
     ..deterministic_manifest,
     policy: { ..deterministic_manifest.policy, optimization_level: O3, },
   }
-  inspect(run_jit_cache_file("", different_policy) != filename, content="true")
-  let path = run_jit_cache_file(@test_fs.temp_dir(), artifact.manifest)
-  inspect(save_run_jit_cache(path, artifact) is Ok(_), content="true")
-  guard load_run_jit_cache(path, jit_artifact_compatibility(artifact.manifest))
+  inspect(
+    @wasmoon_jit.jit_cache_file("", different_policy) != filename,
+    content="true",
+  )
+  let path = @wasmoon_jit.jit_cache_file(@test_fs.temp_dir(), artifact.manifest)
+  inspect(@wasmoon_jit.save_jit_cache(path, artifact) is Ok(_), content="true")
+  guard @wasmoon_jit.load_jit_cache(
+      path,
+      jit_artifact_compatibility(artifact.manifest),
+    )
     is Some(loaded) else {
     fail("compatible cache entry was rejected")
   }
@@ -292,7 +299,7 @@ async test "run JIT cache removes corrupt and old entries" {
     let (label, bytes) = fixture
     let path = cache_test_file(label)
     write_cache_test_bytes(path, bytes)
-    let rejected = load_run_jit_cache(path, compatibility) is None
+    let rejected = @wasmoon_jit.load_jit_cache(path, compatibility) is None
     outcomes.push((label, rejected, @fs.exists(path)))
   }
   debug_inspect(
@@ -317,7 +324,7 @@ async test "run JIT cache removes incompatible and oversized entries" {
   let bytes = @artifact.encode(artifact)
   let incompatible_path = cache_test_file("incompatible")
   write_cache_test_bytes(incompatible_path, bytes)
-  let incompatible = load_run_jit_cache(
+  let incompatible = @wasmoon_jit.load_jit_cache(
     incompatible_path,
     jit_artifact_compatibility(other_policy.manifest),
   )
@@ -340,7 +347,11 @@ async test "run JIT cache removes incompatible and oversized entries" {
     _ => fail("expected a file size error")
   }
   assert_true(@fs.exists(oversized_path))
-  let oversized = load_run_jit_cache(oversized_path, compatibility, limits~)
+  let oversized = @wasmoon_jit.load_jit_cache(
+    oversized_path,
+    compatibility,
+    limits~,
+  )
   debug_inspect(
     [
       ("incompatible", incompatible is None, @fs.exists(incompatible_path)),
@@ -360,8 +371,8 @@ async test "run JIT cache rejects an artifact from the previous codegen revision
     manifest: { ..current.manifest, codegen_revision: "direct-vcode-82", },
   }
   let path = cache_test_file("previous-codegen")
-  inspect(save_run_jit_cache(path, previous) is Ok(_), content="true")
-  let loaded = load_run_jit_cache(
+  inspect(@wasmoon_jit.save_jit_cache(path, previous) is Ok(_), content="true")
+  let loaded = @wasmoon_jit.load_jit_cache(
     path,
     jit_artifact_compatibility(current.manifest),
   )
@@ -411,13 +422,13 @@ async test "NaN policy survives serialization and separates JIT cache entries" {
   )
   inspect(ordinary.manifest.policy.nan_canonicalization, content="false")
   inspect(
-    run_jit_cache_file("/tmp/cache", ordinary.manifest) !=
-    run_jit_cache_file("/tmp/cache", canonical.manifest),
+    @wasmoon_jit.jit_cache_file("/tmp/cache", ordinary.manifest) !=
+    @wasmoon_jit.jit_cache_file("/tmp/cache", canonical.manifest),
     content="true",
   )
   let path = cache_test_file("nan-policy")
   write_cache_test_bytes(path, bytes)
-  let rejected = load_run_jit_cache(
+  let rejected = @wasmoon_jit.load_jit_cache(
       path,
       jit_artifact_compatibility(ordinary.manifest),
     )
@@ -545,7 +556,8 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
   if !expected.is_empty() {
     let baseline = { ..manifest, required_cpu_features: [], }
     assert_true(
-      run_jit_cache_file("", manifest) != run_jit_cache_file("", baseline),
+      @wasmoon_jit.jit_cache_file("", manifest) !=
+      @wasmoon_jit.jit_cache_file("", baseline),
     )
     let incompatible = try {
       let _ = @wasmoon_jit.verify_artifact(artifact, {
@@ -624,8 +636,11 @@ async test "mapped module retains local calls across file replacement and repeat
   )
   let a = compile_module(@encoder.encode_bytes(m), opt_level=0)
   assert_true(a.functions.all(f => f.relocations.is_empty()))
-  assert_true(save_run_jit_cache(path, a) is Ok(_))
-  let loaded = load_run_jit_cache(path, jit_artifact_compatibility(a.manifest)).unwrap()
+  assert_true(@wasmoon_jit.save_jit_cache(path, a) is Ok(_))
+  let loaded = @wasmoon_jit.load_jit_cache(
+    path,
+    jit_artifact_compatibility(a.manifest),
+  ).unwrap()
   let verified = loaded.verified()
   assert_true(verified.file is Some(_))
   assert_true(verified.metadata.functions.all(f => f.code.is_empty()))
@@ -635,7 +650,7 @@ async test "mapped module retains local calls across file replacement and repeat
   assert_eq(loaded.artifact(), a)
   assert_eq(loaded.code_objects()[0].code(), a.functions[0].code)
   let other = compile_module(minimal_i32_const_module_bytes())
-  assert_true(save_run_jit_cache(path, other) is Ok(_))
+  assert_true(@wasmoon_jit.save_jit_cache(path, other) is Ok(_))
   try
     @wasmoon_jit.load_artifact_file(
       path,

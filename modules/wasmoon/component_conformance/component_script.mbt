@@ -779,11 +779,12 @@ async fn JsonCommand::read_subject(
 fn component_import_evidence(
   component : @component_types.Component,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Result[@component_model.ValidatedComponent, String] {
   try
     @component_model.validate_component_for_instantiation_with_config(
       component,
-      ComponentValidationConfig(false, component_implements~),
+      ComponentValidationConfig(false, component_implements~, features~),
     )
   catch {
     e => Err(e.to_string())
@@ -798,16 +799,12 @@ fn instantiate_component(
   name : String,
   component : @component_types.Component,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Result[@runtime_impl.ComponentInstance, String] {
-  let validated = try
-    @component_model.validate_component_for_instantiation_with_config(
-      component,
-      ComponentValidationConfig(false, component_implements~),
-    )
-  catch {
-    e => return Err(e.to_string())
-  } noraise {
-    value => value
+  let validated = match
+    component_import_evidence(component, component_implements~, features~) {
+    Ok(evidence) => evidence
+    Err(message) => return Err(message)
   }
   try linker.instantiate(name, validated) catch {
     e => Err(e.to_string())
@@ -895,6 +892,7 @@ async fn run_component_script_impl(
   use_jit~ : Bool,
   formbt~ : Bool,
   component_implements~ : Bool,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   let contents = @utf8.decode_lossy(@fs.read_binary(path)) catch {
     e => {
@@ -968,7 +966,12 @@ async fn run_component_script_impl(
     }
   }
   let result = ScriptResult()
-  let runtime = ComponentScriptRuntime(use_jit, formbt~, component_implements~)
+  let runtime = ComponentScriptRuntime(
+    use_jit,
+    formbt~,
+    component_implements~,
+    features~,
+  )
   defer runtime.close()
   let components = runtime.definitions
   let instances = runtime.instances
@@ -988,7 +991,8 @@ async fn run_component_script_impl(
             continue
           }
         }
-        match component_import_evidence(component, component_implements~) {
+        match
+          component_import_evidence(component, component_implements~, features~) {
           Ok(_) => {
             last_definition = Some(component)
             if cmd.name is Some(name) {
@@ -1104,7 +1108,7 @@ async fn run_component_script_impl(
         try
           @component_model.validate_component_with_config(
             subject,
-            ComponentValidationConfig(true, component_implements~),
+            ComponentValidationConfig(true, component_implements~, features~),
           )
         catch {
           UnsupportedCoreSort(_)
@@ -1141,7 +1145,12 @@ async fn run_component_script_impl(
             continue
           }
         }
-        if component_import_evidence(component, component_implements~) is Err(e) {
+        if component_import_evidence(
+            component,
+            component_implements~,
+            features~,
+          )
+          is Err(e) {
           result.add_failed("\{cmd.type_} requires a valid component: \{e}")
           continue
         }
@@ -1334,6 +1343,7 @@ pub async fn run_component_script(
   use_jit~ : Bool = true,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   run_component_script_impl(
     path,
@@ -1342,6 +1352,7 @@ pub async fn run_component_script(
     use_jit~,
     formbt~,
     component_implements~,
+    features~,
   )
 }
 
@@ -1352,6 +1363,7 @@ pub async fn run_component_script_cli(
   use_jit~ : Bool = true,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
+  features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
   run_component_script_impl(
     path,
@@ -1360,5 +1372,6 @@ pub async fn run_component_script_cli(
     use_jit~,
     formbt~,
     component_implements~,
+    features~,
   )
 }

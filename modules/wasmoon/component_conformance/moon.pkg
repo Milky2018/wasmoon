@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasm_core/validator" @core_validator,
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
   "Milky2018/wasm_component/text",

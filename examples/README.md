@@ -1,7 +1,7 @@
 # Examples
 
 This directory contains runnable WebAssembly usage examples and benchmark workloads.
-Owned regression suites live under [`tests/`](../tests/README.md).
+Owned regression suites live under [Core](../tests/core/README.md) and [WASI](../tests/wasi/p1/README.md).
 
 ## Running Examples
 
@@ -9,22 +9,20 @@ Owned regression suites live under [`tests/`](../tests/README.md).
 
 ```bash
 # Simple addition (no WASI required)
-./wasmoon run examples/add.wat
+./wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
 
 # Hello world with WASI
 ./wasmoon run examples/hello_wasi.wat
-
-# Command line arguments
-./wasmoon run examples/args_wasi.wat -- arg1 arg2 arg3
 ```
 
 ### File I/O Examples
 
-These examples require the `--dir` flag to grant filesystem access:
+Use an empty scratch directory. The guest requests `FD_WRITE` on creation
+and `FD_READ` when reopening the file.
 
 ```bash
-# Real file I/O test (creates test_output.txt)
-./wasmoon run examples/wasi_file_io.wat --dir .
+scratch=$(mktemp -d)
+./wasmoon run examples/wasi_file_io.wat --dir "$scratch"
 ```
 
 ### Benchmark
@@ -49,8 +47,7 @@ https://github.com/jedisct1/webassembly-benchmarks under the ISC License. See
 | File | Description |
 |------|-------------|
 | `add.wat` | Simple addition function, no WASI |
-| `hello_wasi.wat` | Print "Hello, World!" using WASI fd_write |
-| `args_wasi.wat` | Print command line arguments |
+| `hello_wasi.wat` | Print "Hello, WASI!" using WASI fd_write |
 | `benchmark.wat` | CPU-intensive Fibonacci benchmark (~10 seconds) |
 | `wasi_file_io.wat` | Full file I/O test: create, write, read, close |
 

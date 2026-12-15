@@ -1,6 +1,5 @@
 import {
-  "Milky2018/x64_target",
-  "Milky2018/aarch64_target",
+  "Milky2018/objdump/disasm",
   "moonbitlang/core/hashset",
   "Milky2018/milkir/native_types" @native,
 }

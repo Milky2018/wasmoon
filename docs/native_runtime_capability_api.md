@@ -1,52 +1,22 @@
 # Native Runtime Capability Query API
 
-Wasmoon now exposes runtime capability and version queries in the `runtime` package.
+The [runtime interface](../modules/wasmoon/runtime/pkg.generated.mbti) exposes
+`runtime_version()`, `supports_feature(RuntimeFeature)`, individual
+`supports_*()` helpers and `runtime_capabilities()`. The snapshot contains
+`version` and one boolean per feature. These are build properties.
 
-## APIs
+| [Feature](../modules/wasmoon/runtime/capability.mbt) | native | wasm |
+| --- | --- | --- |
+| Interpreter, SIMD, RelaxedSIMD, ReferenceTypes, FunctionReferences, TailCall, ExceptionHandling, GC, Memory64, MultiMemory | true | true |
+| JIT, ComponentModel, WasiPreview1 | true | false |
+| Threads | false | false |
 
-- `runtime_version() -> String`
-- `supports_feature(feature : RuntimeFeature) -> Bool`
-- `runtime_capabilities() -> RuntimeCapabilities`
-- `supports_*()` helpers:
-  - `supports_interpreter()`
-  - `supports_jit()`
-  - `supports_simd()`
-  - `supports_relaxed_simd()`
-  - `supports_reference_types()`
-  - `supports_function_references()`
-  - `supports_tail_call()`
-  - `supports_exception_handling()`
-  - `supports_gc()`
-  - `supports_memory64()`
-  - `supports_multi_memory()`
-  - `supports_component_model()`
-  - `supports_wasi_preview1()`
-  - `supports_threads()`
+For example, `supports_jit()` remains true in a native build running with
+`--no-jit`. It does not probe CPU features, executable mappings or success
+compiling a particular module. `supports_threads()` remains false even when
+[Core validation](feature-control.md#core-feature-policy) allows atomic
+instructions and shared memory. That policy provides no guest thread launcher.
 
-## Capability keys
-
-`RuntimeFeature` includes:
-
-- `Interpreter`
-- `JIT`
-- `SIMD`
-- `RelaxedSIMD`
-- `ReferenceTypes`
-- `FunctionReferences`
-- `TailCall`
-- `ExceptionHandling`
-- `GC`
-- `Memory64`
-- `MultiMemory`
-- `ComponentModel`
-- `WasiPreview1`
-- `Threads`
-
-## Snapshot type
-
-`RuntimeCapabilities` returns a structured snapshot with:
-
-- `version`
-- one boolean field per feature above
-
-This is intended for integration-time capability gating and diagnostics without probing by trial execution.
+Check the [target tests](../modules/wasmoon/runtime/capability_wbtest.mbt)
+on both backends. Consult [platform and release evidence](support.md)
+separately for OS constraints, host grants and native artifact compatibility.

@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/encoder",
+  "Milky2018/wasm_core/parser",
+  "Milky2018/wasm_core/validator",
+  "Milky2018/wasm_core/wat",
+  "Milky2018/wasmoon_compiler" @compiler,
+  "Milky2018/wasmoon_compiler/artifact",
+}

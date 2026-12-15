@@ -3,7 +3,7 @@
 #include "callable_lookup.h"
 #include "../memory/memory_ops.h"
 #include "../memory/table.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <stdlib.h>
 #include <string.h>
 

@@ -5,7 +5,7 @@
 
 #include "jit_ffi.h"
 #include <assert.h>
-#include "../../callable/registry.h"
+#include "registry.h"
 
 // RC-owned reference arrays. Each context owns its mutable outer arrays;
 // empty payloads represent dropped segments. Element payloads contain pairs.

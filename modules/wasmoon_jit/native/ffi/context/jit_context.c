@@ -9,7 +9,7 @@
 #include "../control/exception.h"
 #include "../control/continuation.h"
 #include "../gc/gc_types.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -960,7 +960,7 @@ void table_publish_layout(wasmoon_table_t *table, void **entries, size_t size) {
     }
 }
 
-// Compiler layout is derived from the native declarations, once at startup.
+// The installer hashes these native declarations for artifact compatibility.
 static const int32_t native_layout_fields[] = {
     offsetof(jit_context_t, memory0),
     offsetof(jit_context_t, memory0_base),
@@ -1151,7 +1151,7 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_poll_layout_field(int32_t index) {
     return index >= 0 && (size_t)index < sizeof(poll_layout_fields) / sizeof(int32_t) ? poll_layout_fields[index] : 0;
 }
 
-// Supported JIT targets are little-endian. Hash the same tables used by lowering.
+// Supported JIT targets are little-endian. Tests compare these bytes with the portable compiler ABI.
 MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
     static const int32_t inline_layout[] = {
         sizeof(gc_offset_struct_binding_t), offsetof(gc_offset_struct_binding_t, header),

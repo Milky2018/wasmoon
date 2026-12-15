@@ -68,29 +68,56 @@ pub using @wasmoon_jit {
 }
 
 ///|
-using @wasmoon_jit {
-  build_jit_artifact_manifest,
-  jit_artifact_compatibility,
-  module_indirect_subtype_check_reason,
-  compile_validated_module_to_jit,
-  normalize_opt_level,
+using @wasmoon_jit {module_indirect_subtype_check_reason}
+
+///|
+using @compiler {build_compile_mask, use_closed_table, find_exported_func_idx}
+
+///|
+priv struct PreloadInput {
+  name : String
+  module_ : @types.Module
+  validated : @validator.ValidatedModule
+  bytes : Bytes?
+  sources : Array[Array[@types.InstructionSource]]
 }
 
 ///|
-fn use_closed_table(
-  mod_ : @types.Module,
-  closed_store~ : Bool,
-  opt_level~ : Int32,
-) -> Bool {
-  closed_store &&
-  normalize_opt_level(opt_level) >= 2 &&
-  @wasmoon_jit.standalone_table_candidate(mod_)
+/// Check engine restrictions for every input before a preload start can run.
+fn validate_run_input(
+  module_ : @types.Module,
+  features : @validator.WasmFeatures,
+) -> @validator.ValidatedModule raise {
+  let validated = validate_module_for_execution(module_, features~)
+  if features.stack_switching && features.gc {
+    @executor.validate_continuation_gc_storage(module_)
+  }
+  validated
 }
 
 ///|
-/// Run a WASM module
-/// If invoke is specified, call that function with args
-/// Otherwise, run the start function or _start export
+pub(all) struct RunOptions {
+  invoke : String?
+  func_args : Array[String]
+  wasm_args : Array[String]
+  preloads : Array[String]
+  dirs : Array[String]
+  readonly_dirs : Array[String]
+  envs : Array[String]
+  wasi_options : Array[String]
+  debug : Bool
+  dump_on_trap : Bool
+  use_jit : Bool
+  opt_level : Int32
+  enable_dwarf : Bool
+  explore_output : String?
+  features : @validator.WasmFeatures
+  nan_canonicalization : Bool
+  formbt : Bool
+}
+
+///|
+/// Compatibility entry point for callers using the original command arguments.
 pub async fn run_wasm(
   wasm_path : String,
   invoke : String?,
@@ -109,6 +136,52 @@ pub async fn run_wasm(
   explore_output~ : String? = None,
   formbt~ : Bool = false,
 ) -> Int32 {
+  run_with_options(wasm_path, {
+    invoke,
+    func_args,
+    wasm_args,
+    preloads,
+    dirs,
+    readonly_dirs,
+    envs,
+    wasi_options,
+    debug,
+    dump_on_trap,
+    use_jit,
+    opt_level,
+    enable_dwarf,
+    explore_output,
+    features: WasmFeatures(),
+    nan_canonicalization: false,
+    formbt,
+  })
+}
+
+///|
+/// Validate all inputs under the same policy before binding the shared Store.
+pub async fn run_with_options(
+  wasm_path : String,
+  options : RunOptions,
+) -> Int32 {
+  let {
+    invoke,
+    func_args,
+    wasm_args,
+    preloads,
+    dirs,
+    readonly_dirs,
+    envs,
+    wasi_options,
+    debug,
+    dump_on_trap,
+    use_jit,
+    opt_level,
+    enable_dwarf,
+    explore_output,
+    features,
+    nan_canonicalization,
+    formbt,
+  } = options
   let run_metrics = begin_run_metrics()
   defer @async.protect_from_cancel(() => finish_run_metrics(run_metrics))
   if debug {
@@ -117,221 +190,71 @@ pub async fn run_wasm(
   @logger.debug("Loading module: \{wasm_path}")
   let jit_status = if use_jit { "enabled" } else { "disabled" }
   @logger.debug("JIT: \{jit_status}")
-  // Create linker for module linking
-  let linker = @runtime.Linker() catch {
-    error => {
-      @logger.error("Failed to initialize runtime: \{error}")
-      return 1
+  let wasi = @options.parse_wasi(
+    wasi_options,
+    grants=!dirs.is_empty() || !readonly_dirs.is_empty() || !envs.is_empty(),
+  ) catch {
+    OptionError(message) => {
+      @logger.error(message)
+      return 2
     }
   }
-  defer linker.close()
-  if use_jit {
-    linker.get_store().enable_c_heap() catch {
-      error => {
-        @logger.error("Failed to initialize native GC heap: \{error}")
-        return 1
-      }
-    }
-  }
-
-  // Parse WASI options
-  let mut inherit_env = false
-  // Match wasmtime CLI default: stdin is inherited unless explicitly disabled.
-  let mut inherit_stdin = true
-  let mut inherit_stdout = false
-  let mut inherit_stderr = false
-  for opt in wasi_options {
-    // Support both "key" and "key=value" formats
-    let (key, value) = parse_wasi_option(opt)
-    match key {
-      "inherit-env" => inherit_env = value != "false"
-      "inherit-stdin" => inherit_stdin = value != "false"
-      "inherit-stdout" => inherit_stdout = value != "false"
-      "inherit-stderr" => inherit_stderr = value != "false"
-      "common" =>
-        // Enable common settings: inherit all stdio
-        if value != "false" {
-          inherit_stdin = true
-          inherit_stdout = true
-          inherit_stderr = true
-        }
-      _ => @logger.warn("unknown WASI option '\{key}'")
-    }
-  }
-
-  // Build WASI context with directory mappings and environment variables
-  let wasi_builder = @wasi.WasiContextBuilder()
-  // argv[0] is the basename of the wasm file (like wasmtime), followed by wasm_args
-  let program_name = get_basename(wasm_path)
-  let wasi_args = [program_name] + wasm_args
-  wasi_builder.args(wasi_args) |> ignore
-  let explicit_env_keys : Map[String, Bool] = Map([])
-  for dir in dirs {
-    let mapping = parse_dir_mapping(dir)
-    match mapping {
-      Some((host_path, guest_path)) => {
-        @logger.debug("Preopen dir: \{host_path} -> \{guest_path}")
-        wasi_builder.preopen_dir(host_path, guest_path) |> ignore
-      }
-      None => {
+  let mappings = []
+  for (entries, read_only) in [(dirs, false), (readonly_dirs, true)] {
+    for dir in entries {
+      guard parse_dir_mapping(dir) is Some((host, guest)) else {
+        let flag = if read_only { "--dir-ro" } else { "--dir" }
         @logger.error(
-          "invalid --dir format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
+          "invalid \{flag} format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
         )
-        return 1
+        return 2
       }
+      mappings.push((host, guest, read_only))
     }
   }
-  for dir in readonly_dirs {
-    guard parse_dir_mapping(dir) is Some((host, guest)) else {
-      @logger.error(
-        "invalid --dir-ro format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
-      )
-      return 1
+  let variables = []
+  let explicit_keys : Map[String, Bool] = Map([])
+  for entry in envs {
+    guard split_assignment(entry) is Some((name, value)) else {
+      @logger.error("invalid --env format '\{entry}', expected NAME=VALUE")
+      return 2
     }
-    wasi_builder.preopen_dir_readonly(host, guest) |> ignore
+    variables.push((name, value))
+    explicit_keys[name] = true
   }
-  for env_var in envs {
-    let parsed = split_assignment(env_var)
-    match parsed {
-      Some((key, value)) => {
-        @logger.debug("Environment: \{key}=\{value}")
-        explicit_env_keys[key] = true
-        wasi_builder.env(key, value) |> ignore
-      }
-      None => {
-        @logger.error("invalid --env format '\{env_var}', expected NAME=VALUE")
-        return 1
-      }
-    }
-  }
-  // Handle inherit-env option
-  if inherit_env {
-    @logger.debug("Inheriting host environment variables")
-    let host_envs = @env.get_env_vars()
-    let mut inherited_count = 0
-    for key, value in host_envs {
-      // Keep explicit --env values authoritative when keys overlap.
-      if explicit_env_keys.get(key) is None {
-        wasi_builder.env(key, value) |> ignore
-        inherited_count = inherited_count + 1
-      }
-    }
-    @logger.debug("Inherited \{inherited_count} host environment variables")
-  }
-  // Handle inherit-stdin/stdout/stderr options
-  if inherit_stdin {
-    @logger.debug("Inheriting stdin from host")
-    wasi_builder.inherit_stdin() |> ignore
-  }
-  if inherit_stdout {
-    @logger.debug("Inheriting stdout from host")
-    wasi_builder.inherit_stdout() |> ignore
-  }
-  if inherit_stderr {
-    @logger.debug("Inheriting stderr from host")
-    wasi_builder.inherit_stderr() |> ignore
-  }
-  let wasi_ctx = wasi_builder.build()
-
-  // Register WASI functions
-  @wasi.register_wasi(linker, wasi_ctx) catch {
-    error => {
-      @logger.error("Failed to register WASI imports: \{error}")
-      return 1
-    }
-  }
-  // Register spectest module (standard test functions)
-  let spectest_instance = @wast.create_spectest_module(linker.get_store()) catch {
-    error => {
-      @logger.error("Failed to initialize spectest imports: \{error}")
-      return 1
-    }
-  }
-  linker.register("spectest", spectest_instance) catch {
-    error => {
-      @logger.error("Failed to register spectest imports: \{error}")
-      return 1
-    }
-  }
-  let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  defer (for i in 0..<preload_contexts.length() {
-    preload_contexts[preload_contexts.length() - 1 - i].close()
-  })
-  // Load preloaded modules
+  let paths = []
   for preload in preloads {
-    // Parse NAME=PATH format
-    let parts = split_assignment(preload)
-    match parts {
-      Some((name, path)) => {
-        let (preload_mod, preload_bytes, preload_sources) = load_module_with_binary_from_path(
-          path,
-          collect_sources=use_jit,
-        ) catch {
-          e => {
-            @logger.error("loading preload module '\{name}': \{e}")
-            return 1
-          }
-        }
-        if explore_output is Some(file) &&
-          @fs.exists(file) &&
-          @fs.realpath(file) == @fs.realpath(path) {
-          @logger.error("report path is a preloaded module")
-          return 1
-        }
-        let preload_validated = validate_module_for_execution(preload_mod) catch {
-          e => {
-            @logger.error("validating preload module '\{name}': \{e}")
-            return 1
-          }
-        }
-        let preload_instance = @executor.instantiate_with_linker(
-          linker, name, preload_mod,
-        ) catch {
-          e => {
-            @logger.error("instantiating preload module '\{name}': \{e}")
-            return 1
-          }
-        }
-        linker.register(name, preload_instance) catch {
-          error => {
-            @logger.error("Failed to register preloaded module: \{error}")
-            return 1
-          }
-        }
-        if use_jit {
-          match
-            compile_native_module_context(
-              preload_mod,
-              preload_instance,
-              linker.get_store(),
-              opt_level,
-              fn(_count) { () },
-              fn(_error) { false },
-              source_module=preload_bytes,
-              instruction_sources=preload_sources,
-              prevalidated=Some(preload_validated),
-              formbt~,
-            ) {
-            Ok(context) => {
-              preload_contexts.push(context)
-              if @perf.enabled() {
-                write_compile_metrics(@perf.export_json())
-              }
-            }
-            Err(message) => {
-              @logger.error("Compiling preload module '\{name}': \{message}")
-              return 1
-            }
-          }
-        }
-      }
-      None => {
-        @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
+    guard split_assignment(preload) is Some((name, path)) && !path.is_empty() else {
+      @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
+      return 2
+    }
+    paths.push((name, path))
+  }
+  let inputs : Array[PreloadInput] = []
+  for (name, path) in paths {
+    let (module_, bytes, sources) = load_module_with_binary_from_path(
+      path,
+      collect_sources=use_jit,
+    ) catch {
+      e => {
+        @logger.error("loading preload module '\{name}': \{e}")
         return 1
       }
     }
+    if explore_output is Some(file) &&
+      @fs.exists(file) &&
+      @fs.realpath(file) == @fs.realpath(path) {
+      @logger.error("report path is a preloaded module")
+      return 1
+    }
+    let validated = validate_run_input(module_, features) catch {
+      e => {
+        @logger.error("preload '\{name}' (\{path}): \{e}")
+        return 1
+      }
+    }
+    inputs.push({ name, module_, validated, bytes, sources, })
   }
-  record_run_phase(run_metrics, "host_setup_and_preloads")
   // Load main module
   let (mod_, wasm_binary, instruction_sources) = load_module_with_binary_from_path(
     wasm_path,
@@ -346,28 +269,168 @@ pub async fn run_wasm(
     "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
   )
   record_run_phase(run_metrics, "read_and_parse")
-  let validated = validate_module_for_execution(mod_) catch {
+  let validated = validate_run_input(mod_, features) catch {
     e => {
-      @logger.error("validating main module: \{e}")
+      @logger.error("module '\{wasm_path}': \{e}")
       return 1
     }
   }
   record_run_phase(run_metrics, "validate")
-  // Instantiate the main module
-  // Note: instantiate_module_with_imports already handles:
-  // - Data segment initialization
-  // - Element segment initialization
-  // - Start function execution
-  let store = linker.get_store()
-  let imports = linker.build_imports()
-  let instance = @executor.instantiate_module_with_imports(store, mod_, imports) catch {
-    HostExit(code) => return code
-    e => {
-      @logger.error("instantiating module: \{e}")
+  // Create linker for module linking
+  let linker = @runtime.Linker::with_store(Store(nan_canonicalization~)) catch {
+    error => {
+      @logger.error("Failed to initialize runtime: \{error}")
       return 1
     }
   }
-  if wasi_ctx.exit_code is Some(status) {
+  defer linker.close()
+  // Choose the shared representation before any initializer can allocate.
+  let needs_heap = validated.declares_gc_objects() ||
+    inputs.any(input => input.validated.declares_gc_objects())
+  if use_jit && needs_heap {
+    linker.get_store().enable_c_heap() catch {
+      error => {
+        @logger.error("Failed to initialize native GC heap: \{error}")
+        return 1
+      }
+    }
+  }
+
+  let store = linker.get_store()
+  let needs_wasi = wasi.cli &&
+    (imports_wasi(mod_) || inputs.any(input => imports_wasi(input.module_)))
+  if run_metrics is Some(metrics) {
+    metrics.native_heap = store.native_heap() is Some(_)
+    metrics.wasi = needs_wasi
+  }
+  let exclusive_input = needs_wasi &&
+    wasi.stdin &&
+    @host_io.claim_exclusive_input(0) == 0
+  defer (if exclusive_input { @host_io.release_exclusive_input(0) })
+  let wasi_ctx = if needs_wasi {
+    // Build WASI context with directory mappings and environment variables
+    let wasi_builder = @wasi.WasiContextBuilder()
+    // argv[0] is the basename of the wasm file (like wasmtime), followed by wasm_args
+    let program_name = get_basename(wasm_path)
+    let wasi_args = [program_name] + wasm_args
+    wasi_builder.args(wasi_args) |> ignore
+    for (host, guest, read_only) in mappings {
+      if read_only {
+        wasi_builder.preopen_dir_readonly(host, guest) |> ignore
+      } else {
+        wasi_builder.preopen_dir(host, guest) |> ignore
+      }
+    }
+    for (name, value) in variables {
+      wasi_builder.env(name, value) |> ignore
+    }
+    // Handle inherit-env option
+    if wasi.inherit_env {
+      @logger.debug("Inheriting host environment variables")
+      let host_envs = @env.get_env_vars()
+      let mut inherited_count = 0
+      for key, value in host_envs {
+        // Keep explicit --env values authoritative when keys overlap.
+        if !explicit_keys.contains(key) {
+          wasi_builder.env(key, value) |> ignore
+          inherited_count = inherited_count + 1
+        }
+      }
+      @logger.debug("Inherited \{inherited_count} host environment variables")
+    }
+    // Handle inherit-stdin/stdout/stderr options
+    if wasi.stdin {
+      @logger.debug("Inheriting stdin from host")
+      wasi_builder.inherit_stdin() |> ignore
+    }
+    if wasi.stdout {
+      @logger.debug("Inheriting stdout from host")
+      wasi_builder.inherit_stdout() |> ignore
+    } else {
+      wasi_builder.stdout(_ => ()) |> ignore
+    }
+    if wasi.stderr {
+      @logger.debug("Inheriting stderr from host")
+      wasi_builder.inherit_stderr() |> ignore
+    } else {
+      wasi_builder.stderr(_ => ()) |> ignore
+    }
+    let wasi_ctx = wasi_builder.build()
+
+    // Register WASI functions
+    @wasi.register_wasi(linker, wasi_ctx) catch {
+      error => {
+        @logger.error("Failed to register WASI imports: \{error}")
+        return 1
+      }
+    }
+    Some(wasi_ctx)
+  } else {
+    None
+  }
+  let preload_contexts : Array[@core_jit.JITModuleContext] = []
+  defer (for i in 0..<preload_contexts.length() {
+    preload_contexts[preload_contexts.length() - 1 - i].close()
+  })
+  for input in inputs {
+    let name = input.name
+    let preload_instance = @executor.instantiate_validated_module_with_imports(
+      linker.get_store(),
+      input.validated,
+      linker.build_imports(),
+    ) catch {
+      HostExit(code) => return code
+      e => {
+        @logger.error("instantiating preload module '\{name}': \{e}")
+        explain_disabled_wasi(e, wasi.cli)
+        return 1
+      }
+    }
+    linker.register(name, preload_instance) catch {
+      error => {
+        @logger.error("Failed to register preloaded module: \{error}")
+        return 1
+      }
+    }
+    if use_jit {
+      match
+        compile_preload(
+          input.module_,
+          input.validated,
+          preload_instance,
+          store,
+          opt_level,
+          input.bytes,
+          input.sources,
+          formbt,
+          dump_on_trap,
+        ) {
+        Ok(context) => {
+          preload_contexts.push(context)
+          if @perf.enabled() {
+            write_compile_metrics(@perf.export_json())
+          }
+        }
+        Err(message) => {
+          @logger.error("Compiling preload module '\{name}': \{message}")
+          return 1
+        }
+      }
+    }
+  }
+  record_run_phase(run_metrics, "host_setup_and_preloads")
+  let imports = linker.build_imports()
+  let instance = @executor.instantiate_validated_module_with_imports(
+    store, validated, imports,
+  ) catch {
+    HostExit(code) => return code
+    e => {
+      @logger.error("instantiating module: \{e}")
+      explain_disabled_wasi(e, wasi.cli)
+      return 1
+    }
+  }
+  if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
     return status
   }
   record_run_phase(run_metrics, "instantiate_including_start")
@@ -441,7 +504,7 @@ pub async fn run_wasm(
           return 1
         }
       }
-      if wasi_ctx.exit_code is Some(status) {
+      if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
         return status
       }
       // Print results
@@ -459,21 +522,17 @@ pub async fn run_wasm(
 }
 
 ///|
-/// Parse WASI option in KEY or KEY=VALUE format
-/// Returns (key, value) where value is "true" if not specified
-fn parse_wasi_option(s : String) -> (String, String) {
-  split_assignment(s).unwrap_or((s, "true"))
+fn explain_disabled_wasi(error : @runtime.RuntimeError, enabled : Bool) -> Unit {
+  if !enabled && error is UnknownImport("wasi_snapshot_preview1", _) {
+    @logger.plain_error(
+      "help: enable the Preview 1 host with -S cli=y or supply the import with --preload",
+    )
+  }
 }
 
 ///|
-/// Find the index of an exported function
-fn find_exported_func_idx(mod_ : @types.Module, func_name : String) -> Int32? {
-  for exp in mod_.exports {
-    if exp.name == func_name && exp.desc is Func(idx) {
-      return Some(idx)
-    }
-  }
-  None
+fn imports_wasi(module_ : @types.Module) -> Bool {
+  module_.imports.any(i => i.mod_name == "wasi_snapshot_preview1")
 }
 
 ///|
@@ -536,35 +595,10 @@ fn run_jit_cache_location() -> RunJitCacheLocation? {
 }
 
 ///|
-fn run_jit_cache_file(
-  cache_dir : String,
-  manifest : @artifact.CompatibilityManifest,
-) -> String {
-  @wasmoon_jit.jit_cache_file(cache_dir, manifest)
-}
-
-///|
 async fn ensure_run_jit_cache_dir(
   location : RunJitCacheLocation,
 ) -> Bool noraise {
   @wasmoon_jit.ensure_jit_cache_dir(location.directory, parent=location.parent)
-}
-
-///|
-async fn load_run_jit_cache(
-  cache_file : String,
-  compatibility : @wasmoon_jit.ArtifactCompatibility,
-  limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
-) -> @wasmoon_jit.LoadedArtifact? noraise {
-  @wasmoon_jit.load_jit_cache(cache_file, compatibility, limits~)
-}
-
-///|
-async fn save_run_jit_cache(
-  cache_file : String,
-  artifact : @artifact.Artifact,
-) -> Result[Unit, String] noraise {
-  @wasmoon_jit.save_jit_cache(cache_file, artifact)
 }
 
 ///|
@@ -596,6 +630,37 @@ fn should_use_run_jit_cache(
   perf_metrics_enabled~ : Bool,
 ) -> Bool {
   !dump_on_trap && !perf_metrics_enabled
+}
+
+///|
+async fn run_cache_directory(
+  binary : Bytes?,
+  dump_on_trap : Bool,
+) -> String? noraise {
+  if binary is Some(_) &&
+    should_use_run_jit_cache(
+      dump_on_trap~,
+      perf_metrics_enabled=@perf.enabled(),
+    ) &&
+    run_jit_cache_location() is Some(location) &&
+    ensure_run_jit_cache_dir(location) {
+    Some(location.directory)
+  } else {
+    None
+  }
+}
+
+///|
+fn report_cache_write(result : Result[Unit, String]?) -> Bool? {
+  result.map(write => {
+    match write {
+      Ok(_) => true
+      Err(message) => {
+        @logger.warn("Failed to write JIT cache: \{message}")
+        false
+      }
+    }
+  })
 }
 
 ///|
@@ -644,7 +709,7 @@ async fn run_with_jit(
   let mod_ = @core_jit.rewrite_module_alias_indices_for_jit(original, instance)
   let rewritten = !physical_equal(mod_, original)
   let validated = if rewritten {
-    validate_module_for_execution(mod_, stack_switching=true) catch {
+    validate_module_for_execution(mod_, features=validated.features()) catch {
       error => {
         @logger.error("validating rewritten main module: \{error}")
         raise CommandFailure(1)
@@ -655,153 +720,99 @@ async fn run_with_jit(
   }
   let local_compile_mask = build_compile_mask(mod_, [func_idx])
   let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
-  let expected_manifest = build_jit_artifact_manifest(
-    mod_,
+  let report = explore.map(request => {
+    @explorer.Report(
+      mod_,
+      request.path,
+      [],
+      html=true,
+      entry=Some(request.entry),
+      opt_level~,
+      formbt~,
+      closed_table~,
+      memory_max=actual_memory_max,
+      cancellation=false,
+      canonicalize_nans=store.nan_canonicalization,
+      sources=instruction_sources,
+      running=true,
+    )
+  })
+  async fn write_report(
+    artifact : @artifact.Artifact?,
+  ) -> Unit raise CommandFailure {
+    if report is Some(r) && explore is Some(request) {
+      for message in r.errors {
+        @logger.error(message)
+      }
+      write_explore_report(
+        request.path,
+        true,
+        r.render(artifact),
+        Some(request.output),
+      ) catch {
+        err => {
+          @logger.error("writing report: \{err}")
+          raise CommandFailure(1)
+        }
+      }
+      if !r.errors.is_empty() {
+        raise CommandFailure(1)
+      }
+    }
+  }
+  let result = @wasmoon_jit.load_or_compile_validated_jit(
+    validated,
     source_module=wasm_binary,
+    cache_dir=if explore is None {
+      run_cache_directory(wasm_binary, dump_on_trap)
+    } else {
+      None
+    },
+    diagnostics=report.map(r => r.observer(None)),
+    opt_level~,
+    actual_memory_max~,
+    local_compile_mask~,
     instance_rewritten=rewritten,
     nan_canonicalization=store.nan_canonicalization,
     formbt~,
     closed_table~,
-    actual_memory_max~,
-    opt_level,
-    local_compile_mask~,
+    instruction_sources~,
+    dump_on_trap~,
+    on_debug=if debug || @logger.is_debug_enabled() {
+      Some(@logger.debug)
+    } else {
+      None
+    },
+    on_stage=stage => {
+      match stage {
+        Lookup => record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
+        Compile => record_run_phase(run_metrics, "compile")
+        Verify => record_run_phase(run_metrics, "artifact_verify")
+      }
+    },
   ) catch {
+    @wasmoon_jit.JITCompileError::_ as err if report is Some(r) => {
+      r.failed(err)
+      write_report(None)
+      raise CommandFailure(1)
+    }
     err => {
-      @logger.error("Failed to build JIT artifact manifest: \{err}")
+      @logger.error("JIT compilation failed: \{err}")
       raise CommandFailure(1)
     }
   }
-  let compatibility = jit_artifact_compatibility(expected_manifest)
-  let mut cache_path : String? = None
-  let mut cached_artifact : @wasmoon_jit.LoadedArtifact? = None
-  if explore is None &&
-    should_use_run_jit_cache(
-      dump_on_trap~,
-      perf_metrics_enabled=@perf.enabled(),
-    ) {
-    match wasm_binary {
-      Some(_) =>
-        match run_jit_cache_location() {
-          Some(location) if ensure_run_jit_cache_dir(location) => {
-            let path = run_jit_cache_file(location.directory, expected_manifest)
-            cache_path = Some(path)
-            cached_artifact = match load_run_jit_cache(path, compatibility) {
-              Some(loaded) => Some(loaded)
-              None =>
-                @wasmoon_jit.load_jit_cache_for_manifest(
-                  location.directory,
-                  expected_manifest,
-                  compatibility,
-                )
-            }
-            if cached_artifact is Some(_) && debug {
-              @logger.debug("JIT: cache hit \{path}")
-            }
-          }
-          _ => ()
-        }
-      None => ()
-    }
+  if @perf.enabled() {
+    write_compile_metrics(@perf.export_json())
   }
-  record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-  // Compile and verify the same v14 artifact shape used by persisted cache hits.
-  let (loaded, debug_db, fresh_artifact) = match cached_artifact {
-    Some(loaded) => (loaded, None, None)
-    None => {
-      let report = explore.map(request => {
-        @explorer.Report(
-          mod_,
-          request.path,
-          [],
-          html=true,
-          entry=Some(request.entry),
-          opt_level~,
-          formbt~,
-          closed_table~,
-          memory_max=actual_memory_max,
-          cancellation=false,
-          canonicalize_nans=false,
-          sources=instruction_sources,
-          running=true,
-        )
-      })
-      async fn write_report(
-        artifact : @artifact.Artifact?,
-      ) -> Unit raise CommandFailure {
-        if report is Some(r) && explore is Some(request) {
-          r.write(artifact, Some(request.output)) catch {
-            err => {
-              @logger.error("writing report: \{err}")
-              raise CommandFailure(1)
-            }
-          }
-          if !r.errors.is_empty() {
-            raise CommandFailure(1)
-          }
-        }
-      }
-      let (artifact, debug_db) = compile_validated_module_to_jit(
-        validated,
-        debug~,
-        dump_on_trap~,
-        actual_memory_max~,
-        opt_level~,
-        local_compile_mask~,
-        source_module=wasm_binary,
-        instance_rewritten=rewritten,
-        nan_canonicalization=store.nan_canonicalization,
-        formbt~,
-        closed_table~,
-        instruction_sources~,
-        diagnostics=report.map(r => r.observer(None)),
-        on_debug=if @logger.is_debug_enabled() {
-          Some(@logger.debug)
-        } else {
-          None
-        },
-      ) catch {
-        err => {
-          record_run_phase(run_metrics, "compile")
-          if report is Some(r) {
-            r.failed(err)
-            write_report(None)
-          } else {
-            @logger.error("JIT compilation failed: \{err}")
-          }
-          raise CommandFailure(1)
-        }
-      }
-      record_run_phase(run_metrics, "compile")
-      if @perf.enabled() {
-        write_compile_metrics(@perf.export_json())
-      }
-      let loaded = @wasmoon_jit.verify_artifact(artifact, compatibility) catch {
-        err => {
-          @logger.error("Fresh JIT artifact failed validation: \{Repr(err)}")
-          raise CommandFailure(1)
-        }
-      }
-      write_report(Some(artifact))
-      (loaded, debug_db, Some(artifact))
-    }
+  let loaded = result.loaded
+  let debug_db = result.debug_db
+  if report is Some(_) {
+    write_report(Some(loaded.artifact()))
   }
-  record_run_phase(run_metrics, "artifact_verify")
-  let mut cache_write_succeeded : Bool? = None
-  if fresh_artifact is Some(artifact) && cache_path is Some(path) {
-    match save_run_jit_cache(path, artifact) {
-      Ok(_) => {
-        cache_write_succeeded = Some(true)
-        if debug {
-          @logger.debug("JIT: cache write \{path}")
-        }
-      }
-      Err(message) => {
-        cache_write_succeeded = Some(false)
-        @logger.warn("Failed to write JIT cache '\{path}': \{message}")
-      }
-    }
-  }
-  report_run_jit_cache(fresh_artifact is Some(_), cache_write_succeeded)
+  report_run_jit_cache(
+    !result.cache_hit,
+    report_cache_write(result.write_result),
+  )
   record_run_phase(run_metrics, "cache_write_and_report")
   // Build func_signatures array for JITModule::load
   let func_signatures = @core_jit.build_func_signatures(mod_)
@@ -876,10 +887,13 @@ async fn run_with_jit(
             }
           }
           @logger.debug("JIT: Calling function \{func_idx}")
-          store.begin_gc_tracing()
-          defer store.end_gc_tracing()
+          let heap = store.native_heap()
+          if heap is Some(_) {
+            store.begin_gc_tracing()
+          }
+          defer (if heap is Some(_) { store.end_gc_tracing() })
           // Set up GC heap for JIT execution if c_heap is available
-          match store.native_heap() {
+          match heap {
             Some(heap) => {
               // Compute canonical type indices for proper type equivalence checking
               let (types, groups) = store.current_type_graph()

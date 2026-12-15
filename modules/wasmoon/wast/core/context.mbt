@@ -6,11 +6,13 @@ pub struct CoreWastContext {
   mut closed : Bool
   modules : WastModules
   stack_switching : Bool
+  features : @validator.WasmFeatures
 }
 
 ///|
 pub fn CoreWastContext::new(
   stack_switching~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(stack_switching~),
 ) -> CoreWastContext raise @runtime.RuntimeError {
   let store = @runtime.Store()
   errdefer store.close()
@@ -26,7 +28,13 @@ pub fn CoreWastContext::new(
   })
   let registered = Map([("spectest", spectest)])
   registered.set("wasmtime", linker.get_module("wasmtime").unwrap())
-  { store, closed: false, modules: WastModules(registered), stack_switching, }
+  {
+    store,
+    closed: false,
+    modules: WastModules(registered),
+    stack_switching: features.stack_switching,
+    features,
+  }
 }
 
 ///|
@@ -63,20 +71,19 @@ impl WastEngine for CoreWastContext with fn closed(self) {
 
 ///|
 impl WastEngine for CoreWastContext with fn validate(self, module_) {
-  @validator.validate_module(
-    module_,
-    bulk_memory=true,
-    stack_switching=self.stack_switching,
-  )
+  @validator.validate_module(module_, features=self.features)
   @executor.validate_continuation_gc_storage(module_)
 }
 
 ///|
 impl WastEngine for CoreWastContext with fn instantiate(self, module_, name) {
-  WastEngine::validate(self, module_)
-  let instance = @executor.instantiate_module_with_imports(
-    self.store,
+  let validated = @validator.ValidatedModule::new(
     module_,
+    features=self.features,
+  )
+  let instance = @executor.instantiate_validated_module_with_imports(
+    self.store,
+    validated,
     self.build_imports(),
   )
   self.modules.publish(instance, name)
@@ -88,12 +95,7 @@ impl WastEngine for CoreWastContext with fn source_is_invalid(
   source,
   _expected,
 ) {
-  @assertions.validate_module_source(
-    source,
-    bulk_memory=true,
-    stack_switching=self.stack_switching,
-  )
-  is None
+  @assertions.validate_module_source(source, features=self.features) is None
 }
 
 ///|
@@ -162,9 +164,10 @@ impl WastEngine for CoreWastContext with fn source_traps(ctx, source, expected) 
 pub fn run_script(
   source : String,
   stack_switching~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(stack_switching~),
 ) -> WastResult raise {
   let script = @wat.parse_wast(source)
-  let ctx = CoreWastContext::new(stack_switching~)
+  let ctx = CoreWastContext::new(features~)
   defer ctx.close()
   let result = WastResult()
   for command in script.commands {

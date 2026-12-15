@@ -3,7 +3,7 @@ package "Milky2018/wasmoon_jit/wasm_milkir/optimize"
 
 import {
   "Milky2018/milkir",
-  "Milky2018/wasmoon_jit/wasm_milkir",
+  "Milky2018/wasmoon_compiler/wasm_milkir",
 }
 
 // Values

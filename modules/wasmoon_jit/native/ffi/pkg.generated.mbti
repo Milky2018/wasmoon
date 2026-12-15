@@ -3,15 +3,80 @@ package "Milky2018/wasmoon_jit/native/ffi"
 
 import {
   "Milky2018/wasm_core/types",
-  "Milky2018/wasmoon_jit/native",
-  "Milky2018/wasmoon_jit/native/callable",
-  "Milky2018/wasmoon_jit/native/exec_memory",
-  "Milky2018/wasmoon_jit/native/layout",
+  "Milky2018/wasmoon_compiler/native/layout",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn alloc_exec_managed(FixedArray[Byte], Int32) -> @exec_memory.ExecCodeHandle
+pub fn acquire(Quota, Int64) -> Bool
+
+pub fn alloc_exec_managed(FixedArray[Byte], Int32) -> ExecCodeHandle
+
+pub fn alloc_guarded_memory_desc(Int32, Int32?, is_shared? : Bool) -> MemoryDescriptor
+
+pub fn alloc_memory(Int64) -> Int64
+
+pub fn alloc_memory_desc(Int64, Int64?, is_memory64? : Bool, page_size_log2? : Int32, is_shared? : Bool) -> MemoryDescriptor
+
+pub fn atomic_fence() -> Unit
+
+pub fn atomic_notify(MemoryDescriptor, Int64, Int32) -> Int32
+
+pub fn atomic_wait_begin(MemoryDescriptor, Int64, Int32, Int64, Int64) -> NativeAtomicWait?
+
+pub fn borrow_table(NativeTableHandle, Int64?) -> JITTable
+
+pub fn c_gc_heap_alloc_array_from_slots(GCHeapHandle, Int32, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_gc_heap_alloc_array_wide(GCHeapHandle, Int32, Int32, Int64, Int64) -> Int32
+
+pub fn c_gc_heap_alloc_struct_wide(GCHeapHandle, Int32, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_gc_heap_array_copy(GCHeapHandle, Int32, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn c_gc_heap_array_fill_wide(GCHeapHandle, Int32, Int32, Int64, Int64, Int32) -> Unit
+
+pub fn c_gc_heap_array_get_wide(GCHeapHandle, Int32, Int32, FixedArray[Int64]) -> Unit
+
+pub fn c_gc_heap_array_len(GCHeapHandle, Int32) -> Int32
+
+pub fn c_gc_heap_array_set_wide(GCHeapHandle, Int32, Int32, Int64, Int64) -> Unit
+
+pub fn c_gc_heap_collect(GCHeapHandle, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_gc_heap_debug_set_fail_alloc(Int32, Int32) -> Unit
+
+pub fn c_gc_heap_get_barrier_writes(GCHeapHandle) -> Int32
+
+pub fn c_gc_heap_get_base(GCHeapHandle) -> Int64
+
+pub fn c_gc_heap_get_capacity(GCHeapHandle) -> Int64
+
+pub fn c_gc_heap_get_kind(GCHeapHandle, Int32) -> Int32
+
+pub fn c_gc_heap_get_object_count(GCHeapHandle) -> Int32
+
+pub fn c_gc_heap_get_offset(GCHeapHandle, Int32) -> Int32
+
+pub fn c_gc_heap_get_size(GCHeapHandle) -> Int64
+
+pub fn c_gc_heap_get_total_allocations(GCHeapHandle) -> Int32
+
+pub fn c_gc_heap_get_total_collections(GCHeapHandle) -> Int32
+
+pub fn c_gc_heap_get_type_idx(GCHeapHandle, Int32) -> Int32
+
+pub fn c_gc_heap_is_valid(GCHeapHandle, Int32) -> Int32
+
+pub fn c_gc_heap_rollback_allocations(GCHeapHandle, Int32, FixedArray[Int64], Int32) -> Int32
+
+pub fn c_gc_heap_struct_get_wide(GCHeapHandle, Int32, Int32, FixedArray[Int64]) -> Unit
+
+pub fn c_gc_heap_struct_set_wide(GCHeapHandle, Int32, Int32, Int64, Int64) -> Unit
+
+pub fn c_gc_heap_verify(GCHeapHandle, Int32) -> Int32
+
+pub fn c_heap_ref_word(GCHeapHandle, Int32) -> Int64
 
 pub fn c_jit_call_trampoline_managed(JITContext, Int64, Int64, FixedArray[Int64], Int32) -> Int32
 
@@ -78,6 +143,12 @@ pub fn c_jit_gc_set_root_scratch_managed(JITContext, FixedArray[Int64], Int32) -
 pub fn c_jit_gc_set_safepoint_table_managed(JITContext, Int64) -> Unit
 
 pub fn c_jit_gc_use_func_safepoints_managed(JITContext, Int32) -> Unit
+
+pub fn c_jit_get_atomic_notify_ptr() -> Int64
+
+pub fn c_jit_get_atomic_wait32_ptr() -> Int64
+
+pub fn c_jit_get_atomic_wait64_ptr() -> Int64
 
 pub fn c_jit_get_cancel_poll_ptr() -> Int64
 
@@ -291,17 +362,75 @@ pub fn c_native_jit_exception_reference(NativeFiberObject) -> Int64
 
 pub fn captured_trap_pcs() -> Array[Int64]
 
-pub fn exec_code_pointer(@exec_memory.ExecCodeHandle) -> Int64
+pub fn codegen_layout() -> Bytes
 
-pub fn finalize_exec_managed(@exec_memory.ExecCodeHandle, FixedArray[Byte], Int32) -> Int32
+pub fn cont_bind_ptr() -> Int64
+
+pub fn cont_new_ptr() -> Int64
+
+pub fn cont_resume_ptr() -> Int64
+
+pub fn cont_suspend_ptr() -> Int64
+
+pub fn cont_switch_ptr() -> Int64
+
+pub fn cooperative_idle() -> Unit
+
+pub fn exec_code_pointer(ExecCodeHandle) -> Int64
+
+pub fn finalize_exec_managed(ExecCodeHandle, FixedArray[Byte], Int32) -> Int32
+
+pub fn free_memory(Int64) -> Unit
+
+pub fn get_runtime_type(GCHeapHandle, Int32) -> Int32
+
+pub fn integer_entry(Int32, Int32) -> Int64
 
 pub fn is_windows() -> Bool
 
-pub fn release_exec_managed(@exec_memory.ExecCodeHandle) -> Int32
+pub fn memory_atomic_compare_exchange(MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
+
+pub fn memory_atomic_load(MemoryDescriptor, Int64, Int32) -> Int64
+
+pub fn memory_atomic_rmw(MemoryDescriptor, Int64, Int32, Int32, Int64) -> Int64
+
+pub fn memory_atomic_store(MemoryDescriptor, Int64, Int32, Int64) -> Unit
+
+pub fn memory_descriptor_copy(MemoryDescriptor, Int64, MemoryDescriptor, Int64, Int64) -> Int32
+
+pub fn memory_descriptor_fill(MemoryDescriptor, Int64, Int32, Int32) -> Int32
+
+pub fn memory_descriptor_fill64(MemoryDescriptor, Int64, Int32, Int64) -> Int32
+
+pub fn memory_descriptor_grow(MemoryDescriptor, Int32, Int32) -> Int32
+
+pub fn memory_descriptor_grow64(MemoryDescriptor, Int64) -> Int64
+
+pub fn memory_descriptor_length(MemoryDescriptor) -> Int64
+
+pub fn memory_descriptor_move(MemoryDescriptor, Int64, Int64, Int32) -> Int32
+
+pub fn memory_descriptor_read(MemoryDescriptor, Int64, FixedArray[Byte], Int32) -> Int32
+
+pub fn memory_descriptor_write(MemoryDescriptor, Int64, FixedArray[Byte], Int32) -> Int32
+
+pub fn memory_descriptor_write_bytes(MemoryDescriptor, Int64, Bytes, Int32) -> Int32
+
+pub fn native_value_slot_read(Int64, Int32) -> Int64
+
+pub fn native_value_slot_write(Int64, Int32, Int64) -> Unit
+
+pub fn release(Quota, Int64) -> Unit
+
+pub fn release_exec_managed(ExecCodeHandle) -> Int32
+
+pub fn set_runtime_type(GCHeapHandle, Int32, Int32) -> Unit
 
 pub fn snapshot_function_addresses(Int64, Int32) -> FixedArray[Int64]
 
-pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> @exec_memory.ExecCodeHandle
+pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> ExecCodeHandle
+
+pub fn unlimited() -> Quota
 
 // Errors
 #derive(@debug.Debug)
@@ -326,12 +455,53 @@ pub fn NativeAllocationError::to_string(Self) -> String
 pub impl Show for NativeAllocationError
 
 // Types and methods
+pub struct BacktraceFrame {
+  pc : Int64
+  name : String
+  offset : Int64
+  func_idx : Int32
+}
+
+pub type CleanupOwner
+pub fn CleanupOwner::CleanupOwner(() -> Unit) -> Self
+pub fn CleanupOwner::close(Self) -> Unit
+
+type CodeFile
+pub fn CodeFile::available(Self) -> Bool
+pub fn CodeFile::open(String, Int32) -> Self
+pub fn CodeFile::read(Self, Int32, Int32) -> Bytes
+pub fn CodeFile::read_code(Self, Int32, Int32) -> FixedArray[Byte]
+pub fn CodeFile::size(Self) -> Int64
+pub fn CodeFile::stage(Self, Int32, Int32, Int32) -> ExecCodeHandle
+pub fn CodeFile::word(Self, Int32) -> UInt32
+
+pub type DWARFBuilder
+pub fn DWARFBuilder::DWARFBuilder() -> Self
+pub fn DWARFBuilder::add_function(Self, String, Int64, Int32, Int32) -> Unit
+pub fn DWARFBuilder::capture_backtrace(Self) -> Array[BacktraceFrame]
+pub fn DWARFBuilder::destroy(Self) -> Unit
+pub fn DWARFBuilder::format_backtrace(Self, Array[BacktraceFrame]) -> String
+pub fn DWARFBuilder::lookup_address(Self, Int64) -> FunctionInfo?
+pub fn DWARFBuilder::register(Self, verbose? : Bool) -> Bool
+pub fn DWARFBuilder::unregister(Self) -> Unit
+
+type ExecCodeHandle
+pub fn ExecCodeHandle::bind_reservation(Self, Reservation) -> Bool
+pub fn ExecCodeHandle::patch_mapped(Self, Int32, Int64, Int32) -> Bool
+pub fn ExecCodeHandle::seal_mapped(Self) -> Bool
+
+pub struct FunctionInfo {
+  name : String
+  func_idx : Int32
+  offset : Int64
+}
+
 pub type GCHeapHandle
 pub fn GCHeapHandle::allocate_typed(Self, Int32, Int32, FixedArray[Int64], Int32, Bool) -> Int32
 pub fn GCHeapHandle::begin_trace(Self) -> NativeGcTraceHandle
 pub fn GCHeapHandle::begin_young_trace(Self) -> NativeGcTraceHandle
 pub fn GCHeapHandle::bind_generational_root_visitor(Self, (Int32, FixedArray[Int64]) -> FixedArray[Int64], (FixedArray[Int64]) -> FixedArray[Int64]?) -> Unit
-pub fn GCHeapHandle::bind_reservations(Self, @native.Reservation, @native.Reservation) -> Bool
+pub fn GCHeapHandle::bind_reservations(Self, Reservation, Reservation) -> Bool
 pub fn GCHeapHandle::bind_root_visitor(Self, (Int32, FixedArray[Int64]) -> FixedArray[Int64]) -> Unit
 pub fn GCHeapHandle::clear_root_visitor(Self) -> Unit
 pub fn GCHeapHandle::define_layout(Self, Int32, FixedArray[Int32], Bool) -> Bool
@@ -345,8 +515,9 @@ pub fn GCHeapHandle::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for GCHeapHandle
 
 pub type JITContext
-pub fn JITContext::bind_callable_registry(Self, @callable.NativeCallableRegistry, FixedArray[Int32], FixedArray[Int32], functions? : FixedArray[Int32]) -> Unit
-pub fn JITContext::bind_callable_registry_snapshot(Self, @callable.NativeCallableRegistry, ArrayView[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit
+pub fn JITContext::address(Self) -> Int64
+pub fn JITContext::bind_callable_registry(Self, NativeCallableRegistry, FixedArray[Int32], FixedArray[Int32], functions? : FixedArray[Int32]) -> Unit
+pub fn JITContext::bind_callable_registry_snapshot(Self, NativeCallableRegistry, ArrayView[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit
 pub fn JITContext::bind_continuation_arena(Self, NativeContinuationArena) -> Unit
 pub fn JITContext::bind_exception_arena(Self, NativeExceptionArena) -> Unit
 pub fn JITContext::bind_gc_function_addresses(Self, FixedArray[Int64]) -> Unit
@@ -357,24 +528,72 @@ pub fn JITContext::bind_owned_globals(Self, FixedArray[Int64], FixedArray[FixedA
 pub fn JITContext::bind_prepared_safepoints(Self, PreparedSafepoints) -> Bool
 pub fn JITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn JITContext::define_continuation_type(Self, Int32, Int64, Int32, Int32, FixedArray[Int32]) -> Bool
+pub fn JITContext::has_callable_metadata(Self) -> Bool
 pub fn JITContext::new(Int32) -> Self
 pub fn JITContext::new_shaped(Int32, @layout.ContextLayout?) -> Self
+pub fn JITContext::register_linked_code(Self, FixedArray[Int64], Int64, Int32, Array[Int64]) -> NativeTrapCode
+pub fn JITContext::register_trap_code(Self, NativeCallableRegistry, FixedArray[Int64]) -> NativeTrapCode
+pub fn JITContext::set_cooperative_quantum(Self, Int32) -> Bool
+pub fn JITContext::set_cooperative_scheduling(Self, Bool) -> Unit
+pub fn JITContext::set_local_code_ranges(Self, FixedArray[Int64]) -> Unit
 pub fn JITContext::set_segments(Self, Array[Bytes], Array[Array[Int64]]) -> Bool
 pub fn JITContext::snapshot_gc_function_addresses(Self, Int64, Int32) -> Unit
 
+#derive(@debug.Debug)
+type JITTable
+pub fn JITTable::get_entry_type(Self, Int32) -> Int32
+pub fn JITTable::get_entry_value(Self, Int32) -> Int64
+pub fn JITTable::get_max(Self) -> Int64?
+pub fn JITTable::get_size(Self) -> Int32
+pub fn JITTable::raw_ptr(Self) -> NativeTableHandle
+pub fn JITTable::refresh_layout(Self, NativeTableHandle, Int32) -> Unit
+pub fn JITTable::set(Self, Int32, Int64, Int32) -> Unit
+pub fn JITTable::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+type JITTableOwner
+pub fn JITTableOwner::close(Self) -> Unit
+pub fn JITTableOwner::table(Self) -> JITTable
+pub fn JITTableOwner::to_repr(Self) -> @debug.Repr
+pub fn JITTableOwner::try_alloc(Int32, Int64?) -> Self?
+
 pub type MemoryDescriptor
-pub fn MemoryDescriptor::bind_reservation(Self, @native.Reservation) -> Bool
+pub fn MemoryDescriptor::bind_reservation(Self, Reservation) -> Bool
 pub fn MemoryDescriptor::equal(Self, Self) -> Bool
 pub fn MemoryDescriptor::is_null(Self) -> Bool
-pub fn MemoryDescriptor::matches_quota(Self, @native.Quota) -> Int32
+pub fn MemoryDescriptor::matches_quota(Self, Quota) -> Int32
 pub fn MemoryDescriptor::not_equal(Self, Self) -> Bool
 pub fn MemoryDescriptor::null() -> Self
 pub fn MemoryDescriptor::to_repr(Self) -> @debug.Repr
 pub impl Eq for MemoryDescriptor
 pub impl @debug.Debug for MemoryDescriptor
 
+pub struct MemoryInfo {
+  ptr : MemoryDescriptor
+  size : Int64
+  max_pages : Int32?
+}
+pub fn MemoryInfo::MemoryInfo(MemoryDescriptor, Int64, Int32?) -> Self
+
+pub type NativeAtomicWait
+pub fn NativeAtomicWait::cancel(Self) -> Unit
+pub fn NativeAtomicWait::pause(Self) -> Unit
+pub fn NativeAtomicWait::poll(Self) -> Int32
+
+type NativeCallableRegistry
+pub fn NativeCallableRegistry::NativeCallableRegistry() -> Self
+pub fn NativeCallableRegistry::clear(Self) -> Unit
+pub fn NativeCallableRegistry::native_view(Self) -> NativeCallableView
+pub fn NativeCallableRegistry::replace(Self, Array[Int32], Array[(Int64, Int32)]) -> Unit
+pub fn NativeCallableRegistry::replace_functions(Self, Array[(Int32, Int64)], Array[(Int64, Int32)]) -> Unit
+#deprecated
+pub fn NativeCallableRegistry::to_repr(Self) -> @debug.Repr
+pub impl @debug.Debug for NativeCallableRegistry
+
+pub type NativeCallableView
+
 type NativeContinuationArena
-pub fn NativeContinuationArena::bind_quota(Self, @native.Quota) -> Bool
+pub fn NativeContinuationArena::bind_quota(Self, Quota) -> Bool
 pub fn NativeContinuationArena::clear(Self) -> Unit
 pub fn NativeContinuationArena::gc_roots(Self, Int64) -> FixedArray[Int64]
 pub fn NativeContinuationArena::has_entries(Self) -> Bool
@@ -383,7 +602,7 @@ pub fn NativeContinuationArena::new() -> Self raise NativeAllocationError
 pub fn NativeContinuationArena::reclaim_retired(Self) -> Unit
 
 type NativeExceptionArena
-pub fn NativeExceptionArena::bind_quotas(Self, @native.Quota, @native.Quota) -> Bool
+pub fn NativeExceptionArena::bind_quotas(Self, Quota, Quota) -> Bool
 pub fn NativeExceptionArena::clear(Self) -> Unit
 pub fn NativeExceptionArena::define_tag(Self, Int32, ArrayView[@types.ValueType]) -> Bool
 pub fn NativeExceptionArena::enable_reclamation(Self) -> Unit
@@ -401,8 +620,17 @@ pub fn NativeGcTraceHandle::expand(Self, Int32) -> FixedArray[Int64]
 pub fn NativeGcTraceHandle::mark(Self) -> Unit
 pub fn NativeGcTraceHandle::objects(Self) -> FixedArray[Int64]
 
+pub type NativeGlobalCell
+pub fn NativeGlobalCell::address(Self) -> Int64
+pub fn NativeGlobalCell::close(Self) -> Unit
+pub fn NativeGlobalCell::high(Self) -> Int64
+pub fn NativeGlobalCell::low(Self) -> Int64
+pub fn NativeGlobalCell::storage(Self) -> FixedArray[Int64]
+pub fn NativeGlobalCell::try_alloc() -> Self?
+pub fn NativeGlobalCell::write(Self, Int64, Int64) -> Unit
+
 pub type NativeTableHandle
-pub fn NativeTableHandle::bind_reservation(Self, @native.Reservation) -> Bool
+pub fn NativeTableHandle::bind_reservation(Self, Reservation) -> Bool
 pub fn NativeTableHandle::copy_from(Self, Int32, Self, Int32, Int32) -> Bool
 pub fn NativeTableHandle::fill(Self, Int32, Int32, Int64, Int32) -> Bool
 pub fn NativeTableHandle::grow(Self, Int64) -> Int64
@@ -418,21 +646,34 @@ pub fn NativeTableHandle::uses_store_references(Self) -> Bool
 pub fn NativeTableHandle::word(Self, Int32, Int32) -> Int64
 pub impl @debug.Debug for NativeTableHandle
 
+pub type NativeTrapCode
+pub fn NativeTrapCode::find_symbols(Self, Int64) -> TrapSymbols?
+pub fn NativeTrapCode::set_symbols(Self, TrapSymbols) -> Unit
+pub fn NativeTrapCode::unregister(Self) -> Unit
+
 pub type PreparedSafepoints
 pub fn PreparedSafepoints::check_count(Int32) -> Unit raise GCMetadataError
 pub fn PreparedSafepoints::new(FixedArray[Bytes], FixedArray[FixedArray[Int32]]) -> Self raise GCMetadataError
 
+pub type Quota
+pub fn Quota::Quota(Int64) -> Self
+pub fn Quota::to_repr(Self) -> @debug.Repr
+pub fn Quota::used(Self) -> Int64
+pub impl @debug.Debug for Quota
+
+pub type Reservation
+pub fn Reservation::close(Self) -> Unit
+pub fn Reservation::matches(Self, Quota) -> Bool
+pub fn Reservation::new(Quota, Int64) -> Self
+pub fn Reservation::resize(Self, Int64) -> Bool
+pub fn Reservation::to_repr(Self) -> @debug.Repr
+pub fn Reservation::valid(Self) -> Bool
+pub impl @debug.Debug for Reservation
+
+pub extenum TrapSymbols {
+}
+
 // Type aliases
-pub using @native {type CleanupOwner}
-
 pub using @layout {type ContextLayout}
-
-pub using @exec_memory {type ExecCodeHandle}
-
-pub using @callable {type NativeCallableRegistry}
-
-pub using @native {type Quota}
-
-pub using @native {type Reservation}
 
 // Traits

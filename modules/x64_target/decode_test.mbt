@@ -2,6 +2,8 @@
 test "x64 decodes complete instructions and rejects every truncated prefix" {
   let cases : Array[(Array[Byte], String)] = [
     ([0x66, 0x0f, 0x1f, 0x44, 0, 0], "nop word ptr [rax + rax]"),
+    ([0xc2, 0xf0, 0xff], "ret 65520"),
+    ([0x8f, 0x84, 0x24, 0xf8, 0xff, 0, 0], "pop qword ptr [rsp + 65528]"),
     ([0x48, 0x89, 0xe5], "mov rbp, rsp"),
     ([0x4f, 0x63, 0x54, 0x93, 0xf0], "movsxd r10, dword ptr [r11 + r10*4 - 16]"),
     ([0x4c, 0x8d, 0x1d, 0x0a, 0, 0, 0], "lea r11, [rip + 10]"),

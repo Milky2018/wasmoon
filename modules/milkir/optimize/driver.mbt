@@ -105,21 +105,24 @@ fn run_acyclic_optimization_pass_with_analysis_at_level(
 }
 
 ///|
-fn run_backend_mandatory_cleanup(func : @milkir.Function) -> OptResult {
+fn run_backend_mandatory_cleanup(
+  func : @milkir.Function,
+  analysis~ : FunctionAnalysis? = None,
+) -> OptResult {
   let result = OptResult()
   let dce_result = run_opt_pass(func, "dce", eliminate_dead_code)
   if dce_result.changed {
     result.mark_changed()
   }
-  let cbpe_result = run_opt_pass(
-    func, "const_block_param_elim", eliminate_constant_block_params,
-  )
+  let cbpe_result = run_opt_pass(func, "const_block_param_elim", f => {
+    eliminate_constant_block_params_with_analysis(f, analysis)
+  })
   if cbpe_result.changed {
     result.mark_changed()
   }
-  let dbpe_result = run_opt_pass(
-    func, "dead_block_param_elim", eliminate_dead_block_params,
-  )
+  let dbpe_result = run_opt_pass(func, "dead_block_param_elim", f => {
+    eliminate_dead_block_params(f, analysis~)
+  })
   if dbpe_result.changed {
     result.mark_changed()
   }
@@ -127,21 +130,29 @@ fn run_backend_mandatory_cleanup(func : @milkir.Function) -> OptResult {
 }
 
 ///|
-fn run_optimized_mandatory_pre_cleanup(func : @milkir.Function) -> OptResult {
+fn run_optimized_mandatory_pre_cleanup(
+  func : @milkir.Function,
+  analysis~ : FunctionAnalysis? = None,
+) -> OptResult {
   let result = OptResult()
-  let backend_result = run_backend_mandatory_cleanup(func)
+  let backend_result = run_backend_mandatory_cleanup(func, analysis~)
   if backend_result.changed {
     result.mark_changed()
   }
-  let cf_result = run_opt_pass(func, "const_fold", fold_constants)
+  let has_copy = Ref(false)
+  let cf_result = run_opt_pass(func, "const_fold", f => {
+    fold_constants(f, has_copy)
+  })
   if cf_result.changed {
     result.mark_changed()
   }
-  let alias_result = run_opt_pass(func, "alias_canon", canonicalize_aliases)
+  let alias_result = run_opt_pass(func, "alias_canon", f => {
+    canonicalize_aliases_with_analysis(f, analysis, has_copy=has_copy.val)
+  })
   if alias_result.changed {
-    run_opt_pass(
-      func, "const_block_param_elim", eliminate_constant_block_params,
-    )
+    run_opt_pass(func, "const_block_param_elim", f => {
+      eliminate_constant_block_params_with_analysis(f, analysis)
+    })
     |> ignore
     result.mark_changed()
   }
@@ -167,9 +178,9 @@ fn run_mandatory_final_cleanup_with_analysis(
   if alias_result.changed {
     result.mark_changed()
   }
-  if run_opt_pass(
-      func, "const_block_param_elim", eliminate_constant_block_params,
-    ).changed {
+  if run_opt_pass(func, "const_block_param_elim", f => {
+      eliminate_constant_block_params_with_analysis(f, Some(analysis))
+    }).changed {
     result.mark_changed()
   }
   if needs_dce || alias_result.changed {
@@ -178,7 +189,17 @@ fn run_mandatory_final_cleanup_with_analysis(
       result.mark_changed()
     }
   }
-  if simplify_control_flow(func).changed {
+  // Only the CFG cleanup can invalidate the graph used by materialization sinking.
+  let cfg_changed = simplify_control_flow(func).changed
+  let sink = run_final_materialization_sink(
+    func,
+    if cfg_changed {
+      None
+    } else {
+      Some(analysis)
+    },
+  )
+  if cfg_changed || sink.changed {
     result.mark_changed()
   }
   result
@@ -274,32 +295,13 @@ fn prepare_integer_diamonds(func : @milkir.Function) -> OptResult {
 }
 
 ///|
-fn optimize_o2_pipeline(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-  // Mandatory passes are independent of function size and run before budgets
-  // are selected, so dead and aliased IR does not consume expensive work.
-  let pre_cleanup = run_optimized_mandatory_pre_cleanup(func)
-  if pre_cleanup.changed {
-    result.mark_changed()
-  }
-  if prepare_integer_diamonds(func).changed {
-    result.mark_changed()
-  }
-  let analysis = FunctionAnalysis::build(func)
-  if hoist_single_block_arithmetic(func, analysis) {
-    result.mark_changed()
-  }
-  if run_acyclic_pipeline_after_normalization(func, false, O2, analysis).changed {
-    result.mark_changed()
-  }
-  result
-}
-
-///|
-fn run_final_materialization_sink(func : @milkir.Function) -> OptResult {
-  let result = run_opt_pass(
-    func, "sink_materializations", sink_single_use_materializations,
-  )
+fn run_final_materialization_sink(
+  func : @milkir.Function,
+  analysis : FunctionAnalysis?,
+) -> OptResult {
+  let result = run_opt_pass(func, "sink_materializations", f => {
+    sink_single_use_materializations(f, analysis~)
+  })
   if result.changed {
     run_opt_pass(func, "dce", eliminate_dead_code) |> ignore
   }
@@ -335,10 +337,30 @@ fn optimize_o1(func : @milkir.Function) -> OptResult {
 }
 
 ///|
+/// Instruction cleanup preserves the graph. Diamond conversion can change it.
+fn normalize_for_optimization(
+  func : @milkir.Function,
+) -> (OptResult, FunctionAnalysis) {
+  let analysis = FunctionAnalysis::build(func)
+  let result = run_optimized_mandatory_pre_cleanup(
+    func,
+    analysis=Some(analysis),
+  )
+  if prepare_integer_diamonds(func).changed {
+    result.mark_changed()
+    return (result, FunctionAnalysis::build(func))
+  }
+  (result, analysis)
+}
+
+///|
 /// Run default optimizations (Cranelift-aligned O2 path).
 pub fn optimize(func : @milkir.Function) -> OptResult {
-  let result = optimize_o2_pipeline(func)
-  if run_final_materialization_sink(func).changed {
+  let (result, analysis) = normalize_for_optimization(func)
+  if hoist_single_block_arithmetic(func, analysis) {
+    result.mark_changed()
+  }
+  if run_acyclic_pipeline_after_normalization(func, false, O2, analysis).changed {
     result.mark_changed()
   }
   result
@@ -347,19 +369,9 @@ pub fn optimize(func : @milkir.Function) -> OptResult {
 ///|
 /// O3: Aggressive optimizations including loop optimizations
 fn optimize_o3(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-  // Normalize once so loop transforms do not spend work on dead or aliased
-  // input. The full acyclic rewrite/GVN pipeline runs only after structural
-  // loop transforms have exposed their final expression graph.
-  let normalization = run_optimized_mandatory_pre_cleanup(func)
-  if normalization.changed {
-    result.mark_changed()
-  }
-  if prepare_integer_diamonds(func).changed {
-    result.mark_changed()
-  }
-  let cfg = @milkir.CFG::build(func)
-  let (dominance, loops) = cfg.analyze_loops()
+  let (result, analysis) = normalize_for_optimization(func)
+  let cfg = analysis.cfg
+  let loops = analysis.natural_loops()
   let definitions = if loops.is_empty() {
     []
   } else {
@@ -394,12 +406,9 @@ fn optimize_o3(func : @milkir.Function) -> OptResult {
   let analysis = if unroll_result.changed {
     FunctionAnalysis::build(func)
   } else {
-    FunctionAnalysis::from_control_flow(func, cfg, dominance)
+    analysis
   }
   if run_acyclic_pipeline_after_normalization(func, loop_changed, O3, analysis).changed {
-    result.mark_changed()
-  }
-  if run_final_materialization_sink(func).changed {
     result.mark_changed()
   }
   result

@@ -268,7 +268,9 @@ test "aborted young discovery captures its visitor and preserves the next collec
       Some([-2L])
     },
   )
+  let allowance = generation_allowance(pointer)
   assert_eq(generation_collection(pointer, [owner.to_int64() << 1]), -1)
+  assert_eq(generation_allowance(pointer), allowance)
   assert_eq(aborted.val, 1)
   assert_eq(generation_minor_count(pointer), 0)
   assert_true(heap.is_valid(owner - 1))
@@ -692,6 +694,27 @@ test "mixed-generation cyclic graphs preserve a deterministic reachability model
   for reference in nodes {
     assert_false(heap.is_valid(reference - 1))
   }
+  assert_true(heap.verify())
+}
+
+///|
+test "rollback to an empty heap restores the initial collection allowance" {
+  let heap = @wasmoon_jit.CHeap()
+  defer heap.free()
+  defer heap.clear_root_visitor()
+  let pointer = heap.get_ptr()
+  let initial = generation_allowance(pointer)
+  let rollback = heap.make_allocation_rollback(fn() { [] })
+  assert_true(pointer.define_layout(7, [4], false))
+  let owner = pointer.allocate_typed(7, 7, [42L, 0L], 1, false)
+  assert_true(owner > 0)
+  bind_generation_roots(heap)
+  assert_eq(heap.collect([StructRef(owner - 1)]), 0)
+  assert_eq(generation_collection(pointer, [owner.to_int64() << 1]), 0)
+  assert_eq(generation_allowance(pointer), 16L * 1024L * 1024L)
+  rollback()
+  assert_eq(heap.get_size(), 0L)
+  assert_eq(generation_allowance(pointer), initial)
   assert_true(heap.verify())
 }
 

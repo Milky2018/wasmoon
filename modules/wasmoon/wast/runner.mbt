@@ -33,6 +33,7 @@ pub struct WastContext {
   use_jit : Bool
   bulk_memory : Bool
   stack_switching : Bool
+  features : @validator.WasmFeatures
   register_named_modules : Bool
   priv wasmtime_validation : Bool
   // JIT compiler callback (provided by main package)
@@ -46,6 +47,10 @@ pub fn WastContext::WastContext(
   use_jit : Bool,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(
+    bulk_memory~,
+    stack_switching~,
+  ),
   nan_canonicalization~ : Bool = false,
   jit_compiler~ : JITCompiler? = None,
   register_named_modules~ : Bool = false,
@@ -96,8 +101,9 @@ pub fn WastContext::WastContext(
     jit_modules: Map([]),
     current_jit: None,
     use_jit,
-    bulk_memory,
-    stack_switching,
+    bulk_memory: features.bulk_memory,
+    stack_switching: features.stack_switching,
+    features,
     register_named_modules,
     wasmtime_validation,
     jit_compiler,
@@ -167,6 +173,10 @@ pub fn run_wast_commands(
   show_success~ : Bool,
   bulk_memory~ : Bool = true,
   stack_switching~ : Bool = false,
+  features~ : @validator.WasmFeatures = WasmFeatures(
+    bulk_memory~,
+    stack_switching~,
+  ),
   nan_canonicalization~ : Bool = false,
   jit_compiler~ : JITCompiler? = None,
   register_named_modules~ : Bool = false,
@@ -175,8 +185,7 @@ pub fn run_wast_commands(
   let result = WastResult()
   let ctx = WastContext(
     use_jit,
-    bulk_memory~,
-    stack_switching~,
+    features~,
     nan_canonicalization~,
     jit_compiler~,
     register_named_modules~,
@@ -308,8 +317,7 @@ fn WastContext::native_source_is_invalid(
 ) -> Bool raise WastRunnerError {
   let valid_module = @assertions.validate_module_source(
     source,
-    bulk_memory=self.bulk_memory,
-    stack_switching=self.stack_switching,
+    features=self.features,
   )
   guard valid_module is Some(module_) else { return true }
   if !self.wasmtime_validation {
@@ -429,10 +437,7 @@ fn build_partial_instance_for_trapped_module(
   }
 
   try {
-    let validated = @validator.ValidatedModule::new(
-      mod_,
-      stack_switching=ctx.stack_switching,
-    )
+    let validated = @validator.ValidatedModule::new(mod_, features=ctx.features)
     Some(
       ctx.store.new_instance(
         validated,
@@ -513,11 +518,7 @@ fn WastContext::validate_core_module(
   self : WastContext,
   module_ : @types.Module,
 ) -> Unit raise {
-  @validator.validate_module(
-    module_,
-    bulk_memory=self.bulk_memory,
-    stack_switching=self.stack_switching,
-  )
+  @validator.validate_module(module_, features=self.features)
   @executor.validate_continuation_gc_storage(module_)
 }
 

@@ -1,7 +1,7 @@
 // Physical GC layouts are immutable and shared by allocation, access and tracing.
 #include "gc_heap.h"
 #include "gc_access.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <moonbit.h>
 #include <stdlib.h>
 #include <string.h>

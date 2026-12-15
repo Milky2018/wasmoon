@@ -2,23 +2,9 @@
 
 JIT integration and native runtime support for Wasmoon.
 
-`wasmoon_jit` connects the compiler pipeline to Wasmoon's runtime. It provides
-VMContext layouts, native runtime helpers, v14 artifacts, trampolines, WASI
-bridge glue, and integration planning for loading generated code.
-
-## Packages
-
-- `Milky2018/wasmoon_jit`: module-to-artifact compilation (`compile_module`,
-  `compile_module_to_jit`), `NativeCompiler`, VMContext layout, trampolines,
-  runtime symbols, and installed-code lifecycle APIs.
-- `Milky2018/wasmoon_jit/wasm_milkir` (`frontend`, `optimize`, `native`):
-  WebAssembly dialect for MilkIR, Wasm-to-MilkIR frontend, Wasm IR optimizations,
-  and streaming native lowering.
-- `Milky2018/wasmoon_jit/artifact`: target-portable v14 `.cwasm` manifests,
-  symbolic function identities, signatures, and module-relative code images.
-- `Milky2018/wasmoon_jit/native/*`: unified native JIT C runtime, managed
-  memory/table/GC/fiber handles, executable memory, and DWARF registration.
-- `Milky2018/wasmoon_jit/perf`: optional JIT performance metrics.
+Use [`wasmoon_compiler`](../wasmoon_compiler/README.mbt.md) for portable
+compilation and offline Explore. This native module reexports the compiler
+APIs through the existing root, `wasm_milkir`, `artifact`, and `perf` packages.
 
 ## When to use it
 
@@ -112,8 +98,21 @@ physical register placement belongs to the internal call planner.
 
 ## Persisted artifacts
 
-`Milky2018/wasmoon_jit/artifact` defines the v14 format. The module compiler
-fixes local relative branches after ordering the functions. Single-function
+**Only execute code from a trusted producer.** Protect the cache directory,
+including `.cwasm.func` entries, from untrusted writers for the lifetime of
+the mappings. Structural checks cannot authenticate native instructions or
+prove that they enforce Wasm isolation. If provenance is unknown, compile
+the original Wasm using a trusted toolchain and a fresh private cache.
+
+The [portable codec](../wasmoon_compiler/artifact/README.mbt.md) defines v14.
+The cache namespace follows the format version. Reuse also requires matching
+JIT ABI, codegen revision (including layout), target, module identity,
+policy and context shape. The host must provide all required CPU features.
+Supply independently expected values when loading persisted code.
+Copying identity fields from a manifest
+cannot establish that the file corresponds to a particular source module.
+
+The module compiler fixes local relative branches after ordering the functions. Single-function
 compilation and `explore` still expose the symbolic code object before linking.
 Recompile the original Wasm to replace older artifacts.
 
@@ -128,8 +127,23 @@ as `save_jit_cache` does. Never truncate or overwrite a mapped file in place.
 
 Source ranges for inlined loads retain the logical callee and the physical
 caller so that a cached artifact can report both locations on a trap.
-See the [0.18.0 migration notes](https://github.com/Milky2018/wasmoon/blob/main/docs/releases/0.18.0.md)
-for original source-byte positions, cache compatibility and exception delivery.
+See [current compatibility and release evidence](https://github.com/Milky2018/wasmoon/blob/main/docs/support.md#source-and-release).
+
+`wasmoon run` caches binary preloads and the main module separately. On a
+module miss, the CLI and `ValidatedJITInput::load_or_compile` can reuse large
+scalar functions from the same module or related binaries in the same trusted
+cache directory. Functions with at least 256 Wasm instructions are candidates.
+Identical keys share a single lookup, compilation and write. A unique body
+that emits fewer than 64 native code bytes skips the separate file write.
+The `.cwasm.func` files contain unlinked baseline code without relocations or
+safepoints. Their keys include the function signature, locals, body, memory
+layout (including imported memories), numeric globals, instruction spacing
+and compilation policy. Loading rebinds the function index and original byte
+positions before module verification.
+The CLI's cache report describes the whole module. Use `run -D logging` to see
+how many functions were reused on a miss. `load_or_compile_validated_jit`
+bypasses both caches for AST inputs without original binary bytes, trap
+dumps and compiler diagnostics.
 
 Instances created from the same native `LoadedArtifact` share linked function
 bodies and lazily installed entry trampolines. Each instance has its own
@@ -152,7 +166,7 @@ only outside execution, including suspended execution of that context.
 
 ## Compiler pipeline
 
-JIT compilation composes `wasmoon_jit/wasm_milkir` (`frontend`, `optimize`,
+JIT compilation composes `wasmoon_compiler/wasm_milkir` (`frontend`, `optimize`,
 `native`) with `milkir` (`milkir/optimize`, `milkir/native`,
 `milkir/{x64,aarch64}`, `milkir/vcode_regalloc`, and `milkir/code_object`),
 emitting machine code through `x64_target` and `aarch64_target`. The resulting

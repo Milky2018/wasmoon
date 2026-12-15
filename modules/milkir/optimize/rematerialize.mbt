@@ -18,7 +18,10 @@ fn is_cheap_rematerializable_value(
 }
 
 ///|
-fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
+fn sink_single_use_materializations(
+  func : @milkir.Function,
+  analysis~ : FunctionAnalysis? = None,
+) -> OptResult {
   let result = OptResult()
   if func.blocks.length() < 2 {
     return result
@@ -40,9 +43,12 @@ fn sink_single_use_materializations(func : @milkir.Function) -> OptResult {
     if depths is Some(known) {
       return known
     }
-    let cfg = @milkir.CFG::build(func)
-    let known = Array::make(cfg.size, 0)
-    for loop_ in cfg.find_loops() {
+    let loops = match analysis {
+      Some(graph) => graph.natural_loops()
+      None => @milkir.CFG::build(func).find_loops()
+    }
+    let known = Array::make(func.next_block_id, 0)
+    for loop_ in loops {
       for block in loop_.blocks {
         known[block] += 1
       }

@@ -216,6 +216,7 @@ pub fn CodeBuffer::x86_emit_psrlw_xmm_imm8(Self, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_psub_xmm_xmm(Self, RawLaneSize, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_push_r64(Self, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_ret(Self) -> Unit
+pub fn CodeBuffer::x86_emit_ret_pop(Self, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_rorx_imm8(Self, GprEncodingWidth, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundpd_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit
 pub fn CodeBuffer::x86_emit_roundps_xmm_xmm_imm8(Self, Int32, Int32, Int32) -> Unit

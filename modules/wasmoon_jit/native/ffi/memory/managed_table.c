@@ -1,7 +1,7 @@
 // Copyright 2025
 #include "../context/jit_context.h"
 #include "table.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <stdlib.h>
 #include <string.h>
 

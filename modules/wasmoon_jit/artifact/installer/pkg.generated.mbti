@@ -3,16 +3,16 @@ package "Milky2018/wasmoon_jit/artifact/installer"
 
 import {
   "Milky2018/milkir/code_object",
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
-  "Milky2018/wasmoon_jit/native",
+  "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub fn append_trampoline_bytes(Array[Byte], Array[Byte]) -> Int32 raise JitInstallError
 
-pub fn reserve_code(@native.Quota?, Int32) -> @native.Reservation? raise JitInstallError
+pub fn reserve_code(@ffi.Quota?, Int32) -> @ffi.Reservation? raise JitInstallError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -60,14 +60,14 @@ pub fn InstalledTrampoline::entry_address(Self) -> Int64
 pub fn InstalledTrampoline::release(Self) -> Unit
 
 type JitCodeInstaller
-pub fn JitCodeInstaller::JitCodeInstaller((@code_object.RelocationTarget) -> Int64?, code_quota? : @native.Quota?) -> Self
+pub fn JitCodeInstaller::JitCodeInstaller((@code_object.RelocationTarget) -> Int64?, code_quota? : @ffi.Quota?) -> Self
 pub fn JitCodeInstaller::current(Self) -> InstalledCode?
 pub fn JitCodeInstaller::install(Self, @loader.LoadedArtifact, dispatch? : Map[String, Array[Byte]], admit? : (Int32) -> Unit raise JitInstallError) -> InstalledCode raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline(Self, Array[Int32]) -> InstalledTrampoline raise JitInstallError
 pub fn JitCodeInstaller::install_trampoline_bytes(Self, Array[Byte]) -> InstalledTrampoline raise JitInstallError
 
 type TrampolineBatch
-pub fn TrampolineBatch::TrampolineBatch(@native.Quota?) -> Self
+pub fn TrampolineBatch::TrampolineBatch(@ffi.Quota?) -> Self
 pub fn TrampolineBatch::append(Self, Array[Int32]) -> Int32 raise JitInstallError
 pub fn TrampolineBatch::append_bytes(Self, Array[Byte]) -> Int32 raise JitInstallError
 pub fn TrampolineBatch::install(Self) -> InstalledTrampoline raise JitInstallError

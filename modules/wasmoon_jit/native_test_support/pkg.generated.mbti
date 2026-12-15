@@ -2,7 +2,6 @@
 package "Milky2018/wasmoon_jit/native_test_support"
 
 import {
-  "Milky2018/wasmoon_jit/native/callable",
   "Milky2018/wasmoon_jit/native/ffi",
 }
 
@@ -23,7 +22,7 @@ pub fn atomic_notify_finish(Int64) -> Int32
 
 pub fn atomic_notify_start(@ffi.MemoryDescriptor, Int64) -> Int64
 
-pub fn callable_lookup(@callable.NativeCallableRegistry, Int64) -> Int32
+pub fn callable_lookup(@ffi.NativeCallableRegistry, Int64) -> Int32
 
 pub fn callback_capture() -> CallbackCapture
 
