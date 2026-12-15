@@ -37,7 +37,7 @@ translation unit.
 
 JIT guest calls use the same host through the hostcall bridge. VMContext contains
 no duplicate WASI argument, environment, descriptor, preopen, or stdio state.
-Only host exit status transport remains in [the JIT context](../../../wasmoon_jit/native/ffi/context/host_exit.c).
+Only host exit status transport remains in [the JIT context](../../../wasmoon_jit/native/ffi/host_exit.c).
 The fixed-offset prefix accessed by generated code is unchanged.
 
 ## Native API migration
