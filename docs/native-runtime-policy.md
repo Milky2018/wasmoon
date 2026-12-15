@@ -16,9 +16,11 @@
 
 ## Native source ownership
 
-The package that compiles a group of dependent C stubs owns its production
-`extern "c"` declarations. Use MoonBit imports across package boundaries.
-Keep test-only probes in tests or `native_test_support`.
+Moon 0.1.20261207 stops scanning for headers at nested package manifests.
+Compiling C stubs in the same package as their shared headers lets Moon
+rebuild all affected objects after a header edit, avoiding
+[mixed layouts](https://github.com/Milky2018/wasmoon/issues/595).
+Other packages use the MoonBit bindings.
 
 - `wasmoon_jit/native/ffi` owns the JIT bindings and managed handles.
   The `native`, `callable`, `exec_memory`, `global_cell` and `dwarf` packages
@@ -37,12 +39,11 @@ private state during a single invocation. The FFI package builds one archive
 for these C objects, the callable view, executable memory, DWARF registration
 and the shared allocator. GNU ld scans package archives once in dependency
 order. A single archive lets each MoonBit API package link independently
-and keeps the allocator's failure counter unique per thread. The `context`,
-`control`, `memory` and `gc` directories own the corresponding layouts and
-operations. `code` owns the entry trampoline, and `abi` contains the platform
-assembly and generated guest bridges. Each translation unit includes the
-contracts it uses. Test fixtures that inspect these layouts compile as separate
-archive members in `testing`.
+and keeps the allocator's failure counter unique per thread.
+
+The test helpers in `native/ffi/testing` share the JIT headers but compile
+as separate archive members. MSVC builds use separate guest bridges for
+tests so production links can omit the test objects.
 
 ## Synchronous GC allocation call
 
@@ -218,27 +219,3 @@ could prematurely detach a still-live exception arena. Exception and
 continuation leases now have separate idempotent counters; unregistering the
 last lease clears only the matching borrowed adapter. The regression reproduces
 the earlier defect independently of the registry migration.
-
-## Native test ownership and shared headers
-
-The C helpers and platform assembly that inspect private JIT layouts live
-under `native/ffi/testing` without a second package declaration. Their object
-files remain separate archive members. Production linking must leave their
-unreferenced objects out; the local release symbol check verifies this rather
-than assuming it. Their MSVC guest bridges remain a separate generated object,
-so production bridge references do not pull test targets into an application.
-The MoonBit facade keeps its original package and imports.
-
-Moon 0.1.20261207 tracks package-local headers as inputs to every C stub in
-that package. Its scan stops at nested package manifests, even when the
-parent lists the child's C files in `native-stub`. Keep shared headers and
-their consumers under the same build owner, either `wasmoon_jit/native/ffi` or
-`wasmoon/host_io`. A header edit rebuilds that package's stubs together.
-The MoonBit APIs can remain in separate packages.
-
-Run `moonx scripts/check_native_headers.mbtx` to check for a regression of
-[issue #595](https://github.com/Milky2018/wasmoon/issues/595) in a temporary
-workspace. It changes only headers between builds and compares
-the activation sizes and Windows descriptor markers with clean debug and
-release builds. For older checkouts, use a clean build after shared header
-changes to avoid [mixing layouts](https://github.com/Milky2018/wasmoon/blob/35b1d7930daa268d17d7438604fdde44829f2e37/docs/evidence/runtime-failures-2026-10-15/abi-cache-before.log).

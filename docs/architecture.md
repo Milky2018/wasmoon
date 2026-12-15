@@ -25,7 +25,7 @@ The `wasmoon run` command and public Core executor instantiation APIs validate m
 
 ## Workspace and Ownership
 
-The repository is a `moon.work` workspace containing 10 independently publishable MoonBit modules forming a strict acyclic DAG.
+Each module in [moon.work](../moon.work) can be published independently.
 
 ### Reusable platform, specification, and compiler infrastructure
 
@@ -39,7 +39,7 @@ The repository is a `moon.work` workspace containing 10 independently publishabl
 | `wasm_core` | None (0 deps) | Core WebAssembly specification data model, binary codec, validator, and WAT/WAST parser & renderer. |
 | `wasm_component` | `wasm_core` | Portable Component Model syntax, binary and text codecs, Canonical ABI modeling, validation, and WIT tooling. |
 
-Reusable modules and packages must not import `Milky2018/wasmoon` or `Milky2018/wasmoon_jit`. `scripts/audit_module_boundaries.mbtx` enforces the complete 10-module dependency DAG and internal package seam rules.
+The compiler emits symbolic relocations so these modules can work independently of the runtime. `wasmoon_jit` resolves runtime addresses during installation.
 
 ### WebAssembly JIT and universal runtime modules
 

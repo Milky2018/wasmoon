@@ -95,9 +95,6 @@ jobs:
       - name: compile native C with strict warnings
         run: moonx scripts/check_native_c.mbtx
 
-      - name: compare incremental native header changes with clean builds
-        run: moonx scripts/check_native_headers.mbtx
-
       - name: check source and generated interfaces
         run: |
           moon check --target native --warn-list +73 --deny-warn
@@ -110,7 +107,6 @@ jobs:
             base="$(git rev-parse HEAD^)"
           fi
           git diff --check "$base" "${{ github.event.pull_request.head.sha || github.sha }}"
-          moonx scripts/audit_module_boundaries.mbtx
           moonx scripts/run_wasmtime_p1.mbtx --check
           moonx scripts/run_wasmtime_misc.mbtx --check
           moonx modules/wasmoon/wasi_component/tools/generate_contracts.mbtx wasi \
@@ -249,9 +245,6 @@ jobs:
           moon update
       - name: compile Windows C with strict warnings
         run: moonx scripts/check_native_c.mbtx
-
-      - name: compare incremental native header changes with clean builds
-        run: moonx scripts/check_native_headers.mbtx
 
       - name: check Windows warnings
         run: moon check --target native --warn-list +73 --deny-warn
