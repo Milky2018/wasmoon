@@ -53,7 +53,6 @@ With git hooks enabled (`core.hooksPath=.githooks`), `git commit` runs:
 - `moon fmt`
 - `moon info`
 - `moon check --target native --warn-list +73 --deny-warn`
-- `moonx scripts/audit_module_boundaries.mbtx`
 
 ## Project Structure
 

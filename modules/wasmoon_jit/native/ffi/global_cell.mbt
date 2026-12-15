@@ -33,18 +33,18 @@ pub fn NativeGlobalCell::write(
   high : Int64,
 ) -> Unit {
   let base = self.slots()
-  @ffi.c_jit_write_i64(base, low)
-  @ffi.c_jit_write_i64(base + 8L, high)
+  c_jit_write_i64(base, low)
+  c_jit_write_i64(base + 8L, high)
 }
 
 ///|
 pub fn NativeGlobalCell::low(self : NativeGlobalCell) -> Int64 {
-  @ffi.c_jit_read_i64(self.slots())
+  c_jit_read_i64(self.slots())
 }
 
 ///|
 pub fn NativeGlobalCell::high(self : NativeGlobalCell) -> Int64 {
-  @ffi.c_jit_read_i64(self.slots() + 8L)
+  c_jit_read_i64(self.slots() + 8L)
 }
 
 ///|

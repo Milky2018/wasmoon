@@ -13,8 +13,8 @@
 #include "trap.h"
 #include "../gc/gc_roots.h"
 #include "exception.h"
-#include "../../ownership/native_alloc.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/native_alloc.h"
+#include "../ownership/ffi_callbacks.h"
 #include <string.h>
 #include <stdlib.h>
 

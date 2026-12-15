@@ -1,9 +1,10 @@
 # Native WASI host ABI
 
-This package owns platform operations consumed by Wasmoon's shared WASI host.
+This package re-exports platform operations from `host_io` for Wasmoon's WASI host.
 Guest-memory decoding, rights policy, and engine dispatch belong to the caller.
-Array extents and output capacities are checked by public MoonBit wrappers before
-entering private raw externs. Resolver handles are opaque MoonBit external objects.
+The MoonBit wrappers check array extents and output capacities before calling
+private raw externs.
+Resolver handles are opaque MoonBit external objects.
 Explicit close is idempotent, and finalization closes an abandoned lookup. A
 closed handle rejects further reads. Worker state is separately allocated: the
 worker never touches MoonBit reference counts. Completion notification and
@@ -29,11 +30,10 @@ fork/spawn lock or a pipe-plus-fcntl race.
 
 The C translation units separate filesystem/capability traversal, sockets,
 resolver worker ownership, polling, process operations, and directory encoding.
-They remain in one package because they implement one native ABI consumed by the
-same adapter; splitting them into public packages would expose platform details
-without reducing caller responsibilities. Each worker's private state stays in
-its owning translation unit. Shared Windows descriptor ownership lives in the
-parent package.
+The parent `host_io` package compiles them from `stubs/wasi` alongside the
+reactor and Windows descriptor code so that changes to shared headers
+invalidate all consumers. Each worker's private state stays in its owning
+translation unit.
 
 JIT guest calls use the same host through the hostcall bridge. VMContext contains
 no duplicate WASI argument, environment, descriptor, preopen, or stdio state.

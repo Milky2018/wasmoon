@@ -31,7 +31,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "../../ownership/quota.h"
+#include "../ownership/quota.h"
 
 #ifdef __cplusplus
 extern "C" {

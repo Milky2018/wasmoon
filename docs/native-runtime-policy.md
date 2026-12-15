@@ -13,27 +13,38 @@
 | Continuation identities, admission, marks, retirement and sealing | MoonBit `ContinuationState`; an RC bridge retains it | RC physical storage owns bodies, buffers and root/quota leases. Active native cancellation scopes pin bodies directly. Saved machine stacks, platform contexts and stack transfers remain native primitives. |
 | Immutable callable metadata | MoonBit registry with RC-retained native array view | Existing example of one logical owner and direct native reads without a second mutable registry. |
 | Builtin/import semantics and typed values | MoonBit Store host functions plus the shared hostcall trampoline | Native code transports typed value slots and performs ABI entry/exit; import names do not select duplicate C host implementations. |
-| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
+| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native/ffi` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
 
 ## Native source ownership
 
-The `wasmoon_jit/native` packages own quota reservations, cleanup callbacks
-and fallible allocations (`ownership`), executable mappings (`exec_memory`),
-host feature queries (`platform`), and debug metadata registration (`dwarf`).
-The WASI and reactor packages in `wasmoon` build their own stubs and share the
-descriptor code in `wasmoon/host_io`.
+Moon 0.1.20261207 stops scanning for headers at nested package manifests.
+Compiling C stubs in the same package as their shared headers lets Moon
+rebuild all affected objects after a header edit, avoiding
+[mixed layouts](https://github.com/Milky2018/wasmoon/issues/595).
+Other packages use the MoonBit bindings.
+
+- `wasmoon_jit/native/ffi` owns the JIT bindings and managed handles.
+  The `native`, `callable`, `exec_memory`, `global_cell` and `dwarf` packages
+  re-export their existing interfaces. The runtime extends
+  `TrapSymbols` with its private symbol data. The JIT retains that data for
+  the registration's lifetime without depending on the runtime.
+- `wasmoon/host_io` owns the shared Windows descriptors, WASI buffer checks
+  and reactor bindings. The `wasi` subpackage re-exports the checked APIs.
+
+The `native/bridge` heap and `host_io/reactor` registration logic use
+`#internal` bindings from their respective owners. They define their errors
+locally so callers can still qualify constructors with the original package.
 
 The JIT context, trap activation, parked roots and guest-call helpers share
-private state during a single invocation. The native package builds one archive
-for these C objects, executable memory, DWARF registration and the shared
-allocator. GNU ld scans package archives once in dependency order. Keeping the C
-call graph in one archive allows each MoonBit API package to link independently
-and keeps the allocator's failure counter unique per thread. The `context`,
-`control`, `memory` and `gc` directories own the corresponding layouts and
-operations. `code` owns the entry trampoline, and `abi` contains the platform
-assembly and generated guest bridges. Each translation unit includes the
-contracts it uses. Test fixtures that inspect these layouts compile as separate
-archive members in `testing`.
+private state during a single invocation. The FFI package builds one archive
+for these C objects, the callable view, executable memory, DWARF registration
+and the shared allocator. GNU ld scans package archives once in dependency
+order. A single archive lets each MoonBit API package link independently
+and keeps the allocator's failure counter unique per thread.
+
+The test helpers in `native/ffi/testing` share the JIT headers but compile
+as separate archive members. MSVC builds use separate guest bridges for
+tests so production links can omit the test objects.
 
 ## Remaining native decisions after the migrations
 
@@ -48,7 +59,7 @@ make decisions in C.
 | `code/trap_code.c`, `control/trap.c` | Attribute a fault to reachable code and a guarded memory, then recover or pass the fault on. | Installation supplies code ranges and import reachability. Signal handling cannot call a managed visitor or allocate. |
 | `gc/gc_type_cache.c`, `gc/gc_ops.c` | Classify encoded references, test cached subtypes and raise cast, null and bounds traps. | The Store supplies canonical types. Compiled helpers consume native words and metadata directly. These checks still need parity tests against the interpreter. |
 | `memory/segment_ops.c` | Check dropped segments and bounds before admission. A packed data constructor can request one collection and must re-read the segment and layout afterward. | A visitor can change the binding. Keeping a borrowed source across collection or using the ordinary retry loop would change lifetime or trap ordering. |
-| `memory/memory_ops.c`, `memory/managed_table.c`, `memory/atomic_wait.c` | Enforce growth limits, resize reservations, publish aliased table views, expire or wake waiters and release them on cancellation. | The Store sets limits and owns logical resources. Shared memory growth and waiter transitions must stay synchronized with native publication. Atomic quota counters and physical leases live in `native/ownership`. |
+| `memory/memory_ops.c`, `memory/managed_table.c`, `memory/atomic_wait.c` | Enforce growth limits, resize reservations, publish aliased table views, expire or wake waiters and release them on cancellation. | The Store sets limits and owns logical resources. Shared memory growth and waiter transitions must stay synchronized with native publication. Atomic quota counters and physical leases live in `native/ffi/ownership`. |
 
 These are limits on the migration. In particular, the interpreter and JIT
 still implement separate instruction checks. Moving those checks requires
@@ -233,22 +244,6 @@ could prematurely detach a still-live exception arena. Exception and
 continuation leases now have separate idempotent counters; unregistering the
 last lease clears only the matching borrowed adapter. The regression reproduces
 the earlier defect independently of the registry migration.
-
-## Native test ownership and shared headers
-
-The C helpers and platform assembly that inspect private JIT layouts live
-under `native/ffi/testing` without a second package declaration. Their object
-files remain separate archive members. Production linking must leave their
-unreferenced objects out; the local release symbol check verifies this rather
-than assuming it. Their MSVC guest bridges remain a separate generated object,
-so production bridge references do not pull test targets into an application.
-The MoonBit facade keeps its original package and imports.
-
-C code that crosses a package boundary includes the owner's header. Examples
-include quota reservations, fallible allocations, the callable registry view
-and Windows descriptor operations. The VMContext and trap activation layouts
-stay inside the FFI package. Header dependency tracking is covered by
-[issue #595](https://github.com/Milky2018/wasmoon/issues/595).
 
 ## Validation scope
 

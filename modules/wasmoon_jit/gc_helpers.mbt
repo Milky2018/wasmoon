@@ -168,7 +168,7 @@ fn gc_type_data(types : ArrayView[@types.SubType]) -> FixedArray[Int32] {
 ///|
 /// Clean up GC context after JIT execution
 fn gc_teardown(context : JITContext) -> Unit {
-  if context_has_callable_metadata(context) {
+  if context.has_callable_metadata() {
     return
   }
   // Clear the type cache
@@ -469,12 +469,8 @@ pub fn NativeJITContext::gc_environment_is_clear(
 }
 
 ///|
-#borrow(context)
-extern "c" fn context_has_callable_metadata(context : JITContext) -> Bool = "wasmoon_jit_has_callable_metadata"
-
-///|
 pub fn NativeJITContext::has_callable_metadata(self : NativeJITContext) -> Bool {
-  context_has_callable_metadata(self.handle)
+  self.handle.has_callable_metadata()
 }
 
 ///|

@@ -135,7 +135,7 @@ pub fn DWARFBuilder::capture_backtrace(
   self : DWARFBuilder,
 ) -> Array[BacktraceFrame] {
   let result : Array[BacktraceFrame] = []
-  for i, frame_pc in @ffi.captured_trap_pcs() {
+  for i, frame_pc in captured_trap_pcs() {
     // Caller records hold return addresses, possibly exactly at a range end.
     let lookup_pc = if i == 0 { frame_pc } else { frame_pc - 1L }
     match self.lookup_address(lookup_pc) {

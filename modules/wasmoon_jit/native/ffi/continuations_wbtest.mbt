@@ -7,13 +7,6 @@ extern "c" fn test_create_continuation(
 ) -> Int64 = "wasmoon_test_create_continuation"
 
 ///|
-#borrow(context, heap)
-extern "c" fn test_bind_continuation_heap(
-  context : JITContext,
-  heap : GCHeapHandle,
-) -> Unit = "wasmoon_jit_gc_set_heap_managed"
-
-///|
 test "unpublished continuation bodies and parked roots retire before arena close" {
   for with_heap in [false, true] {
     let arena = NativeContinuationArena::new()
@@ -25,7 +18,7 @@ test "unpublished continuation bodies and parked roots retire before arena close
     } else {
       GCHeapHandle::null()
     }
-    test_bind_continuation_heap(context, heap)
+    c_jit_gc_set_heap_managed(context, heap)
     let quota = Quota(1L)
     assert_true(arena.bind_quota(quota))
     // Exhaustion happens after body/value/root allocation, inside publication.

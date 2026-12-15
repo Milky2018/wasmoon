@@ -9,8 +9,8 @@
 #include "gc_heap.h"
 #include "../support/native_env.h"
 #include "gc_access.h"
-#include "../../ownership/native_alloc.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/native_alloc.h"
+#include "../ownership/ffi_callbacks.h"
 #include <moonbit.h>
 #include <stdlib.h>
 #include <string.h>

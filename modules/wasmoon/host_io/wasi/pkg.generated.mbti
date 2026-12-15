@@ -1,6 +1,10 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "Milky2018/wasmoon/host_io/wasi"
 
+import {
+  "Milky2018/wasmoon/host_io",
+}
+
 // Values
 pub fn c_accept(Int32) -> Int32
 
@@ -108,11 +112,11 @@ pub fn c_readlinkat(Int32, FixedArray[Byte], FixedArray[Byte], Int64) -> Int64
 
 pub fn c_renameat(Int32, FixedArray[Byte], Int32, FixedArray[Byte]) -> Int32
 
-pub fn c_resolver_drop(NativeResolverHandle) -> Unit
+pub fn c_resolver_drop(@host_io.NativeResolverHandle) -> Unit
 
-pub fn c_resolver_next(NativeResolverHandle, FixedArray[Byte], FixedArray[Byte], FixedArray[UInt32]) -> Int32
+pub fn c_resolver_next(@host_io.NativeResolverHandle, FixedArray[Byte], FixedArray[Byte], FixedArray[UInt32]) -> Int32
 
-pub fn c_resolver_start(FixedArray[Byte]) -> (NativeResolverHandle, Int32)
+pub fn c_resolver_start(FixedArray[Byte]) -> (@host_io.NativeResolverHandle, Int32)
 
 pub fn c_set_errno_illegal_byte_sequence() -> Unit
 
@@ -163,8 +167,8 @@ pub fn is_windows() -> Bool
 // Errors
 
 // Types and methods
-pub type NativeResolverHandle
 
 // Type aliases
+pub using @host_io {type NativeResolverHandle}
 
 // Traits

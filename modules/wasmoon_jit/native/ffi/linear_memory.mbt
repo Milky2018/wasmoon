@@ -1,6 +1,3 @@
-///|
-pub using @jit_ffi {type MemoryDescriptor}
-
 /// Linear-memory and indirect-table support for managed native JIT contexts.
 
 ///|
@@ -167,17 +164,6 @@ pub fn free_memory(mem_ptr : Int64) -> Unit {
 }
 
 ///|
-pub using @jit_ffi {type NativeTableHandle}
-
-///|
-#borrow(table)
-extern "c" fn table_entry_word(
-  table : NativeTableHandle,
-  index : Int32,
-  word : Int32,
-) -> Int64 = "wasmoon_native_table_entry_word"
-
-///|
 /// Shared indirect table that can be used by multiple JIT modules.
 #derive(Debug)
 struct JITTable {
@@ -241,7 +227,7 @@ pub fn JITTable::get_entry_value(self : JITTable, table_idx : Int32) -> Int64 {
   if table_idx < 0 || table_idx >= self.get_size() {
     return 0L
   }
-  table_entry_word(self.table_ptr, table_idx, 0)
+  self.table_ptr.word(table_idx, 0)
 }
 
 ///|
@@ -250,7 +236,7 @@ pub fn JITTable::get_entry_type(self : JITTable, table_idx : Int32) -> Int32 {
   if table_idx < 0 || table_idx >= self.get_size() {
     return -1
   }
-  table_entry_word(self.table_ptr, table_idx, 1).to_int()
+  self.table_ptr.word(table_idx, 1).to_int()
 }
 
 ///|
@@ -345,7 +331,7 @@ pub fn borrow_table(pointer : NativeTableHandle, max : Int64?) -> JITTable {
 ///|
 /// The caller must own a readable native allocation containing this slot.
 pub fn native_value_slot_read(base : Int64, slot : Int32) -> Int64 {
-  @jit_ffi.c_jit_read_i64(base + slot.to_int64() * 8L)
+  c_jit_read_i64(base + slot.to_int64() * 8L)
 }
 
 ///|
@@ -355,5 +341,5 @@ pub fn native_value_slot_write(
   slot : Int32,
   value : Int64,
 ) -> Unit {
-  @jit_ffi.c_jit_write_i64(base + slot.to_int64() * 8L, value)
+  c_jit_write_i64(base + slot.to_int64() * 8L, value)
 }

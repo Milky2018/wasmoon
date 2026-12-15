@@ -5,8 +5,8 @@
 #include "fiber_sanitizer.h"
 #include "trap_codes.h"
 #include "fiber_protocol.h"
-#include "../../ownership/native_alloc.h"
-#include "../../ownership/ffi_callbacks.h"
+#include "../ownership/native_alloc.h"
+#include "../ownership/ffi_callbacks.h"
 #include <stdlib.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN

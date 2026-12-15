@@ -750,3 +750,33 @@ pub extern "c" fn c_jit_get_gc_try_array_wide_ptr() -> Int64 = "wasmoon_jit_get_
 
 ///|
 pub extern "c" fn c_jit_get_gc_reserve_struct_fast_ptr() -> Int64 = "wasmoon_jit_get_gc_reserve_struct_fast_ptr"
+
+///|
+pub extern "c" fn codegen_layout() -> Bytes = "wasmoon_codegen_layout"
+
+///|
+pub extern "c" fn integer_entry(params : Int32, results : Int32) -> Int64 = "wasmoon_integer_entry"
+
+///|
+pub extern "c" fn c_jit_get_atomic_wait32_ptr() -> Int64 = "wasmoon_jit_get_atomic_wait32_ptr"
+
+///|
+pub extern "c" fn c_jit_get_atomic_wait64_ptr() -> Int64 = "wasmoon_jit_get_atomic_wait64_ptr"
+
+///|
+pub extern "c" fn c_jit_get_atomic_notify_ptr() -> Int64 = "wasmoon_jit_get_atomic_notify_ptr"
+
+///|
+pub extern "c" fn cont_new_ptr() -> Int64 = "wasmoon_cont_new_ptr"
+
+///|
+pub extern "c" fn cont_bind_ptr() -> Int64 = "wasmoon_cont_bind_ptr"
+
+///|
+pub extern "c" fn cont_suspend_ptr() -> Int64 = "wasmoon_cont_suspend_ptr"
+
+///|
+pub extern "c" fn cont_resume_ptr() -> Int64 = "wasmoon_cont_resume_ptr"
+
+///|
+pub extern "c" fn cont_switch_ptr() -> Int64 = "wasmoon_cont_switch_ptr"

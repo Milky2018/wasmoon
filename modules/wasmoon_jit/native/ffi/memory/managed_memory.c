@@ -1,6 +1,6 @@
 // Copyright 2025
 #include "memory_ops.h"
-#include "../../ownership/native_alloc.h"
+#include "../ownership/native_alloc.h"
 #include <string.h>
 #include <stdlib.h>
 #ifdef _WIN32

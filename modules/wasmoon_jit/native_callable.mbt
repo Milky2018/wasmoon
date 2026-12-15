@@ -1,35 +1,16 @@
 ///|
-#borrow(context)
-#owned(ranges)
-extern "c" fn set_local_code_ranges(
-  context : JITContext,
-  ranges : FixedArray[Int64],
-) -> Unit = "wasmoon_set_local_code_ranges"
-
-///|
 pub fn NativeJITContext::set_code_ranges(
   self : NativeJITContext,
   ranges : FixedArray[Int64],
 ) -> Unit {
-  set_local_code_ranges(self.handle, ranges)
+  self.handle.set_local_code_ranges(ranges)
 }
 
 ///|
 pub using @callable {type NativeCallableRegistry}
 
 ///|
-extern "c" fn imported_code_ids(entry : Int64) -> FixedArray[Int64] = "wasmoon_imported_code_ids"
-
-///|
-#borrow(context)
-#owned(ranges, reachable)
-extern "c" fn register_linked_code(
-  context : JITContext,
-  ranges : FixedArray[Int64],
-  start : Int64,
-  size : Int32,
-  reachable : FixedArray[Int64],
-) -> NativeTrapCode = "wasmoon_register_linked_code"
+pub using @jit_ffi {type NativeTrapCode, type TrapSymbols}
 
 ///|
 /// Record the transitive direct imports while their instance-bound entries are live.
@@ -38,45 +19,12 @@ pub fn NativeCallableBatch::register_linked_code(
   ranges : FixedArray[Int64],
   imports : Array[Int64],
 ) -> NativeTrapCode {
-  let ids : Map[Int64, Unit] = Map([])
-  for entry in imports {
-    for id in imported_code_ids(entry) {
-      ids[id] = ()
-    }
-  }
-  let keys = ids.keys().collect()
-  // Slot zero is assigned the new installation identity by the native registry.
-  let reachable = FixedArray::makei(keys.length() + 1, i => {
-    if i == 0 {
-      0L
-    } else {
-      keys[i - 1]
-    }
-  })
   let (start, size) = match self.entry {
     Some(batch) => (batch.entry_address(), batch.code_size())
     None => (0L, 0)
   }
-  register_linked_code(self.context.handle, ranges, start, size, reachable)
+  self.context.handle.register_linked_code(ranges, start, size, imports)
 }
-
-///|
-/// Membership of an installed module in its Store's native trap lookup.
-pub type NativeTrapCode
-
-///|
-/// Withdraw on the registering thread before closing the executable mappings.
-#borrow(self)
-pub extern "c" fn NativeTrapCode::unregister(self : NativeTrapCode) -> Unit = "wasmoon_unregister_trap_code"
-
-///|
-#borrow(context, view)
-#owned(ranges)
-extern "c" fn register_code_ranges(
-  context : JITContext,
-  view : @callable.NativeCallableView,
-  ranges : FixedArray[Int64],
-) -> NativeTrapCode = "wasmoon_register_trap_code"
 
 ///|
 pub fn NativeJITContext::register_trap_code(
@@ -84,12 +32,8 @@ pub fn NativeJITContext::register_trap_code(
   registry : NativeCallableRegistry,
   ranges : FixedArray[Int64],
 ) -> NativeTrapCode {
-  register_code_ranges(self.handle, registry.native_view(), ranges)
+  self.handle.register_trap_code(registry, ranges)
 }
-
-///|
-#borrow(context)
-extern "c" fn context_address(context : JITContext) -> Int64 = "wasmoon_jit_context_ptr"
 
 ///|
 fn bound_entry_bytes(
@@ -131,7 +75,7 @@ pub fn NativeJITContext::bind_callable(
   target : Int64,
 ) -> NativeCallable raise JitInstallError {
   guard target != 0L else { raise TrampolineAllocationFailed(code_size=0) }
-  let code = bound_entry_bytes(context_address(self.handle), target)
+  let code = bound_entry_bytes(self.handle.address(), target)
   let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(code)
   { context: self, entry, }
 }
@@ -167,7 +111,7 @@ pub fn NativeJITContext::bind_callables(
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallableBatch raise JitInstallError {
   let offsets = FixedArray::make(targets.length(), -1)
-  let context = context_address(self.handle)
+  let context = self.handle.address()
   let code : Array[Byte] = []
   for index, target in targets {
     if target == 0L {
