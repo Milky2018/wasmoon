@@ -102,7 +102,7 @@ pub fn encode_heap_ref(heap_idx : Int32) -> Int64 {
 /// Encode module types for native subtype and allocation helpers.
 fn gc_type_data(types : ArrayView[@types.SubType]) -> FixedArray[Int32] {
   let num_types = types.length()
-  // Extended format (stride = 6, keep in sync with `native/stubs/gc/gc_types.h`):
+  // Extended format (stride = 6, keep in sync with `native/ffi/gc/gc_types.h`):
   //   [super_idx, kind, struct_num_fields, array_elem_tag, array_elem_bytes, array_elem_flags]
   let type_stride = 6
   let types_data = FixedArray::make(num_types * type_stride, 0)
@@ -168,7 +168,7 @@ fn gc_type_data(types : ArrayView[@types.SubType]) -> FixedArray[Int32] {
 ///|
 /// Clean up GC context after JIT execution
 fn gc_teardown(context : JITContext) -> Unit {
-  if context_has_callable_metadata(context) {
+  if context.has_callable_metadata() {
     return
   }
   // Clear the type cache
@@ -469,12 +469,8 @@ pub fn NativeJITContext::gc_environment_is_clear(
 }
 
 ///|
-#borrow(context)
-extern "c" fn context_has_callable_metadata(context : JITContext) -> Bool = "wasmoon_jit_has_callable_metadata"
-
-///|
 pub fn NativeJITContext::has_callable_metadata(self : NativeJITContext) -> Bool {
-  context_has_callable_metadata(self.handle)
+  self.handle.has_callable_metadata()
 }
 
 ///|

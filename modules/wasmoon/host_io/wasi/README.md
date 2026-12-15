@@ -2,8 +2,9 @@
 
 This package owns platform operations consumed by Wasmoon's shared WASI host.
 Guest-memory decoding, rights policy, and engine dispatch belong to the caller.
-Array extents and output capacities are checked by public MoonBit wrappers before
-entering private raw externs. Resolver handles are opaque MoonBit external objects.
+This package re-exports the MoonBit wrappers from `host_io`, which checks array
+extents and output capacities before entering private raw externs.
+Resolver handles are opaque MoonBit external objects.
 Explicit close is idempotent, and finalization closes an abandoned lookup. A
 closed handle rejects further reads. Worker state is separately allocated: the
 worker never touches MoonBit reference counts. Completion notification and
@@ -36,7 +37,7 @@ translation unit.
 
 JIT guest calls use the same host through the hostcall bridge. VMContext contains
 no duplicate WASI argument, environment, descriptor, preopen, or stdio state.
-Only host exit status transport remains in `native/stubs/context/host_exit.c`.
+Only host exit status transport remains in [the JIT context](../../../wasmoon_jit/native/ffi/context/host_exit.c).
 The fixed-offset prefix accessed by generated code is unchanged.
 
 ## Native API migration

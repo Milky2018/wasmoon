@@ -1,7 +1,4 @@
 ///|
-extern "c" fn codegen_layout() -> Bytes = "wasmoon_codegen_layout"
-
-///|
 let native_codegen_revision : String = @compiler.codegen_revision(
   codegen_layout(),
 )

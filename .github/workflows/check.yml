@@ -134,9 +134,9 @@ jobs:
         id: build
         run: |
           moon build --target native --release
-          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_jit/native/libnative.a)
+          symbols=$(nm _build/native/release/build/Milky2018/wasmoon_jit/native/ffi/libffi.a)
           if [[ "$symbols" == *live_gc_frame_count* ]]; then
-            echo "release libnative.a contains test-only GC frame counters"
+            echo "release libffi.a contains test-only GC frame counters"
             exit 1
           fi
           ./install.sh

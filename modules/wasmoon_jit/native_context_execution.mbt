@@ -302,13 +302,6 @@ pub fn NativeJITContext::clear_cancellation_callback(
 }
 
 ///|
-#borrow(context)
-extern "c" fn c_set_cooperative_scheduling(
-  context : JITContext,
-  enabled : Bool,
-) -> Unit = "wasmoon_jit_set_cooperative_scheduling_managed"
-
-///|
 /// Configure native scheduling for subsequent invocations at instrumented
 /// guest safepoints. Active invocations keep their own budget. The embedding
 /// must enter this context through a resumable native invocation.
@@ -316,7 +309,7 @@ pub fn NativeJITContext::set_cooperative_scheduling(
   self : NativeJITContext,
   enabled : Bool,
 ) -> Unit {
-  c_set_cooperative_scheduling(self.handle, enabled)
+  self.handle.set_cooperative_scheduling(enabled)
 }
 
 ///|
@@ -366,18 +359,11 @@ pub fn NativeJITContext::bind_segment_drop_flags(
 }
 
 ///|
-#borrow(context)
-extern "c" fn configure_cooperative_quantum(
-  context : JITContext,
-  quantum : Int32,
-) -> Bool = "wasmoon_jit_set_cooperative_quantum_managed"
-
-///|
 /// Set the safepoint quantum for subsequent invocations; active and parked
 /// invocations retain their existing control snapshot. Non-positive values fail.
 pub fn NativeJITContext::set_cooperative_quantum(
   self : NativeJITContext,
   quantum : Int32,
 ) -> Bool {
-  configure_cooperative_quantum(self.handle, quantum)
+  self.handle.set_cooperative_quantum(quantum)
 }

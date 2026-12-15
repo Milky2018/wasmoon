@@ -1,5 +1,15 @@
 ///|
 using @jit_ffi {
+  codegen_layout,
+  integer_entry,
+  c_jit_get_atomic_wait32_ptr,
+  c_jit_get_atomic_wait64_ptr,
+  c_jit_get_atomic_notify_ptr,
+  cont_new_ptr,
+  cont_bind_ptr,
+  cont_suspend_ptr,
+  cont_resume_ptr,
+  cont_switch_ptr,
   type JITContext,
   type NativeFiberObject,
   c_jit_get_trap_signal,

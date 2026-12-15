@@ -414,7 +414,7 @@ fn load_artifact_with_imports_using_registrar(
     ranges,
     import_targets.values().collect(),
   )
-  set_trap_symbols(code, jit_module.trap_symbols())
+  code.set_symbols(ModuleSymbols(jit_module.trap_symbols()))
   jit_module.linked_code = Some(code)
   jit_module.installed_code = Some(installed)
   jit_module.cancellation_safepoints = artifact.cancellation_safepoints
@@ -944,19 +944,20 @@ fn JITModule::trap_symbols(self : JITModule) -> TrapCodeOwner {
 }
 
 ///|
-#borrow(code)
-#owned(owner)
-extern "c" fn set_trap_symbols(
-  code : @wasmoon_jit.NativeTrapCode,
-  owner : TrapCodeOwner,
-) -> Unit = "wasmoon_set_trap_symbols"
+priv extenum @wasmoon_jit.TrapSymbols += {
+  ModuleSymbols(TrapCodeOwner)
+}
 
 ///|
-#borrow(code)
-extern "c" fn find_trap_symbols(
+fn find_trap_symbols(
   code : @wasmoon_jit.NativeTrapCode,
   pc : Int64,
-) -> TrapCodeOwner? = "wasmoon_find_trap_symbols"
+) -> TrapCodeOwner? {
+  match code.find_symbols(pc) {
+    Some(ModuleSymbols(owner)) => Some(owner)
+    _ => None
+  }
+}
 
 ///|
 fn JITModule::trap_code_owner(
@@ -1703,7 +1704,7 @@ pub fn JITModule::bind_callable_registry(
     context.ctx.bind_callable_registry(registry, local_types, tags, functions~)
     let ranges = self.native_code_ranges()
     let code = context.ctx.register_trap_code(registry, ranges)
-    set_trap_symbols(code, self.trap_symbols())
+    code.set_symbols(ModuleSymbols(self.trap_symbols()))
     if self.trap_code is Some(previous) {
       previous.unregister()
     }

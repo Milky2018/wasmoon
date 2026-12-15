@@ -12,18 +12,28 @@
 | Continuation identities, admission, marks, retirement and sealing | MoonBit `ContinuationState`; an RC bridge retains it | RC physical storage owns bodies, buffers and root/quota leases. Active native cancellation scopes pin bodies directly. Saved machine stacks, platform contexts and stack transfers remain native primitives. |
 | Immutable callable metadata | MoonBit registry with RC-retained native array view | Existing example of one logical owner and direct native reads without a second mutable registry. |
 | Builtin/import semantics and typed values | MoonBit Store host functions plus the shared hostcall trampoline | Native code transports typed value slots and performs ABI entry/exit; import names do not select duplicate C host implementations. |
-| Tests that allocate private activation layouts | `native/stubs/testing`, compiled by `native` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
+| Tests that allocate private activation layouts | `native/ffi/testing`, compiled by `native/ffi` | Test callers retain the `native_test_support` MoonBit facade. No other package allocates a copy of the private activation layout. |
 
 ## Native source ownership
 
-The `wasmoon_jit/native` packages own quota reservations, cleanup callbacks
-and fallible allocations (`ownership`), executable mappings (`exec_memory`),
-host feature queries (`platform`), and debug metadata registration (`dwarf`).
-The WASI and reactor packages in `wasmoon` use the `wasmoon/host_io` archive
-for their C stubs and shared Windows descriptor code.
+The package that compiles a group of dependent C stubs owns its production
+`extern "c"` declarations. Use MoonBit imports across package boundaries.
+Keep test-only probes in tests or `native_test_support`.
+
+- `wasmoon_jit/native/ffi` owns the JIT bindings and managed handles.
+  The `native`, `callable`, `exec_memory`, `global_cell` and `dwarf` packages
+  re-export their existing interfaces. The runtime extends
+  `TrapSymbols` with its private symbol data. The JIT retains that data for
+  the registration's lifetime without depending on the runtime.
+- `wasmoon/host_io` owns the shared Windows descriptors, WASI buffer checks
+  and reactor bindings. The `wasi` subpackage re-exports the checked APIs.
+
+The `native/bridge` heap and `host_io/reactor` registration logic use
+`#internal` bindings from their respective owners. They define their errors
+locally so callers can still qualify constructors with the original package.
 
 The JIT context, trap activation, parked roots and guest-call helpers share
-private state during a single invocation. The native package builds one archive
+private state during a single invocation. The FFI package builds one archive
 for these C objects, the callable view, executable memory, DWARF registration
 and the shared allocator. GNU ld scans package archives once in dependency
 order. A single archive lets each MoonBit API package link independently
@@ -212,7 +222,7 @@ the earlier defect independently of the registry migration.
 ## Native test ownership and shared headers
 
 The C helpers and platform assembly that inspect private JIT layouts live
-under `native/stubs/testing` without a second package declaration. Their object
+under `native/ffi/testing` without a second package declaration. Their object
 files remain separate archive members. Production linking must leave their
 unreferenced objects out; the local release symbol check verifies this rather
 than assuming it. Their MSVC guest bridges remain a separate generated object,
@@ -222,7 +232,7 @@ The MoonBit facade keeps its original package and imports.
 Moon 0.1.20261207 tracks package-local headers as inputs to every C stub in
 that package. Its scan stops at nested package manifests, even when the
 parent lists the child's C files in `native-stub`. Keep shared headers and
-their consumers under the same build owner, either `wasmoon_jit/native` or
+their consumers under the same build owner, either `wasmoon_jit/native/ffi` or
 `wasmoon/host_io`. A header edit rebuilds that package's stubs together.
 The MoonBit APIs can remain in separate packages.
 

@@ -9,8 +9,6 @@ import {
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/artifact/installer",
   "Milky2018/wasmoon_jit/native/bridge",
-  "Milky2018/wasmoon_jit/native/callable",
-  "Milky2018/wasmoon_jit/native/dwarf",
   "Milky2018/wasmoon_jit/native/execution",
   "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
@@ -84,7 +82,7 @@ pub fn JITFunction::wasm_offset(Self, Int32) -> Int64?
 type JITModule
 pub fn JITModule::JITModule() -> Self
 pub fn JITModule::alloc_guarded_memory(Self, Int32, Int32?) -> @ffi.MemoryDescriptor
-pub fn JITModule::bind_callable_registry(Self, @callable.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
+pub fn JITModule::bind_callable_registry(Self, @ffi.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
 pub fn JITModule::bind_globals(Self, FixedArray[Int64], owners? : Array[FixedArray[Int64]]) -> Int64
 pub fn JITModule::bind_segment_drop_flags(Self, @runtime.ModuleInstance) -> Unit
 pub fn JITModule::call_with_context(Self, JITFunction, Array[Int64], capture_exceptions? : Bool) -> Array[Int64] raise JITTrap
@@ -114,7 +112,7 @@ pub fn JITModule::has_callable_metadata(Self) -> Bool
 #alias(has_wasm_stack, deprecated)
 pub fn JITModule::has_configured_native_fiber_stack_size(Self) -> Bool
 pub fn JITModule::init_indirect_table(Self, Int32, Array[(Int32, Int32, Int32)]) -> Unit
-pub fn JITModule::init_shared_tables(Self, Array[@bridge.JITTable?], Array[(Int32, Int32, Int32?, Int32)]) -> Unit raise @wasmoon_jit.NativeSetupError
+pub fn JITModule::init_shared_tables(Self, Array[@ffi.JITTable?], Array[(Int32, Int32, Int32?, Int32)]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
 pub fn JITModule::load_artifact_with_imports(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], Map[String, Map[String, Int64]], function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
 pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
@@ -122,7 +120,7 @@ pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFun
 pub fn JITModule::prepare_continuations(Self, Array[@types.SubType], @execution.NativeExecutionState) -> Unit raise JITTrap
 pub fn JITModule::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> @wasmoon_jit.PreparedGCEnvironment raise @wasmoon_jit.GCSetupError
 pub fn JITModule::refresh_table_layout(Self, Int32) -> Bool
-pub fn JITModule::register_dwarf(Self, verbose? : Bool) -> @dwarf.DWARFBuilder raise @wasmoon_jit.NativeSetupError
+pub fn JITModule::register_dwarf(Self, verbose? : Bool) -> @ffi.DWARFBuilder raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::retain_callable_owner(Self) -> () -> Unit
 pub fn JITModule::set_callable_types(Self, Array[Int32], Array[Int32], Array[(Int64, Int32)], Array[Int32]) -> Unit
 pub fn JITModule::set_cooperative_scheduling(Self, Bool, quantum? : Int32) -> Bool
@@ -132,7 +130,7 @@ pub fn JITModule::set_gc_heap(Self, @ffi.GCHeapHandle) -> Unit
 pub fn JITModule::set_hostcall_callback(Self, () -> @wasmoon_jit.NativeHostcallOutcome) -> Unit
 pub fn JITModule::set_hostcall_frame_callback(Self, (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome) -> Unit
 pub fn JITModule::set_memory(Self, @ffi.MemoryDescriptor) -> Unit
-pub fn JITModule::set_memory_pointers(Self, Array[@bridge.MemoryInfo]) -> Unit raise @wasmoon_jit.NativeSetupError
+pub fn JITModule::set_memory_pointers(Self, Array[@ffi.MemoryInfo]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::setup_gc(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise @wasmoon_jit.GCSetupError
 pub fn JITModule::setup_gc_environment(Self, @bridge.CHeap, @wasmoon_jit.PreparedGCEnvironment) -> Unit raise @wasmoon_jit.GCSetupError
 pub fn JITModule::setup_gc_with_func_table(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32], Int64, Int32) -> Unit raise @wasmoon_jit.GCSetupError

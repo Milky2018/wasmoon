@@ -5,7 +5,7 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/runtime",
-  "Milky2018/wasmoon_jit/native/bridge",
+  "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
@@ -31,7 +31,7 @@ pub fn init_bulk_segments(@types.Module, @Milky2018/wasmoon/jit.JITModule, @runt
 
 pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Int64 raise @runtime.RuntimeError
 
-pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Array[@bridge.MemoryInfo] raise @runtime.RuntimeError
+pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
 
 pub fn register_instance_funcrefs_for_jit(@Milky2018/wasmoon/jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 

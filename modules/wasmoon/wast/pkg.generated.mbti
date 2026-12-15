@@ -11,7 +11,7 @@ import {
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/wast/core",
   "Milky2018/wasmoon/wast/core/assertions",
-  "Milky2018/wasmoon_jit/native/bridge",
+  "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/hashset",
 }
 
@@ -50,7 +50,7 @@ pub fn init_bulk_segments(@types.Module, @jit.JITModule, @runtime.ModuleInstance
 
 pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Int64 raise @runtime.RuntimeError
 
-pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@bridge.MemoryInfo] raise @runtime.RuntimeError
+pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
 
 pub fn invoke_action(WastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
 

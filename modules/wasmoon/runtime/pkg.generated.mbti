@@ -5,9 +5,7 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon/runtime/extern_val",
-  "Milky2018/wasmoon_jit/native",
   "Milky2018/wasmoon_jit/native/bridge",
-  "Milky2018/wasmoon_jit/native/callable",
   "Milky2018/wasmoon_jit/native/execution",
   "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/debug",
@@ -412,7 +410,7 @@ pub fn Memory::atomic_load(Self, Int64, Int32) -> Int64 raise RuntimeError
 pub fn Memory::atomic_notify(Self, Int64, UInt32) -> UInt32 raise RuntimeError
 pub fn Memory::atomic_rmw(Self, @types.AtomicRmwOp, Int64, Int32, Int64) -> Int64 raise RuntimeError
 pub fn Memory::atomic_store(Self, Int64, Int32, Int64) -> Unit raise RuntimeError
-pub fn Memory::atomic_wait_begin(Self, Int64, Int32, Int64, Int64) -> @bridge.NativeAtomicWait raise RuntimeError
+pub fn Memory::atomic_wait_begin(Self, Int64, Int32, Int64, Int64) -> @ffi.NativeAtomicWait raise RuntimeError
 pub fn Memory::byte_len(Self) -> Int64
 pub fn Memory::close(Self) -> Unit
 pub fn Memory::copy_at(Self, Int64, Int64, Int64) -> Unit raise RuntimeError
@@ -519,7 +517,7 @@ pub struct ResourceBudget {
   compilation_depth : Int32
   // private fields
 }
-pub fn ResourceBudget::native_quota(Self, ResourceKind) -> @native.Quota
+pub fn ResourceBudget::native_quota(Self, ResourceKind) -> @ffi.Quota
 pub fn ResourceBudget::new(compilation_depth? : Int32, memory_bytes? : Int64, table_elements? : Int64, gc_bytes? : Int64, gc_objects? : Int64, instances? : Int64, code_bytes? : Int64, pending_work? : Int64, input_bytes? : Int64, compilation_units? : Int64) -> Self raise RuntimeError
 pub fn ResourceBudget::reserve(Self, ResourceKind, Int64) -> ResourceLease raise RuntimeError
 pub fn ResourceBudget::to_repr(Self) -> @debug.Repr
@@ -705,7 +703,7 @@ pub fn Store::get_gc_stats(Self) -> (Int64, Int64, Int32, Int32, Int32)
 pub fn Store::get_gc_type_idx(Self, Int32) -> Int32 raise RuntimeError
 pub fn Store::get_global(Self, Int32) -> GlobalInstance raise RuntimeError
 pub fn Store::get_instance(Self, Int32) -> ModuleInstance raise RuntimeError
-pub fn Store::get_jit_table(Self, Int32) -> @bridge.JITTable?
+pub fn Store::get_jit_table(Self, Int32) -> @ffi.JITTable?
 pub fn Store::get_mem(Self, Int32) -> Memory raise RuntimeError
 pub fn Store::get_memory(Self, Int32) -> Memory raise RuntimeError
 pub fn Store::get_table(Self, Int32) -> Table raise RuntimeError
@@ -731,7 +729,7 @@ pub fn Store::leave_interpreter_boundary(Self) -> Unit
 pub fn Store::lookup_jit_funcref_ptr(Self, Int32) -> Int64?
 pub fn Store::lookup_jit_funcref_store_addr(Self, Int64) -> Int32?
 pub fn Store::maybe_collect(Self, additional_roots? : Array[@types.Value], threshold? : Double) -> Int32
-pub fn Store::native_callable_registry(Self) -> @callable.NativeCallableRegistry?
+pub fn Store::native_callable_registry(Self) -> @ffi.NativeCallableRegistry?
 pub fn Store::native_heap(Self) -> @bridge.CHeap?
 pub fn Store::native_type_indices(Self, ModuleInstance) -> Array[Int32]
 pub fn Store::native_type_parents(Self) -> Array[Int32]
@@ -848,13 +846,13 @@ pub type AsyncHostFunction = async (Caller, Array[@types.Value]) -> Result[Array
 
 pub using @types {type AtomicRmwOp}
 
-pub using @native {type CleanupOwner}
+pub using @ffi {type CleanupOwner}
 
 pub using @extern_val {type ExternVal}
 
-pub using @native {type Quota}
+pub using @ffi {type Quota}
 
-pub using @native {type Reservation}
+pub using @ffi {type Reservation}
 
 pub type ThrowingHostFunction = (Caller, Array[@types.Value]) -> Array[@types.Value] raise
 

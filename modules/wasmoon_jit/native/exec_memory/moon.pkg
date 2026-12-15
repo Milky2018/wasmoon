@@ -1,11 +1,3 @@
-#cfg(target="native")
 import {
-  "Milky2018/wasmoon_jit/native" @ownership,
-  "Milky2018/wasmoon_jit/native/platform",
-  "moonbitlang/core/encoding/utf16",
-  "moonbitlang/core/encoding/utf8",
+  "Milky2018/wasmoon_jit/native/ffi",
 }
-
-options(
-  targets: { "exec_memory.mbt": [ "native" ] },
-)

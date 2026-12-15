@@ -16,7 +16,10 @@ options(
     "stubs/windows_input.c",
     "stubs/windows_io.c",
   ],
-  targets: { "platform.mbt": [ "native" ] },
+  targets: {
+    "platform.mbt": [ "native" ],
+    "reactor_bindings.mbt": [ "native" ],
+  },
 )
 
 supported_targets = "+native"
