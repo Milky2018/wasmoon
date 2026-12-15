@@ -70,6 +70,17 @@ cd wasmoon
 
 After code changes, re-run `./install.sh` to refresh both executables.
 
+### Standalone disassembler
+
+Explore uses [`Milky2018/objdump`](https://github.com/Milky2018/wasmoon/tree/main/modules/objdump)
+to display x64 and AArch64 machine code. To disassemble raw bytes directly,
+run the standalone CLI from the repository root on a native or Wasm host.
+
+```bash
+moon run modules/objdump/cmd/objdump --target native -- -a x64 --hex '55 48 89 e5 5d c3'
+moon run modules/objdump/cmd/objdump --target wasm -- -a aarch64 --hex 'c0 03 5f d6'
+```
+
 ### As Library
 
 ```bash

@@ -193,10 +193,10 @@ fn Report::record(
         stages["code-object"] = d.code_object()
       }
       if self.wants("asm") {
-        try d.object.disassemble() catch {
+        try d.object.format_assembly() catch {
           err => self.error("disassembling function \{index}: \{err}")
         } noraise {
-          lines => stages["asm"] = format_assembly(d.object.code(), lines)
+          text => stages["asm"] = text
         }
       }
       if self.wants("mc") {

@@ -3,13 +3,14 @@ package "Milky2018/milkir/code_object"
 
 import {
   "Milky2018/milkir/native_types",
+  "Milky2018/objdump",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn build(Architecture, Array[Byte], inline_data? : Array[InlineData], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
+pub fn build(@objdump.Architecture, Array[Byte], inline_data? : Array[@objdump.InlineData], relocations? : Array[Relocation], sources? : Array[SourceSite], traps? : Array[TrapSite], safepoints? : Array[SafepointSite], unwind? : Array[UnwindDirective]) -> UnlinkedCodeObject raise CodeObjectVerifyError
 
-pub fn verify_range(Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
+pub fn verify_range(@objdump.Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -34,22 +35,6 @@ pub fn CodeObjectVerifyError::to_string(Self) -> String
 pub impl Show for CodeObjectVerifyError
 
 // Types and methods
-#derive(Eq, @debug.Debug)
-pub(all) enum Architecture {
-  AArch64
-  X64
-}
-pub fn Architecture::equal(Self, Self) -> Bool
-pub fn Architecture::not_equal(Self, Self) -> Bool
-pub fn Architecture::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-pub(all) struct InlineData {
-  offset : Int32
-  length : Int32
-  width : Int32
-}
-
 #derive(Eq, @debug.Debug)
 pub(all) enum RegisterBank {
   Int
@@ -140,10 +125,11 @@ pub fn TrapSite::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type UnlinkedCodeObject
-pub fn UnlinkedCodeObject::architecture(Self) -> Architecture
+pub fn UnlinkedCodeObject::architecture(Self) -> @objdump.Architecture
 pub fn UnlinkedCodeObject::code(Self) -> Array[Byte]
 pub fn UnlinkedCodeObject::code_size(Self) -> Int32
 pub fn UnlinkedCodeObject::disassemble(Self) -> Array[(Int32, String)] raise
+pub fn UnlinkedCodeObject::format_assembly(Self) -> String raise
 pub fn UnlinkedCodeObject::relocations(Self) -> Array[Relocation]
 pub fn UnlinkedCodeObject::safepoints(Self) -> Array[SafepointSite]
 pub fn UnlinkedCodeObject::sources(Self) -> Array[SourceSite]
@@ -173,5 +159,8 @@ pub fn UnwindOperation::not_equal(Self, Self) -> Bool
 pub fn UnwindOperation::to_repr(Self) -> @debug.Repr
 
 // Type aliases
+pub using @objdump {type Architecture}
+
+pub using @objdump {type InlineData}
 
 // Traits

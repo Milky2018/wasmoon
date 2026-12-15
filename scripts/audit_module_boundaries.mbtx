@@ -26,11 +26,12 @@ async fn main {
   let allowed_deps : Map[String, Array[String]] = Map([
     ("x64_target", []),
     ("aarch64_target", []),
+    ("objdump", ["Milky2018/x64_target", "Milky2018/aarch64_target"]),
     ("regalloc", []),
     (
       "milkir",
       [
-        "Milky2018/regalloc", "Milky2018/x64_target", "Milky2018/aarch64_target",
+        "Milky2018/regalloc", "Milky2018/x64_target", "Milky2018/aarch64_target", "Milky2018/objdump",
       ],
     ),
     ("wasm_core", []),
