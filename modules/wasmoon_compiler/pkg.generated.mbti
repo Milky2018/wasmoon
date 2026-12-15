@@ -247,6 +247,10 @@ pub(all) struct ScalarCache {
   record : (@artifact.FunctionCode) -> Unit
 }
 
+type TierCompiler
+pub fn TierCompiler::TierCompiler(@validator.ValidatedModule) -> Self
+pub fn TierCompiler::compile_hot_function(Self, Int32, opt_level~ : Int32, actual_memory_max~ : Int32?, nan_canonicalization~ : Bool, formbt~ : Bool) -> @artifact.Artifact raise JITCompileError
+
 pub(all) enum VCodeDetail {
   NoVCode
   Selected

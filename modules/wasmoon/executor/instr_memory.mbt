@@ -75,9 +75,6 @@ fn ExecContext::exec_memory_load(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       let value = mem.load_i32_at(effective_addr)
       self.stack.push(I32(value))
     }
@@ -107,9 +104,6 @@ fn ExecContext::exec_memory_load(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       let value = mem.load_f32_at(effective_addr)
       self.stack.push(F32(value))
     }
@@ -267,9 +261,6 @@ fn ExecContext::exec_memory_load(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       let value = mem.load_i64_32s_at(effective_addr)
       self.stack.push(I64(value))
     }
@@ -283,9 +274,6 @@ fn ExecContext::exec_memory_load(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       let value = mem.load_i64_32u_at(effective_addr)
       self.stack.push(I64(value))
     }
@@ -311,9 +299,6 @@ fn ExecContext::exec_memory_store(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       mem.store_i32_at(effective_addr, value)
     }
     // i64.store: store i64 as 8 bytes
@@ -343,9 +328,6 @@ fn ExecContext::exec_memory_store(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       mem.store_f32_at(effective_addr, value)
     }
     // f64.store: store f64 as 8 bytes
@@ -439,9 +421,6 @@ fn ExecContext::exec_memory_store(
         offset,
         mem.is_memory64(),
       )
-      if is_mem_oob(effective_addr, 4L, mem) {
-        raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
-      }
       mem.store_i64_32_at(effective_addr, value)
     }
     _ => raise @runtime.RuntimeError::Unreachable

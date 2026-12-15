@@ -104,6 +104,7 @@ impl Debug for ResumeAction with fn to_repr(_self) {
 struct ExecContext {
   stack : @runtime.Stack
   store : @runtime.Store
+  tiering : Tiering?
   mut instance : @runtime.ModuleInstance // mutable for cross-module call context switching
   execution : Array[ExecutionFrame]
   mut running : Bool
@@ -134,6 +135,7 @@ struct ExecContext {
 ///|
 fn ExecContext::ExecContext(
   store : @runtime.Store,
+  tiering~ : Tiering? = None,
   instance : @runtime.ModuleInstance,
   cancel~ : (() -> Bool)? = None,
   classify_suspension~ : (@runtime.RuntimeError) -> Int64? = fn(_) { None },
@@ -143,6 +145,9 @@ fn ExecContext::ExecContext(
   capture_diagnostics~ : Ref[Bool] = Ref(false),
 ) -> ExecContext raise @runtime.RuntimeError {
   store.check_instance(instance)
+  if tiering is Some(tier) && !physical_equal(tier.store, store) {
+    raise ForeignStore
+  }
   guard cooperative_quantum > 0 else { raise TypeMismatch }
   {
     stack: Stack(
@@ -152,6 +157,7 @@ fn ExecContext::ExecContext(
     execution: [],
     running: false,
     store,
+    tiering,
     instance,
     frames: [],
     current_frame: 0,

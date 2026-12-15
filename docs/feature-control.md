@@ -15,7 +15,7 @@ requirements for the selected command. The spelling follows a subset of
 additional Wasmoon-specific keys.
 
 ```sh
-wasmoon run -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
+wasmoon run --engine jit -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
 wasmoon run -S cli=n -W gc=n,simd=n app.wasm
 wasmoon run -S cli=n -W all-proposals=n app.wasm
 wasmoon run -W gc-support=n -O formbt app.wasm
@@ -34,7 +34,7 @@ wasmoon run -W help
 | `-O, --optimize` | `formbt=n` | MoonBit JIT profile |
 | `-C, --codegen` | `enable-cancellation=n` | Model cancellation safepoints in `explore` only |
 
-Use `--no-jit` to select the interpreter. File names, `--invoke`, `--arg`,
+Core `run` defaults to `--engine tiered`. Use `--engine interp` for interpreter-only execution or `--engine jit` for eager compilation. File names, `--invoke`, `--arg`,
 `--preload`, `--dir`, `--dir-ro`, `--env`, output formats, inspection filters,
 network grants and test harness options remain separate command arguments.
 `run` and `explore` use O2. Core WAST uses O0. Execution paths retain their
@@ -44,7 +44,7 @@ required cancellation checks.
 
 | Command | Accepted settings |
 | --- | --- |
-| `run` | All Core `-W` settings, all `-S` and `-D` keys, `-O formbt`, `--no-jit` |
+| `run` | All Core `-W` settings, all `-S` and `-D` keys, `-O formbt`, `--engine` |
 | `test` | Core proposals, NaN canonicalization, `-O formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
 | `explore` | Core proposals, NaN canonicalization, `-D logging`, `-O formbt`, `-C enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
@@ -89,7 +89,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `-S inherit-env` | n | Requires `cli=y`. Explicit `--env` values take precedence. |
 | `-S common` | n | Enables all three streams. Explicitly disabling any of them conflicts. |
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
-| `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
+| `-D debug-info`, `dump-on-trap` | n | Require `--engine jit` for Core `run`. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
 | `-O formbt` | n | Tunes JIT code. Has no effect in interpreter mode. |
 | `-C enable-cancellation` | n | Applies only to `explore`. Execution retains required checks. |
@@ -279,5 +279,5 @@ at runtime. NaN canonicalization, cancellation, target, memory limits, code
 selection, profile and table specialization keep their existing roles in
 [artifact identity](../modules/wasmoon_compiler/module_compiler.mbt). DWARF is
 registered on loaded code. Trap dumps, compiler metrics and
-[`run --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
+[`run --engine jit --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
 See [command metrics](compile-metrics.md) for host and native heap evidence.

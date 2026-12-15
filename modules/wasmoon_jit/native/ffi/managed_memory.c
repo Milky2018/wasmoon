@@ -204,6 +204,26 @@ static int memory_descriptor_range(wasmoon_memory_t *memory, int64_t offset, int
     return (uint64_t)size <= length && (uint64_t)offset <= length - (uint64_t)size;
 }
 
+// A widened result keeps every u32 value distinct from a failed access.
+MOONBIT_FFI_EXPORT int64_t wasmoon_mem_desc_load_u32(wasmoon_memory_t *desc, int64_t offset) {
+    wasmoon_memory_t *mem = memory_descriptor_live(desc);
+    if (!memory_descriptor_range(mem, offset, 4)) return -1;
+    const uint8_t *p = mem->base + offset;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+           (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+MOONBIT_FFI_EXPORT int32_t wasmoon_mem_desc_store_u32(wasmoon_memory_t *desc, int64_t offset, uint32_t value) {
+    wasmoon_memory_t *mem = memory_descriptor_live(desc);
+    if (!memory_descriptor_range(mem, offset, 4)) return -1;
+    uint8_t *p = mem->base + offset;
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    p[3] = (uint8_t)(value >> 24);
+    return 0;
+}
+
 MOONBIT_FFI_EXPORT int wasmoon_mem_desc_read(wasmoon_memory_t *mem_desc_ptr, int64_t offset, moonbit_bytes_t out, int size) {
     wasmoon_memory_t *mem = memory_descriptor_live(mem_desc_ptr);
     if (!memory_descriptor_range(mem, offset, size)) return -1;

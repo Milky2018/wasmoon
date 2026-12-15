@@ -498,7 +498,11 @@ fn Store::alloc_func_inst(
   self.ensure_open()
   let lifetime = FunctionIdentity::{ active: Ref(true), }
   self.on_instantiation_rollback(fn() { lifetime.active.val = false })
-  let idx = self.push_allocation(self.funcs, { callable: func, lifetime, })
+  let idx = self.push_allocation(self.funcs, {
+    callable: func,
+    lifetime,
+    code: None,
+  })
   self.push_allocation(self.func_types, func_type) |> ignore
   self.push_allocation(self.func_type_indices, type_idx) |> ignore
   self.push_allocation(self.func_owners, owner) |> ignore

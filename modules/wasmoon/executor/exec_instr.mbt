@@ -5,6 +5,7 @@
 fn ExecContext::exec_instr(
   self : ExecContext,
   instr : @types.Instruction,
+  op : @runtime.InterpreterOp,
 ) -> Unit raise {
   match instr {
     ContNew(_)
@@ -453,17 +454,33 @@ fn ExecContext::exec_instr(
     | Atomic(_, _, _, _) => self.exec_memory_misc(instr)
 
     // Control flow operations
-    Block(_, _)
-    | Loop(_, _)
-    | If(_, _, _)
-    | Br(_)
-    | BrIf(_)
-    | BrTable(_, _)
-    | Unreachable
-    | Select
-    | SelectTyped(_)
-    | Nop
-    | Return => self.exec_control(instr)
+    Block(bt, _) | Loop(bt, _) => {
+      guard op is BlockBody(code) else { abort("missing control body") }
+      self.enter_control(
+        bt,
+        code,
+        if instr is Loop(_, _) {
+          LoopControl
+        } else {
+          BlockControl
+        },
+      )
+    }
+    If(bt, _, _) => {
+      guard op is IfBody(yes, no) else { abort("missing conditional arms") }
+      self.enter_control(
+        bt,
+        if self.stack.pop_i32() != 0 {
+          yes
+        } else {
+          no
+        },
+        BlockControl,
+      )
+    }
+    Br(_) | BrIf(_) => abort("branch must be decoded")
+    BrTable(_, _) | Unreachable | Select | SelectTyped(_) | Nop | Return =>
+      self.exec_control(instr)
 
     // Function call operations
     Call(func_idx) => self.exec_call(func_idx)
@@ -504,8 +521,10 @@ fn ExecContext::exec_instr(
         _ => raise @runtime.RuntimeError::TypeMismatch
       }
     }
-    TryTable(bt, handlers, body) =>
-      self.enter_control(bt, body, TryControl(handlers))
+    TryTable(bt, handlers, _) => {
+      guard op is BlockBody(code) else { abort("missing try body") }
+      self.enter_control(bt, code, TryControl(handlers))
+    }
 
     // GC instructions - struct operations
     StructNew(type_idx) => self.exec_struct_new(type_idx)

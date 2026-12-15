@@ -40,7 +40,20 @@ fn resolve_options(
       )
     }
   }
-  if args.flags.get("no-jit") is Some(true) {
+  if command == "run" {
+    let engine = args.values["engine"][0]
+    if !(engine is ("tiered" | "interp" | "jit")) {
+      raise OptionError("--engine expects tiered, interp or jit")
+    }
+    if engine != "jit" &&
+      (
+        args.values.contains("explore-output") ||
+        switches.get("debug-info") is Some(true) ||
+        switches.get("dump-on-trap") is Some(true)
+      ) {
+      raise OptionError("JIT diagnostics require --engine jit")
+    }
+  } else if args.flags.get("no-jit") is Some(true) {
     for key in ["debug-info", "dump-on-trap"] {
       if switches.get(key) is Some(true) {
         raise OptionError(

@@ -989,6 +989,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
   self : JITModuleContext,
   store : @runtime.Store,
   instance : @runtime.ModuleInstance,
+  tiering~ : @executor.Tiering? = None,
   before_dispatch~ : () -> Unit raise @runtime.RuntimeError = fn() { () },
   after_dispatch~ : () -> Unit raise @runtime.RuntimeError = fn() { () },
   classify_suspension~ : (@runtime.RuntimeError) -> Bool = fn(_error) { false },
@@ -1075,7 +1076,11 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
               None =>
                 match
                   @executor.call_func_by_index_with_exception(
-                    store, owner, func_idx, args,
+                    store,
+                    owner,
+                    func_idx,
+                    args,
+                    tiering~,
                   ) {
                   Returned(values) => ImportedReturned(values)
                   Thrown(tag_addr, values) => ImportedThrown(tag_addr, values)
@@ -1085,7 +1090,11 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
           None =>
             match
               @executor.call_func_by_index_with_exception(
-                store, owner, func_idx, args,
+                store,
+                owner,
+                func_idx,
+                args,
+                tiering~,
               ) {
               Returned(values) => ImportedReturned(values)
               Thrown(tag_addr, values) => ImportedThrown(tag_addr, values)

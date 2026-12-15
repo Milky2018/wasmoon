@@ -33,6 +33,21 @@ test "checked memory64 storage preserves overlap growth and quota rollback" {
 }
 
 ///|
+test "unaligned words keep their high bits and failed stores leave memory intact" {
+  let memory : @runtime.Memory = Memory(1, None)
+  defer memory.close()
+  memory.store_i32_at(65531L, -1)
+  assert_eq(memory.load_i32_at(65531L), -1)
+  try memory.store_i32_at(65533L, 0) catch {
+    OutOfBoundsMemoryAccess => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("accepted a partial store")
+  }
+  assert_eq(memory.load_i32_at(65531L), -1)
+}
+
+///|
 test "memory32 high-bit addresses remain unsigned without wrapping" {
   let memory : @runtime.Memory = Memory(1, None)
   defer memory.close()

@@ -96,6 +96,13 @@ fn validate_run_input(
 }
 
 ///|
+pub(all) enum RunEngine {
+  Tiered
+  Interp
+  Jit
+}
+
+///|
 pub(all) struct RunOptions {
   invoke : String?
   func_args : Array[String]
@@ -107,7 +114,7 @@ pub(all) struct RunOptions {
   wasi_options : Array[String]
   debug : Bool
   dump_on_trap : Bool
-  use_jit : Bool
+  engine : RunEngine
   opt_level : Int32
   enable_dwarf : Bool
   explore_output : String?
@@ -147,7 +154,11 @@ pub async fn run_wasm(
     wasi_options,
     debug,
     dump_on_trap,
-    use_jit,
+    engine: if use_jit {
+      Jit
+    } else {
+      Interp
+    },
     opt_level,
     enable_dwarf,
     explore_output,
@@ -174,7 +185,7 @@ pub async fn run_with_options(
     wasi_options,
     debug,
     dump_on_trap,
-    use_jit,
+    engine,
     opt_level,
     enable_dwarf,
     explore_output,
@@ -188,8 +199,7 @@ pub async fn run_with_options(
     @logger.enable_debug()
   }
   @logger.debug("Loading module: \{wasm_path}")
-  let jit_status = if use_jit { "enabled" } else { "disabled" }
-  @logger.debug("JIT: \{jit_status}")
+  let use_jit = engine is Jit
   let wasi = @options.parse_wasi(
     wasi_options,
     grants=!dirs.is_empty() || !readonly_dirs.is_empty() || !envs.is_empty(),
@@ -287,7 +297,7 @@ pub async fn run_with_options(
   // Choose the shared representation before any initializer can allocate.
   let needs_heap = validated.declares_gc_objects() ||
     inputs.any(input => input.validated.declares_gc_objects())
-  if use_jit && needs_heap {
+  if !(engine is Interp) && needs_heap {
     linker.get_store().enable_c_heap() catch {
       error => {
         @logger.error("Failed to initialize native GC heap: \{error}")
@@ -368,16 +378,23 @@ pub async fn run_with_options(
   } else {
     None
   }
-  let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  defer (for i in 0..<preload_contexts.length() {
-    preload_contexts[preload_contexts.length() - 1 - i].close()
+  let native_contexts : Array[@core_jit.JITModuleContext] = []
+  defer (for i in 0..<native_contexts.length() {
+    native_contexts[native_contexts.length() - 1 - i].close()
   })
+  let tiering = if engine is Tiered {
+    Some(new_tiering(store, native_contexts, opt_level, formbt))
+  } else {
+    None
+  }
+  defer (if tiering is Some(tier) { tier.clear() })
   for input in inputs {
     let name = input.name
     let preload_instance = @executor.instantiate_validated_module_with_imports(
       linker.get_store(),
       input.validated,
       linker.build_imports(),
+      tiering~,
     ) catch {
       HostExit(code) => return code
       e => {
@@ -406,7 +423,7 @@ pub async fn run_with_options(
           dump_on_trap,
         ) {
         Ok(context) => {
-          preload_contexts.push(context)
+          native_contexts.push(context)
           if @perf.enabled() {
             write_compile_metrics(@perf.export_json())
           }
@@ -421,7 +438,10 @@ pub async fn run_with_options(
   record_run_phase(run_metrics, "host_setup_and_preloads")
   let imports = linker.build_imports()
   let instance = @executor.instantiate_validated_module_with_imports(
-    store, validated, imports,
+    store,
+    validated,
+    imports,
+    tiering~,
   ) catch {
     HostExit(code) => return code
     e => {
@@ -458,7 +478,7 @@ pub async fn run_with_options(
       if !check_jit_import_support(mod_, instance, store, debug) {
         @logger.error(
           "JIT mode is not supported for this module (unsupported imports). " +
-          "Please re-run with --no-jit.",
+          "Please re-run with --engine interp.",
         )
         return 1
       }
@@ -495,8 +515,12 @@ pub async fn run_with_options(
       }
     } else {
       // Interpreter execution path
-      let results = @executor.call_exported_func(
-        store, instance, func_name, args,
+      let results = @executor.call_func_by_index(
+        store,
+        instance,
+        func_idx,
+        args,
+        tiering~,
       ) catch {
         HostExit(code) => return code
         e => {

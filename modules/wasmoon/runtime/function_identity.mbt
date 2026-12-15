@@ -8,6 +8,7 @@ struct FunctionIdentity {
 priv struct StoredFunction {
   callable : FuncInst
   lifetime : FunctionIdentity
+  mut code : InterpreterCode?
 }
 
 ///|

@@ -139,9 +139,13 @@ fn build_command() -> @argparse.Command {
           debug,
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
+            "engine",
+            about="Core execution engine: tiered (default), interp, jit",
+            default_values=["tiered"],
+          ),
+          OptionArg(
             "explore-output",
             about="Write a fresh JIT report for the main module to this HTML file (bypasses cache)",
-            conflicts_with=["no-jit"],
           ),
           OptionArg(
             "arg",
@@ -186,7 +190,6 @@ fn build_command() -> @argparse.Command {
             "dwarf",
             about="Generate DWARF debug info for JIT code (enables LLDB stack traces)",
           ),
-          FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
         ],
       ),
       Command(
@@ -503,7 +506,11 @@ async fn main {
         nan_canonicalization: sub.flags.get("nan-canonicalization")
         is Some(true),
         dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
-        use_jit: !(sub.flags.get("no-jit") is Some(true)),
+        engine: match sub.values["engine"][0] {
+          "jit" => Jit
+          "interp" => Interp
+          _ => Tiered
+        },
         opt_level: @options.DEFAULT_OPT_LEVEL,
         enable_dwarf: sub.flags.get("debug-info") is Some(true),
         formbt: sub.flags.get("formbt") is Some(true),

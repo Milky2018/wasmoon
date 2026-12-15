@@ -3,7 +3,6 @@ priv struct PreparedNativeModule {
   lowered : @types.Module
   validated : @validator.ValidatedModule
   actual_memory_max : Int32?
-  local_compile_mask : Array[Bool]?
   instance_rewritten : Bool
 }
 
@@ -40,7 +39,6 @@ fn prepare_native_module(
     lowered: lowered_mod,
     validated,
     actual_memory_max,
-    local_compile_mask: build_export_compile_mask(lowered_mod),
     instance_rewritten: source_module is Some(_) && rewritten,
   })
 }
@@ -77,7 +75,7 @@ async fn compile_preload(
     formbt~,
     cache_dir=run_cache_directory(source_module, dump_on_trap),
     actual_memory_max=input.actual_memory_max,
-    local_compile_mask=input.local_compile_mask,
+    local_compile_mask=build_export_compile_mask(input.lowered),
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
     nan_canonicalization=store.nan_canonicalization,
@@ -122,7 +120,7 @@ fn compile_native_module_context(
     dump_on_trap=false,
     actual_memory_max=input.actual_memory_max,
     opt_level~,
-    local_compile_mask=input.local_compile_mask,
+    local_compile_mask=build_export_compile_mask(input.lowered),
     force_subtype_indirect_check=Some(true),
     formbt~,
     nan_canonicalization=store.nan_canonicalization,
@@ -155,6 +153,7 @@ fn bind_native_module_context(
   loaded : @wasmoon_jit.LoadedArtifact,
   on_loaded : (Int32) -> Unit,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
+  tiering~ : @executor.Tiering? = None,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
   let external_imports = @core_jit.jit_import_resolver(instance, store)
@@ -175,6 +174,7 @@ fn bind_native_module_context(
     store,
     classify_suspension~,
     require_fiber_stack=true,
+    tiering~,
   ) catch {
     error => return Err("JIT instance binding failed: \{Repr(error)}")
   }

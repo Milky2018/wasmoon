@@ -31,7 +31,7 @@ moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.23.0 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3
-./wasmoon run add.wat --invoke add --arg 5 --arg 3 --no-jit
+./wasmoon run add.wat --invoke add --arg 5 --arg 3 --engine interp
 ```
 
 Both engines returned `8` on macOS AArch64 with the published CLIs and

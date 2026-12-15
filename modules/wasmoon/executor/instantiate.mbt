@@ -906,6 +906,7 @@ pub fn instantiate_validated_module_with_imports(
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   admission? : @runtime.InstanceAdmission,
+  tiering~ : Tiering? = None,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   store.with_instantiation(fn() raise @runtime.RuntimeError {
     let instance = instantiate_validated_module_with_imports_impl(
@@ -914,8 +915,13 @@ pub fn instantiate_validated_module_with_imports(
       imports,
       admission?,
     )
+    if tiering is Some(tier) {
+      guard physical_equal(store, tier.store) else { raise ForeignStore }
+      tier.modules[instance.store_index()] = (instance, validated)
+    }
     if validated.start() is Some(start_func_idx) {
-      call_func_by_index(store, instance, start_func_idx, []) |> ignore
+      call_func_by_index(store, instance, start_func_idx, [], tiering~)
+      |> ignore
     }
     instance
   })
@@ -1214,8 +1220,9 @@ pub fn call_func_by_index(
   instance : @runtime.ModuleInstance,
   func_idx : Int32,
   args : Array[@types.Value],
+  tiering~ : Tiering? = None,
 ) -> Array[@types.Value] raise @runtime.RuntimeError {
-  let ctx = ExecContext(store, instance)
+  let ctx = ExecContext(store, instance, tiering~)
   // Catch any leaked ControlSignal and convert to RuntimeError
   ctx.call_func(func_idx, args) catch {
     BranchWith(_, _) | Return => raise Unreachable
@@ -1239,8 +1246,9 @@ pub fn call_func_by_index_with_exception(
   instance : @runtime.ModuleInstance,
   func_idx : Int32,
   args : Array[@types.Value],
+  tiering~ : Tiering? = None,
 ) -> InvokeWithExceptionResult raise @runtime.RuntimeError {
-  let ctx = ExecContext(store, instance)
+  let ctx = ExecContext(store, instance, tiering~)
   let results = ctx.call_func(func_idx, args) catch {
     ThrowException(tag_addr, values) => return Thrown(tag_addr, values)
     InvocationSignal::HostInvocation(error) =>

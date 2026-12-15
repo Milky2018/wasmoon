@@ -106,10 +106,7 @@ async fn main {
       }),
     )
     for mode in ["jit", "interp"] {
-      let args = ["run", file]
-      if mode == "interp" {
-        args.push("--no-jit")
-      }
+      let args = ["run", "--engine", mode, file]
       let (pipe, writer) = @process.write_to_process()
       defer pipe.close()
       defer writer.close()

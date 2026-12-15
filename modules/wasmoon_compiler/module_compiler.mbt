@@ -282,6 +282,7 @@ pub fn build_jit_artifact_manifest(
 /// and lowering. Callers can inspect the manifest before compiling.
 pub struct CompilationPlan {
   priv code : @types.Module
+  priv tiered : Bool
   manifest : @artifact.CompatibilityManifest
   priv mask : Array[Bool]?
   priv count : Int32
@@ -338,6 +339,7 @@ pub(all) struct ScalarCache {
 ///|
 fn plan_jit_compilation(
   mod_ : @types.Module,
+  tiered~ : Bool = false,
   source_module~ : Bytes? = None,
   instance_rewritten~ : Bool = false,
   rewritten_binary~ : Bytes? = None,
@@ -368,7 +370,7 @@ fn plan_jit_compilation(
     None
   }
   let opt_level = normalize_opt_level(opt_level)
-  let allow_inlining = opt_level >= 2 || formbt
+  let allow_inlining = !tiered && (opt_level >= 2 || formbt)
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
@@ -422,6 +424,7 @@ fn plan_jit_compilation(
   }
   {
     code: mod_,
+    tiered,
     manifest,
     opt_level,
     actual_memory_max,
@@ -881,6 +884,7 @@ pub fn CompilationPlan::compile(
     code: mod_,
     manifest,
     mask: compile_mask,
+    tiered,
     count: total_compile_funcs,
     opt_level,
     actual_memory_max,
@@ -916,7 +920,7 @@ pub fn CompilationPlan::compile(
   } else {
     Map([])
   }
-  let scalar_callees = if opt_level >= 2 || formbt {
+  let scalar_callees = if !tiered && (opt_level >= 2 || formbt) {
     @wasm_frontend.scalar_callees(
       translation_ctx,
       mod_,
@@ -1259,6 +1263,9 @@ pub fn CompilationPlan::compile(
     diagnostics,
     compile_body,
   )
+  if tiered {
+    bind_cold_callees(mod_, functions[0], imports)
+  }
   if order is Some(_) {
     functions.sort_by((a, b) => {
       a.identity.function_index.compare(b.identity.function_index)

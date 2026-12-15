@@ -11,7 +11,7 @@ This README follows [main](https://github.com/Milky2018/wasmoon/blob/main/docs/s
 ## Features
 
 - **JIT Compiler**: AArch64 and amd64 native code generation with SSA-based IR
-- **Interpreter**: Core execution via `--no-jit`; `Milky2018/wasmoon` (`native+wasm`) also supports portable Core execution on the MoonBit `wasm` target under `moonrun`
+- **Interpreter**: Core execution via `--engine interp`. `Milky2018/wasmoon` (`native+wasm`) also supports portable Core execution on the MoonBit `wasm` target under `moonrun`
 - **Async host functions**: Suspend interpreter continuations or JIT native fibers without blocking the host thread
 - **WAT/WASM Parser**: Parse both text and binary formats
 - **WASI Preview 1 Support**: File I/O, environment variables, command-line arguments
@@ -139,6 +139,11 @@ not block the host thread.
 
 ## Quick Start
 
+Core `wasmoon run` defaults to `--engine tiered`. It starts in the interpreter
+and compiles hot functions on later calls. Use `--engine interp` for the
+interpreter alone or `--engine jit` for eager compilation and cache reuse.
+A loop that runs only once stays in its original tier.
+
 ```bash
 # 1) Run a WASI command with the default _start
 wasmoon run examples/hello_wasi.wat
@@ -147,7 +152,7 @@ wasmoon run examples/hello_wasi.wat
 wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
 
 # 3) Interpreter mode
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --no-jit
+wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --engine interp
 
 # 4) Restrict Core features and disable the built-in WASIp1 host
 wasmoon run -W gc=n,simd=n -S cli=n examples/add.wat --invoke add --arg 5 --arg 3
@@ -170,7 +175,7 @@ slot is constant and the local target has the exact expected type. Each
 profile applies its usual inlining policy to the resulting direct calls.
 
 For MoonBit modules built with `--target wasm` (linear memory), try
-`wasmoon run --formbt program.wasm`. The profile inlines small range checks
+`wasmoon run --engine jit --formbt program.wasm`. The profile inlines small range checks
 in loops, preserving trap behavior. At O2 and O3 it doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
@@ -224,7 +229,7 @@ wasmoon test --help
 wasmoon explore examples/add.wat
 wasmoon explore examples/add.wat --func add -s milkir -s opt-milkir
 wasmoon explore examples/add.wat --html -o report.html
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
+wasmoon run --engine jit examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 wasmoon explore --help
 
 # component
@@ -253,7 +258,7 @@ wasmoon disasm --help
 
 ## JIT Trap Debugging
 
-Use these options when diagnosing JIT failures:
+Use `--engine jit` with these options when diagnosing JIT failures:
 
 - `-D logging` enables diagnostic output.
 - `-D dump-on-trap` dumps MilkIR, Target VCode and machine code on a trap.
@@ -263,13 +268,13 @@ Use these options when diagnosing JIT failures:
 Example:
 
 ```bash
-wasmoon run -D debug-info,logging,dump-on-trap examples/add.wat --invoke add --arg 5 --arg 3
+wasmoon run --engine jit -D debug-info,logging,dump-on-trap examples/add.wat --invoke add --arg 5 --arg 3
 ```
 
 LLDB quick recipe:
 
 ```bash
-lldb -- ./wasmoon run -D debug-info examples/add.wat --invoke add --arg 5 --arg 3
+lldb -- ./wasmoon run --engine jit -D debug-info examples/add.wat --invoke add --arg 5 --arg 3
 (lldb) run
 (lldb) bt
 ```

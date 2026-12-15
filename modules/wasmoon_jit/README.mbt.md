@@ -32,7 +32,8 @@ callers.
 These APIs maintained standalone decisions and queues; the runtime never
 consumed them to implement lazy or tiered compilation. Use `NativeCompiler`
 for explicit compilation and the runtime's interpreter/JIT selection for
-execution. The CLI selects JIT by default and provides `--no-jit` for the
+execution. Core `wasmoon run` defaults to [tiered execution](../../docs/tiered-execution.md).
+Use `--engine jit` for eager compilation or `--engine interp` for the
 interpreter. The independent call-counting prototype was also unused;
 `Milky2018/wasmoon_jit/perf` remains the metrics API used by compilation.
 
@@ -129,7 +130,7 @@ Source ranges for inlined loads retain the logical callee and the physical
 caller so that a cached artifact can report both locations on a trap.
 See [current compatibility and release evidence](https://github.com/Milky2018/wasmoon/blob/main/docs/support.md#source-and-release).
 
-`wasmoon run` caches binary preloads and the main module separately. On a
+`wasmoon run --engine jit` caches binary preloads and the main module separately. On a
 module miss, the CLI and `ValidatedJITInput::load_or_compile` can reuse large
 scalar functions from the same module or related binaries in the same trusted
 cache directory. Functions with at least 256 Wasm instructions are candidates.
@@ -140,7 +141,7 @@ safepoints. Their keys include the function signature, locals, body, memory
 layout (including imported memories), numeric globals, instruction spacing
 and compilation policy. Loading rebinds the function index and original byte
 positions before module verification.
-The CLI's cache report describes the whole module. Use `run -D logging` to see
+The CLI's cache report describes the whole module. Use `run --engine jit -D logging` to see
 how many functions were reused on a miss. `load_or_compile_validated_jit`
 bypasses both caches for AST inputs without original binary bytes, trap
 dumps and compiler diagnostics.

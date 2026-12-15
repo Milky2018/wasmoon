@@ -12,7 +12,9 @@ priv enum ExecutionKind {
 /// share the same stack, so call, branch, exception and resume all unwind here.
 #derive(Debug)
 priv struct ExecutionFrame {
-  body : ArrayView[@types.Instruction]
+  body : ReadOnlyArray[@types.Instruction]
+  ops : ReadOnlyArray[@runtime.InterpreterOp]
+  heat : Heat?
   mut ip : Int32
   kind : ExecutionKind
   arity : Int32
@@ -30,7 +32,7 @@ fn ExecContext::check_control_capacity(self : ExecContext) -> Unit raise {
 fn ExecContext::enter_control(
   self : ExecContext,
   bt : @types.BlockType,
-  body : ArrayView[@types.Instruction],
+  code : @runtime.InterpreterCode,
   kind : ExecutionKind,
 ) -> Unit raise {
   self.check_control_capacity()
@@ -46,7 +48,16 @@ fn ExecContext::enter_control(
       arity
     },
   )
-  self.execution.push({ body, ip: 0, kind, arity, height, })
+  let heat = self.execution[self.execution.length() - 1].heat
+  self.execution.push({
+    body: code.source,
+    ops: code.decode(),
+    heat,
+    ip: 0,
+    kind,
+    arity,
+    height,
+  })
   if !self.running {
     self.run_execution()
   }
@@ -62,6 +73,15 @@ fn ExecContext::enter_function(
   address : Int32,
 ) -> Unit raise {
   self.check_cancellation()
+  let heat = if self.tiering is Some(tier) {
+    guard self.enter_tier(tier, instance, address, code.body.length(), args)
+      is Some(heat) else {
+      return
+    }
+    Some(heat)
+  } else {
+    None
+  }
   self.check_control_capacity()
   if self.frames.length() >= self.store.interpreter_limits.max_frames {
     raise @runtime.RuntimeError::CallStackExhausted
@@ -96,8 +116,11 @@ fn ExecContext::enter_function(
   self.push_frame(Frame(-1, locals, arity))
   self.instance = instance
   self.push_label(false, arity)
+  let program = self.store.interpreter_code(address)
   self.execution.push({
-    body: code.body,
+    body: program.source,
+    ops: program.decode(),
+    heat,
     ip: 0,
     kind: FunctionControl(saved, locals.length(), address),
     arity,
@@ -182,8 +205,7 @@ fn ExecContext::run_execution(
           for value in values {
             self.stack.push(value)
           }
-          frame.ip = 0
-          self.check_cancellation()
+          self.restart_loop(frame)
         } else {
           self.execution.pop() |> ignore
           self.finish_execution_frame(frame, ExecBlockRaised(error))
@@ -192,18 +214,7 @@ fn ExecContext::run_execution(
         self.execution.pop() |> ignore
         self.finish_execution_frame(frame, ExecBlockCompleted)
       } else {
-        if self.cooperative {
-          if self.instructions_left == 0 {
-            self.check_cancellation(charge=false)
-            self.instructions_left = self.cooperative_quantum
-            self.set_base_resume_action(CooperativeYield, fn(_) { () })
-            raise ExecutionSuspended
-          }
-          self.instructions_left -= 1
-        }
-        let instruction = frame.body[frame.ip]
-        frame.ip += 1
-        self.exec_instr(instruction)
+        self.dispatch(frame)
       }
     } catch {
       ExecutionSuspended => raise ExecutionSuspended

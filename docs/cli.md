@@ -22,7 +22,7 @@ generation in `explore`. Ask the subcommand for its supported keys.
 ./wasmoon run -W help
 ./wasmoon run -S help
 ./wasmoon run -W gc=n,simd=n -S cli=n --invoke add --arg 2 --arg 3 examples/add.wat
-./wasmoon run -D debug-info,logging examples/hello_wasi.wat
+./wasmoon run --engine jit -D debug-info,logging examples/hello_wasi.wat
 ./wasmoon-tools validate -W gc=n examples/add.wat
 ```
 
@@ -47,7 +47,11 @@ Explicitly disabling either prerequisite conflicts with that request. See the
 Execute a WebAssembly module. Supports both binary (.wasm) and text (.wat) formats.
 
 Options:
-- `--no-jit` runs the interpreter.
+- `--engine tiered` (default) starts in the interpreter and compiles hot
+  functions on later calls. See [two-tier execution](tiered-execution.md).
+- `--engine interp` runs the portable interpreter alone.
+- `--engine jit` uses eager compilation and the native artifact cache. Select
+  this mode for `-D debug-info`, `-D dump-on-trap` and `--explore-output`.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
 
 ### Run WAST Tests
@@ -145,7 +149,7 @@ The component test harness enables JIT execution by default. Pass
 ./wasmoon explore examples/algorithms/onetimeauth.wasm --func 50 -s milkir -s opt-milkir
 ./wasmoon explore examples/add.wat --entry add --func add --target x64 -s asm
 ./wasmoon explore examples/algorithms/onetimeauth.wasm --html -o report.html
-./wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
+./wasmoon run --engine jit examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 ```
 
 Use `explore` to compile offline without loading imports, linking, executing
@@ -200,13 +204,12 @@ index and byte offset and causes a nonzero exit.
 
 #### Capturing a run
 
-`run --explore-output FILE` records the main module's fresh JIT compilation
+`run --engine jit --explore-output FILE` records the main module's fresh JIT compilation
 with the actual entry, preload bindings and memory limits. It bypasses cache
 reads and writes and produces the HTML file before invoking the requested
 export. Program output remains on stdout. A later trap leaves the report
 available. Failures before compilation, including an exit during module
-initialization, can prevent report creation. This option conflicts with
-`--no-jit`. Unlike offline exploration, this command executes the program.
+initialization, can prevent report creation. This command executes the program.
 
 To model an embedding offline, use `--formbt` for the MoonBit profile.
 In either profile, `--open-store` disables private table specialization

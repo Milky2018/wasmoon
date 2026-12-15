@@ -408,9 +408,13 @@ pub fn memory_descriptor_grow64(MemoryDescriptor, Int64) -> Int64
 
 pub fn memory_descriptor_length(MemoryDescriptor) -> Int64
 
+pub fn memory_descriptor_load_u32(MemoryDescriptor, Int64) -> Int64
+
 pub fn memory_descriptor_move(MemoryDescriptor, Int64, Int64, Int32) -> Int32
 
 pub fn memory_descriptor_read(MemoryDescriptor, Int64, FixedArray[Byte], Int32) -> Int32
+
+pub fn memory_descriptor_store_u32(MemoryDescriptor, Int64, UInt32) -> Int32
 
 pub fn memory_descriptor_write(MemoryDescriptor, Int64, FixedArray[Byte], Int32) -> Int32
 

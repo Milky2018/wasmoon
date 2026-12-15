@@ -42,7 +42,7 @@ async fn main {
     let result = @async.with_timeout(60000, () => {
       @process.run(
         binary,
-        ["run", wasm],
+        ["run", "--engine", "jit", wasm],
         extra_env={
           "WASMOON_JIT_CACHE_DIR": directory,
           "WASMOON_JIT_CACHE_REPORT": report,

@@ -219,6 +219,7 @@ pub fn bind_owned_jit_module_context(
   store : @runtime.Store,
   classify_suspension~ : (@runtime.RuntimeError) -> Bool,
   require_fiber_stack~ : Bool = false,
+  tiering~ : @executor.Tiering? = None,
   use_subtype_indirect_check~ : Bool = true,
 ) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError {
   errdefer jit_module.close()
@@ -260,7 +261,12 @@ pub fn bind_owned_jit_module_context(
     lowered_module.type_rec_groups,
     use_subtype_indirect_check,
   )
-  context.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
+  context.install_hostcall_dispatcher(
+    store,
+    instance,
+    classify_suspension~,
+    tiering~,
+  ) catch {
     error => raise HostcallDispatcher(error)
   }
   store.native_callable_registry() |> ignore

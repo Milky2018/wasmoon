@@ -250,9 +250,7 @@ async fn run_case(
   if mode == "wasmtime" {
     args.push(wasm)
   } else {
-    if mode == "interp" {
-      args.push("--no-jit")
-    }
+    args.append(["--engine", mode])
     args.push("--")
   }
   if name == "p1_cli_much_stdout" {

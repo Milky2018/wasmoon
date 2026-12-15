@@ -78,6 +78,22 @@ extern "c" fn c_mem_desc_memset(
 ) -> Int32 = "wasmoon_mem_desc_memset"
 
 ///|
+/// Return a zero-extended little-endian word or -1 on an invalid access.
+#borrow(mem)
+pub extern "c" fn memory_descriptor_load_u32(
+  mem : MemoryDescriptor,
+  offset : Int64,
+) -> Int64 = "wasmoon_mem_desc_load_u32"
+
+///|
+#borrow(mem)
+pub extern "c" fn memory_descriptor_store_u32(
+  mem : MemoryDescriptor,
+  offset : Int64,
+  value : UInt32,
+) -> Int32 = "wasmoon_mem_desc_store_u32"
+
+///|
 /// Copy bytes from memory descriptor at offset into `out`.
 #borrow(out, mem_desc_ptr)
 extern "c" fn c_mem_desc_read(

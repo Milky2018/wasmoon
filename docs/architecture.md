@@ -74,6 +74,9 @@ that validated model with product-owned execution.
 3. Instantiate imports, memories, tables, globals, elements, data segments, and the start function.
 4. Execute through `wasmoon/executor` using runtime state from `wasmoon/runtime` (on either `native` or `wasm`).
 
+Native Core `run` uses [two-tier execution](tiered-execution.md) by default.
+The portable interpreter and native JIT share the same Store and function identities.
+
 ### Compilation and native execution
 
 The portable compiler performs steps 1–7. The offline

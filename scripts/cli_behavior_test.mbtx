@@ -133,7 +133,7 @@ async fn main {
       ),
       (["-W", "simd=n,relaxed-simd=y"], ["relaxed-simd=y requires simd=y"]),
       (["-S", "cli=n,inherit-stdin=y"], ["inherit-stdin=y requires -S cli=y"]),
-      (["--no-jit", "-D", "debug-info"], ["remove --no-jit"]),
+      (["--engine", "interp", "-D", "debug-info"], ["require --engine jit"]),
       (["-W"], ["-D debug-info"]),
       (["--debug"], ["-D logging"]),
     ] {
@@ -184,9 +184,31 @@ async fn main {
   )
   let restricted = tmp + "/restricted.wat"
   @fs.write_text(restricted, "(module (type (struct)))")
+  let mixed = tmp + "/tiered.wat"
+  @fs.write_text(mixed, (
+    #|(module
+    #|  (func $later (param i32) (result i32)
+    #|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|    i32.const 14)
+    #|  (func $first (param i32) (result i32)
+    #|    local.get 0 if
+    #|      loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|      i32.const 0 return
+    #|    end
+    #|    i32.const 1200 call $later)
+    #|  (func (export "_start") (result i32)
+    #|    i32.const 1200 call $first drop
+    #|    i32.const 0 call $first
+    #|    i32.const 0 call $first i32.add
+    #|    i32.const 0 call $first i32.add))
+  ))
+  for mode in [[], ["--engine", "tiered"]] {
+    ignore(check(["run", ..mode, "-D", "logging", mixed], 0, stdout="42\n",
+      err_has=["tiered: promoted function 1", "tiered: promoted function 0"]))
+  }
   let isolated = tmp + "/isolated.wat"
   @fs.write_text(isolated, "(module (import \"spectest\" \"print\" (func)))")
-  for mode in [[], ["--no-jit"]] {
+  for mode in [[], ["--engine", "interp"], ["--engine", "jit"]] {
     ignore(
       check(
         [
@@ -275,7 +297,7 @@ async fn main {
   for
     args in [
       ["disasm", dir + "wrong-type.wat"],
-      ["run", dir + "wrong-type.wat", "--invoke", "go", "--no-jit"],
+      ["run", dir + "wrong-type.wat", "--invoke", "go", "--engine", "interp"],
       ["test", tmp + "/wrong-type.wast"],
     ] {
     ignore(check(args, -1, stdout=""))
@@ -419,7 +441,7 @@ async fn main {
   @fs.mkdir(cache)
   for hit in [false, true] {
     ignore(
-      check(["run", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+      check(["run", "--engine", "jit", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
         "WASMOON_JIT_CACHE_DIR": cache,
         "WASMOON_JIT_CACHE_REPORT": report,
       }),
@@ -430,8 +452,8 @@ async fn main {
     }
   }
   let run_report = tmp + "/run.html"
-  let recording = ["run", wasm, "--invoke", "indirect", "--explore-output", run_report]
-  ignore(check([..recording, "--no-jit"], 2, stdout=""))
+  let recording = ["run", "--engine", "jit", wasm, "--invoke", "indirect", "--explore-output", run_report]
+  ignore(check(["run", "--engine", "interp", "--explore-output", run_report, wasm], 2, stdout=""))
   ignore(check(recording, 0, stdout="42\n", env={
     "WASMOON_JIT_CACHE_DIR": cache,
     "WASMOON_JIT_CACHE_REPORT": report,
@@ -455,7 +477,7 @@ async fn main {
   ignore(
     check(
       [
-        "run", memory_consumer, "--preload", "p=" + memory_provider, "--invoke",
+        "run", "--engine", "jit", memory_consumer, "--preload", "p=" + memory_provider, "--invoke",
         "grow", "--arg", "4", "--explore-output", run_report, "-W", "nan-canonicalization",
       ],
       0,
@@ -477,7 +499,7 @@ async fn main {
   )
   ignore(
     check(
-      ["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
+      ["run", "--engine", "jit", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
       env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
@@ -486,7 +508,7 @@ async fn main {
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   ignore(
     check(
-      ["run", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
+      ["run", "--engine", "jit", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
       env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
@@ -592,7 +614,7 @@ async fn main {
   let metrics = tmp + "/compile.json"
   ignore(
     check(
-      ["run", "--dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
+      ["run", "--engine", "jit", "--dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
       1,
       cwd=tmp,
       err_has=["dump=" + dump],
@@ -642,7 +664,7 @@ async fn main {
   )
   ignore(
     check(
-      ["run", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller],
+      ["run", "--engine", "jit", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller],
       1,
       err_has=[
         "out of bounds memory access", "wasm=0 'func_0' @0x2f", "caller=1 'run' @0x37",

@@ -74,6 +74,7 @@ async fn measure(
   let env : Map[String, String] = Map([])
   let report = root + "/wasmoon-jit-report.json"
   if engine == "wasmoon" {
+    args.append(["--engine", "jit"])
     env["WASMOON_JIT_CACHE_DIR"] = cache
     env["WASMOON_JIT_CACHE_REPORT"] = report
   } else {

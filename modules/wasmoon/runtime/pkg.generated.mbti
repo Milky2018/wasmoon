@@ -304,6 +304,26 @@ pub(all) enum HostCallOutcome {
 }
 pub fn HostCallOutcome::to_repr(Self) -> @debug.Repr
 
+#derive(@debug.Debug)
+pub enum I32Op {
+  Add
+  Sub
+  Mul
+  And
+  Or
+  Xor
+  Shl
+  ShrS
+  ShrU
+}
+
+#derive(@debug.Debug)
+pub struct I32Step {
+  op : I32Op
+  is_local : Bool
+  operand : Int32
+}
+
 type Imports
 pub fn Imports::Imports(Store) -> Self
 pub fn Imports::add_func(Self, String, String, Int32) -> Unit
@@ -325,6 +345,13 @@ pub fn InstantiationTransaction::registrar(Self) -> RollbackRegistrar
 pub fn InstantiationTransaction::rollback(Self) -> Unit
 
 #derive(@debug.Debug)
+pub struct InterpreterCode {
+  source : ReadOnlyArray[@types.Instruction]
+  // private fields
+}
+pub fn InterpreterCode::decode(Self) -> ReadOnlyArray[InterpreterOp]
+
+#derive(@debug.Debug)
 pub struct InterpreterLimits {
   max_frames : Int32
   max_values : Int32
@@ -335,6 +362,20 @@ pub struct InterpreterLimits {
 pub fn InterpreterLimits::default() -> Self
 pub fn InterpreterLimits::new(max_frames? : Int32, max_values? : Int32, max_controls? : Int32, max_reentry_depth? : Int32, max_stack_bytes? : Int64?) -> Self raise RuntimeError
 pub fn InterpreterLimits::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub enum InterpreterOp {
+  Scalar
+  Literal(@types.Value)
+  ReadSlot(Int32)
+  WriteSlot(Int32, Bool)
+  Branch(Int32, Bool)
+  Numeric32
+  Numeric64
+  BlockBody(InterpreterCode)
+  IfBody(InterpreterCode, InterpreterCode)
+  I32Chain(Int32, ReadOnlyArray[I32Step], Int32, Bool)
+}
 
 type Linker
 pub fn Linker::Linker() -> Self raise RuntimeError
@@ -613,6 +654,7 @@ pub(all) enum RuntimeFeature {
 type Stack
 pub fn Stack::Stack(max_values? : Int32, max_bytes? : Int64?) -> Self
 pub fn Stack::active_values(Self) -> Array[@types.Value]
+pub fn Stack::can_stage_pair(Self) -> Bool
 pub fn Stack::clear(Self) -> Unit
 pub fn Stack::peek(Self) -> @types.Value raise RuntimeError
 pub fn Stack::pop(Self) -> @types.Value raise RuntimeError
@@ -720,6 +762,7 @@ pub fn Store::host_exports(Self, ArrayView[(String, @extern_val.ExternVal)]) -> 
 pub fn Store::identity(Self) -> StoreIdentity
 pub fn[T, E : Error] Store::in_execution_scope(Self, ExecutionScope?, () -> T raise E) -> T raise E
 pub fn Store::instance_count(Self) -> Int32
+pub fn Store::interpreter_code(Self, Int32) -> InterpreterCode raise RuntimeError
 pub fn Store::is_array_reference(Self, Int32) -> Bool
 pub fn Store::is_closed(Self) -> Bool
 pub fn Store::is_gc_valid(Self, Int32) -> Bool

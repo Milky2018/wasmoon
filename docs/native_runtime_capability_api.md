@@ -12,7 +12,7 @@ The [runtime interface](../modules/wasmoon/runtime/pkg.generated.mbti) exposes
 | Threads | false | false |
 
 For example, `supports_jit()` remains true in a native build running with
-`--no-jit`. It does not probe CPU features, executable mappings or success
+`run --engine interp`. It does not probe CPU features, executable mappings or success
 compiling a particular module. `supports_threads()` remains false even when
 [Core validation](feature-control.md#core-feature-policy) allows atomic
 instructions and shared memory. That policy provides no guest thread launcher.

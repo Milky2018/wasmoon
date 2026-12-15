@@ -34,35 +34,6 @@ fn ExecContext::exec_control(
   instr : @types.Instruction,
 ) -> Unit raise {
   match instr {
-    Block(bt, body) => self.enter_control(bt, body, BlockControl)
-    Loop(bt, body) => self.enter_control(bt, body, LoopControl)
-    If(bt, then_body, else_body) => {
-      let cond = self.stack.pop_i32()
-      self.enter_control(
-        bt,
-        if cond != 0 {
-          then_body
-        } else {
-          else_body
-        },
-        BlockControl,
-      )
-    }
-    // Unconditional branch - collect values based on target block arity
-    Br(depth) => {
-      let arity = self.get_branch_arity(depth)
-      let values = self.stack.pop_n(arity)
-      raise BranchWith(depth, values)
-    }
-    // Conditional branch
-    BrIf(depth) => {
-      let cond = self.stack.pop_i32()
-      if cond != 0 {
-        let arity = self.get_branch_arity(depth)
-        let values = self.stack.pop_n(arity)
-        raise BranchWith(depth, values)
-      }
-    }
     // Branch if null
     BrOnNull(depth) => {
       let ref_val = self.stack.pop()
@@ -109,9 +80,7 @@ fn ExecContext::exec_control(
       } else {
         default
       }
-      let arity = self.get_branch_arity(depth)
-      let values = self.stack.pop_n(arity)
-      raise BranchWith(depth, values)
+      self.branch(depth)
     }
     // Unreachable trap
     Unreachable => raise @runtime.RuntimeError::Unreachable

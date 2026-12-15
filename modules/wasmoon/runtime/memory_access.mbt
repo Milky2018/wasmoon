@@ -86,6 +86,37 @@ pub fn Memory::store_byte_at(
 }
 
 ///|
+#cfg(target="native")
+pub fn Memory::load_i32_at(
+  self : Memory,
+  addr : Int64,
+) -> Int32 raise RuntimeError {
+  let word = @jit_ffi.memory_descriptor_load_u32(self.require_desc_ptr(), addr)
+  if word < 0L {
+    raise OutOfBoundsMemoryAccess
+  }
+  word.to_int()
+}
+
+///|
+#cfg(target="native")
+pub fn Memory::store_i32_at(
+  self : Memory,
+  addr : Int64,
+  value : Int32,
+) -> Unit raise RuntimeError {
+  if @jit_ffi.memory_descriptor_store_u32(
+      self.require_desc_ptr(),
+      addr,
+      value.reinterpret_as_uint(),
+    ) !=
+    0 {
+    raise OutOfBoundsMemoryAccess
+  }
+}
+
+///|
+#cfg(target="wasm")
 pub fn Memory::load_i32_at(
   self : Memory,
   addr : Int64,
@@ -100,6 +131,7 @@ pub fn Memory::load_i32_at(
 }
 
 ///|
+#cfg(target="wasm")
 pub fn Memory::store_i32_at(
   self : Memory,
   addr : Int64,

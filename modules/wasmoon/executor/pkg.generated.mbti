@@ -15,7 +15,7 @@ pub async fn call_exported_func_async(@runtime.Store, @runtime.ModuleInstance, S
 
 pub fn call_exported_func_with_options(@runtime.Store, @runtime.ModuleInstance, String, Array[@types.Value], options? : CallExportOptions) -> CallExportResult
 
-pub fn call_func_by_index(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise @runtime.RuntimeError
+pub fn call_func_by_index(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], tiering? : Tiering?) -> Array[@types.Value] raise @runtime.RuntimeError
 
 pub async fn call_func_by_index_async(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise @runtime.RuntimeError
 
@@ -25,7 +25,7 @@ pub fn call_func_by_index_resumable_async_with_exception(@runtime.Store, @runtim
 
 pub fn call_func_by_index_resumable_with_diagnostics(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], (@runtime.RuntimeError) -> Int64?, cooperative? : Bool, cooperative_quantum? : Int32) -> ResumableCallOutcome raise InterpreterDiagnosticError
 
-pub fn call_func_by_index_with_exception(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> InvokeWithExceptionResult raise @runtime.RuntimeError
+pub fn call_func_by_index_with_exception(@runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value], tiering? : Tiering?) -> InvokeWithExceptionResult raise @runtime.RuntimeError
 
 pub fn eval_const_expr(ArrayView[@types.Instruction], func_addrs? : Array[Int32], globals? : Array[@runtime.GlobalInstance], store? : @runtime.Store?, types? : Array[@types.SubType]) -> @types.Value raise @runtime.RuntimeError
 
@@ -47,7 +47,7 @@ pub fn instantiate_module_with_init(@types.Module) -> (@runtime.Store, @runtime.
 
 pub fn instantiate_validated_module(@validator.ValidatedModule) -> (@runtime.Store, @runtime.ModuleInstance) raise @runtime.RuntimeError
 
-pub fn instantiate_validated_module_with_imports(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, admission? : @runtime.InstanceAdmission) -> @runtime.ModuleInstance raise @runtime.RuntimeError
+pub fn instantiate_validated_module_with_imports(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, admission? : @runtime.InstanceAdmission, tiering? : Tiering?) -> @runtime.ModuleInstance raise @runtime.RuntimeError
 
 pub fn instantiate_validated_module_with_imports_unstarted(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, admission? : @runtime.InstanceAdmission) -> @runtime.ModuleInstance raise @runtime.RuntimeError
 
@@ -217,6 +217,15 @@ pub(all) enum SuspensionReason {
   GuestEffect(@runtime.GuestContinuationEffect)
 }
 pub fn SuspensionReason::to_repr(Self) -> @debug.Repr
+
+pub struct TierEntry {
+  invoke : (Array[@types.Value]) -> InvokeWithExceptionResult raise @runtime.RuntimeError
+}
+pub fn TierEntry::TierEntry((Array[@types.Value]) -> InvokeWithExceptionResult raise @runtime.RuntimeError) -> Self
+
+type Tiering
+pub fn Tiering::Tiering(@runtime.Store, (Self, @runtime.ModuleInstance, @validator.ValidatedModule, Int32) -> TierEntry raise @runtime.RuntimeError) -> Self
+pub fn Tiering::clear(Self) -> Unit
 
 // Type aliases
 
