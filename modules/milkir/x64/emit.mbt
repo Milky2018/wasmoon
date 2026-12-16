@@ -717,7 +717,7 @@ fn emit_atomic_rmw(
   let operation_width = atomic_operation_width(width)
   match operation {
     Add | Sub | Exchange => {
-      let working = if result == value {
+      let working = if result == value && (operation != Sub || value != address) {
         value
       } else {
         let scratch = @vcode.PhysicalReg(10, Int)
@@ -1993,8 +1993,17 @@ fn emit_vector_table_lookup(
 ) -> Unit {
   let mask = @vcode.PhysicalReg(15, FpVector)
   let constant = @vcode.PhysicalReg(14, FpVector)
-  emit_move(buffer, V128, destination, table)
+  if buffer.features.avx {
+    buffer.record_avx()
+    emit_vector_constant(
+      buffer, constant, 0x7070707070707070UL, 0x7070707070707070UL,
+    )
+    buffer.encoder.x86_emit_vex_xmm(Paddusb, mask.id, indices.id, constant.id)
+    buffer.encoder.x86_emit_vex_xmm(Pshufb, destination.id, table.id, mask.id)
+    return
+  }
   emit_move(buffer, V128, mask, indices)
+  emit_move(buffer, V128, destination, table)
   emit_vector_constant(
     buffer, constant, 0x7070707070707070UL, 0x7070707070707070UL,
   )
@@ -2359,27 +2368,20 @@ fn emit_vector_int_binary(
       }
     Mul =>
       if lane == I8x16 {
-        let right_copy = @vcode.PhysicalReg(14, FpVector)
-        let high = @vcode.PhysicalReg(15, FpVector)
-        emit_move(buffer, V128, destination, left)
-        emit_move(buffer, V128, right_copy, right)
+        let odd = @vcode.PhysicalReg(14, FpVector)
+        let scratch = @vcode.PhysicalReg(15, FpVector)
+        emit_move(buffer, V128, odd, left)
+        buffer.encoder.x86_emit_psrlw_xmm_imm8(odd.id, 8)
+        emit_move(buffer, V128, scratch, right)
+        buffer.encoder.x86_emit_psrlw_xmm_imm8(scratch.id, 8)
+        buffer.encoder.x86_emit_xmm(Pmullw, odd.id, scratch.id)
+        buffer.encoder.x86_emit_psllw_xmm_imm8(odd.id, 8)
+        emit_xmm_commutative_binary(buffer, Pmullw, destination, left, right)
         emit_vector_constant(
-          buffer, high, 0x00FF00FF00FF00FFUL, 0x00FF00FF00FF00FFUL,
+          buffer, scratch, 0x00FF00FF00FF00FFUL, 0x00FF00FF00FF00FFUL,
         )
-        buffer.encoder.x86_emit_xmm(Pand, destination.id, high.id)
-        buffer.encoder.x86_emit_xmm(Pand, right_copy.id, high.id)
-        buffer.encoder.x86_emit_xmm(Pmullw, destination.id, right_copy.id)
-        emit_move(buffer, V128, right_copy, left)
-        buffer.encoder.x86_emit_psrlw_xmm_imm8(right_copy.id, 8)
-        emit_move(buffer, V128, high, right)
-        buffer.encoder.x86_emit_psrlw_xmm_imm8(high.id, 8)
-        buffer.encoder.x86_emit_xmm(Pmullw, right_copy.id, high.id)
-        buffer.encoder.x86_emit_psllw_xmm_imm8(right_copy.id, 8)
-        emit_vector_constant(
-          buffer, high, 0x00FF00FF00FF00FFUL, 0x00FF00FF00FF00FFUL,
-        )
-        buffer.encoder.x86_emit_xmm(Pand, destination.id, high.id)
-        buffer.encoder.x86_emit_xmm(Por, destination.id, right_copy.id)
+        buffer.encoder.x86_emit_xmm(Pand, destination.id, scratch.id)
+        buffer.encoder.x86_emit_xmm(Por, destination.id, odd.id)
       } else if lane == I16x8 || lane == I32x4 {
         let op : @encoding.VexXmmBinaryOp = if lane == I16x8 {
           Pmullw

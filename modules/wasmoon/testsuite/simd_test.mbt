@@ -274,6 +274,84 @@ test "simd: i8x16.swizzle" {
 }
 
 ///|
+test "simd: i8x16.swizzle preserves coalesced operands" {
+  let source =
+    #|(module
+    #|  ;; Keeps table live so regalloc can coalesce destination with indices.
+    #|  (func (export "keep_table") (param $input v128) (result v128 v128)
+    #|    (local $lut v128)
+    #|    (local $mask v128)
+    #|    (local.set $lut (v128.const i8x16 48 49 50 51 52 53 54 55 56 57 97 98 99 100 101 102))
+    #|    (local.set $mask (v128.const i8x16 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15 15))
+    #|    (i8x16.swizzle
+    #|      (local.get $lut)
+    #|      (v128.and (local.get $input) (local.get $mask)))
+    #|    (i8x16.swizzle
+    #|      (local.get $lut)
+    #|      (v128.and (i16x8.shr_u (local.get $input) (i32.const 4)) (local.get $mask))))
+    #|  ;; Also test out-of-range indices (>= 16 and >= 128) when table stays live.
+    #|  (func (export "keep_table_oor") (param $table v128) (param $indices v128) (result v128 v128)
+    #|    (i8x16.swizzle (local.get $table) (local.get $indices))
+    #|    (local.get $table))
+    #|  ;; Keeps indices live so regalloc can coalesce destination with table.
+    #|  (func (export "keep_indices") (param $table v128) (param $indices v128) (result v128 v128)
+    #|    (i8x16.swizzle (local.get $table) (local.get $indices))
+    #|    (local.get $indices))
+    #|  ;; Aliased table and indices, dying or staying live.
+    #|  (func (export "same_operand_dead") (param $v v128) (result v128)
+    #|    (i8x16.swizzle (local.get $v) (local.get $v)))
+    #|  (func (export "same_operand_live") (param $v v128) (result v128 v128)
+    #|    (i8x16.swizzle (local.get $v) (local.get $v))
+    #|    (local.get $v))
+    #|  ;; Relaxed swizzle with live table and dying indices.
+    #|  (func (export "relaxed_keep_table") (param $table v128) (param $indices v128) (result v128 v128)
+    #|    (i8x16.relaxed_swizzle (local.get $table) (local.get $indices))
+    #|    (local.get $table))
+    #|)
+  let sample = b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10"
+  let table = b"0123456789abcdef"
+  let indices = b"\x0f\x0e\x10\x7f\x80\xff\x00\x01\x02\x03\x11\x20\x0a\x0b\x0c\x0d"
+  let in_range_indices = b"\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01\x00"
+  inspect(
+    @testsuite.compare_jit_interp(source, "keep_table", [V128(sample)]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "keep_table_oor", [
+      V128(table),
+      V128(indices),
+    ]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "keep_indices", [
+      V128(table),
+      V128(indices),
+    ]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "same_operand_dead", [
+      V128(in_range_indices),
+    ]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "same_operand_live", [
+      V128(in_range_indices),
+    ]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "relaxed_keep_table", [
+      V128(table),
+      V128(in_range_indices),
+    ]),
+    content="matched",
+  )
+}
+
+///|
 test "simd: i64x2.splat" {
   let source =
     #|(module
