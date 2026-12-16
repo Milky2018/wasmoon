@@ -107,6 +107,89 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
 }
 
 ///|
+test "x64 vector swizzle preserves a coalesced index operand" {
+  let buffer = CodeBuffer()
+  let table = @vcode.PhysicalReg(0, FpVector)
+  let indices_and_destination = @vcode.PhysicalReg(1, FpVector)
+  emit_vector_table_lookup(
+    buffer, table, indices_and_destination, indices_and_destination,
+  )
+  // movaps xmm15, xmm1; movaps xmm1, xmm0; materialize 0x70..70 in xmm14; paddusb xmm15, xmm14; pshufb xmm1, xmm15.
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="440f28f90f28c841ba7070707066450f6ef266450f70f60066450fdcfe66410f3800cf",
+  )
+}
+
+///|
+test "x64 float copysign preserves a coalesced sign operand" {
+  let magnitude = @vcode.PhysicalReg(0, FpVector)
+  let sign_and_destination = @vcode.PhysicalReg(1, FpVector)
+  let buffer32 = CodeBuffer()
+  try! emit_float_copy_sign(
+    buffer32,
+    F32,
+    magnitude,
+    sign_and_destination,
+    sign_and_destination,
+  )
+  inspect(
+    @hex.encode(Bytes::from_array(buffer32.code)),
+    content="41ba0000008066450f6efa410f54cf440f55f8410f56cf",
+  )
+  let buffer64 = CodeBuffer()
+  try! emit_float_copy_sign(
+    buffer64,
+    F64,
+    magnitude,
+    sign_and_destination,
+    sign_and_destination,
+  )
+  inspect(
+    @hex.encode(Bytes::from_array(buffer64.code)),
+    content="49ba0000000000000080664d0f6efa66410f54cf66440f55f866410f56cf",
+  )
+}
+
+///|
+test "x64 i8x16 vector multiply preserves coalesced operands" {
+  let left = @vcode.PhysicalReg(0, FpVector)
+  let right = @vcode.PhysicalReg(1, FpVector)
+  let left_coalesced = CodeBuffer()
+  try! emit_vector_int_binary(left_coalesced, I8x16, Mul, left, right, left)
+  inspect(
+    @hex.encode(Bytes::from_array(left_coalesced.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c141baff00ff0066450f6efa66450f70ff0066410fdbc766410febc6",
+  )
+  let right_coalesced = CodeBuffer()
+  try! emit_vector_int_binary(right_coalesced, I8x16, Mul, left, right, right)
+  inspect(
+    @hex.encode(Bytes::from_array(right_coalesced.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c841baff00ff0066450f6efa66450f70ff0066410fdbcf66410febce",
+  )
+}
+
+///|
+test "x64 atomic rmw sub preserves an aliased address and value" {
+  let buffer = CodeBuffer()
+  let aliased = @vcode.PhysicalReg(0, Int)
+  let trap_offset = try! emit_atomic_rmw(
+    buffer,
+    W64,
+    Sub,
+    aliased,
+    aliased,
+    aliased,
+  )
+  assert_eq(trap_offset, 6)
+  // mov r10, rax; neg r10; lock xadd [rax], r10; mov rax, r10.
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="4989c249f7daf04c0fc1104c89d0",
+  )
+}
+
+///|
 test "x64 i64 vector compare preserves a coalesced input" {
   let buffer = CodeBuffer()
   let left_and_destination = @vcode.PhysicalReg(0, FpVector)
