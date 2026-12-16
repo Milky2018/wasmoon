@@ -76,6 +76,9 @@ that validated model with product-owned execution.
 
 ### Compilation and native execution
 
+The [Nova design](nova.md) proposes a second native compiler for fast first
+calls. The steps below describe the existing optimizing compiler.
+
 The portable compiler performs steps 1–7. The offline
 [`wasmoon_compiler/explore`](../modules/wasmoon_compiler/README.mbt.md)
 API observes the same compilation in memory and renders text or HTML.
