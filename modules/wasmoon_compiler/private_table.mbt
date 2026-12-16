@@ -61,7 +61,7 @@ fn private_tables(module_ : @types.Module) -> Map[Int32, Map[Int32, Int32]] {
   for code in module_.codes {
     let pending = [code.body]
     while pending.pop() is Some(body) {
-      for instruction in body {
+      for instruction in body[:] {
         match instruction {
           TableSet(t)
           | TableGrow(t)

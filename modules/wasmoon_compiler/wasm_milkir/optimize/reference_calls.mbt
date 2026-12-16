@@ -98,8 +98,9 @@ fn inline_guarded_reference_calls(
   let known_sites : Map[Int32, Int32] = Map([])
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
-      let call = function.instruction_by_id(id).unwrap()
-      guard @wasm_milkir.decode_opcode(call.opcode) is Some(CallRef(type_index)) else {
+      let call = function.instruction_at(id)
+      guard call.opcode is Ext(ext, _) &&
+        @wasm_milkir.decode(ext) is Some(CallRef(type_index)) else {
         continue
       }
       if known_sites.length() < 4 &&
@@ -253,8 +254,9 @@ fn specialize_constant_table_calls(
   for block in function.blocks {
     let slots : Set[Int32] = Set([])
     for id in block.instruction_ids() {
-      let inst = function.instruction_by_id(id).unwrap()
-      if @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCallIndirect(_, t)) &&
+      let inst = function.instruction_at(id)
+      if inst.opcode is Ext(ext, _) &&
+        @wasm_milkir.decode(ext) is Some(WasmCallIndirect(_, t)) &&
         tables.contains(t) &&
         inst.args is [slot, ..] {
         slots.insert(slot.id) |> ignore

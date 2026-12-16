@@ -214,7 +214,7 @@ fn noncollecting_local_functions(
   for index, code in module_.codes {
     let pending = [code.body]
     while pending.pop() is Some(body) {
-      for instruction in body {
+      for instruction in body[:] {
         work += 1
         if work > 1048576 {
           return (Map([]), [])

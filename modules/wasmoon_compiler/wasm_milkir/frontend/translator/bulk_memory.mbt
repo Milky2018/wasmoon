@@ -23,12 +23,12 @@ pub fn TranslationContext::specialize_bulk_memory(
   )
   let mut changed = false
   for block in func.blocks.copy() {
-    let ids = block.instruction_ids().to_owned()
+    let mut ids = block.instruction_ids()
     let term = block.terminator.unwrap()
-    let metadata = block.terminator_metadata()
-    let mut split = false
-    for i, id in ids {
-      let call = func.instruction_by_id(id).unwrap()
+    let mut saved_metadata = None
+    for i in 0..<ids.length() {
+      let id = ids[i]
+      let call = func.instruction_at(id)
       let candidate = match (call.opcode, call.args) {
         (Call(Direct(s, _)), [vmctx, d, sidx, dst, src, n]) if s.name == copy &&
           builder.get_const_value(d) == Some(0L) &&
@@ -42,18 +42,20 @@ pub fn TranslationContext::specialize_bulk_memory(
       guard candidate is Some((vmctx, dst, source, n)) &&
         builder.get_const_value(n) is Some(size) &&
         size is (1L | 2L | 4L | 8L | 16L) else {
-        if split {
+        if saved_metadata is Some(_) {
           builder.current_block().append_inst(call)
         }
         continue
       }
-      if !split {
+      if saved_metadata is None {
+        // Snapshot the original layout only when a split will invalidate it.
+        ids = ids.to_owned()[:]
+        saved_metadata = Some(block.terminator_metadata())
         block.clear_instructions_for_move()
         for j in 0..<i {
-          block.append_inst(func.instruction_by_id(ids[j]).unwrap())
+          block.append_inst(func.instruction_at(ids[j]))
         }
         builder.switch_to_block(block)
-        split = true
       }
       let offset = for item in call.metadata {
         if item is SourceByteOffset(k) {
@@ -71,7 +73,7 @@ pub fn TranslationContext::specialize_bulk_memory(
       env.emit_fixed_bulk(builder, vmctx, dst, source, size, trap~)
       func.discard_inst(call)
     }
-    if split {
+    if saved_metadata is Some(metadata) {
       builder.current_block().set_terminator(term, metadata~)
       changed = true
     }

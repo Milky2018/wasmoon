@@ -7,7 +7,7 @@ fn count_leaf_body(
   budget : Int32,
 ) -> Int32 {
   let mut remaining = budget
-  for instruction in body {
+  for instruction in body[:] {
     if remaining <= 0 {
       return -1
     }
