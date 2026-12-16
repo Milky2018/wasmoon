@@ -15,11 +15,11 @@ fn adjacent_cast_views(
   for block in function.blocks {
     let ids = function.block_instruction_ids(block)
     for index in 1..<ids.length() {
-      let projection = function.instruction_by_id(ids[index]).unwrap()
+      let projection = function.instruction_at(ids[index])
       if projection.opcode is Ext(op, _) &&
         decode_projection(op) is Some(StructData(type_index)) &&
         projection.args is [source] {
-        let cast = function.instruction_by_id(ids[index - 1]).unwrap()
+        let cast = function.instruction_at(ids[index - 1])
         if @wasm_milkir.decode_opcode(cast.opcode)
           is Some(RefCast(target, false)) &&
           cast.results is [result] &&

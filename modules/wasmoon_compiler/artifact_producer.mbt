@@ -255,7 +255,7 @@ fn scan_x64_body(
   let mut prev_is_i32_const = false
   let mut prev_is_i64_const = false
   let mut unreachable_tail = false
-  for instruction in body {
+  for instruction in body[:] {
     if unreachable_tail {
       // Dead instructions after an unconditional control transfer in the same
       // structured block are never executed or lowered to machine code.
@@ -1128,7 +1128,7 @@ fn collect_body_callees(
   reachable : Array[Bool],
   worklist : Array[Int32],
 ) -> Unit {
-  for instruction in body {
+  for instruction in body[:] {
     match instruction {
       Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
         collect_body_callees(

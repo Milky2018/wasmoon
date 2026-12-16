@@ -18,9 +18,7 @@ pub struct DirectLoweringState[Inst, Failure] {
   priv blocks : Array[Block]
   priv layout : Array[Block]
   priv stack_objects : Array[DirectStackObjectRequest]
-  priv operands : Array[Value]
-  priv operand_types : Array[@native.ValueType]
-  priv roots : Array[Value]
+  priv operand_buffers : (Array[Value], Array[@native.ValueType], Array[Value])
   priv mut instruction_index : Int32
   priv mut first_error : Failure?
   priv mut constructed : Function[Inst]?
@@ -49,9 +47,7 @@ pub fn[Inst, Failure] DirectLoweringState::DirectLoweringState(
     blocks: [entry],
     layout: [entry],
     stack_objects: [],
-    operands: [],
-    operand_types: [],
-    roots: [],
+    operand_buffers: ([], [], []),
     instruction_index: 0,
     first_error: None,
     constructed: None,
@@ -74,19 +70,6 @@ pub fn[Inst, Failure] DirectLoweringState::target_value(
   id : Int32,
 ) -> Value {
   self.values[id]
-}
-
-///|
-fn[Inst, Failure] DirectLoweringState::target_values_into(
-  self : DirectLoweringState[Inst, Failure],
-  ids : Array[Int32],
-  values : Array[Value],
-) -> Array[Value] {
-  values.clear()
-  for id in ids {
-    values.push(self.target_value(id))
-  }
-  values
 }
 
 ///|
@@ -214,13 +197,18 @@ pub fn[Inst, Failure] DirectLoweringState::instruction_operands(
   operand_ids : Array[Int32],
   root_ids : Array[Int32],
 ) -> (Array[Value], Array[@native.ValueType], Array[Value]) {
-  let operands = self.target_values_into(operand_ids, self.operands)
-  self.operand_types.clear()
+  let (operands, operand_types, roots) = self.operand_buffers
+  operands.clear()
+  operand_types.clear()
   for id in operand_ids {
-    self.operand_types.push(self.value_types[id])
+    operands.push(self.target_value(id))
+    operand_types.push(self.value_types[id])
   }
-  let roots = self.target_values_into(root_ids, self.roots)
-  (operands, self.operand_types, roots)
+  roots.clear()
+  for id in root_ids {
+    roots.push(self.target_value(id))
+  }
+  self.operand_buffers
 }
 
 ///|

@@ -546,6 +546,12 @@ test "Allocation checker requires indexed reload and spill edits" {
       #|[Spill(value=v1, reg=p0:int, slot=stack1)]
     ),
   )
+  assert_eq(@vcode.allocation_edit_moves(function, allocation, add, Before), [
+    ParallelMove(I64, Stack(parameter_slot), Register(transfer_reg)),
+  ])
+  assert_eq(@vcode.allocation_edit_moves(function, allocation, add, After), [
+    ParallelMove(I64, Register(transfer_reg), Stack(result_slot)),
+  ])
   @vcode.verify_allocated(function, allocation)
 }
 
@@ -716,6 +722,9 @@ test "Allocation checker requires and validates edge parallel moves" {
   |> ignore
   assert_eq(allocation.edge_edits_at(entry, 0).length(), 1)
   assert_true(allocation.edge_edits_at(entry, 1).is_empty())
+  assert_eq(@vcode.allocation_edge_moves(function, allocation, entry, 0), [
+    ParallelMove(I64, source, destination),
+  ])
   let foreign = build_test_function()
   assert_true(allocation.edge_edits_at(foreign.entry_block(), 0).is_empty())
   @vcode.verify_allocated(function, allocation)
@@ -1171,6 +1180,8 @@ test "allocation operand ranges keep implicit roots separate from the next instr
   assert_false(explicit.assign_operand(0, 0, home))
   assert_true(explicit.assign_operand(1, 0, other))
   assert_true(explicit.finish().allocated_operand_location_at(0, 0) is None)
+  assert_true(explicit.assign_value(0, home))
+  assert_true(explicit.finish_selected() is Some(_))
   let selected = @vcode.AllocationBuilder::for_selected_function(function)
   assert_true(selected.assign_operand(1, 0, other))
   assert_true(selected.assign_value(0, home))

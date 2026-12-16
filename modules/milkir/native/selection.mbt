@@ -1,15 +1,10 @@
 ///|
-priv struct MemoryAddressSelection {
+priv struct MemoryAddressMatch {
   base : @milkir.Value
   index : @milkir.Value?
   shift : Int32
   offset : UInt64
-}
-
-///|
-priv struct MemoryAddressMatch {
-  selection : MemoryAddressSelection
-  consumed : Array[@milkir.Value]
+  consumed : ArrayView[@milkir.Value]
 }
 
 ///|
@@ -83,26 +78,26 @@ priv struct SelectionFacts {
   supports_bit_test_branch : Bool
   supports_vector_shift_immediate : Bool
   folds_unsigned_index_into_memory : Bool
-  wide_multiply_partners : Array[WideMultiplyPartner?]
-  uses : Array[Int32]
-  consumers : Array[Int32]
-  branch_conditions : Array[Bool]
-  shared_consumers : Array[Array[Int32]?]
-  constants : Array[UInt64?]
-  definitions : Array[@milkir.Inst?]
+  wide_multiply_partners : FixedArray[WideMultiplyPartner?]
+  uses : FixedArray[Int32]
+  consumers : FixedArray[Int32]
+  branch_conditions : FixedArray[Bool]
+  shared_consumers : FixedArray[Array[Int32]?]
+  constants : FixedArray[UInt64?]
+  definitions : FixedArray[@milkir.Inst?]
   function : @milkir.Function
   value_types : Array[@native_types.ValueType?]
   needs_gc_liveness : Bool
-  instruction_blocks : Array[Int32]
-  deferred : Array[Bool?]
-  memory_consumers : Array[Int32]
-  memory_selection_computed : Array[Bool]
-  memory_selections : Array[MemoryAddressMatch?]
+  instruction_blocks : FixedArray[Int32]
+  deferred : FixedArray[Bool?]
+  memory_consumers : FixedArray[Int32]
+  memory_selection_computed : FixedArray[Bool]
+  memory_selections : FixedArray[MemoryAddressMatch?]
 }
 
 ///|
 fn scalar_definition(
-  definitions : Array[@milkir.Inst?],
+  definitions : FixedArray[@milkir.Inst?],
   value : @milkir.Value,
 ) -> @milkir.Inst? {
   definitions[value.id]
@@ -182,7 +177,7 @@ fn select_index_and_offset(
   facts : SelectionFacts,
   value : @milkir.Value,
   width : @native_types.AccessWidth,
-) -> (@milkir.Value, Int32, UInt64, Array[@milkir.Value])? {
+) -> (@milkir.Value, Int32, UInt64, ArrayView[@milkir.Value])? {
   // Peel a single-use constant byte displacement before falling back to generic
   // I64 index matching so `(index_expr + disp)` keeps `disp` immediate.
   if facts.uses[value.id] == 1 &&
@@ -199,16 +194,14 @@ fn select_index_and_offset(
     }
     if selected is Some((extended, constant, offset)) &&
       select_pointer_index(facts, extended, width)
-      is Some((index, shift, folded)) {
-      return Some((index, shift, offset, [value, constant, ..folded]))
+      is Some((index, shift, _, folded)) {
+      let consumed = [value, constant, ..folded]
+      return Some((index, shift, offset, consumed[:]))
     }
   }
   // Indexed addressing widens its i32 operand before shifting. Keep any
   // arithmetic inside the original i32 expression at its wrapping width.
-  if select_pointer_index(facts, value, width) is Some((index, shift, consumed)) {
-    return Some((index, shift, 0UL, consumed))
-  }
-  None
+  select_pointer_index(facts, value, width)
 }
 
 ///|
@@ -229,10 +222,10 @@ fn select_pointer_index(
   facts : SelectionFacts,
   offset : @milkir.Value,
   width : @native_types.AccessWidth,
-) -> (@milkir.Value, Int32, Array[@milkir.Value])? {
+) -> (@milkir.Value, Int32, UInt64, ArrayView[@milkir.Value])? {
   if extended_i32_source(facts, offset) is Some(index) &&
     (facts.folds_unsigned_index_into_memory || facts.uses[offset.id] == 1) {
-    return Some((index, 0, [offset]))
+    return Some((index, 0, 0UL, [offset]))
   }
   if scalar_definition(facts.definitions, offset) is Some(inst) &&
     facts.wide_multiply_partners[inst.id] is None &&
@@ -266,19 +259,19 @@ fn select_pointer_index(
     if matched_scale is Some((extended, scale_value, shift)) {
       if extended_i32_source(facts, extended) is Some(index) &&
         (facts.folds_unsigned_index_into_memory || facts.uses[extended.id] == 1) {
-        return Some((index, shift, [offset, extended, scale_value]))
+        return Some((index, shift, 0UL, [offset, extended, scale_value]))
       }
       if facts.supports_i64_indexed_memory &&
         extended.ty is I64 &&
         facts.constants[extended.id] is None {
-        return Some((extended, shift, [offset, scale_value]))
+        return Some((extended, shift, 0UL, [offset, scale_value]))
       }
     }
   }
   if facts.supports_i64_indexed_memory &&
     offset.ty is I64 &&
     facts.constants[offset.id] is None {
-    return Some((offset, 0, []))
+    return Some((offset, 0, 0UL, []))
   }
   None
 }
@@ -303,20 +296,13 @@ fn select_memory_address(
       (Some(value), bytes)
     }
   }
-  let selected = if pointer_source(facts, base) is Some(pointer) {
-    let consumed = match operand {
-      Some(v) => [v]
-      None => []
+  let selected : MemoryAddressMatch = if pointer_source(facts, base)
+    is Some(pointer) {
+    let consumed : ArrayView[@milkir.Value] = match operand {
+      Some(v) => if pointer != base { [v, base] } else { [v] }
+      None => if pointer != base { [base] } else { [] }
     }
-    if pointer != base {
-      consumed.push(base)
-    }
-    Some(
-      (
-        { base: pointer, index: None, shift: 0, offset: static_offset, },
-        consumed,
-      ),
-    )
+    { base: pointer, index: None, shift: 0, offset: static_offset, consumed, }
   } else {
     guard scalar_definition(facts.definitions, base) is Some(add) else {
       return direct_i64_memory_address(base, operand, static_offset)
@@ -346,39 +332,35 @@ fn select_memory_address(
       if pointer_bits != pointer {
         consumed.push(pointer_bits)
       }
-      Some(
-        (
-          {
-            base: pointer,
-            index: None,
-            shift: 0,
-            offset: static_offset + const_offset,
-          },
-          consumed,
-        ),
-      )
-    } else if !facts.supports_indexed_memory {
-      return direct_i64_memory_address(base, operand, static_offset)
-    } else {
-      let parts = match pointer_source(facts, left) {
-        Some(pointer) =>
-          select_index_and_offset(facts, right, width).map(selected => {
-            (pointer, left, selected)
-          })
-        None =>
-          match pointer_source(facts, right) {
-            Some(pointer) =>
-              select_index_and_offset(facts, left, width).map(selected => {
-                (pointer, right, selected)
-              })
-            None => None
-          }
+      {
+        base: pointer,
+        index: None,
+        shift: 0,
+        offset: static_offset + const_offset,
+        consumed: consumed[:],
       }
-      guard parts is Some((pointer, pointer_bits, selected)) else {
+    } else {
+      guard facts.supports_indexed_memory else {
         return direct_i64_memory_address(base, operand, static_offset)
       }
-      let (index, shift, dynamic_offset, consumed_index) = selected
-      let consumed = [base]
+      let (pointer, pointer_bits, index_value) = match
+        pointer_source(facts, left) {
+        Some(pointer) => (pointer, left, right)
+        None => {
+          guard pointer_source(facts, right) is Some(pointer) else {
+            return direct_i64_memory_address(base, operand, static_offset)
+          }
+          (pointer, right, left)
+        }
+      }
+      guard select_index_and_offset(facts, index_value, width)
+        is Some((index, shift, dynamic_offset, consumed_index)) else {
+        return direct_i64_memory_address(base, operand, static_offset)
+      }
+      let consumed : Array[@milkir.Value] = Array(
+        capacity=3 + consumed_index.length(),
+      )
+      consumed.push(base)
       if operand is Some(offset) {
         consumed.push(offset)
       }
@@ -386,26 +368,21 @@ fn select_memory_address(
         consumed.push(pointer_bits)
       }
       consumed.append(consumed_index)
-      Some(
-        (
-          {
-            base: pointer,
-            index: Some(index),
-            shift,
-            offset: static_offset + dynamic_offset,
-          },
-          consumed,
-        ),
-      )
+      {
+        base: pointer,
+        index: Some(index),
+        shift,
+        offset: static_offset + dynamic_offset,
+        consumed: consumed[:],
+      }
     }
   }
-  guard selected is Some((selection, consumed)) else { return None }
-  if consumed.any(value => {
+  if selected.consumed.any(value => {
       !memory_address_value_is_free(value, facts) && facts.uses[value.id] != 1
     }) {
     direct_i64_memory_address(base, operand, static_offset)
   } else {
-    Some({ selection, consumed, })
+    Some(selected)
   }
 }
 
@@ -421,8 +398,11 @@ fn select_dynamic_memory_address(
     is Some((index, shift, displacement, consumed)) else {
     return None
   }
-  if base != pointer {
-    consumed.push(base)
+  let consumed : ArrayView[@milkir.Value] = if base != pointer {
+    let extended = [..consumed, base]
+    extended[:]
+  } else {
+    consumed
   }
   guard consumed.all(value => {
     memory_address_value_is_free(value, facts) || facts.uses[value.id] == 1
@@ -430,12 +410,10 @@ fn select_dynamic_memory_address(
     return None
   }
   Some({
-    selection: {
-      base: pointer,
-      index: Some(index),
-      shift,
-      offset: displacement,
-    },
+    base: pointer,
+    index: Some(index),
+    shift,
+    offset: displacement,
     consumed,
   })
 }
@@ -443,7 +421,7 @@ fn select_dynamic_memory_address(
 ///|
 fn constant_shift_1_to_3(
   instruction : @milkir.Inst,
-  constants : Array[UInt64?],
+  constants : FixedArray[UInt64?],
 ) -> Int32? {
   guard instruction.opcode is Scalar(IntBinary(ShiftLeft)) &&
     instruction.args is [_, amount] &&
@@ -496,11 +474,12 @@ fn select_vector_memory_address(
   base : @milkir.Value,
 ) -> MemoryAddressMatch? {
   if pointer_source(facts, base) is Some(pointer) {
-    let consumed = if pointer != base { [base] } else { [] }
-    return Some({
-      selection: { base: pointer, index: None, shift: 0, offset: 0UL, },
-      consumed,
-    })
+    let consumed : ArrayView[@milkir.Value] = if pointer != base {
+      [base]
+    } else {
+      []
+    }
+    return Some({ base: pointer, index: None, shift: 0, offset: 0UL, consumed, })
   }
   if facts.uses[base.id] == 1 &&
     scalar_definition(facts.definitions, base) is Some(add) &&
@@ -515,7 +494,8 @@ fn select_vector_memory_address(
         }
     }
     if const_disp is Some((inner_base, const_val, disp)) {
-      let (resolved_base, consumed) = match pointer_source(facts, inner_base) {
+      let (resolved_base, consumed) : (@milkir.Value, ArrayView[@milkir.Value]) = match
+        pointer_source(facts, inner_base) {
         Some(pointer) =>
           (
             pointer,
@@ -531,12 +511,10 @@ fn select_vector_memory_address(
           memory_address_value_is_free(v, facts) || facts.uses[v.id] == 1
         }) {
         return Some({
-          selection: {
-            base: resolved_base,
-            index: None,
-            shift: 0,
-            offset: disp,
-          },
+          base: resolved_base,
+          index: None,
+          shift: 0,
+          offset: disp,
           consumed,
         })
       }
@@ -553,7 +531,10 @@ fn direct_i64_memory_address(
 ) -> MemoryAddressMatch? {
   if base.ty is I64 {
     Some({
-      selection: { base, index: None, shift: 0, offset: static_offset, },
+      base,
+      index: None,
+      shift: 0,
+      offset: static_offset,
       consumed: match operand {
         Some(v) => [v]
         None => []
@@ -663,7 +644,7 @@ fn select_right_immediate(
 ///|
 fn select_scalar_instruction(
   instruction : @milkir.Inst,
-  constants : Array[UInt64?],
+  constants : FixedArray[UInt64?],
   supports_int_neg : Bool,
   supports_reference_compare_fusion : Bool,
   supports_int_binary_immediate : (
@@ -784,27 +765,33 @@ fn build_selection_facts(
   ) -> Bool,
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> SelectionFacts {
-  let wide_multiply_partners : Array[WideMultiplyPartner?] = Array::make(
+  let wide_multiply_partners : FixedArray[WideMultiplyPartner?] = FixedArray::make(
     function.next_inst_id,
     None,
   )
-  let uses = Array::make(function.next_value_id, 0)
-  let consumers = Array::make(function.next_value_id, -2)
-  let branch_conditions = Array::make(function.next_value_id, false)
-  let shared_consumers : Array[Array[Int32]?] = Array::make(
+  let uses = FixedArray::make(function.next_value_id, 0)
+  let consumers = FixedArray::make(function.next_value_id, -2)
+  let branch_conditions = FixedArray::make(function.next_value_id, false)
+  let shared_consumers : FixedArray[Array[Int32]?] = FixedArray::make(
     function.next_value_id,
     None,
   )
-  let constants : Array[UInt64?] = Array::make(function.next_value_id, None)
-  let definitions : Array[@milkir.Inst?] = Array::make(
+  let constants : FixedArray[UInt64?] = FixedArray::make(
     function.next_value_id,
     None,
   )
-  let instruction_blocks = Array::make(function.next_inst_id, -1)
-  let deferred : Array[Bool?] = Array::make(function.next_inst_id, None)
-  let memory_consumers = Array::make(function.next_value_id, -2)
-  let memory_selection_computed = Array::make(function.next_inst_id, false)
-  let memory_selections : Array[MemoryAddressMatch?] = Array::make(
+  let definitions : FixedArray[@milkir.Inst?] = FixedArray::make(
+    function.next_value_id,
+    None,
+  )
+  let instruction_blocks = FixedArray::make(function.next_inst_id, -1)
+  let deferred : FixedArray[Bool?] = FixedArray::make(
+    function.next_inst_id,
+    None,
+  )
+  let memory_consumers = FixedArray::make(function.next_value_id, -2)
+  let memory_selection_computed = FixedArray::make(function.next_inst_id, false)
+  let memory_selections : FixedArray[MemoryAddressMatch?] = FixedArray::make(
     function.next_inst_id,
     None,
   )
@@ -835,15 +822,18 @@ fn build_selection_facts(
     value_types[parameter.0.id] = Some(parameter_types[index])
     has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
   }
+  let record_terminator_use = value => record_use(value, -1)
+  let block_muls : Array[@milkir.Inst] = []
+  let block_mulhs : Array[@milkir.Inst] = []
   for block in function.blocks {
     for parameter in block.params {
       value_types[parameter.0.id] = Some(lower_type(parameter.1))
       has_gc_references = has_gc_references || is_gc_reference_type(parameter.1)
     }
-    let block_muls : Array[@milkir.Inst] = []
-    let block_mulhs : Array[@milkir.Inst] = []
+    block_muls.clear()
+    block_mulhs.clear()
     for instruction_id in function.block_instruction_ids(block) {
-      let instruction = function.instruction_by_id(instruction_id).unwrap()
+      let instruction = function.instruction_at(instruction_id)
       has_gc_points = has_gc_points ||
         instruction_needs_gc_roots(instruction, root_free_extension)
       instruction_blocks[instruction.id] = block.id
@@ -935,9 +925,7 @@ fn build_selection_facts(
         | Brnz(condition, _, _) => branch_conditions[condition.id] = true
         _ => ()
       }
-      for value in terminator_values(terminator) {
-        record_use(value, -1)
-      }
+      each_terminator_value(terminator, record_terminator_use)
     }
   }
   {
@@ -986,7 +974,7 @@ fn memory_consumer_id(value : @milkir.Value, facts : SelectionFacts) -> Int32 {
   }
   let direct_consumer = facts.consumers[value.id]
   let consumer_id = if facts.uses[value.id] == 1 && direct_consumer >= 0 {
-    let instruction = facts.function.instruction_by_id(direct_consumer).unwrap()
+    let instruction = facts.function.instruction_at(direct_consumer)
     if memory_access_width(instruction) is Some(_) {
       instruction.id
     } else if instruction.results is [result] {
@@ -1019,8 +1007,8 @@ fn MemoryAddressMatch::absorbs(
   self : MemoryAddressMatch,
   value : @milkir.Value,
 ) -> Bool {
-  self.selection.base != value &&
-  self.selection.index != Some(value) &&
+  self.base != value &&
+  self.index != Some(value) &&
   self.consumed.contains(value)
 }
 
@@ -1398,7 +1386,7 @@ fn compute_should_defer_instruction(
         let composite = match facts.consumers[result.id] {
           consumer_id if consumer_id >= 0 =>
             select_scalar_lowering(
-              facts.function.instruction_by_id(consumer_id).unwrap(),
+              facts.function.instruction_at(consumer_id),
               facts,
             )
             is Some(MultiplyAccumulate(_, _, _, _))
@@ -1419,7 +1407,7 @@ fn compute_should_defer_instruction(
       let composite = match facts.consumers[result.id] {
         consumer_id if consumer_id >= 0 =>
           select_scalar_lowering(
-            facts.function.instruction_by_id(consumer_id).unwrap(),
+            facts.function.instruction_at(consumer_id),
             facts,
           )
           is Some(AddShifted(_, _, _, _) | LowBitsShiftedLeft(_, _, _))
@@ -1762,7 +1750,7 @@ fn select_scalar_lowering(
 // value consumers only absorb constants accepted by the target.
 fn select_comparison(
   instruction : @milkir.Inst,
-  constants : Array[UInt64?],
+  constants : FixedArray[UInt64?],
   supports_reference_compare_fusion : Bool,
   accepts_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> ComparisonSelection? {

@@ -1,7 +1,9 @@
 ///|
-/// Thin non-owning adapter from selected VCode to generic register allocation.
+/// Adapter from selected VCode to generic register allocation.
 priv struct VCodeFunctionView[Inst] {
   function : @vcode.Function[Inst]
+  starts : FixedArray[Int32]
+  instructions : FixedArray[Int32]
   reads_value_homes : (Inst) -> Bool
   reusable_inputs : (Inst) -> Int32
 }
@@ -12,7 +14,20 @@ fn[Inst] VCodeFunctionView::VCodeFunctionView(
   reads_value_homes~ : (Inst) -> Bool = _ => true,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> VCodeFunctionView[Inst] {
-  { function, reads_value_homes, reusable_inputs, }
+  // Each allocation pass walks the same validated instruction order.
+  let starts = FixedArray::make(function.block_count() + 1, 0)
+  let instructions = FixedArray::make(function.instruction_count(), 0)
+  for block in 0..<function.block_count() {
+    let start = starts[block]
+    let count = function.allocation_block_instruction_count(block)
+    for index in 0..<count {
+      instructions[start + index] = function.allocation_block_instruction_at(
+        block, index,
+      )
+    }
+    starts[block + 1] = start + count
+  }
+  { function, starts, instructions, reads_value_homes, reusable_inputs, }
 }
 
 ///|
@@ -117,7 +132,7 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn block_inst
   self,
   block,
 ) -> Int32 {
-  self.function.allocation_block_instruction_count(block)
+  self.starts[block + 1] - self.starts[block]
 }
 
 ///|
@@ -126,7 +141,7 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn block_inst
   block,
   instruction,
 ) -> Int32 {
-  self.function.allocation_block_instruction_at(block, instruction)
+  self.instructions[self.starts[block] + instruction]
 }
 
 ///|

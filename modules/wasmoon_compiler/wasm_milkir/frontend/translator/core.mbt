@@ -300,16 +300,21 @@ fn Translator::Translator(
   )
 
   // Add wasm function parameters (starting from params[1])
-  let local_values : Array[Value] = []
-  for param in func_type.params {
+  let local_values : Array[Value] = Array(
+    capacity=func_type.params.length() + locals.length(),
+  )
+  for param in func_type.params[:] {
     let p = builder.add_param(type_from_wasm(param))
     local_values.push(p)
   }
   // Add result types
-  let func_result_types : Array[Type] = []
-  for result in func_type.results {
-    builder.add_result(type_from_wasm(result))
-    func_result_types.push(type_from_wasm(result))
+  let func_result_types : Array[Type] = Array(
+    capacity=func_type.results.length(),
+  )
+  for result in func_type.results[:] {
+    let ty = type_from_wasm(result)
+    builder.add_result(ty)
+    func_result_types.push(ty)
   }
   // Initialize locals with zero values - we'll handle them specially
   for local_ty in locals {

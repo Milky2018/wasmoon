@@ -159,9 +159,12 @@ test "terminator replacement requires explicit provenance preservation" {
   assert_eq(block.terminator_metadata(), [SourceByteOffset(42L)])
   block.set_terminator(Trap(Unreachable, Some("replacement")))
   assert_eq(block.terminator_metadata(), [])
-  block.set_terminator(Trap(Unreachable, Some("explicit")), metadata=[
-    SourceByteOffset(99L),
-  ])
+  let metadata : Array[@milkir.Metadata] = [SourceByteOffset(99L)]
+  block.set_terminator(Trap(Unreachable, Some("explicit")), metadata~)
+  metadata[0] = SourceByteOffset(100L)
+  let snapshot = block.terminator_metadata()
+  assert_eq(snapshot, [SourceByteOffset(99L)])
+  snapshot[0] = SourceByteOffset(101L)
   assert_eq(block.terminator_metadata(), [SourceByteOffset(99L)])
   block.set_terminator(Trap(Unreachable, Some("synthetic")))
   assert_eq(block.terminator_metadata(), [])

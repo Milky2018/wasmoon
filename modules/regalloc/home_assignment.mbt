@@ -43,7 +43,7 @@ fn[F : FunctionView] build_spill_home_groups(
   segments : Array[AllocationSegment],
   spill_sets : Array[SpillSet],
   segment_spill_set : Array[Int32],
-  register_homes : Array[PhysicalReg?],
+  register_homes : FixedArray[PhysicalReg?],
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
   let groups : Array[Array[VirtualReg]] = []
@@ -51,11 +51,11 @@ fn[F : FunctionView] build_spill_home_groups(
     spill_sets.length(),
     None,
   )
-  for segment in segments {
+  for segment_id, segment in segments {
     if register_homes[segment.value.id] is Some(_) {
       continue
     }
-    let spill_set = segment_spill_set[segment.id]
+    let spill_set = segment_spill_set[segment_id]
     if spill_set < 0 {
       continue
     }
@@ -175,7 +175,7 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   environment : MachineEnv,
   ranges : LiveRangeSet,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   spill_sets : Array[SpillSet],
   segment_spill_set : Array[Int32],
 ) -> Unit {
@@ -252,14 +252,21 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     }
   }
   // Values without a common register need a spill home.
-  let register_homes : Array[PhysicalReg?] = Array::make(
+  let register_homes : FixedArray[PhysicalReg?] = FixedArray::make(
     function.value_count(),
     None,
   )
   for value in 0..<function.value_count() {
     let mut common : SegmentLocation = Unassigned
-    if value < segments_by_value.length() {
-      let ids = segments_by_value[value]
+    let entry = if value < segments_by_value.length() {
+      segments_by_value[value]
+    } else {
+      NoSegments
+    }
+    if entry is OneSegment(id) {
+      guard segments[id].location is SegmentReg(reg) else { continue }
+      common = SegmentReg(reg)
+    } else if entry is SeveralSegments(ids) {
       for index, segment_id in ids {
         let segment = segments[segment_id]
         guard segment.location is SegmentReg(reg) else {

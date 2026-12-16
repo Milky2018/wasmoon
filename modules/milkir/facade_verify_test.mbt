@@ -103,6 +103,28 @@ test "public builder records a foreign value error" {
 }
 
 ///|
+test "branch rejects the first foreign argument before the next target" {
+  let builder = @milkir.FunctionBuilder("branch")
+  let cond = builder.add_param(I32)
+  let target = builder.create_block()
+  builder.trap(Unreachable, message="original")
+  let other = @milkir.FunctionBuilder("other")
+  let zero = other.add_param(I32)
+  let one = other.add_param(I32)
+  builder.branch(cond, target, [cond, one, zero], other.current_block(), [])
+  inspect(
+    builder.current_block().terminator
+    is Some(Trap(Unreachable, Some("original"))),
+    content="true",
+  )
+  try builder.finalize() catch {
+    err => inspect(err, content="ForeignValue(value_id=1)")
+  } noraise {
+    _ => fail("expected a foreign argument error")
+  }
+}
+
+///|
 test "public vector constant rejects a payload with the wrong width" {
   let builder = @milkir.FunctionBuilder("bad_vector_constant")
   builder.add_result(V128)

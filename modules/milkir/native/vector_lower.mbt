@@ -359,7 +359,7 @@ fn lower_vector_memory_instruction(
   operation : @milkir.VectorMemoryOp,
 ) -> Unit raise NativeLowerError {
   let (base_value, static_offset) = match memory_selection(instruction, facts) {
-    Some(matched) => (matched.selection.base, matched.selection.offset)
+    Some(matched) => (matched.base, matched.offset)
     None => (instruction.args[0], 0UL)
   }
   let address = lower_pointer_value(

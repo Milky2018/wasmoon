@@ -9,11 +9,11 @@ priv enum AllocationBundleState {
 }
 
 ///|
+#valtype
 priv struct SpillSet {
-  mut hint : Int32
-  mut spill_bundle : Int32?
-  split_limit : Int32
-  mut splits : Int32
+  hint : Int32
+  remaining_splits : Int32
+  spill_bundle : Int32?
 }
 
 ///|
@@ -48,6 +48,7 @@ priv struct BundleQueue {
 ///|
 pub fn AllocationSession::AllocationSession() -> AllocationSession {
   {
+    segments: [],
     context_priorities: [],
     context_weights: [],
     context_fixed_constraints: [],
@@ -59,13 +60,8 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
     owner_run_count: [],
     occupied_block_order: [],
     occupied_roots: [],
-    occupied_left: [],
-    occupied_right: [],
     occupied_parent: [],
-    occupied_previous: [],
-    occupied_next: [],
-    occupied_starts: [],
-    occupied_ends: [],
+    occupied_nodes: [],
     preferred_by_value: [],
     conflict_marks: [],
     probe_conflicts: [],
@@ -166,9 +162,16 @@ fn BundleQueue::push(
 }
 
 ///|
-fn BundleQueue::pop(self : BundleQueue) -> (Int32, Int32)? {
+#valtype
+priv enum BundlePop {
+  Empty
+  Queued(Int32, Int32)
+}
+
+///|
+fn BundleQueue::pop(self : BundleQueue) -> BundlePop {
   if self.items.is_empty() {
-    return None
+    return Empty
   }
   let first = self.items[0]
   self.in_queue[first.bundle] = false
@@ -197,7 +200,7 @@ fn BundleQueue::pop(self : BundleQueue) -> (Int32, Int32)? {
     }
     self.items[index] = last
   }
-  Some((first.bundle, first.hint))
+  Queued(first.bundle, first.hint)
 }
 
 ///|
@@ -240,7 +243,7 @@ fn InitialBundleQueue::InitialBundleQueue(
 fn InitialBundleQueue::pop(
   self : InitialBundleQueue,
   heap : BundleQueue,
-) -> (Int32, Int32)? {
+) -> BundlePop {
   if self.priority < 0 {
     return heap.pop()
   }
@@ -258,7 +261,7 @@ fn InitialBundleQueue::pop(
   }
   heap.in_queue[bundle] = false
   self.remaining -= 1
-  Some((bundle, -1))
+  Queued(bundle, -1)
 }
 
 ///|
@@ -328,15 +331,14 @@ fn allocation_bundle_metrics(
   let mut priority = 0
   let mut weighted_cost = 0L
   let mut has_fixed_constraint = false
-  for segment_id in segment_ids {
-    let segment_priority = ranges.program_range_length(
-      segments[segment_id].range,
-    )
+  for i in 0..<segment_ids.length() {
+    let segment = segments[segment_ids[i]]
+    let segment_priority = ranges.program_range_length(segment.range)
     priority = priority + segment_priority
     weighted_cost = weighted_cost +
-      segments[segment_id].weight.to_int64() * segment_priority.to_int64()
+      segment.weight.to_int64() * segment_priority.to_int64()
     has_fixed_constraint = has_fixed_constraint ||
-      segments[segment_id].has_fixed_constraint
+      segment.fixed_hint is Preferred(_)
   }
   let normalized_priority = priority.max(1)
   let net_cost = (weighted_cost - boundary_cost.to_int64()).max(1L)
@@ -414,30 +416,22 @@ fn build_allocation_context(
   let context = AllocationContext::for_session(plan.bundle_segments, session)
   let segment_owner = session.segment_owner
   reset_dense_array(segment_owner, segments.length(), -1)
-  let spill_sets : Array[SpillSet] = []
+  let spill_sets : Array[SpillSet] = Array(capacity=context.segments.length())
   let segment_spill_set = session.segment_spill_set
   reset_dense_array(segment_spill_set, segments.length(), -1)
   for bundle, segment_ids in context.segments {
     let spill_set = spill_sets.length()
     context.add_bundle(segment_ids, segments, spill_set, ranges~) |> ignore
     // Allow more cuts on long lifetimes while bounding repeated conflict probes.
-    let split_limit = (32 - context.priorities[bundle].clz()).max(2)
-    spill_sets.push({ hint: -1, spill_bundle: None, splits: 0, split_limit, })
-    for segment_id in segment_ids {
+    let remaining_splits = (32 - context.priorities[bundle].clz()).max(2)
+    spill_sets.push({ hint: -1, remaining_splits, spill_bundle: None, })
+    for i in 0..<segment_ids.length() {
+      let segment_id = segment_ids[i]
       segment_owner[segment_id] = bundle
       segment_spill_set[segment_id] = spill_set
     }
   }
   (context, segment_owner, spill_sets, segment_spill_set)
-}
-
-///|
-fn bundle_class(
-  bundle : Int32,
-  context : AllocationContext,
-  segments : Array[AllocationSegment],
-) -> RegClass {
-  segments[context.segments[bundle][0]].value.class
 }
 
 ///|
@@ -467,20 +461,17 @@ fn probe_bundle_register(
   bundle : Int32,
   register : Int32,
   context : AllocationContext,
-  segments : Array[AllocationSegment],
-  segment_owner : Array[Int32],
+  bundle_segments : Array[Int32],
   occupied : RegisterAllocationIndex,
   clobbers : RegisterClobberIndex,
-  block_order : Array[Int32],
   conflict_marks : Array[Int32],
   probe_id : Int32,
-  conflicts : Array[Int32],
   result : BundleRegisterProbe,
   statistics : BundleAllocationCounters,
   conflict_policy~ : BundleProbeConflictPolicy,
   start~ : BundleProbeStart = Unsearched,
 ) -> Unit {
-  conflicts.clear()
+  result.conflicts.clear()
   result.conflict_cost = 0
   result.has_first_conflict = false
   result.clobbered = false
@@ -488,11 +479,10 @@ fn probe_bundle_register(
   if start is Unsearched {
     statistics.register_probes += 1
   }
-  let bundle_segments = context.segments[bundle]
   guard !bundle_segments.is_empty() else { return }
   let mut assigned = match start {
     Unsearched =>
-      occupied.seek_key(register, occupied.starts[bundle_segments[0]])
+      occupied.seek_key(register, occupied.nodes[bundle_segments[0]].start)
     Occupied(segment) => segment
     Reserved(point) => {
       result.clobbered = true
@@ -508,18 +498,18 @@ fn probe_bundle_register(
     statistics.occupied_segments_scanned = statistics.occupied_segments_scanned +
       1
     let conflict_segment = assigned
-    // Keep reference-counted segment records out of the scan-only path. Most
-    // visits only compare cached coordinates; ranges are needed only when a
-    // previously unseen conflict contributes its first overlap point.
+    // Compare the coordinates cached in each occupancy node. Read the
+    // full segment range only when resuming the search after a long skip
+    // or recording the first overlap with another bundle.
     let current_segment = bundle_segments[bundle_index]
     if occupied.segment_end_before_start(conflict_segment, current_segment) {
       skipped_bundle = 0
-      assigned = occupied.next_order[conflict_segment]
+      assigned = occupied.nodes[conflict_segment].next
       skipped_occupied = skipped_occupied + 1
       if skipped_occupied >= 16 {
         assigned = occupied.seek(
           register,
-          segments[current_segment].range.start,
+          occupied.segments[current_segment].range.start,
         )
         skipped_occupied = 0
       }
@@ -538,20 +528,22 @@ fn probe_bundle_register(
       continue
     }
     skipped_bundle = 0
-    let owner = segment_owner[conflict_segment]
+    let owner = occupied.segment_owner[conflict_segment]
     if owner != bundle && conflict_marks[owner] != probe_id {
       conflict_marks[owner] = probe_id
-      conflicts.push(owner)
+      result.conflicts.push(owner)
       statistics.conflicts = statistics.conflicts + 1
       result.conflict_cost = result.conflict_cost.max(context.weights[owner])
       // Both streams are ordered. Later overlaps can raise the cost but
       // cannot move the split point earlier.
       if !result.has_first_conflict {
-        result.first_conflict = later_point(
-          segments[current_segment].range.start,
-          segments[conflict_segment].range.start,
-          block_order,
-        )
+        let later = if occupied.nodes[current_segment].start >=
+          occupied.nodes[conflict_segment].start {
+          current_segment
+        } else {
+          conflict_segment
+        }
+        result.first_conflict = occupied.segments[later].range.start
         result.has_first_conflict = true
       }
       let cutoff_exceeded = conflict_policy.kind == 2 ||
@@ -566,11 +558,11 @@ fn probe_bundle_register(
     }
     if owner != bundle && occupied.owner_is_contiguous(owner) {
       let owner_segments = context.segments[owner]
-      assigned = occupied.next_order[owner_segments[owner_segments.length() - 1]]
+      assigned = occupied.nodes[owner_segments[owner_segments.length() - 1]].next
       continue
     }
     if occupied.segment_end_before_or_equal(conflict_segment, current_segment) {
-      assigned = occupied.next_order[conflict_segment]
+      assigned = occupied.nodes[conflict_segment].next
     } else {
       bundle_index = bundle_index + 1
     }
@@ -585,24 +577,21 @@ fn probe_bundle_register(
       result.has_first_conflict,
       result.first_conflict,
       clobber.point,
-      block_order,
+      occupied.block_order,
     )
     result.has_first_conflict = true
   }
 }
 
 ///|
-fn push_bundle_register_candidates(
+fn push_bundle_register_candidate(
   order : Array[Int32],
   order_marks : Array[Bool],
   register_indexes : PhysicalRegisterIndex,
   registers : Array[PhysicalReg],
-  candidate : PhysicalReg?,
+  reg : PhysicalReg,
 ) -> Unit {
-  guard candidate is Some(reg) &&
-    register_indexes.find(registers, reg) is Some(owner) else {
-    return
-  }
+  guard register_indexes.find(registers, reg) is Some(owner) else { return }
   let index = if registers[owner] == reg {
     owner
   } else {
@@ -741,8 +730,7 @@ fn collect_bundle_reuse_registers(
 
 ///|
 fn bundle_preferred_registers(
-  bundle : Int32,
-  context : AllocationContext,
+  bundle_segments : Array[Int32],
   hint : Int32,
   segments : Array[AllocationSegment],
   environment : MachineEnv,
@@ -751,27 +739,31 @@ fn bundle_preferred_registers(
   order : Array[Int32],
   order_marks : Array[Bool],
 ) -> Unit {
-  for register in order {
-    order_marks[register] = false
+  for i in 0..<order.length() {
+    order_marks[order[i]] = false
   }
   order.clear()
   push_bundle_register_index(order, order_marks, hint)
-  for segment_id in context.segments[bundle] {
-    let segment = segments[segment_id]
-    push_bundle_register_candidates(
-      order,
-      order_marks,
-      register_indexes,
-      environment.allocatable_regs,
-      segment.fixed_hint,
-    )
-    push_bundle_register_candidates(
-      order,
-      order_marks,
-      register_indexes,
-      environment.allocatable_regs,
-      segment.preference_hint,
-    )
+  for i in 0..<bundle_segments.length() {
+    let segment = segments[bundle_segments[i]]
+    if segment.fixed_hint is Preferred(reg) {
+      push_bundle_register_candidate(
+        order,
+        order_marks,
+        register_indexes,
+        environment.allocatable_regs,
+        reg,
+      )
+    }
+    if segment.preference_hint is Preferred(reg) {
+      push_bundle_register_candidate(
+        order,
+        order_marks,
+        register_indexes,
+        environment.allocatable_regs,
+        reg,
+      )
+    }
     push_bundle_register_index(
       order,
       order_marks,
@@ -818,7 +810,10 @@ fn evict_bundle_conflicts(
         let slot = environment.allocatable_regs.search(reg).unwrap()
         for segment_id in context.segments[conflict] {
           occupied.remove(slot, segment_id)
-          segments[segment_id].location = Unassigned
+          segments[segment_id] = {
+            ..segments[segment_id],
+            location: Unassigned,
+          }
         }
         context.states[conflict] = BundlePending
         slot
@@ -844,11 +839,12 @@ fn record_bundle_allocation(
   let reg = environment.allocatable_regs[register]
   for segment_id in context.segments[bundle] {
     let segment = segments[segment_id]
-    segment.location = SegmentReg(reg)
+    segments[segment_id] = { ..segment, location: SegmentReg(reg), }
     preferred_by_value[segment.value.id] = register
     occupied.insert(register, segment_id)
   }
-  spill_sets[context.spill_sets[bundle]].hint = register
+  let spill_set = context.spill_sets[bundle]
+  spill_sets[spill_set] = { ..spill_sets[spill_set], hint: register, }
   context.states[bundle] = BundleReg(reg)
 }
 
@@ -859,7 +855,7 @@ fn force_spill_bundle(
   segments : Array[AllocationSegment],
 ) -> Unit {
   for segment_id in context.segments[bundle] {
-    segments[segment_id].location = SegmentSpill
+    segments[segment_id] = { ..segments[segment_id], location: SegmentSpill, }
   }
   context.states[bundle] = BundleSpill
 }
@@ -905,7 +901,10 @@ fn add_to_spill_bundle(
       )
       context.states[spill_bundle] = BundleDeferredSpill
       segment_owner[segment] = spill_bundle
-      spill_sets[spill_set].spill_bundle = Some(spill_bundle)
+      spill_sets[spill_set] = {
+        ..spill_sets[spill_set],
+        spill_bundle: Some(spill_bundle),
+      }
     }
   }
 }
@@ -946,17 +945,19 @@ fn enqueue_child_bundle(
 ) -> Unit {
   let point_bundle = segment_ids.length() == 1 &&
     segments[segment_ids[0]].range.start == segments[segment_ids[0]].range.end
-  segment_ids.sort_by((left, right) => {
-    let by_end = segments[left].range.end.compare_with_order(
-      segments[right].range.end,
-      ranges.block_order,
-    )
-    if by_end != 0 {
-      by_end
-    } else {
-      left - right
-    }
-  })
+  if segment_ids.length() > 1 {
+    segment_ids.sort_by((left, right) => {
+      let by_end = segments[left].range.end.compare_with_order(
+        segments[right].range.end,
+        ranges.block_order,
+      )
+      if by_end != 0 {
+        by_end
+      } else {
+        left - right
+      }
+    })
+  }
   let child = context.add_bundle(
     segment_ids,
     segments,
@@ -979,54 +980,51 @@ priv struct SegmentGapSplit {
 }
 
 ///|
-fn append_split_segment(
+priv struct SegmentSplitter {
+  spill : Array[Int32]
+  occupied : RegisterAllocationIndex
+  segments_by_value : FixedArray[ValueSegments]
+  segment_spill_set : Array[Int32]
+  ranges : LiveRangeSet
+  loop_depths : Array[Int32]
+  allocatable : Array[PhysicalReg]
+}
+
+///|
+fn SegmentSplitter::append_segment(
+  self : SegmentSplitter,
   source : Int32,
-  range : ProgramRange,
-  segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
-  segment_owner : Array[Int32],
-  segment_spill_set : Array[Int32],
-  occupied : RegisterAllocationIndex,
   live_range : LiveRange,
-  loop_depths : Array[Int32],
-  ranges : LiveRangeSet,
-  allocatable : Array[PhysicalReg],
+  uses : SegmentUses,
+  range : ProgramRange,
 ) -> Int32 {
-  let segment = segments[source]
+  let { segments, segment_owner, .. } = self.occupied
   let id = segments.length()
-  let metadata = segment_metadata(
-    live_range, range, loop_depths, ranges, allocatable,
+  segments.push(
+    AllocationSegment(
+      live_range,
+      uses,
+      range,
+      self.loop_depths,
+      self.ranges,
+      self.allocatable,
+    ),
   )
-  segments.push({
-    id,
-    value: segment.value,
-    range,
-    weight: metadata.weight,
-    has_fixed_constraint: metadata.has_fixed_constraint,
-    fixed_hint: metadata.fixed_hint,
-    preference_hint: metadata.preference_hint,
-    location: Unassigned,
-  })
-  segments_by_value[segment.value.id].push(id)
+  add_value_segment(self.segments_by_value, live_range.vreg.id, id)
   segment_owner.push(segment_owner[source])
-  segment_spill_set.push(segment_spill_set[source])
-  occupied.add_segment(id)
+  self.segment_spill_set.push(self.segment_spill_set[source])
+  self.occupied.add_segment(id)
   id
 }
 
 ///|
-fn split_segment_around_gap(
+fn SegmentSplitter::split_segment_around_gap(
+  self : SegmentSplitter,
   segment_id : Int32,
   point : ProgramPoint,
-  segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
-  segment_owner : Array[Int32],
-  segment_spill_set : Array[Int32],
-  occupied : RegisterAllocationIndex,
-  ranges : LiveRangeSet,
-  loop_depths : Array[Int32],
-  allocatable : Array[PhysicalReg],
 ) -> SegmentGapSplit? {
+  let { ranges, loop_depths, allocatable, occupied, .. } = self
+  let segments = occupied.segments
   let segment = segments[segment_id]
   if !segment.range.contains(point, ranges.block_order) ||
     point.block < 0 ||
@@ -1046,16 +1044,20 @@ fn split_segment_around_gap(
   } else {
     ranges.block_ends[point.block]
   }
-  let next_use = live_range.first_use_at_or_after(point, ranges.block_order)
+  let next_use = live_range.first_use_at_or_after(
+    segment.uses,
+    point,
+    ranges.block_order,
+  )
   let uses = live_range.uses
-  let at_use = next_use < uses.length() && uses[next_use].point == point
-  if next_use > 0 {
+  let at_use = next_use < segment.uses.end && uses[next_use].point == point
+  if next_use > segment.uses.start {
     let prev = uses[next_use - 1].point
     if prev.block == point.block {
       gap_start = gap_start.max(prev.inst + 1)
     }
   }
-  if next_use < uses.length() {
+  if next_use < segment.uses.end {
     let next = uses[next_use].point
     if next.block == point.block {
       gap_end = gap_end.min(next.inst - 1)
@@ -1069,43 +1071,50 @@ fn split_segment_around_gap(
     }
     gap_start = point.inst
   }
-  let mut first = true
-  fn partition(start : ProgramPoint, end : ProgramPoint) -> Int32 {
-    let range = ProgramRange(start, end)
-    if first {
-      first = false
-      segments[segment_id] = segment.with_range(
-        range, live_range, loop_depths, ranges, allocatable,
-      )
-      occupied.refresh_segment(segment_id)
-      segment_id
-    } else {
-      append_split_segment(
-        segment_id, range, segments, segments_by_value, segment_owner, segment_spill_set,
-        occupied, live_range, loop_depths, ranges, allocatable,
-      )
-    }
-  }
   let start = ProgramPoint(point.block, gap_start)
   let end = ProgramPoint(point.block, gap_end)
-  let before = if start == segment.range.start {
-    None
+  // The first partition keeps the original segment ID. A split at a use
+  // always has a prefix because the use at the segment start was rejected.
+  let has_prefix = start != segment.range.start
+  let first_end = if !has_prefix {
+    end
+  } else if gap_start == -1 {
+    let block = ranges.blocks_by_order[ranges.block_order[point.block] - 1]
+    ProgramPoint(block, ranges.block_ends[block])
   } else {
-    let previous = if gap_start == -1 {
-      let block = ranges.blocks_by_order[ranges.block_order[point.block] - 1]
-      ProgramPoint(block, ranges.block_ends[block])
-    } else {
-      ProgramPoint(point.block, gap_start - 1)
-    }
-    Some(partition(segment.range.start, previous))
+    ProgramPoint(point.block, gap_start - 1)
   }
-  let spill = if at_use { None } else { Some(partition(start, end)) }
-  let after = if at_use {
-    Some(partition(point, segment.range.end))
-  } else if end == segment.range.end {
+  segments[segment_id] = AllocationSegment(
+    live_range,
+    { start: segment.uses.start, end: next_use, },
+    ProgramRange(segment.range.start, first_end),
+    loop_depths,
+    ranges,
+    allocatable,
+    location=segment.location,
+  )
+  occupied.refresh_segment(segment_id)
+  let before = if has_prefix { Some(segment_id) } else { None }
+  let spill = if at_use {
+    None
+  } else if !has_prefix {
+    Some(segment_id)
+  } else {
+    Some(
+      self.append_segment(
+        segment_id,
+        live_range,
+        { start: next_use, end: next_use, },
+        ProgramRange(start, end),
+      ),
+    )
+  }
+  let after = if !at_use && end == segment.range.end {
     None
   } else {
-    let next = if gap_end == ranges.block_ends[point.block] {
+    let next = if at_use {
+      point
+    } else if gap_end == ranges.block_ends[point.block] {
       ProgramPoint(
         ranges.blocks_by_order[ranges.block_order[point.block] + 1],
         -1,
@@ -1113,56 +1122,55 @@ fn split_segment_around_gap(
     } else {
       ProgramPoint(point.block, gap_end + 1)
     }
-    Some(partition(next, segment.range.end))
+    Some(
+      self.append_segment(
+        segment_id,
+        live_range,
+        { start: next_use, end: segment.uses.end, },
+        ProgramRange(next, segment.range.end),
+      ),
+    )
   }
   Some({ before, spill, after, })
 }
 
 ///|
-fn segment_carries_no_use(
-  segment : AllocationSegment,
-  ranges : LiveRangeSet,
-) -> Bool {
-  guard ranges.get_by_vreg(segment.value) is Some(live_range) else {
-    return false
-  }
-  let first = live_range.first_use_at_or_after(
-    segment.range.start,
-    ranges.block_order,
-  )
-  first == live_range.uses.length() ||
-  live_range.uses[first].point.compare_with_order(
-    segment.range.end,
-    ranges.block_order,
-  ) >
-  0
+fn SegmentSplitter::collect_spills(
+  self : SegmentSplitter,
+  side : Array[Int32],
+) -> Unit {
+  side.retain(segment_id => {
+    let uses = self.occupied.segments[segment_id].uses
+    if uses.start == uses.end {
+      self.spill.push(segment_id)
+      false
+    } else {
+      true
+    }
+  })
 }
 
 ///|
 /// A successful split moves a segment to spill, partitions a multi-segment
 /// bundle, or removes a non-empty gap from a singleton range.
-fn split_bundle_at_conflict(
+fn SegmentSplitter::split_bundle_at_conflict(
+  self : SegmentSplitter,
   bundle : Int32,
   split_point : ProgramPoint,
   hint : Int32,
   context : AllocationContext,
-  segment_owner : Array[Int32],
   queue : BundleQueue,
-  segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
-  segment_spill_set : Array[Int32],
   spill_sets : Array[SpillSet],
-  occupied : RegisterAllocationIndex,
-  ranges : LiveRangeSet,
-  loop_depths : Array[Int32],
-  allocatable : Array[PhysicalReg],
   statistics : BundleAllocationCounters,
 ) -> Bool {
+  let { segments, segment_owner, .. } = self.occupied
+  let { ranges, loop_depths, .. } = self
   if context.minimals[bundle] {
     return false
   }
   let spill_set = context.spill_sets[bundle]
-  if spill_sets[spill_set].splits >= spill_sets[spill_set].split_limit {
+  let state = spill_sets[spill_set]
+  if state.remaining_splits <= 0 {
     context.states[bundle] = BundleDeferredSpill
     return true
   }
@@ -1175,7 +1183,8 @@ fn split_bundle_at_conflict(
   let boundary_cost = use_weight(point, LiveDef, AnyReg, loop_depths)
   let before : Array[Int32] = []
   let after : Array[Int32] = []
-  let spill : Array[Int32] = []
+  let spill = self.spill
+  spill.clear()
   for segment_id in bundle_segments {
     let segment = segments[segment_id]
     if segment.range.end.compare_with_order(point, ranges.block_order) < 0 {
@@ -1183,11 +1192,7 @@ fn split_bundle_at_conflict(
     } else if segment.range.start.compare_with_order(point, ranges.block_order) >=
       0 {
       after.push(segment_id)
-    } else if split_segment_around_gap(
-        segment_id, point, segments, segments_by_value, segment_owner, segment_spill_set,
-        occupied, ranges, loop_depths, allocatable,
-      )
-      is Some(parts) {
+    } else if self.split_segment_around_gap(segment_id, point) is Some(parts) {
       if parts.before is Some(left) {
         before.push(left)
       }
@@ -1201,25 +1206,20 @@ fn split_bundle_at_conflict(
       after.push(segment_id)
     }
   }
-  for side in [before, after] {
-    let mut index = 0
-    while index < side.length() {
-      let segment_id = side[index]
-      if segment_carries_no_use(segments[segment_id], ranges) {
-        spill.push(segment_id)
-        side.remove(index) |> ignore
-      } else {
-        index = index + 1
-      }
-    }
+  self.collect_spills(before)
+  self.collect_spills(after)
+  let split_individually = (before.is_empty() || after.is_empty()) &&
+    spill.is_empty()
+  if split_individually && bundle_segments.length() <= 1 {
+    return false
   }
-  if (before.is_empty() || after.is_empty()) && spill.is_empty() {
-    if bundle_segments.length() <= 1 {
-      return false
-    }
-    spill_sets[spill_set].splits = spill_sets[spill_set].splits + 1
-    context.states[bundle] = BundleSplit
-    statistics.bundle_splits = statistics.bundle_splits + 1
+  spill_sets[spill_set] = {
+    ..state,
+    remaining_splits: state.remaining_splits - 1,
+  }
+  context.states[bundle] = BundleSplit
+  statistics.bundle_splits = statistics.bundle_splits + 1
+  if split_individually {
     // The spill partition is empty, so every segment above carried a use.
     for segment_id in bundle_segments {
       enqueue_child_bundle(
@@ -1236,9 +1236,6 @@ fn split_bundle_at_conflict(
     }
     return true
   }
-  spill_sets[spill_set].splits = spill_sets[spill_set].splits + 1
-  context.states[bundle] = BundleSplit
-  statistics.bundle_splits = statistics.bundle_splits + 1
   for segment_id in spill {
     add_to_spill_bundle(
       spill_set,
@@ -1281,25 +1278,25 @@ fn split_bundle_at_conflict(
 
 ///|
 #valtype
-priv struct SplitCandidate {
-  register : Int32
-  cost : Int32
-  point : ProgramPoint
+priv enum SplitCandidate {
+  NoSplit
+  Split(register~ : Int32, cost~ : Int32, point~ : ProgramPoint)
 }
 
 ///|
-fn SplitCandidate::preferred_to(
+fn SplitCandidate::improved_by(
   self : SplitCandidate,
-  best : SplitCandidate?,
+  candidate_cost : Int32,
+  candidate_point : ProgramPoint,
   block_order : Array[Int32],
 ) -> Bool {
-  match best {
-    None => true
-    Some(best) =>
-      self.cost < best.cost ||
+  match self {
+    NoSplit => true
+    Split(cost~, point~, ..) =>
+      candidate_cost < cost ||
       (
-        self.cost == best.cost &&
-        self.point.compare_with_order(best.point, block_order) > 0
+        candidate_cost == cost &&
+        candidate_point.compare_with_order(point, block_order) > 0
       )
   }
 }
@@ -1314,7 +1311,7 @@ fn[F : FunctionView] allocate_split_spill_segments(
   environment : MachineEnv,
   register_indexes : PhysicalRegisterIndex,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   segment_owner : Array[Int32],
   occupied : RegisterAllocationIndex,
   clobbers : RegisterClobberIndex,
@@ -1331,8 +1328,12 @@ fn[F : FunctionView] allocate_split_spill_segments(
     let child = context.add_bundle([seg_id], segments, spill_set, ranges~)
     segment_owner[seg_id] = child
     let segment = segments[seg_id]
+    guard segments_by_value[segment.value.id] is SeveralSegments(peers) else {
+      force_spill_bundle(child, context, segments)
+      continue
+    }
     let mut kept_register = -1
-    for peer_id in segments_by_value[segment.value.id] {
+    for peer_id in peers {
       let peer = segments[peer_id]
       if peer.range.end.block == segment.range.start.block &&
         peer.range.end.inst + 1 == segment.range.start.inst &&
@@ -1355,9 +1356,9 @@ fn[F : FunctionView] allocate_split_spill_segments(
               ),
               reg,
             )
-          let assigned = occupied.seek_key(slot, occupied.starts[seg_id])
-          let busy = assigned >= 0 &&
-            occupied.starts[assigned] <= occupied.ends[seg_id]
+          let node = occupied.nodes[seg_id]
+          let assigned = occupied.seek_key(slot, node.start)
+          let busy = assigned >= 0 && occupied.nodes[assigned].start <= node.end
           if !clobbered_at_handoff &&
             !busy &&
             !clobbers.first_intersection(slot, [seg_id], occupied).present {
@@ -1450,13 +1451,13 @@ fn validate_bundle_allocations(
       seen_segments[segment_id] = true
     }
   }
-  for segment in segments {
-    let owner = segment_owner[segment.id]
+  for segment_id, segment in segments {
+    let owner = segment_owner[segment_id]
     if owner < 0 ||
       owner >= context.states.length() ||
-      !seen_segments[segment.id] {
+      !seen_segments[segment_id] {
       raise InvalidPlan(
-        message="invalid allocation bundle ownership for segment \{segment.id}: owner \{owner}",
+        message="invalid allocation bundle ownership for segment \{segment_id}: owner \{owner}",
       )
     }
     match (context.states[owner], segment.location) {
@@ -1464,7 +1465,7 @@ fn validate_bundle_allocations(
       (BundleSpill, SegmentSpill) => ()
       _ =>
         raise InvalidPlan(
-          message="incomplete atomic bundle allocation for segment \{segment.id} in bundle \{owner}",
+          message="incomplete atomic bundle allocation for segment \{segment_id} in bundle \{owner}",
         )
     }
   }
@@ -1476,7 +1477,7 @@ fn[F : FunctionView] allocate_bundles(
   environment : MachineEnv,
   ranges : LiveRangeSet,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   loop_depths : Array[Int32],
   bundle_plan : ProductionBundlePlan,
   session : AllocationSession,
@@ -1510,6 +1511,15 @@ fn[F : FunctionView] allocate_bundles(
     ranges.block_order,
     aliases=register_indexes.aliases,
   )
+  let splitter : SegmentSplitter = {
+    spill: [],
+    occupied,
+    segments_by_value,
+    segment_spill_set,
+    ranges,
+    loop_depths,
+    allocatable: environment.allocatable_regs,
+  }
   let clobbers = build_register_clobber_index(
     function,
     environment,
@@ -1540,21 +1550,24 @@ fn[F : FunctionView] allocate_bundles(
   let mut probe_id = 0
   let queue = BundleQueue::for_session(session, context.states.length())
   let initial = InitialBundleQueue(queue, context)
+  let registers = environment.allocatable_regs[:]
   let probe_starts = FixedArray::make(
-    environment.allocatable_regs.length(),
+    registers.length(),
     BundleProbeStart::Unsearched,
   )
   statistics.max_queue_length = context.states.length()
-  while initial.pop(queue) is Some((bundle, queue_hint)) {
+
+  allocate~: while initial.pop(queue) is Queued(bundle, queue_hint) {
     statistics.queue_pops = statistics.queue_pops + 1
     if !(context.states[bundle] is BundlePending) {
-      continue
+      continue allocate~
     }
+    let spill_set = spill_sets[context.spill_sets[bundle]]
+    let bundle_segments = context.segments[bundle]
     bundle_preferred_registers(
-      bundle,
-      context,
-      if spill_sets[context.spill_sets[bundle]].hint >= 0 {
-        spill_sets[context.spill_sets[bundle]].hint
+      bundle_segments,
+      if spill_set.hint >= 0 {
+        spill_set.hint
       } else {
         queue_hint
       },
@@ -1578,35 +1591,29 @@ fn[F : FunctionView] allocate_bundles(
       reuse_order,
     )
     let mut free_register : Int32? = None
-    let mut eviction : Int32? = None
-    eviction_conflicts.clear()
-    let mut split : SplitCandidate? = None
-    let class = bundle_class(bundle, context, segments)
-    let register_count = register_order.length() +
-      environment.allocatable_regs.length()
+    let class = segments[bundle_segments[0]].value.class
+    let register_count = register_order.length() + registers.length()
     // A single range can usually take a free register. In that case there
     // is no need to compute split points or eviction costs for earlier choices.
-    let single = context.segments[bundle].length() == 1
+    let single = bundle_segments.length() == 1
     if single {
-      let only = context.segments[bundle][0]
+      let { start, end, .. } = occupied.nodes[bundle_segments[0]]
       fn check_single_free(register : Int32) -> Bool {
-        if register < 0 || environment.allocatable_regs[register].class != class {
+        if register < 0 || registers[register].class != class {
           return false
         }
         statistics.register_probes += 1
-        let assigned = occupied.seek_key(register, occupied.starts[only])
+        let assigned = occupied.seek_key(register, start)
         // Scoring revisits these slots before any allocation changes.
         if assigned >= 0 {
           statistics.occupied_segments_scanned += 1
-          if occupied.starts[assigned] <= occupied.ends[only] {
+          if occupied.nodes[assigned].start <= end {
             probe_starts[register] = Occupied(assigned)
             return false
           }
         }
         let clobber = clobbers.first_intersection(
-          register,
-          context.segments[bundle],
-          occupied,
+          register, bundle_segments, occupied,
         )
         if !clobber.present {
           return true
@@ -1646,25 +1653,19 @@ fn[F : FunctionView] allocate_bundles(
     } else if !reuse_order.is_empty() {
       let probe_first_free_in = fn(order : Array[Int32]) -> Int32? {
         for register in order {
-          if environment.allocatable_regs[register].class != class {
+          if registers[register].class != class {
             continue
-          }
-          while conflict_marks.length() < context.states.length() {
-            conflict_marks.push(0)
           }
           probe_id = probe_id + 1
           probe_bundle_register(
             bundle,
             register,
             context,
-            segments,
-            segment_owner,
+            bundle_segments,
             occupied,
             clobbers,
-            ranges.block_order,
             conflict_marks,
             probe_id,
-            probe_conflicts,
             probe,
             statistics,
             conflict_policy=reject_conflicts(),
@@ -1680,9 +1681,18 @@ fn[F : FunctionView] allocate_bundles(
         free_register = probe_first_free_in(reuse_order)
       }
     }
+    if free_register is Some(register) {
+      record_bundle_allocation(
+        bundle, context, register, environment, segments, occupied, preferred_by_value,
+        spill_sets,
+      )
+      continue allocate~
+    }
+    let mut eviction : Int32? = None
+    eviction_conflicts.clear()
+    let mut split : SplitCandidate = NoSplit
     let minimal = context.minimals[bundle]
-    let spill_set = spill_sets[context.spill_sets[bundle]]
-    let can_split = !minimal && spill_set.splits < spill_set.split_limit
+    let can_split = !minimal && spill_set.remaining_splits > 0
     let eviction_limit = if !minimal || context.fixed_constraints[bundle] {
       context.weights[bundle] - 1
     } else {
@@ -1694,7 +1704,7 @@ fn[F : FunctionView] allocate_bundles(
       limited_conflicts(eviction_limit)
     }
     for candidate in 0..<register_count {
-      if free_register is Some(_) || (single && eviction_limit < 0) {
+      if single && eviction_limit < 0 {
         break
       }
       let register = bundle_register_candidate(
@@ -1703,26 +1713,20 @@ fn[F : FunctionView] allocate_bundles(
       if register < 0 {
         continue
       }
-      let reg = environment.allocatable_regs[register]
+      let reg = registers[register]
       if reg.class != class {
         continue
-      }
-      while conflict_marks.length() < context.states.length() {
-        conflict_marks.push(0)
       }
       probe_id = probe_id + 1
       probe_bundle_register(
         bundle,
         register,
         context,
-        segments,
-        segment_owner,
+        bundle_segments,
         occupied,
         clobbers,
-        ranges.block_order,
         conflict_marks,
         probe_id,
-        probe_conflicts,
         probe,
         statistics,
         conflict_policy~,
@@ -1732,8 +1736,11 @@ fn[F : FunctionView] allocate_bundles(
         continue
       }
       if !probe.clobbered && probe.conflicts.is_empty() {
-        free_register = Some(register)
-        break
+        record_bundle_allocation(
+          bundle, context, register, environment, segments, occupied, preferred_by_value,
+          spill_sets,
+        )
+        continue allocate~
       }
       if !probe.clobbered && probe.conflict_cost <= eviction_limit {
         // A legal eviction always wins over splitting. Only a strictly
@@ -1745,22 +1752,10 @@ fn[F : FunctionView] allocate_bundles(
       } else if eviction is None && can_split && probe.has_first_conflict {
         let conflict_point = probe.first_conflict
         let move_cost = use_weight(conflict_point, LiveDef, AnyReg, loop_depths)
-        let candidate : SplitCandidate = {
-          register,
-          cost: move_cost,
-          point: conflict_point,
-        }
-        if candidate.preferred_to(split, ranges.block_order) {
-          split = Some(candidate)
+        if split.improved_by(move_cost, conflict_point, ranges.block_order) {
+          split = Split(register~, cost=move_cost, point=conflict_point)
         }
       }
-    }
-    if free_register is Some(register) {
-      record_bundle_allocation(
-        bundle, context, register, environment, segments, occupied, preferred_by_value,
-        spill_sets,
-      )
-      continue
     }
     if eviction is Some(register) {
       evict_bundle_conflicts(
@@ -1773,27 +1768,17 @@ fn[F : FunctionView] allocate_bundles(
         bundle, context, register, environment, segments, occupied, preferred_by_value,
         spill_sets,
       )
-      continue
+      continue allocate~
     }
-    let did_split = split is Some(candidate) &&
-      split_bundle_at_conflict(
-        bundle,
-        candidate.point,
-        candidate.register,
-        context,
-        segment_owner,
-        queue,
-        segments,
-        segments_by_value,
-        segment_spill_set,
-        spill_sets,
-        occupied,
-        ranges,
-        loop_depths,
-        environment.allocatable_regs,
-        statistics,
+    let did_split = split is Split(register~, point~, ..) &&
+      splitter.split_bundle_at_conflict(
+        bundle, point, register, context, queue, spill_sets, statistics,
       )
-    if !did_split {
+    if did_split {
+      while conflict_marks.length() < context.states.length() {
+        conflict_marks.push(0)
+      }
+    } else {
       context.states[bundle] = BundleDeferredSpill
     }
     statistics.max_queue_length = statistics.max_queue_length.max(
@@ -1820,12 +1805,12 @@ fn[F : FunctionView] allocate_bundles(
       )
     }
   }
-  while second_chance.pop() is Some((bundle, _)) {
+  while second_chance.pop() is Queued(bundle, _) {
     guard context.states[bundle] is BundleDeferredSpill else { continue }
     statistics.second_chance_attempts = statistics.second_chance_attempts + 1
+    let bundle_segments = context.segments[bundle]
     bundle_preferred_registers(
-      bundle,
-      context,
+      bundle_segments,
       spill_sets[context.spill_sets[bundle]].hint,
       segments,
       environment,
@@ -1849,60 +1834,53 @@ fn[F : FunctionView] allocate_bundles(
     for register in reuse_order {
       push_bundle_register_index(register_order, register_order_marks, register)
     }
-    let mut free_register = -1
-    for
-      candidate in 0..<(register_order.length() +
-      environment.allocatable_regs.length()) {
+    let class = segments[bundle_segments[0]].value.class
+    for candidate in 0..<(register_order.length() + registers.length()) {
       let register = bundle_register_candidate(
         register_order, register_order_marks, candidate,
       )
       if register < 0 {
         continue
       }
-      let reg = environment.allocatable_regs[register]
-      if reg.class != bundle_class(bundle, context, segments) {
+      let reg = registers[register]
+      if reg.class != class {
         continue
-      }
-      while conflict_marks.length() < context.states.length() {
-        conflict_marks.push(0)
       }
       probe_id = probe_id + 1
       probe_bundle_register(
         bundle,
         register,
         context,
-        segments,
-        segment_owner,
+        bundle_segments,
         occupied,
         clobbers,
-        ranges.block_order,
         conflict_marks,
         probe_id,
-        probe_conflicts,
         probe,
         statistics,
         conflict_policy=reject_conflicts(),
       )
       if !probe.clobbered && probe.conflicts.is_empty() {
-        free_register = register
+        record_bundle_allocation(
+          bundle, context, register, environment, segments, occupied, preferred_by_value,
+          spill_sets,
+        )
         break
       }
-    }
-    if free_register >= 0 {
-      record_bundle_allocation(
-        bundle, context, free_register, environment, segments, occupied, preferred_by_value,
-        spill_sets,
-      )
-    } else if spill_sets[context.spill_sets[bundle]].spill_bundle ==
-      Some(bundle) &&
-      context.segments[bundle].length() > 1 {
-      allocate_split_spill_segments(
-        function, bundle, context, environment, register_indexes, segments, segments_by_value,
-        segment_owner, occupied, clobbers, ranges, preferred_by_value, spill_sets,
-        statistics,
-      )
-    } else {
-      force_spill_bundle(bundle, context, segments)
+    } nobreak {
+      if spill_sets[context.spill_sets[bundle]].spill_bundle == Some(bundle) &&
+        bundle_segments.length() > 1 {
+        allocate_split_spill_segments(
+          function, bundle, context, environment, register_indexes, segments, segments_by_value,
+          segment_owner, occupied, clobbers, ranges, preferred_by_value, spill_sets,
+          statistics,
+        )
+        while conflict_marks.length() < context.states.length() {
+          conflict_marks.push(0)
+        }
+      } else {
+        force_spill_bundle(bundle, context, segments)
+      }
     }
   }
   if verify {

@@ -122,11 +122,9 @@ fn[Inst] Function::allocate_block(
   parameter_types : Array[ValueType],
 ) -> Block {
   let block = Block(self.owner, self.blocks.length())
-  let parameters : Array[Value] = [
-    for ty in parameter_types => {
-      self.allocate_value(ty, BlockParameter(block.id))
-    }
-  ]
+  let parameters = parameter_types.map(ty => {
+    self.allocate_value(ty, BlockParameter(block.id))
+  })
   self.blocks.push({ parameters, body: [], terminator: None, layout_index: -1, })
   block
 }

@@ -98,36 +98,42 @@ fn[Inst] Function::compact_emission_loops(
 /// Keep the register-allocation order intact. Emission alone places returning
 /// helper diamonds after the normal blocks, preserving every original edge.
 pub fn[Inst] Function::emission_layout(self : Function[Inst]) -> Array[Block] {
-  let layout = self.layout()
+  let layout = self.layout
   let calls = Array::makei(self.blocks.length(), id => {
     self.blocks[id].body.any(inst => {
       self.instructions[inst.id].clobber_count != 0
     })
   })
   let cold = Array::make(self.blocks.length(), false)
+  fn mark_cold(slow : Block, fast : Block) -> Unit {
+    if !calls[slow.id] || calls[fast.id] || slow == layout[0] {
+      return
+    }
+    guard self.blocks[slow.id].terminator is Some(slow_term) &&
+      self.instructions[slow_term.id].successors is [joined] else {
+      return
+    }
+    if fast == joined.target {
+      cold[slow.id] = true
+    } else if self.blocks[fast.id].terminator is Some(fast_term) &&
+      self.instructions[fast_term.id].successors is [other_join] &&
+      joined.target == other_join.target {
+      cold[slow.id] = true
+    }
+  }
   for block in layout {
     guard self.blocks[block.id].terminator is Some(term) &&
       self.instructions[term.id].successors is [left, right] else {
       continue
     }
-    for
-      (slow, fast) in [(left.target, right.target), (right.target, left.target)] {
-      if !calls[slow.id] || calls[fast.id] || slow == layout[0] {
-        continue
-      }
-      guard self.blocks[slow.id].terminator is Some(slow_term) &&
-        self.instructions[slow_term.id].successors is [joined] else {
-        continue
-      }
-      if fast == joined.target {
-        cold[slow.id] = true
-      } else if self.blocks[fast.id].terminator is Some(fast_term) &&
-        self.instructions[fast_term.id].successors is [other_join] &&
-        joined.target == other_join.target {
-        cold[slow.id] = true
-      }
+    mark_cold(left.target, right.target)
+    mark_cold(right.target, left.target)
+  }
+  let result = self.compact_emission_loops(layout, cold, calls)
+  for block in layout {
+    if cold[block.id] {
+      result.push(block)
     }
   }
-  self.compact_emission_loops(layout, cold, calls) +
-  layout.filter(block => cold[block.id])
+  result
 }

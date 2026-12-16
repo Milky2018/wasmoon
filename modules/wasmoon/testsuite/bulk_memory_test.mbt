@@ -270,3 +270,28 @@ test "fixed fill truncates its byte and validates the complete range" {
     assert_true(@testsuite.compare_result_errors_contain(out, "bounds"))
   }
 }
+
+///|
+test "folded lengths split a fill and a copy in the same block" {
+  let source =
+    #|(module
+    #|  (memory 1)
+    #|  (func (export "run") (param $base i32) (param $byte i32) (result i32)
+    #|    local.get $base local.get $byte i32.const 2 i32.const 2 i32.add memory.fill
+    #|    local.get $base i32.const 4 i32.add local.get $base
+    #|    i32.const 3 i32.const 1 i32.add memory.copy
+    #|    local.get $base i32.load8_u offset=7))
+  inspect(
+    @testsuite.compare_jit_interp_with_opt_level(
+      source,
+      "run",
+      [I32(11), I32(42)],
+      2,
+    ).to_string(),
+    content=(
+      #|JIT: I32(42)
+      #|Interpreter: I32(42)
+      #|Result: MATCH
+    ),
+  )
+}

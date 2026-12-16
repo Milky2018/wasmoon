@@ -165,3 +165,28 @@ test "short loop hoists invariant arithmetic and keeps a potentially trapping di
   )
   func.verify()
 }
+
+///|
+test "sinking terminator operands preserves the prefix of each block" {
+  let b = @milkir.FunctionBuilder("sink_prefix")
+  let x = b.add_param(I32)
+  b.add_result(I32)
+  b.add_result(I32)
+  let yes = b.create_block()
+  let no = b.create_block()
+  let a = b.iconst_i32(11)
+  let c = b.iconst_i32(13)
+  b.brnz(x, yes, no)
+  b.switch_to_block(yes)
+  b.return_([b.iadd(x, x), a])
+  b.switch_to_block(no)
+  b.return_([b.imul(x, x), c])
+  let f = b.get_function()
+  let prefix = [yes.instruction_ids()[0], no.instruction_ids()[0]]
+  inspect(sink_single_use_materializations(f).changed, content="true")
+  f.verify()
+  for i, block in [yes, no] {
+    inspect(block.instruction_count(), content="2")
+    inspect(block.instruction_ids()[0] == prefix[i], content="true")
+  }
+}

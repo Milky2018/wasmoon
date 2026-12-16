@@ -840,3 +840,21 @@ test "tied late reads of different values conflict in every operand order" {
     assert_true(result is Err(InvalidPlan(message=_)))
   }
 }
+
+///|
+test "forwarding is local to the instruction that defines the value early" {
+  let v = value(0)
+  let producer = @regalloc.Operand::def(v).with_timing(Early)
+  let read = @regalloc.Operand::use_reg(v)
+  let function = single_block(
+    1,
+    [[producer, read.with_timing(Late)], [read, read, read]],
+    [[], []],
+  )
+  let plan = @regalloc.allocate_function(
+    function,
+    MachineEnv([int_reg(0)], [int_reg(1)]),
+  )
+  assert_eq(plan.operand_location(0, 0), plan.operand_location(0, 1))
+  assert_eq(plan.operand_location(1, 2), plan.value_location(0))
+}

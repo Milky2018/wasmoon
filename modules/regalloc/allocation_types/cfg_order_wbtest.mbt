@@ -36,3 +36,13 @@ test "residency analysis can distinguish an unvisited cycle from seeded blocks" 
     content="[0, 1, 2, 3]",
   )
 }
+
+///|
+test "CFG order visits each seeded component once before unrooted cycles" {
+  let successors = [[1, 2, 1, -1, 8], [2], [], [4], [3], [6], [], []]
+  let has_predecessor = [false, true, true, true, true, false, true, false]
+  debug_inspect(
+    verification_block_order(successors, has_predecessor),
+    content="[7, 5, 6, 0, 1, 2, 3, 4]",
+  )
+}

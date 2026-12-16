@@ -144,10 +144,9 @@ fn bundle_span_runs_for_root(
   match span_cache[root] {
     Some(runs) => runs
     None => {
-      let spans : Array[BundlePlanSpan] = []
-      for range in by_id[root].unwrap().ranges {
-        spans.push(bundle_span(range, block_order))
-      }
+      let spans = by_id[root].unwrap().ranges.map(range => {
+        bundle_span(range, block_order)
+      })
       let runs : BundleSpanRuns = { levels: [Some(spans)], }
       span_cache[root] = Some(runs)
       runs
@@ -215,7 +214,9 @@ fn merge_bundle_spans(
   lhs : Array[BundlePlanSpan],
   rhs : Array[BundlePlanSpan],
 ) -> Array[BundlePlanSpan] {
-  let merged : Array[BundlePlanSpan] = []
+  let merged : Array[BundlePlanSpan] = Array(
+    capacity=lhs.length() + rhs.length(),
+  )
   let mut lhs_index = 0
   let mut rhs_index = 0
   while lhs_index < lhs.length() && rhs_index < rhs.length() {
@@ -412,13 +413,13 @@ fn build_production_bundle_plan_from_range_edges(
   } else {
     []
   }
-  for segment in segments {
+  for segment_id, segment in segments {
     let range = ranges.get_by_vreg(segment.value).unwrap()
     let bundle = range_to_bundle[range.id]
     if verify {
-      segment_to_bundle[segment.id] = bundle
+      segment_to_bundle[segment_id] = bundle
     }
-    bundle_segments[bundle].push(segment.id)
+    bundle_segments[bundle].push(segment_id)
   }
   for segment_ids in bundle_segments {
     if segment_ids.length() < 2 {

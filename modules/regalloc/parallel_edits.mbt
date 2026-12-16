@@ -1,12 +1,4 @@
 ///|
-#derive(Eq)
-priv struct PlanMove {
-  value : VirtualReg
-  from : Location
-  to : Location
-}
-
-///|
 fn move_aliases(lhs : Location, rhs : Location) -> Bool {
   if lhs.is_register() && rhs.is_register() {
     same_physical_register(lhs.register_unchecked(), rhs.register_unchecked())
@@ -16,18 +8,38 @@ fn move_aliases(lhs : Location, rhs : Location) -> Bool {
 }
 
 ///|
-fn move_source_is_pending(moves : Array[PlanMove], location : Location) -> Bool {
+fn move_source_is_pending(
+  moves : Array[AllocationEdit],
+  location : Location,
+) -> Bool {
   moves.any(transfer => move_aliases(transfer.from, location))
 }
 
 ///|
-fn resolve_plan_moves(
-  moves : Array[PlanMove],
+priv struct MoveResolver {
+  pending : Array[AllocationEdit]
+  deferred : Array[AllocationEdit]
+  reserved : Array[Location]
+  result : Array[AllocationEdit]
+}
+
+///|
+fn MoveResolver::MoveResolver() -> MoveResolver {
+  { pending: [], deferred: [], reserved: [], result: [], }
+}
+
+///|
+/// The returned view is consumed before the next group reuses the buffers.
+fn MoveResolver::resolve(
+  self : MoveResolver,
+  moves : Array[AllocationEdit],
   environment : MachineEnv,
-) -> Array[PlanMove] raise VerifyError {
-  let pending : Array[PlanMove] = []
-  let deferred : Array[PlanMove] = []
-  let reserved : Array[Location] = []
+) -> ArrayView[AllocationEdit] raise VerifyError {
+  let { pending, deferred, reserved, result, } = self
+  pending.clear()
+  deferred.clear()
+  reserved.clear()
+  result.clear()
   for transfer in moves {
     if move_aliases(transfer.from, transfer.to) {
       reserved.push(transfer.to)
@@ -58,7 +70,6 @@ fn resolve_plan_moves(
     }
     None
   }
-  let result : Array[PlanMove] = []
   while !pending.is_empty() {
     let mut blocked_stack_copy = false
     let ready = for index, transfer in pending {
@@ -115,16 +126,7 @@ fn resolve_plan_moves(
     }
   }
   result.append(deferred)
-  result
-}
-
-///|
-fn instruction_edit_key(position : EditPosition) -> (Int32, Int32)? {
-  match position {
-    Before(instruction) => Some((0, instruction))
-    After(instruction) => Some((1, instruction))
-    Edge(_) => None
-  }
+  result[:]
 }
 
 ///|
@@ -133,34 +135,20 @@ fn[S : AllocationSink] resolve_instruction_edits(
   environment : MachineEnv,
 ) -> Unit raise VerifyError {
   let original = plan.edits
-  let positions : Array[EditPosition] = []
-  let moves_by_position : Map[(Int32, Int32), Array[PlanMove]] = Map([])
+  // Map.each visits positions in first-seen order. All edits in a group
+  // share the same position, including any temporary moves made for cycles.
+  let moves_by_position : Map[EditPosition, Array[AllocationEdit]] = Map([])
   for edit in original {
-    if instruction_edit_key(edit.position) is Some(key) {
-      match moves_by_position.get(key) {
-        Some(moves) =>
-          moves.push({ value: edit.value, from: edit.from, to: edit.to, })
-        None => {
-          positions.push(edit.position)
-          moves_by_position[key] = [
-            { value: edit.value, from: edit.from, to: edit.to, },
-          ]
-        }
-      }
+    if edit.position is (Before(_) | After(_)) {
+      moves_by_position.get_or_init(edit.position, () => []).push(edit)
     }
   }
-  for position in positions {
-    let key = instruction_edit_key(position).unwrap()
-    let moves = moves_by_position.get(key).unwrap()
-    for transfer in resolve_plan_moves(moves, environment) {
-      plan.sink.add_edit({
-        value: transfer.value,
-        from: transfer.from,
-        to: transfer.to,
-        position,
-      })
+  let resolver = MoveResolver()
+  moves_by_position.each((_, moves) => {
+    for transfer in resolver.resolve(moves, environment) {
+      plan.sink.add_edit(transfer)
     }
-  }
+  })
   for edit in original {
     if edit.position is Edge(_) {
       plan.sink.add_edit(edit)

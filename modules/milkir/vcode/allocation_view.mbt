@@ -122,8 +122,10 @@ pub fn[Inst] Function::allocation_instruction_operands(
   instruction : Int32,
 ) -> ArrayView[AllocationOperand] {
   let data = self.instructions[instruction]
-  self.operands[data.operand_start:data.operand_start +
-  data.allocation_operand_count]
+  self.operands.exact_view(
+    start=data.operand_start,
+    end=data.operand_start + data.allocation_operand_count,
+  )
 }
 
 ///|
@@ -132,5 +134,8 @@ pub fn[Inst] Function::allocation_instruction_clobbers(
   instruction : Int32,
 ) -> ArrayView[PhysicalReg] {
   let data = self.instructions[instruction]
-  self.clobbers[data.clobber_start:data.clobber_start + data.clobber_count]
+  self.clobbers.exact_view(
+    start=data.clobber_start,
+    end=data.clobber_start + data.clobber_count,
+  )
 }

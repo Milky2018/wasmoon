@@ -17,9 +17,10 @@ test "GVN derives policy from opcode semantics" {
   })
   debug_inspect(
     instructions.map(fn(inst) {
+      let semantics = opcode_semantics(inst.opcode)
       let pure_single_result = inst.results.length() == 1 &&
-        opcode_semantics(inst.opcode).can_stage_as_pure_candidate()
-      (pure_single_result, is_gvn_candidate(inst))
+        semantics.can_stage_as_pure_candidate()
+      (pure_single_result, is_gvn_candidate(inst, semantics))
     }),
     content=(
       #|[

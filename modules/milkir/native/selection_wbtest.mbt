@@ -864,6 +864,23 @@ test "indexed stores retain a shared index used in their payload" {
 }
 
 ///|
+test "indexed stores retain the base bitcast used as their payload" {
+  let b = @milkir.FunctionBuilder("shared_base_store_payload")
+  let base = b.add_param(Ptr)
+  let index = b.add_param(I32)
+  let bits = b.bitcast(I64, base)
+  b.store_ptr(I64, bits, bits, b.uextend(I64, index))
+  b.return_([])
+  let function = b.finalize()
+  function.verify_core()
+  let trace = trace_lowering(function, folds_unsigned_index_into_memory=true)
+  assert_true(
+    trace.operations is [Convert(Bitcast(Ptr64, I64)), StoreIndexed(_, 0)],
+  )
+  debug_inspect(trace.operands, content="[[0], [0, 1, 2]]")
+}
+
+///|
 test "memory selection retains a constant used as both base and offset" {
   let b = @milkir.FunctionBuilder("shared_constant_address")
   let condition = b.add_param(I32)

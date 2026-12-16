@@ -27,15 +27,16 @@ fn validate_function(
   }
 
   // Set up locals: params + declared locals
-  let locals : Array[@types.ValueType] = []
-  let local_init : Array[Bool] = []
+  let local_count = func_type.params.length() + code.locals.length()
+  let locals : Array[@types.ValueType] = Array(capacity=local_count)
+  let local_init : Array[Bool] = Array(capacity=local_count)
   // Parameters are always initialized (provided by caller)
-  for param in func_type.params {
+  for param in func_type.params[:] {
     locals.push(param)
     local_init.push(true)
   }
   // Declared locals: initialized only if they have a default value (not non-nullable ref)
-  for local_type in code.locals {
+  for local_type in code.locals[:] {
     locals.push(local_type)
     // Non-nullable reference types don't have a default value, so they start uninitialized
     local_init.push(!is_non_nullable_ref(local_type))
@@ -112,8 +113,8 @@ fn validate_expr(
                 continue
               }
             }
-            let results = get_block_results(ctx, bt)
-            let params = get_block_params(ctx, bt)
+            let results = get_block_results(ctx, bt)[:]
+            let params = get_block_params(ctx, bt)[:]
             if results.length() > 1 || !params.is_empty() {
               require_feature(ctx.features.multi_value, "multi-value")
             }
@@ -161,9 +162,7 @@ fn validate_expr(
             inner.pop(results[i])
           }
           // Each branch starts with the enclosing definite-initialization state.
-          for i in 0..<saved_init.length() {
-            ctx.local_init[i] = saved_init[i]
-          }
+          ctx.local_init.mut_view().blit_from_array(saved_init[:])
         }
         ExitControl(outer, results) => {
           ctx.labels.pop() |> ignore
@@ -198,13 +197,8 @@ fn validate_expr(
 ///|
 priv enum ValidationTask {
   Sequence(ArrayView[@types.Instruction], OperandStack)
-  FinishBranch(
-    OperandStack,
-    ReadOnlyArray[@types.ValueType],
-    Array[Bool],
-    String,
-  )
-  ExitControl(OperandStack, ReadOnlyArray[@types.ValueType])
+  FinishBranch(OperandStack, ArrayView[@types.ValueType], Array[Bool], String)
+  ExitControl(OperandStack, ArrayView[@types.ValueType])
 }
 
 ///|
@@ -248,7 +242,7 @@ fn validate_catch_handlers(
         "\{name} handler arity mismatch: \{supplied}, label expects \{expected.length()}",
       )
     }
-    for i, param in params {
+    for i, param in params[:] {
       if !ctx.subtyping_ctx.value_type_subtype(param, expected[i]) {
         raise TypeMismatch(
           "\{name} handler type mismatch: tag param \{i} has type \{param}, label expects \{expected[i]}",

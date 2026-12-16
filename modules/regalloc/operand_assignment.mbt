@@ -36,7 +36,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   register_home_segments : Array[Array[Int32]],
   resident_by_register : Array[Int32],
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   borrow_slots : Array[Int32?],
   restored_residents : Array[(Int32, Int32, Int32, Int32)],
   recent_value_by_register : Array[Int32],
@@ -55,7 +55,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
     for _ in environment.allocatable_regs {
       register_home_segments.push([])
     }
-    for segment in segments {
+    for segment_id, segment in segments {
       if !(segment.location is Unassigned) &&
         plan.sink.value_location(segment.value.id) is Some(home) &&
         home.is_register() &&
@@ -64,7 +64,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
           home.register_unchecked(),
         )
         is Some(index) {
-        register_home_segments[index].push(segment.id)
+        register_home_segments[index].push(segment_id)
       }
     }
     for home_segments in register_home_segments {
@@ -276,7 +276,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
   instruction_index : Int32,
   operands : ArrayView[Operand],
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order : Array[Int32],
   locations : Array[Location],
   resident_operand_segments : Array[Int32?],
@@ -328,6 +328,14 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
 
 ///|
 #valtype
+priv struct PlacementSite {
+  block : Int32
+  instruction_index : Int32
+  operands : ArrayView[Operand]
+}
+
+///|
+#valtype
 priv struct PlacedOperand {
   index : Int32
   location : Location
@@ -340,7 +348,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   function : F,
   environment : MachineEnv,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order~ : Array[Int32] = [],
   loop_depths~ : Array[Int32] = [],
   session~ : AllocationSession = AllocationSession(),
@@ -358,13 +366,13 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   for _ in 0..<function.block_count() {
     block_entry_segments.push([])
   }
-  for segment in segments {
+  for segment_id, segment in segments {
     if segment.range.start.inst == -1 &&
       segment.range.start.block >= 0 &&
       segment.range.start.block < function.block_count() &&
       segment.location is SegmentReg(reg) &&
       plan.sink.value_location(segment.value.id) == Some(reg_location(reg)) {
-      block_entry_segments[segment.range.start.block].push(segment.id)
+      block_entry_segments[segment.range.start.block].push(segment_id)
     }
   }
   let placement_heads : Array[Int32] = []
@@ -405,6 +413,277 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     environment.allocatable_regs.length(),
     -2,
   )
+  fn early_result_live_out(
+    block : Int32,
+    instruction_index : Int32,
+    operands : ArrayView[Operand],
+    value : VirtualReg,
+  ) -> Bool {
+    !operands.any(op => {
+      op.vreg == value && op.timing is Late && !(op.role is Use)
+    }) &&
+    value_live_after_instruction(
+      function, block, instruction_index, value, segments, segments_by_value, block_order,
+    )
+  }
+  // Pass the current instruction explicitly so the placement helpers only
+  // capture the scratch arrays once, outside the instruction loop.
+  fn place_operand_ties(site : PlacementSite) -> Unit raise VerifyError {
+    let { block, instruction_index, operands, } = site
+    fn conflicts_with_tie(slot : Int32, index : Int32) -> Bool {
+      guard operand_tie_slots[index] != Some(slot) else { return false }
+      let phases = OperandPhases::empty().with_operand(
+        operands[index],
+        !forwarded.is_empty() && forwarded[index],
+      )
+      if operand_tie_slots[index] is Some(_) {
+        // An unplaced group's proposals do not yet locate its outputs.
+        // Its full interference is checked when the group is placed.
+        return ties[slot].phases.reads_conflict(phases)
+      }
+      let live_out = phases.early_def is Present(value) &&
+        ties[slot].phases.late_def is Present(_) &&
+        early_result_live_out(block, instruction_index, operands, value)
+      ties[slot].phases.interferes({ ..phases, early_live_out: live_out, })
+    }
+    // A mandated tie cannot move. Relocate flexible operands whose
+    // candidate would be overwritten by its preload or an early write.
+    for slot, group in ties {
+      let required = match group.constraint {
+        FixedReg(reg) => reg_location(reg)
+        PreservedHome => group.preserved_home.unwrap()
+        _ => continue
+      }
+      group.location = Some(required)
+      for index, operand in operands {
+        if candidates[index] is Some(location) &&
+          move_aliases(location, required) &&
+          conflicts_with_tie(slot, index) {
+          let constraint = match operand_tie_slots[index] {
+            Some(other) => ties[other].constraint
+            None => operand.constraint
+          }
+          if constraint is FixedReg(_) || constraint is PreservedHome {
+            raise InvalidPlan(
+              message="overlapping operands require the same location",
+            )
+          }
+          let home = plan.sink.value_location(operand.vreg.id).unwrap()
+          candidates[index] = if constraint is AnyLocation &&
+            home.is_spill() &&
+            !move_aliases(home, required) {
+            Some(home)
+          } else {
+            None
+          }
+        }
+      }
+    }
+    fn available_spill(index : Int32, used : Location) -> Location? {
+      let op = operands[index]
+      guard operand_tie_slots[index] is None &&
+        op.constraint is AnyLocation &&
+        plan.sink.value_location(op.vreg.id) is Some(home) &&
+        home.is_spill() &&
+        !move_aliases(home, used) else {
+        return None
+      }
+      for slot, tie in ties {
+        if tie.location is Some(other) &&
+          move_aliases(other, home) &&
+          conflicts_with_tie(slot, index) {
+          return None
+        }
+      }
+      Some(home)
+    }
+    fn conflicts_with_other_operands(
+      slot : Int32,
+      location : Location,
+    ) -> Bool {
+      for other, peer in ties {
+        if other != slot &&
+          peer.location is Some(used) &&
+          move_aliases(used, location) &&
+          ties[slot].phases.interferes(peer.phases) {
+          return true
+        }
+      }
+      for index in 0..<operands.length() {
+        if operand_tie_slots[index] is Some(peer) &&
+          ties[peer].location is Some(_) {
+          continue
+        }
+        if candidates[index] is Some(other) &&
+          move_aliases(other, location) &&
+          conflicts_with_tie(slot, index) &&
+          available_spill(index, location) is None {
+          return true
+        }
+      }
+      false
+    }
+    fn overwrites_live_input(slot : Int32, location : Location) -> Bool {
+      protected_tied_homes.any(entry => {
+        entry.0 == slot && move_aliases(entry.1, location)
+      })
+    }
+    fn different_spill_home(value : PhaseValue, location : Location) -> Bool {
+      value is Present(v) &&
+      plan.sink.value_location(v.id) is Some(home) &&
+      home.is_spill() &&
+      home != location
+    }
+    // Commit one location per group so later ties see its actual reads
+    // and writes, regardless of the order of the instruction's operands.
+    for slot, group in ties {
+      if !(group.constraint is AnyReg || group.constraint is AnyLocation) {
+        if group.location is Some(location) &&
+          overwrites_live_input(slot, location) &&
+          group.phases.incoming is Present(input) &&
+          !operands.any(op => op.vreg == input && !(op.role is Use)) &&
+          value_live_after_instruction(
+            function, block, instruction_index, input, segments, segments_by_value,
+            block_order,
+          ) {
+          raise InvalidPlan(message="tied output overwrites a live input home")
+        }
+        if group.location is Some(location) &&
+          conflicts_with_other_operands(slot, location) {
+          raise InvalidPlan(
+            message="overlapping operands require the same location",
+          )
+        }
+        continue
+      }
+      for index, operand in operands {
+        guard operand_tie_slots[index] == Some(slot) &&
+          candidates[index] is Some(location) else {
+          continue
+        }
+        if location.is_spill() &&
+          !environment.scratch_regs.any(reg => reg.class == operand.vreg.class) &&
+          (
+            different_spill_home(group.phases.incoming, location) ||
+            different_spill_home(group.phases.late_def, location) ||
+            (
+              group.phases.early_live_out &&
+              different_spill_home(group.phases.early_def, location)
+            )
+          ) {
+          // Both preloads and writebacks between spill slots need a move scratch.
+          candidates[index] = None
+          continue
+        }
+        if overwrites_live_input(slot, location) ||
+          conflicts_with_other_operands(slot, location) {
+          candidates[index] = None
+        } else if group.location is None ||
+          (group.constraint is AnyLocation && operand.role is Use) {
+          group.location = Some(location)
+        }
+      }
+      if group.location is Some(location) {
+        for index in 0..<operands.length() {
+          if candidates[index] is Some(other) &&
+            move_aliases(other, location) &&
+            conflicts_with_tie(slot, index) &&
+            available_spill(index, location) is Some(home) {
+            candidates[index] = Some(home)
+          }
+        }
+      }
+    }
+    for index in 0..<operands.length() {
+      if operand_tie_slots[index] is Some(slot) {
+        candidates[index] = ties[slot].location
+      }
+    }
+  }
+  fn operand_phases(site : PlacementSite, index : Int32) -> OperandPhases {
+    if operand_tie_slots[index] is Some(slot) {
+      return ties[slot].phases
+    }
+    let phases = OperandPhases::empty().with_operand(
+      site.operands[index],
+      false,
+    )
+    {
+      ..phases,
+      early_live_out: phases.early_def is Present(v) &&
+      early_result_live_out(
+        site.block,
+        site.instruction_index,
+        site.operands,
+        v,
+      ),
+    }
+  }
+  fn peer_location(
+    site : PlacementSite,
+    index : Int32,
+    include_candidates : Bool,
+  ) -> Location? {
+    match (operand_tie_slots[index], assigned[index]) {
+      (Some(slot), _) => ties[slot].location
+      (None, true) => Some(locations[index])
+      (None, false) if include_candidates ||
+        site.operands[index].constraint is FixedReg(_) ||
+        site.operands[index].constraint is PreservedHome => candidates[index]
+      _ => None
+    }
+  }
+  fn placement_bucket(location : Location) -> Int32 {
+    let id = if location.is_register() {
+      location.register_unchecked().id
+    } else {
+      location.spill_index_unchecked()
+    }
+    (id.hash() & 0x7fffffff) % placement_heads.length()
+  }
+  fn record_placement(
+    site : PlacementSite,
+    index : Int32,
+    location : Location,
+  ) -> Unit {
+    let bucket = placement_bucket(location)
+    let head = placement_heads[bucket]
+    for i = head; i >= 0; i = placements[i].next {
+      let peer = placements[i]
+      if move_aliases(peer.location, location) &&
+        operand_phases(site, peer.index) == operand_phases(site, index) {
+        return
+      }
+    }
+    placement_heads[bucket] = placements.length()
+    placements.push({ index, location, next: head, })
+  }
+  fn conflicts_with_placed(
+    site : PlacementSite,
+    index : Int32,
+    location : Location,
+  ) -> Bool {
+    let head = placement_heads[placement_bucket(location)]
+    for i = head; i >= 0; i = placements[i].next {
+      let peer = placements[i]
+      if move_aliases(peer.location, location) &&
+        operand_phases(site, index).interferes(operand_phases(site, peer.index)) {
+        return true
+      }
+    }
+    false
+  }
+  fn excluded_registers(
+    index : Int32,
+    clobbers : ArrayView[PhysicalReg],
+  ) -> ArrayView[PhysicalReg] {
+    if crosses_clobber[index] ||
+      (operand_tie_slots[index] is Some(slot) && ties[slot].crosses_clobber) {
+      clobbers
+    } else {
+      []
+    }
+  }
   for block in 0..<function.block_count() {
     resident_by_register.fill(-1)
     recent_value_by_register.fill(-1)
@@ -422,20 +701,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     }
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
-      let operands = link_internal_reads(
-        function.instruction_operands(instruction),
-        forwarded,
-      )
+      let operands = function.instruction_operands(instruction)
       let clobbers = function.instruction_clobbers(instruction)
-      fn early_result_live_out(value : VirtualReg) -> Bool {
-        !operands.any(op => {
-          op.vreg == value && op.timing is Late && !(op.role is Use)
-        }) &&
-        value_live_after_instruction(
-          function, block, instruction_index, value, segments, segments_by_value,
-          block_order,
-        )
-      }
       let register_homes_only = prepare_instruction_home_operands(
         plan.sink,
         block,
@@ -447,6 +714,13 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         locations,
         resident_operand_segments,
       )
+      // The home path already ruled out an early definition with a late read.
+      let operands = if register_homes_only {
+        forwarded.clear()
+        operands
+      } else {
+        link_internal_reads(operands, forwarded)
+      }
       restored_residents.clear()
       if !register_homes_only {
         assignment_order.clear()
@@ -496,8 +770,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             let phases = OperandPhases::empty().with_operand(
               operand, internal_read,
             )
-            let live_out = phases.early_def is Some(value) &&
-              early_result_live_out(value)
+            let live_out = phases.early_def is Present(value) &&
+              early_result_live_out(block, instruction_index, operands, value)
             if group.phases.interferes({ ..phases, early_live_out: live_out, }) {
               raise InvalidPlan(
                 message="tied operands have overlapping phase lifetimes",
@@ -570,17 +844,6 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             }
           }
         }
-        fn excluded_registers(index : Int32) -> ArrayView[PhysicalReg] {
-          if crosses_clobber[index] ||
-            (
-              operand_tie_slots[index] is Some(slot) &&
-              ties[slot].crosses_clobber
-            ) {
-            clobbers
-          } else {
-            []
-          }
-        }
         for operand_index, operand in operands {
           let home = plan.sink.value_location(operand.vreg.id).unwrap()
           let segment = segment_at(
@@ -606,7 +869,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             Some(slot) => ties[slot].constraint
             None => operand.constraint
           }
-          let excluded = excluded_registers(operand_index)
+          let excluded = excluded_registers(operand_index, clobbers)
           let preferred = match constraint {
             FixedReg(reg) => {
               if contains_physical_register(excluded, reg) {
@@ -624,277 +887,51 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 None => home
               }
           }
-          let candidate = match preferred.register() {
-            Some(reg) if contains_physical_register(excluded, reg) =>
-              if constraint is AnyLocation && home.is_spill() {
-                Some(home)
-              } else {
-                None
-              }
-            None if constraint is AnyReg => None
-            _ => Some(preferred)
+          let candidate = if preferred.is_spill() {
+            if constraint is AnyReg {
+              None
+            } else {
+              Some(preferred)
+            }
+          } else if !excluded.is_empty() &&
+            contains_physical_register(excluded, preferred.register_unchecked()) {
+            if constraint is AnyLocation && home.is_spill() {
+              Some(home)
+            } else {
+              None
+            }
+          } else {
+            Some(preferred)
           }
           candidates.push(candidate)
           if clobbers.is_empty() || !excluded.is_empty() {
             assignment_order.push(operand_index)
           }
         }
-        fn conflicts_with_tie(slot : Int32, index : Int32) -> Bool {
-          guard operand_tie_slots[index] != Some(slot) else { return false }
-          let phases = OperandPhases::empty().with_operand(
-            operands[index],
-            !forwarded.is_empty() && forwarded[index],
-          )
-          if operand_tie_slots[index] is Some(_) {
-            // An unplaced group's proposals do not yet locate its outputs.
-            // Its full interference is checked when the group is placed.
-            return ties[slot].phases.reads_conflict(phases)
-          }
-          let live_out = phases.early_def is Some(value) &&
-            ties[slot].phases.late_def is Some(_) &&
-            early_result_live_out(value)
-          ties[slot].phases.interferes({ ..phases, early_live_out: live_out, })
-        }
-        // A mandated tie cannot move. Relocate flexible operands whose
-        // candidate would be overwritten by its preload or an early write.
-        for slot, group in ties {
-          let required = match group.constraint {
-            FixedReg(reg) => reg_location(reg)
-            PreservedHome => group.preserved_home.unwrap()
-            _ => continue
-          }
-          group.location = Some(required)
-          for index, operand in operands {
-            if candidates[index] is Some(location) &&
-              move_aliases(location, required) &&
-              conflicts_with_tie(slot, index) {
-              let constraint = match operand_tie_slots[index] {
-                Some(other) => ties[other].constraint
-                None => operand.constraint
-              }
-              if constraint is FixedReg(_) || constraint is PreservedHome {
-                raise InvalidPlan(
-                  message="overlapping operands require the same location",
-                )
-              }
-              let home = plan.sink.value_location(operand.vreg.id).unwrap()
-              candidates[index] = if constraint is AnyLocation &&
-                home.is_spill() &&
-                !move_aliases(home, required) {
-                Some(home)
-              } else {
-                None
-              }
-            }
-          }
-        }
-        fn available_spill(index : Int32, used : Location) -> Location? {
-          let op = operands[index]
-          guard operand_tie_slots[index] is None &&
-            op.constraint is AnyLocation &&
-            plan.sink.value_location(op.vreg.id) is Some(home) &&
-            home.is_spill() &&
-            !move_aliases(home, used) else {
-            return None
-          }
-          for slot, tie in ties {
-            if tie.location is Some(other) &&
-              move_aliases(other, home) &&
-              conflicts_with_tie(slot, index) {
-              return None
-            }
-          }
-          Some(home)
-        }
-        fn conflicts_with_other_operands(
-          slot : Int32,
-          location : Location,
-        ) -> Bool {
-          for other, peer in ties {
-            if other != slot &&
-              peer.location is Some(used) &&
-              move_aliases(used, location) &&
-              ties[slot].phases.interferes(peer.phases) {
-              return true
-            }
-          }
-          for index in 0..<operands.length() {
-            if operand_tie_slots[index] is Some(peer) &&
-              ties[peer].location is Some(_) {
-              continue
-            }
-            if candidates[index] is Some(other) &&
-              move_aliases(other, location) &&
-              conflicts_with_tie(slot, index) &&
-              available_spill(index, location) is None {
-              return true
-            }
-          }
-          false
-        }
-        fn overwrites_live_input(slot : Int32, location : Location) -> Bool {
-          protected_tied_homes.any(entry => {
-            entry.0 == slot && move_aliases(entry.1, location)
-          })
-        }
-        fn different_spill_home(
-          value : VirtualReg?,
-          location : Location,
-        ) -> Bool {
-          value is Some(v) &&
-          plan.sink.value_location(v.id) is Some(home) &&
-          home.is_spill() &&
-          home != location
-        }
-        // Commit one location per group so later ties see its actual reads
-        // and writes, regardless of the order of the instruction's operands.
-        for slot, group in ties {
-          if !(group.constraint is AnyReg || group.constraint is AnyLocation) {
-            if group.location is Some(location) &&
-              overwrites_live_input(slot, location) &&
-              group.phases.incoming is Some(input) &&
-              !operands.any(op => op.vreg == input && !(op.role is Use)) &&
-              value_live_after_instruction(
-                function, block, instruction_index, input, segments, segments_by_value,
-                block_order,
-              ) {
-              raise InvalidPlan(
-                message="tied output overwrites a live input home",
-              )
-            }
-            if group.location is Some(location) &&
-              conflicts_with_other_operands(slot, location) {
-              raise InvalidPlan(
-                message="overlapping operands require the same location",
-              )
-            }
-            continue
-          }
-          for index, operand in operands {
-            guard operand_tie_slots[index] == Some(slot) &&
-              candidates[index] is Some(location) else {
-              continue
-            }
-            if location.is_spill() &&
-              !environment.scratch_regs.any(reg => {
-                reg.class == operand.vreg.class
-              }) &&
-              (
-                different_spill_home(group.phases.incoming, location) ||
-                different_spill_home(group.phases.late_def, location) ||
-                (
-                  group.phases.early_live_out &&
-                  different_spill_home(group.phases.early_def, location)
-                )
-              ) {
-              // Both preloads and writebacks between spill slots need a move scratch.
-              candidates[index] = None
-              continue
-            }
-            if overwrites_live_input(slot, location) ||
-              conflicts_with_other_operands(slot, location) {
-              candidates[index] = None
-            } else if group.location is None ||
-              (group.constraint is AnyLocation && operand.role is Use) {
-              group.location = Some(location)
-            }
-          }
-          if group.location is Some(location) {
-            for index in 0..<operands.length() {
-              if candidates[index] is Some(other) &&
-                move_aliases(other, location) &&
-                conflicts_with_tie(slot, index) &&
-                available_spill(index, location) is Some(home) {
-                candidates[index] = Some(home)
-              }
-            }
-          }
-        }
-        for index in 0..<operands.length() {
-          if operand_tie_slots[index] is Some(slot) {
-            candidates[index] = ties[slot].location
-          }
-        }
-        fn operand_phases(index : Int32) -> OperandPhases {
-          if operand_tie_slots[index] is Some(slot) {
-            return ties[slot].phases
-          }
-          let phases = OperandPhases::empty().with_operand(
-            operands[index],
-            false,
-          )
-          {
-            ..phases,
-            early_live_out: phases.early_def is Some(v) &&
-            early_result_live_out(v),
-          }
-        }
-        fn peer_location(
-          index : Int32,
-          include_candidates : Bool,
-        ) -> Location? {
-          match (operand_tie_slots[index], assigned[index]) {
-            (Some(slot), _) => ties[slot].location
-            (None, true) => Some(locations[index])
-            (None, false) if include_candidates ||
-              operands[index].constraint is FixedReg(_) ||
-              operands[index].constraint is PreservedHome => candidates[index]
-            _ => None
-          }
+        let site : PlacementSite = { block, instruction_index, operands, }
+        if !ties.is_empty() {
+          place_operand_ties(site)
         }
         // Reuse one bucket per operand, independent of the register ID space.
         // Aliased register classes must land in the same bucket.
         placements.clear()
         reset_dense_array(placement_heads, operands.length(), -1)
-        fn placement_bucket(location : Location) -> Int32 {
-          let id = if location.is_register() {
-            location.register_unchecked().id
-          } else {
-            location.spill_index_unchecked()
-          }
-          (id.hash() & 0x7fffffff) % placement_heads.length()
-        }
-        fn record_placement(index : Int32, location : Location) -> Unit {
-          let bucket = placement_bucket(location)
-          let head = placement_heads[bucket]
-          for i = head; i >= 0; i = placements[i].next {
-            let peer = placements[i]
-            if move_aliases(peer.location, location) &&
-              operand_phases(peer.index) == operand_phases(index) {
-              return
-            }
-          }
-          placement_heads[bucket] = placements.length()
-          placements.push({ index, location, next: head, })
-        }
         // Fixed operands and ties constrain even the first assignment.
         for index in 0..<operands.length() {
-          if peer_location(index, false) is Some(location) {
-            record_placement(index, location)
+          if peer_location(site, index, false) is Some(location) {
+            record_placement(site, index, location)
           }
-        }
-        fn conflicts_with_placed(index : Int32, location : Location) -> Bool {
-          let head = placement_heads[placement_bucket(location)]
-          for i = head; i >= 0; i = placements[i].next {
-            let peer = placements[i]
-            if move_aliases(peer.location, location) &&
-              operand_phases(index).interferes(operand_phases(peer.index)) {
-              return true
-            }
-          }
-          false
         }
         // Reserve surviving scratch registers before assigning the other operands.
         if assignment_order.length() < operands.length() {
           for operand_index in 0..<operands.length() {
-            if excluded_registers(operand_index).is_empty() {
+            if excluded_registers(operand_index, clobbers).is_empty() {
               assignment_order.push(operand_index)
             }
           }
         }
         for operand_index in assignment_order {
           let operand = operands[operand_index]
-          let home = plan.sink.value_location(operand.vreg.id).unwrap()
           let tie_slot = operand_tie_slots[operand_index]
           let tied_location : Location? = match tie_slot {
             Some(slot) => ties[slot].location
@@ -905,17 +942,18 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
           // Keep mandated locations and already placed operands.
           if tie_slot is None &&
             candidates[operand_index] is Some(candidate) &&
-            conflicts_with_placed(operand_index, candidate) {
+            conflicts_with_placed(site, operand_index, candidate) {
             if !(operand.constraint is AnyReg ||
               operand.constraint is AnyLocation) {
               raise InvalidPlan(
                 message="overlapping operands require the same location",
               )
             }
+            let home = plan.sink.value_location(operand.vreg.id).unwrap()
             candidates[operand_index] = if operand.constraint is AnyLocation &&
               home.is_spill() &&
               home != candidate &&
-              !conflicts_with_placed(operand_index, home) {
+              !conflicts_with_placed(site, operand_index, home) {
               Some(home)
             } else {
               None
@@ -930,27 +968,28 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                   None => operand.constraint
                 }) {
                 FixedReg(reg) => reg_location(reg)
-                PreservedHome => home
+                PreservedHome =>
+                  plan.sink.value_location(operand.vreg.id).unwrap()
                 AnyReg | AnyLocation if candidates[operand_index]
                   is Some(location) => location
                 AnyReg | AnyLocation => {
                   // A temporary can reuse a read's register once that phase's
                   // reads have finished. Check the whole tie for each location.
                   blocked_temps.clear()
-                  let phases = operand_phases(operand_index)
+                  let phases = operand_phases(site, operand_index)
                   for other in 0..<operands.length() {
                     let peer = operand_tie_slots[other]
                     if other == operand_index ||
                       (tie_slot is Some(_) && peer == tie_slot) {
                       continue
                     }
-                    if peer_location(other, true) is Some(loc) &&
-                      loc.register() is Some(reg) &&
-                      phases.interferes(operand_phases(other)) {
-                      blocked_temps.push(reg)
+                    if peer_location(site, other, true) is Some(loc) &&
+                      loc.is_register() &&
+                      phases.interferes(operand_phases(site, other)) {
+                      blocked_temps.push(loc.register_unchecked())
                     }
                   }
-                  let excluded = excluded_registers(operand_index)
+                  let excluded = excluded_registers(operand_index, clobbers)
                   let temporary = match
                     find_scratch_reg(
                       environment,
@@ -1031,8 +1070,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                 }
               }
           }
-          if peer_location(operand_index, false) is None {
-            record_placement(operand_index, selected)
+          if peer_location(site, operand_index, false) is None {
+            record_placement(site, operand_index, selected)
           }
           assigned[operand_index] = true
           if tie_slot is Some(slot) {
@@ -1054,73 +1093,67 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       }
       for timing in timings {
         for operand_index, operand in operands {
-          if operand.timing != timing {
+          let { timing: phase, role, vreg, .. } = operand
+          if phase != timing ||
+            role is Def ||
+            (!forwarded.is_empty() && forwarded[operand_index]) {
             continue
           }
           let selected = locations[operand_index]
           let home = if register_homes_only {
             selected
           } else {
-            plan.sink.value_location(operand.vreg.id).unwrap()
+            plan.sink.value_location(vreg.id).unwrap()
           }
-          if !(operand.role is Def) &&
-            (forwarded.is_empty() || !forwarded[operand_index]) {
-            if selected.register() is Some(reg) &&
-              register_indexes.find(environment.allocatable_regs, reg)
-              is Some(index) {
-              recent_value_by_register[index] = operand.vreg.id
-              recent_use_tick_by_register[index] = instruction_index
-            }
-            match resident_operand_segments[operand_index] {
-              Some(segment) => {
-                let register = if selected.is_register() {
-                  register_indexes.find(
-                    environment.allocatable_regs,
-                    selected.register_unchecked(),
-                  )
-                } else {
-                  None
+          let register = if selected.is_register() {
+            register_indexes.find(
+              environment.allocatable_regs,
+              selected.register_unchecked(),
+            )
+          } else {
+            None
+          }
+          if register is Some(index) {
+            recent_value_by_register[index] = vreg.id
+            recent_use_tick_by_register[index] = instruction_index
+          }
+          match resident_operand_segments[operand_index] {
+            Some(segment) =>
+              match register {
+                Some(index) if resident_by_register[index] != segment => {
+                  add_use_transfer(plan, instruction, vreg, home, selected)
+                  resident_by_register[index] = segment
                 }
-                match register {
-                  Some(index) if resident_by_register[index] != segment => {
-                    add_use_transfer(plan, instruction, operand, home, selected)
-                    resident_by_register[index] = segment
-                  }
-                  None =>
-                    add_use_transfer(plan, instruction, operand, home, selected)
-                  _ => ()
-                }
+                None =>
+                  add_use_transfer(plan, instruction, vreg, home, selected)
+                _ => ()
               }
-              None => {
-                add_use_transfer(plan, instruction, operand, home, selected)
-                if selected.is_register() {
-                  if register_indexes.find(
-                      environment.allocatable_regs,
-                      selected.register_unchecked(),
-                    )
-                    is Some(index) {
-                    resident_by_register[index] = -1
-                  }
-                }
+            None => {
+              add_use_transfer(plan, instruction, vreg, home, selected)
+              if register is Some(index) {
+                resident_by_register[index] = -1
               }
             }
           }
         }
         for operand_index, operand in operands {
-          if operand.timing != timing ||
-            !(operand.role is Def || operand.role is UseDef) {
+          let { timing: phase, role, vreg, .. } = operand
+          if phase != timing || !(role is Def || role is UseDef) {
             continue
           }
           let selected = locations[operand_index]
           let home = if register_homes_only {
             selected
           } else {
-            plan.sink.value_location(operand.vreg.id).unwrap()
+            plan.sink.value_location(vreg.id).unwrap()
           }
           if home != selected &&
-            (timing is Late || early_result_live_out(operand.vreg)) {
+            (
+              timing is Late ||
+              early_result_live_out(block, instruction_index, operands, vreg)
+            ) {
             plan.edits.push({
-              value: operand.vreg,
+              value: vreg,
               from: selected,
               to: home,
               position: After(instruction),
@@ -1139,16 +1172,19 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             resident_by_register[index] = -1
           }
           for slot, occupant in recent_value_by_register {
-            if occupant == operand.vreg.id {
+            if occupant == vreg.id {
               recent_value_by_register[slot] = -1
               recent_use_tick_by_register[slot] = -2
             }
           }
-          if selected.register() is Some(reg) &&
-            register_indexes.find(environment.allocatable_regs, reg)
+          if selected.is_register() &&
+            register_indexes.find(
+              environment.allocatable_regs,
+              selected.register_unchecked(),
+            )
             is Some(index) {
             resident_by_register[index] = resident.unwrap_or(-1)
-            recent_value_by_register[index] = operand.vreg.id
+            recent_value_by_register[index] = vreg.id
             recent_use_tick_by_register[index] = instruction_index
           }
         }

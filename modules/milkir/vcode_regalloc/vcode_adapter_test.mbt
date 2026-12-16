@@ -490,3 +490,35 @@ test "both stateless entry points forward the reusable-inputs classifier" {
   })
   assert_eq(hinted.value_location(out[0]), Some(Register(r1)))
 }
+
+//|
+
+///|
+test "allocation preserves a live value across a clobber in a reordered block" {
+  let b : @vcode.Builder[Unit] = Builder("layout", [])
+  let entry = b.entry_block()
+  let middle = b.create_block([])
+  let exit = b.create_block([])
+  let meta = @vcode.InstructionMetadata::empty()
+  let r0 = @vcode.PhysicalReg(0, Int)
+  let (_, values) = b.append_body(
+    entry,
+    (),
+    [],
+    [@vcode.Output::any(I64)],
+    [],
+    meta,
+  )
+  let input = @vcode.Input::any(values[0])
+  let last = b.set_terminator(exit, (), [input], [], [], meta)
+  b.append_body(middle, (), [], [], [r0], meta) |> ignore
+  b.set_terminator(entry, (), [], [Edge(middle, [])], [], meta) |> ignore
+  b.set_terminator(middle, (), [], [Edge(exit, [])], [], meta) |> ignore
+  let function = b.finish()
+  function.set_layout([entry, exit, middle])
+  let allocation = @vcode_regalloc.allocate_vcode(
+    function,
+    VCodeAllocationEnvironment([r0], [PhysicalReg(1, Int)]),
+  )
+  assert_true(allocation.operand_location(last, 0) is Some(Register(_)))
+}
