@@ -144,12 +144,12 @@ struct Allocation {
   value_types : Array[ValueType]
   operand_ranges : Array[AllocationOperandRange]
   operand_values : Array[Int32]
-  value_locations : Array[AllocationLocation?]
-  operand_locations : Array[AllocationLocation?]
+  value_locations : FixedArray[AllocationLocation?]
+  operand_locations : FixedArray[AllocationLocation?]
   stack_slots : Array[StackSlotData]
   edits : Array[Edit]
-  before_edits : Array[Array[Edit]?]
-  after_edits : Array[Array[Edit]?]
+  before_edits : FixedArray[Array[Edit]?]
+  after_edits : FixedArray[Array[Edit]?]
   edge_edits : Map[(Int32, Int32), Array[Edit]]
   safepoint_roots : Array[SafepointRootLocation]
   safepoint_roots_by_instruction : Map[Int32, Array[Int32]]
@@ -160,18 +160,28 @@ fn[Inst] Allocation::with_operand_ranges(
   function : Function[Inst],
   include_implicit~ : Bool,
 ) -> Allocation {
-  let operand_values : Array[Int32] = Array(capacity=function.operands.length())
+  let operand_values = if include_implicit {
+    function.operands.map(operand => operand.vreg.id)
+  } else {
+    Array(capacity=function.operands.length())
+  }
   let operand_ranges = function.instructions.map(data => {
-    let start = operand_values.length()
-    let count = if include_implicit {
-      data.allocation_operand_count
+    let explicit_count = data.operand_count
+    if include_implicit {
+      {
+        start: data.operand_start,
+        explicit_count,
+        count: data.allocation_operand_count,
+      }
     } else {
-      data.operand_count
+      let start = operand_values.length()
+      for index in 0..<explicit_count {
+        operand_values.push(
+          function.operands[data.operand_start + index].vreg.id,
+        )
+      }
+      { start, explicit_count, count: explicit_count, }
     }
-    for index in 0..<count {
-      operand_values.push(function.operands[data.operand_start + index].vreg.id)
-    }
-    { start, explicit_count: data.operand_count, count, }
   })
   let value_types = function.values.map(value => value.ty)
   {
@@ -184,12 +194,12 @@ fn[Inst] Allocation::with_operand_ranges(
     value_types,
     operand_ranges,
     operand_values,
-    value_locations: Array::make(function.value_count(), None),
-    operand_locations: Array::make(operand_values.length(), None),
+    value_locations: FixedArray::make(function.value_count(), None),
+    operand_locations: FixedArray::make(operand_values.length(), None),
     stack_slots: [],
     edits: [],
-    before_edits: Array::make(function.instruction_count(), None),
-    after_edits: Array::make(function.instruction_count(), None),
+    before_edits: FixedArray::make(function.instruction_count(), None),
+    after_edits: FixedArray::make(function.instruction_count(), None),
     edge_edits: Map([]),
     safepoint_roots: [],
     safepoint_roots_by_instruction: Map([]),
@@ -456,9 +466,10 @@ pub fn Allocation::operand_location(
   instruction : Instruction,
   operand_index : Int32,
 ) -> Location? {
-  self
-  .assignment_for(instruction, operand_index)
-  .bind(location => self.export_location(location))
+  guard self.assignment_for(instruction, operand_index) is Some(location) else {
+    return None
+  }
+  self.export_location(location)
 }
 
 ///|
@@ -551,7 +562,7 @@ pub fn Allocation::edits_at(
   placement : PointPlacement,
 ) -> ArrayView[Edit] {
   if !self.owns_instruction(instruction) {
-    return self.edits[0:0]
+    return []
   }
   let edits = match placement {
     Before => self.before_edits[instruction.id]
@@ -559,7 +570,7 @@ pub fn Allocation::edits_at(
   }
   match edits {
     Some(edits) => edits[:]
-    None => self.edits[0:0]
+    None => []
   }
 }
 
@@ -574,12 +585,14 @@ pub fn Allocation::edge_edits_at(
   source : Block,
   successor_index : Int32,
 ) -> ArrayView[Edit] {
-  if !self.owns_block(source) || successor_index < 0 {
-    return self.edits[0:0]
+  if !self.owns_block(source) ||
+    successor_index < 0 ||
+    self.edge_edits.is_empty() {
+    return []
   }
   match self.edge_edits.get((source.id, successor_index)) {
     Some(edits) => edits[:]
-    None => self.edits[0:0]
+    None => []
   }
 }
 

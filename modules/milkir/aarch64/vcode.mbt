@@ -215,6 +215,12 @@ fn platform_result_registers(
 
 ///|
 fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
+  caller_saved
+}
+
+///|
+/// Verification reads this list and the builder copies it into each function.
+let caller_saved : Array[@vcode.PhysicalReg] = {
   let clobbers : Array[@vcode.PhysicalReg] = []
   for index in @hw.aapcs64_caller_saved_gprs {
     clobbers.push(PhysicalReg(index, Int))
@@ -230,10 +236,9 @@ fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
 ///|
 /// The preserving call saves only allocated values. ABI and spill scratch
 /// registers are still clobbered by the runtime call.
-let preserving_call_clobbers : Array[@vcode.PhysicalReg] = platform_call_clobbers().filter(reg => {
-    !is_allocatable(reg)
-  },
-)
+let preserving_call_clobbers : Array[@vcode.PhysicalReg] = caller_saved.filter(reg => {
+  !is_allocatable(reg)
+})
 
 ///|
 fn integer_type(width : GprWidth) -> @native.ValueType {

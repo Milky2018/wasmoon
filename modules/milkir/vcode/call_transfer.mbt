@@ -97,7 +97,8 @@ fn stack_transfer_scratch(
   ty : ValueType,
   scratch_int : Array[PhysicalReg],
   scratch_fp : Array[PhysicalReg],
-  reserved : Array[Location],
+  protected_locations : Array[Location],
+  transfers : Array[CallTransfer],
 ) -> PhysicalReg raise CallTransferError {
   let candidates = if reg_class_for_value_type(ty) == Int {
     scratch_int
@@ -109,7 +110,11 @@ fn stack_transfer_scratch(
     if scratch.class != expected {
       raise MoveResolutionFailed(cause=InvalidScratch(reg=scratch, expected~))
     }
-    if !reserved.contains(Register(scratch)) {
+    if !protected_locations.contains(Register(scratch)) &&
+      !transfers.any(transfer => {
+        (transfer.source is Register(src) && src == scratch) ||
+        (transfer.destination is TransferRegister(dst) && dst == scratch)
+      }) {
       return scratch
     }
   }
@@ -147,19 +152,7 @@ fn prepare_call_transfers(
   }
   let stack_transfers : Array[StackArgumentTransfer] = []
   let register_moves : Array[ParallelMove] = []
-  let register_destinations : Array[PhysicalReg] = []
   let stack_indices : Array[Int32] = []
-  let scratch_reserved = protected_locations.copy()
-  for transfer in transfers {
-    if transfer.source is Register(source) &&
-      !scratch_reserved.contains(Register(source)) {
-      scratch_reserved.push(Register(source))
-    }
-    if transfer.destination is TransferRegister(destination) &&
-      !scratch_reserved.contains(Register(destination)) {
-      scratch_reserved.push(Register(destination))
-    }
-  }
   for index, transfer in transfers {
     match transfer.source {
       Register(source) =>
@@ -190,11 +183,10 @@ fn prepare_call_transfers(
         if destination.class != reg_class_for_value_type(transfer.ty) {
           raise InvalidDestinationClass(index~)
         }
-        if register_destinations.contains(destination) {
+        let destination_location = Register(destination)
+        if register_moves.any(previous => previous.to == destination_location) {
           raise DuplicateRegisterDestination(index~, register=destination)
         }
-        register_destinations.push(destination)
-        let destination_location = Register(destination)
         if protected_locations.contains(destination_location) &&
           transfer.source != destination_location {
           raise ProtectedLocationOverwrite(
@@ -241,7 +233,8 @@ fn prepare_call_transfers(
                 transfer.ty,
                 scratch_int,
                 scratch_fp,
-                scratch_reserved,
+                protected_locations,
+                transfers,
               ),
             )
         }

@@ -8,11 +8,12 @@ pub fn[Inst] resolve_edge_moves(
   integer_scratch : PhysicalReg,
   fp_scratch : PhysicalReg,
 ) -> ResolvedMovePlan raise MoveResolveError {
-  if allocation.edge_edits_at(block, successor_index).is_empty() {
+  let edits = allocation.edge_edits_at(block, successor_index)
+  if edits.is_empty() {
     return ResolvedMovePlan()
   }
   plan_parallel_moves(
-    allocation_edge_moves(function, allocation, block, successor_index),
+    parallel_moves_for_edits(function, edits),
     integer_scratch,
     fp_scratch,
   )

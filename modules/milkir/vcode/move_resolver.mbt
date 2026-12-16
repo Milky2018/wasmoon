@@ -55,22 +55,11 @@ fn move_bank(ty : ValueType) -> RegClass {
 }
 
 ///|
-fn source_locations(moves : Array[ParallelMove]) -> Array[Location] {
-  let sources : Array[Location] = []
-  for transfer in moves {
-    if !sources.contains(transfer.from) {
-      sources.push(transfer.from)
-    }
-  }
-  sources
-}
-
-///|
 fn linearize_single_bank(
   moves : Array[ParallelMove],
   scratch : PhysicalReg,
 ) -> Array[ParallelMove] raise MoveResolveError {
-  let pending : Array[ParallelMove] = []
+  let pending : Array[ParallelMove] = Array(capacity=moves.length())
   let scratch_location : Location = Register(scratch)
   for transfer in moves {
     if transfer.from != transfer.to && !pending.contains(transfer) {
@@ -83,10 +72,12 @@ fn linearize_single_bank(
       pending.push(transfer)
     }
   }
-  let result : Array[ParallelMove] = []
+  let result : Array[ParallelMove] = Array(capacity=pending.length())
   while !pending.is_empty() {
-    let sources = source_locations(pending)
-    match pending.search_by(transfer => !sources.contains(transfer.to)) {
+    match
+      pending.search_by(transfer => {
+        !pending.any(other => other.from == transfer.to)
+      }) {
       Some(index) => result.push(pending.remove(index))
       None => {
         let transfer = pending.remove(0)
@@ -115,7 +106,7 @@ fn legalize_single_bank(
   moves : Array[ParallelMove],
   scratch : PhysicalReg,
 ) -> ResolvedMovePlan {
-  let steps : Array[ResolvedMoveStep] = []
+  let steps : Array[ResolvedMoveStep] = Array(capacity=moves.length())
   let scratch_location : Location = Register(scratch)
   let mut live_cycle_type : ValueType? = None
   let mut requires_emergency = false
@@ -171,11 +162,12 @@ pub fn plan_parallel_moves(
     } else {
       scratch_fp
     }
-    let scratch_location : Location = Register(scratch)
-    if transfer.from == scratch_location || transfer.to == scratch_location {
+    if (transfer.from is Register(src) && src == scratch) ||
+      (transfer.to is Register(dst) && dst == scratch) {
       raise NoSafeCycleScratch(class=scratch.class)
     }
     if transfer.from is Stack(_) && transfer.to is Stack(_) {
+      let scratch_location : Location = Register(scratch)
       return {
         steps: [
           Transfer({ ..transfer, to: scratch_location, }),

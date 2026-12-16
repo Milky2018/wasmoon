@@ -4043,10 +4043,35 @@ fn emit_function_outputs(
 }
 
 ///|
+/// Share the function and allocation across the pass. The register
+/// accessor captures just this value, with no per-instruction environment.
+#valtype
+priv struct InstructionOperands {
+  inputs : (@vcode.Function[X64Inst], @vcode.Allocation)
+  instruction_index : Int32
+}
+
+///|
+fn InstructionOperands::register(
+  self : InstructionOperands,
+  index : Int32,
+) -> @vcode.PhysicalReg raise X64EmitError {
+  let (function, allocation) = self.inputs
+  let location = allocation
+    .allocated_operand_location_at(self.instruction_index, index)
+    .unwrap()
+  if location.is_register() {
+    location.register_unchecked()
+  } else {
+    let instruction = function.instruction_at(self.instruction_index).unwrap()
+    raise UnexpectedStackOperand(instruction~, operand=index)
+  }
+}
+
+///|
 fn emit_instruction(
   buffer : CodeBuffer,
-  function : @vcode.Function[X64Inst],
-  allocation : @vcode.Allocation,
+  inputs : (@vcode.Function[X64Inst], @vcode.Allocation),
   frame : X64Frame,
   block : @vcode.Block,
   body : ArrayView[@vcode.Instruction],
@@ -4054,17 +4079,10 @@ fn emit_instruction(
   instruction : @vcode.Instruction,
   next_block : @vcode.Block?,
 ) -> Int32 raise X64EmitError {
+  let (function, allocation) = inputs
   let instruction_index = function.instruction_index(instruction).unwrap()
-  let reg = fn(index : Int32) -> @vcode.PhysicalReg raise X64EmitError {
-    let location = allocation
-      .allocated_operand_location_at(instruction_index, index)
-      .unwrap()
-    if location.is_register() {
-      location.register_unchecked()
-    } else {
-      raise UnexpectedStackOperand(instruction~, operand=index)
-    }
-  }
+  let operands : InstructionOperands = { inputs, instruction_index, }
+  let reg = index => operands.register(index)
   let mut metadata_offset = buffer.position()
   let inst = function.instruction(instruction).unwrap()
   match inst {
@@ -5163,6 +5181,7 @@ fn emit_verified_with_features(
   let unwind : Array[@code_object.UnwindDirective] = []
   emit_prologue(buffer, frame, unwind)
   let mut prev_can_fallthrough = true
+  let inputs = (function, allocation)
   for block_index, block in layout {
     let block_id = function.block_index(block).unwrap()
     if block_index > 0 && is_loop_header[block_id] {
@@ -5185,8 +5204,7 @@ fn emit_verified_with_features(
       }
       let instruction_offset = emit_instruction(
         buffer,
-        function,
-        allocation,
+        inputs,
         frame,
         block,
         body,
@@ -5210,8 +5228,7 @@ fn emit_verified_with_features(
     emit_edits_at(buffer, function, allocation, frame, terminator, Before)
     let terminator_offset = emit_instruction(
       buffer,
-      function,
-      allocation,
+      inputs,
       frame,
       block,
       body,

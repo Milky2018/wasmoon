@@ -618,10 +618,9 @@ pub fn DirectBuilder::create_block(
     abort("native lowering target returned the wrong block parameter count")
   }
   let block : Block = { id: self.block_parameters.length(), }
-  let parameters = []
-  for index, ty in parameter_types {
-    parameters.push(self.wrap_target_value(target_parameters[index], ty))
-  }
+  let parameters = parameter_types.mapi((index, ty) => {
+    self.wrap_target_value(target_parameters[index], ty)
+  })
   self.block_parameters.push(parameters)
   self.target_blocks.push(target_block)
   block
@@ -1420,10 +1419,14 @@ fn DirectBuilder::target_value_ids(
 }
 
 ///|
+/// Only read by the builder. The target receives its own mapped root list.
+let empty_terminator_metadata : TerminatorMetadata = TerminatorMetadata(None, [])
+
+///|
 fn DirectBuilder::set_terminator(
   self : DirectBuilder,
   terminator : TargetTerminator,
-  metadata : TerminatorMetadata,
+  metadata~ : TerminatorMetadata = empty_terminator_metadata,
 ) -> Unit {
   if self.pending_terminator is Some(_) {
     abort("native lowering block has more than one terminator")
@@ -1448,7 +1451,6 @@ pub fn DirectBuilder::branch_bound_counter(
       self.target_blocks[due.id],
       self.target_blocks[done.id],
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1460,7 +1462,6 @@ pub fn DirectBuilder::jump(
 ) -> Unit {
   self.set_terminator(
     Jump(self.target_blocks[target.id], self.target_value_ids(arguments)),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1481,7 +1482,6 @@ pub fn DirectBuilder::branch(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1506,7 +1506,6 @@ pub fn DirectBuilder::branch_int_compare(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1531,7 +1530,6 @@ pub fn DirectBuilder::branch_int_compare_immediate(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1554,7 +1552,6 @@ pub fn DirectBuilder::switch(
       self.target_blocks[default_target.id],
       self.target_value_ids(default_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1564,10 +1561,7 @@ pub fn DirectBuilder::return_(
   values : Array[Value],
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(
-    Return(self.target_value_ids(values)),
-    TerminatorMetadata(None, []),
-  )
+  self.set_terminator(Return(self.target_value_ids(values)))
 }
 
 ///|
@@ -1575,7 +1569,7 @@ pub fn DirectBuilder::trap(
   self : DirectBuilder,
   reason : @native.TrapReason,
 ) -> Unit {
-  self.set_terminator(Trap(reason), TerminatorMetadata(None, []))
+  self.set_terminator(Trap(reason))
 }
 
 ///|
@@ -1598,7 +1592,10 @@ pub fn DirectBuilder::tail_call_with_metadata(
   metadata : TerminatorMetadata,
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(TailCall(call, self.target_value_ids(operands)), metadata)
+  self.set_terminator(
+    TailCall(call, self.target_value_ids(operands)),
+    metadata~,
+  )
 }
 
 ///|
@@ -1611,7 +1608,7 @@ pub fn DirectBuilder::noreturn_call_with_metadata(
   self.update_function_roots(metadata.live_gc_roots)
   self.set_terminator(
     NoReturnCall(call, self.target_value_ids(operands)),
-    metadata,
+    metadata~,
   )
 }
 
