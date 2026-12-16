@@ -16,12 +16,13 @@ fn loop_reload_positions(
   let (segments, by_value) = build_allocation_segments(
     build_function_live_ranges(function),
   )
-  for segment in segments {
-    segment.location = if segment.value.id == 0 {
+  for i, segment in segments {
+    let location : SegmentLocation = if segment.value.id == 0 {
       SegmentReg(reg)
     } else {
       SegmentSpill
     }
+    segments[i] = { ..segment, location, }
   }
   let work = { sink: plan, edits: plan.edits, }
   assign_segment_operands(work, function, environment, segments, by_value)
@@ -107,8 +108,8 @@ test "a register change across an edge forwards the value without stack traffic"
   plan.assign_value(value, spill_location(plan.create_spill_slot(8, 8)))
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
-  for segment in segments {
-    segment.location = SegmentReg(target)
+  for i, segment in segments {
+    segments[i] = { ..segment, location: SegmentReg(target), }
   }
   let env = MachineEnv([source, target], [])
   assign_segment_operands(
@@ -152,8 +153,11 @@ test "a shared physical register forwards the resident's typed register view" {
   plan.assign_value(x, spill_location(plan.create_spill_slot(16, 16)))
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
-  for segment in segments {
-    segment.location = SegmentReg(if segment.value == v { f0 } else { x1 })
+  for i, segment in segments {
+    segments[i] = {
+      ..segment,
+      location: SegmentReg(if segment.value == v { f0 } else { x1 }),
+    }
   }
   let env = MachineEnv([f0, x0, x1], [])
   assign_segment_operands(
@@ -222,8 +226,8 @@ test "single-block spilled value reuses its resident register and drops dead spi
   plan.assign_value(value, spill_location(plan.create_spill_slot(8, 8)))
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
-  for segment in segments {
-    segment.location = SegmentSpill
+  for i, segment in segments {
+    segments[i] = { ..segment, location: SegmentSpill, }
   }
   let env = MachineEnv([r0, r1], [])
   assign_segment_operands(
@@ -263,8 +267,8 @@ test "single-block fixed-register change forwards from resident register without
   plan.assign_value(value, spill_location(plan.create_spill_slot(8, 8)))
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
-  for segment in segments {
-    segment.location = SegmentSpill
+  for i, segment in segments {
+    segments[i] = { ..segment, location: SegmentSpill, }
   }
   let env = MachineEnv([r0, r1], [])
   assign_segment_operands(
@@ -432,8 +436,8 @@ test "borrowed registers use LRU selection so interleaved spilled values stay ca
   plan.assign_value(v1, spill_location(plan.create_spill_slot(8, 8)))
   let ranges = build_function_live_ranges(function)
   let (segments, by_value) = build_allocation_segments(ranges)
-  for segment in segments {
-    segment.location = SegmentSpill
+  for i, segment in segments {
+    segments[i] = { ..segment, location: SegmentSpill, }
   }
   let env = MachineEnv([r0, r1], [])
   assign_segment_operands(
@@ -760,4 +764,31 @@ test "two-address borrow preference ignores non-allocatable fixed input register
   let plan = allocate_function(function, env)
   // v1 has AnyReg constraint and must borrow allocatable r0 rather than clobbered fixed.
   assert_eq(plan.operand_location(2, 1), Some(reg_location(r0)))
+}
+
+///|
+test "entry reload follows each missing edge through an empty block" {
+  let value : VirtualReg = { id: 0, class: Int, }
+  let read = Operand::use_reg(value)
+  let function : VerifierCfgView = {
+    value_count: 1,
+    blocks: [[0], [1], [], [2]],
+    operands: [[], [read], [read]],
+    successors: [[1, 2], [3], [3, 3], []],
+    entry_values: [value],
+    parameters: [[], [], [], []],
+    edge_arguments: [[[], []], [[]], [[], []], []],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  debug_inspect(
+    loop_reload_positions(function),
+    content=(
+      #|[
+      #|  Before(1),
+      #|  Edge(source_block=2, successor_index=0),
+      #|  Edge(source_block=2, successor_index=1),
+      #|]
+    ),
+  )
 }

@@ -107,27 +107,81 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
       None => None
     }
   }
-  let effects : Array[Array[ResidencyEffect]] = []
+  let effects : Array[ResidencyEffect] = []
+  let effect_offsets = FixedArray::make(function.block_count() + 1, 0)
   let mut next_edit = 0
   let blocks_of_edits = Array::make(plan.edits.length(), -1)
   let entry_reloads : Array[(Int32, Int32)] = []
   let timings : FixedArray[OperandTiming] = [Early, Late]
-  for block in 0..<function.block_count() {
-    let block_effects : Array[ResidencyEffect] = []
-    effects.push(block_effects)
-    fn record_definition(value : VirtualReg, location : Location) -> Unit {
-      if stores[value.id] is Some(store) {
-        store.definitions += 1
-        store.definition_block = block
-      }
-      if values[value.id] {
-        block_effects.push(ForgetValue(value.id))
-      }
-      if location.is_register() &&
-        destination(location.register_unchecked()) is Some(register) {
-        block_effects.push(Write(register~, value=value.id))
+  fn record_definition(
+    block : Int32,
+    value : VirtualReg,
+    location : Location,
+  ) -> Unit {
+    if stores[value.id] is Some(store) {
+      store.definitions += 1
+      store.definition_block = block
+    }
+    if values[value.id] {
+      effects.push(ForgetValue(value.id))
+    }
+    if location.is_register() &&
+      destination(location.register_unchecked()) is Some(register) {
+      effects.push(Write(register~, value=value.id))
+    }
+  }
+  fn record_edits(
+    block : Int32,
+    first : Int32,
+    position : EditPosition,
+    can_move : Bool,
+  ) -> Unit {
+    for i in first..<next_edit {
+      let edit = plan.edits[i]
+      blocks_of_edits[i] = block
+      if edit.position == position &&
+        edit.to.register() is Some(reg) &&
+        destination(reg) is Some(register) {
+        let value = edit.value.id
+        if position is Before(_) &&
+          edit.from.is_spill() &&
+          plan.sink.value_location(value) == Some(edit.from) {
+          effects.push(
+            Reload(
+              register~,
+              value~,
+              edit=i,
+              batch_start=first,
+              batch_end=next_edit,
+            ),
+          )
+          // At the first instruction the reload can move to incoming edges
+          // if no other parallel copy still needs the old destination.
+          if can_move &&
+            (for i in 0..<function.block_parameter_count(block) {
+              let parameter = function.block_parameter_at(block, i)
+              if parameter == edit.value ||
+                move_aliases(
+                  plan.sink.value_location(parameter.id).unwrap(),
+                  edit.to,
+                ) {
+                break false
+              }
+            } nobreak {
+              true
+            }) &&
+            !plan.edits[first:next_edit].any(other => {
+              other.position == position && move_aliases(other.from, edit.to)
+            }) {
+            entry_reloads.push((block, i))
+          }
+        } else {
+          effects.push(Write(register~, value~))
+        }
       }
     }
+  }
+  for block in 0..<function.block_count() {
     // Edge moves write parameter homes, and each parameter acquires a new
     // identity even when its incoming argument shares the same spill slot.
     if block == 0 {
@@ -148,6 +202,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     for index in 0..<function.block_parameter_count(block) {
       let parameter = function.block_parameter_at(block, index)
       record_definition(
+        block,
         parameter,
         plan.sink.value_location(parameter.id).unwrap(),
       )
@@ -164,59 +219,15 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
           _ => break
         }
       }
-      fn record_edits(position : EditPosition) -> Unit {
-        for i in first..<next_edit {
-          let edit = plan.edits[i]
-          blocks_of_edits[i] = block
-          if edit.position == position &&
-            edit.to.register() is Some(reg) &&
-            destination(reg) is Some(register) {
-            let value = edit.value.id
-            if position is Before(_) &&
-              edit.from.is_spill() &&
-              plan.sink.value_location(value) == Some(edit.from) {
-              block_effects.push(
-                Reload(
-                  register~,
-                  value~,
-                  edit=i,
-                  batch_start=first,
-                  batch_end=next_edit,
-                ),
-              )
-              // At the first instruction the reload can move to incoming edges
-              // if no other parallel copy still needs the old destination.
-              if index == 0 &&
-                !reads_homes &&
-                block != 0 &&
-                (for i in 0..<function.block_parameter_count(block) {
-                  let parameter = function.block_parameter_at(block, i)
-                  if parameter == edit.value ||
-                    move_aliases(
-                      plan.sink.value_location(parameter.id).unwrap(),
-                      edit.to,
-                    ) {
-                    break false
-                  }
-                } nobreak {
-                  true
-                }) &&
-                !plan.edits[first:next_edit].any(other => {
-                  other.position == position &&
-                  move_aliases(other.from, edit.to)
-                }) {
-                entry_reloads.push((block, i))
-              }
-            } else {
-              block_effects.push(Write(register~, value~))
-            }
-          }
-        }
-      }
       if first < next_edit {
-        block_effects.push(SnapshotBefore)
+        effects.push(SnapshotBefore)
+        record_edits(
+          block,
+          first,
+          Before(inst),
+          index == 0 && !reads_homes && block != 0,
+        )
       }
-      record_edits(Before(inst))
       let operands = function.instruction_operands(inst)
       for timing in timings {
         for operand_index, operand in operands {
@@ -235,6 +246,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
           if operand.timing == timing &&
             (operand.role is Def || operand.role is UseDef) {
             record_definition(
+              block,
               operand.vreg,
               plan.sink.operand_location(inst, operand_index).unwrap(),
             )
@@ -243,16 +255,20 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
         if timing == Early {
           for reg in function.instruction_clobbers(inst) {
             if destination(reg) is Some(register) {
-              block_effects.push(Write(register~, value=-1))
+              effects.push(Write(register~, value=-1))
             }
           }
         }
       }
-      record_edits(After(inst))
+      if first < next_edit {
+        record_edits(block, first, After(inst), false)
+      }
     }
+    effect_offsets[block + 1] = effects.length()
   }
   let (redundant, incoming, exits) = redundant_reloads_at_block_entries(
     effects,
+    effect_offsets,
     successors,
     has_predecessor,
     tracked_ids.length(),
@@ -312,13 +328,13 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   // Forward remaining intra-block reloads from any other register holding the
   // same value before the parallel edit batch when doing so cannot form a cycle.
   let before_resident = Array::make(tracked_ids.length(), -1)
-  for block, block_effects in effects {
+  for block in 0..<function.block_count() {
     guard incoming[block] is Some(entry_state) else { continue }
     let resident = entry_state.copy()
     for slot, occupant in resident {
       before_resident[slot] = occupant
     }
-    for effect in block_effects {
+    for effect in effects[effect_offsets[block]:effect_offsets[block + 1]] {
       match effect {
         SnapshotBefore =>
           for slot, occupant in resident {
@@ -435,12 +451,17 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
 /// has no observed predecessor exit yet. A register containing -1 is unknown
 /// on a visited path, including the initial entry into the function.
 fn redundant_reloads_at_block_entries(
-  effects : Array[Array[ResidencyEffect]],
+  effects : Array[ResidencyEffect],
+  effect_offsets : FixedArray[Int32],
   successors : Array[Array[Int32]],
   has_predecessor : Array[Bool],
   register_count : Int32,
   edit_count : Int32,
-) -> (Array[Bool], Array[Array[Int32]?], Array[Array[Int32]]) {
+) -> (
+  Array[Bool],
+  FixedArray[FixedArray[Int32]?],
+  FixedArray[FixedArray[Int32]],
+) {
   let order = @allocation_types.verification_block_order(
     successors,
     has_predecessor,
@@ -450,19 +471,25 @@ fn redundant_reloads_at_block_entries(
   for block in order {
     reachable[block] = true
   }
-  let incoming : Array[Array[Int32]?] = Array::make(successors.length(), None)
+  let incoming : FixedArray[FixedArray[Int32]?] = FixedArray::make(
+    successors.length(),
+    None,
+  )
   let pending = Array::make(successors.length(), false)
   for block in 0..<successors.length() {
     if !reachable[block] {
       order.push(block)
     }
     if block == 0 || !has_predecessor[block] || !reachable[block] {
-      incoming[block] = Some(Array::make(register_count, -1))
+      incoming[block] = Some(FixedArray::make(register_count, -1))
       pending[block] = true
     }
   }
   let redundant = Array::make(edit_count, false)
-  let exits : Array[Array[Int32]] = Array::make(successors.length(), [])
+  let exits : FixedArray[FixedArray[Int32]] = FixedArray::make(
+    successors.length(),
+    [],
+  )
   let mut changed = true
   while changed {
     changed = false
@@ -472,7 +499,7 @@ fn redundant_reloads_at_block_entries(
       }
       pending[block] = false
       let resident = incoming[block].unwrap().copy()
-      for effect in effects[block] {
+      for effect in effects[effect_offsets[block]:effect_offsets[block + 1]] {
         match effect {
           SnapshotBefore => ()
           ForgetValue(value) =>

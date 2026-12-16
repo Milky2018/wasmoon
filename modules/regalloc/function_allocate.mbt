@@ -8,27 +8,31 @@ priv enum RegisterReservation {
 ///|
 #valtype
 priv struct RegisterEvent {
+  key : Int64
   point : ProgramPoint
   reservation : RegisterReservation
 }
 
 ///|
-priv struct RegisterClobberPoints {
-  events : Array[RegisterEvent]
-  keys : Array[Int64]
+fn RegisterEvent::RegisterEvent(
+  point : ProgramPoint,
+  reservation : RegisterReservation,
+  block_order : Array[Int32],
+) -> RegisterEvent {
+  { point, reservation, key: ordered_program_point_key(point, block_order), }
 }
 
 ///|
 priv struct RegisterClobberIndex {
-  by_register : Array[RegisterClobberPoints]
+  by_register : Array[Array[RegisterEvent]]
   mut lower_bound_hint : Int32
 }
 
 ///|
 #valtype
 priv struct OptionalProgramPoint {
-  present : Bool
   point : ProgramPoint
+  present : Bool
 }
 
 ///|
@@ -156,9 +160,9 @@ fn PhysicalRegisterIndex::find(
 fn RegisterClobberIndex::RegisterClobberIndex(
   register_count : Int32,
 ) -> RegisterClobberIndex {
-  let by_register : Array[RegisterClobberPoints] = []
+  let by_register : Array[Array[RegisterEvent]] = []
   for _ in 0..<register_count {
-    by_register.push({ events: [], keys: [], })
+    by_register.push([])
   }
   { by_register, lower_bound_hint: 0, }
 }
@@ -170,11 +174,10 @@ fn RegisterClobberIndex::reset(
 ) -> Unit {
   self.lower_bound_hint = 0
   while self.by_register.length() < register_count {
-    self.by_register.push({ events: [], keys: [], })
+    self.by_register.push([])
   }
   for register in self.by_register {
-    register.events.clear()
-    register.keys.clear()
+    register.clear()
   }
 }
 
@@ -195,31 +198,31 @@ fn[F : FunctionView] build_register_clobber_index(
       for clobber in function.instruction_clobbers(instruction) {
         if register_indexes.find(environment.allocatable_regs, clobber)
           is Some(register) {
-          index.by_register[register].events.push({
-            point: early,
-            reservation: InstructionClobber,
-          })
+          index.by_register[register].push(
+            RegisterEvent(early, InstructionClobber, block_order),
+          )
         }
       }
       let operands = function.instruction_operands(instruction)
       for timing in timings {
         let point = operand_program_point(block, instruction_index, timing)
         for operand in operands {
-          guard operand.timing == timing &&
-            operand.constraint is FixedReg(reg) &&
+          let { timing: phase, role, vreg, .. } = operand
+          guard operand.constraint is FixedReg(reg) &&
+            phase == timing &&
             register_indexes.find(environment.allocatable_regs, reg)
             is Some(register) else {
             continue
           }
-          let events = index.by_register[register].events
-          let event = { point, reservation: FixedOperand(operand.vreg.id), }
+          let events = index.by_register[register]
+          let event = RegisterEvent(point, FixedOperand(vreg.id), block_order)
           // A fixed read and write can hand off the same register in one phase.
           // Reserve the home for the result so the input can be copied in before
           // the instruction, even when the input is still live afterwards.
           if events.last() is Some(previous) &&
             previous.point == point &&
             previous.reservation is FixedOperand(_) {
-            if operand.role != Use {
+            if role != Use {
               events[events.length() - 1] = event
             }
           } else {
@@ -237,21 +240,15 @@ fn[F : FunctionView] build_register_clobber_index(
   } nobreak {
     true
   }
-  for clobbers in index.by_register {
-    if !block_order_is_monotonic {
-      clobbers.events.sort_by(fn(left, right) {
-        left.point.compare_with_order(right.point, block_order)
-      })
-    }
-    for event in clobbers.events {
-      clobbers.keys.push(ordered_program_point_key(event.point, block_order))
+  if !block_order_is_monotonic {
+    for events in index.by_register {
+      events.sort_by((left, right) => left.key.compare(right.key))
     }
   }
   // Events are recorded once per physical register. Bundle probes use the
   // typed allocation slot, so each alias must see the same reservations.
   for (slot, owner) in register_indexes.aliases {
-    index.by_register[slot].events.append(index.by_register[owner].events)
-    index.by_register[slot].keys.append(index.by_register[owner].keys)
+    index.by_register[slot].append(index.by_register[owner])
   }
   index
 }
@@ -264,24 +261,23 @@ fn RegisterClobberIndex::first_intersection(
   occupied : RegisterAllocationIndex,
 ) -> OptionalProgramPoint {
   guard !segment_ids.is_empty() else { return no_program_point() }
-  let clobbers = self.by_register[register]
-  let keys = clobbers.keys
-  guard !keys.is_empty() else { return no_program_point() }
-  let start = occupied.starts[segment_ids[0]]
+  let events = self.by_register[register]
+  guard !events.is_empty() else { return no_program_point() }
+  let start = occupied.nodes[segment_ids[0]].start
   let mut lo = 0
-  let mut hi = keys.length()
+  let mut hi = events.length()
   // Calls often reserve several registers at the same points. Check both
   // sides in this register's own list before reusing a lower bound.
   let hint = self.lower_bound_hint
   if hint <= hi &&
-    (hint == 0 || keys[hint - 1] < start) &&
-    (hint == hi || keys[hint] >= start) {
+    (hint == 0 || events[hint - 1].key < start) &&
+    (hint == hi || events[hint].key >= start) {
     lo = hint
     hi = hint
   }
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if keys[mid] < start {
+    if events[mid].key < start {
       lo = mid + 1
     } else {
       hi = mid
@@ -289,18 +285,19 @@ fn RegisterClobberIndex::first_intersection(
   }
   self.lower_bound_hint = lo
   let mut segment_index = 0
-  while lo < keys.length() && segment_index < segment_ids.length() {
+  while lo < events.length() && segment_index < segment_ids.length() {
     let segment = segment_ids[segment_index]
-    let key = keys[lo]
-    if key > occupied.ends[segment] {
+    let event = events[lo]
+    let key = event.key
+    let node = occupied.nodes[segment]
+    if key > node.end {
       segment_index += 1
       continue
     }
-    if key >= occupied.starts[segment] {
-      let event = clobbers.events[lo]
+    if key >= node.start {
       let conflicts = match event.reservation {
         // Clobbers occur after Early reads. A dying input may occupy the register.
-        InstructionClobber => key < occupied.ends[segment]
+        InstructionClobber => key < node.end
         // Fixed operands occupy the phase itself, including singleton live ranges.
         FixedOperand(owner) => owner != occupied.segments[segment].value.id
       }
@@ -334,7 +331,7 @@ fn find_scratch_reg(
 fn[S] add_use_transfer(
   plan : AllocationWork[S],
   instruction : Int32,
-  operand : Operand,
+  value : VirtualReg,
   home : Location,
   selected : Location,
 ) -> Unit {
@@ -342,7 +339,7 @@ fn[S] add_use_transfer(
     return
   }
   plan.edits.push({
-    value: operand.vreg,
+    value,
     from: home,
     to: selected,
     position: Before(instruction),
@@ -419,7 +416,7 @@ fn[F : FunctionView] allocate_segments_with_context(
   config~ : RegallocConfig = RegallocConfig(),
 ) -> (
   Array[AllocationSegment],
-  Array[Array[Int32]],
+  FixedArray[ValueSegments],
   AllocationContext,
   Array[Int32],
   Array[SpillSet],
@@ -432,6 +429,7 @@ fn[F : FunctionView] allocate_segments_with_context(
     loop_depths~,
     allocatable=environment.allocatable_regs,
     preordered=true,
+    segments=session.segments,
   )
   config.enter_phase(Some(BundleFormation))
   let bundle_plan = build_production_bundle_plan(
@@ -475,10 +473,8 @@ fn[F : FunctionView, S : AllocationSink] allocate_bundle_plan(
     session,
     config~,
   )
-  for value_segments in segments_by_value {
-    if value_segments.length() < 2 {
-      continue
-    }
+  for entry in segments_by_value {
+    guard entry is SeveralSegments(value_segments) else { continue }
     value_segments.sort_by(fn(left, right) {
       let by_start = segments[left].range.start.compare_with_order(
         segments[right].range.start,

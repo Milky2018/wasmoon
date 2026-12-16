@@ -210,9 +210,9 @@ test "segment metadata follows custom block order in one use pass" {
     segments.map(segment => {
       (
         segment.weight,
-        segment.has_fixed_constraint,
-        segment.fixed_hint,
-        segment.preference_hint,
+        segment.fixed_hint is Preferred(_),
+        segment.fixed_hint.as_option(),
+        segment.preference_hint.as_option(),
       )
     }),
     content=(
@@ -231,15 +231,16 @@ test "split metadata includes every use at the boundary in program order" {
   range.add_use(UsePosition(point, LiveUse, FixedReg(reg)))
   range.add_use(UsePosition(point, LiveUse, AnyReg))
   range.add_use(UsePosition(ProgramPoint(0, 3), LiveDef, AnyReg))
-  let metadata = segment_metadata(
-    range,
-    ProgramRange(point, point),
-    [],
+  range.add_range(ProgramRange(point, point))
+  ranges.add_range(range)
+  let (segments, _) = build_allocation_segments(
     ranges,
-    [reg],
+    allocatable=[reg],
+    preordered=true,
   )
-  inspect(metadata.weight, content="5000")
-  debug_inspect(metadata.fixed_hint, content="Some(p0:int)")
+  let metadata = segments[0]
+  assert_eq(metadata.weight, 5000)
+  assert_eq(metadata.fixed_hint.as_option(), Some(reg))
 }
 
 ///|
@@ -301,8 +302,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
   let spill_sets : Array[SpillSet] = plan.bundle_segments.map(_ => {
     hint: -1,
     spill_bundle: None,
-    splits: 0,
-    split_limit: 2,
+    remaining_splits: 2,
   })
   debug_inspect(
     build_spill_home_groups(
@@ -380,7 +380,14 @@ test "segment spill costs do not wrap for deeply nested hot uses" {
   }
   let ranges = LiveRangeSet([0])
   ranges.add_range(range)
-  let metadata = segment_metadata(range, fragment, [10], ranges, [])
+  let metadata = AllocationSegment(
+    range,
+    { start: 0, end: range.uses.length(), },
+    fragment,
+    [10],
+    ranges,
+    [],
+  )
   assert_eq(metadata.weight, 1048577000)
 }
 
@@ -396,4 +403,39 @@ test "an early definition conflicts with a use ending at the same point" {
     ])
     assert_not_eq(plan.range_to_bundle[0], plan.range_to_bundle[1])
   }
+}
+
+///|
+fn UsePreference::as_option(self : UsePreference) -> PhysicalReg? {
+  match self {
+    NoPreference => None
+    Preferred(reg) => Some(reg)
+  }
+}
+
+///|
+test "segment preferences favor the first allocatable register on a tie" {
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let other : PhysicalReg = { id: 2, class: Int, }
+  let ranges = LiveRangeSet([0])
+  let range = bundle_test_range(0, Int, 0, 4, [])
+  let hints = []
+  for index, reg in [other, r1, r0, r0, r1] {
+    range.add_use(
+      UsePosition(ProgramPoint(0, index), LiveUse, AnyReg).with_preference(
+        Some(reg),
+      ),
+    )
+    let meta = AllocationSegment(
+      range,
+      { start: 0, end: range.uses.length(), },
+      range.ranges[0],
+      [],
+      ranges,
+      [r0, r1],
+    )
+    hints.push(meta.preference_hint.as_option().map(reg => reg.id))
+  }
+  debug_inspect(hints, content="[None, Some(1), Some(1), Some(0), Some(1)]")
 }

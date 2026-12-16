@@ -19,15 +19,15 @@ fn record_phase_liveness(
   uses : SparseVRegSet,
 ) -> Unit {
   for operand in operands {
-    if operand.timing == timing &&
-      !(operand.role is Def) &&
-      !definitions.contains(operand.vreg.id) {
-      uses.set(operand.vreg.id, true)
+    let { timing: phase, role, vreg, .. } = operand
+    if phase == timing && !(role is Def) && !definitions.contains(vreg.id) {
+      uses.set(vreg.id, true)
     }
   }
   for operand in operands {
-    if operand.timing == timing && !(operand.role is Use) {
-      definitions.set(operand.vreg.id, true)
+    let { timing: phase, role, vreg, .. } = operand
+    if phase == timing && !(role is Use) {
+      definitions.set(vreg.id, true)
     }
   }
 }
@@ -38,32 +38,28 @@ fn record_phase_fragments(
   operands : ArrayView[Operand],
   timing : OperandTiming,
   point : ProgramPoint,
-  open_ends : Array[OptionalProgramPoint],
+  open_ends : FixedArray[Int32?],
   open_values : Array[Int32],
 ) -> Unit {
   for operand in operands {
-    if operand.timing == timing &&
-      (operand.role is Def || operand.role is UseDef) {
-      let end = open_ends[operand.vreg.id]
+    let { timing: phase, role, vreg, .. } = operand
+    if phase == timing && (role is Def || role is UseDef) {
+      let end = open_ends[vreg.id]
       add_live_range_fragment(
         ranges,
-        operand.vreg,
+        vreg,
         point,
-        if end.present {
-          end.point
-        } else {
-          point
-        },
+        ProgramPoint(point.block, end.unwrap_or(point.inst)),
       )
-      open_ends[operand.vreg.id] = no_program_point()
+      open_ends[vreg.id] = None
     }
   }
   for operand in operands {
-    if operand.timing == timing &&
-      (operand.role is Use || operand.role is UseDef) {
-      if !open_ends[operand.vreg.id].present {
-        open_values.push(operand.vreg.id)
-        open_ends[operand.vreg.id] = some_program_point(point)
+    let { timing: phase, role, vreg, .. } = operand
+    if phase == timing && (role is Use || role is UseDef) {
+      if open_ends[vreg.id] is None {
+        open_values.push(vreg.id)
+        open_ends[vreg.id] = Some(point.inst)
       }
     }
   }
@@ -73,7 +69,7 @@ fn record_phase_fragments(
 fn[F : FunctionView] collect_function_liveness(
   function : F,
   ranges : LiveRangeSet,
-) -> Array[Array[Int32]] {
+) -> Array[SparseVRegSet] {
   let word_count = (function.value_count() + 63) / 64
   let block_count = function.block_count()
   let width = if block_count == 0 || word_count <= 262144 / block_count {
@@ -173,10 +169,14 @@ fn[F : FunctionView] collect_function_liveness(
 fn[F : FunctionView] build_function_range_fragments(
   ranges : LiveRangeSet,
   function : F,
-  live_out : Array[Array[Int32]],
+  live_out : Array[SparseVRegSet],
 ) -> Unit {
-  let block_ends = Array::make(function.block_count(), 0)
-  let open_ends = Array::make(function.value_count(), no_program_point())
+  // Open ends are closed before leaving the block. Only the instruction
+  // position varies between entries.
+  let open_ends : FixedArray[Int32?] = FixedArray::make(
+    function.value_count(),
+    None,
+  )
   let open_values : Array[Int32] = []
   // Visit blocks in the same reverse order as instructions within each block.
   for order = ranges.blocks_by_order.length() - 1; order >= 0; order = order - 1 {
@@ -184,12 +184,10 @@ fn[F : FunctionView] build_function_range_fragments(
     let instruction_count = function.block_instruction_count(block)
     let block_start = ProgramPoint(block, -1)
     let block_end = ProgramPoint(block, instruction_count * 2)
-    block_ends[block] = block_end.inst
-    for value in live_out[block] {
-      if !open_ends[value].present {
-        open_values.push(value)
-      }
-      open_ends[value] = some_program_point(block_end)
+    ranges.block_ends[block] = block_end.inst
+    live_out[block].write_sorted_values(open_values)
+    for value in open_values {
+      open_ends[value] = Some(block_end.inst)
     }
     // Parallel edge copies read arguments after every instruction in the block,
     // including its terminator. Empty forwarding blocks have edge uses too.
@@ -198,9 +196,9 @@ fn[F : FunctionView] build_function_range_fragments(
         let argument = function.edge_argument_at(
           block, successor, argument_index,
         )
-        if !open_ends[argument.id].present {
+        if open_ends[argument.id] is None {
           open_values.push(argument.id)
-          open_ends[argument.id] = some_program_point(block_end)
+          open_ends[argument.id] = Some(block_end.inst)
         }
       }
     }
@@ -242,13 +240,9 @@ fn[F : FunctionView] build_function_range_fragments(
         ranges,
         parameter,
         block_start,
-        if end.present {
-          end.point
-        } else {
-          block_start
-        },
+        ProgramPoint(block, end.unwrap_or(block_start.inst)),
       )
-      open_ends[parameter.id] = no_program_point()
+      open_ends[parameter.id] = None
     }
     if block == 0 {
       for parameter_index in 0..<function.entry_value_count() {
@@ -258,34 +252,27 @@ fn[F : FunctionView] build_function_range_fragments(
           ranges,
           parameter,
           block_start,
-          if end.present {
-            end.point
-          } else {
-            block_start
-          },
+          ProgramPoint(block, end.unwrap_or(block_start.inst)),
         )
-        open_ends[parameter.id] = no_program_point()
+        open_ends[parameter.id] = None
       }
     }
     for value_id in open_values {
-      let end = open_ends[value_id]
-      if end.present {
+      if open_ends[value_id] is Some(end) {
         add_live_range_fragment(
           ranges,
           { id: value_id, class: function.value_class(value_id), },
           block_start,
-          end.point,
+          ProgramPoint(block, end),
         )
-        open_ends[value_id] = no_program_point()
+        open_ends[value_id] = None
       }
     }
-    open_values.clear()
   }
-  ranges.record_block_ends(block_ends)
+  ranges.compute_block_offsets()
   for range in ranges.ranges {
     range.sort_uses(ranges.block_order)
     range.ranges.rev_in_place()
-    range.coalesce_contiguous_ranges(ranges.block_order, block_ends)
   }
 }
 
