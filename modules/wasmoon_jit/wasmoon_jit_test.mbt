@@ -287,12 +287,8 @@ test "plan MilkIR branch block params through reusable JIT pipeline" {
       #|    0,
       #|    133,
       #|    201,
-      #|    15,
-      #|    133,
+      #|    117,
       #|    4,
-      #|    0,
-      #|    0,
-      #|    0,
       #|    72,
       #|    137,
       #|    208,
@@ -1483,7 +1479,11 @@ test "plan MilkIR integer select through reusable x64 JIT pipeline" {
   entry.set_terminator(Return([output]))
   let plan = compile_core_test(milk, X64)
   let bytes = plan.code
-  inspect(code_contains_pair(bytes, 0x0f, 0x45), content="true")
+  inspect(
+    code_contains_pair(bytes, 0x0f, 0x44) ||
+    code_contains_pair(bytes, 0x0f, 0x45),
+    content="true",
+  )
   inspect(bytes.contains(0xc3), content="true")
 }
 
@@ -1687,9 +1687,13 @@ test "plan MilkIR integer compare through reusable JIT pipeline" {
   )
   entry.set_terminator(Return([is_less]))
   let plan = compile_core_test(milk, X64)
+  let mut has_xor_zero = false
   let mut has_setcc = false
   let mut has_movzx = false
   for i in 0..<(plan.code.length() - 1) {
+    if plan.code[i] == 0x31 && plan.code[i + 1] == 0xc0 {
+      has_xor_zero = true
+    }
     if plan.code[i] == 0x0f && plan.code[i + 1] == 0x9c {
       has_setcc = true
     }
@@ -1697,8 +1701,9 @@ test "plan MilkIR integer compare through reusable JIT pipeline" {
       has_movzx = true
     }
   }
+  inspect(has_xor_zero, content="true")
   inspect(has_setcc, content="true")
-  inspect(has_movzx, content="true")
+  inspect(has_movzx, content="false")
   inspect(plan.code[plan.code.length() - 1], content="195")
 }
 

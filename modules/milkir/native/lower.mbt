@@ -626,26 +626,33 @@ fn lower_memory_instruction(
     }
     Store(value_type) | StoreAt(value_type, _) => {
       let lowered_type = lower_type(value_type)
+      let width = access_width_for_type(lowered_type)
       let { offset, shift, } = lower_memory_address(
         builder, values, instruction, facts, source,
       )
-      operands.push(
-        demand_value(builder, values, value_types, facts, instruction.args[1]),
-      )
-      let spec = @lowering.StoreSpec(
-        access_width_for_type(lowered_type),
-        lowered_type,
-        offset,
-        Little,
-        None,
-      )
-      (
-        match shift {
-          Some(shift) => StoreIndexed(spec, shift)
-          None => Store(spec)
-        },
-        None,
-      )
+      let spec = @lowering.StoreSpec(width, lowered_type, offset, Little, None)
+      if lowered_type is (I32 | I64) &&
+        facts.constants[instruction.args[1].id] is Some(imm_bits) &&
+        (facts.supports_store_immediate)(width, imm_bits) {
+        (
+          match shift {
+            Some(shift) => StoreIndexedImmediate(spec, shift, imm_bits)
+            None => StoreImmediate(spec, imm_bits)
+          },
+          None,
+        )
+      } else {
+        operands.push(
+          demand_value(builder, values, value_types, facts, instruction.args[1]),
+        )
+        (
+          match shift {
+            Some(shift) => StoreIndexed(spec, shift)
+            None => Store(spec)
+          },
+          None,
+        )
+      }
     }
     LoadNarrow(result_type, bits, signed)
     | LoadNarrowAt(result_type, bits, signed, _) => {
@@ -692,17 +699,29 @@ fn lower_memory_instruction(
       let { offset, shift, } = lower_memory_address(
         builder, values, instruction, facts, source,
       )
-      operands.push(
-        demand_value(builder, values, value_types, facts, instruction.args[1]),
-      )
       let spec = @lowering.StoreSpec(width, value_type, offset, Little, None)
-      (
-        match shift {
-          Some(shift) => StoreIndexed(spec, shift)
-          None => Store(spec)
-        },
-        None,
-      )
+      if value_type is (I32 | I64) &&
+        facts.constants[instruction.args[1].id] is Some(imm_bits) &&
+        (facts.supports_store_immediate)(width, imm_bits) {
+        (
+          match shift {
+            Some(shift) => StoreIndexedImmediate(spec, shift, imm_bits)
+            None => StoreImmediate(spec, imm_bits)
+          },
+          None,
+        )
+      } else {
+        operands.push(
+          demand_value(builder, values, value_types, facts, instruction.args[1]),
+        )
+        (
+          match shift {
+            Some(shift) => StoreIndexed(spec, shift)
+            None => Store(spec)
+          },
+          None,
+        )
+      }
     }
     Vector(_) =>
       raise UnsupportedOperation(
@@ -752,17 +771,6 @@ fn int_sets_equal(
 }
 
 ///|
-fn add_gc_use(
-  value : @milkir.Value,
-  definitions : @hashset.HashSet[Int32],
-  uses : @hashset.HashSet[Int32],
-) -> Unit {
-  if is_gc_reference_type(value.ty) && !definitions.contains(value.id) {
-    uses.insert(value.id)
-  }
-}
-
-///|
 fn each_terminator_value(
   terminator : @milkir.Terminator,
   visit : (@milkir.Value) -> Unit,
@@ -806,6 +814,23 @@ fn compute_gc_roots(
   cfg : @milkir.CFG,
   root_free_extension : (@milkir.ExtOp) -> Bool,
 ) -> Array[Array[Int32]] {
+  let null_constants = Array::make(function.next_value_id, false)
+  for block in function.blocks {
+    for instruction_id in function.block_instruction_ids(block) {
+      let instruction = function.instruction_by_id(instruction_id).unwrap()
+      if instruction.opcode is Scalar(IntConst(0L)) &&
+        instruction.results is [result] &&
+        is_gc_reference_type(result.ty) {
+        null_constants[result.id] = true
+      }
+    }
+  }
+  fn is_tracked_gc_root(value : @milkir.Value) -> Bool {
+    is_gc_reference_type(value.ty) &&
+    !(value.id >= 0 &&
+    value.id < null_constants.length() &&
+    null_constants[value.id])
+  }
   let block_uses : Array[@hashset.HashSet[Int32]] = Array::makei(
     function.next_block_id,
     _ => HashSet([]),
@@ -832,17 +857,21 @@ fn compute_gc_roots(
     for instruction_id in function.block_instruction_ids(block) {
       let instruction = function.instruction_at(instruction_id)
       for operand in instruction.args {
-        add_gc_use(operand, definitions, uses)
+        if is_tracked_gc_root(operand) && !definitions.contains(operand.id) {
+          uses.insert(operand.id)
+        }
       }
       for result in instruction.results {
-        if is_gc_reference_type(result.ty) {
+        if is_tracked_gc_root(result) {
           definitions.insert(result.id)
         }
       }
     }
     if block.terminator is Some(terminator) {
       each_terminator_value(terminator, value => {
-        add_gc_use(value, definitions, uses)
+        if is_tracked_gc_root(value) && !definitions.contains(value.id) {
+          uses.insert(value.id)
+        }
       })
     }
     block_uses[block.id] = uses
@@ -899,7 +928,7 @@ fn compute_gc_roots(
     let live = clone_int_set(live_out[block.id])
     if block.terminator is Some(terminator) {
       each_terminator_value(terminator, value => {
-        if is_gc_reference_type(value.ty) {
+        if is_tracked_gc_root(value) {
           live.insert(value.id)
         }
       })
@@ -911,12 +940,12 @@ fn compute_gc_roots(
         .instruction_by_id(instruction_ids[position])
         .unwrap()
       for result in instruction.results {
-        if is_gc_reference_type(result.ty) {
+        if is_tracked_gc_root(result) {
           live.remove(result.id)
         }
       }
       for operand in instruction.args {
-        if is_gc_reference_type(operand.ty) {
+        if is_tracked_gc_root(operand) {
           live.insert(operand.id)
         }
       }
@@ -1243,6 +1272,7 @@ fn lower_scalar_instruction(
       (IntCompareSelect(cc), [left, right, yes, no])
     Some(CompareImmediate(input, comparison, bits)) =>
       (IntCompareImmediate(comparison, bits), [input])
+    Some(IntUnary(input, operation)) => (IntUnary(operation), [input])
     Some(IntImmediate(input, operation, bits)) =>
       (IntBinaryImmediate(operation, bits), [input])
     Some(IntBinaryMask(input, mask)) => {
@@ -1413,6 +1443,7 @@ fn lower_instruction(
       | IntUnary(Not)
       | IntBinary(
         Add
+        | And
         | Mul
         | ShiftLeft
         | UnsignedShiftRight
@@ -1420,6 +1451,7 @@ fn lower_instruction(
         | RotateRight,
       )
       | IntCompare(_)
+      | FloatCompare(_)
       | Convert(UnsignedExtend | Bitcast),
     )
     | Vector(Bitwise(Not))) &&
@@ -1570,99 +1602,207 @@ fn lower_terminator(
       let lowered_false_arguments = demand_values(
         builder, values, value_types, facts, false_arguments,
       )
+      fn emit_selected_branch(
+        condition : @milkir.Value,
+        yes_target : @lowering.Block,
+        yes_args : Array[@lowering.Value],
+        no_target : @lowering.Block,
+        no_args : Array[@lowering.Value],
+      ) -> Unit raise NativeLowerError {
+        match select_branch_lowering(condition, facts) {
+          Some(Int(Compare(left, right, comparison))) =>
+            builder.branch_int_compare(
+              comparison,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(Int(CompareImmediate(input, _, bits, comparison))) =>
+            builder.branch_int_compare_immediate(
+              comparison,
+              demand_value(builder, values, value_types, facts, input),
+              bits,
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(Float(left, right, comparison)) =>
+            builder.branch_float_compare(
+              comparison,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(BitTest(left, right, nonzero)) =>
+            builder.branch_bit_test(
+              nonzero,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(BitTestImmediate(input, _, bits, nonzero)) =>
+            builder.branch_bit_test_immediate(
+              nonzero,
+              demand_value(builder, values, value_types, facts, input),
+              bits,
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          None =>
+            builder.branch(
+              demand_value(builder, values, value_types, facts, condition),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+        }
+      }
+      emit_selected_branch(
+        condition, lowered_true_target, lowered_true_arguments, lowered_false_target,
+        lowered_false_arguments,
+      )
+    }
+    Brnz(condition, true_target, false_target) => {
+      let yes_target = mapped_block(blocks, true_target)
+      let no_target = mapped_block(blocks, false_target)
       match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
+        Some(Int(Compare(left, right, comparison))) =>
           builder.branch_int_compare(
             comparison,
             demand_value(builder, values, value_types, facts, left),
             demand_value(builder, values, value_types, facts, right),
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
+        Some(Int(CompareImmediate(input, _, bits, comparison))) =>
           builder.branch_int_compare_immediate(
             comparison,
             demand_value(builder, values, value_types, facts, input),
             bits,
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(Float(left, right, comparison)) =>
+          builder.branch_float_compare(
+            comparison,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTest(left, right, nonzero)) =>
+          builder.branch_bit_test(
+            nonzero,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTestImmediate(input, _, bits, nonzero)) =>
+          builder.branch_bit_test_immediate(
+            nonzero,
+            demand_value(builder, values, value_types, facts, input),
+            bits,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
         None =>
           builder.branch(
             demand_value(builder, values, value_types, facts, condition),
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
       }
     }
-    Brnz(condition, true_target, false_target) =>
+    Brz(condition, true_target, false_target) => {
+      let yes_target = mapped_block(blocks, false_target)
+      let no_target = mapped_block(blocks, true_target)
       match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
+        Some(Int(Compare(left, right, comparison))) =>
           builder.branch_int_compare(
             comparison,
             demand_value(builder, values, value_types, facts, left),
             demand_value(builder, values, value_types, facts, right),
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
+            no_target,
             [],
           )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
+        Some(Int(CompareImmediate(input, _, bits, comparison))) =>
           builder.branch_int_compare_immediate(
             comparison,
             demand_value(builder, values, value_types, facts, input),
             bits,
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
+            no_target,
+            [],
+          )
+        Some(Float(left, right, comparison)) =>
+          builder.branch_float_compare(
+            comparison,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTest(left, right, nonzero)) =>
+          builder.branch_bit_test(
+            nonzero,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTestImmediate(input, _, bits, nonzero)) =>
+          builder.branch_bit_test_immediate(
+            nonzero,
+            demand_value(builder, values, value_types, facts, input),
+            bits,
+            yes_target,
+            [],
+            no_target,
             [],
           )
         None =>
           builder.branch(
             demand_value(builder, values, value_types, facts, condition),
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
-            [],
-          )
-      }
-    Brz(condition, true_target, false_target) =>
-      match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
-          builder.branch_int_compare(
-            comparison,
-            demand_value(builder, values, value_types, facts, left),
-            demand_value(builder, values, value_types, facts, right),
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
-            [],
-          )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
-          builder.branch_int_compare_immediate(
-            comparison,
-            demand_value(builder, values, value_types, facts, input),
-            bits,
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
-            [],
-          )
-        None =>
-          builder.branch(
-            demand_value(builder, values, value_types, facts, condition),
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
+            no_target,
             [],
           )
       }
+    }
     BrTable(index, targets, default_target) => {
       let cases : Array[(UInt64, @lowering.Block, Array[@lowering.Value])] = []
       for case_index, target in targets {
@@ -1730,11 +1870,19 @@ fn lower_verified_construction(
     sink.supports_shifted_add_immediate(),
     sink.supports_unsigned_extend_add(),
     sink.supports_indexed_memory(),
+    sink.supports_arbitrary_address_scale(),
+    sink.supports_i64_indexed_memory(),
     sink.supports_wide_multiply(),
     sink.supports_and_not(),
+    sink.supports_int_neg(),
+    sink.supports_reference_compare_fusion(),
+    sink.supports_float_branch_compare(),
+    sink.supports_bit_test_branch(),
+    sink.supports_vector_shift_immediate(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),
+    fn(width, bits) { sink.supports_store_immediate(width, bits) },
     fn(operation, ty, bits) {
       sink.supports_int_binary_immediate(operation, ty, bits)
     },

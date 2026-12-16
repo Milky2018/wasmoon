@@ -127,11 +127,7 @@ fn checked_cached_struct_view(
       [word],
       [I64],
     )[0]
-  let offset = context.emit(
-      IntBinary(ShiftLeft),
-      [slot, context.emit(I64Const(4UL), [], [I64])[0]],
-      [I64],
-    )[0]
+  let offset = context.emit(IntShiftImmediate(ShiftLeft, 4), [slot], [I64])[0]
   let base = context.emit(
       PointerOffset,
       [

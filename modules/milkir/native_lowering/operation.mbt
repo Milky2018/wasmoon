@@ -2,6 +2,7 @@
 #derive(Debug, Eq, Hash)
 pub(all) enum IntUnaryOp {
   Not
+  Neg
   CountLeadingZeros
   CountTrailingZeros
   PopulationCount
@@ -431,6 +432,7 @@ pub(all) enum VectorOp {
   IntUnary(VectorLane, VectorIntUnaryOp)
   IntBinary(VectorLane, VectorIntBinaryOp)
   IntShift(VectorLane, VectorIntShiftOp)
+  IntShiftImmediate(VectorLane, VectorIntShiftOp, Int32)
   IntCompare(VectorLane, VectorIntComparison)
   FloatUnary(VectorLane, VectorFloatUnaryOp)
   FloatBinary(VectorLane, VectorFloatBinaryOp)
@@ -501,7 +503,9 @@ pub(all) enum Operation {
   StorePair32(Int32)
   LoadIndexed(LoadSpec, Int32)
   Store(StoreSpec)
+  StoreImmediate(StoreSpec, UInt64)
   StoreIndexed(StoreSpec, Int32)
+  StoreIndexedImmediate(StoreSpec, Int32, UInt64)
   /// Write a positive constant count of little-endian 64-bit words. The caller
   /// owns the complete destination range; this has no call or safepoint.
   StoreRepeated64(UInt64, UInt32, UInt64)
@@ -530,6 +534,7 @@ fn VectorOp::copy(self : VectorOp) -> VectorOp {
     | IntUnary(_, _)
     | IntBinary(_, _)
     | IntShift(_, _)
+    | IntShiftImmediate(_, _, _)
     | IntCompare(_, _)
     | FloatUnary(_, _)
     | FloatBinary(_, _)
@@ -596,7 +601,9 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | StorePair32(_)
     | LoadIndexed(_, _)
     | Store(_)
+    | StoreImmediate(_, _)
     | StoreIndexed(_, _)
+    | StoreIndexedImmediate(_, _, _)
     | StoreRepeated64(_, _, _)
     | AtomicLoad(_)
     | AtomicStore(_)
@@ -628,6 +635,16 @@ fn float_value_type(ty : @native.FloatType) -> @native.ValueType {
 ///|
 fn is_integer_type(ty : @native.ValueType) -> Bool {
   ty == I32 || ty == I64
+}
+
+///|
+fn is_reference_type(ty : @native.ValueType) -> Bool {
+  ty == Ptr64 || ty == GcRef64
+}
+
+///|
+fn is_gpr_value_type(ty : @native.ValueType) -> Bool {
+  is_integer_type(ty) || is_reference_type(ty)
 }
 
 ///|
@@ -1074,6 +1091,24 @@ fn verify_vector_operation(
       }
       require_shape(operands, results, [V128, I32], [V128], "vector.int_shift")
     }
+    IntShiftImmediate(lane, _, amount) => {
+      if !is_integer_lane(lane) {
+        return operation_error("vector integer shift requires integer lanes")
+      }
+      let lane_bits = 128 / lane_count(lane)
+      if amount < 0 || amount >= lane_bits {
+        return operation_error(
+          "vector integer shift immediate amount is out of range",
+        )
+      }
+      require_shape(
+        operands,
+        results,
+        [V128],
+        [V128],
+        "vector.int_shift_immediate",
+      )
+    }
     FloatUnary(lane, _) => {
       if !is_float_lane(lane) {
         return operation_error(
@@ -1353,31 +1388,41 @@ pub fn verify_operation_contract(
       }
       None
     }
-    IntCompareSelectImmediate(_, _) =>
+    IntCompareSelectImmediate(comparison, bits) =>
       if operands is [input, yes, no] &&
-        is_integer_type(input) &&
-        is_integer_type(yes) &&
+        (
+          is_integer_type(input) ||
+          (
+            is_reference_type(input) &&
+            comparison is (Equal | NotEqual) &&
+            bits == 0UL
+          )
+        ) &&
+        is_gpr_value_type(yes) &&
         yes == no &&
         results is [result] &&
         result == yes {
         None
       } else {
         operation_error(
-          "immediate compare-select needs an integer and matching integer arms",
+          "immediate compare-select needs an integer or null-compared reference and matching GPR arms",
         )
       }
-    IntCompareSelect(_) =>
+    IntCompareSelect(comparison) =>
       if operands is [left, right, yes, no] &&
         results is [result] &&
-        is_integer_type(left) &&
+        (
+          is_integer_type(left) ||
+          (is_reference_type(left) && comparison is (Equal | NotEqual))
+        ) &&
         left == right &&
-        is_integer_type(result) &&
+        is_gpr_value_type(result) &&
         yes == result &&
         no == result {
         None
       } else {
         operation_error(
-          "compare-select needs matching integer comparison and selection pairs",
+          "compare-select needs matching comparison operands and GPR selection pairs",
         )
       }
     IntMultiplyAdd | IntMultiplySubtract => {
@@ -1502,12 +1547,17 @@ pub fn verify_operation_contract(
       }
       None
     }
-    IntCompareImmediate(_, _) => {
+    IntCompareImmediate(comparison, bits) => {
       if operands.length() != 1 ||
         results != [I32] ||
-        !is_integer_type(operands[0]) {
+        !(is_integer_type(operands[0]) ||
+        (
+          is_reference_type(operands[0]) &&
+          comparison is (Equal | NotEqual) &&
+          bits == 0UL
+        )) {
         return operation_error(
-          "integer immediate comparison expects one i32 or i64 operand and i32 result",
+          "integer immediate comparison expects one integer or null-compared reference operand and i32 result",
         )
       }
       None
@@ -1622,13 +1672,15 @@ pub fn verify_operation_contract(
         None if shift < 0 || shift > 4 =>
           operation_error("indexed load scale must be between 0 and 4")
         None =>
-          require_shape(
-            operands,
-            results,
-            [Ptr64, I32],
-            [spec.result_type],
-            "indexed load",
-          )
+          if operands is [Ptr64, index] &&
+            is_integer_type(index) &&
+            results == [spec.result_type] {
+            None
+          } else {
+            operation_error(
+              "indexed load expects [Ptr64, I32 | I64] operands and matching result",
+            )
+          }
       }
     Store(spec) =>
       match verify_store_spec(spec) {
@@ -1641,6 +1693,13 @@ pub fn verify_operation_contract(
             [],
             "store",
           )
+      }
+    StoreImmediate(spec, _) =>
+      match verify_store_spec(spec) {
+        Some(error) => Some(error)
+        None if !is_integer_type(spec.value_type) =>
+          operation_error("immediate store requires i32 or i64 value type")
+        None => require_shape(operands, results, [Ptr64], [], "immediate store")
       }
     StoreRepeated64(offset, count, _) =>
       if count == 0U || offset > 0xFFFFFFFFFFFFFFFFUL - count.to_uint64() * 8UL {
@@ -1656,13 +1715,36 @@ pub fn verify_operation_contract(
         None if shift < 0 || shift > 4 =>
           operation_error("indexed store scale must be between 0 and 4")
         None =>
-          require_shape(
-            operands,
-            results,
-            [Ptr64, I32, spec.value_type],
-            [],
-            "indexed store",
+          if operands is [Ptr64, index, value] &&
+            is_integer_type(index) &&
+            value == spec.value_type &&
+            results.is_empty() {
+            None
+          } else {
+            operation_error(
+              "indexed store expects [Ptr64, I32 | I64, value_type] operands",
+            )
+          }
+      }
+    StoreIndexedImmediate(spec, shift, _) =>
+      match verify_store_spec(spec) {
+        Some(error) => Some(error)
+        None if !is_integer_type(spec.value_type) =>
+          operation_error(
+            "indexed immediate store requires i32 or i64 value type",
           )
+        None if shift < 0 || shift > 4 =>
+          operation_error("indexed store scale must be between 0 and 4")
+        None =>
+          if operands is [Ptr64, index] &&
+            is_integer_type(index) &&
+            results.is_empty() {
+            None
+          } else {
+            operation_error(
+              "indexed immediate store expects [Ptr64, I32 | I64] operands",
+            )
+          }
       }
     AtomicLoad(spec) =>
       match verify_atomic_spec(spec) {
@@ -1774,7 +1856,10 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
         memory: Read,
         may_trap: spec.trap is Some(_),
       }
-    Store(spec) | StoreIndexed(spec, _) =>
+    Store(spec)
+    | StoreImmediate(spec, _)
+    | StoreIndexed(spec, _)
+    | StoreIndexedImmediate(spec, _, _) =>
       {
         ..@native.OperationSemantics::pure(),
         memory: Write,

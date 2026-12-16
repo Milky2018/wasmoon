@@ -599,6 +599,37 @@ pub struct AcyclicOptimizeStats {
 }
 
 ///|
+#derive(Eq, Hash)
+priv enum GvnOperandKey {
+  ValueId(Int32)
+  IntConst(@milkir.Type, Int64)
+}
+
+///|
+#derive(Eq, Hash)
+priv struct GvnExprKey {
+  opcode : @milkir.Opcode
+  result_ty : @milkir.Type
+  operands : Array[GvnOperandKey]
+}
+
+///|
+fn gvn_expr_key(
+  session : OptimizerSession,
+  inst : @milkir.Inst,
+  result_ty : @milkir.Type,
+) -> GvnExprKey {
+  let operands = Array::makei(inst.operands.length(), i => {
+    let op = inst.operands[i]
+    match session.int_constant(op) {
+      Some(bits) => IntConst(op.ty, bits)
+      None => ValueId(session.canonical_value(op).id)
+    }
+  })
+  { opcode: inst.opcode, result_ty, operands, }
+}
+
+///|
 /// One available expression in the insertion-time GVN table.
 priv struct AvailableExpression {
   previous : AvailableExpression?
@@ -622,7 +653,7 @@ priv struct AcyclicOptimizer {
   block_input_state : @hashmap.HashMap[Int32, LastStoreState]
   // Each binding links to the definition it shadows. The scope log only
   // needs the changed slots, so rollback never hashes a mutable instruction.
-  value_table : @hashmap.HashMap[@milkir.Inst, Int32]
+  value_table : @hashmap.HashMap[GvnExprKey, Int32]
   value_slots : Array[AvailableExpression?]
   new_slot : () -> Int32
   value_table_changes : Array[Int32]
@@ -917,7 +948,8 @@ fn AcyclicOptimizer::process_inst(
   }
   let bounded_stable_global = !within_memory_budget &&
     needs_bounded_global_reuse(self.func, inst)
-  let slot = self.value_table.get_or_init(inst, self.new_slot)
+  let expr_key = gvn_expr_key(self.session, inst, result_val.ty)
+  let slot = self.value_table.get_or_init(expr_key, self.new_slot)
   if self.value_slots[slot] is Some(existing) {
     // If the nearest definition is stale, all earlier definitions on the
     // dominance path precede the same invalidating effect.

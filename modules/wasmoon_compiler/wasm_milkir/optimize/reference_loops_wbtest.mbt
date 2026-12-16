@@ -234,3 +234,57 @@ test "checked header prefix admits conditional immutable reference fields" {
     assert_eq(remaining, if mutable_ { 1 } else { 0 })
   }
 }
+
+///|
+test "checked reference hit jumps directly to the loop header" {
+  let context = @wasm_milkir.WasmValidationContext::new(
+    {
+      function_contract: fn(_) { Some({ params: [I32], results: [I32], }) },
+      defined_type_contract: fn(_) {
+        Some(Function({ params: [I32], results: [I32], }))
+      },
+      table_contract: fn(_) { None },
+      tag_contract: fn(_) { None },
+      memory_exists: fn(_) { false },
+      data_segment_exists: fn(_) { false },
+      element_segment_type: fn(_) { None },
+    },
+    function_types=Map([(0, 0)]),
+  )
+  let callee = @milkir.FunctionBuilder("identity")
+  callee.add_param(I64) |> ignore
+  let input = callee.add_param(I32)
+  callee.add_result(I32)
+  callee.return_([input])
+  let b = @milkir.FunctionBuilder("direct_backedge")
+  b.add_param(I64) |> ignore
+  let reference = b.add_param(CallableRef)
+  let count = b.add_param(I32)
+  b.add_result(I32)
+  let header = b.create_block()
+  let i = b.add_block_param(header, I32)
+  let body = b.create_block()
+  let exit = b.create_block()
+  b.jump(header, [b.iconst_i32(0)])
+  b.switch_to_block(header)
+  b.branch(b.icmp_slt(i, count), body, [], exit, [])
+  b.switch_to_block(body)
+  let next = b.emit_inst(
+    I32,
+    Ext(@wasm_milkir.encode(CallRef(0)), Signature([CallableRef, I32], [I32])),
+    [reference, b.iadd(i, b.iconst_i32(1))],
+  )
+  b.jump(header, [next])
+  b.switch_to_block(exit)
+  b.return_([i])
+  let function = b.finalize()
+  optimize_with_level(
+    function,
+    context,
+    O2,
+    scalar_callees=Map([(0, callee.finalize())]),
+  )
+  |> ignore
+  @wasm_milkir.verify_function_with_context(function, context)
+  inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
+}

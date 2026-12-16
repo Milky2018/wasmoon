@@ -135,6 +135,7 @@ fn lower_call(
   operands : Array[@vcode.Value],
   result_types : Array[@native.ValueType],
   metadata : @vcode.InstructionMetadata,
+  preserve_live_for~ : @native.ExternalSymbol? = None,
 ) -> Array[@vcode.Value] raise X64LowerError {
   let (instruction, inputs, clobbers, locations) : (
     X64Inst,
@@ -163,23 +164,37 @@ fn lower_call(
       ) catch {
         error => raise BuildFailure(cause=error)
       }
-      let result_registers = platform_result_registers(call.signature.results)
-      let inputs = @vcode.call_argument_inputs(
-        operands,
-        platform_call_layout(call.signature.params).arguments,
-        is_allocatable,
-      )
-      let instruction = if call.behavior.returns_twice {
-        ReturnsTwicePlatformCall(target, call.signature)
+      if preserve_live_for == Some(target) &&
+        !call.behavior.returns_twice &&
+        call.signature.params is [Ptr64] &&
+        call.signature.results.is_empty() &&
+        metadata.live_gc_roots.is_empty() &&
+        metadata.stack_map is None {
+        (
+          PreserveLiveCall(target),
+          [@vcode.Input::any(operands[0]).with_preference(int_physical(7))],
+          preserving_call_clobbers,
+          [],
+        )
       } else {
-        PlatformCall(target, call.signature)
+        let result_registers = platform_result_registers(call.signature.results)
+        let inputs = @vcode.call_argument_inputs(
+          operands,
+          platform_call_layout(call.signature.params).arguments,
+          is_allocatable,
+        )
+        let instruction = if call.behavior.returns_twice {
+          ReturnsTwicePlatformCall(target, call.signature)
+        } else {
+          PlatformCall(target, call.signature)
+        }
+        (
+          instruction,
+          inputs,
+          platform_call_clobbers(),
+          result_registers.map(reg => CallResultRegister(reg)),
+        )
       }
-      (
-        instruction,
-        inputs,
-        platform_call_clobbers(),
-        result_registers.map(reg => CallResultRegister(reg)),
-      )
     }
     Internal => {
       if call.behavior.returns_twice {

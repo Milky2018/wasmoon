@@ -184,14 +184,20 @@ fn specialize_reference_loop_at(
       }
     },
   )
-  let first = @generic.clone_region(
-    function,
-    tail,
-    replace_instruction=replace,
-    redirect=id => if id == loop_.header { Some(fast[id].id) } else { None },
-  )
+  // A direct backedge has no first-iteration tail to clone.
+  let hit_target = if hit == loop_.header {
+    fast[hit].id
+  } else {
+    let first = @generic.clone_region(
+      function,
+      tail,
+      replace_instruction=replace,
+      redirect=id => if id == loop_.header { Some(fast[id].id) } else { None },
+    )
+    first[hit].id
+  }
   guard_block.set_terminator(
-    Branch(condition, first[hit].id, hit_args, miss, miss_args),
+    Branch(condition, hit_target, hit_args, miss, miss_args),
     metadata=guard_block.terminator_metadata(),
   )
   let reachable : Map[Int32, Bool] = Map([])

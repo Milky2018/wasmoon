@@ -10,7 +10,7 @@ fn resolve_edge_moves(
     allocation,
     block,
     successor_index,
-    int_transfer_scratch(),
+    int_edge_scratch(),
     fp_transfer_scratch(),
   ) catch {
     error => raise InvalidParallelMove(cause=error)
@@ -63,7 +63,7 @@ fn threaded_branch_target(
     allocation,
     target,
     Jump,
-    int_transfer_scratch(),
+    int_edge_scratch(),
     fp_transfer_scratch(),
   ) catch {
     error => raise InvalidParallelMove(cause=error)
@@ -89,7 +89,7 @@ fn emit_conditional_edges(
     instruction,
     next_block,
     Jump,
-    int_transfer_scratch(),
+    int_edge_scratch(),
     fp_transfer_scratch(),
     split_false_first=false,
   ) catch {
@@ -146,6 +146,163 @@ fn emit_conditional_edges(
   emit_resolved_moves(buffer, frame, layout.second_moves)
   if !layout.second_falls_through {
     buffer.x86_emit_jmp_rel32(second_target, remaining_in_block_max=0)
+  }
+}
+
+///|
+fn emit_float_conditional_edges(
+  buffer : CodeBuffer,
+  function : @vcode.Function[X64Inst],
+  allocation : @vcode.Allocation,
+  frame : X64Frame,
+  block : @vcode.Block,
+  instruction : @vcode.Instruction,
+  ty : @native.ValueType,
+  condition : X64FloatCondition,
+  left : @vcode.PhysicalReg,
+  right : @vcode.PhysicalReg,
+  next_block : @vcode.Block?,
+) -> Unit raise X64EmitError {
+  let swapped = condition == LessThan || condition == LessOrEqual
+  let first = if swapped { right } else { left }
+  let second = if swapped { left } else { right }
+  if ty == F32 {
+    buffer.encoder.x86_emit_xmm(Ucomiss, first.id, second.id)
+  } else if ty == F64 {
+    buffer.encoder.x86_emit_xmm(Ucomisd, first.id, second.id)
+  } else {
+    raise InvalidFloatInstruction
+  }
+  match condition {
+    LessThan | GreaterThan =>
+      emit_conditional_edges(
+        buffer,
+        function,
+        allocation,
+        frame,
+        block,
+        instruction,
+        Hi,
+        next_block,
+      )
+    LessOrEqual | GreaterOrEqual =>
+      emit_conditional_edges(
+        buffer,
+        function,
+        allocation,
+        frame,
+        block,
+        instruction,
+        Hs,
+        next_block,
+      )
+    Ordered | Unordered => {
+      let true_target = threaded_branch_target(
+        function,
+        allocation,
+        function.instruction_successor_target(instruction, 0).unwrap(),
+      )
+      let false_target = threaded_branch_target(
+        function,
+        allocation,
+        function.instruction_successor_target(instruction, 1).unwrap(),
+      )
+      let true_block = function.block_index(true_target).unwrap()
+      let false_block = function.block_index(false_target).unwrap()
+      let (raw_true, raw_false) : (RawCondition, RawCondition) = if condition ==
+        Ordered {
+        (RawPc, RawPs)
+      } else {
+        (RawPs, RawPc)
+      }
+      if next_block == Some(false_target) &&
+        allocation.edge_edits_at(block, 0).is_empty() {
+        let false_moves = resolve_edge_moves(function, allocation, block, 1)
+        buffer.x86_emit_jcc_rel32(
+          raw_true,
+          true_block,
+          remaining_in_block_max=false_moves.steps.length() * 20,
+        )
+        emit_resolved_moves(buffer, frame, false_moves)
+      } else if allocation.edge_edits_at(block, 1).is_empty() {
+        let true_moves = resolve_edge_moves(function, allocation, block, 0)
+        let tail_max = true_moves.steps.length() * 20 +
+          (if next_block == Some(true_target) { 0 } else { 5 })
+        buffer.x86_emit_jcc_rel32(
+          raw_false,
+          false_block,
+          remaining_in_block_max=tail_max,
+        )
+        emit_resolved_moves(buffer, frame, true_moves)
+        if next_block != Some(true_target) {
+          buffer.x86_emit_jmp_rel32(true_block, remaining_in_block_max=0)
+        }
+      } else {
+        let br_false = buffer.emit_local_jcc(raw_false)
+        emit_edge_moves(buffer, function, allocation, frame, block, 0)
+        buffer.x86_emit_jmp_rel32(true_block)
+        buffer.patch_local_rel32(br_false, buffer.position())
+        emit_edge_moves(buffer, function, allocation, frame, block, 1)
+        if next_block != Some(false_target) {
+          buffer.x86_emit_jmp_rel32(false_block, remaining_in_block_max=0)
+        }
+      }
+    }
+    Equal | NotEqual => {
+      // UCOMISS/UCOMISD sets ZF=1,PF=0 on ordered equal; ZF=0 on ordered
+      // unequal; and ZF=1,PF=1 on NaN. Ordered equal holds iff neither RawNe
+      // nor RawPs holds.
+      let (unequal_idx, equal_idx) = if condition == Equal {
+        (1, 0)
+      } else {
+        (0, 1)
+      }
+      let unequal_target = threaded_branch_target(
+        function,
+        allocation,
+        function.instruction_successor_target(instruction, unequal_idx).unwrap(),
+      )
+      let equal_target = threaded_branch_target(
+        function,
+        allocation,
+        function.instruction_successor_target(instruction, equal_idx).unwrap(),
+      )
+      let unequal_block = function.block_index(unequal_target).unwrap()
+      let equal_block = function.block_index(equal_target).unwrap()
+      if allocation.edge_edits_at(block, unequal_idx).is_empty() {
+        let equal_moves = resolve_edge_moves(
+          function, allocation, block, equal_idx,
+        )
+        let equal_tail_max = equal_moves.steps.length() * 20 +
+          (if next_block == Some(equal_target) { 0 } else { 5 })
+        buffer.x86_emit_jcc_rel32(
+          RawNe,
+          unequal_block,
+          remaining_in_block_max=equal_tail_max + 6,
+        )
+        buffer.x86_emit_jcc_rel32(
+          RawPs,
+          unequal_block,
+          remaining_in_block_max=equal_tail_max,
+        )
+        emit_resolved_moves(buffer, frame, equal_moves)
+        if next_block != Some(equal_target) {
+          buffer.x86_emit_jmp_rel32(equal_block, remaining_in_block_max=0)
+        }
+      } else {
+        let br_ne = buffer.emit_local_jcc(RawNe)
+        let br_ps = buffer.emit_local_jcc(RawPs)
+        emit_edge_moves(buffer, function, allocation, frame, block, equal_idx)
+        buffer.x86_emit_jmp_rel32(equal_block)
+        let unequal_label = buffer.position()
+        buffer.patch_local_rel32(br_ne, unequal_label)
+        buffer.patch_local_rel32(br_ps, unequal_label)
+        emit_edge_moves(buffer, function, allocation, frame, block, unequal_idx)
+        if next_block != Some(unequal_target) {
+          buffer.x86_emit_jmp_rel32(unequal_block, remaining_in_block_max=0)
+        }
+      }
+    }
   }
 }
 

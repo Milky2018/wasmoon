@@ -101,11 +101,9 @@ fn inline_exact_heap_cast(
   context.jump(validated, [])
   context.switch_to_block(validated)
   let bits = context.emit(Convert(I32WrapI64), [bits], [I32])[0]
-  let ref_ = context.emit(
-      IntBinary(UnsignedShiftRight),
-      [bits, i32_immediate(context, 1)],
-      [I32],
-    )[0]
+  let ref_ = context.emit(IntShiftImmediate(UnsignedShiftRight, 1), [bits], [
+      I32,
+    ])[0]
   let ordinal = context.emit(IntBinaryImmediate(Sub, 1UL), [ref_], [I32])[0]
   view_guard_nonzero(context, heap, slow)
   let objects = heap_load(context, heap, heap_layout.object_count, I32)
@@ -113,8 +111,8 @@ fn inline_exact_heap_cast(
   let pages = heap_load(context, heap, pages_offset, Ptr64)
   view_guard_nonzero(context, pages, slow)
   let page_index = context.emit(
-      IntBinary(UnsignedShiftRight),
-      [ordinal, i32_immediate(context, heap_layout.identity_page_bits)],
+      IntShiftImmediate(UnsignedShiftRight, heap_layout.identity_page_bits),
+      [ordinal],
       [I32],
     )[0]
   let slot = context.emit(
