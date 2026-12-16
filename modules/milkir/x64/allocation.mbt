@@ -372,12 +372,9 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
       } else {
         3
       }
-    VectorFloatBinary(_, Add | Sub | Mul | Div) | VectorIntBinary(_, _) =>
-      if features.avx {
-        0
-      } else {
-        1
-      }
+    VectorSwizzle
+    | VectorFloatBinary(_, Add | Sub | Mul | Div)
+    | VectorIntBinary(_, _) => if features.avx { 0 } else { 1 }
     VectorIntShift(_, _) => 1
     VectorIntShiftImmediate(_, _, amount) =>
       if amount == 0 || !features.avx {

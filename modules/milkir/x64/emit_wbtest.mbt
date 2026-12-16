@@ -108,46 +108,101 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
 
 ///|
 test "x64 vector swizzle preserves a coalesced index operand" {
-  let buffer = CodeBuffer()
   let table = @vcode.PhysicalReg(0, FpVector)
   let indices_and_destination = @vcode.PhysicalReg(1, FpVector)
+  let buffer = CodeBuffer()
   emit_vector_table_lookup(
     buffer, table, indices_and_destination, indices_and_destination,
   )
+  assert_false(buffer.emitted_features.avx)
   // movaps xmm15, xmm1; movaps xmm1, xmm0; materialize 0x70..70 in xmm14; paddusb xmm15, xmm14; pshufb xmm1, xmm15.
   inspect(
     @hex.encode(Bytes::from_array(buffer.code)),
     content="440f28f90f28c841ba7070707066450f6ef266450f70f60066450fdcfe66410f3800cf",
   )
+  let avx_buffer = CodeBuffer(features={ ..X64Features::baseline(), avx: true, })
+  emit_vector_table_lookup(
+    avx_buffer, table, indices_and_destination, indices_and_destination,
+  )
+  assert_true(avx_buffer.emitted_features.avx)
+  // materialize 0x70..70 in xmm14; vpaddusb xmm15, xmm1, xmm14; vpshufb xmm1, xmm0, xmm15.
+  inspect(
+    @hex.encode(Bytes::from_array(avx_buffer.code)),
+    content="41ba7070707066450f6ef266450f70f600c44171dcfec4c27900cf",
+  )
 }
 
 ///|
-test "x64 float copysign preserves a coalesced sign operand" {
+test "x64 vector swizzle allocation reuses a dead table in SSE and elides moves in AVX" {
+  let abi = InternalAbi::new(7, 12, [0, 1], [0, 1, 2, 3], [0], [0, 1])
+  let meta : @native.SourceLocation? = None
+  let params : Array[@native.ValueType] = [Ptr64, V128, V128]
+  for avx in [false, true] {
+    let features = { ..X64Features::baseline(), avx, }
+    let session = DirectLoweringSession::new(
+      "swizzle_keep_indices",
+      Internal,
+      params,
+      [V128, V128],
+      LoweringContext(abi),
+      features~,
+    )
+    let builder = @lowering.DirectBuilder::new(params, session.sink())
+    let args = builder.parameters()
+    let out = builder.emit_value(
+      Vector(Swizzle),
+      [args[1], args[2]],
+      V128,
+      meta,
+    )
+    builder.return_([out, args[2]])
+    builder.finish()
+    let compiler = CompilationSession(features~)
+    let (obj, _) = compiler.compile_selected(session.finish_selected())
+    assert_eq(compiler.emitted_features().avx, avx)
+    let disasm = obj.disassemble()
+    assert_false(disasm.any(row => row.1.contains("<")))
+    if avx {
+      assert_eq(disasm.filter(row => row.1.has_prefix("movaps ")).length(), 0)
+      assert_true(disasm.any(row => row.1.has_prefix("vpaddusb ")))
+      assert_true(disasm.any(row => row.1.has_prefix("vpshufb ")))
+    } else {
+      // Reusing `table` in `xmm0` elides `movaps xmm0, xmm0`, leaving only `movaps xmm15, xmm1`.
+      assert_eq(disasm.filter(row => row.1.has_prefix("movaps ")).length(), 1)
+      assert_true(disasm.any(row => row.1.has_prefix("paddusb ")))
+      assert_true(disasm.any(row => row.1.has_prefix("pshufb ")))
+    }
+  }
+}
+
+///|
+test "x64 float copysign preserves coalesced and distinct operands" {
   let magnitude = @vcode.PhysicalReg(0, FpVector)
-  let sign_and_destination = @vcode.PhysicalReg(1, FpVector)
-  let buffer32 = CodeBuffer()
-  try! emit_float_copy_sign(
-    buffer32,
-    F32,
-    magnitude,
-    sign_and_destination,
-    sign_and_destination,
-  )
+  let sign = @vcode.PhysicalReg(1, FpVector)
+  let distinct = @vcode.PhysicalReg(2, FpVector)
+  let sign_coalesced32 = CodeBuffer()
+  try! emit_float_copy_sign(sign_coalesced32, F32, magnitude, sign, sign)
   inspect(
-    @hex.encode(Bytes::from_array(buffer32.code)),
+    @hex.encode(Bytes::from_array(sign_coalesced32.code)),
     content="41ba0000008066450f6efa410f54cf440f55f8410f56cf",
   )
-  let buffer64 = CodeBuffer()
-  try! emit_float_copy_sign(
-    buffer64,
-    F64,
-    magnitude,
-    sign_and_destination,
-    sign_and_destination,
-  )
+  let sign_coalesced64 = CodeBuffer()
+  try! emit_float_copy_sign(sign_coalesced64, F64, magnitude, sign, sign)
   inspect(
-    @hex.encode(Bytes::from_array(buffer64.code)),
+    @hex.encode(Bytes::from_array(sign_coalesced64.code)),
     content="49ba0000000000000080664d0f6efa66410f54cf66440f55f866410f56cf",
+  )
+  let mag_coalesced32 = CodeBuffer()
+  try! emit_float_copy_sign(mag_coalesced32, F32, magnitude, sign, magnitude)
+  inspect(
+    @hex.encode(Bytes::from_array(mag_coalesced32.code)),
+    content="41ba0000008066450f6efa450f28f7440f54f1440f55f8410f28c7410f56c6",
+  )
+  let distinct32 = CodeBuffer()
+  try! emit_float_copy_sign(distinct32, F32, magnitude, sign, distinct)
+  inspect(
+    @hex.encode(Bytes::from_array(distinct32.code)),
+    content="41ba0000008066450f6efa410f28d70f55d0440f54f9410f56d7",
   )
 }
 
@@ -155,17 +210,27 @@ test "x64 float copysign preserves a coalesced sign operand" {
 test "x64 i8x16 vector multiply preserves coalesced operands" {
   let left = @vcode.PhysicalReg(0, FpVector)
   let right = @vcode.PhysicalReg(1, FpVector)
+  let distinct = @vcode.PhysicalReg(2, FpVector)
   let left_coalesced = CodeBuffer()
   try! emit_vector_int_binary(left_coalesced, I8x16, Mul, left, right, left)
+  assert_false(left_coalesced.emitted_features.avx)
   inspect(
     @hex.encode(Bytes::from_array(left_coalesced.code)),
     content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c141baff00ff0066450f6efa66450f70ff0066410fdbc766410febc6",
   )
   let right_coalesced = CodeBuffer()
   try! emit_vector_int_binary(right_coalesced, I8x16, Mul, left, right, right)
+  assert_false(right_coalesced.emitted_features.avx)
   inspect(
     @hex.encode(Bytes::from_array(right_coalesced.code)),
     content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c841baff00ff0066450f6efa66450f70ff0066410fdbcf66410febce",
+  )
+  let avx_mul = CodeBuffer(features={ ..X64Features::baseline(), avx: true, })
+  try! emit_vector_int_binary(avx_mul, I8x16, Mul, left, right, distinct)
+  assert_true(avx_mul.emitted_features.avx)
+  inspect(
+    @hex.encode(Bytes::from_array(avx_mul.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608c5f9d5d141baff00ff0066450f6efa66450f70ff0066410fdbd766410febd6",
   )
 }
 

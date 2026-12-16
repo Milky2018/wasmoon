@@ -1993,6 +1993,15 @@ fn emit_vector_table_lookup(
 ) -> Unit {
   let mask = @vcode.PhysicalReg(15, FpVector)
   let constant = @vcode.PhysicalReg(14, FpVector)
+  if buffer.features.avx {
+    buffer.record_avx()
+    emit_vector_constant(
+      buffer, constant, 0x7070707070707070UL, 0x7070707070707070UL,
+    )
+    buffer.encoder.x86_emit_vex_xmm(Paddusb, mask.id, indices.id, constant.id)
+    buffer.encoder.x86_emit_vex_xmm(Pshufb, destination.id, table.id, mask.id)
+    return
+  }
   emit_move(buffer, V128, mask, indices)
   emit_move(buffer, V128, destination, table)
   emit_vector_constant(

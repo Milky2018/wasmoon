@@ -935,14 +935,6 @@ fn scan_x64_body(
       | F64x2Gt
       | F64x2Le
       | F64x2Ge
-      | I16x8ExtMulLowI8x16S
-      | I16x8ExtMulHighI8x16S
-      | I16x8ExtMulLowI8x16U
-      | I16x8ExtMulHighI8x16U
-      | I32x4ExtMulLowI16x8S
-      | I32x4ExtMulHighI16x8S
-      | I32x4ExtMulLowI16x8U
-      | I32x4ExtMulHighI16x8U
       | I64x2Mul
       | I64x2ExtMulLowI32x4S
       | I64x2ExtMulHighI32x4S
@@ -951,8 +943,7 @@ fn scan_x64_body(
       | F32x4Min
       | F32x4Max
       | F64x2Min
-      | F64x2Max
-      | I8x16RelaxedSwizzle => {
+      | F64x2Max => {
         pop_stack_n(stack, 2)
         stack.push(true)
       }
@@ -988,6 +979,15 @@ fn scan_x64_body(
       | V128Xor
       | I8x16Shuffle(_)
       | I8x16Swizzle
+      | I8x16RelaxedSwizzle
+      | I16x8ExtMulLowI8x16S
+      | I16x8ExtMulHighI8x16S
+      | I16x8ExtMulLowI8x16U
+      | I16x8ExtMulHighI8x16U
+      | I32x4ExtMulLowI16x8S
+      | I32x4ExtMulHighI16x8S
+      | I32x4ExtMulLowI16x8U
+      | I32x4ExtMulHighI16x8U
       | I8x16NarrowI16x8S
       | I8x16NarrowI16x8U
       | I16x8NarrowI32x4S
