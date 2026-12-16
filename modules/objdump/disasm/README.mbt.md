@@ -52,13 +52,16 @@ moon install ./modules/objdump --bin ./_build/bin
 ./_build/bin/objdump -a x64 - < code.bin
 ```
 
-Run the CLI on MoonBit's Wasm host with the same arguments.
+Run the CLI directly through `moonx` (verified on both Wasm and native targets with `mooncram`):
 
-```sh
-moon run modules/objdump --target wasm -- --arch aarch64 --hex '1f2003d5 c0035fd6'
-```
+```mooncram Milky2018/objdump
+$ moonx Milky2018/objdump --arch x64 --hex '55 48 89 e5 5d c3'
+0000  55                       push rbp
+0001  48 89 e5                 mov rbp, rsp
+0004  5d                       pop rbp
+0005  c3                       ret
 
-```text
+$ moonx Milky2018/objdump --arch aarch64 --hex '1f2003d5 c0035fd6'
 0000  1f 20 03 d5              nop
 0004  c0 03 5f d6              ret
 ```

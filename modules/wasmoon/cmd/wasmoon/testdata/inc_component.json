@@ -1,0 +1,24 @@
+{
+  "commands": [
+    {
+      "type": "component",
+      "wat": "(component (core module $m (func (export \"inc\") (param i32) (result i32) local.get 0 i32.const 1 i32.add)) (core instance $i (instantiate $m)) (func (export \"inc\") (param \"x\" u32) (result u32) (canon lift (core func $i \"inc\"))))"
+    },
+    {
+      "type": "assert_return",
+      "field": "inc",
+      "args": [
+        {
+          "type": "u32",
+          "value": "41"
+        }
+      ],
+      "expected": [
+        {
+          "type": "u32",
+          "value": "42"
+        }
+      ]
+    }
+  ]
+}

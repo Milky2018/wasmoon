@@ -1,0 +1,6 @@
+package demo:app@0.1.0;
+
+world service {
+  use demo:shared/types@1.0.0.{user-id};
+  export current-user: func() -> user-id;
+}
