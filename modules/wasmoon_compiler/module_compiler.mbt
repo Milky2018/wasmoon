@@ -916,7 +916,8 @@ pub fn CompilationPlan::compile(
   } else {
     Map([])
   }
-  let scalar_callees = if opt_level >= 2 || formbt {
+  let scalar_callees = if manifest.policy.call_binding is DirectBody &&
+    (opt_level >= 2 || formbt) {
     @wasm_frontend.scalar_callees(
       translation_ctx,
       mod_,
@@ -1264,7 +1265,8 @@ pub fn CompilationPlan::compile(
       a.identity.function_index.compare(b.identity.function_index)
     })
   }
-  if !link_module_functions(functions) {
+  if manifest.policy.call_binding is DirectBody &&
+    !link_module_functions(functions) {
     let message = "module code image exceeds the native size limit"
     emit_compile_progress(
       on_progress,

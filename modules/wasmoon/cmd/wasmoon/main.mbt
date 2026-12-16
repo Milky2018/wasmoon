@@ -137,6 +137,11 @@ fn build_command() -> @argparse.Command {
           optimize,
           wasm,
           debug,
+          OptionArg(
+            "engine",
+            about="Core execution engine: jit (default), interp, baseline or tiered",
+            conflicts_with=["no-jit"],
+          ),
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
             "explore-output",
@@ -488,28 +493,36 @@ async fn main {
       }
     }
     Some(("run", sub)) =>
-      @commands.run_with_options(sub.values["file"][0], {
-        explore_output: sub.values
-        .get("explore-output")
-        .map(values => values[0]),
-        invoke: sub.values.get("invoke").map(values => values[0]),
-        func_args: sub.values.get("arg").unwrap_or([]),
-        wasm_args: sub.values.get("args").unwrap_or([]),
-        preloads: sub.values.get("preload").unwrap_or([]),
-        dirs: sub.values.get("dir").unwrap_or([]),
-        envs: sub.values.get("env").unwrap_or([]),
-        wasi_options: sub.values.get("wasi").unwrap_or([]),
-        debug: sub.flags.get("logging") is Some(true),
-        nan_canonicalization: sub.flags.get("nan-canonicalization")
-        is Some(true),
-        dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
-        use_jit: !(sub.flags.get("no-jit") is Some(true)),
-        opt_level: @options.DEFAULT_OPT_LEVEL,
-        enable_dwarf: sub.flags.get("debug-info") is Some(true),
-        formbt: sub.flags.get("formbt") is Some(true),
-        readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
-        features,
-      })
+      @commands.run_with_options(
+        sub.values["file"][0],
+        {
+          explore_output: sub.values
+          .get("explore-output")
+          .map(values => values[0]),
+          invoke: sub.values.get("invoke").map(values => values[0]),
+          func_args: sub.values.get("arg").unwrap_or([]),
+          wasm_args: sub.values.get("args").unwrap_or([]),
+          preloads: sub.values.get("preload").unwrap_or([]),
+          dirs: sub.values.get("dir").unwrap_or([]),
+          envs: sub.values.get("env").unwrap_or([]),
+          wasi_options: sub.values.get("wasi").unwrap_or([]),
+          debug: sub.flags.get("logging") is Some(true),
+          nan_canonicalization: sub.flags.get("nan-canonicalization")
+          is Some(true),
+          dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
+          use_jit: !(sub.flags.get("no-jit") is Some(true)),
+          opt_level: @options.DEFAULT_OPT_LEVEL,
+          enable_dwarf: sub.flags.get("debug-info") is Some(true),
+          formbt: sub.flags.get("formbt") is Some(true),
+          readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
+          features,
+        },
+        nova=match sub.values.get("engine") {
+          Some(["baseline"]) => Some(Baseline)
+          Some(["tiered"]) => Some(Tiered)
+          _ => None
+        },
+      )
     Some(("test", sub)) =>
       @commands.run_testsuite(
         sub.values["file"][0],

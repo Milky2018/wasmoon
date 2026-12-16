@@ -1,0 +1,71 @@
+///|
+test "Nova preserves absolute function indices and stable call targets on both architectures" {
+  let source =
+    #|(module
+    #| (import "env" "foo" (func $foo (param i32) (result i32)))
+    #| (memory 1)
+    #| (func $first (param i32) (result i32)
+    #|   local.get 0 i32.eqz if (result i32)
+    #|     i32.const 0 i32.load call $foo
+    #|   else
+    #|     local.get 0 i32.const 1 i32.sub call $first call $second
+    #|   end)
+    #| (func $second (param i32) (result i32)
+    #|   local.get 0 i32.const 3 i32.div_s))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let offsets = FixedArray::make(3, -1)
+    let stubs = @nova.entry_stubs(
+      target is AArch64,
+      0x10000L,
+      0x20000L,
+      1,
+      offsets,
+      0x30000L,
+    )
+    assert_eq(offsets[0], -1)
+    assert_true(
+      offsets[1] > 0 && offsets[2] > offsets[1] && offsets[2] < stubs.length(),
+    )
+    assert_false(@nova.resolver_stub(target is AArch64, 0x40000L).is_empty())
+    let compiler = NovaCompiler::prepare(validated, target)
+    assert_true(
+      (Ok(compiler.compile_function(0)) catch { e => Err(e) })
+      is Err(LoweringFailed(0, _)),
+    )
+    for optimize in [false, true] {
+      let image = compiler.compile_entry(1, optimize~)
+      let function_ = image.functions[0]
+      assert_eq(function_.identity.function_index, 1)
+      assert_true(image.manifest.policy.call_binding is StableEntry)
+      assert_eq(image.imports.length(), 2)
+      assert_true(
+        function_.relocations.any(r => {
+          r.target is Code({ name: "wasm.func.1", })
+        }),
+      )
+      assert_eq(@artifact.decode(@artifact.encode(image)), image)
+    }
+    let second = compiler.compile_function(2)
+    assert_true(
+      second.traps.any(t => {
+        t.reason is IntegerDivisionByZero && t.source is Some(_)
+      }),
+    )
+  }
+}
+
+///|
+test "Nova reports unsupported instructions without switching compilers" {
+  let source = "(module (func nop ref.null extern drop))"
+  let c = NovaCompiler::prepare(
+    @validator.ValidatedModule::new(@core_wat.parse(source)),
+    X64,
+  )
+  guard (Ok(c.compile_function(0)) catch { e => Err(e) })
+    is Err(LoweringFailed(0, message)) else {
+    fail("expected a Nova error")
+  }
+  assert_true(message.contains("instruction 2"))
+  assert_true(message.contains("RefNull"))
+}

@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon_compiler/nova",
   "Milky2018/wasmoon_compiler/native/platform",
   "Milky2018/wasmoon_compiler/native/layout" @context_layout,
   "Milky2018/milkir/native" @milkir_native,
@@ -22,6 +23,7 @@ import {
   "Milky2018/wasmoon_compiler/perf",
   "moonbitlang/x/crypto",
   "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/string",
 }
 
 #cfg(target="native")

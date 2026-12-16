@@ -108,11 +108,15 @@ struct NativeCallableBatch {
 pub fn NativeJITContext::bind_callables(
   self : NativeJITContext,
   targets : Array[Int64],
+  entries~ : NativeEntryTable? = None,
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallableBatch raise JitInstallError {
   let offsets = FixedArray::make(targets.length(), -1)
   let context = self.handle.address()
-  let code : Array[Byte] = []
+  let code : Array[Byte] = match entries {
+    Some(table) => table.stubs(context, offsets)
+    None => []
+  }
   for index, target in targets {
     if target == 0L {
       continue

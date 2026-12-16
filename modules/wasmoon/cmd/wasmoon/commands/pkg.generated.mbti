@@ -43,7 +43,7 @@ pub async fn run_wasi_component_command(String, Array[String], Array[String], Ar
 
 pub async fn run_wasm(String, String?, Array[String], Array[String], Array[String], Array[String], Array[String], Array[String], debug~ : Bool, dump_on_trap~ : Bool, use_jit~ : Bool, Int32, Bool, readonly_dirs? : Array[String], explore_output? : String?, formbt? : Bool) -> Int32
 
-pub async fn run_with_options(String, RunOptions) -> Int32
+pub async fn run_with_options(String, RunOptions, nova? : NovaMode?) -> Int32
 
 pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String], features? : @validator.WasmFeatures, component_implements? : Bool) -> Int32
 
@@ -52,6 +52,11 @@ pub fn verify_compiled_jit_artifact(@artifact.Artifact) -> @wasmoon_jit.LoadedAr
 // Errors
 
 // Types and methods
+pub(all) enum NovaMode {
+  Baseline
+  Tiered
+}
+
 pub(all) struct RunOptions {
   invoke : String?
   func_args : Array[String]

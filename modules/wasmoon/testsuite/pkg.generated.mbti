@@ -7,9 +7,9 @@ import {
 }
 
 // Values
-pub fn compare_jit_interp(String, String, Array[@types.Value]) -> CompareResult
+pub fn compare_jit_interp(String, String, Array[@types.Value], nova? : Bool) -> CompareResult
 
-pub fn compare_jit_interp_with_opt_level(String, String, Array[@types.Value], Int32) -> CompareResult
+pub fn compare_jit_interp_with_opt_level(String, String, Array[@types.Value], Int32, nova? : Bool) -> CompareResult
 
 pub fn compare_result_errors_contain(CompareResult, String) -> Bool
 

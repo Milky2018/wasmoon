@@ -1,0 +1,10 @@
+import {
+  "Milky2018/wasmoon_compiler/wasm_milkir" @runtime,
+  "Milky2018/wasm_core/types",
+  "Milky2018/milkir/code_object" @obj,
+  "Milky2018/milkir/native_types" @native,
+  "Milky2018/milkir/vcode" @abi,
+  "Milky2018/wasmoon_compiler/native/layout",
+  "Milky2018/aarch64_target" @a64,
+  "Milky2018/x64_target" @x64,
+}

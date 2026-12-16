@@ -1,0 +1,151 @@
+///|
+priv struct NovaState {
+  compiler : @compiler.NovaCompiler
+  entries : @wasmoon_jit.NativeEntryTable
+  budget : Int32?
+  resources : @runtime.ResourceBudget?
+  images : Array[@wasmoon_jit.CompiledImageLease]
+  resolving : Set[Int32]
+  mut error : String?
+  mut promoted : Int32
+}
+
+///|
+fn NovaState::new(
+  compiler : @compiler.NovaCompiler,
+  entries : @wasmoon_jit.NativeEntryTable,
+  budget : Int32?,
+  resources : @runtime.ResourceBudget?,
+) -> NovaState {
+  {
+    compiler,
+    entries,
+    budget,
+    resources,
+    images: [],
+    resolving: Set([]),
+    error: None,
+    promoted: 0,
+  }
+}
+
+///|
+fn NovaState::release(self : NovaState) -> Unit {
+  self.entries.release()
+  for image in self.images {
+    image.release()
+  }
+  self.images.clear()
+}
+
+///|
+/// Install stable instance entries before executing any Wasm, including start.
+/// A missing budget requests baseline-only execution.
+pub fn JITModule::load_nova(
+  compiler : @compiler.NovaCompiler,
+  signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  resolve : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  function_names~ : Array[String] = [],
+  resource_budget~ : @runtime.ResourceBudget? = None,
+  budget~ : Int32? = None,
+) -> JITModule raise Error {
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(compiler.entry_image())
+  load_artifact_with_imports_using_registrar(
+    loaded,
+    signatures,
+    resolve,
+    function_names,
+    None,
+    ctx => loaded.bind_safepoints(ctx.ctx),
+    resource_budget~,
+    nova=Some((compiler, budget)),
+  )
+}
+
+///|
+pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
+  guard self.nova is Some(state) else { return (0, 0) }
+  (state.images.length() - state.promoted, state.promoted)
+}
+
+///|
+pub fn JITModule::nova_error(self : JITModule) -> String? {
+  guard self.nova is Some(state) else { return None }
+  state.error
+}
+
+///|
+fn JITModule::resolve_entry(
+  self : JITModule,
+  state : NovaState,
+  index : Int32,
+) -> @wasmoon_jit.NativeHostcallOutcome {
+  guard state.resolving.insert_and_check(index) else { return HostcallTrap(3) }
+  defer state.resolving.remove(index) |> ignore
+  state.error = None
+  self.publish_entry(state, index) catch {
+    e => {
+      state.error = Some(e.to_string())
+      return HostcallTrap(3)
+    }
+  }
+  HostcallCompleted
+}
+
+///|
+fn JITModule::publish_entry(
+  self : JITModule,
+  state : NovaState,
+  index : Int32,
+) -> Unit raise Error {
+  guard self.context is Some(context) &&
+    state.entries.cell(index) is Some((cell, promote)) else {
+    fail("invalid Nova function index")
+  }
+  let heat = if !promote && state.budget is Some(_) { Some(cell) } else { None }
+  let artifact = state.compiler.compile_entry(index, heat~, optimize=promote)
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
+  let lease = loaded.acquire_image(
+    code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
+  )
+  errdefer lease.release()
+  let body = lease.functions()[0]
+  let code = artifact.functions[0]
+  guard context.ctx.register_safepoints(index, code.safepoints) else {
+    fail("Nova safepoint registration failed")
+  }
+  // Keep earlier versions alive across nested calls and suspended invocations.
+  state.images.push(lease)
+  self.address_ranges.push({
+    sources: Some(code.sources),
+    start: body.code_address(),
+    end: body.code_address() + body.code_size().to_int64(),
+    func_idx: index,
+  })
+  self.address_ranges.sort_by((a, b) => a.start.compare(b.start))
+  self.functions[index] = {
+    ..self.functions[index],
+    code_size: body.code_size(),
+    source_ranges: code.sources,
+  }
+  let ranges = self.native_code_ranges()
+  context.ctx.set_code_ranges(ranges)
+  if self.linked_code is Some(code) {
+    code.set_ranges(ranges)
+  }
+  if self.trap_code is Some(code) {
+    code.set_ranges(ranges)
+  }
+  if promote {
+    state.promoted += 1
+  }
+  state.entries.publish(
+    index,
+    body.entry_address(),
+    if promote {
+      -1L
+    } else {
+      state.budget.unwrap_or(-1).to_int64()
+    },
+  )
+}

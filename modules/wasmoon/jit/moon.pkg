@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon_compiler" @compiler,
   "Milky2018/wasmoon/control",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_jit",
@@ -9,6 +10,7 @@ import {
 
 import {
   "Milky2018/wasm_core/wat",
+  "Milky2018/wasm_core/validator",
 } for "wbtest"
 
 options(

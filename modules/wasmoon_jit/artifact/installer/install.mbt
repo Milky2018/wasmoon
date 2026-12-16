@@ -647,6 +647,12 @@ fn install_artifact_with_failure(
   }
   if artifact.functions.any(f => f.relocations.any(r => r.target is Code(_))) {
     for index, source in artifact.functions {
+      if artifact.manifest.policy.call_binding is StableEntry &&
+        dispatch_offsets.get(source.identity.symbol.name) is Some(offset) {
+        resolved[Code(source.identity.symbol)] = dispatch_base +
+          offset.to_int64()
+        continue
+      }
       let address = base +
         offsets[index].to_int64() +
         source.entry_offset.to_int64()

@@ -73,6 +73,15 @@ pub fn LoadedArtifact::acquire_image(
         import_.function_index,
       )
     }
+    if artifact.manifest.policy.call_binding is StableEntry {
+      for f in artifact.functions {
+        dispatch[f.identity.symbol.name] = import_dispatch_code(
+          artifact.manifest.target.architecture,
+          layout.func_table_offset,
+          f.identity.function_index,
+        )
+      }
+    }
     let symbols = RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
     let installer = JitCodeInstaller(fn(target) {
       match target {

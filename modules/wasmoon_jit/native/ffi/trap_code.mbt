@@ -25,6 +25,14 @@ extern "c" fn register_linked_code(
 pub type NativeTrapCode
 
 ///|
+#borrow(self)
+#owned(ranges)
+pub extern "c" fn NativeTrapCode::set_ranges(
+  self : NativeTrapCode,
+  ranges : FixedArray[Int64],
+) -> Unit = "wasmoon_set_trap_ranges"
+
+///|
 /// Embedders own the symbol data. Native code only retains and returns it.
 pub extenum TrapSymbols
 

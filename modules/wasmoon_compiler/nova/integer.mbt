@@ -1,0 +1,212 @@
+///|
+priv enum Binary {
+  Add
+  Sub
+  Mul
+  And
+  Or
+  Xor
+  Shl
+  Shr
+  Sar
+  Rol
+  Ror
+  Div(Bool, Bool)
+  Compare(@x64.RawCondition)
+}
+
+///|
+/// Binary operands are in 0 and 1. The result replaces 0.
+fn Asm::binary(self : Asm, op : Binary, wide : Bool) -> Unit {
+  if op is Compare(c) {
+    self.cmp(0, 1, wide~)
+    self.set(c)
+    return
+  }
+  if op is Div(signed, rem) {
+    self.divide(wide, signed, rem)
+    return
+  }
+  if self.arm {
+    let opcode : UInt32 = match op {
+      Add => 0x0b010000U
+      Sub => 0x4b010000U
+      Mul => 0x1b017c00U
+      And => 0x0a010000U
+      Or => 0x2a010000U
+      Xor => 0x4a010000U
+      Shl => 0x1ac12000U
+      Shr => 0x1ac12400U
+      Sar => 0x1ac12800U
+      Rol | Ror => {
+        if op is Rol {
+          self.a.emit_word(0x4b0103e1U)
+        }
+        0x1ac12c00U
+      }
+      _ => abort("unexpected integer operation")
+    }
+    self.a.emit_word(opcode | (if wide { 0x80000000U } else { 0U }))
+  } else {
+    let w : @x64.GprEncodingWidth = if wide { R64 } else { R32 }
+    match op {
+      Add => self.x.x86_emit_gpr(Add, w, 0, 1)
+      Sub => self.x.x86_emit_gpr(Sub, w, 0, 1)
+      Mul => self.x.x86_emit_gpr(Imul, w, 0, 1)
+      And => self.x.x86_emit_gpr(And, w, 0, 1)
+      Or => self.x.x86_emit_gpr(Or, w, 0, 1)
+      Xor => self.x.x86_emit_gpr(Xor, w, 0, 1)
+      Shl => self.x.x86_emit_gpr_shift_cl(Shl, w, 0)
+      Shr => self.x.x86_emit_gpr_shift_cl(Shr, w, 0)
+      Sar => self.x.x86_emit_gpr_shift_cl(Sar, w, 0)
+      Rol => self.x.x86_emit_gpr_shift_cl(Rol, w, 0)
+      Ror => self.x.x86_emit_gpr_shift_cl(Ror, w, 0)
+      _ => abort("unexpected integer operation")
+    }
+  }
+}
+
+///|
+fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
+  self.test_zero(1, wide~)
+  self.check(RawNe, IntegerDivisionByZero)
+  let done = self.label()
+  if signed {
+    let normal = self.label()
+    self.imm(2, -1L)
+    self.cmp(1, 2, wide~)
+    self.jump(normal, cond=RawNe)
+    // MIN % -1 is defined even on targets where IDIV would trap.
+    if rem {
+      self.imm(0, 0L)
+      self.jump(done)
+    } else {
+      self.imm(2, if wide { -9223372036854775808L } else { -2147483648L })
+      self.cmp(0, 2, wide~)
+      self.check(RawNe, IntegerOverflow)
+    }
+    self.bind(normal)
+  }
+  if self.arm {
+    let sf = if wide { 0x80000000U } else { 0U }
+    let div = if signed { 0x1ac10c00U } else { 0x1ac10800U }
+    self.a.emit_word(sf | div | (if rem { 2U } else { 0U }))
+    if rem {
+      self.a.emit_word(sf | 0x1b018040U)
+    } // msub r0, r2, r1, r0
+  } else {
+    if signed {
+      if wide {
+        self.x.x86_emit_cqo()
+        self.x.x86_emit_idiv_r64(1)
+      } else {
+        self.x.x86_emit_cdq()
+        self.x.x86_emit_idiv_r32(1)
+      }
+    } else {
+      self.x.x86_emit_gpr(Xor, R32, 2, 2)
+      if wide {
+        self.x.x86_emit_div_r64(1)
+      } else {
+        self.x.x86_emit_div_r32(1)
+      }
+    }
+    if rem {
+      self.mov(0, 2)
+    }
+  }
+  self.bind(done)
+}
+
+///|
+fn Asm::add_immediate(self : Asm, n : Int32, wide : Bool) -> Unit {
+  if self.arm {
+    let base = if n < 0 { 0x51000000U } else { 0x11000000U }
+    self.a.emit_word(
+      base |
+      (if wide { 0x80000000U } else { 0U }) |
+      (n.abs().reinterpret_as_uint() << 10),
+    )
+  } else {
+    self.x.x86_emit_gpr_imm(Add, if wide { R64 } else { R32 }, 0, n)
+  }
+}
+
+///|
+fn Asm::sign_extend(self : Asm, bits : Int32, wide : Bool) -> Unit {
+  if self.arm {
+    self.a.emit_word(
+      (if wide { 0x93400000U } else { 0x13000000U }) |
+      ((bits - 1).reinterpret_as_uint() << 10),
+    )
+  } else {
+    if bits == 8 {
+      self.x.x86_emit_movsx_r32_r8(0, 0)
+    }
+    if bits == 16 {
+      self.x.x86_emit_movsx_r32_r16(0, 0)
+    }
+    if wide {
+      self.x.x86_emit_movsxd_r64_r32(0, 0)
+    }
+  }
+}
+
+///|
+fn CacheState::count_bits(
+  self : CacheState,
+  wide : Bool,
+  population~ : Bool = false,
+  trailing~ : Bool = false,
+) -> Unit {
+  self.take(0)
+  let out = self.out
+  if !wide {
+    out.mov(0, 0, wide=false)
+  }
+  if out.arm {
+    let sf = if wide { 0x80000000U } else { 0U }
+    if population {
+      out.a.emit_word(0x9e670000U) // fmov d0, x0
+      out.a.emit_word(0x0e205800U) // cnt v0.8b, v0.8b
+      out.a.emit_word(0x0e31b800U) // addv b0, v0.8b
+      out.a.emit_word(0x1e260000U) // fmov w0, s0
+    } else {
+      if trailing {
+        out.a.emit_word(sf | 0x5ac00000U)
+      }
+      out.a.emit_word(sf | 0x5ac01000U)
+    }
+  } else if population {
+    // The baseline ISA does not require POPCNT.
+    let loop_ = out.label()
+    let done = out.label()
+    out.imm(2, 0L)
+    out.bind(loop_)
+    out.test_zero(0, wide=true)
+    out.jump(done, cond=RawEq)
+    out.mov(1, 0)
+    out.add_immediate(-1, true)
+    out.binary(And, true)
+    out.x.x86_emit_gpr_imm(Add, R32, 2, 1)
+    out.jump(loop_)
+    out.bind(done)
+    out.mov(0, 2)
+  } else {
+    let found = out.label()
+    let done = out.label()
+    out.test_zero(0, wide=true)
+    out.jump(found, cond=RawNe)
+    out.imm(0, if wide { 64L } else { 32L })
+    out.jump(done)
+    out.bind(found)
+    if trailing {
+      out.x.x86_emit_bsf_r64_r64(0, 0)
+    } else {
+      out.x.x86_emit_bsr_r64_r64(0, 0)
+      out.x.x86_emit_gpr_imm(Xor, R32, 0, if wide { 63 } else { 31 })
+    }
+    out.bind(done)
+  }
+  self.result()
+}

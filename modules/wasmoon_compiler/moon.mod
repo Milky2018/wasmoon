@@ -16,6 +16,8 @@ import {
   "moonbitlang/x@0.5.9",
   "Milky2018/wasm_core@0.23.0",
   "Milky2018/milkir@0.23.0",
+  "Milky2018/aarch64_target@0.23.0",
+  "Milky2018/x64_target@0.23.0",
 }
 
 preferred_target = "wasm-gc"

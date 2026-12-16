@@ -376,6 +376,8 @@ pub fn cont_switch_ptr() -> Int64
 
 pub fn cooperative_idle() -> Unit
 
+pub fn entry_cells_address(FixedArray[Int64]) -> Int64
+
 pub fn exec_code_pointer(ExecCodeHandle) -> Int64
 
 pub fn finalize_exec_managed(ExecCodeHandle, FixedArray[Byte], Int32) -> Int32
@@ -648,6 +650,7 @@ pub impl @debug.Debug for NativeTableHandle
 
 pub type NativeTrapCode
 pub fn NativeTrapCode::find_symbols(Self, Int64) -> TrapSymbols?
+pub fn NativeTrapCode::set_ranges(Self, FixedArray[Int64]) -> Unit
 pub fn NativeTrapCode::set_symbols(Self, TrapSymbols) -> Unit
 pub fn NativeTrapCode::unregister(Self) -> Unit
 

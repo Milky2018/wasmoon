@@ -1,7 +1,16 @@
 # Nova
 
-Nova is Wasmoon's proposed single-pass baseline compiler for AArch64 and x64.
-The goal is a fast first result, even when most work happens in one call.
+Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
+Use `wasmoon run --engine baseline` for Nova alone or `--engine tiered` to
+promote hot functions to the optimizing JIT. The CLI starts each function
+with a provisional budget of 1,000 in tiered mode.
+
+The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
+integers, basic floating-point arithmetic, structured control flow, globals,
+direct and indirect calls, tail calls and unshared memory32 at index zero.
+Floating-point conversions and rounding, SIMD, reference values, GC, exceptions,
+threads, memory64 and stack switching remain outside this subset. Unsupported
+operations fail compilation with the function index and instruction ordinal.
 
 ## Native execution
 
@@ -19,54 +28,45 @@ own function entries and heat counters. Compilation is synchronous.
 
 ## Compiler interface
 
-Add `wasmoon_compiler/nova` as a portable MoonBit package. The compiler root
-calls Nova through two operations.
+The [compiler root](../modules/wasmoon_compiler/nova.mbt) exposes the portable
+MoonBit compiler through two operations.
 
 ```text
 prepare(validated_module, target, instance_facts, policy) -> context
 compile_function(context, absolute_function_index) -> FunctionCode | CompileError
 ```
 
-`prepare` records CPU features, the [internal ABI](../modules/wasmoon_compiler/native_call_abi.mbt),
+`prepare` records the target, [internal ABI](../modules/wasmoon_compiler/native_call_abi.mbt),
 [VMContext layout](../modules/wasmoon_compiler/native/layout/layout.mbt),
-memory limits, aliases, cancellation and NaN policy once per context.
+signatures, cancellation and NaN policy once per context.
 
 `compile_function` rejects imports. Subtract the number of function imports
 only for [local body lookup](../modules/wasm_core/validator/validated_module.mbt).
-Keep absolute indices in calls, symbols and diagnostics. Avoid whole-module
-rescans and re-encoding. Unsupported instructions produce a compile error
-with the function index and instruction location.
+Calls, symbols and diagnostics use absolute indices.
 
 ## Code generation
 
 Walk the decoded body once in source order. Emit directly into a private
 buffer, bypassing MilkIR, Target VCode and global register allocation.
 
-- **CacheState** tracks each local and operand as a typed constant, register
-  or frame slot. `local.get` aliases a value. A later write must preserve
-  any live copy of the old value.
-- **RegisterAllocator** excludes reserved registers and pins current inputs.
-  Reuse a dead input when legal, then prefer a free register. Otherwise spill
-  an unpinned value to its frame slot and update every alias.
-- **MacroAssembler** handles immediates, fixed registers, labels and fixups
+- [CacheState](../modules/wasmoon_compiler/nova/cache.mbt) tracks constants,
+  registers and frame slots. Validated instructions supply operand widths.
+  A write spills any live aliases of the old local. Three caller-saved
+  registers cache operands independently of arithmetic scratch registers.
+- The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
   and forward branches once frame size and label positions are known.
 
-For example, `local.get 0 i32.const 10 i32.add local.set 1` can emit just
-`add w2, w1, #10` on AArch64 when local 0 occupies `w1` and `w2` is free.
-
 ### Control flow
 
-Track stack height, types, labels and destination slots on a control stack.
+Track stack height, arities, labels and destination slots on a control stack.
 Choose fixed frame slots at joins and establish loop headers before emitting
 their bodies. Backedges pass loop parameters. Block exits pass results.
 
-Resolve branch depth at compile time. On each taken edge, move values in
-parallel into the destination layout, preserving live locals and the stack
-prefix. Break cycles with scratch storage. Preserve fallthrough operands
-for `br_if`, restore entry state for `else` and skip unreachable operations
-while tracking structural ends.
+Resolve branch depth at compile time. At a branch, operands already have
+canonical slots. Branch arguments move only towards lower slots, so copying
+in increasing order preserves live inputs. A false `br_if` skips these moves.
 
 ### Runtime contracts
 
@@ -77,9 +77,9 @@ while tracking structural ends.
   division traps, and record guest source locations. For memory32, zero-extend
   addresses and check offset plus access width before touching memory.
   Reload memory state after calls that can grow it.
-- Poll cancellation independently of heat at entry and
-  backedges. Report all live references across collecting calls and lazy
-  resolution, including saved arguments. Restore relocated values on return.
+- Poll cancellation independently of heat at entry and loop headers.
+  Reference support requires stack maps for collecting calls and saved
+  resolver arguments, plus reloading relocated values on return.
 
 ## Linking and lifetime
 
@@ -87,11 +87,11 @@ while tracking structural ends.
 instance. Imports keep the exporter's binding. Track allocation lifetime
 because rollback can reuse Store addresses.
 
-The [current trampolines](../modules/wasmoon_jit/native_callable.mbt) embed
-fixed addresses. For tiered calls, use a stub that loads a mutable target
-and tail-jumps. Route direct calls, exports, tables and `ref.func` through
-that entry. The [linker](../modules/wasmoon_compiler/module_link.mbt) must
-preserve this indirection even for nearby functions.
+Each [entry stub](../modules/wasmoon_compiler/nova/entry.mbt) supplies a
+function index to a shared dispatcher. The dispatcher loads the instance
+and checks a mutable target and budget pair. Direct calls, exports and
+table entries retain the same address across tier changes. Stable binding
+disables cross-function inlining and direct body patching.
 
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.
@@ -110,8 +110,8 @@ the previous entry and report the error to the caller.
 
 ## Validation and rollout
 
-Extend `compare_jit_interp` to run Nova explicitly and verify the selected
-compiler. Deliver in four stages.
+Use `compare_jit_interp(..., nova=true)` for baseline parity. Rollout gates
+include the following tests.
 
 1. Test i32/i64 arithmetic, branches, loops, memory32,
    recursion and all four caller/callee tier combinations on both targets.
@@ -139,8 +139,7 @@ Separate [compiler time](compile-metrics.md), verification, installation and
 first execution. Record body counts, code bytes, stub and page overhead,
 and peak frame size. Use these results to tune promotion and batching.
 
-Keep the current native Core `run` default until correctness and startup
-results have been reviewed on both targets. The proposed default is
-`--engine tiered`, with explicit `baseline`, `jit` and `interp` modes.
+Keep `--engine jit` as the default until correctness and startup
+results have been reviewed on both targets.
 Wasm hosts retain the [portable interpreter](portable-interpreter.md).
 Component execution stays unchanged.

@@ -158,10 +158,17 @@ pub async fn run_wasm(
 }
 
 ///|
+pub(all) enum NovaMode {
+  Baseline
+  Tiered
+}
+
+///|
 /// Validate all inputs under the same policy before binding the shared Store.
 pub async fn run_with_options(
   wasm_path : String,
   options : RunOptions,
+  nova~ : NovaMode? = None,
 ) -> Int32 {
   let {
     invoke,
@@ -372,12 +379,35 @@ pub async fn run_with_options(
   defer (for i in 0..<preload_contexts.length() {
     preload_contexts[preload_contexts.length() - 1 - i].close()
   })
+  fn instantiate(
+    evidence : @validator.ValidatedModule,
+    bytes : Bytes?,
+    sources : Array[Array[@types.InstructionSource]],
+  ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
+    let imports = linker.build_imports()
+    if nova is Some(mode) {
+      let (instance, ctx) = @core_jit.instantiate_nova(
+        store,
+        evidence,
+        imports,
+        source_module=bytes,
+        instruction_sources=sources,
+        budget=if mode is Tiered { Some(1000) } else { None },
+      )
+      preload_contexts.push(ctx)
+      instance
+    } else {
+      @executor.instantiate_validated_module_with_imports(
+        store, evidence, imports,
+      )
+    }
+  }
   for input in inputs {
     let name = input.name
-    let preload_instance = @executor.instantiate_validated_module_with_imports(
-      linker.get_store(),
+    let preload_instance = instantiate(
       input.validated,
-      linker.build_imports(),
+      input.bytes,
+      input.sources,
     ) catch {
       HostExit(code) => return code
       e => {
@@ -392,7 +422,7 @@ pub async fn run_with_options(
         return 1
       }
     }
-    if use_jit {
+    if use_jit && nova is None {
       match
         compile_preload(
           input.module_,
@@ -419,10 +449,7 @@ pub async fn run_with_options(
     }
   }
   record_run_phase(run_metrics, "host_setup_and_preloads")
-  let imports = linker.build_imports()
-  let instance = @executor.instantiate_validated_module_with_imports(
-    store, validated, imports,
-  ) catch {
+  let instance = instantiate(validated, wasm_binary, instruction_sources) catch {
     HostExit(code) => return code
     e => {
       @logger.error("instantiating module: \{e}")
@@ -454,7 +481,21 @@ pub async fn run_with_options(
       }
     }
     // Call the function
-    if use_jit {
+    if nova is Some(_) {
+      let ctx = preload_contexts[preload_contexts.length() - 1]
+      let results = ctx.call_core_func(store, instance, func_idx, args) catch {
+        Exit(status) => return status
+        err => {
+          @logger.error(ctx.jit_module.nova_error().unwrap_or(err.to_string()))
+          return 1
+        }
+      }
+      let (baseline, optimized) = ctx.jit_module.nova_counts()
+      @logger.debug("Nova: \{baseline} baseline, \{optimized} optimized")
+      if !results.is_empty() {
+        println(results.map(format_value).join(" "))
+      }
+    } else if use_jit {
       if !check_jit_import_support(mod_, instance, store, debug) {
         @logger.error(
           "JIT mode is not supported for this module (unsupported imports). " +

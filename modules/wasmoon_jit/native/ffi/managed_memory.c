@@ -53,6 +53,11 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_global_cell_address(void *cell) {
     return (int64_t)(uintptr_t)*(int64_t **)cell;
 }
 
+// The instance owns this fixed native array until its last entry is retired.
+MOONBIT_FFI_EXPORT int64_t wasmoon_entry_cells_address(int64_t *cells) {
+    return (int64_t)(uintptr_t)cells;
+}
+
 MOONBIT_FFI_EXPORT int64_t *wasmoon_global_cell_storage(void *cell) {
     int64_t *words = *(int64_t **)cell;
     if (!words) return moonbit_make_int64_array(0, 0);
