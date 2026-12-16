@@ -1067,11 +1067,3 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_trap_frame_pc(int idx) {
     }
     return 0;
 }
-
-MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_trap_frame_fp(int idx) {
-    jit_trap_activation_t *activation = jit_observed_trap_activation();
-    if (idx >= 0 && idx < activation->frame_count) {
-        return (int64_t)activation->frames_fp[idx];
-    }
-    return 0;
-}

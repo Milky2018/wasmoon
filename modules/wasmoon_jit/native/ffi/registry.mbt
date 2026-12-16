@@ -11,6 +11,7 @@ struct NativeCallableRegistry {
 }
 
 ///|
+#deprecated
 pub extend NativeCallableRegistry with Debug::{to_repr}
 
 ///|

@@ -110,7 +110,6 @@ pub using @hw {
   encode_register_branch,
   encode_load_scaled_x,
   encode_unsigned_offset_mem,
-  unsigned_offset_scale,
   encode_imm_binary,
   AARCH64_RET,
 }

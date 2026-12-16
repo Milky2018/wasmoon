@@ -62,8 +62,9 @@ pub fn unsigned_offset_scale(class_ : UnsignedOffsetClass) -> Int32 {
 
 ///|
 /// Encode `LDR`/`STR` with a non-negative scaled unsigned byte offset
-/// (`[Xn|SP, #byte_offset]`), returning `None` when `byte_offset` is negative,
-/// unaligned for `class_`, or exceeds `4095 * scale`.
+/// (`[Xn|SP, #byte_offset]`), returning `None` when `rt` or `rn` is outside
+/// `0..=31`, `byte_offset` is negative, unaligned for `class_`, or exceeds
+/// `4095 * scale`.
 pub fn encode_unsigned_offset_mem(
   class_ : UnsignedOffsetClass,
   rt : Int32,
@@ -71,6 +72,9 @@ pub fn encode_unsigned_offset_mem(
   byte_offset : Int32,
   load~ : Bool = false,
 ) -> UInt32? {
+  if rt < 0 || rt > 31 || rn < 0 || rn > 31 {
+    return None
+  }
   let scale = unsigned_offset_scale(class_)
   if byte_offset < 0 || byte_offset % scale != 0 {
     return None
@@ -94,8 +98,8 @@ pub fn encode_unsigned_offset_mem(
   Some(
     base |
     (scaled.reinterpret_as_uint() << 10) |
-    ((rn.reinterpret_as_uint() & 31U) << 5) |
-    (rt.reinterpret_as_uint() & 31U),
+    (rn.reinterpret_as_uint() << 5) |
+    rt.reinterpret_as_uint(),
   )
 }
 

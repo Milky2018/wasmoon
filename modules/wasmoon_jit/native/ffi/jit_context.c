@@ -1044,10 +1044,6 @@ static const int32_t native_layout_fields[] = {
     offsetof(jit_callable_registry_t, function_positions),
     offsetof(jit_callable_registry_t, function_pointers),
 };
-MOONBIT_FFI_EXPORT int32_t wasmoon_jit_layout_field(int32_t index) {
-    assert(index >= 0 && (size_t)index < sizeof(native_layout_fields) / sizeof(int32_t));
-    return native_layout_fields[index];
-}
 
 // Managed callable binding shares the context lifecycle translation unit.
 
@@ -1147,9 +1143,6 @@ static const int32_t poll_layout_fields[] = {
     (int32_t)offsetof(jit_execution_state_t, gc_function_frame_head),
     (int32_t)offsetof(jit_runtime_state_t, poll_budget) - (int32_t)sizeof(jit_runtime_state_t)
 };
-MOONBIT_FFI_EXPORT int32_t wasmoon_jit_poll_layout_field(int32_t index) {
-    return index >= 0 && (size_t)index < sizeof(poll_layout_fields) / sizeof(int32_t) ? poll_layout_fields[index] : 0;
-}
 
 // Supported JIT targets are little-endian. Tests compare these bytes with the portable compiler ABI.
 MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {

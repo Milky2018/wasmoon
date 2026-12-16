@@ -12,7 +12,6 @@ import {
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon/wasi",
-  "moonbitlang/core/hashset",
 }
 
 supported_targets = "+native"

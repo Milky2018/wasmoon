@@ -696,6 +696,17 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     @core_jit.build_func_signatures(provider),
   )
   defer host.close()
+  fn resolve_env_value(
+    provider_index : Int32,
+  ) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution {
+    fn(i) {
+      if i.module_name == "env" && i.function_name == "value" {
+        DirectImportFunction(host.get_func_ptr(provider_index))
+      } else {
+        UnsupportedImportFunction
+      }
+    }
+  }
   async fn run(
     input : ValidatedJITInput,
     provider_index : Int32,
@@ -710,13 +721,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     let instance = @jit.JITModule::load_with_import_resolver(
       loaded,
       @core_jit.build_func_signatures(code),
-      fn(i) {
-        if i.module_name == "env" && i.function_name == "value" {
-          DirectImportFunction(host.get_func_ptr(provider_index))
-        } else {
-          UnsupportedImportFunction
-        }
-      },
+      resolve_env_value(provider_index),
     )
     defer instance.close()
     (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
@@ -737,13 +742,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     @jit.JITModule::load_with_import_resolver(
       mapped,
       signatures,
-      fn(i) {
-        if i.module_name == "env" && i.function_name == "value" {
-          DirectImportFunction(host.get_func_ptr(index))
-        } else {
-          UnsupportedImportFunction
-        }
-      },
+      resolve_env_value(index),
       resource_budget=Some(budget),
     )
   }
@@ -1313,4 +1312,55 @@ test "empty compile selection compiles every function and reports the same total
     assert_true(done.stage is Done)
     assert_eq((done.total_funcs, done.compiled_funcs), (count, count))
   }
+}
+
+///|
+test "check_jit_import_support advances function import index past non-func and unsupported imports" {
+  let mod_ = @core_wat.parse(
+    (
+      #|(module
+      #|  (import "env" "first" (func))
+      #|  (import "env" "mem" (memory 1))
+      #|  (import "env" "second" (func)))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let linker = @runtime.Linker::with_store(store)
+  linker.add_host_func("env", "first", fn(_) { [] })
+  linker.add_memory("env", "mem", Memory(1, None))
+  linker.add_host_func("env", "second", fn(_) { [] })
+  let supported_instance = @executor.instantiate_with_linker(
+    linker, "supported", mod_,
+  )
+  inspect(
+    check_jit_import_support(mod_, supported_instance, store, false),
+    content="true",
+  )
+
+  let async_store = @runtime.Store::with_c_heap()
+  defer async_store.close()
+  let async_linker = @runtime.Linker::with_store(async_store)
+  async_linker.add_host_func("env", "first", fn(_) { [] })
+  async_linker.add_memory("env", "mem", Memory(1, None))
+  async_linker.add_async_host_func("env", "second", fn(_) { [] }, func_type={
+    params: [],
+    results: [],
+  })
+  let async_instance = @executor.instantiate_with_linker(
+    async_linker, "async_second", mod_,
+  )
+  inspect(
+    check_jit_import_support(mod_, async_instance, async_store, false),
+    content="false",
+  )
+
+  // Out-of-range function addresses in an empty Store return None from
+  // get_func_inst_opt and still advance func_imp_idx across both imports.
+  let empty_store = @runtime.Store::with_c_heap()
+  defer empty_store.close()
+  inspect(
+    check_jit_import_support(mod_, supported_instance, empty_store, false),
+    content="false",
+  )
 }

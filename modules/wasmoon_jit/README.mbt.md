@@ -98,17 +98,22 @@ physical register placement belongs to the internal call planner.
 
 The legacy `Array[Int32]` trampoline helpers (`HostcallImportTrampolineCode`,
 `build_entry_trampoline_for_target`, `build_hostcall_import_trampoline_for_target`,
-and `JitCodeInstaller::install_trampoline`), `entry_trampoline_type_codes`,
-`entry_trampoline_signature_hash`, negative-pointer import lookup helpers
-(`get_import_trampoline`, `is_jit_supported_module`, `resolve_import_function_ptr`,
+and `JitCodeInstaller::install_trampoline`), `entry_trampoline_value_type_code`,
+`entry_trampoline_type_codes`, `entry_trampoline_signature_hash`,
+negative-pointer import lookup helpers (`get_import_trampoline`,
+`is_jit_supported_module`, `resolve_import_function_ptr`,
 `classify_import_function_ptr`, and `resolve_import_function`), thread-local
-hostcall slot getters (`get_hostcall_func_addr`, `hostcall_value_slot_read`,
-`hostcall_value_slot_write`, `get_hostcall_num_arg_slots`, and
-`get_hostcall_num_result_slots`), and the deprecated `alloc_wasm_stack` /
-`has_wasm_stack` aliases have been retired. Use `build_entry_trampoline_bytes`,
-`build_hostcall_import_bytes`, `JitCodeInstaller::install_trampoline_bytes`,
-`EntryTrampolineCache`, typed `ImportFunctionResolution` resolvers,
-`HostcallFrame` via `set_hostcall_frame_callback`, and
+hostcall slot getters and frameless registration (`get_hostcall_func_addr`,
+`hostcall_value_slot_read`, `hostcall_value_slot_write`,
+`get_hostcall_num_arg_slots`, `get_hostcall_num_result_slots`, and
+`NativeJITContext::set_hostcall_callback`), raw `Milky2018/wasmoon_jit/native/ffi`
+`c_jit_read_i64` / `c_jit_write_i64` exports, and the deprecated
+`alloc_wasm_stack` / `has_wasm_stack` aliases have been retired. Use
+`build_entry_trampoline_bytes`, `build_hostcall_import_bytes`,
+`JitCodeInstaller::install_trampoline_bytes`, `EntryTrampolineCache`, typed
+`ImportFunctionResolution` resolvers, `HostcallFrame` via
+`set_hostcall_frame_callback`, `native_value_slot_read` /
+`native_value_slot_write` for owned native ABI slots, and
 `configure_native_fiber_stack_size` / `has_configured_native_fiber_stack_size`.
 
 ## Persisted artifacts

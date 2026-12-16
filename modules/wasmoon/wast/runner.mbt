@@ -12,21 +12,12 @@ pub const EXTERNREF_TAG : Int64 = @wasm_milkir.EXTERNREF_TAG
 pub const FUNCREF_TAG : Int64 = @wasm_milkir.FUNCREF_TAG
 
 ///|
-/// Modules that have built-in JIT trampolines
-pub fn builtin_jit_modules() -> Array[String] {
-  ["spectest", "wasi_snapshot_preview1"]
-}
-
-///|
 /// WAST execution context
 pub struct WastContext {
   priv mut closed : Bool
   priv compiled_modules : Array[JITModuleContext]
   store : @runtime.Store
   modules : @core_wast.WastModules
-  // Built-in modules that have been overridden by Register command
-  // JIT cannot use trampolines for these since they've been replaced
-  overridden_builtin_modules : @hashset.HashSet[String]
   // JIT support
   jit_modules : Map[String, JITModuleContext]
   mut current_jit : JITModuleContext?
@@ -97,7 +88,6 @@ pub fn WastContext::WastContext(
     compiled_modules: [],
     store,
     modules: WastModules(registered_modules),
-    overridden_builtin_modules: HashSet([]),
     jit_modules: Map([]),
     current_jit: None,
     use_jit,
@@ -129,7 +119,6 @@ pub fn WastContext::close(self : WastContext) -> Unit {
   self.current_jit = None
   self.jit_modules.clear()
   self.modules.clear()
-  self.overridden_builtin_modules.clear()
   // Store funcref leases keep code alive until the last callable is removed.
   self.store.close()
   for _, file in self.wasi_ctx.open_files {
@@ -271,10 +260,8 @@ impl @core_wast.WastEngine for WastContext with fn source_traps(
 }
 
 ///|
-impl @core_wast.WastEngine for WastContext with fn registered(self, name) {
-  if builtin_jit_modules().contains(name) {
-    self.overridden_builtin_modules.insert(name)
-  }
+impl @core_wast.WastEngine for WastContext with fn registered(_self, _name) {
+  ()
 }
 
 ///|

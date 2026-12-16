@@ -81,10 +81,32 @@ test "A64 unsigned-offset loads and stores round-trip through decode" {
       Some(case_.5),
     )
   }
-  assert_eq(@aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, -8), None)
-  assert_eq(@aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, 4), None)
-  assert_eq(
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, -8),
+    content="None",
+  )
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, 4),
+    content="None",
+  )
+  debug_inspect(
     @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, 8 * 4096),
-    None,
+    content="None",
+  )
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, -1, 31, 0),
+    content="None",
+  )
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, 32, 31, 0),
+    content="None",
+  )
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, -1, 0),
+    content="None",
+  )
+  debug_inspect(
+    @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 32, 0),
+    content="None",
   )
 }

@@ -14,7 +14,6 @@ import {
   "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/native/ffi",
-  "moonbitlang/core/hashset",
 }
 
 // Values
@@ -27,8 +26,6 @@ pub const NULL_REF : Int64 = 0
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
 
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
-
-pub fn builtin_jit_modules() -> Array[String]
 
 pub fn classify_runtime_failure(@runtime.RuntimeError) -> @assertions.WastRunnerError
 
@@ -78,7 +75,6 @@ pub fn wast_value_to_runtime(@parser.WastValue, func_addrs? : ArrayView[Int32]) 
 pub struct WastContext {
   store : @runtime.Store
   modules : @core.WastModules
-  overridden_builtin_modules : @hashset.HashSet[String]
   jit_modules : Map[String, @execution.JITModuleContext]
   mut current_jit : @execution.JITModuleContext?
   use_jit : Bool

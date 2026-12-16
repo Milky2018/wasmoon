@@ -501,7 +501,6 @@ pub fn NativeJITContext::set_exception_arena(Self, @ffi.NativeExceptionArena) ->
 pub fn NativeJITContext::set_func(Self, Int32, Int64) -> Unit
 pub fn NativeJITContext::set_gc_heap(Self, @bridge.CHeap) -> Unit
 pub fn NativeJITContext::set_gc_heap_ptr(Self, @ffi.GCHeapHandle) -> Unit
-pub fn NativeJITContext::set_hostcall_callback(Self, () -> NativeHostcallOutcome) -> Unit
 pub fn NativeJITContext::set_hostcall_frame_callback(Self, (HostcallFrame) -> NativeHostcallOutcome) -> Unit
 pub fn NativeJITContext::set_indirect(Self, Int32, Int32, Int32) -> Unit
 pub fn NativeJITContext::set_memory(Self, @ffi.MemoryDescriptor) -> Unit

@@ -1485,16 +1485,6 @@ pub fn JITModule::has_configured_native_fiber_stack_size(
 
 ///|
 /// Set the hostcall callback used for JIT -> host bridging.
-pub fn JITModule::set_hostcall_callback(
-  self : JITModule,
-  callback : () -> @wasmoon_jit.NativeHostcallOutcome,
-) -> Unit {
-  if self.context is Some(ctx) {
-    ctx.set_hostcall_callback(callback)
-  }
-}
-
-///|
 pub fn JITModule::set_hostcall_frame_callback(
   self : JITModule,
   callback : (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome,

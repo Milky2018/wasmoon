@@ -232,14 +232,6 @@ pub(all) enum NativeHostcallOutcome {
 }
 
 ///|
-pub fn NativeJITContext::set_hostcall_callback(
-  self : NativeJITContext,
-  callback : () -> NativeHostcallOutcome,
-) -> Unit {
-  self.set_hostcall_frame_callback(fn(_) { callback() })
-}
-
-///|
 pub fn NativeJITContext::set_hostcall_frame_callback(
   self : NativeJITContext,
   callback : (HostcallFrame) -> NativeHostcallOutcome,

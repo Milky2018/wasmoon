@@ -1076,24 +1076,18 @@ fn check_jit_import_support(
       } else {
         -1
       }
-      if func_addr < 0 {
-        unsupported.push("\{imp.mod_name}.\{imp.name}")
+      let supported = if func_addr < 0 {
+        false
       } else {
-        let inst = store.get_func_inst(func_addr) catch {
-          _ => {
-            unsupported.push("\{imp.mod_name}.\{imp.name}")
-            func_imp_idx = func_imp_idx + 1
-            continue
-          }
+        match store.get_func_inst_opt(func_addr) {
+          Some(HostFunc(_) | ThrowingHostFunc(_)) => true
+          Some(WasmFunc(_)) =>
+            store.lookup_jit_funcref_ptr(func_addr) is Some(_)
+          Some(AsyncHostFunc(_)) | None => false
         }
-        let supported = match inst {
-          HostFunc(_) | ThrowingHostFunc(_) => true
-          WasmFunc(_) => store.lookup_jit_funcref_ptr(func_addr) is Some(_)
-          AsyncHostFunc(_) => false
-        }
-        if !supported {
-          unsupported.push("\{imp.mod_name}.\{imp.name}")
-        }
+      }
+      if !supported {
+        unsupported.push("\{imp.mod_name}.\{imp.name}")
       }
       func_imp_idx = func_imp_idx + 1
     }

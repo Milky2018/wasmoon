@@ -49,8 +49,6 @@ pub fn relocate_page_offset12(UInt32, Int64) -> UInt32
 
 pub fn try_patch_branch26(Array[Byte], Int32, Int64) -> Bool
 
-pub fn unsigned_offset_scale(@aarch64_target.UnsignedOffsetClass) -> Int32
-
 pub fn verify_allocation(@vcode.Function[AArch64Inst], @vcode.Allocation) -> Unit raise AArch64AllocationError
 
 pub fn verify_frame(@vcode.Function[AArch64Inst], @vcode.Allocation, AArch64Frame) -> Unit raise AArch64FrameError

@@ -158,6 +158,20 @@ test "JITModule preserves native fiber allocation failure" {
 }
 
 ///|
+fn single_runtime_import(
+  function_name : String,
+  resolution : @wasmoon_jit.ImportFunctionResolution,
+) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution {
+  fn(i) {
+    if i.module_name == "env" && i.function_name == function_name {
+      resolution
+    } else {
+      UnsupportedImportFunction
+    }
+  }
+}
+
+///|
 test "JITModule resolves imported Code symbols transactionally" {
   let relocation = runtime_call_relocation(Code(CodeSymbol("wasm.func.0")))
   let artifact : @artifact.Artifact = {
@@ -186,13 +200,7 @@ test "JITModule resolves imported Code symbols transactionally" {
   let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
     [([], []), ([], [])],
-    fn(i) {
-      if i.module_name == "env" && i.function_name == "host" {
-        DirectImportFunction(host.entry_address())
-      } else {
-        UnsupportedImportFunction
-      }
-    },
+    single_runtime_import("host", DirectImportFunction(host.entry_address())),
     function_names=["host", "caller"],
   )
   debug_inspect(
@@ -254,13 +262,7 @@ test "JITModule retains generated hostcall import trampolines" {
   let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
     [([], [])],
-    fn(i) {
-      if i.module_name == "env" && i.function_name == "hostcall" {
-        HostImportFunctionAddr(0)
-      } else {
-        UnsupportedImportFunction
-      }
-    },
+    single_runtime_import("hostcall", HostImportFunctionAddr(0)),
   )
   debug_inspect(jit_module.get_func_count(), content="1")
   assert_not_eq(jit_module.get_func_ptr(0), 0L)
