@@ -6,7 +6,7 @@ priv struct Control {
   base : Int32
   params : Int32
   results : Int32
-  header : Int32?
+  header : (Int32, Int32)?
   end_label : Int32
   mut incoming : Bool
 }
@@ -16,7 +16,7 @@ priv struct Compiler {
   ctx : Context
   cache : CacheState
   frames : Array[Control]
-  heat : Int64?
+  heat : (Int64, Int32)?
   incoming : Int32
   mut live : Bool
   mut ordinal : Int32
@@ -49,10 +49,11 @@ fn Compiler::enter(
   let header = if loop_ {
     let label = out.label()
     out.bind(label)
+    let start = out.pc()
     if self.ctx.poll is Some(poll) {
       out.poll(poll)
     }
-    Some(label)
+    Some((label, start))
   } else {
     None
   }
@@ -100,11 +101,9 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
 fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
-    Some(loop_) => {
+    Some((loop_, start)) => {
       self.cache.transfer(dest.base, dest.params)
-      if self.heat is Some(cell) {
-        self.cache.out.debit(cell)
-      }
+      self.debit(loop_header=start)
       self.cache.out.jump(loop_)
     }
     None => {
@@ -133,7 +132,7 @@ fn Context::arity(self : Context, ty : @types.BlockType) -> (Int32, Int32) {
 pub fn Context::compile_function(
   self : Context,
   index : Int32,
-  heat~ : Int64? = None,
+  heat~ : (Int64, Int32)? = None,
   sources~ : Array[@types.InstructionSource] = [],
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
@@ -156,9 +155,6 @@ pub fn Context::compile_function(
   )
   guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
-  if heat is Some(cell) {
-    out.debit(cell)
-  }
   if self.poll is Some(poll) {
     out.poll(poll)
   }
@@ -208,6 +204,7 @@ pub fn Context::compile_function(
     }
   }
   if c.live {
+    c.debit()
     cache.leave(plan)
   }
   let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)

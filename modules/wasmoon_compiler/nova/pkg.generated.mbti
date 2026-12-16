@@ -32,7 +32,7 @@ pub struct Context {
   signature : (@types.FuncType) -> @native_types.Signature
   canonical : Bool
 }
-pub fn Context::compile_function(Self, Int32, heat? : Int64?, sources? : Array[@types.InstructionSource]) -> (@code_object.UnlinkedCodeObject, Int32) raise
+pub fn Context::compile_function(Self, Int32, heat? : (Int64, Int32)?, sources? : Array[@types.InstructionSource]) -> (@code_object.UnlinkedCodeObject, Int32) raise
 pub fn Context::new(@types.Module, Array[@native_types.Signature], @vcode.InternalAbi, arm~ : Bool, imports~ : Int32, poll~ : @native_types.ExternalSymbol?, memory32~ : Int32?, globals_offset~ : Int32, symbols~ : @wasm_milkir.RuntimeSymbols, signature~ : (@types.FuncType) -> @native_types.Signature, canonical~ : Bool) -> Self
 
 // Type aliases

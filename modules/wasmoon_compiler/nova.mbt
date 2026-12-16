@@ -85,10 +85,11 @@ pub fn NovaCompiler::prepare(
 }
 
 ///|
+/// With tiering enabled, `heat` pairs the entry cell address with its initial budget.
 pub fn NovaCompiler::compile_function(
   self : NovaCompiler,
   index : Int32,
-  heat~ : Int64? = None,
+  heat~ : (Int64, Int32)? = None,
 ) -> @artifact.FunctionCode raise JITCompileError {
   let sources = self.sources.get(index - self.imports.length()).unwrap_or([])
   let (object, frame_size) = self.context.compile_function(
@@ -118,7 +119,7 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 pub fn NovaCompiler::compile_entry(
   self : NovaCompiler,
   index : Int32,
-  heat~ : Int64? = None,
+  heat~ : (Int64, Int32)? = None,
   optimize~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
   let body_index = index - self.imports.length()

@@ -56,6 +56,47 @@ test "Nova compiles only taken paths, including a sparse module" {
 }
 
 ///|
+test "Nova charges returns after recursive calls unwind" {
+  let wat =
+    #|(module (func $f (param i32)
+    #|  local.get 0 if local.get 0 i32.const 1 i32.sub call $f end))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [4L]), [])
+  assert_eq(jm.nova_counts(), (1, 0))
+  assert_eq(jm.call_with_context(f, [0L]), [])
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "Nova charges emitted bytes on returns and taken backedges with a quarter-budget cap" {
+  let large = Array::make(700, "i32.const 1 local.set 1 ").join("")
+  // A large body costs 5000 per checkpoint. The fifth debit overshoots by 4999.
+  for
+    (body, trips, calls, promoted) in [
+      ("", 5L, 5, 0),
+      (large, 1L, 5, 1),
+      (large, 5L, 1, 1),
+    ] {
+    let wat =
+      #|(module (func (param i32) (local i32)
+      $|  loop \{body}
+      #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      #|  end return))
+    let jm = lazy_module(wat, budget=Some(20_001))
+    defer jm.close()
+    let f = jm.get_func(0).unwrap()
+    for _ in 0..<calls {
+      assert_eq(jm.call_with_context(f, [trips]), [])
+      assert_eq(jm.nova_counts(), (1, 0))
+    }
+    assert_eq(jm.call_with_context(f, [1L]), [])
+    assert_eq(jm.nova_counts(), (1, promoted))
+  }
+}
+
+///|
 test "Nova backedges trigger promotion only on reentry" {
   let wat =
     #|(module (func (param i32) (result i32)

@@ -392,7 +392,7 @@ pub async fn run_with_options(
         imports,
         source_module=bytes,
         instruction_sources=sources,
-        budget=if mode is Tiered { Some(1000) } else { None },
+        budget=if mode is Tiered { Some(32_000_000) } else { None },
       )
       preload_contexts.push(ctx)
       instance

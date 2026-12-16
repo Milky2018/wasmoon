@@ -245,8 +245,8 @@ pub fn NativeTarget::to_repr(Self) -> @debug.Repr
 pub struct NovaCompiler {
   // private fields
 }
-pub fn NovaCompiler::compile_entry(Self, Int32, heat? : Int64?, optimize? : Bool) -> @artifact.Artifact raise JITCompileError
-pub fn NovaCompiler::compile_function(Self, Int32, heat? : Int64?) -> @artifact.FunctionCode raise JITCompileError
+pub fn NovaCompiler::compile_entry(Self, Int32, heat? : (Int64, Int32)?, optimize? : Bool) -> @artifact.Artifact raise JITCompileError
+pub fn NovaCompiler::compile_function(Self, Int32, heat? : (Int64, Int32)?) -> @artifact.FunctionCode raise JITCompileError
 pub fn NovaCompiler::entry_image(Self) -> @artifact.Artifact
 pub fn NovaCompiler::prepare(@validator.ValidatedModule, NativeTarget, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], enable_cancellation? : Bool, nan_canonicalization? : Bool) -> Self raise JITCompileError
 

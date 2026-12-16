@@ -100,15 +100,39 @@ pub fn resolver_stub(arm : Bool, bridge : Int64) -> Array[Byte] {
 }
 
 ///|
-/// Saturate at zero. A running loop never leaves its current body.
+/// Estimate work in emitted bytes, including Liftoff's allowances for
+/// a call (1000) and the budget check (20). Fold the cost at compile time.
+fn Compiler::debit(self : Compiler, loop_header? : Int32) -> Unit {
+  guard self.heat is Some((cell, budget)) else { return }
+  let out = self.cache.out
+  let distance = match loop_header {
+    Some(start) => out.pc() - start
+    None => out.pc() + 1000
+  }
+  let cost = (distance + 20).min((budget / 4).max(1))
+  out.debit(cell, cost)
+}
+
+///|
+/// Saturate at zero and preserve -1 if a nested call already promoted us.
 /// TODO(OSR): transfer live values to an optimized loop header.
-fn Asm::debit(self : Asm, cell : Int64) -> Unit {
+fn Asm::debit(self : Asm, cell : Int64, cost : Int32) -> Unit {
   self.imm(11, cell)
   self.load(0, 11, 8)
   self.test_zero(0, wide=true)
   let skip = self.label()
-  self.jump(skip, cond=RawEq)
-  self.add_immediate(-1, true)
+  self.jump(skip, cond=RawLe)
+  if self.arm && cost > 4095 {
+    self.imm(1, cost.to_int64())
+    self.binary(Sub, true)
+  } else {
+    self.add_immediate(-cost, true)
+  }
+  self.test_zero(0, wide=true)
+  let save = self.label()
+  self.jump(save, cond=RawGe)
+  self.imm(0, 0L)
+  self.bind(save)
   if self.arm {
     self.arm_mem(0xf9000000U, 0, 11, 1)
   } else {

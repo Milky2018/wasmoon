@@ -49,6 +49,9 @@ pub fn JITModule::load_nova(
   resource_budget~ : @runtime.ResourceBudget? = None,
   budget~ : Int32? = None,
 ) -> JITModule raise Error {
+  if budget is Some(n) && n <= 0 {
+    fail("Nova tiering budget must be positive")
+  }
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(compiler.entry_image())
   load_artifact_with_imports_using_registrar(
     loaded,
@@ -102,7 +105,11 @@ fn JITModule::publish_entry(
     state.entries.cell(index) is Some((cell, promote)) else {
     fail("invalid Nova function index")
   }
-  let heat = if !promote && state.budget is Some(_) { Some(cell) } else { None }
+  let heat = if !promote && state.budget is Some(budget) {
+    Some((cell, budget))
+  } else {
+    None
+  }
   let artifact = state.compiler.compile_entry(index, heat~, optimize=promote)
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let lease = loaded.acquire_image(

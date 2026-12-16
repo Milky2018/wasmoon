@@ -34,7 +34,8 @@ test "Nova preserves absolute function indices and stable call targets on both a
       is Err(LoweringFailed(0, _)),
     )
     for optimize in [false, true] {
-      let image = compiler.compile_entry(1, optimize~)
+      let heat = if optimize { None } else { Some((0x20010L, 20_000)) }
+      let image = compiler.compile_entry(1, optimize~, heat~)
       let function_ = image.functions[0]
       assert_eq(function_.identity.function_index, 1)
       assert_true(image.manifest.policy.call_binding is StableEntry)

@@ -3,7 +3,7 @@
 Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
 Use `wasmoon run --engine baseline` for Nova alone or `--engine tiered` to
 promote hot functions to the optimizing JIT. The CLI starts each function
-with a provisional budget of 1,000 in tiered mode.
+with a budget of 32,000,000 in tiered mode.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
 integers, basic floating-point arithmetic, structured control flow, globals,
@@ -21,8 +21,13 @@ own function entries and heat counters. Compilation is synchronous.
 | --- | --- |
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
 | First call | Resolve the function, compile only its body with Nova, publish Tier 0 code and enter it. |
-| Baseline execution | Debit the function's heat budget at entry and on taken loop backedges. |
+| Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | First call after exhaustion | Compile through MilkIR and publish Tier 1 code. Active frames finish in their original tier. |
+
+Nova estimates work from emitted machine code. A backedge costs the byte
+distance from its loop header plus 20. A return or tail call costs the byte
+offset in the body plus 1,020, including a 1,000-unit call allowance. The
+compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
 <!-- TODO(OSR): Define live-value and frame transfer at loop headers. -->
 

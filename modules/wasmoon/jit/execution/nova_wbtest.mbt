@@ -81,6 +81,28 @@ test "Nova table binding sees a promoted target without replacing its caller" {
 }
 
 ///|
+test "Nova charges direct and indirect tail calls before transferring arguments" {
+  let wat =
+    #|(module (type $t (func (param i32) (result i32))) (table 1 funcref)
+    #|  (func $id (type $t) local.get 0) (elem (i32.const 0) $id)
+    #|  (func (type $t) local.get 0 return_call $id)
+    #|  (func (type $t) local.get 0 i32.const 0 return_call_indirect (type $t)))
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    nova_input(wat),
+    Imports(store),
+    budget=Some(1),
+  )
+  defer ctx.close()
+  for i in [1, 2, 1, 2] {
+    assert_eq(ctx.call_core_func(store, instance, i, [I32(42)]), [I32(42)])
+  }
+  assert_eq(ctx.jit_module.nova_counts(), (3, 3))
+}
+
+///|
 test "Nova direct imports retain the exporting instance through promotion" {
   let store = @runtime.Store::with_c_heap()
   defer store.close()

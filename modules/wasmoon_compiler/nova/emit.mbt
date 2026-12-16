@@ -51,10 +51,14 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     Call(i) => cache.invoke(Some(i), self.ctx.plan(i))
     ReturnCall(i) => {
+      self.debit()
       cache.invoke(Some(i), self.ctx.plan(i), tail=Some(self.incoming))
       self.live = false
     }
     CallIndirect(t, m) | ReturnCallIndirect(t, m) => {
+      if op is ReturnCallIndirect(_, _) {
+        self.debit()
+      }
       let plan = self.ctx.call_layout(
         (self.ctx.signature)(self.ctx.module_.validated_func_type_at(t)),
       )
