@@ -124,6 +124,11 @@ fn a64_emit_memory_slot(
   offset : Int32,
   load~ : Bool = false,
 ) -> Unit raise HostcallImportTrampolineError {
+  if reg < 0 || reg > 31 || base < 0 || base > 31 {
+    unsupported_hostcall_import(
+      "hostcall import trampoline AArch64 register out of range",
+    )
+  }
   let (class_, scratch) : (@aarch64_target.UnsignedOffsetClass, Int32) = match
     ty {
     F32 => (Simd32, @aarch64_target.IP0_REG)

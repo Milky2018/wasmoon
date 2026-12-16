@@ -102,6 +102,13 @@ test "AArch64 result-area stores avoid clobbering spilled address and value scra
       content="Some(FrameOffsetOutOfRange(offset=\{bad_offset}))",
     )
   }
+  let bad_stack_reg = try {
+    emit_stack_access(CodeBuffer(), false, I64, PhysicalReg(32, Int), 0)
+    None
+  } catch {
+    error => Some(error)
+  }
+  debug_inspect(bad_stack_reg, content="Some(InvalidScalarMemoryAccess)")
 }
 
 ///|

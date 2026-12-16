@@ -455,7 +455,7 @@ pub async fn run_with_options(
     }
     // Call the function
     if use_jit {
-      if !check_jit_import_support(mod_, instance, store, debug) {
+      if !check_jit_import_support(mod_, instance, store) {
         @logger.error(
           "JIT mode is not supported for this module (unsupported imports). " +
           "Please re-run with --no-jit.",
@@ -1099,7 +1099,6 @@ fn check_jit_import_support(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  _debug : Bool,
 ) -> Bool {
   let unsupported = unsupported_jit_imports(mod_, instance, store)
   if unsupported.length() > 0 {

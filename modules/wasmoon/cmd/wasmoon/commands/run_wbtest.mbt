@@ -1334,7 +1334,7 @@ test "check_jit_import_support advances function import index past non-func and 
     linker, "supported", mod_,
   )
   inspect(
-    check_jit_import_support(mod_, supported_instance, store, false),
+    check_jit_import_support(mod_, supported_instance, store),
     content="true",
   )
 
@@ -1351,7 +1351,7 @@ test "check_jit_import_support advances function import index past non-func and 
     async_linker, "async_second", mod_,
   )
   inspect(
-    check_jit_import_support(mod_, async_instance, async_store, false),
+    check_jit_import_support(mod_, async_instance, async_store),
     content="false",
   )
 
@@ -1376,7 +1376,7 @@ test "check_jit_import_support advances function import index past non-func and 
     content="[\"env.first\"]",
   )
   inspect(
-    check_jit_import_support(mod_, reverse_instance, one_func_store, false),
+    check_jit_import_support(mod_, reverse_instance, one_func_store),
     content="false",
   )
 }

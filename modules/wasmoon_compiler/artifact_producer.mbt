@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-88"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-89"
 
 ///|
 let native_codegen_revision : String = codegen_revision(

@@ -315,6 +315,17 @@ fn unsigned_offset_class(ty : @native.ValueType) -> @hw.UnsignedOffsetClass {
 }
 
 ///|
+fn validate_unsigned_offset_access(
+  class_ : @hw.UnsignedOffsetClass,
+  offset : Int32,
+) -> Unit raise AArch64EmitError {
+  let scale = @hw.unsigned_offset_scale(class_)
+  if offset < 0 || offset % scale != 0 {
+    raise FrameOffsetOutOfRange(offset~)
+  }
+}
+
+///|
 fn emit_stack_access(
   buffer : CodeBuffer,
   load : Bool,
@@ -323,9 +334,9 @@ fn emit_stack_access(
   offset : Int32,
 ) -> Unit raise AArch64EmitError {
   let class_ = unsigned_offset_class(ty)
-  let scale = @hw.unsigned_offset_scale(class_)
-  if offset < 0 || offset % scale != 0 {
-    raise FrameOffsetOutOfRange(offset~)
+  validate_unsigned_offset_access(class_, offset)
+  if reg.id < 0 || reg.id > 31 {
+    raise InvalidScalarMemoryAccess
   }
   match
     @hw.encode_unsigned_offset_mem(class_, reg.id, @hw.SP_ZR_REG, offset, load~) {
@@ -358,25 +369,19 @@ fn emit_result_area_store(
   offset : Int32,
 ) -> Unit raise AArch64EmitError {
   let class_ = unsigned_offset_class(ty)
-  let scale = @hw.unsigned_offset_scale(class_)
-  if offset < 0 || offset % scale != 0 {
-    raise FrameOffsetOutOfRange(offset~)
-  }
+  validate_unsigned_offset_access(class_, offset)
   if value.id < 0 || value.id > 31 || address.id < 0 || address.id > 31 {
     raise InvalidScalarMemoryAccess
   }
   match @hw.encode_unsigned_offset_mem(class_, value.id, address.id, offset) {
     Some(word) => buffer.emit_word(word)
     None => {
-      let primary = stack_address_scratch()
-      let fallback = int_instruction_scratch()
-      let scratch = if primary != address && primary != value {
-        primary
-      } else if fallback != address && fallback != value {
-        fallback
+      let scratch = if address == stack_address_scratch() {
+        int_instruction_scratch()
       } else {
-        int_transfer_scratch()
+        stack_address_scratch()
       }
+      guard scratch != value else { raise InvalidScalarMemoryAccess }
       emit_constant(buffer, W64, scratch, offset.to_uint64())
       buffer.emit_word(
         encode_three_register(0x8B000000U, scratch, address, scratch),
