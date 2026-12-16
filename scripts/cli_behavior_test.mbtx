@@ -9,6 +9,12 @@ import {
 }
 ----
 
+// Stateless CLI argument, output, and diagnostic snapshots live in the
+// mooncram suites under `modules/wasmoon/cmd/wasmoon/` and
+// `modules/wasmoon/cmd/wasmoon-tools/`. This script retains stateful checks
+// that inspect temporary files, HTML/trap artifacts, environment-driven JSON
+// metrics/cache reports, binary custom-section patching, and manifest parity.
+
 ///|
 async fn check(
   args : Array[String],
@@ -29,7 +35,15 @@ async fn check(
   )
   let binary = if cwd is Some(_) { @fs.realpath(binary) } else { binary }
   let result = @async.with_timeout(120000, () => {
-    @process.run(binary, args, cwd?, stdout=Collect, stderr=Collect, extra_env=env, accepted_exit_code=_ => true)
+    @process.run(
+      binary,
+      args,
+      cwd?,
+      stdout=Collect,
+      stderr=Collect,
+      extra_env=env,
+      accepted_exit_code=_ => true,
+    )
   })
   let out = result.stdout_text().replace_all(old="\r\n", new="\n")
   let err = result.stderr_text()
@@ -70,344 +84,36 @@ async fn main {
   for flag in ["--version", "-V"] {
     ignore(check([flag], 0, stdout=version + "\n", stderr=""))
   }
-  ignore(
-    check([], 2, stdout="", err_has=[
-      "required argument was not provided: 'subcommand'", "Usage: wasmoon <command>",
-    ]),
-  )
-  ignore(
-    check(["help", "run"], 0, stderr="", out_has=[
-      "Usage: wasmoon run [options] <file> [args...]",
-    ]),
-  )
-  for cmd in ["run", "test", "disasm", "component", "component-test", "explore"] {
-    ignore(
-      check([cmd], 2, stdout="", err_has=[
-        "'file' requires at least 1 values",
-        "Usage: wasmoon " + cmd,
-      ]),
-    )
-  }
-  for
-    (args, detail) in [
-      (["--run", "--invoke", "f"], "group conflict execution"),
-      (["--network", "all"], "'run' (required by 'network')"),
-      (["--run", "--dump"], "execution conflicts with dump"),
-    ] {
-    ignore(
-      check(["component", "missing.wasm", ..args], 2, stdout="", err_has=[
-        detail, "Usage: wasmoon component",
-      ]),
-    )
-  }
-  ignore(
-    check(["test", dir + "passing.wast"], 0, out_has=[
-      "Passed:  1", "Failed:  0",
-    ]),
-  )
-  ignore(check(["test", dir + "failing.wast"], -1, out_has=["Failed:  1"]))
-  assert_false(
-    check(["test", dir + "unparseable.wast"], -1).contains("Passed:"),
-  )
-  ignore(check(["run", "-W", "help"], 0, out_has=["bulk-memory=y"]))
-  ignore(check(["run", "-S", "help"], 0, out_has=["cli=y"]))
-  for
-    bad in [
-      ["-S", "cli=n", "--dir", "."],
-      ["-S", "inherit-env=typo"],
-      ["-S", "unknown"],
-      ["-D", "logging=n,logging=y"],
-    ] {
-    ignore(check(["run", ..bad, "missing.wasm"], 2))
-  }
-  for
-    (args, hints) in [
-      (["-W", "gcs=n"], ["did you mean 'gc'?", "--wasm help"]),
-      (["-W", "simd=y,"], ["empty --wasm option"]),
-      (
-        ["-W", "reference-types=n,gc=y"],
-        [
-          "gc=y requires function-references=y", "function-references=y requires reference-types=y",
-          "remove reference-types=n",
-        ],
-      ),
-      (["-W", "simd=n,relaxed-simd=y"], ["relaxed-simd=y requires simd=y"]),
-      (["-S", "cli=n,inherit-stdin=y"], ["inherit-stdin=y requires -S cli=y"]),
-      (["--no-jit", "-D", "debug-info"], ["remove --no-jit"]),
-      (["-W"], ["-D debug-info"]),
-      (["--debug"], ["-D logging"]),
-    ] {
-    ignore(check(["run", ..args, "missing.wasm"], 2, err_has=hints))
-  }
-  for bad in ["malformed", "lib="] {
-    ignore(
-      check(
-        ["run", "--preload", "first=missing.wat", "--preload", bad, "missing.wasm"],
-        2,
-        err_has=["invalid preload format", bad],
-      ),
-    )
-  }
-  let unsupported = tmp + "/unsupported-storage.wat"
-  @fs.write_text(
-    unsupported,
-    (
-      #|(module
-      #|  (type $f (func))
-      #|  (type $c (cont $f))
-      #|  (type $s (struct (field (ref null $c))))
-      #|  (func struct.new_default $s drop))
-    ),
-  )
-  let start = tmp + "/start.wat"
-  @fs.write_text(
-    start,
-    (
-      #|(module
-      #|  (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
-      #|  (func $init i32.const 7 call $exit)
-      #|  (start $init))
-    ),
-  )
-  let provider = tmp + "/provider.wat"
-  let consumer = tmp + "/consumer.wat"
-  @fs.write_text(
-    provider, "(module (func (export \"answer\") (result i32) i32.const 42))",
-  )
-  @fs.write_text(
-    consumer,
-    (
-      #|(module
-      #|  (import "wasi_snapshot_preview1" "answer" (func $a (result i32)))
-      #|  (func (export "_start") (result i32) call $a))
-    ),
-  )
-  let restricted = tmp + "/restricted.wat"
-  @fs.write_text(restricted, "(module (type (struct)))")
-  let isolated = tmp + "/isolated.wat"
-  @fs.write_text(isolated, "(module (import \"spectest\" \"print\" (func)))")
-  for mode in [[], ["--no-jit"]] {
-    ignore(
-      check(
-        [
-          "run",
-          ..mode,
-          "-S",
-          "cli=n",
-          "--preload",
-          "wasi_snapshot_preview1=" + provider,
-          consumer,
-        ],
-        0,
-        stdout="42\n",
-      ),
-    )
-    let preload = ["run", ..mode, "--preload", "lib=" + start]
-    ignore(check([..preload, "examples/add.wat"], 7))
-    for later in [
-      [unsupported],
-      ["--preload", "later=" + unsupported, "examples/add.wat"],
-    ] {
-      ignore(
-        check([..preload, "-W", "stack-switching", ..later], 1, err_has=[
-          unsupported, "not compatible with GC storage",
-        ]),
-      )
-    }
-    ignore(
-      check([..preload, "-W", "gc=n", restricted], 1, err_has=[
-        restricted, "disabled feature 'gc'", "type[0]: struct", "-W gc=y",
-      ]),
-    )
-    ignore(check(["run", dir + "wasi_exit.wat", ..mode], 7))
-    ignore(
-      check(["run", "-S", "cli=n", dir + "wasi_exit.wat", ..mode], 1, err_has=[
-        "wasi_snapshot_preview1", "-S cli=y",
-      ]),
-    )
-    ignore(check(["run", isolated, ..mode], 1, err_has=["spectest"]))
-    ignore(
-      check(
-        ["run", "-S", "inherit-stdout=n", "examples/hello_wasi.wat", ..mode],
-        0,
-        stdout="",
-      ),
-    )
-    ignore(
-      check(
-        [
-          "run", "-S", "cli=n", "examples/add.wat", "--invoke", "add", "--arg", "1",
-          "--arg", "2", ..mode,
-        ],
-        0,
-        stdout="3\n",
-      ),
-    )
-    ignore(check(["run", dir + "unicode.wat", ..mode, "--", "猫😀"], 0))
-    for name in ["indirect", "reference", "bulk"] {
-      ignore(
-        check(
-          ["run", dir + "references.wat", "--invoke", name, ..mode],
-          0,
-          stdout="42\n",
-        ),
-      )
-    }
-  }
-  // File extension selects the parser for the test command.
-  @fs.write_text(
-    tmp + "/wrong-type.wast",
-    @fs.read_text(dir + "wrong-type.wat"),
-  )
-  for
-    file in [
-      "struct.get-on-a-func-type.wat", "array.get-on-a-func-type.wat", "type-index-out-of-range.wat",
-      "wrong-type.wat",
-    ] {
-    for
-      command in [
-        ["run", dir + file, "--invoke", "go"],
-        ["explore", dir + file],
-      ] {
-      ignore(check(command, -1, stdout=""))
-    }
-  }
-  for
-    args in [
-      ["disasm", dir + "wrong-type.wat"],
-      ["run", dir + "wrong-type.wat", "--invoke", "go", "--no-jit"],
-      ["test", tmp + "/wrong-type.wast"],
-    ] {
-    ignore(check(args, -1, stdout=""))
-  }
   let explore = ["explore", dir + "explorable.wat"]
-  let summary = check(explore, 0, out_has=["2 compiled / 2 defined", "Ratio", "zero", "one"])
+  let summary = check(explore, 0, out_has=[
+    "2 compiled / 2 defined", "Ratio", "zero", "one",
+  ])
   assert_false(summary.contains("MilkIR"))
-  let selected = check([..explore, "--func", "one", "-s", "ir", "-s", "mc"], 0,
-    out_has=["2 compiled", "[1] one", "MilkIR", "Unlinked Machine Code"])
-  assert_false(selected.contains("[0] zero"))
-  assert_eq(check([..explore, "--func", "1", "-s", "milkir", "-s", "mc"], 0), selected)
-  let one = check([..explore, "--entry", "one"], 0, out_has=["1 compiled / 2 defined"])
-  assert_eq(check([..explore, "--invoke", "one"], 0), one)
-  ignore(check([..explore, "--entry", "one", "--invoke", "zero"], 2, stdout=""))
   let text = tmp + "/report.txt"
   ignore(check([..explore, "-o", text], 0, stdout=""))
   assert_eq(@fs.read_text(text).trim_end(), summary.trim_end())
   let html = tmp + "/report.html"
-  for (arch, first, last) in [
-    ("x64", "0000  55", "c3"),
-    ("aarch64", "0000  fd 7b bf a9", "c0 03 5f d6"),
-  ] {
+  for
+    (arch, first, last) in [
+      ("x64", "0000  55", "c3"),
+      ("aarch64", "0000  fd 7b bf a9", "c0 03 5f d6"),
+    ] {
     let target = [..explore, "--target", arch]
-    ignore(check([..target, "--stage", "asm"], 0, env={ "PATH": tmp }, out_has=[
-      "Assembly", first, last, "ret",
-    ]))
+    ignore(
+      check([..target, "--stage", "asm"], 0, env={ "PATH": tmp }, out_has=[
+        "Assembly", first, last, "ret",
+      ]),
+    )
     ignore(check([..target, "--html", "-s", "all", "-o", html], 0, stdout=""))
     let report_html = @fs.read_text(html)
     assert_true(report_html.contains("\"asm\":\"" + first))
     assert_true(report_html.contains("ret"))
   }
-  ignore(check([..explore, "--func", "nope"], 2, stdout="", err_has=["--func"]))
-  ignore(
-    check([..explore, "--func", "-1"], -1, stdout="", err_has=["out of range"]),
-  )
-  ignore(
-    check([..explore, "--stage", "bogus"], 2, stdout="", err_has=[
-      "invalid value for --stage", "Usage: wasmoon",
-    ]),
-  )
-  for limit in ["-1", "4294967296"] {
-    ignore(
-      check([..explore, "--memory-max", limit], 2, stdout="", err_has=["--memory-max"]),
-    )
-  }
-  let memory64 = tmp + "/memory64.wat"
-  @fs.write_text(
-    memory64,
-    (
-      #|(module (memory i64 1 2147483648)
-      #|  (func (export "") (param i64) (result i64) local.get 0 memory.grow))
-    ),
-  )
-  let grow = ["explore", memory64, "--stage", "opt-ir"]
-  let declared = check(grow, 0, out_has=["func_0 (", "iconst -2147483648"])
-  let bound = check([..grow, "--memory-max", "2147483648"], 0, out_has=["memory 0 max 2147483648 pages"])
-  assert_eq(bound.split_once("── Optimized MilkIR ──").unwrap().1, declared.split_once("── Optimized MilkIR ──").unwrap().1)
-  ignore(check([..grow, "--memory-max", "4294967294"], 0, out_has=["iconst -2"]))
-  ignore(check([..grow, "--memory-max", "4294967295"], 0, out_has=["iconst -1"]))
-  ignore(
-    check([..explore, "--invoke", "zero", "--func", "1"], 1, stdout="", err_has=["outside"]),
-  )
-  ignore(
-    check([..explore, "--invoke", "one", "--stage", "mc"], 0, out_has=[
-      "one (", "Unlinked Machine Code",
-    ]),
-  )
   let tools = if @async.platform is Windows {
     "./wasmoon-tools.exe"
   } else {
     "./wasmoon-tools"
   }
-  ignore(check(["validate", "-W", "help"], 2, stdout=""))
-  ignore(
-    @process.run(tools, ["run", "-S", "help"], stderr=Collect, accepted_exit_code=code => {
-      code == 2
-    }),
-  )
-  let nested = tmp + "/nested.wasm"
-  @fs.write_text(
-    nested + ".wat",
-    (
-      #|(component (component (core module
-      #|  (type (struct))
-      #|  (func i32.const 0 i32.extend8_s drop))))
-    ),
-  )
-  ignore(@process.run(tools, ["wat2wasm", nested + ".wat", "-o", nested]))
-  ignore(check(["component", nested, "--validate"], 0))
-  ignore(
-    check(["component", nested, "--validate", "-W", "gc=n"], 1, out_has=[
-      "disabled feature 'gc'", "type[0]: struct",
-    ]),
-  )
-  let deny = ["-W", "sign-extension=n"]
-  let context = [
-    "nested.wasm", "component[0]", "core module[0]", "sign-extension", "func[0] instruction[1]: I32Extend8S",
-  ]
-  let json = check(
-    ["component", nested, "--validate", "--error-format", "json", ..deny],
-    1,
-  )
-  guard @json.parse(json)
-    is {
-      "code": "COMP_VALIDATE_ERROR",
-      "phase": "validate",
-      "detail": String(detail),
-      ..
-    } else {
-    fail(json)
-  }
-  for part in context {
-    assert_true(detail.contains(part))
-  }
-  for args in [["--run"], ["--run", "--http"], ["--invoke", "entry"]] {
-    ignore(check(["component", nested, ..args, ..deny], 125, err_has=context))
-  }
-  let service = tmp + "/service.wasm"
-  @fs.write_text(
-    service + ".wat",
-    (
-      #|(component (instance $i) (export "wasi:http/handler@0.3.0" (instance $i)))
-    ),
-  )
-  ignore(@process.run(tools, ["wat2wasm", service + ".wat", "-o", service]))
-  ignore(
-    check(
-      ["serve", service, "--middleware", nested, ..deny],
-      1,
-      err_has=context,
-    ),
-  )
   let wasm = tmp + "/references.wasm"
   ignore(
     @process.run(tools, ["wat2wasm", dir + "references.wat", "-o", wasm], accepted_exit_code=code => {
@@ -430,15 +136,23 @@ async fn main {
     }
   }
   let run_report = tmp + "/run.html"
-  let recording = ["run", wasm, "--invoke", "indirect", "--explore-output", run_report]
+  let recording = [
+    "run", wasm, "--invoke", "indirect", "--explore-output", run_report,
+  ]
   ignore(check([..recording, "--no-jit"], 2, stdout=""))
-  ignore(check(recording, 0, stdout="42\n", env={
-    "WASMOON_JIT_CACHE_DIR": cache,
-    "WASMOON_JIT_CACHE_REPORT": report,
-  }))
-  guard @json.parse(@fs.read_text(report)) is {
-    "freshly_compiled": true, "cache_hit": false, "cache_write_succeeded": Null, ..
-  } else {
+  ignore(
+    check(recording, 0, stdout="42\n", env={
+      "WASMOON_JIT_CACHE_DIR": cache,
+      "WASMOON_JIT_CACHE_REPORT": report,
+    }),
+  )
+  guard @json.parse(@fs.read_text(report))
+    is {
+      "freshly_compiled": true,
+      "cache_hit": false,
+      "cache_write_succeeded": Null,
+      ..
+    } else {
     fail("recording must skip both reading and writing the JIT cache")
   }
   let recorded = @fs.read_text(run_report)
@@ -447,16 +161,29 @@ async fn main {
   let memory_provider = tmp + "/memory-provider.wat"
   let memory_consumer = tmp + "/memory-consumer.wat"
   @fs.write_text(memory_provider, "(module (memory (export \"m\") 1 4))")
-  @fs.write_text(memory_consumer, (
-    #|(module (import "p" "m" (memory 1 10))
-    #|  (func (export "grow") (param i32) (result i32) local.get 0 memory.grow)
-    #|  (func (export "unused")))
-  ))
+  @fs.write_text(
+    memory_consumer,
+    (
+      #|(module (import "p" "m" (memory 1 10))
+      #|  (func (export "grow") (param i32) (result i32) local.get 0 memory.grow)
+      #|  (func (export "unused")))
+    ),
+  )
   ignore(
     check(
       [
-        "run", memory_consumer, "--preload", "p=" + memory_provider, "--invoke",
-        "grow", "--arg", "4", "--explore-output", run_report, "-W", "nan-canonicalization",
+        "run",
+        memory_consumer,
+        "--preload",
+        "p=" + memory_provider,
+        "--invoke",
+        "grow",
+        "--arg",
+        "4",
+        "--explore-output",
+        run_report,
+        "-W",
+        "nan-canonicalization",
       ],
       0,
       stdout="-1\n",
@@ -480,7 +207,10 @@ async fn main {
       ["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
-      env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
+      env={
+        "WASMOON_JIT_CACHE_DIR": cache,
+        "WASMOON_JIT_CACHE_REPORT": report,
+      },
     ),
   )
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
@@ -489,7 +219,10 @@ async fn main {
       ["run", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
-      env={ "WASMOON_JIT_CACHE_DIR": cache, "WASMOON_JIT_CACHE_REPORT": report },
+      env={
+        "WASMOON_JIT_CACHE_DIR": cache,
+        "WASMOON_JIT_CACHE_REPORT": report,
+      },
     ),
   )
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
@@ -528,7 +261,6 @@ async fn main {
       is { "native_gc_heap": false, "wasip1": false, .. },
     )
   }
-  ignore(check(["run", "-W", "gc-support=n,gc=y", gc_binary], 2))
   ignore(
     check(
       ["run", "--preload", "gc=" + gc_binary, wasm, "--invoke", "bulk"],
@@ -642,7 +374,9 @@ async fn main {
   )
   ignore(
     check(
-      ["run", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller],
+      [
+        "run", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller,
+      ],
       1,
       err_has=[
         "out of bounds memory access", "wasm=0 'func_0' @0x2f", "caller=1 'run' @0x37",
@@ -666,9 +400,13 @@ async fn main {
   )
   for flags in [[], ["--formbt"]] {
     ignore(
-      check(["component", ..flags, "--invoke", "entry", linked_component], 125, err_has=[
-        "out of bounds memory access", "wasm=0 'func_0' @0x2e", "caller=1 'run' @0x38",
-      ]),
+      check(
+        ["component", ..flags, "--invoke", "entry", linked_component],
+        125,
+        err_has=[
+          "out of bounds memory access", "wasm=0 'func_0' @0x2e", "caller=1 'run' @0x38",
+        ],
+      ),
     )
   }
   // The caller exists before the writer populates the shared table.
@@ -691,9 +429,13 @@ async fn main {
   )
   for flags in [[], ["--formbt"]] {
     ignore(
-      check(["component", ..flags, "--invoke", "entry", indirect_component], 125, err_has=[
-        "out of bounds memory access", "wasm=0 'func_0' @0x49", "caller=1 'run' @0x53",
-      ]),
+      check(
+        ["component", ..flags, "--invoke", "entry", indirect_component],
+        125,
+        err_has=[
+          "out of bounds memory access", "wasm=0 'func_0' @0x49", "caller=1 'run' @0x53",
+        ],
+      ),
     )
   }
   for status in [0, 1, 7, 125] {
