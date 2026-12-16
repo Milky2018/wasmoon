@@ -74,6 +74,25 @@ test "Nova preserves absolute function indices and stable call targets on both a
 }
 
 ///|
+test "Nova updates cached integer results in place on both targets" {
+  let source =
+    #|(module (func (param i64 i64) (result i64)
+    #|  local.get 0 i64.const 3 i64.add
+    #|  local.get 1 i64.const 5 i64.sub
+    #|  i64.xor i64.const 7 i64.add))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(validated, target)
+    let body = compiler.compile_function(0)
+    // XOR of two cached values and the subsequent ADD each take one instruction.
+    let xor = body.sources.iter().find_first(s => s.source.line == 7).unwrap()
+    let add = body.sources.iter().find_first(s => s.source.line == 9).unwrap()
+    assert_eq(xor.length, if target is AArch64 { 4 } else { 3 })
+    assert_eq(add.length, 4)
+  }
+}
+
+///|
 test "Nova reports unsupported instructions without switching compilers" {
   let source = "(module (func nop ref.null extern drop))"
   let c = NovaCompiler::prepare(

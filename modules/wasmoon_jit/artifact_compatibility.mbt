@@ -24,6 +24,11 @@ pub fn artifact_compatibility(
 }
 
 ///|
+/// Verification uses the same helper names for every image. The compatibility
+/// constructor copies this list before exposing it to callers.
+let runtime_symbol_names : Array[@native.ExternalSymbol] = wasmoon_runtime_external_symbols()
+
+///|
 pub fn jit_artifact_compatibility(
   manifest : @artifact.CompatibilityManifest,
 ) -> ArtifactCompatibility {
@@ -34,7 +39,7 @@ pub fn jit_artifact_compatibility(
     } else {
       host_cpu_features()
     },
-    runtime_symbols=wasmoon_runtime_external_symbols(),
+    runtime_symbols=runtime_symbol_names,
     data_symbols=[],
   )
 }

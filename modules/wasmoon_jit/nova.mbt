@@ -8,6 +8,7 @@ pub struct NativeEntryTable {
   priv first : Int32
   priv cells : FixedArray[Int64]
   priv targets : FixedArray[Int64]
+  priv runtime : RuntimeSymbolResolver
   priv bridge : InstalledTrampoline
   priv slow : InstalledTrampoline
   priv arm : Bool
@@ -33,7 +34,15 @@ pub fn NativeEntryTable::new(
     @nova.resolver_stub(arm, bridge.entry_address()),
   )
   let cells = FixedArray::make(count * 2, 0L)
-  { first, cells, targets: FixedArray::make(count, 0L), bridge, slow, arm, }
+  {
+    first,
+    cells,
+    targets: FixedArray::make(count, 0L),
+    bridge,
+    slow,
+    arm,
+    runtime: RuntimeSymbolResolver::with_wasmoon_runtime_symbols(),
+  }
 }
 
 ///|
@@ -75,7 +84,9 @@ pub fn NativeEntryTable::install(
     }),
   )
   let loaded = verify_compiled_jit_artifact(artifact)
-  let runtime = RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
+  // Only imports and final bodies have symbolic edges. Mutable callees
+  // use slots, so no cached binding can go stale after a promotion.
+  let runtime = self.runtime
   for imp in artifact.imports {
     runtime.add_symbol(imp.symbol.name, self.targets[imp.function_index])
   }

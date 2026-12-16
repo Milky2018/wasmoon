@@ -26,6 +26,32 @@ test "Nova distinguishes arithmetic and logical right shifts" {
 }
 
 ///|
+test "Nova reuses integer operands across spills, shifts and local writes" {
+  for ty in ["i32", "i64"] {
+    for
+      op in [
+        "add", "sub", "mul", "and", "or", "xor", "shl", "shr_u", "shr_s", "rotl",
+        "rotr",
+      ] {
+      // The first expression reuses the right register for its result.
+      // Keep three results live to force a spill in the last expression.
+      let wat =
+        $|(module (func (export "run") (result \{ty} \{ty} \{ty} \{ty}) (local \{ty})
+        $|  \{ty}.const -71 \{ty}.const 1 \{ty}.const 2 \{ty}.add \{ty}.\{op}
+        $|  \{ty}.const 17 \{ty}.const 5 \{ty}.mul \{ty}.const 3 \{ty}.\{op}
+        $|  \{ty}.const -9 \{ty}.const 7 \{ty}.sub
+        $|  \{ty}.const 65 \{ty}.const 2 \{ty}.add \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 9 \{ty}.const 4 \{ty}.mul local.tee 0 \{ty}.sub
+        $|  local.get 0 \{ty}.xor))
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        content="matched",
+      )
+    }
+  }
+}
+
+///|
 test "Nova distinguishes signed and unsigned division, remainder and comparisons" {
   for ty in ["i32", "i64"] {
     for op in ["div", "rem", "lt", "le", "gt", "ge"] {
@@ -74,16 +100,26 @@ test "Nova preserves aliased locals and branch operands" {
 }
 
 ///|
-test "Nova memory32" {
-  let wat =
-    #|(module (memory 1)
-    #|  (func (export "run") (param i32) (result i64)
-    #|    local.get 0 i64.const -12345 i64.store16 offset=1
-    #|    local.get 0 i64.load16_s offset=1))
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(65533)], nova=true),
-    content="matched",
-  )
+test "Nova memory32 checks the exclusive end across the immediate limit" {
+  for offset in [1, 4093, 4094] {
+    let wat =
+      #|(module (memory 1)
+      #|  (func (export "run") (param i32) (result i64)
+      $|    local.get 0 i64.const -12345 i64.store16 offset=\{offset}
+      $|    local.get 0 i64.load16_s offset=\{offset}))
+    let last = 65536 - offset - 2
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(last)], nova=true),
+      content="matched",
+    )
+    let trap = @testsuite.compare_jit_interp(
+      wat,
+      "run",
+      [I32(last + 1)],
+      nova=true,
+    )
+    assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
+  }
 }
 
 ///|

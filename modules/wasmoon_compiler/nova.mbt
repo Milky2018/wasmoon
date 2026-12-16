@@ -1,10 +1,15 @@
 ///|
-/// Immutable preparation shared by individual Nova compilations.
+/// Share the module snapshot across compilations. Build the optimizing
+/// frontend only when the first function is promoted.
 pub struct NovaCompiler {
   priv context : @nova.Context
   priv imports : Array[@artifact.ImportIdentity]
   priv manifest : @artifact.CompatibilityManifest
   priv sources : Array[Array[@types.InstructionSource]]
+  priv mut frontend : (
+    @wasm_frontend.TranslationContext,
+    @wasm_milkir.WasmValidationContext,
+  )?
 }
 
 ///|
@@ -81,7 +86,7 @@ pub fn NovaCompiler::prepare(
     context_shape=shape,
     policy=jit_artifact_policy(0, enable_cancellation, nan_canonicalization~),
   )
-  { context, imports, manifest, sources: instruction_sources, }
+  { context, imports, manifest, sources: instruction_sources, frontend: None, }
 }
 
 ///|
@@ -132,8 +137,6 @@ pub fn NovaCompiler::compile_entry(
   let policy = { ..self.manifest.policy, call_binding: StableEntry, }
   let manifest = { ..self.manifest, policy, }
   let (code, manifest) = if optimize {
-    let mask = Array::make(self.context.module_.codes.length(), false)
-    mask[body_index] = true
     let plan : CompilationPlan = {
       code: self.context.module_,
       manifest: { ..manifest, policy: { ..policy, optimization_level: O2, }, },
@@ -143,7 +146,8 @@ pub fn NovaCompiler::compile_entry(
       formbt: false,
       closed_table: false,
       call_slot,
-      mask: Some(mask),
+      promotion: Some((body_index, self)),
+      mask: None,
       count: 1,
     }
     let (image, _) = plan.compile(

@@ -429,6 +429,63 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
+  // Only the optimized engine supports the conversion. The global observes
+  // whether the chosen engine ran start exactly once.
+  let tiered = tmp + "/tiered.wasm"
+  let tiered_cache = tmp + "/tiered-cache"
+  @fs.mkdir(tiered_cache)
+  let tiered_env = {
+    "WASMOON_JIT_CACHE_DIR": tiered_cache,
+    "WASMOON_JIT_CACHE_REPORT": report,
+  }
+  @fs.write_text(tiered + ".wat", (
+    #|(module (global $g (mut i32) (i32.const 0))
+    #|  (func $init global.get $g i32.const 1 i32.add global.set $g)
+    #|  (start $init)
+    #|  (func (export "run") (result i32)
+    #|    f64.const 41.5 i32.trunc_f64_s global.get $g i32.add)
+    #|  (func (export "_start") (result i32) global.get $g))
+  ))
+  ignore(@process.run(tools, ["wat2wasm", tiered + ".wat", "-o", tiered]))
+  let default_entry = ["run", "--engine", "tiered", tiered]
+  ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
+  assert_true(@fs.readdir(tiered_cache).is_empty())
+  assert_true(@json.parse(@fs.read_text(report)) is {
+    "cache_hit": false, "freshly_compiled": false, ..
+  })
+  let named = [tiered, "--invoke", "run"]
+  ignore(check(["run", "--engine", "jit", ..named], 0, stdout="42\n", env=tiered_env))
+  ignore(check(["run", "--engine", "tiered", ..named], 0, stdout="42\n", env=tiered_env))
+  assert_true(@json.parse(@fs.read_text(report)) is {
+    "cache_hit": true, "freshly_compiled": false, "cache_write_succeeded": Null, ..
+  })
+  ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
+  ignore(check(["run", "--engine", "jit", tiered], 0, stdout="1\n", env=tiered_env))
+  ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
+  @fs.remove(report)
+  ignore(check(["run", "--engine", "baseline", tiered], 0, stdout="1\n", env=tiered_env))
+  assert_false(@fs.exists(report))
+  let wrapper = tmp + "/wrapper.wat"
+  @fs.write_text(wrapper, (
+    #|(module (import "dep" "run" (func $run (result i32)))
+    #|  (func (export "_start") (result i32) call $run))
+  ))
+  for engine in ["jit", "tiered"] {
+    ignore(check(
+      ["run", "--engine", engine, "--preload", "dep=" + tiered, wrapper],
+      0, stdout="42\n", env=tiered_env,
+    ))
+  }
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
+  for file in @fs.readdir(tiered_cache) {
+    if file.has_suffix(".cwasm") {
+      @fs.write_text(tiered_cache + "/" + file, "invalid")
+    }
+  }
+  ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
   let run_report = tmp + "/run.html"
   let recording = ["run", wasm, "--invoke", "indirect", "--explore-output", run_report]
   ignore(check([..recording, "--no-jit"], 2, stdout=""))

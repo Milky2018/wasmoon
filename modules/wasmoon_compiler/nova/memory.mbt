@@ -19,8 +19,13 @@ fn CacheState::access(
   }
   self.take(0)
   out.mov(0, 0, wide=false)
-  out.imm(1, offset + bytes.to_int64())
-  out.binary(Add, true)
+  let end_offset = offset + bytes.to_int64()
+  if end_offset <= 4095L {
+    out.add_immediate(end_offset.to_int(), true)
+  } else {
+    out.imm(1, end_offset)
+    out.binary(Add, true)
+  }
   out.load(2, out.sp, 0)
   out.load(2, 2, field)
   out.load(1, 2, @layout.NativeLayoutField::MemoryCurrentLength.offset())

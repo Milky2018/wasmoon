@@ -15,6 +15,8 @@ import {
 // Values
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
 
+pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
+
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension~ : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
 pub fn build_external_imports_for_jit(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Map[String, Map[String, Int64]]
@@ -135,6 +137,7 @@ pub fn JITModuleContext::call_core_func_resumable_with_exception(Self, @runtime.
 pub fn JITModuleContext::call_core_func_with_exception(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallWithExceptionResult raise JITCoreCallError
 pub fn JITModuleContext::close(Self) -> Unit
 pub fn JITModuleContext::install_hostcall_dispatcher(Self, @runtime.Store, @runtime.ModuleInstance, before_dispatch? : () -> Unit raise @runtime.RuntimeError, after_dispatch? : () -> Unit raise @runtime.RuntimeError, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> Unit raise @runtime.RuntimeError
+pub fn JITModuleContext::run_start(Self, @runtime.Store, @runtime.ModuleInstance, @validator.ValidatedModule) -> Unit raise @runtime.RuntimeError
 
 // Type aliases
 

@@ -2,8 +2,14 @@
 
 Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
 Use `wasmoon run --engine baseline` for Nova alone or `--engine tiered` to
-promote hot functions to the optimizing JIT. The CLI starts each function
-with a budget of 32,000,000 in tiered mode.
+promote hot functions to the optimizing JIT.
+
+Before running the start function, Tiered looks for a compatible module
+in the JIT cache. It checks each binary preload and the main module
+independently. A hit runs the cached JIT code directly. On a miss, Nova
+compiles on demand with an initial budget of 32,000,000 per function.
+Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
+Baseline always skips the cache.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
 integers, basic floating-point arithmetic, structured control flow, globals,
@@ -28,6 +34,9 @@ Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
+
+The first promotion builds the module's MilkIR translation and validation
+contexts. Later promotions reuse them and compile only the selected body.
 
 <!-- TODO(OSR): Define live-value and frame transfer at loop headers. -->
 
@@ -56,8 +65,8 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
 
 - [CacheState](../modules/wasmoon_compiler/nova/cache.mbt) tracks constants,
   registers and frame slots. Validated instructions supply operand widths.
-  A write spills any live aliases of the old local. Three caller-saved
-  registers cache operands independently of arithmetic scratch registers.
+  A write spills any live aliases of the old local. Integer arithmetic can
+  update the left operand in place in one of three caller-saved registers.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue

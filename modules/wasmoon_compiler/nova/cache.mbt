@@ -81,7 +81,7 @@ fn CacheState::sync(self : CacheState) -> Unit {
 }
 
 ///|
-fn CacheState::result(self : CacheState) -> Unit {
+fn CacheState::reserve_result(self : CacheState) -> Int32 {
   let slot = self.stack.length()
   let mut id = slot % 3
   for i in 0..<3 {
@@ -93,9 +93,14 @@ fn CacheState::result(self : CacheState) -> Unit {
   if self.owners[id] >= 0 {
     self.spill(self.owners[id])
   }
-  self.out.mov(8 + id, 0)
   self.owners[id] = slot
   self.push(Reg(8 + id))
+  8 + id
+}
+
+///|
+fn CacheState::result(self : CacheState) -> Unit {
+  self.out.mov(self.reserve_result(), 0)
 }
 
 ///|
@@ -104,14 +109,20 @@ fn CacheState::write_local(
   index : Int32,
   keep : Bool,
 ) -> Unit {
-  self.take(0)
+  let value = self.pop()
   // A preceding local.get can still name this home across a local.set.
   for i, loc in self.stack {
     if loc is Slot(j) && j == index + 1 {
       self.spill(i)
     }
   }
-  self.out.store(0, 8 * (index + 1))
+  let src = if value is Reg(r) {
+    r
+  } else {
+    self.read(value, 0)
+    0
+  }
+  self.out.store(src, 8 * (index + 1))
   if keep {
     self.push(Slot(index + 1))
   }
@@ -120,8 +131,24 @@ fn CacheState::write_local(
 ///|
 fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
   let rhs = self.pop()
-  self.take(0)
+  if op is Div(_, _) || op is Compare(_) {
+    self.take(0)
+    self.read(rhs, 1)
+    self.out.binary(op, wide)
+    self.result()
+    return
+  }
+  // A cached left operand already owns the result slot. Otherwise the
+  // destination may reuse the right register, so read the right side first.
+  let lhs = self.stack[self.stack.length() - 1]
+  let dst = if lhs is Reg(r) {
+    r
+  } else {
+    ignore(self.pop())
+    self.reserve_result()
+  }
   if rhs is Const(k) && (op is Add || op is Sub) && k >= -4095L && k <= 4095L {
+    self.read(lhs, dst)
     self.out.add_immediate(
       if op is Add {
         k.to_int()
@@ -129,12 +156,20 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
         -k.to_int()
       },
       wide,
+      dst~,
     )
   } else {
-    self.read(rhs, 1)
-    self.out.binary(op, wide)
+    let src = if rhs is Reg(r) &&
+      r != dst &&
+      (self.out.arm || op is (Add | Sub | Mul | And | Or | Xor)) {
+      r
+    } else {
+      self.read(rhs, 1)
+      1
+    }
+    self.read(lhs, dst)
+    self.out.binary(op, wide, dst~, src~)
   }
-  self.result()
 }
 
 ///|

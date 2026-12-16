@@ -16,8 +16,15 @@ priv enum Binary {
 }
 
 ///|
-/// Binary operands are in 0 and 1. The result replaces 0.
-fn Asm::binary(self : Asm, op : Binary, wide : Bool) -> Unit {
+/// Division and comparisons use fixed scratch registers. Other operations
+/// overwrite the left operand. The right operand is dead after the operation.
+fn Asm::binary(
+  self : Asm,
+  op : Binary,
+  wide : Bool,
+  dst~ : Int32 = 0,
+  src~ : Int32 = 1,
+) -> Unit {
   if op is Compare(c) {
     self.cmp(0, 1, wide~)
     self.set(c)
@@ -28,39 +35,47 @@ fn Asm::binary(self : Asm, op : Binary, wide : Bool) -> Unit {
     return
   }
   if self.arm {
+    let rd = dst.reinterpret_as_uint()
+    let rm = src.reinterpret_as_uint()
     let opcode : UInt32 = match op {
-      Add => 0x0b010000U
-      Sub => 0x4b010000U
-      Mul => 0x1b017c00U
-      And => 0x0a010000U
-      Or => 0x2a010000U
-      Xor => 0x4a010000U
-      Shl => 0x1ac12000U
-      Shr => 0x1ac12400U
-      Sar => 0x1ac12800U
+      Add => 0x0b000000U
+      Sub => 0x4b000000U
+      Mul => 0x1b007c00U
+      And => 0x0a000000U
+      Or => 0x2a000000U
+      Xor => 0x4a000000U
+      Shl => 0x1ac02000U
+      Shr => 0x1ac02400U
+      Sar => 0x1ac02800U
       Rol | Ror => {
         if op is Rol {
-          self.a.emit_word(0x4b0103e1U)
+          self.a.emit_word(0x4b0003e0U | (rm << 16) | rm)
         }
-        0x1ac12c00U
+        0x1ac02c00U
       }
       _ => abort("unexpected integer operation")
     }
-    self.a.emit_word(opcode | (if wide { 0x80000000U } else { 0U }))
+    self.a.emit_word(
+      opcode |
+      (if wide { 0x80000000U } else { 0U }) |
+      (rm << 16) |
+      (rd << 5) |
+      rd,
+    )
   } else {
     let w : @x64.GprEncodingWidth = if wide { R64 } else { R32 }
     match op {
-      Add => self.x.x86_emit_gpr(Add, w, 0, 1)
-      Sub => self.x.x86_emit_gpr(Sub, w, 0, 1)
-      Mul => self.x.x86_emit_gpr(Imul, w, 0, 1)
-      And => self.x.x86_emit_gpr(And, w, 0, 1)
-      Or => self.x.x86_emit_gpr(Or, w, 0, 1)
-      Xor => self.x.x86_emit_gpr(Xor, w, 0, 1)
-      Shl => self.x.x86_emit_gpr_shift_cl(Shl, w, 0)
-      Shr => self.x.x86_emit_gpr_shift_cl(Shr, w, 0)
-      Sar => self.x.x86_emit_gpr_shift_cl(Sar, w, 0)
-      Rol => self.x.x86_emit_gpr_shift_cl(Rol, w, 0)
-      Ror => self.x.x86_emit_gpr_shift_cl(Ror, w, 0)
+      Add => self.x.x86_emit_gpr(Add, w, dst, src)
+      Sub => self.x.x86_emit_gpr(Sub, w, dst, src)
+      Mul => self.x.x86_emit_gpr(Imul, w, dst, src)
+      And => self.x.x86_emit_gpr(And, w, dst, src)
+      Or => self.x.x86_emit_gpr(Or, w, dst, src)
+      Xor => self.x.x86_emit_gpr(Xor, w, dst, src)
+      Shl => self.x.x86_emit_gpr_shift_cl(Shl, w, dst)
+      Shr => self.x.x86_emit_gpr_shift_cl(Shr, w, dst)
+      Sar => self.x.x86_emit_gpr_shift_cl(Sar, w, dst)
+      Rol => self.x.x86_emit_gpr_shift_cl(Rol, w, dst)
+      Ror => self.x.x86_emit_gpr_shift_cl(Ror, w, dst)
       _ => abort("unexpected integer operation")
     }
   }
@@ -119,16 +134,23 @@ fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
 }
 
 ///|
-fn Asm::add_immediate(self : Asm, n : Int32, wide : Bool) -> Unit {
+fn Asm::add_immediate(
+  self : Asm,
+  n : Int32,
+  wide : Bool,
+  dst~ : Int32 = 0,
+) -> Unit {
   if self.arm {
     let base = if n < 0 { 0x51000000U } else { 0x11000000U }
     self.a.emit_word(
       base |
       (if wide { 0x80000000U } else { 0U }) |
-      (n.abs().reinterpret_as_uint() << 10),
+      (n.abs().reinterpret_as_uint() << 10) |
+      (dst.reinterpret_as_uint() << 5) |
+      dst.reinterpret_as_uint(),
     )
   } else {
-    self.x.x86_emit_gpr_imm(Add, if wide { R64 } else { R32 }, 0, n)
+    self.x.x86_emit_gpr_imm(Add, if wide { R64 } else { R32 }, dst, n)
   }
 }
 
