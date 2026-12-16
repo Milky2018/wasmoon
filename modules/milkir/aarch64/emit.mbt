@@ -327,7 +327,8 @@ fn emit_stack_access(
   if offset < 0 || offset % scale != 0 {
     raise FrameOffsetOutOfRange(offset~)
   }
-  match @hw.encode_unsigned_offset_mem(class_, reg.id, 31, offset, load~) {
+  match
+    @hw.encode_unsigned_offset_mem(class_, reg.id, @hw.SP_ZR_REG, offset, load~) {
     Some(word) => buffer.emit_word(word)
     None => {
       let primary = stack_address_scratch()
@@ -349,26 +350,39 @@ fn emit_stack_access(
 }
 
 ///|
-fn emit_result_area_access(
+fn emit_result_area_store(
   buffer : CodeBuffer,
-  load : Bool,
   ty : @native.ValueType,
   address~ : @vcode.PhysicalReg,
   value~ : @vcode.PhysicalReg,
   offset : Int32,
-) -> Unit {
+) -> Unit raise AArch64EmitError {
   let class_ = unsigned_offset_class(ty)
-  match
-    @hw.encode_unsigned_offset_mem(class_, value.id, address.id, offset, load~) {
+  let scale = @hw.unsigned_offset_scale(class_)
+  if offset < 0 || offset % scale != 0 {
+    raise FrameOffsetOutOfRange(offset~)
+  }
+  if value.id < 0 || value.id > 31 || address.id < 0 || address.id > 31 {
+    raise InvalidScalarMemoryAccess
+  }
+  match @hw.encode_unsigned_offset_mem(class_, value.id, address.id, offset) {
     Some(word) => buffer.emit_word(word)
     None => {
-      let scratch = @vcode.PhysicalReg(16, Int)
+      let primary = stack_address_scratch()
+      let fallback = int_instruction_scratch()
+      let scratch = if primary != address && primary != value {
+        primary
+      } else if fallback != address && fallback != value {
+        fallback
+      } else {
+        int_transfer_scratch()
+      }
       emit_constant(buffer, W64, scratch, offset.to_uint64())
       buffer.emit_word(
         encode_three_register(0x8B000000U, scratch, address, scratch),
       )
       buffer.emit_word(
-        @hw.encode_unsigned_offset_mem(class_, value.id, scratch.id, 0, load~).unwrap(),
+        @hw.encode_unsigned_offset_mem(class_, value.id, scratch.id, 0).unwrap(),
       )
     }
   }
@@ -2771,7 +2785,7 @@ fn emit_function_outputs(
         scratch
       }
     }
-    emit_result_area_access(buffer, false, ty, address~, value~, offset)
+    emit_result_area_store(buffer, ty, address~, value~, offset)
   }
   let resolved = @vcode.plan_parallel_moves(
     function_output_register_moves(function, allocation, body, current_index),

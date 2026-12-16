@@ -265,7 +265,7 @@ pub fn JITModule::load_artifact(
 pub fn JITModule::load_with_import_resolver(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -274,7 +274,7 @@ pub fn JITModule::load_with_import_resolver(
   load_with_import_resolver_using_registrar(
     loaded,
     func_signatures,
-    external_imports,
+    resolve_import,
     function_names,
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
@@ -287,7 +287,7 @@ pub fn JITModule::load_with_import_resolver(
 fn load_with_import_resolver_using_registrar(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
@@ -318,7 +318,7 @@ fn load_with_import_resolver_using_registrar(
     artifact.imports,
     artifact.target,
     func_signatures,
-    external_imports,
+    resolve_import,
     resource_budget,
   )
   jit_module.import_batch = batch

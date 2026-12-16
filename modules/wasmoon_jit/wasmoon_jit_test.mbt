@@ -511,86 +511,55 @@ fn code_contains_pair(code : Array[Int32], b0 : Int32, b1 : Int32) -> Bool {
 }
 
 ///|
-fn code_contains_x64_rsp_int_load(code : Array[Byte]) -> Bool {
-  if code.length() < 4 {
+fn code_contains_x64_modrm(
+  code : Array[Byte],
+  rex : Byte,
+  opcode : Byte,
+  modrm_low : Int32,
+  sib~ : Byte? = None,
+) -> Bool {
+  let min_len = if sib is Some(_) { 4 } else { 3 }
+  if code.length() < min_len {
     return false
   }
-  for i in 0..<(code.length() - 3) {
-    if code[i] == b'\x4c' &&
-      code[i + 1] == b'\x8b' &&
-      (code[i + 2].to_int() & 0x3f) == 0x14 &&
+  for i in 0..<=(code.length() - min_len) {
+    if code[i] == rex &&
+      code[i + 1] == opcode &&
+      (code[i + 2].to_int() & 0x3f) == modrm_low &&
       code[i + 2].to_int() < 0xc0 &&
-      code[i + 3] == b'\x24' {
+      (match sib {
+        Some(expected_sib) => code[i + 3] == expected_sib
+        None => true
+      }) {
       return true
     }
   }
   false
+}
+
+///|
+fn code_contains_x64_rsp_int_load(code : Array[Byte]) -> Bool {
+  code_contains_x64_modrm(code, b'\x4c', b'\x8b', 0x14, sib=Some(b'\x24'))
 }
 
 ///|
 fn code_contains_x64_rsp_int_store(code : Array[Byte]) -> Bool {
-  if code.length() < 4 {
-    return false
-  }
-  for i in 0..<(code.length() - 3) {
-    if code[i] == b'\x4c' &&
-      code[i + 1] == b'\x89' &&
-      (code[i + 2].to_int() & 0x3f) == 0x14 &&
-      code[i + 2].to_int() < 0xc0 &&
-      code[i + 3] == b'\x24' {
-      return true
-    }
-  }
-  false
+  code_contains_x64_modrm(code, b'\x4c', b'\x89', 0x14, sib=Some(b'\x24'))
 }
 
 ///|
 fn code_contains_x64_r11_store_to_r12(code : Array[Byte]) -> Bool {
-  if code.length() < 4 {
-    return false
-  }
-  for i in 0..<(code.length() - 3) {
-    if code[i] == b'\x4d' &&
-      code[i + 1] == b'\x89' &&
-      (code[i + 2].to_int() & 0x3f) == 0x1c &&
-      code[i + 2].to_int() < 0xc0 &&
-      code[i + 3] == b'\x24' {
-      return true
-    }
-  }
-  false
+  code_contains_x64_modrm(code, b'\x4d', b'\x89', 0x1c, sib=Some(b'\x24'))
 }
 
 ///|
 fn code_contains_x64_r14_int_load(code : Array[Byte]) -> Bool {
-  if code.length() < 3 {
-    return false
-  }
-  for i in 0..<(code.length() - 2) {
-    if code[i] == b'\x4d' &&
-      code[i + 1] == b'\x8b' &&
-      (code[i + 2].to_int() & 0x3f) == 0x16 &&
-      code[i + 2].to_int() < 0xc0 {
-      return true
-    }
-  }
-  false
+  code_contains_x64_modrm(code, b'\x4d', b'\x8b', 0x16)
 }
 
 ///|
 fn code_contains_x64_r14_int_store(code : Array[Byte]) -> Bool {
-  if code.length() < 3 {
-    return false
-  }
-  for i in 0..<(code.length() - 2) {
-    if code[i] == b'\x4d' &&
-      code[i + 1] == b'\x89' &&
-      (code[i + 2].to_int() & 0x3f) == 0x16 &&
-      code[i + 2].to_int() < 0xc0 {
-      return true
-    }
-  }
-  false
+  code_contains_x64_modrm(code, b'\x4d', b'\x89', 0x16)
 }
 
 ///|

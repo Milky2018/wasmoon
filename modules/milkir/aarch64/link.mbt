@@ -112,4 +112,8 @@ pub using @hw {
   encode_unsigned_offset_mem,
   encode_imm_binary,
   AARCH64_RET,
+  IP0_REG,
+  IP1_REG,
+  LR_REG,
+  SP_ZR_REG,
 }

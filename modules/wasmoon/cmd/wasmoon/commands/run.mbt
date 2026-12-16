@@ -816,13 +816,13 @@ async fn run_with_jit(
   record_run_phase(run_metrics, "cache_write_and_report")
   // Build func_signatures array for JITModule::load
   let func_signatures = @core_jit.build_func_signatures(mod_)
-  let external_imports = @core_jit.jit_import_resolver(instance, store)
+  let resolve_import = @core_jit.jit_import_resolver(instance, store)
   // Load JIT module
   let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
     @jit.JITModule::load_with_import_resolver(
       loaded,
       func_signatures,
-      external_imports,
+      resolve_import,
       function_names=build_jit_function_names(mod_),
       debug_db~,
       resource_budget=store.resource_budget,
@@ -1061,12 +1061,11 @@ fn parse_func_args(
 
 ///|
 /// Check if all imports are supported by JIT trampolines
-fn check_jit_import_support(
+fn unsupported_jit_imports(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  _debug : Bool,
-) -> Bool {
+) -> Array[String] {
   let unsupported : Array[String] = []
   let mut func_imp_idx = 0
   for imp in mod_.imports {
@@ -1092,6 +1091,17 @@ fn check_jit_import_support(
       func_imp_idx = func_imp_idx + 1
     }
   }
+  unsupported
+}
+
+///|
+fn check_jit_import_support(
+  mod_ : @types.Module,
+  instance : @runtime.ModuleInstance,
+  store : @runtime.Store,
+  _debug : Bool,
+) -> Bool {
+  let unsupported = unsupported_jit_imports(mod_, instance, store)
   if unsupported.length() > 0 {
     let joined = unsupported.join(", ")
     @logger.debug("JIT: unsupported imports: \{joined}")

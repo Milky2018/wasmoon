@@ -99,11 +99,6 @@ impl WastEngine for CoreWastContext with fn source_is_invalid(
 }
 
 ///|
-impl WastEngine for CoreWastContext with fn registered(_self, _name) {
-  ()
-}
-
-///|
 impl WastEngine for CoreWastContext with fn invoke(self, action) {
   invoke_action(self, action)
 }

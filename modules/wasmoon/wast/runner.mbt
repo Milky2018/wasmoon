@@ -260,11 +260,6 @@ impl @core_wast.WastEngine for WastContext with fn source_traps(
 }
 
 ///|
-impl @core_wast.WastEngine for WastContext with fn registered(_self, _name) {
-  ()
-}
-
-///|
 impl @core_wast.WastEngine for WastContext with fn invoke(self, action) {
   invoke_action(self, action)
 }

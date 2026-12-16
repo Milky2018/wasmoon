@@ -106,8 +106,10 @@ negative-pointer import lookup helpers (`get_import_trampoline`,
 hostcall slot getters and frameless registration (`get_hostcall_func_addr`,
 `hostcall_value_slot_read`, `hostcall_value_slot_write`,
 `get_hostcall_num_arg_slots`, `get_hostcall_num_result_slots`, and
-`NativeJITContext::set_hostcall_callback`), raw `Milky2018/wasmoon_jit/native/ffi`
-`c_jit_read_i64` / `c_jit_write_i64` exports, and the deprecated
+`NativeJITContext::set_hostcall_callback`), `Milky2018/wasmoon_jit/native/ffi`
+exports `c_jit_get_hostcall_func_idx`, `c_jit_get_hostcall_values_ptr`,
+`c_jit_get_hostcall_num_args`, `c_jit_get_hostcall_num_results`,
+`c_jit_read_i64`, and `c_jit_write_i64`, and the deprecated
 `alloc_wasm_stack` / `has_wasm_stack` aliases have been retired. Use
 `build_entry_trampoline_bytes`, `build_hostcall_import_bytes`,
 `JitCodeInstaller::install_trampoline_bytes`, `EntryTrampolineCache`, typed

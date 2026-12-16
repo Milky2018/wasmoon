@@ -78,5 +78,4 @@ pub(open) trait WastEngine {
   fn invoke(Self, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
   fn source_is_invalid(Self, @parser.WastModuleSource, String) -> Bool raise @assertions.WastRunnerError
   fn source_traps(Self, @parser.WastModuleSource, String) -> Bool
-  fn registered(Self, String) -> Unit
 }

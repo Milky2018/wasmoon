@@ -13,8 +13,9 @@ register allocator, or WebAssembly runtime:
   targets relative to a byte offset. It covers the compiler instruction subset.
 - Hardware immediate legality, bitmask immediate encoding, and unsigned-offset
   load/store encoding (`logical_immediate_bits`, `add_sub_immediate_shift`,
-  `valid_imm_binary`, `encode_imm_binary`, `encode_unsigned_offset_mem`) plus
-  AAPCS64 ABI register constants.
+  `valid_imm_binary`, `encode_imm_binary`, `UnsignedOffsetClass`,
+  `unsigned_offset_scale`, `encode_unsigned_offset_mem`) plus AAPCS64 ABI
+  register constants.
 - `prepare_aarch64_link` and `AArch64LinkPlan`: generic branch, page, and
   absolute relocation patching with automatic 16-byte indirect branch veneers.
 

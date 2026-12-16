@@ -1355,12 +1355,28 @@ test "check_jit_import_support advances function import index past non-func and 
     content="false",
   )
 
-  // Out-of-range function addresses in an empty Store return None from
-  // get_func_inst_opt and still advance func_imp_idx across both imports.
-  let empty_store = @runtime.Store::with_c_heap()
-  defer empty_store.close()
+  // Registering second before first binds func_addrs = [1, 0]. Checking against
+  // a 1-function Store makes func_addrs[0] == 1 return None while func_addrs[1] == 0
+  // resolves to a valid HostFunc, proving func_imp_idx advanced past None.
+  let reverse_store = @runtime.Store::with_c_heap()
+  defer reverse_store.close()
+  let reverse_linker = @runtime.Linker::with_store(reverse_store)
+  reverse_linker.add_host_func("env", "second", fn(_) { [] })
+  reverse_linker.add_host_func("env", "first", fn(_) { [] })
+  reverse_linker.add_memory("env", "mem", Memory(1, None))
+  let reverse_instance = @executor.instantiate_with_linker(
+    reverse_linker, "reverse", mod_,
+  )
+  let one_func_store = @runtime.Store::with_c_heap()
+  defer one_func_store.close()
+  let one_func_linker = @runtime.Linker::with_store(one_func_store)
+  one_func_linker.add_host_func("env", "only", fn(_) { [] })
+  debug_inspect(
+    unsupported_jit_imports(mod_, reverse_instance, one_func_store),
+    content="[\"env.first\"]",
+  )
   inspect(
-    check_jit_import_support(mod_, supported_instance, empty_store, false),
+    check_jit_import_support(mod_, reverse_instance, one_func_store, false),
     content="false",
   )
 }
