@@ -583,6 +583,37 @@ pub struct AcyclicOptimizeStats {
 }
 
 ///|
+#derive(Eq, Hash)
+priv enum GvnOperandKey {
+  ValueId(Int32)
+  IntConst(@milkir.Type, Int64)
+}
+
+///|
+#derive(Eq, Hash)
+priv struct GvnExprKey {
+  opcode : @milkir.Opcode
+  result_ty : @milkir.Type
+  operands : Array[GvnOperandKey]
+}
+
+///|
+fn gvn_expr_key(
+  session : OptimizerSession,
+  inst : @milkir.Inst,
+  result_ty : @milkir.Type,
+) -> GvnExprKey {
+  let operands = Array::makei(inst.operands.length(), i => {
+    let op = inst.operands[i]
+    match session.int_constant(op) {
+      Some(bits) => IntConst(op.ty, bits)
+      None => ValueId(session.canonical_value(op).id)
+    }
+  })
+  { opcode: inst.opcode, result_ty, operands, }
+}
+
+///|
 /// One available expression in the insertion-time GVN table.
 priv struct AvailableExpression {
   value : @milkir.Value
@@ -605,7 +636,7 @@ priv struct AcyclicOptimizer {
   block_input_state : @hashmap.HashMap[Int32, LastStoreState]
   // Only the nearest definition is visible. Save the old binding in the
   // scope log so rollback does not need to hash a mutable instruction.
-  value_table : @hashmap.HashMap[@milkir.Inst, Ref[AvailableExpression?]]
+  value_table : @hashmap.HashMap[GvnExprKey, Ref[AvailableExpression?]]
   value_table_changes : Array[(Ref[AvailableExpression?], AvailableExpression?)]
   memory_values : @hashmap.HashMap[MemoryValueKey, MemoryValueEntry]
   mut changed : Bool
@@ -878,7 +909,8 @@ fn AcyclicOptimizer::process_inst(
   }
   let bounded_stable_global = !within_memory_budget &&
     needs_bounded_global_reuse(self.func, inst)
-  let slot = self.value_table.get_or_init(inst, () => Ref(None))
+  let expr_key = gvn_expr_key(self.session, inst, result_val.ty)
+  let slot = self.value_table.get_or_init(expr_key, () => Ref(None))
   if slot.val is Some(existing) {
     // If the nearest definition is stale, all earlier definitions on the
     // dominance path precede the same invalidating effect.

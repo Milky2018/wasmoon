@@ -131,22 +131,6 @@ fn transfer_uses_int_scratch(
     if moves_use(moves) {
       return true
     }
-    let terminator = function.block_terminator(block).unwrap()
-    for successor in 0..<function.instruction_successor_count(terminator) {
-      let plan = @vcode.resolve_edge_moves(
-        function,
-        allocation,
-        block,
-        successor,
-        scratch,
-        fp_transfer_scratch(),
-      ) catch {
-        error => raise MovePlanningFailed(cause=error)
-      }
-      if uses(plan) {
-        return true
-      }
-    }
   }
   false
 }

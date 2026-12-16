@@ -23,7 +23,9 @@ pub(all) enum XmmRegisterOp {
   Unpcklps
   Ucomiss
   Ucomisd
+  Ptest
   Pcmpeqd
+  Pcmpeqq
   Pand
   Por
   Pxor
@@ -91,6 +93,7 @@ pub(all) enum XmmRegisterOp {
   Andps
   Andnps
   Andpd
+  Andnpd
   Orps
   Orpd
   Cvtss2sd
@@ -127,7 +130,9 @@ fn xmm_register_spec(operation : XmmRegisterOp) -> (Int32, Int32, Int32) {
     Unpcklps => (0, 0, 0x14)
     Ucomiss => (0, 0, 0x2E)
     Ucomisd => (0x66, 0, 0x2E)
+    Ptest => (0x66, 0x38, 0x17)
     Pcmpeqd => (0x66, 0, 0x76)
+    Pcmpeqq => (0x66, 0x38, 0x29)
     Pand => (0x66, 0, 0xDB)
     Por => (0x66, 0, 0xEB)
     Pxor => (0x66, 0, 0xEF)
@@ -195,6 +200,7 @@ fn xmm_register_spec(operation : XmmRegisterOp) -> (Int32, Int32, Int32) {
     Andps => (0, 0, 0x54)
     Andnps => (0, 0, 0x55)
     Andpd => (0x66, 0, 0x54)
+    Andnpd => (0x66, 0, 0x55)
     Orps => (0, 0, 0x56)
     Orpd => (0x66, 0, 0x56)
     Cvtss2sd => (0xF3, 0, 0x5A)
@@ -241,6 +247,7 @@ pub(all) enum VexXmmBinaryOp {
   Movlhps
   Unpcklps
   Pcmpeqd
+  Pcmpeqq
   Pand
   Por
   Pxor
@@ -297,6 +304,7 @@ pub(all) enum VexXmmBinaryOp {
   Andps
   Andnps
   Andpd
+  Andnpd
   Orps
   Orpd
 }
@@ -319,6 +327,7 @@ pub fn VexXmmBinaryOp::to_legacy(self : VexXmmBinaryOp) -> XmmRegisterOp {
     Movlhps => Movlhps
     Unpcklps => Unpcklps
     Pcmpeqd => Pcmpeqd
+    Pcmpeqq => Pcmpeqq
     Pand => Pand
     Por => Por
     Pxor => Pxor
@@ -375,6 +384,7 @@ pub fn VexXmmBinaryOp::to_legacy(self : VexXmmBinaryOp) -> XmmRegisterOp {
     Andps => Andps
     Andnps => Andnps
     Andpd => Andpd
+    Andnpd => Andnpd
     Orps => Orps
     Orpd => Orpd
   }

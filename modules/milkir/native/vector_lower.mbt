@@ -307,7 +307,29 @@ fn lower_vector_instruction(
         facts.definitions[negated.id].unwrap(),
         facts,
       ) => (@lowering.Operation::Vector(Bitwise(AndNot)), [left, right])
-    _ => (lower_vector_operation(operation), instruction.args)
+    _ =>
+      match operation {
+        IntShift(shift_op, lane) if facts.supports_vector_shift_immediate &&
+          instruction.args is [vec, count] &&
+          facts.constants[count.id] is Some(bits) => {
+          let lowered_lane = lower_integer_lane(lane)
+          let lane_bits = 128 / lowered_lane.lane_count()
+          let amount = (bits & (lane_bits - 1).to_uint64()).to_int()
+          if amount == 0 {
+            (Copy, [vec])
+          } else {
+            let lowered_shift : @lowering.VectorIntShiftOp = match shift_op {
+              Left => Left
+              Right(signedness) => Right(lower_signedness(signedness))
+            }
+            (
+              Vector(IntShiftImmediate(lowered_lane, lowered_shift, amount)),
+              [vec],
+            )
+          }
+        }
+        _ => (lower_vector_operation(operation), instruction.args)
+      }
   }
   let lowered_results = builder.emit_with_metadata(
     selected_operation,
@@ -336,12 +358,16 @@ fn lower_vector_memory_instruction(
   instruction : @milkir.Inst,
   operation : @milkir.VectorMemoryOp,
 ) -> Unit raise NativeLowerError {
+  let (base_value, static_offset) = match memory_selection(instruction, facts) {
+    Some(matched) => (matched.selection.base, matched.selection.offset)
+    None => (instruction.args[0], 0UL)
+  }
   let address = lower_pointer_value(
     builder,
     values,
     value_types,
     facts,
-    instruction.args[0],
+    base_value,
     instruction_source(instruction),
   )
   let (operation, operands, result_types) : (
@@ -354,7 +380,7 @@ fn lower_vector_memory_instruction(
         VectorLoad(
           VectorLoadSpec(
             Extend(widened_lane(lane), lower_signedness(signedness)),
-            0UL,
+            static_offset,
             Little,
             None,
           ),
@@ -365,7 +391,12 @@ fn lower_vector_memory_instruction(
     LoadSplat(lane) =>
       (
         VectorLoad(
-          VectorLoadSpec(Splat(lower_integer_lane(lane)), 0UL, Little, None),
+          VectorLoadSpec(
+            Splat(lower_integer_lane(lane)),
+            static_offset,
+            Little,
+            None,
+          ),
         ),
         [address],
         [V128],
@@ -375,7 +406,7 @@ fn lower_vector_memory_instruction(
         VectorLoad(
           VectorLoadSpec(
             Zero(if lane is I32 { W32 } else { W64 }),
-            0UL,
+            static_offset,
             Little,
             None,
           ),
@@ -388,7 +419,7 @@ fn lower_vector_memory_instruction(
         VectorLoad(
           VectorLoadSpec(
             Lane(lower_integer_lane(lane), index),
-            0UL,
+            static_offset,
             Little,
             None,
           ),
@@ -405,7 +436,7 @@ fn lower_vector_memory_instruction(
           VectorStoreLaneSpec(
             lower_integer_lane(lane),
             index,
-            0UL,
+            static_offset,
             Little,
             None,
           ),

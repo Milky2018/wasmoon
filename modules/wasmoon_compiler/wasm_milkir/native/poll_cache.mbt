@@ -310,12 +310,26 @@ priv struct PollCacheOriginalBlock {
 ///|
 fn prepare_poll_cache(
   function : @milkir.Function,
+  prefer_bound_counter~ : Bool = false,
 ) -> PollCacheEdit? raise @milkir.VerifyError {
   // Every cycle has an edge to an equal or lower block ID. Skip the
   // common forward-only CFG before building a separate loop analysis.
   if function.blocks.length() < 2 ||
     !function.blocks.any(block => {
       block.terminator is Some(term) && term.targets().any(id => id <= block.id)
+    }) {
+    return None
+  }
+  if prefer_bound_counter &&
+    function.blocks.any(block => {
+      function
+      .block_instruction_ids(block)
+      .any(id => {
+        @wasm_milkir.decode_opcode(
+          function.instruction_by_id(id).unwrap().opcode,
+        )
+        is Some(WasmCall(_))
+      })
     }) {
     return None
   }
@@ -459,6 +473,21 @@ fn prepare_poll_cache(
       }),
       metadata~,
     )
+  }
+  if prefer_bound_counter {
+    let mut acquisitions = 0
+    let mut reused_steps = 0
+    for operation in operations.values() {
+      match operation {
+        Step(true) => acquisitions += 1
+        Step(false) => reused_steps += 1
+        Publish => ()
+      }
+    }
+    if reused_steps <= acquisitions {
+      restore()
+      return None
+    }
   }
   if !verify_poll_cache_loop(
       function, loop_, seed, zero, blocks, exits, operations,

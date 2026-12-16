@@ -799,7 +799,10 @@ fn trace_has_call_free_path(
         Jump(next, _) => pending.push(next)
         Branch(_, yes, _, no, _)
         | BranchIntCompare(_, _, _, yes, _, no, _)
-        | BranchIntCompareImmediate(_, _, _, yes, _, no, _) => {
+        | BranchIntCompareImmediate(_, _, _, yes, _, no, _)
+        | BranchFloatCompare(_, _, _, yes, _, no, _)
+        | BranchBitTest(_, _, _, yes, _, no, _)
+        | BranchBitTestImmediate(_, _, _, yes, _, no, _) => {
           pending.push(yes)
           pending.push(no)
         }

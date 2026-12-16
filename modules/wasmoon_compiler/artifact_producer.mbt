@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-86"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-87"
 
 ///|
 let native_codegen_revision : String = codegen_revision(
@@ -710,11 +710,15 @@ fn scan_x64_body(
       | I8x16AllTrue
       | I8x16Bitmask
       | I16x8AllTrue
-      | I16x8Bitmask
       | I32x4AllTrue
       | I32x4Bitmask
       | I64x2AllTrue
       | I64x2Bitmask => {
+        let _ = stack.pop()
+        stack.push(false)
+      }
+      I16x8Bitmask => {
+        scan.direct_mask = scan.direct_mask | X64_AVX_BIT
         let _ = stack.pop()
         stack.push(false)
       }
@@ -891,8 +895,6 @@ fn scan_x64_body(
       | I64x2ReplaceLane(_)
       | F32x4ReplaceLane(_)
       | F64x2ReplaceLane(_)
-      | I8x16Eq
-      | I8x16Ne
       | I8x16LtS
       | I8x16LtU
       | I8x16GtS
@@ -901,8 +903,6 @@ fn scan_x64_body(
       | I8x16LeU
       | I8x16GeS
       | I8x16GeU
-      | I16x8Eq
-      | I16x8Ne
       | I16x8LtS
       | I16x8LtU
       | I16x8GtS
@@ -911,8 +911,6 @@ fn scan_x64_body(
       | I16x8LeU
       | I16x8GeS
       | I16x8GeU
-      | I32x4Eq
-      | I32x4Ne
       | I32x4LtS
       | I32x4LtU
       | I32x4GtS
@@ -921,8 +919,6 @@ fn scan_x64_body(
       | I32x4LeU
       | I32x4GeS
       | I32x4GeU
-      | I64x2Eq
-      | I64x2Ne
       | I64x2LtS
       | I64x2GtS
       | I64x2LeS
@@ -939,26 +935,14 @@ fn scan_x64_body(
       | F64x2Gt
       | F64x2Le
       | F64x2Ge
-      | I8x16Shl
-      | I8x16ShrS
-      | I8x16ShrU
-      | I16x8Shl
-      | I16x8ShrS
-      | I16x8ShrU
       | I16x8ExtMulLowI8x16S
       | I16x8ExtMulHighI8x16S
       | I16x8ExtMulLowI8x16U
       | I16x8ExtMulHighI8x16U
-      | I32x4Shl
-      | I32x4ShrS
-      | I32x4ShrU
       | I32x4ExtMulLowI16x8S
       | I32x4ExtMulHighI16x8S
       | I32x4ExtMulLowI16x8U
       | I32x4ExtMulHighI16x8U
-      | I64x2Shl
-      | I64x2ShrS
-      | I64x2ShrU
       | I64x2Mul
       | I64x2ExtMulLowI32x4S
       | I64x2ExtMulHighI32x4S
@@ -1059,7 +1043,27 @@ fn scan_x64_body(
       | F64x2RelaxedMin
       | F64x2RelaxedMax
       | I16x8RelaxedQ15mulrS
-      | I16x8RelaxedDotI8x16I7x16S => {
+      | I16x8RelaxedDotI8x16I7x16S
+      | I8x16Eq
+      | I8x16Ne
+      | I16x8Eq
+      | I16x8Ne
+      | I32x4Eq
+      | I32x4Ne
+      | I64x2Eq
+      | I64x2Ne
+      | I8x16Shl
+      | I8x16ShrS
+      | I8x16ShrU
+      | I16x8Shl
+      | I16x8ShrS
+      | I16x8ShrU
+      | I32x4Shl
+      | I32x4ShrS
+      | I32x4ShrU
+      | I64x2Shl
+      | I64x2ShrS
+      | I64x2ShrU => {
         scan.direct_mask = scan.direct_mask | X64_AVX_BIT
         pop_stack_n(stack, 2)
         stack.push(true)

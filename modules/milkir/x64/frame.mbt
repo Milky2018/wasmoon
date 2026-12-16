@@ -54,6 +54,7 @@ fn frame_requirements(
       match inst {
         PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
           Some(Call(platform_call_layout(signature.params).stack_size, 0))
+        PreserveLiveCall(_) => Some(Call(0, 0))
         InternalCall(_, _, plan) | InternalCallIndirect(_, plan) =>
           Some(Call(plan.stack_size, plan.result_area_size))
         TailCallDirect(_, _, plan) | TailCallIndirect(_, plan) =>

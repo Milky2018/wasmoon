@@ -391,6 +391,24 @@ pub fn CodeBuffer::x86_emit_add_rsp_imm32(
 }
 
 ///|
+pub fn CodeBuffer::x86_emit_sub_rsp_imm(self : CodeBuffer, imm : Int32) -> Unit {
+  if imm >= -128 && imm <= 127 {
+    self.x86_emit_gpr_imm(Sub, R64, 4, imm)
+  } else {
+    self.x86_emit_sub_rsp_imm32(imm)
+  }
+}
+
+///|
+pub fn CodeBuffer::x86_emit_add_rsp_imm(self : CodeBuffer, imm : Int32) -> Unit {
+  if imm >= -128 && imm <= 127 {
+    self.x86_emit_gpr_imm(Add, R64, 4, imm)
+  } else {
+    self.x86_emit_add_rsp_imm32(imm)
+  }
+}
+
+///|
 pub fn CodeBuffer::x86_emit_mov_r64_m64(
   self : CodeBuffer,
   dst : Int32,
@@ -473,6 +491,59 @@ pub fn CodeBuffer::x86_emit_mov_m16_r16(
   self.emit_legacy_prefix(0x66, src, base, false)
   self.emit_byte(0x89)
   self.emit_memory_operand(src, base, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m8_imm8(
+  self : CodeBuffer,
+  base : Int32,
+  disp : Int32,
+  imm8 : Int32,
+) -> Unit {
+  self.emit_legacy_prefix(0, 0, base, false)
+  self.emit_byte(0xC6)
+  self.emit_memory_operand(0, base, disp)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m16_imm16(
+  self : CodeBuffer,
+  base : Int32,
+  disp : Int32,
+  imm16 : Int32,
+) -> Unit {
+  self.emit_legacy_prefix(0x66, 0, base, false)
+  self.emit_byte(0xC7)
+  self.emit_memory_operand(0, base, disp)
+  self.emit_byte(imm16 & 255)
+  self.emit_byte((imm16 >> 8) & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m32_imm32(
+  self : CodeBuffer,
+  base : Int32,
+  disp : Int32,
+  imm32 : Int32,
+) -> Unit {
+  self.emit_legacy_prefix(0, 0, base, false)
+  self.emit_byte(0xC7)
+  self.emit_memory_operand(0, base, disp)
+  emit_u32_le(self, imm32)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m64_imm32_sext(
+  self : CodeBuffer,
+  base : Int32,
+  disp : Int32,
+  imm32 : Int32,
+) -> Unit {
+  self.emit_legacy_prefix(0, 0, base, true)
+  self.emit_byte(0xC7)
+  self.emit_memory_operand(0, base, disp)
+  emit_u32_le(self, imm32)
 }
 
 ///|
@@ -583,6 +654,76 @@ pub fn CodeBuffer::x86_emit_psrad_xmm_imm8(
 ) -> Unit {
   // psrad xmm, imm8: 66 0F 72 /4 ib
   self.emit_legacy_rr(0x66, 0, 0x72, 4, dst_xmm, false)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_psraw_xmm_imm8(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+  imm8 : Int32,
+) -> Unit {
+  // psraw xmm, imm8: 66 0F 71 /4 ib
+  self.emit_legacy_rr(0x66, 0, 0x71, 4, dst_xmm, false)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_psll_xmm_imm8(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src_xmm : Int32,
+  imm8 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpsll_imm.dst", dst_xmm)
+  validate_reg_idx_0_15("vpsll_imm.src", src_xmm)
+  let opcode = match lane_size {
+    H16 => 0x71
+    S32 => 0x72
+    D64 => 0x73
+    _ => abort("x86_64 vpsll_imm: unsupported lane size \{lane_size}")
+  }
+  self.emit_vex128_rrr(1, 1, opcode, 6, dst_xmm, src_xmm)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_psrl_xmm_imm8(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src_xmm : Int32,
+  imm8 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpsrl_imm.dst", dst_xmm)
+  validate_reg_idx_0_15("vpsrl_imm.src", src_xmm)
+  let opcode = match lane_size {
+    H16 => 0x71
+    S32 => 0x72
+    D64 => 0x73
+    _ => abort("x86_64 vpsrl_imm: unsupported lane size \{lane_size}")
+  }
+  self.emit_vex128_rrr(1, 1, opcode, 2, dst_xmm, src_xmm)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_psra_xmm_imm8(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src_xmm : Int32,
+  imm8 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpsra_imm.dst", dst_xmm)
+  validate_reg_idx_0_15("vpsra_imm.src", src_xmm)
+  let opcode = match lane_size {
+    H16 => 0x71
+    S32 => 0x72
+    _ => abort("x86_64 vpsra_imm: unsupported lane size \{lane_size}")
+  }
+  self.emit_vex128_rrr(1, 1, opcode, 4, dst_xmm, src_xmm)
   self.emit_byte(imm8 & 255)
 }
 
@@ -895,10 +1036,32 @@ pub fn CodeBuffer::x86_emit_pcmpeq_xmm_xmm(
       self.emit_byte(0x76)
       emit_modrm(self, 3, dst_xmm, src_xmm)
     }
-    D64 =>
-      // pcmpeqq is SSE4.1; avoid relying on it and use an emulation sequence at a higher level.
-      abort("x86_64 pcmpeq.i64: use emulation sequence instead")
+    D64 => {
+      self.emit_byte(0x38)
+      self.emit_byte(0x29)
+      emit_modrm(self, 3, dst_xmm, src_xmm)
+    }
   }
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_pcmpeq_xmm(
+  self : CodeBuffer,
+  lane_size : RawLaneSize,
+  dst_xmm : Int32,
+  src1_xmm : Int32,
+  src2_xmm : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpcmpeq.dst", dst_xmm)
+  validate_reg_idx_0_15("vpcmpeq.src1", src1_xmm)
+  validate_reg_idx_0_15("vpcmpeq.src2", src2_xmm)
+  let (map, opcode) = match lane_size {
+    B8 => (1, 0x74)
+    H16 => (1, 0x75)
+    S32 => (1, 0x76)
+    D64 => (2, 0x29)
+  }
+  self.emit_vex128_rrr(1, map, opcode, dst_xmm, src1_xmm, src2_xmm)
 }
 
 ///|
@@ -977,6 +1140,21 @@ pub fn CodeBuffer::x86_emit_palignr_xmm_xmm_imm8(
 ) -> Unit {
   // palignr xmm, xmm/m128, imm8 (SSSE3): 66 0F 3A 0F /r ib
   self.emit_legacy_rr(0x66, 0x3A, 0x0F, dst_xmm, src_xmm, false)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_vex_palignr_xmm_imm8(
+  self : CodeBuffer,
+  dst_xmm : Int32,
+  src1_xmm : Int32,
+  src2_xmm : Int32,
+  imm8 : Int32,
+) -> Unit {
+  validate_reg_idx_0_15("vpalignr.dst", dst_xmm)
+  validate_reg_idx_0_15("vpalignr.src1", src1_xmm)
+  validate_reg_idx_0_15("vpalignr.src2", src2_xmm)
+  self.emit_vex128_rrr(1, 3, 0x0F, dst_xmm, src1_xmm, src2_xmm)
   self.emit_byte(imm8 & 255)
 }
 
@@ -1780,6 +1958,67 @@ pub fn CodeBuffer::x86_emit_mov_m8_r8_indexed(
   }
   self.emit_byte(0x88)
   self.emit_indexed_memory_operand(src, base, index, scale, disp)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m8_imm8_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  imm8 : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, 0, base, index, false)
+  self.emit_byte(0xC6)
+  self.emit_indexed_memory_operand(0, base, index, scale, disp)
+  self.emit_byte(imm8 & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m16_imm16_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  imm16 : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0x66, 0, base, index, false)
+  self.emit_byte(0xC7)
+  self.emit_indexed_memory_operand(0, base, index, scale, disp)
+  self.emit_byte(imm16 & 255)
+  self.emit_byte((imm16 >> 8) & 255)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m32_imm32_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  imm32 : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, 0, base, index, false)
+  self.emit_byte(0xC7)
+  self.emit_indexed_memory_operand(0, base, index, scale, disp)
+  emit_u32_le(self, imm32)
+}
+
+///|
+pub fn CodeBuffer::x86_emit_mov_m64_imm32_sext_indexed(
+  self : CodeBuffer,
+  base : Int32,
+  index : Int32,
+  scale : Int32,
+  disp : Int32,
+  imm32 : Int32,
+) -> Unit {
+  self.emit_legacy_indexed_prefix(0, 0, base, index, true)
+  self.emit_byte(0xC7)
+  self.emit_indexed_memory_operand(0, base, index, scale, disp)
+  emit_u32_le(self, imm32)
 }
 
 ///|

@@ -271,12 +271,16 @@ fn Decoder::instruction(
       0x8b => "mov \{r}, \{m}"
       0x8d if mode != 3 => "lea \{r}, \{address}"
       0x8f if ext == 0 => "pop " + operand(if prefix == 1 { 16 } else { 64 })
-      0xc7 if ext == 0 => "mov \{m}, \{self.imm(4)}"
+      0xc6 if ext == 0 => "mov \{operand(8)}, \{self.imm(1)}"
+      0xc7 if ext == 0 =>
+        "mov \{m}, \{self.imm(if width == 16 { 2 } else { 4 })}"
       0xc1 | 0xd3 => {
         let shift = ["rol", "ror", "rcl", "rcr", "shl", "shr", "sal", "sar"][ext]
         let count = if op == 0xc1 { self.byte().to_string() } else { "cl" }
         "\{shift} \{m}, \{count}"
       }
+      0xf7 if ext == 0 =>
+        "test \{m}, \{self.imm(if width == 16 { 2 } else { 4 })}"
       0xf7 if ext >= 2 =>
         ["not", "neg", "mul", "imul", "div", "idiv"][ext - 2] + " " + m
       0xff if ext == 2 => "call " + operand(64)
@@ -357,7 +361,12 @@ fn Decoder::instruction(
           6 => "psll"
           _ => raise Invalid
         }
-        "\{name}\{["w","d","q"][op-0x71]} \{vector}, \{self.byte()}"
+        let suffix = ["w", "d", "q"][op - 0x71]
+        if vex {
+          "v\{name}\{suffix} xmm\{src}, \{vector}, \{self.byte()}"
+        } else {
+          "\{name}\{suffix} \{vector}, \{self.byte()}"
+        }
       }
       (2, 0xa8..<=0xaf) if vex => {
         let name = ["vfmadd", "vfmsub", "vfnmadd", "vfnmsub"][(op - 0xa8) >> 1]
@@ -373,7 +382,9 @@ fn Decoder::instruction(
         let name = vector_mnemonic(bank, prefix, op)
         let mut text = if bank == 1 && (op == 0x11 || op == 0x7f) {
           "\{name} \{vector}, \{xmm}"
-        } else if vex && !(bank == 1 && op == 0x6f) {
+        } else if vex &&
+          !((bank == 1 && (op == 0x6f || op == 0x70)) ||
+          (bank == 2 && op == 0x17)) {
           "v\{name} \{xmm}, xmm\{src}, \{vector}"
         } else {
           (if vex { "v" } else { "" }) + "\{name} \{xmm}, \{vector}"
@@ -417,7 +428,9 @@ fn vector_mnemonic(
     (1, 0, 0x14) => "unpcklps"
     (1, 0, 0x2e) => "ucomiss"
     (1, 1, 0x2e) => "ucomisd"
+    (2, 1, 0x17) => "ptest"
     (1, 1, 0x76) => "pcmpeqd"
+    (2, 1, 0x29) => "pcmpeqq"
     (1, 1, 0xdb) => "pand"
     (1, 1, 0xeb) => "por"
     (1, 1, 0xef) => "pxor"
@@ -485,6 +498,7 @@ fn vector_mnemonic(
     (1, 0, 0x54) => "andps"
     (1, 0, 0x55) => "andnps"
     (1, 1, 0x54) => "andpd"
+    (1, 1, 0x55) => "andnpd"
     (1, 0, 0x56) => "orps"
     (1, 1, 0x56) => "orpd"
     (1, 2, 0x5a) => "cvtss2sd"
