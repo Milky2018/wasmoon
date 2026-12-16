@@ -1468,6 +1468,7 @@ pub fn artifact_function_from_code_object(
 /// Compile one verified Wasm MilkIR body directly into the final unlinked
 /// artifact representation. Symbolic relocations are retained unchanged.
 struct NativeCompiler {
+  call_slot : ((Int32) -> Int64?)?
   countdown_leaves : Set[Int32]
   countdown_callers : Set[Int32]
   countdown_entries : Set[@native.CodeSymbol]
@@ -1552,6 +1553,7 @@ fn native_compiler(
   x64_features : @x64_target.X64Features,
 ) -> NativeCompiler {
   {
+    call_slot: None,
     countdown_leaves: Set([]),
     countdown_callers: Set([]),
     countdown_entries: Set([]),

@@ -82,7 +82,8 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   division traps, and record guest source locations. For memory32, zero-extend
   addresses and check offset plus access width before touching memory.
   Reload memory state after calls that can grow it.
-- Poll cancellation independently of heat at entry and loop headers.
+- Cancellation polling is off by default. With `enable_cancellation=true`,
+  both tiers poll at function entries and loop headers independently of heat.
   Reference support requires stack maps for collecting calls and saved
   resolver arguments, plus reloading relocated values on return.
 
@@ -92,11 +93,15 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 instance. Imports keep the exporter's binding. Track allocation lifetime
 because rollback can reuse Store addresses.
 
-Each [entry stub](../modules/wasmoon_compiler/nova/entry.mbt) supplies a
-function index to a shared dispatcher. The dispatcher loads the instance
-and checks a mutable target and budget pair. Direct calls, exports and
-table entries retain the same address across tier changes. Stable binding
-disables cross-function inlining and direct body patching.
+Exports, imports and function references keep their instance-bound
+[entry stubs](../modules/wasmoon_compiler/nova/entry.mbt). The shared
+dispatcher restores the instance and checks the target and budget.
+
+Local calls and tail calls use a separate target array. Each slot starts
+at the stable entry and switches to the final body on promotion, or on
+first publication in baseline-only mode. Callers compiled before that
+switch load the slot inline. Later callers link directly to the body,
+as do recursive calls inside a final body. Published code stays immutable.
 
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.

@@ -290,6 +290,7 @@ pub struct CompilationPlan {
   priv subtype_reason : String?
   priv formbt : Bool
   priv closed_table : Bool
+  priv call_slot : ((Int32) -> Int64?)?
 }
 
 ///|
@@ -428,6 +429,7 @@ fn plan_jit_compilation(
     subtype_reason,
     formbt,
     closed_table,
+    call_slot: None,
     mask: effective_compile_mask,
     count: if selected > 0 {
       selected
@@ -887,6 +889,7 @@ pub fn CompilationPlan::compile(
     formbt,
     closed_table,
     subtype_reason,
+    call_slot,
   } = self
   let enable_cancellation = manifest.policy.cancellation_safepoints
   let nan_canonicalization = manifest.policy.nan_canonicalization
@@ -933,7 +936,7 @@ pub fn CompilationPlan::compile(
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
-  let native_compiler = NativeCompiler::for_manifest(manifest)
+  let native_compiler = { ..NativeCompiler::for_manifest(manifest), call_slot, }
   let mut import_func_idx = 0
   for imp in mod_.imports {
     if imp.desc is Func(type_idx) {

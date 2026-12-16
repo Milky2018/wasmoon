@@ -173,11 +173,22 @@ fn CacheState::invoke(
       out.x.x86_emit_lea_disp(R64, r.id, 4, plan.stack_size)
     }
   }
+  // Reuse the indirect-call register for a target that can still tier up.
+  let direct = if index is Some(i) &&
+    out.call_slot is Some(slot) &&
+    slot(i) is Some(address) {
+    let target = if out.arm { 16 } else { 0 }
+    out.imm(target, address)
+    out.load(target, target, 0)
+    None
+  } else {
+    index
+  }
   if tail is Some(incoming) {
-    out.tail_call(index, incoming, plan.stack_size)
+    out.tail_call(direct, incoming, plan.stack_size)
     return
   }
-  if index is Some(i) {
+  if direct is Some(i) {
     out.call(Code(CodeSymbol("wasm.func.\{i}")))
   } else if out.arm {
     out.a.emit_word(@a64.encode_register_branch(16, link=true))

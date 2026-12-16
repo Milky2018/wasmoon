@@ -1,11 +1,13 @@
 ///|
 /// Keep start, native registration and Store allocation in one transaction.
 /// Closing the owner also releases its stable bindings on rollback.
+/// Enable cancellation for execution limits or cooperative scheduling in both tiers.
 pub fn instantiate_nova(
   store : @runtime.Store,
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   budget~ : Int32? = None,
+  enable_cancellation~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError {
@@ -30,6 +32,7 @@ pub fn instantiate_nova(
         @compiler.host_native_target(),
         source_module=if unchanged { source_module } else { None },
         instruction_sources~,
+        enable_cancellation~,
         nan_canonicalization=store.nan_canonicalization,
       )
       let resolve = jit_import_resolver(instance, store)

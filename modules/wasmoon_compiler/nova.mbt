@@ -13,7 +13,7 @@ pub fn NovaCompiler::prepare(
   target : NativeTarget,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
-  enable_cancellation~ : Bool = true,
+  enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
 ) -> NovaCompiler raise JITCompileError {
   let mod_ = validated.snapshot()
@@ -90,11 +90,13 @@ pub fn NovaCompiler::compile_function(
   self : NovaCompiler,
   index : Int32,
   heat~ : (Int64, Int32)? = None,
+  call_slot~ : ((Int32) -> Int64?)? = None,
 ) -> @artifact.FunctionCode raise JITCompileError {
   let sources = self.sources.get(index - self.imports.length()).unwrap_or([])
   let (object, frame_size) = self.context.compile_function(
     index,
     heat~,
+    call_slot~,
     sources~,
   ) catch {
     e => raise LoweringFailed(index, "Nova: \{e}")
@@ -114,13 +116,14 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 }
 
 ///|
-/// Produce a transient single-body image. All other definitions referenced
-/// by this body are resolved through the instance's function table.
+/// Produce a transient single-body image. A mutable callee uses its instance
+/// slot. Final callees keep symbolic relocations for the native linker.
 pub fn NovaCompiler::compile_entry(
   self : NovaCompiler,
   index : Int32,
   heat~ : (Int64, Int32)? = None,
   optimize~ : Bool = false,
+  call_slot~ : ((Int32) -> Int64?)? = None,
 ) -> @artifact.Artifact raise JITCompileError {
   let body_index = index - self.imports.length()
   guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
@@ -139,6 +142,7 @@ pub fn NovaCompiler::compile_entry(
       subtype_reason: Some("tiered"),
       formbt: false,
       closed_table: false,
+      call_slot,
       mask: Some(mask),
       count: 1,
     }
@@ -157,7 +161,7 @@ pub fn NovaCompiler::compile_entry(
     }
     (image.functions[0], image.manifest)
   } else {
-    (self.compile_function(index, heat~), manifest)
+    (self.compile_function(index, heat~, call_slot~), manifest)
   }
   let imports = []
   let seen = Set([index])

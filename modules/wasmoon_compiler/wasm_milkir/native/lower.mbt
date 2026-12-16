@@ -7,9 +7,10 @@ const GC_SLOT_BYTES : Int32 = 16
 ///|
 /// Embedding-owned identities required by WebAssembly semantic lowering.
 ///
-/// Symbols remain unresolved and target-neutral. Address resolution belongs to
-/// the embedding product after target emission.
+/// Symbolic callees are resolved after emission. An instance-local embedding
+/// can supply a mutable target slot for calls whose destination may change.
 struct Environment {
+  call_slot : ((Int32) -> Int64?)?
   function_table_field : @native_types.EnvironmentField
   indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
@@ -38,6 +39,8 @@ struct Environment {
 }
 
 ///|
+/// A `call_slot` address must stay live for the entire lifetime of the emitted
+/// code. Only transient, instance-local compilations may use this option.
 /// An explicit heap field selects the word-sized explicit-heap helper ABI.
 /// It is mutable: each access must observe changes made by host callbacks.
 /// Helpers resolve the actual object layout once. Omitting the heap field
@@ -66,6 +69,7 @@ pub fn Environment::Environment(
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
+  call_slot~ : ((Int32) -> Int64?)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
@@ -82,6 +86,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
+    call_slot,
     function_table_field,
     indirect_targets,
     function_symbol,
@@ -129,10 +134,23 @@ fn direct_call_contract(
     ..context.operand_types(),
   ]
   let operands = context.environment()
+  let target : @native_types.Callee = if environment.call_slot is Some(slot) &&
+    slot(function_index) is Some(address) {
+    let bits = context.emit_value(
+      I64Const(address.reinterpret_as_uint64()),
+      [],
+      I64,
+    )
+    let base = context.emit_value(Convert(Bitcast(I64, Ptr64)), [bits], Ptr64)
+    operands.insert(0, heap_load(context, base, 0, Ptr64))
+    Indirect
+  } else {
+    Internal((environment.function_symbol)(function_index))
+  }
   operands.append(context.operands())
   (
     NativeCall(
-      Internal((environment.function_symbol)(function_index)),
+      target,
       Signature(parameter_types, result_types),
       Internal,
       if noncollecting {

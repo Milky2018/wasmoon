@@ -39,7 +39,7 @@ pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit
 
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
 
-pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, budget? : Int32?, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]]) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError
+pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, budget? : Int32?, enable_cancellation? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]]) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError
 
 pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 

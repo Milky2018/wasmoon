@@ -2,12 +2,14 @@
 fn lazy_module(
   source : String,
   budget~ : Int32? = None,
+  enable_cancellation~ : Bool = false,
 ) -> JITModule raise Error {
   let mod_ = @wat.parse(source)
   let validated = @validator.ValidatedModule::new(mod_)
   let compiler = @compiler.NovaCompiler::prepare(
     validated,
     @compiler.host_native_target(),
+    enable_cancellation~,
   )
   let signatures = mod_.funcs.map(t => {
     let ft = mod_.validated_func_type_at(t)
@@ -65,7 +67,7 @@ test "Nova charges returns after recursive calls unwind" {
   let f = jm.get_func(0).unwrap()
   assert_eq(jm.call_with_context(f, [4L]), [])
   assert_eq(jm.nova_counts(), (1, 0))
-  assert_eq(jm.call_with_context(f, [0L]), [])
+  assert_eq(jm.call_with_context(f, [4L]), [])
   assert_eq(jm.nova_counts(), (1, 1))
 }
 
@@ -140,12 +142,50 @@ test "Nova preserves direct calls for each caller and callee tier combination" {
 }
 
 ///|
+test "Nova direct calls bind final bodies and follow later promotions through slots" {
+  for op in ["call", "return_call"] {
+    let wat =
+      #|(module (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+      $|  (func (param i32) (result i32) local.get 0 \{op} $inc))
+    let jm = lazy_module(wat, budget=Some(1))
+    defer jm.close()
+    let caller = jm.get_func(1).unwrap()
+    let stable = jm.get_func_ptr(0)
+    let images = jm.nova.unwrap().images
+    assert_eq(jm.call_with_context(caller, [40L]), [41L])
+    assert_eq(jm.call_with_context(caller, [41L]), [42L])
+    assert_eq(jm.nova_counts(), (2, 2))
+    // The caller was promoted first. Neither version needs a dispatch stub.
+    assert_true(images[0].imports().is_empty())
+    assert_true(images[2].imports().is_empty())
+    assert_eq(jm.call_with_context(caller, [42L]), [43L])
+    assert_eq(jm.get_func_ptr(0), stable)
+    assert_eq(jm.context.unwrap().ctx.func_ptr(0), stable)
+
+    let other = lazy_module(wat, budget=Some(1))
+    defer other.close()
+    let inc = other.get_func(0).unwrap()
+    let run = other.get_func(1).unwrap()
+    for _ in 0..<2 {
+      assert_eq(other.call_with_context(inc, [0L]), [1L])
+    }
+    let installed = other.nova.unwrap().images
+    let body = installed[1].functions()[0].entry_address()
+    assert_not_eq(body, other.get_func_ptr(0))
+    for _ in 0..<2 {
+      assert_eq(other.call_with_context(run, [41L]), [42L])
+      assert_eq(installed.last().unwrap().entry_address(0), Some(body))
+    }
+  }
+}
+
+///|
 test "Nova loop polls cancellation with tiering disabled" {
   let wat =
     #|(module (func (param i32) (result i32)
     #|  loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
     #|  local.get 0))
-  let jm = lazy_module(wat)
+  let jm = lazy_module(wat, enable_cancellation=true)
   defer jm.close()
   let f = jm.get_func(0).unwrap()
   let mut polls = 0

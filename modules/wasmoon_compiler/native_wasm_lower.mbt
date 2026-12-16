@@ -28,6 +28,7 @@ priv struct WasmoonNativeEnvironment {
 ///|
 fn wasmoon_native_environment(
   layout : VMContextLayout,
+  call_slot~ : ((Int32) -> Int64?)?,
   debit_bound_counter~ : Bool = false,
 ) -> WasmoonNativeEnvironment {
   let field_paths : Map[String, Array[Int32]] = Map([])
@@ -86,6 +87,7 @@ fn wasmoon_native_environment(
       field
     },
     fn(helper) { ExternalSymbol(runtime_symbols.symbol_name(helper)) },
+    call_slot~,
     // The C helpers publish only after the process verification setting has
     // resolved to ordinary mode. Allocation fault injection changes only
     // allocation attempts; it cannot change the verification setting.
@@ -261,6 +263,7 @@ fn NativeCompiler::wasm_lowering_environment(
   }
   let environment = wasmoon_native_environment(
     self.context_layout,
+    call_slot=self.call_slot,
     debit_bound_counter~,
   )
   let context = native_lowering_context(self.backend.target()).with_environment_field_resolver(field => {

@@ -7,6 +7,7 @@ pub const NOVA_RESOLVE : Int32 = 0x7fffffff
 pub struct NativeEntryTable {
   priv first : Int32
   priv cells : FixedArray[Int64]
+  priv targets : FixedArray[Int64]
   priv bridge : InstalledTrampoline
   priv slow : InstalledTrampoline
   priv arm : Bool
@@ -32,7 +33,62 @@ pub fn NativeEntryTable::new(
     @nova.resolver_stub(arm, bridge.entry_address()),
   )
   let cells = FixedArray::make(count * 2, 0L)
-  { first, cells, bridge, slow, arm, }
+  { first, cells, targets: FixedArray::make(count, 0L), bridge, slow, arm, }
+}
+
+///|
+/// The VMContext table remains the source of instance-bound funcrefs.
+/// Only direct calls within this instance can bypass those bindings.
+fn NativeEntryTable::bind(
+  self : NativeEntryTable,
+  batch : NativeCallableBatch,
+) -> Unit {
+  for i in 0..<self.targets.length() {
+    self.targets[i] = batch.entry_address(i)
+  }
+}
+
+///|
+/// Keep an unresolved edge mutable even if the caller reaches its final
+/// tier first. A final recursive edge can bind to the image being installed.
+pub fn NativeEntryTable::install(
+  self : NativeEntryTable,
+  compiler : @compiler.NovaCompiler,
+  index : Int32,
+  heat~ : (Int64, Int32)?,
+  optimize~ : Bool,
+  code_quota~ : @jit_ffi.Quota?,
+) -> InstalledCode raise Error {
+  let slots = @jit_ffi.entry_cells_address(self.targets)
+  let artifact = compiler.compile_entry(
+    index,
+    heat~,
+    optimize~,
+    call_slot=Some(fn(i) {
+      if i < self.first ||
+        (i == index && heat is None) ||
+        self.cells[2 * i + 1] < 0L {
+        None
+      } else {
+        Some(slots + 8L * i.to_int64())
+      }
+    }),
+  )
+  let loaded = verify_compiled_jit_artifact(artifact)
+  let runtime = RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
+  for imp in artifact.imports {
+    runtime.add_symbol(imp.symbol.name, self.targets[imp.function_index])
+  }
+  let installer = JitCodeInstaller(
+    fn(target) {
+      match target {
+        External(symbol) => runtime.resolve(symbol.name)
+        _ => None
+      }
+    },
+    code_quota~,
+  )
+  installer.install(loaded.verified)
 }
 
 ///|
@@ -78,6 +134,9 @@ pub fn NativeEntryTable::publish(
 ) -> Unit {
   self.cells[2 * index] = body
   self.cells[2 * index + 1] = budget
+  if budget < 0L {
+    self.targets[index] = body
+  }
 }
 
 ///|

@@ -4,7 +4,7 @@ priv struct NovaState {
   entries : @wasmoon_jit.NativeEntryTable
   budget : Int32?
   resources : @runtime.ResourceBudget?
-  images : Array[@wasmoon_jit.CompiledImageLease]
+  images : Array[@wasmoon_jit.InstalledCode]
   resolving : Set[Int32]
   mut error : String?
   mut promoted : Int32
@@ -110,21 +110,23 @@ fn JITModule::publish_entry(
   } else {
     None
   }
-  let artifact = state.compiler.compile_entry(index, heat~, optimize=promote)
-  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-  let lease = loaded.acquire_image(
+  let image = state.entries.install(
+    state.compiler,
+    index,
+    heat~,
+    optimize=promote,
     code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
   )
-  errdefer lease.release()
-  let body = lease.functions()[0]
-  let code = artifact.functions[0]
-  guard context.ctx.register_safepoints(index, code.safepoints) else {
+  errdefer image.release()
+  let body = image.functions()[0]
+  let sources = body.sources()
+  guard context.ctx.register_safepoints(index, body.safepoints()) else {
     fail("Nova safepoint registration failed")
   }
   // Keep earlier versions alive across nested calls and suspended invocations.
-  state.images.push(lease)
+  state.images.push(image)
   self.address_ranges.push({
-    sources: Some(code.sources),
+    sources: Some(sources),
     start: body.code_address(),
     end: body.code_address() + body.code_size().to_int64(),
     func_idx: index,
@@ -133,7 +135,7 @@ fn JITModule::publish_entry(
   self.functions[index] = {
     ..self.functions[index],
     code_size: body.code_size(),
-    source_ranges: code.sources,
+    source_ranges: sources,
   }
   let ranges = self.native_code_ranges()
   context.ctx.set_code_ranges(ranges)

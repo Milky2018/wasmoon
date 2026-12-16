@@ -455,6 +455,7 @@ pub struct NativeEntryTable {
   // private fields
 }
 pub fn NativeEntryTable::cell(Self, Int32) -> (Int64, Bool)?
+pub fn NativeEntryTable::install(Self, @wasmoon_compiler.NovaCompiler, Int32, heat~ : (Int64, Int32)?, optimize~ : Bool, code_quota~ : @ffi.Quota?) -> @installer.InstalledCode raise
 pub fn NativeEntryTable::new(Int32, Int32, code_quota~ : @ffi.Quota?) -> Self raise @installer.JitInstallError
 pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64) -> Unit
 pub fn NativeEntryTable::release(Self) -> Unit

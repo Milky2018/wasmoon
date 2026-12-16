@@ -133,6 +133,7 @@ pub fn Context::compile_function(
   self : Context,
   index : Int32,
   heat~ : (Int64, Int32)? = None,
+  call_slot~ : ((Int32) -> Int64?)? = None,
   sources~ : Array[@types.InstructionSource] = [],
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
@@ -145,7 +146,7 @@ pub fn Context::compile_function(
       raise CompileError("unsupported local type")
     }
   }
-  let out = Asm::new(self.arm)
+  let out = Asm::new(self.arm, call_slot~)
   let cache = CacheState::new(
     out,
     plan.arguments.length() -

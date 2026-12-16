@@ -39,6 +39,11 @@ test "Nova preserves absolute function indices and stable call targets on both a
       let function_ = image.functions[0]
       assert_eq(function_.identity.function_index, 1)
       assert_true(image.manifest.policy.call_binding is StableEntry)
+      assert_false(image.manifest.policy.cancellation_safepoints)
+      let poll = wasm_runtime_symbols().symbol_name(CancelPoll)
+      assert_false(
+        function_.relocations.any(r => r.target is External(s) && s.name == poll),
+      )
       assert_eq(image.imports.length(), 2)
       assert_true(
         function_.relocations.any(r => {
@@ -46,6 +51,18 @@ test "Nova preserves absolute function indices and stable call targets on both a
         }),
       )
       assert_eq(@artifact.decode(@artifact.encode(image)), image)
+      let dynamic = compiler.compile_entry(
+        1,
+        optimize~,
+        heat~,
+        call_slot=Some(i => if i == 2 { Some(0x100000010L) } else { None }),
+      )
+      assert_eq(dynamic.imports.map(imp => imp.function_index), [0])
+      assert_false(
+        dynamic.functions[0].relocations.any(r => {
+          r.target is Code({ name: "wasm.func.2", })
+        }),
+      )
     }
     let second = compiler.compile_function(2)
     assert_true(

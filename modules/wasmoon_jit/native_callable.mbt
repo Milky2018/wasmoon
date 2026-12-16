@@ -133,7 +133,11 @@ pub fn NativeJITContext::bind_callables(
       ),
     )
   }
-  { context: self, entry, offsets, }
+  let batch = NativeCallableBatch::{ context: self, entry, offsets, }
+  if entries is Some(table) {
+    table.bind(batch)
+  }
+  batch
 }
 
 ///|
