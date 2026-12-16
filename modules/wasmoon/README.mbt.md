@@ -33,7 +33,7 @@ See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/m
 
 ### Path A: Global install from Mooncakes
 
-These commands select the latest published release. Append `@0.23.0` to each package path to reproduce that release.
+These commands select the latest published release. Append `@0.24.0` to each package path to install that specific version.
 
 ```bash
 moon install Milky2018/wasmoon/cmd/wasmoon

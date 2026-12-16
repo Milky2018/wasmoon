@@ -3,14 +3,15 @@
 ## Source and release
 
 The [README](../modules/wasmoon/README.mbt.md) and guides follow the checkout.
-The table records a comparison at [2f44d28c](https://github.com/Milky2018/wasmoon/commit/2f44d28caa1a41ce5abc025027fcd743ebf6ccdd)
-with the Mooncakes archives inspected on 2026-12-15. Both report runtime
+The first two rows compare [2f44d28c](https://github.com/Milky2018/wasmoon/commit/2f44d28caa1a41ce5abc025027fcd743ebf6ccdd)
+with the Mooncakes archives inspected on 2026-12-15. Both reported runtime
 version `0.23.0`.
 
 | Source | Compilation and tools | Cwasm format | JIT ABI | Codegen base |
 | --- | --- | --- | --- | --- |
 | Mooncakes `Milky2018/wasmoon_jit@0.23.0` | Compiler and codec in `wasmoon_jit` | 14 | 8 | `direct-vcode-83` |
 | Checkout at 2f44d28c | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-85` |
+| Wasmoon 0.24.0 | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-88` |
 
 The [format](../modules/wasmoon_compiler/artifact/types.mbt) determines
 the [cache namespace](../modules/wasmoon_jit/artifact_cache.mbt).
@@ -24,18 +25,19 @@ dependencies that have yet to reach the registry. For the published release,
 run outside the checkout in a fresh directory on a native host.
 
 ```sh
-moon view Milky2018/wasmoon@0.23.0
-moon view Milky2018/wasmoon_jit@0.23.0
-moon install Milky2018/wasmoon/cmd/wasmoon@0.23.0 --bin .
-moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.23.0 --bin .
+moon view Milky2018/wasmoon@0.24.0
+moon view Milky2018/wasmoon_jit@0.24.0
+moon install Milky2018/wasmoon/cmd/wasmoon@0.24.0 --bin .
+moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.24.0 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3 --no-jit
 ```
 
-Both engines returned `8` on macOS AArch64 with the published CLIs and
-the checkout build. In a separate Mooncakes consumer the four numeric
+Both engines should return `8`. In the 0.23.0 comparison above, both returned
+`8` on macOS AArch64 with the published CLIs and the checkout build.
+In a separate Mooncakes consumer the four numeric
 README tests and the async import example also passed on native. These
 checks used `moon 0.1.20261207` and `moonc v1.0.0-rc2+ca74ebe6d`.
 They do not establish platform-wide release acceptance.
