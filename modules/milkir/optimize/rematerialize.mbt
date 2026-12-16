@@ -32,7 +32,7 @@ fn sink_single_use_materializations(
   let mut any_sinkable = false
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       if inst.results is [value] {
         defining_blocks[value.id] = block.id
         if uses[value.id] == 1 && is_cheap_rematerializable_inst(func, inst) {
@@ -94,7 +94,7 @@ fn sink_single_use_materializations(
     }
     if rewritten.is_empty() {
       for id in block.instruction_ids()[:prefix_len] {
-        rewritten.push(func.instruction_by_id(id).unwrap())
+        rewritten.push(func.instruction_at(id))
       }
     }
     rewritten.push(clone)
@@ -110,7 +110,7 @@ fn sink_single_use_materializations(
   for block in func.blocks {
     let ids = block.instruction_ids()
     for inst_index, inst_id in ids {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       for index, operand in inst.operands {
         let replacement = sink(operand, block, inst_index)
         if replacement.id != operand.id {

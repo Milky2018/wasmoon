@@ -102,20 +102,6 @@ fn FunctionBuilder::require_block(
 }
 
 ///|
-fn FunctionBuilder::require_values(
-  self : FunctionBuilder,
-  values : Array[Value],
-) -> Bool {
-  for value in values {
-    if !self.func.owns_value(value) {
-      self.func.record_construction_error(ForeignValue(value_id=value.id))
-      return false
-    }
-  }
-  true
-}
-
-///|
 /// Switch to a different block for emitting instructions
 pub fn FunctionBuilder::switch_to_block(
   self : FunctionBuilder,
@@ -198,11 +184,11 @@ fn FunctionBuilder::append_new_inst(
       results,
       metadata=self.source_metadata(),
     )
-    is Some(inst) else {
+    is Some(id) else {
     return
   }
   // The builder owns the current block and try_new_inst checked every operand.
-  self.current_block.instructions.push(inst.id)
+  self.current_block.instructions.push(id)
 }
 
 ///|
@@ -307,7 +293,7 @@ pub fn FunctionBuilder::get_const_value(
   self : FunctionBuilder,
   v : Value,
 ) -> Int64? {
-  if !self.require_values([v]) {
+  if reject_foreign_value(self.func.owner, v) {
     return None
   }
   guard self.func.defining_inst(v) is Some(inst) else { return None }
@@ -1022,7 +1008,7 @@ pub fn FunctionBuilder::jump(
   target : Block,
   args : Array[Value],
 ) -> Unit {
-  if !self.require_block(target) || !self.require_values(args) {
+  if !self.require_block(target) || reject_foreign_values(self.func.owner, args) {
     return
   }
   let block = self.current_block
@@ -1039,11 +1025,11 @@ pub fn FunctionBuilder::branch(
   else_block : Block,
   else_args : Array[Value],
 ) -> Unit {
-  if !self.require_values([cond]) ||
+  if reject_foreign_value(self.func.owner, cond) ||
     !self.require_block(then_block) ||
-    !self.require_values(then_args) ||
+    reject_foreign_values(self.func.owner, then_args) ||
     !self.require_block(else_block) ||
-    !self.require_values(else_args) {
+    reject_foreign_values(self.func.owner, else_args) {
     return
   }
   self.current_block.set_terminator(
@@ -1060,7 +1046,7 @@ pub fn FunctionBuilder::brz(
   then_block : Block,
   else_block : Block,
 ) -> Unit {
-  if !self.require_values([cond]) ||
+  if reject_foreign_value(self.func.owner, cond) ||
     !self.require_block(then_block) ||
     !self.require_block(else_block) {
     return
@@ -1080,7 +1066,7 @@ pub fn FunctionBuilder::brnz(
   then_block : Block,
   else_block : Block,
 ) -> Unit {
-  if !self.require_values([cond]) ||
+  if reject_foreign_value(self.func.owner, cond) ||
     !self.require_block(then_block) ||
     !self.require_block(else_block) {
     return
@@ -1100,7 +1086,7 @@ pub fn FunctionBuilder::br_table(
   targets : Array[Block],
   default_target : Block,
 ) -> Unit {
-  if !self.require_values([index]) {
+  if reject_foreign_value(self.func.owner, index) {
     return
   }
   for target in targets {
@@ -1125,7 +1111,7 @@ pub fn FunctionBuilder::return_(
   self : FunctionBuilder,
   values : Array[Value],
 ) -> Unit {
-  if !self.require_values(values) {
+  if reject_foreign_values(self.func.owner, values) {
     return
   }
   let block = self.current_block

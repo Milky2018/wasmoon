@@ -27,14 +27,17 @@ fn OptResult::mark_changed(self : OptResult) -> Unit {
 fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
   let result = OptResult()
   let use_counts = compute_use_counts(func)
-  let dead_insts = Array::make(func.next_inst_id, false)
+  let dead_insts = FixedArray::make(func.next_inst_id, false)
   let worklist : Array[@milkir.Inst] = []
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      if inst.results.length() > 0 &&
-        inst.results.all(v => use_counts[v.id] == 0) &&
-        !opcode_semantics(inst.opcode).must_preserve_if_unused() {
+      let inst = func.instruction_at(inst_id)
+      match inst.results {
+        [] => continue
+        [value] => if use_counts[value.id] != 0 { continue }
+        results => if results.any(v => use_counts[v.id] != 0) { continue }
+      }
+      if !opcode_semantics(inst.opcode).must_preserve_if_unused() {
         dead_insts[inst.id] = true
         worklist.push(inst)
         result.mark_changed()
@@ -60,8 +63,9 @@ fn eliminate_dead_code(func : @milkir.Function) -> OptResult {
     }
   }
   if result.changed {
+    let keep = (inst_id : Int32) => !dead_insts[inst_id]
     for block in func.blocks {
-      block.retain_instruction_ids(inst_id => !dead_insts[inst_id])
+      block.retain_instruction_ids(keep)
     }
   }
   result
@@ -78,7 +82,7 @@ fn fold_constants(func : @milkir.Function, has_copy : Ref[Bool]) -> OptResult {
   let constants : Array[ConstValue?] = Array::make(func.next_value_id, None)
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       // First, record any constant instruction
       match inst.opcode {
         Scalar(Copy) => has_copy.val = true
@@ -182,6 +186,7 @@ fn try_fold_constant(
 
 ///|
 /// Get constant value for a value
+#inline
 fn get_const(v : @milkir.Value, constants : Array[ConstValue?]) -> ConstValue? {
   constants[v.id]
 }
@@ -520,7 +525,7 @@ fn canonicalize_aliases_with_analysis(
       func.blocks.any(block => {
         block
         .instruction_ids()
-        .any(id => func.instruction_by_id(id).unwrap().opcode is Scalar(Copy))
+        .any(id => func.instruction_at(id).opcode is Scalar(Copy))
       })
     }) {
     return result
@@ -538,10 +543,11 @@ fn canonicalize_aliases_with_analysis(
     // Record stack depth so aliases introduced in this block pop on exit.
     let marker = alias_stack.length()
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       // Canonicalize operands through currently visible alias chain.
       for i, op in inst.operands {
-        let resolved = resolve_copy(op, aliases)
+        guard aliases[op.id] is Some(source) else { continue }
+        let resolved = resolve_copy(source, aliases)
         if resolved.id != op.id {
           inst.operands[i] = resolved
           result.mark_changed()

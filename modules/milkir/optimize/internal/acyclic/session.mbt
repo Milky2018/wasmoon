@@ -48,7 +48,7 @@ fn OptimizerSession::new(func : @milkir.Function) -> OptimizerSession {
   }
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       self.index_constant_definition(inst)
       if inst.opcode is Scalar(IntCompare(Eq | Ne)) && inst.operands is [a, b] {
         let remainder = match (func.defining_inst(a), func.defining_inst(b)) {
@@ -223,10 +223,35 @@ fn OptimizerSession::has_single_use(
   self : OptimizerSession,
   value : @milkir.Value,
 ) -> Bool {
-  let canonical = self.canonical_value(value)
-  canonical.id >= 0 &&
-  canonical.id < self.use_counts.length() &&
-  self.use_counts[canonical.id] == 1
+  let id = self.with_canonical(value, (_, v) => v.id)
+  id >= 0 && id < self.use_counts.length() && self.use_counts[id] == 1
+}
+
+///|
+// Pass the function explicitly so definition lookups can use the method
+// directly. A capturing callback here allocates a closure on every lookup.
+#locals(read)
+fn[T] OptimizerSession::with_canonical(
+  self : OptimizerSession,
+  value : @milkir.Value,
+  read : (@milkir.Function, @milkir.Value) -> T,
+) -> T {
+  let limit = self.union_parents.length()
+  guard limit > 0 &&
+    value.id < limit &&
+    self.union_parents[value.id] is Some(first) &&
+    first.id != value.id else {
+    return read(self.func, value)
+  }
+  for current = first, remaining = limit - 1 {
+    if remaining > 0 &&
+      current.id < limit &&
+      self.union_parents[current.id] is Some(next) &&
+      next.id != current.id {
+      continue next, remaining - 1
+    }
+    break read(self.func, current)
+  }
 }
 
 ///|
@@ -234,16 +259,7 @@ fn OptimizerSession::canonical_value(
   self : OptimizerSession,
   value : @milkir.Value,
 ) -> @milkir.Value {
-  let mut current = value
-  let mut remaining = self.union_parents.length()
-  while remaining > 0 && current.id < self.union_parents.length() {
-    match self.union_parents[current.id] {
-      Some(next) if next.id != current.id => current = next
-      _ => break
-    }
-    remaining = remaining - 1
-  }
-  current
+  self.with_canonical(value, (_, v) => v)
 }
 
 ///|
@@ -251,19 +267,17 @@ fn OptimizerSession::index_constant_definition(
   self : OptimizerSession,
   inst : @milkir.Inst,
 ) -> Unit {
-  guard inst.first_result() is Some(result) else { return }
-  self.ensure_value_capacity(result.id)
-  self.constants[result.id] = None
+  guard inst.results is [{ id, ty, }, ..] else { return }
+  self.ensure_value_capacity(id)
   match inst.opcode {
-    Scalar(IntConst(value)) =>
-      self.constants[result.id] = Some(
-        if result.ty == I32 {
-          value.to_int().to_int64()
-        } else {
-          value
-        },
-      )
-    _ => ()
+    Scalar(IntConst(value)) => {
+      let bits = if ty == I32 { value.to_int().to_int64() } else { value }
+      if self.constants[id] is Some(previous) && previous == bits {
+        return
+      }
+      self.constants[id] = Some(bits)
+    }
+    _ => self.constants[id] = None
   }
 }
 
@@ -315,9 +329,9 @@ fn OptimizerSession::int_constant(
   self : OptimizerSession,
   value : @milkir.Value,
 ) -> Int64? {
-  let canonical = self.canonical_value(value)
-  if canonical.id >= 0 && canonical.id < self.constants.length() {
-    self.constants[canonical.id]
+  let id = self.with_canonical(value, (_, v) => v.id)
+  if id >= 0 && id < self.constants.length() {
+    self.constants[id]
   } else {
     None
   }
@@ -328,8 +342,7 @@ fn OptimizerSession::definition(
   self : OptimizerSession,
   value : @milkir.Value,
 ) -> @milkir.Inst? {
-  let canonical = self.canonical_value(value)
-  self.func.defining_inst(canonical)
+  self.with_canonical(value, @milkir.Function::defining_inst)
 }
 
 ///|
@@ -339,8 +352,15 @@ fn OptimizerSession::canonicalize_operands(
 ) -> Bool {
   let mut changed = false
   for index in 0..<inst.operands.length() {
-    let canonical = self.canonical_value(inst.operands[index])
-    if canonical.id != inst.operands[index].id {
+    let operand = inst.operands[index]
+    let replacement = self.with_canonical(operand, (_, canonical) => {
+      if operand.id == canonical.id {
+        None
+      } else {
+        Some(canonical)
+      }
+    })
+    if replacement is Some(canonical) {
       inst.operands[index] = canonical
       changed = true
     }

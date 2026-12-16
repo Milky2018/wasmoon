@@ -8,7 +8,8 @@ fn OptimizerSession::other_operand_if_contains(
   needle : @milkir.Value,
 ) -> @milkir.Value? {
   guard definition is Some(definition) &&
-    definition.opcode == Scalar(IntBinary(op)) &&
+    definition.opcode is Scalar(IntBinary(definition_op)) &&
+    definition_op == op &&
     definition.operands is [left, right] else {
     return None
   }
