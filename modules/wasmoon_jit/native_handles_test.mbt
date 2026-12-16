@@ -1228,21 +1228,21 @@ test "native binding layout rejection preserves the previous valid bindings" {
 ///|
 test "executable allocation denial is typed and a later installation succeeds" {
   let installer = @wasmoon_jit.JitCodeInstaller(fn(_) { None })
-  let code = match @wasmoon_jit.host_native_target() {
-    AArch64 => [0xC0, 0x03, 0x5F, 0xD6]
-    X64 => [0xC3]
+  let code : Array[Byte] = match @wasmoon_jit.host_native_target() {
+    AArch64 => [b'\xC0', b'\x03', b'\x5F', b'\xD6']
+    X64 => [b'\xC3']
   }
   fail_native_allocation_for_tests(1)
   defer fail_native_allocation_for_tests(0)
   let denied = try {
-    installer.install_trampoline(code).release()
+    installer.install_trampoline_bytes(code).release()
     false
   } catch {
     TrampolineAllocationFailed(code_size~) => code_size == code.length()
     _ => false
   }
   inspect(denied, content="true")
-  let installed = installer.install_trampoline(code)
+  let installed = installer.install_trampoline_bytes(code)
   assert_true(installed.entry_address() != 0L)
   installed.release()
 }
@@ -1624,9 +1624,9 @@ test "a context keeps its bound global storage across owner close" {
   let context = @wasmoon_jit.NativeJITContext::try_alloc(0).unwrap()
   let table = context.bind_globals([cell.address()], owners=[cell.storage()])
   cell.close()
-  let address = @jit_ffi.c_jit_read_i64(table)
-  assert_eq(@jit_ffi.c_jit_read_i64(address), 17L)
-  assert_eq(@jit_ffi.c_jit_read_i64(address + 8L), 23L)
+  let address = @jit_ffi.native_value_slot_read(table, 0)
+  assert_eq(@jit_ffi.native_value_slot_read(address, 0), 17L)
+  assert_eq(@jit_ffi.native_value_slot_read(address, 1), 23L)
   context.bind_globals([]) |> ignore
 }
 

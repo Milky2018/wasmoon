@@ -64,6 +64,8 @@ pub fn encode_relative_branch_word(UInt32, Int32, Int32, Int32) -> UInt32 raise 
 
 pub fn encode_three_register(UInt32, Int32, Int32, Int32) -> UInt32
 
+pub fn encode_unsigned_offset_mem(UnsignedOffsetClass, Int32, Int32, Int32, load? : Bool) -> UInt32?
+
 pub fn encode_wide_conditional_branch_words(UInt32, Int32, Int32) -> (UInt32, UInt32) raise AArch64BranchError
 
 pub fn invert_conditional_branch(UInt32) -> UInt32?
@@ -85,6 +87,8 @@ pub fn relocate_page21(UInt32, Int64, Int64) -> UInt32?
 pub fn relocate_page_offset12(UInt32, Int64) -> UInt32
 
 pub fn try_patch_branch26(Array[Byte], Int32, Int64) -> Bool
+
+pub fn unsigned_offset_scale(UnsignedOffsetClass) -> Int32
 
 pub fn valid_imm_binary(GprWidth, AArch64ImmOp, UInt64) -> Bool
 
@@ -200,6 +204,16 @@ pub(all) enum MoveWideOp {
   Movn
   Movk
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UnsignedOffsetClass {
+  Gpr32
+  Gpr64
+  Simd32
+  Simd64
+  Simd128
+}
+pub impl Show for UnsignedOffsetClass
 
 // Type aliases
 

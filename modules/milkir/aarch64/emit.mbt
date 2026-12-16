@@ -311,37 +311,35 @@ fn emit_stack_access(
   reg : @vcode.PhysicalReg,
   offset : Int32,
 ) -> Unit raise AArch64EmitError {
-  let (scale, load_base, store_base) = match ty {
-    I32 => (4, 0xB9400000U, 0xB9000000U)
-    I64 | Ptr64 | GcRef64 => (8, 0xF9400000U, 0xF9000000U)
-    F32 => (4, 0xBD400000U, 0xBD000000U)
-    F64 => (8, 0xFD400000U, 0xFD000000U)
-    V128 => (16, 0x3DC00000U, 0x3D800000U)
+  let class_ : @hw.UnsignedOffsetClass = match ty {
+    I32 => Gpr32
+    I64 | Ptr64 | GcRef64 => Gpr64
+    F32 => Simd32
+    F64 => Simd64
+    V128 => Simd128
   }
+  let scale = @hw.unsigned_offset_scale(class_)
   if offset < 0 || offset % scale != 0 {
     raise FrameOffsetOutOfRange(offset~)
   }
-  let base = if load { load_base } else { store_base }
-  if offset / scale <= 4095 {
-    buffer.emit_word(
-      base |
-      ((offset / scale).reinterpret_as_uint() << 10) |
-      (31U << 5) |
-      reg_bits(reg),
-    )
-  } else {
-    let primary = stack_address_scratch()
-    let address = if reg == primary {
-      if load {
-        reg
+  match @hw.encode_unsigned_offset_mem(class_, reg.id, 31, offset, load~) {
+    Some(word) => buffer.emit_word(word)
+    None => {
+      let primary = stack_address_scratch()
+      let address = if reg == primary {
+        if load {
+          reg
+        } else {
+          int_instruction_scratch()
+        }
       } else {
-        int_instruction_scratch()
+        primary
       }
-    } else {
-      primary
+      emit_stack_address(buffer, address, offset)
+      buffer.emit_word(
+        @hw.encode_unsigned_offset_mem(class_, reg.id, address.id, 0, load~).unwrap(),
+      )
     }
-    emit_stack_address(buffer, address, offset)
-    buffer.emit_word(base | (reg_bits(address) << 5) | reg_bits(reg))
   }
 }
 

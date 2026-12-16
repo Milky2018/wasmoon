@@ -707,10 +707,16 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
       None
     })
     let code = input.validated_module().snapshot()
-    let instance = @jit.JITModule::load_artifact_with_imports(
+    let instance = @jit.JITModule::load_with_import_resolver(
       loaded,
       @core_jit.build_func_signatures(code),
-      { "env": { "value": host.get_func_ptr(provider_index) } },
+      fn(i) {
+        if i.module_name == "env" && i.function_name == "value" {
+          DirectImportFunction(host.get_func_ptr(provider_index))
+        } else {
+          UnsupportedImportFunction
+        }
+      },
     )
     defer instance.close()
     (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
@@ -728,10 +734,16 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
   )
   let budget = @runtime.ResourceBudget::new()
   fn bind(index : Int32) -> @jit.JITModule raise {
-    @jit.JITModule::load_artifact_with_imports(
+    @jit.JITModule::load_with_import_resolver(
       mapped,
       signatures,
-      { "env": { "value": host.get_func_ptr(index) } },
+      fn(i) {
+        if i.module_name == "env" && i.function_name == "value" {
+          DirectImportFunction(host.get_func_ptr(index))
+        } else {
+          UnsupportedImportFunction
+        }
+      },
       resource_budget=Some(budget),
     )
   }

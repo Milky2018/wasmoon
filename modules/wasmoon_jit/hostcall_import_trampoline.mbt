@@ -1,11 +1,6 @@
 ///|
 /// Machine-code bytes for Wasm-ABI import trampolines that call the
 /// `wasmoon_jit_hostcall` C bridge.
-pub(all) struct HostcallImportTrampolineCode {
-  code : Array[Int32]
-}
-
-///|
 #derive(Debug, Eq)
 pub suberror HostcallImportTrampolineError {
   UnsupportedHostcallImportTrampoline(message~ : String)
@@ -30,11 +25,6 @@ fn align_to(value : Int32, align : Int32) -> Int32 {
   } else {
     (value + align - 1) / align * align
   }
-}
-
-///|
-fn a64_emit(code : @aarch64_target.MachineCodeBuffer, word : Int32) -> Unit {
-  code.emit_word(word.reinterpret_as_uint())
 }
 
 ///|
@@ -134,28 +124,29 @@ fn a64_emit_memory_slot(
   offset : Int32,
   load~ : Bool = false,
 ) -> Unit raise HostcallImportTrampolineError {
-  let (store_opcode, scale, scratch) = match ty {
-    F32 => (0xbd000000, 4, 16)
-    F64 => (0xfd000000, 8, 16)
-    V128 => (0x3d800000, 16, 16)
-    _ => (0xf9000000, 8, a64_scratch_gpr_for(reg))
+  let (class_, scratch) : (@aarch64_target.UnsignedOffsetClass, Int32) = match
+    ty {
+    F32 => (Simd32, 16)
+    F64 => (Simd64, 16)
+    V128 => (Simd128, 16)
+    _ => (Gpr64, a64_scratch_gpr_for(reg))
   }
-  let opcode = if load { store_opcode | 0x00400000 } else { store_opcode }
-  let (selected_base, selected_offset) = if offset % scale != 0 ||
-    offset < 0 ||
-    offset / scale > 4095 {
-    a64_emit_add_byte_offset(code, scratch, base, offset)
-    (scratch, 0)
-  } else {
-    (base, offset)
+  match
+    @aarch64_target.encode_unsigned_offset_mem(class_, reg, base, offset, load~) {
+    Some(word) => code.emit_word(word)
+    None => {
+      a64_emit_add_byte_offset(code, scratch, base, offset)
+      code.emit_word(
+        @aarch64_target.encode_unsigned_offset_mem(
+          class_,
+          reg,
+          scratch,
+          0,
+          load~,
+        ).unwrap(),
+      )
+    }
   }
-  a64_emit(
-    code,
-    opcode |
-    ((selected_offset / scale) << 10) |
-    ((selected_base & 31) << 5) |
-    (reg & 31),
-  )
 }
 
 ///|
@@ -615,29 +606,6 @@ pub fn build_entry_trampoline_bytes(
   match target {
     AArch64 => build_aarch64_entry_trampoline(param_types, result_types)
     X64 => build_x64_entry_trampoline(param_types, result_types)
-  }
-}
-
-///|
-pub fn build_entry_trampoline_for_target(
-  params : ArrayView[@types.ValueType],
-  results : ArrayView[@types.ValueType],
-  target : NativeTarget,
-) -> Array[Int32] raise HostcallImportTrampolineError {
-  build_entry_trampoline_bytes(params, results, target).map(Byte::to_int)
-}
-
-///|
-pub fn build_hostcall_import_trampoline_for_target(
-  params : ArrayView[@types.ValueType],
-  results : ArrayView[@types.ValueType],
-  address : Int32,
-  target : NativeTarget,
-) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError {
-  {
-    code: build_hostcall_import_bytes(params, results, address, target).map(
-      Byte::to_int,
-    ),
   }
 }
 

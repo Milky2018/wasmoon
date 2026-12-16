@@ -51,6 +51,55 @@ pub fn encode_load_scaled_x(rt : Int32, rn : Int32, rm : Int32) -> UInt32 {
 }
 
 ///|
+/// Byte scale of an unsigned-offset `LDR`/`STR` immediate (`4`, `8`, or `16`).
+pub fn unsigned_offset_scale(class_ : UnsignedOffsetClass) -> Int32 {
+  match class_ {
+    Gpr32 | Simd32 => 4
+    Gpr64 | Simd64 => 8
+    Simd128 => 16
+  }
+}
+
+///|
+/// Encode `LDR`/`STR` with a non-negative scaled unsigned byte offset
+/// (`[Xn|SP, #byte_offset]`), returning `None` when `byte_offset` is negative,
+/// unaligned for `class_`, or exceeds `4095 * scale`.
+pub fn encode_unsigned_offset_mem(
+  class_ : UnsignedOffsetClass,
+  rt : Int32,
+  rn : Int32,
+  byte_offset : Int32,
+  load~ : Bool = false,
+) -> UInt32? {
+  let scale = unsigned_offset_scale(class_)
+  if byte_offset < 0 || byte_offset % scale != 0 {
+    return None
+  }
+  let scaled = byte_offset / scale
+  if scaled > 4095 {
+    return None
+  }
+  let base = match (class_, load) {
+    (Gpr32, false) => 0xb9000000U
+    (Gpr32, true) => 0xb9400000U
+    (Gpr64, false) => 0xf9000000U
+    (Gpr64, true) => 0xf9400000U
+    (Simd32, false) => 0xbd000000U
+    (Simd32, true) => 0xbd400000U
+    (Simd64, false) => 0xfd000000U
+    (Simd64, true) => 0xfd400000U
+    (Simd128, false) => 0x3d800000U
+    (Simd128, true) => 0x3dc00000U
+  }
+  Some(
+    base |
+    (scaled.reinterpret_as_uint() << 10) |
+    ((rn.reinterpret_as_uint() & 31U) << 5) |
+    (rt.reinterpret_as_uint() & 31U),
+  )
+}
+
+///|
 pub fn encode_register_branch(rn : Int32, link~ : Bool = false) -> UInt32 {
   let base = if link { 0xd63f0000U } else { 0xd61f0000U }
   base | ((rn.reinterpret_as_uint() & 31U) << 5)

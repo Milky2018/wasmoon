@@ -911,36 +911,6 @@ fn runtime_error_to_trap_code(err : @runtime.RuntimeError) -> Int32 {
 }
 
 ///|
-/// Build `external_imports` for `JITModule::load_artifact_with_imports`.
-///
-/// For linked host functions, we pass a special
-/// negative encoding `-(addr+1)` (store function address) to instruct the JIT
-/// loader to generate a hostcall trampoline that dispatches host/wasm imports.
-pub fn build_external_imports_for_jit(
-  mod_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-) -> Map[String, Map[String, Int64]] {
-  let mut index = 0
-  let external : Map[String, Map[String, Int64]] = Map([])
-  for imp in mod_.imports {
-    if imp.desc is Func(_) {
-      let binding = instance_import_binding(instance, store, index)
-      index += 1
-      let pointer = match binding {
-        HostImportFunctionAddr(address) => -(address.to_int64() + 1L)
-        DirectImportFunction(pointer) => pointer
-        UnsupportedImportFunction => continue
-      }
-      let fields = external.get(imp.mod_name).unwrap_or_else(() => Map([]))
-      fields[imp.name] = pointer
-      external[imp.mod_name] = fields
-    }
-  }
-  external
-}
-
-///|
 pub fn jit_import_resolver(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,

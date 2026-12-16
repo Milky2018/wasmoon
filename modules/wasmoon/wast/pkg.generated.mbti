@@ -11,6 +11,8 @@ import {
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/wast/core",
   "Milky2018/wasmoon/wast/core/assertions",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/native/ffi",
   "moonbitlang/core/hashset",
 }
@@ -23,8 +25,6 @@ pub const FUNCREF_TAG : Int64 = 0x2000000000000000
 pub const NULL_REF : Int64 = 0
 
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
-
-pub fn build_external_imports_for_jit(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Map[String, Map[String, Int64]]
 
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
 
@@ -53,6 +53,8 @@ pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
 
 pub fn invoke_action(WastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
+
+pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 
 pub fn parse(String) -> @parser.WastScript raise @parser.WatError
 

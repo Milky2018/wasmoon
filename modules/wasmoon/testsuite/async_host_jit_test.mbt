@@ -18,10 +18,10 @@ fn prepare_async_jit_context(
     stack_switching=true,
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-  let jit_module = @jit.JITModule::load_artifact_with_imports(
+  let jit_module = @jit.JITModule::load_with_import_resolver(
     loaded,
     @wast.build_func_signatures(mod_),
-    @wast.build_external_imports_for_jit(mod_, instance, store),
+    @wast.jit_import_resolver(instance, store),
     function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )

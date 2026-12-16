@@ -50,21 +50,15 @@ pub fn build_artifact_manifest(@wasmoon_compiler.NativeTarget, @artifact.Operati
 
 pub fn build_entry_trampoline_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
 
-pub fn build_entry_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], @wasmoon_compiler.NativeTarget) -> Array[Int32] raise HostcallImportTrampolineError
-
 pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
-
-pub fn build_hostcall_import_trampoline_for_target(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, @wasmoon_compiler.NativeTarget) -> HostcallImportTrampolineCode raise HostcallImportTrampolineError
 
 pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : @wasmoon_compiler.NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
 pub fn cache_revision_file_tag(String) -> String
-
-pub fn classify_import_function_ptr(Int64) -> ImportFunctionResolution
 
 pub fn collect_gc_root_args(Array[Int64], ArrayView[@types.ValueType]) -> Array[Int64]
 
@@ -112,12 +106,6 @@ pub fn encode_store_funcref(Int32) -> Int64
 
 pub async fn ensure_jit_cache_dir(String, parent? : String?) -> Bool noraise
 
-pub fn entry_trampoline_signature_hash(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Int64
-
-pub fn entry_trampoline_type_codes(ArrayView[@types.ValueType]) -> Array[Int32]
-
-pub fn entry_trampoline_value_type_code(@types.ValueType) -> Int32
-
 pub fn format_signal_name(Int32) -> String
 
 pub fn format_trap_report_message(TrapReport) -> String
@@ -127,14 +115,6 @@ pub fn format_u64_hex(Int64) -> String
 pub fn free_memory(Int64) -> Unit
 
 pub fn gc_debug_set_fail_alloc(Int32, fail_every? : Int32) -> Unit
-
-pub fn get_hostcall_func_addr() -> Int32
-
-pub fn get_hostcall_num_arg_slots() -> Int32
-
-pub fn get_hostcall_num_result_slots() -> Int32
-
-pub fn get_import_trampoline(String, String) -> Int64?
 
 pub fn get_last_trap_details() -> TrapDetails
 
@@ -150,10 +130,6 @@ pub fn hostcall_value_byte_count(@types.ValueType) -> Int32
 
 pub fn hostcall_value_slot_count(@types.ValueType) -> Int32
 
-pub fn hostcall_value_slot_read(Int32) -> Int64
-
-pub fn hostcall_value_slot_write(Int32, Int64) -> Unit
-
 pub fn i64_to_value(Int64, @types.ValueType) -> @types.Value
 
 pub fn is_cancelled_trap_code(Int32) -> Bool
@@ -161,8 +137,6 @@ pub fn is_cancelled_trap_code(Int32) -> Bool
 pub fn is_exception_ref(Int64) -> Bool
 
 pub fn is_funcref_ptr(Int64) -> Bool
-
-pub fn is_jit_supported_module(String) -> Bool
 
 pub fn is_null(Int64) -> Bool
 
@@ -231,10 +205,6 @@ pub fn normalize_opt_level(Int32) -> Int32
 pub fn plan_hostcall_import_trampoline_layout(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> HostcallImportTrampolineLayout
 
 pub fn private_table_targets(@types.Module) -> Map[Int32, Int32]
-
-pub fn resolve_import_function(Map[String, Map[String, Int64]], String, String) -> ImportFunctionResolution
-
-pub fn resolve_import_function_ptr(Map[String, Map[String, Int64]], String, String) -> Int64?
 
 pub fn sanitize_debug_filename(String) -> String
 
@@ -352,10 +322,6 @@ pub struct HostcallFrame {
 }
 pub fn HostcallFrame::argument(Self, Int32) -> Int64
 pub fn HostcallFrame::set_result(Self, Int32, Int64) -> Unit
-
-pub(all) struct HostcallImportTrampolineCode {
-  code : Array[Int32]
-}
 
 pub(all) struct HostcallImportTrampolineLayout {
   arg_slots : Int32
@@ -505,7 +471,6 @@ pub fn NativeJITContext::clear_cancellation_callback(Self) -> Unit
 pub fn NativeJITContext::clear_gc_heap(Self) -> Unit
 pub fn NativeJITContext::clear_hostcall_callback(Self) -> Unit
 pub fn NativeJITContext::clear_segments(Self) -> Unit
-#alias(alloc_wasm_stack, deprecated)
 pub fn NativeJITContext::configure_native_fiber_stack_size(Self, Int64) -> Bool
 pub fn NativeJITContext::define_continuation_type(Self, Int32, Int64, ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Bool
 pub fn NativeJITContext::func_count(Self) -> Int32
@@ -518,7 +483,6 @@ pub fn NativeJITContext::gc_set_root_scratch(Self, Array[Int64]) -> Bool
 pub fn NativeJITContext::gc_set_safepoint_table(Self, Int64) -> Unit
 pub fn NativeJITContext::gc_use_func_safepoints(Self, Int32) -> Unit
 pub fn NativeJITContext::has_callable_metadata(Self) -> Bool
-#alias(has_wasm_stack, deprecated)
 pub fn NativeJITContext::has_configured_native_fiber_stack_size(Self) -> Bool
 pub fn NativeJITContext::memory_descriptor(Self, Int32) -> @ffi.MemoryDescriptor
 pub fn NativeJITContext::memory_ptr(Self, Int32) -> Int64

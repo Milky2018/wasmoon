@@ -346,31 +346,20 @@ test "plan MilkIR CallPtr through reusable JIT pipeline" {
 
 ///|
 test "entry trampoline signature planning lives in wasmoon_jit" {
-  debug_inspect(
-    @wasmoon_jit.entry_trampoline_type_codes([
-      I32,
-      I64,
-      F32,
-      F64,
-      V128,
-      ExternRef,
-    ]),
-    content="[0, 1, 2, 3, 4, 1]",
-  )
   inspect(
     @wasmoon_jit.count_entry_trampoline_slots([I64, V128, ExternRef]),
     content="4",
   )
+  let cache = @wasmoon_jit.EntryTrampolineCache()
+  let bindings = cache.bind(None)
+  defer bindings.clear()
   inspect(
-    @wasmoon_jit.entry_trampoline_signature_hash([I64, I64], [I64]) ==
-    @wasmoon_jit.entry_trampoline_signature_hash([ExternRef, RefAny], [
-      StructRef,
-    ]),
+    bindings.address([I64, I64], [I64]) ==
+    bindings.address([ExternRef, RefAny], [StructRef]),
     content="true",
   )
   inspect(
-    @wasmoon_jit.entry_trampoline_signature_hash([I64, I64], [I64]) ==
-    @wasmoon_jit.entry_trampoline_signature_hash([I64], [I64, I64]),
+    bindings.address([I64, I64], [I64]) == bindings.address([I64], [I64, I64]),
     content="false",
   )
 }
@@ -402,26 +391,26 @@ test "plan hostcall import trampoline values_vec layout" {
 test "machine-code entry trampolines support V128 registers" {
   let params : Array[@types.ValueType] = [V128]
   let results : Array[@types.ValueType] = [V128]
-  let x64_code = @wasmoon_jit.build_entry_trampoline_for_target(
-    params,
-    results,
-    X64,
-  ) catch {
+  let x64_code = @wasmoon_jit.build_entry_trampoline_bytes(params, results, X64) catch {
     err => fail(Repr(err).to_string())
   }
   let mut x64_has_load = false
   let mut x64_has_store = false
   for i in 0..<(x64_code.length() - 3) {
-    if x64_code[i] == 0xf3 && x64_code[i + 2] == 0x0f && x64_code[i + 3] == 0x6f {
+    if x64_code[i] == b'\xf3' &&
+      x64_code[i + 2] == b'\x0f' &&
+      x64_code[i + 3] == b'\x6f' {
       x64_has_load = true
     }
-    if x64_code[i] == 0xf3 && x64_code[i + 2] == 0x0f && x64_code[i + 3] == 0x7f {
+    if x64_code[i] == b'\xf3' &&
+      x64_code[i + 2] == b'\x0f' &&
+      x64_code[i + 3] == b'\x7f' {
       x64_has_store = true
     }
   }
   inspect(x64_has_load, content="true")
   inspect(x64_has_store, content="true")
-  let a64_code = @wasmoon_jit.build_entry_trampoline_for_target(
+  let a64_code = @wasmoon_jit.build_entry_trampoline_bytes(
     params,
     results,
     AArch64,
@@ -431,10 +420,10 @@ test "machine-code entry trampolines support V128 registers" {
   let mut a64_has_load = false
   let mut a64_has_store = false
   for i in 0..<(a64_code.length() - 3) {
-    if a64_code[i + 3] == 0x3d {
-      if (a64_code[i + 2] & 0xc0) == 0xc0 {
+    if a64_code[i + 3] == b'\x3d' {
+      if (a64_code[i + 2].to_int() & 0xc0) == 0xc0 {
         a64_has_load = true
-      } else if (a64_code[i + 2] & 0x80) == 0x80 {
+      } else if (a64_code[i + 2].to_int() & 0x80) == 0x80 {
         a64_has_store = true
       }
     }
@@ -447,7 +436,7 @@ test "machine-code entry trampolines support V128 registers" {
 test "hostcall trampolines support V128 registers" {
   let params : Array[@types.ValueType] = [V128]
   let results : Array[@types.ValueType] = [V128]
-  let x64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  let x64_host = @wasmoon_jit.build_hostcall_import_bytes(
     params,
     results,
     0,
@@ -458,15 +447,15 @@ test "hostcall trampolines support V128 registers" {
   // XMM0 and RSP need no REX prefix.
   let mut x64_has_store = false
   let mut x64_has_load = false
-  for i in 0..<(x64_host.code.length() - 2) {
-    if x64_host.code[i] == 0xf3 && x64_host.code[i + 1] == 0x0f {
-      x64_has_store = x64_has_store || x64_host.code[i + 2] == 0x7f
-      x64_has_load = x64_has_load || x64_host.code[i + 2] == 0x6f
+  for i in 0..<(x64_host.length() - 2) {
+    if x64_host[i] == b'\xf3' && x64_host[i + 1] == b'\x0f' {
+      x64_has_store = x64_has_store || x64_host[i + 2] == b'\x7f'
+      x64_has_load = x64_has_load || x64_host[i + 2] == b'\x6f'
     }
   }
   inspect(x64_has_store, content="true")
   inspect(x64_has_load, content="true")
-  let a64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  let a64_host = @wasmoon_jit.build_hostcall_import_bytes(
     params,
     results,
     0,
@@ -476,34 +465,17 @@ test "hostcall trampolines support V128 registers" {
   }
   let mut a64_has_store = false
   let mut a64_has_load = false
-  for i in 0..<(a64_host.code.length() - 3) {
-    if a64_host.code[i + 3] == 0x3d {
-      if (a64_host.code[i + 2] & 0xc0) == 0xc0 {
+  for i in 0..<(a64_host.length() - 3) {
+    if a64_host[i + 3] == b'\x3d' {
+      if (a64_host[i + 2].to_int() & 0xc0) == 0xc0 {
         a64_has_load = true
-      } else if (a64_host.code[i + 2] & 0x80) == 0x80 {
+      } else if (a64_host[i + 2].to_int() & 0x80) == 0x80 {
         a64_has_store = true
       }
     }
   }
   inspect(a64_has_store, content="true")
   inspect(a64_has_load, content="true")
-}
-
-///|
-fn code_contains_x64_rsp_int_load(code : Array[Int32]) -> Bool {
-  if code.length() < 4 {
-    return false
-  }
-  for i in 0..<(code.length() - 3) {
-    if code[i] == 0x4c &&
-      code[i + 1] == 0x8b &&
-      (code[i + 2] & 0x3f) == 0x14 &&
-      code[i + 2] < 0xc0 &&
-      code[i + 3] == 0x24 {
-      return true
-    }
-  }
-  false
 }
 
 ///|
@@ -520,16 +492,16 @@ fn code_contains_pair(code : Array[Int32], b0 : Int32, b1 : Int32) -> Bool {
 }
 
 ///|
-fn code_contains_x64_rsp_int_store(code : Array[Int32]) -> Bool {
+fn code_contains_x64_rsp_int_load(code : Array[Byte]) -> Bool {
   if code.length() < 4 {
     return false
   }
   for i in 0..<(code.length() - 3) {
-    if code[i] == 0x4c &&
-      code[i + 1] == 0x89 &&
-      (code[i + 2] & 0x3f) == 0x14 &&
-      code[i + 2] < 0xc0 &&
-      code[i + 3] == 0x24 {
+    if code[i] == b'\x4c' &&
+      code[i + 1] == b'\x8b' &&
+      (code[i + 2].to_int() & 0x3f) == 0x14 &&
+      code[i + 2].to_int() < 0xc0 &&
+      code[i + 3] == b'\x24' {
       return true
     }
   }
@@ -537,16 +509,16 @@ fn code_contains_x64_rsp_int_store(code : Array[Int32]) -> Bool {
 }
 
 ///|
-fn code_contains_x64_r11_store_to_r12(code : Array[Int32]) -> Bool {
+fn code_contains_x64_rsp_int_store(code : Array[Byte]) -> Bool {
   if code.length() < 4 {
     return false
   }
   for i in 0..<(code.length() - 3) {
-    if code[i] == 0x4d &&
-      code[i + 1] == 0x89 &&
-      (code[i + 2] & 0x3f) == 0x1c &&
-      code[i + 2] < 0xc0 &&
-      code[i + 3] == 0x24 {
+    if code[i] == b'\x4c' &&
+      code[i + 1] == b'\x89' &&
+      (code[i + 2].to_int() & 0x3f) == 0x14 &&
+      code[i + 2].to_int() < 0xc0 &&
+      code[i + 3] == b'\x24' {
       return true
     }
   }
@@ -554,15 +526,16 @@ fn code_contains_x64_r11_store_to_r12(code : Array[Int32]) -> Bool {
 }
 
 ///|
-fn code_contains_x64_r14_int_load(code : Array[Int32]) -> Bool {
-  if code.length() < 3 {
+fn code_contains_x64_r11_store_to_r12(code : Array[Byte]) -> Bool {
+  if code.length() < 4 {
     return false
   }
-  for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d &&
-      code[i + 1] == 0x8b &&
-      (code[i + 2] & 0x3f) == 0x16 &&
-      code[i + 2] < 0xc0 {
+  for i in 0..<(code.length() - 3) {
+    if code[i] == b'\x4d' &&
+      code[i + 1] == b'\x89' &&
+      (code[i + 2].to_int() & 0x3f) == 0x1c &&
+      code[i + 2].to_int() < 0xc0 &&
+      code[i + 3] == b'\x24' {
       return true
     }
   }
@@ -570,15 +543,31 @@ fn code_contains_x64_r14_int_load(code : Array[Int32]) -> Bool {
 }
 
 ///|
-fn code_contains_x64_r14_int_store(code : Array[Int32]) -> Bool {
+fn code_contains_x64_r14_int_load(code : Array[Byte]) -> Bool {
   if code.length() < 3 {
     return false
   }
   for i in 0..<(code.length() - 2) {
-    if code[i] == 0x4d &&
-      code[i + 1] == 0x89 &&
-      (code[i + 2] & 0x3f) == 0x16 &&
-      code[i + 2] < 0xc0 {
+    if code[i] == b'\x4d' &&
+      code[i + 1] == b'\x8b' &&
+      (code[i + 2].to_int() & 0x3f) == 0x16 &&
+      code[i + 2].to_int() < 0xc0 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn code_contains_x64_r14_int_store(code : Array[Byte]) -> Bool {
+  if code.length() < 3 {
+    return false
+  }
+  for i in 0..<(code.length() - 2) {
+    if code[i] == b'\x4d' &&
+      code[i + 1] == b'\x89' &&
+      (code[i + 2].to_int() & 0x3f) == 0x16 &&
+      code[i + 2].to_int() < 0xc0 {
       return true
     }
   }
@@ -587,7 +576,7 @@ fn code_contains_x64_r14_int_store(code : Array[Int32]) -> Bool {
 
 ///|
 fn code_contains_a64_x16_load_from_base(
-  code : Array[Int32],
+  code : Array[Byte],
   base : Int32,
 ) -> Bool {
   if code.length() < 4 {
@@ -596,10 +585,10 @@ fn code_contains_a64_x16_load_from_base(
   let expected = 0xf9400000 | ((base & 31) << 5) | 16
   let mask = 0xffc003ff
   for i in 0..<(code.length() - 3) {
-    let word = code[i] |
-      (code[i + 1] << 8) |
-      (code[i + 2] << 16) |
-      (code[i + 3] << 24)
+    let word = code[i].to_int() |
+      (code[i + 1].to_int() << 8) |
+      (code[i + 2].to_int() << 16) |
+      (code[i + 3].to_int() << 24)
     if (word & mask) == expected {
       return true
     }
@@ -609,7 +598,7 @@ fn code_contains_a64_x16_load_from_base(
 
 ///|
 fn code_contains_a64_x16_store_to_base(
-  code : Array[Int32],
+  code : Array[Byte],
   base : Int32,
 ) -> Bool {
   if code.length() < 4 {
@@ -618,10 +607,10 @@ fn code_contains_a64_x16_store_to_base(
   let expected = 0xf9000000 | ((base & 31) << 5) | 16
   let mask = 0xffc003ff
   for i in 0..<(code.length() - 3) {
-    let word = code[i] |
-      (code[i + 1] << 8) |
-      (code[i + 2] << 16) |
-      (code[i + 3] << 24)
+    let word = code[i].to_int() |
+      (code[i + 1].to_int() << 8) |
+      (code[i + 2].to_int() << 16) |
+      (code[i + 3].to_int() << 24)
     if (word & mask) == expected {
       return true
     }
@@ -643,7 +632,7 @@ test "hostcall trampolines support stack-passed arguments" {
     I64,
   ]
   let results : Array[@types.ValueType] = []
-  let x64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  let x64_host = @wasmoon_jit.build_hostcall_import_bytes(
     x64_params,
     results,
     0,
@@ -651,9 +640,9 @@ test "hostcall trampolines support stack-passed arguments" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_x64_rsp_int_load(x64_host.code), content="true")
-  inspect(code_contains_x64_rsp_int_store(x64_host.code), content="true")
-  let a64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  inspect(code_contains_x64_rsp_int_load(x64_host), content="true")
+  inspect(code_contains_x64_rsp_int_store(x64_host), content="true")
+  let a64_host = @wasmoon_jit.build_hostcall_import_bytes(
     a64_params,
     results,
     0,
@@ -661,14 +650,8 @@ test "hostcall trampolines support stack-passed arguments" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(
-    code_contains_a64_x16_load_from_base(a64_host.code, 31),
-    content="true",
-  )
-  inspect(
-    code_contains_a64_x16_store_to_base(a64_host.code, 31),
-    content="true",
-  )
+  inspect(code_contains_a64_x16_load_from_base(a64_host, 31), content="true")
+  inspect(code_contains_a64_x16_store_to_base(a64_host, 31), content="true")
 }
 
 ///|
@@ -685,7 +668,7 @@ test "entry trampolines support stack-passed arguments" {
     I64,
   ]
   let results : Array[@types.ValueType] = []
-  let x64_code = @wasmoon_jit.build_entry_trampoline_for_target(
+  let x64_code = @wasmoon_jit.build_entry_trampoline_bytes(
     x64_params,
     results,
     X64,
@@ -694,7 +677,7 @@ test "entry trampolines support stack-passed arguments" {
   }
   inspect(code_contains_x64_r14_int_load(x64_code), content="true")
   inspect(code_contains_x64_rsp_int_store(x64_code), content="true")
-  let a64_code = @wasmoon_jit.build_entry_trampoline_for_target(
+  let a64_code = @wasmoon_jit.build_entry_trampoline_bytes(
     a64_params,
     results,
     AArch64,
@@ -719,7 +702,7 @@ test "hostcall trampolines support overflow result areas" {
     I64,
     I64,
   ]
-  let x64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  let x64_host = @wasmoon_jit.build_hostcall_import_bytes(
     params,
     results,
     0,
@@ -727,9 +710,9 @@ test "hostcall trampolines support overflow result areas" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_x64_rsp_int_load(x64_host.code), content="true")
-  inspect(code_contains_x64_r11_store_to_r12(x64_host.code), content="true")
-  let a64_host = @wasmoon_jit.build_hostcall_import_trampoline_for_target(
+  inspect(code_contains_x64_rsp_int_load(x64_host), content="true")
+  inspect(code_contains_x64_r11_store_to_r12(x64_host), content="true")
+  let a64_host = @wasmoon_jit.build_hostcall_import_bytes(
     params,
     results,
     0,
@@ -737,14 +720,8 @@ test "hostcall trampolines support overflow result areas" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(
-    code_contains_a64_x16_load_from_base(a64_host.code, 31),
-    content="true",
-  )
-  inspect(
-    code_contains_a64_x16_store_to_base(a64_host.code, 23),
-    content="true",
-  )
+  inspect(code_contains_a64_x16_load_from_base(a64_host, 31), content="true")
+  inspect(code_contains_a64_x16_store_to_base(a64_host, 23), content="true")
 }
 
 ///|
@@ -761,16 +738,12 @@ test "entry trampolines support overflow result areas" {
     I64,
     I64,
   ]
-  let x64_code = @wasmoon_jit.build_entry_trampoline_for_target(
-    params,
-    results,
-    X64,
-  ) catch {
+  let x64_code = @wasmoon_jit.build_entry_trampoline_bytes(params, results, X64) catch {
     err => fail(Repr(err).to_string())
   }
   inspect(code_contains_x64_rsp_int_load(x64_code), content="true")
   inspect(code_contains_x64_r14_int_store(x64_code), content="true")
-  let a64_code = @wasmoon_jit.build_entry_trampoline_for_target(
+  let a64_code = @wasmoon_jit.build_entry_trampoline_bytes(
     params,
     results,
     AArch64,

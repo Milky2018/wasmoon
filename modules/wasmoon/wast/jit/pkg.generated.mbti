@@ -5,13 +5,13 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/runtime",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Unit raise @runtime.RuntimeError
-
-pub fn build_external_imports_for_jit(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Map[String, Map[String, Int64]]
 
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
 
@@ -32,6 +32,8 @@ pub fn init_bulk_segments(@types.Module, @Milky2018/wasmoon/jit.JITModule, @runt
 pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Int64 raise @runtime.RuntimeError
 
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @Milky2018/wasmoon/jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
+
+pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 
 pub fn register_instance_funcrefs_for_jit(@Milky2018/wasmoon/jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 

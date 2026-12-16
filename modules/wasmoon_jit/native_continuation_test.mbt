@@ -371,8 +371,8 @@ test "suspended nested hostcall restores the outer hostcall slots" {
   let context = native_continuation_test_context()
   assert_true(context.configure_native_fiber_stack_size(16L * 1024L * 1024L))
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let probe = @native_test_support.active_fiber_stack_probe_trampoline()
         let bounds = FixedArray::from_array([0L, 0L])
@@ -412,7 +412,7 @@ test "suspended nested hostcall restores the outer hostcall slots" {
         // The first handle stays live after its backing stack is reused.
         guard returned.phase() is Returned else { return HostcallTrap(8) }
         nested[0] = Some(continuation)
-        @wasmoon_jit.hostcall_value_slot_write(0, 77L)
+        frame.set_result(0, 77L)
         HostcallCompleted
       }
       44 => HostcallSuspended
@@ -440,8 +440,8 @@ test "suspended nested hostcall restores the outer hostcall slots" {
 test "suspended nested continuation restores the outer exception handler" {
   let context = native_continuation_test_context()
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let continuation = context.start_continuation(
           @native_test_support.fiber_stack_hostcall_probe_trampoline(),
@@ -492,8 +492,8 @@ test "suspended nested continuation restores the outer precise GC roots" {
   let context = native_continuation_test_context()
   context.set_gc_heap(heap)
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let continuation = context.start_continuation(
           @native_test_support.fiber_stack_hostcall_probe_trampoline(),

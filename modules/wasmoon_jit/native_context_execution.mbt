@@ -201,7 +201,6 @@ pub fn NativeJITContext::bind_globals(
 ///|
 /// Configure the guarded stack size used by future native JIT continuations.
 /// The stack mapping is allocated only when a continuation starts.
-#alias(alloc_wasm_stack, deprecated="Use configure_native_fiber_stack_size instead")
 pub fn NativeJITContext::configure_native_fiber_stack_size(
   self : NativeJITContext,
   stack_size : Int64,
@@ -216,7 +215,6 @@ pub fn NativeJITContext::configure_native_fiber_stack_size(
 
 ///|
 /// Check whether a native-fiber stack size override has been configured.
-#alias(has_wasm_stack, deprecated="Use has_configured_native_fiber_stack_size instead")
 pub fn NativeJITContext::has_configured_native_fiber_stack_size(
   self : NativeJITContext,
 ) -> Bool {
