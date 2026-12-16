@@ -230,7 +230,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     I64Or => cache.binary(Or, true)
     I64Xor => cache.binary(Xor, true)
     I64Shl => cache.binary(Shl, true)
-    I64ShrS => cache.binary(Shr, true)
+    I64ShrS => cache.binary(Sar, true)
     I64ShrU => cache.binary(Shr, true)
     I64Rotl => cache.binary(Rol, true)
     I64Rotr => cache.binary(Ror, true)

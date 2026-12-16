@@ -1,4 +1,46 @@
 ///|
+test "Nova distinguishes arithmetic and logical right shifts" {
+  let wat =
+    #|(module (func (export "run") (param i64 i64) (result i64 i64 i32 i32)
+    #|  local.get 0 local.get 1 i64.shr_s
+    #|  local.get 0 local.get 1 i64.shr_u
+    #|  local.get 0 i32.wrap_i64 local.get 1 i32.wrap_i64 i32.shr_s
+    #|  local.get 0 i32.wrap_i64 local.get 1 i32.wrap_i64 i32.shr_u))
+  for
+    (value, count) in [
+      (-1L, 63L),
+      (-2097153L, 21L),
+      (-4294967296L, 32L),
+      (-3L, 65L),
+    ] {
+    inspect(
+      @testsuite.compare_jit_interp(
+        wat,
+        "run",
+        [I64(value), I64(count)],
+        nova=true,
+      ),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova distinguishes signed and unsigned division, remainder and comparisons" {
+  for ty in ["i32", "i64"] {
+    for op in ["div", "rem", "lt", "le", "gt", "ge"] {
+      let result = if op == "div" || op == "rem" { ty } else { "i32" }
+      let wat =
+        $|(module (func (export "run") (result \{result} \{result})
+        $|  \{ty}.const -7 \{ty}.const 3 \{ty}.\{op}_s
+        $|  \{ty}.const -7 \{ty}.const 3 \{ty}.\{op}_u))
+      let comparison = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+      guard comparison.matched() else { fail("\{ty}.\{op}: \{comparison}") }
+    }
+  }
+}
+
+///|
 test "Nova recursive call" {
   let wat =
     #|(module
