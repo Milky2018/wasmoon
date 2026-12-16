@@ -18,6 +18,14 @@ fn trace_lowering(
   supports_and_not~ : Bool = false,
   supports_unsigned_extend_add~ : Bool = true,
   supports_indexed_memory~ : Bool = true,
+  supports_arbitrary_address_scale~ : Bool = false,
+  supports_i64_indexed_memory~ : Bool = false,
+  supports_int_neg~ : Bool = false,
+  supports_reference_compare_fusion~ : Bool = false,
+  supports_float_branch_compare~ : Bool = false,
+  supports_bit_test_branch~ : Bool = false,
+  supports_vector_shift_immediate~ : Bool = false,
+  store_immediates~ : Bool = false,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
@@ -63,8 +71,17 @@ fn trace_lowering(
     supports_and_not~,
     supports_unsigned_extend_add~,
     supports_indexed_memory~,
-    supports_int_compare_immediate=fn(_, bits) {
-      compare_immediates && bits == 42UL
+    supports_arbitrary_address_scale~,
+    supports_i64_indexed_memory~,
+    supports_int_neg~,
+    supports_reference_compare_fusion~,
+    supports_float_branch_compare~,
+    supports_bit_test_branch~,
+    supports_vector_shift_immediate~,
+    supports_store_immediate=fn(_, _) { store_immediates },
+    supports_int_compare_immediate=fn(ty, bits) {
+      compare_immediates &&
+      (bits == 42UL || (ty is (Ptr64 | GcRef64) && bits == 0UL))
     },
   )
   lower_core_to_sink(function, sink, verify_input=false, on_event~)
@@ -1107,5 +1124,171 @@ test "and-not and 3-part shifted-add-immediate defer single-use intermediates" {
   debug_inspect(
     fused_lea3.operations,
     content="[IntAddShiftedLeftImmediate(2, 64)]",
+  )
+}
+
+///|
+test "constant pointer offset, i64 SIB index, immediate store, and shared shift deferral" {
+  let b1 = @milkir.FunctionBuilder("ptr_const_offset_store_imm")
+  let ptr = b1.add_param(Ptr)
+  let base_bits = b1.bitcast(I64, ptr)
+  let addr = b1.iadd(base_bits, b1.iconst_i64(24L))
+  let zero = b1.iconst_i32(0)
+  b1.store_ptr(I32, addr, zero, b1.iconst_i64(0L))
+  b1.return_([])
+  let trace1 = trace_lowering(b1.finalize(), store_immediates=true)
+  debug_inspect(
+    trace1.operations,
+    content=(
+      #|[
+      #|  StoreImmediate(
+      #|    {
+      #|      width: W32,
+      #|      value_type: I32,
+      #|      offset: 24,
+      #|      endianness: Little,
+      #|      trap: None,
+      #|    },
+      #|    0,
+      #|  ),
+      #|]
+    ),
+  )
+
+  let b2 = @milkir.FunctionBuilder("shared_uextend_and_shift")
+  let ptr2 = b2.add_param(Ptr)
+  let x_base = b2.add_param(I32)
+  let y_base = b2.add_param(I32)
+  let i = b2.add_param(I32)
+  b2.add_result(I32)
+  let sh = b2.ishl(i, b2.iconst_i32(2))
+  let x_off = b2.iadd(x_base, sh)
+  let y_off = b2.iadd(y_base, sh)
+  let ext = b2.uextend(I64, x_off)
+  let mem = b2.bitcast(I64, ptr2)
+  let a0 = b2.load_ptr(I32, b2.iadd(mem, ext), b2.iconst_i64(0L))
+  let a1 = b2.load_ptr(
+    I32,
+    b2.iadd(mem, b2.iadd(ext, b2.iconst_i64(16L))),
+    b2.iconst_i64(0L),
+  )
+  b2.return_([b2.iadd(b2.iadd(a0, a1), y_off)])
+  let trace2 = trace_lowering(
+    b2.finalize(),
+    supports_arbitrary_address_scale=true,
+    supports_i64_indexed_memory=true,
+  )
+  debug_inspect(
+    trace2.operations,
+    content=(
+      #|[
+      #|  IntAddShiftedLeft(2),
+      #|  IntAddShiftedLeft(2),
+      #|  Convert(I64ExtendI32(Unsigned)),
+      #|  LoadIndexed(
+      #|    {
+      #|      width: W32,
+      #|      extension: None,
+      #|      result_type: I32,
+      #|      offset: 0,
+      #|      endianness: Little,
+      #|      trap: None,
+      #|    },
+      #|    0,
+      #|  ),
+      #|  LoadIndexed(
+      #|    {
+      #|      width: W32,
+      #|      extension: None,
+      #|      result_type: I32,
+      #|      offset: 16,
+      #|      endianness: Little,
+      #|      trap: None,
+      #|    },
+      #|    0,
+      #|  ),
+      #|  IntBinary(Add),
+      #|  IntBinary(Add),
+      #|]
+    ),
+  )
+}
+
+///|
+test "negation, float branch, bit-test branch, reference fusion, and vector immediate shift" {
+  let b_neg = @milkir.FunctionBuilder("neg_sub_zero")
+  let x = b_neg.add_param(I64)
+  b_neg.add_result(I64)
+  b_neg.return_([b_neg.isub(b_neg.iconst_i64(0L), x)])
+  let t_neg = trace_lowering(b_neg.finalize(), supports_int_neg=true)
+  debug_inspect(t_neg.operations, content="[IntUnary(Neg)]")
+
+  let b_fb = @milkir.FunctionBuilder("float_branch")
+  let fa = b_fb.add_param(F64)
+  let fb = b_fb.add_param(F64)
+  let yes = b_fb.create_block()
+  let no = b_fb.create_block()
+  b_fb.brnz(b_fb.fcmp(Lt, fa, fb), yes, no)
+  b_fb.switch_to_block(yes)
+  b_fb.return_([])
+  b_fb.switch_to_block(no)
+  b_fb.return_([])
+  let t_fb = trace_lowering(b_fb.finalize(), supports_float_branch_compare=true)
+  inspect(t_fb.operations.length(), content="0")
+  inspect(
+    t_fb.terminators[0] is BranchFloatCompare(LessThan, _, _, _, _, _, _),
+    content="true",
+  )
+
+  let b_bt = @milkir.FunctionBuilder("bittest_branch")
+  let v = b_bt.add_param(I64)
+  let t_yes = b_bt.create_block()
+  let t_no = b_bt.create_block()
+  let masked = b_bt.band(v, b_bt.iconst_i64(7L))
+  let eqz = b_bt.icmp(Eq, masked, b_bt.iconst_i64(0L))
+  b_bt.brnz(eqz, t_yes, t_no)
+  b_bt.switch_to_block(t_yes)
+  b_bt.return_([])
+  b_bt.switch_to_block(t_no)
+  b_bt.return_([])
+  let t_bt = trace_lowering(b_bt.finalize(), supports_bit_test_branch=true)
+  inspect(t_bt.operations.length(), content="0")
+  inspect(
+    t_bt.terminators[0] is BranchBitTestImmediate(false, _, 7UL, _, _, _, _),
+    content="true",
+  )
+
+  let b_ref = @milkir.FunctionBuilder("ref_null_select")
+  let r1 = b_ref.add_param(Ref)
+  let r2 = b_ref.add_param(Ref)
+  b_ref.add_result(Ref)
+  let null_r = b_ref.emit_inst(Ref, Scalar(IntConst(0L)), [])
+  let is_null = b_ref.icmp(Eq, r1, null_r)
+  b_ref.return_([b_ref.select(is_null, r2, r1)])
+  let t_ref = trace_lowering(
+    b_ref.finalize(),
+    supports_reference_compare_fusion=true,
+    compare_immediates=true,
+  )
+  debug_inspect(
+    t_ref.operations,
+    content="[IntCompareSelectImmediate(Equal, 0)]",
+  )
+
+  let b_vsh = @milkir.FunctionBuilder("vec_shift_imm")
+  let vec = b_vsh.add_param(V128)
+  b_vsh.add_result(V128)
+  let shifted = b_vsh.emit_inst(V128, Vector(IntShift(Left, I16)), [
+    vec,
+    b_vsh.iconst_i32(3),
+  ])
+  b_vsh.return_([shifted])
+  let t_vsh = trace_lowering(
+    b_vsh.finalize(),
+    supports_vector_shift_immediate=true,
+  )
+  debug_inspect(
+    t_vsh.operations,
+    content="[Vector(IntShiftImmediate(I16x8, Left, 3))]",
   )
 }

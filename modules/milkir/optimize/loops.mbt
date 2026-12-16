@@ -1,41 +1,142 @@
 // ============ Loop Invariant Code Motion (LICM) ============
 
 ///|
-/// The default JIT visits short self-loops once. Pure arithmetic can run in
-/// the unique entry predecessor without memory analysis or a new CFG.
+fn can_hoist_short_loop_global_value(
+  func : @milkir.Function,
+  inst : @milkir.Inst,
+  loop_has_call : Bool,
+  loop_may_write_context : Bool,
+) -> Bool {
+  if loop_has_call {
+    return false
+  }
+  match inst.opcode {
+    GlobalValue(global_value) =>
+      match func.global_value_data(global_value) {
+        Some(ContextField(_, Stable, _)) => true
+        Some(ContextField(_, Mutable, _)) => !loop_may_write_context
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn short_loop_effect_flags(
+  func : @milkir.Function,
+  blocks : ArrayView[@milkir.Block],
+) -> (Bool, Bool) {
+  let mut has_call = false
+  let mut may_write_context = false
+  for block in blocks {
+    for inst_id in block.instruction_ids() {
+      let inst = func.instruction_by_id(inst_id).unwrap()
+      match inst.opcode {
+        Call(_) | Ext(_, _) => {
+          has_call = true
+          may_write_context = true
+        }
+        _ =>
+          if opcode_semantics(inst.opcode).memory is (Write | Unknown) {
+            may_write_context = true
+          }
+      }
+    }
+  }
+  (has_call, may_write_context)
+}
+
+///|
+/// The default JIT visits short 1-block and 2-block natural loops once. Pure
+/// arithmetic and stable context fields can run in the unique entry predecessor
+/// without full memory analysis or a new CFG.
 fn hoist_single_block_arithmetic(
   func : @milkir.Function,
   analysis : FunctionAnalysis,
 ) -> Bool {
   let mut definitions : Array[Int32]? = None
   let mut changed = false
-  for block in func.blocks {
-    guard block.id != 0 &&
-      block.instruction_count() <= 128 &&
-      analysis.cfg.get_predecessors(block.id) is [first, second] &&
-      (first == block.id) != (second == block.id) else {
+  for header in func.blocks {
+    guard header.id != 0 &&
+      analysis.cfg.get_predecessors(header.id) is [first, second] else {
       continue
     }
-    let entry = if first == block.id { second } else { first }
+    let loop_shape : (Int32, Array[@milkir.Block])? = if (first == header.id) !=
+      (second == header.id) {
+      if header.instruction_count() <= 128 {
+        let entry = if first == header.id { second } else { first }
+        Some((entry, [header]))
+      } else {
+        None
+      }
+    } else {
+      let candidate = if first != 0 &&
+        analysis.dominance.dominates(header.id, first) &&
+        !analysis.dominance.dominates(header.id, second) &&
+        analysis.cfg.get_predecessors(first) == [header.id] {
+        Some((second, first))
+      } else if second != 0 &&
+        analysis.dominance.dominates(header.id, second) &&
+        !analysis.dominance.dominates(header.id, first) &&
+        analysis.cfg.get_predecessors(second) == [header.id] {
+        Some((first, second))
+      } else {
+        None
+      }
+      match candidate {
+        Some((entry, body_id)) =>
+          if entry != body_id && analysis.dominance.dominates(entry, header.id) {
+            let body = func.blocks[analysis.block_idx[body_id]]
+            if header.instruction_count() + body.instruction_count() <= 128 {
+              Some((entry, [header, body]))
+            } else {
+              None
+            }
+          } else {
+            None
+          }
+        None => None
+      }
+    }
+    guard loop_shape is Some((entry, loop_blocks)) else { continue }
     if definitions is None {
       definitions = Some(loop_definition_blocks(func))
     }
     let defined_in = definitions.unwrap()
     let preheader = func.blocks[analysis.block_idx[entry]]
-    let mut i = 0
-    while i < block.instruction_count() {
-      let inst = func.instruction_by_id(block.instruction_ids()[i]).unwrap()
-      if inst.opcode is (Scalar(_) | Vector(_)) &&
-        opcode_semantics(inst.opcode).can_stage_as_pure_candidate() &&
-        inst.operands.all(value => defined_in[value.id] != block.id) {
-        block.take_inst_at(i) |> ignore
-        preheader.append_inst(inst)
-        for value in inst.results {
-          defined_in[value.id] = entry
+    let (has_call, may_write_context) = short_loop_effect_flags(
+      func, loop_blocks,
+    )
+    if loop_blocks.length() > 1 && has_call {
+      continue
+    }
+    for loop_block in loop_blocks {
+      let mut i = 0
+      while i < loop_block.instruction_count() {
+        let inst = func
+          .instruction_by_id(loop_block.instruction_ids()[i])
+          .unwrap()
+        let can_hoist_op = (
+            inst.opcode is (Scalar(_) | Vector(_)) &&
+            opcode_semantics(inst.opcode).can_stage_as_pure_candidate()
+          ) ||
+          can_hoist_short_loop_global_value(
+            func, inst, has_call, may_write_context,
+          )
+        if can_hoist_op &&
+          inst.operands.all(value => {
+            let def_block = defined_in[value.id]
+            !loop_blocks.any(b => b.id == def_block)
+          }) {
+          loop_block.take_inst_at(i) |> ignore
+          preheader.append_inst(inst)
+          for value in inst.results {
+            defined_in[value.id] = entry
+          }
+          changed = true
+        } else {
+          i += 1
         }
-        changed = true
-      } else {
-        i += 1
       }
     }
   }
@@ -178,9 +279,6 @@ fn is_loop_invariant(
   if semantics.must_preserve_if_unused() && !admitted_load && !first_read {
     return false
   }
-  if inst.opcode is GlobalValue(_) {
-    return false
-  }
 
   let read_region = if admitted_load {
     match inst.args.get(0) {
@@ -189,6 +287,17 @@ fn is_loop_invariant(
     }
   } else {
     match inst.opcode {
+      GlobalValue(global_value) =>
+        match func.global_value_data(global_value) {
+          Some(ContextField(_, Mutable, _)) => Some(Context)
+          Some(ContextField(_, Stable, _)) =>
+            if memory.effects_in_loop(func, loop_).writes_all {
+              return false
+            } else {
+              None
+            }
+          _ => None
+        }
       Ext(extension, _) =>
         match extension.effects {
           Some(effects) => effects.read

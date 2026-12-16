@@ -148,6 +148,11 @@ pub(all) enum X64Inst {
   VectorIntUnary(@lowering.VectorLane, X64VectorIntUnary)
   VectorIntBinary(@lowering.VectorLane, X64VectorIntBinary)
   VectorIntShift(@lowering.VectorLane, @lowering.VectorIntShiftOp)
+  VectorIntShiftImmediate(
+    @lowering.VectorLane,
+    @lowering.VectorIntShiftOp,
+    Int32,
+  )
   VectorIntCompare(@lowering.VectorLane, @lowering.VectorIntComparison)
   VectorConvert(X64VectorConversion)
   VectorPredicate(X64VectorPredicate)
@@ -157,6 +162,9 @@ pub(all) enum X64Inst {
   VectorFloatCompare(@lowering.VectorLane, @lowering.VectorFloatComparison)
   VectorPairwiseAddI16x8
   VectorRelaxedDot8To16
+  VectorRelaxedLaneSelect(@lowering.VectorLane)
+  VectorRelaxedQ15MulrSigned
+  VectorRelaxedTruncSigned(@lowering.VectorLane)
   IntUnary(GprWidth, X64IntUnary)
   CountTrailingZeros(GprWidth)
   IntBinary(GprWidth, X64IntBinary)
@@ -172,11 +180,17 @@ pub(all) enum X64Inst {
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
-  CompareSelect(GprWidth, GprWidth, X64Condition)
-  CompareSelectImmediate(GprWidth, GprWidth, X64Condition, UInt64)
+  CompareSelect(@native.ValueType, @native.ValueType, X64Condition)
+  CompareSelectImmediate(
+    @native.ValueType,
+    @native.ValueType,
+    X64Condition,
+    UInt64,
+  )
   CompareSet(GprWidth, X64Condition)
   CompareSetImmediate(GprWidth, X64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, X64Condition)
+  ReferenceCompareSetImmediate(@native.ValueType, X64Condition)
   FloatUnary(@native.ValueType, X64FloatUnary)
   FloatBinary(@native.ValueType, X64FloatBinary)
   FloatTernary(@native.ValueType, X64FloatTernary)
@@ -199,6 +213,14 @@ pub(all) enum X64Inst {
   )
   ScalarStore(@native.AccessWidth, @native.ValueType, UInt64)
   ScalarStoreIndexed(@native.AccessWidth, @native.ValueType, Int32, UInt64)
+  ScalarStoreImmediate(@native.AccessWidth, @native.ValueType, UInt64, UInt64)
+  ScalarStoreIndexedImmediate(
+    @native.AccessWidth,
+    @native.ValueType,
+    Int32,
+    UInt64,
+    UInt64,
+  )
   StoreRepeated64(UInt64, UInt32, UInt64)
   VectorLoad128(UInt64)
   VectorLoad128Indexed(Int32, UInt64)
@@ -216,6 +238,8 @@ pub(all) enum X64Inst {
   AtomicFence
   SafepointMarker
   PlatformCall(@native.ExternalSymbol, @native.Signature)
+  // Rootless unary platform call that preserves live volatile registers locally.
+  PreserveLiveCall(@native.ExternalSymbol)
   ReturnsTwicePlatformCall(@native.ExternalSymbol, @native.Signature)
   InternalCall(@native.CodeSymbol, @native.Signature, InternalCallPlan)
   InternalCallIndirect(@native.Signature, InternalCallPlan)
@@ -225,6 +249,11 @@ pub(all) enum X64Inst {
   BranchNonZero32
   BranchCompare(GprWidth, X64Condition)
   BranchCompareImmediate(GprWidth, X64Condition, UInt64)
+  BranchReferenceCompare(@native.ValueType, X64Condition)
+  BranchReferenceNull(@native.ValueType, X64Condition)
+  BranchFloatCompare(@native.ValueType, X64FloatCondition)
+  BranchTest(GprWidth, X64Condition)
+  BranchTestImmediate(GprWidth, X64Condition, UInt64)
   Switch(GprWidth, Array[UInt64])
   Trap(@native.TrapReason)
   Return
@@ -256,6 +285,14 @@ fn platform_call_clobbers() -> Array[@vcode.PhysicalReg] {
   }
   clobbers
 }
+
+///|
+/// The preserving call saves only allocated values. ABI and spill scratch
+/// registers are still clobbered by the runtime call.
+let preserving_call_clobbers : Array[@vcode.PhysicalReg] = platform_call_clobbers().filter(reg => {
+    !is_allocatable(reg)
+  },
+)
 
 ///|
 fn internal_call_clobbers(plan : InternalCallPlan) -> Array[@vcode.PhysicalReg] {
@@ -366,6 +403,23 @@ fn valid_indexed_address(shift : Int32, offset : UInt64) -> Bool {
 }
 
 ///|
+fn valid_store_immediate(width : @native.AccessWidth, bits : UInt64) -> Bool {
+  match width {
+    W8 | W16 | W32 => true
+    W64 => fits_signed_32(bits)
+    W128 => false
+  }
+}
+
+///|
+fn valid_bit_test_immediate(width : GprWidth, bits : UInt64) -> Bool {
+  match width {
+    W32 => bits <= 0xFFFFFFFFUL
+    W64 => bits <= 0xFFFFFFFFUL || fits_signed_32(bits)
+  }
+}
+
+///|
 /// Whether executing this instruction guarantees that its `I32` GPR result has
 /// bits 32..63 cleared to zero on x86_64.
 fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
@@ -387,18 +441,31 @@ fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
       | Lsr
       | Asr
       | Ror
-      | Rol,
+      | Rol
+      | Sdiv
+      | Udiv,
     )
+    | IntRemainder(W32, _)
     | IntBinaryImmediate(W32, _, _)
     | IntAddShiftedLeft(W32, _)
     | IntAddShiftedLeftImmediate(W32, _, _)
     | IntShiftVariableBmi2(W32, _)
     | IntHighMultiply(W32, _)
     | IntWideMultiply(W32, _)
+    | Select(I32)
+    | CompareSelect(_, I32, _)
+    | CompareSelectImmediate(_, I32, _, _)
     | CompareSet(_, _)
     | CompareSetImmediate(_, _, _)
     | ReferenceCompareSet(_, _)
-    | Convert(SignExtend(I32, W8 | W16))
+    | ReferenceCompareSetImmediate(_, _)
+    | FloatCompareSet(_, _)
+    | VectorPredicate(_)
+    | Convert(
+      SignExtend(I32, W8 | W16)
+      | FloatToInt(_, I32, _)
+      | FloatToIntSaturating(_, I32, _),
+    )
     | ScalarLoad(W8 | W16, Unsigned, I32, _)
     | ScalarLoad(W32, None, I32, _)
     | ScalarLoadIndexed(W8 | W16, Unsigned, I32, _, _)
@@ -487,12 +554,48 @@ fn verify_target_vcode(
         check.vector_extract_lane(lane, index, extension is Some(_))
       VectorReplaceLane(lane, index) => check.vector_replace_lane(lane, index)
       VectorShuffle(mask) => check.vector_shuffle(mask)
-      VectorSwizzle | VectorRelaxedDot8To16 | VectorPairwiseAddI16x8 =>
-        check.shape([V128, V128], [V128])
+      VectorSwizzle
+      | VectorRelaxedDot8To16
+      | VectorPairwiseAddI16x8
+      | VectorRelaxedQ15MulrSigned => check.shape([V128, V128], [V128])
+      VectorRelaxedLaneSelect(lane) => {
+        if !(lane is (I8x16 | I16x8 | I32x4 | I64x2)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 relaxed laneselect requires an integer vector lane",
+          )
+        }
+        check.shape([V128, V128, V128], [V128])
+      }
+      VectorRelaxedTruncSigned(lane) => {
+        if !(lane is (F32x4 | F64x2)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 relaxed signed truncation requires a float vector lane",
+          )
+        }
+        check.shape([V128], [V128])
+      }
       VectorIntUnary(lane, operation) => check.vector_int_unary(lane, operation)
       VectorIntBinary(lane, operation) =>
         check.vector_int_binary(lane, operation)
       VectorIntShift(lane, _) => check.vector_int_shift(lane)
+      VectorIntShiftImmediate(lane, _, amount) => {
+        let lane_bits = match lane {
+          I8x16 => 8
+          I16x8 => 16
+          I32x4 => 32
+          I64x2 => 64
+          F32x4 | F64x2 => 0
+        }
+        if lane_bits == 0 || amount < 0 || amount >= lane_bits {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 immediate vector shift lane or amount is invalid",
+          )
+        }
+        check.shape([V128], [V128])
+      }
       VectorIntCompare(lane, _) => check.vector_int_compare(lane)
       VectorConvert(conversion) => check.vector_conversion(conversion)
       VectorPredicate(predicate) => check.vector_predicate(predicate)
@@ -569,20 +672,36 @@ fn verify_target_vcode(
       TrapIfZero(width) => check.trap_if_zero(integer_type(width))
       TrapIfSignedDivOverflow(width) =>
         check.trap_if_signed_div_overflow(integer_type(width))
-      CompareSelectImmediate(input, output, _, bits) => {
-        if !valid_int_compare_immediate(input, bits) {
+      CompareSelectImmediate(input, output, condition, bits) => {
+        let valid_output = output is (I32 | I64 | Ptr64 | GcRef64)
+        let valid_input = match input {
+          I32 => valid_int_compare_immediate(W32, bits)
+          I64 => valid_int_compare_immediate(W64, bits)
+          Ptr64 | GcRef64 => condition is (Eq | Ne) && bits == 0UL
+          _ => false
+        }
+        if !valid_input || !valid_output {
           raise InvalidInstruction(
             instruction~,
-            message="comparison immediate cannot be encoded",
+            message="comparison immediate or type cannot be encoded",
           )
         }
-        let ty = integer_type(output)
-        check.shape([integer_type(input), ty, ty], [ty])
+        check.shape([input, output, output], [output])
       }
-      CompareSelect(input, output, _) => {
-        let cmp = integer_type(input)
-        let ty = integer_type(output)
-        check.shape([cmp, cmp, ty, ty], [ty])
+      CompareSelect(input, output, condition) => {
+        let valid_output = output is (I32 | I64 | Ptr64 | GcRef64)
+        let valid_input = match input {
+          I32 | I64 => true
+          Ptr64 | GcRef64 => condition is (Eq | Ne)
+          _ => false
+        }
+        if !valid_input || !valid_output {
+          raise InvalidInstruction(
+            instruction~,
+            message="comparison select input or output type is invalid",
+          )
+        }
+        check.shape([input, input, output, output], [output])
       }
       CompareSet(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [I32])
@@ -596,6 +715,15 @@ fn verify_target_vcode(
         check.shape([integer_type(width)], [I32])
       }
       ReferenceCompareSet(ty, _) => check.reference_compare(ty)
+      ReferenceCompareSetImmediate(ty, condition) => {
+        if !(ty is (Ptr64 | GcRef64)) || !(condition is (Eq | Ne)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 reference null comparison requires Ptr64/GcRef64 equality",
+          )
+        }
+        check.shape([ty], [I32])
+      }
       FloatUnary(ty, _) => check.float_unary(ty)
       FloatBinary(ty, _) => check.float_binary(ty)
       FloatTernary(ty, _) => check.float_ternary(ty)
@@ -669,6 +797,27 @@ fn verify_target_vcode(
         }
         check.shape([Ptr64, I64, value_type], [])
       }
+      ScalarStoreImmediate(width, value_type, _, bits) => {
+        if !@native.valid_scalar_store(width, value_type) ||
+          !valid_store_immediate(width, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 immediate scalar store",
+          )
+        }
+        check.shape([Ptr64], [])
+      }
+      ScalarStoreIndexedImmediate(width, value_type, shift, offset, bits) => {
+        if !@native.valid_scalar_store(width, value_type) ||
+          !valid_indexed_address(shift, offset) ||
+          !valid_store_immediate(width, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid x64 indexed immediate scalar store",
+          )
+        }
+        check.shape([Ptr64, I64], [])
+      }
       VectorLoad128(_) | VectorLoadSplat(_, _) => check.shape([Ptr64], [V128])
       VectorLoad128Indexed(shift, offset) => {
         if !valid_indexed_address(shift, offset) {
@@ -723,6 +872,21 @@ fn verify_target_vcode(
         check.platform_call(
           signature, platform_call_layout, is_allocatable, platform_call_clobbers,
         )
+      PreserveLiveCall(_) => {
+        check.shape([Ptr64], [])
+        let metadata = function.instruction_metadata(instruction).unwrap()
+        if function.protocol() != Internal ||
+          function.instruction_operand_at(instruction, 0).unwrap().constraint !=
+          AnyReg ||
+          function.instruction_clobbers(instruction) != preserving_call_clobbers ||
+          !metadata.live_gc_roots.is_empty() ||
+          metadata.stack_map is Some(_) {
+          raise InvalidInstruction(
+            instruction~,
+            message="preserving live registers requires an internal frame and a rootless call with only scratch clobbers",
+          )
+        }
+      }
       InternalCall(_, signature, plan) =>
         check.internal_call(
           signature,
@@ -772,6 +936,55 @@ fn verify_target_vcode(
           raise InvalidInstruction(
             instruction~,
             message="x64 branch comparison immediate cannot be encoded",
+          )
+        }
+        check.shape([integer_type(width)], [], successors=2)
+      }
+      BranchReferenceCompare(ty, condition) => {
+        if !(ty is (Ptr64 | GcRef64)) || !(condition is (Eq | Ne)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 reference branch requires Ptr64/GcRef64 equality",
+          )
+        }
+        check.shape([ty, ty], [], successors=2)
+      }
+      BranchReferenceNull(ty, condition) => {
+        if !(ty is (Ptr64 | GcRef64)) || !(condition is (Eq | Ne)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 reference null branch requires Ptr64/GcRef64 equality",
+          )
+        }
+        check.shape([ty], [], successors=2)
+      }
+      BranchFloatCompare(ty, _) => {
+        if !(ty is (F32 | F64)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 float branch requires F32 or F64 operands",
+          )
+        }
+        check.shape([ty, ty], [], successors=2)
+      }
+      BranchTest(width, condition) => {
+        if !(condition is (Eq | Ne)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 bit-test branch requires Eq or Ne condition",
+          )
+        }
+        check.shape(
+          [integer_type(width), integer_type(width)],
+          [],
+          successors=2,
+        )
+      }
+      BranchTestImmediate(width, condition, bits) => {
+        if !(condition is (Eq | Ne)) || !valid_bit_test_immediate(width, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="x64 immediate bit-test branch condition or mask is invalid",
           )
         }
         check.shape([integer_type(width)], [], successors=2)

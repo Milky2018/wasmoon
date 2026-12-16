@@ -108,6 +108,7 @@ fn NativeBackend::compile(
         signature.results,
         context,
         features=compilation.features(),
+        preserve_live_for?,
         on_event~,
       ) catch {
         error => raise X64LoweringFailed(cause=error)

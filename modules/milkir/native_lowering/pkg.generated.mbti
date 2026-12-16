@@ -93,7 +93,10 @@ type DirectBuilder
 pub fn DirectBuilder::begin_function_roots(Self, Int32) -> Unit
 pub fn DirectBuilder::block_parameters(Self, Block) -> Array[Value]
 pub fn DirectBuilder::branch(Self, Value, Block, Array[Value], Block, Array[Value]) -> Unit
+pub fn DirectBuilder::branch_bit_test(Self, Bool, Value, Value, Block, Array[Value], Block, Array[Value]) -> Unit
+pub fn DirectBuilder::branch_bit_test_immediate(Self, Bool, Value, UInt64, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::branch_bound_counter(Self, Value, Int32, Block, Block) -> Unit
+pub fn DirectBuilder::branch_float_compare(Self, FloatComparison, Value, Value, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::branch_int_compare(Self, IntComparison, Value, Value, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::branch_int_compare_immediate(Self, IntComparison, Value, UInt64, Block, Array[Value], Block, Array[Value]) -> Unit
 pub fn DirectBuilder::create_block(Self, Array[@native_types.ValueType]) -> Block
@@ -260,6 +263,7 @@ pub fn IntOverflowOp::to_repr(Self) -> @debug.Repr
 #derive(Eq, Hash, @debug.Debug)
 pub(all) enum IntUnaryOp {
   Not
+  Neg
   CountLeadingZeros
   CountTrailingZeros
   PopulationCount
@@ -339,7 +343,9 @@ pub(all) enum Operation {
   StorePair32(Int32)
   LoadIndexed(LoadSpec, Int32)
   Store(StoreSpec)
+  StoreImmediate(StoreSpec, UInt64)
   StoreIndexed(StoreSpec, Int32)
+  StoreIndexedImmediate(StoreSpec, Int32, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   AtomicLoad(AtomicSpec)
   AtomicStore(AtomicSpec)
@@ -405,18 +411,26 @@ pub fn SwitchCase::not_equal(Self, Self) -> Bool
 pub fn SwitchCase::to_repr(Self) -> @debug.Repr
 
 type TargetSink
-pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, supports_multiply_accumulate? : Bool, supports_bitfield_ops? : Bool, supports_shifted_add? : Bool, supports_shifted_add_immediate? : Bool, supports_unsigned_extend_add? : Bool, supports_indexed_memory? : Bool, supports_wide_multiply? : Bool, supports_memory_pairs? : Bool, supports_and_not? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
+pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, supports_multiply_accumulate? : Bool, supports_bitfield_ops? : Bool, supports_shifted_add? : Bool, supports_shifted_add_immediate? : Bool, supports_unsigned_extend_add? : Bool, supports_indexed_memory? : Bool, supports_arbitrary_address_scale? : Bool, supports_i64_indexed_memory? : Bool, supports_wide_multiply? : Bool, supports_memory_pairs? : Bool, supports_and_not? : Bool, supports_int_neg? : Bool, supports_reference_compare_fusion? : Bool, supports_float_branch_compare? : Bool, supports_bit_test_branch? : Bool, supports_vector_shift_immediate? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_store_immediate? : (@native_types.AccessWidth, UInt64) -> Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
 pub fn TargetSink::folds_unsigned_index_into_memory(Self) -> Bool
 pub fn TargetSink::supports_and_not(Self) -> Bool
+pub fn TargetSink::supports_arbitrary_address_scale(Self) -> Bool
+pub fn TargetSink::supports_bit_test_branch(Self) -> Bool
 pub fn TargetSink::supports_bitfield_ops(Self) -> Bool
+pub fn TargetSink::supports_float_branch_compare(Self) -> Bool
+pub fn TargetSink::supports_i64_indexed_memory(Self) -> Bool
 pub fn TargetSink::supports_indexed_memory(Self) -> Bool
 pub fn TargetSink::supports_int_binary_immediate(Self, IntBinaryOp, @native_types.ValueType, UInt64) -> Bool
 pub fn TargetSink::supports_int_compare_immediate(Self, @native_types.ValueType, UInt64) -> Bool
+pub fn TargetSink::supports_int_neg(Self) -> Bool
 pub fn TargetSink::supports_memory_pairs(Self) -> Bool
 pub fn TargetSink::supports_multiply_accumulate(Self) -> Bool
+pub fn TargetSink::supports_reference_compare_fusion(Self) -> Bool
 pub fn TargetSink::supports_shifted_add(Self) -> Bool
 pub fn TargetSink::supports_shifted_add_immediate(Self) -> Bool
+pub fn TargetSink::supports_store_immediate(Self, @native_types.AccessWidth, UInt64) -> Bool
 pub fn TargetSink::supports_unsigned_extend_add(Self) -> Bool
+pub fn TargetSink::supports_vector_shift_immediate(Self) -> Bool
 pub fn TargetSink::supports_wide_multiply(Self) -> Bool
 pub fn TargetSink::supports_xor_rotate(Self) -> Bool
 
@@ -432,6 +446,9 @@ pub(all) enum TargetTerminator {
   Branch(Int32, Int32, Array[Int32], Int32, Array[Int32])
   BranchIntCompare(IntComparison, Int32, Int32, Int32, Array[Int32], Int32, Array[Int32])
   BranchIntCompareImmediate(IntComparison, Int32, UInt64, Int32, Array[Int32], Int32, Array[Int32])
+  BranchFloatCompare(FloatComparison, Int32, Int32, Int32, Array[Int32], Int32, Array[Int32])
+  BranchBitTest(Bool, Int32, Int32, Int32, Array[Int32], Int32, Array[Int32])
+  BranchBitTestImmediate(Bool, Int32, UInt64, Int32, Array[Int32], Int32, Array[Int32])
   Switch(Int32, Array[TargetSwitchCase], Int32, Array[Int32])
   Return(Array[Int32])
   TailCall(@native_types.NativeCall, Array[Int32])
@@ -451,6 +468,9 @@ pub(all) enum Terminator {
   Branch(Value, Block, Array[Value], Block, Array[Value])
   BranchIntCompare(IntComparison, Value, Value, Block, Array[Value], Block, Array[Value])
   BranchIntCompareImmediate(IntComparison, Value, UInt64, Block, Array[Value], Block, Array[Value])
+  BranchFloatCompare(FloatComparison, Value, Value, Block, Array[Value], Block, Array[Value])
+  BranchBitTest(Bool, Value, Value, Block, Array[Value], Block, Array[Value])
+  BranchBitTestImmediate(Bool, Value, UInt64, Block, Array[Value], Block, Array[Value])
   Switch(Value, Array[SwitchCase], Block, Array[Value])
   Return(Array[Value])
   TailCall(@native_types.NativeCall, Array[Value])
@@ -686,6 +706,7 @@ pub(all) enum VectorOp {
   IntUnary(VectorLane, VectorIntUnaryOp)
   IntBinary(VectorLane, VectorIntBinaryOp)
   IntShift(VectorLane, VectorIntShiftOp)
+  IntShiftImmediate(VectorLane, VectorIntShiftOp, Int32)
   IntCompare(VectorLane, VectorIntComparison)
   FloatUnary(VectorLane, VectorFloatUnaryOp)
   FloatBinary(VectorLane, VectorFloatBinaryOp)

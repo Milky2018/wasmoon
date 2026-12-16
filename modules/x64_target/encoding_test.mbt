@@ -17,6 +17,44 @@ test "x64 callee cleanup handles argument areas beyond the RET immediate" {
 }
 
 ///|
+test "x64 immediate stores, RSP imm8, bit tests, and SIMD helpers round-trip decode" {
+  let code : Array[Byte] = []
+  let buffer = @x64_target.CodeBuffer(code)
+  buffer.x86_emit_sub_rsp_imm(16)
+  buffer.x86_emit_add_rsp_imm(16)
+  buffer.x86_emit_mov_m8_imm8(7, 4, 0x7f)
+  buffer.x86_emit_mov_m16_imm16(7, 8, 0x1234)
+  buffer.x86_emit_mov_m32_imm32(7, 12, -5)
+  buffer.x86_emit_mov_m64_imm32_sext(7, 16, -9)
+  buffer.x86_emit_mov_m32_imm32_indexed(7, 1, 2, 20, 42)
+  buffer.x86_emit_test_imm(R32, 1, 7)
+  buffer.x86_emit_test_imm(R64, 8, -16)
+  buffer.x86_emit_xmm(Ptest, 1, 1)
+  buffer.x86_emit_pcmpeq_xmm_xmm(D64, 2, 1)
+  buffer.x86_emit_vex_pcmpeq_xmm(D64, 3, 2, 1)
+  buffer.x86_emit_xmm(Andnpd, 4, 5)
+  buffer.x86_emit_psraw_xmm_imm8(6, 3)
+  buffer.x86_emit_vex_psll_xmm_imm8(S32, 2, 3, 5)
+  buffer.x86_emit_vex_psrl_xmm_imm8(D64, 9, 10, 7)
+  buffer.x86_emit_vex_psra_xmm_imm8(H16, 11, 12, 4)
+  buffer.x86_emit_vex_palignr_xmm_imm8(1, 2, 3, 8)
+  let expected = [
+    "sub rsp, 16", "add rsp, 16", "mov byte ptr [rdi + 4], 127", "mov word ptr [rdi + 8], 4660",
+    "mov dword ptr [rdi + 12], -5", "mov qword ptr [rdi + 16], -9", "mov dword ptr [rdi + rcx*4 + 20], 42",
+    "test ecx, 7", "test r8, -16", "ptest xmm1, xmm1", "pcmpeqq xmm2, xmm1", "vpcmpeqq xmm3, xmm2, xmm1",
+    "andnpd xmm4, xmm5", "psraw xmm6, 3", "vpslld xmm2, xmm3, 5", "vpsrlq xmm9, xmm10, 7",
+    "vpsraw xmm11, xmm12, 4", "vpalignr xmm1, xmm2, xmm3, 8",
+  ]
+  let mut offset = 0
+  for line in expected {
+    let (size, text) = @x64_target.decode_instruction(code[offset:]).unwrap()
+    assert_eq(text, line)
+    offset += size
+  }
+  assert_eq(offset, code.length())
+}
+
+///|
 test "x64 pairwise i16 add uses horizontal lane semantics" {
   let code : Array[Byte] = []
   let buffer = @x64_target.CodeBuffer(code)

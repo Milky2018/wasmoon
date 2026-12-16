@@ -164,6 +164,18 @@ pub fn CodeBuffer::x86_emit_gpr_imm(
 }
 
 ///|
+/// Emit `test r32, imm32` or `test r64, imm32` (sign-extended to 64 bits).
+pub fn CodeBuffer::x86_emit_test_imm(
+  self : CodeBuffer,
+  width : GprEncodingWidth,
+  operand : Int32,
+  imm : Int32,
+) -> Unit {
+  self.emit_gpr_group(width, 0xF7, 0, operand)
+  emit_u32_le(self, imm)
+}
+
+///|
 pub fn CodeBuffer::x86_emit_imul_imm(
   self : CodeBuffer,
   width : GprEncodingWidth,
