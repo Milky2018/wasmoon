@@ -74,8 +74,6 @@ pub fn decode_context_field(@milkir.ContextField) -> @Milky2018/wasmoon_compiler
 
 pub fn decode_error(@milkir.ExtOp) -> String?
 
-pub fn decode_global_cell_context_field(@milkir.ContextField) -> Int32?
-
 pub fn decode_memory_base_context_field(@milkir.ContextField) -> Int32?
 
 pub fn decode_opcode(@milkir.Opcode) -> @Milky2018/wasmoon_compiler/wasm_milkir.WasmOpcode?

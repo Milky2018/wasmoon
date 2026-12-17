@@ -25,7 +25,6 @@ pub using @compiler {
   decode,
   decode_context_field,
   decode_error,
-  decode_global_cell_context_field,
   decode_memory_base_context_field,
   decode_opcode,
   delegate,

@@ -131,7 +131,7 @@ pub fn optimize_with_level(
 ///|
 fn has_gc_or_reference_candidates(
   function : @milkir.Function,
-  expand_checked_leaves : Bool,
+  formbt_profile : Bool,
 ) -> Bool {
   function.blocks.any(block => {
     function
@@ -147,7 +147,7 @@ fn has_gc_or_reference_candidates(
           | ExecutableFuncRefEq(_)
           | GetFuncRef(_),
         ) => true
-        Some(StructNewDefault(_) | StructSet(_, _)) => expand_checked_leaves
+        Some(StructNewDefault(_) | StructSet(_, _)) => formbt_profile
         _ => false
       }
     })
@@ -159,12 +159,11 @@ fn optimize_gc_structures(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   level : @generic.OptLevel,
-  expand_checked_leaves : Bool,
+  formbt_profile : Bool,
   verify_ir : Bool,
 ) -> Bool raise @milkir.VerifyError {
   let mut gc_changed = false
-  if expand_checked_leaves &&
-    fold_immutable_constructor_reads(function, context) {
+  if formbt_profile && fold_immutable_constructor_reads(function, context) {
     @generic.simplify_cfg(function) |> ignore
     eliminate_dead_allocations(function) |> ignore
     gc_changed = true
@@ -180,7 +179,7 @@ fn optimize_gc_structures(
   let reference_changed = specialize_reference_loops(function, context)
   if reference_changed {
     gc_changed = true
-    if expand_checked_leaves {
+    if formbt_profile {
       @generic.simplify_cfg(function) |> ignore
     }
   }
@@ -192,13 +191,13 @@ fn optimize_gc_structures(
     promote_local_structs(function) {
     gc_changed = true
   }
-  if expand_checked_leaves && eliminate_dead_allocations(function) {
+  if formbt_profile && eliminate_dead_allocations(function) {
     gc_changed = true
   }
   if forward_loop_fields(function) {
     gc_changed = true
   }
-  if expand_checked_leaves && forward_block_struct_fields(function, context) {
+  if formbt_profile && forward_block_struct_fields(function, context) {
     gc_changed = true
   }
   if gc_changed {
@@ -206,12 +205,12 @@ fn optimize_gc_structures(
       @wasm_milkir.verify_function_with_context(function, context)
     }
     @generic.optimize_with_level(function, level) |> ignore
-    if expand_checked_leaves && eliminate_dead_allocations(function) {
+    if formbt_profile && eliminate_dead_allocations(function) {
       @generic.optimize_with_level(function, O1) |> ignore
+      if verify_ir {
+        @wasm_milkir.verify_function_with_context(function, context)
+      }
     }
-  } else if expand_checked_leaves && eliminate_dead_allocations(function) {
-    @generic.optimize_with_level(function, O1) |> ignore
-    gc_changed = true
   }
   gc_changed
 }

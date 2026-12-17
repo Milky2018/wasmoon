@@ -288,3 +288,76 @@ test "checked reference hit jumps directly to the loop header" {
   @wasm_milkir.verify_function_with_context(function, context)
   inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
 }
+
+///|
+test "multi-guard loop versioning specializes br_if latches despite post-loop calls and shared merges" {
+  let context = @wasm_milkir.WasmValidationContext::new(
+    {
+      function_contract: fn(_) { Some({ params: [I32], results: [I32], }) },
+      defined_type_contract: idx => {
+        match idx {
+          0 | 1 => Some(Function({ params: [I32], results: [I32], }))
+          _ => None
+        }
+      },
+      table_contract: fn(_) { None },
+      tag_contract: fn(_) { None },
+      memory_exists: fn(_) { false },
+      data_segment_exists: fn(_) { false },
+      element_segment_type: fn(_) { None },
+    },
+    function_types=Map([(0, 0), (1, 1), (2, 0)]),
+  )
+  let leaf0 = @milkir.FunctionBuilder("add_one")
+  leaf0.add_param(I64) |> ignore
+  let p0 = leaf0.add_param(I32)
+  leaf0.add_result(I32)
+  leaf0.return_([leaf0.iadd(p0, leaf0.iconst_i32(1))])
+  let leaf1 = @milkir.FunctionBuilder("mul_two")
+  leaf1.add_param(I64) |> ignore
+  let p1 = leaf1.add_param(I32)
+  leaf1.add_result(I32)
+  leaf1.return_([leaf1.imul(p1, leaf1.iconst_i32(2))])
+
+  let b = @milkir.FunctionBuilder("multi_guard_post_effect")
+  b.add_param(I64) |> ignore
+  let f_ref = b.add_param(CallableRef)
+  let g_ref = b.add_param(CallableRef)
+  let count = b.add_param(I32)
+  b.add_result(I32)
+  let header = b.create_block()
+  let i = b.add_block_param(header, I32)
+  let acc = b.add_block_param(header, I32)
+  let post_loop = b.create_block()
+  let merge = b.create_block()
+  let merged = b.add_block_param(merge, I32)
+  b.branch(
+    b.icmp_sgt(count, b.iconst_i32(0)),
+    header,
+    [b.iconst_i32(0), b.iconst_i32(0)],
+    merge,
+    [b.iconst_i32(0)],
+  )
+  b.switch_to_block(header)
+  let step1 = @wasm_milkir.call_ref_multi(b, 0, [I32], f_ref, [acc])[0]
+  let step2 = @wasm_milkir.call_ref_multi(b, 1, [I32], g_ref, [step1])[0]
+  let next_i = b.iadd(i, b.iconst_i32(1))
+  b.branch(b.icmp_slt(next_i, count), header, [next_i, step2], post_loop, [])
+  b.switch_to_block(post_loop)
+  let finalized = @wasm_milkir.call_multi(b, 2, [I32], [step2])[0]
+  b.jump(merge, [finalized])
+  b.switch_to_block(merge)
+  b.return_([merged])
+
+  let function = b.finalize()
+  optimize_with_level(
+    function,
+    context,
+    O2,
+    scalar_callees=Map([(0, leaf0.finalize()), (1, leaf1.finalize())]),
+  )
+  |> ignore
+  @wasm_milkir.verify_function_with_context(function, context)
+  inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
+  inspect(function.print().split("ext.wasm.call [2]").count(), content="2")
+}

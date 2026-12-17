@@ -326,6 +326,40 @@ fn can_reach_without(
 }
 
 ///|
+fn each_terminator_operand(
+  term : @milkir.Terminator,
+  visit : (@milkir.Value) -> Unit,
+) -> Unit {
+  match term {
+    Jump(_, args) | Return(args) => args.each(visit)
+    Branch(cond, _, yes_args, _, no_args) => {
+      visit(cond)
+      yes_args.each(visit)
+      no_args.each(visit)
+    }
+    Brz(cond, _, _) | Brnz(cond, _, _) | BrTable(cond, _, _) => visit(cond)
+    Trap(_, _) | TrapExit(_) => ()
+  }
+}
+
+///|
+fn remap_terminator_operands(
+  term : @milkir.Terminator,
+  remap : (@milkir.Value) -> @milkir.Value,
+) -> @milkir.Terminator {
+  match term {
+    Jump(target, args) => Jump(target, args.map(remap))
+    Branch(cond, yes, yes_args, no, no_args) =>
+      Branch(remap(cond), yes, yes_args.map(remap), no, no_args.map(remap))
+    Brz(cond, z, nz) => Brz(remap(cond), z, nz)
+    Brnz(cond, nz, z) => Brnz(remap(cond), nz, z)
+    BrTable(cond, targets, fallback) => BrTable(remap(cond), targets, fallback)
+    Return(vals) => Return(vals.map(remap))
+    Trap(_, _) | TrapExit(_) => term
+  }
+}
+
+///|
 /// Specialize a loop containing two or more sequential `ExecutableFuncRefEq`
 /// guards along its hot path. Iteration 0 runs the unmodified loop while
 /// tracking whether execution stayed exclusively on the guards' hit edges;
@@ -349,8 +383,15 @@ fn specialize_multi_guard_reference_loop(
     blocks_by_id[block.id] = block
   }
   guard blocks_by_id.get(latch_id) is Some(latch) &&
-    latch.terminator is Some(Jump(latch_target, _)) &&
-    latch_target == loop_.header else {
+    (match latch.terminator {
+      Some(Jump(latch_target, _)) => latch_target == loop_.header
+      Some(Branch(_, yes, _, no, _)) =>
+        (yes == loop_.header) != (no == loop_.header)
+      Some(Brnz(_, yes, no) | Brz(_, no, yes)) =>
+        blocks_by_id[loop_.header].params.is_empty() &&
+        (yes == loop_.header) != (no == loop_.header)
+      _ => false
+    }) else {
     return false
   }
   let reached : Map[Int32, Bool] = Map([])
@@ -362,16 +403,16 @@ fn specialize_multi_guard_reference_loop(
     if reached.contains(id) {
       continue
     }
-    if !dominance.dominates(loop_.header, id) {
+    if !loop_.contains(id) || !dominance.dominates(loop_.header, id) {
       valid = false
       break
     }
     reached[id] = true
     let block = blocks_by_id[id]
-    if loop_.contains(id) &&
-      active_guards.length() < 8 &&
+    if active_guards.length() < 8 &&
       block.terminator is Some(Branch(condition, hit, hit_args, miss, _)) &&
       hit != miss &&
+      loop_.contains(hit) &&
       producers.get(condition.id) is Some(check) &&
       @wasm_milkir.decode_opcode(check.opcode) is Some(ExecutableFuncRefEq(_)) &&
       check.args is [reference, raw_expected] {
@@ -388,7 +429,11 @@ fn specialize_multi_guard_reference_loop(
         continue
       }
     }
-    work.append(cfg.get_successors(id))
+    for next in cfg.get_successors(id) {
+      if loop_.contains(next) {
+        work.push(next)
+      }
+    }
   }
   if !valid || active_guards.length() < 2 || !reached.contains(latch_id) {
     return false
@@ -461,6 +506,114 @@ fn specialize_multi_guard_reference_loop(
           | Brnz(_, _, _),
         ) else {
         return false
+      }
+    }
+  }
+  let defined_in_reached : Map[Int32, (@milkir.Value, Int32)] = Map([])
+  for block in body {
+    for param in block.params {
+      defined_in_reached[param.0.id] = (param.0, block.id)
+    }
+    for id in function.block_instruction_ids(block) {
+      for res in function.instruction_by_id(id).unwrap().results {
+        defined_in_reached[res.id] = (res, block.id)
+      }
+    }
+  }
+  let live_out_ids : Array[Int32] = []
+  let live_out_set : Set[Int32] = Set([])
+  let outside_user_blocks : Set[Int32] = Set([])
+  for ext_block in sources {
+    if loop_.contains(ext_block.id) {
+      continue
+    }
+    let record_external = fn(val : @milkir.Value) {
+      if defined_in_reached.contains(val.id) {
+        outside_user_blocks.insert(ext_block.id)
+        if live_out_set.insert_and_check(val.id) {
+          live_out_ids.push(val.id)
+        }
+      }
+    }
+    for id in function.block_instruction_ids(ext_block) {
+      function.instruction_by_id(id).unwrap().args.each(record_external)
+    }
+    if ext_block.terminator is Some(term) {
+      each_terminator_operand(term, record_external)
+    }
+  }
+  if !live_out_ids.is_empty() {
+    let exit_targets : Set[Int32] = Set([])
+    for block in body {
+      let succs = match active_guards.get(block.id) {
+        Some(entry) => [entry.hit]
+        None => cfg.get_successors(block.id)
+      }
+      for succ in succs {
+        if !loop_.contains(succ) {
+          exit_targets.insert(succ)
+        }
+      }
+    }
+    if exit_targets.length() != 1 {
+      return false
+    }
+    let exit_id = exit_targets.iter().next().unwrap()
+    guard blocks_by_id.get(exit_id) is Some(exit_block) else { return false }
+    for use_block_id in outside_user_blocks {
+      if !dominance.dominates(exit_id, use_block_id) {
+        return false
+      }
+    }
+    let exit_preds : Array[Int32] = []
+    let seen_exit_preds : Set[Int32] = Set([])
+    for pred_id in cfg.get_predecessors(exit_id) {
+      if !seen_exit_preds.insert_and_check(pred_id) {
+        continue
+      }
+      guard blocks_by_id.get(pred_id) is Some(pred_blk) &&
+        pred_blk.terminator
+        is Some(
+          Jump(_, _)
+          | Branch(_, _, _, _, _)
+          | Brz(_, _, _)
+          | Brnz(_, _, _),
+        ) else {
+        return false
+      }
+      for vid in live_out_ids {
+        if !dominance.dominates(defined_in_reached[vid].1, pred_id) {
+          return false
+        }
+      }
+      exit_preds.push(pred_id)
+    }
+    let lcssa_map : Map[Int32, @milkir.Value] = Map([])
+    for vid in live_out_ids {
+      let (orig_val, _) = defined_in_reached[vid]
+      let phi = function.append_block_param(exit_block, orig_val.ty)
+      lcssa_map[vid] = phi
+      for pred_id in exit_preds {
+        append_loop_field_argument(blocks_by_id[pred_id], exit_id, orig_val)
+      }
+    }
+    for ext_block in sources {
+      if loop_.contains(ext_block.id) {
+        continue
+      }
+      for id in function.block_instruction_ids(ext_block) {
+        let inst = function.instruction_by_id(id).unwrap()
+        for i, arg in inst.args {
+          if lcssa_map.get(arg.id) is Some(phi) {
+            inst.args[i] = phi
+          }
+        }
+      }
+      if ext_block.terminator is Some(term) {
+        ext_block.set_terminator(
+          remap_terminator_operands(term, v => lcssa_map.get(v.id).unwrap_or(v)),
+          metadata=ext_block.terminator_metadata(),
+        )
       }
     }
   }
@@ -565,59 +718,67 @@ fn specialize_multi_guard_reference_loop(
       let pred = blocks_by_id[pred_id]
       let is_guard = active_guards.contains(pred_id)
       let carried = hit_val.get(pred_id).unwrap_or(zero)
-      fn edge_args(
-        target : Int32,
-        args : Array[@milkir.Value],
-        val : @milkir.Value,
-      ) -> Array[@milkir.Value] {
-        if target == block_id {
-          args + [val]
-        } else {
-          args
-        }
-      }
-      let next_term : @milkir.Terminator = match pred.terminator.unwrap() {
-        Jump(t, args) => Jump(t, edge_args(t, args, carried))
-        Branch(cond, yes, yes_args, no, no_args) =>
-          Branch(
-            cond,
-            yes,
-            edge_args(yes, yes_args, carried),
-            no,
-            edge_args(no, no_args, if is_guard { zero } else { carried }),
-          )
-        Brz(cond, left, right) =>
-          Branch(
-            cond,
-            right,
-            edge_args(right, [], carried),
-            left,
-            edge_args(left, [], carried),
-          )
-        Brnz(cond, left, right) =>
-          Branch(
-            cond,
-            left,
-            edge_args(left, [], carried),
-            right,
-            edge_args(right, [], carried),
-          )
-        other => other
-      }
-      pred.set_terminator(next_term, metadata=pred.terminator_metadata())
+      append_loop_field_argument(
+        pred,
+        block_id,
+        carried,
+        no_value=if is_guard { zero } else { carried },
+      )
     }
   }
-  guard latch.terminator is Some(Jump(_, backedge_args)) else { return false }
-  latch.set_terminator(
-    Branch(
-      hit_val[latch_id],
-      fast[loop_.header].id,
-      backedge_args.copy(),
-      loop_.header,
-      backedge_args,
-    ),
-    metadata=latch.terminator_metadata(),
-  )
+  let latch_hit = hit_val[latch_id]
+  let next_latch_term : @milkir.Terminator = match latch.terminator.unwrap() {
+    Jump(_, backedge_args) =>
+      Branch(
+        latch_hit,
+        fast[loop_.header].id,
+        backedge_args.copy(),
+        loop_.header,
+        backedge_args,
+      )
+    Branch(cond, yes, yes_args, no, no_args) => {
+      let dispatch = function.new_block0()
+      let backedge_args = if yes == loop_.header { yes_args } else { no_args }
+      dispatch.set_terminator(
+        Branch(
+          latch_hit,
+          fast[loop_.header].id,
+          backedge_args.copy(),
+          loop_.header,
+          backedge_args,
+        ),
+      )
+      if yes == loop_.header {
+        Branch(cond, dispatch.id, [], no, no_args)
+      } else {
+        Branch(cond, yes, yes_args, dispatch.id, [])
+      }
+    }
+    Brnz(cond, yes, no) => {
+      let dispatch = function.new_block0()
+      dispatch.set_terminator(
+        Branch(latch_hit, fast[loop_.header].id, [], loop_.header, []),
+      )
+      if yes == loop_.header {
+        Brnz(cond, dispatch.id, no)
+      } else {
+        Brnz(cond, yes, dispatch.id)
+      }
+    }
+    Brz(cond, z_target, nz_target) => {
+      let dispatch = function.new_block0()
+      dispatch.set_terminator(
+        Branch(latch_hit, fast[loop_.header].id, [], loop_.header, []),
+      )
+      if z_target == loop_.header {
+        Brz(cond, dispatch.id, nz_target)
+      } else {
+        Brz(cond, z_target, dispatch.id)
+      }
+    }
+    _ => return false
+  }
+  latch.set_terminator(next_latch_term, metadata=latch.terminator_metadata())
   let reachable : Map[Int32, Bool] = Map([])
   for id in @milkir.CFG::build(function).reverse_postorder() {
     reachable[id] = true

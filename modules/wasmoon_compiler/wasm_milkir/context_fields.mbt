@@ -51,14 +51,6 @@ pub fn decode_memory_base_context_field(field : @milkir.ContextField) -> Int32? 
 }
 
 ///|
-pub fn decode_global_cell_context_field(field : @milkir.ContextField) -> Int32? {
-  match decode_context_field(field) {
-    Some(GlobalCell(index)) => Some(index)
-    _ => None
-  }
-}
-
-///|
 pub fn validate_global_value(data : @milkir.GlobalValueData) -> String? {
   match data {
     ContextField(field, stability, region) =>

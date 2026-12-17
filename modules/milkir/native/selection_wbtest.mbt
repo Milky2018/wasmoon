@@ -1346,4 +1346,35 @@ test "negation, float branch, bit-test branch, reference fusion, and vector imme
     t_ref_bts.operations,
     content="[IntBitTestSelectImmediate(true, 2147483648)]",
   )
+
+  let b_dom = @milkir.FunctionBuilder("shared_reg_bittest_mask_dominance")
+  let pred = b_dom.add_param(I32)
+  let x = b_dom.add_param(I64)
+  let y = b_dom.add_param(I64)
+  let arm1 = b_dom.add_param(I64)
+  let arm2 = b_dom.add_param(I64)
+  b_dom.add_result(I64)
+  let left_blk = b_dom.create_block()
+  let right_blk = b_dom.create_block()
+  let shared_mask = b_dom.iconst(I64, 0x12345L)
+  b_dom.branch(pred, left_blk, [], right_blk, [])
+  b_dom.switch_to_block(left_blk)
+  let m1 = b_dom.band(x, shared_mask)
+  let c1 = b_dom.icmp(Ne, m1, b_dom.iconst(I64, 0L))
+  b_dom.return_([b_dom.select(c1, arm1, arm2)])
+  b_dom.switch_to_block(right_blk)
+  let m2 = b_dom.band(y, shared_mask)
+  let c2 = b_dom.icmp(Ne, m2, b_dom.iconst(I64, 0L))
+  b_dom.return_([b_dom.select(c2, arm2, arm1)])
+  let t_dom = trace_lowering(
+    b_dom.finalize(),
+    supports_bit_test_select=true,
+    binary_immediates=true,
+    supports_bit_test_immediate=fn(_, _) { false },
+  )
+  debug_inspect(
+    t_dom.operations,
+    content="[I64Const(74565), IntBitTestSelect(true), IntBitTestSelect(true)]",
+  )
+  debug_inspect(t_dom.operation_blocks, content="[0, 2, 1]")
 }

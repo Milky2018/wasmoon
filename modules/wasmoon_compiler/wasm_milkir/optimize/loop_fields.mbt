@@ -3,23 +3,37 @@ fn append_loop_field_argument(
   block : @milkir.Block,
   header : Int32,
   value : @milkir.Value,
+  no_value~ : @milkir.Value = value,
 ) -> Unit {
   fn args_for(
     target : Int32,
     args : Array[@milkir.Value],
+    carried : @milkir.Value,
   ) -> Array[@milkir.Value] {
     if target == header {
-      args + [value]
+      args + [carried]
     } else {
       args
     }
   }
   let term : @milkir.Terminator = match block.terminator.unwrap() {
-    Jump(target, args) => Jump(target, args + [value])
+    Jump(target, args) => Jump(target, args_for(target, args, value))
     Branch(condition, yes, yes_args, no, no_args) =>
-      Branch(condition, yes, args_for(yes, yes_args), no, args_for(no, no_args))
+      Branch(
+        condition,
+        yes,
+        args_for(yes, yes_args, value),
+        no,
+        args_for(no, no_args, no_value),
+      )
     Brz(condition, no, yes) | Brnz(condition, yes, no) =>
-      Branch(condition, yes, args_for(yes, []), no, args_for(no, []))
+      Branch(
+        condition,
+        yes,
+        args_for(yes, [], value),
+        no,
+        args_for(no, [], no_value),
+      )
     _ => abort("loop field edge was not admitted")
   }
   block.set_terminator(term, metadata=block.terminator_metadata())

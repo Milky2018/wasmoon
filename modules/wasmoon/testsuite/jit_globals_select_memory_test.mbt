@@ -133,32 +133,36 @@ test "differential: ascending and descending constant-offset stores and paired l
 test "differential: multi-guard call_ref loop specialization and funcref hoisting across O0..O3" {
   let wat =
     #|(module
-    #|  (type $bin (func (param i32 i32) (result i32)))
+    #|  (type $bin1 (func (param i32 i32) (result i32)))
+    #|  (type $bin2 (func (param i32 i32) (result i32)))
+    #|  (global $post_calls (mut i32) (i32.const 0))
     #|  (elem declare func $step_a $step_b $step_alt)
-    #|  (func $step_a (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|  (func $step_a (type $bin1) (param $acc i32) (param $i i32) (result i32)
     #|    (i32.add (local.get $acc) (i32.add (local.get $i) (i32.const 1))))
-    #|  (func $step_b (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|  (func $step_b (type $bin2) (param $acc i32) (param $i i32) (result i32)
     #|    (i32.add (local.get $acc) (i32.mul (local.get $i) (i32.const 3))))
-    #|  (func $step_alt (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|  (func $step_alt (type $bin1) (param $acc i32) (param $i i32) (result i32)
     #|    (i32.sub (local.get $acc) (local.get $i)))
-    #|  (func $drive (param $f (ref $bin)) (param $g (ref $bin)) (param $n i32) (result i32)
+    #|  (func $record_post (param $v i32) (result i32)
+    #|    (global.set $post_calls (i32.add (global.get $post_calls) (i32.const 10)))
+    #|    (i32.add (local.get $v) (global.get $post_calls)))
+    #|  (func $drive (param $f (ref $bin1)) (param $g (ref $bin2)) (param $n i32) (result i32)
     #|    (local $i i32)
     #|    (local $acc i32)
-    #|    (loop $l
-    #|      (if (i32.lt_s (local.get $i) (local.get $n))
-    #|        (then
+    #|    (if (result i32) (i32.gt_s (local.get $n) (i32.const 0))
+    #|      (then
+    #|        (loop $l
     #|          (local.set $acc
-    #|            (call_ref $bin (local.get $acc) (local.get $i) (local.get $f)))
+    #|            (call_ref $bin1 (local.get $acc) (local.get $i) (local.get $f)))
     #|          (local.set $acc
-    #|            (call_ref $bin (local.get $acc) (local.get $i) (local.get $g)))
+    #|            (call_ref $bin2 (local.get $acc) (local.get $i) (local.get $g)))
     #|          (local.set $acc
-    #|            (call_ref $bin (local.get $acc) (i32.const 2) (ref.func $step_a)))
+    #|            (call_ref $bin1 (local.get $acc) (i32.const 2) (ref.func $step_a)))
     #|          (local.set $i (i32.add (local.get $i) (i32.const 1)))
-    #|          (br $l)
+    #|          (br_if $l (i32.lt_s (local.get $i) (local.get $n)))
     #|        )
-    #|      )
-    #|    )
-    #|    (local.get $acc)
+    #|        (call $record_post (local.get $acc)))
+    #|      (else (i32.const -1)))
     #|  )
     #|  (func (export "run") (param $mode i32) (param $n i32) (result i32)
     #|    (if (result i32) (local.get $mode)
@@ -181,6 +185,15 @@ test "differential: multi-guard call_ref loop specialization and funcref hoistin
         wat,
         "run",
         [I32(0), I32(8)],
+        level,
+      ),
+      content="matched",
+    )
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(
+        wat,
+        "run",
+        [I32(1), I32(0)],
         level,
       ),
       content="matched",

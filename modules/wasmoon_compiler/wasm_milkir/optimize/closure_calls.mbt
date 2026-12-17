@@ -346,6 +346,36 @@ fn rewrite_call_ref_to_direct(
 }
 
 ///|
+fn emit_closure_target_guard(
+  f : @milkir.Function,
+  block : @milkir.Block,
+  inst : @milkir.Inst,
+  reference : @milkir.Value,
+  target : Int32,
+) -> (@milkir.Block, @milkir.Block) {
+  let condition = f.new_value(I32)
+  let check = f.new_inst(
+    Ext(
+      @wasm_milkir.encode(ExecutableFuncRefEq(target)),
+      Signature([CallableRef, CallableRef], [I32]),
+    ),
+    [inst.args[0], reference],
+    [condition],
+  )
+  for item in inst.metadata {
+    check.add_metadata(item)
+  }
+  block.append_inst(check)
+  let hit = f.new_block0()
+  let miss = f.new_block0()
+  block.set_terminator(
+    Branch(condition, hit.id, [], miss.id, []),
+    metadata=inst.metadata.copy(),
+  )
+  (hit, miss)
+}
+
+///|
 /// Check at the first call, after any preceding traps. On a miss, replay
 /// the read-only prefix in the original wrapper so subsequent slot reads
 /// observe any mutations made by the replacement.
@@ -377,24 +407,8 @@ fn resolve_closure_instruction(
       }
     Some(CallRef(_)) =>
       if first {
-        let condition = f.new_value(I32)
-        let check = f.new_inst(
-          Ext(
-            @wasm_milkir.encode(ExecutableFuncRefEq(target)),
-            Signature([CallableRef, CallableRef], [I32]),
-          ),
-          [inst.args[0], reference],
-          [condition],
-        )
-        for item in inst.metadata {
-          check.add_metadata(item)
-        }
-        block.append_inst(check)
-        let hit = f.new_block0()
-        let miss = f.new_block0()
-        block.set_terminator(
-          Branch(condition, hit.id, [], miss.id, []),
-          metadata=inst.metadata.copy(),
+        let (hit, miss) = emit_closure_target_guard(
+          f, block, inst, reference, target,
         )
         let result = f.new_value(wrapper.results[0].ty)
         let original = f.new_inst(wrapper.opcode, wrapper.args.copy(), [result])
@@ -406,28 +420,12 @@ fn resolve_closure_instruction(
         current = hit
         rewrite_call_ref_to_direct(inst, target, sites)
       } else if guard_subsequent {
-        let condition = f.new_value(I32)
-        let check = f.new_inst(
-          Ext(
-            @wasm_milkir.encode(ExecutableFuncRefEq(target)),
-            Signature([CallableRef, CallableRef], [I32]),
-          ),
-          [inst.args[0], reference],
-          [condition],
+        let (hit, miss) = emit_closure_target_guard(
+          f, block, inst, reference, target,
         )
-        for item in inst.metadata {
-          check.add_metadata(item)
-        }
-        block.append_inst(check)
-        let hit = f.new_block0()
-        let miss = f.new_block0()
         let join = f.new_block0()
         let res_ty = inst.results[0].ty
         let joined = f.append_block_param(join, res_ty)
-        block.set_terminator(
-          Branch(condition, hit.id, [], miss.id, []),
-          metadata=inst.metadata.copy(),
-        )
         let fast_args = inst.args[1:].to_owned()
         let fast_res = f.new_value(res_ty)
         let direct = f.new_inst(

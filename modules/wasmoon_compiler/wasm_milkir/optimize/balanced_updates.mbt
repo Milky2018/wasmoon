@@ -81,6 +81,24 @@ fn block_covers_payload(
 }
 
 ///|
+fn rc_header_pointer(
+  f : @milkir.Function,
+  load : @milkir.Inst,
+) -> @milkir.Value? {
+  guard load.opcode is Memory(LoadAt(I32, 0L)) &&
+    heap_i32_address(f, load) is Some((_, index, _)) &&
+    f.defining_inst(index)
+    is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header], .. }) &&
+    f.defining_inst(header)
+    is Some({ opcode: Scalar(IntBinary(Sub)), args: [p, eight], .. }) &&
+    p.ty == I32 &&
+    is_constant(f, eight, 8L) else {
+    return None
+  }
+  Some(p)
+}
+
+///|
 /// The signed header is unchanged for counts below 32. For larger counts
 /// adding 32 then subtracting 32 cancels, except when the addition crosses
 /// INT_MAX. In that case the original increment stays and the decrement
@@ -104,14 +122,7 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
       inc != middle &&
       middle != first.id &&
       f.defining_inst(rc) is Some(load) &&
-      load.opcode is Memory(LoadAt(I32, 0L)) &&
-      heap_i32_address(f, load) is Some((_, index, _)) &&
-      f.defining_inst(index)
-      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header], .. }) &&
-      f.defining_inst(header)
-      is Some({ opcode: Scalar(IntBinary(Sub)), args: [p, eight], .. }) &&
-      p.ty == I32 &&
-      is_constant(f, eight, 8L) &&
+      rc_header_pointer(f, load) is Some(p) &&
       header_update(f, blocks[inc], load, true) == Some(middle) &&
       cfg.get_predecessors(inc) == [first.id] &&
       cfg.get_predecessors(middle).length() == 2 else {
@@ -270,14 +281,7 @@ fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
       inc1 != second_id &&
       second_id != first.id &&
       f.defining_inst(rc1) is Some(load1) &&
-      load1.opcode is Memory(LoadAt(I32, 0L)) &&
-      heap_i32_address(f, load1) is Some((_, index1, _)) &&
-      f.defining_inst(index1)
-      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header1], .. }) &&
-      f.defining_inst(header1)
-      is Some({ opcode: Scalar(IntBinary(Sub)), args: [p1, eight1], .. }) &&
-      p1.ty == I32 &&
-      is_constant(f, eight1, 8L) &&
+      rc_header_pointer(f, load1) is Some(p1) &&
       cfg.get_predecessors(inc1) == [first.id] &&
       header_update(f, blocks[inc1], load1, true) == Some(second_id) else {
       continue
@@ -294,14 +298,7 @@ fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
       cfg.get_predecessors(inc2) == [second_id] &&
       f.defining_inst(rc2) is Some(load2) &&
       second.instruction_ids().contains(load2.id) &&
-      load2.opcode is Memory(LoadAt(I32, 0L)) &&
-      heap_i32_address(f, load2) is Some((_, index2, _)) &&
-      f.defining_inst(index2)
-      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header2], .. }) &&
-      f.defining_inst(header2)
-      is Some({ opcode: Scalar(IntBinary(Sub)), args: [p2, eight2], .. }) &&
-      p2 == p1 &&
-      is_constant(f, eight2, 8L) &&
+      rc_header_pointer(f, load2) == Some(p1) &&
       header_update(f, blocks[inc2], load2, true) == Some(done2) else {
       continue
     }

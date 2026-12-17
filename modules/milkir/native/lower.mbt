@@ -1874,33 +1874,7 @@ fn lower_verified_construction(
     .unwrap_or(fn(_) { false })
   let cfg = @milkir.CFG::build(function)
   let facts = build_selection_facts(
-    function,
-    sink.supports_xor_rotate(),
-    sink.supports_multiply_accumulate(),
-    sink.supports_bitfield_ops(),
-    sink.supports_shifted_add(),
-    sink.supports_shifted_add_immediate(),
-    sink.supports_unsigned_extend_add(),
-    sink.supports_indexed_memory(),
-    sink.supports_arbitrary_address_scale(),
-    sink.supports_i64_indexed_memory(),
-    sink.supports_wide_multiply(),
-    sink.supports_and_not(),
-    sink.supports_int_neg(),
-    sink.supports_reference_compare_fusion(),
-    sink.supports_float_branch_compare(),
-    sink.supports_bit_test_branch(),
-    sink.supports_bit_test_select(),
-    sink.supports_vector_shift_immediate(),
-    parameter_types,
-    root_free_extension,
-    sink.folds_unsigned_index_into_memory(),
-    fn(width, bits) { sink.supports_store_immediate(width, bits) },
-    fn(operation, ty, bits) {
-      sink.supports_int_binary_immediate(operation, ty, bits)
-    },
-    fn(ty, bits) { sink.supports_int_compare_immediate(ty, bits) },
-    fn(ty, bits) { sink.supports_bit_test_immediate(ty, bits) },
+    function, sink, parameter_types, root_free_extension,
   )
   let value_types = facts.value_types
   let gc_roots = if facts.needs_gc_liveness {

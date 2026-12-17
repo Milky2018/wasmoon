@@ -174,8 +174,9 @@ into a direct call when it proves the table is private and immutable, the
 slot is constant and the local target has the exact expected type. Each
 profile applies its usual inlining policy to the resulting direct calls.
 
-For MoonBit modules built with `--target wasm` (linear memory), try
-`wasmoon run --formbt program.wasm`. The profile inlines small range checks
+For MoonBit modules built with `--target wasm` (linear memory) or
+`--target wasm-gc`, try `wasmoon run --formbt program.wasm`. On linear-memory
+modules, the profile inlines small range checks
 in loops, preserving trap behavior. At O2 and O3 it doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
@@ -184,9 +185,13 @@ remaining scalar inlining budget can cover straight-line header writers and
 numeric getters outside loops or in loops of up to ten blocks. These leaves
 perform at most two ordinary loads or stores in total. Getters take one to
 three arguments and only read memory. Each inlined access retains its Wasm trap
-frame, and entry cancellation polls are preserved. At lower optimization
-levels the profile enables only range-check inlining. The default and tuned
-modes use separate JIT cache entries.
+frame, entry cancellation polls are preserved, balanced RC updates cancel across
+dominating non-trapping reads or merge consecutive increments, and nearby
+covered word accesses merge or pair. On Wasm-GC modules at O2 and O3, `--formbt`
+also specializes non-escaping closure and trait-adapter calls, forwards same-block
+struct writes, and eliminates unused non-escaping GC struct allocations. At lower
+optimization levels the profile enables only range-check inlining. The default
+and tuned modes use separate JIT cache entries.
 
 On AArch64, a cancellation poll saves live caller-saved registers only when
 it calls the runtime. This applies in either profile when the poll has no GC

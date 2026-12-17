@@ -755,35 +755,40 @@ fn selection_tracks_shared_consumers(
 ///|
 fn build_selection_facts(
   function : @milkir.Function,
-  supports_xor_rotate : Bool,
-  supports_multiply_accumulate : Bool,
-  supports_bitfield_ops : Bool,
-  supports_shifted_add : Bool,
-  supports_shifted_add_immediate : Bool,
-  supports_unsigned_extend_add : Bool,
-  supports_indexed_memory : Bool,
-  supports_arbitrary_address_scale : Bool,
-  supports_i64_indexed_memory : Bool,
-  supports_wide_multiply : Bool,
-  supports_and_not : Bool,
-  supports_int_neg : Bool,
-  supports_reference_compare_fusion : Bool,
-  supports_float_branch_compare : Bool,
-  supports_bit_test_branch : Bool,
-  supports_bit_test_select : Bool,
-  supports_vector_shift_immediate : Bool,
+  sink : @lowering.TargetSink,
   parameter_types : Array[@native_types.ValueType],
   root_free_extension : (@milkir.ExtOp) -> Bool,
-  folds_unsigned_index_into_memory : Bool,
-  supports_store_immediate : (@native_types.AccessWidth, UInt64) -> Bool,
-  supports_int_binary_immediate : (
-    @lowering.IntBinaryOp,
-    @native_types.ValueType,
-    UInt64,
-  ) -> Bool,
-  supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
-  supports_bit_test_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> SelectionFacts {
+  let supports_xor_rotate = sink.supports_xor_rotate()
+  let supports_multiply_accumulate = sink.supports_multiply_accumulate()
+  let supports_bitfield_ops = sink.supports_bitfield_ops()
+  let supports_shifted_add = sink.supports_shifted_add()
+  let supports_shifted_add_immediate = sink.supports_shifted_add_immediate()
+  let supports_unsigned_extend_add = sink.supports_unsigned_extend_add()
+  let supports_indexed_memory = sink.supports_indexed_memory()
+  let supports_arbitrary_address_scale = sink.supports_arbitrary_address_scale()
+  let supports_i64_indexed_memory = sink.supports_i64_indexed_memory()
+  let supports_wide_multiply = sink.supports_wide_multiply()
+  let supports_and_not = sink.supports_and_not()
+  let supports_int_neg = sink.supports_int_neg()
+  let supports_reference_compare_fusion = sink.supports_reference_compare_fusion()
+  let supports_float_branch_compare = sink.supports_float_branch_compare()
+  let supports_bit_test_branch = sink.supports_bit_test_branch()
+  let supports_bit_test_select = sink.supports_bit_test_select()
+  let supports_vector_shift_immediate = sink.supports_vector_shift_immediate()
+  let folds_unsigned_index_into_memory = sink.folds_unsigned_index_into_memory()
+  let supports_store_immediate = fn(width, bits) {
+    sink.supports_store_immediate(width, bits)
+  }
+  let supports_int_binary_immediate = fn(operation, ty, bits) {
+    sink.supports_int_binary_immediate(operation, ty, bits)
+  }
+  let supports_int_compare_immediate = fn(ty, bits) {
+    sink.supports_int_compare_immediate(ty, bits)
+  }
+  let supports_bit_test_immediate = fn(ty, bits) {
+    sink.supports_bit_test_immediate(ty, bits)
+  }
   let wide_multiply_partners : FixedArray[WideMultiplyPartner?] = FixedArray::make(
     function.next_inst_id,
     None,
@@ -1144,23 +1149,25 @@ fn store_absorbs_constant_payload(
 }
 
 ///|
-/// Return `Some(Some((input, selected_constant)))` when `masked` fuses into an
-/// immediate bit-test branch or select, `Some(None)` when fused into a register
-/// bit-test branch or select, or `None` when `masked` is not fused.
+priv enum BitTestMaskFusion {
+  NotFused
+  RegisterBitTest
+  ImmediateBitTest(@milkir.Value, @milkir.Value)
+}
+
+///|
 fn bit_test_fusion_for_mask(
   masked : @milkir.Value,
   facts : SelectionFacts,
-) -> (@milkir.Value, @milkir.Value)?? {
-  let match_condition_consumer = fn(
-    cond : @milkir.Value,
-  ) -> (@milkir.Value, @milkir.Value)?? {
+) -> BitTestMaskFusion {
+  let match_condition_consumer = fn(cond : @milkir.Value) -> BitTestMaskFusion {
     let consumer = facts.consumers[cond.id]
     if consumer == -1 && facts.supports_bit_test_branch {
       return match select_branch_lowering(cond, facts) {
         Some(BitTestImmediate(input, selected_constant, _, _)) =>
-          Some(Some((input, selected_constant)))
-        Some(BitTest(_, _, _)) => Some(None)
-        _ => None
+          ImmediateBitTest(input, selected_constant)
+        Some(BitTest(_, _, _)) => RegisterBitTest
+        _ => NotFused
       }
     }
     if facts.uses[cond.id] == 1 &&
@@ -1171,15 +1178,16 @@ fn bit_test_fusion_for_mask(
       sel_inst.args.get(0) == Some(cond) {
       return match select_scalar_lowering(sel_inst, facts) {
         Some(BitTestImmediateSelect(input, selected_constant, _, _, _, _)) =>
-          Some(Some((input, selected_constant)))
-        Some(BitTestSelect(_, _, _, _, _)) => Some(None)
-        _ => None
+          ImmediateBitTest(input, selected_constant)
+        Some(BitTestSelect(_, _, _, _, _)) => RegisterBitTest
+        _ => NotFused
       }
     }
-    None
+    NotFused
   }
-  if match_condition_consumer(masked) is Some(fused) {
-    return Some(fused)
+  let direct = match_condition_consumer(masked)
+  if !(direct is NotFused) {
+    return direct
   }
   if facts.uses[masked.id] == 1 &&
     facts.consumers[masked.id] >= 0 &&
@@ -1189,7 +1197,7 @@ fn bit_test_fusion_for_mask(
     cmp_inst.results is [condition] {
     return match_condition_consumer(condition)
   }
-  None
+  NotFused
 }
 
 ///|
@@ -1216,6 +1224,18 @@ fn consumer_selects_constant(
     select_scalar_lowering(consumer, facts)
     is Some(MultiplyAccumulate(_, _, _, _)) {
     return false
+  }
+  // A folded bit-test `And` disappears too; when the fused bit-test requires a
+  // register mask, the constant must keep its dominating SSA definition even if
+  // an unfused `And` would have accepted an immediate.
+  if instruction.opcode is Scalar(IntBinary(And)) &&
+    instruction.results is [masked] {
+    match bit_test_fusion_for_mask(masked, facts) {
+      ImmediateBitTest(input, selected_constant) =>
+        return selected_constant == constant && input != constant
+      RegisterBitTest => return false
+      NotFused => ()
+    }
   }
   // Test the actual selected recipe. A fused shifted add or multiply-add may
   // require a register even when the unfused operation accepts an immediate.
@@ -1276,14 +1296,6 @@ fn consumer_selects_constant(
       ) {
       return true
     }
-  }
-  if instruction.opcode is Scalar(IntBinary(And)) &&
-    instruction.results is [masked] &&
-    bit_test_fusion_for_mask(masked, facts)
-    is Some(Some((input, selected_constant))) &&
-    selected_constant == constant &&
-    input != constant {
-    return true
   }
   if store_absorbs_constant_payload(instruction, constant, facts) {
     let mut other_uses_absorbed = true
@@ -1429,7 +1441,8 @@ fn compute_should_defer_instruction(
       } else {
         false
       }
-    Scalar(IntBinary(And)) => bit_test_fusion_for_mask(result, facts) is Some(_)
+    Scalar(IntBinary(And)) =>
+      !(bit_test_fusion_for_mask(result, facts) is NotFused)
     Scalar(IntBinary(Mul)) =>
       if facts.wide_multiply_partners[instruction.id] is Some(_) {
         false
