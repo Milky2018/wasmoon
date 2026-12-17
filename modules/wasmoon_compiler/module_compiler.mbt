@@ -456,10 +456,31 @@ pub fn jit_function_name(mod_ : @types.Module, func_idx : Int32) -> String {
 }
 
 ///|
+// Keep the first nonempty alias. Resolve names on demand so a sparse compile
+// mask doesn't allocate default strings for every function in the module.
+fn indexed_function_names(mod_ : @types.Module) -> (Int32) -> String {
+  let exports : Map[Int32, String] = Map([])
+  for exp in mod_.exports {
+    if exp.desc is Func(i) && !exp.name.is_empty() && !exports.contains(i) {
+      exports[i] = exp.name
+    }
+  }
+  fn(i) {
+    if mod_.func_names.get(i) is Some(name) && !name.is_empty() {
+      name
+    } else if exports.get(i) is Some(name) {
+      name
+    } else {
+      "func_\{i}"
+    }
+  }
+}
+
+///|
 pub fn build_jit_function_names(mod_ : @types.Module) -> Array[String] {
   let total_funcs = @types.count_func_imports(mod_.imports) +
     mod_.funcs.length()
-  Array::makei(total_funcs, fn(index) { jit_function_name(mod_, index) })
+  Array::makei(total_funcs, indexed_function_names(mod_))
 }
 
 ///|
@@ -932,9 +953,14 @@ pub fn CompilationPlan::compile(
   }
   let scalar_callees = if manifest.policy.call_binding is DirectBody &&
     (opt_level >= 2 || formbt) {
-    @wasm_frontend.scalar_callees(
-      translation_ctx,
+    // Private table specialization can inline a target with no direct callers.
+    translation_ctx.scalar_callees(
       mod_,
+      local_compile_mask?=if immutable_tables.is_empty() {
+        compile_mask
+      } else {
+        None
+      },
       instruction_sources~,
       include_void_leaves=formbt && opt_level >= 2,
     )
@@ -967,6 +993,11 @@ pub fn CompilationPlan::compile(
       }
     }
   }
+  let function_name = if total_compile_funcs == 1 {
+    fn(i) { jit_function_name(mod_, i) }
+  } else {
+    indexed_function_names(mod_)
+  }
   if module_preparation_tick is Some(tick) {
     @perf.record_module_subphase_us(
       "module_preparation",
@@ -998,7 +1029,7 @@ pub fn CompilationPlan::compile(
     }
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
-    let func_name = jit_function_name(mod_, func_idx)
+    let func_name = function_name(func_idx)
     emit_compile_progress(
       on_progress,
       Translate,
