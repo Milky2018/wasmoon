@@ -201,3 +201,61 @@ test "Nova loop polls cancellation with tiering disabled" {
   assert_eq(jm.nova_counts(), (1, 0))
   assert_eq(jm.call_with_context(f, [4L]), [0L])
 }
+
+///|
+test "Nova preserves live optimized caller values across a nested multi-result call" {
+  let wat =
+    #|(module
+    #|  (func $many (result i32 i32 i32 i32 i32 i32 i32 i32 i32)
+    #|    i32.const 1 i32.const 2 i32.const 3 i32.const 4 i32.const 5
+    #|    i32.const 6 i32.const 7 i32.const 8 i32.const 9)
+    #|  (func $wrapper (result i32) call $many drop drop drop drop drop drop drop drop)
+    #|  (func (param i32 i32 i32 i32 i32 i32) (result i32)
+    #|    local.get 0 if (result i32) call $wrapper else i32.const 0 end
+    #|    local.get 1 i32.add local.get 2 i32.add local.get 3 i32.add
+    #|    local.get 4 i32.add local.get 5 i32.add))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  let caller = jm.get_func(2).unwrap()
+  inspect(
+    jm.call_with_context(caller, [0L, 2L, 3L, 4L, 5L, 6L])[0],
+    content="20",
+  )
+  inspect(
+    jm.call_with_context(caller, [1L, 2L, 3L, 4L, 5L, 6L])[0],
+    content="21",
+  )
+  assert_eq(jm.nova_counts(), (3, 1))
+}
+
+///|
+test "Nova handles target and budget offsets beyond the AArch64 load immediate" {
+  let wat = "(module (func (result i32) call 4096)" +
+    Array::make(4095, "(func)").join("") +
+    "(func (result i32) i32.const 42))"
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  for _ in 0..<3 {
+    inspect(jm.call_with_context(f, [])[0], content="42")
+  }
+  assert_eq(jm.nova_counts(), (2, 2))
+}
+
+///|
+test "Nova standalone calls distinguish compilation failures from guest traps" {
+  let jm = lazy_module(
+    "(module (func f64.const 1 i32.trunc_f64_s drop) (func unreachable))",
+  )
+  defer jm.close()
+  for i in 0..<2 {
+    try jm.call_with_context(jm.get_func(i).unwrap(), []) catch {
+      JITTrap(BackendFailure, message) if i == 0 =>
+        inspect(message.contains("I32TruncF64S"), content="true")
+      JITTrap(Unreachable, _) if i == 1 => ()
+      e => fail("unexpected trap: \{e}")
+    } noraise {
+      _ => fail("expected trap")
+    }
+  }
+}

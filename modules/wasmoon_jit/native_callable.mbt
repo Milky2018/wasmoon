@@ -97,6 +97,7 @@ pub fn NativeCallable::release(self : NativeCallable) -> Unit {
 /// finish every invocation before release, as with a standalone NativeCallable.
 struct NativeCallableBatch {
   context : NativeJITContext
+  entries : NativeEntryTable?
   entry : InstalledTrampoline?
   offsets : FixedArray[Int32]
 }
@@ -133,8 +134,12 @@ pub fn NativeJITContext::bind_callables(
       ),
     )
   }
-  let batch = NativeCallableBatch::{ context: self, entry, offsets, }
+  let batch = NativeCallableBatch::{ context: self, entry, offsets, entries, }
   if entries is Some(table) {
+    guard self.handle.bind_nova(table.cells, table.targets) else {
+      batch.release()
+      raise PublicationFailed(message="invalid or duplicate Nova binding")
+    }
     table.bind(batch)
   }
   batch
@@ -147,6 +152,7 @@ pub fn NativeCallableBatch::entry_address(
   index : Int32,
 ) -> Int64 {
   self.context |> ignore
+  self.entries |> ignore
   guard index >= 0 &&
     index < self.offsets.length() &&
     self.offsets[index] >= 0 &&

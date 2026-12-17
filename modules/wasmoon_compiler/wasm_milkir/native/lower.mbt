@@ -10,7 +10,7 @@ const GC_SLOT_BYTES : Int32 = 16
 /// Symbolic callees are resolved after emission. An instance-local embedding
 /// can supply a mutable target slot for calls whose destination may change.
 struct Environment {
-  call_slot : ((Int32) -> Int64?)?
+  mutable_callee : ((Int32) -> Bool)?
   function_table_field : @native_types.EnvironmentField
   indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
@@ -39,8 +39,7 @@ struct Environment {
 }
 
 ///|
-/// A `call_slot` address must stay live for the entire lifetime of the emitted
-/// code. Only transient, instance-local compilations may use this option.
+/// Mutable callees use the current instance's native target table.
 /// An explicit heap field selects the word-sized explicit-heap helper ABI.
 /// It is mutable: each access must observe changes made by host callbacks.
 /// Helpers resolve the actual object layout once. Omitting the heap field
@@ -69,7 +68,7 @@ pub fn Environment::Environment(
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
-  call_slot~ : ((Int32) -> Int64?)? = None,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
@@ -86,7 +85,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
-    call_slot,
+    mutable_callee,
     function_table_field,
     indirect_targets,
     function_symbol,
@@ -134,15 +133,16 @@ fn direct_call_contract(
     ..context.operand_types(),
   ]
   let operands = context.environment()
-  let target : @native_types.Callee = if environment.call_slot is Some(slot) &&
-    slot(function_index) is Some(address) {
-    let bits = context.emit_value(
-      I64Const(address.reinterpret_as_uint64()),
-      [],
-      I64,
+  let target : @native_types.Callee = if environment.mutable_callee
+    is Some(is_mutable) &&
+    is_mutable(function_index) {
+    let base = heap_load(
+      context,
+      operands[0],
+      @layout.NativeLayoutField::NovaTargets.offset(),
+      Ptr64,
     )
-    let base = context.emit_value(Convert(Bitcast(I64, Ptr64)), [bits], Ptr64)
-    operands.insert(0, heap_load(context, base, 0, Ptr64))
+    operands.insert(0, heap_load(context, base, function_index * 8, Ptr64))
     Indirect
   } else {
     Internal((environment.function_symbol)(function_index))

@@ -128,7 +128,14 @@ fn CacheState::invoke(
 ) -> Unit raise Error {
   let out = self.out
   let first = self.stack.length() + 1 - plan.arguments.length()
-  let area = if tail is Some(_) { 0 } else { plan.result_area_size }
+  // A nested call's hidden result pointer overwrites callee-saved R12 on
+  // x64. Keep its original value above the results, preserving alignment.
+  let save_r12 = !out.arm && tail is None && plan.result_area_size > 0
+  let area = if tail is Some(_) {
+    0
+  } else {
+    plan.result_area_size + (if save_r12 { 16 } else { 0 })
+  }
   let total = plan.stack_size + area
   guard (self.base + self.stack.length()) * 8 + total <= 32768 &&
     (self.base + first + plan.results.length()) * 8 + area <= 32768 else {
@@ -170,16 +177,23 @@ fn CacheState::invoke(
         )
       }
     } else {
+      out.store(r.id, plan.stack_size + plan.result_area_size)
       out.x.x86_emit_lea_disp(R64, r.id, 4, plan.stack_size)
     }
   }
   // Reuse the indirect-call register for a target that can still tier up.
   let direct = if index is Some(i) &&
-    out.call_slot is Some(slot) &&
-    slot(i) is Some(address) {
+    out.mutable_callee is Some(is_mutable) &&
+    is_mutable(i) {
     let target = if out.arm { 16 } else { 0 }
-    out.imm(target, address)
-    out.load(target, target, 0)
+    out.load_table(target, if out.arm { 0 } else { 7 }, NovaTargets)
+    if out.arm && i >= 4096 {
+      out.imm(11, i.to_int64() * 8L)
+      out.binary(Add, true, dst=target, src=11)
+      out.load(target, target, 0)
+    } else {
+      out.load(target, target, i * 8)
+    }
     None
   } else {
     index
@@ -194,6 +208,9 @@ fn CacheState::invoke(
     out.a.emit_word(@a64.encode_register_branch(16, link=true))
   } else {
     out.x.x86_emit_call_r64(0)
+  }
+  if save_r12 {
+    out.load(12, out.sp, plan.result_area_size)
   }
   for i, res in plan.results {
     if res is CallResultRegister(r) {

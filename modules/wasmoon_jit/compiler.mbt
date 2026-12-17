@@ -38,6 +38,7 @@ pub using @compiler {
   type JitPipelineDiagnostics,
   type MemoryDescriptorLayout,
   type NativeCompiler,
+  type NovaCompiler,
   type NativeObserver,
   type NativeSnapshot,
   type NativeTarget,

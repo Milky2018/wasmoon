@@ -178,6 +178,23 @@ async fn main {
     #|(module (import "dep" "run" (func $run (result i32)))
     #|  (func (export "_start") (result i32) call $run))
   ))
+  ignore(check(
+    ["run", "--engine", "tiered", "--preload", "dep=" + tiered + ".wat", wrapper],
+    1, stdout="", err_has=["function 1", "I32TruncF64S"], env=tiered_env,
+  ))
+  let grow = tmp + "/grow.wasm"
+  @fs.write_text(grow + ".wat", (
+    #|(module (memory 1 4) (table 1 4 funcref)
+    #|  (func $init i32.const 1 memory.grow drop
+    #|    ref.null func i32.const 1 table.grow drop)
+    #|  (start $init)
+    #|  (func (export "_start") (result i32 i32) memory.size table.size))
+  ))
+  ignore(@process.run(tools, ["wat2wasm", grow + ".wat", "-o", grow]))
+  for engine in ["jit", "tiered"] {
+    ignore(check(["run", "--engine", engine, grow], 0, stdout="2 2\n", env=tiered_env))
+  }
+  assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   for engine in ["jit", "tiered"] {
     ignore(check(
       ["run", "--engine", engine, "--preload", "dep=" + tiered, wrapper],

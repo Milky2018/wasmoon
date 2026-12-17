@@ -147,6 +147,8 @@ trap transport, and GC integration.
 
 ## Native Pipeline
 
+The optimizing JIT follows this path.
+
 ```text
 validated Wasm
   -> Wasm frontend
@@ -159,6 +161,9 @@ validated Wasm
   -> Unlinked Code Object
   -> Wasmoon artifact and JIT installation
 ```
+
+[Nova](docs/nova.md) emits an Unlinked Code Object directly from validated
+Wasm in one pass. Tiered execution uses the optimizing pipeline on promotion.
 
 The interpreter consumes validated WebAssembly runtime structures separately;
 it does not execute a compiler intermediate representation.

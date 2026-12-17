@@ -4,6 +4,24 @@
 pub const NOVA_RESOLVE : Int32 = 0x7fffffff
 
 ///|
+/// Only absolute relocations are needed before packing stubs into a batch.
+fn link_nova_stub(
+  stub : @code_object.UnlinkedCodeObject,
+  symbols : Map[String, Int64],
+) -> Array[Byte] raise Error {
+  fn resolve(target : @code_object.RelocationTarget) -> Int64? {
+    match target {
+      External(symbol) => symbols.get(symbol.name)
+      _ => None
+    }
+  }
+  match stub.architecture() {
+    AArch64 => @aarch64_target.prepare_aarch64_link(stub).link(0L, resolve)
+    X64 => @x64_target.prepare_x64_link(stub).link(0L, resolve)
+  }
+}
+
+///|
 pub struct NativeEntryTable {
   priv first : Int32
   priv cells : FixedArray[Int64]
@@ -30,9 +48,12 @@ pub fn NativeEntryTable::new(
   let bridge = installer.install_trampoline_bytes(bytes)
   errdefer bridge.release()
   let arm = target is AArch64
-  let slow = installer.install_trampoline_bytes(
-    @nova.resolver_stub(arm, bridge.entry_address()),
-  )
+  let resolver = link_nova_stub(@nova.resolver_stub(arm), {
+    "nova.bridge": bridge.entry_address(),
+  }) catch {
+    e => raise PublicationFailed(message=e.to_string())
+  }
+  let slow = installer.install_trampoline_bytes(resolver)
   let cells = FixedArray::make(count * 2, 0L)
   {
     first,
@@ -64,23 +85,18 @@ pub fn NativeEntryTable::install(
   self : NativeEntryTable,
   compiler : @compiler.NovaCompiler,
   index : Int32,
-  heat~ : (Int64, Int32)?,
+  budget~ : Int32?,
   optimize~ : Bool,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
-  let slots = @jit_ffi.entry_cells_address(self.targets)
   let artifact = compiler.compile_entry(
     index,
-    heat~,
+    budget~,
     optimize~,
-    call_slot=Some(fn(i) {
-      if i < self.first ||
-        (i == index && heat is None) ||
-        self.cells[2 * i + 1] < 0L {
-        None
-      } else {
-        Some(slots + 8L * i.to_int64())
-      }
+    mutable_callee=Some(fn(i) {
+      i >= self.first &&
+      !(i == index && budget is None) &&
+      self.cells[2 * i + 1] >= 0L
     }),
   )
   let loaded = verify_compiled_jit_artifact(artifact)
@@ -108,32 +124,23 @@ fn NativeEntryTable::stubs(
   context : Int64,
   offsets : FixedArray[Int32],
 ) -> Array[Byte] raise JitInstallError {
-  @nova.entry_stubs(
-    self.arm,
-    context,
-    @jit_ffi.entry_cells_address(self.cells),
-    self.first,
-    offsets,
-    self.slow.entry_address(),
-  ) catch {
+  link_nova_stub(@nova.entry_stubs(self.arm, self.first, offsets), {
+    "nova.context": context,
+    "nova.slow": self.slow.entry_address(),
+  }) catch {
     e => raise PublicationFailed(message=e.to_string())
   }
 }
 
 ///|
-pub fn NativeEntryTable::cell(
+pub fn NativeEntryTable::has_body(
   self : NativeEntryTable,
   index : Int32,
-) -> (Int64, Bool)? {
+) -> Bool? {
   guard index >= self.first && index < self.cells.length() / 2 else {
     return None
   }
-  Some(
-    (
-      @jit_ffi.entry_cells_address(self.cells) + 16L * index.to_int64(),
-      self.cells[index * 2] != 0L,
-    ),
-  )
+  Some(self.cells[index * 2] != 0L)
 }
 
 ///|

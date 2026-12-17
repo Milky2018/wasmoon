@@ -3,6 +3,15 @@
 pub type JITContext
 
 ///|
+/// The context retains both arrays until its last native binding is released.
+#borrow(context, cells, targets)
+pub extern "c" fn JITContext::bind_nova(
+  context : JITContext,
+  cells : FixedArray[Int64],
+  targets : FixedArray[Int64],
+) -> Bool = "wasmoon_jit_bind_nova"
+
+///|
 #external
 priv type FunctionAddress
 

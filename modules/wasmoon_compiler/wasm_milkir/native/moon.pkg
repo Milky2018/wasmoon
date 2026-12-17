@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasmoon_compiler/native/layout",
   "Milky2018/milkir/optimize" @generic,
   "Milky2018/wasmoon_compiler/wasm_milkir/effects",
   "Milky2018/wasmoon_compiler/wasm_milkir",

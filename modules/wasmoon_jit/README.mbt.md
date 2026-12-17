@@ -30,10 +30,11 @@ source-level APIs. Repository consumer inspection cannot rule out external
 callers.
 
 These APIs maintained standalone decisions and queues; the runtime never
-consumed them to implement lazy or tiered compilation. Use `NativeCompiler`
-for explicit compilation and the runtime's interpreter/JIT selection for
-execution. The CLI selects JIT by default and provides `--no-jit` for the
-interpreter. The independent call-counting prototype was also unused;
+consumed them to implement lazy or tiered compilation. The root reexports
+`NativeCompiler` and `NovaCompiler`. The runtime installs [Nova](../../docs/nova.md)
+entries per instance and retains their target and budget arrays in VMContext.
+The CLI defaults to JIT and supports `--engine interp`, `--engine nova` and
+`--engine tiered`. The independent call-counting prototype was also unused;
 `Milky2018/wasmoon_jit/perf` remains the metrics API used by compilation.
 
 `load_artifact` keeps loading separate from installation: it performs bounded

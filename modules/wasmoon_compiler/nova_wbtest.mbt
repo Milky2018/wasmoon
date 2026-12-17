@@ -15,27 +15,38 @@ test "Nova preserves absolute function indices and stable call targets on both a
   let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
   for target in [NativeTarget::AArch64, X64] {
     let offsets = FixedArray::make(3, -1)
-    let stubs = @nova.entry_stubs(
-      target is AArch64,
-      0x10000L,
-      0x20000L,
-      1,
-      offsets,
-      0x30000L,
-    )
+    let stubs = @nova.entry_stubs(target is AArch64, 1, offsets)
     assert_eq(offsets[0], -1)
     assert_true(
-      offsets[1] > 0 && offsets[2] > offsets[1] && offsets[2] < stubs.length(),
+      offsets[1] > 0 &&
+      offsets[2] > offsets[1] &&
+      offsets[2] < stubs.code_size(),
     )
-    assert_false(@nova.resolver_stub(target is AArch64, 0x40000L).is_empty())
+    for
+      (stub, expected) in [
+        (stubs, ["nova.context", "nova.slow"]),
+        (@nova.resolver_stub(target is AArch64), ["nova.bridge"]),
+      ] {
+      assert_eq(
+        stub
+        .relocations()
+        .map(r => {
+          match r.target {
+            External(s) if r.kind is Absolute64 => s.name
+            _ => "unexpected relocation"
+          }
+        }),
+        expected,
+      )
+    }
     let compiler = NovaCompiler::prepare(validated, target)
     assert_true(
       (Ok(compiler.compile_function(0)) catch { e => Err(e) })
       is Err(LoweringFailed(0, _)),
     )
     for optimize in [false, true] {
-      let heat = if optimize { None } else { Some((0x20010L, 20_000)) }
-      let image = compiler.compile_entry(1, optimize~, heat~)
+      let budget = if optimize { None } else { Some(20_000) }
+      let image = compiler.compile_entry(1, optimize~, budget~)
       let function_ = image.functions[0]
       assert_eq(function_.identity.function_index, 1)
       assert_true(image.manifest.policy.call_binding is StableEntry)
@@ -54,8 +65,8 @@ test "Nova preserves absolute function indices and stable call targets on both a
       let dynamic = compiler.compile_entry(
         1,
         optimize~,
-        heat~,
-        call_slot=Some(i => if i == 2 { Some(0x100000010L) } else { None }),
+        budget~,
+        mutable_callee=Some(i => i == 2),
       )
       assert_eq(dynamic.imports.map(imp => imp.function_index), [0])
       assert_false(
@@ -105,4 +116,23 @@ test "Nova reports unsupported instructions without switching compilers" {
   }
   assert_true(message.contains("instruction 2"))
   assert_true(message.contains("RefNull"))
+}
+
+///|
+test "Nova x64 saves R12 across calls with stack results" {
+  let source =
+    #|(module
+    #|  (func $many (result i32 i32 i32 i32 i32 i32 i32 i32 i32) unreachable)
+    #|  (func call $many drop drop drop drop drop drop drop drop drop))
+  let compiler = NovaCompiler::prepare(
+    @validator.ValidatedModule::new(@core_wat.parse(source)),
+    X64,
+  )
+  let (obj, _) = compiler.context.compile_function(1)
+  let assembly = obj.format_assembly()
+  let save = assembly.find("mov qword ptr [rsp + 16], r12").unwrap()
+  let setup = assembly.find("lea r12, [rsp]").unwrap()
+  let call = assembly.find("call ").unwrap()
+  let restore = assembly.find("mov r12, qword ptr [rsp + 16]").unwrap()
+  inspect(save < setup && setup < call && call < restore, content="true")
 }

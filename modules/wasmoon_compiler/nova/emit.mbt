@@ -149,6 +149,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     F32Sub => self.float_op(Minus, false)
     F32Mul => self.float_op(Times, false)
     F32Div => self.float_op(Divide, false)
+    F32Min => self.float_op(Min, false)
+    F32Max => self.float_op(Max, false)
     F32Sqrt => self.float_op(Root, false)
     F64Eq => self.float_op(Eq, true)
     F64Ne => self.float_op(Ne, true)
@@ -160,6 +162,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     F64Sub => self.float_op(Minus, true)
     F64Mul => self.float_op(Times, true)
     F64Div => self.float_op(Divide, true)
+    F64Min => self.float_op(Min, true)
+    F64Max => self.float_op(Max, true)
     F64Sqrt => self.float_op(Root, true)
     F32Neg | F64Neg | F32Abs | F64Abs | F32Copysign | F64Copysign => {
       let wide = op is F64Neg || op is F64Abs || op is F64Copysign

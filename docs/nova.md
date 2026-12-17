@@ -4,15 +4,16 @@ Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64
 Use `wasmoon run --engine nova` for Nova alone or `--engine tiered` to
 promote hot functions to the optimizing JIT.
 
-Before running the start function, Tiered looks for a compatible module
-in the JIT cache. It checks each binary preload and the main module
-independently. A hit runs the cached JIT code directly. On a miss, Nova
-compiles on demand with an initial budget of 32,000,000 per function.
+Before running the start function, Tiered probes the JIT cache independently
+for each binary preload and for a binary main module with an entry export.
+A hit runs cached JIT code, including any local start function. A miss,
+a text module or a start-only main module uses Nova with an initial budget
+of 32,000,000 per function.
 Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
 `--engine nova` always skips the cache.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
-integers, basic floating-point arithmetic, structured control flow, globals,
+integers, floating-point arithmetic including min/max, structured control flow, globals,
 direct and indirect calls, tail calls and unshared memory32 at index zero.
 Floating-point conversions and rounding, SIMD, reference values, GC, exceptions,
 threads, memory64 and stack switching remain outside this subset. Unsupported
@@ -86,7 +87,8 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 
 - Both tiers use the [Wasm calling convention](jit-abi.md).
   Preserve live caller-saved values, pass the callee's VMContext and move
-  arguments in parallel. Host calls use the existing bridges.
+  arguments in parallel. On x64, save R12 before using it as the hidden
+  result pointer for a nested call. Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
   division traps, and record guest source locations. For memory32, zero-extend
   addresses and check offset plus access width before touching memory.
@@ -105,6 +107,8 @@ because rollback can reuse Store addresses.
 Exports, imports and function references keep their instance-bound
 [entry stubs](../modules/wasmoon_compiler/nova/entry.mbt). The shared
 dispatcher restores the instance and checks the target and budget.
+The installer resolves the stubs' symbolic addresses. Both tiers load
+the budget and target arrays through VMContext, which retains their storage.
 
 Local calls and tail calls use a separate target array. Each slot starts
 at the stable entry and switches to the final body on promotion, or on
@@ -125,7 +129,8 @@ as do recursive calls inside a final body. Published code stays immutable.
    and suspended invocations have finished.
 
 If compilation or installation fails, release staged resources, restore
-the previous entry and report the error to the caller.
+the previous entry and report the error to the caller. The Store tracks
+errors by invocation across module boundaries, including code quota failures.
 
 ## Validation and rollout
 

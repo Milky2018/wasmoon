@@ -152,6 +152,8 @@ pub(all) enum NativeLayoutField {
   RegistryDirectSpan
   RegistryFunctionPositions
   RegistryFunctionPointers
+  NovaCells
+  NovaTargets
 }
 pub fn NativeLayoutField::offset(Self) -> Int32
 

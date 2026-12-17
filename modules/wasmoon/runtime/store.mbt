@@ -65,6 +65,8 @@ pub struct Store {
   priv mut wasi_ctx_handle : Int32
   // Native invocation/fiber lifetimes belong to the Store, not a JIT module.
   native_execution : @native_bridge.NativeExecutionState
+  // A native call can fail in a different module from the one it entered.
+  priv native_errors : Map[Int64, RuntimeError]
   priv funcref_registry : StoreFuncrefRegistry
   priv native_types : StoreTypeRegistry
   priv suspended_executions : Map[Int64, SuspendedExecutionCleanup]
@@ -263,6 +265,7 @@ fn new_native_store(
     wasi_mem_addr: None,
     wasi_ctx_handle: 0,
     native_execution,
+    native_errors: Map([]),
     funcref_registry,
     native_types: StoreTypeRegistry(),
     suspended_executions: Map([]),
@@ -1426,4 +1429,22 @@ fn GcRootLease::retain_for_host(self : GcRootLease) -> Unit {
     store.pinned_gc_roots.get(self.id) is Some(roots) {
     roots.guest_owned = false
   }
+}
+
+///|
+#cfg(target="native")
+pub fn Store::record_native_error(
+  self : Store,
+  id : Int64,
+  error : RuntimeError,
+) -> Unit {
+  self.native_errors[id] = error
+}
+
+///|
+#cfg(target="native")
+pub fn Store::take_native_error(self : Store, id : Int64) -> RuntimeError? {
+  let error = self.native_errors.get(id)
+  self.native_errors.remove(id)
+  error
 }

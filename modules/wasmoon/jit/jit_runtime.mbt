@@ -680,6 +680,9 @@ pub fn JITModule::call_with_context(
   match self.context {
     Some(ctx) => {
       self.last_trap_report = None
+      if self.nova is Some(state) {
+        state.standalone_error = None
+      }
       // Calculate number of result slots (V128 needs 2 slots, others need 1)
       let mut num_result_slots = 0
       for result_type in func.result_types {
@@ -712,6 +715,14 @@ pub fn JITModule::call_with_context(
       match call_error {
         Some(JITUncaughtException(exception)) =>
           raise JITUncaughtException(exception)
+        Some(JITTrap(BackendFailure, _)) if self.nova is Some(state) &&
+          state.standalone_error is Some(error) => {
+          state.standalone_error = None
+          match error {
+            ResourceLimitExceeded(kind) => raise JITResourceLimit(kind)
+            _ => raise JITTrap(BackendFailure, error.to_string())
+          }
+        }
         Some(JITTrap(kind, msg)) => {
           let report = self.build_trap_report(kind, msg)
           self.last_trap_report = Some(report)
@@ -1531,12 +1542,13 @@ pub fn JITModule::has_configured_native_fiber_stack_size(
 pub fn JITModule::set_hostcall_frame_callback(
   self : JITModule,
   callback : (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome,
+  on_nova_error~ : (@runtime.RuntimeError) -> Bool = _ => false,
 ) -> Unit {
   if self.context is Some(context) {
     if self.nova is Some(state) {
       context.ctx.set_hostcall_frame_callback(frame => {
         if frame.function == @wasmoon_jit.NOVA_RESOLVE {
-          self.resolve_entry(state, frame.argument(0).to_int())
+          self.resolve_entry(state, frame.argument(0).to_int(), on_nova_error)
         } else {
           callback(frame)
         }

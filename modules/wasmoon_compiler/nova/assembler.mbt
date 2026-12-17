@@ -3,7 +3,7 @@
 /// and shifts). Cached operands live in caller-saved registers 8..10.
 priv struct Asm {
   arm : Bool
-  call_slot : ((Int32) -> Int64?)?
+  mutable_callee : ((Int32) -> Bool)?
   a : @a64.CodeBuffer
   x : @x64.CodeBuffer
   sp : Int32
@@ -18,10 +18,10 @@ priv struct Asm {
 }
 
 ///|
-fn Asm::new(arm : Bool, call_slot~ : ((Int32) -> Int64?)? = None) -> Asm {
+fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
   {
     arm,
-    call_slot,
+    mutable_callee,
     a: @a64.CodeBuffer::new(long_branches=true),
     x: @x64.CodeBuffer::new(),
     sp: if arm {

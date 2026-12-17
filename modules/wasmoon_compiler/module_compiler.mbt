@@ -290,7 +290,7 @@ pub struct CompilationPlan {
   priv subtype_reason : String?
   priv formbt : Bool
   priv closed_table : Bool
-  priv call_slot : ((Int32) -> Int64?)?
+  priv mutable_callee : ((Int32) -> Bool)?
   priv promotion : (Int32, NovaCompiler)?
 }
 
@@ -430,7 +430,7 @@ fn plan_jit_compilation(
     subtype_reason,
     formbt,
     closed_table,
-    call_slot: None,
+    mutable_callee: None,
     promotion: None,
     mask: effective_compile_mask,
     count: if selected > 0 {
@@ -891,7 +891,7 @@ pub fn CompilationPlan::compile(
     formbt,
     closed_table,
     subtype_reason,
-    call_slot,
+    mutable_callee,
     promotion,
   } = self
   let enable_cancellation = manifest.policy.cancellation_safepoints
@@ -947,7 +947,10 @@ pub fn CompilationPlan::compile(
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
-  let native_compiler = { ..NativeCompiler::for_manifest(manifest), call_slot, }
+  let native_compiler = {
+    ..NativeCompiler::for_manifest(manifest),
+    mutable_callee,
+  }
   // Nova collects only the imports referenced by the promoted body.
   if promotion is None {
     for imp in mod_.imports {

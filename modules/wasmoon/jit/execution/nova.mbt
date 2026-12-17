@@ -87,6 +87,9 @@ pub fn bind_nova(
       require_fiber_stack=true,
     ).0
   } catch {
+    @compiled_jit.JITModuleLoadError::CodeQuotaExceeded =>
+      raise ResourceLimitExceeded(CodeBytes)
+    e if @runtime.RuntimeError::from_error(e) is Some(error) => raise error
     e => raise LinkErrorDetail("Nova: \{e}")
   }
 }
@@ -108,10 +111,42 @@ pub fn JITModuleContext::run_start(
     let _ = self.call_core_func(store, instance, index, []) catch {
       Exit(status) => raise HostExit(status)
       HostInvocation(error) => raise error
-      e =>
-        raise HostCallbackError(
-          self.jit_module.nova_error().unwrap_or(e.to_string()),
-        )
+      UncaughtException => raise UncaughtException
+      Cancelled => raise ExecutionCancelled
+      Trap(kind, message) => raise start_trap(kind, message)
+      e => raise HostCallbackError(e.to_string())
     }
+  }
+}
+
+///|
+fn start_trap(
+  kind : @wasmoon_jit.JITTrapKind,
+  message : String,
+) -> @runtime.RuntimeError {
+  match kind {
+    MemoryOutOfBounds => OutOfBoundsMemoryAccess
+    StackExhaustion => CallStackExhausted
+    Unreachable => Unreachable
+    IndirectCallTypeMismatch => IndirectCallTypeMismatch
+    InvalidConversionToInteger => InvalidConversion
+    IntegerDivisionByZero => DivisionByZero
+    IntegerOverflow => IntegerOverflow
+    OutOfMemory => OutOfMemory
+    InvocationCancelled => ExecutionCancelled
+    UncaughtException => UncaughtException
+    TableOutOfBounds => OutOfBoundsTableAccess
+    NullReference => NullReference
+    UnalignedAtomic => UnalignedAtomic
+    CastFailure => CastFailure
+    ArrayOutOfBounds => OutOfBoundsArrayAccess
+    UninitializedElement => UninitializedElement
+    UndefinedElement => UndefinedElement
+    AllocationSizeTooLarge => AllocationTooLarge
+    AtomicWaitNonSharedMemory => AtomicWaitNonSharedMemory
+    AllocationFailed => TableAllocationFailed
+    ContinuationConsumed => ContinuationAlreadyConsumed
+    UnhandledSuspension => UnhandledSuspension
+    _ => HostCallbackError(message)
   }
 }

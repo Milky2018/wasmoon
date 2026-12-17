@@ -96,7 +96,8 @@ test "Nova refuses a failed installation and can retry the same entry" {
       ignore(ctx.call_core_func(store, instance, 0, []))
       false
     } catch {
-      _ => true
+      HostInvocation(ResourceLimitExceeded(CodeBytes)) => true
+      e => fail("unexpected installation error \{e}")
     }
     lease.release()
     assert_true(failed)
@@ -187,4 +188,48 @@ test "Nova direct imports retain the exporting instance through promotion" {
   assert_eq(ctx.jit_module.nova_counts(), (1, 0))
   assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
   assert_eq(ctx.jit_module.nova_counts(), (1, 1))
+}
+
+///|
+test "Nova preserves start traps and initial code quota failures" {
+  let input = nova_input("(module (func $start unreachable) (start $start))")
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  try instantiate_nova(store, input, Imports(store)) catch {
+    Unreachable => ()
+    e => fail("unexpected start error \{e}")
+  } noraise {
+    _ => fail("expected start trap")
+  }
+  let limited = @runtime.Store::with_c_heap(
+    resource_budget=Some(@runtime.ResourceBudget::new(code_bytes=0L)),
+  )
+  defer limited.close()
+  try instantiate_nova(limited, input, Imports(limited)) catch {
+    ResourceLimitExceeded(CodeBytes) => ()
+    e => fail("unexpected quota error \{e}")
+  } noraise {
+    _ => fail("expected quota error")
+  }
+}
+
+///|
+test "Nova compile failure cannot mask a later guest trap" {
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let input = nova_input(
+    "(module (func unreachable) (func f64.const 1 i32.trunc_f64_s drop))",
+  )
+  let (instance, ctx) = instantiate_nova(store, input, Imports(store))
+  defer ctx.close()
+  for index in [0, 1, 0] {
+    try ctx.call_core_func(store, instance, index, []) catch {
+      Trap(Unreachable, _) if index == 0 => ()
+      HostInvocation(LinkErrorDetail(message)) if index == 1 =>
+        assert_true(message.contains("I32TruncF64S"))
+      e => fail("unexpected error for function \{index}: \{e}")
+    } noraise {
+      _ => fail("expected failure")
+    }
+  }
 }

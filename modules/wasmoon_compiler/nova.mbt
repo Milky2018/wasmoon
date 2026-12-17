@@ -90,18 +90,18 @@ pub fn NovaCompiler::prepare(
 }
 
 ///|
-/// With tiering enabled, `heat` pairs the entry cell address with its initial budget.
+/// An initial budget enables VMContext-relative heat accounting.
 pub fn NovaCompiler::compile_function(
   self : NovaCompiler,
   index : Int32,
-  heat~ : (Int64, Int32)? = None,
-  call_slot~ : ((Int32) -> Int64?)? = None,
+  budget~ : Int32? = None,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> @artifact.FunctionCode raise JITCompileError {
   let sources = self.sources.get(index - self.imports.length()).unwrap_or([])
   let (object, frame_size) = self.context.compile_function(
     index,
-    heat~,
-    call_slot~,
+    budget~,
+    mutable_callee~,
     sources~,
   ) catch {
     e => raise LoweringFailed(index, "Nova: \{e}")
@@ -126,9 +126,9 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 pub fn NovaCompiler::compile_entry(
   self : NovaCompiler,
   index : Int32,
-  heat~ : (Int64, Int32)? = None,
+  budget~ : Int32? = None,
   optimize~ : Bool = false,
-  call_slot~ : ((Int32) -> Int64?)? = None,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> @artifact.Artifact raise JITCompileError {
   let body_index = index - self.imports.length()
   guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
@@ -145,7 +145,7 @@ pub fn NovaCompiler::compile_entry(
       subtype_reason: Some("tiered"),
       formbt: false,
       closed_table: false,
-      call_slot,
+      mutable_callee,
       promotion: Some((body_index, self)),
       mask: None,
       count: 1,
@@ -165,7 +165,7 @@ pub fn NovaCompiler::compile_entry(
     }
     (image.functions[0], image.manifest)
   } else {
-    (self.compile_function(index, heat~, call_slot~), manifest)
+    (self.compile_function(index, budget~, mutable_callee~), manifest)
   }
   let imports = []
   let seen = Set([index])

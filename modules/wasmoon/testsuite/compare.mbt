@@ -464,8 +464,7 @@ fn run_jit_with_opt_level(
       )
       defer ctx.close()
       let values = ctx.call_core_func(store, instance, func_idx, args) catch {
-        err =>
-          return Err(ctx.jit_module.nova_error().unwrap_or(err.to_string()))
+        err => return Err(err.to_string())
       }
       let (baseline, optimized) = ctx.jit_module.nova_counts()
       guard baseline > 0 && optimized == 0 else {

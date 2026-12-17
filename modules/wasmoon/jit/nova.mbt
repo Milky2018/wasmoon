@@ -6,7 +6,7 @@ priv struct NovaState {
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
   resolving : Set[Int32]
-  mut error : String?
+  mut standalone_error : @runtime.RuntimeError?
   mut promoted : Int32
 }
 
@@ -24,7 +24,7 @@ fn NovaState::new(
     resources,
     images: [],
     resolving: Set([]),
-    error: None,
+    standalone_error: None,
     promoted: 0,
   }
 }
@@ -72,24 +72,25 @@ pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
 }
 
 ///|
-pub fn JITModule::nova_error(self : JITModule) -> String? {
-  guard self.nova is Some(state) else { return None }
-  state.error
-}
-
-///|
 fn JITModule::resolve_entry(
   self : JITModule,
   state : NovaState,
   index : Int32,
+  on_error : (@runtime.RuntimeError) -> Bool,
 ) -> @wasmoon_jit.NativeHostcallOutcome {
-  guard state.resolving.insert_and_check(index) else { return HostcallTrap(3) }
+  guard state.resolving.insert_and_check(index) else { return HostcallTrap(8) }
   defer state.resolving.remove(index) |> ignore
-  state.error = None
   self.publish_entry(state, index) catch {
     e => {
-      state.error = Some(e.to_string())
-      return HostcallTrap(3)
+      let error : @runtime.RuntimeError = match e {
+        @wasmoon_jit.JitInstallError::CodeQuotaExceeded =>
+          ResourceLimitExceeded(CodeBytes)
+        _ => LinkErrorDetail(e.to_string())
+      }
+      if !on_error(error) {
+        state.standalone_error = Some(error)
+      }
+      return HostcallTrap(8)
     }
   }
   HostcallCompleted
@@ -102,18 +103,13 @@ fn JITModule::publish_entry(
   index : Int32,
 ) -> Unit raise Error {
   guard self.context is Some(context) &&
-    state.entries.cell(index) is Some((cell, promote)) else {
+    state.entries.has_body(index) is Some(promote) else {
     fail("invalid Nova function index")
-  }
-  let heat = if !promote && state.budget is Some(budget) {
-    Some((cell, budget))
-  } else {
-    None
   }
   let image = state.entries.install(
     state.compiler,
     index,
-    heat~,
+    budget=if promote { None } else { state.budget },
     optimize=promote,
     code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
   )

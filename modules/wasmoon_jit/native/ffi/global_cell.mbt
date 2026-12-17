@@ -3,10 +3,6 @@
 pub type NativeGlobalCell
 
 ///|
-#borrow(cells)
-pub extern "c" fn entry_cells_address(cells : FixedArray[Int64]) -> Int64 = "wasmoon_entry_cells_address"
-
-///|
 extern "c" fn alloc_global_cell() -> NativeGlobalCell = "wasmoon_new_global_cell"
 
 ///|

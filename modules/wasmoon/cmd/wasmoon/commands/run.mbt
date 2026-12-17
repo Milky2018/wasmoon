@@ -515,7 +515,12 @@ pub async fn run_with_options(
       let results = ctx.call_core_func(store, instance, func_idx, args) catch {
         Exit(status) => return status
         err => {
-          @logger.error(ctx.jit_module.nova_error().unwrap_or(err.to_string()))
+          @logger.error(
+            match err {
+              HostInvocation(error) => error.to_string()
+              _ => err.to_string()
+            },
+          )
           return 1
         }
       }

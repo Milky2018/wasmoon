@@ -739,6 +739,7 @@ pub fn Store::pin_gc_roots(Self, Array[@types.Value]) -> GcRootLease raise Runti
 pub fn Store::prepare_native_global(Self, GlobalInstance) -> NativeGlobalStorage raise RuntimeError
 pub fn Store::publish_core_instance(Self) -> Unit
 pub fn Store::put_guest_continuation(Self, GuestContinuationBody) -> Int64 raise RuntimeError
+pub fn Store::record_native_error(Self, Int64, RuntimeError) -> Unit
 pub fn Store::register_instance(Self, ModuleInstance, admission? : InstanceAdmission) -> Int32 raise RuntimeError
 pub fn Store::register_jit_funcrefs(Self, Array[StoreFuncrefEntry], release_owner? : () -> Unit) -> StoreFuncrefRegistration
 pub fn Store::register_suspended_execution(Self, () -> Unit) -> Int64 raise RuntimeError
@@ -759,6 +760,7 @@ pub fn Store::struct_set(Self, Int32, Int32, @types.Value) -> Unit raise Runtime
 pub fn Store::tag_type_matches(Self, Int32, @types.Module, Int32, @types.FuncType) -> Bool
 pub fn Store::take_guest_continuation(Self, Int64) -> GuestContinuationBody raise RuntimeError
 pub fn Store::take_guest_exception(Self, GuestException) -> (Int32, Array[@types.Value], GcRootLease) raise RuntimeError
+pub fn Store::take_native_error(Self, Int64) -> RuntimeError?
 pub fn Store::to_repr(Self) -> @debug.Repr
 pub fn Store::type_carrier_instance(Self, ReadOnlyArray[@types.SubType], type_rec_groups? : ReadOnlyArray[Int32]) -> ModuleInstance raise RuntimeError
 pub fn Store::unwrap_extern(Self, @types.Value) -> @types.Value raise RuntimeError

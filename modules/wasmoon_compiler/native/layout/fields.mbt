@@ -82,6 +82,8 @@ pub(all) enum NativeLayoutField {
   RegistryDirectSpan = 78
   RegistryFunctionPositions = 79
   RegistryFunctionPointers = 80
+  NovaCells = 81
+  NovaTargets = 82
 }
 
 ///|
@@ -168,6 +170,8 @@ pub fn NativeLayoutField::offset(self : NativeLayoutField) -> Int32 {
     RegistryDirectSpan => 104
     RegistryFunctionPositions => 96
     RegistryFunctionPointers => 40
+    NovaCells => -272
+    NovaTargets => -264
   }
 }
 
@@ -280,6 +284,8 @@ pub fn codegen_layout() -> Bytes {
     RegistryDirectSpan,
     RegistryFunctionPositions,
     RegistryFunctionPointers,
+    NovaCells,
+    NovaTargets,
   ]
   let polls : Array[PollLayoutField] = [
     Execution,

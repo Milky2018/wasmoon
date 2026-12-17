@@ -5,6 +5,8 @@ priv enum FloatOp {
   Minus
   Times
   Divide
+  Min
+  Max
   Root
   Eq
   Ne
@@ -76,6 +78,8 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
       Minus => 0x1e213800U
       Times => 0x1e210800U
       Divide => 0x1e211800U
+      Min => 0x1e215800U
+      Max => 0x1e214800U
       Root => 0x1e21c000U
       _ => 0x1e212000U
     }
@@ -93,6 +97,37 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
         },
       )
     }
+  } else if op is Min || op is Max {
+    // SSE min/max select the second input for unordered or equal values.
+    // Add to propagate NaNs and combine sign bits for mixed signed zeros.
+    let ordered = out.label()
+    let unordered = out.label()
+    let done = out.label()
+    out.x.x86_emit_xmm(if wide { Ucomisd } else { Ucomiss }, 0, 1)
+    out.jump(ordered, cond=RawNe)
+    out.jump(unordered, cond=RawPs)
+    out.x.x86_emit_xmm(if op is Min { Orps } else { Andps }, 0, 1)
+    out.jump(done)
+    out.bind(unordered)
+    out.x.x86_emit_xmm(if wide { Addsd } else { Addss }, 0, 1)
+    out.jump(done)
+    out.bind(ordered)
+    out.x.x86_emit_xmm(
+      if op is Min {
+        if wide {
+          Minsd
+        } else {
+          Minss
+        }
+      } else if wide {
+        Maxsd
+      } else {
+        Maxss
+      },
+      0,
+      1,
+    )
+    out.bind(done)
   } else {
     // SSE2 scalar arithmetic with fixed xmm0 and xmm1.
     out.x.emit_byte(if wide { 0xf2 } else { 0xf3 })

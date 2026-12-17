@@ -5,6 +5,10 @@ The compiler works on MoonBit's `wasm` target. It uses the same Wasm frontend,
 MilkIR optimizer, register allocator, emitters and disassemblers as Wasmoon's
 native JIT. It needs no LLVM installation.
 
+For on-demand compilation, `NovaCompiler` emits a function directly from
+validated Wasm. Its code objects use symbolic relocations. See the
+[Nova design](../../docs/nova.md) for instruction coverage and tiering.
+
 ## Compile a binary
 
 Import `Milky2018/wasmoon_compiler` and `Milky2018/wasmoon_compiler/artifact`.

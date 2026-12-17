@@ -199,3 +199,23 @@ test "Nova passes the result area through the lazy resolver" {
     content="matched",
   )
 }
+
+///|
+test "Nova floating min and max preserve signed zero and propagate NaN" {
+  for (ty, bits) in [("f32", "i32"), ("f64", "i64")] {
+    for op in ["min", "max"] {
+      let wat =
+        $|(module (func (export "run") (result \{bits} \{bits} \{ty} \{ty} i32 i32)
+        $|  \{ty}.const 0 \{ty}.const -0 \{ty}.\{op} \{bits}.reinterpret_\{ty}
+        $|  \{ty}.const -0 \{ty}.const 0 \{ty}.\{op} \{bits}.reinterpret_\{ty}
+        $|  \{ty}.const -4 \{ty}.const 3 \{ty}.\{op}
+        $|  \{ty}.const inf \{ty}.const -inf \{ty}.\{op}
+        $|  \{ty}.const nan \{ty}.const 1 \{ty}.\{op} \{ty}.const 1 \{ty}.ne
+        $|  \{ty}.const 1 \{ty}.const nan \{ty}.\{op} \{ty}.const 1 \{ty}.ne))
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        content="matched",
+      )
+    }
+  }
+}

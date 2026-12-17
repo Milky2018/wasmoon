@@ -16,7 +16,8 @@ priv struct Compiler {
   ctx : Context
   cache : CacheState
   frames : Array[Control]
-  heat : (Int64, Int32)?
+  index : Int32
+  budget : Int32?
   incoming : Int32
   mut live : Bool
   mut ordinal : Int32
@@ -132,8 +133,8 @@ fn Context::arity(self : Context, ty : @types.BlockType) -> (Int32, Int32) {
 pub fn Context::compile_function(
   self : Context,
   index : Int32,
-  heat~ : (Int64, Int32)? = None,
-  call_slot~ : ((Int32) -> Int64?)? = None,
+  budget~ : Int32? = None,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
   sources~ : Array[@types.InstructionSource] = [],
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
@@ -146,7 +147,7 @@ pub fn Context::compile_function(
       raise CompileError("unsupported local type")
     }
   }
-  let out = Asm::new(self.arm, call_slot~)
+  let out = Asm::new(self.arm, mutable_callee~)
   let cache = CacheState::new(
     out,
     plan.arguments.length() -
@@ -165,7 +166,8 @@ pub fn Context::compile_function(
     frames: [],
     live: true,
     ordinal: 0,
-    heat,
+    index,
+    budget,
     incoming: plan.stack_size,
   }
   c.enter(code.body, 0, plan.results.length())
