@@ -226,14 +226,6 @@ pub fn JitCodeInstaller::current(self : JitCodeInstaller) -> InstalledCode? {
 ///|
 /// Install process-local trampoline bytes without exposing allocation,
 /// copying, permission changes, or instruction-cache mutation.
-pub fn JitCodeInstaller::install_trampoline(
-  self : JitCodeInstaller,
-  code : Array[Int32],
-) -> InstalledTrampoline raise JitInstallError {
-  self.install_trampoline_bytes(code.map(Int32::to_byte))
-}
-
-///|
 pub fn JitCodeInstaller::install_trampoline_bytes(
   self : JitCodeInstaller,
   code : Array[Byte],

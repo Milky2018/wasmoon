@@ -1,5 +1,5 @@
 ///|
-pub fn entry_trampoline_value_type_code(ty : @types.ValueType) -> Int32 {
+fn entry_trampoline_value_type_code(ty : @types.ValueType) -> Int32 {
   match ty {
     I32 => 0
     I64 => 1
@@ -42,16 +42,6 @@ pub fn entry_trampoline_value_type_code(ty : @types.ValueType) -> Int32 {
 }
 
 ///|
-pub fn entry_trampoline_type_codes(
-  types : ArrayView[@types.ValueType],
-) -> Array[Int32] {
-  let codes : Array[Int32] = [
-    for ty in types => entry_trampoline_value_type_code(ty)
-  ]
-  codes
-}
-
-///|
 pub fn count_entry_trampoline_slots(
   types : ArrayView[@types.ValueType],
 ) -> Int32 {
@@ -64,30 +54,6 @@ pub fn count_entry_trampoline_slots(
     }
   }
   slots
-}
-
-///|
-pub fn entry_trampoline_signature_hash(
-  param_types : ArrayView[@types.ValueType],
-  result_types : ArrayView[@types.ValueType],
-) -> Int64 {
-  let mut hash = 0xcbf29ce484222325L
-  let fnv_prime = 0x100000001b3L
-  hash = hash ^ param_types.length().to_int64()
-  hash = hash * fnv_prime
-  for ty in param_types {
-    hash = hash ^ entry_trampoline_value_type_code(ty).to_int64()
-    hash = hash * fnv_prime
-  }
-  hash = hash ^ 0xffL
-  hash = hash * fnv_prime
-  hash = hash ^ result_types.length().to_int64()
-  hash = hash * fnv_prime
-  for ty in result_types {
-    hash = hash ^ entry_trampoline_value_type_code(ty).to_int64()
-    hash = hash * fnv_prime
-  }
-  hash
 }
 
 ///|
@@ -156,7 +122,7 @@ pub fn EntryTrampolineBindings::clear(self : EntryTrampolineBindings) -> Unit {
 
 ///|
 /// Preserve the logical charge of the register-only bridge emitted by
-/// build_entry_trampoline_for_target, even when it is linked statically.
+/// build_entry_trampoline_bytes, even when it is linked statically.
 fn integer_entry_charge(target : NativeTarget, slots : Int32) -> Int32 {
   match target {
     AArch64 => 72 + 4 * slots

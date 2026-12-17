@@ -248,39 +248,10 @@ pub fn JITModule::load_artifact(
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
-  JITModule::load_artifact_with_imports(
-    loaded,
-    func_signatures,
-    Map([]),
-    function_names~,
-    debug_db~,
-    resource_budget~,
-    entry_cache~,
-  )
-}
-
-///|
-/// Load a verified artifact with embedding-provided import addresses.
-/// Function bodies and host entries are shared. Imports belong to this instance.
-pub fn JITModule::load_artifact_with_imports(
-  loaded : @wasmoon_jit.LoadedArtifact,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : Map[String, Map[String, Int64]],
-  function_names~ : Array[String] = [],
-  debug_db~ : @wasmoon_jit.JITDebugDB? = None,
-  resource_budget~ : @runtime.ResourceBudget? = None,
-  entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
-) -> JITModule raise JITModuleLoadError {
   JITModule::load_with_import_resolver(
     loaded,
     func_signatures,
-    fn(import_) {
-      @wasmoon_jit.resolve_import_function(
-        external_imports,
-        import_.module_name,
-        import_.function_name,
-      )
-    },
+    fn(_) { UnsupportedImportFunction },
     function_names~,
     debug_db~,
     resource_budget~,
@@ -289,19 +260,21 @@ pub fn JITModule::load_artifact_with_imports(
 }
 
 ///|
+/// Load a verified artifact with typed import resolution.
+/// Function bodies and host entries are shared. Imports belong to this instance.
 pub fn JITModule::load_with_import_resolver(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
-  load_artifact_with_imports_using_registrar(
+  load_with_import_resolver_using_registrar(
     loaded,
     func_signatures,
-    external_imports,
+    resolve_import,
     function_names,
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
@@ -311,10 +284,10 @@ pub fn JITModule::load_with_import_resolver(
 }
 
 ///|
-fn load_artifact_with_imports_using_registrar(
+fn load_with_import_resolver_using_registrar(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
-  external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
@@ -345,7 +318,7 @@ fn load_artifact_with_imports_using_registrar(
     artifact.imports,
     artifact.target,
     func_signatures,
-    external_imports,
+    resolve_import,
     resource_budget,
   )
   jit_module.import_batch = batch
@@ -1489,7 +1462,6 @@ pub fn JITModule::set_memory_pointers(
 ///   stack_size: Size of the stack in bytes (default: 1MB = 1048576)
 ///
 /// Returns: true when the configuration was accepted.
-#alias(alloc_wasm_stack, deprecated="Use configure_native_fiber_stack_size instead")
 pub fn JITModule::configure_native_fiber_stack_size(
   self : JITModule,
   stack_size : Int64,
@@ -1502,7 +1474,6 @@ pub fn JITModule::configure_native_fiber_stack_size(
 
 ///|
 /// Check if a native-fiber stack size has been configured.
-#alias(has_wasm_stack, deprecated="Use has_configured_native_fiber_stack_size instead")
 pub fn JITModule::has_configured_native_fiber_stack_size(
   self : JITModule,
 ) -> Bool {
@@ -1514,16 +1485,6 @@ pub fn JITModule::has_configured_native_fiber_stack_size(
 
 ///|
 /// Set the hostcall callback used for JIT -> host bridging.
-pub fn JITModule::set_hostcall_callback(
-  self : JITModule,
-  callback : () -> @wasmoon_jit.NativeHostcallOutcome,
-) -> Unit {
-  if self.context is Some(ctx) {
-    ctx.set_hostcall_callback(callback)
-  }
-}
-
-///|
 pub fn JITModule::set_hostcall_frame_callback(
   self : JITModule,
   callback : (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome,

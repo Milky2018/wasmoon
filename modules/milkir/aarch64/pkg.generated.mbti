@@ -17,6 +17,14 @@ pub const AARCH64_RET : UInt32 = 0xD65F03C0
 
 pub const AARCH64_VENEER_SIZE : Int32 = 16
 
+pub const IP0_REG : Int32 = 16
+
+pub const IP1_REG : Int32 = 17
+
+pub const LR_REG : Int32 = 30
+
+pub const SP_ZR_REG : Int32 = 31
+
 pub fn allocate(@vcode.Function[AArch64Inst]) -> @vcode.Allocation raise AArch64AllocationError
 
 pub fn compile(@vcode.Function[AArch64Inst], on_event? : (@vcode.TargetCompileEvent) -> Unit, verify_allocation? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError
@@ -34,6 +42,8 @@ pub fn encode_load_scaled_x(Int32, Int32, Int32) -> UInt32
 pub fn encode_move_wide(@aarch64_target.GprWidth, @aarch64_target.MoveWideOp, Int32, Int32, UInt32) -> UInt32
 
 pub fn encode_register_branch(Int32, link? : Bool) -> UInt32
+
+pub fn encode_unsigned_offset_mem(@aarch64_target.UnsignedOffsetClass, Int32, Int32, Int32, load? : Bool) -> UInt32?
 
 pub fn plan_frame(@vcode.Function[AArch64Inst], @vcode.Allocation) -> AArch64Frame raise AArch64FrameError
 
@@ -374,5 +384,7 @@ pub using @vcode {type LoweringContext}
 pub using @aarch64_target {type CodeBuffer as MachineCodeBuffer}
 
 pub using @vcode {type TargetVCodeVerifyError}
+
+pub using @aarch64_target {type UnsignedOffsetClass}
 
 // Traits

@@ -28,7 +28,7 @@ test "failed binding of a suspended continuation releases roots and pending budg
   let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   let failure = Ref(1)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     runtime_fail_native_allocation(failure.val)
     HostcallCompleted
   })
@@ -83,7 +83,7 @@ test "continuation scope allocation failure returns its consumed body budget" {
   let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   let failure = Ref(1)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     runtime_fail_native_allocation(failure.val)
     HostcallCompleted
   })
@@ -507,7 +507,7 @@ test "native exception delivery returns through MoonBit cleanup before unwinding
   let context = build_gc_root_context(module_, instance, store)
   defer context.jit_module.close()
   let cleaned = Ref(false)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     defer {
       cleaned.val = true
     }
@@ -549,7 +549,7 @@ test "staged exception allocation denial runs cleanup and permits the next call"
   inspect(outside, content="true")
   let deny = Ref(true)
   let cleaned = Ref(false)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     defer {
       cleaned.val = true
     }
@@ -601,7 +601,7 @@ test "a host callback may clear its registration before returning host exit" {
   let context = build_gc_root_context(module_, instance, store)
   defer context.jit_module.close()
   let cleaned = Ref(false)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     defer {
       cleaned.val = true
     }
@@ -742,7 +742,7 @@ test "native snapshot callback returns before allocation traps unwind guest fram
   defer context.close()
   let attempt = Ref(0)
   let cleaned = Ref(false)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     defer {
       cleaned.val = true
     }

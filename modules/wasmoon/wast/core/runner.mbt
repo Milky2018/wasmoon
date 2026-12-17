@@ -34,7 +34,6 @@ pub(open) trait WastEngine {
   fn invoke(Self, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
   fn source_is_invalid(Self, @wat.WastModuleSource, String) -> Bool raise WastRunnerError
   fn source_traps(Self, @wat.WastModuleSource, String) -> Bool
-  fn registered(Self, String) -> Unit
 }
 
 ///|
@@ -225,7 +224,6 @@ pub fn[E : WastEngine] execute_command(
       }
       if instance is Some(instance) {
         modules.register(name, instance)
-        engine.registered(name)
       }
     }
     Thread(_, _, _) | Wait(_) => {

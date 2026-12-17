@@ -64,7 +64,7 @@ fn transaction_test_loaded_artifact(
 test "safepoint registration failure precedes executable installation" {
   let before = executable_mapping_count()
   let error = try
-    load_artifact_with_imports_using_registrar(
+    load_with_import_resolver_using_registrar(
       transaction_test_loaded_artifact(),
       [([], [])],
       fn(_) { UnsupportedImportFunction },
@@ -198,10 +198,17 @@ test "one native image dispatches to the importing instance after its sibling cl
       data_symbols=[],
     ),
   )
-  let caller = JITModule::load_artifact_with_imports(
+  let target = a.export_functions()["run"]
+  let caller = JITModule::load_with_import_resolver(
     caller_image,
     [([], [I32]), ([], [I32])],
-    Map([("env", Map([("value", a.export_functions()["run"])]))]),
+    fn(i) {
+      if i.module_name == "env" && i.function_name == "value" {
+        DirectImportFunction(target)
+      } else {
+        UnsupportedImportFunction
+      }
+    },
     function_names=["value", "run"],
   )
   defer caller.close()
@@ -309,10 +316,9 @@ test "an explicit entry cache shares code across independently verified artifact
   )
   let address = first.context.unwrap().entry_trampoline([F64], [])
   first.close()
-  let second = JITModule::load_artifact_with_imports(
+  let second = JITModule::load_artifact(
     transaction_test_loaded_artifact(signature=Signature([F64], [])),
     [([F64], [])],
-    Map([]),
     entry_cache=cache,
   )
   defer second.close()
@@ -408,7 +414,7 @@ fn transaction_test_imports() -> @artifact.Artifact raise {
 ///|
 fn transaction_test_import_size() -> Int64 raise {
   let target = @wasmoon_jit.host_native_target()
-  @wasmoon_jit.build_hostcall_import_trampoline_for_target([], [], 0, target).code
+  @wasmoon_jit.build_hostcall_import_bytes([], [], 0, target)
   .length()
   .to_int64()
 }
@@ -416,7 +422,10 @@ fn transaction_test_import_size() -> Int64 raise {
 ///|
 test "host import quota stops staging before a later missing import and rolls back" {
   let artifact = transaction_test_imports()
-  let imports = Map([("env", Map([("f0", -1L), ("f1", -2L)]))])
+  let imports : Map[String, @wasmoon_jit.ImportFunctionResolution] = Map([
+    ("f0", HostImportFunctionAddr(0)),
+    ("f1", HostImportFunctionAddr(1)),
+  ])
   let size = transaction_test_import_size()
   let before = executable_mapping_count()
   for limit in [0L, size, 2L * size] {
@@ -427,11 +436,11 @@ test "host import quota stops staging before a later missing import and rolls ba
         @wasmoon_jit.host_native_target(),
         [([], []), ([], []), ([], [])],
         fn(i) {
-          @wasmoon_jit.resolve_import_function(
-            imports,
-            i.module_name,
-            i.function_name,
-          )
+          if i.module_name == "env" {
+            imports.get(i.function_name).unwrap_or(UnsupportedImportFunction)
+          } else {
+            UnsupportedImportFunction
+          }
         },
         Some(budget),
       )
@@ -451,7 +460,18 @@ test "host import quota stops staging before a later missing import and rolls ba
 ///|
 test "host import batch packs code around direct bindings and charges exactly once" {
   let artifact = transaction_test_imports()
-  let imports = Map([("env", Map([("f0", -1L), ("f1", 123L), ("f2", -2L)]))])
+  let imports : Map[String, @wasmoon_jit.ImportFunctionResolution] = Map([
+    ("f0", HostImportFunctionAddr(0)),
+    ("f1", DirectImportFunction(123L)),
+    ("f2", HostImportFunctionAddr(1)),
+  ])
+  let resolve = fn(i : @artifact.ImportIdentity) {
+    if i.module_name == "env" {
+      imports.get(i.function_name).unwrap_or(UnsupportedImportFunction)
+    } else {
+      UnsupportedImportFunction
+    }
+  }
   let size = transaction_test_import_size()
   let before = executable_mapping_count()
   let denied = @runtime.ResourceBudget::new(code_bytes=2L * size - 1L)
@@ -460,13 +480,7 @@ test "host import batch packs code around direct bindings and charges exactly on
       artifact.imports,
       @wasmoon_jit.host_native_target(),
       [([], []), ([], []), ([], [])],
-      fn(i) {
-        @wasmoon_jit.resolve_import_function(
-          imports,
-          i.module_name,
-          i.function_name,
-        )
-      },
+      resolve,
       Some(denied),
     )
   catch {
@@ -482,13 +496,7 @@ test "host import batch packs code around direct bindings and charges exactly on
     artifact.imports,
     @wasmoon_jit.host_native_target(),
     [([], []), ([], []), ([], [])],
-    fn(i) {
-      @wasmoon_jit.resolve_import_function(
-        imports,
-        i.module_name,
-        i.function_name,
-      )
-    },
+    resolve,
     Some(budget),
   )
   let code = batch.unwrap()

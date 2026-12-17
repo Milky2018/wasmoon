@@ -158,6 +158,20 @@ test "JITModule preserves native fiber allocation failure" {
 }
 
 ///|
+fn single_runtime_import(
+  function_name : String,
+  resolution : @wasmoon_jit.ImportFunctionResolution,
+) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution {
+  fn(i) {
+    if i.module_name == "env" && i.function_name == function_name {
+      resolution
+    } else {
+      UnsupportedImportFunction
+    }
+  }
+}
+
+///|
 test "JITModule resolves imported Code symbols transactionally" {
   let relocation = runtime_call_relocation(Code(CodeSymbol("wasm.func.0")))
   let artifact : @artifact.Artifact = {
@@ -180,17 +194,13 @@ test "JITModule resolves imported Code symbols transactionally" {
       ),
     ],
   }
-  let imports : Map[String, Map[String, Int64]] = Map([])
   let installer = @wasmoon_jit.JitCodeInstaller(fn(_) { None })
-  let host = installer.install_trampoline(
-    runtime_artifact_code(Some(0)).map(byte => byte.to_int()),
-  )
+  let host = installer.install_trampoline_bytes(runtime_artifact_code(Some(0)))
   defer host.release()
-  imports.set("env", Map([("host", host.entry_address())]))
-  let jit_module = @jit.JITModule::load_artifact_with_imports(
+  let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
     [([], []), ([], [])],
-    imports,
+    single_runtime_import("host", DirectImportFunction(host.entry_address())),
     function_names=["host", "caller"],
   )
   debug_inspect(
@@ -249,12 +259,10 @@ test "JITModule retains generated hostcall import trampolines" {
     ],
     functions: [],
   }
-  let imports : Map[String, Map[String, Int64]] = Map([])
-  imports.set("env", Map([("hostcall", -1L)]))
-  let jit_module = @jit.JITModule::load_artifact_with_imports(
+  let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
     [([], [])],
-    imports,
+    single_runtime_import("hostcall", HostImportFunctionAddr(0)),
   )
   debug_inspect(jit_module.get_func_count(), content="1")
   assert_not_eq(jit_module.get_func_ptr(0), 0L)

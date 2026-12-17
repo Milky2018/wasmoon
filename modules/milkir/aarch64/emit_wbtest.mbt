@@ -43,6 +43,75 @@ test "AArch64 far stack accesses use IP0 and fall back to IP1 on conflict" {
 }
 
 ///|
+test "AArch64 result-area stores avoid clobbering spilled address and value scratches" {
+  let buffer = CodeBuffer()
+  emit_result_area_store(
+    buffer,
+    I64,
+    address=PhysicalReg(8, Int),
+    value=PhysicalReg(0, Int),
+    16,
+  )
+  emit_result_area_store(
+    buffer,
+    I64,
+    address=PhysicalReg(8, Int),
+    value=PhysicalReg(0, Int),
+    32768,
+  )
+  emit_result_area_store(
+    buffer,
+    I64,
+    address=stack_address_scratch(),
+    value=int_transfer_scratch(),
+    32768,
+  )
+  let decoded : Array[String?] = []
+  for i in 0..<(buffer.code.length() / 4) {
+    decoded.push(@hw.decode_instruction(buffer.read_word(i * 4)))
+  }
+  debug_inspect(
+    decoded,
+    content=(
+      #|[
+      #|  Some("str x0, [x8, #16]"),
+      #|  Some("movz w16, #32768"),
+      #|  Some("add x16, x8, x16"),
+      #|  Some("str x0, [x16]"),
+      #|  Some("movz w17, #32768"),
+      #|  Some("add x17, x16, x17"),
+      #|  Some("str x15, [x17]"),
+      #|]
+    ),
+  )
+  for bad_offset in [-8, 4] {
+    let rejected = try {
+      emit_result_area_store(
+        CodeBuffer(),
+        I64,
+        address=PhysicalReg(8, Int),
+        value=PhysicalReg(0, Int),
+        bad_offset,
+      )
+      None
+    } catch {
+      error => Some(error)
+    }
+    debug_inspect(
+      rejected,
+      content="Some(FrameOffsetOutOfRange(offset=\{bad_offset}))",
+    )
+  }
+  let bad_stack_reg = try {
+    emit_stack_access(CodeBuffer(), false, I64, PhysicalReg(32, Int), 0)
+    None
+  } catch {
+    error => Some(error)
+  }
+  debug_inspect(bad_stack_reg, content="Some(InvalidScalarMemoryAccess)")
+}
+
+///|
 test "AArch64 stack address fallback preserves SP above immediate range" {
   let buffer = CodeBuffer()
   emit_stack_address(buffer, stack_address_scratch(), 4095 * 4096 + 4095)

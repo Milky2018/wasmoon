@@ -304,6 +304,28 @@ fn emit_constant(
 }
 
 ///|
+fn unsigned_offset_class(ty : @native.ValueType) -> @hw.UnsignedOffsetClass {
+  match ty {
+    I32 => Gpr32
+    I64 | Ptr64 | GcRef64 => Gpr64
+    F32 => Simd32
+    F64 => Simd64
+    V128 => Simd128
+  }
+}
+
+///|
+fn validate_unsigned_offset_access(
+  class_ : @hw.UnsignedOffsetClass,
+  offset : Int32,
+) -> Unit raise AArch64EmitError {
+  let scale = @hw.unsigned_offset_scale(class_)
+  if offset < 0 || offset % scale != 0 {
+    raise FrameOffsetOutOfRange(offset~)
+  }
+}
+
+///|
 fn emit_stack_access(
   buffer : CodeBuffer,
   load : Bool,
@@ -311,70 +333,64 @@ fn emit_stack_access(
   reg : @vcode.PhysicalReg,
   offset : Int32,
 ) -> Unit raise AArch64EmitError {
-  let (scale, load_base, store_base) = match ty {
-    I32 => (4, 0xB9400000U, 0xB9000000U)
-    I64 | Ptr64 | GcRef64 => (8, 0xF9400000U, 0xF9000000U)
-    F32 => (4, 0xBD400000U, 0xBD000000U)
-    F64 => (8, 0xFD400000U, 0xFD000000U)
-    V128 => (16, 0x3DC00000U, 0x3D800000U)
+  let class_ = unsigned_offset_class(ty)
+  validate_unsigned_offset_access(class_, offset)
+  if reg.id < 0 || reg.id > 31 {
+    raise InvalidScalarMemoryAccess
   }
-  if offset < 0 || offset % scale != 0 {
-    raise FrameOffsetOutOfRange(offset~)
-  }
-  let base = if load { load_base } else { store_base }
-  if offset / scale <= 4095 {
-    buffer.emit_word(
-      base |
-      ((offset / scale).reinterpret_as_uint() << 10) |
-      (31U << 5) |
-      reg_bits(reg),
-    )
-  } else {
-    let primary = stack_address_scratch()
-    let address = if reg == primary {
-      if load {
-        reg
+  match
+    @hw.encode_unsigned_offset_mem(class_, reg.id, @hw.SP_ZR_REG, offset, load~) {
+    Some(word) => buffer.emit_word(word)
+    None => {
+      let primary = stack_address_scratch()
+      let address = if reg == primary {
+        if load {
+          reg
+        } else {
+          int_instruction_scratch()
+        }
       } else {
-        int_instruction_scratch()
+        primary
       }
-    } else {
-      primary
+      emit_stack_address(buffer, address, offset)
+      buffer.emit_word(
+        @hw.encode_unsigned_offset_mem(class_, reg.id, address.id, 0, load~).unwrap(),
+      )
     }
-    emit_stack_address(buffer, address, offset)
-    buffer.emit_word(base | (reg_bits(address) << 5) | reg_bits(reg))
   }
 }
 
 ///|
-fn emit_result_area_access(
+fn emit_result_area_store(
   buffer : CodeBuffer,
-  load : Bool,
   ty : @native.ValueType,
   address~ : @vcode.PhysicalReg,
   value~ : @vcode.PhysicalReg,
   offset : Int32,
 ) -> Unit raise AArch64EmitError {
-  let width : @native.AccessWidth = match ty {
-    I32 | F32 => W32
-    I64 | Ptr64 | GcRef64 | F64 => W64
-    V128 => W128
+  let class_ = unsigned_offset_class(ty)
+  validate_unsigned_offset_access(class_, offset)
+  if value.id < 0 || value.id > 31 || address.id < 0 || address.id > 31 {
+    raise InvalidScalarMemoryAccess
   }
-  let (load_base, store_base) = match ty {
-    I32 => (0xB9400000U, 0xB9000000U)
-    I64 | Ptr64 | GcRef64 => (0xF9400000U, 0xF9000000U)
-    F32 => (0xBD400000U, 0xBD000000U)
-    F64 => (0xFD400000U, 0xFD000000U)
-    V128 => (0x3DC00000U, 0x3D800000U)
+  match @hw.encode_unsigned_offset_mem(class_, value.id, address.id, offset) {
+    Some(word) => buffer.emit_word(word)
+    None => {
+      let scratch = if address == stack_address_scratch() {
+        int_instruction_scratch()
+      } else {
+        stack_address_scratch()
+      }
+      guard scratch != value else { raise InvalidScalarMemoryAccess }
+      emit_constant(buffer, W64, scratch, offset.to_uint64())
+      buffer.emit_word(
+        encode_three_register(0x8B000000U, scratch, address, scratch),
+      )
+      buffer.emit_word(
+        @hw.encode_unsigned_offset_mem(class_, value.id, scratch.id, 0).unwrap(),
+      )
+    }
   }
-  let address_bits = scalar_memory_address_bits(
-    buffer,
-    address,
-    width,
-    offset.to_uint64(),
-  )
-  buffer.emit_word(
-    (if load { load_base } else { store_base }) | address_bits | reg_bits(value),
-  )
 }
 
 ///|
@@ -2774,7 +2790,7 @@ fn emit_function_outputs(
         scratch
       }
     }
-    emit_result_area_access(buffer, false, ty, address~, value~, offset)
+    emit_result_area_store(buffer, ty, address~, value~, offset)
   }
   let resolved = @vcode.plan_parallel_moves(
     function_output_register_moves(function, allocation, body, current_index),

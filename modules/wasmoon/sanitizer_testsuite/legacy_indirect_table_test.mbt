@@ -20,10 +20,9 @@ test "standalone indirect table initialization preserves callable entries" {
     opt_level=0,
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-  let jm = @jit.JITModule::load_artifact_with_imports(
+  let jm = @jit.JITModule::load_artifact(
     loaded,
     @wast.build_func_signatures(module_),
-    {},
     function_names=@wasmoon_jit.build_jit_function_names(module_),
     debug_db~,
   )

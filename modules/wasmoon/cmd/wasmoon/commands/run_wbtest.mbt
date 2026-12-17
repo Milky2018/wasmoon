@@ -696,6 +696,17 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
     @core_jit.build_func_signatures(provider),
   )
   defer host.close()
+  fn resolve_env_value(
+    provider_index : Int32,
+  ) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution {
+    fn(i) {
+      if i.module_name == "env" && i.function_name == "value" {
+        DirectImportFunction(host.get_func_ptr(provider_index))
+      } else {
+        UnsupportedImportFunction
+      }
+    }
+  }
   async fn run(
     input : ValidatedJITInput,
     provider_index : Int32,
@@ -707,10 +718,10 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
       None
     })
     let code = input.validated_module().snapshot()
-    let instance = @jit.JITModule::load_artifact_with_imports(
+    let instance = @jit.JITModule::load_with_import_resolver(
       loaded,
       @core_jit.build_func_signatures(code),
-      { "env": { "value": host.get_func_ptr(provider_index) } },
+      resolve_env_value(provider_index),
     )
     defer instance.close()
     (compiled, instance.call_with_context(instance.get_func(1).unwrap(), []))
@@ -728,10 +739,10 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
   )
   let budget = @runtime.ResourceBudget::new()
   fn bind(index : Int32) -> @jit.JITModule raise {
-    @jit.JITModule::load_artifact_with_imports(
+    @jit.JITModule::load_with_import_resolver(
       mapped,
       signatures,
-      { "env": { "value": host.get_func_ptr(index) } },
+      resolve_env_value(index),
       resource_budget=Some(budget),
     )
   }
@@ -1301,4 +1312,71 @@ test "empty compile selection compiles every function and reports the same total
     assert_true(done.stage is Done)
     assert_eq((done.total_funcs, done.compiled_funcs), (count, count))
   }
+}
+
+///|
+test "check_jit_import_support advances function import index past non-func and unsupported imports" {
+  let mod_ = @core_wat.parse(
+    (
+      #|(module
+      #|  (import "env" "first" (func))
+      #|  (import "env" "mem" (memory 1))
+      #|  (import "env" "second" (func)))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let linker = @runtime.Linker::with_store(store)
+  linker.add_host_func("env", "first", fn(_) { [] })
+  linker.add_memory("env", "mem", Memory(1, None))
+  linker.add_host_func("env", "second", fn(_) { [] })
+  let supported_instance = @executor.instantiate_with_linker(
+    linker, "supported", mod_,
+  )
+  inspect(
+    check_jit_import_support(mod_, supported_instance, store),
+    content="true",
+  )
+
+  let async_store = @runtime.Store::with_c_heap()
+  defer async_store.close()
+  let async_linker = @runtime.Linker::with_store(async_store)
+  async_linker.add_host_func("env", "first", fn(_) { [] })
+  async_linker.add_memory("env", "mem", Memory(1, None))
+  async_linker.add_async_host_func("env", "second", fn(_) { [] }, func_type={
+    params: [],
+    results: [],
+  })
+  let async_instance = @executor.instantiate_with_linker(
+    async_linker, "async_second", mod_,
+  )
+  inspect(
+    check_jit_import_support(mod_, async_instance, async_store),
+    content="false",
+  )
+
+  // Registering second before first binds func_addrs = [1, 0]. Checking against
+  // a 1-function Store makes func_addrs[0] == 1 return None while func_addrs[1] == 0
+  // resolves to a valid HostFunc, proving func_imp_idx advanced past None.
+  let reverse_store = @runtime.Store::with_c_heap()
+  defer reverse_store.close()
+  let reverse_linker = @runtime.Linker::with_store(reverse_store)
+  reverse_linker.add_host_func("env", "second", fn(_) { [] })
+  reverse_linker.add_host_func("env", "first", fn(_) { [] })
+  reverse_linker.add_memory("env", "mem", Memory(1, None))
+  let reverse_instance = @executor.instantiate_with_linker(
+    reverse_linker, "reverse", mod_,
+  )
+  let one_func_store = @runtime.Store::with_c_heap()
+  defer one_func_store.close()
+  let one_func_linker = @runtime.Linker::with_store(one_func_store)
+  one_func_linker.add_host_func("env", "only", fn(_) { [] })
+  debug_inspect(
+    unsupported_jit_imports(mod_, reverse_instance, one_func_store),
+    content="[\"env.first\"]",
+  )
+  inspect(
+    check_jit_import_support(mod_, reverse_instance, one_func_store),
+    content="false",
+  )
 }

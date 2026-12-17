@@ -8,7 +8,7 @@ extern "c" fn c_fiber_stack_hostcall_probe_trampoline() -> Int64 = "wasmoon_test
 extern "c" fn c_active_fiber_stack_probe_trampoline() -> Int64 = "wasmoon_test_active_fiber_stack_probe_trampoline"
 
 ///|
-extern "c" fn c_nested_hostcall_tls_probe_trampoline() -> Int64 = "wasmoon_test_nested_hostcall_tls_probe_trampoline"
+extern "c" fn c_nested_hostcall_slot_probe_trampoline() -> Int64 = "wasmoon_test_nested_hostcall_slot_probe_trampoline"
 
 ///|
 extern "c" fn c_nested_activation_exception_probe() -> Int64 = "wasmoon_test_nested_activation_exception_probe"
@@ -108,8 +108,8 @@ pub fn active_fiber_stack_probe_trampoline() -> Int64 {
 }
 
 ///|
-pub fn nested_hostcall_tls_probe_trampoline() -> Int64 {
-  c_nested_hostcall_tls_probe_trampoline()
+pub fn nested_hostcall_slot_probe_trampoline() -> Int64 {
+  c_nested_hostcall_slot_probe_trampoline()
 }
 
 ///|
