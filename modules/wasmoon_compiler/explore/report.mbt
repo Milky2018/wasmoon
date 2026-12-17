@@ -117,11 +117,6 @@ pub fn Report::observer(
   self : Report,
   function_index : Int32?,
 ) -> @compiler.JitDiagnosticsObserver {
-  let names = if function_index is None {
-    Some(@compiler.build_jit_function_names(self.module_))
-  } else {
-    None
-  }
   {
     function_index,
     milkir: self.wants("milkir"),
@@ -133,13 +128,7 @@ pub fn Report::observer(
     } else {
       NoVCode
     },
-    on_function: event => {
-      let name = match names {
-        Some(all) => all[event.index]
-        None => @compiler.jit_function_name(self.module_, event.index)
-      }
-      self.record(event, name)
-    },
+    on_function: event => self.record(event),
   }
 }
 
@@ -161,7 +150,6 @@ pub fn Report::failed(self : Report, error : @compiler.JITCompileError) -> Unit 
 fn Report::record(
   self : Report,
   event : @compiler.JitFunctionDiagnostics,
-  name : String,
 ) -> Unit {
   let index = event.index
   let body_index = index - self.imports
@@ -233,7 +221,7 @@ fn Report::record(
   }
   self.functions.push({
     index,
-    name,
+    name: event.name,
     signature: "(\{params}) -> (\{results})",
     stages,
     native,

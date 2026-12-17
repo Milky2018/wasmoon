@@ -14,5 +14,5 @@ test "JIT signatures skip non-function imports and keep independent type arrays"
   let signatures = build_func_signatures(m)
   signatures[0].0.clear()
   signatures[0].1.clear()
-  debug_inspect(signatures, content="[([], []), ([F64], []), ([I32], [I32])]")
+  assert_eq(signatures, [([], []), ([F64], []), ([I32], [I32])])
 }

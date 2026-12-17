@@ -42,6 +42,7 @@ pub extend CompileStage with Show::{output}
 /// in the numbering. Unrequested snapshots stay absent.
 pub(all) struct JitFunctionDiagnostics {
   index : Int32
+  name : String
   milkir : String?
   optimized : String?
   native : Result[NativeSnapshot, String]
@@ -444,12 +445,27 @@ fn plan_jit_compilation(
 ///|
 /// Prefer binary/text debug names, then exports, then a stable index fallback.
 pub fn jit_function_name(mod_ : @types.Module, func_idx : Int32) -> String {
+  resolve_jit_function_name(mod_, func_idx, None)
+}
+
+///|
+fn resolve_jit_function_name(
+  mod_ : @types.Module,
+  func_idx : Int32,
+  indexed_exports : Map[Int32, String]?,
+) -> String {
   if mod_.func_names.get(func_idx) is Some(name) && !name.is_empty() {
     return name
   }
-  for exp in mod_.exports {
-    if exp.desc is Func(idx) && idx == func_idx && !exp.name.is_empty() {
-      return exp.name
+  if indexed_exports is Some(exports) {
+    if exports.get(func_idx) is Some(name) {
+      return name
+    }
+  } else {
+    for exp in mod_.exports {
+      if exp.desc is Func(idx) && idx == func_idx && !exp.name.is_empty() {
+        return exp.name
+      }
     }
   }
   "func_\{func_idx}"
@@ -465,15 +481,8 @@ fn indexed_function_names(mod_ : @types.Module) -> (Int32) -> String {
       exports[i] = exp.name
     }
   }
-  fn(i) {
-    if mod_.func_names.get(i) is Some(name) && !name.is_empty() {
-      name
-    } else if exports.get(i) is Some(name) {
-      name
-    } else {
-      "func_\{i}"
-    }
-  }
+  let index = Some(exports)
+  fn(i) { resolve_jit_function_name(mod_, i, index) }
 }
 
 ///|
@@ -1169,6 +1178,7 @@ pub fn CompilationPlan::compile(
           if observer is Some(d) {
             (d.on_function)({
               index: func_idx,
+              name: func_name,
               milkir: before,
               optimized: if d.optimized {
                 ir_dump
@@ -1217,6 +1227,7 @@ pub fn CompilationPlan::compile(
         if observer is Some(d) {
           (d.on_function)({
             index: func_idx,
+            name: func_name,
             milkir: before,
             optimized: if d.optimized {
               ir_dump

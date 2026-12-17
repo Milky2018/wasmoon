@@ -487,7 +487,7 @@ pub fn build_func_signatures(
     capacity=total_funcs,
   )
   fn append_signature(type_idx : Int32) -> Unit {
-    if type_idx >= 0 && type_idx < mod_.types.length() {
+    if type_idx < mod_.types.length() {
       let ft = mod_.validated_func_type_at(type_idx)
       signatures.push((ft.params[:].to_owned(), ft.results[:].to_owned()))
     } else {
@@ -497,7 +497,11 @@ pub fn build_func_signatures(
   // Only function imports consume indices before the local functions.
   for imp in mod_.imports {
     if imp.desc is Func(type_idx) {
-      append_signature(type_idx)
+      if type_idx < 0 {
+        signatures.push(([], []))
+      } else {
+        append_signature(type_idx)
+      }
     }
   }
   for type_idx in mod_.funcs {

@@ -160,6 +160,7 @@ test "batch and compilation names agree across aliases, imports and a sparse mas
     assert_eq(name, jit_function_name(m, i))
   }
   let translated = []
+  let reported = []
   let _ = compile_module_to_jit(
     m,
     debug=false,
@@ -167,6 +168,13 @@ test "batch and compilation names agree across aliases, imports and a sparse mas
     opt_level=2,
     target=Some(AArch64),
     local_compile_mask=Some([true, true, false, true]),
+    diagnostics=Some({
+      function_index: None,
+      milkir: false,
+      optimized: false,
+      vcode: NoVCode,
+      on_function: event => reported.push(event.name),
+    }),
     on_progress=event => {
       if event.stage is Translate {
         translated.push(event.func_name.unwrap())
@@ -175,6 +183,7 @@ test "batch and compilation names agree across aliases, imports and a sparse mas
     },
   )
   assert_eq(translated, ["first", "debug", "func_4"])
+  assert_eq(reported, translated)
 }
 
 ///|

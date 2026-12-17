@@ -47,11 +47,10 @@ pub fn TranslationContext::scalar_callees(
 ) -> Map[Int32, @milkir.Function] {
   let result : Map[Int32, @milkir.Function] = Map([])
   for index, code in module_.codes {
-    // An unselected body can still be inlined. Only -1 proves no direct
-    // caller exists. With call_ref or incomplete analysis the index is absent.
+    // With call_ref or incomplete analysis the last-user entry is absent.
     if local_compile_mask is Some(mask) &&
       mask.get(index) == Some(false) &&
-      self.last_inline_users.get(index) == Some(-1) {
+      self.last_inline_users.get(index) == Some(NO_INLINE_USER) {
       continue
     }
     // Bound translation work structurally, then let the IR cost/effect model

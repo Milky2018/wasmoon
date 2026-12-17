@@ -18,6 +18,7 @@ test "reports retain diagnostics after an error and only deduplicate the origina
   let observer = report.observer(None)
   (observer.on_function)({
     index: 0,
+    name: "failed body",
     milkir: None,
     optimized: None,
     native: Err("expected failure"),
@@ -33,6 +34,8 @@ test "reports retain diagnostics after an error and only deduplicate the origina
   report.failed(LoweringFailed(0, "expected failure"))
   assert_eq(report.errors.length(), 1)
   assert_eq(report.functions.length(), 2)
+  assert_eq(report.functions[0].name, "failed body")
+  assert_eq(report.functions[1].name, "func_1")
   assert_eq(report.functions[0].error, Some("expected failure"))
   assert_false(report.functions[1].stages["mc"].is_empty())
   report.failed(OptimizationFailed(1, "later failure"))
