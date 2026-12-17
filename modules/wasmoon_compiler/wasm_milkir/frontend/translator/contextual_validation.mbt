@@ -136,5 +136,6 @@ pub fn TranslationContext::wasm_validation_context(
     },
     function_types~,
     function_effects=self.function_effects,
+    global_count=self.global_types.length(),
   )
 }

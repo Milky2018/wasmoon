@@ -197,6 +197,7 @@ struct TargetSink {
   supports_reference_compare_fusion : Bool
   supports_float_branch_compare : Bool
   supports_bit_test_branch : Bool
+  supports_bit_test_select : Bool
   supports_vector_shift_immediate : Bool
   folds_unsigned_index_into_memory : Bool
   parameters : () -> Array[Int32]
@@ -256,6 +257,7 @@ pub fn TargetSink::TargetSink(
   supports_reference_compare_fusion~ : Bool = false,
   supports_float_branch_compare~ : Bool = false,
   supports_bit_test_branch~ : Bool = false,
+  supports_bit_test_select~ : Bool = false,
   supports_vector_shift_immediate~ : Bool = false,
   borrows_emit_ids~ : Bool = false,
   borrows_result_types~ : Bool = false,
@@ -299,6 +301,7 @@ pub fn TargetSink::TargetSink(
     supports_reference_compare_fusion,
     supports_float_branch_compare,
     supports_bit_test_branch,
+    supports_bit_test_select,
     supports_vector_shift_immediate,
     folds_unsigned_index_into_memory,
     parameters,
@@ -420,6 +423,11 @@ pub fn TargetSink::supports_float_branch_compare(self : TargetSink) -> Bool {
 ///|
 pub fn TargetSink::supports_bit_test_branch(self : TargetSink) -> Bool {
   self.supports_bit_test_branch
+}
+
+///|
+pub fn TargetSink::supports_bit_test_select(self : TargetSink) -> Bool {
+  self.supports_bit_test_select
 }
 
 ///|

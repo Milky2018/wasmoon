@@ -53,24 +53,28 @@ fn header_update(
 }
 
 ///|
-/// A previous successful read of this or a higher field proves that the
-/// payload read cannot trap while the transient count is observable.
-fn payload_covered(
+/// A dominating successful access of this or a higher field on the same Wasm
+/// pointer proves that the payload read cannot trap while the transient count
+/// is observable, because linear memory never shrinks across calls or polls.
+fn block_covers_payload(
   f : @milkir.Function,
   block : @milkir.Block,
-  address : @milkir.Value,
+  p : @milkir.Value,
   offset : Int64,
+  before_inst~ : Int32? = None,
 ) -> Bool {
-  for id in block.instruction_ids().rev_iter() {
+  for id in block.instruction_ids() {
+    if before_inst == Some(id) {
+      break
+    }
     let inst = f.instruction_by_id(id).unwrap()
-    if inst.opcode is Memory(LoadAt(I32, off)) {
-      if off >= offset &&
-        off <= 0xffffffffL &&
-        @generic.same_address_expression(f, inst.args[0], address, 6) {
-        return true
-      }
-    } else if !pure_address_op(inst.opcode) {
-      return false
+    if heap_i32_address(f, inst) is Some((_, idx, off)) &&
+      off >= offset &&
+      off <= 0xffffffffL &&
+      f.defining_inst(idx)
+      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [ptr], .. }) &&
+      ptr == p {
+      return true
     }
   }
   false
@@ -89,6 +93,7 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
   }
   let blocks = Map::from_iter(f.blocks.iter().map(b => (b.id, b)))
   let cfg = @milkir.CFG::build(f)
+  let dominance = cfg.compute_dominance()
   let uses = @generic.compute_use_counts(f)
   let entry = f.blocks[0].id
   let mut changed = false
@@ -137,19 +142,17 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
       continue
     }
     let mut seen = false
-    let mut pristine = true
     for id in first.instruction_ids() {
       let inst = f.instruction_by_id(id).unwrap()
       if id == load.id {
         seen = true
+        continue
       }
-      if !pure_address_op(inst.opcode) &&
+      if seen &&
+        !pure_address_op(inst.opcode) &&
         !(inst.opcode is Memory(LoadAt(I32, _))) {
-        pristine = false
-        if seen {
-          seen = false
-          break
-        }
+        seen = false
+        break
       }
     }
     guard seen else { continue }
@@ -171,12 +174,16 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
           ptr == p else {
           return false
         }
-        payload_covered(f, first, inst.args[0], off) ||
+        block_covers_payload(f, first, p, off, before_inst=Some(load.id)) ||
+        f.blocks.any(b => {
+          b.id != first.id &&
+          dominance.dominates(b.id, first.id) &&
+          block_covers_payload(f, b, p, off)
+        }) ||
         (
-          pristine &&
           first.id != entry &&
           !preds.is_empty() &&
-          preds.all(pred => payload_covered(f, blocks[pred], inst.args[0], off))
+          preds.all(pred => block_covers_payload(f, blocks[pred], p, off))
         )
       }) else {
       continue
@@ -195,6 +202,128 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
     // The three consumers are now dead. Remove the redundant trapping read.
     reload.set_opcode(Scalar(Copy))
     reload.args[0] = rc
+    changed = true
+  }
+  changed
+}
+
+///|
+/// Fold two consecutive reference-count increments of the same pointer into one
+/// header update. Counts in [0x7fffffe0, 0x7fffffff] wrap negative on the first
+/// +32 and stop before the second, so saturate their step at +32 instead of +64.
+fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
+  guard f.blocks.length() >= 4 && f.blocks.length() <= 256 else { return false }
+  let blocks = Map::from_iter(f.blocks.iter().map(b => (b.id, b)))
+  let cfg = @milkir.CFG::build(f)
+  let entry = f.blocks[0].id
+  let mut changed = false
+  for first in f.blocks {
+    guard signed_threshold(f, first, 32L) is Some((rc1, inc1, second_id)) &&
+      inc1 != entry &&
+      second_id != entry &&
+      inc1 != second_id &&
+      second_id != first.id &&
+      f.defining_inst(rc1) is Some(load1) &&
+      load1.opcode is Memory(LoadAt(I32, 0L)) &&
+      heap_i32_address(f, load1) is Some((_, index1, _)) &&
+      f.defining_inst(index1)
+      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header1], .. }) &&
+      f.defining_inst(header1)
+      is Some({ opcode: Scalar(IntBinary(Sub)), args: [p1, eight1], .. }) &&
+      p1.ty == I32 &&
+      is_constant(f, eight1, 8L) &&
+      cfg.get_predecessors(inc1) == [first.id] &&
+      header_update(f, blocks[inc1], load1, true) == Some(second_id) else {
+      continue
+    }
+    let second = blocks[second_id]
+    guard second.params.is_empty() &&
+      signed_threshold(f, second, 32L) is Some((rc2, inc2, done2)) &&
+      inc2 != entry &&
+      inc2 != done2 &&
+      done2 != second_id &&
+      done2 != first.id &&
+      done2 != inc1 &&
+      cfg.get_predecessors(inc2) == [second_id] &&
+      f.defining_inst(rc2) is Some(load2) &&
+      load2.opcode is Memory(LoadAt(I32, 0L)) &&
+      heap_i32_address(f, load2) is Some((_, index2, _)) &&
+      f.defining_inst(index2)
+      is Some({ opcode: Scalar(Convert(UnsignedExtend)), args: [header2], .. }) &&
+      f.defining_inst(header2)
+      is Some({ opcode: Scalar(IntBinary(Sub)), args: [p2, eight2], .. }) &&
+      p2 == p1 &&
+      is_constant(f, eight2, 8L) &&
+      header_update(f, blocks[inc2], load2, true) == Some(done2) else {
+      continue
+    }
+    let mut seen = false
+    for id in first.instruction_ids() {
+      let inst = f.instruction_by_id(id).unwrap()
+      if id == load1.id {
+        seen = true
+        continue
+      }
+      if seen && !pure_address_op(inst.opcode) {
+        seen = false
+        break
+      }
+    }
+    guard seen &&
+      second
+      .instruction_ids()
+      .all(id => {
+        id == load2.id ||
+        pure_address_op(f.instruction_by_id(id).unwrap().opcode)
+      }) &&
+      branch_edges(first) is Some((cond1, yes1, [], no1, [])) &&
+      yes1 == inc1 &&
+      no1 == second_id else {
+      continue
+    }
+    let inc_block = blocks[inc1]
+    let mut store_inst : @milkir.Inst? = None
+    for id in inc_block.instruction_ids() {
+      let inst = f.instruction_by_id(id).unwrap()
+      if inst.opcode is Memory(StoreAt(I32, 0L)) {
+        store_inst = Some(inst)
+        break
+      }
+    }
+    guard store_inst is Some(store) else { continue }
+    let limit = f.new_value(I32)
+    let saturates = f.new_value(I32)
+    let step32 = f.new_value(I32)
+    let step64 = f.new_value(I32)
+    let step = f.new_value(I32)
+    let sum = f.new_value(I32)
+    let rewritten : Array[@milkir.Inst] = []
+    for id in inc_block.instruction_ids() {
+      let inst = f.instruction_by_id(id).unwrap()
+      if id == store.id {
+        rewritten.push(f.new_inst(Scalar(IntConst(0x7fffffe0L)), [], [limit]))
+        rewritten.push(
+          f.new_inst(Scalar(IntCompare(Sge)), [rc1, limit], [saturates]),
+        )
+        rewritten.push(f.new_inst(Scalar(IntConst(32L)), [], [step32]))
+        rewritten.push(f.new_inst(Scalar(IntConst(64L)), [], [step64]))
+        rewritten.push(
+          f.new_inst(Scalar(Select), [saturates, step32, step64], [step]),
+        )
+        rewritten.push(f.new_inst(Scalar(IntBinary(Add)), [rc1, step], [sum]))
+        store.args[1] = sum
+      }
+      rewritten.push(inst)
+    }
+    inc_block.set_instructions(rewritten)
+    inc_block.set_terminator(
+      Jump(done2, []),
+      metadata=inc_block.terminator_metadata(),
+    )
+    first.set_terminator(
+      Brnz(cond1, inc1, done2),
+      metadata=first.terminator_metadata(),
+    )
     changed = true
   }
   changed

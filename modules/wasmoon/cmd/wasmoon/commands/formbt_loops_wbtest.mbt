@@ -353,3 +353,114 @@ test "balanced RC updates preserve overflow and a potentially trapping payload r
     )
   }
 }
+
+///|
+test "balanced RC updates fold across dominating probes and helper calls" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $free (param i32) unreachable)
+    #| (func $eq (param i32 i32) (result i32)
+    #|   local.get 0 i32.load local.get 1 i32.eq)
+    #| (func $inc (param $p i32) (local $rc i32) (local $a i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $a
+    #|   local.get $a i32.load local.tee $rc i32.const 32 i32.ge_s if
+    #|     local.get $a local.get $rc i32.const 32 i32.add i32.store end)
+    #| (func $dec (param $p i32) (local $rc i32) (local $a i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $a
+    #|   local.get $a i32.load local.tee $rc i32.const 64 i32.ge_s if
+    #|     local.get $a local.get $rc i32.const 32 i32.sub i32.store
+    #|   else local.get $rc i32.const 32 i32.ge_s if local.get $p call $free end end)
+    #| (func (export "probe") (param $p i32) (param $h i32) (param $k i32) (result i32) (local $psl i32)
+    #|   local.get $p i32.load offset=12 local.get $h i32.eq if
+    #|     local.get $p i32.load offset=16 local.get $k call $eq if
+    #|       local.get $p i32.load offset=20 return
+    #|     end
+    #|   end
+    #|   local.get $p call $inc
+    #|   local.get $p i32.load offset=8 local.set $psl
+    #|   local.get $p call $dec
+    #|   local.get $psl))
+  let m = @core_wat.parse(wat)
+  let (a, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let ir = db.unwrap().get(4).unwrap().ir
+  assert_false(ir.contains("ext.wasm.call [0]"), msg=ir)
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  let mem = jit.alloc_guarded_memory(1, Some(1))
+  let probe = jit.get_func(4).unwrap()
+  @wasmoon_jit.memory_atomic_store(mem, 0L, 4, 32L)
+  @wasmoon_jit.memory_atomic_store(mem, 16L, 4, 7L)
+  @wasmoon_jit.memory_atomic_store(mem, 20L, 4, 111L)
+  @wasmoon_jit.memory_atomic_store(mem, 24L, 4, 40L)
+  @wasmoon_jit.memory_atomic_store(mem, 28L, 4, 999L)
+  @wasmoon_jit.memory_atomic_store(mem, 40L, 4, 222L)
+  assert_eq(jit.call_with_context(probe, [8L, 111L, 333L]), [7L])
+  assert_eq(@wasmoon_jit.memory_atomic_load(mem, 0L, 4), 32L)
+  assert_eq(jit.call_with_context(probe, [8L, 111L, 222L]), [999L])
+}
+
+///|
+test "consecutive RC increments merge into one saturated update" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $inc (param $p i32) (local $rc i32) (local $a i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $a
+    #|   local.get $a i32.load local.tee $rc i32.const 32 i32.ge_s if
+    #|     local.get $a local.get $rc i32.const 32 i32.add i32.store end)
+    #| (func (export "twice") (param $p i32) (param $n i32)
+    #|   loop $l
+    #|     local.get $p call $inc
+    #|     local.get $p call $inc
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end)
+    #| (func (export "guarded") (param $p i32) (param $n i32)
+    #|   loop $l
+    #|     local.get $p if local.get $p call $inc end
+    #|     local.get $p call $inc
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end))
+  let m = @core_wat.parse(wat)
+  let (a, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let twice_ir = db.unwrap().get(1).unwrap().ir
+  assert_eq(twice_ir.split("store.i32").count(), 2, msg=twice_ir)
+  assert_true(twice_ir.contains("iconst 64"), msg=twice_ir)
+  let guarded_ir = db.unwrap().get(2).unwrap().ir
+  assert_true(guarded_ir.contains("iconst 64"), msg=guarded_ir)
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  let mem = jit.alloc_guarded_memory(1, Some(1))
+  for idx in [1, 2] {
+    let f = jit.get_func(idx).unwrap()
+    for
+      (initial, expected) in [
+        (-32L, -32),
+        (0L, 0),
+        (31L, 31),
+        (32L, 96),
+        (0x7fffffc0L, -2147483648),
+        (0x7fffffdfL, -2147483617),
+        (0x7fffffe0L, -2147483648),
+        (0x7fffffffL, -2147483617),
+      ] {
+      @wasmoon_jit.memory_atomic_store(mem, 0L, 4, initial)
+      jit.call_with_context(f, [8L, 1L]) |> ignore
+      assert_eq(@wasmoon_jit.memory_atomic_load(mem, 0L, 4).to_int(), expected)
+    }
+  }
+}

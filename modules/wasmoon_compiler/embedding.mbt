@@ -31,5 +31,6 @@ pub fn wasm_frontend_embedding_environment(
       current_length_offset: memory.current_length_offset,
     }),
     cancellation_safepoints~,
+    inline_globals=vm.inline_globals_offset >= 0,
   )
 }

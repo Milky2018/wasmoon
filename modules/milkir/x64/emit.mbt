@@ -5063,6 +5063,53 @@ fn emit_instruction(
         buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
       }
     }
+    TestSelect(input, output, condition)
+    | TestSelectImmediate(input, output, condition, _) => {
+      let input_width : GprWidth = if input == I32 { W32 } else { W64 }
+      let arm = if function.instruction(instruction)
+        is Some(TestSelectImmediate(_, _, _, bits)) {
+        let test_width : @encoding.GprEncodingWidth = if input_width == W32 ||
+          bits <= 0xFFFFFFFFUL {
+          R32
+        } else {
+          R64
+        }
+        buffer.encoder.x86_emit_test_imm(
+          test_width,
+          reg(0).id,
+          bits.reinterpret_as_int64().to_int(),
+        )
+        1
+      } else {
+        buffer.encoder.x86_emit_gpr(
+          Test,
+          if input_width == W32 {
+            R32
+          } else {
+            R64
+          },
+          reg(0).id,
+          reg(1).id,
+        )
+        2
+      }
+      let dst = reg(arm + 2)
+      let (cc, source) = if dst == reg(arm) {
+        (inverse_condition(condition), reg(arm + 1))
+      } else {
+        emit_move(buffer, output, dst, reg(arm + 1))
+        (condition, reg(arm))
+      }
+      if output == I32 {
+        buffer.encoder.x86_emit_cmovcc_rr32(
+          raw_condition(cc),
+          dst.id,
+          source.id,
+        )
+      } else {
+        buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
+      }
+    }
     CompareSet(width, condition) => {
       let pre_zero = reg(2) != reg(0) && reg(2) != reg(1)
       if pre_zero {
@@ -5779,6 +5826,8 @@ fn max_single_inst_bytes(
     | CountTrailingZeros(_)
     | CompareSelect(_, _, _)
     | CompareSelectImmediate(_, _, _, _)
+    | TestSelect(_, _, _)
+    | TestSelectImmediate(_, _, _, _)
     | FloatBinary(_, Add | Sub | Mul | Div) => 20L
     CompareSet(_, _)
     | CompareSetImmediate(_, _, _)

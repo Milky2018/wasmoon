@@ -67,7 +67,8 @@ fn allocation_chain(
         match inst.opcode {
           Scalar(_) => ()
           GlobalValue(g) if stage is (Header | Reserve) &&
-            body.global_value_data(g) is Some(ContextField(_, _, Heap(0))) => ()
+            body.global_value_data(g)
+            is Some(ContextField(_, _, Heap(0) | Context)) => ()
           Memory(Load(I32 | I64) | LoadAt(I32, _)) if stage is Reserve => ()
           Memory(StoreAt(I32, _)) if stage is (Header | Reserve) => stores += 1
           Ext(_, _) if @wasm_milkir.decode_opcode(inst.opcode)

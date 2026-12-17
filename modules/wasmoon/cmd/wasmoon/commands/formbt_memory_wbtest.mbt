@@ -146,3 +146,171 @@ test "static headers require a proven value and polls invalidate it" {
     assert_true(db.unwrap().get(2).unwrap().ir.contains("load.i32"))
   }
 }
+
+///|
+test "descending constant word stores merge when covered and preserve guard-page traps" {
+  let m = @core_wat.parse(
+    (
+      #|(module (memory 1)
+      #| (func (export "static_desc")
+      #|   i32.const 16 i32.const 42 i32.store offset=4
+      #|   i32.const 16 i32.const 7 i32.store)
+      #| (func (export "covered_desc") (param i32)
+      #|   local.get 0 i32.load offset=4 drop
+      #|   local.get 0 i32.const 99 i32.store offset=4
+      #|   local.get 0 i32.const 11 i32.store)
+      #| (func (export "uncovered_desc") (param i32)
+      #|   local.get 0 i32.const 99 i32.store offset=4
+      #|   local.get 0 i32.const 11 i32.store)
+      #| (func (export "read64") (param i32) (result i64)
+      #|   local.get 0 i64.load))
+    ),
+  )
+  let (a, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let ir = db.unwrap()
+  assert_true(
+    ir.get(0).unwrap().ir.contains("store.i64"),
+    msg=ir.get(0).unwrap().ir,
+  )
+  assert_true(
+    ir.get(1).unwrap().ir.contains("store.i64"),
+    msg=ir.get(1).unwrap().ir,
+  )
+  assert_false(
+    ir.get(2).unwrap().ir.contains("store.i64"),
+    msg=ir.get(2).unwrap().ir,
+  )
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  let mem = jit.alloc_guarded_memory(1, Some(1))
+  assert_false(mem.is_null())
+  jit.call_with_context(jit.get_func(0).unwrap(), []) |> ignore
+  assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [16L]), [
+    (42L << 32) | 7L,
+  ])
+  jit.call_with_context(jit.get_func(1).unwrap(), [32L]) |> ignore
+  assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [32L]), [
+    (99L << 32) | 11L,
+  ])
+  @wasmoon_jit.memory_atomic_store(mem, 65532L, 4, 555L)
+  try jit.call_with_context(jit.get_func(2).unwrap(), [65532L]) catch {
+    JITTrap(MemoryOutOfBounds, _) => ()
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("lost descending store trap")
+  }
+  assert_eq(@wasmoon_jit.memory_atomic_load(mem, 65532L, 4), 555L)
+}
+
+///|
+test "inline VMContext global cells reuse values across linear memory stores" {
+  let m = @core_wat.parse(
+    (
+      #|(module (memory 1)
+      #| (global $root (mut i32) (i32.const 64))
+      #| (func (export "step") (param i32) (result i32) (local $r i32)
+      #|   global.get $root local.set $r
+      #|   local.get 0 local.get $r i32.store
+      #|   global.get $root
+      #|   local.get $r i32.const 16 i32.add global.set $root))
+    ),
+  )
+  let (a, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let ir = db.unwrap().get(0).unwrap().ir
+  assert_false(ir.contains("load.i64"), msg=ir)
+  assert_eq(ir.split("global_value").count(), 3, msg=ir)
+  assert_eq(ir.split("load.i32").count(), 2, msg=ir)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  let (ctx, _) = @core_jit.bind_owned_jit_module_context(
+    m,
+    jit,
+    instance,
+    store,
+    classify_suspension=_ => false,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 0, [I32(0)]), [I32(64)])
+  assert_eq(ctx.call_core_func(store, instance, 0, [I32(4)]), [I32(80)])
+  assert_eq(store.get_global(instance.global_addrs[0]).get(), I32(96))
+}
+
+///|
+test "bit-test selects and interleaved or static paired word accesses fuse cleanly" {
+  let m = @core_wat.parse(
+    (
+      #|(module (memory 1)
+      #| (func (export "bittest_sel") (param i32 i64 i64) (result i64)
+      #|   local.get 1 local.get 2
+      #|   local.get 0 i32.const 1 i32.and i32.eqz select)
+      #| (func (export "static_pair") (param i32 i32) (result i32)
+      #|   i32.const 16 local.get 0 i32.store
+      #|   i32.const 16 local.get 1 i32.const 5 i32.add i32.store offset=4
+      #|   i32.const 16 i32.load i32.const 3 i32.mul
+      #|   i32.const 20 i32.load i32.add))
+    ),
+  )
+  let code : Map[Int32, String] = Map([])
+  let (a, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    diagnostics=Some({
+      function_index: None,
+      milkir: false,
+      optimized: false,
+      vcode: Selected,
+      on_function: event => {
+        if event.native is Ok(native) {
+          code[event.index] = native.target_vcode.unwrap()
+        }
+      },
+    }),
+  )
+  if a.manifest.target.architecture is AArch64 {
+    assert_true(code[0].contains("BitTestSelectImmediate"), msg=code[0])
+    assert_true(code[1].contains("StorePair32(0)"), msg=code[1])
+    assert_true(code[1].contains("LoadPair32(0)"), msg=code[1])
+  } else {
+    assert_true(code[0].contains("TestSelectImmediate"), msg=code[0])
+  }
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+  assert_eq(jit.call_with_context(jit.get_func(0).unwrap(), [4L, 100L, 200L]), [
+    100L,
+  ])
+  assert_eq(jit.call_with_context(jit.get_func(0).unwrap(), [5L, 100L, 200L]), [
+    200L,
+  ])
+  assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [10L, 20L]), [55L])
+}

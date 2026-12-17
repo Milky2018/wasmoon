@@ -422,13 +422,12 @@ fn lower_word_pair(
   first : @milkir.Inst,
   second : @milkir.Inst,
 ) -> Bool raise NativeLowerError {
-  let (a, b, load) = match (first.opcode, second.opcode) {
-    (Memory(LoadAt(I32, a)), Memory(LoadAt(I32, b))) => (a, b, true)
-    (Memory(StoreAt(I32, a)), Memory(StoreAt(I32, b))) => (a, b, false)
+  let load = match (first.opcode, second.opcode) {
+    (Memory(LoadAt(I32, _)), Memory(LoadAt(I32, _))) => true
+    (Memory(StoreAt(I32, _)), Memory(StoreAt(I32, _))) => false
     _ => return false
   }
   guard second.metadata.contains(NonTrappingUnshared) &&
-    second.args[0] == first.args[0] &&
     (
       !load ||
       (
@@ -436,12 +435,21 @@ fn lower_word_pair(
         facts.uses[second.results[0].id] > 0
       )
     ) &&
-    memory_selection(first, facts) is Some({ base, index: None, .. }) &&
-    base == first.args[0] else {
+    memory_selection(first, facts)
+    is Some({ base, index: None, offset: first_off, .. }) &&
+    memory_selection(second, facts)
+    is Some({ base: second_base, index: None, offset: second_off, .. }) &&
+    base == second_base else {
     return false
   }
+  let a = first_off.reinterpret_as_int64()
+  let b = second_off.reinterpret_as_int64()
   let off = a.min(b)
-  guard off >= 0L && off <= 252L && off % 4L == 0L && a.max(b) == off + 4L else {
+  guard a >= 0L &&
+    b >= 0L &&
+    off <= 252L &&
+    off % 4L == 0L &&
+    a.max(b) == off + 4L else {
     return false
   }
   let (lo, hi) = if a < b { (first, second) } else { (second, first) }
@@ -1270,6 +1278,10 @@ fn lower_scalar_instruction(
       (IntCompareSelectImmediate(cc, bits), [input, yes, no])
     Some(CompareSelect(Compare(left, right, cc), yes, no)) =>
       (IntCompareSelect(cc), [left, right, yes, no])
+    Some(BitTestImmediateSelect(input, _, bits, nonzero, yes, no)) =>
+      (IntBitTestSelectImmediate(nonzero, bits), [input, yes, no])
+    Some(BitTestSelect(left, right, nonzero, yes, no)) =>
+      (IntBitTestSelect(nonzero), [left, right, yes, no])
     Some(CompareImmediate(input, comparison, bits)) =>
       (IntCompareImmediate(comparison, bits), [input])
     Some(IntUnary(input, operation)) => (IntUnary(operation), [input])
@@ -1878,6 +1890,7 @@ fn lower_verified_construction(
     sink.supports_reference_compare_fusion(),
     sink.supports_float_branch_compare(),
     sink.supports_bit_test_branch(),
+    sink.supports_bit_test_select(),
     sink.supports_vector_shift_immediate(),
     parameter_types,
     root_free_extension,

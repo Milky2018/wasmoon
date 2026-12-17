@@ -29,6 +29,7 @@ pub(all) struct VMContextLayout {
   table_entry_value_offset : Int32
   table_entry_stride : Int32
   func_table_entry_stride : Int32
+  inline_globals_offset : Int32
 }
 
 ///|
@@ -64,6 +65,7 @@ let native_vmcontext_layout : VMContextLayout = {
   table_entry_value_offset: native_layout_field(TableEntryValueOffset),
   table_entry_stride: native_layout_field(TableEntryStride),
   func_table_entry_stride: native_layout_field(FunctionTableEntryStride),
+  inline_globals_offset: -1,
 }
 
 ///|
@@ -126,5 +128,10 @@ pub fn shaped_vmcontext_layout(shape : ContextShape) -> VMContextLayout {
     table_entry_value_offset: offsets[20],
     table_entry_stride: offsets[21],
     func_table_entry_stride: offsets[22],
+    inline_globals_offset: if offsets[31] > 0 {
+      offsets[30]
+    } else {
+      -1
+    },
   }
 }

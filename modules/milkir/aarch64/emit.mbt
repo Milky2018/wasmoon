@@ -3175,6 +3175,32 @@ fn emit_instruction(
         reg_bits(reg(arm + 2)),
       )
     }
+    BitTestSelect(input, output, condition)
+    | BitTestSelectImmediate(input, output, condition, _) => {
+      let arm = if function.instruction(instruction)
+        is Some(BitTestSelectImmediate(_, _, _, bits)) {
+        let zero = @vcode.PhysicalReg(31, Int)
+        buffer.emit_word(
+          encode_int_binary_immediate(input, And, bits, zero, reg(0)) |
+          0x60000000U,
+        )
+        1
+      } else {
+        let tst = if input == W32 { 0x6A00001FU } else { 0xEA00001FU }
+        buffer.emit_word(
+          tst | (reg_bits(reg(1)) << 16) | (reg_bits(reg(0)) << 5),
+        )
+        2
+      }
+      let csel = if output == W32 { 0x1A800000U } else { 0x9A800000U }
+      buffer.emit_word(
+        csel |
+        (reg_bits(reg(arm + 1)) << 16) |
+        (condition_code(condition) << 12) |
+        (reg_bits(reg(arm)) << 5) |
+        reg_bits(reg(arm + 2)),
+      )
+    }
     CompareSet(width, condition) => {
       let compare_base = if width == W32 { 0x6B00001FU } else { 0xEB00001FU }
       buffer.emit_word(

@@ -1,11 +1,13 @@
 ///|
-/// A freshly constructed receiver cannot be mutated between calls if neither
-/// the wrapper nor the referenced body writes, suspends, or calls out.
+/// A freshly constructed receiver cannot be mutated before the first call.
+/// Under `--formbt`, entry polls are admitted and force a slot re-check on any
+/// second call in the wrapper.
 fn first_closure_call(
   wrapper : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   target : Int32,
-) -> Int32? {
+  allow_polls~ : Bool = false,
+) -> (Int32, Bool)? {
   guard wrapper.params is [(_, I64), (receiver, Ref), ..] &&
     wrapper.blocks.length() <= 5 &&
     wrapper.blocks[0].params.is_empty() &&
@@ -13,6 +15,7 @@ fn first_closure_call(
     return None
   }
   let calls : Array[(Int32, Int32)] = []
+  let mut has_poll = false
   for block in wrapper.blocks {
     guard block.terminator
       is Some(
@@ -30,6 +33,7 @@ fn first_closure_call(
         continue
       }
       match @wasm_milkir.decode_opcode(inst.opcode) {
+        Some(SafepointPoll) if allow_polls => has_poll = true
         Some(StructGet(_, 0)) if inst.args == [receiver] &&
           inst.results is [{ ty: CallableRef, .. }] => ()
         Some(CallRef(ty)) if context.function_has_type_index(target, ty) &&
@@ -43,12 +47,213 @@ fn first_closure_call(
     }
   }
   match calls {
-    [(_, first)] => Some(first)
+    [(_, first)] => Some((first, has_poll))
     [(a, first), (b, _)] if a == b ||
       @milkir.CFG::build(wrapper).compute_dominance().dominates(a, b) =>
-      Some(first)
+      Some((first, has_poll))
     _ => None
   }
+}
+
+///|
+/// Admit small multi-block Wasm-GC closure bodies (such as those containing
+/// `ref.as_non_null` traps, entry polls, or one nested trait `call_ref`) when
+/// the closure receiver itself never escapes the body.
+fn checked_closure_body_cost(body : @milkir.Function) -> (Int32, Bool)? {
+  guard body.params is [(env, I64), (self_param, Ref), ..] &&
+    body.results.length() == 1 &&
+    !body.blocks.is_empty() &&
+    body.blocks.length() <= 8 &&
+    body.blocks[0].params.is_empty() &&
+    @milkir.CFG::build(body).find_loops().is_empty() else {
+    return None
+  }
+  let self_aliases : Set[Int32] = Set([self_param.id])
+  let mut cost = 0
+  let mut calls = 0
+  let mut may_suspend = false
+  for block in body.blocks {
+    match block.terminator {
+      Some(Return(results)) =>
+        if results.length() != 1 ||
+          results[0] == env ||
+          self_aliases.contains(results[0].id) {
+          return None
+        }
+      Some(Jump(_, args)) =>
+        if args.any(v => self_aliases.contains(v.id)) {
+          return None
+        }
+      Some(Branch(_, _, left_args, _, right_args)) =>
+        if left_args.any(v => self_aliases.contains(v.id)) ||
+          right_args.any(v => self_aliases.contains(v.id)) {
+          return None
+        }
+      Some(Brnz(_, _, _) | Brz(_, _, _) | Trap(_, _)) => ()
+      _ => return None
+    }
+    for id in block.instruction_ids() {
+      let inst = body.instruction_by_id(id).unwrap()
+      if inst.args.contains(env) {
+        return None
+      }
+      let uses_self = inst.args.any(v => self_aliases.contains(v.id))
+      match inst.opcode {
+        Scalar(Copy) => {
+          if uses_self && inst.results is [res] {
+            self_aliases.insert(res.id)
+          }
+          cost += 1
+        }
+        Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) => {
+          if uses_self {
+            return None
+          }
+          cost += 12
+        }
+        Scalar(_) => {
+          if uses_self {
+            return None
+          }
+          cost += 1
+        }
+        Ext(_, _) =>
+          match @wasm_milkir.decode_opcode(inst.opcode) {
+            Some(RefCast(_, _)) => {
+              if uses_self && inst.results is [res] {
+                self_aliases.insert(res.id)
+              }
+              cost += 3
+            }
+            Some(StructGet(_, _) | StructGetS(_, _, _) | StructGetU(_, _, _)) =>
+              cost += 2
+            Some(ArrayGet(_) | ArrayGetS(_, _) | ArrayGetU(_, _) | ArrayLen) => {
+              if uses_self {
+                return None
+              }
+              cost += 2
+            }
+            Some(SafepointPoll) => {
+              may_suspend = true
+              cost += 8
+            }
+            Some(CallRef(_)) => {
+              if uses_self || calls >= 1 {
+                return None
+              }
+              calls += 1
+              may_suspend = true
+              cost += 6
+            }
+            _ => return None
+          }
+        _ => return None
+      }
+      if cost > 48 {
+        return None
+      }
+    }
+  }
+  Some((cost.max(1), may_suspend))
+}
+
+///|
+fn unwrap_copy_def(f : @milkir.Function, v : @milkir.Value) -> @milkir.Inst? {
+  let mut cur = v
+  for _ in 0..<6 {
+    guard f.defining_inst(cur) is Some(inst) else { return None }
+    if inst.opcode is Scalar(Copy) && inst.args is [src] {
+      cur = src
+      continue
+    }
+    return Some(inst)
+  }
+  None
+}
+
+///|
+/// Forward immutable Wasm-GC constructor fields, exact constructor casts, and
+/// non-null constructor/funcref checks exposed after closure inlining.
+fn fold_immutable_constructor_reads(
+  f : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  fresh_box~ : @milkir.Inst? = None,
+) -> Bool {
+  let fresh_box_info : (Int32, Int32)? = match fresh_box {
+    Some(box) =>
+      match (@wasm_milkir.decode_opcode(box.opcode), box.results) {
+        (Some(StructNew(box_ty)), [box_val]) => Some((box_val.id, box_ty))
+        _ => None
+      }
+    None => None
+  }
+  let mut changed = false
+  for block in f.blocks {
+    for id in block.instruction_ids() {
+      let inst = f.instruction_by_id(id).unwrap()
+      if inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
+        inst.args is [lhs, rhs] &&
+        lhs.ty is (Ref | CallableRef | OpaqueRef) {
+        let non_null_side = if unwrap_copy_def(f, rhs)
+          is Some({ opcode: Scalar(IntConst(0L)), .. }) {
+          Some(lhs)
+        } else if unwrap_copy_def(f, lhs)
+          is Some({ opcode: Scalar(IntConst(0L)), .. }) {
+          Some(rhs)
+        } else {
+          None
+        }
+        if non_null_side is Some(candidate) &&
+          unwrap_copy_def(f, candidate) is Some(def) &&
+          @wasm_milkir.decode_opcode(def.opcode)
+          is Some(StructNew(_) | StructNewDefault(_) | GetFuncRef(_)) {
+          let folded = if inst.opcode is Scalar(IntCompare(Eq)) {
+            0L
+          } else {
+            1L
+          }
+          inst.set_opcode(Scalar(IntConst(folded)))
+          inst.args.clear()
+          changed = true
+          continue
+        }
+      }
+      match @wasm_milkir.decode_opcode(inst.opcode) {
+        Some(RefCast(target_ty, _)) if inst.args is [arg] &&
+          unwrap_copy_def(f, arg) is Some(ctor) &&
+          @wasm_milkir.decode_opcode(ctor.opcode)
+          is Some(StructNew(actual_ty) | StructNewDefault(actual_ty)) &&
+          target_ty == actual_ty => {
+          inst.set_opcode(Scalar(Copy))
+          inst.args[0] = ctor.results[0]
+          changed = true
+        }
+        Some(StructGet(get_ty, field)) if inst.args is [arg] &&
+          inst.results is [res] &&
+          unwrap_copy_def(f, arg) is Some(ctor) &&
+          @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual_ty)) &&
+          ctor.args.get(field) is Some(initial) &&
+          initial.ty == res.ty => {
+          let is_fresh_box = fresh_box_info ==
+            Some((ctor.results[0].id, actual_ty)) &&
+            get_ty == actual_ty
+          let is_immutable = context.struct_field(actual_ty, field)
+            is Some(c_act) &&
+            !c_act.mutable_ &&
+            context.struct_field(get_ty, field) is Some(c_get) &&
+            !c_get.mutable_ &&
+            c_act.storage == c_get.storage
+          if is_fresh_box || is_immutable {
+            inst.set_opcode(Scalar(Copy))
+            inst.args[0] = initial
+            changed = true
+          }
+        }
+        _ => ()
+      }
+    }
+  }
+  changed
 }
 
 ///|
@@ -56,6 +261,8 @@ priv struct ClosurePlan {
   reference : @milkir.Value
   target : Int32
   first : Int32
+  guard_subsequent : Bool
+  seen_first : Ref[Bool]
   sites : Set[Int32]
 }
 
@@ -72,15 +279,16 @@ fn resolve_closure_instruction(
   wrapper : @milkir.Inst,
   continuation : @milkir.Block,
 ) -> @milkir.Block {
-  let { reference, target, sites, .. } = plan
+  let { reference, target, guard_subsequent, seen_first, sites, .. } = plan
   let mut current = block
   match @wasm_milkir.decode_opcode(inst.opcode) {
     Some(StructGet(_, 0)) => {
       inst.set_opcode(Scalar(Copy))
       inst.args[0] = reference
     }
-    Some(CallRef(_)) => {
+    Some(CallRef(_)) =>
       if first {
+        seen_first.val = true
         let condition = f.new_value(I32)
         let check = f.new_inst(
           Ext(
@@ -108,18 +316,78 @@ fn resolve_closure_instruction(
         miss.append_inst(original)
         miss.set_terminator(Jump(continuation.id, [result]))
         current = hit
+        sites.insert(inst.id)
+        let args = inst.args[1:].to_owned()
+        inst.args.clear()
+        inst.args.append(args)
+        inst.set_opcode(
+          Ext(
+            @wasm_milkir.encode(WasmCall(target)),
+            Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
+          ),
+        )
+      } else if guard_subsequent {
+        let condition = f.new_value(I32)
+        let check = f.new_inst(
+          Ext(
+            @wasm_milkir.encode(ExecutableFuncRefEq(target)),
+            Signature([CallableRef, CallableRef], [I32]),
+          ),
+          [inst.args[0], reference],
+          [condition],
+        )
+        for item in inst.metadata {
+          check.add_metadata(item)
+        }
+        block.append_inst(check)
+        let hit = f.new_block0()
+        let miss = f.new_block0()
+        let join = f.new_block0()
+        let res_ty = inst.results[0].ty
+        let joined = f.append_block_param(join, res_ty)
+        block.set_terminator(
+          Branch(condition, hit.id, [], miss.id, []),
+          metadata=inst.metadata.copy(),
+        )
+        let fast_args = inst.args[1:].to_owned()
+        let fast_res = f.new_value(res_ty)
+        let direct = f.new_inst(
+          Ext(
+            @wasm_milkir.encode(WasmCall(target)),
+            Signature(fast_args.map(v => v.ty), [res_ty]),
+          ),
+          fast_args,
+          [fast_res],
+        )
+        for item in inst.metadata {
+          direct.add_metadata(item)
+        }
+        sites.insert(direct.id)
+        hit.append_inst(direct)
+        hit.set_terminator(Jump(join.id, [fast_res]))
+        let slow_res = f.new_value(res_ty)
+        let indirect = f.new_inst(inst.opcode, inst.args.copy(), [slow_res])
+        for item in inst.metadata {
+          indirect.add_metadata(item)
+        }
+        miss.append_inst(indirect)
+        miss.set_terminator(Jump(join.id, [slow_res]))
+        inst.set_opcode(Scalar(Copy))
+        inst.args.clear()
+        inst.args.push(joined)
+        current = join
+      } else {
+        sites.insert(inst.id)
+        let args = inst.args[1:].to_owned()
+        inst.args.clear()
+        inst.args.append(args)
+        inst.set_opcode(
+          Ext(
+            @wasm_milkir.encode(WasmCall(target)),
+            Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
+          ),
+        )
       }
-      sites.insert(inst.id)
-      let args = inst.args[1:].to_owned()
-      inst.args.clear()
-      inst.args.append(args)
-      inst.set_opcode(
-        Ext(
-          @wasm_milkir.encode(WasmCall(target)),
-          Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
-        ),
-      )
-    }
     _ => ()
   }
   current
@@ -132,9 +400,11 @@ fn inline_fresh_closures(
   context : @wasm_milkir.WasmValidationContext,
   templates : Map[Int32, ScalarLeaf],
   sites : Set[Int32],
+  expand_checked_leaves : Bool,
   verify_ir : Bool,
 ) -> Bool raise @milkir.VerifyError {
   let mut expanded = 0
+  let mut inlined_multi_body = false
   for block in f.blocks.copy() {
     if expanded == 4 {
       break
@@ -155,28 +425,98 @@ fn inline_fresh_closures(
         @wasm_milkir.decode_opcode(def.opcode) is Some(GetFuncRef(target)) &&
         callees.get(index) is Some(wrapper) &&
         context.admits_function_body(index, wrapper) &&
-        first_closure_call(wrapper, context, target) is Some(first) &&
+        first_closure_call(
+          wrapper,
+          context,
+          target,
+          allow_polls=expand_checked_leaves,
+        )
+        is Some((first, wrapper_has_poll)) &&
         callees.get(target) is Some(body) &&
-        context.admits_function_body(target, body) &&
-        reference_leaf_cost(body, polling=false) is Some(cost) else {
+        context.admits_function_body(target, body) else {
+        continue
+      }
+      let leaf_cost = if !wrapper_has_poll {
+        reference_leaf_cost(body, polling=false)
+      } else {
+        None
+      }
+      let multi_plan = match leaf_cost {
+        Some(cost) => Some((cost, false, false))
+        None if expand_checked_leaves =>
+          match checked_closure_body_cost(body) {
+            Some((cost, body_may_suspend)) =>
+              Some((cost, wrapper_has_poll || body_may_suspend, true))
+            None => None
+          }
+        None => None
+      }
+      guard multi_plan is Some((cost, guard_subsequent, inline_body_now)) else {
         continue
       }
       if verify_ir {
         @wasm_milkir.verify_function_with_context(wrapper, context)
         @wasm_milkir.verify_function_with_context(body, context)
       }
-      templates[target] = { body, cost, kind: ScalarLeafBody, }
-      inline_result_call(
-        f,
-        block,
-        call,
-        wrapper,
-        index,
-        Closure({ reference, target, first, sites, }),
-      )
+      if inline_body_now {
+        let direct_sites : Set[Int32] = Set([])
+        inline_result_call(
+          f,
+          block,
+          call,
+          wrapper,
+          index,
+          Closure({
+            reference,
+            target,
+            first,
+            guard_subsequent,
+            seen_first: Ref(false),
+            sites: direct_sites,
+          }),
+        )
+        for site_id in direct_sites {
+          for candidate_block in f.blocks.copy() {
+            if candidate_block.instruction_ids().contains(site_id) {
+              inline_result_call(
+                f,
+                candidate_block,
+                f.instruction_by_id(site_id).unwrap(),
+                body,
+                target,
+                Checked,
+              )
+              break
+            }
+          }
+        }
+        fold_immutable_constructor_reads(f, context, fresh_box=Some(box))
+        |> ignore
+        inlined_multi_body = true
+      } else {
+        templates[target] = { body, cost, kind: ScalarLeafBody, }
+        inline_result_call(
+          f,
+          block,
+          call,
+          wrapper,
+          index,
+          Closure({
+            reference,
+            target,
+            first,
+            guard_subsequent,
+            seen_first: Ref(false),
+            sites,
+          }),
+        )
+      }
       expanded += 1
       break
     }
+  }
+  if inlined_multi_body {
+    @generic.simplify_cfg(f) |> ignore
   }
   expanded > 0
 }

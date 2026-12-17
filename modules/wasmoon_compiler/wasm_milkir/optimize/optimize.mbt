@@ -81,7 +81,11 @@ pub fn optimize_with_level(
   let balanced = optimize_bounds &&
     expand_checked_leaves &&
     calls_changed &&
-    fold_balanced_updates(function)
+    ({
+      let folded_pairs = fold_balanced_updates(function)
+      let folded_increfs = fold_consecutive_increfs(function)
+      folded_pairs || folded_increfs
+    })
   let bounds_changed = optimize_bounds && optimize_counted_bounds(function)
   if bounds_changed || balanced {
     @generic.simplify_cfg(function) |> ignore
@@ -126,6 +130,13 @@ pub fn optimize_with_level(
     }) {
     return changed
   }
+  let folded_ctors = if expand_checked_leaves &&
+    fold_immutable_constructor_reads(function, context) {
+    @generic.simplify_cfg(function) |> ignore
+    true
+  } else {
+    false
+  }
   let local_changed = promote_local_structs(function)
   if local_changed {
     if verify_ir {
@@ -135,29 +146,51 @@ pub fn optimize_with_level(
     @generic.optimize_with_level(function, O1) |> ignore
   }
   let reference_changed = specialize_reference_loops(function, context)
+  if reference_changed && expand_checked_leaves {
+    @generic.simplify_cfg(function) |> ignore
+  }
   let constructor_changed = forward_constructor_fields(function, context)
   let exposed_local_changed = if reference_changed || constructor_changed {
     promote_local_structs(function)
   } else {
     false
   }
+  let pre_loop_dead_alloc = if expand_checked_leaves {
+    eliminate_dead_allocations(function)
+  } else {
+    false
+  }
   let loop_changed = forward_loop_fields(function)
-  if reference_changed ||
+  let block_fields_changed = if expand_checked_leaves {
+    forward_block_struct_fields(function, context)
+  } else {
+    false
+  }
+  let post_dead_alloc = if expand_checked_leaves &&
+    (loop_changed || block_fields_changed) {
+    eliminate_dead_allocations(function)
+  } else {
+    false
+  }
+  let gc_changed = folded_ctors ||
+    reference_changed ||
     constructor_changed ||
     local_changed ||
     exposed_local_changed ||
-    loop_changed {
+    pre_loop_dead_alloc ||
+    loop_changed ||
+    block_fields_changed ||
+    post_dead_alloc
+  if gc_changed {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
     @generic.optimize_with_level(function, level) |> ignore
+    if expand_checked_leaves && eliminate_dead_allocations(function) {
+      @generic.optimize_with_level(function, O1) |> ignore
+    }
   }
-  changed ||
-  reference_changed ||
-  constructor_changed ||
-  local_changed ||
-  exposed_local_changed ||
-  loop_changed
+  changed || gc_changed
 }
 
 ///|
@@ -265,7 +298,8 @@ fn inline_calls(
     optimize_calls &&
     has_environment &&
     inline_fresh_closures(
-      function, callees, context, scalar_templates, fresh_sites, verify_ir,
+      function, callees, context, scalar_templates, fresh_sites, expand_checked_leaves,
+      verify_ir,
     )
   let guarded = optimize_calls &&
     inline_guarded_reference_calls(
@@ -273,12 +307,13 @@ fn inline_calls(
       callees,
       context,
       scalar_templates,
+      expand_adapters=expand_checked_leaves,
       verify_ir~,
     )
   let cfg_changed = (guarded || !seen.is_empty()) &&
     function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
     @generic.simplify_cfg(function).changed
-  let scalar = !scalar_templates.is_empty() &&
+  let mut scalar = !scalar_templates.is_empty() &&
     inline_leaf_calls(
       function,
       scalar_templates,
@@ -287,6 +322,15 @@ fn inline_calls(
       scalar_budget,
       fresh_sites~,
     )
+  if expand_checked_leaves && scalar && scalar_budget.val > 0 {
+    fold_immutable_constructor_reads(function, context) |> ignore
+    if inline_leaf_calls(
+        function, scalar_templates, context, expand_checked_leaves, scalar_budget,
+      ) {
+      fold_immutable_constructor_reads(function, context) |> ignore
+      scalar = true
+    }
+  }
   let checked = !checked_templates.is_empty() &&
     inline_checked_leaf_calls(
       function, checked_templates, expand_checked_leaves,

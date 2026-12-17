@@ -32,10 +32,14 @@ pub fn ContextShape::descriptor(self : ContextShape) -> ReadOnlyArray[Int32]? {
   if memories < 0 ||
     tables < 0 ||
     globals < 0 ||
-    memories.to_int64() * 8L + tables.to_int64() * 24L + 128L > 2147483647L {
+    memories.to_int64() * 8L +
+    tables.to_int64() * 24L +
+    globals.to_int64() * 8L +
+    128L >
+    2147483647L {
     return None
   }
-  let offsets = FixedArray::make(30, -1)
+  let offsets = FixedArray::make(32, -1)
   let mut next = 0
   // Pointer-width fields first; pack scalar counts together at the end.
   for index in [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 8, 9, 13, 14] {
@@ -68,9 +72,12 @@ pub fn ContextShape::descriptor(self : ContextShape) -> ReadOnlyArray[Int32]? {
   next += tables * 8
   offsets[27] = next
   next += tables * 8
+  offsets[30] = next
+  next += globals * 8
   offsets[23] = next
   offsets[28] = memories
   offsets[29] = tables
+  offsets[31] = globals
   Some(ReadOnlyArray::from_array(offsets[:]))
 }
 
@@ -89,7 +96,7 @@ struct ContextLayout {
 ///|
 pub fn ContextLayout::new(shape : ContextShape) -> ContextLayout? {
   guard shape.descriptor() is Some(words) else { return None }
-  let fields = Bytes::makei(48, i => {
+  let fields = Bytes::makei(56, i => {
     if i < 18 {
       (if words[i] < 0 { 255 } else { words[i] }).to_byte()
     } else if i < 20 {

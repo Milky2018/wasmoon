@@ -75,6 +75,7 @@ struct WasmValidationContext {
   table_contract : (Int32) -> WasmTableContract?
   tag_contract : (Int32) -> WasmFunctionContract?
   memory_exists : (Int32) -> Bool
+  global_count : Int32
   data_segment_exists : (Int32) -> Bool
   element_segment_type : (Int32) -> @milkir.Type?
 }
@@ -100,6 +101,7 @@ pub fn WasmValidationContext::new(
   memory32_min_bytes~ : Int64 = 0L,
   function_types~ : Map[Int32, Int32] = Map([]),
   function_effects~ : Map[Int32, WasmFunctionEffects] = Map([]),
+  global_count~ : Int32 = -1,
 ) -> WasmValidationContext {
   let finality : Map[Int32, Bool] = Map([])
   for index in final_types {
@@ -122,6 +124,7 @@ pub fn WasmValidationContext::new(
     table_contract: resolvers.table_contract,
     tag_contract: resolvers.tag_contract,
     memory_exists: resolvers.memory_exists,
+    global_count,
     data_segment_exists: resolvers.data_segment_exists,
     element_segment_type: resolvers.element_segment_type,
   }
@@ -992,7 +995,22 @@ pub fn WasmValidationContext::validate_global_value(
               ),
             )
           }
-        None => Some("invalid Wasm context field after local validation")
+        None =>
+          match decode_global_cell_context_field(field) {
+            Some(global_index) =>
+              if self.global_count < 0 ||
+                (global_index >= 0 && global_index < self.global_count) {
+                None
+              } else {
+                Some(
+                  contextual_message(
+                    "global_cell",
+                    "unknown global index \{global_index}",
+                  ),
+                )
+              }
+            None => Some("invalid Wasm context field after local validation")
+          }
       }
   }
 }

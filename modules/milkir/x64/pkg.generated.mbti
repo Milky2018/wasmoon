@@ -244,6 +244,8 @@ pub(all) enum X64Inst {
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
   CompareSelect(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition)
   CompareSelectImmediate(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition, UInt64)
+  TestSelect(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition)
+  TestSelectImmediate(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition, UInt64)
   CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSetImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)

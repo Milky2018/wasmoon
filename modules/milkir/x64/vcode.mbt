@@ -187,6 +187,13 @@ pub(all) enum X64Inst {
     X64Condition,
     UInt64,
   )
+  TestSelect(@native.ValueType, @native.ValueType, X64Condition)
+  TestSelectImmediate(
+    @native.ValueType,
+    @native.ValueType,
+    X64Condition,
+    UInt64,
+  )
   CompareSet(GprWidth, X64Condition)
   CompareSetImmediate(GprWidth, X64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, X64Condition)
@@ -455,6 +462,8 @@ fn X64Inst::produces_zero_extended_i32(self : X64Inst) -> Bool {
     | Select(I32)
     | CompareSelect(_, I32, _)
     | CompareSelectImmediate(_, I32, _, _)
+    | TestSelect(_, I32, _)
+    | TestSelectImmediate(_, I32, _, _)
     | CompareSet(_, _)
     | CompareSetImmediate(_, _, _)
     | ReferenceCompareSet(_, _)
@@ -699,6 +708,33 @@ fn verify_target_vcode(
           raise InvalidInstruction(
             instruction~,
             message="comparison select input or output type is invalid",
+          )
+        }
+        check.shape([input, input, output, output], [output])
+      }
+      TestSelectImmediate(input, output, condition, bits) => {
+        let valid_output = output is (I32 | I64 | Ptr64 | GcRef64)
+        let valid_input = condition is (Eq | Ne) &&
+          (match input {
+            I32 => valid_bit_test_immediate(W32, bits)
+            I64 => valid_bit_test_immediate(W64, bits)
+            _ => false
+          })
+        if !valid_input || !valid_output {
+          raise InvalidInstruction(
+            instruction~,
+            message="bit-test select immediate or type cannot be encoded",
+          )
+        }
+        check.shape([input, output, output], [output])
+      }
+      TestSelect(input, output, condition) => {
+        let valid_output = output is (I32 | I64 | Ptr64 | GcRef64)
+        let valid_input = condition is (Eq | Ne) && input is (I32 | I64)
+        if !valid_input || !valid_output {
+          raise InvalidInstruction(
+            instruction~,
+            message="bit-test select input or output type is invalid",
           )
         }
         check.shape([input, input, output, output], [output])

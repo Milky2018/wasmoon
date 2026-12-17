@@ -130,6 +130,24 @@ pub fn load_mem_base(
 }
 
 ///|
+pub fn load_global_cell(
+  builder : @milkir.FunctionBuilder,
+  vmctx : @milkir.Value,
+  global_idx : Int32,
+) -> @milkir.Value {
+  let global_value = builder
+    .get_function()
+    .declare_global_value(
+      @milkir.GlobalValueData::context_field(
+        global_cell_context_field(global_idx),
+        Stable,
+        Context,
+      ),
+    )
+  builder.global_value(global_value, vmctx)
+}
+
+///|
 pub fn memory_grow(
   builder : @milkir.FunctionBuilder,
   runtime_symbols : RuntimeSymbols,

@@ -491,6 +491,8 @@ pub(all) enum Operation {
   IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompareSelectImmediate(IntComparison, UInt64)
+  IntBitTestSelect(Bool)
+  IntBitTestSelectImmediate(Bool, UInt64)
   IntCompare(IntComparison)
   IntCompareImmediate(IntComparison, UInt64)
   FloatUnary(FloatUnaryOp)
@@ -589,6 +591,8 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompareSelectImmediate(_, _)
+    | IntBitTestSelect(_)
+    | IntBitTestSelectImmediate(_, _)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)
@@ -1425,6 +1429,33 @@ pub fn verify_operation_contract(
           "compare-select needs matching comparison operands and GPR selection pairs",
         )
       }
+    IntBitTestSelectImmediate(_) =>
+      if operands is [input, yes, no] &&
+        is_integer_type(input) &&
+        is_gpr_value_type(yes) &&
+        yes == no &&
+        results is [result] &&
+        result == yes {
+        None
+      } else {
+        operation_error(
+          "immediate bit-test select needs an integer input and matching GPR arms",
+        )
+      }
+    IntBitTestSelect(_) =>
+      if operands is [left, right, yes, no] &&
+        results is [result] &&
+        is_integer_type(left) &&
+        left == right &&
+        is_gpr_value_type(result) &&
+        yes == result &&
+        no == result {
+        None
+      } else {
+        operation_error(
+          "bit-test select needs matching integer operands and GPR selection pairs",
+        )
+      }
     IntMultiplyAdd | IntMultiplySubtract => {
       if operands.length() != 3 ||
         results.length() != 1 ||
@@ -1948,6 +1979,8 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompareSelectImmediate(_, _)
+    | IntBitTestSelect(_)
+    | IntBitTestSelectImmediate(_, _)
     | IntCompare(_)
     | IntCompareImmediate(_, _)
     | FloatUnary(_)

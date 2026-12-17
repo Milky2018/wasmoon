@@ -191,3 +191,205 @@ test "nested closure traps retain the wrapper and its call site" {
     b'\x6e', b'\x14', b'\x10',
   ])
 }
+
+///|
+test "formbt devirtualizes polled Wasm-GC closures with non-null checks and trait adapters" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #| (type $pt (struct (field (mut i32)) (field i32)))
+      #| (rec (type $m_fn (func (param anyref) (result i32)))
+      #|      (type $metric (sub (struct (field (ref $m_fn))))))
+      #| (type $pt_metric (sub $metric (struct (field (ref $m_fn)) (field (ref $pt)))))
+      #| (rec (type $c_fn (func (param (ref $c_base) i32) (result i32)))
+      #|      (type $c_base (sub (struct (field (mut (ref null $c_fn)))))))
+      #| (type $closure (sub $c_base (struct (field (mut (ref null $c_fn))) (field (mut (ref null $metric))) (field (mut (ref null $pt))))))
+      #| (func $score_impl (param (ref $pt)) (result i32)
+      #|   local.get 0 struct.get $pt 0 local.get 0 struct.get $pt 1 i32.add)
+      #| (func $score_thunk (type $m_fn)
+      #|   local.get 0 ref.cast (ref $pt_metric) struct.get $pt_metric 1 call $score_impl)
+      #| (func $closure_body (type $c_fn) (local (ref $pt) (ref $metric) (ref $closure))
+      #|   local.get 0 ref.cast (ref $closure) local.tee 4
+      #|   struct.get $closure 2 ref.as_non_null local.set 2
+      #|   local.get 4 struct.get $closure 1 ref.as_non_null local.set 3
+      #|   local.get 1 local.get 2 struct.get $pt 0 i32.add
+      #|   local.get 3 local.get 3 struct.get $metric 0 call_ref $m_fn i32.add)
+      #| (func $rebind (type $c_fn)
+      #|   local.get 0 ref.func $closure_body struct.set $c_base 0
+      #|   local.get 1 i32.const 10 i32.add)
+      #| (func $twice (type $c_fn)
+      #|   local.get 0 local.get 0 local.get 1 local.get 0 struct.get $c_base 0 call_ref $c_fn
+      #|   local.get 0 struct.get $c_base 0 call_ref $c_fn)
+      #| (elem declare func $score_thunk $closure_body $rebind)
+      #| (func (export "run") (param i32) (result i32) (local (ref $pt) (ref $metric))
+      #|   i32.const 3 i32.const 4 struct.new $pt local.set 1
+      #|   ref.func $score_thunk local.get 1 struct.new $pt_metric local.set 2
+      #|   ref.func $closure_body local.get 2 local.get 1 struct.new $closure
+      #|   local.get 0 call $twice)
+      #| (func (export "rebound") (param i32) (result i32) (local (ref $pt) (ref $metric))
+      #|   i32.const 3 i32.const 4 struct.new $pt local.set 1
+      #|   ref.func $score_thunk local.get 1 struct.new $pt_metric local.set 2
+      #|   ref.func $rebind local.get 2 local.get 1 struct.new $closure
+      #|   local.get 0 call $twice))
+    ),
+  )
+  let (_, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+    enable_cancellation=true,
+  )
+  let run_ir = db.unwrap().get(5).unwrap().ir
+  assert_true(run_ir.contains("executable_funcref_eq [2]"), msg=run_ir)
+  assert_true(run_ir.contains("executable_funcref_eq [1]"), msg=run_ir)
+  assert_false(run_ir.contains("ext.wasm.call [0]"), msg=run_ir)
+  assert_false(run_ir.contains("ext.wasm.call [2]"), msg=run_ir)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let (a, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    enable_cancellation=true,
+  )
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  let (ctx, _) = @core_jit.bind_owned_jit_module_context(
+    m,
+    jit,
+    instance,
+    store,
+    classify_suspension=_ => false,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 5, [I32(5)]), [I32(25)])
+  assert_eq(ctx.call_core_func(store, instance, 6, [I32(5)]), [I32(25)])
+}
+
+///|
+test "formbt eliminates dead Wasm-GC allocations in specialized closure and box loops" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #| (type $mut_box (struct (field (mut i32))))
+      #| (type $pt (struct (field (mut i32)) (field i32)))
+      #| (rec (type $m_fn (func (param anyref) (result i32)))
+      #|      (type $metric (sub (struct (field (ref $m_fn))))))
+      #| (type $pt_metric (sub $metric (struct (field (ref $m_fn)) (field (ref $pt)))))
+      #| (rec (type $c_fn (func (param (ref $c_base) i32) (result i32)))
+      #|      (type $c_base (sub (struct (field (mut (ref null $c_fn)))))))
+      #| (type $closure (sub $c_base (struct (field (mut (ref null $c_fn))) (field (mut (ref null $metric))) (field (mut (ref null $pt))))))
+      #| (func $score_impl (param (ref $pt)) (result i32)
+      #|   local.get 0 struct.get $pt 0 local.get 0 struct.get $pt 1 i32.add)
+      #| (func $score_thunk (type $m_fn)
+      #|   local.get 0 ref.cast (ref $pt_metric) struct.get $pt_metric 1 call $score_impl)
+      #| (func $closure_body (type $c_fn) (local (ref $pt) (ref $metric) (ref $closure))
+      #|   local.get 0 ref.cast (ref $closure) local.tee 4
+      #|   struct.get $closure 2 ref.as_non_null local.set 2
+      #|   local.get 4 struct.get $closure 1 ref.as_non_null local.set 3
+      #|   local.get 1 local.get 2 struct.get $pt 0 i32.add
+      #|   local.get 3 local.get 3 struct.get $metric 0 call_ref $m_fn i32.add)
+      #| (func $twice (type $c_fn)
+      #|   local.get 0 local.get 0 local.get 1 local.get 0 struct.get $c_base 0 call_ref $c_fn
+      #|   local.get 0 struct.get $c_base 0 call_ref $c_fn)
+      #| (elem declare func $score_thunk $closure_body)
+      #| (func (export "box_loop") (param i32) (result i32) (local $i i32) (local $acc i32) (local $b (ref null $mut_box))
+      #|   loop $l
+      #|     local.get $i local.get 0 i32.lt_s
+      #|     if
+      #|       local.get $i struct.new $mut_box local.set $b
+      #|       local.get $b ref.as_non_null
+      #|       local.get $b ref.as_non_null struct.get $mut_box 0 i32.const 3 i32.add
+      #|       struct.set $mut_box 0
+      #|       local.get $acc local.get $b ref.as_non_null struct.get $mut_box 0 i32.add local.set $acc
+      #|       local.get $i i32.const 1 i32.add local.set $i
+      #|       br $l
+      #|     end
+      #|   end
+      #|   local.get $acc)
+      #| (func (export "closure_loop") (param i32) (result i32)
+      #|   (local $i i32) (local $sum i32) (local $pt (ref $pt)) (local $m (ref $metric))
+      #|   i32.const 1 i32.const 2 struct.new $pt local.set $pt
+      #|   ref.func $score_thunk local.get $pt struct.new $pt_metric local.set $m
+      #|   loop $l
+      #|     local.get $i local.get 0 i32.lt_s
+      #|     if
+      #|       local.get $pt local.get $i i32.const 1 i32.add struct.set $pt 0
+      #|       ref.func $closure_body local.get $m local.get $pt struct.new $closure
+      #|       local.get $i call $twice
+      #|       local.get $sum i32.add local.set $sum
+      #|       local.get $i i32.const 1 i32.add local.set $i
+      #|       br $l
+      #|     end
+      #|   end
+      #|   local.get $sum))
+    ),
+  )
+  for formbt in [false, true] {
+    let (_, db) = compile_validated_module_to_jit(
+      validate_module_for_execution(m),
+      debug=false,
+      dump_on_trap=true,
+      opt_level=2,
+      formbt~,
+      enable_cancellation=false,
+    )
+    let box_ir = db.unwrap().get(4).unwrap().ir
+    assert_eq(box_ir.contains("ext.wasm.struct_new"), !formbt, msg=box_ir)
+    let loop_ir = db.unwrap().get(5).unwrap().ir
+    if formbt {
+      // Only iteration 0's slow loop retains the closure box; the specialized
+      // fast loop drops `struct_new [7]` and all `struct_get [1, 0]` reloads.
+      assert_eq(
+        loop_ir.split("ext.wasm.struct_new [7]").count(),
+        2,
+        msg=loop_ir,
+      )
+      assert_eq(
+        loop_ir.split("ext.wasm.struct_get [1, 0]").count(),
+        5,
+        msg=loop_ir,
+      )
+    }
+  }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let (a, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    enable_cancellation=false,
+  )
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  let (ctx, _) = @core_jit.bind_owned_jit_module_context(
+    m,
+    jit,
+    instance,
+    store,
+    classify_suspension=_ => false,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 4, [I32(4)]), [I32(18)])
+  assert_eq(ctx.call_core_func(store, instance, 5, [I32(4)]), [I32(62)])
+}

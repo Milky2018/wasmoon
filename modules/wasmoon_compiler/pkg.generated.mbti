@@ -286,6 +286,7 @@ pub(all) struct VMContextLayout {
   table_entry_value_offset : Int32
   table_entry_stride : Int32
   func_table_entry_stride : Int32
+  inline_globals_offset : Int32
 }
 
 // Type aliases

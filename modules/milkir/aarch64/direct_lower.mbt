@@ -212,6 +212,40 @@ fn lower_direct_operation(
       site.metadata(),
     )
   }
+  if operation is IntBitTestSelectImmediate(nonzero, bits) {
+    guard optional_gpr_width(operand_types.get(0)) is Some(input) &&
+      optional_gpr_width(result_types.get(0)) is Some(output) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let bits = if input == W32 { bits & 0xFFFFFFFFUL } else { bits }
+    let condition : AArch64Condition = if nonzero { Ne } else { Eq }
+    if valid_int_binary_immediate(input, And, bits) {
+      return append_unconstrained_body(
+        builder,
+        block,
+        BitTestSelectImmediate(input, output, condition, bits),
+        operands,
+        result_types,
+        site.metadata(),
+      )
+    }
+    let constant = append_body(
+        builder,
+        block,
+        LoadConstant(input, bits),
+        [],
+        [@vcode.Output::any(operand_types[0])],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    return append_unconstrained_body(
+      builder,
+      block,
+      BitTestSelect(input, output, condition),
+      [operands[0], constant, operands[1], operands[2]],
+      result_types,
+      site.metadata(),
+    )
+  }
   if operation is Call(call) {
     return lower_call(
       context,
@@ -664,6 +698,16 @@ fn lower_direct_operation(
           Some(
             CompareSelect(input, output, @vcode.select_condition(comparison)),
           )
+        _ => None
+      }
+    IntBitTestSelect(nonzero) =>
+      match
+        (
+          optional_gpr_width(operand_types.get(0)),
+          optional_gpr_width(result_types.get(0)),
+        ) {
+        (Some(input), Some(output)) =>
+          Some(BitTestSelect(input, output, if nonzero { Ne } else { Eq }))
         _ => None
       }
     IntCompare(comparison) => {
@@ -1255,6 +1299,7 @@ pub fn DirectLoweringSession::sink(
     supports_unsigned_extend_add=true,
     supports_indexed_memory=true,
     supports_memory_pairs=true,
+    supports_bit_test_select=true,
     borrows_emit_ids=true,
     borrows_result_types=true,
     folds_unsigned_index_into_memory=true,

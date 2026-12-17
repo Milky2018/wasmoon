@@ -24,6 +24,7 @@ fn trace_lowering(
   supports_reference_compare_fusion~ : Bool = false,
   supports_float_branch_compare~ : Bool = false,
   supports_bit_test_branch~ : Bool = false,
+  supports_bit_test_select~ : Bool = false,
   supports_vector_shift_immediate~ : Bool = false,
   store_immediates~ : Bool = false,
   compare_immediates~ : Bool = false,
@@ -77,6 +78,7 @@ fn trace_lowering(
     supports_reference_compare_fusion~,
     supports_float_branch_compare~,
     supports_bit_test_branch~,
+    supports_bit_test_select~,
     supports_vector_shift_immediate~,
     supports_store_immediate=fn(_, _) { store_immediates },
     supports_int_compare_immediate=fn(ty, bits) {
@@ -1307,5 +1309,19 @@ test "negation, float branch, bit-test branch, reference fusion, and vector imme
   debug_inspect(
     t_vsh.operations,
     content="[Vector(IntShiftImmediate(I16x8, Left, 3))]",
+  )
+
+  let b_bts = @milkir.FunctionBuilder("bittest_select")
+  let mask_in = b_bts.add_param(I32)
+  let arm_a = b_bts.add_param(I64)
+  let arm_b = b_bts.add_param(I64)
+  b_bts.add_result(I64)
+  let bit = b_bts.band(mask_in, b_bts.iconst_i32(1))
+  let is_zero = b_bts.icmp(Eq, bit, b_bts.iconst_i32(0))
+  b_bts.return_([b_bts.select(is_zero, arm_a, arm_b)])
+  let t_bts = trace_lowering(b_bts.finalize(), supports_bit_test_select=true)
+  debug_inspect(
+    t_bts.operations,
+    content="[IntBitTestSelectImmediate(false, 1)]",
   )
 }

@@ -73,6 +73,8 @@ pub fn decode(@milkir.ExtOp) -> WasmOpcode?
 
 pub fn decode_error(@milkir.ExtOp) -> String?
 
+pub fn decode_global_cell_context_field(@milkir.ContextField) -> Int32?
+
 pub fn decode_memory_base_context_field(@milkir.ContextField) -> Int32?
 
 pub fn decode_opcode(@milkir.Opcode) -> WasmOpcode?
@@ -105,11 +107,15 @@ pub fn get_func_ref(@milkir.FunctionBuilder, Int32) -> @milkir.Value
 
 pub fn get_spilled_local(@milkir.FunctionBuilder, Int32) -> @milkir.Value
 
+pub fn global_cell_context_field(Int32) -> @milkir.ContextField
+
 pub fn i31_get_s(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
 
 pub fn i31_get_u(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
 
 pub fn i31_new(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn load_global_cell(@milkir.FunctionBuilder, @milkir.Value, Int32) -> @milkir.Value
 
 pub fn load_mem_base(@milkir.FunctionBuilder, @milkir.Value, Int32, @milkir.GlobalValueStability) -> @milkir.Value
 
@@ -402,7 +408,7 @@ pub fn WasmValidationContext::function_is_readonly(Self, Int32) -> Bool
 pub fn WasmValidationContext::has_single_unshared_memory(Self) -> Bool
 pub fn WasmValidationContext::is_final_type(Self, Int32) -> Bool
 pub fn WasmValidationContext::memory32_min_bytes(Self) -> Int64
-pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], single_unshared_memory? : Bool, memory32_min_bytes? : Int64, function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects]) -> Self
+pub fn WasmValidationContext::new(WasmValidationResolvers, final_types? : Array[Int32], single_unshared_memory? : Bool, memory32_min_bytes? : Int64, function_types? : Map[Int32, Int32], function_effects? : Map[Int32, WasmFunctionEffects], global_count? : Int32) -> Self
 pub fn WasmValidationContext::preserves_linear_memory(Self, Int32, ignoring_polls~ : Bool) -> Bool
 pub fn WasmValidationContext::struct_field(Self, Int32, Int32) -> WasmFieldContract?
 pub fn WasmValidationContext::struct_fields(Self, Int32) -> ArrayView[WasmFieldContract]?
