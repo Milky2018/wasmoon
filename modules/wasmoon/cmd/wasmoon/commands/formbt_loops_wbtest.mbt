@@ -464,3 +464,62 @@ test "consecutive RC increments merge into one saturated update" {
     }
   }
 }
+
+///|
+test "consecutive RC increments preserve post-increment reads and intermediate pure values" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $inc (param $p i32) (local $rc i32) (local $a i32)
+    #|   local.get $p i32.const 8 i32.sub local.set $a
+    #|   local.get $a i32.load local.tee $rc i32.const 32 i32.ge_s if
+    #|     local.get $a local.get $rc i32.const 32 i32.add i32.store end)
+    #| (func (export "guarded_read") (param $p i32) (param $c i32) (param $n i32) (result i32) (local $sum i32)
+    #|   loop $l
+    #|     local.get $c if local.get $p call $inc end
+    #|     local.get $p call $inc
+    #|     local.get $sum local.get $p i32.load i32.add local.set $sum
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end
+    #|   local.get $sum)
+    #| (func (export "hoisted_pure") (param $p i32) (param $n i32) (result i32) (local $x i32)
+    #|   loop $l
+    #|     local.get $p call $inc
+    #|     local.get $p i32.const 123 i32.add local.set $x
+    #|     local.get $p call $inc
+    #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l end
+    #|   local.get $x))
+  let m = @core_wat.parse(wat)
+  let (a, db) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let guarded_ir = db.unwrap().get(1).unwrap().ir
+  let hoisted_ir = db.unwrap().get(2).unwrap().ir
+  // Non-exclusive `second` whose address value is reused after `done2` must not
+  // bypass `second` and break SSA dominance; exclusive `second` hoists and folds.
+  assert_false(guarded_ir.contains("iconst 64"), msg=guarded_ir)
+  assert_true(hoisted_ir.contains("iconst 64"), msg=hoisted_ir)
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  let mem = jit.alloc_guarded_memory(1, Some(1))
+  assert_false(mem.is_null())
+  @wasmoon_jit.memory_atomic_store(mem, 8L, 4, 777L)
+  @wasmoon_jit.memory_atomic_store(mem, 0L, 4, 32L)
+  assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [8L, 0L, 1L]), [
+    777L,
+  ])
+  assert_eq(@wasmoon_jit.memory_atomic_load(mem, 0L, 4), 64L)
+  @wasmoon_jit.memory_atomic_store(mem, 0L, 4, 32L)
+  assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [8L, 1L, 1L]), [
+    777L,
+  ])
+  assert_eq(@wasmoon_jit.memory_atomic_load(mem, 0L, 4), 96L)
+  @wasmoon_jit.memory_atomic_store(mem, 0L, 4, 32L)
+  assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [8L, 1L]), [131L])
+  assert_eq(@wasmoon_jit.memory_atomic_load(mem, 0L, 4), 96L)
+}

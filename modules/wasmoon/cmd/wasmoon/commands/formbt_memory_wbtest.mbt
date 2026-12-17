@@ -314,3 +314,82 @@ test "bit-test selects and interleaved or static paired word accesses fuse clean
   ])
   assert_eq(jit.call_with_context(jit.get_func(1).unwrap(), [10L, 20L]), [55L])
 }
+
+///|
+test "rebased distinct constant-address stores merge and 64-bit unsigned 32-bit test masks select immediately" {
+  let m = @core_wat.parse(
+    (
+      #|(module (memory 1)
+      #| (func (export "rebased_const_stores") (result i64)
+      #|   i32.const 16 i32.const 0x11223344 i32.store
+      #|   i32.const 20 i32.const 0x55667788 i32.store
+      #|   i32.const 16 i64.load)
+      #| (func (export "u32_high_mask64") (param i64 i64 i64) (result i64)
+      #|   local.get 1 local.get 2
+      #|   local.get 0 i64.const 0x80000000 i64.and i64.const 0 i64.ne select)
+      #| (func (export "ref_bittest") (param i32 externref externref) (result externref)
+      #|   local.get 1 local.get 2
+      #|   local.get 0 i32.const 1 i32.and i32.eqz select (result externref)))
+    ),
+  )
+  let validated = validate_module_for_execution(m)
+  let (a, db) = compile_validated_module_to_jit(
+    validated,
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let store_ir = db.unwrap().get(0).unwrap().ir
+  assert_true(store_ir.contains("store.i64"), msg=store_ir)
+  let shape = @wasmoon_jit.context_shape(m)
+  let trans_ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
+  )
+  let val_ctx = @wasm_frontend.wasm_validation_context(trans_ctx)
+  for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
+    let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
+    for idx in [1, 2] {
+      let ty = m.validated_func_type_at(m.funcs[idx])
+      let body = @wasm_frontend.translate_function_body(
+        trans_ctx,
+        "f\{idx}",
+        ty,
+        m.codes[idx].locals,
+        m.codes[idx].body,
+      )
+      @wasm_optimize.optimize_with_level(body, val_ctx, O2) |> ignore
+      let diag = compiler.diagnose_wasm_body(body, val_ctx, function_index=idx)
+      let expected = if target is AArch64 {
+        "BitTestSelectImmediate"
+      } else {
+        "TestSelectImmediate"
+      }
+      assert_true(diag.target_vcode.contains(expected), msg=diag.target_vcode)
+    }
+  }
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+  assert_eq(jit.call_with_context(jit.get_func(0).unwrap(), []), [
+    0x5566778811223344L,
+  ])
+  assert_eq(
+    jit.call_with_context(jit.get_func(1).unwrap(), [0x80000000L, 11L, 22L]),
+    [11L],
+  )
+  assert_eq(
+    jit.call_with_context(jit.get_func(1).unwrap(), [0x100000000L, 11L, 22L]),
+    [22L],
+  )
+  assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [0L, 101L, 202L]), [
+    101L,
+  ])
+  assert_eq(jit.call_with_context(jit.get_func(2).unwrap(), [1L, 101L, 202L]), [
+    202L,
+  ])
+}

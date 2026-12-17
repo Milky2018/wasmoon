@@ -180,6 +180,7 @@ struct TargetSink {
   borrows_result_types : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
+  supports_bit_test_immediate : (@native.ValueType, UInt64) -> Bool
   supports_store_immediate : (@native.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
@@ -278,12 +279,20 @@ pub fn TargetSink::TargetSink(
   ) {
     false
   },
+  supports_bit_test_immediate? : (@native.ValueType, UInt64) -> Bool,
 ) -> TargetSink {
+  let supports_bit_test_immediate = supports_bit_test_immediate.unwrap_or(fn(
+    ty,
+    bits,
+  ) {
+    supports_int_binary_immediate(And, ty, bits)
+  })
   {
     borrows_emit_ids,
     borrows_result_types,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_bit_test_immediate,
     supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
@@ -428,6 +437,15 @@ pub fn TargetSink::supports_bit_test_branch(self : TargetSink) -> Bool {
 ///|
 pub fn TargetSink::supports_bit_test_select(self : TargetSink) -> Bool {
   self.supports_bit_test_select
+}
+
+///|
+pub fn TargetSink::supports_bit_test_immediate(
+  self : TargetSink,
+  ty : @native.ValueType,
+  bits : UInt64,
+) -> Bool {
+  (self.supports_bit_test_immediate)(ty, bits)
 }
 
 ///|
@@ -920,6 +938,11 @@ fn DirectBuilder::needs_canonicalization(
     Vector(IntShiftImmediate(_, _, _)) =>
       !self.sink.supports_vector_shift_immediate
     IntBinaryImmediate(Mul | UnsignedRem, _) => true
+    IntBitTestSelect(_) => !self.sink.supports_bit_test_select
+    IntBitTestSelectImmediate(_, bits) =>
+      !self.sink.supports_bit_test_select ||
+      !(self.sink.supports_bit_test_immediate)(I32, bits & 0xFFFFFFFFUL) ||
+      !(self.sink.supports_bit_test_immediate)(I64, bits)
     _ => false
   }
 }
@@ -1307,6 +1330,63 @@ pub fn DirectBuilder::emit_with_metadata(
       metadata,
     )
   }
+  if operation is IntBitTestSelectImmediate(nonzero, bits) &&
+    operands is [input, yes, no] &&
+    result_types is [out_ty] &&
+    out_ty is (I32 | I64 | Ptr64 | GcRef64) &&
+    self.value_types[input.id] is (I32 | I64 as input_ty) &&
+    self.value_types[yes.id] == out_ty &&
+    self.value_types[no.id] == out_ty {
+    let wrapped = if input_ty is I32 { bits & 0xFFFFFFFFUL } else { bits }
+    if !self.sink.supports_bit_test_select {
+      let masked = self.emit_and_mask(
+          input,
+          input_ty,
+          wrapped,
+          [input_ty],
+          InstructionMetadata::empty(),
+        )[0]
+      let condition = self.emit_zero_compare(masked, input_ty, nonzero)
+      return self.emit_raw(Select, [condition, yes, no], result_types, metadata)
+    }
+    if !(self.sink.supports_bit_test_immediate)(input_ty, wrapped) {
+      let mask_op : Operation = if input_ty is I32 {
+        I32Const(wrapped.to_uint())
+      } else {
+        I64Const(wrapped)
+      }
+      let mask_val = self.emit_raw(
+          mask_op,
+          [],
+          [input_ty],
+          InstructionMetadata::empty(),
+        )[0]
+      return self.emit_raw(
+        IntBitTestSelect(nonzero),
+        [input, mask_val, yes, no],
+        result_types,
+        metadata,
+      )
+    }
+  }
+  if operation is IntBitTestSelect(nonzero) &&
+    !self.sink.supports_bit_test_select &&
+    operands is [left, right, yes, no] &&
+    result_types is [out_ty] &&
+    out_ty is (I32 | I64 | Ptr64 | GcRef64) &&
+    self.value_types[left.id] is (I32 | I64 as input_ty) &&
+    self.value_types[right.id] == input_ty &&
+    self.value_types[yes.id] == out_ty &&
+    self.value_types[no.id] == out_ty {
+    let masked = self.emit_raw(
+        IntBinary(And),
+        [left, right],
+        [input_ty],
+        InstructionMetadata::empty(),
+      )[0]
+    let condition = self.emit_zero_compare(masked, input_ty, nonzero)
+    return self.emit_raw(Select, [condition, yes, no], result_types, metadata)
+  }
   if operation is IntWideMultiply(signedness) &&
     !self.sink.supports_wide_multiply &&
     operands.length() == 2 &&
@@ -1612,6 +1692,32 @@ fn DirectBuilder::emit_and_mask(
       InstructionMetadata(metadata.source, []),
     )[0]
   self.emit_raw(IntBinary(And), [operand, mask_val], result_types, metadata)
+}
+
+///|
+fn DirectBuilder::emit_zero_compare(
+  self : DirectBuilder,
+  operand : Value,
+  ty : @native.ValueType,
+  nonzero : Bool,
+) -> Value {
+  let comparison : IntComparison = if nonzero { NotEqual } else { Equal }
+  if (self.sink.supports_int_compare_immediate)(ty, 0UL) {
+    return self.emit_raw(
+        IntCompareImmediate(comparison, 0UL),
+        [operand],
+        [I32],
+        InstructionMetadata::empty(),
+      )[0]
+  }
+  let zero_op : Operation = if ty is I32 { I32Const(0U) } else { I64Const(0UL) }
+  let zero = self.emit_raw(zero_op, [], [ty], InstructionMetadata::empty())[0]
+  self.emit_raw(
+    IntCompare(comparison),
+    [operand, zero],
+    [I32],
+    InstructionMetadata::empty(),
+  )[0]
 }
 
 ///|

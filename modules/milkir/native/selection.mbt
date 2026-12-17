@@ -76,6 +76,7 @@ priv struct SelectionFacts {
     UInt64,
   ) -> Bool
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool
+  supports_bit_test_immediate : (@native_types.ValueType, UInt64) -> Bool
   supports_store_immediate : (@native_types.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
@@ -781,6 +782,7 @@ fn build_selection_facts(
     UInt64,
   ) -> Bool,
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
+  supports_bit_test_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> SelectionFacts {
   let wide_multiply_partners : FixedArray[WideMultiplyPartner?] = FixedArray::make(
     function.next_inst_id,
@@ -949,6 +951,7 @@ fn build_selection_facts(
     operand_buffer: [],
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_bit_test_immediate,
     supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
@@ -1697,19 +1700,34 @@ fn select_low_bits_shift(
 }
 
 ///|
+fn select_bit_test_operands(
+  left : @milkir.Value,
+  right : @milkir.Value,
+  nonzero : Bool,
+  yes : @milkir.Value,
+  no : @milkir.Value,
+  facts : SelectionFacts,
+) -> ScalarSelection {
+  let ty = lower_type(left.ty)
+  if facts.constants[right.id] is Some(bits) &&
+    (facts.supports_bit_test_immediate)(ty, bits) {
+    return BitTestImmediateSelect(left, right, bits, nonzero, yes, no)
+  }
+  if facts.constants[left.id] is Some(bits) &&
+    (facts.supports_bit_test_immediate)(ty, bits) {
+    return BitTestImmediateSelect(right, left, bits, nonzero, yes, no)
+  }
+  BitTestSelect(left, right, nonzero, yes, no)
+}
+
+///|
 fn select_scalar_lowering(
   instruction : @milkir.Inst,
   facts : SelectionFacts,
 ) -> ScalarSelection? {
   if instruction.opcode is Scalar(Select) &&
     instruction.args is [condition, yes, no] &&
-    (
-      yes.ty is (I32 | I64) ||
-      (
-        facts.supports_reference_compare_fusion &&
-        yes.ty is (Ptr | Ref | CallableRef | OpaqueRef)
-      )
-    ) &&
+    yes.ty is (I32 | I64 | Ptr | Ref | CallableRef | OpaqueRef) &&
     facts.uses[condition.id] == 1 &&
     facts.definitions[condition.id] is Some(cond_def) &&
     facts.instruction_blocks[cond_def.id] ==
@@ -1719,16 +1737,7 @@ fn select_scalar_lowering(
         cond_def.args is [left, right] &&
         yes != condition &&
         no != condition {
-        let ty = lower_type(left.ty)
-        if facts.constants[right.id] is Some(bits) &&
-          (facts.supports_int_binary_immediate)(And, ty, bits) {
-          return Some(BitTestImmediateSelect(left, right, bits, true, yes, no))
-        }
-        if facts.constants[left.id] is Some(bits) &&
-          (facts.supports_int_binary_immediate)(And, ty, bits) {
-          return Some(BitTestImmediateSelect(right, left, bits, true, yes, no))
-        }
-        return Some(BitTestSelect(left, right, true, yes, no))
+        return Some(select_bit_test_operands(left, right, true, yes, no, facts))
       }
       if cond_def.opcode is Scalar(IntCompare(Eq | Ne)) &&
         cond_def.args is [cmp_l, cmp_r] {
@@ -1751,24 +1760,20 @@ fn select_scalar_lowering(
           yes != condition &&
           no != condition {
           let nonzero = cond_def.opcode is Scalar(IntCompare(Ne))
-          let ty = lower_type(left.ty)
-          if facts.constants[right.id] is Some(bits) &&
-            (facts.supports_int_binary_immediate)(And, ty, bits) {
-            return Some(
-              BitTestImmediateSelect(left, right, bits, nonzero, yes, no),
-            )
-          }
-          if facts.constants[left.id] is Some(bits) &&
-            (facts.supports_int_binary_immediate)(And, ty, bits) {
-            return Some(
-              BitTestImmediateSelect(right, left, bits, nonzero, yes, no),
-            )
-          }
-          return Some(BitTestSelect(left, right, nonzero, yes, no))
+          return Some(
+            select_bit_test_operands(left, right, nonzero, yes, no, facts),
+          )
         }
       }
     }
-    if select_comparison(
+    if (
+        yes.ty is (I32 | I64) ||
+        (
+          facts.supports_reference_compare_fusion &&
+          yes.ty is (Ptr | Ref | CallableRef | OpaqueRef)
+        )
+      ) &&
+      select_comparison(
         cond_def,
         facts.constants,
         facts.supports_reference_compare_fusion,

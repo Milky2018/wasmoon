@@ -19,6 +19,7 @@ priv struct SinkTrace {
 fn traced_sink(
   parameters : Array[Int32],
   entry_block : Int32,
+  supports_bit_test_select~ : Bool = false,
   supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
     _,
     _,
@@ -26,6 +27,7 @@ fn traced_sink(
   ) {
     true
   },
+  supports_bit_test_immediate? : (@native.ValueType, UInt64) -> Bool,
 ) -> (TargetSink, SinkTrace) {
   let trace : SinkTrace = {
     operations: [],
@@ -80,7 +82,9 @@ fn traced_sink(
       trace.terminators.push(terminator)
     },
     fn() { trace.finished = true },
+    supports_bit_test_select~,
     supports_int_binary_immediate~,
+    supports_bit_test_immediate?,
   )
   (sink, trace)
 }
@@ -1100,5 +1104,62 @@ test "direct builder bitfield expansion honors sink immediate capability" {
       #|  IntBinary(And),
       #|]
     ),
+  )
+}
+
+///|
+test "direct builder canonicalizes unsupported bit-test select operations and masks" {
+  let (sink_fallback, trace_fallback) = traced_sink([11, 22, 33, 44], 0)
+  let b1 = DirectBuilder::new([I32, I32, GcRef64, GcRef64], sink_fallback)
+  let p1 = b1.parameters()
+  let imm_sel = b1.emit_value(
+    IntBitTestSelectImmediate(false, 7UL),
+    [p1[0], p1[2], p1[3]],
+    GcRef64,
+    None,
+  )
+  let reg_sel = b1.emit_value(
+    IntBitTestSelect(true),
+    [p1[0], p1[1], imm_sel, p1[3]],
+    GcRef64,
+    None,
+  )
+  b1.return_([reg_sel])
+  b1.finish()
+  debug_inspect(
+    trace_fallback.operations,
+    content=(
+      #|[
+      #|  IntBinaryImmediate(And, 7),
+      #|  I32Const(0),
+      #|  IntCompare(Equal),
+      #|  Select,
+      #|  IntBinary(And),
+      #|  I32Const(0),
+      #|  IntCompare(NotEqual),
+      #|  Select,
+      #|]
+    ),
+  )
+
+  let (sink_mask, trace_mask) = traced_sink(
+    [11, 22, 33],
+    0,
+    supports_bit_test_select=true,
+    supports_bit_test_immediate=fn(_, _) { false },
+  )
+  let b2 = DirectBuilder::new([I64, Ptr64, Ptr64], sink_mask)
+  let p2 = b2.parameters()
+  let lowered = b2.emit_value(
+    IntBitTestSelectImmediate(true, 0x12345UL),
+    [p2[0], p2[1], p2[2]],
+    Ptr64,
+    None,
+  )
+  b2.return_([lowered])
+  b2.finish()
+  debug_inspect(
+    trace_mask.operations,
+    content="[I64Const(74565), IntBitTestSelect(true)]",
   )
 }

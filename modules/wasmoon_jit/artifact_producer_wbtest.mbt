@@ -163,7 +163,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|      pointer_width: Bits64,
       #|    },
       #|    required_cpu_features: [],
-      #|    jit_abi_version: 9,
+      #|    jit_abi_version: 10,
       $|    codegen_revision: "\{artifact.manifest.codegen_revision}",
       #|    module_identity: {
       #|      name: "artifact-producer",

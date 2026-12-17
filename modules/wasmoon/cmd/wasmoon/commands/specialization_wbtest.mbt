@@ -393,3 +393,105 @@ test "formbt eliminates dead Wasm-GC allocations in specialized closure and box 
   assert_eq(ctx.call_core_func(store, instance, 4, [I32(4)]), [I32(18)])
   assert_eq(ctx.call_core_func(store, instance, 5, [I32(4)]), [I32(62)])
 }
+
+///|
+test "closure specialization guards multi-use mutable captures, aliased slot rebinds, and packed-leaf gating" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #| (rec
+      #|  (type $fn1 (func (param (ref $mut_closure)) (result i32)))
+      #|  (type $mut_closure (struct (field (ref $fn1)) (field (mut i32)))))
+      #| (rec
+      #|  (type $fn2 (func (param (ref $rebind_closure) (ref $rebind_closure)) (result i32)))
+      #|  (type $rebind_closure (struct (field (mut (ref $fn2))) (field i32))))
+      #| (type $packed_box (struct (field i16)))
+      #| (type $packed_fn (func (param (ref $packed_box)) (result i32)))
+      #| (elem declare func $read_mut $rebind_first $rebind_second $read_packed)
+      #| (func $noop (result i32) i32.const 0)
+      #| (func $read_mut (type $fn1) (param $self (ref $mut_closure)) (result i32)
+      #|   local.get $self struct.get $mut_closure 1)
+      #| (func $invoke_once (param $c (ref $mut_closure)) (result i32)
+      #|   local.get $c local.get $c struct.get $mut_closure 0 call_ref $fn1)
+      #| (func $rebind_second (type $fn2) (param $self (ref $rebind_closure)) (param $other (ref $rebind_closure)) (result i32)
+      #|   local.get $self struct.get $rebind_closure 1 i32.const 200 i32.add)
+      #| (func $rebind_first (type $fn2) (param $self (ref $rebind_closure)) (param $other (ref $rebind_closure)) (result i32)
+      #|   local.get $other ref.func $rebind_second struct.set $rebind_closure 0
+      #|   call $noop
+      #|   local.get $self struct.get $rebind_closure 1 i32.add)
+      #| (func $invoke_pair (param $c (ref $rebind_closure)) (param $other (ref $rebind_closure)) (result i32)
+      #|   local.get $c local.get $other local.get $c struct.get $rebind_closure 0 call_ref $fn2
+      #|   local.get $c local.get $other local.get $c struct.get $rebind_closure 0 call_ref $fn2
+      #|   i32.add)
+      #| (func $read_packed (type $packed_fn) (param $p (ref $packed_box)) (result i32)
+      #|   local.get $p struct.get_s $packed_box 0)
+      #| (func (export "dead_default") (result i32)
+      #|   struct.new_default $packed_box drop i32.const 7)
+      #| (func (export "packed_caller") (param $p (ref $packed_box)) (result i32)
+      #|   local.get $p ref.func $read_packed call_ref $packed_fn)
+      #| (func (export "multi_use_mut") (result i32)
+      #|   (local $b (ref $mut_closure))
+      #|   (local $first i32)
+      #|   ref.func $read_mut i32.const 10 struct.new $mut_closure local.tee $b
+      #|   call $invoke_once local.set $first
+      #|   local.get $b i32.const 99 struct.set $mut_closure 1
+      #|   local.get $first local.get $b struct.get $mut_closure 1 i32.add)
+      #| (func (export "aliased_rebind") (result i32)
+      #|   (local $b (ref $rebind_closure))
+      #|   ref.func $rebind_first i32.const 10 struct.new $rebind_closure local.tee $b
+      #|   local.get $b call $invoke_pair))
+    ),
+  )
+  for formbt in [false, true] {
+    let (_, db) = compile_validated_module_to_jit(
+      validate_module_for_execution(m),
+      debug=false,
+      dump_on_trap=true,
+      opt_level=2,
+      formbt~,
+      enable_cancellation=false,
+    )
+    let dead_ir = db.unwrap().get(7).unwrap().ir
+    assert_eq(
+      dead_ir.contains("ext.wasm.struct_new_default"),
+      !formbt,
+      msg=dead_ir,
+    )
+    let packed_ir = db.unwrap().get(8).unwrap().ir
+    assert_eq(
+      packed_ir.contains("ext.wasm.struct_get_s"),
+      formbt,
+      msg=packed_ir,
+    )
+  }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    m,
+    Imports(store),
+  )
+  let (a, _) = compile_validated_module_to_jit(
+    validate_module_for_execution(m),
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    formbt=true,
+    enable_cancellation=false,
+  )
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  let (ctx, _) = @core_jit.bind_owned_jit_module_context(
+    m,
+    jit,
+    instance,
+    store,
+    classify_suspension=_ => false,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 7, []), [I32(7)])
+  assert_eq(ctx.call_core_func(store, instance, 9, []), [I32(109)])
+  assert_eq(ctx.call_core_func(store, instance, 10, []), [I32(220)])
+}

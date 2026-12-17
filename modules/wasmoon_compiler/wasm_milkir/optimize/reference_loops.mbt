@@ -54,23 +54,6 @@ fn null_reference_constant(
 }
 
 ///|
-fn unwrap_loop_copy(
-  value : @milkir.Value,
-  producers : Map[Int32, @milkir.Inst],
-) -> @milkir.Value {
-  let mut current = value
-  for _ in 0..<8 {
-    guard producers.get(current.id) is Some(inst) &&
-      inst.opcode is Scalar(Copy) &&
-      inst.args is [source] else {
-      break
-    }
-    current = source
-  }
-  current
-}
-
-///|
 /// Hoist zero-operand non-trapping `GetFuncRef` lookups out of natural loops
 /// with a dedicated preheader so loop specialization sees invariant targets.
 fn hoist_loop_func_refs(function : @milkir.Function) -> Bool {
@@ -147,7 +130,7 @@ fn specialize_reference_loop_at(
     check.args is [reference, raw_expected] else {
     return false
   }
-  let expected = unwrap_loop_copy(raw_expected, producers)
+  let expected = unwrap_value_copies(function, raw_expected)
   guard !loop_.contains(definitions.get(expected.id).unwrap_or(-1)) else {
     return false
   }
@@ -370,7 +353,7 @@ fn specialize_multi_guard_reference_loop(
       producers.get(condition.id) is Some(check) &&
       @wasm_milkir.decode_opcode(check.opcode) is Some(ExecutableFuncRefEq(_)) &&
       check.args is [reference, raw_expected] {
-      let expected = unwrap_loop_copy(raw_expected, producers)
+      let expected = unwrap_value_copies(function, raw_expected)
       if !loop_.contains(definitions.get(expected.id).unwrap_or(-1)) {
         active_guards[id] = {
           check,

@@ -130,10 +130,10 @@ static int32_t gc_table_roots(const jit_context_t *ctx, int64_t *destination, in
 jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout) {
     size_t abi_size = sizeof(jit_context_t);
     if (layout) {
-        if (Moonbit_array_length(layout) != 56) goto invalid;
-        int32_t fields[32] = {0};
+        if (Moonbit_array_length(layout) != JIT_CONTEXT_PACKED_LAYOUT_BYTES) goto invalid;
+        int32_t fields[JIT_CONTEXT_DESCRIPTOR_WORDS] = {0};
         for (int i = 0; i < 18; ++i) fields[i] = context_layout_field(layout, i);
-        for (int i = 23; i < 32; ++i) fields[i] = context_layout_field(layout, i);
+        for (int i = 23; i < JIT_CONTEXT_DESCRIPTOR_WORDS; ++i) fields[i] = context_layout_field(layout, i);
         // The MoonBit layout builder is authoritative. Validate all native spans
         // before allocation so raw FFI callers cannot construct overlapping views.
         if (fields[23] < 0) goto invalid;
@@ -161,13 +161,14 @@ jit_context_t *alloc_context_with_layout(void **functions, uint8_t *layout) {
             if (i > 24 && fields[i] < fields[i - 1] + (int64_t)fields[i == 25 ? 28 : 29] * 8) goto invalid;
         }
         {
-            int count = fields[31];
-            if (fields[30] < 0 || fields[30] % 8 || count < 0 ||
-                (uint64_t)fields[30] + (uint64_t)count * 8 > abi_size ||
-                fields[30] < fields[27] + (int64_t)fields[29] * 8) goto invalid;
+            int count = fields[JIT_CONTEXT_INLINE_GLOBALS_COUNT_FIELD];
+            int inline_off = fields[JIT_CONTEXT_INLINE_GLOBALS_OFFSET_FIELD];
+            if (inline_off < 0 || inline_off % 8 || count < 0 ||
+                (uint64_t)inline_off + (uint64_t)count * 8 > abi_size ||
+                inline_off < fields[27] + (int64_t)fields[29] * 8) goto invalid;
             for (int j = 0; j < 18; ++j) {
                 int width = (j == 8 || j == 9 || j == 13 || j == 14) ? 4 : 8;
-                if (count && fields[j] >= 0 && fields[j] + width > fields[30]) goto invalid;
+                if (count && fields[j] >= 0 && fields[j] + width > inline_off) goto invalid;
             }
         }
     }
@@ -441,8 +442,8 @@ void ctx_set_globals_internal(jit_context_t *ctx, int64_t *globals) {
     if (ctx) {
         const uint8_t *layout = ctx_runtime(ctx)->layout;
         if (layout) {
-            int32_t cap = context_layout_field(layout, 31);
-            int32_t off = context_layout_field(layout, 30);
+            int32_t cap = context_layout_field(layout, JIT_CONTEXT_INLINE_GLOBALS_COUNT_FIELD);
+            int32_t off = context_layout_field(layout, JIT_CONTEXT_INLINE_GLOBALS_OFFSET_FIELD);
             if (cap > 0 && off >= 0) {
                 int64_t *inline_cells = (int64_t *)((char *)ctx + off);
                 int32_t len = globals ? (int32_t)Moonbit_array_length(globals) : 0;

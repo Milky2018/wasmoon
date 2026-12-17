@@ -61,3 +61,21 @@ test "reference box promotion exposes constructor field SSA in the same pipeline
   assert_true(function.print().contains("struct_new"))
   @wasm_milkir.verify_function_with_context(function, context)
 }
+
+///|
+test "checked_closure_body_cost rejects receiver escape across non-RPO block storage order" {
+  let b = @milkir.FunctionBuilder("non_rpo_escape")
+  let _env = b.add_param(I64)
+  let self_param = b.add_param(Ref)
+  b.add_result(Ref)
+  let return_block = b.create_block()
+  let cast_block = b.create_block()
+  b.jump(cast_block, [])
+  b.switch_to_block(cast_block)
+  let alias_val = b.copy(self_param)
+  b.jump(return_block, [])
+  b.switch_to_block(return_block)
+  b.return_([alias_val])
+  let f = b.finalize()
+  inspect(checked_closure_body_cost(f) is None, content="true")
+}

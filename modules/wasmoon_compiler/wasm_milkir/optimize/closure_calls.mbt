@@ -64,34 +64,21 @@ fn checked_closure_body_cost(body : @milkir.Function) -> (Int32, Bool)? {
     body.results.length() == 1 &&
     !body.blocks.is_empty() &&
     body.blocks.length() <= 8 &&
-    body.blocks[0].params.is_empty() &&
-    @milkir.CFG::build(body).find_loops().is_empty() else {
+    body.blocks[0].params.is_empty() else {
     return None
   }
+  let cfg = @milkir.CFG::build(body)
+  let rpo = cfg.reverse_postorder()
+  guard cfg.find_loops().is_empty() && rpo.length() == body.blocks.length() else {
+    return None
+  }
+  let blocks_by_id = Map::from_iter(body.blocks.iter().map(b => (b.id, b)))
   let self_aliases : Set[Int32] = Set([self_param.id])
   let mut cost = 0
   let mut calls = 0
   let mut may_suspend = false
-  for block in body.blocks {
-    match block.terminator {
-      Some(Return(results)) =>
-        if results.length() != 1 ||
-          results[0] == env ||
-          self_aliases.contains(results[0].id) {
-          return None
-        }
-      Some(Jump(_, args)) =>
-        if args.any(v => self_aliases.contains(v.id)) {
-          return None
-        }
-      Some(Branch(_, _, left_args, _, right_args)) =>
-        if left_args.any(v => self_aliases.contains(v.id)) ||
-          right_args.any(v => self_aliases.contains(v.id)) {
-          return None
-        }
-      Some(Brnz(_, _, _) | Brz(_, _, _) | Trap(_, _)) => ()
-      _ => return None
-    }
+  for block_id in rpo {
+    let block = blocks_by_id[block_id]
     for id in block.instruction_ids() {
       let inst = body.instruction_by_id(id).unwrap()
       if inst.args.contains(env) {
@@ -153,22 +140,49 @@ fn checked_closure_body_cost(body : @milkir.Function) -> (Int32, Bool)? {
         return None
       }
     }
+    match block.terminator {
+      Some(Return(results)) =>
+        if results.length() != 1 ||
+          results[0] == env ||
+          self_aliases.contains(results[0].id) {
+          return None
+        }
+      Some(Jump(_, args)) =>
+        if args.any(v => self_aliases.contains(v.id)) {
+          return None
+        }
+      Some(Branch(_, _, left_args, _, right_args)) =>
+        if left_args.any(v => self_aliases.contains(v.id)) ||
+          right_args.any(v => self_aliases.contains(v.id)) {
+          return None
+        }
+      Some(Brnz(_, _, _) | Brz(_, _, _) | Trap(_, _)) => ()
+      _ => return None
+    }
   }
   Some((cost.max(1), may_suspend))
 }
 
 ///|
-fn unwrap_copy_def(f : @milkir.Function, v : @milkir.Value) -> @milkir.Inst? {
-  let mut cur = v
-  for _ in 0..<6 {
-    guard f.defining_inst(cur) is Some(inst) else { return None }
-    if inst.opcode is Scalar(Copy) && inst.args is [src] {
-      cur = src
-      continue
+fn unwrap_value_copies(
+  f : @milkir.Function,
+  value : @milkir.Value,
+) -> @milkir.Value {
+  let mut cur = value
+  for _ in 0..<8 {
+    guard f.defining_inst(cur) is Some(inst) &&
+      inst.opcode is Scalar(Copy) &&
+      inst.args is [src] else {
+      break
     }
-    return Some(inst)
+    cur = src
   }
-  None
+  cur
+}
+
+///|
+fn unwrap_copy_def(f : @milkir.Function, v : @milkir.Value) -> @milkir.Inst? {
+  f.defining_inst(unwrap_value_copies(f, v))
 }
 
 ///|
@@ -262,8 +276,27 @@ priv struct ClosurePlan {
   target : Int32
   first : Int32
   guard_subsequent : Bool
+  sole_box_use : Bool
   seen_first : Ref[Bool]
   sites : Set[Int32]
+}
+
+///|
+fn rewrite_call_ref_to_direct(
+  inst : @milkir.Inst,
+  target : Int32,
+  sites : Set[Int32],
+) -> Unit {
+  sites.insert(inst.id)
+  let args = inst.args[1:].to_owned()
+  inst.args.clear()
+  inst.args.append(args)
+  inst.set_opcode(
+    Ext(
+      @wasm_milkir.encode(WasmCall(target)),
+      Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
+    ),
+  )
 }
 
 ///|
@@ -279,13 +312,22 @@ fn resolve_closure_instruction(
   wrapper : @milkir.Inst,
   continuation : @milkir.Block,
 ) -> @milkir.Block {
-  let { reference, target, guard_subsequent, seen_first, sites, .. } = plan
+  let {
+    reference,
+    target,
+    guard_subsequent,
+    sole_box_use,
+    seen_first,
+    sites,
+    ..
+  } = plan
   let mut current = block
   match @wasm_milkir.decode_opcode(inst.opcode) {
-    Some(StructGet(_, 0)) => {
-      inst.set_opcode(Scalar(Copy))
-      inst.args[0] = reference
-    }
+    Some(StructGet(_, 0)) =>
+      if !(seen_first.val && guard_subsequent && !sole_box_use) {
+        inst.set_opcode(Scalar(Copy))
+        inst.args[0] = reference
+      }
     Some(CallRef(_)) =>
       if first {
         seen_first.val = true
@@ -316,16 +358,7 @@ fn resolve_closure_instruction(
         miss.append_inst(original)
         miss.set_terminator(Jump(continuation.id, [result]))
         current = hit
-        sites.insert(inst.id)
-        let args = inst.args[1:].to_owned()
-        inst.args.clear()
-        inst.args.append(args)
-        inst.set_opcode(
-          Ext(
-            @wasm_milkir.encode(WasmCall(target)),
-            Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
-          ),
-        )
+        rewrite_call_ref_to_direct(inst, target, sites)
       } else if guard_subsequent {
         let condition = f.new_value(I32)
         let check = f.new_inst(
@@ -377,16 +410,7 @@ fn resolve_closure_instruction(
         inst.args.push(joined)
         current = join
       } else {
-        sites.insert(inst.id)
-        let args = inst.args[1:].to_owned()
-        inst.args.clear()
-        inst.args.append(args)
-        inst.set_opcode(
-          Ext(
-            @wasm_milkir.encode(WasmCall(target)),
-            Signature(inst.args.map(v => v.ty), inst.results.map(v => v.ty)),
-          ),
-        )
+        rewrite_call_ref_to_direct(inst, target, sites)
       }
     _ => ()
   }
@@ -409,6 +433,7 @@ fn inline_fresh_closures(
     if expanded == 4 {
       break
     }
+    let uses = @generic.compute_use_counts(f)
     let ids = block.instruction_ids()
     for pos, id in ids {
       let call = f.instruction_by_id(id).unwrap()
@@ -436,8 +461,13 @@ fn inline_fresh_closures(
         context.admits_function_body(target, body) else {
         continue
       }
+      let sole_box_use = uses.get(receiver.id).unwrap_or(0) == 1
       let leaf_cost = if !wrapper_has_poll {
-        reference_leaf_cost(body, polling=false)
+        reference_leaf_cost(
+          body,
+          polling=false,
+          allow_packed=expand_checked_leaves,
+        )
       } else {
         None
       }
@@ -471,6 +501,7 @@ fn inline_fresh_closures(
             target,
             first,
             guard_subsequent,
+            sole_box_use,
             seen_first: Ref(false),
             sites: direct_sites,
           }),
@@ -490,7 +521,11 @@ fn inline_fresh_closures(
             }
           }
         }
-        fold_immutable_constructor_reads(f, context, fresh_box=Some(box))
+        fold_immutable_constructor_reads(
+          f,
+          context,
+          fresh_box=if sole_box_use { Some(box) } else { None },
+        )
         |> ignore
         inlined_multi_body = true
       } else {
@@ -506,6 +541,7 @@ fn inline_fresh_closures(
             target,
             first,
             guard_subsequent,
+            sole_box_use,
             seen_first: Ref(false),
             sites,
           }),

@@ -491,7 +491,9 @@ pub(all) enum Operation {
   IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompareSelectImmediate(IntComparison, UInt64)
+  /// Select `yes` when `(lhs & rhs) != 0` (`true`) or `== 0` (`false`), matching `BranchBitTest`.
   IntBitTestSelect(Bool)
+  /// Select `yes` when `(input & mask) != 0` (`true`) or `== 0` (`false`), matching `BranchBitTestImmediate`.
   IntBitTestSelectImmediate(Bool, UInt64)
   IntCompare(IntComparison)
   IntCompareImmediate(IntComparison, UInt64)

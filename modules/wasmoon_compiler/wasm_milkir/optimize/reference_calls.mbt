@@ -59,7 +59,11 @@ fn guarded_call(
 }
 
 ///|
-fn reference_leaf_cost(body : @milkir.Function, polling~ : Bool) -> Int32? {
+fn reference_leaf_cost(
+  body : @milkir.Function,
+  polling~ : Bool,
+  allow_packed~ : Bool = false,
+) -> Int32? {
   guard classify_leaf(body, false, reference_target=true)
     is Some((cost, ScalarLeafBody)) else {
     return None
@@ -70,12 +74,8 @@ fn reference_leaf_cost(body : @milkir.Function, polling~ : Bool) -> Int32? {
       continue
     }
     match @wasm_milkir.decode_opcode(op) {
-      Some(
-        StructGet(_, _)
-        | StructGetS(_, _, _)
-        | StructGetU(_, _, _)
-        | RefCast(_, _),
-      ) => ()
+      Some(StructGet(_, _) | RefCast(_, _)) => ()
+      Some(StructGetS(_, _, _) | StructGetU(_, _, _)) if allow_packed => ()
       Some(SafepointPoll) if polling => ()
       _ => return None
     }
@@ -92,7 +92,8 @@ fn reference_target_leaf(
   context : @wasm_milkir.WasmValidationContext,
   verify_ir : Bool,
 ) -> (Int32, (Int32, ScalarLeaf)?)? raise @milkir.VerifyError {
-  if reference_leaf_cost(body, polling~) is Some(cost) {
+  if reference_leaf_cost(body, polling~, allow_packed=expand_adapters)
+    is Some(cost) {
     return Some((cost, None))
   }
   guard expand_adapters &&
@@ -117,7 +118,8 @@ fn reference_target_leaf(
       Some(WasmCall(inner)) if nested is None &&
         callees.get(inner) is Some(inner_fn) &&
         context.admits_function_body(inner, inner_fn) &&
-        reference_leaf_cost(inner_fn, polling~) is Some(inner_cost) => {
+        reference_leaf_cost(inner_fn, polling~, allow_packed=true)
+        is Some(inner_cost) => {
         if verify_ir {
           inner_fn.verify()
           @wasm_milkir.verify_function_with_context(inner_fn, context)

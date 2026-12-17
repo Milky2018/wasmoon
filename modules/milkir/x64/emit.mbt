@@ -288,6 +288,28 @@ fn emit_move(
 }
 
 ///|
+fn emit_select_cmov(
+  buffer : CodeBuffer,
+  output : @native.ValueType,
+  condition : X64Condition,
+  yes : @vcode.PhysicalReg,
+  no : @vcode.PhysicalReg,
+  dst : @vcode.PhysicalReg,
+) -> Unit {
+  let (cc, source) = if dst == yes {
+    (inverse_condition(condition), no)
+  } else {
+    emit_move(buffer, output, dst, no)
+    (condition, yes)
+  }
+  if output == I32 {
+    buffer.encoder.x86_emit_cmovcc_rr32(raw_condition(cc), dst.id, source.id)
+  } else {
+    buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
+  }
+}
+
+///|
 fn emit_constant(
   buffer : CodeBuffer,
   width : GprWidth,
@@ -5046,22 +5068,14 @@ fn emit_instruction(
         )
         2
       }
-      let dst = reg(arm + 2)
-      let (cc, source) = if dst == reg(arm) {
-        (inverse_condition(condition), reg(arm + 1))
-      } else {
-        emit_move(buffer, output, dst, reg(arm + 1))
-        (condition, reg(arm))
-      }
-      if output == I32 {
-        buffer.encoder.x86_emit_cmovcc_rr32(
-          raw_condition(cc),
-          dst.id,
-          source.id,
-        )
-      } else {
-        buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
-      }
+      emit_select_cmov(
+        buffer,
+        output,
+        condition,
+        reg(arm),
+        reg(arm + 1),
+        reg(arm + 2),
+      )
     }
     TestSelect(input, output, condition)
     | TestSelectImmediate(input, output, condition, _) => {
@@ -5093,22 +5107,14 @@ fn emit_instruction(
         )
         2
       }
-      let dst = reg(arm + 2)
-      let (cc, source) = if dst == reg(arm) {
-        (inverse_condition(condition), reg(arm + 1))
-      } else {
-        emit_move(buffer, output, dst, reg(arm + 1))
-        (condition, reg(arm))
-      }
-      if output == I32 {
-        buffer.encoder.x86_emit_cmovcc_rr32(
-          raw_condition(cc),
-          dst.id,
-          source.id,
-        )
-      } else {
-        buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
-      }
+      emit_select_cmov(
+        buffer,
+        output,
+        condition,
+        reg(arm),
+        reg(arm + 1),
+        reg(arm + 2),
+      )
     }
     CompareSet(width, condition) => {
       let pre_zero = reg(2) != reg(0) && reg(2) != reg(1)

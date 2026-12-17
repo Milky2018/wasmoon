@@ -2042,6 +2042,11 @@ pub fn DirectLoweringSession::sink(
       let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
       valid_int_compare_immediate(width, bits)
     },
+    supports_bit_test_immediate=fn(ty, bits) {
+      guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
+      let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+      valid_bit_test_immediate(width, bits)
+    },
   )
 }
 

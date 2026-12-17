@@ -208,14 +208,60 @@ fn fold_balanced_updates(f : @milkir.Function) -> Bool {
 }
 
 ///|
+fn count_value_uses_in_block(
+  f : @milkir.Function,
+  block : @milkir.Block,
+  value : @milkir.Value,
+) -> Int32 {
+  let mut count = 0
+  for id in block.instruction_ids() {
+    for arg in f.instruction_by_id(id).unwrap().args {
+      if arg == value {
+        count += 1
+      }
+    }
+  }
+  match block.terminator {
+    Some(Jump(_, args) | Return(args)) =>
+      for arg in args {
+        if arg == value {
+          count += 1
+        }
+      }
+    Some(Branch(cond, _, left, _, right)) => {
+      if cond == value {
+        count += 1
+      }
+      for arg in left {
+        if arg == value {
+          count += 1
+        }
+      }
+      for arg in right {
+        if arg == value {
+          count += 1
+        }
+      }
+    }
+    Some(Brz(cond, _, _) | Brnz(cond, _, _) | BrTable(cond, _, _)) =>
+      if cond == value {
+        count += 1
+      }
+    Some(Trap(_, _) | TrapExit(_)) | None => ()
+  }
+  count
+}
+
+///|
 /// Fold two consecutive reference-count increments of the same pointer into one
 /// header update. Counts in [0x7fffffe0, 0x7fffffff] wrap negative on the first
 /// +32 and stop before the second, so saturate their step at +32 instead of +64.
 fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
   guard f.blocks.length() >= 4 && f.blocks.length() <= 256 else { return false }
   let blocks = Map::from_iter(f.blocks.iter().map(b => (b.id, b)))
-  let cfg = @milkir.CFG::build(f)
   let entry = f.blocks[0].id
+  let mut cfg = @milkir.CFG::build(f)
+  let mut uses = @generic.compute_use_counts(f)
   let mut changed = false
   for first in f.blocks {
     guard signed_threshold(f, first, 32L) is Some((rc1, inc1, second_id)) &&
@@ -244,8 +290,10 @@ fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
       done2 != second_id &&
       done2 != first.id &&
       done2 != inc1 &&
+      blocks[done2].params.is_empty() &&
       cfg.get_predecessors(inc2) == [second_id] &&
       f.defining_inst(rc2) is Some(load2) &&
+      second.instruction_ids().contains(load2.id) &&
       load2.opcode is Memory(LoadAt(I32, 0L)) &&
       heap_i32_address(f, load2) is Some((_, index2, _)) &&
       f.defining_inst(index2)
@@ -280,6 +328,87 @@ fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
       yes1 == inc1 &&
       no1 == second_id else {
       continue
+    }
+    let inc2_block = blocks[inc2]
+    let second_preds = cfg.get_predecessors(second_id)
+    let exclusive_second = second_preds.length() == 2 &&
+      second_preds.contains(first.id) &&
+      second_preds.contains(inc1)
+    let second_inst_ids = second.instruction_ids()
+    let rc2_dependents : Set[Int32] = Set([rc2.id])
+    for id in second_inst_ids {
+      if id == load2.id {
+        continue
+      }
+      let inst = f.instruction_by_id(id).unwrap()
+      if inst.args.any(a => rc2_dependents.contains(a.id)) {
+        for res in inst.results {
+          rc2_dependents.insert(res.id)
+        }
+      }
+    }
+    let second_inst_set : Set[Int32] = Set::from_iter(second_inst_ids.iter())
+    let needed_hoist_ids : Set[Int32] = Set([])
+    let mut external_leak = false
+    for idx = second_inst_ids.length() - 1; idx >= 0; idx = idx - 1 {
+      let id = second_inst_ids[idx]
+      let inst = f.instruction_by_id(id).unwrap()
+      let has_external_use = inst.results.any(res => {
+        uses.get(res.id).unwrap_or(0) >
+        count_value_uses_in_block(f, second, res) +
+        count_value_uses_in_block(f, inc2_block, res)
+      })
+      if has_external_use || needed_hoist_ids.contains(id) {
+        if !exclusive_second ||
+          id == load2.id ||
+          inst.results.any(res => rc2_dependents.contains(res.id)) {
+          external_leak = true
+          break
+        }
+        needed_hoist_ids.insert(id)
+        for arg in inst.args {
+          if f.defining_inst(arg) is Some(def_inst) &&
+            second_inst_set.contains(def_inst.id) {
+            needed_hoist_ids.insert(def_inst.id)
+          }
+        }
+      }
+    }
+    let hoistable : Array[@milkir.Inst] = []
+    if !external_leak {
+      for id in second_inst_ids {
+        if needed_hoist_ids.contains(id) {
+          hoistable.push(f.instruction_by_id(id).unwrap())
+        }
+      }
+    }
+    if !external_leak {
+      for id in inc2_block.instruction_ids() {
+        for res in f.instruction_by_id(id).unwrap().results {
+          let internal = count_value_uses_in_block(f, inc2_block, res)
+          if uses.get(res.id).unwrap_or(0) > internal {
+            external_leak = true
+            break
+          }
+        }
+      }
+    }
+    if external_leak {
+      continue
+    }
+    if !hoistable.is_empty() {
+      let moved_ids : Set[Int32] = Set(hoistable.map(i => i.id))
+      let first_insts = first
+        .instruction_ids()
+        .map(id => f.instruction_by_id(id).unwrap()) +
+        hoistable
+      let second_insts = second
+        .instruction_ids()
+        .filter(id => !moved_ids.contains(id))
+        .map(id => f.instruction_by_id(id).unwrap())
+      second.clear_instructions_for_move()
+      first.set_instructions(first_insts)
+      second.set_instructions(second_insts)
     }
     let inc_block = blocks[inc1]
     let mut store_inst : @milkir.Inst? = None
@@ -325,6 +454,8 @@ fn fold_consecutive_increfs(f : @milkir.Function) -> Bool {
       metadata=first.terminator_metadata(),
     )
     changed = true
+    cfg = @milkir.CFG::build(f)
+    uses = @generic.compute_use_counts(f)
   }
   changed
 }

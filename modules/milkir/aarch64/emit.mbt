@@ -3166,13 +3166,14 @@ fn emit_instruction(
         )
         2
       }
-      let csel = if output == W32 { 0x1A800000U } else { 0x9A800000U }
       buffer.emit_word(
-        csel |
-        (reg_bits(reg(arm + 1)) << 16) |
-        (condition_code(condition) << 12) |
-        (reg_bits(reg(arm)) << 5) |
-        reg_bits(reg(arm + 2)),
+        encode_csel(
+          output == W32,
+          condition,
+          reg(arm),
+          reg(arm + 1),
+          reg(arm + 2),
+        ),
       )
     }
     BitTestSelect(input, output, condition)
@@ -3192,13 +3193,14 @@ fn emit_instruction(
         )
         2
       }
-      let csel = if output == W32 { 0x1A800000U } else { 0x9A800000U }
       buffer.emit_word(
-        csel |
-        (reg_bits(reg(arm + 1)) << 16) |
-        (condition_code(condition) << 12) |
-        (reg_bits(reg(arm)) << 5) |
-        reg_bits(reg(arm + 2)),
+        encode_csel(
+          output == I32,
+          condition,
+          reg(arm),
+          reg(arm + 1),
+          reg(arm + 2),
+        ),
       )
     }
     CompareSet(width, condition) => {
@@ -4025,6 +4027,22 @@ fn emit_with_branch_fallback(
     lse_atomic_add~,
   )
   (object, frame_size)
+}
+
+///|
+fn encode_csel(
+  is_w32 : Bool,
+  condition : AArch64Condition,
+  yes : @vcode.PhysicalReg,
+  no : @vcode.PhysicalReg,
+  dst : @vcode.PhysicalReg,
+) -> UInt32 {
+  let csel = if is_w32 { 0x1A800000U } else { 0x9A800000U }
+  csel |
+  (reg_bits(no) << 16) |
+  (condition_code(condition) << 12) |
+  (reg_bits(yes) << 5) |
+  reg_bits(dst)
 }
 
 ///|

@@ -128,8 +128,9 @@ pub fn shaped_vmcontext_layout(shape : ContextShape) -> VMContextLayout {
     table_entry_value_offset: offsets[20],
     table_entry_stride: offsets[21],
     func_table_entry_stride: offsets[22],
-    inline_globals_offset: if offsets[31] > 0 {
-      offsets[30]
+    inline_globals_offset: if offsets[@context_layout.CONTEXT_INLINE_GLOBALS_COUNT_FIELD] >
+      0 {
+      offsets[@context_layout.CONTEXT_INLINE_GLOBALS_OFFSET_FIELD]
     } else {
       -1
     },

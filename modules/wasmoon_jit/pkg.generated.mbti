@@ -26,9 +26,9 @@ pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
 pub const NOVA_RESOLVE : Int32 = 0x7fffffff
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-89"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-90"
 
-pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
+pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 
 pub fn alloc_guarded_memory_desc(Int32, Int32?, is_shared? : Bool) -> @ffi.MemoryDescriptor
 

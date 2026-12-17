@@ -214,7 +214,7 @@ fn lower_direct_operation(
   }
   if operation is IntBitTestSelectImmediate(nonzero, bits) {
     guard optional_gpr_width(operand_types.get(0)) is Some(input) &&
-      optional_gpr_width(result_types.get(0)) is Some(output) else {
+      result_types.get(0) is Some(I32 | I64 | Ptr64 | GcRef64 as output) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
     let bits = if input == W32 { bits & 0xFFFFFFFFUL } else { bits }
@@ -701,12 +701,8 @@ fn lower_direct_operation(
         _ => None
       }
     IntBitTestSelect(nonzero) =>
-      match
-        (
-          optional_gpr_width(operand_types.get(0)),
-          optional_gpr_width(result_types.get(0)),
-        ) {
-        (Some(input), Some(output)) =>
+      match (optional_gpr_width(operand_types.get(0)), result_types.get(0)) {
+        (Some(input), Some(I32 | I64 | Ptr64 | GcRef64 as output)) =>
           Some(BitTestSelect(input, output, if nonzero { Ne } else { Eq }))
         _ => None
       }
@@ -1317,6 +1313,11 @@ pub fn DirectLoweringSession::sink(
     },
     supports_int_compare_immediate=fn(ty, bits) {
       (ty == I32 || ty == I64) && add_sub_immediate_shift(bits) is Some(_)
+    },
+    supports_bit_test_immediate=fn(ty, bits) {
+      guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
+      let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+      valid_int_binary_immediate(width, And, bits)
     },
   )
 }

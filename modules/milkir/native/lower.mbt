@@ -1900,6 +1900,7 @@ fn lower_verified_construction(
       sink.supports_int_binary_immediate(operation, ty, bits)
     },
     fn(ty, bits) { sink.supports_int_compare_immediate(ty, bits) },
+    fn(ty, bits) { sink.supports_bit_test_immediate(ty, bits) },
   )
   let value_types = facts.value_types
   let gc_roots = if facts.needs_gc_liveness {

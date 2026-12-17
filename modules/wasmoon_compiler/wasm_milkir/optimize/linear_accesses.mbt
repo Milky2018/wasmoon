@@ -49,11 +49,12 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
         continue
       }
       let mut offset = offset
-      let addr = inst.args[0]
+      let mut addr = inst.args[0]
       let prior = if covered is Some((base, end)) {
         if @generic.same_address_expression(f, base, addr, 6) {
           if addr != base {
             inst.args[0] = base
+            addr = base
             changed = true
           }
           end
@@ -70,6 +71,7 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
           k + offset - k_base <= 252L {
           let rel = k + offset - k_base
           inst.args[0] = base
+          addr = base
           inst.set_opcode(
             match inst.opcode {
               Memory(LoadAt(ty, _)) => Memory(LoadAt(ty, rel))

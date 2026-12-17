@@ -116,71 +116,90 @@ pub fn optimize_with_level(
       @generic.simplify_cfg(function) |> ignore
     }
   }
-  // These passes need a struct allocation, a field read, or a guarded
-  // reference call. Scalar functions need none of their loop analyses.
+  // These passes need a struct allocation, a field read, or a guarded/hoistable
+  // reference operation. Scalar functions need none of their loop analyses.
   if !optimize_calls ||
-    !function.blocks.any(block => {
-      function
-      .block_instruction_ids(block)
-      .any(id => {
-        function.instruction_at(id).opcode is Ext(ext, _) &&
-        @wasm_milkir.decode(ext)
-        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq(_))
-      })
-    }) {
+    !has_gc_or_reference_candidates(function, expand_checked_leaves) {
     return changed
   }
-  let folded_ctors = if expand_checked_leaves &&
+  let gc_changed = optimize_gc_structures(
+    function, context, level, expand_checked_leaves, verify_ir,
+  )
+  changed || gc_changed
+}
+
+///|
+fn has_gc_or_reference_candidates(
+  function : @milkir.Function,
+  expand_checked_leaves : Bool,
+) -> Bool {
+  function.blocks.any(block => {
+    function
+    .block_instruction_ids(block)
+    .any(id => {
+      guard function.instruction_at(id).opcode is Ext(ext, _) else {
+        return false
+      }
+      match @wasm_milkir.decode(ext) {
+        Some(
+          StructNew(_)
+          | StructGet(_, _)
+          | ExecutableFuncRefEq(_)
+          | GetFuncRef(_),
+        ) => true
+        Some(StructNewDefault(_) | StructSet(_, _)) => expand_checked_leaves
+        _ => false
+      }
+    })
+  })
+}
+
+///|
+fn optimize_gc_structures(
+  function : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  level : @generic.OptLevel,
+  expand_checked_leaves : Bool,
+  verify_ir : Bool,
+) -> Bool raise @milkir.VerifyError {
+  let mut gc_changed = false
+  if expand_checked_leaves &&
     fold_immutable_constructor_reads(function, context) {
     @generic.simplify_cfg(function) |> ignore
-    true
-  } else {
-    false
+    gc_changed = true
   }
-  let local_changed = promote_local_structs(function)
-  if local_changed {
+  if promote_local_structs(function) {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
     // Resolve the new field SSA before recognizing constructor-carried loops.
     @generic.optimize_with_level(function, O1) |> ignore
+    gc_changed = true
   }
   let reference_changed = specialize_reference_loops(function, context)
-  if reference_changed && expand_checked_leaves {
-    @generic.simplify_cfg(function) |> ignore
+  if reference_changed {
+    gc_changed = true
+    if expand_checked_leaves {
+      @generic.simplify_cfg(function) |> ignore
+    }
   }
   let constructor_changed = forward_constructor_fields(function, context)
-  let exposed_local_changed = if reference_changed || constructor_changed {
-    promote_local_structs(function)
-  } else {
-    false
+  if constructor_changed {
+    gc_changed = true
   }
-  let pre_loop_dead_alloc = if expand_checked_leaves {
-    eliminate_dead_allocations(function)
-  } else {
-    false
+  if (reference_changed || constructor_changed) &&
+    promote_local_structs(function) {
+    gc_changed = true
   }
-  let loop_changed = forward_loop_fields(function)
-  let block_fields_changed = if expand_checked_leaves {
-    forward_block_struct_fields(function, context)
-  } else {
-    false
+  if expand_checked_leaves && eliminate_dead_allocations(function) {
+    gc_changed = true
   }
-  let post_dead_alloc = if expand_checked_leaves &&
-    (loop_changed || block_fields_changed) {
-    eliminate_dead_allocations(function)
-  } else {
-    false
+  if forward_loop_fields(function) {
+    gc_changed = true
   }
-  let gc_changed = folded_ctors ||
-    reference_changed ||
-    constructor_changed ||
-    local_changed ||
-    exposed_local_changed ||
-    pre_loop_dead_alloc ||
-    loop_changed ||
-    block_fields_changed ||
-    post_dead_alloc
+  if expand_checked_leaves && forward_block_struct_fields(function, context) {
+    gc_changed = true
+  }
   if gc_changed {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
@@ -189,8 +208,11 @@ pub fn optimize_with_level(
     if expand_checked_leaves && eliminate_dead_allocations(function) {
       @generic.optimize_with_level(function, O1) |> ignore
     }
+  } else if expand_checked_leaves && eliminate_dead_allocations(function) {
+    @generic.optimize_with_level(function, O1) |> ignore
+    gc_changed = true
   }
-  changed || gc_changed
+  gc_changed
 }
 
 ///|

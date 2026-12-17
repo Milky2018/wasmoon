@@ -262,20 +262,19 @@ fn eliminate_dead_allocations(function : @milkir.Function) -> Bool {
 }
 
 ///|
-fn unwrap_value_copies(
-  function : @milkir.Function,
-  value : @milkir.Value,
-) -> @milkir.Value {
-  let mut cur = value
-  for _ in 0..<6 {
-    guard function.defining_inst(cur) is Some(inst) &&
-      inst.opcode is Scalar(Copy) &&
-      inst.args is [src] else {
-      break
+fn evict_known_field(
+  known : Map[(Int32, Int32), @milkir.Value],
+  field : Int32,
+) -> Unit {
+  let stale : Array[(Int32, Int32)] = []
+  for key, _ in known {
+    if key.1 == field {
+      stale.push(key)
     }
-    cur = src
   }
-  cur
+  for key in stale {
+    known.remove(key)
+  }
 }
 
 ///|
@@ -293,15 +292,7 @@ fn forward_block_struct_fields(
       match @wasm_milkir.decode_opcode(inst.opcode) {
         Some(StructSet(type_idx, field)) if inst.args is [obj, val] => {
           let root_obj = unwrap_value_copies(function, obj)
-          let stale : Array[(Int32, Int32)] = []
-          for key, _ in known {
-            if key.1 == field {
-              stale.push(key)
-            }
-          }
-          for key in stale {
-            known.remove(key)
-          }
+          evict_known_field(known, field)
           if context.struct_field(type_idx, field) is Some(contract) &&
             contract.storage is Value(storage_ty) &&
             val.ty == storage_ty {
@@ -331,15 +322,7 @@ fn forward_block_struct_fields(
           if !eff.preserves_struct_values() {
             known.clear()
           } else if eff.write is Some(StructField(_, written_field)) {
-            let stale : Array[(Int32, Int32)] = []
-            for key, _ in known {
-              if key.1 == written_field {
-                stale.push(key)
-              }
-            }
-            for key in stale {
-              known.remove(key)
-            }
+            evict_known_field(known, written_field)
           }
         }
       }

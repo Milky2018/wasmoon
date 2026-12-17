@@ -29,6 +29,7 @@ fn trace_lowering(
   store_immediates~ : Bool = false,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
+  supports_bit_test_immediate? : (@native_types.ValueType, UInt64) -> Bool,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> LoweringTrace raise {
   let operands : Array[Array[Int32]] = []
@@ -85,6 +86,7 @@ fn trace_lowering(
       compare_immediates &&
       (bits == 42UL || (ty is (Ptr64 | GcRef64) && bits == 0UL))
     },
+    supports_bit_test_immediate?,
   )
   lower_core_to_sink(function, sink, verify_input=false, on_event~)
   { operations, operands, operation_blocks, terminators, }
@@ -1323,5 +1325,25 @@ test "negation, float branch, bit-test branch, reference fusion, and vector imme
   debug_inspect(
     t_bts.operations,
     content="[IntBitTestSelectImmediate(false, 1)]",
+  )
+
+  let b_ref_bts = @milkir.FunctionBuilder("bittest_select_ref_u32_mask")
+  let mask64 = b_ref_bts.add_param(I64)
+  let ref_a = b_ref_bts.add_param(Ref)
+  let ref_b = b_ref_bts.add_param(Ref)
+  b_ref_bts.add_result(Ref)
+  let high_u32 = b_ref_bts.band(mask64, b_ref_bts.iconst(I64, 0x80000000L))
+  let nz = b_ref_bts.icmp(Ne, high_u32, b_ref_bts.iconst(I64, 0L))
+  b_ref_bts.return_([b_ref_bts.select(nz, ref_a, ref_b)])
+  let t_ref_bts = trace_lowering(
+    b_ref_bts.finalize(),
+    supports_bit_test_select=true,
+    supports_reference_compare_fusion=false,
+    binary_immediates=false,
+    supports_bit_test_immediate=fn(_, bits) { bits <= 0xFFFFFFFFUL },
+  )
+  debug_inspect(
+    t_ref_bts.operations,
+    content="[IntBitTestSelectImmediate(true, 2147483648)]",
   )
 }
