@@ -2,6 +2,7 @@
 priv struct BundleTestFunction {
   classes : Array[RegClass]
   spill_kinds : Array[Int32]
+  mut spill_checks : Int32
   successors : Array[Array[Int32]]
   parameters : Array[Array[VirtualReg]]
   edge_arguments : Array[Array[Array[VirtualReg]]]
@@ -55,6 +56,7 @@ impl FunctionView for BundleTestFunction with fn values_share_spill_slot(
   lhs,
   rhs,
 ) -> Bool {
+  self.spill_checks += 1
   self.spill_kinds[lhs] == self.spill_kinds[rhs]
 }
 
@@ -186,6 +188,53 @@ fn bundle_test_range(
 }
 
 ///|
+test "spill homes skip consecutive reused slots only while all overlap" {
+  let width = 32
+  let count = 2 * width + 2
+  let function : BundleTestFunction = {
+    classes: Array::make(count, Int),
+    spill_kinds: Array::make(count, 0),
+    spill_checks: 0,
+    successors: [[]],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let ranges = LiveRangeSet([0])
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(i, Int, 0, 1, []))
+  }
+  // The second wave overlaps internally but misses every first occupant.
+  ranges.add_range(bundle_test_range(width, Int, 4, 8, []))
+  for i in 1..<width {
+    ranges.add_range(bundle_test_range(width + i, Int, 6, 10, []))
+  }
+  // Only slot 0 is free at 9. At 5 the first free slot is 1.
+  ranges.add_range(bundle_test_range(2 * width, Int, 9, 9, []))
+  ranges.add_range(bundle_test_range(2 * width + 1, Int, 5, 5, []))
+  let (segments, by_value) = build_allocation_segments(ranges)
+  let plan = AllocationPlan(count)
+  assign_value_homes(
+    { sink: plan, edits: plan.edits, },
+    function,
+    MachineEnv([], []),
+    ranges,
+    segments,
+    by_value,
+    [],
+    Array::make(count, -1),
+  )
+  for i in 0..<count {
+    assert_eq(plan.value_location(i).unwrap().spill_index(), Some(i % width))
+  }
+  // Each successful reuse checks both directions. Allow a linear budget
+  // for the final partial overlaps without pinning the exact probe order.
+  assert_true(
+    function.spill_checks <= 4 * width,
+    msg="\{function.spill_checks} spill compatibility checks",
+  )
+}
+
+///|
 test "segment metadata follows custom block order in one use pass" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
@@ -255,6 +304,7 @@ test "production bundle plan follows transitive SSA edge affinities" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 0],
+    spill_checks: 0,
     successors: [[1], [2], []],
     parameters: [[], [{ id: 1, class: Int, }], [{ id: 2, class: Int, }]],
     edge_arguments: [[[{ id: 0, class: Int, }]], [[{ id: 1, class: Int, }]], []],
@@ -292,6 +342,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 1],
+    spill_checks: 0,
     successors: [[]],
     parameters: [[]],
     edge_arguments: [[]],

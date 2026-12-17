@@ -321,6 +321,12 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   }
 
   let slots : Array[SpillHomeSlot] = []
+  // The index covers first occupants. Also remember one real fragment per
+  // slot in the most recent consecutive run [run_first, run_limit).
+  let mut run_first = 0
+  let mut run_limit = 0
+  let mut run_latest_start = @int64.MIN_VALUE
+  let mut run_earliest_end = @int64.MAX_VALUE
   let (group_by_value, spill_home_groups) = build_spill_home_groups(
     function, segments, spill_sets, segment_spill_set, register_homes,
   )
@@ -343,8 +349,15 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     }
     if selected < 0 {
       let (start, end) = spill_home_bounds(ranges, vreg)
+      // Both bounds are inclusive. A hit proves an overlap in every slot
+      // of the run, even if an index jump lands partway through it.
+      let overlaps_run = start <= run_earliest_end && run_latest_start <= end
       let mut slot = 0
       while slot < slots.length() {
+        if group < 0 && overlaps_run && run_first <= slot && slot < run_limit {
+          slot = run_limit
+          continue
+        }
         let node = slots[slot]
         // An ungrouped value conflicts with every slot whose first occupant
         // overlaps it. Jump to the next range, keeping first-fit order.
@@ -371,6 +384,17 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
           function.value_spill_alignment(value),
         )
         append_spill_home_slot(slots, start, end)
+      }
+      if group < 0 {
+        if selected == run_limit && overlaps_run {
+          run_latest_start = run_latest_start.max(start)
+          run_earliest_end = run_earliest_end.min(end)
+        } else {
+          run_first = selected
+          run_latest_start = start
+          run_earliest_end = end
+        }
+        run_limit = selected + 1
       }
     }
     if group >= 0 {

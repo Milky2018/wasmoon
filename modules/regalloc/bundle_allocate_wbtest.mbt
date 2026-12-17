@@ -433,6 +433,7 @@ test "production allocation assigns an SSA bundle atomically" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 0],
+    spill_checks: 0,
     successors: [[1], [2], []],
     parameters: [[], [{ id: 1, class: Int, }], [{ id: 2, class: Int, }]],
     edge_arguments: [[[{ id: 0, class: Int, }]], [[{ id: 1, class: Int, }]], []],
@@ -514,6 +515,7 @@ test "production allocation evicts then splits a cheaper long bundle" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 0],
+    spill_checks: 0,
     successors: [[]],
     parameters: [[]],
     edge_arguments: [[]],
@@ -594,6 +596,7 @@ test "eviction keeps the first equal cost and accepts a cheaper later register" 
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 0],
+    spill_checks: 0,
     successors: [[]],
     parameters: [[]],
     edge_arguments: [[]],
