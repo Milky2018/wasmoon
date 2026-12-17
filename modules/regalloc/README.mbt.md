@@ -61,9 +61,14 @@ an x64 instruction-local temporary without granting the allocator general
 scratch authority over that register.
 
 The view also distinguishes function entry values from block parameters and
-defines spill size, alignment, and slot-sharing compatibility. Operand timing
-uses `Early` and `Late` points, allowing an early input and late output to
-share a register safely across one instruction.
+defines spill size, alignment, and slot-sharing compatibility. By default,
+the allocator checks compatibility with individual occupants. Views where
+`values_share_spill_slot` is an equivalence relation over a small number of
+classes can return `true` from `has_spill_slot_classes` to search only slots
+of the same class, size, and alignment.
+
+Operand timing uses `Early` and `Late` points, allowing an early input and
+late output to share a register safely across one instruction.
 
 Call `allocate_function(view, environment, config?)`. With verification
 enabled (the default), the allocator symbolically checks operand values,

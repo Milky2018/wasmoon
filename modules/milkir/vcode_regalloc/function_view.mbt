@@ -81,6 +81,13 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn values_sha
 }
 
 ///|
+impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn has_spill_slot_classes(
+  _self,
+) -> Bool {
+  true
+}
+
+///|
 impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn entry_value_count(
   self,
 ) -> Int32 {
