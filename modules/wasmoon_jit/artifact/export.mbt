@@ -1,9 +1,12 @@
 ///|
 pub using @compiler {
   decode,
+  decode_cold_function_diagnostics,
+  decode_cold_source_sites_only,
   decode_mapped,
   encode,
   image_layout,
+  parse_default_wasm_func_symbol,
   type ArtifactDecodeError,
   type ArtifactEncodeError,
   type Artifact,

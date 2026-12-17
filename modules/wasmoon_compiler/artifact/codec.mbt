@@ -174,22 +174,6 @@ fn ByteWriter::write_string(
 }
 
 ///|
-fn ByteWriter::write_string_suffix(
-  self : ByteWriter,
-  value : String,
-  prefix : String,
-  suffix : String,
-) -> Unit raise ArtifactEncodeError {
-  if value.is_empty() {
-    self.write_u32_unchecked(0)
-    return
-  }
-  let encoded = self.encode_string_cached(value)
-  self.write_u32_suffix(encoded.length(), prefix, suffix)
-  self.write_bytes(encoded)
-}
-
-///|
 fn ByteWriter::finish(self : ByteWriter) -> Bytes {
   Bytes::from_array(self.bytes)
 }
@@ -572,37 +556,125 @@ fn read_signature(
 }
 
 ///|
-fn write_origin(
+/// Parse canonical `"wasm.func.<nonnegative_decimal_int32>"` symbol names
+/// without allocating intermediate substrings. Returns `None` for any
+/// non-canonical or non-matching symbol name so round-tripping is lossless.
+pub fn parse_default_wasm_func_symbol(name : String) -> Int32? {
+  // Prefix "wasm.func." is 10 ASCII code units.
+  let len = name.length()
+  if len <= 10 || len > 20 {
+    return None
+  }
+  if name.code_unit_at(0) != 'w'.to_int().to_uint16() ||
+    name.code_unit_at(1) != 'a'.to_int().to_uint16() ||
+    name.code_unit_at(2) != 's'.to_int().to_uint16() ||
+    name.code_unit_at(3) != 'm'.to_int().to_uint16() ||
+    name.code_unit_at(4) != '.'.to_int().to_uint16() ||
+    name.code_unit_at(5) != 'f'.to_int().to_uint16() ||
+    name.code_unit_at(6) != 'u'.to_int().to_uint16() ||
+    name.code_unit_at(7) != 'n'.to_int().to_uint16() ||
+    name.code_unit_at(8) != 'c'.to_int().to_uint16() ||
+    name.code_unit_at(9) != '.'.to_int().to_uint16() {
+    return None
+  }
+  let first = name.code_unit_at(10).to_int() - '0'.to_int()
+  if first < 0 || first > 9 || (first == 0 && len > 11) {
+    return None
+  }
+  let mut acc : Int64 = first.to_int64()
+  for i in 11..<len {
+    let digit = name.code_unit_at(i).to_int() - '0'.to_int()
+    if digit < 0 || digit > 9 {
+      return None
+    }
+    acc = acc * 10L + digit.to_int64()
+    if acc > 0x7FFF_FFFFL {
+      return None
+    }
+  }
+  Some(acc.to_int())
+}
+
+///|
+fn write_cold_byte_offset_mode(
+  writer : ByteWriter,
+  byte_offset : Int64?,
+) -> Int32 {
+  match byte_offset {
+    None => 0
+    Some(off) =>
+      if off >= 0L && off <= 0x7FFF_FFFFL {
+        1
+      } else {
+        writer |> ignore
+        2
+      }
+  }
+}
+
+///|
+fn write_cold_byte_offset_payload(
+  writer : ByteWriter,
+  byte_offset : Int64?,
+) -> Unit {
+  match byte_offset {
+    None => ()
+    Some(off) =>
+      if off >= 0L && off <= 0x7FFF_FFFFL {
+        writer.write_u32_unchecked(off.to_int())
+      } else {
+        writer.write_i64(off)
+      }
+  }
+}
+
+///|
+fn read_cold_byte_offset_payload(
+  reader : ByteReader,
+  mode : Int32,
+  field : String,
+) -> Int64? raise ArtifactDecodeError {
+  match mode {
+    0 => None
+    1 => Some(reader.read_u32(field).to_int64())
+    2 => Some(reader.read_i64(field))
+    tag => raise InvalidTag(field~, tag~)
+  }
+}
+
+///|
+fn write_cold_origin(
   writer : ByteWriter,
   field : String,
   origin : @native.InlineOrigin,
 ) -> Unit raise ArtifactEncodeError {
   if origin.caller is Some(caller) {
-    write_origin(writer, field, caller)
+    write_cold_origin(writer, field, caller)
   }
   writer.write_u32_suffix(
     origin.function_index,
     field,
     ".inline_origin.function_index",
   )
-  writer.write_bool(origin.byte_offset is Some(_))
-  if origin.byte_offset is Some(offset) {
-    writer.write_i64(offset)
-  }
+  let mode = write_cold_byte_offset_mode(writer, origin.byte_offset)
+  writer.write_u8(mode)
+  write_cold_byte_offset_payload(writer, origin.byte_offset)
 }
 
 ///|
-fn write_source(
+fn write_cold_source(
   writer : ByteWriter,
   source : @native.SourceLocation,
+  file_indices : Map[String, Int32],
   field : String,
 ) -> Unit raise ArtifactEncodeError {
-  writer.write_string_suffix(source.file, field, ".file")
-  writer.write_u32_suffix(source.line, field, ".line")
-  writer.write_u32_suffix(source.column, field, ".column")
-  // The upper seven bits count inline frames, outermost first. Zero and
-  // one frame retain their original encoding.
-  let offset_flag = if source.byte_offset is Some(_) { 1 } else { 0 }
+  let file_idx = if file_indices.length() <= 1 {
+    0
+  } else {
+    file_indices.get(source.file).unwrap_or(0)
+  }
+  let has_line_col = source.line != 0 || source.column != 0
+  let offset_mode = write_cold_byte_offset_mode(writer, source.byte_offset)
   let mut frame = source.inline_origin
   let mut depth = 0
   while frame is Some(origin) {
@@ -612,145 +684,238 @@ fn write_source(
     }
     frame = origin.caller
   }
-  writer.write_u8(offset_flag | (depth << 1))
-  if source.byte_offset is Some(offset) {
-    writer.write_i64(offset)
+  let wide_file = file_idx >= 256
+  let header = (if has_line_col { 1 } else { 0 }) |
+    (offset_mode << 1) |
+    (if depth > 0 { 8 } else { 0 }) |
+    (if wide_file { 16 } else { 0 })
+  writer.write_u8(header)
+  if wide_file {
+    writer.write_u32_suffix(file_idx, field, ".file")
+  } else {
+    writer.write_u8(file_idx)
   }
-  if source.inline_origin is Some(origin) {
-    write_origin(writer, field, origin)
+  if has_line_col {
+    writer.write_u32_suffix(source.line, field, ".line")
+    writer.write_u32_suffix(source.column, field, ".column")
+  }
+  write_cold_byte_offset_payload(writer, source.byte_offset)
+  if depth > 0 && source.inline_origin is Some(origin) {
+    writer.write_u8(depth)
+    write_cold_origin(writer, field, origin)
   }
 }
 
 ///|
-fn read_source(
+fn read_cold_source(
   reader : ByteReader,
+  source_files : Array[String],
   field : String,
 ) -> @native.SourceLocation raise ArtifactDecodeError {
-  let file = reader.read_string(field + ".file")
-  let line = reader.read_u32(field + ".line")
-  let column = reader.read_u32(field + ".column")
-  let flags = reader.read_u8(field + ".flags")
-  let byte_offset = if (flags & 1) != 0 {
-    Some(reader.read_i64(field + ".byte_offset"))
-  } else {
-    None
+  let header = reader.read_u8(field + ".flags")
+  if (header & -32) != 0 {
+    raise InvalidTag(field=field + ".flags", tag=header)
   }
-  let mut inline_origin = None
-  for _ in 0..<(flags >> 1) {
-    let function_index = reader.read_u32(
-      field + ".inline_origin.function_index",
+  let file_idx = if (header & 16) != 0 {
+    reader.read_u32(field + ".file")
+  } else {
+    reader.read_u8(field + ".file")
+  }
+  if file_idx < 0 || file_idx >= source_files.length() {
+    raise InvalidValue(
+      field=field + ".file",
+      message="invalid file table index",
     )
-    let byte_offset = if reader.read_bool(
-        field + ".inline_origin.byte_offset.present",
-      ) {
-      Some(reader.read_i64(field + ".inline_origin.byte_offset"))
-    } else {
-      None
+  }
+  let file = source_files[file_idx]
+  let (line, column) = if (header & 1) != 0 {
+    (reader.read_u32(field + ".line"), reader.read_u32(field + ".column"))
+  } else {
+    (0, 0)
+  }
+  let byte_offset = read_cold_byte_offset_payload(
+    reader,
+    (header >> 1) & 3,
+    field + ".byte_offset",
+  )
+  let mut inline_origin = None
+  if (header & 8) != 0 {
+    let depth = reader.read_u8(field + ".inline_origin.depth")
+    if depth <= 0 || depth > 127 {
+      raise InvalidValue(
+        field=field + ".inline_origin.depth",
+        message="invalid inline frame depth",
+      )
     }
-    inline_origin = Some(@native.InlineOrigin::{
-      function_index,
-      byte_offset,
-      caller: inline_origin,
-    })
+    for _ in 0..<depth {
+      let function_index = reader.read_u32(
+        field + ".inline_origin.function_index",
+      )
+      let mode = reader.read_u8(field + ".inline_origin.byte_offset.mode")
+      let frame_offset = read_cold_byte_offset_payload(
+        reader,
+        mode,
+        field + ".inline_origin.byte_offset",
+      )
+      inline_origin = Some(@native.InlineOrigin::{
+        function_index,
+        byte_offset: frame_offset,
+        caller: inline_origin,
+      })
+    }
   }
   SourceLocation(file, line, column, byte_offset~, inline_origin~)
 }
 
 ///|
-fn write_optional_source(
+fn write_cold_optional_source(
   writer : ByteWriter,
   source : @native.SourceLocation?,
+  file_indices : Map[String, Int32],
   field : String,
 ) -> Unit raise ArtifactEncodeError {
   match source {
     None => writer.write_bool(false)
     Some(value) => {
       writer.write_bool(true)
-      write_source(writer, value, field)
+      write_cold_source(writer, value, file_indices, field)
     }
   }
 }
 
 ///|
-fn read_optional_source(
+fn read_cold_optional_source(
   reader : ByteReader,
+  source_files : Array[String],
   field : String,
 ) -> @native.SourceLocation? raise ArtifactDecodeError {
   if reader.read_bool(field + ".present") {
-    Some(read_source(reader, field))
+    Some(read_cold_source(reader, source_files, field))
   } else {
     None
   }
 }
 
 ///|
-fn write_relocation_kind(
-  writer : ByteWriter,
-  kind : @code_object.RelocationKind,
-) -> Unit {
-  writer.write_u8(
-    match kind {
-      AArch64Call26 => 0
-      AArch64Jump26 => 1
-      AArch64Page21 => 2
-      AArch64PageOffset12 => 3
-      X64PcRelative32 => 4
-      Absolute64 => 5
-    },
-  )
+fn encode_relocation_kind_tag(kind : @code_object.RelocationKind) -> Int32 {
+  match kind {
+    AArch64Call26 => 0
+    AArch64Jump26 => 1
+    AArch64Page21 => 2
+    AArch64PageOffset12 => 3
+    X64PcRelative32 => 4
+    Absolute64 => 5
+  }
 }
 
 ///|
-fn read_relocation_kind(
-  reader : ByteReader,
+fn decode_relocation_kind_tag(
+  tag : Int32,
 ) -> @code_object.RelocationKind raise ArtifactDecodeError {
-  match reader.read_u8("function.relocation.kind") {
+  match tag {
     0 => AArch64Call26
     1 => AArch64Jump26
     2 => AArch64Page21
     3 => AArch64PageOffset12
     4 => X64PcRelative32
     5 => Absolute64
-    tag => raise InvalidTag(field="function.relocation.kind", tag~)
+    _ => raise InvalidTag(field="function.relocation.kind", tag~)
   }
 }
 
 ///|
-fn write_relocation_target(
+fn write_compact_relocation(
   writer : ByteWriter,
-  target : @code_object.RelocationTarget,
+  relocation : @code_object.Relocation,
+  symbol_indices : Map[String, Int32],
 ) -> Unit raise ArtifactEncodeError {
-  match target {
-    Code(symbol) => {
-      writer.write_u8(0)
-      writer.write_string(symbol.name, "function.relocation.target.code")
-    }
+  writer.write_u32(relocation.offset, "function.relocation.offset")
+  let kind_bits = encode_relocation_kind_tag(relocation.kind)
+  let addend_bit = if relocation.addend != 0L { 32 } else { 0 }
+  match relocation.target {
+    Code(symbol) =>
+      match parse_default_wasm_func_symbol(symbol.name) {
+        Some(func_idx) => {
+          writer.write_u8(kind_bits | (0 << 3) | addend_bit)
+          writer.write_u32_unchecked(func_idx)
+        }
+        None => {
+          let sym_idx = symbol_indices.get(symbol.name).unwrap_or(0)
+          writer.write_u8(kind_bits | (1 << 3) | addend_bit)
+          writer.write_u32_unchecked(sym_idx)
+        }
+      }
     External(symbol) => {
-      writer.write_u8(1)
-      writer.write_string(symbol.name, "function.relocation.target.external")
+      let sym_idx = symbol_indices.get(symbol.name).unwrap_or(0)
+      writer.write_u8(kind_bits | (2 << 3) | addend_bit)
+      writer.write_u32_unchecked(sym_idx)
     }
     Data(symbol) => {
-      writer.write_u8(2)
-      writer.write_string(symbol.name, "function.relocation.target.data")
+      let sym_idx = symbol_indices.get(symbol.name).unwrap_or(0)
+      writer.write_u8(kind_bits | (3 << 3) | addend_bit)
+      writer.write_u32_unchecked(sym_idx)
     }
+  }
+  if relocation.addend != 0L {
+    writer.write_i64(relocation.addend)
   }
 }
 
 ///|
-fn read_relocation_target(
+fn read_compact_relocation(
   reader : ByteReader,
-) -> @code_object.RelocationTarget raise ArtifactDecodeError {
-  match reader.read_u8("function.relocation.target") {
-    0 => Code(CodeSymbol(reader.read_string("function.relocation.target.code")))
-    1 =>
-      External(
-        ExternalSymbol(
-          reader.read_string("function.relocation.target.external"),
-        ),
-      )
-    2 => Data(DataSymbol(reader.read_string("function.relocation.target.data")))
-    tag => raise InvalidTag(field="function.relocation.target", tag~)
+  symbols : Array[String],
+  code_symbol_cache : Map[Int32, @code_object.RelocationTarget],
+  symbol_target_cache : FixedArray[@code_object.RelocationTarget?],
+) -> @code_object.Relocation raise ArtifactDecodeError {
+  let offset = reader.read_u32("function.relocation.offset")
+  let packed = reader.read_u8("function.relocation.kind")
+  if (packed & -64) != 0 {
+    raise InvalidTag(field="function.relocation.kind", tag=packed)
   }
+  let kind = decode_relocation_kind_tag(packed & 7)
+  let target_tag = (packed >> 3) & 3
+  let target : @code_object.RelocationTarget = if target_tag == 0 {
+    let func_idx = reader.read_u32("function.relocation.target.code")
+    match code_symbol_cache.get(func_idx) {
+      Some(cached) => cached
+      None => {
+        let built = @code_object.RelocationTarget::Code(
+          CodeSymbol("wasm.func.\{func_idx}"),
+        )
+        code_symbol_cache[func_idx] = built
+        built
+      }
+    }
+  } else {
+    let sym_idx = reader.read_u32("function.relocation.target")
+    if sym_idx < 0 || sym_idx >= symbols.length() {
+      raise InvalidValue(
+        field="function.relocation.target",
+        message="invalid symbol table index",
+      )
+    }
+    let cache_slot = sym_idx * 3 + (target_tag - 1)
+    match symbol_target_cache[cache_slot] {
+      Some(cached) => cached
+      None => {
+        let name = symbols[sym_idx]
+        let built : @code_object.RelocationTarget = match target_tag {
+          1 => Code(CodeSymbol(name))
+          2 => External(ExternalSymbol(name))
+          _ => Data(DataSymbol(name))
+        }
+        symbol_target_cache[cache_slot] = Some(built)
+        built
+      }
+    }
+  }
+  let addend = if (packed & 32) != 0 {
+    reader.read_i64("function.relocation.addend")
+  } else {
+    0L
+  }
+  Relocation(offset, kind, target, addend~)
 }
 
 ///|
@@ -1098,42 +1263,250 @@ fn read_import(reader : ByteReader) -> ImportIdentity raise ArtifactDecodeError 
 }
 
 ///|
-fn write_function(
+fn write_function_cold(
   writer : ByteWriter,
   function : FunctionCode,
-) -> Unit raise ArtifactEncodeError {
-  writer.write_u32(
-    function.identity.function_index,
-    "function.identity.function_index",
-  )
-  writer.write_string(function.identity.symbol.name, "function.identity.symbol")
-  write_signature(
-    writer,
-    function.identity.signature,
-    "function.identity.signature",
-  )
-  writer.write_u32(function.entry_offset, "function.entry_offset")
-  writer.write_u32(function.frame_size, "function.frame_size")
-  writer.write_u32(function.code.length(), "function.code.length")
-  writer.write_u32(function.relocations.length(), "function.relocations.length")
-  for relocation in function.relocations {
-    writer.write_u32(relocation.offset, "function.relocation.offset")
-    write_relocation_kind(writer, relocation.kind)
-    write_relocation_target(writer, relocation.target)
-    writer.write_i64(relocation.addend)
+  file_indices : Map[String, Int32],
+) -> (Int32, Int32) raise ArtifactEncodeError {
+  let has_trap_sources = function.traps.any(t => t.source is Some(_))
+  let has_sp_sources = function.safepoints.any(s => s.source is Some(_))
+  if function.sources.is_empty() &&
+    function.traps.is_empty() &&
+    function.unwind.is_empty() &&
+    !has_sp_sources {
+    return (0, 0)
   }
-  writer.write_u32(function.sources.length(), "function.sources.length")
+  let start = writer.bytes.length()
   for site in function.sources {
     writer.write_u32(site.offset, "function.source.offset")
     writer.write_u32(site.length, "function.source.length")
-    write_source(writer, site.source, "function.source")
+    write_cold_source(writer, site.source, file_indices, "function.source")
   }
+  if !function.traps.is_empty() {
+    writer.write_bool(has_trap_sources)
+    for site in function.traps {
+      writer.write_u32(site.offset, "function.trap.offset")
+      write_trap_reason(writer, site.reason)
+      if has_trap_sources {
+        write_cold_optional_source(
+          writer,
+          site.source,
+          file_indices,
+          "function.trap.source",
+        )
+      }
+    }
+  }
+  writer.write_bool(has_sp_sources)
+  if has_sp_sources {
+    for site in function.safepoints {
+      write_cold_optional_source(
+        writer,
+        site.source,
+        file_indices,
+        "function.safepoint.source",
+      )
+    }
+  }
+  for directive in function.unwind {
+    writer.write_u32(directive.offset, "function.unwind.offset")
+    write_unwind_operation(writer, directive.operation)
+  }
+  (start, writer.bytes.length() - start)
+}
+
+///|
+/// Decode only the `SourceSite` records of one function's cold diagnostics
+/// slice (used on demand during trap/PC symbolization without materializing
+/// trap/safepoint source annotations).
+pub fn decode_cold_source_sites_only(
+  raw : Bytes,
+  source_count : Int32,
+  source_files : Array[String],
+  limits~ : DecodeLimits = DecodeLimits::default(),
+) -> Array[@code_object.SourceSite] raise ArtifactDecodeError {
+  if source_count < 0 || source_count > limits.max_sources_per_function {
+    raise LimitExceeded(
+      field="function.sources.length",
+      count=source_count,
+      limit=limits.max_sources_per_function,
+    )
+  }
+  if source_count == 0 || raw.length() == 0 {
+    return []
+  }
+  let reader = ByteReader(raw, limits)
+  let sources : Array[@code_object.SourceSite] = Array(capacity=source_count)
+  for _ in 0..<source_count {
+    let offset = reader.read_u32("function.source.offset")
+    let length = reader.read_u32("function.source.length")
+    sources.push(
+      SourceSite(
+        offset,
+        read_cold_source(reader, source_files, "function.source"),
+        length~,
+      ),
+    )
+  }
+  sources
+}
+
+///|
+/// Decode a function's complete cold diagnostic slice, including `SourceSite`s,
+/// `TrapSite`s, optional `SafepointSite` source locations, and `UnwindDirective`s.
+pub fn decode_cold_function_diagnostics(
+  raw : Bytes,
+  source_count : Int32,
+  trap_count : Int32,
+  unwind_count : Int32,
+  source_files : Array[String],
+  safepoints : Array[@code_object.SafepointSite],
+  limits~ : DecodeLimits = DecodeLimits::default(),
+) -> (
+  Array[@code_object.SourceSite],
+  Array[@code_object.TrapSite],
+  Array[@code_object.SafepointSite],
+  Array[@code_object.UnwindDirective],
+) raise ArtifactDecodeError {
+  if source_count < 0 || source_count > limits.max_sources_per_function {
+    raise LimitExceeded(
+      field="function.sources.length",
+      count=source_count,
+      limit=limits.max_sources_per_function,
+    )
+  }
+  if trap_count < 0 || trap_count > limits.max_traps_per_function {
+    raise LimitExceeded(
+      field="function.traps.length",
+      count=trap_count,
+      limit=limits.max_traps_per_function,
+    )
+  }
+  if unwind_count < 0 ||
+    unwind_count > limits.max_unwind_directives_per_function {
+    raise LimitExceeded(
+      field="function.unwind.length",
+      count=unwind_count,
+      limit=limits.max_unwind_directives_per_function,
+    )
+  }
+  if raw.length() == 0 {
+    if source_count != 0 || trap_count != 0 || unwind_count != 0 {
+      raise Truncated(field="function.source", offset=0, needed=1, remaining=0)
+    }
+    return ([], [], safepoints, [])
+  }
+  let reader = ByteReader(raw, limits)
+  let sources : Array[@code_object.SourceSite] = Array(capacity=source_count)
+  for _ in 0..<source_count {
+    let offset = reader.read_u32("function.source.offset")
+    let length = reader.read_u32("function.source.length")
+    sources.push(
+      SourceSite(
+        offset,
+        read_cold_source(reader, source_files, "function.source"),
+        length~,
+      ),
+    )
+  }
+  let full_traps : Array[@code_object.TrapSite] = if trap_count == 0 {
+    []
+  } else {
+    let has_trap_sources = reader.read_bool("function.traps.sources.present")
+    let out : Array[@code_object.TrapSite] = Array(capacity=trap_count)
+    for _ in 0..<trap_count {
+      let offset = reader.read_u32("function.trap.offset")
+      let reason = read_trap_reason(reader)
+      let source = if has_trap_sources {
+        read_cold_optional_source(reader, source_files, "function.trap.source")
+      } else {
+        None
+      }
+      out.push(TrapSite(offset, reason, source?))
+    }
+    out
+  }
+  let full_safepoints = if reader.read_bool(
+      "function.safepoints.sources.present",
+    ) {
+    let out : Array[@code_object.SafepointSite] = Array(
+      capacity=safepoints.length(),
+    )
+    for site in safepoints {
+      let source = read_cold_optional_source(
+        reader, source_files, "function.safepoint.source",
+      )
+      out.push(
+        SafepointSite(
+          site.offset,
+          site.kind,
+          site.roots,
+          source?,
+          stack_map?=site.stack_map,
+        ),
+      )
+    }
+    out
+  } else {
+    safepoints
+  }
+  let unwind : Array[@code_object.UnwindDirective] = if unwind_count == 0 {
+    []
+  } else {
+    let out : Array[@code_object.UnwindDirective] = Array(capacity=unwind_count)
+    for _ in 0..<unwind_count {
+      out.push(
+        UnwindDirective(
+          reader.read_u32("function.unwind.offset"),
+          read_unwind_operation(reader),
+        ),
+      )
+    }
+    out
+  }
+  if reader.remaining() != 0 {
+    raise InvalidValue(
+      field="function.sources.extent",
+      message="trailing bytes in cold function diagnostics",
+    )
+  }
+  (sources, full_traps, full_safepoints, unwind)
+}
+
+///|
+fn write_function_hot(
+  writer : ByteWriter,
+  function : FunctionCode,
+  sig_index : Int32,
+  symbol_indices : Map[String, Int32],
+  cold_offset : Int32,
+  cold_length : Int32,
+) -> Unit raise ArtifactEncodeError {
+  let func_idx = function.identity.function_index
+  writer.write_u32(func_idx, "function.identity.function_index")
+  if parse_default_wasm_func_symbol(function.identity.symbol.name) ==
+    Some(func_idx) {
+    writer.write_u8(0)
+  } else {
+    writer.write_u8(1)
+    writer.write_string(
+      function.identity.symbol.name,
+      "function.identity.symbol",
+    )
+  }
+  writer.write_u32(sig_index, "function.identity.signature_index")
+  writer.write_u32(function.entry_offset, "function.entry_offset")
+  writer.write_u32(function.frame_size, "function.frame_size")
+  writer.write_u32(function.code.length(), "function.code.length")
+  writer.write_u32(cold_offset, "function.sources.cold_offset")
+  writer.write_u32(cold_length, "function.sources.cold_length")
+  writer.write_u32(function.relocations.length(), "function.relocations.length")
+  for relocation in function.relocations {
+    write_compact_relocation(writer, relocation, symbol_indices)
+  }
+  writer.write_u32(function.sources.length(), "function.sources.length")
   writer.write_u32(function.traps.length(), "function.traps.length")
-  for site in function.traps {
-    writer.write_u32(site.offset, "function.trap.offset")
-    write_trap_reason(writer, site.reason)
-    write_optional_source(writer, site.source, "function.trap.source")
-  }
+  writer.write_u32(function.unwind.length(), "function.unwind.length")
   writer.write_u32(function.safepoints.length(), "function.safepoints.length")
   for site in function.safepoints {
     writer.write_u32(site.offset, "function.safepoint.offset")
@@ -1142,7 +1515,6 @@ fn write_function(
     for root in site.roots {
       write_root_location(writer, root)
     }
-    write_optional_source(writer, site.source, "function.safepoint.source")
     match site.stack_map {
       None => writer.write_bool(false)
       Some(stack_map) => {
@@ -1155,24 +1527,41 @@ fn write_function(
       }
     }
   }
-  writer.write_u32(function.unwind.length(), "function.unwind.length")
-  for directive in function.unwind {
-    writer.write_u32(directive.offset, "function.unwind.offset")
-    write_unwind_operation(writer, directive.operation)
-  }
 }
 
 ///|
-fn read_function(
+fn read_function_hot(
   reader : ByteReader,
   architecture : @code_object.Architecture,
+  signatures : Array[@native.Signature],
+  symbols : Array[String],
+  code_symbol_cache : Map[Int32, @code_object.RelocationTarget],
+  symbol_target_cache : FixedArray[@code_object.RelocationTarget?],
   total_code_bytes : Ref[Int32],
   lengths : Array[Int32],
+  cold_offsets : Array[Int32],
+  cold_lengths : Array[Int32],
+  cold_source_counts : Array[Int32],
+  cold_trap_counts : Array[Int32],
+  cold_unwind_counts : Array[Int32],
 ) -> FunctionCode raise ArtifactDecodeError {
+  let function_index = reader.read_u32("function.identity.function_index")
+  let symbol_name = match reader.read_u8("function.identity.symbol.kind") {
+    0 => "wasm.func.\{function_index}"
+    1 => reader.read_string("function.identity.symbol")
+    tag => raise InvalidTag(field="function.identity.symbol.kind", tag~)
+  }
+  let sig_idx = reader.read_u32("function.identity.signature_index")
+  if sig_idx < 0 || sig_idx >= signatures.length() {
+    raise InvalidValue(
+      field="function.identity.signature_index",
+      message="invalid signature table index",
+    )
+  }
   let identity : FunctionIdentity = {
-    function_index: reader.read_u32("function.identity.function_index"),
-    symbol: CodeSymbol(reader.read_string("function.identity.symbol")),
-    signature: read_signature(reader, "function.identity.signature"),
+    function_index,
+    symbol: CodeSymbol(symbol_name),
+    signature: signatures[sig_idx],
   }
   let entry_offset = reader.read_u32("function.entry_offset")
   let frame_size = reader.read_u32("function.frame_size")
@@ -1196,90 +1585,80 @@ fn read_function(
       message="offset is outside code or violates target instruction alignment",
     )
   }
+  let cold_offset = reader.read_u32("function.sources.cold_offset")
+  let cold_length = reader.read_u32("function.sources.cold_length")
+  cold_offsets.push(cold_offset)
+  cold_lengths.push(cold_length)
   let relocation_count = reader.read_count(
     "function.relocations.length",
     reader.limits.max_relocations_per_function,
   )
-  let relocations : Array[@code_object.Relocation] = []
-  for _ in 0..<relocation_count {
-    relocations.push(
-      Relocation(
-        reader.read_u32("function.relocation.offset"),
-        read_relocation_kind(reader),
-        read_relocation_target(reader),
-        addend=reader.read_i64("function.relocation.addend"),
-      ),
-    )
+  let relocations : Array[@code_object.Relocation] = if relocation_count == 0 {
+    []
+  } else {
+    let out = Array(capacity=relocation_count)
+    for _ in 0..<relocation_count {
+      out.push(
+        read_compact_relocation(
+          reader, symbols, code_symbol_cache, symbol_target_cache,
+        ),
+      )
+    }
+    out
   }
   let source_count = reader.read_count(
     "function.sources.length",
     reader.limits.max_sources_per_function,
   )
-  let sources : Array[@code_object.SourceSite] = []
-  for _ in 0..<source_count {
-    let offset = reader.read_u32("function.source.offset")
-    let length = reader.read_u32("function.source.length")
-    sources.push(
-      SourceSite(offset, read_source(reader, "function.source"), length~),
-    )
-  }
+  cold_source_counts.push(source_count)
   let trap_count = reader.read_count(
     "function.traps.length",
     reader.limits.max_traps_per_function,
   )
-  let traps : Array[@code_object.TrapSite] = []
-  for _ in 0..<trap_count {
-    traps.push(
-      TrapSite(
-        reader.read_u32("function.trap.offset"),
-        read_trap_reason(reader),
-        source?=read_optional_source(reader, "function.trap.source"),
-      ),
-    )
-  }
-  let safepoint_count = reader.read_count(
-    "function.safepoints.length",
-    reader.limits.max_safepoints_per_function,
-  )
-  let safepoints : Array[@code_object.SafepointSite] = []
-  for _ in 0..<safepoint_count {
-    let offset = reader.read_u32("function.safepoint.offset")
-    let kind = read_safepoint_kind(reader)
-    let root_count = reader.read_count(
-      "function.safepoint.roots.length",
-      reader.limits.max_roots_per_safepoint,
-    )
-    let roots : Array[@code_object.RootLocation] = []
-    for _ in 0..<root_count {
-      roots.push(read_root_location(reader))
-    }
-    let source = read_optional_source(reader, "function.safepoint.source")
-    let stack_map = if reader.read_bool("function.safepoint.stack_map.present") {
-      Some(
-        @native.StackMapMetadata(
-          reader.read_u32("function.safepoint.stack_map.id"),
-          argument_root_count=reader.read_u32(
-            "function.safepoint.stack_map.argument_root_count",
-          ),
-        ),
-      )
-    } else {
-      None
-    }
-    safepoints.push(SafepointSite(offset, kind, roots, source?, stack_map?))
-  }
+  cold_trap_counts.push(trap_count)
   let unwind_count = reader.read_count(
     "function.unwind.length",
     reader.limits.max_unwind_directives_per_function,
   )
-  let unwind : Array[@code_object.UnwindDirective] = []
-  for _ in 0..<unwind_count {
-    unwind.push(
-      UnwindDirective(
-        reader.read_u32("function.unwind.offset"),
-        read_unwind_operation(reader),
-      ),
+  cold_unwind_counts.push(unwind_count)
+  let safepoint_count = reader.read_count(
+    "function.safepoints.length",
+    reader.limits.max_safepoints_per_function,
+  )
+  let safepoints : Array[@code_object.SafepointSite] = if safepoint_count == 0 {
+    []
+  } else {
+    let out : Array[@code_object.SafepointSite] = Array(
+      capacity=safepoint_count,
     )
+    for _ in 0..<safepoint_count {
+      let offset = reader.read_u32("function.safepoint.offset")
+      let kind = read_safepoint_kind(reader)
+      let root_count = reader.read_count(
+        "function.safepoint.roots.length",
+        reader.limits.max_roots_per_safepoint,
+      )
+      let roots : Array[@code_object.RootLocation] = Array(capacity=root_count)
+      for _ in 0..<root_count {
+        roots.push(read_root_location(reader))
+      }
+      let stack_map = if reader.read_bool(
+          "function.safepoint.stack_map.present",
+        ) {
+        Some(
+          @native.StackMapMetadata(
+            reader.read_u32("function.safepoint.stack_map.id"),
+            argument_root_count=reader.read_u32(
+              "function.safepoint.stack_map.argument_root_count",
+            ),
+          ),
+        )
+      } else {
+        None
+      }
+      out.push(SafepointSite(offset, kind, roots, stack_map?))
+    }
+    out
   }
   {
     identity,
@@ -1287,10 +1666,10 @@ fn read_function(
     frame_size,
     code: [],
     relocations,
-    sources,
-    traps,
+    sources: [],
+    traps: [],
     safepoints,
-    unwind,
+    unwind: [],
   }
 }
 
@@ -1311,15 +1690,17 @@ fn image_start(position : Int32, target : TargetSpec) -> Int32 {
 }
 
 ///|
-/// Encode a v14 Cwasm artifact with zeroed padding and veneer reservations.
+/// Encode a v15 Cwasm artifact with hot execution metadata separated from cold
+/// source diagnostics, followed by page-aligned machine code and veneers.
 pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
-  let mut estimated = 512 + artifact.imports.length() * 64
+  let mut hot_estimated = 512 + artifact.imports.length() * 64
+  let mut cold_estimated = 0
   for function in artifact.functions {
-    estimated += 128 +
-      function.relocations.length() * 24 +
-      function.sources.length() * 32 +
-      function.traps.length() * 16 +
-      function.safepoints.length() * 24 +
+    hot_estimated += 48 +
+      function.relocations.length() * 12 +
+      function.safepoints.length() * 16
+    cold_estimated += function.sources.length() * 16 +
+      function.traps.length() * 12 +
       function.unwind.length() * 12
   }
   let precomputed_layout = if artifact.functions.is_empty() {
@@ -1327,33 +1708,141 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   } else {
     image_layout(artifact.functions)
   }
+
+  // Collect interned tables (source files, non-default relocation symbols, signatures).
+  let source_files : Array[String] = []
+  let file_indices : Map[String, Int32] = Map([])
+  let mut last_interned_file = ""
+  let mut has_last_file = false
+  fn intern_file(file : String) -> Unit {
+    if has_last_file &&
+      (physical_equal(file, last_interned_file) || file == last_interned_file) {
+      return
+    }
+    last_interned_file = file
+    has_last_file = true
+    if !file_indices.contains(file) {
+      let idx = source_files.length()
+      source_files.push(file)
+      file_indices[file] = idx
+    }
+  }
+  let symbols : Array[String] = []
+  let symbol_indices : Map[String, Int32] = Map([])
+  fn intern_symbol(name : String) -> Unit {
+    if !symbol_indices.contains(name) {
+      let idx = symbols.length()
+      symbols.push(name)
+      symbol_indices[name] = idx
+    }
+  }
+  let signatures : Array[@native.Signature] = []
+  let sig_indices : Map[@native.Signature, Int32] = Map([])
+  let func_sig_ids : Array[Int32] = Array(capacity=artifact.functions.length())
+  for function in artifact.functions {
+    let sig = function.identity.signature
+    let sig_id = match sig_indices.get(sig) {
+      Some(id) => id
+      None => {
+        let id = signatures.length()
+        signatures.push(sig)
+        sig_indices[sig] = id
+        id
+      }
+    }
+    func_sig_ids.push(sig_id)
+    for reloc in function.relocations {
+      match reloc.target {
+        Code(symbol) =>
+          if parse_default_wasm_func_symbol(symbol.name) is None {
+            intern_symbol(symbol.name)
+          }
+        External(symbol) => intern_symbol(symbol.name)
+        Data(symbol) => intern_symbol(symbol.name)
+      }
+    }
+    for site in function.sources {
+      intern_file(site.source.file)
+    }
+    for site in function.traps {
+      if site.source is Some(src) {
+        intern_file(src.file)
+      }
+    }
+    for site in function.safepoints {
+      if site.source is Some(src) {
+        intern_file(src.file)
+      }
+    }
+  }
+
+  let cold_writer = ByteWriter::with_capacity(cold_estimated)
+  let cold_offsets : Array[Int32] = Array(capacity=artifact.functions.length())
+  let cold_lengths : Array[Int32] = Array(capacity=artifact.functions.length())
+  for function in artifact.functions {
+    let (off, len) = write_function_cold(cold_writer, function, file_indices)
+    cold_offsets.push(off)
+    cold_lengths.push(len)
+  }
+  let cold_sources_size = cold_writer.bytes.length()
+
+  let total_meta_est = hot_estimated + cold_sources_size
   let initial_capacity = match precomputed_layout {
     Some(layout) => {
-      let aligned_est = image_start(estimated, artifact.manifest.target)
+      let aligned_est = image_start(total_meta_est, artifact.manifest.target)
       if aligned_est > 0 && layout.size <= 0x7fffffff - aligned_est {
         aligned_est + layout.size
       } else {
-        estimated
+        total_meta_est
       }
     }
-    None => estimated
+    None => total_meta_est
   }
   let writer = ByteWriter::with_capacity(initial_capacity)
   writer.write_bytes(b"cwas")
   writer.write_u32(FORMAT_VERSION, "manifest.format_version")
   writer.write_u32(0, "artifact.metadata_size")
   write_manifest(writer, artifact.manifest)
+  writer.write_u32(cold_sources_size, "artifact.cold_sources_size")
   writer.write_u32(artifact.imports.length(), "artifact.imports.length")
   for import_ in artifact.imports {
     write_import(writer, import_)
   }
   writer.write_u32(artifact.functions.length(), "artifact.functions.length")
-  for function in artifact.functions {
-    write_function(writer, function)
+  writer.write_u32(source_files.length(), "artifact.source_files.length")
+  for file in source_files {
+    writer.write_string(file, "artifact.source_files.item")
   }
-  let metadata_size = writer.bytes.length()
+  writer.write_u32(symbols.length(), "artifact.symbols.length")
+  for sym in symbols {
+    writer.write_string(sym, "artifact.symbols.item")
+  }
+  writer.write_u32(signatures.length(), "artifact.signatures.length")
+  for sig in signatures {
+    write_signature(writer, sig, "function.identity.signature")
+  }
+  for i, function in artifact.functions {
+    write_function_hot(
+      writer,
+      function,
+      func_sig_ids[i],
+      symbol_indices,
+      cold_offsets[i],
+      cold_lengths[i],
+    )
+  }
+  let hot_metadata_size = writer.bytes.length()
   for shift in 0..<4 {
-    writer.bytes[8 + shift] = (metadata_size >> (shift * 8)).to_byte()
+    writer.bytes[8 + shift] = (hot_metadata_size >> (shift * 8)).to_byte()
+  }
+  if cold_sources_size > 0 {
+    if cold_sources_size > 0x7fffffff - hot_metadata_size {
+      raise InvalidArtifactField(
+        field="artifact.cold_sources_size",
+        message="cold diagnostic section too large",
+      )
+    }
+    writer.bytes.append(cold_writer.bytes)
   }
   if artifact.functions.is_empty() {
     return writer.finish()
@@ -1364,7 +1853,8 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
       message="code image too large",
     )
   }
-  let start = image_start(metadata_size, artifact.manifest.target)
+  let all_metadata_end = writer.bytes.length()
+  let start = image_start(all_metadata_end, artifact.manifest.target)
   if start < 0 || layout.size > 0x7fffffff - start {
     raise InvalidArtifactField(
       field="artifact.image",
@@ -1379,11 +1869,8 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
 }
 
 ///|
-/// Decode untrusted v14 Cwasm bytes into ordinary artifact data.
-///
-/// This function performs bounded structural decoding only. The native
-/// `wasmoon_jit` facade performs compatibility and code-object verification
-/// before installation.
+/// Decode untrusted v15 Cwasm bytes into ordinary artifact data (including cold
+/// source diagnostics and function bodies).
 pub fn decode(
   data : Bytes,
   limits~ : DecodeLimits = DecodeLimits::default(),
@@ -1392,7 +1879,8 @@ pub fn decode(
 }
 
 ///|
-/// Decode only metadata. All bodies stay in the mapped image.
+/// Decode only hot execution metadata. Function bodies AND cold source
+/// diagnostics remain in the mapped image until requested on demand.
 pub fn decode_mapped(
   size : Int64,
   read : (Int32, Int32) -> Bytes,
@@ -1443,13 +1931,14 @@ fn decode_image(
     )
   }
   let reader = ByteReader(data, limits)
-  let metadata_size = read_header(reader)
+  let hot_metadata_size = read_header(reader)
   let manifest = read_manifest(reader)
+  let cold_sources_size = reader.read_u32("artifact.cold_sources_size")
   let import_count = reader.read_count(
     "artifact.imports.length",
     limits.max_imports,
   )
-  let imports : Array[ImportIdentity] = []
+  let imports : Array[ImportIdentity] = Array(capacity=import_count)
   for _ in 0..<import_count {
     imports.push(read_import(reader))
   }
@@ -1457,32 +1946,129 @@ fn decode_image(
     "artifact.functions.length",
     limits.max_functions,
   )
-  let functions : Array[FunctionCode] = []
-  let lengths = []
+  let max_aux_table = limits.max_functions + limits.max_imports + 1024
+  let file_count = reader.read_count(
+    "artifact.source_files.length", max_aux_table,
+  )
+  let source_files : Array[String] = Array(capacity=file_count)
+  for _ in 0..<file_count {
+    source_files.push(reader.read_string("artifact.source_files.item"))
+  }
+  let sym_count = reader.read_count("artifact.symbols.length", max_aux_table)
+  let symbols : Array[String] = Array(capacity=sym_count)
+  for _ in 0..<sym_count {
+    symbols.push(reader.read_string("artifact.symbols.item"))
+  }
+  let sig_count = reader.read_count(
+    "artifact.signatures.length",
+    limits.max_functions,
+  )
+  let signatures : Array[@native.Signature] = Array(capacity=sig_count)
+  for _ in 0..<sig_count {
+    signatures.push(read_signature(reader, "function.identity.signature"))
+  }
+  let functions : Array[FunctionCode] = Array(capacity=function_count)
+  let lengths : Array[Int32] = Array(capacity=function_count)
+  let cold_offsets : Array[Int32] = Array(capacity=function_count)
+  let cold_lengths : Array[Int32] = Array(capacity=function_count)
+  let cold_source_counts : Array[Int32] = Array(capacity=function_count)
+  let cold_trap_counts : Array[Int32] = Array(capacity=function_count)
+  let cold_unwind_counts : Array[Int32] = Array(capacity=function_count)
+  let code_symbol_cache : Map[Int32, @code_object.RelocationTarget] = Map([])
+  let symbol_target_cache : FixedArray[@code_object.RelocationTarget?] = FixedArray::make(
+    sym_count * 3,
+    None,
+  )
   let total_code_bytes = Ref(0)
   for _ in 0..<function_count {
     functions.push(
-      read_function(
+      read_function_hot(
         reader,
         manifest.target.architecture,
+        signatures,
+        symbols,
+        code_symbol_cache,
+        symbol_target_cache,
         total_code_bytes,
         lengths,
+        cold_offsets,
+        cold_lengths,
+        cold_source_counts,
+        cold_trap_counts,
+        cold_unwind_counts,
       ),
     )
   }
-  if reader.position != metadata_size {
+  if reader.position != hot_metadata_size {
     raise InvalidValue(
       field="artifact.metadata_size",
       message="incorrect metadata extent",
     )
   }
-  let start = if functions.is_empty() {
-    reader.position
-  } else {
-    image_start(reader.position, manifest.target)
+  if cold_sources_size < 0 || cold_sources_size > size - hot_metadata_size {
+    if !mapped && hot_metadata_size <= size {
+      raise Truncated(
+        field="artifact.cold_sources",
+        offset=hot_metadata_size,
+        needed=cold_sources_size,
+        remaining=Int32::max(0, size - hot_metadata_size),
+      )
+    }
+    raise InvalidValue(
+      field="artifact.cold_sources_size",
+      message="invalid cold diagnostic extent",
+    )
   }
-  guard start >= reader.position &&
-    image_layout_with_lengths(functions, Some(lengths)) is Some(layout) else {
+  // Verify cold slice bounds monotonically against cold_sources_size even when mapped.
+  let mut cold_cursor = 0
+  for i in 0..<function_count {
+    let off = cold_offsets[i]
+    let len = cold_lengths[i]
+    if len == 0 {
+      if off != 0 ||
+        cold_source_counts[i] != 0 ||
+        cold_trap_counts[i] != 0 ||
+        cold_unwind_counts[i] != 0 {
+        raise InvalidValue(
+          field="function.sources.cold_length",
+          message="inconsistent empty cold diagnostic slice",
+        )
+      }
+      continue
+    }
+    if off != cold_cursor || len < 0 || len > cold_sources_size - cold_cursor {
+      raise InvalidValue(
+        field="function.sources.cold_offset",
+        message="cold diagnostic slice out of bounds",
+      )
+    }
+    cold_cursor += len
+  }
+  if cold_cursor != cold_sources_size {
+    raise InvalidValue(
+      field="artifact.cold_sources_size",
+      message="cold diagnostic slices do not cover cold section",
+    )
+  }
+  let all_metadata_end = hot_metadata_size + cold_sources_size
+  let start = if functions.is_empty() {
+    all_metadata_end
+  } else {
+    image_start(all_metadata_end, manifest.target)
+  }
+  guard start >= all_metadata_end &&
+    image_layout_with_lengths(
+      functions,
+      Some(lengths),
+      hot_metadata_size~,
+      source_files~,
+      cold_offsets~,
+      cold_lengths~,
+      cold_source_counts~,
+      cold_trap_counts~,
+      cold_unwind_counts~,
+    )
+    is Some(layout) else {
     raise InvalidValue(field="artifact.image", message="code image too large")
   }
   if layout.size > size - start {
@@ -1498,9 +2084,31 @@ fn decode_image(
   }
   if !mapped {
     for i, function in functions {
+      let mut updated = function
+      let cold_len = cold_lengths[i]
+      if cold_len > 0 {
+        let cold_start = hot_metadata_size + cold_offsets[i]
+        let cold_raw = data[cold_start:cold_start + cold_len].to_owned()
+        let (sources, full_traps, full_safepoints, unwind) = decode_cold_function_diagnostics(
+          cold_raw,
+          cold_source_counts[i],
+          cold_trap_counts[i],
+          cold_unwind_counts[i],
+          source_files,
+          function.safepoints,
+          limits~,
+        )
+        updated = {
+          ..updated,
+          sources,
+          traps: full_traps,
+          safepoints: full_safepoints,
+          unwind,
+        }
+      }
       let offset = start + layout.offsets[i]
       let code = data[offset:offset + lengths[i]].to_array()
-      functions[i] = { ..function, code, }
+      functions[i] = { ..updated, code, }
     }
   }
   ({ manifest, imports, functions, }, layout)

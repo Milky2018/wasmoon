@@ -66,14 +66,22 @@ pub fn Store::Store(
 ) -> Store {
   let closed = Ref(false)
   let tags : Array[@types.FuncType] = []
+  let func_type_indices : Array[Int32] = []
+  let func_owners : Array[FuncOwner] = []
+  let instances : Array[ModuleInstance] = []
   let managed_heap = MarkSweepHeap(resource_budget~)
   let funcref_registry = StoreFuncrefRegistry()
+  let native_types = StoreTypeRegistry()
   let references = StoreReferences(
     resource_budget,
     closed,
     tags,
     managed_heap,
     funcref_registry,
+    native_types,
+    func_type_indices,
+    func_owners,
+    instances,
     Empty,
   )
   {
@@ -86,7 +94,7 @@ pub fn Store::Store(
     gc_in_collect: false,
     funcs: [],
     func_types: [],
-    func_type_indices: [],
+    func_type_indices,
     tables: [],
     mems: [],
     globals: [],
@@ -97,12 +105,12 @@ pub fn Store::Store(
     heap: managed_heap,
     module_types: [],
     module_rec_groups: [],
-    func_owners: [],
-    instances: [],
+    func_owners,
+    instances,
     wasi_mem_addr: None,
     wasi_ctx_handle: 0,
     funcref_registry,
-    native_types: StoreTypeRegistry(),
+    native_types,
     suspended_executions: Map([]),
     next_suspended_execution_id: 0L,
     guest_continuations: Map([]),

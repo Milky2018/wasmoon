@@ -209,6 +209,9 @@ pub fn Store::native_callable_registry(
       // Seed existing functions once. Subsequent instance changes update their
       // own addresses, including functions that never acquire native code.
       for address in 0..<self.funcs.length() {
+        if !self.is_func_callable(address) {
+          continue
+        }
         let identity = self.get_func_canonical_type_idx(address)
         guard !self.closed.val else { return None }
         self.native_types.set_funcref_type(address, identity) |> ignore
@@ -223,6 +226,9 @@ pub fn Store::native_callable_registry(
   for entry in self.jit_funcref_entries() {
     let identity = self.get_func_canonical_type_idx(entry.store_addr)
     guard !self.closed.val else { return None }
+    if self.native_types.set_funcref_type(entry.store_addr, identity) {
+      changed = true
+    }
     if self.native_types.entries.get(entry.func_ptr) != Some(identity) {
       self.native_types.entries[entry.func_ptr] = identity
       changed = true
@@ -235,6 +241,60 @@ pub fn Store::native_callable_registry(
     None
   } else {
     Some(registry)
+  }
+}
+
+///|
+#cfg(target="native")
+pub fn Store::ensure_native_funcref_registered(
+  self : Store,
+  address : Int32,
+) -> Unit {
+  ensure_native_funcref_registered_tables(
+    self.closed,
+    self.funcref_registry,
+    self.native_types,
+    self.func_type_indices,
+    self.func_owners,
+    self.instances,
+    address,
+  )
+}
+
+///|
+#cfg(target="native")
+fn ensure_native_funcref_registered_tables(
+  closed : Ref[Bool],
+  funcref_registry : StoreFuncrefRegistry,
+  native_types : StoreTypeRegistry,
+  func_type_indices : Array[Int32],
+  func_owners : Array[FuncOwner],
+  instances : Array[ModuleInstance],
+  address : Int32,
+) -> Unit {
+  guard !closed.val && address >= 0 && address < func_owners.length() else {
+    return
+  }
+  let reference = @native_bridge.encode_store_funcref(address)
+  if native_types.entries.contains(reference) {
+    match funcref_registry.lookup_ptr(address) {
+      Some(p) if native_types.entries.contains(p) => return
+      None if funcref_registry.lazy_resolvers.is_empty() => return
+      _ => ()
+    }
+  }
+  let ptr = funcref_registry.resolve_lazy_ptr(address)
+  let identity = get_func_canonical_type_idx_from_tables(
+    native_types, func_type_indices, func_owners, instances, address,
+  )
+  guard !closed.val else { return }
+  let mut changed = native_types.set_funcref_type(address, identity)
+  if ptr is Some(p) && p != 0L && native_types.entries.get(p) != Some(identity) {
+    native_types.entries[p] = identity
+    changed = true
+  }
+  if changed {
+    native_types.publish()
   }
 }
 
@@ -265,7 +325,11 @@ fn Store::refresh_native_funcref_types(
   guard self.native_types.native_registry is Some(_) else { return }
   let index = instance.store_idx
   let mut changed = false
-  for address in instance.func_addrs {
+  let mask = instance.callable_mask
+  for i, address in instance.func_addrs {
+    if i < mask.length() && !mask[i] {
+      continue
+    }
     let identity = self.get_func_canonical_type_idx(address)
     // Registering the type graph can invoke a view that closes or rolls back.
     guard !self.closed.val && instance.store_idx == index else { return }

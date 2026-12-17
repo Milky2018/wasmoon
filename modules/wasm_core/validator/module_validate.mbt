@@ -21,6 +21,19 @@ pub fn validate_module_with_context(
 }
 
 ///|
+fn validate_declarations_and_context(
+  mod : @types.Module,
+  features : WasmFeatures,
+) -> ValidationContext raise ValidationError {
+  let { bulk_memory, stack_switching, .. } = features
+  let ctx = ValidationContext(mod, features~, skip_codes_check=true)
+  validate_segment_features(mod, bulk_memory)
+  validate_continuation_types(mod, stack_switching)
+  validate_module_declarations(mod, ctx, stack_switching)
+  ctx
+}
+
+///|
 fn validate_module_core(
   mod : @types.Module,
   features : WasmFeatures,

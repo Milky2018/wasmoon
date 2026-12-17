@@ -6,6 +6,10 @@ priv struct StoreReferences {
   tags : Array[@types.FuncType]
   heap : MarkSweepHeap
   funcref_registry : StoreFuncrefRegistry
+  native_types : StoreTypeRegistry
+  func_type_indices : Array[Int32]
+  func_owners : Array[FuncOwner]
+  instances : Array[ModuleInstance]
   native : NativeReferenceState
   mut instantiation : RollbackRegistrar?
   mut next_exception : Int32
@@ -22,6 +26,10 @@ fn StoreReferences::StoreReferences(
   tags : Array[@types.FuncType],
   heap : MarkSweepHeap,
   funcref_registry : StoreFuncrefRegistry,
+  native_types : StoreTypeRegistry,
+  func_type_indices : Array[Int32],
+  func_owners : Array[FuncOwner],
+  instances : Array[ModuleInstance],
   native : NativeReferenceState,
 ) -> StoreReferences {
   {
@@ -30,6 +38,10 @@ fn StoreReferences::StoreReferences(
     tags,
     heap,
     funcref_registry,
+    native_types,
+    func_type_indices,
+    func_owners,
+    instances,
     native,
     instantiation: None,
     next_exception: 0,
@@ -38,6 +50,23 @@ fn StoreReferences::StoreReferences(
     wrapped_externs: Map([]),
     auxiliary_leases: Map([]),
   }
+}
+
+///|
+#cfg(target="native")
+fn StoreReferences::activate_funcref(
+  self : StoreReferences,
+  address : Int32,
+) -> Unit {
+  ensure_native_funcref_registered_tables(
+    self.closed,
+    self.funcref_registry,
+    self.native_types,
+    self.func_type_indices,
+    self.func_owners,
+    self.instances,
+    address,
+  )
 }
 
 ///|

@@ -13,6 +13,8 @@ pub fn proposal_dependencies() -> Array[(String, String)]
 
 pub fn validate_module(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
+pub fn validate_module_declarations_only(@types.Module, features? : WasmFeatures) -> Unit raise ValidationError
+
 pub fn validate_module_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
 
 // Errors
@@ -60,13 +62,35 @@ pub impl Show for ValidationError
 
 // Types and methods
 type ValidatedModule
+pub fn ValidatedModule::callable_function_mask(Self) -> ReadOnlyArray[Bool]
+pub fn ValidatedModule::canonical_type_indices(Self) -> ReadOnlyArray[Int32]
+pub fn ValidatedModule::copy_function_names(Self) -> Map[Int32, String]
+pub fn ValidatedModule::datas(Self) -> ReadOnlyArray[@types.Data]
+pub fn ValidatedModule::declaration_snapshot(Self) -> @types.Module
 pub fn ValidatedModule::declares_gc_objects(Self) -> Bool
+pub fn ValidatedModule::elems(Self) -> ReadOnlyArray[@types.Element]
+pub fn ValidatedModule::exports(Self) -> ReadOnlyArray[@types.Export]
 pub fn ValidatedModule::features(Self) -> WasmFeatures
+pub fn ValidatedModule::from_trusted_cache_declarations(@types.Module, (Int32) -> @types.FunctionCode?, lookup_name? : ((Int32) -> String?)?, decode_all_names? : (() -> Map[Int32, String])?, features? : WasmFeatures) -> Self raise ValidationError
+pub fn ValidatedModule::funcs(Self) -> ReadOnlyArray[Int32]
 pub fn ValidatedModule::function(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType)?
+pub fn ValidatedModule::function_name(Self, Int32) -> String?
+pub fn ValidatedModule::globals(Self) -> ReadOnlyArray[@types.Global]
+pub fn ValidatedModule::imports(Self) -> ReadOnlyArray[@types.Import]
+pub fn ValidatedModule::jit_function_name(Self, Int32) -> String
+pub fn ValidatedModule::jit_function_name_opt(Self, Int32) -> String?
+pub fn ValidatedModule::local_function_count(Self) -> Int32
+pub fn ValidatedModule::memories(Self) -> ReadOnlyArray[@types.MemoryType]
 pub fn ValidatedModule::new(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::new_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::snapshot(Self) -> @types.Module
 pub fn ValidatedModule::start(Self) -> Int32?
+pub fn ValidatedModule::tables(Self) -> ReadOnlyArray[@types.Table]
+pub fn ValidatedModule::tags(Self) -> ReadOnlyArray[@types.TagType]
+pub fn ValidatedModule::type_rec_groups(Self) -> ReadOnlyArray[Int32]
+pub fn ValidatedModule::types(Self) -> ReadOnlyArray[@types.SubType]
+pub fn ValidatedModule::uses_continuation_gc_storage(Self) -> Bool
+pub fn ValidatedModule::validated_func_type_at(Self, Int32) -> @types.FuncType
 
 #derive(@debug.Debug)
 pub(all) struct ValidationErrorContext {
@@ -110,6 +134,7 @@ pub struct WasmFeatures {
 }
 pub fn WasmFeatures::WasmFeatures(bulk_memory? : Bool, stack_switching? : Bool) -> Self
 pub fn WasmFeatures::resolve(all_proposals? : Bool, bulk_memory? : Bool, stack_switching? : Bool, gc? : Bool, function_references? : Bool, reference_types? : Bool, simd? : Bool, relaxed_simd? : Bool, multi_memory? : Bool, memory64? : Bool, custom_page_sizes? : Bool, threads? : Bool, shared_memory? : Bool, exceptions? : Bool, tail_call? : Bool, multi_value? : Bool, extended_const? : Bool, mutable_globals? : Bool, sign_extension? : Bool, saturating_float_to_int? : Bool) -> Self raise FeatureConflict
+pub fn WasmFeatures::to_bits(Self) -> Int32
 
 // Type aliases
 

@@ -9,7 +9,8 @@ pub struct JITFunction {
   name : String
   priv func_ptr : Int64
   priv code_size : Int32
-  priv source_ranges : Array[@artifact.SourceSite]
+  priv mut source_ranges : Array[@artifact.SourceSite]
+  priv mut lazy_sources : (() -> Array[@artifact.SourceSite])?
   param_types : ReadOnlyArray[@types.ValueType] // Parameter types for proper register allocation
   result_types : ReadOnlyArray[@types.ValueType] // Return types (empty = void, 1 = single, 2+ = multi-value)
 }
@@ -51,6 +52,7 @@ fn JITFunction::JITFunction(
   param_types : ReadOnlyArray[@types.ValueType],
   result_types : ReadOnlyArray[@types.ValueType],
   source_ranges : Array[@artifact.SourceSite],
+  lazy_sources~ : (() -> Array[@artifact.SourceSite])? = None,
 ) -> JITFunction {
   {
     func_idx,
@@ -60,6 +62,7 @@ fn JITFunction::JITFunction(
     param_types,
     result_types,
     source_ranges,
+    lazy_sources,
   }
 }
 
@@ -79,6 +82,10 @@ fn JITFunction::source_site(
   self : JITFunction,
   native_offset : Int32,
 ) -> @artifact.SourceSite? {
+  if self.lazy_sources is Some(load) {
+    self.source_ranges = load()
+    self.lazy_sources = None
+  }
   let mut lo = 0
   let mut hi = self.source_ranges.length()
   while lo < hi {
@@ -111,16 +118,175 @@ struct AddressRange {
 }
 
 ///|
+/// Shared lazy metadata store for materializing `JITFunction` descriptors and
+/// name indices on demand without O(N_funcs) eager map population.
+priv struct JITFunctionStore {
+  overrides : Map[Int32, JITFunction]
+  mut installed : @wasmoon_jit.CompiledImageLease?
+  mut nova_callables : @wasmoon_jit.NativeCallableBatch?
+  mut readonly_signatures : FixedArray[@types.FuncType]?
+  mut legacy_signatures : Array[
+    (Array[@types.ValueType], Array[@types.ValueType]),
+  ]
+  mut function_names : Array[String]
+  mut name_resolver : ((Int32) -> String?)?
+  mut total_funcs : Int32
+  by_name : Map[String, Int32]
+  mut by_name_ready : Bool
+}
+
+///|
+fn JITFunctionStore::new() -> JITFunctionStore {
+  {
+    overrides: Map([]),
+    installed: None,
+    nova_callables: None,
+    readonly_signatures: None,
+    legacy_signatures: [],
+    function_names: [],
+    name_resolver: None,
+    total_funcs: 0,
+    by_name: Map([]),
+    by_name_ready: false,
+  }
+}
+
+///|
+fn JITFunctionStore::clear(self : JITFunctionStore) -> Unit {
+  self.overrides.clear()
+  self.installed = None
+  self.nova_callables = None
+  self.readonly_signatures = None
+  self.legacy_signatures = []
+  self.function_names = []
+  self.name_resolver = None
+  self.total_funcs = 0
+  self.by_name.clear()
+  self.by_name_ready = false
+}
+
+///|
+fn JITFunctionStore::has_signature(
+  self : JITFunctionStore,
+  index : Int32,
+) -> Bool {
+  if self.readonly_signatures is Some(sigs) {
+    index >= 0 && index < sigs.length()
+  } else {
+    index >= 0 && index < self.legacy_signatures.length()
+  }
+}
+
+///|
+fn JITFunctionStore::signature(
+  self : JITFunctionStore,
+  index : Int32,
+) -> (ReadOnlyArray[@types.ValueType], ReadOnlyArray[@types.ValueType]) {
+  if self.readonly_signatures is Some(sigs) {
+    if index >= 0 && index < sigs.length() {
+      let ft = sigs[index]
+      return (ft.params, ft.results)
+    }
+    return ([], [])
+  }
+  if index >= 0 && index < self.legacy_signatures.length() {
+    let (params, results) = self.legacy_signatures[index]
+    (ReadOnlyArray::from_array(params), ReadOnlyArray::from_array(results))
+  } else {
+    ([], [])
+  }
+}
+
+///|
+fn JITFunctionStore::name(self : JITFunctionStore, index : Int32) -> String {
+  if self.overrides.get(index) is Some(f) {
+    return f.name
+  }
+  if self.name_resolver is Some(resolve) &&
+    resolve(index) is Some(name) &&
+    !name.is_empty() {
+    return name
+  }
+  artifact_function_name(index, self.function_names)
+}
+
+///|
+fn JITFunctionStore::get(
+  self : JITFunctionStore,
+  func_idx : Int32,
+) -> JITFunction? {
+  if self.overrides.get(func_idx) is Some(f) {
+    return Some(f)
+  }
+  if self.installed is Some(lease) &&
+    lease.function_by_wasm_index(func_idx) is Some(function) {
+    let (params, results) = self.signature(func_idx)
+    let name = self.name(func_idx)
+    let jf = JITFunction(
+      func_idx,
+      name,
+      function.entry_address(),
+      function.code_size(),
+      params,
+      results,
+      [],
+      lazy_sources=Some(() => function.filtered_sources()),
+    )
+    self.overrides[func_idx] = jf
+    return Some(jf)
+  }
+  if self.nova_callables is Some(callables) &&
+    func_idx >= 0 &&
+    func_idx < self.total_funcs &&
+    self.has_signature(func_idx) {
+    let entry = callables.entry_address(func_idx)
+    if entry != 0L {
+      let (params, results) = self.signature(func_idx)
+      let name = self.name(func_idx)
+      let jf = JITFunction(func_idx, name, entry, 0, params, results, [])
+      self.overrides[func_idx] = jf
+      return Some(jf)
+    }
+  }
+  None
+}
+
+///|
+fn JITFunctionStore::ensure_by_name(
+  self : JITFunctionStore,
+) -> Map[String, Int32] {
+  if !self.by_name_ready {
+    if self.installed is Some(lease) {
+      for function in lease.functions_view() {
+        let idx = function.function_index()
+        self.by_name[self.name(idx)] = idx
+      }
+    }
+    if self.nova_callables is Some(callables) {
+      for idx in 0..<self.total_funcs {
+        if self.has_signature(idx) && callables.entry_address(idx) != 0L {
+          self.by_name[self.name(idx)] = idx
+        }
+      }
+    }
+    self.by_name_ready = true
+  }
+  self.by_name
+}
+
+///|
 /// Loaded precompiled module with executable functions
 struct JITModule {
   mut nova : NovaState?
-  functions : Map[Int32, JITFunction]
+  func_store : JITFunctionStore
   mut callables : @wasmoon_jit.NativeCallableBatch?
+  lazy_callables : Map[Int32, @wasmoon_jit.NativeCallable]
+  mut callable_mask : ReadOnlyArray[Bool]?
   mut store_bindings : Array[@runtime.StoreJITBinding]
   mut callable_owners : Int32
   mut close_requested : Bool
-  by_name : Map[String, Int32]
-  address_ranges : Array[AddressRange] // Sorted by start address for binary search
+  mut address_ranges : Array[AddressRange] // Sorted by start address for binary search
+  mut cached_code_ranges : FixedArray[Int64]?
   mut context : JITContext?
   mut debug_db : @wasmoon_jit.JITDebugDB?
   mut last_trap_report : @wasmoon_jit.TrapReport?
@@ -138,13 +304,15 @@ struct JITModule {
 pub fn JITModule::JITModule() -> JITModule {
   {
     nova: None,
-    functions: Map([]),
+    func_store: JITFunctionStore::new(),
     callables: None,
+    lazy_callables: Map([]),
+    callable_mask: None,
     callable_owners: 0,
     store_bindings: [],
     close_requested: false,
-    by_name: Map([]),
     address_ranges: [],
+    cached_code_ranges: None,
     context: None,
     debug_db: None,
     last_trap_report: None,
@@ -188,6 +356,7 @@ fn stage_artifact_imports(
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   resource_budget : @runtime.ResourceBudget?,
+  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
 ) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
   let targets : Map[String, Int64] = Map([])
   let offsets : Map[String, Int32] = Map([])
@@ -200,10 +369,20 @@ fn stage_artifact_imports(
     match external_imports(import_) {
       DirectImportFunction(pointer) if pointer != 0L => targets[name] = pointer
       HostImportFunctionAddr(address) => {
-        let (params, results) = if index < func_signatures.length() {
-          func_signatures[index]
-        } else {
-          ([], [])
+        let (params, results) = match readonly_signatures {
+          Some(sigs) =>
+            if index >= 0 && index < sigs.length() {
+              let ft = sigs[index]
+              (ft.params[:].to_owned(), ft.results[:].to_owned())
+            } else {
+              ([], [])
+            }
+          None =>
+            if index >= 0 && index < func_signatures.length() {
+              func_signatures[index]
+            } else {
+              ([], [])
+            }
         }
         let code = @wasmoon_jit.build_hostcall_import_bytes(
           params, results, address, target,
@@ -247,6 +426,9 @@ pub fn JITModule::load_artifact(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   function_names~ : Array[String] = [],
+  name_resolver~ : ((Int32) -> String?)? = None,
+  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
+  callable_mask~ : ReadOnlyArray[Bool]? = None,
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
@@ -256,6 +438,9 @@ pub fn JITModule::load_artifact(
     func_signatures,
     fn(_) { UnsupportedImportFunction },
     function_names~,
+    name_resolver~,
+    readonly_signatures~,
+    callable_mask~,
     debug_db~,
     resource_budget~,
     entry_cache~,
@@ -272,6 +457,9 @@ pub fn JITModule::load_with_import_resolver(
   resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   start~ : Int32? = None,
   function_names~ : Array[String] = [],
+  name_resolver~ : ((Int32) -> String?)? = None,
+  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
+  callable_mask~ : ReadOnlyArray[Bool]? = None,
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
@@ -283,6 +471,9 @@ pub fn JITModule::load_with_import_resolver(
     function_names,
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
+    name_resolver~,
+    readonly_signatures~,
+    callable_mask~,
     start~,
     resource_budget~,
     entry_cache~,
@@ -297,13 +488,20 @@ fn load_with_import_resolver_using_registrar(
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
+  name_resolver~ : ((Int32) -> String?)? = None,
+  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
+  callable_mask~ : ReadOnlyArray[Bool]? = None,
   nova~ : (@compiler.NovaCompiler, Int32?)? = None,
   start~ : Int32? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   let artifact = loaded.instance_metadata()
-  let total_funcs = artifact.function_count.max(func_signatures.length())
+  let sig_len = match readonly_signatures {
+    Some(sigs) => sigs.length()
+    None => func_signatures.length()
+  }
+  let total_funcs = artifact.function_count.max(sig_len)
   guard JITContext::try_alloc(
       total_funcs,
       loaded,
@@ -328,6 +526,7 @@ fn load_with_import_resolver_using_registrar(
     func_signatures,
     resolve_import,
     resource_budget,
+    readonly_signatures~,
   )
   jit_module.import_batch = batch
   let installed = loaded.acquire_image(
@@ -336,48 +535,38 @@ fn load_with_import_resolver_using_registrar(
     error => raise module_install_error(error)
   }
   errdefer installed.release()
+  let func_count = ctx.ctx.func_count()
+  let raw_targets = Array::make(func_count, 0L)
   for import_ in artifact.imports {
-    ctx.set_func(import_.function_index, import_targets[import_.symbol.name])
-  }
-  for function in installed.functions() {
-    let function_index = function.function_index()
-    ctx.set_func(function_index, function.entry_address())
-    let (param_types, result_types) = if function_index >= 0 &&
-      function_index < func_signatures.length() {
-      func_signatures[function_index]
-    } else {
-      ([], [])
+    let idx = import_.function_index
+    if idx >= 0 && idx < func_count {
+      raw_targets[idx] = import_targets[import_.symbol.name]
     }
-    let name = artifact_function_name(function_index, function_names)
-    jit_module.functions.set(
-      function_index,
-      JITFunction(
-        function_index,
-        name,
-        function.entry_address(),
-        function.code_size(),
-        ReadOnlyArray::from_array(param_types),
-        ReadOnlyArray::from_array(result_types),
-        function
-        .sources()
-        .filter(site => {
-          site.length > 0 &&
-          (
-            site.source.byte_offset is Some(_) ||
-            site.source.inline_origin is Some(_)
-          )
-        }),
-      ),
-    )
-    jit_module.by_name.set(name, function_index)
-    jit_module.address_ranges.push({
-      sources: None,
-      start: function.code_address(),
-      end: function.code_address() + function.code_size().to_int64(),
-      func_idx: function_index,
-    })
   }
-  jit_module.address_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
+  let installed_funcs = installed.functions_view()
+  let mut monotonic = true
+  let mut prev_start = -1L
+  jit_module.address_ranges = Array::makei(installed_funcs.length(), i => {
+    let function = installed_funcs[i]
+    let function_index = function.function_index()
+    if function_index >= 0 && function_index < func_count {
+      raw_targets[function_index] = function.entry_address()
+    }
+    let range_start = function.code_address()
+    if range_start < prev_start {
+      monotonic = false
+    }
+    prev_start = range_start
+    {
+      sources: None,
+      start: range_start,
+      end: range_start + function.code_size().to_int64(),
+      func_idx: function_index,
+    }
+  })
+  if !monotonic {
+    jit_module.address_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
+  }
   let ranges = jit_module.native_code_ranges()
   ctx.ctx.set_code_ranges(ranges)
   if nova is Some((compiler, budget)) {
@@ -393,39 +582,50 @@ fn load_with_import_resolver_using_registrar(
     )
   }
   let callables = ctx.ctx.bind_callables(
-    Array::makei(ctx.ctx.func_count(), i => ctx.ctx.func_ptr(i)),
+    raw_targets,
     entries=jit_module.nova.map(n => n.entries),
+    callable_mask~,
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   ) catch {
     cause => raise module_install_error(cause)
   }
-  for index in 0..<ctx.ctx.func_count() {
+  jit_module.callable_mask = callable_mask
+  jit_module.func_store.installed = Some(installed)
+  jit_module.func_store.readonly_signatures = readonly_signatures
+  jit_module.func_store.legacy_signatures = func_signatures
+  jit_module.func_store.function_names = function_names
+  jit_module.func_store.name_resolver = name_resolver
+  jit_module.func_store.total_funcs = func_count
+  if nova is Some(_) {
+    jit_module.func_store.nova_callables = Some(callables)
+  }
+  for index in 0..<func_count {
     let entry = callables.entry_address(index)
-    ctx.ctx.set_func(index, entry)
-    // An imported start has a bound entry but no body in the installed image.
-    // Other imports stay with their defining module for owner-based dispatch.
-    if nova is Some(_) ||
-      (
-        start is Some(i) &&
-        i == index &&
-        entry != 0L &&
-        index < func_signatures.length() &&
-        !jit_module.functions.contains(index)
-      ) {
-      let (params, results) = func_signatures[index]
-      let name = artifact_function_name(index, function_names)
-      jit_module.functions[index] = JITFunction(
-        index,
+    if entry != 0L {
+      ctx.set_func(index, entry)
+    }
+  }
+  // An imported start has a bound entry but no body in the installed image.
+  // Other imports stay with their defining module for owner-based dispatch.
+  if nova is None &&
+    start is Some(i) &&
+    i >= 0 &&
+    i < func_count &&
+    jit_module.func_store.has_signature(i) &&
+    installed.function_by_wasm_index(i) is None {
+    let entry = callables.entry_address(i)
+    if entry != 0L {
+      let (params, results) = jit_module.func_store.signature(i)
+      let name = jit_module.func_store.name(i)
+      jit_module.func_store.overrides[i] = JITFunction(
+        i,
         name,
         entry,
         0,
-        ReadOnlyArray::from_array(params),
-        ReadOnlyArray::from_array(results),
+        params,
+        results,
         [],
       )
-      if nova is Some(_) {
-        jit_module.by_name[name] = index
-      }
     }
   }
   jit_module.callables = Some(callables)
@@ -511,6 +711,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     callables.release()
   }
   self.callables = None
+  for _, callable in self.lazy_callables {
+    callable.release()
+  }
+  self.lazy_callables.clear()
   if self.import_batch is Some(batch) {
     batch.release()
   }
@@ -523,9 +727,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     state.release()
   }
   self.nova = None
-  self.functions.clear()
-  self.by_name.clear()
+  self.callable_mask = None
+  self.func_store.clear()
   self.address_ranges.clear()
+  self.cached_code_ranges = None
 }
 
 ///|
@@ -553,7 +758,7 @@ pub fn JITModule::refresh_table_layout(
 ///|
 /// Get a function by index
 pub fn JITModule::get_func(self : JITModule, func_idx : Int32) -> JITFunction? {
-  self.functions.get(func_idx)
+  self.func_store.get(func_idx)
 }
 
 ///|
@@ -562,8 +767,8 @@ pub fn JITModule::get_func_by_name(
   self : JITModule,
   name : String,
 ) -> JITFunction? {
-  match self.by_name.get(name) {
-    Some(idx) => self.functions.get(idx)
+  match self.func_store.ensure_by_name().get(name) {
+    Some(idx) => self.func_store.get(idx)
     None => None
   }
 }
@@ -572,15 +777,24 @@ pub fn JITModule::get_func_by_name(
 /// Get function pointer by function index (for indirect table initialization)
 /// Returns the executable code pointer for the function, or 0 if not found
 pub fn JITModule::get_func_ptr(self : JITModule, func_idx : Int32) -> Int64 {
+  if self.lazy_callables.get(func_idx) is Some(lazy_callable) {
+    return lazy_callable.entry_address()
+  }
   if self.callables is Some(callables) {
     let address = callables.entry_address(func_idx)
     if address != 0L {
       return address
     }
+    if self.callable_mask is Some(mask) &&
+      func_idx >= 0 &&
+      func_idx < mask.length() &&
+      !mask[func_idx] {
+      return 0L
+    }
   }
   // Keep transaction-owned mappings reachable while returning their address.
   self.installed_code |> ignore
-  match self.functions.get(func_idx) {
+  match self.func_store.get(func_idx) {
     Some(f) => f.func_ptr
     None =>
       match self.context {
@@ -588,6 +802,35 @@ pub fn JITModule::get_func_ptr(self : JITModule, func_idx : Int32) -> Int64 {
         None => 0L
       }
   }
+}
+
+///|
+/// Bind and publish a context-bound callable entry on demand when a host API
+/// dynamically materializes a `FuncRef` for an unexported local function.
+pub fn JITModule::ensure_callable_ptr(
+  self : JITModule,
+  func_idx : Int32,
+) -> Int64 {
+  let existing = self.get_func_ptr(func_idx)
+  if existing != 0L {
+    return existing
+  }
+  guard self.context is Some(ctx) &&
+    self.installed_code is Some(lease) &&
+    lease.function_by_wasm_index(func_idx) is Some(function) else {
+    return 0L
+  }
+  let bound = ctx.ctx.bind_callable(function.entry_address()) catch {
+    _ => return 0L
+  }
+  let entry = bound.entry_address()
+  if entry == 0L {
+    bound.release()
+    return 0L
+  }
+  self.lazy_callables[func_idx] = bound
+  ctx.set_func(func_idx, entry)
+  entry
 }
 
 ///|
@@ -599,13 +842,13 @@ pub fn JITModule::find_func_by_pc(
   self : JITModule,
   pc : Int64,
 ) -> (Int32, JITFunction, Int32)? {
-  find_code_function(self.address_ranges, self.functions, pc)
+  find_code_function(self.address_ranges, self.func_store, pc)
 }
 
 ///|
 fn find_code_function(
   ranges : Array[AddressRange],
-  functions : Map[Int32, JITFunction],
+  functions : JITFunctionStore,
   pc : Int64,
 ) -> (Int32, JITFunction, Int32)? {
   if pc == 0L || ranges.is_empty() {
@@ -632,7 +875,7 @@ fn find_code_function(
     match functions.get(range.func_idx) {
       Some(f) => {
         let version = if range.sources is Some(sources) {
-          { ..f, source_ranges: sources, }
+          { ..f, source_ranges: sources, lazy_sources: None, }
         } else {
           f
         }
@@ -652,7 +895,7 @@ pub fn JITModule::get_func_ptr_by_name(
   self : JITModule,
   name : String,
 ) -> Int64 {
-  match self.by_name.get(name) {
+  match self.func_store.ensure_by_name().get(name) {
     Some(index) => self.get_func_ptr(index)
     None => 0L
   }
@@ -663,7 +906,7 @@ pub fn JITModule::get_func_ptr_by_name(
 /// Used for cross-module imports
 pub fn JITModule::export_functions(self : JITModule) -> Map[String, Int64] {
   let exports : Map[String, Int64] = Map([])
-  for name, idx in self.by_name {
+  for name, idx in self.func_store.ensure_by_name() {
     let ptr = self.get_func_ptr(idx)
     if ptr != 0L {
       exports.set(name, ptr)
@@ -963,7 +1206,7 @@ pub fn JITModule::call_with_context_controlled(
 
 ///|
 priv struct TrapCodeOwner {
-  functions : Map[Int32, JITFunction]
+  functions : JITFunctionStore
   ranges : Array[AddressRange]
   debug_db : @wasmoon_jit.JITDebugDB?
 }
@@ -971,7 +1214,7 @@ priv struct TrapCodeOwner {
 ///|
 fn JITModule::trap_symbols(self : JITModule) -> TrapCodeOwner {
   {
-    functions: self.functions,
+    functions: self.func_store,
     ranges: self.address_ranges,
     debug_db: self.debug_db,
   }
@@ -1089,7 +1332,7 @@ fn JITModule::build_trap_report(
     None =>
       if details.func_idx >= 0 {
         wasm_func_idx = Some(details.func_idx)
-        let name = match self.functions.get(details.func_idx) {
+        let name = match self.func_store.get(details.func_idx) {
           Some(f) => f.name
           None => "func_\{details.func_idx}"
         }
@@ -1680,8 +1923,9 @@ pub fn JITModule::register_dwarf(
 ) -> @wasmoon_jit.DWARFBuilder raise @wasmoon_jit.NativeSetupError {
   let dwarf = @wasmoon_jit.DWARFBuilder()
   for range in self.address_ranges {
-    let func = self.functions[range.func_idx]
-    dwarf.add_function(func.name, range.start, func.code_size, range.func_idx)
+    if self.func_store.get(range.func_idx) is Some(func) {
+      dwarf.add_function(func.name, range.start, func.code_size, range.func_idx)
+    }
   }
   if !self.address_ranges.is_empty() && !dwarf.register(verbose~) {
     raise DebugRegistrationFailed
@@ -1708,6 +1952,9 @@ pub fn JITModule::set_callable_types(
 
 ///|
 fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
+  if self.cached_code_ranges is Some(ranges) {
+    return ranges
+  }
   // Body ranges are already sorted. Merge the one import batch directly
   // into the flat native representation on each lazy publication.
   let code = self.address_ranges
@@ -1727,6 +1974,7 @@ fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
     ranges[at] = range.start
     ranges[at + 1] = range.end
   }
+  self.cached_code_ranges = Some(ranges)
   ranges
 }
 

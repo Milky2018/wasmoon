@@ -10,15 +10,21 @@ import {
 }
 
 // Values
-pub const FORMAT_VERSION : Int32 = 14
+pub const FORMAT_VERSION : Int32 = 15
 
 pub fn decode(Bytes, limits? : DecodeLimits) -> Artifact raise ArtifactDecodeError
+
+pub fn decode_cold_function_diagnostics(Bytes, Int32, Int32, Int32, Array[String], Array[@code_object.SafepointSite], limits? : DecodeLimits) -> (Array[@code_object.SourceSite], Array[@code_object.TrapSite], Array[@code_object.SafepointSite], Array[@code_object.UnwindDirective]) raise ArtifactDecodeError
+
+pub fn decode_cold_source_sites_only(Bytes, Int32, Array[String], limits? : DecodeLimits) -> Array[@code_object.SourceSite] raise ArtifactDecodeError
 
 pub fn decode_mapped(Int64, (Int32, Int32) -> Bytes, limits? : DecodeLimits) -> (Artifact, ImageLayout) raise ArtifactDecodeError
 
 pub fn encode(Artifact) -> Bytes raise ArtifactEncodeError
 
 pub fn image_layout(Array[FunctionCode]) -> ImageLayout?
+
+pub fn parse_default_wasm_func_symbol(String) -> Int32?
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -175,6 +181,13 @@ pub struct ImageLayout {
   veneer_offsets : Array[Array[Int32]]
   size : Int32
   code_bytes : Int32
+  hot_metadata_size : Int32
+  source_files : Array[String]
+  cold_offsets : Array[Int32]
+  cold_lengths : Array[Int32]
+  cold_source_counts : Array[Int32]
+  cold_trap_counts : Array[Int32]
+  cold_unwind_counts : Array[Int32]
 }
 pub fn ImageLayout::copy(Self) -> Self
 

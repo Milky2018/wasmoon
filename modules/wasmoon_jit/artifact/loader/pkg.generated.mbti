@@ -75,6 +75,7 @@ pub struct LoadedArtifact {
 }
 pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
+pub fn LoadedArtifact::load_cold_function_sources(Self, Int32) -> Array[@code_object.SourceSite]
 pub fn LoadedArtifact::snapshot(Self) -> Self
 
 // Type aliases

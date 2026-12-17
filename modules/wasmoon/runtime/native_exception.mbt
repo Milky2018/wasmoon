@@ -208,6 +208,7 @@ fn StoreReferences::encode_exception_snapshot(
         words.push(self.native.store_exception_to_native.get(index).unwrap())
       FuncRef(address) => {
         guard address >= 0 else { raise UndefinedElement }
+        self.activate_funcref(address)
         words.push(@native_bridge.encode_store_funcref(address))
       }
       ExternRef(_) => {

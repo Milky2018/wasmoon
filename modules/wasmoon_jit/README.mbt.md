@@ -9,7 +9,7 @@ APIs through the existing root, `wasm_milkir`, `artifact`, and `perf` packages.
 ## When to use it
 
 Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
-including VMContext layout, runtime helper symbols, trampolines, v14
+including VMContext layout, runtime helper symbols, trampolines, v15
 artifacts, and installed-code lifecycle management.
 
 At O2 and O3, an embedder can call `ValidatedJITInput::compile` with
@@ -127,7 +127,7 @@ the mappings. Structural checks cannot authenticate native instructions or
 prove that they enforce Wasm isolation. If provenance is unknown, compile
 the original Wasm using a trusted toolchain and a fresh private cache.
 
-The [portable codec](../wasmoon_compiler/artifact/README.mbt.md) defines v14.
+The [portable codec](../wasmoon_compiler/artifact/README.mbt.md) defines v15.
 The cache namespace follows the format version. Reuse also requires matching
 JIT ABI, codegen revision (including layout), target, module identity,
 policy and context shape. The host must provide all required CPU features.
@@ -164,9 +164,11 @@ layout (including imported memories), numeric globals, instruction spacing
 and compilation policy. Loading rebinds the function index and original byte
 positions before module verification.
 The CLI's cache report describes the whole module. Use `run -D logging` to see
-how many functions were reused on a miss. `load_or_compile_validated_jit`
-bypasses both caches for AST inputs without original binary bytes, trap
-dumps and compiler diagnostics.
+how many functions were reused on a miss. `load_or_compile_binary_jit` probes
+the module cache directly from validated declaration headers (`parse_module_skeleton`)
+without decoding Section-10 function bodies on a verified hit, while
+`load_or_compile_validated_jit` bypasses both caches for AST inputs without
+original binary bytes, trap dumps and compiler diagnostics.
 
 Instances created from the same native `LoadedArtifact` share linked function
 bodies and lazily installed entry trampolines. Each instance has its own

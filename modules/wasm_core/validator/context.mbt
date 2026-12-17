@@ -163,9 +163,10 @@ fn WasmFeatures::check_declared_type(
 fn ValidationContext::ValidationContext(
   mod : @types.Module,
   features~ : WasmFeatures = WasmFeatures(),
+  skip_codes_check~ : Bool = false,
 ) -> ValidationContext raise ValidationError {
   let stack_switching = features.stack_switching
-  if mod.funcs.length() != mod.codes.length() {
+  if !skip_codes_check && mod.funcs.length() != mod.codes.length() {
     raise TypeMismatch("function and code section lengths differ")
   }
   if !mod.type_rec_groups.is_empty() &&

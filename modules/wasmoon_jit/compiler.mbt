@@ -2,9 +2,11 @@
 pub using @compiler {
   artifact_module_identity,
   build_artifact_manifest,
+  build_explicit_jit_function_names,
   build_host_artifact_manifest,
   build_jit_artifact_manifest,
   build_jit_function_names,
+  build_jit_lookup_manifest_from_declarations,
   compile_module,
   compile_module_to_jit,
   compile_validated_module_to_jit,

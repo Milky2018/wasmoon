@@ -54,6 +54,70 @@ pub fn WasmFeatures::WasmFeatures(
 }
 
 ///|
+/// Deterministic 19-bit encoding of every proposal flag in `WasmFeatures`.
+pub fn WasmFeatures::to_bits(self : WasmFeatures) -> Int32 {
+  let mut bits = 0
+  if self.bulk_memory {
+    bits = bits | (1 << 0)
+  }
+  if self.stack_switching {
+    bits = bits | (1 << 1)
+  }
+  if self.gc {
+    bits = bits | (1 << 2)
+  }
+  if self.function_references {
+    bits = bits | (1 << 3)
+  }
+  if self.reference_types {
+    bits = bits | (1 << 4)
+  }
+  if self.simd {
+    bits = bits | (1 << 5)
+  }
+  if self.relaxed_simd {
+    bits = bits | (1 << 6)
+  }
+  if self.multi_memory {
+    bits = bits | (1 << 7)
+  }
+  if self.memory64 {
+    bits = bits | (1 << 8)
+  }
+  if self.custom_page_sizes {
+    bits = bits | (1 << 9)
+  }
+  if self.threads {
+    bits = bits | (1 << 10)
+  }
+  if self.shared_memory {
+    bits = bits | (1 << 11)
+  }
+  if self.exceptions {
+    bits = bits | (1 << 12)
+  }
+  if self.tail_call {
+    bits = bits | (1 << 13)
+  }
+  if self.multi_value {
+    bits = bits | (1 << 14)
+  }
+  if self.extended_const {
+    bits = bits | (1 << 15)
+  }
+  if self.mutable_globals {
+    bits = bits | (1 << 16)
+  }
+  if self.sign_extension {
+    bits = bits | (1 << 17)
+  }
+  if self.saturating_float_to_int {
+    bits = bits | (1 << 18)
+  }
+  bits
+}
+
+///|
 /// The path from an explicitly enabled proposal to a disabled prerequisite.
 pub(all) suberror FeatureConflict {
   FeatureConflict(Array[String])

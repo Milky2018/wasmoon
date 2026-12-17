@@ -85,6 +85,7 @@ pub fn ValidatedJITInput::cache_manifest(
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
+    wasm_features=self.validated.features(),
   ) catch {
     err => raise ManifestFailed(err.to_string())
   }

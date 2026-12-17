@@ -91,6 +91,7 @@ pub fn JITModule::clear_hostcall_callback(Self) -> Unit
 pub fn JITModule::clear_segments(Self) -> Unit
 pub fn JITModule::close(Self) -> Unit
 pub fn JITModule::configure_native_fiber_stack_size(Self, Int64) -> Bool
+pub fn JITModule::ensure_callable_ptr(Self, Int32) -> Int64
 pub fn JITModule::export_functions(Self) -> Map[String, Int64]
 pub fn JITModule::find_func_by_pc(Self, Int64) -> (Int32, JITFunction, Int32)?
 pub fn JITModule::gc_begin_frame(Self, Int64) -> Unit raise JITTrap
@@ -111,9 +112,9 @@ pub fn JITModule::has_callable_metadata(Self) -> Bool
 pub fn JITModule::has_configured_native_fiber_stack_size(Self) -> Bool
 pub fn JITModule::init_indirect_table(Self, Int32, Array[(Int32, Int32, Int32)]) -> Unit
 pub fn JITModule::init_shared_tables(Self, Array[@ffi.JITTable?], Array[(Int32, Int32, Int32?, Int32)]) -> Unit raise @wasmoon_jit.NativeSetupError
-pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
+pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], function_names? : Array[String], name_resolver? : ((Int32) -> String?)?, readonly_signatures? : FixedArray[@types.FuncType]?, callable_mask? : ReadOnlyArray[Bool]?, debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
 pub fn JITModule::load_nova(@wasmoon_compiler.NovaCompiler, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, function_names? : Array[String], resource_budget? : @runtime.ResourceBudget?, budget? : Int32?) -> Self raise
-pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, start? : Int32?, function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
+pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, start? : Int32?, function_names? : Array[String], name_resolver? : ((Int32) -> String?)?, readonly_signatures? : FixedArray[@types.FuncType]?, callable_mask? : ReadOnlyArray[Bool]?, debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
 pub fn JITModule::nova_counts(Self) -> (Int32, Int32)
 pub fn JITModule::nova_experimental_count(Self) -> Int32
 pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFuncrefRegistration) -> Unit

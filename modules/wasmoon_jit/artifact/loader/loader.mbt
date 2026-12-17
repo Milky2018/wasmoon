@@ -68,7 +68,8 @@ pub struct LoadedArtifact {
 }
 
 ///|
-/// Materialize file-backed code for callers that inspect or re-encode it.
+/// Materialize file-backed code and cold source diagnostics for callers that
+/// inspect or re-encode the complete artifact.
 pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
   guard self.file is Some(file) else { return self.metadata }
   let start = file.size().to_int() - self.layout.size
@@ -77,9 +78,75 @@ pub fn LoadedArtifact::artifact(self : LoadedArtifact) -> @artifact.Artifact {
       start + self.layout.offsets[i],
       self.layout.body_lengths[i],
     )
-    { ..f, code: Array::from_fixed_array(bytes), }
+    let mut materialized = { ..f, code: Array::from_fixed_array(bytes), }
+    if i < self.layout.cold_lengths.length() && self.layout.cold_lengths[i] > 0 {
+      let cold_raw = file.read(
+        self.layout.hot_metadata_size + self.layout.cold_offsets[i],
+        self.layout.cold_lengths[i],
+      )
+      if (Some(
+          @artifact.decode_cold_function_diagnostics(
+            cold_raw,
+            self.layout.cold_source_counts[i],
+            self.layout.cold_trap_counts[i],
+            self.layout.cold_unwind_counts[i],
+            self.layout.source_files,
+            f.safepoints,
+          ),
+        ) catch {
+          _ => None
+        })
+        is Some((sources, traps, safepoints, unwind)) {
+        materialized = { ..materialized, sources, traps, safepoints, unwind, }
+      }
+    }
+    materialized
   })
   { ..self.metadata, functions, }
+}
+
+///|
+/// Lazily decode and bounds-verify the `SourceSite` table for a single function
+/// slot from the mapped `.cwasm` file's cold diagnostic section.
+pub fn LoadedArtifact::load_cold_function_sources(
+  self : LoadedArtifact,
+  slot : Int32,
+) -> Array[@code_object.SourceSite] {
+  guard slot >= 0 && slot < self.metadata.functions.length() else { return [] }
+  guard self.file is Some(file) else {
+    return self.metadata.functions[slot].sources.copy()
+  }
+  if slot >= self.layout.cold_lengths.length() ||
+    self.layout.cold_lengths[slot] <= 0 ||
+    self.layout.cold_source_counts[slot] <= 0 {
+    return []
+  }
+  let raw = file.read(
+    self.layout.hot_metadata_size + self.layout.cold_offsets[slot],
+    self.layout.cold_lengths[slot],
+  )
+  let sources = @artifact.decode_cold_source_sites_only(
+    raw,
+    self.layout.cold_source_counts[slot],
+    self.layout.source_files,
+  ) catch {
+    _ => return []
+  }
+  let valid = try {
+    @code_object.verify_sources(
+      self.metadata.manifest.target.architecture,
+      self.layout.body_lengths[slot],
+      sources,
+    )
+    true
+  } catch {
+    _ => false
+  }
+  if valid {
+    sources
+  } else {
+    []
+  }
 }
 
 ///|
@@ -204,54 +271,138 @@ fn verify_artifact_identities(
   expected : ArtifactCompatibility,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> Unit raise ArtifactIncompatible {
-  let function_indices : @hashset.HashSet[Int32] = HashSet([])
-  let import_symbols : @hashset.HashSet[String] = HashSet([])
+  let max_slots = limits.max_function_slots
+  let mut max_dense_idx = -1
   for import_ in decoded.imports {
-    if import_.function_index < 0 ||
-      import_.function_index >= limits.max_function_slots {
-      raise InvalidFunctionIndex(index=import_.function_index)
+    let idx = import_.function_index
+    if idx >= 0 && idx < max_slots && idx > max_dense_idx {
+      max_dense_idx = idx
     }
-    if !function_indices.insert_and_check(import_.function_index) {
-      raise DuplicateFunctionIndex(index=import_.function_index)
-    }
-    if import_.symbol.name.is_empty() ||
-      !import_symbols.insert_and_check(import_.symbol.name) {
-      raise DuplicateSymbol(name=import_.symbol.name)
+    if @artifact.parse_default_wasm_func_symbol(import_.symbol.name)
+      is Some(sym_idx) &&
+      sym_idx < max_slots &&
+      sym_idx > max_dense_idx {
+      max_dense_idx = sym_idx
     }
   }
-  // Index forward targets up front, but check identities and relocations in
-  // the original order so malformed artifacts retain their first diagnostic.
-  let code_symbols = @hashset.HashSet::from_iter(
-    decoded.functions.iter().map(function => function.identity.symbol.name),
-  )
+  for function in decoded.functions {
+    let idx = function.identity.function_index
+    if idx >= 0 && idx < max_slots && idx > max_dense_idx {
+      max_dense_idx = idx
+    }
+    if @artifact.parse_default_wasm_func_symbol(function.identity.symbol.name)
+      is Some(sym_idx) &&
+      sym_idx < max_slots &&
+      sym_idx > max_dense_idx {
+      max_dense_idx = sym_idx
+    }
+  }
+  // Bit 0: function_index occupied
+  // Bit 1: default "wasm.func.<idx>" import symbol defined (checked incrementally)
+  // Bit 2: default "wasm.func.<idx>" code symbol defined (indexed upfront for forward targets)
+  // Bit 3: default "wasm.func.<idx>" symbol seen in sequential duplicate check
+  let slot_states : FixedArray[Byte] = if max_dense_idx >= 0 {
+    FixedArray::make(max_dense_idx + 1, b'\x00')
+  } else {
+    []
+  }
+  let custom_import_symbols : @hashset.HashSet[String] = HashSet([])
+  for import_ in decoded.imports {
+    let idx = import_.function_index
+    if idx < 0 || idx >= max_slots {
+      raise InvalidFunctionIndex(index=idx)
+    }
+    let state = slot_states[idx].to_int()
+    if (state & 1) != 0 {
+      raise DuplicateFunctionIndex(index=idx)
+    }
+    slot_states[idx] = (state | 1).to_byte()
+    let sym_name = import_.symbol.name
+    if sym_name.is_empty() {
+      raise DuplicateSymbol(name=sym_name)
+    }
+    match @artifact.parse_default_wasm_func_symbol(sym_name) {
+      Some(sym_idx) if sym_idx <= max_dense_idx => {
+        let sym_state = slot_states[sym_idx].to_int()
+        if (sym_state & 10) != 0 {
+          raise DuplicateSymbol(name=sym_name)
+        }
+        slot_states[sym_idx] = (sym_state | 10).to_byte()
+      }
+      _ =>
+        if !custom_import_symbols.insert_and_check(sym_name) {
+          raise DuplicateSymbol(name=sym_name)
+        }
+    }
+  }
+  // Index forward code targets upfront while preserving exact sequential diagnostics.
+  let custom_code_symbols : @hashset.HashSet[String] = HashSet([])
+  for function in decoded.functions {
+    let sym_name = function.identity.symbol.name
+    match @artifact.parse_default_wasm_func_symbol(sym_name) {
+      Some(sym_idx) if sym_idx <= max_dense_idx => {
+        let sym_state = slot_states[sym_idx].to_int()
+        slot_states[sym_idx] = (sym_state | 4).to_byte()
+      }
+      _ => custom_code_symbols.insert(sym_name)
+    }
+  }
   // Single-function images often have no helper calls. Avoid constructing
   // the full runtime symbol index until an external relocation needs it.
   let mut runtime_symbols : @hashset.HashSet[String]? = None
   let data_symbols = @hashset.HashSet::from_iter(
     expected.data_symbols.iter().map(symbol => symbol.name),
   )
-  let symbols = import_symbols.copy()
+  let seen_custom_symbols = custom_import_symbols.copy()
   for function in decoded.functions {
-    if function.identity.function_index < 0 ||
-      function.identity.function_index >= limits.max_function_slots {
-      raise InvalidFunctionIndex(index=function.identity.function_index)
+    let idx = function.identity.function_index
+    if idx < 0 || idx >= max_slots {
+      raise InvalidFunctionIndex(index=idx)
     }
-    if !function_indices.insert_and_check(function.identity.function_index) {
-      raise DuplicateFunctionIndex(index=function.identity.function_index)
+    let state = slot_states[idx].to_int()
+    if (state & 1) != 0 {
+      raise DuplicateFunctionIndex(index=idx)
     }
-    if function.identity.symbol.name.is_empty() ||
-      !symbols.insert_and_check(function.identity.symbol.name) {
-      raise DuplicateSymbol(name=function.identity.symbol.name)
+    slot_states[idx] = (state | 1).to_byte()
+    let sym_name = function.identity.symbol.name
+    if sym_name.is_empty() {
+      raise DuplicateSymbol(name=sym_name)
+    }
+    match @artifact.parse_default_wasm_func_symbol(sym_name) {
+      Some(sym_idx) if sym_idx <= max_dense_idx => {
+        let sym_state = slot_states[sym_idx].to_int()
+        if (sym_state & 8) != 0 {
+          raise DuplicateSymbol(name=sym_name)
+        }
+        slot_states[sym_idx] = (sym_state | 8).to_byte()
+      }
+      _ =>
+        if !seen_custom_symbols.insert_and_check(sym_name) {
+          raise DuplicateSymbol(name=sym_name)
+        }
     }
     for relocation in function.relocations {
       match relocation.target {
-        Code(symbol) =>
-          if !code_symbols.contains(symbol.name) &&
-            !import_symbols.contains(symbol.name) {
+        Code(symbol) => {
+          let ok = match @artifact.parse_default_wasm_func_symbol(symbol.name) {
+            Some(sym_idx) if sym_idx <= max_dense_idx =>
+              (slot_states[sym_idx].to_int() & 6) != 0
+            _ =>
+              custom_code_symbols.contains(symbol.name) ||
+              custom_import_symbols.contains(symbol.name)
+          }
+          if !ok {
             raise UnknownSymbol(kind="code", name=symbol.name)
           }
+        }
         External(symbol) => {
-          if import_symbols.contains(symbol.name) {
+          let is_import = match
+            @artifact.parse_default_wasm_func_symbol(symbol.name) {
+            Some(sym_idx) if sym_idx <= max_dense_idx =>
+              (slot_states[sym_idx].to_int() & 2) != 0
+            _ => custom_import_symbols.contains(symbol.name)
+          }
+          if is_import {
             continue
           }
           let symbols = match runtime_symbols {

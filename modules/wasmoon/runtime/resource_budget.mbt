@@ -284,20 +284,25 @@ struct InstanceAdmission {
 pub fn Store::reserve_instance(
   self : Store,
   module_? : @types.Module,
+  validated? : @validator.ValidatedModule,
 ) -> InstanceAdmission raise RuntimeError {
   self.ensure_open()
   let lease = self.resource_budget.map(budget => budget.reserve(Instances, 1L))
   errdefer (if lease is Some(lease) { lease.release() })
-  let compilation = match (self.resource_budget, module_) {
-    (Some(budget), Some(module_)) => Some(budget.admit_module(module_))
-    _ => None
+  let (compilation, accepted) = match
+    (self.resource_budget, validated, module_) {
+    (Some(budget), Some(validated), _) =>
+      (Some(budget.admit_module(validated.snapshot())), Some(validated))
+    (Some(budget), None, Some(module_)) =>
+      (Some(budget.admit_module(module_)), None)
+    _ => (None, None)
   }
   {
     owner: self.closed,
     consumed: Ref(false),
     lease,
     compilation,
-    validated: None,
+    validated: accepted,
   }
 }
 

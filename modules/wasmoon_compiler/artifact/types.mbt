@@ -5,8 +5,8 @@ pub using @code_object {type SourceSite, type Relocation, type RelocationTarget}
 pub using @native {type Signature, type ExternalSymbol}
 
 ///|
-/// Cwasm format with a contiguous, module-relative code image.
-pub const FORMAT_VERSION : Int32 = 14
+/// Cwasm format with hot/cold split metadata and a contiguous code image.
+pub const FORMAT_VERSION : Int32 = 15
 
 ///|
 /// Operating-system ABI assumed by generated code and unwind metadata.

@@ -219,14 +219,22 @@ fn new_native_store(
   }
   let closed = Ref(false)
   let tags : Array[@types.FuncType] = []
+  let func_type_indices : Array[Int32] = []
+  let func_owners : Array[FuncOwner] = []
+  let instances : Array[ModuleInstance] = []
   let managed_heap = MarkSweepHeap(resource_budget~)
   let funcref_registry = StoreFuncrefRegistry()
+  let native_types = StoreTypeRegistry()
   let references = StoreReferences(
     resource_budget,
     closed,
     tags,
     managed_heap,
     funcref_registry,
+    native_types,
+    func_type_indices,
+    func_owners,
+    instances,
     {
       native_execution,
       c_heap,
@@ -247,7 +255,7 @@ fn new_native_store(
     gc_trace: None,
     funcs: [],
     func_types: [],
-    func_type_indices: [],
+    func_type_indices,
     tables: [],
     mems: [],
     globals: [],
@@ -258,8 +266,8 @@ fn new_native_store(
     heap: managed_heap,
     module_types: [],
     module_rec_groups: [],
-    func_owners: [],
-    instances: [],
+    func_owners,
+    instances,
     jit_tables: [],
     jit_table_owners: [],
     wasi_mem_addr: None,
@@ -267,7 +275,7 @@ fn new_native_store(
     native_execution,
     native_errors: Map([]),
     funcref_registry,
-    native_types: StoreTypeRegistry(),
+    native_types,
     suspended_executions: Map([]),
     next_suspended_execution_id: 0L,
     guest_continuations: Map([]),
@@ -501,7 +509,10 @@ fn Store::alloc_func_inst(
   self.ensure_open()
   let lifetime = FunctionIdentity::{ active: Ref(true), }
   self.on_instantiation_rollback(fn() { lifetime.active.val = false })
-  let idx = self.push_allocation(self.funcs, { callable: func, lifetime, })
+  let idx = self.push_allocation(self.funcs, {
+    callable: Eager(func),
+    lifetime,
+  })
   self.push_allocation(self.func_types, func_type) |> ignore
   self.push_allocation(self.func_type_indices, type_idx) |> ignore
   self.push_allocation(self.func_owners, owner) |> ignore
@@ -520,6 +531,48 @@ pub fn Store::alloc_func(
     raise UndefinedElement
   }
   self.alloc_func_inst(WasmFunc(code), signature, type_idx, Unowned)
+}
+
+///|
+/// Allocate all local functions of `validated` in one contiguous Store range,
+/// sharing one lifetime token and one instantiation rollback entry.
+pub fn Store::alloc_module_funcs(
+  self : Store,
+  validated : @validator.ValidatedModule,
+) -> Int32 raise RuntimeError {
+  self.ensure_open()
+  let count = validated.local_function_count()
+  let base = self.funcs.length()
+  if count <= 0 {
+    return base
+  }
+  let lifetime = FunctionIdentity::{ active: Ref(true), }
+  self.on_instantiation_rollback(fn() {
+    lifetime.active.val = false
+    self.funcs.truncate(base)
+    self.funcs.shrink_to_fit()
+    self.func_types.truncate(base)
+    self.func_types.shrink_to_fit()
+    self.func_type_indices.truncate(base)
+    self.func_type_indices.shrink_to_fit()
+    self.func_owners.truncate(base)
+    self.func_owners.shrink_to_fit()
+  })
+  let funcs = validated.funcs()
+  let types = validated.types()
+  for i in 0..<count {
+    guard i < funcs.length() else { raise UndefinedElement }
+    let type_idx = funcs[i]
+    guard type_idx >= 0 && type_idx < types.length() else {
+      raise UndefinedElement
+    }
+    let signature = validated.validated_func_type_at(type_idx)
+    self.funcs.push({ callable: LazyWasm(validated, i), lifetime, })
+    self.func_types.push(signature)
+    self.func_type_indices.push(type_idx)
+    self.func_owners.push(Unowned)
+  }
+  base
 }
 
 ///|
@@ -996,7 +1049,10 @@ pub fn Store::get_func_inst(
   if idx < 0 || idx >= self.funcs.length() {
     raise UndefinedElement
   }
-  self.funcs[idx].callable
+  match self.funcs[idx].resolve() {
+    Some(inst) => inst
+    None => raise UndefinedElement
+  }
 }
 
 ///|
@@ -1010,7 +1066,7 @@ pub fn Store::get_func_inst_opt(self : Store, idx : Int32) -> FuncInst? {
   if idx < 0 || idx >= self.funcs.length() {
     None
   } else {
-    Some(self.funcs[idx].callable)
+    self.funcs[idx].resolve()
   }
 }
 
@@ -1060,19 +1116,36 @@ pub fn Store::get_func_canonical_type_idx(
   self : Store,
   func_addr : Int32,
 ) -> Int32 {
-  if func_addr < 0 || func_addr >= self.func_owners.length() {
+  get_func_canonical_type_idx_from_tables(
+    self.native_types,
+    self.func_type_indices,
+    self.func_owners,
+    self.instances,
+    func_addr,
+  )
+}
+
+///|
+fn get_func_canonical_type_idx_from_tables(
+  native_types : StoreTypeRegistry,
+  func_type_indices : Array[Int32],
+  func_owners : Array[FuncOwner],
+  instances : Array[ModuleInstance],
+  func_addr : Int32,
+) -> Int32 {
+  if func_addr < 0 || func_addr >= func_owners.length() {
     return -1
   }
-  let owner_idx = match self.func_owners[func_addr] {
+  let owner_idx = match func_owners[func_addr] {
     Module(idx) => idx
     HostFunc => {
       // Host function types are declared in the importing module's type graph.
-      for instance in self.instances {
+      for instance in instances {
         for index in 0..<instance.func_addrs.length() {
           if instance.func_addrs[index] == func_addr &&
             index < instance.func_type_indices.length() {
             let type_index = instance.func_type_indices[index]
-            return self.native_types.register(instance)[type_index]
+            return native_types.register(instance)[type_index]
           }
         }
       }
@@ -1080,15 +1153,15 @@ pub fn Store::get_func_canonical_type_idx(
     }
     Unowned => return -1
   }
-  if owner_idx >= self.instances.length() {
+  if owner_idx >= instances.length() {
     return -1
   }
-  let instance = self.instances[owner_idx]
-  let type_idx = self.func_type_indices[func_addr]
+  let instance = instances[owner_idx]
+  let type_idx = func_type_indices[func_addr]
   if type_idx < 0 || type_idx >= instance.canonical_type_indices.length() {
     return -1
   }
-  self.native_types.register(instance)[type_idx]
+  native_types.register(instance)[type_idx]
 }
 
 ///|
