@@ -434,6 +434,36 @@ test "partially overlapping spill lifetimes reuse the first compatible slot" {
 }
 
 ///|
+test "a reused spill slot still conflicts with a middle occupant" {
+  let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
+  let read = id => {
+    @regalloc.Operand::use_reg(value(id)).with_constraint(AnyLocation)
+  }
+  // Homes are assigned in value order. Only value 1 overlaps value 3.
+  let function : TestFunction = {
+    value_count: 4,
+    block_parameters: [],
+    instructions: [
+      [def(0)],
+      [read(0)],
+      [def(1)],
+      [def(3)],
+      [read(3)],
+      [read(1)],
+      [def(2)],
+      [read(2)],
+    ],
+  }
+  let plan = @regalloc.allocate_function(function, MachineEnv([], [int_reg(0)]))
+  debug_inspect(
+    [
+      for id in 0..<4 => plan.value_location(id).unwrap().spill_index().unwrap()
+    ],
+    content="[0, 0, 0, 1]",
+  )
+}
+
+///|
 test "spill slots reuse the hole in a fragmented CFG lifetime" {
   let def = id => @regalloc.Operand::def(value(id)).with_constraint(AnyLocation)
   let read = id => {

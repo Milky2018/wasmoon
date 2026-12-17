@@ -696,7 +696,7 @@ test "production eviction accounts for and removes every conflicting bundle" {
     1,
     probe,
     statistics,
-    conflict_policy=unlimited_conflicts(),
+    conflict_policy=split_conflicts(context.weights[2] - 1),
   )
   let probe_snapshot : BundleProbeSnapshot = {
     conflicts: probe.conflicts,
@@ -824,6 +824,54 @@ test "production eviction accounts for and removes every conflicting bundle" {
       probe_first_conflict_snapshot(cutoff_probe),
     ),
     content="(true, [0, 1], 5, Some({ block: 0, inst: 1 }))",
+  )
+}
+
+///|
+test "a split probe stops at an equal weight owner but honors an earlier clobber" {
+  let ranges = LiveRangeSet([0])
+  ranges.add_range(bundle_test_range(0, Int, 4, 5, []))
+  ranges.add_range(bundle_test_range(1, Int, 7, 8, []))
+  ranges.add_range(bundle_test_range(2, Int, 0, 9, []))
+  let (segments, _) = build_allocation_segments(ranges)
+  let context = test_allocation_context([[0], [1], [2]], segments, [0])
+  let occupied = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    1,
+    segments,
+    [0, 1, 2],
+    [0, 0, 0],
+    [0],
+  )
+  occupied.insert(0, 0)
+  occupied.insert(0, 1)
+  let clobbers = RegisterClobberIndex(1)
+  clobbers.by_register[0].push(
+    RegisterEvent(ProgramPoint(0, 2), InstructionClobber, [0]),
+  )
+  let probe = BundleRegisterProbe([])
+  let statistics = BundleAllocationCounters()
+  probe_bundle_register(
+    2,
+    0,
+    context,
+    context.segments[2],
+    occupied,
+    clobbers,
+    [0, 0, 0],
+    1,
+    probe,
+    statistics,
+    conflict_policy=split_conflicts(context.weights[2] - 1),
+  )
+  debug_inspect(
+    (
+      statistics.occupied_segments_scanned,
+      probe.cutoff_exceeded,
+      probe.clobbered,
+      probe_first_conflict_snapshot(probe),
+    ),
+    content="(1, false, true, Some({ block: 0, inst: 2 }))",
   )
 }
 

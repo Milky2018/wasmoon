@@ -299,8 +299,8 @@ priv struct BundleProbeConflictPolicy {
 }
 
 ///|
-fn unlimited_conflicts() -> BundleProbeConflictPolicy {
-  { kind: 0, limit: 0, }
+fn split_conflicts(eviction_limit : Int32) -> BundleProbeConflictPolicy {
+  { kind: 0, limit: eviction_limit, }
 }
 
 ///|
@@ -546,12 +546,13 @@ fn probe_bundle_register(
         result.first_conflict = occupied.segments[later].range.start
         result.has_first_conflict = true
       }
-      let cutoff_exceeded = conflict_policy.kind == 2 ||
-        (
-          conflict_policy.kind == 1 &&
-          result.conflict_cost > conflict_policy.limit
-        )
-      if cutoff_exceeded {
+      if conflict_policy.kind == 2 ||
+        result.conflict_cost > conflict_policy.limit {
+        if conflict_policy.kind == 0 {
+          // Eviction is ruled out. Keep the split candidate and check for
+          // an earlier clobber below.
+          break
+        }
         result.cutoff_exceeded = true
         return
       }
@@ -567,8 +568,7 @@ fn probe_bundle_register(
       bundle_index = bundle_index + 1
     }
   }
-  // A clobber can only rule out eviction or change the split point. A
-  // candidate that exceeded the cost limit needs neither query.
+  // A clobber can rule out eviction or move the split point earlier.
   let clobber = clobbers.first_intersection(register, bundle_segments, occupied)
   if clobber.present {
     result.clobbered = true
@@ -1699,7 +1699,7 @@ fn[F : FunctionView] allocate_bundles(
       -1
     }
     let mut conflict_policy = if can_split {
-      unlimited_conflicts()
+      split_conflicts(eviction_limit)
     } else {
       limited_conflicts(eviction_limit)
     }
