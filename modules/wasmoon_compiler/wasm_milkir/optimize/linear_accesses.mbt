@@ -41,7 +41,7 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
         continue
       }
       guard inst.opcode is Memory(LoadAt(I32, _) | StoreAt(I32, _)) &&
-        heap_i32_address(f, inst) is Some((_, index, offset)) &&
+        heap_i32_address(f, inst) is Some((mem_base, index, offset)) &&
         offset >= 0L &&
         offset <= 0xffffffffL else {
         previous = None
@@ -123,34 +123,60 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
       if in_bounds &&
         previous is Some(first) &&
         first.opcode is Memory(StoreAt(I32, off)) &&
-        (
-          off + 4L == offset ||
-          (off == offset + 4L && first.metadata.contains(NonTrappingUnshared))
-        ) &&
-        @generic.same_address_expression(f, first.args[0], addr, 6) &&
         f.defining_inst(first.args[1])
         is Some({ opcode: Scalar(IntConst(first_bits)), .. }) &&
         f.defining_inst(inst.args[1])
         is Some({ opcode: Scalar(IntConst(second_bits)), .. }) {
-        let (base_off, lo, hi) = if off < offset {
-          (off, first_bits, second_bits)
+        let merged_plan : (@milkir.Value, Int64, Int64, Int64)? = if (
+            off + 4L == offset ||
+            (off == offset + 4L && first.metadata.contains(NonTrappingUnshared))
+          ) &&
+          @generic.same_address_expression(f, first.args[0], addr, 6) {
+          if off < offset {
+            Some((addr, off, first_bits, second_bits))
+          } else {
+            Some((addr, offset, second_bits, first_bits))
+          }
+        } else if heap_i32_address(f, first) is Some((first_mem, first_idx, _)) &&
+          first_mem == mem_base &&
+          f.defining_inst(first_idx)
+          is Some({ opcode: Scalar(IntConst(k1)), .. }) &&
+          f.defining_inst(index) is Some({ opcode: Scalar(IntConst(k2)), .. }) &&
+          k1 >= 0L &&
+          k2 >= 0L {
+          let c1 = k1 + off
+          let c2 = k2 + offset
+          if c1 + 4L == c2 {
+            Some((first.args[0], off, first_bits, second_bits))
+          } else if c1 == c2 + 4L &&
+            first.metadata.contains(NonTrappingUnshared) {
+            Some((addr, offset, second_bits, first_bits))
+          } else {
+            None
+          }
         } else {
-          (offset, second_bits, first_bits)
+          None
         }
-        let packed = f.new_value(I64)
-        let bits = (lo & 0xffffffffL) | (hi << 32)
-        if replacements is None {
-          replacements = Some(Map([]))
+        if merged_plan is Some((target_addr, base_off, lo, hi)) {
+          let packed = f.new_value(I64)
+          let bits = (lo & 0xffffffffL) | (hi << 32)
+          if replacements is None {
+            replacements = Some(Map([]))
+          }
+          replacements.unwrap()[first.id] = f.new_inst(
+            Scalar(IntConst(bits)),
+            [],
+            [packed],
+          )
+          inst.set_opcode(Memory(StoreAt(I64, base_off)))
+          inst.args[0] = target_addr
+          inst.args[1] = packed
+          covered = Some((target_addr, base_off + 8L))
+          previous = None
+          changed = true
+        } else {
+          previous = Some(inst)
         }
-        replacements.unwrap()[first.id] = f.new_inst(
-          Scalar(IntConst(bits)),
-          [],
-          [packed],
-        )
-        inst.set_opcode(Memory(StoreAt(I64, base_off)))
-        inst.args[1] = packed
-        previous = None
-        changed = true
       } else {
         previous = Some(inst)
       }

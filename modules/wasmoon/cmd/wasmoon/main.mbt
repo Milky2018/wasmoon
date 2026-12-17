@@ -79,7 +79,7 @@ fn build_command() -> @argparse.Command {
   )
   let formbt : @argparse.FlagArg = FlagArg(
     "formbt",
-    about="Tune JIT code generation for MoonBit linear-memory Wasm",
+    about="Tune JIT code generation for MoonBit Wasm",
   )
   Command(
     "wasmoon",

@@ -71,6 +71,8 @@ pub fn data_drop(@milkir.FunctionBuilder, RuntimeSymbols, @milkir.Value, Int32) 
 
 pub fn decode(@milkir.ExtOp) -> WasmOpcode?
 
+pub fn decode_context_field(@milkir.ContextField) -> WasmContextField?
+
 pub fn decode_error(@milkir.ExtOp) -> String?
 
 pub fn decode_global_cell_context_field(@milkir.ContextField) -> Int32?
@@ -191,6 +193,15 @@ pub fn RuntimeSymbols::equal(Self, Self) -> Bool
 pub fn RuntimeSymbols::not_equal(Self, Self) -> Bool
 pub fn RuntimeSymbols::symbol_name(Self, WasmRuntimeHelper) -> String
 pub fn RuntimeSymbols::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WasmContextField {
+  MemoryBase(Int32)
+  GlobalCell(Int32)
+}
+pub fn WasmContextField::equal(Self, Self) -> Bool
+pub fn WasmContextField::not_equal(Self, Self) -> Bool
+pub fn WasmContextField::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WasmDefinedTypeContract {

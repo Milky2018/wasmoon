@@ -176,14 +176,7 @@ fn definitions(
       | "component"
       | "component-test",
       "optimize",
-    ) =>
-      [
-        (
-          "formbt",
-          Some(false),
-          "Tune JIT code for MoonBit linear memory (--formbt)",
-        ),
-      ]
+    ) => [("formbt", Some(false), "Tune JIT code for MoonBit Wasm (--formbt)")]
     _ => []
   }
 }

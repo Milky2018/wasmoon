@@ -2207,17 +2207,12 @@ pub fn lower_to_sink(
   fn resolve_context_field(
     field : @milkir.ContextField,
   ) -> @native_types.EnvironmentField? {
-    match @wasm_milkir.decode_memory_base_context_field(field) {
-      Some(memory_index) => Some((environment.memory_base_field)(memory_index))
-      None =>
-        match
-          (
-            @wasm_milkir.decode_global_cell_context_field(field),
-            environment.global_cell_field,
-          ) {
-          (Some(global_index), Some(resolve)) => Some(resolve(global_index))
-          _ => None
-        }
+    match @wasm_milkir.decode_context_field(field) {
+      Some(MemoryBase(memory_index)) =>
+        Some((environment.memory_base_field)(memory_index))
+      Some(GlobalCell(global_index)) =>
+        environment.global_cell_field.map(resolve => resolve(global_index))
+      None => None
     }
   }
   @milkir_native.lower_dialect_to_sink(

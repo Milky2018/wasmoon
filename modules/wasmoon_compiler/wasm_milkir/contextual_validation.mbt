@@ -75,7 +75,7 @@ struct WasmValidationContext {
   table_contract : (Int32) -> WasmTableContract?
   tag_contract : (Int32) -> WasmFunctionContract?
   memory_exists : (Int32) -> Bool
-  global_count : Int32
+  global_count : Int32?
   data_segment_exists : (Int32) -> Bool
   element_segment_type : (Int32) -> @milkir.Type?
 }
@@ -101,7 +101,7 @@ pub fn WasmValidationContext::new(
   memory32_min_bytes~ : Int64 = 0L,
   function_types~ : Map[Int32, Int32] = Map([]),
   function_effects~ : Map[Int32, WasmFunctionEffects] = Map([]),
-  global_count~ : Int32 = -1,
+  global_count? : Int32,
 ) -> WasmValidationContext {
   let finality : Map[Int32, Bool] = Map([])
   for index in final_types {
@@ -983,8 +983,8 @@ pub fn WasmValidationContext::validate_global_value(
   }
   match data {
     ContextField(field, _, _) =>
-      match decode_memory_base_context_field(field) {
-        Some(memory_index) =>
+      match decode_context_field(field) {
+        Some(MemoryBase(memory_index)) =>
           if (self.memory_exists)(memory_index) {
             None
           } else {
@@ -995,22 +995,19 @@ pub fn WasmValidationContext::validate_global_value(
               ),
             )
           }
-        None =>
-          match decode_global_cell_context_field(field) {
-            Some(global_index) =>
-              if self.global_count < 0 ||
-                (global_index >= 0 && global_index < self.global_count) {
-                None
-              } else {
-                Some(
-                  contextual_message(
-                    "global_cell",
-                    "unknown global index \{global_index}",
-                  ),
-                )
-              }
-            None => Some("invalid Wasm context field after local validation")
+        Some(GlobalCell(global_index)) =>
+          match self.global_count {
+            None => None
+            Some(count) if global_index >= 0 && global_index < count => None
+            Some(_) =>
+              Some(
+                contextual_message(
+                  "global_cell",
+                  "unknown global index \{global_index}",
+                ),
+              )
           }
+        None => Some("invalid Wasm context field after local validation")
       }
   }
 }

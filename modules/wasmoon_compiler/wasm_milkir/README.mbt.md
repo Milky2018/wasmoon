@@ -33,12 +33,17 @@ opcode families directly. In particular, the Wasm frontend consumes SIMD
 `memidx`, alignment, and offset fields while constructing the effective address;
 the resulting MilkIR `VectorOp` carries only vector load/store semantics.
 
-Linear-memory base pointers use MilkIR `GlobalValue` declarations rather than a
-Wasm extension opcode. `memory_base_context_field` identifies the memory index,
-the declaration records `Heap(memidx)` provenance, and the frontend chooses
-`Stable` only when the embedding guarantees that the base cannot move during
-the function invocation. Contextual validation checks that the memory exists;
-`wasm_milkir/native` resolves the opaque field through its embedding environment.
+Linear-memory base pointers and inline module global cells use MilkIR
+`GlobalValue` declarations (`WasmContextField` / `decode_context_field`) rather
+than Wasm extension opcodes. `memory_base_context_field` identifies the memory
+index with `Heap(memidx)` provenance, choosing `Stable` only when the embedding
+guarantees that the base cannot move during the function invocation. When
+`EmbeddingEnvironment.inline_globals` is enabled for a shaped `VMContext`,
+`global_cell_context_field` / `load_global_cell` load the stable global-cell
+pointer with `Context` provenance so global reads/writes stay disambiguated from
+linear memory. Contextual validation checks that the referenced memory or global
+index exists; `wasm_milkir/native` resolves the opaque field through its
+embedding environment.
 
 The `frontend` package translates decoded `wasm_core` modules into MilkIR. Its
 `EmbeddingEnvironment` requires an explicit runtime symbol prefix and optional

@@ -393,3 +393,61 @@ test "rebased distinct constant-address stores merge and 64-bit unsigned 32-bit 
     202L,
   ])
 }
+
+///|
+test "descending distinct-base constant stores merge and legacy contexts avoid global-cell hoisting" {
+  let m = @core_wat.parse(
+    (
+      #|(module (memory 1)
+      #| (global $g (mut i32) (i32.const 5))
+      #| (func (export "desc_distinct_const") (result i64)
+      #|   i32.const 20 i32.const 0x55667788 i32.store
+      #|   i32.const 16 i32.const 0x11223344 i32.store
+      #|   i32.const 16 i64.load)
+      #| (func (export "untaken_global_loop") (param $n i32) (param $take i32) (result i32)
+      #|   (local $acc i32)
+      #|   loop $l
+      #|     local.get $take if
+      #|       local.get $acc global.get $g i32.add local.set $acc
+      #|     end
+      #|     local.get $acc i32.const 1 i32.add local.set $acc
+      #|     local.get $n i32.const 1 i32.sub local.tee $n br_if $l
+      #|   end
+      #|   local.get $acc))
+    ),
+  )
+  let validated = validate_module_for_execution(m)
+  let (a, db) = compile_validated_module_to_jit(
+    validated,
+    debug=false,
+    dump_on_trap=true,
+    opt_level=2,
+    formbt=true,
+  )
+  let desc_ir = db.unwrap().get(0).unwrap().ir
+  inspect(desc_ir.contains("store.i64"), content="true")
+  let legacy_ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    @wasmoon.wasm_frontend_embedding_environment(context_shape=Legacy),
+  )
+  let legacy_val = @wasm_frontend.wasm_validation_context(legacy_ctx)
+  let legacy_body = @wasm_frontend.translate_function_body(
+    legacy_ctx,
+    "untaken_global_loop",
+    m.validated_func_type_at(m.funcs[1]),
+    m.codes[1].locals,
+    m.codes[1].body,
+  )
+  @wasm_optimize.optimize_with_level(legacy_body, legacy_val, O2) |> ignore
+  inspect(legacy_body.print().contains("wasm:1"), content="false")
+  let jit = @jit.JITModule::load_artifact(
+    verify_compiled_jit_artifact(a),
+    @core_jit.build_func_signatures(m),
+  )
+  defer jit.close()
+  assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
+  debug_inspect(
+    jit.call_with_context(jit.get_func(0).unwrap(), []),
+    content="[6153737367135073092]",
+  )
+}

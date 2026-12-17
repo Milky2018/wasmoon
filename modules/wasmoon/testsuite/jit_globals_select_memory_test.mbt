@@ -1,5 +1,5 @@
 ///|
-test "differential: inline and legacy globals stay disambiguated from linear memory across calls" {
+test "differential: shaped VMContext globals stay disambiguated from linear memory across O0..O3" {
   let wat =
     #|(module
     #|  (memory 1)
@@ -37,14 +37,16 @@ test "differential: inline and legacy globals stay disambiguated from linear mem
     #|    (i64.add (local.get $acc) (i64.extend_i32_s (i32.load (i32.const 48))))
     #|  )
     #|)
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(5)]),
-    content="matched",
-  )
+  for level in [0, 1, 2, 3] {
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(wat, "run", [I32(5)], level),
+      content="matched",
+    )
+  }
 }
 
 ///|
-test "differential: 32-bit and 64-bit bit-test select patterns including unsigned 32-bit masks" {
+test "differential: 32-bit and 64-bit bit-test select patterns across O0..O3" {
   let wat =
     #|(module
     #|  (func (export "run") (param $x32 i32) (param $x64 i64) (param $m64 i64) (result i64)
@@ -87,24 +89,31 @@ test "differential: 32-bit and 64-bit bit-test select patterns including unsigne
     [I32(12), I64(-1L), I64(0x100000000L)],
     [I32(8), I64(0x100000000L), I64(0x80000000L)],
   ]
-  for args in cases {
-    inspect(@testsuite.compare_jit_interp(wat, "run", args), content="matched")
+  for level in [0, 1, 2, 3] {
+    for args in cases {
+      inspect(
+        @testsuite.compare_jit_interp_with_opt_level(wat, "run", args, level),
+        content="matched",
+      )
+    }
   }
 }
 
 ///|
-test "differential: rebased constant-offset stores and paired memory loads" {
+test "differential: ascending and descending constant-offset stores and paired loads across O0..O3" {
   let wat =
     #|(module
     #|  (memory 1)
     #|  (func (export "run") (param $base i32) (result i64)
     #|    (i32.store (i32.const 16) (i32.const 0x11223344))
     #|    (i32.store (i32.const 20) (i32.const 0x55667788))
+    #|    (i32.store (i32.const 28) (i32.const 0x76543210))
+    #|    (i32.store (i32.const 24) (i32.const 0x0fedcba9))
     #|    (drop (i32.load offset=12 (local.get $base)))
     #|    (i32.store offset=8 (local.get $base) (i32.const 0x13572468))
     #|    (i32.store offset=4 (local.get $base) (i32.const 0x24681357))
     #|    (i64.xor
-    #|      (i64.load (i32.const 16))
+    #|      (i64.xor (i64.load (i32.const 16)) (i64.load (i32.const 24)))
     #|      (i64.add
     #|        (i64.extend_i32_u (i32.load offset=4 (local.get $base)))
     #|        (i64.shl
@@ -112,8 +121,69 @@ test "differential: rebased constant-offset stores and paired memory loads" {
     #|          (i64.const 32))))
     #|  )
     #|)
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(64)]),
-    content="matched",
-  )
+  for level in [0, 1, 2, 3] {
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(wat, "run", [I32(64)], level),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "differential: multi-guard call_ref loop specialization and funcref hoisting across O0..O3" {
+  let wat =
+    #|(module
+    #|  (type $bin (func (param i32 i32) (result i32)))
+    #|  (elem declare func $step_a $step_b $step_alt)
+    #|  (func $step_a (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|    (i32.add (local.get $acc) (i32.add (local.get $i) (i32.const 1))))
+    #|  (func $step_b (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|    (i32.add (local.get $acc) (i32.mul (local.get $i) (i32.const 3))))
+    #|  (func $step_alt (type $bin) (param $acc i32) (param $i i32) (result i32)
+    #|    (i32.sub (local.get $acc) (local.get $i)))
+    #|  (func $drive (param $f (ref $bin)) (param $g (ref $bin)) (param $n i32) (result i32)
+    #|    (local $i i32)
+    #|    (local $acc i32)
+    #|    (loop $l
+    #|      (if (i32.lt_s (local.get $i) (local.get $n))
+    #|        (then
+    #|          (local.set $acc
+    #|            (call_ref $bin (local.get $acc) (local.get $i) (local.get $f)))
+    #|          (local.set $acc
+    #|            (call_ref $bin (local.get $acc) (local.get $i) (local.get $g)))
+    #|          (local.set $acc
+    #|            (call_ref $bin (local.get $acc) (i32.const 2) (ref.func $step_a)))
+    #|          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+    #|          (br $l)
+    #|        )
+    #|      )
+    #|    )
+    #|    (local.get $acc)
+    #|  )
+    #|  (func (export "run") (param $mode i32) (param $n i32) (result i32)
+    #|    (if (result i32) (local.get $mode)
+    #|      (then (call $drive (ref.func $step_a) (ref.func $step_b) (local.get $n)))
+    #|      (else (call $drive (ref.func $step_alt) (ref.func $step_b) (local.get $n))))
+    #|  )
+    #|)
+  for level in [0, 1, 2, 3] {
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(
+        wat,
+        "run",
+        [I32(1), I32(8)],
+        level,
+      ),
+      content="matched",
+    )
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(
+        wat,
+        "run",
+        [I32(0), I32(8)],
+        level,
+      ),
+      content="matched",
+    )
+  }
 }

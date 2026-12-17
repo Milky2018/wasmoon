@@ -1144,6 +1144,55 @@ fn store_absorbs_constant_payload(
 }
 
 ///|
+/// Return `Some(Some((input, selected_constant)))` when `masked` fuses into an
+/// immediate bit-test branch or select, `Some(None)` when fused into a register
+/// bit-test branch or select, or `None` when `masked` is not fused.
+fn bit_test_fusion_for_mask(
+  masked : @milkir.Value,
+  facts : SelectionFacts,
+) -> (@milkir.Value, @milkir.Value)?? {
+  let match_condition_consumer = fn(
+    cond : @milkir.Value,
+  ) -> (@milkir.Value, @milkir.Value)?? {
+    let consumer = facts.consumers[cond.id]
+    if consumer == -1 && facts.supports_bit_test_branch {
+      return match select_branch_lowering(cond, facts) {
+        Some(BitTestImmediate(input, selected_constant, _, _)) =>
+          Some(Some((input, selected_constant)))
+        Some(BitTest(_, _, _)) => Some(None)
+        _ => None
+      }
+    }
+    if facts.uses[cond.id] == 1 &&
+      consumer >= 0 &&
+      facts.supports_bit_test_select &&
+      facts.function.instruction_by_id(consumer) is Some(sel_inst) &&
+      sel_inst.opcode is Scalar(Select) &&
+      sel_inst.args.get(0) == Some(cond) {
+      return match select_scalar_lowering(sel_inst, facts) {
+        Some(BitTestImmediateSelect(input, selected_constant, _, _, _, _)) =>
+          Some(Some((input, selected_constant)))
+        Some(BitTestSelect(_, _, _, _, _)) => Some(None)
+        _ => None
+      }
+    }
+    None
+  }
+  if match_condition_consumer(masked) is Some(fused) {
+    return Some(fused)
+  }
+  if facts.uses[masked.id] == 1 &&
+    facts.consumers[masked.id] >= 0 &&
+    facts.function.instruction_by_id(facts.consumers[masked.id])
+    is Some(cmp_inst) &&
+    cmp_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
+    cmp_inst.results is [condition] {
+    return match_condition_consumer(condition)
+  }
+  None
+}
+
+///|
 fn consumer_selects_constant(
   constant : @milkir.Value,
   consumer_id : Int32,
@@ -1229,49 +1278,12 @@ fn consumer_selects_constant(
     }
   }
   if instruction.opcode is Scalar(IntBinary(And)) &&
-    instruction.results is [masked] {
-    if facts.consumers[masked.id] == -1 &&
-      select_branch_lowering(masked, facts)
-      is Some(BitTestImmediate(input, selected_constant, _, _)) &&
-      selected_constant == constant &&
-      input != constant {
-      return true
-    }
-    if facts.uses[masked.id] == 1 &&
-      facts.consumers[masked.id] >= 0 &&
-      facts.function.instruction_by_id(facts.consumers[masked.id])
-      is Some(next_inst) {
-      if next_inst.opcode is Scalar(Select) &&
-        next_inst.args.get(0) == Some(masked) &&
-        select_scalar_lowering(next_inst, facts)
-        is Some(BitTestImmediateSelect(input, selected_constant, _, _, _, _)) &&
-        selected_constant == constant &&
-        input != constant {
-        return true
-      }
-      if next_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-        next_inst.results is [condition] {
-        if facts.consumers[condition.id] == -1 &&
-          select_branch_lowering(condition, facts)
-          is Some(BitTestImmediate(input, selected_constant, _, _)) &&
-          selected_constant == constant &&
-          input != constant {
-          return true
-        }
-        if facts.uses[condition.id] == 1 &&
-          facts.consumers[condition.id] >= 0 &&
-          facts.function.instruction_by_id(facts.consumers[condition.id])
-          is Some(sel_inst) &&
-          sel_inst.opcode is Scalar(Select) &&
-          sel_inst.args.get(0) == Some(condition) &&
-          select_scalar_lowering(sel_inst, facts)
-          is Some(BitTestImmediateSelect(input, selected_constant, _, _, _, _)) &&
-          selected_constant == constant &&
-          input != constant {
-          return true
-        }
-      }
-    }
+    instruction.results is [masked] &&
+    bit_test_fusion_for_mask(masked, facts)
+    is Some(Some((input, selected_constant))) &&
+    selected_constant == constant &&
+    input != constant {
+    return true
   }
   if store_absorbs_constant_payload(instruction, constant, facts) {
     let mut other_uses_absorbed = true
@@ -1417,50 +1429,7 @@ fn compute_should_defer_instruction(
       } else {
         false
       }
-    Scalar(IntBinary(And)) => {
-      let consumer = facts.consumers[result.id]
-      if consumer == -1 {
-        facts.supports_bit_test_branch &&
-        select_branch_lowering(result, facts)
-        is Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _))
-      } else if consumer >= 0 &&
-        facts.function.instruction_by_id(consumer) is Some(next_inst) {
-        if facts.supports_bit_test_select &&
-          next_inst.opcode is Scalar(Select) &&
-          next_inst.args.get(0) == Some(result) {
-          select_scalar_lowering(next_inst, facts)
-          is Some(
-            BitTestSelect(_, _, _, _, _)
-            | BitTestImmediateSelect(_, _, _, _, _, _),
-          )
-        } else if next_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-          next_inst.results is [cond] &&
-          facts.uses[cond.id] == 1 {
-          if facts.consumers[cond.id] == -1 {
-            facts.supports_bit_test_branch &&
-            select_branch_lowering(cond, facts)
-            is Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _))
-          } else if facts.supports_bit_test_select &&
-            facts.consumers[cond.id] >= 0 &&
-            facts.function.instruction_by_id(facts.consumers[cond.id])
-            is Some(sel_inst) &&
-            sel_inst.opcode is Scalar(Select) &&
-            sel_inst.args.get(0) == Some(cond) {
-            select_scalar_lowering(sel_inst, facts)
-            is Some(
-              BitTestSelect(_, _, _, _, _)
-              | BitTestImmediateSelect(_, _, _, _, _, _),
-            )
-          } else {
-            false
-          }
-        } else {
-          false
-        }
-      } else {
-        false
-      }
-    }
+    Scalar(IntBinary(And)) => bit_test_fusion_for_mask(result, facts) is Some(_)
     Scalar(IntBinary(Mul)) =>
       if facts.wide_multiply_partners[instruction.id] is Some(_) {
         false

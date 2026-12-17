@@ -70,6 +70,8 @@ pub fn data_drop(@milkir.FunctionBuilder, @Milky2018/wasmoon_compiler/wasm_milki
 
 pub fn decode(@milkir.ExtOp) -> @Milky2018/wasmoon_compiler/wasm_milkir.WasmOpcode?
 
+pub fn decode_context_field(@milkir.ContextField) -> @Milky2018/wasmoon_compiler/wasm_milkir.WasmContextField?
+
 pub fn decode_error(@milkir.ExtOp) -> String?
 
 pub fn decode_global_cell_context_field(@milkir.ContextField) -> Int32?
@@ -188,6 +190,8 @@ pub fn wasm_funcref_type() -> @milkir.Type
 pub using @milkir {type Function}
 
 pub using @Milky2018/wasmoon_compiler/wasm_milkir {type RuntimeSymbols}
+
+pub using @Milky2018/wasmoon_compiler/wasm_milkir {type WasmContextField}
 
 pub using @Milky2018/wasmoon_compiler/wasm_milkir {type WasmDefinedTypeContract}
 

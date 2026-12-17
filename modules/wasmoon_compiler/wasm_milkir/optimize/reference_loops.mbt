@@ -154,34 +154,13 @@ fn specialize_reference_loop_at(
     }
   }
   let body = sources.filter(block => reached.contains(block.id))
-  let size = body.fold(init=0, fn(total, block) {
-    total + block.instruction_count()
-  })
-  if !valid || body.length() > 48 || size > 192 {
+  guard collect_checked_loop_writes(function, body) is Some((size, writes)) else {
     return false
   }
-  // Collection preserves logical fields and executable records.
-  // Reentry, heap replacement, suspension or any remaining callback does not.
-  let writes : Array[@effects.Location] = []
-  for block in body {
-    for id in function.block_instruction_ids(block) {
-      let effects = @effects.analyze(
-        function.instruction_by_id(id).unwrap().opcode,
-      )
-      if !effects.preserves_checked_references() {
-        valid = false
-      }
-      if effects.write is Some(write) {
-        writes.push(write)
-      }
-    }
-  }
-  if !reference_loop_invariant(
+  if !valid ||
+    !reference_loop_invariant(
       reference, loop_, definitions, producers, context, writes,
     ) {
-    valid = false
-  }
-  if !valid {
     return false
   }
   let tail_ids : Map[Int32, Bool] = Map([])
@@ -214,23 +193,9 @@ fn specialize_reference_loop_at(
     return false
   }
   fn replace(inst : @milkir.Inst) -> (@milkir.Opcode, Array[@milkir.Value])? {
-    if inst.results is [defined] && defined == reference {
-      return Some((Scalar(Copy), [expected]))
-    }
-    if inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-      inst.args is [a, b] &&
-      (
-        (a == reference && null_reference_constant(function, b)) ||
-        (b == reference && null_reference_constant(function, a))
-      ) {
-      let truth = if inst.opcode is Scalar(IntCompare(Ne)) { 1L } else { 0L }
-      return Some((Scalar(IntConst(truth)), []))
-    }
-    if inst.id == check.id {
-      Some((Scalar(IntConst(1L)), []))
-    } else {
-      None
-    }
+    specialize_checked_reference_inst(
+      function, inst, reference, expected, check,
+    )
   }
   let fast = @generic.clone_region(
     function,
@@ -266,6 +231,63 @@ fn specialize_reference_loop_at(
   }
   function.retain_blocks(block => reachable.contains(block.id))
   return true
+}
+
+///|
+fn collect_checked_loop_writes(
+  function : @milkir.Function,
+  body : Array[@milkir.Block],
+) -> (Int32, Array[@effects.Location])? {
+  let size = body.fold(init=0, fn(total, block) {
+    total + block.instruction_count()
+  })
+  if body.length() > 48 || size > 192 {
+    return None
+  }
+  // Collection preserves logical fields and executable records.
+  // Reentry, heap replacement, suspension or any remaining callback does not.
+  let writes : Array[@effects.Location] = []
+  for block in body {
+    for id in function.block_instruction_ids(block) {
+      let effects = @effects.analyze(
+        function.instruction_by_id(id).unwrap().opcode,
+      )
+      if !effects.preserves_checked_references() {
+        return None
+      }
+      if effects.write is Some(write) {
+        writes.push(write)
+      }
+    }
+  }
+  Some((size, writes))
+}
+
+///|
+fn specialize_checked_reference_inst(
+  function : @milkir.Function,
+  inst : @milkir.Inst,
+  reference : @milkir.Value,
+  expected : @milkir.Value,
+  check : @milkir.Inst,
+) -> (@milkir.Opcode, Array[@milkir.Value])? {
+  if inst.results is [defined] && defined == reference {
+    return Some((Scalar(Copy), [expected]))
+  }
+  if inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
+    inst.args is [a, b] &&
+    (
+      (a == reference && null_reference_constant(function, b)) ||
+      (b == reference && null_reference_constant(function, a))
+    ) {
+    let truth = if inst.opcode is Scalar(IntCompare(Ne)) { 1L } else { 0L }
+    return Some((Scalar(IntConst(truth)), []))
+  }
+  if inst.id == check.id {
+    Some((Scalar(IntConst(1L)), []))
+  } else {
+    None
+  }
 }
 
 ///|
@@ -372,25 +394,8 @@ fn specialize_multi_guard_reference_loop(
     return false
   }
   let body = sources.filter(block => reached.contains(block.id))
-  let size = body.fold(init=0, fn(total, block) {
-    total + block.instruction_count()
-  })
-  if body.length() > 48 || size > 192 {
+  guard collect_checked_loop_writes(function, body) is Some((_, writes)) else {
     return false
-  }
-  let writes : Array[@effects.Location] = []
-  for block in body {
-    for id in function.block_instruction_ids(block) {
-      let effects = @effects.analyze(
-        function.instruction_by_id(id).unwrap().opcode,
-      )
-      if !effects.preserves_checked_references() {
-        return false
-      }
-      if effects.write is Some(write) {
-        writes.push(write)
-      }
-    }
   }
   let guard_entries : Array[(Int32, MultiGuardEntry)] = []
   for guard_id, entry in active_guards {
@@ -462,20 +467,15 @@ fn specialize_multi_guard_reference_loop(
   fn replace(inst : @milkir.Inst) -> (@milkir.Opcode, Array[@milkir.Value])? {
     for pair in guard_entries {
       let entry = pair.1
-      if inst.results is [defined] && defined == entry.reference {
-        return Some((Scalar(Copy), [entry.expected]))
-      }
-      if inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-        inst.args is [a, b] &&
-        (
-          (a == entry.reference && null_reference_constant(function, b)) ||
-          (b == entry.reference && null_reference_constant(function, a))
-        ) {
-        let truth = if inst.opcode is Scalar(IntCompare(Ne)) { 1L } else { 0L }
-        return Some((Scalar(IntConst(truth)), []))
-      }
-      if inst.id == entry.check.id {
-        return Some((Scalar(IntConst(1L)), []))
+      if specialize_checked_reference_inst(
+          function,
+          inst,
+          entry.reference,
+          entry.expected,
+          entry.check,
+        )
+        is Some(rewritten) {
+        return Some(rewritten)
       }
     }
     None

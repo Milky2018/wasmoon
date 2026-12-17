@@ -166,6 +166,7 @@ fn optimize_gc_structures(
   if expand_checked_leaves &&
     fold_immutable_constructor_reads(function, context) {
     @generic.simplify_cfg(function) |> ignore
+    eliminate_dead_allocations(function) |> ignore
     gc_changed = true
   }
   if promote_local_structs(function) {

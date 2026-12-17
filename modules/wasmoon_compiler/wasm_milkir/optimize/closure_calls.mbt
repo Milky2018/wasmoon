@@ -7,29 +7,40 @@ fn first_closure_call(
   context : @wasm_milkir.WasmValidationContext,
   target : Int32,
   allow_polls~ : Bool = false,
-) -> (Int32, Bool)? {
+) -> (Int32, Bool, Set[Int32])? {
   guard wrapper.params is [(_, I64), (receiver, Ref), ..] &&
+    !wrapper.blocks.is_empty() &&
     wrapper.blocks.length() <= 5 &&
     wrapper.blocks[0].params.is_empty() &&
     wrapper.results.length() == 1 else {
     return None
   }
+  let cfg = @milkir.CFG::build(wrapper)
+  let rpo = cfg.reverse_postorder()
+  guard cfg.find_loops().is_empty() && rpo.length() == wrapper.blocks.length() else {
+    return None
+  }
+  let blocks_by_id = Map::from_iter(wrapper.blocks.iter().map(b => (b.id, b)))
   let calls : Array[(Int32, Int32)] = []
   let mut has_poll = false
-  for block in wrapper.blocks {
-    guard block.terminator
-      is Some(
-        Brnz(_, _, _)
-        | Brz(_, _, _)
-        | Jump(_, _)
-        | Trap(_, _)
-        | Return(_),
-      ) else {
-      return None
+  for block_id in rpo {
+    let block = blocks_by_id[block_id]
+    match block.terminator {
+      Some(Brnz(cond, _, _) | Brz(cond, _, _)) =>
+        if cond == receiver {
+          return None
+        }
+      Some(Jump(_, args)) => if args.contains(receiver) { return None }
+      Some(Return(vals)) => if vals.contains(receiver) { return None }
+      Some(Trap(_, _)) => ()
+      _ => return None
     }
     for id in block.instruction_ids() {
       let inst = wrapper.instruction_by_id(id).unwrap()
       if inst.opcode is Scalar(_) {
+        if inst.args.contains(receiver) {
+          return None
+        }
         continue
       }
       match @wasm_milkir.decode_opcode(inst.opcode) {
@@ -37,8 +48,9 @@ fn first_closure_call(
         Some(StructGet(_, 0)) if inst.args == [receiver] &&
           inst.results is [{ ty: CallableRef, .. }] => ()
         Some(CallRef(ty)) if context.function_has_type_index(target, ty) &&
-          inst.args is [slot, self, ..] &&
+          inst.args is [slot, self, .. rest] &&
           self == receiver &&
+          !rest.contains(receiver) &&
           wrapper.defining_inst(slot) is Some(read) &&
           @wasm_milkir.decode_opcode(read.opcode) is Some(StructGet(_, 0)) =>
           calls.push((block.id, id))
@@ -46,13 +58,47 @@ fn first_closure_call(
       }
     }
   }
-  match calls {
-    [(_, first)] => Some((first, has_poll))
-    [(a, first), (b, _)] if a == b ||
-      @milkir.CFG::build(wrapper).compute_dominance().dominates(a, b) =>
-      Some((first, has_poll))
+  let first_site : (Int32, Int32)? = match calls {
+    [(first_block, first)] => Some((first_block, first))
+    [(a, first), (b, _)] if a == b || cfg.compute_dominance().dominates(a, b) =>
+      Some((a, first))
     _ => None
   }
+  guard first_site is Some((first_block_id, first_id)) else { return None }
+  let after_first_blocks : Set[Int32] = Set([])
+  let work = cfg.get_successors(first_block_id).copy()
+  while !work.is_empty() {
+    let next = work.pop().unwrap()
+    if after_first_blocks.insert_and_check(next) {
+      work.append(cfg.get_successors(next))
+    }
+  }
+  let pre_first_gets : Set[Int32] = Set([])
+  for block in wrapper.blocks {
+    if block.id == first_block_id {
+      for id in block.instruction_ids() {
+        if id == first_id {
+          break
+        }
+        if @wasm_milkir.decode_opcode(
+            wrapper.instruction_by_id(id).unwrap().opcode,
+          )
+          is Some(StructGet(_, 0)) {
+          pre_first_gets.insert(id)
+        }
+      }
+    } else if !after_first_blocks.contains(block.id) {
+      for id in block.instruction_ids() {
+        if @wasm_milkir.decode_opcode(
+            wrapper.instruction_by_id(id).unwrap().opcode,
+          )
+          is Some(StructGet(_, 0)) {
+          pre_first_gets.insert(id)
+        }
+      }
+    }
+  }
+  Some((first_id, has_poll, pre_first_gets))
 }
 
 ///|
@@ -277,7 +323,7 @@ priv struct ClosurePlan {
   first : Int32
   guard_subsequent : Bool
   sole_box_use : Bool
-  seen_first : Ref[Bool]
+  pre_first_gets : Set[Int32]
   sites : Set[Int32]
 }
 
@@ -308,6 +354,7 @@ fn resolve_closure_instruction(
   block : @milkir.Block,
   inst : @milkir.Inst,
   plan : ClosurePlan,
+  source_id~ : Int32,
   first~ : Bool,
   wrapper : @milkir.Inst,
   continuation : @milkir.Block,
@@ -317,20 +364,19 @@ fn resolve_closure_instruction(
     target,
     guard_subsequent,
     sole_box_use,
-    seen_first,
+    pre_first_gets,
     sites,
     ..
   } = plan
   let mut current = block
   match @wasm_milkir.decode_opcode(inst.opcode) {
     Some(StructGet(_, 0)) =>
-      if !(seen_first.val && guard_subsequent && !sole_box_use) {
+      if pre_first_gets.contains(source_id) || !guard_subsequent || sole_box_use {
         inst.set_opcode(Scalar(Copy))
         inst.args[0] = reference
       }
     Some(CallRef(_)) =>
       if first {
-        seen_first.val = true
         let condition = f.new_value(I32)
         let check = f.new_inst(
           Ext(
@@ -456,7 +502,7 @@ fn inline_fresh_closures(
           target,
           allow_polls=expand_checked_leaves,
         )
-        is Some((first, wrapper_has_poll)) &&
+        is Some((first, wrapper_has_poll, pre_first_gets)) &&
         callees.get(target) is Some(body) &&
         context.admits_function_body(target, body) else {
         continue
@@ -502,7 +548,7 @@ fn inline_fresh_closures(
             first,
             guard_subsequent,
             sole_box_use,
-            seen_first: Ref(false),
+            pre_first_gets,
             sites: direct_sites,
           }),
         )
@@ -542,7 +588,7 @@ fn inline_fresh_closures(
             first,
             guard_subsequent,
             sole_box_use,
-            seen_first: Ref(false),
+            pre_first_gets,
             sites,
           }),
         )
@@ -553,6 +599,7 @@ fn inline_fresh_closures(
   }
   if inlined_multi_body {
     @generic.simplify_cfg(f) |> ignore
+    eliminate_dead_allocations(f) |> ignore
   }
   expanded > 0
 }

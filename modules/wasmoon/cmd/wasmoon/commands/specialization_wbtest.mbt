@@ -423,6 +423,10 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
       #|   local.get $c local.get $other local.get $c struct.get $rebind_closure 0 call_ref $fn2
       #|   local.get $c local.get $other local.get $c struct.get $rebind_closure 0 call_ref $fn2
       #|   i32.add)
+      #| (func $self_alias_wrap (param $c (ref $rebind_closure)) (result i32)
+      #|   local.get $c local.get $c local.get $c struct.get $rebind_closure 0 call_ref $fn2
+      #|   local.get $c local.get $c local.get $c struct.get $rebind_closure 0 call_ref $fn2
+      #|   i32.add)
       #| (func $read_packed (type $packed_fn) (param $p (ref $packed_box)) (result i32)
       #|   local.get $p struct.get_s $packed_box 0)
       #| (func (export "dead_default") (result i32)
@@ -439,7 +443,25 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
       #| (func (export "aliased_rebind") (result i32)
       #|   (local $b (ref $rebind_closure))
       #|   ref.func $rebind_first i32.const 10 struct.new $rebind_closure local.tee $b
-      #|   local.get $b call $invoke_pair))
+      #|   local.get $b call $invoke_pair)
+      #| (func (export "wrapper_self_escape") (result i32)
+      #|   ref.func $rebind_first i32.const 10 struct.new $rebind_closure
+      #|   call $self_alias_wrap)
+      #| (func (export "cast_box_loop") (param $n i32) (result i32)
+      #|   (local $i i32) (local $acc i32) (local $b anyref)
+      #|   loop $l
+      #|     local.get $i local.get $n i32.lt_s
+      #|     if
+      #|       ref.func $read_mut local.get $i struct.new $mut_closure local.set $b
+      #|       local.get $b ref.cast (ref $mut_closure)
+      #|       local.get $b ref.cast (ref $mut_closure) struct.get $mut_closure 1 i32.const 3 i32.add
+      #|       struct.set $mut_closure 1
+      #|       local.get $acc local.get $b ref.cast (ref $mut_closure) struct.get $mut_closure 1 i32.add local.set $acc
+      #|       local.get $i i32.const 1 i32.add local.set $i
+      #|       br $l
+      #|     end
+      #|   end
+      #|   local.get $acc))
     ),
   )
   for formbt in [false, true] {
@@ -451,17 +473,23 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
       formbt~,
       enable_cancellation=false,
     )
-    let dead_ir = db.unwrap().get(7).unwrap().ir
+    let dead_ir = db.unwrap().get(8).unwrap().ir
     assert_eq(
       dead_ir.contains("ext.wasm.struct_new_default"),
       !formbt,
       msg=dead_ir,
     )
-    let packed_ir = db.unwrap().get(8).unwrap().ir
+    let packed_ir = db.unwrap().get(9).unwrap().ir
     assert_eq(
       packed_ir.contains("ext.wasm.struct_get_s"),
       formbt,
       msg=packed_ir,
+    )
+    let cast_box_ir = db.unwrap().get(13).unwrap().ir
+    assert_eq(
+      cast_box_ir.contains("ext.wasm.struct_new"),
+      !formbt,
+      msg=cast_box_ir,
     )
   }
   let store = @runtime.Store::with_c_heap()
@@ -491,7 +519,21 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
     classify_suspension=_ => false,
   )
   defer ctx.close()
-  assert_eq(ctx.call_core_func(store, instance, 7, []), [I32(7)])
-  assert_eq(ctx.call_core_func(store, instance, 9, []), [I32(109)])
-  assert_eq(ctx.call_core_func(store, instance, 10, []), [I32(220)])
+  debug_inspect(ctx.call_core_func(store, instance, 8, []), content="[I32(7)]")
+  debug_inspect(
+    ctx.call_core_func(store, instance, 10, []),
+    content="[I32(109)]",
+  )
+  debug_inspect(
+    ctx.call_core_func(store, instance, 11, []),
+    content="[I32(220)]",
+  )
+  debug_inspect(
+    ctx.call_core_func(store, instance, 12, []),
+    content="[I32(220)]",
+  )
+  debug_inspect(
+    ctx.call_core_func(store, instance, 13, [I32(4)]),
+    content="[I32(18)]",
+  )
 }

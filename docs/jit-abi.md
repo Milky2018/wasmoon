@@ -124,15 +124,18 @@ VMCTX_TABLE_COUNT_OFFSET     = 56
 VMCTX_TABLE_SIZES_OFFSET     = 64
 ```
 
-Module-shaped instances (`ContextShape::Module`) replace the fixed prefix above
+Module-shaped instances (`ContextShape::Module`, JIT ABI v10 /
+`WASMOON_JIT_ABI_VERSION = 10`) replace the fixed prefix above
 with a compact descriptor (`ContextLayout`, 56 packed bytes / 32 logical words)
 that omits unused resource fields and appends trailing inline pointer arrays for
 memories, tables, table sizes/maxima, and global-cell pointers (fields
 `CONTEXT_INLINE_GLOBALS_OFFSET_FIELD` = 30 and
-`CONTEXT_INLINE_GLOBALS_COUNT_FIELD` = 31). Both shaped and `Legacy` contexts
-resolve module global cells through `GLOBAL_CELL_CONTEXT_FIELD`
-(`AliasRegion::Context`) so global cell reads/writes do not alias linear-memory
-(`AliasRegion::Heap`) accesses.
+`CONTEXT_INLINE_GLOBALS_COUNT_FIELD` = 31). Shaped contexts resolve module
+global cells through `GLOBAL_CELL_CONTEXT_FIELD` (`Stable` +
+`AliasRegion::Context`) so global cell reads/writes do not alias linear-memory
+(`AliasRegion::Heap`) accesses, while `Legacy` contexts retain direct indirection
+through `globals` (`VMCTX_GLOBALS_OFFSET`) so resources may be bound or replaced
+after context allocation.
 
 ## Function Prologue/Epilogue
 

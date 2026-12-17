@@ -201,6 +201,7 @@ fn clone_checked_leaf_call(
             copy,
             cloned,
             closure,
+            source_id=id,
             first=id == closure.first,
             call,
             continuation,

@@ -310,6 +310,28 @@ fn emit_select_cmov(
 }
 
 ///|
+/// When `bits <= 0xFFFFFFFFUL`, the upper 32 mask bits are zero so 32-bit `TEST`
+/// produces the exact same `ZF` on `W64` operands without sign-extension.
+fn emit_test_immediate(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  reg_id : Int32,
+  bits : UInt64,
+) -> Unit {
+  let test_width : @encoding.GprEncodingWidth = if width == W32 ||
+    bits <= 0xFFFFFFFFUL {
+    R32
+  } else {
+    R64
+  }
+  buffer.encoder.x86_emit_test_imm(
+    test_width,
+    reg_id,
+    bits.reinterpret_as_int64().to_int(),
+  )
+}
+
+///|
 fn emit_constant(
   buffer : CodeBuffer,
   width : GprWidth,
@@ -5082,17 +5104,7 @@ fn emit_instruction(
       let input_width : GprWidth = if input == I32 { W32 } else { W64 }
       let arm = if function.instruction(instruction)
         is Some(TestSelectImmediate(_, _, _, bits)) {
-        let test_width : @encoding.GprEncodingWidth = if input_width == W32 ||
-          bits <= 0xFFFFFFFFUL {
-          R32
-        } else {
-          R64
-        }
-        buffer.encoder.x86_emit_test_imm(
-          test_width,
-          reg(0).id,
-          bits.reinterpret_as_int64().to_int(),
-        )
+        emit_test_immediate(buffer, input_width, reg(0).id, bits)
         1
       } else {
         buffer.encoder.x86_emit_gpr(
@@ -5690,19 +5702,7 @@ fn emit_instruction(
       )
     }
     BranchTestImmediate(width, condition, bits) => {
-      // When bits <= 0xFFFFFFFFUL, upper 32 mask bits are zero so 32-bit TEST
-      // produces the exact same ZF even on W64 operands without sign-extension.
-      let test_width : @encoding.GprEncodingWidth = if width == W32 ||
-        bits <= 0xFFFFFFFFUL {
-        R32
-      } else {
-        R64
-      }
-      buffer.encoder.x86_emit_test_imm(
-        test_width,
-        reg(0).id,
-        bits.reinterpret_as_int64().to_int(),
-      )
+      emit_test_immediate(buffer, width, reg(0).id, bits)
       emit_conditional_edges(
         buffer, function, allocation, frame, block, instruction, condition, next_block,
       )
