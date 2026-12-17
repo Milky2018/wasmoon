@@ -103,11 +103,6 @@ pub fn JITModuleContext::run_start(
   validated : @validator.ValidatedModule,
 ) -> Unit raise @runtime.RuntimeError {
   if validated.start() is Some(index) {
-    if self.jit_module.get_func(index) is None {
-      // A cached module has no local body for an imported start function.
-      @executor.call_func_by_index(store, instance, index, []) |> ignore
-      return
-    }
     let _ = self.call_core_func(store, instance, index, []) catch {
       Exit(status) => raise HostExit(status)
       HostInvocation(error) => raise error

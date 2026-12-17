@@ -184,7 +184,8 @@ pub fn Context::compile_function(
     if !c.live {
       // Count nested instructions for diagnostics even in dead regions.
       match op {
-        Block(_, body) | Loop(_, body) => c.ordinal += count_dead(body)
+        Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
+          c.ordinal += count_dead(body)
         If(_, yes, no) => c.ordinal += count_dead(yes) + count_dead(no)
         _ => ()
       }
@@ -222,7 +223,7 @@ fn count_dead(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
     n += ops.length()
     for op in ops {
       match op {
-        Loop(_, b) | Block(_, b) => pending.push(b)
+        Loop(_, b) | Block(_, b) | TryTable(_, _, b) => pending.push(b)
         If(_, yes, no) => {
           pending.push(yes)
           pending.push(no)

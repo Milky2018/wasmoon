@@ -68,6 +68,24 @@ from the checked reference-bearing embedding path. Supplying a forged raw
 reference through such a seam violates its precondition; it is not equivalent
 to constructing a `RootedValue` through a checked function result.
 
+## Native Core instantiation
+
+Use `jit/execution.instantiate_nova` with a validated module and imports
+from the same Store. It binds the instance and runs its start function in
+one transaction. Omit the budget for Nova alone or pass a positive budget
+for [tiered execution](nova.md). Close the returned context before the Store.
+
+An engine that selects a compiler after resolving imports can instead create
+an unstarted instance, call `bind_nova` and invoke `JITModuleContext::run_start`
+once in the same transaction. For a cached image, pass `start=validated.start()`
+to `JITModule::load_with_import_resolver` before binding.
+An imported start uses its bound entry, including the exporting instance's
+compiler and resource policy. Close the context on rollback.
+
+`Store::record_native_error` and `Store::take_native_error` are native engine
+operations. The dispatcher records the cause under the active invocation ID.
+The caller consumes it once, even if a different module raised it.
+
 ## Store and handle lifetimes
 
 `ModuleInstance` construction and field assignment are private to the runtime.

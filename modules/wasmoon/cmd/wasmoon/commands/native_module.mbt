@@ -237,6 +237,7 @@ fn bind_native_module_context(
     loaded,
     func_signatures,
     resolve_import,
+    start=lowered_mod.start,
     function_names=build_jit_function_names(lowered_mod),
     resource_budget=store.resource_budget,
   ) catch {

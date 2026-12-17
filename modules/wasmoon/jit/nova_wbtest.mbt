@@ -3,6 +3,7 @@ fn lazy_module(
   source : String,
   budget~ : Int32? = None,
   enable_cancellation~ : Bool = false,
+  resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule raise Error {
   let mod_ = @wat.parse(source)
   let validated = @validator.ValidatedModule::new(mod_)
@@ -15,14 +16,111 @@ fn lazy_module(
     let ft = mod_.validated_func_type_at(t)
     (ft.params[:].to_owned(), ft.results[:].to_owned())
   })
-  let jm = JITModule::load_nova(
+  JITModule::load_nova(
     compiler,
     signatures,
     _ => UnsupportedImportFunction,
     budget~,
+    resource_budget~,
   )
+}
+
+///|
+test "standalone Nova resolves calls without a host callback" {
+  let jm = lazy_module(
+    "(module (func (result i32) i32.const 42))",
+    budget=Some(1),
+  )
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  inspect(jm.call_with_context(f, [])[0], content="42")
   jm.set_hostcall_frame_callback(_ => HostcallTrap(3))
-  jm
+  jm.clear_hostcall_callback()
+  guard jm.start_continuation_call(f, []) is JITReturned([42L]) else {
+    fail("expected a promoted result")
+  }
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "Nova preserves lazy compilation errors after a suspended host call" {
+  let source =
+    #|(module (import "env" "wait" (func $wait))
+    #|  (func $unsupported f64.const 1 i32.trunc_f64_s drop)
+    #|  (func call $wait call $unsupported))
+  let compiler = @compiler.NovaCompiler::prepare(
+    @validator.ValidatedModule::new(@wat.parse(source)),
+    @compiler.host_native_target(),
+  )
+  let jm = JITModule::load_nova(compiler, [([], []), ([], []), ([], [])], _ => {
+    HostImportFunctionAddr(0)
+  })
+  defer jm.close()
+  let mut ready = false
+  jm.set_hostcall_frame_callback(_ => {
+    if ready {
+      HostcallCompleted
+    } else {
+      HostcallSuspended
+    }
+  })
+  guard jm.start_continuation_call(jm.get_func(2).unwrap(), [])
+    is JITSuspended(HostCall, continuation) else {
+    fail("expected suspension")
+  }
+  ready = true
+  try continuation.continue_execution() catch {
+    JITTrap(BackendFailure, message) =>
+      inspect(message.contains("I32TruncF64S"), content="true")
+    e => fail("unexpected failure: \{e}")
+  } noraise {
+    _ => fail("expected a compilation failure on resume")
+  }
+}
+
+///|
+test "Nova fibers preserve compiler diagnostics across successive calls" {
+  let jm = lazy_module(
+    "(module (func f64.const 1 i32.trunc_f64_s drop) (func unreachable))",
+  )
+  defer jm.close()
+  for i in [1, 0, 1] {
+    try jm.start_continuation_call(jm.get_func(i).unwrap(), []) catch {
+      JITTrap(BackendFailure, message) if i == 0 =>
+        inspect(message.contains("I32TruncF64S"), content="true")
+      JITTrap(Unreachable, _) if i == 1 => ()
+      e => fail("unexpected failure: \{e}")
+    } noraise {
+      _ => fail("expected trap")
+    }
+  }
+}
+
+///|
+test "Nova fibers preserve code quota errors for entry trampolines and lazy bodies" {
+  let limit = 1048576L
+  let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+  let jm = lazy_module(
+    "(module (func (result i32) i32.const 41) (func (result i32) i32.const 42))",
+    resource_budget=Some(budget),
+  )
+  defer jm.close()
+  // The second function reuses the first one's entry trampoline.
+  for i in 0..<2 {
+    let f = jm.get_func(i).unwrap()
+    let lease = budget.reserve(CodeBytes, limit - budget.used(CodeBytes))
+    try jm.start_continuation_call(f, []) catch {
+      JITResourceLimit(CodeBytes) => ()
+      e => fail("unexpected quota failure: \{e}")
+    } noraise {
+      _ => fail("expected code quota failure")
+    }
+    lease.release()
+    guard jm.start_continuation_call(f, []) is JITReturned([value]) else {
+      fail("expected successful retry")
+    }
+    assert_eq(value, 41L + i.to_int64())
+  }
 }
 
 ///|

@@ -6,9 +6,10 @@ promote hot functions to the optimizing JIT.
 
 Before running the start function, Tiered probes the JIT cache independently
 for each binary preload and for a binary main module with an entry export.
-A hit runs cached JIT code, including any local start function. A miss,
-a text module or a start-only main module uses Nova with an initial budget
-of 32,000,000 per function.
+A hit runs cached JIT code, including any local start function. An imported
+start uses the exporter's bound entry regardless of the importer's cache hit.
+On a miss, for a text module or for a start-only main module, Tiered uses
+Nova with an initial budget of 32,000,000 per function.
 Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
 `--engine nova` always skips the cache.
 
@@ -17,12 +18,19 @@ integers, floating-point arithmetic including min/max, structured control flow, 
 direct and indirect calls, tail calls and unshared memory32 at index zero.
 Floating-point conversions and rounding, SIMD, reference values, GC, exceptions,
 threads, memory64 and stack switching remain outside this subset. Unsupported
-operations fail compilation with the function index and instruction ordinal.
+operations in reachable code fail compilation with the function index and
+instruction ordinal. Dead code emits no instructions but counts toward source
+positions, including nested `try_table` bodies.
 
 ## Native execution
 
 Both tiers compile the same validated Wasm body. Each instance tracks its
 own function entries and heat counters. Compilation is synchronous.
+
+For [Store-bound execution](core-embedding.md#native-core-instantiation),
+use `instantiate_nova`. Standalone `JITModule::load_nova` installs the resolver
+automatically. Set a host callback only for host imports. Synchronous and
+resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes)`.
 
 | When | Action |
 | --- | --- |

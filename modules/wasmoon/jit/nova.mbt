@@ -53,7 +53,7 @@ pub fn JITModule::load_nova(
     fail("Nova tiering budget must be positive")
   }
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(compiler.entry_image())
-  load_with_import_resolver_using_registrar(
+  let jm = load_with_import_resolver_using_registrar(
     loaded,
     signatures,
     resolve,
@@ -63,6 +63,9 @@ pub fn JITModule::load_nova(
     resource_budget~,
     nova=Some((compiler, budget)),
   )
+  // First entry always needs the resolver, even without host imports.
+  jm.set_hostcall_frame_callback(_ => HostcallTrap(3))
+  jm
 }
 
 ///|

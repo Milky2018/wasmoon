@@ -119,6 +119,46 @@ test "Nova reports unsupported instructions without switching compilers" {
 }
 
 ///|
+test "Nova counts dead try_table bodies for live diagnostics and trap locations" {
+  for dead in ["try_table nop nop end", "block try_table nop nop end end"] {
+    let source =
+      $|(module
+      $| (func block br 0 \{dead} end unreachable)
+      $| (func block br 0 \{dead} end f64.const 1 i32.trunc_f64_s drop))
+    let bytes = @encoder.encode_bytes(@core_wat.parse(source))
+    let (mod_, sources) = @parser.parse_module_with_sources(bytes)
+    let validated = @validator.ValidatedModule::new(mod_)
+    for target in [NativeTarget::X64, AArch64] {
+      let compiler = NovaCompiler::prepare(
+        validated,
+        target,
+        instruction_sources=sources,
+      )
+      let body = compiler.compile_function(0)
+      let ordinal = sources[0].length()
+      let offset = sources[0][ordinal - 1].byte_offset.to_int64()
+      let trap = body.traps.last().unwrap().source.unwrap()
+      assert_eq(trap.line, ordinal)
+      assert_eq(trap.byte_offset, Some(offset))
+      let site = body.sources.last().unwrap().source
+      assert_eq(site.line, ordinal)
+      assert_eq(site.byte_offset, Some(offset))
+      let unsupported = ordinal + 1
+      try compiler.compile_function(1) catch {
+        LoweringFailed(1, message) =>
+          inspect(
+            message.contains("instruction \{unsupported}: "),
+            content="true",
+          )
+        e => fail("unexpected diagnostic: \{e}")
+      } noraise {
+        _ => fail("expected a compilation failure")
+      }
+    }
+  }
+}
+
+///|
 test "Nova x64 saves R12 across calls with stack results" {
   let source =
     #|(module
