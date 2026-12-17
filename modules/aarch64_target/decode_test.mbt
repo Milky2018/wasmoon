@@ -57,17 +57,18 @@ test "A64 floating point, vector arrangements, lanes and narrowing" {
 ///|
 test "A64 unsigned-offset loads and stores round-trip through decode" {
   let cases : Array[
-    (@aarch64_target.UnsignedOffsetClass, Int32, Int32, Int32, Bool, String),
+    (@aarch64_target.UnsignedOffsetClass, Int32, Int32, Int32, Bool),
   ] = [
-    (Gpr32, 2, 31, 12, false, "str w2, [sp, #12]"),
-    (Gpr32, 3, 1, 0, true, "ldr w3, [x1]"),
-    (Gpr64, 19, 31, 24, false, "str x19, [sp, #24]"),
-    (Gpr64, 16, 0, 8 * 4095, true, "ldr x16, [x0, #32760]"),
-    (Simd32, 4, 31, 16, false, "str s4, [sp, #16]"),
-    (Simd64, 5, 19, 32, true, "ldr d5, [x19, #32]"),
-    (Simd128, 7, 31, 48, false, "str q7, [sp, #48]"),
-    (Simd128, 7, 23, 16 * 4095, true, "ldr q7, [x23, #65520]"),
+    (Gpr32, 2, 31, 12, false),
+    (Gpr32, 3, 1, 0, true),
+    (Gpr64, 19, 31, 24, false),
+    (Gpr64, 16, 0, 8 * 4095, true),
+    (Simd32, 4, 31, 16, false),
+    (Simd64, 5, 19, 32, true),
+    (Simd128, 7, 31, 48, false),
+    (Simd128, 7, 23, 16 * 4095, true),
   ]
+  let decoded : Array[String?] = []
   for case_ in cases {
     let word = @aarch64_target.encode_unsigned_offset_mem(
       case_.0,
@@ -76,11 +77,23 @@ test "A64 unsigned-offset loads and stores round-trip through decode" {
       case_.3,
       load=case_.4,
     )
-    assert_eq(
-      word.bind(w => @aarch64_target.decode_instruction(w)),
-      Some(case_.5),
-    )
+    decoded.push(word.bind(w => @aarch64_target.decode_instruction(w)))
   }
+  debug_inspect(
+    decoded,
+    content=(
+      #|[
+      #|  Some("str w2, [sp, #12]"),
+      #|  Some("ldr w3, [x1]"),
+      #|  Some("str x19, [sp, #24]"),
+      #|  Some("ldr x16, [x0, #32760]"),
+      #|  Some("str s4, [sp, #16]"),
+      #|  Some("ldr d5, [x19, #32]"),
+      #|  Some("str q7, [sp, #48]"),
+      #|  Some("ldr q7, [x23, #65520]"),
+      #|]
+    ),
+  )
   debug_inspect(
     @aarch64_target.encode_unsigned_offset_mem(Gpr64, 0, 31, -8),
     content="None",

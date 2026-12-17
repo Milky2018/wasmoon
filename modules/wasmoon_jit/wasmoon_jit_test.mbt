@@ -594,6 +594,15 @@ fn code_contains_a64_x16_load_from_base(
 }
 
 ///|
+const A64_TEST_SAVED_VALUES_REG : Int32 = 19
+
+///|
+const A64_TEST_SAVED_RESULT_AREA_REG : Int32 = 23
+
+///|
+const A64_TEST_SP_REG : Int32 = 31
+
+///|
 fn code_contains_a64_x16_store_to_base(
   code : Array[Byte],
   base : Int32,
@@ -633,8 +642,14 @@ test "hostcall trampolines support stack-passed arguments" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_a64_x16_load_from_base(a64_host, 31), content="true")
-  inspect(code_contains_a64_x16_store_to_base(a64_host, 31), content="true")
+  inspect(
+    code_contains_a64_x16_load_from_base(a64_host, A64_TEST_SP_REG),
+    content="true",
+  )
+  inspect(
+    code_contains_a64_x16_store_to_base(a64_host, A64_TEST_SP_REG),
+    content="true",
+  )
 }
 
 ///|
@@ -667,8 +682,14 @@ test "entry trampolines support stack-passed arguments" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_a64_x16_load_from_base(a64_code, 19), content="true")
-  inspect(code_contains_a64_x16_store_to_base(a64_code, 31), content="true")
+  inspect(
+    code_contains_a64_x16_load_from_base(a64_code, A64_TEST_SAVED_VALUES_REG),
+    content="true",
+  )
+  inspect(
+    code_contains_a64_x16_store_to_base(a64_code, A64_TEST_SP_REG),
+    content="true",
+  )
 }
 
 ///|
@@ -703,8 +724,17 @@ test "hostcall trampolines support overflow result areas" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_a64_x16_load_from_base(a64_host, 31), content="true")
-  inspect(code_contains_a64_x16_store_to_base(a64_host, 23), content="true")
+  inspect(
+    code_contains_a64_x16_load_from_base(a64_host, A64_TEST_SP_REG),
+    content="true",
+  )
+  inspect(
+    code_contains_a64_x16_store_to_base(
+      a64_host,
+      A64_TEST_SAVED_RESULT_AREA_REG,
+    ),
+    content="true",
+  )
 }
 
 ///|
@@ -733,8 +763,14 @@ test "entry trampolines support overflow result areas" {
   ) catch {
     err => fail(Repr(err).to_string())
   }
-  inspect(code_contains_a64_x16_load_from_base(a64_code, 31), content="true")
-  inspect(code_contains_a64_x16_store_to_base(a64_code, 19), content="true")
+  inspect(
+    code_contains_a64_x16_load_from_base(a64_code, A64_TEST_SP_REG),
+    content="true",
+  )
+  inspect(
+    code_contains_a64_x16_store_to_base(a64_code, A64_TEST_SAVED_VALUES_REG),
+    content="true",
+  )
 }
 
 ///|

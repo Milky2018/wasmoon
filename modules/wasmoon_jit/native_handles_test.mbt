@@ -1625,8 +1625,8 @@ test "a context keeps its bound global storage across owner close" {
   let table = context.bind_globals([cell.address()], owners=[cell.storage()])
   cell.close()
   let address = @jit_ffi.native_value_slot_read(table, 0)
-  assert_eq(@jit_ffi.native_value_slot_read(address, 0), 17L)
-  assert_eq(@jit_ffi.native_value_slot_read(address, 1), 23L)
+  inspect(@jit_ffi.native_value_slot_read(address, 0), content="17")
+  inspect(@jit_ffi.native_value_slot_read(address, 1), content="23")
   context.bind_globals([]) |> ignore
 }
 

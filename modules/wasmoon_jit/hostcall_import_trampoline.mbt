@@ -28,6 +28,18 @@ fn align_to(value : Int32, align : Int32) -> Int32 {
 }
 
 ///|
+const A64_INDIRECT_RESULT_REG : Int32 = 8
+
+///|
+const A64_SAVED_VALUES_REG : Int32 = 19
+
+///|
+const A64_SAVED_CALLEE_REG : Int32 = 20
+
+///|
+const A64_SAVED_RESULT_AREA_REG : Int32 = 23
+
+///|
 fn a64_emit_adjust_imm(
   code : @aarch64_target.MachineCodeBuffer,
   rd : Int32,
@@ -222,7 +234,7 @@ fn a64_emit_load_result_from_values_vec(
     CallResultArea(offset, _) => {
       let scratch = @aarch64_target.IP0_REG
       a64_emit_load_slot(code, ty, scratch, values_offset)
-      a64_emit_memory_slot(code, ty, scratch, 23, offset)
+      a64_emit_memory_slot(code, ty, scratch, A64_SAVED_RESULT_AREA_REG, offset)
     }
   }
 }
@@ -236,11 +248,23 @@ fn a64_emit_store_result_to_values_vec(
 ) -> Unit raise HostcallImportTrampolineError {
   match location {
     CallResultRegister(preg) =>
-      a64_emit_memory_slot(code, ty, preg.id, 19, values_offset)
+      a64_emit_memory_slot(
+        code,
+        ty,
+        preg.id,
+        A64_SAVED_VALUES_REG,
+        values_offset,
+      )
     CallResultArea(offset, _) => {
       let scratch = @aarch64_target.IP0_REG
       a64_emit_load_slot(code, ty, scratch, offset)
-      a64_emit_memory_slot(code, ty, scratch, 19, values_offset)
+      a64_emit_memory_slot(
+        code,
+        ty,
+        scratch,
+        A64_SAVED_VALUES_REG,
+        values_offset,
+      )
     }
   }
 }
@@ -267,10 +291,15 @@ fn build_aarch64_hostcall_import_trampoline(
       frame_size,
       subtract=true,
     )
-    a64_emit_store_slot(code, I64, 23, frame_size - 16)
+    a64_emit_store_slot(code, I64, A64_SAVED_RESULT_AREA_REG, frame_size - 16)
     a64_emit_store_slot(code, I64, @aarch64_target.LR_REG, frame_size - 8)
   }
-  a64_emit_adjust_imm(code, 23, 8, 0)
+  a64_emit_adjust_imm(
+    code,
+    A64_SAVED_RESULT_AREA_REG,
+    A64_INDIRECT_RESULT_REG,
+    0,
+  )
   let mut offset = 0
   for i, ty in param_types {
     a64_emit_store_arg_to_values_vec(
@@ -303,7 +332,7 @@ fn build_aarch64_hostcall_import_trampoline(
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
   if frame_size > 0 {
-    a64_emit_load_slot(code, I64, 23, frame_size - 16)
+    a64_emit_load_slot(code, I64, A64_SAVED_RESULT_AREA_REG, frame_size - 16)
     a64_emit_load_slot(code, I64, @aarch64_target.LR_REG, frame_size - 8)
     a64_emit_adjust_imm(
       code,
@@ -513,30 +542,59 @@ fn build_aarch64_entry_trampoline(
     frame_size,
     subtract=true,
   )
-  a64_emit_store_slot(code, I64, 19, save_area_offset)
-  a64_emit_store_slot(code, I64, 20, save_area_offset + 8)
-  a64_emit_store_slot(code, I64, 23, save_area_offset + 16)
+  a64_emit_store_slot(code, I64, A64_SAVED_VALUES_REG, save_area_offset)
+  a64_emit_store_slot(code, I64, A64_SAVED_CALLEE_REG, save_area_offset + 8)
+  a64_emit_store_slot(
+    code,
+    I64,
+    A64_SAVED_RESULT_AREA_REG,
+    save_area_offset + 16,
+  )
   a64_emit_store_slot(code, I64, @aarch64_target.LR_REG, save_area_offset + 24)
-  a64_emit_adjust_imm(code, 19, 1, 0)
-  a64_emit_adjust_imm(code, 20, 2, 0)
+  a64_emit_adjust_imm(code, A64_SAVED_VALUES_REG, 1, 0)
+  a64_emit_adjust_imm(code, A64_SAVED_CALLEE_REG, 2, 0)
   if return_area_size > 0 {
-    a64_emit_adjust_imm(code, 23, @aarch64_target.SP_ZR_REG, return_area_offset)
-    a64_emit_adjust_imm(code, 8, 23, 0)
+    a64_emit_adjust_imm(
+      code,
+      A64_SAVED_RESULT_AREA_REG,
+      @aarch64_target.SP_ZR_REG,
+      return_area_offset,
+    )
+    a64_emit_adjust_imm(
+      code,
+      A64_INDIRECT_RESULT_REG,
+      A64_SAVED_RESULT_AREA_REG,
+      0,
+    )
   }
   let mut value_offset = 0
   for i, ty in param_types {
     match param_locations[i] {
       CallRegister(preg) =>
-        a64_emit_memory_slot(code, ty, preg.id, 19, value_offset, load=true)
+        a64_emit_memory_slot(
+          code,
+          ty,
+          preg.id,
+          A64_SAVED_VALUES_REG,
+          value_offset,
+          load=true,
+        )
       CallStack(offset) => {
         let scratch = @aarch64_target.IP0_REG
-        a64_emit_memory_slot(code, ty, scratch, 19, value_offset, load=true)
+        a64_emit_memory_slot(
+          code,
+          ty,
+          scratch,
+          A64_SAVED_VALUES_REG,
+          value_offset,
+          load=true,
+        )
         a64_emit_store_slot(code, ty, scratch, offset)
       }
     }
     value_offset = value_offset + hostcall_value_byte_count(ty)
   }
-  a64_emit_blr(code, 20)
+  a64_emit_blr(code, A64_SAVED_CALLEE_REG)
   // The callee popped the arguments, leaving SP at the result area.
   let mut result_offset = value_offset
   for i, ty in result_types {
@@ -549,9 +607,14 @@ fn build_aarch64_entry_trampoline(
     result_offset = result_offset + hostcall_value_byte_count(ty)
   }
   a64_emit_load_imm64_fixed(code, 0, 0L)
-  a64_emit_load_slot(code, I64, 19, return_area_size)
-  a64_emit_load_slot(code, I64, 20, return_area_size + 8)
-  a64_emit_load_slot(code, I64, 23, return_area_size + 16)
+  a64_emit_load_slot(code, I64, A64_SAVED_VALUES_REG, return_area_size)
+  a64_emit_load_slot(code, I64, A64_SAVED_CALLEE_REG, return_area_size + 8)
+  a64_emit_load_slot(
+    code,
+    I64,
+    A64_SAVED_RESULT_AREA_REG,
+    return_area_size + 16,
+  )
   a64_emit_load_slot(code, I64, @aarch64_target.LR_REG, return_area_size + 24)
   a64_emit_adjust_imm(
     code,
