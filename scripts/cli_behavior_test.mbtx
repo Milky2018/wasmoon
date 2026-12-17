@@ -135,8 +135,7 @@ async fn main {
       fail("incorrect cache hit report")
     }
   }
-  // Only the optimized engine supports the conversion. The global observes
-  // whether the chosen engine ran start exactly once.
+  // The global observes whether the chosen engine ran start exactly once.
   let tiered = tmp + "/tiered.wasm"
   let tiered_cache = tmp + "/tiered-cache"
   @fs.mkdir(tiered_cache)
@@ -173,6 +172,19 @@ async fn main {
   @fs.remove(report)
   ignore(check(["run", "--engine", "nova", tiered], 0, stdout="1\n", env=tiered_env))
   assert_false(@fs.exists(report))
+  // Stack switching is the sole experimental bypass. The continuation body
+  // still enters Nova through the instance's stable function reference.
+  let switching = tmp + "/switching.wat"
+  @fs.write_text(switching, (
+    #|(module (type $fn (func (result i32))) (type $c (cont $fn))
+    #|  (elem declare func $body)
+    #|  (func $body (result i32) i32.const 42)
+    #|  (func (export "_start") (result i32)
+    #|    (resume $c (cont.new $c (ref.func $body)))))
+  ))
+  let switch_args = ["-W", "stack-switching=y", switching]
+  ignore(check(["run", "--engine", "nova", ..switch_args], 1, stdout="", err_has=["function 1", "ContNew"]))
+  ignore(check(["run", "--engine", "tiered", ..switch_args], 0, stdout="42\n", env=tiered_env))
   let wrapper = tmp + "/wrapper.wat"
   @fs.write_text(wrapper, (
     #|(module (import "dep" "run" (func $run (result i32)))
@@ -180,7 +192,7 @@ async fn main {
   ))
   ignore(check(
     ["run", "--engine", "tiered", "--preload", "dep=" + tiered + ".wat", wrapper],
-    1, stdout="", err_has=["function 1", "I32TruncF64S"], env=tiered_env,
+    0, stdout="42\n", env=tiered_env,
   ))
   let grow = tmp + "/grow.wasm"
   @fs.write_text(grow + ".wat", (
@@ -213,7 +225,7 @@ async fn main {
     }
     ignore(check(
       ["run", "--engine", "tiered", ..start_args],
-      1, stdout="", err_has=["function 0", "I32TruncF64S"], env=tiered_env,
+      0, stdout="42\n", env=tiered_env,
     ))
     guard @json.parse(@fs.read_text(report)) is { "cache_hit": actual, .. } &&
       actual == Json(warm) else {

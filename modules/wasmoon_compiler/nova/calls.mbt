@@ -6,10 +6,15 @@ pub struct Context {
   arm : Bool
   imports : Int32
   poll : @native.ExternalSymbol?
-  memory32 : Int32?
+  memory64 : Array[Bool]
+  shared : Array[Bool]
+  memory0_offset : Int32
+  memories_offset : Int32
+  table_sizes_offset : Int32
   globals : Array[@types.ValueType]
   globals_offset : Int32
   table64 : Array[Bool]
+  tags : Array[Int32]
   symbols : @runtime.RuntimeSymbols
   signature : (@types.FuncType) -> @native.Signature
   canonical : Bool
@@ -23,7 +28,9 @@ pub fn Context::new(
   arm~ : Bool,
   imports~ : Int32,
   poll~ : @native.ExternalSymbol?,
-  memory32~ : Int32?,
+  memory0_offset~ : Int32,
+  memories_offset~ : Int32,
+  table_sizes_offset~ : Int32,
   globals_offset~ : Int32,
   symbols~ : @runtime.RuntimeSymbols,
   signature~ : (@types.FuncType) -> @native.Signature,
@@ -31,15 +38,30 @@ pub fn Context::new(
 ) -> Context {
   let globals = []
   let table64 = []
+  let tags = []
+  let memory64 = []
+  let shared = []
   for imp in module_.imports {
     match imp.desc {
       Global(g) => globals.push(g.value_type)
+      Tag(t) => tags.push(t)
+      Memory(m) => {
+        memory64.push(m.is_memory64)
+        shared.push(m.is_shared)
+      }
       Table(t) => table64.push(t.is_table64)
       _ => ()
     }
   }
   for g in module_.globals {
     globals.push(g.type_.value_type)
+  }
+  for tag in module_.tags {
+    tags.push(tag.type_idx)
+  }
+  for m in module_.memories {
+    memory64.push(m.is_memory64)
+    shared.push(m.is_shared)
   }
   for t in module_.tables {
     table64.push(t.type_.is_table64)
@@ -51,10 +73,15 @@ pub fn Context::new(
     arm,
     imports,
     poll,
-    memory32,
+    memory64,
+    shared,
+    memory0_offset,
+    memories_offset,
+    table_sizes_offset,
     globals,
     globals_offset,
     table64,
+    tags,
     symbols,
     signature,
     canonical,
@@ -65,7 +92,7 @@ pub fn Context::new(
 fn Context::plan(
   self : Context,
   index : Int32,
-) -> @abi.InternalCallPlan raise Error {
+) -> (@abi.InternalCallPlan, @native.Signature) raise Error {
   self.call_layout(self.signatures[index])
 }
 
@@ -73,44 +100,42 @@ fn Context::plan(
 fn Context::call_layout(
   self : Context,
   sig : @native.Signature,
-) -> @abi.InternalCallPlan raise Error {
-  for ty in sig.params {
-    guard ty is I32 || ty is I64 || ty is F32 || ty is F64 else {
-      raise CompileError("unsupported parameter type")
-    }
-  }
-  for ty in sig.results {
-    guard ty is I32 || ty is I64 || ty is F32 || ty is F64 else {
-      raise CompileError("unsupported result type")
-    }
-  }
+) -> (@abi.InternalCallPlan, @native.Signature) raise Error {
   let plan = self.abi.call_plan(Signature([Ptr64, ..sig.params], sig.results))
   guard plan.stack_size + plan.result_area_size <= 32752 else {
     raise CompileError("stack argument area too large")
   }
-  plan
+  (plan, sig)
 }
 
 ///|
 fn CacheState::enter(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
   let out = self.out
   for i, arg in plan.arguments {
+    let dst = self.locals[i].slot() * 8
+    let vector = self.locals[i] is Vector(_)
     match arg {
       CallRegister(r) =>
         if r.class is Int {
-          out.store(r.id, i * 8)
+          out.store(r.id, dst)
+        } else if vector {
+          out.vector_slot(r.id, dst, true)
         } else {
-          out.fp_slot(r.id, i * 8, true)
+          out.fp_slot(r.id, dst, true)
         }
       CallStack(offset) => {
         out.load(11, out.fp, 16 + offset)
-        out.store(11, i * 8)
+        out.store(11, dst)
+        if vector {
+          out.load(11, out.fp, 24 + offset)
+          out.store(11, dst + 8)
+        }
       }
     }
   }
-  if self.base > plan.arguments.length() {
+  if self.locals.length() > plan.arguments.length() {
     out.imm(0, 0L)
-    for i in plan.arguments.length()..<self.base {
+    for i in self.locals[plan.arguments.length()].slot()..<self.base {
       out.store(0, i * 8)
     }
   }
@@ -120,13 +145,48 @@ fn CacheState::enter(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
 }
 
 ///|
+fn Compiler::invoke_ref(
+  self : Compiler,
+  t : Int32,
+  table : Int32?,
+  tail : Bool,
+) -> Unit raise Error {
+  if tail {
+    self.close_handlers(self.frames.length())
+    self.debit()
+  }
+  let plan = self.ctx.call_layout(
+    (self.ctx.signature)(self.ctx.module_.validated_func_type_at(t)),
+  )
+  match table {
+    Some(m) =>
+      self.helper(TableCallTarget, [
+        Imm(m),
+        index_arg(self.ctx.table64[m]),
+        Imm(t),
+      ])
+    None => self.helper(FuncRefCallTarget, [Wide])
+  }
+  if self.cache.out.arm {
+    self.cache.out.mov(16, 0)
+  }
+  if tail {
+    self.cache.invoke(None, plan, tail=Some(self.incoming))
+    self.live = false
+  } else {
+    self.cache.invoke(None, plan)
+  }
+}
+
+///|
 fn CacheState::invoke(
   self : CacheState,
   index : Int32?,
-  plan : @abi.InternalCallPlan,
+  layout : (@abi.InternalCallPlan, @native.Signature),
   tail~ : Int32? = None,
 ) -> Unit raise Error {
   let out = self.out
+  let (plan, sig) = layout
   let first = self.stack.length() + 1 - plan.arguments.length()
   // A nested call's hidden result pointer overwrites callee-saved R12 on
   // x64. Keep its original value above the results, preserving alignment.
@@ -137,11 +197,19 @@ fn CacheState::invoke(
     plan.result_area_size + (if save_r12 { 16 } else { 0 })
   }
   let total = plan.stack_size + area
-  guard (self.base + self.stack.length()) * 8 + total <= 32768 &&
-    (self.base + first + plan.results.length()) * 8 + area <= 32768 else {
+  let mut result_end = self.homes[first]
+  for ty in sig.results {
+    result_end += if ty is V128 { 2 } else { 1 }
+  }
+  guard self.next() * 8 + total <= 32768 && result_end * 8 + area <= 32768 else {
     raise CompileError("outgoing frame too large")
   }
   self.sync()
+  let roots = if tail is None {
+    self.enter_roots(result_end, indirect=index is None)
+  } else {
+    None
+  }
   // Probe large outgoing areas just like the entry frame.
   for left = total; left > 0; left = left - 4096 {
     out.adjust(left.min(4096), true)
@@ -150,17 +218,23 @@ fn CacheState::invoke(
     }
   }
   for i, arg in plan.arguments {
-    let src = total + (if i == 0 { 0 } else { 8 * (self.base + first + i - 1) })
+    let src = total + (if i == 0 { 0 } else { 8 * self.homes[first + i - 1] })
     match arg {
       CallRegister(r) =>
         if r.class is Int {
           out.load(r.id, out.sp, src)
+        } else if sig.params[i - 1] is V128 {
+          out.vector_slot(r.id, src, false)
         } else {
           out.fp_slot(r.id, src, false)
         }
       CallStack(offset) => {
         out.load(11, out.sp, src)
         out.store(11, offset)
+        if sig.params[i - 1] is V128 {
+          out.load(11, out.sp, src + 8)
+          out.store(11, offset + 8)
+        }
       }
     }
   }
@@ -212,43 +286,62 @@ fn CacheState::invoke(
   if save_r12 {
     out.load(12, out.sp, plan.result_area_size)
   }
+  self.restore(first, sig.results)
   for i, res in plan.results {
+    let dest = area + self.homes[first + i] * 8
     if res is CallResultRegister(r) {
-      let dest = area + (self.base + first + i) * 8
       if r.class is Int {
         out.store(r.id, dest)
+      } else if sig.results[i] is V128 {
+        out.vector_slot(r.id, dest, true)
       } else {
         out.fp_slot(r.id, dest, true)
       }
     } else if res is CallResultArea(offset, _) {
       out.load(11, out.sp, offset)
-      out.store(11, area + (self.base + first + i) * 8)
+      out.store(11, dest)
+      if sig.results[i] is V128 {
+        out.load(11, out.sp, offset + 8)
+        out.store(11, dest + 8)
+      }
     }
   }
   out.adjust(area, false)
-  self.restore(first + plan.results.length())
+  if roots is Some(slot) {
+    self.leave_roots(slot)
+  }
 }
 
 ///|
 fn CacheState::leave(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
+  if plan.results is [CallResultRegister(r)] && r.class is Int {
+    self.take(r.id)
+    self.out.ret(plan.stack_size)
+    return
+  }
+  self.sync()
   if plan.result_area_size > 0 {
     self.out.load(11, self.out.sp, (self.base - 1) * 8)
     for i, res in plan.results {
       if res is CallResultArea(offset, _) {
-        self.out.load(0, self.out.sp, (self.base + i) * 8)
-        if self.out.arm {
-          self.out.arm_mem(0xf9000000U, 0, 11, offset / 8)
-        } else {
-          self.out.x.x86_emit_mov_m64_r64(11, offset, 0)
+        for word in 0..<(self.homes[i + 1] - self.homes[i]) {
+          self.out.load(0, self.out.sp, (self.homes[i] + word) * 8)
+          if self.out.arm {
+            self.out.arm_mem(0xf9000000U, 0, 11, offset / 8 + word)
+          } else {
+            self.out.x.x86_emit_mov_m64_r64(11, offset + word * 8, 0)
+          }
         }
       }
     }
   }
   for i, res in plan.results {
     if res is CallResultRegister(r) {
-      let src = (self.base + i) * 8
+      let src = self.homes[i] * 8
       if r.class is Int {
         self.out.load(r.id, self.out.sp, src)
+      } else if self.stack[i] is Vector(_) {
+        self.out.vector_slot(r.id, src, false)
       } else {
         self.out.fp_slot(r.id, src, false)
       }
@@ -262,32 +355,71 @@ priv enum HelperArg {
   Word
   Wide
   Imm(Int32)
+  Address(Int32)
+  At(Int32)
 }
 
 ///|
-/// Runtime helpers take VMContext followed by at most five integer arguments.
-/// Spill before assigning the guest helper ABI registers in reverse order.
 fn Compiler::helper(
   self : Compiler,
   helper : @runtime.WasmRuntimeHelper,
   args : Array[HelperArg],
+  context~ : Bool = true,
+  allocates~ : Bool = false,
+  scratch_end~ : Int32 = 0,
 ) -> Unit {
-  let out = self.cache.out
-  self.cache.sync()
-  let regs = if out.arm { [0, 1, 2, 3, 4, 5] } else { [7, 6, 2, 1, 8, 9] }
+  let cache = self.cache
+  cache.sync()
+  let frame = if allocates { cache.enter_roots(scratch_end) } else { None }
+  cache.runtime_call(self.ctx.symbols.symbol_name(helper), args, context~)
+  if frame is Some(slot) {
+    cache.out.store(0, slot * 8 + 32)
+    cache.leave_roots(slot)
+    cache.out.load(0, cache.out.sp, slot * 8 + 32)
+  }
+}
+
+///|
+/// Assign guest ABI registers in reverse operand order. The seventh
+/// argument of array.init_data/elem is passed on the stack on x64.
+fn CacheState::runtime_call(
+  self : CacheState,
+  symbol : String,
+  args : Array[HelperArg],
+  context~ : Bool = true,
+) -> Unit {
+  let out = self.out
+  let regs = if out.arm {
+    [0, 1, 2, 3, 4, 5, 6]
+  } else {
+    [7, 6, 2, 1, 8, 9, 11]
+  }
+  let start = if context { 1 } else { 0 }
+  let extra = !out.arm && args.length() + start > 6
   for i = args.length() - 1; i >= 0; i = i - 1 {
-    let dst = regs[i + 1]
+    let dst = regs[i + start]
     match args[i] {
       Imm(n) => out.imm(dst, n.to_int64())
+      Address(slot) => out.stack_address(dst, slot * 8)
+      At(slot) => out.load(dst, out.sp, slot * 8)
       Word => {
-        self.cache.take(dst)
+        self.take(dst)
         out.mov(dst, dst, wide=false)
       }
-      Wide => self.cache.take(dst)
+      Wide => self.take(dst)
     }
   }
-  out.load(regs[0], out.sp, 0)
-  out.call(External(ExternalSymbol(self.ctx.symbols.symbol_name(helper))))
+  if context {
+    out.load(regs[0], out.sp, 0)
+  }
+  if extra {
+    out.adjust(16, true)
+    out.store(11, 0)
+  }
+  out.call(External(ExternalSymbol(symbol)))
+  if extra {
+    out.adjust(16, false)
+  }
 }
 
 ///|

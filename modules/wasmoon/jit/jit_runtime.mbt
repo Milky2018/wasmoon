@@ -1708,21 +1708,24 @@ pub fn JITModule::set_callable_types(
 
 ///|
 fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
-  let code = self.address_ranges.copy()
+  // Body ranges are already sorted. Merge the one import batch directly
+  // into the flat native representation on each lazy publication.
+  let code = self.address_ranges
+  let extra = if self.import_batch is Some(_) { 2 } else { 0 }
+  let ranges = FixedArray::make(code.length() * 2 + extra, 0L)
+  let mut split = code.length()
   if self.import_batch is Some(batch) {
     let start = batch.entry_address()
-    code.push({
-      sources: None,
-      start,
-      end: start + batch.code_size().to_int64(),
-      func_idx: -1,
-    })
-    code.sort_by(fn(a, b) { a.start.compare(b.start) })
+    split = match code.binary_search_by(r => r.start.compare(start)) {
+      Ok(i) | Err(i) => i
+    }
+    ranges[2 * split] = start
+    ranges[2 * split + 1] = start + batch.code_size().to_int64()
   }
-  let ranges = FixedArray::make(code.length() * 2, 0L)
   for i, range in code {
-    ranges[2 * i] = range.start
-    ranges[2 * i + 1] = range.end
+    let at = 2 * (if i < split { i } else { i + 1 })
+    ranges[at] = range.start
+    ranges[at + 1] = range.end
   }
   ranges
 }

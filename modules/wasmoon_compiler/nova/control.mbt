@@ -4,9 +4,10 @@ priv struct Control {
   mut cursor : Int32
   mut alternative : (Int32, ReadOnlyArray[@types.Instruction])?
   base : Int32
-  params : Int32
-  results : Int32
+  params : Array[@native.ValueType]
+  results : Array[@native.ValueType]
   header : (Int32, Int32)?
+  handler : Int32?
   end_label : Int32
   mut incoming : Bool
 }
@@ -19,6 +20,8 @@ priv struct Compiler {
   index : Int32
   budget : Int32?
   incoming : Int32
+  mut condition : @x64.RawCondition?
+  mut handlers : Int32
   mut live : Bool
   mut ordinal : Int32
 }
@@ -27,22 +30,22 @@ priv struct Compiler {
 fn Compiler::enter(
   self : Compiler,
   body : ReadOnlyArray[@types.Instruction],
-  params : Int32,
-  results : Int32,
+  params : Array[@native.ValueType],
+  results : Array[@native.ValueType],
+  handler? : Int32,
   loop_~ : Bool = false,
   else_? : ReadOnlyArray[@types.Instruction],
 ) -> Unit {
   let cache = self.cache
   let out = cache.out
-  if else_ is Some(_) {
-    cache.take(0)
+  let skip = if else_ is Some(_) { self.false_condition() } else { RawEq }
+  if loop_ || else_ is Some(_) {
+    cache.sync()
   }
-  cache.sync()
   let alternative = match else_ {
     Some(no) => {
       let label = out.label()
-      out.test_zero(0)
-      out.jump(label, cond=RawEq)
+      out.jump(label, cond=skip)
       Some((label, no))
     }
     None => None
@@ -58,14 +61,18 @@ fn Compiler::enter(
   } else {
     None
   }
+  if handler is Some(_) {
+    self.handlers += 1
+  }
   self.frames.push({
     body,
     cursor: 0,
     alternative,
-    base: cache.stack.length() - params,
+    base: cache.stack.length() - params.length(),
     params,
     results,
     header,
+    handler,
     end_label: out.label(),
     incoming: false,
   })
@@ -74,6 +81,25 @@ fn Compiler::enter(
 ///|
 fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
   let cache = self.cache
+  if f.handler is Some(id) {
+    self.handlers -= 1
+    if self.live {
+      cache.sync()
+    }
+    cache.out.bind(f.end_label)
+    self.live = self.live || f.incoming
+    if self.live {
+      cache.restore(f.base, f.results)
+      self.helper(ExceptionTryEnd, [Imm(id)])
+    }
+    ignore(self.frames.pop())
+    return
+  }
+  if f.alternative is None && !f.incoming {
+    cache.out.bind(f.end_label)
+    ignore(self.frames.pop())
+    return
+  }
   if self.live {
     cache.sync()
   }
@@ -87,12 +113,12 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
     f.body = no
     f.cursor = 0
     self.live = true
-    cache.restore(f.base + f.params)
+    cache.restore(f.base, f.params)
   } else {
     cache.out.bind(f.end_label)
     self.live = self.live || f.incoming
     if self.live {
-      cache.restore(f.base + f.results)
+      cache.restore(f.base, f.results)
     }
     self.frames.pop() |> ignore
   }
@@ -100,15 +126,16 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
 
 ///|
 fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
+  self.close_handlers(depth)
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
     Some((loop_, start)) => {
-      self.cache.transfer(dest.base, dest.params)
+      self.cache.transfer(dest.base, dest.params.length())
       self.debit(loop_header=start)
       self.cache.out.jump(loop_)
     }
     None => {
-      self.cache.transfer(dest.base, dest.results)
+      self.cache.transfer(dest.base, dest.results.length())
       dest.incoming = true
       self.cache.out.jump(dest.end_label)
     }
@@ -116,15 +143,27 @@ fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
 }
 
 ///|
-fn Context::arity(self : Context, ty : @types.BlockType) -> (Int32, Int32) {
+fn value_kind(ty : @types.ValueType) -> @native.ValueType {
   match ty {
-    Empty => (0, 0)
-    Value(_) => (0, 1)
-    MultiValue(ts) => (0, ts.length())
-    InlineType(p, r) => (p.length(), r.length())
+    I32 | I64 | F32 | F64 => I64
+    V128 => V128
+    _ => GcRef64
+  }
+}
+
+///|
+fn Context::arity(
+  self : Context,
+  ty : @types.BlockType,
+) -> (Array[@native.ValueType], Array[@native.ValueType]) {
+  match ty {
+    Empty => ([], [])
+    Value(t) => ([], [value_kind(t)])
+    MultiValue(ts) => ([], ts[:].map(value_kind))
+    InlineType(p, r) => (p[:].map(value_kind), r[:].map(value_kind))
     TypeIndex(i) => {
       let ft = self.module_.validated_func_type_at(i)
-      (ft.params.length(), ft.results.length())
+      (ft.params[:].map(value_kind), ft.results[:].map(value_kind))
     }
   }
 }
@@ -141,19 +180,13 @@ pub fn Context::compile_function(
     raise CompileError("expected a defined function")
   }
   let code = self.module_.codes[index - self.imports]
-  let plan = self.plan(index)
-  for ty in code.locals {
-    guard ty is I32 || ty is I64 || ty is F32 || ty is F64 else {
-      raise CompileError("unsupported local type")
-    }
-  }
+  let (plan, sig) = self.plan(index)
   let out = Asm::new(self.arm, mutable_callee~)
   let cache = CacheState::new(
     out,
-    plan.arguments.length() -
-    1 +
-    code.locals.length() +
-    (if plan.result_area_size > 0 { 1 } else { 0 }),
+    sig.params,
+    code.locals,
+    plan.result_area_size > 0,
   )
   guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
@@ -164,13 +197,15 @@ pub fn Context::compile_function(
     ctx: self,
     cache,
     frames: [],
+    condition: None,
+    handlers: 0,
     live: true,
     ordinal: 0,
     index,
     budget,
     incoming: plan.stack_size,
   }
-  c.enter(code.body, 0, plan.results.length())
+  c.enter(code.body, [], sig.results)
   let symbol = "wasm.func.\{index}"
   while !c.frames.is_empty() {
     let frame = c.frames[c.frames.length() - 1]
@@ -198,6 +233,7 @@ pub fn Context::compile_function(
     out.source = Some(source)
     let start = out.pc()
     c.emit(op) catch {
+      ExperimentalInstruction(_, _) as e => raise e
       e => raise CompileError("instruction \{c.ordinal}: \{e}")
     }
     if out.pc() > start {
@@ -233,6 +269,11 @@ fn count_dead(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
     }
   }
   n
+}
+
+///|
+pub(all) suberror ExperimentalInstruction {
+  ExperimentalInstruction(Int32, @types.Instruction)
 }
 
 ///|

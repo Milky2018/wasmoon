@@ -162,7 +162,8 @@ Hello, WASI!
 Native Core `run` defaults to `--engine jit`. Use `--engine interp` for the
 interpreter, `--engine nova` for the experimental [Nova compiler](https://github.com/Milky2018/wasmoon/blob/main/docs/nova.md)
 alone, or `--engine tiered` for automatic promotion to the optimizing JIT.
-Nova reports unsupported instructions on first use.
+Experimental stack switching requires Tiered or JIT. Strict Nova reports
+the first reachable stack-switching instruction on demand.
 
 At O2 and O3, both JIT profiles remove redundant signed bounds checks in
 zero-based, unit-step loops over a single unshared memory. A repeated length

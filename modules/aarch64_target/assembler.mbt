@@ -147,8 +147,11 @@ struct CodeBuffer {
 }
 
 ///|
-pub fn CodeBuffer::CodeBuffer(long_branches~ : Bool = false) -> CodeBuffer {
-  { code: [], fixups: [], labels: [], long_branches, }
+pub fn CodeBuffer::CodeBuffer(
+  long_branches~ : Bool = false,
+  code~ : Array[Byte] = [],
+) -> CodeBuffer {
+  { code, fixups: [], labels: [], long_branches, }
 }
 
 ///|

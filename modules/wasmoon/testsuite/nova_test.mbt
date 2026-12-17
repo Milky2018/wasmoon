@@ -219,3 +219,222 @@ test "Nova floating min and max preserve signed zero and propagate NaN" {
     }
   }
 }
+
+///|
+test "Nova rounds and converts across scalar widths" {
+  for fp in ["f32", "f64"] {
+    for op in ["ceil", "floor", "nearest", "trunc"] {
+      let wat =
+        $|(module (func (export "run") (result \{fp} \{fp})
+        $| \{fp}.const -2.5 \{fp}.\{op} \{fp}.const 3.5 \{fp}.\{op}))
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        content="matched",
+      )
+    }
+    for int in ["i32", "i64"] {
+      for sign in ["s", "u"] {
+        let wat =
+          $|(module (func (export "run") (result \{fp} \{int} \{int} \{int} \{int})
+          $| \{int}.const -1 \{fp}.convert_\{int}_\{sign}
+          $| \{fp}.const 41.9 \{int}.trunc_\{fp}_\{sign}
+          $| \{fp}.const nan \{int}.trunc_sat_\{fp}_\{sign}
+          $| \{fp}.const inf \{int}.trunc_sat_\{fp}_\{sign}
+          $| \{fp}.const -inf \{int}.trunc_sat_\{fp}_\{sign}))
+        inspect(
+          @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+          content="matched",
+        )
+      }
+    }
+  }
+  let wat =
+    #|(module (func (export "run") (result f64 i32 i32 i64)
+    #| f64.const 1.3 f32.demote_f64 f64.promote_f32
+    #| f64.const -2147483648.9 i32.trunc_f64_s
+    #| f64.const -0.9 i32.trunc_f64_u
+    #| f64.const 0x1.8p63 i64.trunc_f64_u))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova handles multiple memories and mixed address widths" {
+  let wat =
+    #|(module (memory 1) (memory i64 1 3)
+    #| (func (export "run") (result i32 i64 i64)
+    #|   i64.const 4 i32.const 42 i32.store 1 offset=12
+    #|   i32.const 0 i64.const 16 i32.const 4 memory.copy 0 1
+    #|   i32.const 0 i32.load
+    #|   i64.const 1 memory.grow 1 memory.size 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova tables and callable references" {
+  let wat =
+    #|(module (type $t (func (result i32))) (table 1 4 funcref)
+    #| (func $answer (type $t) i32.const 42) (elem declare func $answer)
+    #| (func (export "run") (result i32 i32 i32 i32 i32)
+    #|   ref.null func i32.const 1 table.grow table.size
+    #|   i32.const 1 ref.func $answer table.set
+    #|   i32.const 1 table.get ref.is_null
+    #|   i32.const 1 call_indirect (type $t)
+    #|   ref.func $answer call_ref $t))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova keeps i31 signs and nullable branch arguments" {
+  let wat =
+    #|(module (func (export "run") (result i32 i32)
+    #|   (block (result (ref i31))
+    #|     i32.const -7 ref.i31 br_on_non_null 0 unreachable)
+    #|   i31.get_s
+    #|   i32.const -1 ref.i31 i31.get_u))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova vector parameters survive lazy calls and branch merges" {
+  let wat =
+    #|(module (memory 1)
+    #| (func $shuffle (param v128 v128) (result v128)
+    #|   local.get 0 local.get 1
+    #|   i8x16.shuffle 16 17 18 19 4 5 6 7 8 9 10 11 28 29 30 31)
+    #| (func (export "run") (result i32 i32 i32 i64) (local v128)
+    #|   block (result v128)
+    #|     v128.const i32x4 1 2 3 4 i32.const 42 i32x4.splat
+    #|     call $shuffle br 0
+    #|   end local.tee 0 i32x4.extract_lane 3
+    #|   i32.const 3 local.get 0 v128.store
+    #|   i32.const 3 v128.load i32x4.extract_lane 1
+    #|   local.get 0 i32.const 3 i32x4.shl i32x4.extract_lane 0
+    #|   local.get 0 local.get 0 i32x4.add i64x2.extract_lane 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova atomic subword operations zero extend and compare truncated values" {
+  let wat =
+    #|(module (memory 1 1 shared)
+    #| (func (export "run") (result i32 i64 i32 i64)
+    #|   i32.const 8 i32.const -1 i32.atomic.store16
+    #|   i32.const 8 i32.const 2 i32.atomic.rmw8.add_u
+    #|   i32.const 8 i64.const -255 i64.const 5 i64.atomic.rmw8.cmpxchg_u
+    #|   atomic.fence
+    #|   i32.const 8 i32.atomic.load16_u
+    #|   i32.const 8 i64.const 42 i64.atomic.rmw.xchg))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova preserves GC locals across nested allocations and casts" {
+  let wat =
+    #|(module (type $s (struct (field (mut i8)) (field i64)))
+    #| (type $a (array (mut (ref null $s))))
+    #| (func $make (result (ref $s)) i32.const 255 i64.const 42 struct.new $s)
+    #| (func (export "run") (result i32 i64 i32 i32)
+    #|  (local $arr (ref $a)) (local $s1 (ref $s))
+    #|  call $make local.set $s1
+    #|  local.get $s1 call $make array.new_fixed $a 2 local.set $arr
+    #|  local.get $arr i32.const 0 array.get $a struct.get_s $s 0
+    #|  local.get $arr i32.const 1 array.get $a ref.cast (ref $s) struct.get $s 1
+    #|  local.get $arr array.len local.get $s1 ref.test (ref $s)))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova handles wide aggregate fields and array elements" {
+  let wat =
+    #|(module (type $s (struct (field i32) (field v128)))
+    #| (type $a (array (mut v128)))
+    #| (func (export "run") (result i32 i32)
+    #|  (local $arr (ref $a))
+    #|  i32.const 7 v128.const i32x4 1 2 3 4 struct.new $s struct.get $s 1
+    #|  i32.const 3 array.new $a local.tee $arr
+    #|  i32.const 2 array.get $a i32x4.extract_lane 3
+    #|  local.get $arr i32.const 1 i32.const 42 i32x4.splat array.set $a
+    #|  local.get $arr i32.const 1 array.get $a i32x4.extract_lane 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova catches and rethrows typed payloads across lazy calls" {
+  let wat =
+    #|(module (tag $e (param i32))
+    #| (func $raise i32.const 37 throw $e)
+    #| (func (export "run") (result i32) (local $x i32)
+    #|   (block $caught (result i32)
+    #|     (try_table (catch $e $caught)
+    #|       (block $inner (result exnref)
+    #|         (try_table (catch_all_ref $inner)
+    #|           i32.const 5 local.set $x call $raise)
+    #|         unreachable)
+    #|       throw_ref)
+    #|     unreachable)
+    #|   local.get $x i32.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova checks wait sharing and effective address alignment" {
+  for (addr, expected) in [("0", "non-shared"), ("65535", "unaligned")] {
+    let wat =
+      $|(module (memory 1) (func (export "run") (result i32)
+      $| i32.const \{addr} i32.const 0 i64.const 0 memory.atomic.wait32))
+    let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+    assert_true(@testsuite.compare_result_errors_contain(result, expected))
+  }
+}
+
+///|
+test "Nova distinguishes invalid conversions and truncation overflow" {
+  for
+    (value, message) in [("nan", "invalid conversion"), ("0x1p63", "overflow")] {
+    let wat =
+      $|(module (func (export "run") (result i64)
+      $| f64.const \{value} i64.trunc_f64_s))
+    let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+    assert_true(@testsuite.compare_result_errors_contain(result, message))
+  }
+}
+
+///|
+test "Nova wide arithmetic preserves low and high words" {
+  let wat =
+    #|(module (func (export "run") (result i64 i64 i64 i64)
+    #| i64.const -1 i64.const 4 i64.const 1 i64.const 6 i64.add128
+    #| i64.const -2 i64.const 3 i64.mul_wide_s
+    #| i64.const -2 i64.const 3 i64.mul_wide_u i64.sub128))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}

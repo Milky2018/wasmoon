@@ -12,11 +12,10 @@ priv enum Binary {
   Rol
   Ror
   Div(Bool, Bool)
-  Compare(@x64.RawCondition)
 }
 
 ///|
-/// Division and comparisons use fixed scratch registers. Other operations
+/// Division uses fixed scratch registers. Other operations
 /// overwrite the left operand. The right operand is dead after the operation.
 fn Asm::binary(
   self : Asm,
@@ -25,11 +24,6 @@ fn Asm::binary(
   dst~ : Int32 = 0,
   src~ : Int32 = 1,
 ) -> Unit {
-  if op is Compare(c) {
-    self.cmp(0, 1, wide~)
-    self.set(c)
-    return
-  }
   if op is Div(signed, rem) {
     self.divide(wide, signed, rem)
     return
@@ -231,4 +225,81 @@ fn CacheState::count_bits(
     out.bind(done)
   }
   self.result()
+}
+
+///|
+fn Compiler::compare(
+  self : Compiler,
+  cond : @x64.RawCondition,
+  wide : Bool,
+) -> Unit {
+  let cache = self.cache
+  let out = cache.out
+  let rhs = cache.pop()
+  let lhs = cache.pop()
+  let left = if lhs is Reg(r) {
+    r
+  } else {
+    cache.read(lhs, 0)
+    0
+  }
+  if rhs is Const(0L) {
+    out.test_zero(left, wide~)
+  } else if out.arm && rhs is Const(k) && k >= 0L && k <= 4095L {
+    out.a.emit_word(
+      (if wide { 0xf100001fU } else { 0x7100001fU }) |
+      (k.to_int().reinterpret_as_uint() << 10) |
+      (left.reinterpret_as_uint() << 5),
+    )
+  } else if !out.arm && rhs is Const(k) && k == k.to_int().to_int64() {
+    out.x.x86_emit_gpr_imm(Cmp, if wide { R64 } else { R32 }, left, k.to_int())
+  } else {
+    let right = if rhs is Reg(r) {
+      r
+    } else {
+      cache.read(rhs, 1)
+      1
+    }
+    out.cmp(left, right, wide~)
+  }
+  self.condition_result(cond)
+}
+
+///|
+/// An adjacent branch consumes the flags directly. Synchronizing homes
+/// emits only loads, moves and stores, which preserve the condition flags.
+fn Compiler::condition_result(
+  self : Compiler,
+  cond : @x64.RawCondition,
+) -> Unit {
+  let f = self.frames[self.frames.length() - 1]
+  if f.cursor < f.body.length() && f.body[f.cursor] is (BrIf(_) | If(_, _, _)) {
+    self.condition = Some(cond)
+  } else {
+    self.cache.out.set(cond)
+    self.cache.result()
+  }
+}
+
+///|
+fn Compiler::false_condition(self : Compiler) -> @x64.RawCondition {
+  guard self.condition is Some(cond) else {
+    self.cache.take(0)
+    self.cache.out.test_zero(0)
+    return RawEq
+  }
+  self.condition = None
+  match cond {
+    RawEq => RawNe
+    RawNe => RawEq
+    RawLo => RawHs
+    RawHs => RawLo
+    RawHi => RawLs
+    RawLs => RawHi
+    RawLt => RawGe
+    RawGe => RawLt
+    RawLe => RawGt
+    RawGt => RawLe
+    _ => abort("expected an integer comparison")
+  }
 }

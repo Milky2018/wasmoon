@@ -8,6 +8,7 @@ priv struct NovaState {
   resolving : Set[Int32]
   mut standalone_error : @runtime.RuntimeError?
   mut promoted : Int32
+  mut experimental : Int32
 }
 
 ///|
@@ -26,6 +27,7 @@ fn NovaState::new(
     resolving: Set([]),
     standalone_error: None,
     promoted: 0,
+    experimental: 0,
   }
 }
 
@@ -71,7 +73,13 @@ pub fn JITModule::load_nova(
 ///|
 pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
   guard self.nova is Some(state) else { return (0, 0) }
-  (state.images.length() - state.promoted, state.promoted)
+  (state.images.length() - state.promoted - state.experimental, state.promoted)
+}
+
+///|
+pub fn JITModule::nova_experimental_count(self : JITModule) -> Int32 {
+  guard self.nova is Some(state) else { return 0 }
+  state.experimental
 }
 
 ///|
@@ -109,13 +117,22 @@ fn JITModule::publish_entry(
     state.entries.has_body(index) is Some(promote) else {
     fail("invalid Nova function index")
   }
-  let image = state.entries.install(
-    state.compiler,
-    index,
-    budget=if promote { None } else { state.budget },
-    optimize=promote,
-    code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
-  )
+  fn install(optimize : Bool) -> @wasmoon_jit.InstalledCode raise Error {
+    state.entries.install(
+      state.compiler,
+      index,
+      budget=if optimize { None } else { state.budget },
+      optimize~,
+      code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
+    )
+  }
+  // Only stack switching may skip the first tier. Never retry ordinary
+  // compilation, linking or quota failures with a different compiler.
+  let (image, experimental) = (install(promote), false) catch {
+    @compiler.JITCompileError::NovaExperimental(_, _) if !promote &&
+      state.budget is Some(_) => (install(true), true)
+    e => raise e
+  }
   errdefer image.release()
   let body = image.functions()[0]
   let sources = body.sources()
@@ -124,13 +141,17 @@ fn JITModule::publish_entry(
   }
   // Keep earlier versions alive across nested calls and suspended invocations.
   state.images.push(image)
-  self.address_ranges.push({
+  let start = body.code_address()
+  let position = match
+    self.address_ranges.binary_search_by(r => r.start.compare(start)) {
+    Ok(i) | Err(i) => i
+  }
+  self.address_ranges.insert(position, {
     sources: Some(sources),
-    start: body.code_address(),
+    start,
     end: body.code_address() + body.code_size().to_int64(),
     func_idx: index,
   })
-  self.address_ranges.sort_by((a, b) => a.start.compare(b.start))
   self.functions[index] = {
     ..self.functions[index],
     code_size: body.code_size(),
@@ -146,11 +167,13 @@ fn JITModule::publish_entry(
   }
   if promote {
     state.promoted += 1
+  } else if experimental {
+    state.experimental += 1
   }
   state.entries.publish(
     index,
     body.entry_address(),
-    if promote {
+    if promote || experimental {
       -1L
     } else {
       state.budget.unwrap_or(-1).to_int64()

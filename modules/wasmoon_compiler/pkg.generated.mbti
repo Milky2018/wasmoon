@@ -106,6 +106,7 @@ pub(all) suberror JITCompileError {
   ManifestFailed(String)
   OptimizationFailed(Int32, String)
   LoweringFailed(Int32, String)
+  NovaExperimental(Int32, String)
   Cancelled
 }
 pub fn JITCompileError::output(Self, &Logger) -> Unit

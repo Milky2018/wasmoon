@@ -56,22 +56,59 @@ fn Asm::fp_output(self : Asm, wide : Bool, canonical : Bool) -> Unit {
 }
 
 ///|
+fn CacheState::float_input(
+  self : CacheState,
+  dst : Int32,
+  wide : Bool,
+) -> Int32 {
+  let loc = self.pop()
+  let out = self.out
+  if loc is FloatReg(r, _) {
+    if out.arm {
+      return r
+    }
+    out.x.x86_emit_xmm(Movaps, dst, r)
+  } else if loc is Slot(i) && !self.cached(i) {
+    out.fp_slot(dst, i * 8, false)
+  } else {
+    self.read(loc, dst)
+    if out.arm {
+      out.a.emit_word(
+        (if wide { 0x9e670000U } else { 0x1e270000U }) |
+        (dst * 33).reinterpret_as_uint(),
+      )
+    } else {
+      out.x.x86_emit_movq_xmm_r64(dst, dst)
+    }
+  }
+  dst
+}
+
+///|
+fn CacheState::float_result(self : CacheState, wide : Bool) -> Int32 {
+  let i = self.stack.length() % 4
+  if self.fp_owners[i] >= 0 {
+    self.spill(self.fp_owners[i])
+  }
+  self.fp_owners[i] = self.stack.length()
+  self.push(FloatReg(i + 4, wide))
+  i + 4
+}
+
+///|
 fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
   let out = self.cache.out
   let compare = match op {
     Eq | Ne | Lt | Le | Gt | Ge => true
     _ => false
   }
-  if op is Root {
-    self.cache.take(0)
-  } else if !out.arm && (op is Gt || op is Ge) {
-    self.cache.take(0)
-    self.cache.take(1)
+  let reverse = !out.arm && (op is Gt || op is Ge)
+  let rhs = if op is Root {
+    0
   } else {
-    self.cache.take(1)
-    self.cache.take(0)
+    self.cache.float_input(if reverse { 0 } else { 1 }, wide)
   }
-  out.fp_inputs(wide, op is Root)
+  let lhs = self.cache.float_input(if reverse { 1 } else { 0 }, wide)
   if out.arm {
     let word = match op {
       Plus => 0x1e212800U
@@ -83,7 +120,24 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
       Root => 0x1e21c000U
       _ => 0x1e212000U
     }
-    out.a.emit_word(word | (if wide { 0x400000U } else { 0U }))
+    let dst = if compare || self.ctx.canonical {
+      0
+    } else {
+      self.cache.float_result(wide)
+    }
+    let base = if op is Root {
+      word
+    } else {
+      (word & 0xffe0ffffU) | (rhs.reinterpret_as_uint() << 16)
+    }
+    out.a.emit_word(
+      base |
+      (if wide { 0x400000U } else { 0U }) |
+      (lhs * 32 + dst).reinterpret_as_uint(),
+    )
+    if !compare && !self.ctx.canonical {
+      return
+    }
     if compare {
       out.set(
         match op {
@@ -156,8 +210,12 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
       out.x.x86_emit_gpr_imm(And, R32, 0, 1)
     }
   }
-  if !compare {
-    out.fp_output(wide, self.ctx.canonical)
+  if compare {
+    self.cache.result()
+  } else if self.ctx.canonical {
+    out.fp_output(wide, true)
+    self.cache.result()
+  } else {
+    out.x.x86_emit_xmm(Movaps, self.cache.float_result(wide), 0)
   }
-  self.cache.result()
 }

@@ -218,7 +218,7 @@ test "Nova compile failure cannot mask a later guest trap" {
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let input = nova_input(
-    "(module (func unreachable) (func f64.const 1 i32.trunc_f64_s drop))",
+    "(module (func unreachable) (func (local \{"i32 ".repeat(4096)})))",
   )
   let (instance, ctx) = instantiate_nova(store, input, Imports(store))
   defer ctx.close()
@@ -226,10 +226,109 @@ test "Nova compile failure cannot mask a later guest trap" {
     try ctx.call_core_func(store, instance, index, []) catch {
       Trap(Unreachable, _) if index == 0 => ()
       HostInvocation(LinkErrorDetail(message)) if index == 1 =>
-        assert_true(message.contains("I32TruncF64S"))
+        assert_true(message.contains("too many locals"))
       e => fail("unexpected error for function \{index}: \{e}")
     } noraise {
       _ => fail("expected failure")
     }
+  }
+}
+
+///|
+test "Nova keeps reference operands and locals live when a callee collects" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func $allocate i32.const 0 struct.new $s drop)
+      #| (func (export "run") (result i32) (local $obj (ref $s))
+      #|   i32.const 19 struct.new $s local.set $obj
+      #|   i32.const 23 struct.new $s
+      #|   call $allocate
+      #|   struct.get $s 0 local.get $obj struct.get $s 0 i32.add))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(store, input, Imports(store))
+  defer ctx.close()
+  let heap = store.native_heap().unwrap()
+  let before = heap.get_total_collections()
+  @wasmoon_jit.gc_debug_set_fail_alloc(3)
+  defer @wasmoon_jit.gc_debug_set_fail_alloc(0)
+  assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
+  assert_true(heap.get_total_collections() > before)
+  assert_true(heap.verify())
+}
+
+///|
+test "Tiered never retries a Nova frame limit through the optimizing compiler" {
+  let input = nova_input("(module (func (local \{"i32 ".repeat(4096)})))")
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    budget=Some(1),
+  )
+  defer ctx.close()
+  try ctx.call_core_func(store, instance, 0, []) catch {
+    HostInvocation(LinkErrorDetail(msg)) =>
+      assert_true(msg.contains("too many locals"))
+    e => fail("unexpected error \{e}")
+  } noraise {
+    _ => fail("expected a strict compilation failure")
+  }
+  assert_eq(ctx.jit_module.nova_counts(), (0, 0))
+}
+
+///|
+test "Nova canonicalizes SIMD arithmetic NaNs without touching other lanes" {
+  let input = nova_input(
+    (
+      #|(module (func (export "run") (result i64 i64 i64)
+      #|  v128.const f64x2 -nan:0x8000000000042 1 f32x4.demote_f64x2_zero i64x2.extract_lane 0
+      #|  v128.const f32x4 -nan:0x400042 2 0 0 f64x2.promote_low_f32x4 i64x2.extract_lane 0
+      #|  v128.const f32x4 -nan:0x400042 4 0 0 f32x4.sqrt i64x2.extract_lane 0))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap(nan_canonicalization=true)
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(store, input, Imports(store))
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 0, []), [
+    I64(0x3f8000007fc00000L),
+    I64(0x7ff8000000000000L),
+    I64(0x400000007fc00000L),
+  ])
+}
+
+///|
+test "Tiered passes vectors and references through a promoted callee" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func $add (param v128 (ref $s)) (result v128)
+      #|   local.get 0 local.get 1 struct.get $s 0 i32x4.splat i32x4.add)
+      #| (func (export "run") (result i32)
+      #|   v128.const i32x4 1 2 3 4
+      #|   i32.const 19 struct.new $s call $add
+      #|   i32.const 19 struct.new $s call $add
+      #|   i32x4.extract_lane 3))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    budget=Some(1),
+  )
+  defer ctx.close()
+  for promoted in [1, 2] {
+    assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
+    assert_eq(ctx.jit_module.nova_counts(), (2, promoted))
+    assert_eq(ctx.jit_module.nova_experimental_count(), 0)
   }
 }

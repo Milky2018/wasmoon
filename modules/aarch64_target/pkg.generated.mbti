@@ -179,7 +179,7 @@ pub(all) enum AArch64Shift {
 pub impl Show for AArch64Shift
 
 type CodeBuffer
-pub fn CodeBuffer::CodeBuffer(long_branches? : Bool) -> Self
+pub fn CodeBuffer::CodeBuffer(long_branches? : Bool, code? : Array[Byte]) -> Self
 pub fn CodeBuffer::bind_label(Self, Int32) -> Unit
 pub fn CodeBuffer::code(Self) -> Array[Byte]
 pub fn CodeBuffer::emit_label_branch(Self, Int32, Int32, UInt32) -> Unit

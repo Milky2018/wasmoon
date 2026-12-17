@@ -1,4 +1,7 @@
 import {
+  "Milky2018/milkir/native_lowering" @lowering,
+  "Milky2018/milkir/aarch64" @arm_encoding,
+  "Milky2018/milkir/x64" @x_encoding,
   "Milky2018/wasmoon_compiler/wasm_milkir" @runtime,
   "Milky2018/wasm_core/types",
   "Milky2018/milkir/code_object" @obj,

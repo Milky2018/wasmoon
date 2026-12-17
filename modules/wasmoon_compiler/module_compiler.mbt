@@ -124,6 +124,7 @@ pub(all) suberror JITCompileError {
   ManifestFailed(String)
   OptimizationFailed(Int32, String)
   LoweringFailed(Int32, String)
+  NovaExperimental(Int32, String)
   Cancelled
 }
 
@@ -134,7 +135,9 @@ pub impl Show for JITCompileError with fn output(self, logger) {
     | ValidationFailed(message)
     | TargetFailed(message)
     | ManifestFailed(message) => logger.write_string(message)
-    OptimizationFailed(index, message) | LoweringFailed(index, message) =>
+    OptimizationFailed(index, message)
+    | LoweringFailed(index, message)
+    | NovaExperimental(index, message) =>
       logger.write_string("function \{index}: \{message}")
     Cancelled => logger.write_string("compilation cancelled")
   }
