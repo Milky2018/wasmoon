@@ -14,6 +14,7 @@ fn classify_leaf(
   expand_accessors : Bool,
   private_table~ : (Int32) -> Bool = _ => false,
   reference_target~ : Bool = false,
+  allow_direct_wrapper~ : Bool = false,
 ) -> (Int32, LeafKind)? {
   guard function.blocks is [block] &&
     block.params.is_empty() &&
@@ -39,6 +40,7 @@ fn classify_leaf(
     return None
   }
   let mut indirect = 0
+  let mut direct_calls = 0
   let mut needs_store = true
   let mut cost = 0
   let mut accesses = 0
@@ -93,6 +95,14 @@ fn classify_leaf(
           }
           Some(SafepointPoll) => 8
           Some(RefCast(_, _)) if reference_target => 3
+          Some(WasmCall(_)) if reference_target &&
+            allow_direct_wrapper &&
+            !returns_void &&
+            direct_calls == 0 => {
+            direct_calls += 1
+            accessor = false
+            4
+          }
           Some(
             StructNew(_)
             | StructGet(_, _)

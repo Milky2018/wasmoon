@@ -35,6 +35,7 @@ struct Environment {
   expand_structs : Bool
   function_symbol : (Int32) -> @native_types.CodeSymbol
   memory_base_field : (Int32) -> @native_types.EnvironmentField
+  global_cell_field : ((Int32) -> @native_types.EnvironmentField)?
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol
 }
 
@@ -83,6 +84,7 @@ pub fn Environment::Environment(
   struct_views~ : StructViewLayout? = None,
   array_views~ : ArrayViewLayout? = None,
   ordinary_view_publication~ : Bool = false,
+  global_cell_field~ : ((Int32) -> @native_types.EnvironmentField)? = None,
 ) -> Environment {
   {
     mutable_callee,
@@ -90,6 +92,7 @@ pub fn Environment::Environment(
     indirect_targets,
     function_symbol,
     memory_base_field,
+    global_cell_field,
     runtime_symbol,
     gc_heap_field,
     gc_array_regions,
@@ -2204,8 +2207,11 @@ pub fn lower_to_sink(
   fn resolve_context_field(
     field : @milkir.ContextField,
   ) -> @native_types.EnvironmentField? {
-    match @wasm_milkir.decode_memory_base_context_field(field) {
-      Some(memory_index) => Some((environment.memory_base_field)(memory_index))
+    match @wasm_milkir.decode_context_field(field) {
+      Some(MemoryBase(memory_index)) =>
+        Some((environment.memory_base_field)(memory_index))
+      Some(GlobalCell(global_index)) =>
+        environment.global_cell_field.map(resolve => resolve(global_index))
       None => None
     }
   }

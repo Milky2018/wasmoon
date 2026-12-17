@@ -59,7 +59,11 @@ fn guarded_call(
 }
 
 ///|
-fn reference_leaf_cost(body : @milkir.Function, polling~ : Bool) -> Int32? {
+fn reference_leaf_cost(
+  body : @milkir.Function,
+  polling~ : Bool,
+  allow_packed~ : Bool = false,
+) -> Int32? {
   guard classify_leaf(body, false, reference_target=true)
     is Some((cost, ScalarLeafBody)) else {
     return None
@@ -71,11 +75,69 @@ fn reference_leaf_cost(body : @milkir.Function, polling~ : Bool) -> Int32? {
     }
     match @wasm_milkir.decode_opcode(op) {
       Some(StructGet(_, _) | RefCast(_, _)) => ()
+      Some(StructGetS(_, _, _) | StructGetU(_, _, _)) if allow_packed => ()
       Some(SafepointPoll) if polling => ()
       _ => return None
     }
   }
   Some(cost)
+}
+
+///|
+priv struct ReferenceLeafCandidate {
+  cost : Int32
+  nested : (Int32, ScalarLeaf)?
+}
+
+///|
+fn reference_target_leaf(
+  body : @milkir.Function,
+  polling~ : Bool,
+  expand_adapters~ : Bool,
+  callees : Map[Int32, @milkir.Function],
+  context : @wasm_milkir.WasmValidationContext,
+  verify_ir : Bool,
+) -> ReferenceLeafCandidate? raise @milkir.VerifyError {
+  if reference_leaf_cost(body, polling~, allow_packed=expand_adapters)
+    is Some(cost) {
+    return Some({ cost, nested: None, })
+  }
+  guard expand_adapters &&
+    classify_leaf(body, false, reference_target=true, allow_direct_wrapper=true)
+    is Some((cost, ScalarLeafBody)) else {
+    return None
+  }
+  let mut nested : (Int32, ScalarLeaf)? = None
+  for id in body.blocks[0].instruction_ids() {
+    let op = body.instruction_by_id(id).unwrap().opcode
+    if op is Scalar(_) {
+      continue
+    }
+    match @wasm_milkir.decode_opcode(op) {
+      Some(
+        StructGet(_, _)
+        | StructGetS(_, _, _)
+        | StructGetU(_, _, _)
+        | RefCast(_, _),
+      ) => ()
+      Some(SafepointPoll) if polling => ()
+      Some(WasmCall(inner)) if nested is None &&
+        callees.get(inner) is Some(inner_fn) &&
+        context.admits_function_body(inner, inner_fn) &&
+        reference_leaf_cost(inner_fn, polling~, allow_packed=true)
+        is Some(inner_cost) => {
+        if verify_ir {
+          inner_fn.verify()
+          @wasm_milkir.verify_function_with_context(inner_fn, context)
+        }
+        nested = Some(
+          (inner, { body: inner_fn, cost: inner_cost, kind: ScalarLeafBody, }),
+        )
+      }
+      _ => return None
+    }
+  }
+  nested.map(pair => { cost, nested: Some(pair), })
 }
 
 ///|
@@ -87,6 +149,7 @@ fn inline_guarded_reference_calls(
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
   templates : Map[Int32, ScalarLeaf],
+  expand_adapters~ : Bool = false,
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   if callees.is_empty() ||
@@ -105,16 +168,27 @@ fn inline_guarded_reference_calls(
       }
       if known_sites.length() < 4 &&
         call.args is [ref_, ..] &&
-        function.defining_inst(ref_) is Some(def) &&
+        unwrap_copy_def(function, ref_) is Some(def) &&
         @wasm_milkir.decode_opcode(def.opcode) is Some(GetFuncRef(index)) &&
         context.function_has_type_index(index, type_index) &&
         callees.get(index) is Some(callee) &&
         context.admits_function_body(index, callee) &&
-        reference_leaf_cost(callee, polling=true) is Some(cost) {
+        reference_target_leaf(
+          callee,
+          polling=true,
+          expand_adapters~,
+          callees,
+          context,
+          verify_ir,
+        )
+        is Some({ cost, nested, }) {
         if verify_ir {
           @wasm_milkir.verify_function_with_context(callee, context)
         }
         templates[index] = { body: callee, cost, kind: ScalarLeafBody, }
+        if nested is Some((inner_idx, inner_leaf)) {
+          templates[inner_idx] = inner_leaf
+        }
         known_sites[id] = index
         continue
       }
@@ -123,6 +197,7 @@ fn inline_guarded_reference_calls(
       }
       let mut selected = -1
       let mut selected_cost = 0
+      let mut selected_nested : (Int32, ScalarLeaf)? = None
       for index, callee in callees {
         if !context.function_has_type_index(index, type_index) ||
           !context.admits_function_body(index, callee) {
@@ -131,7 +206,15 @@ fn inline_guarded_reference_calls(
         if verify_ir {
           callee.verify()
         }
-        guard reference_leaf_cost(callee, polling=true) is Some(cost) else {
+        guard reference_target_leaf(
+            callee,
+            polling=true,
+            expand_adapters~,
+            callees,
+            context,
+            verify_ir,
+          )
+          is Some({ cost, nested, }) else {
           continue
         }
         if verify_ir {
@@ -143,12 +226,16 @@ fn inline_guarded_reference_calls(
         }
         selected = index
         selected_cost = cost
+        selected_nested = nested
       }
       if selected >= 0 {
         templates[selected] = {
           body: callees[selected],
           cost: selected_cost,
           kind: ScalarLeafBody,
+        }
+        if selected_nested is Some((inner_idx, inner_leaf)) {
+          templates[inner_idx] = inner_leaf
         }
       }
       candidates[type_index] = selected

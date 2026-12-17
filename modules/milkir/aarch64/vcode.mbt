@@ -135,6 +135,8 @@ pub(all) enum AArch64Inst {
   TrapIfSignedDivOverflow(GprWidth)
   CompareSelect(GprWidth, GprWidth, AArch64Condition)
   CompareSelectImmediate(GprWidth, GprWidth, AArch64Condition, UInt64)
+  BitTestSelect(GprWidth, @native.ValueType, AArch64Condition)
+  BitTestSelectImmediate(GprWidth, @native.ValueType, AArch64Condition, UInt64)
   CompareSet(GprWidth, AArch64Condition)
   CompareSetImmediate(GprWidth, AArch64Condition, UInt64)
   ReferenceCompareSet(@native.ValueType, AArch64Condition)
@@ -476,6 +478,28 @@ fn verify_target_vcode(
         let cmp = integer_type(input)
         let ty = integer_type(output)
         check.shape([cmp, cmp, ty, ty], [ty])
+      }
+      BitTestSelectImmediate(input, output, condition, bits) => {
+        if !(condition is (Eq | Ne)) ||
+          !(output is (I32 | I64 | Ptr64 | GcRef64)) ||
+          !valid_int_binary_immediate(input, And, bits) {
+          raise InvalidInstruction(
+            instruction~,
+            message="bit-test immediate, type, or condition cannot be encoded",
+          )
+        }
+        check.shape([integer_type(input), output, output], [output])
+      }
+      BitTestSelect(input, output, condition) => {
+        if !(condition is (Eq | Ne)) ||
+          !(output is (I32 | I64 | Ptr64 | GcRef64)) {
+          raise InvalidInstruction(
+            instruction~,
+            message="bit-test condition or output type is invalid",
+          )
+        }
+        let cmp = integer_type(input)
+        check.shape([cmp, cmp, output, output], [output])
       }
       CompareSet(width, _) =>
         check.shape([integer_type(width), integer_type(width)], [I32])

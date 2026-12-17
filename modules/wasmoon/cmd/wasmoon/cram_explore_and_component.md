@@ -218,7 +218,7 @@ Arguments:
 
 Options:
   -h, --help                 Show help information.
-  --formbt                   Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                   Tune JIT code generation for MoonBit Wasm
   --open-store               Advanced: disable private table specialization as with run --preload
   --enable-cancellation      Advanced: compile with cancellation safepoints
   --canonicalize-nans        Advanced: canonicalize arithmetic NaNs

@@ -10,6 +10,21 @@ priv struct MemoryAddressMatch {
 ///|
 priv enum ScalarSelection {
   CompareSelect(ComparisonSelection, @milkir.Value, @milkir.Value)
+  BitTestSelect(
+    @milkir.Value,
+    @milkir.Value,
+    Bool,
+    @milkir.Value,
+    @milkir.Value,
+  )
+  BitTestImmediateSelect(
+    @milkir.Value,
+    @milkir.Value,
+    UInt64,
+    Bool,
+    @milkir.Value,
+    @milkir.Value,
+  )
   CompareImmediate(@milkir.Value, @lowering.IntComparison, UInt64)
   IntUnary(@milkir.Value, @lowering.IntUnaryOp)
   IntImmediate(@milkir.Value, @lowering.IntBinaryOp, UInt64)
@@ -61,6 +76,7 @@ priv struct SelectionFacts {
     UInt64,
   ) -> Bool
   supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool
+  supports_bit_test_immediate : (@native_types.ValueType, UInt64) -> Bool
   supports_store_immediate : (@native_types.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
@@ -76,6 +92,7 @@ priv struct SelectionFacts {
   supports_reference_compare_fusion : Bool
   supports_float_branch_compare : Bool
   supports_bit_test_branch : Bool
+  supports_bit_test_select : Bool
   supports_vector_shift_immediate : Bool
   folds_unsigned_index_into_memory : Bool
   wide_multiply_partners : FixedArray[WideMultiplyPartner?]
@@ -738,33 +755,40 @@ fn selection_tracks_shared_consumers(
 ///|
 fn build_selection_facts(
   function : @milkir.Function,
-  supports_xor_rotate : Bool,
-  supports_multiply_accumulate : Bool,
-  supports_bitfield_ops : Bool,
-  supports_shifted_add : Bool,
-  supports_shifted_add_immediate : Bool,
-  supports_unsigned_extend_add : Bool,
-  supports_indexed_memory : Bool,
-  supports_arbitrary_address_scale : Bool,
-  supports_i64_indexed_memory : Bool,
-  supports_wide_multiply : Bool,
-  supports_and_not : Bool,
-  supports_int_neg : Bool,
-  supports_reference_compare_fusion : Bool,
-  supports_float_branch_compare : Bool,
-  supports_bit_test_branch : Bool,
-  supports_vector_shift_immediate : Bool,
+  sink : @lowering.TargetSink,
   parameter_types : Array[@native_types.ValueType],
   root_free_extension : (@milkir.ExtOp) -> Bool,
-  folds_unsigned_index_into_memory : Bool,
-  supports_store_immediate : (@native_types.AccessWidth, UInt64) -> Bool,
-  supports_int_binary_immediate : (
-    @lowering.IntBinaryOp,
-    @native_types.ValueType,
-    UInt64,
-  ) -> Bool,
-  supports_int_compare_immediate : (@native_types.ValueType, UInt64) -> Bool,
 ) -> SelectionFacts {
+  let supports_xor_rotate = sink.supports_xor_rotate()
+  let supports_multiply_accumulate = sink.supports_multiply_accumulate()
+  let supports_bitfield_ops = sink.supports_bitfield_ops()
+  let supports_shifted_add = sink.supports_shifted_add()
+  let supports_shifted_add_immediate = sink.supports_shifted_add_immediate()
+  let supports_unsigned_extend_add = sink.supports_unsigned_extend_add()
+  let supports_indexed_memory = sink.supports_indexed_memory()
+  let supports_arbitrary_address_scale = sink.supports_arbitrary_address_scale()
+  let supports_i64_indexed_memory = sink.supports_i64_indexed_memory()
+  let supports_wide_multiply = sink.supports_wide_multiply()
+  let supports_and_not = sink.supports_and_not()
+  let supports_int_neg = sink.supports_int_neg()
+  let supports_reference_compare_fusion = sink.supports_reference_compare_fusion()
+  let supports_float_branch_compare = sink.supports_float_branch_compare()
+  let supports_bit_test_branch = sink.supports_bit_test_branch()
+  let supports_bit_test_select = sink.supports_bit_test_select()
+  let supports_vector_shift_immediate = sink.supports_vector_shift_immediate()
+  let folds_unsigned_index_into_memory = sink.folds_unsigned_index_into_memory()
+  let supports_store_immediate = fn(width, bits) {
+    sink.supports_store_immediate(width, bits)
+  }
+  let supports_int_binary_immediate = fn(operation, ty, bits) {
+    sink.supports_int_binary_immediate(operation, ty, bits)
+  }
+  let supports_int_compare_immediate = fn(ty, bits) {
+    sink.supports_int_compare_immediate(ty, bits)
+  }
+  let supports_bit_test_immediate = fn(ty, bits) {
+    sink.supports_bit_test_immediate(ty, bits)
+  }
   let wide_multiply_partners : FixedArray[WideMultiplyPartner?] = FixedArray::make(
     function.next_inst_id,
     None,
@@ -932,6 +956,7 @@ fn build_selection_facts(
     operand_buffer: [],
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_bit_test_immediate,
     supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
@@ -947,6 +972,7 @@ fn build_selection_facts(
     supports_reference_compare_fusion,
     supports_float_branch_compare,
     supports_bit_test_branch,
+    supports_bit_test_select,
     supports_vector_shift_immediate,
     folds_unsigned_index_into_memory,
     wide_multiply_partners,
@@ -1123,6 +1149,58 @@ fn store_absorbs_constant_payload(
 }
 
 ///|
+priv enum BitTestMaskFusion {
+  NotFused
+  RegisterBitTest
+  ImmediateBitTest(@milkir.Value, @milkir.Value)
+}
+
+///|
+fn bit_test_fusion_for_mask(
+  masked : @milkir.Value,
+  facts : SelectionFacts,
+) -> BitTestMaskFusion {
+  let match_condition_consumer = fn(cond : @milkir.Value) -> BitTestMaskFusion {
+    let consumer = facts.consumers[cond.id]
+    if consumer == -1 && facts.supports_bit_test_branch {
+      return match select_branch_lowering(cond, facts) {
+        Some(BitTestImmediate(input, selected_constant, _, _)) =>
+          ImmediateBitTest(input, selected_constant)
+        Some(BitTest(_, _, _)) => RegisterBitTest
+        _ => NotFused
+      }
+    }
+    if facts.uses[cond.id] == 1 &&
+      consumer >= 0 &&
+      facts.supports_bit_test_select &&
+      facts.function.instruction_by_id(consumer) is Some(sel_inst) &&
+      sel_inst.opcode is Scalar(Select) &&
+      sel_inst.args.get(0) == Some(cond) {
+      return match select_scalar_lowering(sel_inst, facts) {
+        Some(BitTestImmediateSelect(input, selected_constant, _, _, _, _)) =>
+          ImmediateBitTest(input, selected_constant)
+        Some(BitTestSelect(_, _, _, _, _)) => RegisterBitTest
+        _ => NotFused
+      }
+    }
+    NotFused
+  }
+  let direct = match_condition_consumer(masked)
+  if !(direct is NotFused) {
+    return direct
+  }
+  if facts.uses[masked.id] == 1 &&
+    facts.consumers[masked.id] >= 0 &&
+    facts.function.instruction_by_id(facts.consumers[masked.id])
+    is Some(cmp_inst) &&
+    cmp_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
+    cmp_inst.results is [condition] {
+    return match_condition_consumer(condition)
+  }
+  NotFused
+}
+
+///|
 fn consumer_selects_constant(
   constant : @milkir.Value,
   consumer_id : Int32,
@@ -1146,6 +1224,18 @@ fn consumer_selects_constant(
     select_scalar_lowering(consumer, facts)
     is Some(MultiplyAccumulate(_, _, _, _)) {
     return false
+  }
+  // A folded bit-test `And` disappears too; when the fused bit-test requires a
+  // register mask, the constant must keep its dominating SSA definition even if
+  // an unfused `And` would have accepted an immediate.
+  if instruction.opcode is Scalar(IntBinary(And)) &&
+    instruction.results is [masked] {
+    match bit_test_fusion_for_mask(masked, facts) {
+      ImmediateBitTest(input, selected_constant) =>
+        return selected_constant == constant && input != constant
+      RegisterBitTest => return false
+      NotFused => ()
+    }
   }
   // Test the actual selected recipe. A fused shifted add or multiply-add may
   // require a register even when the unfused operation accepts an immediate.
@@ -1180,38 +1270,30 @@ fn consumer_selects_constant(
     return true
   }
   if instruction.opcode is Scalar(IntCompare(_)) &&
-    instruction.results is [condition] &&
-    facts.consumers[condition.id] == -1 {
-    match select_branch_lowering(condition, facts) {
-      Some(Int(CompareImmediate(input, selected_constant, _, _))) if selected_constant ==
-        constant &&
-        input != constant => return true
-      Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _)) if instruction.args
-        is [cmp_l, cmp_r] &&
-        !(cmp_l == constant && cmp_r == constant) => return true
-      _ => ()
-    }
-  }
-  if instruction.opcode is Scalar(IntBinary(And)) &&
-    instruction.results is [masked] {
-    if facts.consumers[masked.id] == -1 &&
-      select_branch_lowering(masked, facts)
-      is Some(BitTestImmediate(input, selected_constant, _, _)) &&
-      selected_constant == constant &&
-      input != constant {
-      return true
-    }
-    if facts.uses[masked.id] == 1 &&
-      facts.consumers[masked.id] >= 0 &&
-      facts.function.instruction_by_id(facts.consumers[masked.id])
-      is Some(cmp_inst) &&
-      cmp_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-      cmp_inst.results is [condition] &&
-      facts.consumers[condition.id] == -1 &&
-      select_branch_lowering(condition, facts)
-      is Some(BitTestImmediate(input, selected_constant, _, _)) &&
-      selected_constant == constant &&
-      input != constant {
+    instruction.results is [condition] {
+    if facts.consumers[condition.id] == -1 {
+      match select_branch_lowering(condition, facts) {
+        Some(Int(CompareImmediate(input, selected_constant, _, _))) if selected_constant ==
+          constant &&
+          input != constant => return true
+        Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _)) if instruction.args
+          is [cmp_l, cmp_r] &&
+          !(cmp_l == constant && cmp_r == constant) => return true
+        _ => ()
+      }
+    } else if facts.uses[condition.id] == 1 &&
+      facts.consumers[condition.id] >= 0 &&
+      facts.function.instruction_by_id(facts.consumers[condition.id])
+      is Some(sel_inst) &&
+      sel_inst.opcode is Scalar(Select) &&
+      sel_inst.args.get(0) == Some(condition) &&
+      instruction.args is [cmp_l, cmp_r] &&
+      !(cmp_l == constant && cmp_r == constant) &&
+      select_scalar_lowering(sel_inst, facts)
+      is Some(
+        BitTestSelect(_, _, _, _, _)
+        | BitTestImmediateSelect(_, _, _, _, _, _),
+      ) {
       return true
     }
   }
@@ -1360,25 +1442,7 @@ fn compute_should_defer_instruction(
         false
       }
     Scalar(IntBinary(And)) =>
-      if facts.supports_bit_test_branch {
-        let consumer = facts.consumers[result.id]
-        if consumer == -1 {
-          select_branch_lowering(result, facts)
-          is Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _))
-        } else if consumer >= 0 &&
-          facts.function.instruction_by_id(consumer) is Some(cmp_inst) &&
-          cmp_inst.opcode is Scalar(IntCompare(Eq | Ne)) &&
-          cmp_inst.results is [cond] &&
-          facts.uses[cond.id] == 1 &&
-          facts.consumers[cond.id] == -1 {
-          select_branch_lowering(cond, facts)
-          is Some(BitTest(_, _, _) | BitTestImmediate(_, _, _, _))
-        } else {
-          false
-        }
-      } else {
-        false
-      }
+      !(bit_test_fusion_for_mask(result, facts) is NotFused)
     Scalar(IntBinary(Mul)) =>
       if facts.wide_multiply_partners[instruction.id] is Some(_) {
         false
@@ -1428,7 +1492,12 @@ fn compute_should_defer_instruction(
         facts.function.instruction_by_id(consumer) is Some(user) &&
         user.opcode is Scalar(Select) &&
         user.args.get(0) == Some(result) {
-        select_scalar_lowering(user, facts) is Some(CompareSelect(_, _, _))
+        select_scalar_lowering(user, facts)
+        is Some(
+          CompareSelect(_, _, _)
+          | BitTestSelect(_, _, _, _, _)
+          | BitTestImmediateSelect(_, _, _, _, _, _),
+        )
       } else {
         consumer == -1 && select_branch_lowering(result, facts) is Some(_)
       }
@@ -1613,31 +1682,88 @@ fn select_low_bits_shift(
 }
 
 ///|
+fn select_bit_test_operands(
+  left : @milkir.Value,
+  right : @milkir.Value,
+  nonzero : Bool,
+  yes : @milkir.Value,
+  no : @milkir.Value,
+  facts : SelectionFacts,
+) -> ScalarSelection {
+  let ty = lower_type(left.ty)
+  if facts.constants[right.id] is Some(bits) &&
+    (facts.supports_bit_test_immediate)(ty, bits) {
+    return BitTestImmediateSelect(left, right, bits, nonzero, yes, no)
+  }
+  if facts.constants[left.id] is Some(bits) &&
+    (facts.supports_bit_test_immediate)(ty, bits) {
+    return BitTestImmediateSelect(right, left, bits, nonzero, yes, no)
+  }
+  BitTestSelect(left, right, nonzero, yes, no)
+}
+
+///|
 fn select_scalar_lowering(
   instruction : @milkir.Inst,
   facts : SelectionFacts,
 ) -> ScalarSelection? {
   if instruction.opcode is Scalar(Select) &&
     instruction.args is [condition, yes, no] &&
-    (
-      yes.ty is (I32 | I64) ||
-      (
-        facts.supports_reference_compare_fusion &&
-        yes.ty is (Ptr | Ref | CallableRef | OpaqueRef)
-      )
-    ) &&
+    yes.ty is (I32 | I64 | Ptr | Ref | CallableRef | OpaqueRef) &&
     facts.uses[condition.id] == 1 &&
-    facts.definitions[condition.id] is Some(compare) &&
-    facts.instruction_blocks[compare.id] ==
-    facts.instruction_blocks[instruction.id] &&
-    select_comparison(
-      compare,
-      facts.constants,
-      facts.supports_reference_compare_fusion,
-      facts.supports_int_compare_immediate,
-    )
-    is Some(comparison) {
-    return Some(CompareSelect(comparison, yes, no))
+    facts.definitions[condition.id] is Some(cond_def) &&
+    facts.instruction_blocks[cond_def.id] ==
+    facts.instruction_blocks[instruction.id] {
+    if facts.supports_bit_test_select {
+      if cond_def.opcode is Scalar(IntBinary(And)) &&
+        cond_def.args is [left, right] &&
+        yes != condition &&
+        no != condition {
+        return Some(select_bit_test_operands(left, right, true, yes, no, facts))
+      }
+      if cond_def.opcode is Scalar(IntCompare(Eq | Ne)) &&
+        cond_def.args is [cmp_l, cmp_r] {
+        let masked_opt = if facts.constants[cmp_r.id] == Some(0UL) {
+          Some(cmp_l)
+        } else if facts.constants[cmp_l.id] == Some(0UL) {
+          Some(cmp_r)
+        } else {
+          None
+        }
+        if masked_opt is Some(masked) &&
+          facts.uses[masked.id] == 1 &&
+          facts.definitions[masked.id] is Some(and_inst) &&
+          facts.instruction_blocks[and_inst.id] ==
+          facts.instruction_blocks[instruction.id] &&
+          and_inst.opcode is Scalar(IntBinary(And)) &&
+          and_inst.args is [left, right] &&
+          yes != masked &&
+          no != masked &&
+          yes != condition &&
+          no != condition {
+          let nonzero = cond_def.opcode is Scalar(IntCompare(Ne))
+          return Some(
+            select_bit_test_operands(left, right, nonzero, yes, no, facts),
+          )
+        }
+      }
+    }
+    if (
+        yes.ty is (I32 | I64) ||
+        (
+          facts.supports_reference_compare_fusion &&
+          yes.ty is (Ptr | Ref | CallableRef | OpaqueRef)
+        )
+      ) &&
+      select_comparison(
+        cond_def,
+        facts.constants,
+        facts.supports_reference_compare_fusion,
+        facts.supports_int_compare_immediate,
+      )
+      is Some(comparison) {
+      return Some(CompareSelect(comparison, yes, no))
+    }
   }
   if facts.supports_bitfield_ops &&
     instruction.opcode is Scalar(IntBinary(And)) &&

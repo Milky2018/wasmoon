@@ -33,6 +33,7 @@ pub(all) struct EmbeddingEnvironment {
   memory_descriptor_layout : MemoryDescriptorLayout?
   wasm_runtime_symbols : @wasm_milkir.RuntimeSymbols
   cancellation_safepoints : Bool
+  inline_globals : Bool
 }
 
 ///|
@@ -43,6 +44,7 @@ pub fn EmbeddingEnvironment::EmbeddingEnvironment(
   memory_descriptor_layout~ : MemoryDescriptorLayout? = None,
   wasm_runtime_symbols~ : @wasm_milkir.RuntimeSymbols? = None,
   cancellation_safepoints~ : Bool = false,
+  inline_globals~ : Bool = false,
 ) -> EmbeddingEnvironment {
   let wasm_runtime_symbols = wasm_runtime_symbols.unwrap_or(
     RuntimeSymbols(runtime_symbol_prefix + ".runtime"),
@@ -54,5 +56,6 @@ pub fn EmbeddingEnvironment::EmbeddingEnvironment(
     memory_descriptor_layout,
     wasm_runtime_symbols,
     cancellation_safepoints,
+    inline_globals,
   }
 }

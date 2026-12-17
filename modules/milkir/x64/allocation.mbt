@@ -318,8 +318,9 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
       }
     Select(I32 | I64 | Ptr64 | GcRef64)
     | SpectreGuard
-    | CompareSelectImmediate(_, _, _, _) => 6
-    CompareSelect(_, _, _) => 12
+    | CompareSelectImmediate(_, _, _, _)
+    | TestSelectImmediate(_, _, _, _) => 6
+    CompareSelect(_, _, _) | TestSelect(_, _, _) => 12
     IntShiftImmediate(_, Lsl | Asr | Lsr, amount) =>
       if amount > 0 {
         1

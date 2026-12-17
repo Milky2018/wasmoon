@@ -24,10 +24,12 @@ fn trace_lowering(
   supports_reference_compare_fusion~ : Bool = false,
   supports_float_branch_compare~ : Bool = false,
   supports_bit_test_branch~ : Bool = false,
+  supports_bit_test_select~ : Bool = false,
   supports_vector_shift_immediate~ : Bool = false,
   store_immediates~ : Bool = false,
   compare_immediates~ : Bool = false,
   binary_immediates~ : Bool = true,
+  supports_bit_test_immediate? : (@native_types.ValueType, UInt64) -> Bool,
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> LoweringTrace raise {
   let operands : Array[Array[Int32]] = []
@@ -77,12 +79,14 @@ fn trace_lowering(
     supports_reference_compare_fusion~,
     supports_float_branch_compare~,
     supports_bit_test_branch~,
+    supports_bit_test_select~,
     supports_vector_shift_immediate~,
     supports_store_immediate=fn(_, _) { store_immediates },
     supports_int_compare_immediate=fn(ty, bits) {
       compare_immediates &&
       (bits == 42UL || (ty is (Ptr64 | GcRef64) && bits == 0UL))
     },
+    supports_bit_test_immediate?,
   )
   lower_core_to_sink(function, sink, verify_input=false, on_event~)
   { operations, operands, operation_blocks, terminators, }
@@ -1308,4 +1312,69 @@ test "negation, float branch, bit-test branch, reference fusion, and vector imme
     t_vsh.operations,
     content="[Vector(IntShiftImmediate(I16x8, Left, 3))]",
   )
+
+  let b_bts = @milkir.FunctionBuilder("bittest_select")
+  let mask_in = b_bts.add_param(I32)
+  let arm_a = b_bts.add_param(I64)
+  let arm_b = b_bts.add_param(I64)
+  b_bts.add_result(I64)
+  let bit = b_bts.band(mask_in, b_bts.iconst_i32(1))
+  let is_zero = b_bts.icmp(Eq, bit, b_bts.iconst_i32(0))
+  b_bts.return_([b_bts.select(is_zero, arm_a, arm_b)])
+  let t_bts = trace_lowering(b_bts.finalize(), supports_bit_test_select=true)
+  debug_inspect(
+    t_bts.operations,
+    content="[IntBitTestSelectImmediate(false, 1)]",
+  )
+
+  let b_ref_bts = @milkir.FunctionBuilder("bittest_select_ref_u32_mask")
+  let mask64 = b_ref_bts.add_param(I64)
+  let ref_a = b_ref_bts.add_param(Ref)
+  let ref_b = b_ref_bts.add_param(Ref)
+  b_ref_bts.add_result(Ref)
+  let high_u32 = b_ref_bts.band(mask64, b_ref_bts.iconst(I64, 0x80000000L))
+  let nz = b_ref_bts.icmp(Ne, high_u32, b_ref_bts.iconst(I64, 0L))
+  b_ref_bts.return_([b_ref_bts.select(nz, ref_a, ref_b)])
+  let t_ref_bts = trace_lowering(
+    b_ref_bts.finalize(),
+    supports_bit_test_select=true,
+    supports_reference_compare_fusion=false,
+    binary_immediates=false,
+    supports_bit_test_immediate=fn(_, bits) { bits <= 0xFFFFFFFFUL },
+  )
+  debug_inspect(
+    t_ref_bts.operations,
+    content="[IntBitTestSelectImmediate(true, 2147483648)]",
+  )
+
+  let b_dom = @milkir.FunctionBuilder("shared_reg_bittest_mask_dominance")
+  let pred = b_dom.add_param(I32)
+  let x = b_dom.add_param(I64)
+  let y = b_dom.add_param(I64)
+  let arm1 = b_dom.add_param(I64)
+  let arm2 = b_dom.add_param(I64)
+  b_dom.add_result(I64)
+  let left_blk = b_dom.create_block()
+  let right_blk = b_dom.create_block()
+  let shared_mask = b_dom.iconst(I64, 0x12345L)
+  b_dom.branch(pred, left_blk, [], right_blk, [])
+  b_dom.switch_to_block(left_blk)
+  let m1 = b_dom.band(x, shared_mask)
+  let c1 = b_dom.icmp(Ne, m1, b_dom.iconst(I64, 0L))
+  b_dom.return_([b_dom.select(c1, arm1, arm2)])
+  b_dom.switch_to_block(right_blk)
+  let m2 = b_dom.band(y, shared_mask)
+  let c2 = b_dom.icmp(Ne, m2, b_dom.iconst(I64, 0L))
+  b_dom.return_([b_dom.select(c2, arm2, arm1)])
+  let t_dom = trace_lowering(
+    b_dom.finalize(),
+    supports_bit_test_select=true,
+    binary_immediates=true,
+    supports_bit_test_immediate=fn(_, _) { false },
+  )
+  debug_inspect(
+    t_dom.operations,
+    content="[I64Const(74565), IntBitTestSelect(true), IntBitTestSelect(true)]",
+  )
+  debug_inspect(t_dom.operation_blocks, content="[0, 2, 1]")
 }

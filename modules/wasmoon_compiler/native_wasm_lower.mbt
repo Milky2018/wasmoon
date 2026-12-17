@@ -176,6 +176,20 @@ fn wasmoon_native_environment(
     } else {
       None
     },
+    global_cell_field=if layout.inline_globals_offset >= 0 {
+      Some(fn(index) {
+        let field = @native.EnvironmentField(
+          "wasmoon.vmctx.global.\{index}.cell",
+          Ptr64,
+        )
+        field_paths.set(field.name, [
+          layout.inline_globals_offset + index * layout.global_value_stride,
+        ])
+        field
+      })
+    } else {
+      None
+    },
   )
   { wasm, field_paths, runtime_symbols, }
 }

@@ -19,7 +19,10 @@ physical address and depends on that epoch. Ordinary raw loads depend on it
 too. Missing extension contracts retain unknown memory effects; unknown writes
 invalidate all logical regions and the address epoch.
 
-Wasm allocation retains its allocation, trap and collection effects, but does
+Wasm allocation retains its allocation, trap and collection effects in default
+compilation, while `-O formbt` (`expand_checked_leaves`) allows eliminating
+zero-use non-escaping `StructNew`/`StructNewDefault` allocations in
+MoonBit-generated code; in both modes allocation does
 not claim to write existing logical fields. Bulk array updates retain element
 writes and address invalidation. Full polls and calls retain conservative
 logical writes, reentry, suspension and address invalidation. Reference identity
@@ -44,7 +47,7 @@ addresses, escapes, unsupported pointer operations and invalid control tokens.
 
 Tests distinguish reuse of logical values from forbidden reuse of physical
 addresses, including conditional collecting backedges, exhausted analysis
-budgets, raw load CSE, store forwarding and LICM. Wasm-specific controls retain
+budgets, raw load CSE, store forwarding and LICM. Default Wasm-specific controls retain
 allocations, alias-write invalidation, full polls and the independent borrow
 proof. A public interpreter/JIT comparison exercises allocation pressure followed
 by aliased mutation.

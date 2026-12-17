@@ -36,7 +36,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -129,7 +129,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -162,7 +162,7 @@ Arguments:
 
 Options:
   -h, --help                 Show help information.
-  --formbt                   Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                   Tune JIT code generation for MoonBit Wasm
   --no-jit                   Disable JIT compilation (use interpreter)
   --canonicalize-nans        Canonicalize arithmetic NaNs
   --stack-switching          Enable typed continuations
@@ -206,7 +206,7 @@ Arguments:
 Options:
   -h, --help                     Show help information.
   --no-component-implements      Disable the component implements proposal
-  --formbt                       Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
@@ -243,7 +243,7 @@ Arguments:
 
 Options:
   -h, --help                     Show help information.
-  --formbt                       Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                       Tune JIT code generation for MoonBit Wasm
   --no-jit                       Use the core interpreter for all component test calls
   --no-component-implements      Disable the component implements proposal
   -O, --optimize <optimize>      Optimization options (-O help)
@@ -266,7 +266,7 @@ Arguments:
 
 Options:
   -h, --help                 Show help information.
-  --formbt                   Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                   Tune JIT code generation for MoonBit Wasm
   --open-store               Advanced: disable private table specialization as with run --preload
   --enable-cancellation      Advanced: compile with cancellation safepoints
   --canonicalize-nans        Advanced: canonicalize arithmetic NaNs
@@ -305,7 +305,7 @@ Arguments:
 Options:
   -h, --help                     Show help information.
   --no-component-implements      Disable the component implements proposal
-  --formbt                       Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
@@ -343,7 +343,7 @@ Arguments:
 Options:
   -h, --help                     Show help information.
   --no-component-implements      Disable the component implements proposal
-  --formbt                       Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
@@ -381,7 +381,7 @@ Arguments:
 Options:
   -h, --help                     Show help information.
   --no-component-implements      Disable the component implements proposal
-  --formbt                       Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
@@ -528,7 +528,7 @@ Repeat -D or use commas. A bare key means y. Values: y, n, true, false.
   dump-on-trap=n               Dump IR and machine code on traps. Requires JIT
 run --optimize options (defaults shown)
 Repeat -O or use commas. A bare key means y. Values: y, n, true, false.
-  formbt=n                     Tune JIT code for MoonBit linear memory (--formbt)
+  formbt=n                     Tune JIT code for MoonBit Wasm (--formbt)
 
 == Target Architectures ==
   host     Current machine (default)
@@ -645,7 +645,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -680,7 +680,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit linear-memory Wasm
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)

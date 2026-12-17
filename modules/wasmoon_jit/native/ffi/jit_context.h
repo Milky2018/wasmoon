@@ -156,7 +156,12 @@ _Static_assert(offsetof(jit_context_owner_t, abi) == sizeof(jit_runtime_state_t)
 // these offsets directly; only native helpers consult the retained descriptor.
 
 // The descriptor stores byte offsets for the 18 scalar ABI fields, followed
-// by seven little-endian 32-bit array layout/capacity words at byte 20.
+// by nine little-endian 32-bit array layout/capacity words at byte 20.
+#define JIT_CONTEXT_DESCRIPTOR_WORDS 32
+#define JIT_CONTEXT_PACKED_LAYOUT_BYTES 56
+#define JIT_CONTEXT_INLINE_GLOBALS_OFFSET_FIELD 30
+#define JIT_CONTEXT_INLINE_GLOBALS_COUNT_FIELD 31
+
 static inline int32_t context_layout_field(const uint8_t *layout, int index) {
     if (index < 18) return layout[index] == 255 ? -1 : layout[index];
     const uint8_t *word = layout + (index - 18) * 4;

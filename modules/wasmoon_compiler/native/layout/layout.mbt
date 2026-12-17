@@ -1,4 +1,16 @@
 ///|
+pub const CONTEXT_DESCRIPTOR_WORDS : Int32 = 32
+
+///|
+pub const CONTEXT_PACKED_LAYOUT_BYTES : Int32 = 56
+
+///|
+pub const CONTEXT_INLINE_GLOBALS_OFFSET_FIELD : Int32 = 30
+
+///|
+pub const CONTEXT_INLINE_GLOBALS_COUNT_FIELD : Int32 = 31
+
+///|
 /// Resource counts defining an instance's native storage. Legacy contexts allow
 /// resources to be configured after allocation and retain the fixed public ABI.
 #derive(Eq, Debug)
@@ -32,10 +44,14 @@ pub fn ContextShape::descriptor(self : ContextShape) -> ReadOnlyArray[Int32]? {
   if memories < 0 ||
     tables < 0 ||
     globals < 0 ||
-    memories.to_int64() * 8L + tables.to_int64() * 24L + 128L > 2147483647L {
+    memories.to_int64() * 8L +
+    tables.to_int64() * 24L +
+    globals.to_int64() * 8L +
+    128L >
+    2147483647L {
     return None
   }
-  let offsets = FixedArray::make(30, -1)
+  let offsets = FixedArray::make(CONTEXT_DESCRIPTOR_WORDS, -1)
   let mut next = 0
   // Pointer-width fields first; pack scalar counts together at the end.
   for index in [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 15, 16, 17, 8, 9, 13, 14] {
@@ -68,9 +84,12 @@ pub fn ContextShape::descriptor(self : ContextShape) -> ReadOnlyArray[Int32]? {
   next += tables * 8
   offsets[27] = next
   next += tables * 8
+  offsets[CONTEXT_INLINE_GLOBALS_OFFSET_FIELD] = next
+  next += globals * 8
   offsets[23] = next
   offsets[28] = memories
   offsets[29] = tables
+  offsets[CONTEXT_INLINE_GLOBALS_COUNT_FIELD] = globals
   Some(ReadOnlyArray::from_array(offsets[:]))
 }
 
@@ -89,7 +108,7 @@ struct ContextLayout {
 ///|
 pub fn ContextLayout::new(shape : ContextShape) -> ContextLayout? {
   guard shape.descriptor() is Some(words) else { return None }
-  let fields = Bytes::makei(48, i => {
+  let fields = Bytes::makei(CONTEXT_PACKED_LAYOUT_BYTES, i => {
     if i < 18 {
       (if words[i] < 0 { 255 } else { words[i] }).to_byte()
     } else if i < 20 {

@@ -91,7 +91,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
 | `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
-| `-O formbt` | n | Tunes JIT code. Has no effect in interpreter mode. |
+| `-O formbt` | n | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Has no effect in interpreter mode. |
 | `-C enable-cancellation` | n | Applies only to `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic

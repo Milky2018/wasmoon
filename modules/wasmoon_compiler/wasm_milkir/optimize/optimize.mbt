@@ -81,7 +81,11 @@ pub fn optimize_with_level(
   let balanced = optimize_bounds &&
     expand_checked_leaves &&
     calls_changed &&
-    fold_balanced_updates(function)
+    ({
+      let folded_pairs = fold_balanced_updates(function)
+      let folded_increfs = fold_consecutive_increfs(function)
+      folded_pairs || folded_increfs
+    })
   let bounds_changed = optimize_bounds && optimize_counted_bounds(function)
   if bounds_changed || balanced {
     @generic.simplify_cfg(function) |> ignore
@@ -112,52 +116,103 @@ pub fn optimize_with_level(
       @generic.simplify_cfg(function) |> ignore
     }
   }
-  // These passes need a struct allocation, a field read, or a guarded
-  // reference call. Scalar functions need none of their loop analyses.
+  // These passes need a struct allocation, a field read, or a guarded/hoistable
+  // reference operation. Scalar functions need none of their loop analyses.
   if !optimize_calls ||
-    !function.blocks.any(block => {
-      function
-      .block_instruction_ids(block)
-      .any(id => {
-        function.instruction_at(id).opcode is Ext(ext, _) &&
-        @wasm_milkir.decode(ext)
-        is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq(_))
-      })
-    }) {
+    !has_gc_or_reference_candidates(function, expand_checked_leaves) {
     return changed
   }
-  let local_changed = promote_local_structs(function)
-  if local_changed {
+  let gc_changed = optimize_gc_structures(
+    function, context, level, expand_checked_leaves, verify_ir,
+  )
+  changed || gc_changed
+}
+
+///|
+fn has_gc_or_reference_candidates(
+  function : @milkir.Function,
+  formbt_profile : Bool,
+) -> Bool {
+  function.blocks.any(block => {
+    function
+    .block_instruction_ids(block)
+    .any(id => {
+      guard function.instruction_at(id).opcode is Ext(ext, _) else {
+        return false
+      }
+      match @wasm_milkir.decode(ext) {
+        Some(
+          StructNew(_)
+          | StructGet(_, _)
+          | ExecutableFuncRefEq(_)
+          | GetFuncRef(_),
+        ) => true
+        Some(StructNewDefault(_) | StructSet(_, _)) => formbt_profile
+        _ => false
+      }
+    })
+  })
+}
+
+///|
+fn optimize_gc_structures(
+  function : @milkir.Function,
+  context : @wasm_milkir.WasmValidationContext,
+  level : @generic.OptLevel,
+  formbt_profile : Bool,
+  verify_ir : Bool,
+) -> Bool raise @milkir.VerifyError {
+  let mut gc_changed = false
+  if formbt_profile && fold_immutable_constructor_reads(function, context) {
+    @generic.simplify_cfg(function) |> ignore
+    eliminate_dead_formbt_values(function) |> ignore
+    gc_changed = true
+  }
+  if promote_local_structs(function) {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
     // Resolve the new field SSA before recognizing constructor-carried loops.
     @generic.optimize_with_level(function, O1) |> ignore
+    gc_changed = true
   }
   let reference_changed = specialize_reference_loops(function, context)
-  let constructor_changed = forward_constructor_fields(function, context)
-  let exposed_local_changed = if reference_changed || constructor_changed {
-    promote_local_structs(function)
-  } else {
-    false
+  if reference_changed {
+    gc_changed = true
+    if formbt_profile {
+      @generic.simplify_cfg(function) |> ignore
+    }
   }
-  let loop_changed = forward_loop_fields(function)
-  if reference_changed ||
-    constructor_changed ||
-    local_changed ||
-    exposed_local_changed ||
-    loop_changed {
+  let constructor_changed = forward_constructor_fields(function, context)
+  if constructor_changed {
+    gc_changed = true
+  }
+  if (reference_changed || constructor_changed) &&
+    promote_local_structs(function) {
+    gc_changed = true
+  }
+  if formbt_profile && eliminate_dead_formbt_values(function) {
+    gc_changed = true
+  }
+  if forward_loop_fields(function) {
+    gc_changed = true
+  }
+  if formbt_profile && forward_block_struct_fields(function, context) {
+    gc_changed = true
+  }
+  if gc_changed {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
     @generic.optimize_with_level(function, level) |> ignore
+    if formbt_profile && eliminate_dead_formbt_values(function) {
+      @generic.optimize_with_level(function, O1) |> ignore
+      if verify_ir {
+        @wasm_milkir.verify_function_with_context(function, context)
+      }
+    }
   }
-  changed ||
-  reference_changed ||
-  constructor_changed ||
-  local_changed ||
-  exposed_local_changed ||
-  loop_changed
+  gc_changed
 }
 
 ///|
@@ -265,7 +320,8 @@ fn inline_calls(
     optimize_calls &&
     has_environment &&
     inline_fresh_closures(
-      function, callees, context, scalar_templates, fresh_sites, verify_ir,
+      function, callees, context, scalar_templates, fresh_sites, expand_checked_leaves,
+      verify_ir,
     )
   let guarded = optimize_calls &&
     inline_guarded_reference_calls(
@@ -273,12 +329,13 @@ fn inline_calls(
       callees,
       context,
       scalar_templates,
+      expand_adapters=expand_checked_leaves,
       verify_ir~,
     )
   let cfg_changed = (guarded || !seen.is_empty()) &&
     function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
     @generic.simplify_cfg(function).changed
-  let scalar = !scalar_templates.is_empty() &&
+  let mut scalar = !scalar_templates.is_empty() &&
     inline_leaf_calls(
       function,
       scalar_templates,
@@ -287,6 +344,15 @@ fn inline_calls(
       scalar_budget,
       fresh_sites~,
     )
+  if expand_checked_leaves && scalar && scalar_budget.val > 0 {
+    fold_immutable_constructor_reads(function, context) |> ignore
+    if inline_leaf_calls(
+        function, scalar_templates, context, expand_checked_leaves, scalar_budget,
+      ) {
+      fold_immutable_constructor_reads(function, context) |> ignore
+      scalar = true
+    }
+  }
   let checked = !checked_templates.is_empty() &&
     inline_checked_leaf_calls(
       function, checked_templates, expand_checked_leaves,

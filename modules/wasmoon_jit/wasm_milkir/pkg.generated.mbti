@@ -70,6 +70,8 @@ pub fn data_drop(@milkir.FunctionBuilder, @Milky2018/wasmoon_compiler/wasm_milki
 
 pub fn decode(@milkir.ExtOp) -> @Milky2018/wasmoon_compiler/wasm_milkir.WasmOpcode?
 
+pub fn decode_context_field(@milkir.ContextField) -> @Milky2018/wasmoon_compiler/wasm_milkir.WasmContextField?
+
 pub fn decode_error(@milkir.ExtOp) -> String?
 
 pub fn decode_memory_base_context_field(@milkir.ContextField) -> Int32?
@@ -104,11 +106,15 @@ pub fn get_func_ref(@milkir.FunctionBuilder, Int32) -> @milkir.Value
 
 pub fn get_spilled_local(@milkir.FunctionBuilder, Int32) -> @milkir.Value
 
+pub fn global_cell_context_field(Int32) -> @milkir.ContextField
+
 pub fn i31_get_s(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
 
 pub fn i31_get_u(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
 
 pub fn i31_new(@milkir.FunctionBuilder, @milkir.Value) -> @milkir.Value
+
+pub fn load_global_cell(@milkir.FunctionBuilder, @milkir.Value, Int32) -> @milkir.Value
 
 pub fn load_mem_base(@milkir.FunctionBuilder, @milkir.Value, Int32, @milkir.GlobalValueStability) -> @milkir.Value
 
@@ -182,6 +188,8 @@ pub fn wasm_funcref_type() -> @milkir.Type
 pub using @milkir {type Function}
 
 pub using @Milky2018/wasmoon_compiler/wasm_milkir {type RuntimeSymbols}
+
+pub using @Milky2018/wasmoon_compiler/wasm_milkir {type WasmContextField}
 
 pub using @Milky2018/wasmoon_compiler/wasm_milkir {type WasmDefinedTypeContract}
 

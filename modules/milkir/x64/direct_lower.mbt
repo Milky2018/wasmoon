@@ -427,6 +427,51 @@ fn lower_direct_operation(
       site.metadata(),
     )
   }
+  if operation is IntBitTestSelectImmediate(nonzero, bits) {
+    guard operand_types.get(0) is Some(I32 | I64 as input_ty) &&
+      gpr_width(input_ty) is Some(width) &&
+      result_types.get(0) is Some(output_ty) &&
+      output_ty is (I32 | I64 | Ptr64 | GcRef64) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let condition : X64Condition = if nonzero { Ne } else { Eq }
+    let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+    if valid_bit_test_immediate(width, bits) {
+      let inst = TestSelectImmediate(input_ty, output_ty, condition, bits)
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        scratch.any_inputs(operands),
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
+    let constant = append_body(
+        builder,
+        block,
+        LoadConstant(width, bits),
+        [],
+        [@vcode.Output::any(input_ty)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    let inst = TestSelect(input_ty, output_ty, condition)
+    scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+    return append_body(
+      builder,
+      block,
+      inst,
+      [
+        @vcode.Input::any(operands[0]),
+        @vcode.Input::any(constant),
+        @vcode.Input::any(operands[1]),
+        @vcode.Input::any(operands[2]),
+      ],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
+  }
   if operation is IntBinaryImmediate(binary, bits) {
     guard optional_gpr_width(result_types.get(0)) is Some(width) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
@@ -1173,6 +1218,12 @@ fn lower_direct_operation(
           Some(
             CompareSelect(input, output, @vcode.select_condition(comparison)),
           )
+        _ => None
+      }
+    IntBitTestSelect(nonzero) =>
+      match (operand_types.get(0), result_types.get(0)) {
+        (Some(I32 | I64 as input), Some(I32 | I64 | Ptr64 | GcRef64 as output)) =>
+          Some(TestSelect(input, output, if nonzero { Ne } else { Eq }))
         _ => None
       }
     IntCompare(comparison) => {
@@ -1957,6 +2008,7 @@ pub fn DirectLoweringSession::sink(
     supports_reference_compare_fusion=true,
     supports_float_branch_compare=true,
     supports_bit_test_branch=true,
+    supports_bit_test_select=true,
     supports_vector_shift_immediate=true,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
@@ -1989,6 +2041,11 @@ pub fn DirectLoweringSession::sink(
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
       let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
       valid_int_compare_immediate(width, bits)
+    },
+    supports_bit_test_immediate=fn(ty, bits) {
+      guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
+      let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+      valid_bit_test_immediate(width, bits)
     },
   )
 }

@@ -17,6 +17,7 @@ priv struct FuncEnvironment {
   memory_descriptor_layout : @embedding.MemoryDescriptorLayout
   runtime_symbols : @wasm_milkir.RuntimeSymbols
   cancellation_safepoints : Bool
+  inline_globals : Bool
   // Global variable types (for determining load/store width)
   global_types : Array[@types.GlobalType]
   global_constants : Array[@milkir.ScalarOp?]
@@ -67,6 +68,7 @@ fn FuncEnvironment::FuncEnvironment(
     memory_descriptor_layout,
     runtime_symbols: embedding_env.wasm_runtime_symbols,
     cancellation_safepoints: embedding_env.cancellation_safepoints,
+    inline_globals: embedding_env.inline_globals,
     global_types,
     global_constants,
     memory_mins,
@@ -108,6 +110,10 @@ fn FuncEnvironment::translate_global_get(
   if self.global_constants.get(global_idx) is Some(Some(constant)) {
     return builder.emit_inst(ty, Scalar(constant), [])
   }
+  if self.inline_globals {
+    let cell = @wasm_milkir.load_global_cell(builder, vmctx, global_idx)
+    return builder.load_ptr_at(ty, cell, 0L)
+  }
   let layout = self.runtime_layout
 
   // Load globals_ptr from vmctx
@@ -138,6 +144,11 @@ fn FuncEnvironment::translate_global_set(
 ) -> Unit {
   let global_type = self.global_types[global_idx]
   let ty = type_from_wasm(global_type.value_type)
+  if self.inline_globals {
+    let cell = @wasm_milkir.load_global_cell(builder, vmctx, global_idx)
+    builder.store_ptr_at(ty, cell, value, 0L)
+    return
+  }
   let layout = self.runtime_layout
 
   // Load globals_ptr from vmctx

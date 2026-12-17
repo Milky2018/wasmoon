@@ -165,6 +165,7 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
     // tables. They neither allocate nor invoke managed/guest code; a cast's
     // failure trap remains observable and may not be speculated.
     ExecutableFuncRefEq(_) => Effects(read=Some(Unknown), may_trap=true)
+    GetFuncRef(_) => Effects(read=Some(Unknown))
     RefTest(_, _) => Effects(read=Some(ReferenceType))
     RefCast(_, _) => Effects(read=Some(ReferenceType), may_trap=true)
     // These operations remain conservative until their embedding contracts
@@ -176,7 +177,6 @@ fn wasm_effects(operation : @wasm_milkir.WasmOpcode) -> Effects {
     | ReturnCall(_)
     | ReturnCallIndirect(_, _)
     | ReturnCallRef(_)
-    | GetFuncRef(_)
     | Throw(_)
     | ThrowRef
     | TryTableBegin(_)

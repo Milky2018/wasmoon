@@ -20,9 +20,9 @@ import {
 }
 
 // Values
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-89"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-90"
 
-pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
+pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 
 pub fn artifact_function_from_code_object(@code_object.UnlinkedCodeObject, frame_size~ : Int32, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode
 
@@ -286,6 +286,7 @@ pub(all) struct VMContextLayout {
   table_entry_value_offset : Int32
   table_entry_stride : Int32
   func_table_entry_stride : Int32
+  inline_globals_offset : Int32
 }
 
 // Type aliases

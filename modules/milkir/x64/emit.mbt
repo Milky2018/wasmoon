@@ -288,6 +288,50 @@ fn emit_move(
 }
 
 ///|
+fn emit_select_cmov(
+  buffer : CodeBuffer,
+  output : @native.ValueType,
+  condition : X64Condition,
+  yes : @vcode.PhysicalReg,
+  no : @vcode.PhysicalReg,
+  dst : @vcode.PhysicalReg,
+) -> Unit {
+  let (cc, source) = if dst == yes {
+    (inverse_condition(condition), no)
+  } else {
+    emit_move(buffer, output, dst, no)
+    (condition, yes)
+  }
+  if output == I32 {
+    buffer.encoder.x86_emit_cmovcc_rr32(raw_condition(cc), dst.id, source.id)
+  } else {
+    buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
+  }
+}
+
+///|
+/// When `bits <= 0xFFFFFFFFUL`, the upper 32 mask bits are zero so 32-bit `TEST`
+/// produces the exact same `ZF` on `W64` operands without sign-extension.
+fn emit_test_immediate(
+  buffer : CodeBuffer,
+  width : GprWidth,
+  reg_id : Int32,
+  bits : UInt64,
+) -> Unit {
+  let test_width : @encoding.GprEncodingWidth = if width == W32 ||
+    bits <= 0xFFFFFFFFUL {
+    R32
+  } else {
+    R64
+  }
+  buffer.encoder.x86_emit_test_imm(
+    test_width,
+    reg_id,
+    bits.reinterpret_as_int64().to_int(),
+  )
+}
+
+///|
 fn emit_constant(
   buffer : CodeBuffer,
   width : GprWidth,
@@ -5046,22 +5090,43 @@ fn emit_instruction(
         )
         2
       }
-      let dst = reg(arm + 2)
-      let (cc, source) = if dst == reg(arm) {
-        (inverse_condition(condition), reg(arm + 1))
+      emit_select_cmov(
+        buffer,
+        output,
+        condition,
+        reg(arm),
+        reg(arm + 1),
+        reg(arm + 2),
+      )
+    }
+    TestSelect(input, output, condition)
+    | TestSelectImmediate(input, output, condition, _) => {
+      let input_width : GprWidth = if input == I32 { W32 } else { W64 }
+      let arm = if function.instruction(instruction)
+        is Some(TestSelectImmediate(_, _, _, bits)) {
+        emit_test_immediate(buffer, input_width, reg(0).id, bits)
+        1
       } else {
-        emit_move(buffer, output, dst, reg(arm + 1))
-        (condition, reg(arm))
-      }
-      if output == I32 {
-        buffer.encoder.x86_emit_cmovcc_rr32(
-          raw_condition(cc),
-          dst.id,
-          source.id,
+        buffer.encoder.x86_emit_gpr(
+          Test,
+          if input_width == W32 {
+            R32
+          } else {
+            R64
+          },
+          reg(0).id,
+          reg(1).id,
         )
-      } else {
-        buffer.encoder.x86_emit_cmovcc_rr(raw_condition(cc), dst.id, source.id)
+        2
       }
+      emit_select_cmov(
+        buffer,
+        output,
+        condition,
+        reg(arm),
+        reg(arm + 1),
+        reg(arm + 2),
+      )
     }
     CompareSet(width, condition) => {
       let pre_zero = reg(2) != reg(0) && reg(2) != reg(1)
@@ -5637,19 +5702,7 @@ fn emit_instruction(
       )
     }
     BranchTestImmediate(width, condition, bits) => {
-      // When bits <= 0xFFFFFFFFUL, upper 32 mask bits are zero so 32-bit TEST
-      // produces the exact same ZF even on W64 operands without sign-extension.
-      let test_width : @encoding.GprEncodingWidth = if width == W32 ||
-        bits <= 0xFFFFFFFFUL {
-        R32
-      } else {
-        R64
-      }
-      buffer.encoder.x86_emit_test_imm(
-        test_width,
-        reg(0).id,
-        bits.reinterpret_as_int64().to_int(),
-      )
+      emit_test_immediate(buffer, width, reg(0).id, bits)
       emit_conditional_edges(
         buffer, function, allocation, frame, block, instruction, condition, next_block,
       )
@@ -5779,6 +5832,8 @@ fn max_single_inst_bytes(
     | CountTrailingZeros(_)
     | CompareSelect(_, _, _)
     | CompareSelectImmediate(_, _, _, _)
+    | TestSelect(_, _, _)
+    | TestSelectImmediate(_, _, _, _)
     | FloatBinary(_, Add | Sub | Mul | Div) => 20L
     CompareSet(_, _)
     | CompareSetImmediate(_, _, _)

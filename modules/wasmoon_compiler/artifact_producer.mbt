@@ -1,6 +1,6 @@
 ///|
 /// Version of the Wasmoon internal JIT calling and runtime contract.
-pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
+pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 
 ///|
 /// Revision of the current direct native target code generator.
@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-89"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-90"
 
 ///|
 let native_codegen_revision : String = codegen_revision(
