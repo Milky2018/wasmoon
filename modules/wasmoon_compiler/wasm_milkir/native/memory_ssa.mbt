@@ -328,7 +328,7 @@ fn prepare_memory_for_lowering(
   let mut polls = false
   for block in function.blocks {
     for id in block.instruction_ids() {
-      let inst = function.instruction_by_id(id).unwrap()
+      let inst = function.instruction_at(id)
       guard inst.opcode is Ext(extension, _) else { continue }
       if extension.effects is Some(_) || extension.reads_address_epoch {
         already_prepared = true

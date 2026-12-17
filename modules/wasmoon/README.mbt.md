@@ -33,7 +33,7 @@ See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/m
 
 ### Path A: Global install from Mooncakes
 
-These commands select the latest published release. Append `@0.23.0` to each package path to reproduce that release.
+These commands select the latest published release. Append `@0.24.0` to each package path to install that specific version.
 
 ```bash
 moon install Milky2018/wasmoon/cmd/wasmoon
@@ -139,24 +139,24 @@ not block the host thread.
 
 ## Quick Start
 
-```bash
-# 1) Run a WASI command with the default _start
-wasmoon run examples/hello_wasi.wat
+With installed binaries, invoke `wasmoon` (or `./wasmoon`) directly; the `mooncram` block below runs the local CLI package from the checkout root:
 
-# 2) Invoke an export with arguments
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
+```mooncram Milky2018/wasmoon
+#cwd(../..)
+$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/hello_wasi.wat
+Hello, WASI!
 
-# 3) Interpreter mode
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
+8
 
-# 4) Restrict Core features and disable the built-in WASIp1 host
-wasmoon run -W gc=n,simd=n -S cli=n examples/add.wat --invoke add --arg 5 --arg 3
+$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --no-jit
+8
 
-# 5) WASI dirs/env/options
-wasmoon run examples/hello_wasi.wat \
-  --dir . \
-  --env FOO=bar \
-  -S inherit-env
+$ moonx Milky2018/wasmoon/cmd/wasmoon run -W gc=n,simd=n -S cli=n examples/add.wat --invoke add --arg 5 --arg 3
+8
+
+$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/hello_wasi.wat --dir . --env FOO=bar -S inherit-env
+Hello, WASI!
 ```
 
 Native Core `run` accepts `--engine jit` (default), `interp`, `baseline` or
@@ -280,12 +280,15 @@ lldb -- ./wasmoon run -D debug-info examples/add.wat --invoke add --arg 5 --arg 
 
 ## wasmoon-tools Usage
 
-`wasmoon-tools` provides common validation/conversion/WIT workflows:
+`wasmoon-tools` provides common validation/conversion/WIT workflows (see the executable [`wasmoon` CLI suite](https://github.com/Milky2018/wasmoon/blob/main/modules/wasmoon/cmd/wasmoon/README.md) and [`wasmoon-tools` CLI suite](https://github.com/Milky2018/wasmoon/blob/main/modules/wasmoon/cmd/wasmoon-tools/README.md) for full `mooncram` coverage):
+
+```mooncram Milky2018/wasmoon
+#cwd(../..)
+$ moonx Milky2018/wasmoon/cmd/wasmoon-tools validate examples/add.wat
+examples/add.wat: valid
+```
 
 ```bash
-# Validate a core Wasm module (WASM/WAT)
-wasmoon-tools validate examples/add.wat
-
 # Convert between WASM and WAT
 wasmoon-tools wasm2wat examples/stream.wasm -o examples/stream.wat
 wasmoon-tools wat2wasm examples/add.wat -o examples/add.wasm
@@ -326,6 +329,13 @@ moon check
 moon test
 ./install.sh
 moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec
+```
+
+With [`mooncram`](https://mooncakes.io/docs/moonbit-community/mooncram) installed, run the module-scoped CLI cram suites:
+
+```bash
+(cd modules/wasmoon && mooncram test --target native)
+(cd modules/objdump && mooncram test)
 ```
 
 The [WASI Preview 1 suite](https://github.com/Milky2018/wasmoon/blob/main/tests/wasi-p1/README.md)

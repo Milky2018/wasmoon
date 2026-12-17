@@ -2,17 +2,17 @@
 priv enum SparseVRegWords {
   Small(Array[(Int32, UInt64)])
   Large(Map[Int32, UInt64])
+}
+
+///|
+priv enum SparseVRegSet {
+  Sparse(mut words~ : SparseVRegWords)
   Dense(MutArrayView[UInt64])
 }
 
 ///|
-priv struct SparseVRegSet {
-  mut words : SparseVRegWords
-}
-
-///|
 fn SparseVRegSet::SparseVRegSet() -> SparseVRegSet {
-  { words: Small([]), }
+  Sparse(words=Small([]))
 }
 
 ///|
@@ -25,14 +25,14 @@ fn new_liveness_sets(
   }
   let storage : FixedArray[UInt64] = FixedArray::make(count * width, 0UL)
   Array::makei(count, block => {
-    words: Dense(storage.mut_view(start=block * width, end=(block + 1) * width)),
+    Dense(storage.mut_view(start=block * width, end=(block + 1) * width))
   })
 }
 
 ///|
 fn SparseVRegSet::word(self : SparseVRegSet, word_id : Int32) -> UInt64 {
-  match self.words {
-    Small(entries) => {
+  match self {
+    Sparse(words=Small(entries)) => {
       for entry in entries {
         if entry.0 == word_id {
           return entry.1
@@ -40,7 +40,7 @@ fn SparseVRegSet::word(self : SparseVRegSet, word_id : Int32) -> UInt64 {
       }
       0UL
     }
-    Large(words) => words.get(word_id).unwrap_or(0UL)
+    Sparse(words=Large(words)) => words.get(word_id).unwrap_or(0UL)
     Dense(words) =>
       if word_id >= 0 && word_id < words.length() {
         words[word_id]
@@ -56,8 +56,8 @@ fn SparseVRegSet::set_word(
   word_id : Int32,
   bits : UInt64,
 ) -> Unit {
-  match self.words {
-    Small(entries) => {
+  match self {
+    Sparse(words=Small(entries)) as sparse => {
       for index, entry in entries {
         if entry.0 == word_id {
           if bits == 0UL {
@@ -79,10 +79,10 @@ fn SparseVRegSet::set_word(
           words[entry.0] = entry.1
         }
         words[word_id] = bits
-        self.words = Large(words)
+        sparse.words = Large(words)
       }
     }
-    Large(words) =>
+    Sparse(words=Large(words)) =>
       if bits == 0UL {
         words.remove(word_id)
       } else {
@@ -142,28 +142,26 @@ fn SparseVRegSet::union_with(
   other : SparseVRegSet,
 ) -> Bool {
   let mut changed = false
-  match (self.words, other.words) {
+  match (self, other) {
     (Dense(destination), Dense(source)) => {
       for word_id in 0..<source.length() {
         let bits = source[word_id]
         let combined = destination[word_id] | bits
-        if combined != destination[word_id] {
-          destination[word_id] = combined
-          changed = true
-        }
+        changed = changed || combined != destination[word_id]
+        destination[word_id] = combined
       }
       return changed
     }
     _ => ()
   }
-  match other.words {
-    Small(entries) =>
+  match other {
+    Sparse(words=Small(entries)) =>
       for entry in entries {
         if self.merge_word(entry.0, entry.1) {
           changed = true
         }
       }
-    Large(words) =>
+    Sparse(words=Large(words)) =>
       for word_id, bits in words {
         if self.merge_word(word_id, bits) {
           changed = true
@@ -187,28 +185,26 @@ fn SparseVRegSet::union_without(
   excluded : SparseVRegSet,
 ) -> Bool {
   let mut changed = false
-  match (self.words, other.words, excluded.words) {
+  match (self, other, excluded) {
     (Dense(destination), Dense(source), Dense(mask)) => {
       for word_id in 0..<source.length() {
         let bits = source[word_id]
         let combined = destination[word_id] | (bits & mask[word_id].lnot())
-        if combined != destination[word_id] {
-          destination[word_id] = combined
-          changed = true
-        }
+        changed = changed || combined != destination[word_id]
+        destination[word_id] = combined
       }
       return changed
     }
     _ => ()
   }
-  match other.words {
-    Small(entries) =>
+  match other {
+    Sparse(words=Small(entries)) =>
       for entry in entries {
         if self.merge_word(entry.0, entry.1 & excluded.word(entry.0).lnot()) {
           changed = true
         }
       }
-    Large(words) =>
+    Sparse(words=Large(words)) =>
       for word_id, bits in words {
         if self.merge_word(word_id, bits & excluded.word(word_id).lnot()) {
           changed = true
@@ -226,8 +222,11 @@ fn SparseVRegSet::union_without(
 }
 
 ///|
-fn SparseVRegSet::to_sorted_array(self : SparseVRegSet) -> Array[Int32] {
-  let values : Array[Int32] = []
+fn SparseVRegSet::write_sorted_values(
+  self : SparseVRegSet,
+  values : Array[Int32],
+) -> Unit {
+  values.clear()
   fn append_word(
     values : Array[Int32],
     word_id : Int32,
@@ -240,12 +239,12 @@ fn SparseVRegSet::to_sorted_array(self : SparseVRegSet) -> Array[Int32] {
       remaining = remaining & (remaining - 1UL)
     }
   }
-  match self.words {
-    Small(entries) =>
+  match self {
+    Sparse(words=Small(entries)) =>
       for entry in entries {
         append_word(values, entry.0, entry.1)
       }
-    Large(words) =>
+    Sparse(words=Large(words)) =>
       for word_id, bits in words {
         append_word(values, word_id, bits)
       }
@@ -254,9 +253,8 @@ fn SparseVRegSet::to_sorted_array(self : SparseVRegSet) -> Array[Int32] {
         let bits = words[word_id]
         append_word(values, word_id, bits)
       }
-      return values
+      return
     }
   }
   values.sort_by((a, b) => a - b)
-  values
 }

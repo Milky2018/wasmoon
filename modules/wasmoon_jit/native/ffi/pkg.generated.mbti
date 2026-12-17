@@ -266,15 +266,7 @@ pub fn c_jit_get_gc_try_array_wide_ptr() -> Int64
 
 pub fn c_jit_get_gc_type_check_subtype_ptr() -> Int64
 
-pub fn c_jit_get_hostcall_func_idx() -> Int32
-
-pub fn c_jit_get_hostcall_num_args() -> Int32
-
-pub fn c_jit_get_hostcall_num_results() -> Int32
-
 pub fn c_jit_get_hostcall_ptr() -> Int64
-
-pub fn c_jit_get_hostcall_values_ptr() -> Int64
 
 pub fn c_jit_get_memory_copy_ptr() -> Int64
 
@@ -324,15 +316,11 @@ pub fn c_jit_get_trap_xreg(Int32) -> Int64
 
 pub fn c_jit_get_wasi_exit_code_managed(JITContext) -> Int32
 
-pub fn c_jit_read_i64(Int64) -> Int64
-
 pub fn c_jit_set_cancellation_callback_managed(JITContext, FuncRef[(() -> Bool) -> Int32], () -> Bool) -> Unit
 
 pub fn c_jit_set_hostcall_callback_managed(JITContext, FuncRef[((Int32, Int64, Int32, Int32) -> Int32, Int32, Int64, Int32, Int32) -> Int32], (Int32, Int64, Int32, Int32) -> Int32) -> Unit
 
 pub fn c_jit_set_wasi_exit_code_managed(JITContext, Int32) -> Unit
-
-pub fn c_jit_write_i64(Int64, Int64) -> Unit
 
 pub fn c_native_fiber_alloc(FuncRef[(() -> Int64) -> Int64], () -> Int64, Int64) -> NativeFiberObject
 

@@ -179,6 +179,17 @@ fn LiveRange::sort_uses(self : LiveRange, block_order : Array[Int32]) -> Unit {
 }
 
 ///|
+// Borrow the live range through the write. Projecting its last reference at
+// the call site makes the native backend retain the array and its buffer.
+fn LiveRange::replace_range(
+  self : LiveRange,
+  index : Int32,
+  range : ProgramRange,
+) -> Unit {
+  self.ranges[index] = range
+}
+
+///|
 fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit {
   let count = self.ranges.length()
   guard count > 1 else { return }
@@ -206,54 +217,8 @@ fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit 
 }
 
 ///|
-fn LiveRange::coalesce_contiguous_ranges(
-  self : LiveRange,
-  block_order : Array[Int32],
-  block_ends : Array[Int32],
-) -> Unit {
-  guard self.ranges.length() > 1 else { return }
-  let mut write_index = 1
-  for read_index in 1..<self.ranges.length() {
-    let previous = self.ranges[write_index - 1]
-    let next = self.ranges[read_index]
-    let previous_block = previous.end.block
-    let next_block = next.start.block
-    let adjacent_blocks = previous_block >= 0 &&
-      previous_block < block_order.length() &&
-      previous_block < block_ends.length() &&
-      next_block >= 0 &&
-      next_block < block_order.length() &&
-      block_order[next_block] == block_order[previous_block] + 1 &&
-      previous.end.inst == block_ends[previous_block] &&
-      next.start.inst == -1
-    // A UseDef reads and writes at one point. Its two fragments must reserve
-    // that point once so split bundles remain ordered by both start and end.
-    if previous.end == next.start || adjacent_blocks {
-      self.ranges[write_index - 1] = ProgramRange(previous.start, next.end)
-    } else {
-      self.ranges[write_index] = next
-      write_index = write_index + 1
-    }
-  }
-  self.ranges.truncate(write_index)
-}
-
-///|
 fn LiveRange::add_use(self : LiveRange, use_pos : UsePosition) -> Unit {
   self.uses.push(use_pos)
-}
-
-///|
-fn later_point(
-  lhs : ProgramPoint,
-  rhs : ProgramPoint,
-  block_order : Array[Int32],
-) -> ProgramPoint {
-  if lhs.compare_with_order(rhs, block_order) >= 0 {
-    lhs
-  } else {
-    rhs
-  }
 }
 
 ///|
@@ -285,14 +250,7 @@ fn LiveRangeSet::LiveRangeSet(block_order : Array[Int32]) -> LiveRangeSet {
 }
 
 ///|
-fn LiveRangeSet::record_block_ends(
-  self : LiveRangeSet,
-  block_ends : Array[Int32],
-) -> Unit {
-  self.block_ends.clear()
-  self.block_ends.append(block_ends)
-  self.block_offsets.clear()
-  self.block_offsets.resize(block_ends.length(), 0L)
+fn LiveRangeSet::compute_block_offsets(self : LiveRangeSet) -> Unit {
   let mut offset = 0L
   for block in self.blocks_by_order {
     if block >= 0 {
@@ -361,9 +319,18 @@ fn LiveRangeSet::get_by_vreg(
   if vreg.id < 0 {
     return None
   }
-  let ranges = self.ranges_by_id_for_class(vreg.class)
-  if vreg.id < ranges.length() {
-    ranges[vreg.id]
+  match vreg.class {
+    Int => range_at(self.int_ranges_by_id, vreg.id)
+    Float | FpVector => range_at(self.float_ranges_by_id, vreg.id)
+    Vector => range_at(self.vector_ranges_by_id, vreg.id)
+  }
+}
+
+///|
+#inline
+fn range_at(ranges : Array[LiveRange?], id : Int32) -> LiveRange? {
+  if id < ranges.length() {
+    ranges[id]
   } else {
     None
   }
@@ -400,5 +367,22 @@ fn add_live_range_fragment(
   start : ProgramPoint,
   end : ProgramPoint,
 ) -> Unit {
-  find_or_create_live_range(ranges, vreg).add_range(ProgramRange(start, end))
+  // Fragments arrive in reverse program order. A UseDef shares its point
+  // with the next fragment, and live-through blocks meet at their boundaries.
+  let live = find_or_create_live_range(ranges, vreg)
+  let last = live.ranges.length() - 1
+  if last >= 0 {
+    let next = live.ranges[last]
+    if end == next.start ||
+      (
+        next.start.inst == -1 &&
+        end.inst == ranges.block_ends[end.block] &&
+        ranges.block_order[next.start.block] ==
+        ranges.block_order[end.block] + 1
+      ) {
+      live.replace_range(last, ProgramRange(start, next.end))
+      return
+    }
+  }
+  live.add_range(ProgramRange(start, end))
 }

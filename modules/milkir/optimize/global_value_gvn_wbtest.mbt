@@ -395,3 +395,124 @@ test "GVN does not merge distinct context globals" {
   )
   function.verify()
 }
+
+///|
+test "O2 hoists stable context globals from a two-block memory loop" {
+  let builder = @milkir.FunctionBuilder("two_block_stable_global_hoist")
+  let context = builder.add_param(Ptr)
+  let bound = builder.add_param(I32)
+  let global = builder
+    .get_function()
+    .declare_global_value(
+      @milkir.GlobalValueData::context_field(
+        ContextField("memory0_base", 8, [0], Ptr),
+        Stable,
+        Heap(0),
+      ),
+    )
+  let entry = builder.current_block()
+  let header = builder.create_block()
+  let body = builder.create_block()
+  let exit = builder.create_block()
+  let index = builder.add_block_param(header, I32)
+  let zero = builder.iconst_i32(0)
+  builder.jump(header, [zero])
+
+  builder.switch_to_block(header)
+  let cond = builder.icmp(Ult, index, bound)
+  builder.brnz(cond, body, exit)
+
+  builder.switch_to_block(body)
+  let mem_ptr = builder.global_value(global, context)
+  let mem_base = builder.bitcast(I64, mem_ptr)
+  let offset = builder.uextend(I64, index)
+  let addr = builder.iadd(mem_base, offset)
+  builder.store_ptr(I32, addr, index, builder.iconst_i64(0L))
+  let next = builder.iadd(index, builder.iconst_i32(4))
+  builder.jump(header, [next])
+
+  builder.switch_to_block(exit)
+  builder.return_([])
+
+  let function = builder.finalize()
+  optimize(function) |> ignore
+  inspect(
+    test_block_instructions(function, entry).any(inst => {
+      inst.opcode is GlobalValue(_)
+    }),
+    content="true",
+  )
+  inspect(
+    test_block_instructions(function, body).any(inst => {
+      inst.opcode is GlobalValue(_)
+    }),
+    content="false",
+  )
+  function.verify()
+}
+
+///|
+test "O3 LICM hoists mutable context globals across heap stores but not calls" {
+  fn body_has_global_after_o3(with_call : Bool) -> Bool raise {
+    let (builder, context, global) = context_global_fixture(
+      "licm_mutable_global",
+      Mutable,
+      0,
+    )
+    let bound = builder.add_param(I32)
+    let header = builder.create_block()
+    let body = builder.create_block()
+    let exit = builder.create_block()
+    let index = builder.add_block_param(header, I32)
+    builder.jump(header, [builder.iconst_i32(0)])
+
+    builder.switch_to_block(header)
+    let cond = builder.icmp(Ult, index, bound)
+    builder.brnz(cond, body, exit)
+
+    builder.switch_to_block(body)
+    let base = builder.global_value(global, context)
+    let addr = builder.iadd(base, builder.uextend(I64, index))
+    builder.store_ptr(I32, addr, index, builder.iconst_i64(0L))
+    if with_call {
+      let effect = builder.get_function().declare_external_symbol("effect")
+      builder.call_symbol(effect, None, []) |> ignore
+    }
+    let next = builder.iadd(index, builder.iconst_i32(4))
+    builder.jump(header, [next])
+
+    builder.switch_to_block(exit)
+    builder.return_([])
+
+    let function = builder.finalize()
+    optimize_with_level(function, O3) |> ignore
+    function.verify()
+    test_block_instructions(function, body).any(inst => {
+      inst.opcode is GlobalValue(_)
+    })
+  }
+  inspect(body_has_global_after_o3(false), content="false")
+  inspect(body_has_global_after_o3(true), content="true")
+}
+
+///|
+test "GVN deduplicates pure expressions with equal integer constant operands" {
+  let builder = @milkir.FunctionBuilder("gvn_const_operand_norm")
+  let x = builder.add_param(I32)
+  builder.add_result(I32)
+  let c1 = builder.iconst_i32(2)
+  let s1 = builder.ishl(x, c1)
+  let c2 = builder.iconst_i32(2)
+  let s2 = builder.ishl(x, c2)
+  let c3 = builder.iconst_i32(3)
+  let s3 = builder.ishl(x, c3)
+  let sum = builder.iadd(builder.iadd(s1, s2), s3)
+  builder.return_([sum])
+  let function = builder.finalize()
+  optimize(function) |> ignore
+  let shift_count = test_block_instructions(function, function.blocks[0])
+    .filter(inst => inst.opcode is Scalar(IntBinary(ShiftLeft)))
+    .length()
+  inspect(shift_count, content="2")
+  function.verify()
+}

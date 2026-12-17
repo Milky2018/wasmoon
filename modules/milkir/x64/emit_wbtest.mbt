@@ -107,6 +107,154 @@ test "x64 unsigned vector compare preserves a coalesced right operand" {
 }
 
 ///|
+test "x64 vector swizzle preserves a coalesced index operand" {
+  let table = @vcode.PhysicalReg(0, FpVector)
+  let indices_and_destination = @vcode.PhysicalReg(1, FpVector)
+  let buffer = CodeBuffer()
+  emit_vector_table_lookup(
+    buffer, table, indices_and_destination, indices_and_destination,
+  )
+  assert_false(buffer.emitted_features.avx)
+  // movaps xmm15, xmm1; movaps xmm1, xmm0; materialize 0x70..70 in xmm14; paddusb xmm15, xmm14; pshufb xmm1, xmm15.
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="440f28f90f28c841ba7070707066450f6ef266450f70f60066450fdcfe66410f3800cf",
+  )
+  let avx_buffer = CodeBuffer(features={ ..X64Features::baseline(), avx: true, })
+  emit_vector_table_lookup(
+    avx_buffer, table, indices_and_destination, indices_and_destination,
+  )
+  assert_true(avx_buffer.emitted_features.avx)
+  // materialize 0x70..70 in xmm14; vpaddusb xmm15, xmm1, xmm14; vpshufb xmm1, xmm0, xmm15.
+  inspect(
+    @hex.encode(Bytes::from_array(avx_buffer.code)),
+    content="41ba7070707066450f6ef266450f70f600c44171dcfec4c27900cf",
+  )
+}
+
+///|
+test "x64 vector swizzle allocation reuses a dead table in SSE and elides moves in AVX" {
+  let abi = InternalAbi::new(7, 12, [0, 1], [0, 1, 2, 3], [0], [0, 1])
+  let meta : @native.SourceLocation? = None
+  let params : Array[@native.ValueType] = [Ptr64, V128, V128]
+  for avx in [false, true] {
+    let features = { ..X64Features::baseline(), avx, }
+    let session = DirectLoweringSession::new(
+      "swizzle_keep_indices",
+      Internal,
+      params,
+      [V128, V128],
+      LoweringContext(abi),
+      features~,
+    )
+    let builder = @lowering.DirectBuilder::new(params, session.sink())
+    let args = builder.parameters()
+    let out = builder.emit_value(
+      Vector(Swizzle),
+      [args[1], args[2]],
+      V128,
+      meta,
+    )
+    builder.return_([out, args[2]])
+    builder.finish()
+    let compiler = CompilationSession(features~)
+    let (obj, _) = compiler.compile_selected(session.finish_selected())
+    assert_eq(compiler.emitted_features().avx, avx)
+    let disasm = obj.disassemble()
+    assert_false(disasm.any(row => row.1.contains("<")))
+    if avx {
+      assert_eq(disasm.filter(row => row.1.has_prefix("movaps ")).length(), 0)
+      assert_true(disasm.any(row => row.1.has_prefix("vpaddusb ")))
+      assert_true(disasm.any(row => row.1.has_prefix("vpshufb ")))
+    } else {
+      // Reusing `table` in `xmm0` elides `movaps xmm0, xmm0`, leaving only `movaps xmm15, xmm1`.
+      assert_eq(disasm.filter(row => row.1.has_prefix("movaps ")).length(), 1)
+      assert_true(disasm.any(row => row.1.has_prefix("paddusb ")))
+      assert_true(disasm.any(row => row.1.has_prefix("pshufb ")))
+    }
+  }
+}
+
+///|
+test "x64 float copysign preserves coalesced and distinct operands" {
+  let magnitude = @vcode.PhysicalReg(0, FpVector)
+  let sign = @vcode.PhysicalReg(1, FpVector)
+  let distinct = @vcode.PhysicalReg(2, FpVector)
+  let sign_coalesced32 = CodeBuffer()
+  try! emit_float_copy_sign(sign_coalesced32, F32, magnitude, sign, sign)
+  inspect(
+    @hex.encode(Bytes::from_array(sign_coalesced32.code)),
+    content="41ba0000008066450f6efa410f54cf440f55f8410f56cf",
+  )
+  let sign_coalesced64 = CodeBuffer()
+  try! emit_float_copy_sign(sign_coalesced64, F64, magnitude, sign, sign)
+  inspect(
+    @hex.encode(Bytes::from_array(sign_coalesced64.code)),
+    content="49ba0000000000000080664d0f6efa66410f54cf66440f55f866410f56cf",
+  )
+  let mag_coalesced32 = CodeBuffer()
+  try! emit_float_copy_sign(mag_coalesced32, F32, magnitude, sign, magnitude)
+  inspect(
+    @hex.encode(Bytes::from_array(mag_coalesced32.code)),
+    content="41ba0000008066450f6efa450f28f7440f54f1440f55f8410f28c7410f56c6",
+  )
+  let distinct32 = CodeBuffer()
+  try! emit_float_copy_sign(distinct32, F32, magnitude, sign, distinct)
+  inspect(
+    @hex.encode(Bytes::from_array(distinct32.code)),
+    content="41ba0000008066450f6efa410f28d70f55d0440f54f9410f56d7",
+  )
+}
+
+///|
+test "x64 i8x16 vector multiply preserves coalesced operands" {
+  let left = @vcode.PhysicalReg(0, FpVector)
+  let right = @vcode.PhysicalReg(1, FpVector)
+  let distinct = @vcode.PhysicalReg(2, FpVector)
+  let left_coalesced = CodeBuffer()
+  try! emit_vector_int_binary(left_coalesced, I8x16, Mul, left, right, left)
+  assert_false(left_coalesced.emitted_features.avx)
+  inspect(
+    @hex.encode(Bytes::from_array(left_coalesced.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c141baff00ff0066450f6efa66450f70ff0066410fdbc766410febc6",
+  )
+  let right_coalesced = CodeBuffer()
+  try! emit_vector_int_binary(right_coalesced, I8x16, Mul, left, right, right)
+  assert_false(right_coalesced.emitted_features.avx)
+  inspect(
+    @hex.encode(Bytes::from_array(right_coalesced.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608660fd5c841baff00ff0066450f6efa66450f70ff0066410fdbcf66410febce",
+  )
+  let avx_mul = CodeBuffer(features={ ..X64Features::baseline(), avx: true, })
+  try! emit_vector_int_binary(avx_mul, I8x16, Mul, left, right, distinct)
+  assert_true(avx_mul.emitted_features.avx)
+  inspect(
+    @hex.encode(Bytes::from_array(avx_mul.code)),
+    content="440f28f066410f71d608440f28f966410f71d70866450fd5f766410f71f608c5f9d5d141baff00ff0066450f6efa66450f70ff0066410fdbd766410febd6",
+  )
+}
+
+///|
+test "x64 atomic rmw sub preserves an aliased address and value" {
+  let buffer = CodeBuffer()
+  let aliased = @vcode.PhysicalReg(0, Int)
+  let trap_offset = try! emit_atomic_rmw(
+    buffer,
+    W64,
+    Sub,
+    aliased,
+    aliased,
+    aliased,
+  )
+  assert_eq(trap_offset, 6)
+  // mov r10, rax; neg r10; lock xadd [rax], r10; mov rax, r10.
+  inspect(
+    @hex.encode(Bytes::from_array(buffer.code)),
+    content="4989c249f7daf04c0fc1104c89d0",
+  )
+}
+
+///|
 test "x64 i64 vector compare preserves a coalesced input" {
   let buffer = CodeBuffer()
   let left_and_destination = @vcode.PhysicalReg(0, FpVector)
@@ -656,4 +804,241 @@ test "x64 switch emission uses direct je below 12 cases and fall-through jump ta
   assert_true(dense_edits_hex.contains("0f83"))
   assert_true(dense_edits_hex.contains("4c8d1d"))
   assert_true(dense_edits_hex.contains("41ffe3"))
+}
+
+///|
+test "x64 loop back-edge swaps use R11 without saving R15" {
+  let abi = InternalAbi::new(7, 12, [0, 1, 2], [], [0], [])
+  let params : Array[@native.ValueType] = [Ptr64, I64, I64, I32]
+  let meta : @native.SourceLocation? = None
+  let session = DirectLoweringSession::new(
+    "loop_swap",
+    Internal,
+    params,
+    [I64],
+    LoweringContext(abi),
+  )
+  let builder = @lowering.DirectBuilder::new(params, session.sink())
+  let args = builder.parameters()
+  let header = builder.create_block([I64, I64, I32])
+  let exit = builder.create_block([I64])
+  builder.jump(header, [args[1], args[2], args[3]])
+  builder.switch_to_block(header)
+  let header_params = builder.block_parameters(header)
+  let a = header_params[0]
+  let b = header_params[1]
+  let n = header_params[2]
+  let next_n = builder.emit_value(IntBinaryImmediate(Sub, 1UL), [n], I32, meta)
+  builder.branch_int_compare_immediate(
+    NotEqual,
+    next_n,
+    0UL,
+    header,
+    [b, a, next_n],
+    exit,
+    [a],
+  )
+  builder.switch_to_block(exit)
+  builder.return_([builder.block_parameters(exit)[0]])
+  builder.finish()
+  let function = session.finish_selected().constructed.function
+  let allocation = allocate(function)
+  let frame = plan_frame(function, allocation)
+  assert_false(
+    frame.saved_registers().any(saved => saved.0 == int_transfer_scratch()),
+  )
+  let disasm = emit(function, allocation, frame).disassemble()
+  assert_true(disasm.any(row => row.1.contains("r11")))
+  assert_false(disasm.any(row => row.1.contains("<")))
+}
+
+///|
+test "x64 PreserveLiveCall saves only live volatile registers and reports transient stack bytes" {
+  let abi = InternalAbi::new(7, 12, [0, 1], [0], [0], [0])
+  let poll_sym = @native.ExternalSymbol("wasmoon_poll")
+  let params : Array[@native.ValueType] = [Ptr64, I64, F64]
+  let results : Array[@native.ValueType] = [I64, F64]
+  let meta : @native.SourceLocation? = None
+  let session = DirectLoweringSession::new(
+    "poll_loop",
+    Internal,
+    params,
+    results,
+    LoweringContext(abi),
+    preserve_live_for=poll_sym,
+  )
+  let builder = @lowering.DirectBuilder::new(params, session.sink())
+  let args = builder.parameters()
+  let call = @native.NativeCall(
+    External(poll_sym),
+    Signature([Ptr64], []),
+    Platform,
+    @native.CallBehavior::conservative(),
+  )
+  builder.emit_effect(Call(call), [args[0]], meta)
+  let next_i = builder.emit_value(
+    IntBinaryImmediate(Add, 1UL),
+    [args[1]],
+    I64,
+    meta,
+  )
+  let next_f = builder.emit_value(
+    FloatBinary(Add),
+    [args[2], args[2]],
+    F64,
+    meta,
+  )
+  builder.return_([next_i, next_f])
+  builder.finish()
+  let selected = session.finish_selected()
+  assert_true(
+    selected.constructed.function.summary().contains("PreserveLiveCall"),
+  )
+  let (object, total_frame_size) = compile_selected(selected)
+  // Static frame has no callee-saved spills (8 bytes for saved RBP), while
+  // PreserveLiveCall saves live volatile GPR + XMM registers (>= 32 bytes, 16-byte aligned).
+  assert_true(total_frame_size >= 40)
+  assert_eq((total_frame_size - 8) % 16, 0)
+  let disasm = object.disassemble()
+  assert_false(disasm.any(row => row.1.contains("<")))
+  assert_true(disasm.any(row => row.1.has_prefix("push ")))
+  assert_true(disasm.any(row => row.1.has_prefix("pop ")))
+}
+
+///|
+test "x64 new immediate stores, float/test branches, and SIMD encodings disassemble cleanly" {
+  let abi = InternalAbi::new(7, 12, [0, 1], [0, 1, 2], [0], [0])
+  let meta : @native.SourceLocation? = None
+  let params : Array[@native.ValueType] = [
+    Ptr64,
+    I64,
+    F64,
+    F64,
+    V128,
+    V128,
+    V128,
+  ]
+  let session = DirectLoweringSession::new(
+    "x64_new_ops",
+    Internal,
+    params,
+    [I32, V128],
+    LoweringContext(abi),
+    features={ ..X64Features::baseline(), avx: true, },
+  )
+  let builder = @lowering.DirectBuilder::new(params, session.sink())
+  let args = builder.parameters()
+  builder.emit_effect(
+    StoreImmediate(StoreSpec(W32, I32, 16UL, Little, None), 0x12345678UL),
+    [args[0]],
+    meta,
+  )
+  builder.emit_effect(
+    StoreIndexedImmediate(StoreSpec(W64, I64, 32UL, Little, None), 3, 0UL),
+    [args[0], args[1]],
+    meta,
+  )
+  let eq_block = builder.create_block([])
+  let ne_block = builder.create_block([])
+  let join_block = builder.create_block([I32])
+  builder.branch_float_compare(
+    Equal,
+    args[2],
+    args[3],
+    eq_block,
+    [],
+    ne_block,
+    [],
+  )
+  builder.switch_to_block(eq_block)
+  let mask_true = builder.create_block([])
+  let mask_false = builder.create_block([])
+  builder.branch_bit_test_immediate(
+    true,
+    args[1],
+    0x80000000UL,
+    mask_true,
+    [],
+    mask_false,
+    [],
+  )
+  builder.switch_to_block(mask_true)
+  let c1 = builder.emit_value(I32Const(1U), [], I32, meta)
+  builder.jump(join_block, [c1])
+  builder.switch_to_block(mask_false)
+  let c2 = builder.emit_value(I32Const(2U), [], I32, meta)
+  builder.jump(join_block, [c2])
+  builder.switch_to_block(ne_block)
+  let c3 = builder.emit_value(I32Const(3U), [], I32, meta)
+  builder.jump(join_block, [c3])
+  builder.switch_to_block(join_block)
+  let flag = builder.block_parameters(join_block)[0]
+  let sh1 = builder.emit_value(
+    Vector(IntShiftImmediate(I32x4, Right(Signed), 5)),
+    [args[4]],
+    V128,
+    meta,
+  )
+  let sh2 = builder.emit_value(
+    Vector(IntShiftImmediate(I8x16, Right(Signed), 3)),
+    [sh1],
+    V128,
+    meta,
+  )
+  let eq64 = builder.emit_value(
+    Vector(IntCompare(I64x2, Equal)),
+    [sh2, args[5]],
+    V128,
+    meta,
+  )
+  let aligned = builder.emit_value(
+    Vector(Shuffle([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])),
+    [eq64, args[5]],
+    V128,
+    meta,
+  )
+  let blended = builder.emit_value(
+    Vector(Relaxed(LaneSelect(I16x8))),
+    [aligned, args[5], args[6]],
+    V128,
+    meta,
+  )
+  let q15 = builder.emit_value(
+    Vector(Relaxed(Q15MultiplyRoundedSigned)),
+    [blended, args[5]],
+    V128,
+    meta,
+  )
+  let bm = builder.emit_value(
+    Vector(Predicate(BitMask(I16x8))),
+    [q15],
+    I32,
+    meta,
+  )
+  let any = builder.emit_value(Vector(Predicate(AnyTrue)), [q15], I32, meta)
+  let all = builder.emit_value(
+    Vector(Predicate(AllTrue(I64x2))),
+    [q15],
+    I32,
+    meta,
+  )
+  let sum1 = builder.emit_value(IntBinary(Add), [flag, bm], I32, meta)
+  let sum2 = builder.emit_value(IntBinary(Add), [sum1, any], I32, meta)
+  let sum3 = builder.emit_value(IntBinary(Add), [sum2, all], I32, meta)
+  builder.return_([sum3, q15])
+  builder.finish()
+  let selected = session.finish_selected()
+  let (object, _) = compile_selected(selected, features={
+    ..X64Features::baseline(),
+    avx: true,
+  })
+  let disasm = object.disassemble()
+  assert_false(disasm.any(row => row.1.contains("<")))
+  assert_true(disasm.any(row => row.1.has_prefix("test ")))
+  assert_true(disasm.any(row => row.1.has_prefix("vpsrad ")))
+  assert_true(disasm.any(row => row.1.has_prefix("vpcmpeqq ")))
+  assert_true(disasm.any(row => row.1.has_prefix("vpalignr ")))
+  assert_true(disasm.any(row => row.1.has_prefix("vpblendvb ")))
+  assert_true(disasm.any(row => row.1.has_prefix("vpmulhrsw ")))
+  assert_true(disasm.any(row => row.1.has_prefix("ptest ")))
 }

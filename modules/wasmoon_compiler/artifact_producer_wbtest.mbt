@@ -295,6 +295,49 @@ test "CPU feature requirements respect target architecture and only mark genuine
     closed_reqs.any(f => f.name == "x64-popcnt"),
     @platform.target_arch() == 1 && (host_x64 & X64_POPCNT_BIT) != 0,
   )
+
+  // Swizzle, relaxed swizzle, and i16x8/i32x4 extended multiplies emit VEX instructions on AVX hosts,
+  // while i64x2 extended multiplies use GPR `imul` without AVX.
+  let host_has_avx = @platform.target_arch() == 1 &&
+    (host_x64 & X64_AVX_BIT) != 0
+  for
+    opcode in [
+      "i8x16.swizzle", "i8x16.relaxed_swizzle", "i16x8.extmul_low_i8x16_s", "i32x4.extmul_high_i16x8_u",
+    ] {
+    let simd_mod = @core_wat.parse(
+      "(module (func (export \"f\") (param v128 v128) (result v128) local.get 0 local.get 1 " +
+      opcode +
+      "))",
+    )
+    let scanned = wasm_host_cpu_requirements(simd_mod, target=X64)
+    assert_eq(scanned.any(f => f.name == "x64-avx"), host_has_avx)
+    let (compiled, _) = compile_module_to_jit(
+      simd_mod,
+      debug=false,
+      dump_on_trap=false,
+      opt_level=2,
+      target=Some(X64),
+    )
+    assert_eq(compiled.manifest.required_cpu_features == scanned, true)
+  }
+  let i64_extmul_mod = @core_wat.parse(
+    (
+      #|(module
+      #|  (func (export "f") (param v128 v128) (result v128)
+      #|    local.get 0
+      #|    local.get 1
+      #|    i64x2.extmul_low_i32x4_s))
+    ),
+  )
+  assert_true(wasm_host_cpu_requirements(i64_extmul_mod, target=X64).is_empty())
+  let (i64_extmul_artifact, _) = compile_module_to_jit(
+    i64_extmul_mod,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    target=Some(X64),
+  )
+  assert_true(i64_extmul_artifact.manifest.required_cpu_features.is_empty())
 }
 
 ///|

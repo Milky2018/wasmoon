@@ -83,6 +83,25 @@ pub(all) enum Terminator {
     Block,
     Array[Value],
   )
+  BranchFloatCompare(
+    FloatComparison,
+    Value,
+    Value,
+    Block,
+    Array[Value],
+    Block,
+    Array[Value],
+  )
+  BranchBitTest(Bool, Value, Value, Block, Array[Value], Block, Array[Value])
+  BranchBitTestImmediate(
+    Bool,
+    Value,
+    UInt64,
+    Block,
+    Array[Value],
+    Block,
+    Array[Value],
+  )
   Switch(Value, Array[SwitchCase], Block, Array[Value])
   Return(Array[Value])
   TailCall(@native.NativeCall, Array[Value])
@@ -126,6 +145,25 @@ pub(all) enum TargetTerminator {
     Int32,
     Array[Int32],
   )
+  BranchFloatCompare(
+    FloatComparison,
+    Int32,
+    Int32,
+    Int32,
+    Array[Int32],
+    Int32,
+    Array[Int32],
+  )
+  BranchBitTest(Bool, Int32, Int32, Int32, Array[Int32], Int32, Array[Int32])
+  BranchBitTestImmediate(
+    Bool,
+    Int32,
+    UInt64,
+    Int32,
+    Array[Int32],
+    Int32,
+    Array[Int32],
+  )
   Switch(Int32, Array[TargetSwitchCase], Int32, Array[Int32])
   Return(Array[Int32])
   TailCall(@native.NativeCall, Array[Int32])
@@ -142,6 +180,7 @@ struct TargetSink {
   borrows_result_types : Bool
   supports_int_binary_immediate : (IntBinaryOp, @native.ValueType, UInt64) -> Bool
   supports_int_compare_immediate : (@native.ValueType, UInt64) -> Bool
+  supports_store_immediate : (@native.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
   supports_bitfield_ops : Bool
@@ -149,9 +188,16 @@ struct TargetSink {
   supports_shifted_add_immediate : Bool
   supports_unsigned_extend_add : Bool
   supports_indexed_memory : Bool
+  supports_arbitrary_address_scale : Bool
+  supports_i64_indexed_memory : Bool
   supports_wide_multiply : Bool
   supports_memory_pairs : Bool
   supports_and_not : Bool
+  supports_int_neg : Bool
+  supports_reference_compare_fusion : Bool
+  supports_float_branch_compare : Bool
+  supports_bit_test_branch : Bool
+  supports_vector_shift_immediate : Bool
   folds_unsigned_index_into_memory : Bool
   parameters : () -> Array[Int32]
   entry_block : () -> Int32
@@ -201,12 +247,22 @@ pub fn TargetSink::TargetSink(
   supports_shifted_add_immediate~ : Bool = false,
   supports_unsigned_extend_add~ : Bool = false,
   supports_indexed_memory~ : Bool = false,
+  supports_arbitrary_address_scale~ : Bool = false,
+  supports_i64_indexed_memory~ : Bool = false,
   supports_wide_multiply~ : Bool = false,
   supports_memory_pairs~ : Bool = false,
   supports_and_not~ : Bool = false,
+  supports_int_neg~ : Bool = false,
+  supports_reference_compare_fusion~ : Bool = false,
+  supports_float_branch_compare~ : Bool = false,
+  supports_bit_test_branch~ : Bool = false,
+  supports_vector_shift_immediate~ : Bool = false,
   borrows_emit_ids~ : Bool = false,
   borrows_result_types~ : Bool = false,
   folds_unsigned_index_into_memory~ : Bool = false,
+  supports_store_immediate~ : (@native.AccessWidth, UInt64) -> Bool = fn(_, _) {
+    false
+  },
   supports_int_binary_immediate~ : (IntBinaryOp, @native.ValueType, UInt64) -> Bool = fn(
     _,
     _,
@@ -226,6 +282,7 @@ pub fn TargetSink::TargetSink(
     borrows_result_types,
     supports_int_binary_immediate,
     supports_int_compare_immediate,
+    supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
     supports_bitfield_ops,
@@ -233,9 +290,16 @@ pub fn TargetSink::TargetSink(
     supports_shifted_add_immediate,
     supports_unsigned_extend_add,
     supports_indexed_memory,
+    supports_arbitrary_address_scale,
+    supports_i64_indexed_memory,
     supports_wide_multiply,
     supports_memory_pairs,
     supports_and_not,
+    supports_int_neg,
+    supports_reference_compare_fusion,
+    supports_float_branch_compare,
+    supports_bit_test_branch,
+    supports_vector_shift_immediate,
     folds_unsigned_index_into_memory,
     parameters,
     entry_block,
@@ -317,6 +381,50 @@ pub fn TargetSink::supports_int_compare_immediate(
   bits : UInt64,
 ) -> Bool {
   (self.supports_int_compare_immediate)(ty, bits)
+}
+
+///|
+pub fn TargetSink::supports_store_immediate(
+  self : TargetSink,
+  width : @native.AccessWidth,
+  bits : UInt64,
+) -> Bool {
+  (self.supports_store_immediate)(width, bits)
+}
+
+///|
+pub fn TargetSink::supports_arbitrary_address_scale(self : TargetSink) -> Bool {
+  self.supports_arbitrary_address_scale
+}
+
+///|
+pub fn TargetSink::supports_i64_indexed_memory(self : TargetSink) -> Bool {
+  self.supports_i64_indexed_memory
+}
+
+///|
+pub fn TargetSink::supports_int_neg(self : TargetSink) -> Bool {
+  self.supports_int_neg
+}
+
+///|
+pub fn TargetSink::supports_reference_compare_fusion(self : TargetSink) -> Bool {
+  self.supports_reference_compare_fusion
+}
+
+///|
+pub fn TargetSink::supports_float_branch_compare(self : TargetSink) -> Bool {
+  self.supports_float_branch_compare
+}
+
+///|
+pub fn TargetSink::supports_bit_test_branch(self : TargetSink) -> Bool {
+  self.supports_bit_test_branch
+}
+
+///|
+pub fn TargetSink::supports_vector_shift_immediate(self : TargetSink) -> Bool {
+  self.supports_vector_shift_immediate
 }
 
 ///|
@@ -556,20 +664,32 @@ fn DirectBuilder::write_root_mask_run(
   bits : UInt64,
 ) -> Unit {
   if end - start <= 4 {
+    let can_store_imm = (self.sink.supports_store_immediate)(W64, bits)
     for index in start..<end {
-      let value = self.emit_raw(
-          I64Const(bits),
+      let spec = StoreSpec(W64, I64, (index * 8).to_uint64(), Little, None)
+      if can_store_imm {
+        self.emit_raw(
+          StoreImmediate(spec, bits),
+          [address],
           [],
-          [I64],
           InstructionMetadata::empty(),
-        )[0]
-      self.emit_raw(
-        Store(StoreSpec(W64, I64, (index * 8).to_uint64(), Little, None)),
-        [address, value],
-        [],
-        InstructionMetadata::empty(),
-      )
-      |> ignore
+        )
+        |> ignore
+      } else {
+        let value = self.emit_raw(
+            I64Const(bits),
+            [],
+            [I64],
+            InstructionMetadata::empty(),
+          )[0]
+        self.emit_raw(
+          Store(spec),
+          [address, value],
+          [],
+          InstructionMetadata::empty(),
+        )
+        |> ignore
+      }
     }
     return
   }
@@ -618,10 +738,9 @@ pub fn DirectBuilder::create_block(
     abort("native lowering target returned the wrong block parameter count")
   }
   let block : Block = { id: self.block_parameters.length(), }
-  let parameters = []
-  for index, ty in parameter_types {
-    parameters.push(self.wrap_target_value(target_parameters[index], ty))
-  }
+  let parameters = parameter_types.mapi((index, ty) => {
+    self.wrap_target_value(target_parameters[index], ty)
+  })
   self.block_parameters.push(parameters)
   self.target_blocks.push(target_block)
   block
@@ -775,6 +894,7 @@ fn DirectBuilder::needs_canonicalization(
   operation : Operation,
 ) -> Bool {
   match operation {
+    IntUnary(Neg) => !self.sink.supports_int_neg
     IntMultiplyAdd | IntMultiplySubtract =>
       !self.sink.supports_multiply_accumulate
     IntExtractBits(_, _) | IntLowBitsShiftLeft(_, _) =>
@@ -784,6 +904,13 @@ fn DirectBuilder::needs_canonicalization(
       !self.sink.supports_shifted_add
     IntXorRotateRight(_) => !self.sink.supports_xor_rotate
     LoadIndexed(_, _) | StoreIndexed(_, _) => !self.sink.supports_indexed_memory
+    StoreImmediate(spec, bits) =>
+      !(self.sink.supports_store_immediate)(spec.width, bits)
+    StoreIndexedImmediate(spec, _, bits) =>
+      !self.sink.supports_indexed_memory ||
+      !(self.sink.supports_store_immediate)(spec.width, bits)
+    Vector(IntShiftImmediate(_, _, _)) =>
+      !self.sink.supports_vector_shift_immediate
     IntBinaryImmediate(Mul | UnsignedRem, _) => true
     _ => false
   }
@@ -1079,6 +1206,81 @@ pub fn DirectBuilder::emit_with_metadata(
   result_types : Array[@native.ValueType],
   metadata : InstructionMetadata,
 ) -> Array[Value] {
+  if operation is IntUnary(Neg) &&
+    !self.sink.supports_int_neg &&
+    operands.length() == 1 &&
+    result_types is [ty] &&
+    ty is (I32 | I64) {
+    let zero_op : Operation = if ty is I32 {
+      I32Const(0U)
+    } else {
+      I64Const(0UL)
+    }
+    let zero = self.emit_raw(zero_op, [], [ty], InstructionMetadata::empty())[0]
+    return self.emit_raw(IntBinary(Sub), [zero, operands[0]], [ty], metadata)
+  }
+  if operation is Vector(IntShiftImmediate(lane, shift_op, amount)) &&
+    !self.sink.supports_vector_shift_immediate &&
+    operands.length() == 1 &&
+    result_types == [V128] {
+    let count = self.emit_raw(
+        I32Const(amount.reinterpret_as_uint()),
+        [],
+        [I32],
+        InstructionMetadata::empty(),
+      )[0]
+    return self.emit_raw(
+      Vector(IntShift(lane, shift_op)),
+      [operands[0], count],
+      [V128],
+      metadata,
+    )
+  }
+  if operation is StoreImmediate(spec, bits) &&
+    !(self.sink.supports_store_immediate)(spec.width, bits) &&
+    operands.length() == 1 {
+    let const_op : Operation = if spec.value_type is I32 {
+      I32Const(bits.to_uint())
+    } else {
+      I64Const(bits)
+    }
+    let val = self.emit_raw(
+        const_op,
+        [],
+        [spec.value_type],
+        InstructionMetadata::empty(),
+      )[0]
+    return self.emit_raw(
+      Store(spec),
+      [operands[0], val],
+      result_types,
+      metadata,
+    )
+  }
+  if operation is StoreIndexedImmediate(spec, shift, bits) &&
+    (
+      !self.sink.supports_indexed_memory ||
+      !(self.sink.supports_store_immediate)(spec.width, bits)
+    ) &&
+    operands.length() == 2 {
+    let const_op : Operation = if spec.value_type is I32 {
+      I32Const(bits.to_uint())
+    } else {
+      I64Const(bits)
+    }
+    let val = self.emit_raw(
+        const_op,
+        [],
+        [spec.value_type],
+        InstructionMetadata::empty(),
+      )[0]
+    return self.emit_with_metadata(
+      StoreIndexed(spec, shift),
+      [operands[0], operands[1], val],
+      result_types,
+      metadata,
+    )
+  }
   if operation is IntAndNot &&
     !self.sink.supports_and_not &&
     operands.length() == 2 &&
@@ -1275,12 +1477,16 @@ pub fn DirectBuilder::emit_with_metadata(
   if operation is LoadIndexed(spec, shift) &&
     !self.sink.supports_indexed_memory &&
     operands.length() == 2 {
-    let widened = self.emit_raw(
+    let widened = if self.value_types[operands[1].id] == I64 {
+      operands[1]
+    } else {
+      self.emit_raw(
         Convert(I64ExtendI32(Unsigned)),
         [operands[1]],
         [I64],
         InstructionMetadata::empty(),
       )[0]
+    }
     let scaled = if shift == 0 {
       widened
     } else {
@@ -1302,12 +1508,16 @@ pub fn DirectBuilder::emit_with_metadata(
   if operation is StoreIndexed(spec, shift) &&
     !self.sink.supports_indexed_memory &&
     operands.length() == 3 {
-    let widened = self.emit_raw(
+    let widened = if self.value_types[operands[1].id] == I64 {
+      operands[1]
+    } else {
+      self.emit_raw(
         Convert(I64ExtendI32(Unsigned)),
         [operands[1]],
         [I64],
         InstructionMetadata::empty(),
       )[0]
+    }
     let scaled = if shift == 0 {
       widened
     } else {
@@ -1420,10 +1630,14 @@ fn DirectBuilder::target_value_ids(
 }
 
 ///|
+/// Only read by the builder. The target receives its own mapped root list.
+let empty_terminator_metadata : TerminatorMetadata = TerminatorMetadata(None, [])
+
+///|
 fn DirectBuilder::set_terminator(
   self : DirectBuilder,
   terminator : TargetTerminator,
-  metadata : TerminatorMetadata,
+  metadata~ : TerminatorMetadata = empty_terminator_metadata,
 ) -> Unit {
   if self.pending_terminator is Some(_) {
     abort("native lowering block has more than one terminator")
@@ -1448,7 +1662,6 @@ pub fn DirectBuilder::branch_bound_counter(
       self.target_blocks[due.id],
       self.target_blocks[done.id],
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1460,7 +1673,6 @@ pub fn DirectBuilder::jump(
 ) -> Unit {
   self.set_terminator(
     Jump(self.target_blocks[target.id], self.target_value_ids(arguments)),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1481,7 +1693,6 @@ pub fn DirectBuilder::branch(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1506,7 +1717,6 @@ pub fn DirectBuilder::branch_int_compare(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1531,7 +1741,78 @@ pub fn DirectBuilder::branch_int_compare_immediate(
       self.target_blocks[false_target.id],
       self.target_value_ids(false_arguments),
     ),
-    TerminatorMetadata(None, []),
+  )
+}
+
+///|
+pub fn DirectBuilder::branch_float_compare(
+  self : DirectBuilder,
+  comparison : FloatComparison,
+  left : Value,
+  right : Value,
+  true_target : Block,
+  true_arguments : Array[Value],
+  false_target : Block,
+  false_arguments : Array[Value],
+) -> Unit {
+  self.set_terminator(
+    BranchFloatCompare(
+      comparison,
+      self.target_values[left.id],
+      self.target_values[right.id],
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
+    ),
+  )
+}
+
+///|
+pub fn DirectBuilder::branch_bit_test(
+  self : DirectBuilder,
+  nonzero : Bool,
+  left : Value,
+  right : Value,
+  true_target : Block,
+  true_arguments : Array[Value],
+  false_target : Block,
+  false_arguments : Array[Value],
+) -> Unit {
+  self.set_terminator(
+    BranchBitTest(
+      nonzero,
+      self.target_values[left.id],
+      self.target_values[right.id],
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
+    ),
+  )
+}
+
+///|
+pub fn DirectBuilder::branch_bit_test_immediate(
+  self : DirectBuilder,
+  nonzero : Bool,
+  input : Value,
+  bits : UInt64,
+  true_target : Block,
+  true_arguments : Array[Value],
+  false_target : Block,
+  false_arguments : Array[Value],
+) -> Unit {
+  self.set_terminator(
+    BranchBitTestImmediate(
+      nonzero,
+      self.target_values[input.id],
+      bits,
+      self.target_blocks[true_target.id],
+      self.target_value_ids(true_arguments),
+      self.target_blocks[false_target.id],
+      self.target_value_ids(false_arguments),
+    ),
   )
 }
 
@@ -1554,7 +1835,6 @@ pub fn DirectBuilder::switch(
       self.target_blocks[default_target.id],
       self.target_value_ids(default_arguments),
     ),
-    TerminatorMetadata(None, []),
   )
 }
 
@@ -1564,10 +1844,7 @@ pub fn DirectBuilder::return_(
   values : Array[Value],
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(
-    Return(self.target_value_ids(values)),
-    TerminatorMetadata(None, []),
-  )
+  self.set_terminator(Return(self.target_value_ids(values)))
 }
 
 ///|
@@ -1575,7 +1852,7 @@ pub fn DirectBuilder::trap(
   self : DirectBuilder,
   reason : @native.TrapReason,
 ) -> Unit {
-  self.set_terminator(Trap(reason), TerminatorMetadata(None, []))
+  self.set_terminator(Trap(reason))
 }
 
 ///|
@@ -1598,7 +1875,10 @@ pub fn DirectBuilder::tail_call_with_metadata(
   metadata : TerminatorMetadata,
 ) -> Unit {
   self.leave_function_roots()
-  self.set_terminator(TailCall(call, self.target_value_ids(operands)), metadata)
+  self.set_terminator(
+    TailCall(call, self.target_value_ids(operands)),
+    metadata~,
+  )
 }
 
 ///|
@@ -1611,7 +1891,7 @@ pub fn DirectBuilder::noreturn_call_with_metadata(
   self.update_function_roots(metadata.live_gc_roots)
   self.set_terminator(
     NoReturnCall(call, self.target_value_ids(operands)),
-    metadata,
+    metadata~,
   )
 }
 

@@ -76,6 +76,21 @@ pub fn condition_code(condition : AArch64Condition) -> UInt32 {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum UnsignedOffsetClass {
+  Gpr32
+  Gpr64
+  Simd32
+  Simd64
+  Simd128
+}
+
+///|
+pub impl Show for UnsignedOffsetClass with fn output(self, logger) {
+  logger.write_string(Repr(self).to_string())
+}
+
+///|
 pub fn encode_three_register(
   base : UInt32,
   destination : Int32,

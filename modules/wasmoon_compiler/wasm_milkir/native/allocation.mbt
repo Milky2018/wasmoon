@@ -368,8 +368,8 @@ fn allocation_expansion_limits(
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
       // Count only allocations: memory preparation also adds projections.
-      let inst = function.instruction_by_id(id).unwrap()
-      match @wasm_milkir.decode_opcode(inst.opcode) {
+      guard function.instruction_at(id).opcode is Ext(ext, _) else { continue }
+      match @wasm_milkir.decode(ext) {
         Some(StructNew(type_) | StructNewDefault(type_)) if struct_cost <= 512 ||
           shared_cost <= 1200 =>
           if allocation_field_count(validation, type_) is Some(fields) {

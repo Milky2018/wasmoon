@@ -1112,6 +1112,12 @@ fn DirectLoweringSession::terminate(
           ordinary_metadata,
         )
       }
+      BranchFloatCompare(_, _, _, _, _, _, _)
+      | BranchBitTest(_, _, _, _, _, _, _)
+      | BranchBitTestImmediate(_, _, _, _, _, _, _) =>
+        raise UnsupportedAbi(
+          message="fused float/bit-test branch terminators are not enabled on AArch64",
+        )
       Switch(index, cases, default_target, default_arguments) => {
         let width : GprWidth = if self.state.value_type(index) == I32 {
           W32

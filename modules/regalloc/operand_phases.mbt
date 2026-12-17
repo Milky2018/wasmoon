@@ -7,7 +7,7 @@ fn live_on_phase_entry(
   timing : OperandTiming,
   point : ProgramPoint,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order : Array[Int32],
 ) -> Bool {
   if segment_at(segments, segments_by_value, value, point, block_order) is None {
@@ -31,7 +31,7 @@ fn operand_crosses_clobber(
   operands : ArrayView[Operand],
   late : ProgramPoint,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order : Array[Int32],
 ) -> Bool {
   match operand.timing {
@@ -58,7 +58,7 @@ fn[F : FunctionView] tied_write_destroys_live_input(
   operands : ArrayView[Operand],
   input : Operand,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order : Array[Int32],
 ) -> Bool {
   if input.tie_id < 0 || !(input.role is Use) {
@@ -97,7 +97,7 @@ fn[F : FunctionView] value_live_after_instruction(
   index : Int32,
   value : VirtualReg,
   segments : Array[AllocationSegment],
-  segments_by_value : Array[Array[Int32]],
+  segments_by_value : FixedArray[ValueSegments],
   block_order : Array[Int32],
 ) -> Bool {
   let next = index + 1
@@ -189,25 +189,33 @@ priv struct OperandTie {
 }
 
 ///|
+#valtype
+#derive(Eq)
+priv enum PhaseValue {
+  Absent
+  Present(VirtualReg)
+}
+
+///|
 /// Reads and writes that must share one physical location. An untied operand
 /// contributes one set of requirements and a tie combines those of its members.
 #valtype
 #derive(Eq)
 priv struct OperandPhases {
-  incoming : VirtualReg?
-  late : VirtualReg?
-  early_def : VirtualReg?
-  late_def : VirtualReg?
+  incoming : PhaseValue
+  late : PhaseValue
+  early_def : PhaseValue
+  late_def : PhaseValue
   early_live_out : Bool
 }
 
 ///|
 fn OperandPhases::empty() -> OperandPhases {
   {
-    incoming: None,
-    late: None,
-    early_def: None,
-    late_def: None,
+    incoming: Absent,
+    late: Absent,
+    early_def: Absent,
+    late_def: Absent,
     early_live_out: false,
   }
 }
@@ -220,22 +228,22 @@ fn OperandPhases::with_operand(
 ) -> OperandPhases {
   {
     incoming: if !(op.role is Def) && !forwarded {
-      Some(op.vreg)
+      Present(op.vreg)
     } else {
       self.incoming
     },
     late: if operand_reads_late(op) {
-      Some(op.vreg)
+      Present(op.vreg)
     } else {
       self.late
     },
     early_def: if op.timing is Early && !(op.role is Use) {
-      Some(op.vreg)
+      Present(op.vreg)
     } else {
       self.early_def
     },
     late_def: if op.timing is Late && !(op.role is Use) {
-      Some(op.vreg)
+      Present(op.vreg)
     } else {
       self.late_def
     },
@@ -244,8 +252,8 @@ fn OperandPhases::with_operand(
 }
 
 ///|
-fn different_values(a : VirtualReg?, b : VirtualReg?) -> Bool {
-  a is Some(left) && b is Some(right) && left != right
+fn different_values(a : PhaseValue, b : PhaseValue) -> Bool {
+  a is Present(left) && b is Present(right) && left != right
 }
 
 ///|

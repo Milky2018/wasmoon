@@ -33,4 +33,5 @@ test "cached native polls cross a scalar latch and restore the source CFG" {
     function.verify()
     assert_eq(function.print(), original)
   }
+  assert_true(prepare_poll_cache(function, prefer_bound_counter=true) is None)
 }

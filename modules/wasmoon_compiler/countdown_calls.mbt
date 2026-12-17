@@ -44,7 +44,7 @@ pub fn NativeCompiler::countdown_compile_order(
     }
     let targets : Map[Int32, Int32] = Map([])
     fn visit(body : ReadOnlyArray[@types.Instruction], in_loop : Bool) -> Unit {
-      for op in body {
+      for op in body[:] {
         match op {
           Block(_, nested) => visit(nested, in_loop)
           Loop(_, nested) => visit(nested, true)

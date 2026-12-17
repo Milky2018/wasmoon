@@ -232,11 +232,11 @@ fn bind_native_module_context(
   use_subtype_indirect_check~ : Bool = true,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let func_signatures = @core_jit.build_func_signatures(lowered_mod)
-  let external_imports = @core_jit.jit_import_resolver(instance, store)
+  let resolve_import = @core_jit.jit_import_resolver(instance, store)
   let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
     func_signatures,
-    external_imports,
+    resolve_import,
     function_names=build_jit_function_names(lowered_mod),
     resource_budget=store.resource_budget,
   ) catch {

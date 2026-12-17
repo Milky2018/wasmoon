@@ -376,9 +376,15 @@ fn instruction_memory_write_scope(
 fn update_last_store_state(
   state : LastStoreState,
   inst : @milkir.Inst,
+  semantics : @analysis.OpcodeSemantics,
   block_id : Int32,
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> Unit {
+  // Address invalidation counts as an observable effect even for extensions
+  // that do not write memory.
+  if !semantics.memory.may_write_memory() && !semantics.other_observable_effect {
+    return
+  }
   let invalidates = @analysis.invalidates_addresses(inst)
   let scope = instruction_memory_write_scope(inst, ptr_base_infos)
   if !invalidates && scope is NoWrite {
@@ -419,8 +425,14 @@ fn compute_block_input_last_store_states(
       None => LastStoreState()
     }
     for inst_id in block_instructions(block_id) {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      update_last_store_state(state, inst, block_id, ptr_base_infos)
+      let inst = func.instruction_at(inst_id)
+      update_last_store_state(
+        state,
+        inst,
+        opcode_semantics(inst.opcode),
+        block_id,
+        ptr_base_infos,
+      )
     }
     for succ in cfg.get_successors(block_id) {
       let succ_idx = block_idx[succ]
@@ -462,7 +474,7 @@ fn gvn_instruction_prefix(
       if prefix.length() >= work_budget {
         break
       }
-      prefix.push(func.instruction_by_id(inst_id).unwrap())
+      prefix.push(func.instruction_at(inst_id))
     }
     ((), prefix.length() < work_budget)
   }
@@ -528,7 +540,10 @@ fn inst_dominates(
 /// Check if an instruction is suitable for GVN (can be CSE'd)
 /// Trapping instructions and memory operations remain excluded. Load CSE is a
 /// separate correctness change even though this pass tracks memory versions.
-fn is_gvn_candidate(inst : @milkir.Inst) -> Bool {
+fn is_gvn_candidate(
+  inst : @milkir.Inst,
+  semantics : @analysis.OpcodeSemantics,
+) -> Bool {
   if inst.results.length() != 1 || is_cheap_rematerializable_constant(inst) {
     return false
   }
@@ -542,13 +557,14 @@ fn is_gvn_candidate(inst : @milkir.Inst) -> Bool {
     // metadata version must remain unchanged before reusing its result.
     return true
   }
-  opcode_semantics(inst.opcode).can_stage_as_pure_candidate()
+  semantics.can_stage_as_pure_candidate()
 }
 
 ///|
 fn gvn_memory_dependency(
   func : @milkir.Function,
   inst : @milkir.Inst,
+  semantics : @analysis.OpcodeSemantics,
   ptr_base_infos : Array[@milkir.AliasRegion?],
 ) -> @milkir.AliasRegion? {
   match inst.opcode {
@@ -559,7 +575,7 @@ fn gvn_memory_dependency(
         _ => None
       }
     _ =>
-      if opcode_semantics(inst.opcode).memory.reads_memory() {
+      if semantics.memory.reads_memory() {
         match ptr_access_from_inst(inst, ptr_base_infos) {
           Some(access) => Some(access.region)
           None => Some(Other)
@@ -583,8 +599,40 @@ pub struct AcyclicOptimizeStats {
 }
 
 ///|
+#derive(Eq, Hash)
+priv enum GvnOperandKey {
+  ValueId(Int32)
+  IntConst(@milkir.Type, Int64)
+}
+
+///|
+#derive(Eq, Hash)
+priv struct GvnExprKey {
+  opcode : @milkir.Opcode
+  result_ty : @milkir.Type
+  operands : Array[GvnOperandKey]
+}
+
+///|
+fn gvn_expr_key(
+  session : OptimizerSession,
+  inst : @milkir.Inst,
+  result_ty : @milkir.Type,
+) -> GvnExprKey {
+  let operands = Array::makei(inst.operands.length(), i => {
+    let op = inst.operands[i]
+    match session.int_constant(op) {
+      Some(bits) => IntConst(op.ty, bits)
+      None => ValueId(session.canonical_value(op).id)
+    }
+  })
+  { opcode: inst.opcode, result_ty, operands, }
+}
+
+///|
 /// One available expression in the insertion-time GVN table.
 priv struct AvailableExpression {
+  previous : AvailableExpression?
   value : @milkir.Value
   dependency : @milkir.AliasRegion?
   memory_version : StoreVersion?
@@ -603,10 +651,12 @@ priv struct AcyclicOptimizer {
   memory_work_budget : Int32
   ptr_base_infos : Array[@milkir.AliasRegion?]
   block_input_state : @hashmap.HashMap[Int32, LastStoreState]
-  // Only the nearest definition is visible. Save the old binding in the
-  // scope log so rollback does not need to hash a mutable instruction.
-  value_table : @hashmap.HashMap[@milkir.Inst, Ref[AvailableExpression?]]
-  value_table_changes : Array[(Ref[AvailableExpression?], AvailableExpression?)]
+  // Each binding links to the definition it shadows. The scope log only
+  // needs the changed slots, so rollback never hashes a mutable instruction.
+  value_table : @hashmap.HashMap[GvnExprKey, Int32]
+  value_slots : Array[AvailableExpression?]
+  new_slot : () -> Int32
+  value_table_changes : Array[Int32]
   memory_values : @hashmap.HashMap[MemoryValueKey, MemoryValueEntry]
   mut changed : Bool
   mut work_done : Int32
@@ -654,10 +704,10 @@ fn AcyclicOptimizer::new(
   }
   let complete_memory_analysis = total_instructions <= memory_work_budget
   let source = if complete_memory_analysis {
-    let instructions : Array[@milkir.Inst] = []
+    let instructions : Array[@milkir.Inst] = Array(capacity=total_instructions)
     for block in func.blocks {
       for inst_id in source_block_instructions(block.id) {
-        instructions.push(func.instruction_by_id(inst_id).unwrap())
+        instructions.push(func.instruction_at(inst_id))
       }
     }
     instructions
@@ -678,6 +728,9 @@ fn AcyclicOptimizer::new(
   } else {
     HashMap([])
   }
+  let value_slots : Array[AvailableExpression?] = Array(
+    capacity=total_instructions,
+  )
   {
     func,
     analysis,
@@ -686,6 +739,12 @@ fn AcyclicOptimizer::new(
     ptr_base_infos,
     block_input_state,
     value_table: HashMap([], capacity=total_instructions),
+    value_slots,
+    new_slot: () => {
+      let index = value_slots.length()
+      value_slots.push(None)
+      index
+    },
     value_table_changes: [],
     memory_values: HashMap([]),
     changed: false,
@@ -707,19 +766,20 @@ fn AcyclicOptimizer::end_value_scope(
   marker : Int32,
 ) -> Unit {
   while self.value_table_changes.length() > marker {
-    let (slot, previous) = self.value_table_changes.pop().unwrap()
-    slot.val = previous
+    let slot = self.value_table_changes.pop().unwrap()
+    self.value_slots[slot] = self.value_slots[slot].unwrap().previous
   }
 }
 
 ///|
+/// Each entry must link to the current binding, even for a reuse count update.
 fn AcyclicOptimizer::bind_expression(
   self : AcyclicOptimizer,
-  slot : Ref[AvailableExpression?],
+  slot : Int32,
   entry : AvailableExpression,
 ) -> Unit {
-  self.value_table_changes.push((slot, slot.val))
-  slot.val = Some(entry)
+  self.value_table_changes.push(slot)
+  self.value_slots[slot] = Some(entry)
 }
 
 ///|
@@ -742,16 +802,14 @@ fn AcyclicOptimizer::process_block(
   let prefix : Array[@milkir.Inst] = []
   let mut position = 0
   for index, inst_id in instructions {
-    let inst = self.func.instruction_by_id(inst_id).unwrap()
+    let inst = self.func.instruction_at(inst_id)
     if self.session.rewrite_inst(inst, prefix) {
       self.changed = true
     }
     if !prefix.is_empty() {
       if rewritten is None {
         rewritten = Some(
-          Array::makei(index, i => {
-            self.func.instruction_by_id(instructions[i]).unwrap()
-          }),
+          Array::makei(index, i => self.func.instruction_at(instructions[i])),
         )
       }
       let output = rewritten.unwrap()
@@ -860,13 +918,25 @@ fn AcyclicOptimizer::process_inst(
   // Memory forwarding is budgeted, but dependency versioning is not: an
   // effect after the precision budget must still prevent reusing a mutable
   // context/global expression across that effect.
-  update_last_store_state(last_store_state, inst, block_id, self.ptr_base_infos)
-  if replaced_by_memory || !is_gvn_candidate(inst) {
+  let semantics = opcode_semantics(inst.opcode)
+  update_last_store_state(
+    last_store_state,
+    inst,
+    semantics,
+    block_id,
+    self.ptr_base_infos,
+  )
+  if replaced_by_memory || !is_gvn_candidate(inst, semantics) {
     self.session.record_definition(inst)
     return
   }
   guard inst.first_result() is Some(result_val) else { return }
-  let dependency = gvn_memory_dependency(self.func, inst, self.ptr_base_infos)
+  let dependency = gvn_memory_dependency(
+    self.func,
+    inst,
+    semantics,
+    self.ptr_base_infos,
+  )
   let address_epoch = if @analysis.depends_on_addresses(inst) {
     last_store_state.address_epoch
   } else {
@@ -878,8 +948,9 @@ fn AcyclicOptimizer::process_inst(
   }
   let bounded_stable_global = !within_memory_budget &&
     needs_bounded_global_reuse(self.func, inst)
-  let slot = self.value_table.get_or_init(inst, () => Ref(None))
-  if slot.val is Some(existing) {
+  let expr_key = gvn_expr_key(self.session, inst, result_val.ty)
+  let slot = self.value_table.get_or_init(expr_key, self.new_slot)
+  if self.value_slots[slot] is Some(existing) {
     // If the nearest definition is stale, all earlier definitions on the
     // dominance path precede the same invalidating effect.
     self.value_lookup_probes = self.value_lookup_probes + 1
@@ -916,6 +987,7 @@ fn AcyclicOptimizer::process_inst(
       if bounded_stable_global {
         self.bind_expression(slot, {
           ..existing,
+          previous: Some(existing),
           reuse_count: existing.reuse_count + 1,
         })
       }
@@ -923,6 +995,7 @@ fn AcyclicOptimizer::process_inst(
     }
   }
   let entry : AvailableExpression = {
+    previous: self.value_slots[slot],
     value: result_val,
     dependency,
     memory_version,

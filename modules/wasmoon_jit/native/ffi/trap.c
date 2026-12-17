@@ -353,7 +353,6 @@ void jit_trap_activation_publish(jit_trap_activation_t *activation) {
     observed_activation.frame_count = frame_count;
     for (int i = 0; i < frame_count; i++) {
         observed_activation.frames_pc[i] = activation->frames_pc[i];
-        observed_activation.frames_fp[i] = activation->frames_fp[i];
     }
     observed_activation_valid = 1;
 }
@@ -593,7 +592,6 @@ static void capture_frame_chain(uintptr_t initial_pc, uintptr_t initial_fp,
     // Capture first frame (trap location)
     if (g_trap_frame_count < MAX_TRAP_FRAMES) {
         g_trap_frames_pc[g_trap_frame_count] = initial_pc;
-        g_trap_frames_fp[g_trap_frame_count] = initial_fp;
         g_trap_frame_count++;
     }
 
@@ -621,7 +619,6 @@ static void capture_frame_chain(uintptr_t initial_pc, uintptr_t initial_fp,
 
         // Add this frame
         g_trap_frames_pc[g_trap_frame_count] = return_addr;
-        g_trap_frames_fp[g_trap_frame_count] = prev_fp;
         g_trap_frame_count++;
 
         // Move to previous frame (FP should grow upward as we unwind)
@@ -650,7 +647,6 @@ void jit_trap_activation_finalize(jit_trap_activation_t *activation) {
         );
     } else if (activation->pc != 0) {
         activation->frames_pc[0] = activation->pc;
-        activation->frames_fp[0] = activation->fp;
         activation->frame_count = 1;
     }
 }
@@ -1064,14 +1060,6 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_trap_frame_pc(int idx) {
     jit_trap_activation_t *activation = jit_observed_trap_activation();
     if (idx >= 0 && idx < activation->frame_count) {
         return (int64_t)activation->frames_pc[idx];
-    }
-    return 0;
-}
-
-MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_trap_frame_fp(int idx) {
-    jit_trap_activation_t *activation = jit_observed_trap_activation();
-    if (idx >= 0 && idx < activation->frame_count) {
-        return (int64_t)activation->frames_fp[idx];
     }
     return 0;
 }

@@ -527,7 +527,7 @@ pub async fn run_with_options(
         println(results.map(format_value).join(" "))
       }
     } else if use_jit {
-      if !check_jit_import_support(mod_, instance, store, debug) {
+      if !check_jit_import_support(mod_, instance, store) {
         @logger.error(
           "JIT mode is not supported for this module (unsupported imports). " +
           "Please re-run with --no-jit.",
@@ -878,13 +878,13 @@ async fn run_with_jit(
   record_run_phase(run_metrics, "cache_write_and_report")
   // Build func_signatures array for JITModule::load
   let func_signatures = @core_jit.build_func_signatures(mod_)
-  let external_imports = @core_jit.jit_import_resolver(instance, store)
+  let resolve_import = @core_jit.jit_import_resolver(instance, store)
   // Load JIT module
   let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
     @jit.JITModule::load_with_import_resolver(
       loaded,
       func_signatures,
-      external_imports,
+      resolve_import,
       function_names=build_jit_function_names(mod_),
       debug_db~,
       resource_budget=store.resource_budget,
@@ -1123,49 +1123,46 @@ fn parse_func_args(
 
 ///|
 /// Check if all imports are supported by JIT trampolines
-fn check_jit_import_support(
+fn unsupported_jit_imports(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  _debug : Bool,
-) -> Bool {
+) -> Array[String] {
   let unsupported : Array[String] = []
   let mut func_imp_idx = 0
   for imp in mod_.imports {
     if imp.desc is Func(_) {
-      let has_builtin = @wasmoon_jit.get_import_trampoline(
-          imp.mod_name,
-          imp.name,
-        )
-        is Some(_)
-      if !has_builtin {
-        let func_addr = if func_imp_idx < instance.func_addrs.length() {
-          instance.func_addrs[func_imp_idx]
-        } else {
-          -1
+      let func_addr = if func_imp_idx < instance.func_addrs.length() {
+        instance.func_addrs[func_imp_idx]
+      } else {
+        -1
+      }
+      let supported = if func_addr < 0 {
+        false
+      } else {
+        match store.get_func_inst_opt(func_addr) {
+          Some(HostFunc(_) | ThrowingHostFunc(_)) => true
+          Some(WasmFunc(_)) =>
+            store.lookup_jit_funcref_ptr(func_addr) is Some(_)
+          Some(AsyncHostFunc(_)) | None => false
         }
-        if func_addr < 0 {
-          unsupported.push("\{imp.mod_name}.\{imp.name}")
-        } else {
-          let inst = store.get_func_inst(func_addr) catch {
-            _ => {
-              unsupported.push("\{imp.mod_name}.\{imp.name}")
-              continue
-            }
-          }
-          let supported = match inst {
-            HostFunc(_) | ThrowingHostFunc(_) => true
-            WasmFunc(_) => store.lookup_jit_funcref_ptr(func_addr) is Some(_)
-            AsyncHostFunc(_) => false
-          }
-          if !supported {
-            unsupported.push("\{imp.mod_name}.\{imp.name}")
-          }
-        }
+      }
+      if !supported {
+        unsupported.push("\{imp.mod_name}.\{imp.name}")
       }
       func_imp_idx = func_imp_idx + 1
     }
   }
+  unsupported
+}
+
+///|
+fn check_jit_import_support(
+  mod_ : @types.Module,
+  instance : @runtime.ModuleInstance,
+  store : @runtime.Store,
+) -> Bool {
+  let unsupported = unsupported_jit_imports(mod_, instance, store)
   if unsupported.length() > 0 {
     let joined = unsupported.join(", ")
     @logger.debug("JIT: unsupported imports: \{joined}")

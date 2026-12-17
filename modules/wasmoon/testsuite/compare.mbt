@@ -483,14 +483,12 @@ fn run_jit_with_opt_level(
       err => return Err("\{err}")
     }
     let func_signatures = @wast.build_func_signatures(mod_)
-    let external_imports = @wast.build_external_imports_for_jit(
-      mod_, instance, store,
-    )
+    let resolve_import = @wast.jit_import_resolver(instance, store)
     let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-    let jm = @jit.JITModule::load_artifact_with_imports(
+    let jm = @jit.JITModule::load_with_import_resolver(
       loaded,
       func_signatures,
-      external_imports,
+      resolve_import,
       function_names=@wasmoon_jit.build_jit_function_names(mod_),
       debug_db~,
     )

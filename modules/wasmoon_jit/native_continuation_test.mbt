@@ -22,7 +22,7 @@ test "native continuation cancellation has explicit phase boundaries" {
   let context = native_continuation_test_context()
   let running : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
   let running_cancel_phase : Array[@wasmoon_jit.NativeFiberPhase?] = [None]
-  context.set_hostcall_callback(fn() {
+  context.set_hostcall_frame_callback(fn(_) {
     if running[0] is Some(continuation) {
       continuation.cancel() catch {
         InvalidTransition(phase) => running_cancel_phase[0] = Some(phase)
@@ -59,7 +59,7 @@ test "native continuation cancellation has explicit phase boundaries" {
   )
   ready.cancel()
 
-  context.set_hostcall_callback(fn() { HostcallCompleted })
+  context.set_hostcall_frame_callback(fn(_) { HostcallCompleted })
   let returned = context.start_continuation(
     @native_test_support.hostcall_probe_trampoline(),
     1L,
@@ -103,7 +103,7 @@ test "native continuation cancellation has explicit phase boundaries" {
 ///|
 test "interleaved native continuations complete and cancel exactly" {
   let context = native_continuation_test_context()
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let completed = Ref(0)
   let cancelled = Ref(0)
   for _round in 0..<16 {
@@ -143,7 +143,7 @@ test "interleaved native continuations complete and cancel exactly" {
 test "native hostcall suspension continues after the call without replay" {
   let context = native_continuation_test_context()
   let callback_count = [0]
-  context.set_hostcall_callback(fn() {
+  context.set_hostcall_frame_callback(fn(_) {
     callback_count[0] = callback_count[0] + 1
     HostcallSuspended
   })
@@ -179,7 +179,7 @@ test "native hostcall suspension continues after the call without replay" {
 test "native hostcall suspension can retry only the suspended hostcall" {
   let context = native_continuation_test_context()
   let callback_count = [0]
-  context.set_hostcall_callback(fn() {
+  context.set_hostcall_frame_callback(fn(_) {
     callback_count[0] = callback_count[0] + 1
     if callback_count[0] == 1 {
       HostcallSuspended
@@ -215,7 +215,7 @@ test "native hostcall accepts slots on the active fiber stack" {
   guard context.configure_native_fiber_stack_size(64L * 1024L) else {
     fail("failed to configure native fiber stack size")
   }
-  context.set_hostcall_callback(fn() { HostcallCompleted })
+  context.set_hostcall_frame_callback(fn(_) { HostcallCompleted })
   let values = FixedArray::from_array([99L])
   let continuation = context.start_continuation(
     @native_test_support.fiber_stack_hostcall_probe_trampoline(),
@@ -283,7 +283,7 @@ test "synchronous calls cancel an unexpected hostcall suspension" {
   guard context.configure_native_fiber_stack_size(64L * 1024L) else {
     fail("failed to configure native fiber stack size")
   }
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let suspended_values = FixedArray::from_array([0L])
   try
     synchronous_call_for_test(
@@ -299,7 +299,7 @@ test "synchronous calls cancel an unexpected hostcall suspension" {
   } noraise {
     trap_code => fail("expected unexpected-yield error, got trap \{trap_code}")
   }
-  context.set_hostcall_callback(fn() { HostcallCompleted })
+  context.set_hostcall_frame_callback(fn(_) { HostcallCompleted })
   let completed_values = FixedArray::from_array([0L])
   debug_inspect(
     (
@@ -367,12 +367,12 @@ test "mismatched try end becomes an explicit JIT invariant trap" {
 }
 
 ///|
-test "suspended nested hostcall restores the outer hostcall slots" {
+test "suspended nested hostcall preserves outer hostcall frame slots" {
   let context = native_continuation_test_context()
   assert_true(context.configure_native_fiber_stack_size(16L * 1024L * 1024L))
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let probe = @native_test_support.active_fiber_stack_probe_trampoline()
         let bounds = FixedArray::from_array([0L, 0L])
@@ -412,7 +412,7 @@ test "suspended nested hostcall restores the outer hostcall slots" {
         // The first handle stays live after its backing stack is reused.
         guard returned.phase() is Returned else { return HostcallTrap(8) }
         nested[0] = Some(continuation)
-        @wasmoon_jit.hostcall_value_slot_write(0, 77L)
+        frame.set_result(0, 77L)
         HostcallCompleted
       }
       44 => HostcallSuspended
@@ -421,7 +421,7 @@ test "suspended nested hostcall restores the outer hostcall slots" {
   })
   let values = FixedArray::from_array([0L])
   let outer = context.start_continuation(
-    @native_test_support.nested_hostcall_tls_probe_trampoline(),
+    @native_test_support.nested_hostcall_slot_probe_trampoline(),
     1L,
     values,
     values.length(),
@@ -440,8 +440,8 @@ test "suspended nested hostcall restores the outer hostcall slots" {
 test "suspended nested continuation restores the outer exception handler" {
   let context = native_continuation_test_context()
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let continuation = context.start_continuation(
           @native_test_support.fiber_stack_hostcall_probe_trampoline(),
@@ -487,13 +487,74 @@ test "suspended nested continuation restores the outer exception handler" {
 }
 
 ///|
+test "suspended nested hostcall on another context restores active hostcall context" {
+  let outer_context = native_continuation_test_context()
+  let inner_context = native_continuation_test_context()
+  let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
+  inner_context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
+      44 => HostcallSuspended
+      _ => HostcallTrap(8)
+    }
+  })
+  outer_context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
+      46 => {
+        let continuation = inner_context.start_continuation(
+          @native_test_support.fiber_stack_hostcall_probe_trampoline(),
+          1L,
+          FixedArray::from_array([0L]),
+          1,
+        ) catch {
+          _ => return HostcallTrap(8)
+        }
+        let event = continuation.continue_with() catch {
+          _ => return HostcallTrap(8)
+        }
+        guard event is NativeSuspended(HostCall) else { return HostcallTrap(8) }
+        nested[0] = Some(continuation)
+        let inner_rejected = try {
+          inner_context.throw_store_exception_values(1, [])
+          false
+        } catch {
+          InvalidBinding(_) => true
+          _ => false
+        }
+        guard inner_rejected else { return HostcallTrap(8) }
+        outer_context.throw_store_exception_values(1, []) catch {
+          _ => return HostcallTrap(8)
+        }
+        HostcallCompleted
+      }
+      _ => HostcallTrap(8)
+    }
+  })
+  let values = FixedArray::from_array([0L])
+  let outer = outer_context.start_continuation(
+    @native_test_support.nested_activation_exception_probe(),
+    1L,
+    values,
+    values.length(),
+  )
+  debug_inspect(
+    (outer.continue_with(), values[0]),
+    content="(NativeJITCompleted, 17)",
+  )
+  if nested[0] is Some(continuation) {
+    continuation.cancel()
+  }
+  outer_context.clear_hostcall_callback()
+  inner_context.clear_hostcall_callback()
+}
+
+///|
 test "suspended nested continuation restores the outer precise GC roots" {
   let heap = @wasmoon_jit.CHeap(capacity=1024)
   let context = native_continuation_test_context()
   context.set_gc_heap(heap)
   let nested : Array[@wasmoon_jit.NativeJITContinuation?] = [None]
-  context.set_hostcall_callback(fn() {
-    match @wasmoon_jit.get_hostcall_func_addr() {
+  context.set_hostcall_frame_callback(fn(frame) {
+    match frame.function {
       46 => {
         let continuation = context.start_continuation(
           @native_test_support.fiber_stack_hostcall_probe_trampoline(),
@@ -543,7 +604,7 @@ test "suspended nested continuation restores the outer precise GC roots" {
 ///|
 test "trap activation survives a native hostcall suspension" {
   let context = native_continuation_test_context()
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let values = FixedArray::from_array([0L])
   let continuation = context.start_continuation(
     @native_test_support.hostcall_probe_trampoline(),
@@ -564,7 +625,7 @@ test "trap activation survives a native hostcall suspension" {
 ///|
 test "fiber guard fault after resume becomes a structured stack trap" {
   let context = native_continuation_test_context()
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let continuation = context.start_continuation(
     @native_test_support.hostcall_probe_trampoline(),
     999L,
@@ -596,7 +657,7 @@ test "fiber guard fault after resume becomes a structured stack trap" {
 test "nested same-context activation preserves its suspended caller" {
   let context = native_continuation_test_context()
   let nested_function = [-1]
-  context.set_hostcall_callback(fn() {
+  context.set_hostcall_frame_callback(fn(_) {
     let nested_values = FixedArray::from_array([0L])
     let trap = context.call_trampoline(
       @native_test_support.nested_trap_probe(),
@@ -631,7 +692,7 @@ test "nested same-context activation preserves its suspended caller" {
 ///|
 test "parked native trap activations do not overwrite each other" {
   let context = native_continuation_test_context()
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let first = context.start_continuation(
     @native_test_support.hostcall_probe_trampoline(),
     111L,
@@ -660,7 +721,7 @@ test "parked native continuation keeps its precise GC root alive" {
   let heap = @wasmoon_jit.CHeap(capacity=1024)
   let context = native_continuation_test_context()
   context.set_gc_heap(heap)
-  context.set_hostcall_callback(fn() { HostcallSuspended })
+  context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let _garbage = heap.alloc_struct(0, [I32(11)])
   let rooted = heap.alloc_struct(0, [I32(22)])
   let values = FixedArray::from_array([
@@ -704,8 +765,8 @@ test "multiple parked continuations unregister GC roots independently" {
   let second_context = native_continuation_test_context()
   first_context.set_gc_heap(heap)
   second_context.set_gc_heap(heap)
-  first_context.set_hostcall_callback(fn() { HostcallSuspended })
-  second_context.set_hostcall_callback(fn() { HostcallSuspended })
+  first_context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
+  second_context.set_hostcall_frame_callback(fn(_) { HostcallSuspended })
   let first_root = heap.alloc_struct(0, [I32(1)])
   let second_root = heap.alloc_struct(0, [I32(3)])
   let first = first_context.start_continuation(
@@ -757,7 +818,7 @@ test "fresh native contexts disable cooperative scheduling" {
 test "host exit transport preserves every status bit and terminates native execution" {
   let context = native_continuation_test_context()
   for code in [0, 7, 255, 0x80000000, -1] {
-    context.set_hostcall_callback(fn() { HostcallExit(code) })
+    context.set_hostcall_frame_callback(fn(_) { HostcallExit(code) })
     let active = context.start_continuation(
       @native_test_support.hostcall_probe_trampoline(),
       1L,

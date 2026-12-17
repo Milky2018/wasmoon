@@ -119,9 +119,8 @@ pub fn optimize_with_level(
       function
       .block_instruction_ids(block)
       .any(id => {
-        @wasm_milkir.decode_opcode(
-          function.instruction_by_id(id).unwrap().opcode,
-        )
+        function.instruction_at(id).opcode is Ext(ext, _) &&
+        @wasm_milkir.decode(ext)
         is Some(StructNew(_) | StructGet(_, _) | ExecutableFuncRefEq(_))
       })
     }) {
@@ -210,8 +209,9 @@ fn inline_calls(
   let has_environment = function.params is [(_, I64), ..]
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
-      let inst = function.instruction_by_id(id).unwrap()
-      let op = @wasm_milkir.decode_opcode(inst.opcode)
+      let inst = function.instruction_at(id)
+      guard inst.opcode is Ext(ext, _) else { continue }
+      let op = @wasm_milkir.decode(ext)
       if op is Some(StructNew(_)) {
         has_constructor = true
       }

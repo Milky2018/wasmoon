@@ -7,7 +7,7 @@ extern void hostcall_probe_trampoline_msvc_guest(void);
 extern void mismatched_try_end_probe_msvc_guest(void);
 extern void nested_activation_exception_probe_msvc_guest(void);
 extern void nested_activation_gc_root_probe_msvc_guest(void);
-extern void nested_hostcall_tls_probe_msvc_guest(void);
+extern void nested_hostcall_slot_probe_msvc_guest(void);
 extern void nested_trap_probe_msvc_guest(void);
 extern void parked_gc_root_probe_msvc_guest(void);
 #endif

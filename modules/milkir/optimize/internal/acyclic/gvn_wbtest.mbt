@@ -5,5 +5,8 @@ test "GVN excludes instructions with multiple results" {
     func.new_value(I64),
     func.new_value(I64),
   ])
-  inspect(is_gvn_candidate(inst), content="false")
+  inspect(
+    is_gvn_candidate(inst, opcode_semantics(inst.opcode)),
+    content="false",
+  )
 }

@@ -30,8 +30,10 @@ artifact to the current instance’s imports.
 ```mbt
 let input = @wasmoon_jit.ValidatedJITInput::parse(bytes)
 let loaded = input.load_or_compile(cache_dir=cache_dir, opt_level=2, formbt~)
-let module_ = @jit.JITModule::load_artifact_with_imports(
-  loaded, signatures, imports,
+let module_ = @jit.JITModule::load_with_import_resolver(
+  loaded,
+  signatures,
+  @core_jit.jit_import_resolver(instance, store),
 )
 defer module_.close()
 ```

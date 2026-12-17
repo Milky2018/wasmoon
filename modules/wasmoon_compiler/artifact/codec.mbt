@@ -572,6 +572,26 @@ fn read_signature(
 }
 
 ///|
+fn write_origin(
+  writer : ByteWriter,
+  field : String,
+  origin : @native.InlineOrigin,
+) -> Unit raise ArtifactEncodeError {
+  if origin.caller is Some(caller) {
+    write_origin(writer, field, caller)
+  }
+  writer.write_u32_suffix(
+    origin.function_index,
+    field,
+    ".inline_origin.function_index",
+  )
+  writer.write_bool(origin.byte_offset is Some(_))
+  if origin.byte_offset is Some(offset) {
+    writer.write_i64(offset)
+  }
+}
+
+///|
 fn write_source(
   writer : ByteWriter,
   source : @native.SourceLocation,
@@ -596,24 +616,8 @@ fn write_source(
   if source.byte_offset is Some(offset) {
     writer.write_i64(offset)
   }
-  fn write_origin(
-    origin : @native.InlineOrigin,
-  ) -> Unit raise ArtifactEncodeError {
-    if origin.caller is Some(caller) {
-      write_origin(caller)
-    }
-    writer.write_u32_suffix(
-      origin.function_index,
-      field,
-      ".inline_origin.function_index",
-    )
-    writer.write_bool(origin.byte_offset is Some(_))
-    if origin.byte_offset is Some(offset) {
-      writer.write_i64(offset)
-    }
-  }
   if source.inline_origin is Some(origin) {
-    write_origin(origin)
+    write_origin(writer, field, origin)
   }
 }
 

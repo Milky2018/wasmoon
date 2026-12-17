@@ -1,4 +1,20 @@
 ///|
+#valtype
+priv struct OccupiedNode {
+  start : Int64
+  end : Int64
+  left : Int32
+  right : Int32
+  previous : Int32
+  next : Int32
+}
+
+///|
+fn OccupiedNode::OccupiedNode(start : Int64, end : Int64) -> OccupiedNode {
+  { start, end, left: -1, right: -1, previous: -1, next: -1, }
+}
+
+///|
 /// Intrusive ordered ranges assigned to physical registers.
 ///
 /// Every allocation segment owns one node slot, regardless of how often it is
@@ -15,13 +31,10 @@ priv struct RegisterAllocationIndex {
   block_order : Array[Int32]
   roots : Array[Int32]
   root_by_slot : Array[Int32]
-  left : Array[Int32]
-  right : Array[Int32]
+  // Searches follow child and order links. Keep the update-only parent
+  // indices separate so each search node fits in 32 bytes.
   parent : Array[Int32]
-  previous_order : Array[Int32]
-  next_order : Array[Int32]
-  starts : Array[Int64]
-  ends : Array[Int64]
+  nodes : Array[OccupiedNode]
 }
 
 ///|
@@ -67,13 +80,12 @@ fn RegisterAllocationIndex::for_session(
   session.occupied_block_order.clear()
   session.occupied_block_order.append(block_order)
   reset_dense_array(session.occupied_roots, register_count, -1)
-  reset_dense_array(session.occupied_left, segments.length(), -1)
-  reset_dense_array(session.occupied_right, segments.length(), -1)
   reset_dense_array(session.occupied_parent, segments.length(), -1)
-  reset_dense_array(session.occupied_previous, segments.length(), -1)
-  reset_dense_array(session.occupied_next, segments.length(), -1)
-  reset_dense_array(session.occupied_starts, segments.length(), 0L)
-  reset_dense_array(session.occupied_ends, segments.length(), 0L)
+  reset_dense_array(
+    session.occupied_nodes,
+    segments.length(),
+    OccupiedNode(0L, 0L),
+  )
   // Typed registers that alias must probe and update the same occupancy tree.
   let root_by_slot = if aliases.is_empty() {
     []
@@ -91,16 +103,11 @@ fn RegisterAllocationIndex::for_session(
     block_order: session.occupied_block_order,
     roots: session.occupied_roots,
     root_by_slot,
-    left: session.occupied_left,
-    right: session.occupied_right,
     parent: session.occupied_parent,
-    previous_order: session.occupied_previous,
-    next_order: session.occupied_next,
-    starts: session.occupied_starts,
-    ends: session.occupied_ends,
+    nodes: session.occupied_nodes,
   }
-  for segment in segments {
-    index.refresh_segment(segment.id)
+  for id in 0..<segments.length() {
+    index.refresh_segment(id)
   }
   index
 }
@@ -123,11 +130,11 @@ fn RegisterAllocationIndex::refresh_segment(
   segment : Int32,
 ) -> Unit {
   let range = self.segments[segment].range
-  self.starts[segment] = ordered_program_point_key(
-    range.start,
-    self.block_order,
-  )
-  self.ends[segment] = ordered_program_point_key(range.end, self.block_order)
+  self.nodes[segment] = {
+    ..self.nodes[segment],
+    start: ordered_program_point_key(range.start, self.block_order),
+    end: ordered_program_point_key(range.end, self.block_order),
+  }
 }
 
 ///|
@@ -135,14 +142,9 @@ fn RegisterAllocationIndex::add_segment(
   self : RegisterAllocationIndex,
   segment : Int32,
 ) -> Unit {
-  while self.left.length() <= segment {
-    self.left.push(-1)
-    self.right.push(-1)
+  while self.nodes.length() <= segment {
     self.parent.push(-1)
-    self.previous_order.push(-1)
-    self.next_order.push(-1)
-    self.starts.push(0L)
-    self.ends.push(0L)
+    self.nodes.push(OccupiedNode(0L, 0L))
   }
   self.refresh_segment(segment)
 }
@@ -166,20 +168,6 @@ fn allocation_node_is_higher(left : Int32, right : Int32) -> Bool {
 }
 
 ///|
-fn RegisterAllocationIndex::compare_segments(
-  self : RegisterAllocationIndex,
-  left : Int32,
-  right : Int32,
-) -> Int32 {
-  let by_end = self.ends[left].compare(self.ends[right])
-  if by_end != 0 {
-    by_end
-  } else {
-    left - right
-  }
-}
-
-///|
 fn RegisterAllocationIndex::replace_parent_child(
   self : RegisterAllocationIndex,
   register : Int32,
@@ -189,10 +177,10 @@ fn RegisterAllocationIndex::replace_parent_child(
 ) -> Unit {
   if parent < 0 {
     self.roots[register] = new_child
-  } else if self.left[parent] == old_child {
-    self.left[parent] = new_child
+  } else if self.nodes[parent].left == old_child {
+    self.nodes[parent] = { ..self.nodes[parent], left: new_child, }
   } else {
-    self.right[parent] = new_child
+    self.nodes[parent] = { ..self.nodes[parent], right: new_child, }
   }
   if new_child >= 0 {
     self.parent[new_child] = parent
@@ -205,13 +193,13 @@ fn RegisterAllocationIndex::rotate_left(
   register : Int32,
   node : Int32,
 ) -> Unit {
-  let child = self.right[node]
+  let child = self.nodes[node].right
   let previous_parent = self.parent[node]
-  let middle = self.left[child]
+  let middle = self.nodes[child].left
   self.replace_parent_child(register, previous_parent, node, child)
-  self.left[child] = node
+  self.nodes[child] = { ..self.nodes[child], left: node, }
   self.parent[node] = child
-  self.right[node] = middle
+  self.nodes[node] = { ..self.nodes[node], right: middle, }
   if middle >= 0 {
     self.parent[middle] = node
   }
@@ -223,13 +211,13 @@ fn RegisterAllocationIndex::rotate_right(
   register : Int32,
   node : Int32,
 ) -> Unit {
-  let child = self.left[node]
+  let child = self.nodes[node].left
   let previous_parent = self.parent[node]
-  let middle = self.right[child]
+  let middle = self.nodes[child].right
   self.replace_parent_child(register, previous_parent, node, child)
-  self.right[child] = node
+  self.nodes[child] = { ..self.nodes[child], right: node, }
   self.parent[node] = child
-  self.left[node] = middle
+  self.nodes[node] = { ..self.nodes[node], left: middle, }
   if middle >= 0 {
     self.parent[middle] = node
   }
@@ -246,11 +234,9 @@ fn RegisterAllocationIndex::insert(
   while self.owner_run_count.length() <= owner {
     self.owner_run_count.push(0)
   }
-  self.left[segment] = -1
-  self.right[segment] = -1
+  let { start, end, .. } = self.nodes[segment]
+  self.nodes[segment] = OccupiedNode(start, end)
   self.parent[segment] = -1
-  self.previous_order[segment] = -1
-  self.next_order[segment] = -1
   if self.roots[register] < 0 {
     self.roots[register] = segment
     self.owner_run_count[owner] = self.owner_run_count[owner] + 1
@@ -260,31 +246,35 @@ fn RegisterAllocationIndex::insert(
   let mut predecessor = -1
   let mut successor = -1
   while true {
-    if self.compare_segments(segment, current) < 0 {
+    let node = self.nodes[current]
+    if end < node.end || (end == node.end && segment < current) {
       successor = current
-      if self.left[current] < 0 {
-        self.left[current] = segment
+      if node.left < 0 {
+        self.nodes[current] = { ..node, left: segment, }
         self.parent[segment] = current
         break
       }
-      current = self.left[current]
+      current = node.left
     } else {
       predecessor = current
-      if self.right[current] < 0 {
-        self.right[current] = segment
+      if node.right < 0 {
+        self.nodes[current] = { ..node, right: segment, }
         self.parent[segment] = current
         break
       }
-      current = self.right[current]
+      current = node.right
     }
   }
-  self.previous_order[segment] = predecessor
-  self.next_order[segment] = successor
+  self.nodes[segment] = {
+    ..self.nodes[segment],
+    previous: predecessor,
+    next: successor,
+  }
   if predecessor >= 0 {
-    self.next_order[predecessor] = segment
+    self.nodes[predecessor] = { ..self.nodes[predecessor], next: segment, }
   }
   if successor >= 0 {
-    self.previous_order[successor] = segment
+    self.nodes[successor] = { ..self.nodes[successor], previous: segment, }
   }
   let predecessor_same_owner = predecessor >= 0 &&
     self.segment_owner[predecessor] == owner
@@ -303,7 +293,7 @@ fn RegisterAllocationIndex::insert(
   while self.parent[segment] >= 0 &&
         allocation_node_is_higher(segment, self.parent[segment]) {
     let parent = self.parent[segment]
-    if self.left[parent] == segment {
+    if self.nodes[parent].left == segment {
       self.rotate_right(register, parent)
     } else {
       self.rotate_left(register, parent)
@@ -318,8 +308,7 @@ fn RegisterAllocationIndex::remove(
   segment : Int32,
 ) -> Unit {
   let register = self.root_slot(typed_slot)
-  let previous = self.previous_order[segment]
-  let next = self.next_order[segment]
+  let { previous, next, .. } = self.nodes[segment]
   let owner = self.segment_owner[segment]
   let previous_same_owner = previous >= 0 &&
     self.segment_owner[previous] == owner
@@ -335,19 +324,18 @@ fn RegisterAllocationIndex::remove(
     self.owner_run_count[joined_owner] = self.owner_run_count[joined_owner] - 1
   }
   if previous >= 0 {
-    self.next_order[previous] = next
+    self.nodes[previous] = { ..self.nodes[previous], next, }
   }
   if next >= 0 {
-    self.previous_order[next] = previous
+    self.nodes[next] = { ..self.nodes[next], previous, }
   }
-  self.previous_order[segment] = -1
-  self.next_order[segment] = -1
-  while self.left[segment] >= 0 || self.right[segment] >= 0 {
-    if self.right[segment] < 0 ||
-      (
-        self.left[segment] >= 0 &&
-        allocation_node_is_higher(self.left[segment], self.right[segment])
-      ) {
+  self.nodes[segment] = { ..self.nodes[segment], previous: -1, next: -1, }
+  while true {
+    let { left, right, .. } = self.nodes[segment]
+    if left < 0 && right < 0 {
+      break
+    }
+    if right < 0 || (left >= 0 && allocation_node_is_higher(left, right)) {
       self.rotate_right(register, segment)
     } else {
       self.rotate_left(register, segment)
@@ -377,15 +365,16 @@ fn RegisterAllocationIndex::seek_key(
   let mut current = self.roots[register]
   let mut candidate = -1
   while current >= 0 {
-    if self.ends[current] >= point_key {
+    let node = self.nodes[current]
+    if node.end >= point_key {
       // Disjoint ranges make a containing node the first possible overlap.
-      if self.starts[current] <= point_key {
+      if node.start <= point_key {
         return current
       }
       candidate = current
-      current = self.left[current]
+      current = node.left
     } else {
-      current = self.right[current]
+      current = node.right
     }
   }
   candidate
@@ -397,7 +386,7 @@ fn RegisterAllocationIndex::segment_end_before_start(
   end_segment : Int32,
   start_segment : Int32,
 ) -> Bool {
-  self.ends[end_segment] < self.starts[start_segment]
+  self.nodes[end_segment].end < self.nodes[start_segment].start
 }
 
 ///|
@@ -429,7 +418,7 @@ fn RegisterAllocationIndex::segment_end_before_or_equal(
   left : Int32,
   right : Int32,
 ) -> Bool {
-  self.ends[left] <= self.ends[right]
+  self.nodes[left].end <= self.nodes[right].end
 }
 
 ///|

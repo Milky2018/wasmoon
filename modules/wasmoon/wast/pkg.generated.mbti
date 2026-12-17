@@ -11,8 +11,9 @@ import {
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/wast/core",
   "Milky2018/wasmoon/wast/core/assertions",
+  "Milky2018/wasmoon_compiler/artifact",
+  "Milky2018/wasmoon_jit",
   "Milky2018/wasmoon_jit/native/ffi",
-  "moonbitlang/core/hashset",
 }
 
 // Values
@@ -24,11 +25,7 @@ pub const NULL_REF : Int64 = 0
 
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
 
-pub fn build_external_imports_for_jit(@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Map[String, Map[String, Int64]]
-
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
-
-pub fn builtin_jit_modules() -> Array[String]
 
 pub fn classify_runtime_failure(@runtime.RuntimeError) -> @assertions.WastRunnerError
 
@@ -54,6 +51,8 @@ pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @ji
 
 pub fn invoke_action(WastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
 
+pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
+
 pub fn parse(String) -> @parser.WastScript raise @parser.WatError
 
 pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
@@ -76,7 +75,6 @@ pub fn wast_value_to_runtime(@parser.WastValue, func_addrs? : ArrayView[Int32]) 
 pub struct WastContext {
   store : @runtime.Store
   modules : @core.WastModules
-  overridden_builtin_modules : @hashset.HashSet[String]
   jit_modules : Map[String, @execution.JITModuleContext]
   mut current_jit : @execution.JITModuleContext?
   use_jit : Bool

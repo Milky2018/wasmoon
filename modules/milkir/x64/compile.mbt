@@ -93,7 +93,7 @@ fn CompilationSession::compile_selected_function(
   }
   on_event(FramePlanningFinished)
   on_event(EmissionStarted)
-  let (object, used_features) = emit_verified_with_features(
+  let (object, frame_size, used_features) = emit_verified_with_features(
     function,
     allocation,
     frame,
@@ -114,7 +114,7 @@ fn CompilationSession::compile_selected_function(
       },
     )
   }
-  (object, frame.frame_size())
+  (object, frame_size)
 }
 
 ///|

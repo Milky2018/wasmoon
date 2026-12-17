@@ -615,6 +615,38 @@ test "optimizer removes constant branch block params" {
 }
 
 ///|
+test "constant block arguments propagate through out-of-order blocks" {
+  let b = @milkir.FunctionBuilder("forward_chain")
+  let input = b.add_param(I32)
+  let cond = b.add_param(I32)
+  b.add_result(I32)
+  b.add_result(I32)
+  // Visit the middle edge before its source has a known value.
+  let middle = b.create_block()
+  let link = b.add_block_param(middle, I32)
+  let join = b.create_block()
+  let shared = b.add_block_param(join, I32)
+  let varying = b.add_block_param(join, I32)
+  let exit = b.create_block()
+  let out = b.add_block_param(exit, I32)
+  b.branch(cond, join, [input, input], join, [input, cond])
+  b.switch_to_block(join)
+  b.jump(middle, [shared])
+  b.switch_to_block(middle)
+  b.jump(exit, [link])
+  b.switch_to_block(exit)
+  let sum = b.iadd(out, out)
+  b.return_([sum, out])
+  let f = b.finalize()
+  assert_true(eliminate_constant_block_params(f).changed)
+  f.verify()
+  assert_true(join.params is [(v, _)] && v == varying)
+  assert_true(middle.params.is_empty() && exit.params.is_empty())
+  assert_eq(f.defining_inst(sum).unwrap().operands, [input, input])
+  assert_true(exit.terminator is Some(Return([_, v])) && v == input)
+}
+
+///|
 test "optimizer keeps varying branch block params" {
   let builder = @milkir.FunctionBuilder("branch_varying_block_params")
   builder.add_result(I32)

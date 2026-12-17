@@ -46,7 +46,6 @@ typedef struct jit_trap_activation {
     volatile uintptr_t guard_base;
     volatile size_t guard_size;
     volatile uintptr_t frames_pc[MAX_TRAP_FRAMES];
-    volatile uintptr_t frames_fp[MAX_TRAP_FRAMES];
     volatile int frame_count;
     jit_context_t *context;
     jit_invocation_controls_t owned_controls;
@@ -117,7 +116,6 @@ void jit_parked_gc_roots_unregister(void *registration);
 #define g_trap_wasm_stack_base (jit_current_trap_activation_fast()->stack_base)
 #define g_trap_wasm_stack_top (jit_current_trap_activation_fast()->stack_top)
 #define g_trap_frames_pc (jit_current_trap_activation_fast()->frames_pc)
-#define g_trap_frames_fp (jit_current_trap_activation_fast()->frames_fp)
 #define g_trap_frame_count (jit_current_trap_activation_fast()->frame_count)
 
 int install_trap_handler(void);

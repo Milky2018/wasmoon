@@ -1,6 +1,6 @@
 name = "Milky2018/aarch64_target"
 
-version = "0.23.0"
+version = "0.24.0"
 
 readme = "README.mbt.md"
 

@@ -95,6 +95,7 @@ pub struct RegallocConfig {
 /// must own independent sessions; callers compiling functions serially may
 /// reuse one session to retain scratch capacity between functions.
 struct AllocationSession {
+  segments : Array[AllocationSegment]
   context_priorities : Array[Int32]
   context_weights : Array[Int32]
   context_fixed_constraints : Array[Bool]
@@ -106,13 +107,8 @@ struct AllocationSession {
   owner_run_count : Array[Int32]
   occupied_block_order : Array[Int32]
   occupied_roots : Array[Int32]
-  occupied_left : Array[Int32]
-  occupied_right : Array[Int32]
   occupied_parent : Array[Int32]
-  occupied_previous : Array[Int32]
-  occupied_next : Array[Int32]
-  occupied_starts : Array[Int64]
-  occupied_ends : Array[Int64]
+  occupied_nodes : Array[OccupiedNode]
   preferred_by_value : Array[Int32]
   conflict_marks : Array[Int32]
   probe_conflicts : Array[Int32]

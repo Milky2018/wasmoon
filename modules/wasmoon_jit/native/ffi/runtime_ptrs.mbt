@@ -50,22 +50,6 @@ pub extern "c" fn c_jit_get_hostcall_ptr() -> Int64 = "wasmoon_jit_get_hostcall_
 /// Get the cooperative cancellation poll helper pointer.
 pub extern "c" fn c_jit_get_cancel_poll_ptr() -> Int64 = "wasmoon_jit_get_cancel_poll_ptr"
 
-///|
-/// Current hostcall func_idx (thread-local).
-pub extern "c" fn c_jit_get_hostcall_func_idx() -> Int32 = "wasmoon_jit_get_hostcall_func_idx"
-
-///|
-/// Current hostcall values_vec pointer (thread-local).
-pub extern "c" fn c_jit_get_hostcall_values_ptr() -> Int64 = "wasmoon_jit_get_hostcall_values_ptr"
-
-///|
-/// Current hostcall num_args (thread-local).
-pub extern "c" fn c_jit_get_hostcall_num_args() -> Int32 = "wasmoon_jit_get_hostcall_num_args"
-
-///|
-/// Current hostcall num_results (thread-local).
-pub extern "c" fn c_jit_get_hostcall_num_results() -> Int32 = "wasmoon_jit_get_hostcall_num_results"
-
 // ============ GC-managed JITContext ============
 
 ///|
@@ -231,11 +215,11 @@ pub extern "c" fn c_native_hostcall_suspend_event() -> Int64 = "wasmoon_native_h
 
 ///|
 /// Write an int64 value to a memory address
-pub extern "c" fn c_jit_write_i64(addr : Int64, value : Int64) -> Unit = "wasmoon_jit_write_i64"
+extern "c" fn c_jit_write_i64(addr : Int64, value : Int64) -> Unit = "wasmoon_jit_write_i64"
 
 ///|
 /// Read an int64 value from a memory address
-pub extern "c" fn c_jit_read_i64(addr : Int64) -> Int64 = "wasmoon_jit_read_i64"
+extern "c" fn c_jit_read_i64(addr : Int64) -> Int64 = "wasmoon_jit_read_i64"
 
 // ============ GC Runtime Helpers ============
 

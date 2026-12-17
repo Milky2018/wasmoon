@@ -176,6 +176,19 @@ test "range split isolates the use-free gap and preserves spillset lineage" {
   live_range.add_use(UsePosition(ProgramPoint(0, 10), LiveUse, AnyReg))
   ranges.add_range(live_range)
   let (segments, segments_by_value) = build_allocation_segments(ranges)
+  fn segment_at_inst(inst : Int32) -> Int32? {
+    segment_at(
+      segments,
+      segments_by_value,
+      live_range.vreg,
+      ProgramPoint(0, inst),
+      [0],
+    )
+  }
+  debug_inspect(
+    [0, 5, 10, 11].map(segment_at_inst),
+    content="[Some(0), Some(0), Some(0), None]",
+  )
   let owners = [4]
   let spill_sets = [0]
   let occupied = RegisterAllocationIndex::for_session(
@@ -186,18 +199,20 @@ test "range split isolates the use-free gap and preserves spillset lineage" {
     Array::make(5, 0),
     [0],
   )
-  let parts = split_segment_around_gap(
-    0,
-    ProgramPoint(0, 5),
-    segments,
-    segments_by_value,
-    owners,
-    spill_sets,
+  let splitter : SegmentSplitter = {
+    spill: [],
     occupied,
+    segments_by_value,
+    segment_spill_set: spill_sets,
     ranges,
-    [0],
-    [],
-  ).unwrap()
+    loop_depths: [0],
+    allocatable: [],
+  }
+  let parts = splitter.split_segment_around_gap(0, ProgramPoint(0, 5)).unwrap()
+  debug_inspect(
+    [0, 5, 10, 11].map(segment_at_inst),
+    content="[Some(0), Some(1), Some(2), None]",
+  )
   debug_inspect(
     GapSplitSnapshot::{
       before: parts.before,
@@ -206,7 +221,7 @@ test "range split isolates the use-free gap and preserves spillset lineage" {
       ranges: segments.map(segment => segment.range),
       owners,
       spill_sets,
-      use_free: segments.map(segment => segment_carries_no_use(segment, ranges)),
+      use_free: segments.map(segment => segment.uses.start == segment.uses.end),
       weights: segments.map(segment => segment.weight),
     },
     content=(
@@ -233,33 +248,30 @@ test "spill bundle is normalized before conflict probes" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 5), ProgramPoint(0, 20)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(r0),
     },
     {
-      id: 1,
       value: { id: 1, class: Int, },
       range: ProgramRange(ProgramPoint(1, 0), ProgramPoint(1, 0)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 10)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -267,7 +279,7 @@ test "spill bundle is normalized before conflict probes" {
   context.states[0] = BundleReg(r0)
   let owners = [0, -1, -1]
   let spill_sets : Array[SpillSet] = [
-    { hint: -1, spill_bundle: None, splits: 0, split_limit: 2, },
+    { hint: -1, spill_bundle: None, remaining_splits: 2, },
   ]
   add_to_spill_bundle(0, 1, context, owners, spill_sets, segments)
   add_to_spill_bundle(0, 2, context, owners, spill_sets, segments)
@@ -288,14 +300,11 @@ test "spill bundle is normalized before conflict probes" {
     1,
     0,
     context,
-    segments,
-    owners,
+    context.segments[1],
     occupied,
     RegisterClobberIndex(1),
-    [0, 1],
     Array::make(context.states.length(), 0),
     1,
-    probe_conflicts,
     probe,
     statistics,
     conflict_policy=reject_conflicts(),
@@ -338,26 +347,28 @@ test "long spillset can isolate three separate conflicts" {
     Array::make(context.states.length(), 0),
     [0],
   )
+  let splitter : SegmentSplitter = {
+    spill: [],
+    occupied,
+    segments_by_value,
+    segment_spill_set: segment_spill_sets,
+    ranges,
+    loop_depths: [0],
+    allocatable: [],
+  }
+  let split_limit = spill_sets[0].remaining_splits
   let split_points = [5, 15, 25]
   let statistics = BundleAllocationCounters()
   let mut current_bundle = 0
   for index, instruction in split_points {
     inspect(
-      split_bundle_at_conflict(
+      splitter.split_bundle_at_conflict(
         current_bundle,
         ProgramPoint(0, instruction),
         -1,
         context,
-        owners,
         queue,
-        segments,
-        segments_by_value,
-        segment_spill_sets,
         spill_sets,
-        occupied,
-        ranges,
-        [0],
-        [],
         statistics,
       ),
       content="true",
@@ -393,7 +404,7 @@ test "long spillset can isolate three separate conflicts" {
   }
   debug_inspect(
     (
-      spill_sets[0].splits,
+      split_limit - spill_sets[0].remaining_splits,
       pending,
       pending_minimal,
       deferred,
@@ -466,33 +477,30 @@ test "production allocation evicts then splits a cheaper long bundle" {
   ranges.add_range(bundle_test_range(2, Int, 4, 6, []))
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)),
+      uses: { start: 0, end: 1, },
       weight: 2,
-      has_fixed_constraint: true,
-      fixed_hint: Some(r0),
-      preference_hint: None,
+      fixed_hint: Preferred(r0),
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 1,
       value: { id: 1, class: Int, },
       range: ProgramRange(ProgramPoint(0, 4), ProgramPoint(0, 6)),
+      uses: { start: 0, end: 0, },
       weight: 3,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 4), ProgramPoint(0, 6)),
+      uses: { start: 0, end: 0, },
       weight: 20,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -515,7 +523,7 @@ test "production allocation evicts then splits a cheaper long bundle" {
     MachineEnv([r0], []),
     ranges,
     segments,
-    [[0], [1], [2]],
+    [OneSegment(0), OneSegment(1), OneSegment(2)],
     [0],
     plan,
     AllocationSession(),
@@ -623,43 +631,39 @@ test "production eviction accounts for and removes every conflicting bundle" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 4)),
+      uses: { start: 0, end: 0, },
       weight: 4,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(r0),
     },
     {
-      id: 1,
       value: { id: 1, class: Int, },
       range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 10)),
+      uses: { start: 0, end: 0, },
       weight: 5,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(r0),
     },
     {
-      id: 2,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 3)),
+      uses: { start: 0, end: 0, },
       weight: 6,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 3,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 7), ProgramPoint(0, 9)),
+      uses: { start: 0, end: 0, },
       weight: 6,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -685,14 +689,11 @@ test "production eviction accounts for and removes every conflicting bundle" {
     2,
     0,
     context,
-    segments,
-    owners,
+    context.segments[2],
     occupied,
     RegisterClobberIndex(1),
-    [0],
     Array::make(context.states.length(), 0),
     1,
-    probe_conflicts,
     probe,
     statistics,
     conflict_policy=unlimited_conflicts(),
@@ -732,14 +733,14 @@ test "production eviction accounts for and removes every conflicting bundle" {
     statistics,
   )
   let requeued : Array[Int32] = []
-  while queue.pop() is Some((bundle, _)) {
+  while queue.pop() is Queued(bundle, _) {
     requeued.push(bundle)
   }
   let remaining : Array[Int32] = []
   let mut segment = occupied.seek(0, ProgramPoint(0, -1))
   while segment >= 0 {
     remaining.push(segment)
-    segment = occupied.next_order[segment]
+    segment = occupied.nodes[segment].next
   }
   let eviction_snapshot : BundleEvictionSnapshot = {
     bundles: snapshot_bundles(context),
@@ -806,14 +807,11 @@ test "production eviction accounts for and removes every conflicting bundle" {
     2,
     0,
     context,
-    segments,
-    owners,
+    context.segments[2],
     cutoff_occupied,
     RegisterClobberIndex(1),
-    [0],
     Array::make(context.states.length(), 0),
     1,
-    cutoff_conflicts,
     cutoff_probe,
     statistics,
     conflict_policy=limited_conflicts(4),
@@ -833,33 +831,30 @@ test "production eviction accounts for and removes every conflicting bundle" {
 test "production bundle queue keeps live extent separate from spill weight" {
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 0)),
+      uses: { start: 0, end: 0, },
       weight: 100,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 1,
       value: { id: 1, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 4)),
+      uses: { start: 0, end: 0, },
       weight: 10,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)),
+      uses: { start: 0, end: 0, },
       weight: 50,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -872,7 +867,7 @@ test "production bundle queue keeps live extent separate from spill weight" {
     queue.push(bundle, context, -1)
   }
   let order : Array[Int32] = []
-  while queue.pop() is Some((bundle, _)) {
+  while queue.pop() is Queued(bundle, _) {
     order.push(bundle)
   }
   let snapshot : BundleQueueSnapshot = {
@@ -919,23 +914,21 @@ test "production bundle queue keeps live extent separate from spill weight" {
 test "two-fragment bundle keeps density eviction cost" {
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 0)),
+      uses: { start: 0, end: 0, },
       weight: 40,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 1,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(1, 0), ProgramPoint(1, 0)),
+      uses: { start: 0, end: 0, },
       weight: 20,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -1120,9 +1113,9 @@ test "clobber index follows custom block order and fixed operands" {
   )
   debug_inspect(
     (
-      index.by_register[0].events.map(event => event.point),
-      index.by_register[1].events.map(event => event.point),
-      index.by_register[2].events.map(event => event.point),
+      index.by_register[0].map(event => event.point),
+      index.by_register[1].map(event => event.point),
+      index.by_register[2].map(event => event.point),
     ),
     content=(
       #|(
@@ -1162,33 +1155,27 @@ test "clobber intersection includes starts and excludes ends" {
   let index = RegisterClobberIndex(2)
   let points = index.by_register[0]
   for instruction in [1, 3, 5, 7, 9] {
-    points.events.push({
-      point: ProgramPoint(0, instruction),
-      reservation: InstructionClobber,
-    })
-    points.keys.push(
-      ordered_program_point_key(ProgramPoint(0, instruction), [0]),
+    points.push(
+      RegisterEvent(ProgramPoint(0, instruction), InstructionClobber, [0]),
     )
   }
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 3)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 1,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 8), ProgramPoint(0, 9)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -1211,11 +1198,8 @@ test "clobber intersection includes starts and excludes ends" {
   // list, or a fixed operand at the same point as a dying input.
   let other = index.by_register[1]
   let end = ProgramPoint(0, 9)
-  let key = ordered_program_point_key(end, [0])
-  other.events.push({ point: end, reservation: InstructionClobber, })
-  other.keys.push(key)
-  other.events.push({ point: end, reservation: FixedOperand(1), })
-  other.keys.push(key)
+  other.push(RegisterEvent(end, InstructionClobber, [0]))
+  other.push(RegisterEvent(end, FixedOperand(1), [0]))
   for register in [1, 0, 1] {
     let hit = index.first_intersection(register, [1], occupied)
     assert_eq(hit.present, register == 1)
@@ -1245,13 +1229,12 @@ test "packed program points preserve signed instruction and block order" {
 test "bundle queue preserves ordering hints and membership through repeated sifting" {
   let count = 97
   let segments : Array[AllocationSegment] = Array::makei(count, id => {
-    id,
     value: { id, class: Int, },
     range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, id * 13 % 11)),
+    uses: { start: 0, end: 0, },
     weight: 1 + id * 17 % 7,
-    has_fixed_constraint: false,
-    fixed_hint: None,
-    preference_hint: None,
+    fixed_hint: NoPreference,
+    preference_hint: NoPreference,
     location: Unassigned,
   })
   let context = test_allocation_context(
@@ -1281,7 +1264,7 @@ test "bundle queue preserves ordering hints and membership through repeated sift
       queue.push(bundle, context, -1)
     }
     for index in 0..<31 {
-      let (bundle, hint) = queue.pop().unwrap()
+      guard queue.pop() is Queued(bundle, hint) else { fail("empty queue") }
       assert_eq(bundle, expected[index])
       assert_eq(hint, 1000 + bundle)
     }
@@ -1291,17 +1274,17 @@ test "bundle queue preserves ordering hints and membership through repeated sift
       queue.push(bundle, context, -1)
     }
     for index, bundle in expected {
-      let (actual, hint) = queue.pop().unwrap()
+      guard queue.pop() is Queued(actual, hint) else { fail("empty queue") }
       assert_eq(actual, bundle)
       assert_eq(hint, (if index < 31 { 2000 } else { 1000 }) + bundle)
     }
-    inspect(queue.pop() is None, content="true")
+    inspect(queue.pop() is Empty, content="true")
     queue.push(0, context, -1)
   }
   let reused = BundleQueue::for_session(session, count)
-  inspect(reused.pop() is None, content="true")
+  inspect(reused.pop() is Empty, content="true")
   reused.push(0, context, 7)
-  debug_inspect(reused.pop(), content="Some((0, 7))")
+  inspect(reused.pop() is Queued(0, 7), content="true")
 }
 
 ///|
@@ -1315,13 +1298,13 @@ test "initial buckets and requeued bundles share priority and id ordering" {
   }
   let heap = BundleQueue::for_session(session, context.states.length())
   let initial = InitialBundleQueue(heap, context)
-  debug_inspect(initial.pop(heap), content="Some((1, -1))")
+  inspect(initial.pop(heap) is Queued(1, -1), content="true")
   context.priorities[1] = 2
   heap.push(1, context, 42)
   heap.push(2, context, 99)
   let order = []
-  while initial.pop(heap) is Some(entry) {
-    order.push(entry)
+  while initial.pop(heap) is Queued(bundle, hint) {
+    order.push((bundle, hint))
   }
   debug_inspect(
     order,
@@ -1337,7 +1320,7 @@ test "a conflict at a use cuts a cross-block segment in allocator order" {
   let function : VerifierCfgView = {
     value_count: 1,
     blocks: [[0], [1], [2]],
-    operands: [[read], [read], [read]],
+    operands: [[read], [read], [read, read]],
     successors: [[2], [], [1]],
     entry_values: [value],
     parameters: [[], [], []],
@@ -1346,7 +1329,7 @@ test "a conflict at a use cuts a cross-block segment in allocator order" {
     block_visits: Ref(0),
   }
   let ranges = build_function_live_ranges(function)
-  let (segments, by_value) = build_allocation_segments(ranges)
+  let (segments, by_value) = build_allocation_segments(ranges, preordered=true)
   let owners = [0]
   let occupied = RegisterAllocationIndex::for_session(
     AllocationSession(),
@@ -1356,24 +1339,26 @@ test "a conflict at a use cuts a cross-block segment in allocator order" {
     [0],
     ranges.block_order,
   )
-  let parts = split_segment_around_gap(
-    0,
-    ProgramPoint(2, 0),
-    segments,
-    by_value,
-    owners,
-    [0],
+  let splitter : SegmentSplitter = {
+    spill: [],
     occupied,
+    segments_by_value: by_value,
+    segment_spill_set: [0],
     ranges,
-    [],
-    [],
-  ).unwrap()
+    loop_depths: [],
+    allocatable: [],
+  }
+  let parts = splitter.split_segment_around_gap(0, ProgramPoint(2, 0)).unwrap()
   assert_true(parts.spill is None)
   let left = segments[parts.before.unwrap()].range
   let right = segments[parts.after.unwrap()].range
   assert_eq(left.end, ProgramPoint(2, -1))
   assert_eq(right.start, ProgramPoint(2, 0))
   assert_eq(right.end, ProgramPoint(1, 0))
+  debug_inspect(
+    segments.map(s => (s.uses.start, s.uses.end)),
+    content="[(0, 2), (2, 5)]",
+  )
 }
 
 ///|
@@ -1382,13 +1367,12 @@ test "evicting a bundle clears its FpVector allocation slot" {
   let vector_reg : PhysicalReg = { id: 0, class: FpVector, }
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: FpVector, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 4)),
+      uses: { start: 0, end: 0, },
       weight: 4,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(vector_reg),
     },
   ]
@@ -1413,7 +1397,7 @@ test "evicting a bundle clears its FpVector allocation slot" {
     queue,
     BundleAllocationCounters(),
   )
-  assert_eq(queue.pop(), Some((0, 1)))
+  inspect(queue.pop() is Queued(0, 1), content="true")
   assert_eq(occupied.roots[1], -1)
 }
 
@@ -1628,46 +1612,43 @@ test "second-chance recovers a free short gap in the preceding segment register"
   let env = MachineEnv([r0, r1], [])
   let ranges = LiveRangeSet([0])
   ranges.blocks_by_order.push(0)
-  ranges.record_block_ends([8])
+  ranges.block_ends[0] = 8
+  ranges.compute_block_offsets()
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
+      uses: { start: 0, end: 0, },
       value: v0,
       range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 1)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(r0),
     },
     {
-      id: 1,
+      uses: { start: 0, end: 0, },
       value: v0,
       range: ProgramRange(ProgramPoint(0, 2), ProgramPoint(0, 5)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
+      uses: { start: 0, end: 0, },
       value: v0,
       range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 8)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 3,
+      uses: { start: 0, end: 0, },
       value: v1,
       range: ProgramRange(ProgramPoint(0, 6), ProgramPoint(0, 8)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(r0),
     },
   ]
@@ -1677,8 +1658,8 @@ test "second-chance recovers a free short gap in the preceding segment register"
   context.states[2] = BundleReg(r0)
   let owners = [0, 1, 1, 2]
   let spill_sets : Array[SpillSet] = [
-    { hint: 0, spill_bundle: Some(1), splits: 1, split_limit: 2, },
-    { hint: 0, spill_bundle: None, splits: 0, split_limit: 2, },
+    { hint: 0, spill_bundle: Some(1), remaining_splits: 1, },
+    { hint: 0, spill_bundle: None, remaining_splits: 2, },
   ]
   let occupied = RegisterAllocationIndex::for_session(
     AllocationSession(),
@@ -1708,7 +1689,7 @@ test "second-chance recovers a free short gap in the preceding segment register"
     env,
     register_indexes,
     segments,
-    [[0, 1, 2], [3]],
+    [SeveralSegments([0, 1, 2]), OneSegment(3)],
     owners,
     occupied,
     clobbers,
@@ -1744,46 +1725,43 @@ test "second-chance recovery preserves Float class alias and respects Early clob
   let env = MachineEnv([vec0, flt0, flt1], [])
   let ranges = LiveRangeSet([0])
   ranges.blocks_by_order.push(0)
-  ranges.record_block_ends([5])
+  ranges.block_ends[0] = 5
+  ranges.compute_block_offsets()
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
+      uses: { start: 0, end: 0, },
       value: fval,
       range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 1)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(flt0),
     },
     {
-      id: 1,
+      uses: { start: 0, end: 0, },
       value: fval,
       range: ProgramRange(ProgramPoint(0, 2), ProgramPoint(0, 4)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
+      uses: { start: 0, end: 0, },
       value: cval,
       range: ProgramRange(ProgramPoint(0, 1), ProgramPoint(0, 2)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(flt1),
     },
     {
-      id: 3,
+      uses: { start: 0, end: 0, },
       value: cval,
       range: ProgramRange(ProgramPoint(0, 3), ProgramPoint(0, 4)),
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -1796,8 +1774,8 @@ test "second-chance recovery preserves Float class alias and respects Early clob
   context.states[3] = BundleDeferredSpill
   let owners = [0, 1, 2, 3]
   let spill_sets : Array[SpillSet] = [
-    { hint: 1, spill_bundle: Some(1), splits: 1, split_limit: 2, },
-    { hint: 2, spill_bundle: Some(3), splits: 1, split_limit: 2, },
+    { hint: 1, spill_bundle: Some(1), remaining_splits: 1, },
+    { hint: 2, spill_bundle: Some(3), remaining_splits: 1, },
   ]
   let occupied = RegisterAllocationIndex::for_session(
     AllocationSession(),
@@ -1827,7 +1805,7 @@ test "second-chance recovery preserves Float class alias and respects Early clob
     env,
     register_indexes,
     segments,
-    [[0, 1], [2, 3]],
+    [SeveralSegments([0, 1]), SeveralSegments([2, 3])],
     owners,
     occupied,
     clobbers,
@@ -1846,7 +1824,7 @@ test "second-chance recovery preserves Float class alias and respects Early clob
     env,
     register_indexes,
     segments,
-    [[0, 1], [2, 3]],
+    [SeveralSegments([0, 1]), SeveralSegments([2, 3])],
     owners,
     occupied,
     clobbers,

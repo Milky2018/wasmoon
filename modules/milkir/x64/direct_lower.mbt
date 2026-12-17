@@ -88,6 +88,7 @@ fn lower_direct_operation(
   stack_map : @native.StackMapMetadata?,
   stack_object : (@native.StackObject) -> X64StackObject,
   scratch : DirectLoweringScratch,
+  preserve_live_for~ : @native.ExternalSymbol? = None,
 ) -> ArrayView[@vcode.Value] raise X64LowerError {
   scratch.last_result_zero_extended = false
   let site = @vcode.DirectOperationSource(
@@ -310,6 +311,24 @@ fn lower_direct_operation(
     )
   }
   if operation is IntCompareImmediate(comparison, bits) {
+    if operand_types.get(0) is Some(Ptr64 | GcRef64 as ref_ty) {
+      guard comparison is (Equal | NotEqual) && bits == 0UL else {
+        raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+      }
+      let inst = ReferenceCompareSetImmediate(
+        ref_ty,
+        @vcode.select_condition(comparison),
+      )
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        [@vcode.Input::any(operands[0])],
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
     guard optional_gpr_width(operand_types.get(0)) is Some(width) else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
@@ -342,6 +361,68 @@ fn lower_direct_operation(
       block,
       inst,
       [@vcode.Input::any(operands[0]), @vcode.Input::any(constant)],
+      scratch.any_outputs(result_types),
+      site.metadata(),
+    )
+  }
+  if operation is IntCompareSelectImmediate(comparison, bits) {
+    guard operand_types.get(0) is Some(input_ty) &&
+      result_types.get(0) is Some(output_ty) &&
+      output_ty is (I32 | I64 | Ptr64 | GcRef64) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let condition = @vcode.select_condition(comparison)
+    if input_ty is (Ptr64 | GcRef64) {
+      guard comparison is (Equal | NotEqual) && bits == 0UL else {
+        raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+      }
+      let inst = CompareSelectImmediate(input_ty, output_ty, condition, 0UL)
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        scratch.any_inputs(operands),
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
+    guard gpr_width(input_ty) is Some(width) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+    if valid_int_compare_immediate(width, bits) {
+      let inst = CompareSelectImmediate(input_ty, output_ty, condition, bits)
+      scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+      return append_body(
+        builder,
+        block,
+        inst,
+        scratch.any_inputs(operands),
+        scratch.any_outputs(result_types),
+        site.metadata(),
+      )
+    }
+    let constant = append_body(
+        builder,
+        block,
+        LoadConstant(width, bits),
+        [],
+        [@vcode.Output::any(input_ty)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    let inst = CompareSelect(input_ty, output_ty, condition)
+    scratch.last_result_zero_extended = inst.produces_zero_extended_i32()
+    return append_body(
+      builder,
+      block,
+      inst,
+      [
+        @vcode.Input::any(operands[0]),
+        @vcode.Input::any(constant),
+        @vcode.Input::any(operands[1]),
+        @vcode.Input::any(operands[2]),
+      ],
       scratch.any_outputs(result_types),
       site.metadata(),
     )
@@ -430,6 +511,7 @@ fn lower_direct_operation(
       operands,
       result_types,
       site.metadata(),
+      preserve_live_for~,
     )
   }
 
@@ -480,6 +562,7 @@ fn lower_direct_operation(
       IntRemainder(_, _) => [@vcode.Output::fixed(result_types[0], high)]
       _ => abort("selected checked integer operation is not division")
     }
+    scratch.last_result_zero_extended = selected.produces_zero_extended_i32()
     let results = append_body(
       builder,
       block,
@@ -509,16 +592,18 @@ fn lower_direct_operation(
         error => raise BuildFailure(cause=error)
       }
     }
+    let conv_inst = Convert(
+      if mode == Saturating {
+        FloatToIntSaturating(source, result, signedness)
+      } else {
+        FloatToInt(source, result, signedness)
+      },
+    )
+    scratch.last_result_zero_extended = conv_inst.produces_zero_extended_i32()
     let results = append_body(
       builder,
       block,
-      Convert(
-        if mode == Saturating {
-          FloatToIntSaturating(source, result, signedness)
-        } else {
-          FloatToInt(source, result, signedness)
-        },
-      ),
+      conv_inst,
       scratch.any_inputs(operands),
       scratch.any_outputs(result_types),
       site.metadata(),
@@ -618,12 +703,15 @@ fn lower_direct_operation(
     guard spec.endianness == Little else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
-    let extend_inst = if scratch.is_operand_zero_extended(operand_ids, 1) {
-      Convert(ZeroExtendKnownI32)
+    let widened = if operand_types.get(1) == Some(I64) {
+      operands[1]
     } else {
-      Convert(ExtendI32ToI64(Unsigned))
-    }
-    let widened = append_body(
+      let extend_inst = if scratch.is_operand_zero_extended(operand_ids, 1) {
+        Convert(ZeroExtendKnownI32)
+      } else {
+        Convert(ExtendI32ToI64(Unsigned))
+      }
+      append_body(
         builder,
         block,
         extend_inst,
@@ -631,6 +719,7 @@ fn lower_direct_operation(
         [@vcode.Output::any(I64)],
         @vcode.InstructionMetadata::empty(),
       )[0]
+    }
     if valid_indexed_address(shift, spec.offset) {
       let load_inst = if spec.width == W128 {
         VectorLoad128Indexed(shift, spec.offset)
@@ -709,12 +798,15 @@ fn lower_direct_operation(
     guard spec.endianness == Little else {
       raise UnsupportedOperation(block_index~, instruction_index~, operation~)
     }
-    let extend_inst = if scratch.is_operand_zero_extended(operand_ids, 1) {
-      Convert(ZeroExtendKnownI32)
+    let widened = if operand_types.get(1) == Some(I64) {
+      operands[1]
     } else {
-      Convert(ExtendI32ToI64(Unsigned))
-    }
-    let widened = append_body(
+      let extend_inst = if scratch.is_operand_zero_extended(operand_ids, 1) {
+        Convert(ZeroExtendKnownI32)
+      } else {
+        Convert(ExtendI32ToI64(Unsigned))
+      }
+      append_body(
         builder,
         block,
         extend_inst,
@@ -722,6 +814,7 @@ fn lower_direct_operation(
         [@vcode.Output::any(I64)],
         @vcode.InstructionMetadata::empty(),
       )[0]
+    }
     if valid_indexed_address(shift, spec.offset) {
       let store_inst = if spec.width == W128 {
         VectorStore128Indexed(shift, spec.offset)
@@ -791,6 +884,92 @@ fn lower_direct_operation(
       site.metadata(trap?=spec.trap),
     )
   }
+  if operation is StoreIndexedImmediate(spec, shift, bits) {
+    guard spec.endianness == Little && valid_store_immediate(spec.width, bits) else {
+      raise UnsupportedOperation(block_index~, instruction_index~, operation~)
+    }
+    let widened = if operand_types.get(1) == Some(I64) {
+      operands[1]
+    } else {
+      let extend_inst = if scratch.is_operand_zero_extended(operand_ids, 1) {
+        Convert(ZeroExtendKnownI32)
+      } else {
+        Convert(ExtendI32ToI64(Unsigned))
+      }
+      append_body(
+        builder,
+        block,
+        extend_inst,
+        [@vcode.Input::any(operands[1])],
+        [@vcode.Output::any(I64)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    }
+    if valid_indexed_address(shift, spec.offset) {
+      return append_body(
+        builder,
+        block,
+        ScalarStoreIndexedImmediate(
+          spec.width,
+          spec.value_type,
+          shift,
+          spec.offset,
+          bits,
+        ),
+        [@vcode.Input::any(operands[0]), @vcode.Input::any(widened)],
+        [],
+        site.metadata(trap?=spec.trap),
+      )
+    }
+    let scaled = if shift == 0 {
+      widened
+    } else if shift > 0 && shift < 64 {
+      append_body(
+        builder,
+        block,
+        IntShiftImmediate(W64, Lsl, shift),
+        [@vcode.Input::any(widened)],
+        [@vcode.Output::any(I64)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    } else {
+      let amount = append_body(
+          builder,
+          block,
+          LoadConstant(W64, shift.to_uint64()),
+          [],
+          [@vcode.Output::any(I64)],
+          @vcode.InstructionMetadata::empty(),
+        )[0]
+      append_body(
+        builder,
+        block,
+        IntBinary(W64, Lsl),
+        [
+          @vcode.Input::any(widened),
+          @vcode.Input::any(amount).with_preference(int_physical(1)),
+        ],
+        [@vcode.Output::any(I64)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    }
+    let address = append_body(
+        builder,
+        block,
+        AddAddress,
+        [@vcode.Input::any(operands[0]), @vcode.Input::any(scaled)],
+        [@vcode.Output::any(Ptr64)],
+        @vcode.InstructionMetadata::empty(),
+      )[0]
+    return append_body(
+      builder,
+      block,
+      ScalarStoreImmediate(spec.width, spec.value_type, spec.offset, bits),
+      [@vcode.Input::any(address)],
+      [],
+      site.metadata(trap?=spec.trap),
+    )
+  }
   if operation is Vector(Relaxed(FusedMultiplyAdd(lane, ternary))) &&
     !(features.fma && features.avx) {
     let first = if ternary
@@ -856,6 +1035,20 @@ fn lower_direct_operation(
     Vector(IntUnary(lane, operation)) => Some(VectorIntUnary(lane, operation))
     Vector(IntBinary(lane, operation)) => Some(VectorIntBinary(lane, operation))
     Vector(IntShift(lane, operation)) => Some(VectorIntShift(lane, operation))
+    Vector(IntShiftImmediate(lane, operation, amount)) => {
+      let lane_bits = match lane {
+        I8x16 => 8
+        I16x8 => 16
+        I32x4 => 32
+        I64x2 => 64
+        F32x4 | F64x2 => 0
+      }
+      if lane_bits > 0 && amount >= 0 && amount < lane_bits {
+        Some(VectorIntShiftImmediate(lane, operation, amount))
+      } else {
+        None
+      }
+    }
     Vector(IntCompare(lane, comparison)) =>
       Some(VectorIntCompare(lane, comparison))
     Vector(Convert(operation)) =>
@@ -881,14 +1074,21 @@ fn lower_direct_operation(
       } else {
         None
       }
-    Vector(Relaxed(FloatToInt(source, I32x4, signedness))) =>
-      Some(VectorConvert(FloatToInt(source, signedness)))
+    Vector(Relaxed(FloatToInt(source, I32x4, Signed))) =>
+      Some(VectorRelaxedTruncSigned(source))
+    Vector(Relaxed(FloatToInt(source, I32x4, Unsigned))) =>
+      Some(VectorConvert(FloatToInt(source, Unsigned)))
     Vector(Relaxed(Swizzle)) => Some(VectorSwizzle)
-    Vector(Relaxed(LaneSelect(_))) => Some(VectorBitwise(BitSelect))
-    Vector(Relaxed(Min(lane))) => Some(VectorFloatBinary(lane, Min))
-    Vector(Relaxed(Max(lane))) => Some(VectorFloatBinary(lane, Max))
+    Vector(Relaxed(LaneSelect(lane))) =>
+      if lane is (I8x16 | I16x8 | I32x4 | I64x2) {
+        Some(VectorRelaxedLaneSelect(lane))
+      } else {
+        None
+      }
+    Vector(Relaxed(Min(lane))) => Some(VectorFloatBinary(lane, PseudoMin))
+    Vector(Relaxed(Max(lane))) => Some(VectorFloatBinary(lane, PseudoMax))
     Vector(Relaxed(Q15MultiplyRoundedSigned)) =>
-      Some(VectorIntBinary(I16x8, Q15MultiplyRoundedSaturating))
+      Some(VectorRelaxedQ15MulrSigned)
     Vector(Relaxed(Dot8To16Signed)) => Some(VectorRelaxedDot8To16)
     ReferenceCompare(comparison) => {
       let operand_type = operand_types.get(0)
@@ -910,6 +1110,11 @@ fn lower_direct_operation(
         _ => None
       }
     }
+    IntUnary(Neg) =>
+      match optional_gpr_width(result_types.get(0)) {
+        Some(width) => Some(IntUnary(width, Neg))
+        None => None
+      }
     IntUnary(Not) =>
       match optional_gpr_width(result_types.get(0)) {
         Some(width) => Some(IntUnary(width, Mvn))
@@ -955,32 +1160,16 @@ fn lower_direct_operation(
         Some(width) => Some(IntBinary(width, AndNot))
         None => None
       }
-    IntCompareSelectImmediate(comparison, bits) =>
-      match
-        (
-          optional_gpr_width(operand_types.get(0)),
-          optional_gpr_width(result_types.get(0)),
-        ) {
-        (Some(input), Some(output)) => {
-          let bits = if input == W32 { bits & 0xFFFFFFFFUL } else { bits }
-          Some(
-            CompareSelectImmediate(
-              input,
-              output,
-              @vcode.select_condition(comparison),
-              bits,
-            ),
-          )
-        }
-        _ => None
-      }
     IntCompareSelect(comparison) =>
-      match
+      match (operand_types.get(0), result_types.get(0)) {
+        (Some(I32 | I64 as input), Some(I32 | I64 | Ptr64 | GcRef64 as output)) =>
+          Some(
+            CompareSelect(input, output, @vcode.select_condition(comparison)),
+          )
         (
-          optional_gpr_width(operand_types.get(0)),
-          optional_gpr_width(result_types.get(0)),
-        ) {
-        (Some(input), Some(output)) =>
+          Some(Ptr64 | GcRef64 as input),
+          Some(I32 | I64 | Ptr64 | GcRef64 as output),
+        ) if comparison is (Equal | NotEqual) =>
           Some(
             CompareSelect(input, output, @vcode.select_condition(comparison)),
           )
@@ -1060,6 +1249,9 @@ fn lower_direct_operation(
       Some(VectorStore128(spec.offset))
     Store(spec) if spec.endianness == Little =>
       Some(ScalarStore(spec.width, spec.value_type, spec.offset))
+    StoreImmediate(spec, bits) if spec.endianness == Little &&
+      valid_store_immediate(spec.width, bits) =>
+      Some(ScalarStoreImmediate(spec.width, spec.value_type, spec.offset, bits))
     VectorLoad(spec) if spec.endianness == Little =>
       match spec.kind {
         Splat(lane) => Some(VectorLoadSplat(lane, spec.offset))
@@ -1128,6 +1320,11 @@ fn lower_direct_operation(
         @vcode.Input::any(selected_operands[0]),
         @vcode.Input::fixed(selected_operands[1], PhysicalReg(10, Int)),
       ]
+    IntBinary(_, Lsl | Asr | Lsr | Ror | Rol) =>
+      [
+        @vcode.Input::any(selected_operands[0]),
+        @vcode.Input::any(selected_operands[1]).with_preference(int_physical(1)),
+      ]
     _ => scratch.any_inputs(selected_operands)
   }
   let outputs = match selected {
@@ -1168,6 +1365,7 @@ struct DirectLoweringSession {
   state : @vcode.DirectLoweringState[X64Inst, X64LowerError]
   scratch : DirectLoweringScratch
   features : X64Features
+  preserve_live_for : @native.ExternalSymbol?
 }
 
 ///|
@@ -1239,6 +1437,7 @@ pub fn DirectLoweringSession::new(
   result_types : Array[@native.ValueType],
   context : LoweringContext,
   features~ : X64Features = X64Features::baseline(),
+  preserve_live_for? : @native.ExternalSymbol,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
 ) -> DirectLoweringSession raise X64LowerError {
   on_event(TargetConstructionStarted)
@@ -1258,6 +1457,11 @@ pub fn DirectLoweringSession::new(
     ),
     scratch: DirectLoweringScratch(),
     features,
+    preserve_live_for: if protocol is Internal {
+      preserve_live_for
+    } else {
+      None
+    },
   }
 }
 
@@ -1308,6 +1512,7 @@ fn DirectLoweringSession::emit(
         SizedStackObject(object.id, size, alignment)
       },
       self.scratch,
+      preserve_live_for=self.preserve_live_for,
     ) catch {
       error => {
         self.scratch.last_result_zero_extended = false
@@ -1411,15 +1616,17 @@ fn DirectLoweringSession::terminate(
         false_target,
         false_arguments,
       ) => {
-        let width : GprWidth = if self.state.value_type(left) == I32 {
-          W32
+        let ty = self.state.value_type(left)
+        let inst = if ty is (Ptr64 | GcRef64) {
+          BranchReferenceCompare(ty, @vcode.select_condition(comparison))
         } else {
-          W64
+          let width : GprWidth = if ty == I32 { W32 } else { W64 }
+          BranchCompare(width, @vcode.select_condition(comparison))
         }
         set_terminator(
           self.state.builder,
           block,
-          BranchCompare(width, @vcode.select_condition(comparison)),
+          inst,
           [
             @vcode.Input::any(self.state.target_value(left)),
             @vcode.Input::any(self.state.target_value(right)),
@@ -1440,18 +1647,137 @@ fn DirectLoweringSession::terminate(
         false_target,
         false_arguments,
       ) => {
-        let width : GprWidth = if self.state.value_type(input) == I32 {
+        let ty = self.state.value_type(input)
+        let condition = @vcode.select_condition(comparison)
+        if ty is (Ptr64 | GcRef64) {
+          if bits != 0UL || !(condition is (Eq | Ne)) {
+            raise UnsupportedAbi(
+              message="reference branch immediate requires null equality",
+            )
+          }
+          set_terminator(
+            self.state.builder,
+            block,
+            BranchReferenceNull(ty, condition),
+            [@vcode.Input::any(self.state.target_value(input))],
+            [
+              self.edge(block, true_target, true_arguments),
+              self.edge(block, false_target, false_arguments),
+            ],
+            ordinary_metadata,
+          )
+        } else {
+          let width : GprWidth = if ty == I32 { W32 } else { W64 }
+          let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
+          if valid_int_compare_immediate(width, bits) {
+            set_terminator(
+              self.state.builder,
+              block,
+              BranchCompareImmediate(width, condition, bits),
+              [@vcode.Input::any(self.state.target_value(input))],
+              [
+                self.edge(block, true_target, true_arguments),
+                self.edge(block, false_target, false_arguments),
+              ],
+              ordinary_metadata,
+            )
+          } else {
+            let constant = append_body(
+                self.state.builder,
+                block,
+                LoadConstant(width, bits),
+                [],
+                [@vcode.Output::any(ty)],
+                @vcode.InstructionMetadata::empty(),
+              )[0]
+            set_terminator(
+              self.state.builder,
+              block,
+              BranchCompare(width, condition),
+              [
+                @vcode.Input::any(self.state.target_value(input)),
+                @vcode.Input::any(constant),
+              ],
+              [
+                self.edge(block, true_target, true_arguments),
+                self.edge(block, false_target, false_arguments),
+              ],
+              ordinary_metadata,
+            )
+          }
+        }
+      }
+      BranchFloatCompare(
+        comparison,
+        left,
+        right,
+        true_target,
+        true_arguments,
+        false_target,
+        false_arguments,
+      ) =>
+        set_terminator(
+          self.state.builder,
+          block,
+          BranchFloatCompare(self.state.value_type(left), comparison),
+          [
+            @vcode.Input::any(self.state.target_value(left)),
+            @vcode.Input::any(self.state.target_value(right)),
+          ],
+          [
+            self.edge(block, true_target, true_arguments),
+            self.edge(block, false_target, false_arguments),
+          ],
+          ordinary_metadata,
+        )
+      BranchBitTest(
+        branch_when_nonzero,
+        left,
+        right,
+        true_target,
+        true_arguments,
+        false_target,
+        false_arguments,
+      ) => {
+        let width : GprWidth = if self.state.value_type(left) == I32 {
           W32
         } else {
           W64
         }
+        let condition : X64Condition = if branch_when_nonzero { Ne } else { Eq }
+        set_terminator(
+          self.state.builder,
+          block,
+          BranchTest(width, condition),
+          [
+            @vcode.Input::any(self.state.target_value(left)),
+            @vcode.Input::any(self.state.target_value(right)),
+          ],
+          [
+            self.edge(block, true_target, true_arguments),
+            self.edge(block, false_target, false_arguments),
+          ],
+          ordinary_metadata,
+        )
+      }
+      BranchBitTestImmediate(
+        branch_when_nonzero,
+        input,
+        bits,
+        true_target,
+        true_arguments,
+        false_target,
+        false_arguments,
+      ) => {
+        let ty = self.state.value_type(input)
+        let width : GprWidth = if ty == I32 { W32 } else { W64 }
         let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
-        let condition = @vcode.select_condition(comparison)
-        if valid_int_compare_immediate(width, bits) {
+        let condition : X64Condition = if branch_when_nonzero { Ne } else { Eq }
+        if valid_bit_test_immediate(width, bits) {
           set_terminator(
             self.state.builder,
             block,
-            BranchCompareImmediate(width, condition, bits),
+            BranchTestImmediate(width, condition, bits),
             [@vcode.Input::any(self.state.target_value(input))],
             [
               self.edge(block, true_target, true_arguments),
@@ -1465,13 +1791,13 @@ fn DirectLoweringSession::terminate(
               block,
               LoadConstant(width, bits),
               [],
-              [@vcode.Output::any(self.state.value_type(input))],
+              [@vcode.Output::any(ty)],
               @vcode.InstructionMetadata::empty(),
             )[0]
           set_terminator(
             self.state.builder,
             block,
-            BranchCompare(width, condition),
+            BranchTest(width, condition),
             [
               @vcode.Input::any(self.state.target_value(input)),
               @vcode.Input::any(constant),
@@ -1556,6 +1882,7 @@ fn DirectLoweringSession::terminate(
           operands,
           [],
           call_metadata,
+          preserve_live_for=self.preserve_live_for,
         )
         |> ignore
         set_terminator(
@@ -1623,6 +1950,14 @@ pub fn DirectLoweringSession::sink(
     supports_wide_multiply=true,
     supports_and_not=self.features.bmi1,
     folds_unsigned_index_into_memory=false,
+    supports_store_immediate=valid_store_immediate,
+    supports_arbitrary_address_scale=true,
+    supports_i64_indexed_memory=true,
+    supports_int_neg=true,
+    supports_reference_compare_fusion=true,
+    supports_float_branch_compare=true,
+    supports_bit_test_branch=true,
+    supports_vector_shift_immediate=true,
     supports_int_binary_immediate=fn(operation, ty, bits) {
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
       let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
@@ -1648,6 +1983,9 @@ pub fn DirectLoweringSession::sink(
       }
     },
     supports_int_compare_immediate=fn(ty, bits) {
+      if ty is (Ptr64 | GcRef64) {
+        return bits == 0UL
+      }
       guard optional_gpr_width(Some(ty)) is Some(width) else { return false }
       let bits = if width == W32 { bits & 0xFFFFFFFFUL } else { bits }
       valid_int_compare_immediate(width, bits)

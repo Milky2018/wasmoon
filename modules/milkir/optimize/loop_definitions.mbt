@@ -13,7 +13,7 @@ fn loop_definition_blocks(func : @milkir.Function) -> Array[Int32] {
       blocks[param.0.id] = block.id
     }
     for id in func.block_instruction_ids(block) {
-      let inst = func.instruction_by_id(id).unwrap()
+      let inst = func.instruction_at(id)
       for value in inst.results {
         blocks[value.id] = block.id
       }

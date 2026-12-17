@@ -105,9 +105,15 @@ pub type MachineCodeBuffer = @hw.CodeBuffer
 
 ///|
 pub using @hw {
+  type UnsignedOffsetClass,
   encode_move_wide,
   encode_register_branch,
   encode_load_scaled_x,
+  encode_unsigned_offset_mem,
   encode_imm_binary,
   AARCH64_RET,
+  IP0_REG,
+  IP1_REG,
+  LR_REG,
+  SP_ZR_REG,
 }

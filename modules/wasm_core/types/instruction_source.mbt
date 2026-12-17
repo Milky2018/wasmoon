@@ -3,6 +3,7 @@
 /// preorder; subtree_end is the exclusive entry index after nested bodies.
 /// Positions are independent of semantic AST equality and encoding choices.
 #derive(Debug, Eq)
+#valtype
 pub(all) struct InstructionSource {
   byte_offset : Int32
   subtree_end : Int32

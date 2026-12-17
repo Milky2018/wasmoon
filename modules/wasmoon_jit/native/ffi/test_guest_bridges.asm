@@ -85,9 +85,9 @@ nested_activation_gc_root_probe_msvc_guest PROC
     add rsp, 40
     ret
 nested_activation_gc_root_probe_msvc_guest ENDP
-EXTERN nested_hostcall_tls_probe_msvc_target:QWORD
-PUBLIC nested_hostcall_tls_probe_msvc_guest
-nested_hostcall_tls_probe_msvc_guest PROC
+EXTERN nested_hostcall_slot_probe_msvc_target:QWORD
+PUBLIC nested_hostcall_slot_probe_msvc_guest
+nested_hostcall_slot_probe_msvc_guest PROC
     sub rsp, 40
     mov r10, rdx
     mov r11, rcx
@@ -95,10 +95,10 @@ nested_hostcall_tls_probe_msvc_guest PROC
     mov rdx, rsi
     mov r8, r10
     mov r9, r11
-    call QWORD PTR [nested_hostcall_tls_probe_msvc_target]
+    call QWORD PTR [nested_hostcall_slot_probe_msvc_target]
     add rsp, 40
     ret
-nested_hostcall_tls_probe_msvc_guest ENDP
+nested_hostcall_slot_probe_msvc_guest ENDP
 EXTERN nested_trap_probe_msvc_target:QWORD
 PUBLIC nested_trap_probe_msvc_guest
 nested_trap_probe_msvc_guest PROC

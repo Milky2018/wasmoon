@@ -657,7 +657,7 @@ fn validate_leaf_instr(
       for i = branch_types.length() - 1; i >= 0; i = i - 1 {
         stack.pop(branch_types[i])
       }
-      for ty in branch_types {
+      for ty in branch_types[:] {
         stack.push(ty)
       }
       stack.push(to_non_nullable_ref_type(nullable_ref))
@@ -758,7 +758,7 @@ fn validate_leaf_instr(
         stack.pop(func_type.params[i])
       }
       // Push results
-      for result in func_type.results {
+      for result in func_type.results[:] {
         stack.push(result)
       }
     }
@@ -785,7 +785,7 @@ fn validate_leaf_instr(
         let i = num_ci_params - 1 - offset
         stack.pop(func_type.params[i])
       }
-      for result in func_type.results {
+      for result in func_type.results[:] {
         stack.push(result)
       }
     }
@@ -804,7 +804,7 @@ fn validate_leaf_instr(
         stack.pop(func_type.params[i])
       }
       // Push results
-      for result in func_type.results {
+      for result in func_type.results[:] {
         stack.push(result)
       }
     }
@@ -943,7 +943,7 @@ fn validate_leaf_instr(
       for i = branch_types.length() - 1; i >= 0; i = i - 1 {
         stack.pop(branch_types[i])
       }
-      for ty in branch_types {
+      for ty in branch_types[:] {
         stack.push(ty)
       }
     }

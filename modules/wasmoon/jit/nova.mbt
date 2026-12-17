@@ -53,7 +53,7 @@ pub fn JITModule::load_nova(
     fail("Nova tiering budget must be positive")
   }
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(compiler.entry_image())
-  load_artifact_with_imports_using_registrar(
+  load_with_import_resolver_using_registrar(
     loaded,
     signatures,
     resolve,

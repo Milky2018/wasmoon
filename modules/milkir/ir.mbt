@@ -82,12 +82,20 @@ fn FunctionOwnerContext::record_construction_error(
 }
 
 ///|
+fn FunctionOwnerContext::record_foreign_value(
+  self : FunctionOwnerContext,
+  value_id : Int32,
+) -> Unit {
+  self.record_construction_error(ForeignValue(value_id~))
+}
+
+///|
 fn reject_foreign_value(
   owner : Ref[FunctionOwnerContext],
   value : Value,
 ) -> Bool {
   if !physical_equal(owner, value.owner) {
-    owner.val.record_construction_error(ForeignValue(value_id=value.id))
+    owner.val.record_foreign_value(value.id)
     return true
   }
   false
@@ -98,7 +106,14 @@ fn reject_foreign_values(
   owner : Ref[FunctionOwnerContext],
   values : Array[Value],
 ) -> Bool {
-  values.any(value => reject_foreign_value(owner, value))
+  for i in 0..<values.length() {
+    let value = values[i]
+    if !physical_equal(owner, value.owner) {
+      owner.val.record_foreign_value(value.id)
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -515,7 +530,7 @@ pub struct Block {
   params : Array[(Value, Type)] // Block parameters (for phi nodes)
   priv mut instructions : Array[InstId] // Stable instruction arena IDs
   mut terminator : Terminator? // How this block ends
-  priv mut source_metadata : Array[Metadata]
+  priv mut source_metadata : ReadOnlyArray[Metadata]
 }
 
 ///|
@@ -645,6 +660,7 @@ pub fn Block::instruction_ids(self : Block) -> ArrayView[InstId] {
 
 ///|
 /// Set the terminator for this block
+#owned(metadata)
 pub fn Block::set_terminator(
   self : Block,
   term : Terminator,
@@ -654,14 +670,14 @@ pub fn Block::set_terminator(
     return
   }
   self.terminator = Some(term)
-  self.source_metadata = metadata.copy()
+  self.source_metadata = ReadOnlyArray::from_array(metadata)
 }
 
 ///|
 /// Provenance is replaced explicitly with the terminator. Synthesized
 /// replacements default to unknown; transformations must preserve it explicitly.
 pub fn Block::terminator_metadata(self : Block) -> Array[Metadata] {
-  self.source_metadata.copy()
+  self.source_metadata[:].to_owned()
 }
 
 ///|
@@ -775,6 +791,7 @@ pub fn Inst::set_opcode(self : Inst, opcode : Opcode) -> Unit {
 
 ///|
 /// Get primary result of this instruction (first result or None)
+#inline
 pub fn Inst::first_result(self : Inst) -> Value? {
   if self.results.length() > 0 {
     Some(self.results[0])
@@ -1366,8 +1383,7 @@ fn Function::define_value(
   value : Value,
   definition : ValueDefinition,
 ) -> Unit {
-  if !self.owns_value(value) {
-    self.record_construction_error(ForeignValue(value_id=value.id))
+  if reject_foreign_value(self.owner, value) {
     return
   }
   if value.id < 0 || value.id >= self.values.length() {
@@ -1469,10 +1485,7 @@ pub fn Function::new_block(self : Function, params : Array[Value]) -> Block {
   if reject_foreign_values(self.owner, params) {
     return Block(self.owner, self.next_block_id)
   }
-  let id = self.next_block_id
-  self.next_block_id = self.next_block_id + 1
-  let block = Block(self.owner, id)
-  self.blocks.push(block)
+  let block = self.new_block0()
   for param in params {
     self.add_block_param(block, param, param.ty)
   }
@@ -1481,7 +1494,11 @@ pub fn Function::new_block(self : Function, params : Array[Value]) -> Block {
 
 ///|
 pub fn Function::new_block0(self : Function) -> Block {
-  self.new_block([])
+  let id = self.next_block_id
+  self.next_block_id = id + 1
+  let block = Block(self.owner, id)
+  self.blocks.push(block)
+  block
 }
 
 ///|
@@ -1505,7 +1522,7 @@ pub fn Function::new_inst(
   results : Array[Value],
 ) -> Inst {
   match self.try_new_inst(opcode, args, results) {
-    Some(inst) => inst
+    Some(id) => self.instruction_at(id)
     None => Inst(self.owner, self.next_inst_id, opcode, [], [])
   }
 }
@@ -1517,26 +1534,22 @@ fn Function::try_new_inst(
   args : Array[Value],
   results : Array[Value],
   metadata~ : Array[Metadata] = [],
-) -> Inst? {
+) -> InstId? {
   if reject_foreign_values(self.owner, args) ||
     reject_foreign_values(self.owner, results) ||
     reject_foreign_opcode_entities(self.owner, opcode) {
     return None
   }
-  let inst = Inst(
-    self.owner,
-    self.next_inst_id,
-    opcode,
-    args,
-    results,
-    metadata~,
-  )
-  self.next_inst_id = self.next_inst_id + 1
-  self.instructions.push(inst)
-  for result_index, result in results {
-    self.define_value(result, InstructionResult(inst.id, result_index))
+  let id = self.next_inst_id
+  self.next_inst_id = id + 1
+  self.instructions.push(Inst(self.owner, id, opcode, args, results, metadata~))
+  for result_index in 0..<results.length() {
+    self.define_value(
+      results[result_index],
+      InstructionResult(id, result_index),
+    )
   }
-  Some(inst)
+  Some(id)
 }
 
 ///|
@@ -1555,6 +1568,14 @@ fn Function::owns_inst(self : Function, inst : Inst) -> Bool {
   inst.id >= 0 &&
   inst.id < self.instructions.length() &&
   physical_equal(self.instructions[inst.id], inst)
+}
+
+///|
+/// Look up a stable arena ID, independent of the current block layout.
+/// Panics on an out-of-bounds ID. Use `instruction_by_id` for fallible lookups.
+#inline
+pub fn Function::instruction_at(self : Function, inst_id : InstId) -> Inst {
+  self.instructions[inst_id]
 }
 
 ///|

@@ -138,7 +138,7 @@ pub fn CompilationSession::features(Self) -> X64Features
 
 type DirectLoweringSession
 pub fn DirectLoweringSession::finish_selected(Self, verify_selected? : Bool) -> SelectedFunction raise X64LowerError
-pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, features? : X64Features, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
+pub fn DirectLoweringSession::new(String, @native_types.CallProtocol, Array[@native_types.ValueType], Array[@native_types.ValueType], @vcode.LoweringContext, features? : X64Features, preserve_live_for? : @native_types.ExternalSymbol, on_event? : (@vcode.TargetCompileEvent) -> Unit) -> Self raise X64LowerError
 pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 
 type SelectedFunction
@@ -214,6 +214,7 @@ pub(all) enum X64Inst {
   VectorIntUnary(@native_lowering.VectorLane, @native_lowering.VectorIntUnaryOp)
   VectorIntBinary(@native_lowering.VectorLane, @native_lowering.VectorIntBinaryOp)
   VectorIntShift(@native_lowering.VectorLane, @native_lowering.VectorIntShiftOp)
+  VectorIntShiftImmediate(@native_lowering.VectorLane, @native_lowering.VectorIntShiftOp, Int32)
   VectorIntCompare(@native_lowering.VectorLane, @native_lowering.VectorIntComparison)
   VectorConvert(@vcode.VectorConversion)
   VectorPredicate(@native_lowering.VectorPredicateOp)
@@ -223,6 +224,9 @@ pub(all) enum X64Inst {
   VectorFloatCompare(@native_lowering.VectorLane, @native_lowering.VectorFloatComparison)
   VectorPairwiseAddI16x8
   VectorRelaxedDot8To16
+  VectorRelaxedLaneSelect(@native_lowering.VectorLane)
+  VectorRelaxedQ15MulrSigned
+  VectorRelaxedTruncSigned(@native_lowering.VectorLane)
   IntUnary(@vcode.RegisterWidth, @vcode.ScalarIntUnary)
   CountTrailingZeros(@vcode.RegisterWidth)
   IntBinary(@vcode.RegisterWidth, X64IntBinary)
@@ -238,11 +242,12 @@ pub(all) enum X64Inst {
   IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
   TrapIfZero(@vcode.RegisterWidth)
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
-  CompareSelect(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition)
-  CompareSelectImmediate(@vcode.RegisterWidth, @vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
+  CompareSelect(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition)
+  CompareSelectImmediate(@native_types.ValueType, @native_types.ValueType, @vcode.IntegerCondition, UInt64)
   CompareSet(@vcode.RegisterWidth, @vcode.IntegerCondition)
   CompareSetImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   ReferenceCompareSet(@native_types.ValueType, @vcode.IntegerCondition)
+  ReferenceCompareSetImmediate(@native_types.ValueType, @vcode.IntegerCondition)
   FloatUnary(@native_types.ValueType, @native_lowering.FloatUnaryOp)
   FloatBinary(@native_types.ValueType, @native_lowering.FloatBinaryOp)
   FloatTernary(@native_types.ValueType, @native_lowering.FloatTernaryOp)
@@ -254,6 +259,8 @@ pub(all) enum X64Inst {
   ScalarLoadIndexed(@native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, Int32, UInt64)
   ScalarStore(@native_types.AccessWidth, @native_types.ValueType, UInt64)
   ScalarStoreIndexed(@native_types.AccessWidth, @native_types.ValueType, Int32, UInt64)
+  ScalarStoreImmediate(@native_types.AccessWidth, @native_types.ValueType, UInt64, UInt64)
+  ScalarStoreIndexedImmediate(@native_types.AccessWidth, @native_types.ValueType, Int32, UInt64, UInt64)
   StoreRepeated64(UInt64, UInt32, UInt64)
   VectorLoad128(UInt64)
   VectorLoad128Indexed(Int32, UInt64)
@@ -271,6 +278,7 @@ pub(all) enum X64Inst {
   AtomicFence
   SafepointMarker
   PlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
+  PreserveLiveCall(@native_types.ExternalSymbol)
   ReturnsTwicePlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
   InternalCall(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)
   InternalCallIndirect(@native_types.Signature, @vcode.InternalCallPlan)
@@ -280,6 +288,11 @@ pub(all) enum X64Inst {
   BranchNonZero32
   BranchCompare(@vcode.RegisterWidth, @vcode.IntegerCondition)
   BranchCompareImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
+  BranchReferenceCompare(@native_types.ValueType, @vcode.IntegerCondition)
+  BranchReferenceNull(@native_types.ValueType, @vcode.IntegerCondition)
+  BranchFloatCompare(@native_types.ValueType, @native_lowering.FloatComparison)
+  BranchTest(@vcode.RegisterWidth, @vcode.IntegerCondition)
+  BranchTestImmediate(@vcode.RegisterWidth, @vcode.IntegerCondition, UInt64)
   Switch(@vcode.RegisterWidth, Array[UInt64])
   Trap(@native_types.TrapReason)
   Return

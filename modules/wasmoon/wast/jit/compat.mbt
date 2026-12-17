@@ -1,8 +1,8 @@
 ///|
 /// Compatibility import for the native Core execution package.
 pub using @implementation {
-  build_external_imports_for_jit,
   build_func_signatures,
+  jit_import_resolver,
   collect_registered_funcref_entries,
   count_func_imports,
   decode_jit_entry_results,

@@ -41,11 +41,8 @@ pub fn[Inst] collect_frame_requirements(
   let mut results = 0
   let mut has_calls = false
   let objects : Array[(Int32, Int32)?] = []
-  for index in 0..<function.instruction_count() {
-    let inst = function
-      .instruction(function.instruction_at(index).unwrap())
-      .unwrap()
-    match frame_use(inst) {
+  for data in function.instructions {
+    match frame_use(data.inst) {
       Some(Call(stack, result)) => {
         has_calls = true
         outgoing = outgoing.max(stack)
@@ -123,9 +120,8 @@ pub fn[Inst] used_callee_saved_registers(
       record(regs, location.register_unchecked())
     }
   }
-  for index in 0..<function.instruction_count() {
-    let instruction = function.instruction_at(index).unwrap()
-    for operand in 0..<function.instruction_operand_count(instruction) {
+  for index, data in function.instructions {
+    for operand in 0..<data.operand_count {
       let location = allocation
         .allocated_operand_location_at(index, operand)
         .unwrap()
@@ -181,16 +177,17 @@ pub fn[Inst] requires_emergency_move_area(
     instruction : Instruction,
     placement : PointPlacement,
   ) -> Bool raise MoveResolveError {
-    !allocation.edits_at(instruction, placement).is_empty() &&
+    let edits = allocation.edits_at(instruction, placement)
+    !edits.is_empty() &&
     plan_parallel_moves(
-      allocation_edit_moves(function, allocation, instruction, placement),
+      parallel_moves_for_edits(function, edits),
       int_scratch,
       fp_scratch,
     ).requires_emergency
   }
   for block in function.layout() {
     for instruction in function.block_body_view(block) {
-      if !is_abi_materialization(function.instruction(instruction).unwrap()) {
+      if !is_abi_materialization(function.instructions[instruction.id].inst) {
         if instruction_edits_require_emergency(instruction, Before) ||
           instruction_edits_require_emergency(instruction, After) {
           return true
@@ -203,9 +200,10 @@ pub fn[Inst] requires_emergency_move_area(
       return true
     }
     for successor_index in 0..<function.instruction_successor_count(terminator) {
-      if !allocation.edge_edits_at(block, successor_index).is_empty() &&
+      let edits = allocation.edge_edits_at(block, successor_index)
+      if !edits.is_empty() &&
         plan_parallel_moves(
-          allocation_edge_moves(function, allocation, block, successor_index),
+          parallel_moves_for_edits(function, edits),
           int_scratch,
           fp_scratch,
         ).requires_emergency {

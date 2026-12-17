@@ -14,8 +14,10 @@ fn OptimizerSession::combine_branch_constants(
     self.has_single_use(right) &&
     self.definition(left) is Some(l) &&
     self.definition(right) is Some(r) &&
-    l.opcode == Scalar(IntBinary(op)) &&
-    r.opcode == Scalar(IntBinary(op)) &&
+    l.opcode is Scalar(IntBinary(l_op)) &&
+    l_op == op &&
+    r.opcode is Scalar(IntBinary(r_op)) &&
+    r_op == op &&
     l.operands is [a, k1] &&
     r.operands is [b, k2] &&
     self.int_constant(k1) is Some(c1) &&
@@ -50,7 +52,8 @@ fn OptimizerSession::reassociate_constant_shift(
     self.int_constant(right) is Some(outer) &&
     self.has_single_use(left) &&
     self.definition(left) is Some(inner) &&
-    inner.opcode == Scalar(IntBinary(op)) &&
+    inner.opcode is Scalar(IntBinary(inner_op)) &&
+    inner_op == op &&
     inner.operands is [source, amount] &&
     self.int_constant(source) is Some(value) &&
     integer_width(left.ty) is Some(width) &&

@@ -14,7 +14,7 @@ pub using @jit_support {
   init_bulk_segments,
   build_func_signatures,
   count_func_imports,
-  build_external_imports_for_jit,
+  jit_import_resolver,
   type JITCoreCallError,
   type JITCoreCallOutcome,
   type JITCoreContinuation,

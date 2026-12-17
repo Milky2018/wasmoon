@@ -137,3 +137,66 @@ test "static entry bridges preserve integer arguments and wide results" {
     )
   }
 }
+
+///|
+test "far overflow result area survives spilled incoming result-area pointer" {
+  // 2,060 i32 results produce 2,052 8-byte overflow slots (max offset 16,408 >
+  // 4,095 * 4 = 16,380 on AArch64), while 14 live i64 values across an indirect
+  // call exceed AArch64's 10 callee-saved GPRs and spill the incoming x8 result
+  // pointer to the stack before reloading it into IP0 (x16) at return.
+  let result_count = 2060
+  let result_types = Array::make(result_count, "i32").join(" ")
+  let live_count = 14
+  let live_pushes : Array[String] = []
+  for i in 0..<live_count {
+    live_pushes.push(
+      "local.get $seed i64.extend_i32_s i64.const \{i + 1} i64.add",
+    )
+  }
+  let live_sums = Array::make(live_count - 1, "i64.add").join(" ")
+  let body_results : Array[String] = []
+  for i in 0..<result_count {
+    body_results.push("local.get $acc i32.const \{i * 3} i32.add")
+  }
+  let drops = Array::make(result_count - 2, "drop").join(" ")
+  let source =
+    $|(module
+    $|  (type $step (func (param i32) (result i32)))
+    $|  (table 1 funcref)
+    $|  (elem (i32.const 0) $bump)
+    $|  (func $bump (type $step) (param $x i32) (result i32)
+    $|    local.get $x i32.const 11 i32.add)
+    $|  (func $produce (export "produce") (param $seed i32) (result \{result_types})
+    $|    (local $acc i32)
+    $|    \{live_pushes.join(" ")}
+    $|    local.get $seed i32.const 0 call_indirect (type $step)
+    $|    local.set $acc
+    $|    \{live_sums} i32.wrap_i64 local.get $acc i32.add local.set $acc
+    $|    \{body_results.join(" ")})
+    $|  (func (export "consume_tail") (param $seed i32) (result i32)
+    $|    (local $last i32) (local $prev i32)
+    $|    local.get $seed call $produce
+    $|    local.set $last local.set $prev
+    $|    \{drops}
+    $|    local.get $prev local.get $last i32.add))
+  for level in [0, 2] {
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(
+        source,
+        "produce",
+        [I32(7)],
+        level,
+      ),
+      content="matched",
+    )
+    inspect(
+      @testsuite.compare_jit_interp_with_opt_level(
+        source,
+        "consume_tail",
+        [I32(7)],
+        level,
+      ),
+      content="matched",
+    )
+  }
+}

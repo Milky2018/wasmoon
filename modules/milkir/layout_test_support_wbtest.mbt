@@ -21,6 +21,8 @@ test "block layout keeps stable instruction arena IDs after deletion" {
   inspect(func.owner.val.instruction_is_deleted(0), content="true")
   inspect(func.owner.val.instruction_is_deleted(1), content="false")
   inspect(func.instruction_by_id(0).unwrap().id, content="0")
+  inspect(func.instruction_at(0).id, content="0")
+  inspect(func.instruction_at(block.instruction_ids()[0]).id, content="1")
   inspect(func.block_instruction_at(block, 0).unwrap().id, content="1")
   inspect(func.verify(), content="()")
 }

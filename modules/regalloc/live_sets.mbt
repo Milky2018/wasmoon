@@ -36,9 +36,9 @@ fn propagate_live_sets(
   cfg : DenseCfgEdges,
   block_defs : Array[SparseVRegSet],
   live_in : Array[SparseVRegSet],
-) -> Array[Array[Int32]] {
+) -> Array[SparseVRegSet] {
   let width = match live_in.get(0) {
-    Some({ words: Dense(words), }) => Some(words.length())
+    Some(Dense(words)) => Some(words.length())
     _ => None
   }
   let live_out = new_liveness_sets(num_blocks, width)
@@ -64,7 +64,5 @@ fn propagate_live_sets(
       }
     }
   }
-  // The caller owns the propagated live-in sets. Range construction consumes
-  // only live-out; avoid allocating and sorting an unused copy of live-in.
-  live_out.map(set => set.to_sorted_array())
+  live_out
 }

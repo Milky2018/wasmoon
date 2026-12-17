@@ -28,6 +28,13 @@ fn int_transfer_scratch() -> @vcode.PhysicalReg {
 }
 
 ///|
+/// R11 is reserved as FixedOperand-only and never appears in edge parallel moves,
+/// so edge transfers can break cycles through R11 without spilling callee-saved R15.
+fn int_edge_scratch() -> @vcode.PhysicalReg {
+  int_physical(11)
+}
+
+///|
 fn fp_transfer_scratch() -> @vcode.PhysicalReg {
   fp_physical(13)
 }
@@ -301,7 +308,18 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
     | IntUnary(_, Mvn | Neg | Rev)
     | FloatUnary(_, Negate | Absolute)
     | VectorReplaceLane(_, _)
-    | VectorBitwise(Not | BitSelect) => 1
+    | VectorBitwise(Not)
+    | VectorRelaxedTruncSigned(_) => 1
+    VectorBitwise(BitSelect) | VectorRelaxedLaneSelect(_) =>
+      if features.avx {
+        0
+      } else {
+        1
+      }
+    Select(I32 | I64 | Ptr64 | GcRef64)
+    | SpectreGuard
+    | CompareSelectImmediate(_, _, _, _) => 6
+    CompareSelect(_, _, _) => 12
     IntShiftImmediate(_, Lsl | Asr | Lsr, amount) =>
       if amount > 0 {
         1
@@ -326,12 +344,11 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
     IntBinary(_, Sub | Ror | Rol) => 1
     IntBinary(_, Lsl | Asr | Lsr) => if features.bmi2 { 0 } else { 1 }
     IntBinary(_, Mul | And | Orr | Eor) => 3
-    FloatBinary(_, Add | Sub | Mul | Div) | VectorBitwise(And | Or | Xor) =>
-      if features.avx {
-        0
-      } else {
-        1
-      }
+    FloatBinary(_, CopySign) => 2
+    FloatBinary(_, Add | Sub | Mul | Div) => if features.avx { 0 } else { 1 }
+    VectorBitwise(And | Or | Xor)
+    | VectorRelaxedQ15MulrSigned
+    | VectorIntCompare(_, Equal | NotEqual) => if features.avx { 0 } else { 3 }
     VectorFloatBinary(_, PseudoMin | PseudoMax) =>
       if features.avx {
         0
@@ -340,13 +357,31 @@ fn x64_reusable_inputs(features : X64Features, inst : X64Inst) -> Int32 {
       }
     VectorFloatBinary(_, Min | Max)
     | VectorIntBinary(I64x2, Mul | Min(_) | Max(_)) => 0
-    VectorFloatBinary(_, Add | Sub | Mul | Div) | VectorIntBinary(_, _) =>
+    VectorIntBinary(
+      _,
+      Add
+      | AverageUnsigned
+      | SaturatingAdd(_)
+      | Dot16To32Signed
+      | Q15MultiplyRoundedSaturating,
+    )
+    | VectorIntBinary(I8x16 | I16x8 | I32x4, Mul)
+    | VectorIntBinary(I8x16 | I16x8 | I32x4, Min(_) | Max(_)) =>
       if features.avx {
         0
       } else {
-        1
+        3
       }
+    VectorSwizzle
+    | VectorFloatBinary(_, Add | Sub | Mul | Div)
+    | VectorIntBinary(_, _) => if features.avx { 0 } else { 1 }
     VectorIntShift(_, _) => 1
+    VectorIntShiftImmediate(_, _, amount) =>
+      if amount == 0 || !features.avx {
+        1
+      } else {
+        0
+      }
     _ => 0
   }
 }

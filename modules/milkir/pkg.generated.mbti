@@ -326,6 +326,7 @@ pub fn Function::declare_global_value(Self, GlobalValueData) -> GlobalValue
 pub fn Function::defining_inst(Self, Value) -> Inst?
 pub fn Function::discard_inst(Self, Inst) -> Unit
 pub fn Function::global_value_data(Self, GlobalValue) -> GlobalValueData?
+pub fn Function::instruction_at(Self, Int32) -> Inst
 pub fn Function::instruction_by_id(Self, Int32) -> Inst?
 pub fn Function::new_block(Self, Array[Value]) -> Block
 pub fn Function::new_block0(Self) -> Block

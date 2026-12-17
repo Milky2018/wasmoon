@@ -314,3 +314,19 @@ test "public optimizer preserves observable and trapping operations" {
   )
   func.verify()
 }
+
+///|
+test "use counts include repeated operands and every input of a select" {
+  let b = @milkir.FunctionBuilder("count_uses")
+  b.add_result(I32)
+  let k = b.iconst_i32(1)
+  let copy = b.copy(k)
+  let sum = b.iadd(copy, copy)
+  let chosen = b.select(k, sum, copy)
+  b.return_([chosen])
+  let counts = @optimize.compute_use_counts(b.finalize())
+  debug_inspect(
+    [counts[k.id], counts[copy.id], counts[sum.id], counts[chosen.id]],
+    content="[2, 3, 1, 1]",
+  )
+}

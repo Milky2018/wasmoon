@@ -1,5 +1,8 @@
 ///|
-fn epoch_barrier(b : @milkir.FunctionBuilder) -> Unit {
+fn epoch_barrier(
+  b : @milkir.FunctionBuilder,
+  observable~ : Bool = true,
+) -> Unit {
   b.emit_void_ext_inst(
     ExtOp(
       "memory-test",
@@ -9,7 +12,7 @@ fn epoch_barrier(b : @milkir.FunctionBuilder) -> Unit {
         read: None,
         write: None,
         may_trap: false,
-        observable: true,
+        observable,
         invalidates_addresses: true,
         pointer_region: None,
         pointer_bytes: 0,
@@ -260,7 +263,7 @@ test "integer results with address dependencies expire across non-writing moveme
       b.add_result(I32)
       let first = epoch_value(b, object)
       if barrier {
-        epoch_barrier(b)
+        epoch_barrier(b, observable=false)
       }
       let second = epoch_value(b, object)
       b.return_([first, second])

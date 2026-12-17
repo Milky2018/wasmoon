@@ -140,3 +140,28 @@ test "guarded getter retains null checks on the hit and executes the actual miss
     }
   }
 }
+
+///|
+test "guarded identity call returns directly to the loop header" {
+  let source =
+    #|(module
+    #| (type $t (func (param i32) (result i32)))
+    #| (func $id (type $t) local.get 0)
+    #| (elem declare func $id)
+    #| (func $run (param $f (ref $t)) (result i32) (local $i i32)
+    #|   block $exit loop $loop
+    #|     local.get $i i32.const 5 i32.ge_s br_if $exit
+    #|     local.get $i i32.const 1 i32.add local.get $f call_ref $t local.set $i
+    #|     br $loop
+    #|   end end local.get $i)
+    #| (func (export "test") (result i32) ref.func $id call $run))
+  for level in [2, 3] {
+    let result = @testsuite.compare_jit_interp_with_opt_level(
+      source,
+      "test",
+      [],
+      level,
+    )
+    assert_true(@testsuite.compare_result_is_match(result))
+  }
+}

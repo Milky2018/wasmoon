@@ -29,7 +29,7 @@ test "typed parked continuation resume preserves resource errors and releases ow
   let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   let failure = Ref(0)
-  context.jit_module.set_hostcall_callback(fn() {
+  context.jit_module.set_hostcall_frame_callback(fn(_) {
     runtime_fail_native_allocation(failure.val)
     HostcallCompleted
   })

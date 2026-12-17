@@ -1,4 +1,11 @@
 ///|
+fn SparseVRegSet::to_sorted_array(self : SparseVRegSet) -> Array[Int32] {
+  let values = []
+  self.write_sorted_values(values)
+  values
+}
+
+///|
 impl Debug for ProgramPoint with fn to_repr(self) {
   Repr::record({ "block": Repr(self.block), "inst": Repr(self.inst) })
 }
@@ -78,7 +85,10 @@ test "sparse live sets preserve defs and successor propagation" {
     live_in.map(set => set.to_sorted_array()),
     content="[[], [1000000], [1000000]]",
   )
-  debug_inspect(sets, content="[[1000000], [1000000], []]")
+  debug_inspect(
+    sets.map(set => set.to_sorted_array()),
+    content="[[1000000], [1000000], []]",
+  )
 }
 
 ///|
@@ -109,7 +119,10 @@ test "sparse live sets cover diamond loop and unreachable CFG regions" {
     live_in.map(set => set.to_sorted_array()),
     content="[[], [7], [7], [7], [1000000]]",
   )
-  debug_inspect(sets, content="[[7], [7], [7], [7], []]")
+  debug_inspect(
+    sets.map(set => set.to_sorted_array()),
+    content="[[7], [7], [7], [7], []]",
+  )
 }
 
 ///|
@@ -125,7 +138,10 @@ test "compute sparse live sets over reusable CFG model" {
     live_in.map(set => set.to_sorted_array()),
     content="[[1], [0, 1], [0]]",
   )
-  debug_inspect(live_sets, content="[[0, 1], [0], []]")
+  debug_inspect(
+    live_sets.map(set => set.to_sorted_array()),
+    content="[[0, 1], [0], []]",
+  )
 }
 
 ///|
@@ -443,11 +459,12 @@ test "operand assignment reuses a tied group's resident register" {
     build_function_live_ranges(function),
     allocatable=[r0],
   )
-  for segment in segments_by_value[spilled.id] {
-    segments[segment].location = SegmentSpill
-  }
-  for segment in segments_by_value[resident.id] {
-    segments[segment].location = SegmentReg(r0)
+  for id, segment in segments {
+    if segment.value == spilled {
+      segments[id] = { ..segment, location: SegmentSpill, }
+    } else if segment.value == resident {
+      segments[id] = { ..segment, location: SegmentReg(r0), }
+    }
   }
   assign_segment_operands(
     { sink: plan, edits: plan.edits, },
@@ -690,9 +707,9 @@ test "production fragments cache local allocation metadata" {
     segments.map(segment => {
       (
         segment.weight,
-        segment.has_fixed_constraint,
-        segment.fixed_hint,
-        segment.preference_hint,
+        segment.fixed_hint is Preferred(_),
+        segment.fixed_hint.as_option(),
+        segment.preference_hint.as_option(),
       )
     }),
     content=(
@@ -724,13 +741,12 @@ test "any-location definitions materialize in their stable home" {
   plan.assign_value(value, spill_location(slot))
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value,
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: SegmentReg(register),
     },
   ]
@@ -739,7 +755,7 @@ test "any-location definitions materialize in their stable home" {
     function,
     MachineEnv([register], []),
     segments,
-    [[0]],
+    [OneSegment(0)],
   )
   |> ignore
   debug_inspect(
@@ -770,43 +786,39 @@ test "physical register index preserves classes and bounded fallback" {
 test "production register allocation index orders updates by range end" {
   let segments : Array[AllocationSegment] = [
     {
-      id: 0,
       value: { id: 0, class: Int, },
       range: ProgramRange(ProgramPoint(0, 0), ProgramPoint(0, 2)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 1,
       value: { id: 1, class: Int, },
       range: ProgramRange(ProgramPoint(0, 4), ProgramPoint(0, 6)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 2,
       value: { id: 2, class: Int, },
       range: ProgramRange(ProgramPoint(0, 8), ProgramPoint(0, 10)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
     {
-      id: 3,
       value: { id: 3, class: Int, },
       range: ProgramRange(ProgramPoint(0, 5), ProgramPoint(0, 7)),
+      uses: { start: 0, end: 0, },
       weight: 1,
-      has_fixed_constraint: false,
-      fixed_hint: None,
-      preference_hint: None,
+      fixed_hint: NoPreference,
+      preference_hint: NoPreference,
       location: Unassigned,
     },
   ]
@@ -827,7 +839,7 @@ test "production register allocation index orders updates by range end" {
   let mut segment = allocations.seek(0, ProgramPoint(0, -1))
   while segment >= 0 {
     ordered.push(segment)
-    segment = allocations.next_order[segment]
+    segment = allocations.nodes[segment].next
   }
   debug_inspect(ordered, content="[0, 1, 2]")
   allocations.remove(0, 1)
@@ -840,7 +852,7 @@ test "production register allocation index orders updates by range end" {
   segment = allocations.seek(0, ProgramPoint(0, -1))
   while segment >= 0 {
     ordered.push(segment)
-    segment = allocations.next_order[segment]
+    segment = allocations.nodes[segment].next
   }
   debug_inspect(ordered, content="[0, 2]")
 }
@@ -1088,13 +1100,12 @@ test "parallel phi alias verification rejects different bits and overwritten ali
 test "ordered segment identities retain a shallow allocation index" {
   let count = 1024
   let segments : Array[AllocationSegment] = Array::makei(count, id => {
-    id,
     value: { id, class: Int, },
     range: ProgramRange(ProgramPoint(0, id * 2), ProgramPoint(0, id * 2 + 1)),
+    uses: { start: 0, end: 0, },
     weight: 1,
-    has_fixed_constraint: false,
-    fixed_hint: None,
-    preference_hint: None,
+    fixed_hint: NoPreference,
+    preference_hint: NoPreference,
     location: Unassigned,
   })
   for reversed in [false, true] {
@@ -1113,11 +1124,11 @@ test "ordered segment identities retain a shallow allocation index" {
     let mut depth = 0
     while stack.pop() is Some((node, current)) {
       depth = depth.max(current)
-      if index.left[node] >= 0 {
-        stack.push((index.left[node], current + 1))
+      if index.nodes[node].left >= 0 {
+        stack.push((index.nodes[node].left, current + 1))
       }
-      if index.right[node] >= 0 {
-        stack.push((index.right[node], current + 1))
+      if index.nodes[node].right >= 0 {
+        stack.push((index.nodes[node].right, current + 1))
       }
     }
     assert_true(depth <= 64)
@@ -1127,7 +1138,7 @@ test "ordered segment identities retain a shallow allocation index" {
     let mut cursor = index.seek(0, ProgramPoint(0, -1))
     for id in 0..<count {
       assert_eq(cursor, id)
-      cursor = index.next_order[cursor]
+      cursor = index.nodes[cursor].next
     }
     assert_eq(cursor, -1)
     for id in 0..<count {

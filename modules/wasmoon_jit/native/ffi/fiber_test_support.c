@@ -195,7 +195,7 @@ wasmoon_test_active_fiber_stack_probe_trampoline(void) {
     return WASMOON_GUEST_ADDRESS(active_fiber_stack_probe);
 }
 
-static int WASMOON_GUEST_ABI nested_hostcall_tls_probe(
+static int WASMOON_GUEST_ABI nested_hostcall_slot_probe(
     jit_context_t *ctx,
     int64_t *values,
     void *func_ptr
@@ -214,8 +214,8 @@ static int WASMOON_GUEST_ABI nested_hostcall_tls_probe(
 }
 
 MOONBIT_FFI_EXPORT int64_t
-wasmoon_test_nested_hostcall_tls_probe_trampoline(void) {
-    return WASMOON_GUEST_ADDRESS(nested_hostcall_tls_probe);
+wasmoon_test_nested_hostcall_slot_probe_trampoline(void) {
+    return WASMOON_GUEST_ADDRESS(nested_hostcall_slot_probe);
 }
 
 static int WASMOON_GUEST_ABI nested_activation_exception_probe(
@@ -458,7 +458,7 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_test_fresh_context_scheduling_budget(void) {
 WASMOON_DEFINE_GUEST_TARGET(hostcall_probe_trampoline);
 WASMOON_DEFINE_GUEST_TARGET(fiber_stack_hostcall_probe);
 WASMOON_DEFINE_GUEST_TARGET(active_fiber_stack_probe);
-WASMOON_DEFINE_GUEST_TARGET(nested_hostcall_tls_probe);
+WASMOON_DEFINE_GUEST_TARGET(nested_hostcall_slot_probe);
 WASMOON_DEFINE_GUEST_TARGET(nested_activation_exception_probe);
 WASMOON_DEFINE_GUEST_TARGET(mismatched_try_end_probe);
 WASMOON_DEFINE_GUEST_TARGET(nested_activation_gc_root_probe);

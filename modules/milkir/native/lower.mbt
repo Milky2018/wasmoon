@@ -436,8 +436,7 @@ fn lower_word_pair(
         facts.uses[second.results[0].id] > 0
       )
     ) &&
-    memory_selection(first, facts)
-    is Some({ selection: { base, index: None, .. }, .. }) &&
+    memory_selection(first, facts) is Some({ base, index: None, .. }) &&
     base == first.args[0] else {
     return false
   }
@@ -473,77 +472,80 @@ fn lower_word_pair(
 }
 
 ///|
+#valtype
+priv struct LoweredMemoryAddress {
+  offset : UInt64
+  shift : Int32?
+}
+
+///|
+fn lower_memory_address(
+  builder : @lowering.DirectBuilder,
+  values : Array[@lowering.Value?],
+  instruction : @milkir.Inst,
+  facts : SelectionFacts,
+  source : @native_types.SourceLocation?,
+) -> LoweredMemoryAddress raise NativeLowerError {
+  let value_types = facts.value_types
+  let operands = facts.operand_buffer
+  match memory_selection(instruction, facts) {
+    Some(selected) => {
+      operands.push(
+        lower_pointer_value(
+          builder,
+          values,
+          value_types,
+          facts,
+          selected.base,
+          source,
+        ),
+      )
+      if selected.index is Some(index) {
+        operands.push(demand_value(builder, values, value_types, facts, index))
+        { offset: selected.offset, shift: Some(selected.shift), }
+      } else {
+        { offset: selected.offset, shift: None, }
+      }
+    }
+    None => {
+      let base = instruction.args[0]
+      match instruction.scalar_memory_offset().unwrap() {
+        Immediate(d) => {
+          operands.push(
+            lower_pointer_value(
+              builder, values, value_types, facts, base, source,
+            ),
+          )
+          { offset: d.reinterpret_as_uint64(), shift: None, }
+        }
+        Operand(offset) => {
+          operands.push(
+            lower_address(
+              builder, values, value_types, facts, base, offset, source,
+            ),
+          )
+          { offset: 0UL, shift: None, }
+        }
+      }
+    }
+  }
+}
+
+///|
 fn lower_memory_instruction(
   builder : @lowering.DirectBuilder,
   values : Array[@lowering.Value?],
-  value_types : Array[@native_types.ValueType?],
   instruction : @milkir.Inst,
   memory : @milkir.MemoryOp,
   facts : SelectionFacts,
 ) -> Unit raise NativeLowerError {
   let source = instruction_source(instruction)
+  let value_types = facts.value_types
   let operands = facts.operand_buffer
   let start = operands.length()
-  fn emit(
-    operation : @lowering.Operation,
-    ty : @native_types.ValueType?,
-  ) -> Unit {
-    match ty {
-      Some(ty) =>
-        values[instruction.results[0].id] = Some(
-          builder.emit_value(operation, operands[start:], ty, source),
-        )
-      None => builder.emit_effect(operation, operands[start:], source)
-    }
-  }
-  fn select_address(
-    base : @milkir.Value,
-  ) -> (UInt64, Int32?) raise NativeLowerError {
-    match memory_selection(instruction, facts) {
-      Some(matched) => {
-        let selected = matched.selection
-        operands.push(
-          lower_pointer_value(
-            builder,
-            values,
-            value_types,
-            facts,
-            selected.base,
-            source,
-          ),
-        )
-        if selected.index is Some(index) {
-          operands.push(
-            demand_value(builder, values, value_types, facts, index),
-          )
-          (selected.offset, Some(selected.shift))
-        } else {
-          (selected.offset, None)
-        }
-      }
-      None =>
-        match instruction.scalar_memory_offset().unwrap() {
-          Immediate(d) => {
-            operands.push(
-              lower_pointer_value(
-                builder, values, value_types, facts, base, source,
-              ),
-            )
-            (d.reinterpret_as_uint64(), None)
-          }
-          Operand(offset) => {
-            operands.push(
-              lower_address(
-                builder, values, value_types, facts, base, offset, source,
-              ),
-            )
-            (0UL, None)
-          }
-        }
-    }
-  }
-  match memory {
-    Atomic(Fence) => emit(AtomicFence, None)
+  let (operation, result_type) : (@lowering.Operation, @native_types.ValueType?) = match
+    memory {
+    Atomic(Fence) => (AtomicFence, None)
     Atomic(op) => {
       let (ty, bits) = match op {
         Load(ty, bits)
@@ -599,11 +601,13 @@ fn lower_memory_instruction(
         CompareExchange(_, _) => AtomicCompareExchange(spec)
         Fence => abort("handled above")
       }
-      emit(operation, if op is Store(_, _) { None } else { Some(value_type) })
+      (operation, if op is Store(_, _) { None } else { Some(value_type) })
     }
     Load(result_type) | LoadAt(result_type, _) => {
       let lowered_type = lower_type(result_type)
-      let (offset, shift) = select_address(instruction.args[0])
+      let { offset, shift, } = lower_memory_address(
+        builder, values, instruction, facts, source,
+      )
       let spec = @lowering.LoadSpec(
         access_width_for_type(lowered_type),
         None,
@@ -612,7 +616,7 @@ fn lower_memory_instruction(
         Little,
         None,
       )
-      emit(
+      (
         match shift {
           Some(shift) => LoadIndexed(spec, shift)
           None => Load(spec)
@@ -622,24 +626,33 @@ fn lower_memory_instruction(
     }
     Store(value_type) | StoreAt(value_type, _) => {
       let lowered_type = lower_type(value_type)
-      let (offset, shift) = select_address(instruction.args[0])
-      operands.push(
-        demand_value(builder, values, value_types, facts, instruction.args[1]),
+      let width = access_width_for_type(lowered_type)
+      let { offset, shift, } = lower_memory_address(
+        builder, values, instruction, facts, source,
       )
-      let spec = @lowering.StoreSpec(
-        access_width_for_type(lowered_type),
-        lowered_type,
-        offset,
-        Little,
-        None,
-      )
-      emit(
-        match shift {
-          Some(shift) => StoreIndexed(spec, shift)
-          None => Store(spec)
-        },
-        None,
-      )
+      let spec = @lowering.StoreSpec(width, lowered_type, offset, Little, None)
+      if lowered_type is (I32 | I64) &&
+        facts.constants[instruction.args[1].id] is Some(imm_bits) &&
+        (facts.supports_store_immediate)(width, imm_bits) {
+        (
+          match shift {
+            Some(shift) => StoreIndexedImmediate(spec, shift, imm_bits)
+            None => StoreImmediate(spec, imm_bits)
+          },
+          None,
+        )
+      } else {
+        operands.push(
+          demand_value(builder, values, value_types, facts, instruction.args[1]),
+        )
+        (
+          match shift {
+            Some(shift) => StoreIndexed(spec, shift)
+            None => Store(spec)
+          },
+          None,
+        )
+      }
     }
     LoadNarrow(result_type, bits, signed)
     | LoadNarrowAt(result_type, bits, signed, _) => {
@@ -651,7 +664,9 @@ fn lower_memory_instruction(
           )
       }
       let lowered_type = lower_type(result_type)
-      let (offset, shift) = select_address(instruction.args[0])
+      let { offset, shift, } = lower_memory_address(
+        builder, values, instruction, facts, source,
+      )
       let spec = @lowering.LoadSpec(
         width,
         if signed {
@@ -664,7 +679,7 @@ fn lower_memory_instruction(
         Little,
         None,
       )
-      emit(
+      (
         match shift {
           Some(shift) => LoadIndexed(spec, shift)
           None => Load(spec)
@@ -681,18 +696,32 @@ fn lower_memory_instruction(
           )
       }
       let value_type = lower_type(instruction.args[1].ty)
-      let (offset, shift) = select_address(instruction.args[0])
-      operands.push(
-        demand_value(builder, values, value_types, facts, instruction.args[1]),
+      let { offset, shift, } = lower_memory_address(
+        builder, values, instruction, facts, source,
       )
       let spec = @lowering.StoreSpec(width, value_type, offset, Little, None)
-      emit(
-        match shift {
-          Some(shift) => StoreIndexed(spec, shift)
-          None => Store(spec)
-        },
-        None,
-      )
+      if value_type is (I32 | I64) &&
+        facts.constants[instruction.args[1].id] is Some(imm_bits) &&
+        (facts.supports_store_immediate)(width, imm_bits) {
+        (
+          match shift {
+            Some(shift) => StoreIndexedImmediate(spec, shift, imm_bits)
+            None => StoreImmediate(spec, imm_bits)
+          },
+          None,
+        )
+      } else {
+        operands.push(
+          demand_value(builder, values, value_types, facts, instruction.args[1]),
+        )
+        (
+          match shift {
+            Some(shift) => StoreIndexed(spec, shift)
+            None => Store(spec)
+          },
+          None,
+        )
+      }
     }
     Vector(_) =>
       raise UnsupportedOperation(
@@ -700,6 +729,13 @@ fn lower_memory_instruction(
         instruction_id=instruction.id,
         message="vector memory lowering is not in the scalar memory slice",
       )
+  }
+  match result_type {
+    Some(ty) =>
+      values[instruction.results[0].id] = Some(
+        builder.emit_value(operation, operands[start:], ty, source),
+      )
+    None => builder.emit_effect(operation, operands[start:], source)
   }
   operands.truncate(start)
 }
@@ -735,29 +771,20 @@ fn int_sets_equal(
 }
 
 ///|
-fn add_gc_use(
-  value : @milkir.Value,
-  definitions : @hashset.HashSet[Int32],
-  uses : @hashset.HashSet[Int32],
+fn each_terminator_value(
+  terminator : @milkir.Terminator,
+  visit : (@milkir.Value) -> Unit,
 ) -> Unit {
-  if is_gc_reference_type(value.ty) && !definitions.contains(value.id) {
-    uses.insert(value.id)
-  }
-}
-
-///|
-fn terminator_values(terminator : @milkir.Terminator) -> Array[@milkir.Value] {
   match terminator {
-    Jump(_, arguments) => arguments.copy()
+    Jump(_, arguments) | Return(arguments) => arguments.each(visit)
     Branch(condition, _, true_arguments, _, false_arguments) => {
-      let values = [condition, ..true_arguments]
-      values.append(false_arguments)
-      values
+      visit(condition)
+      true_arguments.each(visit)
+      false_arguments.each(visit)
     }
     Brz(condition, _, _) | Brnz(condition, _, _) | BrTable(condition, _, _) =>
-      [condition]
-    Return(values) => values.copy()
-    Trap(_, _) | TrapExit(_) => []
+      visit(condition)
+    Trap(_, _) | TrapExit(_) => ()
   }
 }
 
@@ -787,6 +814,23 @@ fn compute_gc_roots(
   cfg : @milkir.CFG,
   root_free_extension : (@milkir.ExtOp) -> Bool,
 ) -> Array[Array[Int32]] {
+  let null_constants = Array::make(function.next_value_id, false)
+  for block in function.blocks {
+    for instruction_id in function.block_instruction_ids(block) {
+      let instruction = function.instruction_by_id(instruction_id).unwrap()
+      if instruction.opcode is Scalar(IntConst(0L)) &&
+        instruction.results is [result] &&
+        is_gc_reference_type(result.ty) {
+        null_constants[result.id] = true
+      }
+    }
+  }
+  fn is_tracked_gc_root(value : @milkir.Value) -> Bool {
+    is_gc_reference_type(value.ty) &&
+    !(value.id >= 0 &&
+    value.id < null_constants.length() &&
+    null_constants[value.id])
+  }
   let block_uses : Array[@hashset.HashSet[Int32]] = Array::makei(
     function.next_block_id,
     _ => HashSet([]),
@@ -811,20 +855,24 @@ fn compute_gc_roots(
       }
     }
     for instruction_id in function.block_instruction_ids(block) {
-      let instruction = function.instruction_by_id(instruction_id).unwrap()
+      let instruction = function.instruction_at(instruction_id)
       for operand in instruction.args {
-        add_gc_use(operand, definitions, uses)
+        if is_tracked_gc_root(operand) && !definitions.contains(operand.id) {
+          uses.insert(operand.id)
+        }
       }
       for result in instruction.results {
-        if is_gc_reference_type(result.ty) {
+        if is_tracked_gc_root(result) {
           definitions.insert(result.id)
         }
       }
     }
     if block.terminator is Some(terminator) {
-      for value in terminator_values(terminator) {
-        add_gc_use(value, definitions, uses)
-      }
+      each_terminator_value(terminator, value => {
+        if is_tracked_gc_root(value) && !definitions.contains(value.id) {
+          uses.insert(value.id)
+        }
+      })
     }
     block_uses[block.id] = uses
     block_definitions[block.id] = definitions
@@ -879,11 +927,11 @@ fn compute_gc_roots(
   for block in function.blocks {
     let live = clone_int_set(live_out[block.id])
     if block.terminator is Some(terminator) {
-      for value in terminator_values(terminator) {
-        if is_gc_reference_type(value.ty) {
+      each_terminator_value(terminator, value => {
+        if is_tracked_gc_root(value) {
           live.insert(value.id)
         }
-      }
+      })
     }
     let instruction_ids = function.block_instruction_ids(block)
     let mut position = instruction_ids.length() - 1
@@ -892,12 +940,12 @@ fn compute_gc_roots(
         .instruction_by_id(instruction_ids[position])
         .unwrap()
       for result in instruction.results {
-        if is_gc_reference_type(result.ty) {
+        if is_tracked_gc_root(result) {
           live.remove(result.id)
         }
       }
       for operand in instruction.args {
-        if is_gc_reference_type(operand.ty) {
+        if is_tracked_gc_root(operand) {
           live.insert(operand.id)
         }
       }
@@ -1173,12 +1221,7 @@ fn demand_values(
   facts : SelectionFacts,
   source : Array[@milkir.Value],
 ) -> Array[@lowering.Value] raise NativeLowerError {
-  let result : Array[@lowering.Value] = [
-    for value in source => {
-      demand_value(builder, values, value_types, facts, value)
-    }
-  ]
-  result
+  source.map(value => demand_value(builder, values, value_types, facts, value))
 }
 
 ///|
@@ -1220,47 +1263,18 @@ fn lower_scalar_instruction(
     values[partner.high_result.id] = Some(results[1])
     return
   }
-  fn emit(
-    operation : @lowering.Operation,
-    arguments : ArrayView[@milkir.Value],
-  ) -> Unit raise NativeLowerError {
-    let operands = facts.operand_buffer
-    let start = operands.length()
-    for argument in arguments {
-      operands.push(demand_value(builder, values, value_types, facts, argument))
-    }
-    let result = instruction.results[0]
-    values[result.id] = Some(
-      builder.emit_value(
-        operation,
-        operands[start:],
-        lower_type(result.ty),
-        instruction_source(instruction),
-      ),
-    )
-    operands.truncate(start)
-  }
-  match select_scalar_lowering(instruction, facts) {
-    Some(AddUnsignedI32(base, index)) => {
-      emit(IntAddUnsignedI32, [base, index])
-      return
-    }
-    Some(CompareSelect(CompareImmediate(input, _, bits, cc), yes, no)) => {
-      emit(IntCompareSelectImmediate(cc, bits), [input, yes, no])
-      return
-    }
-    Some(CompareSelect(Compare(left, right, cc), yes, no)) => {
-      emit(IntCompareSelect(cc), [left, right, yes, no])
-      return
-    }
-    Some(CompareImmediate(input, comparison, bits)) => {
-      emit(IntCompareImmediate(comparison, bits), [input])
-      return
-    }
-    Some(IntImmediate(input, operation, bits)) => {
-      emit(IntBinaryImmediate(operation, bits), [input])
-      return
-    }
+  let (operation, arguments) : (@lowering.Operation, ArrayView[@milkir.Value]) = match
+    select_scalar_lowering(instruction, facts) {
+    Some(AddUnsignedI32(base, index)) => (IntAddUnsignedI32, [base, index])
+    Some(CompareSelect(CompareImmediate(input, _, bits, cc), yes, no)) =>
+      (IntCompareSelectImmediate(cc, bits), [input, yes, no])
+    Some(CompareSelect(Compare(left, right, cc), yes, no)) =>
+      (IntCompareSelect(cc), [left, right, yes, no])
+    Some(CompareImmediate(input, comparison, bits)) =>
+      (IntCompareImmediate(comparison, bits), [input])
+    Some(IntUnary(input, operation)) => (IntUnary(operation), [input])
+    Some(IntImmediate(input, operation, bits)) =>
+      (IntBinaryImmediate(operation, bits), [input])
     Some(IntBinaryMask(input, mask)) => {
       let lhs = demand_value(builder, values, value_types, facts, input)
       let result = instruction.results[0]
@@ -1277,20 +1291,19 @@ fn lower_scalar_instruction(
       )
       return
     }
-    Some(ShiftImmediate(input, operation, amount)) => {
-      emit(IntShiftImmediate(operation, amount), [input])
-      return
-    }
-    Some(MultiplyAccumulate(accumulator, left, right, subtract)) => {
-      emit(if subtract { IntMultiplySubtract } else { IntMultiplyAdd }, [
-        accumulator, left, right,
-      ])
-      return
-    }
-    Some(LowBitsShiftedLeft(input, field_bits, amount)) => {
-      emit(IntLowBitsShiftLeft(field_bits, amount), [input])
-      return
-    }
+    Some(ShiftImmediate(input, operation, amount)) =>
+      (IntShiftImmediate(operation, amount), [input])
+    Some(MultiplyAccumulate(accumulator, left, right, subtract)) =>
+      (
+        if subtract {
+          IntMultiplySubtract
+        } else {
+          IntMultiplyAdd
+        },
+        [accumulator, left, right],
+      )
+    Some(LowBitsShiftedLeft(input, field_bits, amount)) =>
+      (IntLowBitsShiftLeft(field_bits, amount), [input])
     Some(XorRotated(other, input, amount)) => {
       let results = builder.emit_with_metadata(
         IntXorRotateRight(amount),
@@ -1304,12 +1317,10 @@ fn lower_scalar_instruction(
       assign_instruction_results(values, instruction, results)
       return
     }
-    Some(AddShiftedLeftImmediate(accumulator, input, amount, disp)) => {
-      emit(IntAddShiftedLeftImmediate(amount, disp), [accumulator, input])
-      return
-    }
-    Some(AddShifted(accumulator, input, amount, right)) => {
-      emit(
+    Some(AddShiftedLeftImmediate(accumulator, input, amount, disp)) =>
+      (IntAddShiftedLeftImmediate(amount, disp), [accumulator, input])
+    Some(AddShifted(accumulator, input, amount, right)) =>
+      (
         if right {
           IntAddShiftedRight(amount)
         } else {
@@ -1317,81 +1328,99 @@ fn lower_scalar_instruction(
         },
         [accumulator, input],
       )
-      return
-    }
-    Some(AndNot(left, inverted)) => {
-      emit(IntAndNot, [left, inverted])
-      return
-    }
-    None => ()
-  }
-  guard instruction.opcode is Scalar(scalar) else {
-    raise InvalidMilkIR(message="demanded instruction is not scalar")
-  }
-  if scalar is Copy &&
-    instruction.args is [argument] &&
-    instruction.results is [result] {
-    let source = demand_value(builder, values, value_types, facts, argument)
-    guard value_types[argument.id] == Some(lower_type(result.ty)) else {
-      raise InvalidMilkIR(
-        message="copy result type does not match its verified operand",
+    Some(AndNot(left, inverted)) => (IntAndNot, [left, inverted])
+    None => {
+      guard instruction.opcode is Scalar(scalar) else {
+        raise InvalidMilkIR(message="demanded instruction is not scalar")
+      }
+      if scalar is Copy &&
+        instruction.args is [argument] &&
+        instruction.results is [result] {
+        let source = demand_value(builder, values, value_types, facts, argument)
+        guard value_types[argument.id] == Some(lower_type(result.ty)) else {
+          raise InvalidMilkIR(
+            message="copy result type does not match its verified operand",
+          )
+        }
+        values[result.id] = Some(source)
+        return
+      }
+      if scalar is Convert(Bitcast) &&
+        instruction.args is [argument] &&
+        instruction.results is [result] {
+        values[result.id] = Some(
+          lower_bitcast_value(
+            builder,
+            demand_value(builder, values, value_types, facts, argument),
+            argument.ty,
+            result.ty,
+            instruction_source(instruction),
+          ),
+        )
+        return
+      }
+      if scalar is IntConst(bits) &&
+        instruction.results is [result] &&
+        (
+          result.ty is Ptr ||
+          result.ty is Ref ||
+          result.ty is CallableRef ||
+          result.ty is OpaqueRef
+        ) {
+        let source = instruction_source(instruction)
+        let lowered = match result.ty {
+          Ptr => {
+            let raw = builder.emit_value(
+              I64Const(bits.reinterpret_as_uint64()),
+              [],
+              I64,
+              source,
+            )
+            builder.emit_value(
+              Convert(Bitcast(I64, Ptr64)),
+              [raw],
+              Ptr64,
+              source,
+            )
+          }
+          Ref | CallableRef | OpaqueRef =>
+            if bits == 0L {
+              builder.emit_value(NullGcRef, [], GcRef64, source)
+            } else {
+              let raw = builder.emit_value(
+                I64Const(bits.reinterpret_as_uint64()),
+                [],
+                I64,
+                source,
+              )
+              builder.emit_value(GcRefFromBits, [raw], GcRef64, source)
+            }
+          _ => abort("matched pointer or reference carrier above")
+        }
+        values[result.id] = Some(lowered)
+        return
+      }
+      (
+        lower_scalar_operation(scalar, instruction, block_id),
+        instruction.args[:],
       )
     }
-    values[result.id] = Some(source)
-    return
   }
-  if scalar is Convert(Bitcast) &&
-    instruction.args is [argument] &&
-    instruction.results is [result] {
-    values[result.id] = Some(
-      lower_bitcast_value(
-        builder,
-        demand_value(builder, values, value_types, facts, argument),
-        argument.ty,
-        result.ty,
-        instruction_source(instruction),
-      ),
-    )
-    return
+  let operands = facts.operand_buffer
+  let start = operands.length()
+  for argument in arguments {
+    operands.push(demand_value(builder, values, value_types, facts, argument))
   }
-  if scalar is IntConst(bits) &&
-    instruction.results is [result] &&
-    (
-      result.ty is Ptr ||
-      result.ty is Ref ||
-      result.ty is CallableRef ||
-      result.ty is OpaqueRef
-    ) {
-    let source = instruction_source(instruction)
-    let lowered = match result.ty {
-      Ptr => {
-        let raw = builder.emit_value(
-          I64Const(bits.reinterpret_as_uint64()),
-          [],
-          I64,
-          source,
-        )
-        builder.emit_value(Convert(Bitcast(I64, Ptr64)), [raw], Ptr64, source)
-      }
-      Ref | CallableRef | OpaqueRef =>
-        if bits == 0L {
-          builder.emit_value(NullGcRef, [], GcRef64, source)
-        } else {
-          let raw = builder.emit_value(
-            I64Const(bits.reinterpret_as_uint64()),
-            [],
-            I64,
-            source,
-          )
-          builder.emit_value(GcRefFromBits, [raw], GcRef64, source)
-        }
-      _ => abort("matched pointer or reference carrier above")
-    }
-    values[result.id] = Some(lowered)
-    return
-  }
-  let operation = lower_scalar_operation(scalar, instruction, block_id)
-  emit(operation, instruction.args)
+  let result = instruction.results[0]
+  values[result.id] = Some(
+    builder.emit_value(
+      operation,
+      operands[start:],
+      lower_type(result.ty),
+      instruction_source(instruction),
+    ),
+  )
+  operands.truncate(start)
 }
 
 ///|
@@ -1414,6 +1443,7 @@ fn lower_instruction(
       | IntUnary(Not)
       | IntBinary(
         Add
+        | And
         | Mul
         | ShiftLeft
         | UnsignedShiftRight
@@ -1421,6 +1451,7 @@ fn lower_instruction(
         | RotateRight,
       )
       | IntCompare(_)
+      | FloatCompare(_)
       | Convert(UnsignedExtend | Bitcast),
     )
     | Vector(Bitwise(Not))) &&
@@ -1447,9 +1478,7 @@ fn lower_instruction(
       return false
     }
     Memory(memory) => {
-      lower_memory_instruction(
-        builder, values, value_types, instruction, memory, facts,
-      )
+      lower_memory_instruction(builder, values, instruction, memory, facts)
       return false
     }
     GlobalValue(global_value) => {
@@ -1573,99 +1602,207 @@ fn lower_terminator(
       let lowered_false_arguments = demand_values(
         builder, values, value_types, facts, false_arguments,
       )
+      fn emit_selected_branch(
+        condition : @milkir.Value,
+        yes_target : @lowering.Block,
+        yes_args : Array[@lowering.Value],
+        no_target : @lowering.Block,
+        no_args : Array[@lowering.Value],
+      ) -> Unit raise NativeLowerError {
+        match select_branch_lowering(condition, facts) {
+          Some(Int(Compare(left, right, comparison))) =>
+            builder.branch_int_compare(
+              comparison,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(Int(CompareImmediate(input, _, bits, comparison))) =>
+            builder.branch_int_compare_immediate(
+              comparison,
+              demand_value(builder, values, value_types, facts, input),
+              bits,
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(Float(left, right, comparison)) =>
+            builder.branch_float_compare(
+              comparison,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(BitTest(left, right, nonzero)) =>
+            builder.branch_bit_test(
+              nonzero,
+              demand_value(builder, values, value_types, facts, left),
+              demand_value(builder, values, value_types, facts, right),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          Some(BitTestImmediate(input, _, bits, nonzero)) =>
+            builder.branch_bit_test_immediate(
+              nonzero,
+              demand_value(builder, values, value_types, facts, input),
+              bits,
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+          None =>
+            builder.branch(
+              demand_value(builder, values, value_types, facts, condition),
+              yes_target,
+              yes_args,
+              no_target,
+              no_args,
+            )
+        }
+      }
+      emit_selected_branch(
+        condition, lowered_true_target, lowered_true_arguments, lowered_false_target,
+        lowered_false_arguments,
+      )
+    }
+    Brnz(condition, true_target, false_target) => {
+      let yes_target = mapped_block(blocks, true_target)
+      let no_target = mapped_block(blocks, false_target)
       match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
+        Some(Int(Compare(left, right, comparison))) =>
           builder.branch_int_compare(
             comparison,
             demand_value(builder, values, value_types, facts, left),
             demand_value(builder, values, value_types, facts, right),
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
+        Some(Int(CompareImmediate(input, _, bits, comparison))) =>
           builder.branch_int_compare_immediate(
             comparison,
             demand_value(builder, values, value_types, facts, input),
             bits,
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(Float(left, right, comparison)) =>
+          builder.branch_float_compare(
+            comparison,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTest(left, right, nonzero)) =>
+          builder.branch_bit_test(
+            nonzero,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTestImmediate(input, _, bits, nonzero)) =>
+          builder.branch_bit_test_immediate(
+            nonzero,
+            demand_value(builder, values, value_types, facts, input),
+            bits,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
         None =>
           builder.branch(
             demand_value(builder, values, value_types, facts, condition),
-            lowered_true_target,
-            lowered_true_arguments,
-            lowered_false_target,
-            lowered_false_arguments,
+            yes_target,
+            [],
+            no_target,
+            [],
           )
       }
     }
-    Brnz(condition, true_target, false_target) =>
+    Brz(condition, true_target, false_target) => {
+      let yes_target = mapped_block(blocks, false_target)
+      let no_target = mapped_block(blocks, true_target)
       match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
+        Some(Int(Compare(left, right, comparison))) =>
           builder.branch_int_compare(
             comparison,
             demand_value(builder, values, value_types, facts, left),
             demand_value(builder, values, value_types, facts, right),
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
+            no_target,
             [],
           )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
+        Some(Int(CompareImmediate(input, _, bits, comparison))) =>
           builder.branch_int_compare_immediate(
             comparison,
             demand_value(builder, values, value_types, facts, input),
             bits,
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
+            no_target,
+            [],
+          )
+        Some(Float(left, right, comparison)) =>
+          builder.branch_float_compare(
+            comparison,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTest(left, right, nonzero)) =>
+          builder.branch_bit_test(
+            nonzero,
+            demand_value(builder, values, value_types, facts, left),
+            demand_value(builder, values, value_types, facts, right),
+            yes_target,
+            [],
+            no_target,
+            [],
+          )
+        Some(BitTestImmediate(input, _, bits, nonzero)) =>
+          builder.branch_bit_test_immediate(
+            nonzero,
+            demand_value(builder, values, value_types, facts, input),
+            bits,
+            yes_target,
+            [],
+            no_target,
             [],
           )
         None =>
           builder.branch(
             demand_value(builder, values, value_types, facts, condition),
-            mapped_block(blocks, true_target),
+            yes_target,
             [],
-            mapped_block(blocks, false_target),
-            [],
-          )
-      }
-    Brz(condition, true_target, false_target) =>
-      match select_branch_lowering(condition, facts) {
-        Some(Compare(left, right, comparison)) =>
-          builder.branch_int_compare(
-            comparison,
-            demand_value(builder, values, value_types, facts, left),
-            demand_value(builder, values, value_types, facts, right),
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
-            [],
-          )
-        Some(CompareImmediate(input, _, bits, comparison)) =>
-          builder.branch_int_compare_immediate(
-            comparison,
-            demand_value(builder, values, value_types, facts, input),
-            bits,
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
-            [],
-          )
-        None =>
-          builder.branch(
-            demand_value(builder, values, value_types, facts, condition),
-            mapped_block(blocks, false_target),
-            [],
-            mapped_block(blocks, true_target),
+            no_target,
             [],
           )
       }
+    }
     BrTable(index, targets, default_target) => {
       let cases : Array[(UInt64, @lowering.Block, Array[@lowering.Value])] = []
       for case_index, target in targets {
@@ -1733,11 +1870,19 @@ fn lower_verified_construction(
     sink.supports_shifted_add_immediate(),
     sink.supports_unsigned_extend_add(),
     sink.supports_indexed_memory(),
+    sink.supports_arbitrary_address_scale(),
+    sink.supports_i64_indexed_memory(),
     sink.supports_wide_multiply(),
     sink.supports_and_not(),
+    sink.supports_int_neg(),
+    sink.supports_reference_compare_fusion(),
+    sink.supports_float_branch_compare(),
+    sink.supports_bit_test_branch(),
+    sink.supports_vector_shift_immediate(),
     parameter_types,
     root_free_extension,
     sink.folds_unsigned_index_into_memory(),
+    fn(width, bits) { sink.supports_store_immediate(width, bits) },
     fn(operation, ty, bits) {
       sink.supports_int_binary_immediate(operation, ty, bits)
     },
@@ -1765,7 +1910,7 @@ fn lower_verified_construction(
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
         if !roots[id].is_empty() {
-          let inst = function.instruction_by_id(id).unwrap()
+          let inst = function.instruction_at(id)
           if !(dialect is Some(lowering) &&
             inst.opcode is Ext(op, _) &&
             (lowering.prefer_scoped_root_site)(op)) {
@@ -1876,7 +2021,7 @@ fn lower_verified_construction(
         skip = false
         continue
       }
-      let instruction = function.instruction_by_id(instruction_id).unwrap()
+      let instruction = function.instruction_at(instruction_id)
       if !terminator_replaced {
         if sink.supports_memory_pairs() &&
           pos + 1 < ids.length() &&
@@ -1887,7 +2032,7 @@ fn lower_verified_construction(
             values,
             facts,
             instruction,
-            function.instruction_by_id(ids[pos + 1]).unwrap(),
+            function.instruction_at(ids[pos + 1]),
           ) {
           skip = true
           continue

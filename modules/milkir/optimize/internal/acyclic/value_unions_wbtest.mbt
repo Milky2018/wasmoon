@@ -92,3 +92,28 @@ test "optimizer candidate extraction rejects equal-cost alternatives" {
   inspect(placement.length(), content="0")
   inspect(func.verify(), content="()")
 }
+
+///|
+test "canonical reads follow links introduced in a nested scope" {
+  let func = @milkir.Function("nested_aliases")
+  let middle = func.add_param(I32)
+  let leaf = func.add_param(I32)
+  func.add_result(I32)
+  let entry = func.new_block0()
+  let root = func.new_value(I32)
+  let inst = func.new_inst(Scalar(IntConst(9L)), [], [root])
+  entry.append_inst(inst)
+  entry.set_terminator(Return([root]))
+  let session = OptimizerSession::new(func)
+  session.record_alias(leaf, middle)
+  let scope = session.begin_scope()
+  session.record_alias(middle, root)
+  inspect(session.canonical_value(leaf).id == root.id, content="true")
+  inspect(session.definition(leaf).unwrap().id == inst.id, content="true")
+  inspect(session.int_constant(leaf) is Some(9L), content="true")
+  inspect(session.has_single_use(leaf), content="true")
+  session.end_scope(scope)
+  inspect(session.canonical_value(leaf).id == middle.id, content="true")
+  inspect(session.definition(leaf) is None, content="true")
+  inspect(session.has_single_use(leaf), content="false")
+}

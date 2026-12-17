@@ -3,35 +3,30 @@ fn check_int_parallel_edits(
   transfers : Array[(Location, Location)],
   scratch_regs : Array[PhysicalReg],
 ) -> Unit raise {
-  let edits : Array[PlanMove] = []
+  let edits : Array[AllocationEdit] = []
   for index, (from, to) in transfers {
     let value : VirtualReg = { id: index, class: Int, }
-    edits.push({ value, from, to, })
+    edits.push({ value, from, to, position: Before(0), })
   }
   check_parallel_edits(edits, scratch_regs)
 }
 
 ///|
 fn check_parallel_edits(
-  edits : Array[PlanMove],
+  edits : Array[AllocationEdit],
   scratch_regs : Array[PhysicalReg],
 ) -> Unit raise {
   let state = PlanState::AllocationContents()
   for edit in edits {
     state.set(edit.value, edit.from)
   }
-  for edit in resolve_plan_moves(edits, MachineEnv([], scratch_regs)) {
+  for edit in MoveResolver().resolve(edits, MachineEnv([], scratch_regs)) {
     for location in [edit.from, edit.to] {
       if location.register() is Some(reg) {
         assert_eq(reg.class, edit.value.class)
       }
     }
-    apply_plan_edit(state, {
-      value: edit.value,
-      from: edit.from,
-      to: edit.to,
-      position: Before(0),
-    })
+    apply_plan_edit(state, edit)
   }
   for edit in edits {
     require_value_at(state, edit.value, edit.to)
@@ -155,11 +150,16 @@ test "a register and spill cycle needs only one physical scratch" {
   let f1 = reg_location({ id: 1, class: Float, })
   let x0 = reg_location({ id: 0, class: FpVector, })
   let x1 = reg_location({ id: 1, class: FpVector, })
-  let cycle : Array[PlanMove] = [
-    { value: { id: 0, class: Float, }, from: f0, to: a, },
-    { value: { id: 1, class: Float, }, from: a, to: b, },
-    { value: { id: 2, class: Float, }, from: b, to: f1, },
-    { value: { id: 3, class: FpVector, }, from: x1, to: x0, },
+  let cycle : Array[AllocationEdit] = [
+    { value: { id: 0, class: Float, }, from: f0, to: a, position: Before(0), },
+    { value: { id: 1, class: Float, }, from: a, to: b, position: Before(0), },
+    { value: { id: 2, class: Float, }, from: b, to: f1, position: Before(0), },
+    {
+      value: { id: 3, class: FpVector, },
+      from: x1,
+      to: x0,
+      position: Before(0),
+    },
   ]
   for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1], [1, 3, 0, 2]] {
     check_parallel_edits(order.map(i => cycle[i]), [
@@ -167,4 +167,29 @@ test "a register and spill cycle needs only one physical scratch" {
       { id: 9, class: FpVector, },
     ])
   }
+}
+
+///|
+test "instruction edit groups release deferred moves and scratch reservations" {
+  let plan = AllocationPlan(2)
+  let scratch : PhysicalReg = { id: 2, class: Int, }
+  let reg = reg_location(scratch)
+  let a = spill_location(0)
+  let b = spill_location(1)
+  let x : VirtualReg = { id: 0, class: Int, }
+  let y : VirtualReg = { id: 1, class: Int, }
+  let work : AllocationWork[AllocationPlan] = {
+    sink: plan,
+    edits: [
+      { value: x, position: Before(0), from: a, to: reg, },
+      { value: x, position: After(0), from: reg, to: reg, },
+      { value: y, position: Before(1), from: b, to: a, },
+    ],
+  }
+  resolve_instruction_edits(work, MachineEnv([], [scratch]))
+  assert_eq(plan.edits, [
+    { value: x, position: Before(0), from: a, to: reg, },
+    { value: y, position: Before(1), from: b, to: reg, },
+    { value: y, position: Before(1), from: reg, to: a, },
+  ])
 }

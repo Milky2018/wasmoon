@@ -22,21 +22,21 @@ typedef int32_t (*hostcall_callback_fn)(void *, int32_t, int64_t, int32_t, int32
 // tag. FuncRef erases that tag at the separately compiled native-stub boundary,
 // while its extern declaration still fixes the pointer and result ABI. Disable
 // only Clang's nominal indirect-function check at this call seam.
-static _Thread_local const hostcall_frame_t *current_hostcall;
+static _Thread_local const jit_context_t *current_hostcall_context;
 
 int jit_hostcall_is_active(const jit_context_t *ctx) {
-    return current_hostcall && current_hostcall->context == ctx;
+    return current_hostcall_context == ctx && ctx != NULL;
 }
 
 static WASMOON_NO_FUNCTION_SANITIZE int32_t call_hostcall_callback(
     const hostcall_frame_t *frame, hostcall_callback_fn callback, void *closure
 ) {
-    const hostcall_frame_t *previous = current_hostcall;
+    const jit_context_t *previous = current_hostcall_context;
     // The callback may replace or clear its own registration.
     if (closure) moonbit_incref(closure);
-    current_hostcall = frame;
+    current_hostcall_context = frame->context;
     int32_t status = callback(closure, frame->index, frame->values, frame->arguments, frame->results);
-    current_hostcall = previous;
+    current_hostcall_context = previous;
     if (closure) moonbit_decref(closure);
     return status;
 }
@@ -218,22 +218,6 @@ MOONBIT_FFI_EXPORT int32_t WASMOON_GUEST_ABI wasmoon_jit_cancel_poll(jit_context
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_cancel_poll_ptr(void) {
     return WASMOON_GUEST_ADDRESS(wasmoon_jit_cancel_poll);
-}
-
-MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_func_idx(void) {
-    return current_hostcall ? current_hostcall->index : -1;
-}
-
-MOONBIT_FFI_EXPORT int64_t wasmoon_jit_get_hostcall_values_ptr(void) {
-    return current_hostcall ? current_hostcall->values : 0;
-}
-
-MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_num_args(void) {
-    return current_hostcall ? current_hostcall->arguments : 0;
-}
-
-MOONBIT_FFI_EXPORT int32_t wasmoon_jit_get_hostcall_num_results(void) {
-    return current_hostcall ? current_hostcall->results : 0;
 }
 
 MOONBIT_FFI_EXPORT void wasmoon_jit_set_hostcall_callback_managed(

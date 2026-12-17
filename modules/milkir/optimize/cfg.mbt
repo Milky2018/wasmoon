@@ -24,37 +24,6 @@ fn PhiAbstractValue::join(
 }
 
 ///|
-
-///|
-fn build_value_array(
-  func : @milkir.Function,
-  value_count : Int32,
-) -> Array[@milkir.Value?] {
-  let values : Array[@milkir.Value?] = Array::make(value_count, None)
-  for (v, _) in func.params {
-    if v.id >= 0 && v.id < value_count {
-      values[v.id] = Some(v)
-    }
-  }
-  for block in func.blocks {
-    for (v, _) in block.params {
-      if v.id >= 0 && v.id < value_count {
-        values[v.id] = Some(v)
-      }
-    }
-    for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      for result in inst.results {
-        if result.id >= 0 && result.id < value_count {
-          values[result.id] = Some(result)
-        }
-      }
-    }
-  }
-  values
-}
-
-///|
 fn build_block_index_array(func : @milkir.Function) -> Array[Int32] {
   let block_count = func.next_block_id
   let block_idx : Array[Int32] = Array::make(block_count, -1)
@@ -97,45 +66,30 @@ fn compress_replace_array(replace_ids : Array[Int32]) -> Unit {
 }
 
 ///|
-fn append_block_argument_pairs(
-  pairs : Array[(Int32, Int32)],
-  target : Int32,
-  arguments : Array[@milkir.Value],
+fn each_block_argument(
   func : @milkir.Function,
   block_idx : Array[Int32],
+  visit : (Int32, @milkir.Value) -> Unit,
 ) -> Unit {
-  if target < 0 || target >= block_idx.length() || block_idx[target] < 0 {
-    return
+  fn edge(target : Int32, arguments : Array[@milkir.Value]) -> Unit {
+    if target < 0 || target >= block_idx.length() || block_idx[target] < 0 {
+      return
+    }
+    let params = func.blocks[block_idx[target]].params
+    for i in 0..<params.length().min(arguments.length()) {
+      visit(params[i].0.id, arguments[i])
+    }
   }
-  let target_block = func.blocks[block_idx[target]]
-  let count = target_block.params.length().min(arguments.length())
-  for i in 0..<count {
-    pairs.push((target_block.params[i].0.id, arguments[i].id))
-  }
-}
-
-///|
-fn collect_block_argument_pairs(
-  func : @milkir.Function,
-  block_idx : Array[Int32],
-) -> Array[(Int32, Int32)] {
-  let pairs : Array[(Int32, Int32)] = []
   for block in func.blocks {
     match block.terminator {
-      Some(Jump(target, arguments)) =>
-        append_block_argument_pairs(pairs, target, arguments, func, block_idx)
+      Some(Jump(target, arguments)) => edge(target, arguments)
       Some(Branch(_, true_target, true_args, false_target, false_args)) => {
-        append_block_argument_pairs(
-          pairs, true_target, true_args, func, block_idx,
-        )
-        append_block_argument_pairs(
-          pairs, false_target, false_args, func, block_idx,
-        )
+        edge(true_target, true_args)
+        edge(false_target, false_args)
       }
       _ => ()
     }
   }
-  pairs
 }
 
 ///|
@@ -229,6 +183,13 @@ fn retain_block_parameters(
 }
 
 ///|
+#valtype
+priv struct PropagationPair {
+  formal : Int32
+  actual : Int32
+}
+
+///|
 /// Constant Block Parameter Elimination
 /// Removes block parameters that always take the same value across all incoming edges.
 /// This mirrors Cranelift's constant-phi removal, but operates on IR block params.
@@ -254,7 +215,10 @@ fn eliminate_constant_block_params_with_analysis(
     None => build_block_index_array(func)
   }
   let value_count = func.next_value_id
-  let state : Array[PhiAbstractValue?] = Array::make(value_count, None)
+  let state : FixedArray[PhiAbstractValue?] = FixedArray::make(
+    value_count,
+    None,
+  )
   for block in body {
     for (v, _) in block.params {
       if v.id >= 0 && v.id < value_count {
@@ -262,15 +226,18 @@ fn eliminate_constant_block_params_with_analysis(
       }
     }
   }
-  // Precompute jump-argument -> target-formal propagation pairs once.
-  // This mirrors Cranelift's block-summary approach and avoids repeated
-  // block/edge lookup work in each solver iteration.
-  let propagation_pairs : Array[(Int32, Int32)] = []
-  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
+  // Every replacement originates at an incoming argument, including the
+  // final target of a transitive alias. Keep those values during the edge walk.
+  let values : FixedArray[@milkir.Value?] = FixedArray::make(value_count, None)
+  let propagation_pairs : Array[PropagationPair] = []
+  each_block_argument(func, block_idx, (formal_id, actual) => {
     if formal_id >= 0 && formal_id < value_count && state[formal_id] is Some(_) {
-      propagation_pairs.push((formal_id, actual_id))
+      propagation_pairs.push({ formal: formal_id, actual: actual.id, })
+      if actual.id >= 0 && actual.id < value_count {
+        values[actual.id] = Some(actual)
+      }
     }
-  }
+  })
   if propagation_pairs.length() == 0 {
     return result
   }
@@ -278,21 +245,21 @@ fn eliminate_constant_block_params_with_analysis(
   // - process each propagation pair once
   // - when a formal changes, only reprocess pairs that depend on it
   // This avoids repeatedly scanning all edges until fixed-point.
-  let dependent_pairs : Array[Array[Int32]?] = Array::make(value_count, None)
+  let dependent_pairs : FixedArray[Array[Int32]?] = FixedArray::make(
+    value_count,
+    None,
+  )
   for pair_idx, pair in propagation_pairs {
-    let (_, actual_id) = pair
+    let actual_id = pair.actual
     if actual_id >= 0 && actual_id < value_count && state[actual_id] is Some(_) {
-      let deps = dependent_pairs[actual_id].unwrap_or([])
-      deps.push(pair_idx)
-      dependent_pairs[actual_id] = Some(deps)
+      match dependent_pairs[actual_id] {
+        Some(deps) => deps.push(pair_idx)
+        None => dependent_pairs[actual_id] = Some([pair_idx])
+      }
     }
   }
-  let queue : Array[Int32] = []
-  let in_queue : Array[Bool] = Array::make(propagation_pairs.length(), false)
-  for pair_idx, _ in propagation_pairs {
-    queue.push(pair_idx)
-    in_queue[pair_idx] = true
-  }
+  let queue = Array::makei(propagation_pairs.length(), i => i)
+  let in_queue = FixedArray::make(propagation_pairs.length(), true)
   let mut queue_head = 0
   let mut steps = 0
   let max_steps = propagation_pairs.length() * 16 + 1024
@@ -301,7 +268,7 @@ fn eliminate_constant_block_params_with_analysis(
     queue_head = queue_head + 1
     in_queue[pair_idx] = false
     steps = steps + 1
-    let (formal_id, actual_id) = propagation_pairs[pair_idx]
+    let { formal: formal_id, actual: actual_id, } = propagation_pairs[pair_idx]
     if formal_id < 0 || formal_id >= value_count {
       continue
     }
@@ -333,7 +300,7 @@ fn eliminate_constant_block_params_with_analysis(
   // A varying SSA phi is still one identity on an edge. Propagating its
   // abstract Many state must not prevent removing an alias with identical incoming identities.
   let identical_sources = Array::make(value_count, -1)
-  for (formal, actual) in propagation_pairs {
+  for { formal, actual, } in propagation_pairs {
     let previous = identical_sources[formal]
     identical_sources[formal] = if previous == -1 || previous == actual {
       actual
@@ -344,7 +311,7 @@ fn eliminate_constant_block_params_with_analysis(
   let reachable = Array::make(func.next_block_id, false)
   let loop_exits = Array::make(func.next_block_id, false)
   if propagation_pairs.any(pair => {
-      state[pair.0] is Some(Many) && identical_sources[pair.0] >= 0
+      state[pair.formal] is Some(Many) && identical_sources[pair.formal] >= 0
     }) {
     let analysis = known.unwrap_or_else(() => FunctionAnalysis::build(func))
     let cfg = analysis.cfg
@@ -368,11 +335,14 @@ fn eliminate_constant_block_params_with_analysis(
       }
     }
   }
-  let params_to_keep : Array[Array[Int32]] = []
+  let params_to_keep : Array[Array[Int32]] = Array::make(func.blocks.length(), [])
   let replace_ids : Array[Int32] = Array::make(value_count, -1)
   let mut will_change = false
-  for block in func.blocks {
-    let keep : Array[Int32] = []
+  for block_i, block in func.blocks {
+    if block.params.is_empty() {
+      continue
+    }
+    let keep : Array[Int32] = Array(capacity=block.params.length())
     for i, param in block.params {
       let (v, _) = param
       if v.id >= 0 && v.id < value_count {
@@ -394,46 +364,38 @@ fn eliminate_constant_block_params_with_analysis(
         keep.push(i)
       }
     }
-    params_to_keep.push(keep)
+    params_to_keep[block_i] = keep
   }
   if !will_change {
     return result
   }
   compress_replace_array(replace_ids)
   retain_block_parameters(func, block_idx, params_to_keep, result)
-  let replace_values : Array[@milkir.Value?] = Array::make(value_count, None)
-  let values = build_value_array(func, value_count)
-  for from_id, to_id in replace_ids {
-    if to_id >= 0 && to_id < value_count && values[to_id] is Some(replacement) {
-      replace_values[from_id] = Some(replacement)
+  fn replacement_for(id : Int32) -> @milkir.Value? {
+    guard id >= 0 && id < value_count else { return None }
+    let to = replace_ids[id]
+    if to >= 0 && to < value_count {
+      values[to]
+    } else {
+      None
     }
+  }
+  let rewrite = (value : @milkir.Value) => {
+    replacement_for(value.id).unwrap_or(value)
   }
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      let mut changed_inst = false
-      for i, op in inst.operands {
-        if op.id >= 0 && op.id < value_count {
-          if replace_values[op.id] is Some(replacement) &&
-            replacement.id != op.id {
-            inst.operands[i] = replacement
-            changed_inst = true
-          }
+      let operands = func.instruction_at(inst_id).operands
+      for i in 0..<operands.length() {
+        let id = operands[i].id
+        if replacement_for(id) is Some(replacement) && replacement.id != id {
+          operands[i] = replacement
+          result.mark_changed()
         }
-      }
-      if changed_inst {
-        result.mark_changed()
       }
     }
     if block.terminator is Some(term) &&
-      rewrite_terminator_values(term, fn(value) {
-        if value.id >= 0 && value.id < value_count {
-          replace_values[value.id].unwrap_or(value)
-        } else {
-          value
-        }
-      })
-      is Some(updated) {
+      rewrite_terminator_values(term, rewrite) is Some(updated) {
       block.set_terminator(updated, metadata=block.terminator_metadata())
       result.mark_changed()
     }
@@ -503,7 +465,7 @@ fn compute_used_block_params(
   // First pass: mark values used directly in instructions
   for block in func.blocks {
     for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
+      let inst = func.instruction_at(inst_id)
       for op in inst.operands {
         if op.id >= 0 && op.id < value_count {
           used[op.id] = true
@@ -556,15 +518,18 @@ fn compute_used_block_params(
   if all_used {
     return used
   }
-  let propagation_edges : Array[Array[Int32]?] = Array::make(value_count, None)
-  for (formal_id, actual_id) in collect_block_argument_pairs(func, block_idx) {
+  let propagation_edges : FixedArray[Array[Int32]?] = FixedArray::make(
+    value_count,
+    None,
+  )
+  each_block_argument(func, block_idx, (formal_id, actual) => {
     if formal_id >= 0 && formal_id < value_count {
       match propagation_edges[formal_id] {
-        Some(edges) => edges.push(actual_id)
-        None => propagation_edges[formal_id] = Some([actual_id])
+        Some(edges) => edges.push(actual.id)
+        None => propagation_edges[formal_id] = Some([actual.id])
       }
     }
-  }
+  })
 
   while worklist.length() > 0 {
     let value_id = worklist.pop().unwrap()
@@ -713,7 +678,7 @@ fn merge_blocks(func : @milkir.Function) -> OptResult {
             continue
           }
           for inst_id in successor.instruction_ids() {
-            block.append_inst(func.instruction_by_id(inst_id).unwrap())
+            block.append_inst(func.instruction_at(inst_id))
           }
           successor.clear_instructions_for_move()
           block.set_terminator(

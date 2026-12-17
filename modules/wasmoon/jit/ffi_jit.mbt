@@ -191,15 +191,6 @@ fn JITContext::has_configured_native_fiber_stack_size(
 }
 
 ///|
-/// Set hostcall callback for JIT -> host bridging.
-fn JITContext::set_hostcall_callback(
-  self : JITContext,
-  callback : () -> @wasmoon_jit.NativeHostcallOutcome,
-) -> Unit {
-  self.ctx.set_hostcall_callback(callback)
-}
-
-///|
 fn JITContext::clear_hostcall_callback(self : JITContext) -> Unit {
   self.ctx.clear_hostcall_callback()
 }

@@ -57,9 +57,6 @@ fn publish_wast_module(
     }
     if ctx.register_named_modules {
       ctx.modules.register(name, prepared.instance)
-      if name == "spectest" || name == "wasi_snapshot_preview1" {
-        ctx.overridden_builtin_modules.insert(name)
-      }
     }
   }
 }

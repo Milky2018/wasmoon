@@ -86,7 +86,7 @@ fn inline_projection_sites(
   for block in function.blocks {
     let ids = function.block_instruction_ids(block)
     for i, id in ids {
-      let inst = function.instruction_by_id(id).unwrap()
+      let inst = function.instruction_at(id)
       if inst.opcode is Ext(op, _) &&
         decode_projection(op) is Some(StructData(_) | ArrayData(0)) &&
         inst.args is [reference] {
