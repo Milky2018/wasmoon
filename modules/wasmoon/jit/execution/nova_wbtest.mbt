@@ -332,3 +332,33 @@ test "Tiered passes vectors and references through a promoted callee" {
     assert_eq(ctx.jit_module.nova_experimental_count(), 0)
   }
 }
+
+///|
+test "Tiered preserves loop locals through polls and charges taken backedges" {
+  let input = nova_input(
+    (
+      #|(module (func (export "run") (param i32) (result i32) (local i32)
+      #|  i32.const 7 local.set 1
+      #|  loop
+      #|    local.get 0 local.get 1 i32.add local.set 1
+      #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      #|  end local.get 1))
+    ),
+  )
+  for enable_cancellation in [false, true] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let (instance, ctx) = instantiate_nova(
+      store,
+      input,
+      Imports(store),
+      budget=Some(400),
+      enable_cancellation~,
+    )
+    defer ctx.close()
+    for promoted in [0, 1] {
+      assert_eq(ctx.call_core_func(store, instance, 0, [I32(20)]), [I32(217)])
+      assert_eq(ctx.jit_module.nova_counts(), (1, promoted))
+    }
+  }
+}

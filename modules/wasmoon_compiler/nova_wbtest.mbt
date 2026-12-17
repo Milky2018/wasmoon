@@ -179,3 +179,22 @@ test "Nova x64 saves R12 across calls with stack results" {
   let restore = assembly.find("mov r12, qword ptr [rsp + 16]").unwrap()
   inspect(save < setup && setup < call && call < restore, content="true")
 }
+
+///|
+test "Nova keeps both loop locals in registers on the backedge" {
+  let source =
+    #|(module (func (param i32) (result i32) (local i32)
+    #|  i32.const 0 local.set 1
+    #|  loop
+    #|    local.get 0 local.get 1 i32.add local.set 1
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end local.get 1))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let edge = body.sources.iter().find_first(s => s.source.line == 12).unwrap()
+    // The decrement sets the flags. Only the conditional jump remains,
+    // including the reserved word for a possible long branch on AArch64.
+    assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
+  }
+}

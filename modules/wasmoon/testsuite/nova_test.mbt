@@ -438,3 +438,78 @@ test "Nova wide arithmetic preserves low and high words" {
     content="matched",
   )
 }
+
+///|
+test "Nova restores loop locals after calls and preserves the untaken branch" {
+  let wat =
+    #|(module
+    #| (func $step (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+    #| (func (export "run") (param i32) (result i32 i32 i32) (local i32 i32)
+    #|  i32.const 7 local.set 1
+    #|  local.get 1
+    #|  loop
+    #|    local.get 0 local.get 1 i32.add local.set 1
+    #|    local.get 2 call $step local.set 2
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end
+    #|  local.get 1 local.get 2))
+  for n in [1, 7] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(n)], nova=true),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova transfers loop arguments across nested and multi-target backedges" {
+  let wat =
+    #|(module (func (export "run") (result i32 i32) (local i32 i32)
+    #|  i32.const 5 local.set 0
+    #|  i32.const 10
+    #|  loop $again (param i32) (result i32)
+    #|    local.get 0 i32.add
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0
+    #|    i32.const 2 i32.gt_u br_if $again
+    #|    local.get 1 i32.const 1 i32.add local.set 1
+    #|    block $exit (param i32) (result i32)
+    #|      local.get 0 br_table $exit $again
+    #|    end
+    #|  end local.get 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova spills older counter aliases and branches on wrapping i32 arithmetic" {
+  let wat =
+    #|(module (func (export "run") (result i32 i32) (local i32 i32)
+    #|  i32.const -3 local.set 0
+    #|  loop (result i32)
+    #|    local.get 0
+    #|    local.get 1 i32.const 1 i32.add local.set 1
+    #|    local.get 0 i32.const 1 i32.add local.tee 0 br_if 0
+    #|  end local.get 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova reloads the outer loop register after leaving a try" {
+  let wat =
+    #|(module (func (export "run") (result i32) (local i32)
+    #|  i32.const 3 local.set 0
+    #|  loop $again
+    #|    try_table
+    #|      local.get 0 i32.const 1 i32.sub local.tee 0 br_if $again
+    #|    end
+    #|  end local.get 0))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}

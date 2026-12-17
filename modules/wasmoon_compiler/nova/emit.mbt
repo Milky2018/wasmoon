@@ -41,7 +41,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       self.live = false
     }
     Br(d) => {
-      cache.sync()
+      self.sync_branch(d)
       self.branch(d)
       self.live = false
     }
@@ -52,7 +52,16 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     BrIf(d) => {
       let cond = self.false_condition()
-      cache.sync()
+      self.sync_branch(d)
+      let dest = self.frames[self.frames.length() - 1 - d]
+      if self.budget is None &&
+        self.handlers == 0 &&
+        dest.header is Some((label, _, mask)) &&
+        mask == cache.dirty &&
+        dest.base + dest.params.length() == cache.stack.length() {
+        out.jump(label, cond=invert_condition(cond))
+        return
+      }
       let skip = out.label()
       out.jump(skip, cond~)
       self.branch(d)
@@ -452,8 +461,10 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       out.test_zero(0, wide=op is I64Eqz)
       self.condition_result(RawEq)
     }
-    I32Add => cache.binary(Add, false)
-    I32Sub => cache.binary(Sub, false)
+    I32Add | I32Sub =>
+      if !self.counter_update(op is I32Sub) {
+        cache.binary(if op is I32Add { Add } else { Sub }, false)
+      }
     I32Mul => cache.binary(Mul, false)
     I32DivS => cache.binary(Div(true, false), false)
     I32DivU => cache.binary(Div(false, false), false)

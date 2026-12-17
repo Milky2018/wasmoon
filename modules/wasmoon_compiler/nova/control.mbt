@@ -6,7 +6,7 @@ priv struct Control {
   base : Int32
   params : Array[@native.ValueType]
   results : Array[@native.ValueType]
-  header : (Int32, Int32)?
+  header : (Int32, Int32, Int32)?
   handler : Int32?
   end_label : Int32
   mut incoming : Bool
@@ -40,7 +40,8 @@ fn Compiler::enter(
   let out = cache.out
   let skip = if else_ is Some(_) { self.false_condition() } else { RawEq }
   if loop_ || else_ is Some(_) {
-    cache.sync()
+    // A cancellation poll is a call and clobbers all local registers.
+    cache.sync(keep_locals=loop_ && self.ctx.poll is None)
   }
   let alternative = match else_ {
     Some(no) => {
@@ -51,13 +52,26 @@ fn Compiler::enter(
     None => None
   }
   let header = if loop_ {
+    // Also seed the leading local.get operands on first entry, so a
+    // parameter or zero-initialized accumulator can stay in its register.
+    if self.ctx.poll is None {
+      let mut mask = cache.dirty
+      for op in body {
+        guard op is LocalGet(i) else { break }
+        if cache.locals[i + 1] is Slot(slot) && cache.can_cache(slot) {
+          mask = mask | (1 << slot)
+        }
+      }
+      cache.merge_locals(mask)
+      cache.dirty = mask
+    }
     let label = out.label()
     out.bind(label)
     let start = out.pc()
     if self.ctx.poll is Some(poll) {
       out.poll(poll)
     }
-    Some((label, start))
+    Some((label, start, cache.dirty))
   } else {
     None
   }
@@ -125,11 +139,19 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
 }
 
 ///|
+fn Compiler::sync_branch(self : Compiler, depth : Int32) -> Unit {
+  let dest = self.frames[self.frames.length() - 1 - depth]
+  // Handler cleanup calls helpers. Both paths must agree on stack homes.
+  self.cache.sync(keep_locals=dest.header is Some(_) && self.handlers == 0)
+}
+
+///|
 fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
   self.close_handlers(depth)
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
-    Some((loop_, start)) => {
+    Some((loop_, start, mask)) => {
+      self.cache.merge_locals(mask)
       self.cache.transfer(dest.base, dest.params.length())
       self.debit(loop_header=start)
       self.cache.out.jump(loop_)

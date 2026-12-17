@@ -90,7 +90,10 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
 
 Track stack height, arities, labels and destination slots on a control stack.
 Choose fixed frame slots at joins and establish loop headers before emitting
-their bodies. Backedges pass loop parameters. Block exits pass results.
+their bodies. Each loop records which scalar locals live in fixed registers.
+A taken backedge passes loop parameters and spills or reloads only locals
+whose locations differ from the header. A cancellation poll requires all
+locals in stack slots. Block exits pass results.
 
 Resolve branch depth at compile time. At a branch, operands already have
 canonical slots. Branch arguments move only towards lower slots, so copying

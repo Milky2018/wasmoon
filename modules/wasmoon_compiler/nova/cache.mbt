@@ -171,18 +171,38 @@ fn CacheState::cached(self : CacheState, slot : Int32) -> Bool {
 }
 
 ///|
+fn CacheState::can_cache(self : CacheState, slot : Int32) -> Bool {
+  slot <= (if self.out.arm { 5 } else { 2 })
+}
+
+///|
 fn CacheState::local_reg(self : CacheState, slot : Int32) -> Int32 {
   slot + (if self.out.arm { 2 } else { 5 })
 }
 
 ///|
-fn CacheState::sync(self : CacheState) -> Unit {
-  if self.dirty != 0 {
-    for slot in 1..<6 {
+/// Each eligible scalar has a fixed register. Emit just the transfers
+/// needed by the destination, without changing the fallthrough state.
+fn CacheState::merge_locals(self : CacheState, target : Int32) -> Unit {
+  let changed = self.dirty ^ target
+  if changed == 0 {
+    return
+  }
+  for slot in 1..<6 {
+    if (changed & (1 << slot)) != 0 {
       if self.cached(slot) {
         self.out.store(self.local_reg(slot), slot * 8)
+      } else {
+        self.out.load(self.local_reg(slot), self.out.sp, slot * 8)
       }
     }
+  }
+}
+
+///|
+fn CacheState::sync(self : CacheState, keep_locals~ : Bool = false) -> Unit {
+  if !keep_locals {
+    self.merge_locals(0)
     self.dirty = 0
   }
   for i in 0..<self.stack.length() {
@@ -223,13 +243,8 @@ fn CacheState::write_local(
   let value = self.pop()
   let target = self.locals[index + 1]
   let dst = target.slot()
-  // A preceding local.get can still name this home across a local.set.
-  for i, loc in self.stack {
-    if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {
-      self.spill(i)
-    }
-  }
-  if target is Slot(_) && dst <= (if self.out.arm { 5 } else { 2 }) {
+  self.spill_aliases(dst)
+  if target is Slot(_) && self.can_cache(dst) {
     self.read(value, self.local_reg(dst))
     self.dirty = self.dirty | (1 << dst)
   } else if value is Vector(_) {
@@ -325,4 +340,14 @@ fn CacheState::restore(
 fn CacheState::root_result(self : CacheState) -> Unit {
   self.out.store(0, self.next() * 8)
   self.push_home(GcRef64)
+}
+
+///|
+fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
+  // A preceding local.get can still name this home across a local.set.
+  for i, loc in self.stack {
+    if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {
+      self.spill(i)
+    }
+  }
 }
