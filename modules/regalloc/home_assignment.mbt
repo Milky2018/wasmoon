@@ -110,7 +110,10 @@ fn[F : FunctionView] spill_home_candidates_can_share(
   occupants : Array[VirtualReg],
 ) -> Bool {
   for candidate in candidates {
-    for occupant in occupants {
+    // Recent occupants are more likely to overlap. Keep first-fit slot order
+    // and check the entire history before accepting a slot.
+    for i = occupants.length() - 1; i >= 0; i = i - 1 {
+      let occupant = occupants[i]
       if !spill_home_types_match(function, candidate, occupant) {
         return false
       }
