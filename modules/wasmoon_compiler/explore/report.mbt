@@ -157,7 +157,6 @@ fn Report::record(
   let params = ft.params.map(t => t.to_string()).join(", ")
   let results = ft.results.map(t => t.to_string()).join(", ")
   let stages : Map[String, String] = Map([])
-  let name = @compiler.jit_function_name(self.module_, index)
   if self.wants("source") {
     let locations = if self.html && body_index < self.sources.length() {
       self.sources[body_index]
@@ -222,7 +221,7 @@ fn Report::record(
   }
   self.functions.push({
     index,
-    name,
+    name: event.name,
     signature: "(\{params}) -> (\{results})",
     stages,
     native,

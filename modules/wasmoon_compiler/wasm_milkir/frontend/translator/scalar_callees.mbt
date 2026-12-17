@@ -36,15 +36,23 @@ fn count_leaf_body(
 /// plus small GC reads and constructors. Semantic entry polls are preserved;
 /// tuned memory leaves may also contain bounded linear-memory stores.
 /// The formbt switch `include_void_leaves` also admits size helpers that
-/// return an i32. Imports are excluded.
+/// return an i32. Imports are excluded. Supply the local body mask only when
+/// private table specialization cannot introduce additional inline targets.
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,
+  local_compile_mask? : Array[Bool],
   include_void_leaves~ : Bool = false,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> Map[Int32, @milkir.Function] {
   let result : Map[Int32, @milkir.Function] = Map([])
   for index, code in module_.codes {
+    // With call_ref or incomplete analysis the last-user entry is absent.
+    if local_compile_mask is Some(mask) &&
+      mask.get(index) == Some(false) &&
+      self.last_inline_users.get(index) == Some(NO_INLINE_USER) {
+      continue
+    }
     // Bound translation work structurally, then let the IR cost/effect model
     // decide eligibility. Do not maintain an opcode or integer-only whitelist.
     if code.locals.length() > 8 ||

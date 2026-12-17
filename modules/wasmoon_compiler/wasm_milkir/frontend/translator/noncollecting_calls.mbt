@@ -189,6 +189,9 @@ fn scalar_instruction(instruction : @types.Instruction) -> Bool {
 }
 
 ///|
+const NO_INLINE_USER : Int32 = -1
+
+///|
 /// A least fixed point admits only closed acyclic local call chains. Imports,
 /// recursion, unknown operations and exhausted analysis bounds keep full roots.
 /// Keep polling summaries separate from the noncollecting call protocol.
@@ -295,7 +298,7 @@ fn noncollecting_local_functions(
   // Callers were visited in module order. A template can be consumed by
   // its own compilation after its last direct user has been translated.
   let last_users = if can_track_last_users {
-    callers.map(indices => indices.last().unwrap_or(-1))
+    callers.map(indices => indices.last().unwrap_or(NO_INLINE_USER))
   } else {
     []
   }

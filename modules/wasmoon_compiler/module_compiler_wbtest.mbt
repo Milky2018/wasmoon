@@ -137,3 +137,95 @@ test "ordinary compilation stops at the first lowering failure" {
   }
   assert_eq(attempts, [0])
 }
+
+///|
+test "batch and compilation names agree across aliases, imports and a sparse mask" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #|  (import "env" "f" (func))
+      #|  (func) (func) (func) (func)
+      #|  (export "import" (func 0))
+      #|  (export "" (func 1))
+      #|  (export "first" (func 1))
+      #|  (export "alias" (func 1))
+      #|  (export "export" (func 2)))
+    ),
+  )
+  m.func_names[1] = ""
+  m.func_names[2] = "debug"
+  let names = build_jit_function_names(m)
+  assert_eq(names, ["import", "first", "debug", "func_3", "func_4"])
+  for i, name in names {
+    assert_eq(name, jit_function_name(m, i))
+  }
+  let translated = []
+  let reported = []
+  let _ = compile_module_to_jit(
+    m,
+    debug=false,
+    dump_on_trap=false,
+    opt_level=2,
+    target=Some(AArch64),
+    local_compile_mask=Some([true, true, false, true]),
+    diagnostics=Some({
+      function_index: None,
+      milkir: false,
+      optimized: false,
+      vcode: NoVCode,
+      on_function: event => reported.push(event.name),
+    }),
+    on_progress=event => {
+      if event.stage is Translate {
+        translated.push(event.func_name.unwrap())
+      }
+      None
+    },
+  )
+  assert_eq(translated, ["first", "debug", "func_4"])
+  assert_eq(reported, translated)
+}
+
+///|
+test "masked scalar templates include transitive callees but skip unrelated leaves" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #|  (import "env" "f" (func))
+      #|  (func (result i32) call 2)
+      #|  (func (result i32) call 3)
+      #|  (func (result i32) i32.const 42)
+      #|  (func (result i32) i32.const 99))
+    ),
+  )
+  let ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    wasm_frontend_embedding_environment(),
+  )
+  let templates = ctx.scalar_callees(m, local_compile_mask=[
+    true, false, false, false,
+  ])
+  assert_true(templates.contains(1))
+  assert_true(templates.contains(2))
+  assert_true(templates.contains(3))
+  assert_false(templates.contains(4))
+}
+
+///|
+test "masked compilation preserves guarded call_ref candidates" {
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #|  (type $t (func (result i32)))
+      #|  (func (param (ref $t)) (result i32) local.get 0 call_ref $t)
+      #|  (func (type $t) i32.const 42))
+    ),
+  )
+  let ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    wasm_frontend_embedding_environment(),
+  )
+  assert_true(
+    ctx.scalar_callees(m, local_compile_mask=[true, false]).contains(1),
+  )
+}

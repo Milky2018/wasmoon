@@ -191,6 +191,7 @@ pub(all) struct JitDiagnosticsObserver {
 
 pub(all) struct JitFunctionDiagnostics {
   index : Int32
+  name : String
   milkir : String?
   optimized : String?
   native : Result[NativeSnapshot, String]
