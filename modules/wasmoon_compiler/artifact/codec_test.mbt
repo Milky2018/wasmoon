@@ -84,6 +84,45 @@ test "codec round-trips every artifact field" {
 }
 
 ///|
+test "decoder shares identical file names and validates changed bytes" {
+  let original = sample_artifact()
+  let first = @native.SourceLocation("源-a.wasm", 1, 2)
+  let second = @native.SourceLocation("源-b.wasm", 3, 4)
+  let artifact = {
+    ..original,
+    functions: [
+      {
+        ..original.functions[0],
+        sources: [
+          SourceSite(0, first),
+          SourceSite(1, { ..first, line: 2, }),
+          SourceSite(2, second),
+          SourceSite(3, second),
+        ],
+      },
+    ],
+  }
+  let encoded = @artifact.encode(artifact)
+  let decoded = @artifact.decode(encoded)
+  assert_eq(decoded, artifact)
+  let sources = decoded.functions[0].sources
+  assert_true(physical_equal(sources[0].source.file, sources[1].source.file))
+  let suffix = b"-a.wasm"
+  let duplicate = encoded.rev_find(suffix[:]).unwrap()
+  let line = duplicate + suffix.length()
+  assert_true(
+    decode_error(encoded[:line].to_owned())
+    is Truncated(field="function.source.line", ..),
+  )
+  let broken = encoded.to_array()
+  broken[duplicate + 1] = b'\xFF'
+  assert_true(
+    decode_error(Bytes::from_array(broken))
+    is InvalidUtf8(field="function.source.file"),
+  )
+}
+
+///|
 test "decoder returns structured format errors" {
   let encoded = @artifact.encode(sample_artifact())
   let bad_magic = encoded.to_array()
