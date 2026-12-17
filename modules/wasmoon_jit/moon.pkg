@@ -19,7 +19,7 @@ import {
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon_jit/artifact",
   "Milky2018/wasmoon_jit/perf",
-  "moonbitlang/x/crypto",
+  "Milky2018/sha256",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/encoding/hex",

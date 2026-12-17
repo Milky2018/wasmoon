@@ -17,7 +17,7 @@ let native_codegen_revision : String = codegen_revision(
 
 ///|
 pub fn codegen_revision(layout_bytes : Bytes) -> String {
-  let layout = @hex.encode(Bytes::from_array(@crypto.sha256(layout_bytes)))
+  let layout = @hex.encode(@sha256.sha256(layout_bytes))
   let mode = if @context_layout.offset_references_enabled() {
     "-offset-experiment-11"
   } else {
@@ -1299,12 +1299,8 @@ pub fn artifact_module_identity(
 ) -> @artifact.ModuleIdentity {
   {
     name,
-    source_digest: {
-      bytes: Bytes::from_iter(@crypto.sha256(source_module).iter()),
-    },
-    semantic_features_digest: {
-      bytes: Bytes::from_iter(@crypto.sha256(semantic_features).iter()),
-    },
+    source_digest: { bytes: @sha256.sha256(source_module), },
+    semantic_features_digest: { bytes: @sha256.sha256(semantic_features), },
   }
 }
 

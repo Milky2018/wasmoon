@@ -20,7 +20,7 @@ import {
   "Milky2018/wasm_core/encoder",
   "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_compiler/perf",
-  "moonbitlang/x/crypto",
+  "Milky2018/sha256",
   "moonbitlang/core/encoding/hex",
 }
 

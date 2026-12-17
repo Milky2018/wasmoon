@@ -66,9 +66,7 @@ pub fn CompilationPlan::scalar_cache_keys(
   }
   let layout_bytes = @encoder.encode_bytes(layout)
   append_i64_identity_bytes(features, layout_bytes.length().to_int64())
-  let layout_digest = Bytes::from_array(
-    @crypto.sha256(Bytes::from_array(features) + layout_bytes),
-  )
+  let layout_digest = @sha256.sha256(Bytes::from_array(features) + layout_bytes)
   let unit = @types.Module()
   unit.type_rec_groups.push(0)
   unit.funcs.push(0)
