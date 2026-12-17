@@ -3,6 +3,7 @@ package "Milky2018/wasmoon/jit/execution"
 
 import {
   "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon/jit",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon_compiler/artifact",
@@ -13,6 +14,8 @@ import {
 
 // Values
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
+
+pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
 
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension~ : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
@@ -35,6 +38,8 @@ pub fn init_bulk_segments(@types.Module, @jit.JITModule, @runtime.ModuleInstance
 pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Int64 raise @runtime.RuntimeError
 
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
+
+pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, budget? : Int32?, enable_cancellation? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]]) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError
 
 pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 
@@ -130,6 +135,7 @@ pub fn JITModuleContext::call_core_func_resumable_with_exception(Self, @runtime.
 pub fn JITModuleContext::call_core_func_with_exception(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallWithExceptionResult raise JITCoreCallError
 pub fn JITModuleContext::close(Self) -> Unit
 pub fn JITModuleContext::install_hostcall_dispatcher(Self, @runtime.Store, @runtime.ModuleInstance, before_dispatch? : () -> Unit raise @runtime.RuntimeError, after_dispatch? : () -> Unit raise @runtime.RuntimeError, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> Unit raise @runtime.RuntimeError
+pub fn JITModuleContext::run_start(Self, @runtime.Store, @runtime.ModuleInstance, @validator.ValidatedModule) -> Unit raise @runtime.RuntimeError
 
 // Type aliases
 

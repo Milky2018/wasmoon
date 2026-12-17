@@ -290,6 +290,8 @@ pub struct CompilationPlan {
   priv subtype_reason : String?
   priv formbt : Bool
   priv closed_table : Bool
+  priv mutable_callee : ((Int32) -> Bool)?
+  priv promotion : (Int32, NovaCompiler)?
 }
 
 ///|
@@ -428,6 +430,8 @@ fn plan_jit_compilation(
     subtype_reason,
     formbt,
     closed_table,
+    mutable_callee: None,
+    promotion: None,
     mask: effective_compile_mask,
     count: if selected > 0 {
       selected
@@ -887,6 +891,8 @@ pub fn CompilationPlan::compile(
     formbt,
     closed_table,
     subtype_reason,
+    mutable_callee,
+    promotion,
   } = self
   let enable_cancellation = manifest.policy.cancellation_safepoints
   let nan_canonicalization = manifest.policy.nan_canonicalization
@@ -900,23 +906,32 @@ pub fn CompilationPlan::compile(
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
     }
   }
-  let translation_ctx = @wasm_frontend.translation_context_from_module(
-    mod_,
-    wasm_frontend_embedding_environment(
-      cancellation_safepoints=enable_cancellation,
-      context_shape=manifest.context_shape,
-    ),
-    memory_max_override=actual_memory_max,
-  )
-  let wasm_validation_context = @wasm_frontend.wasm_validation_context(
-    translation_ctx,
-  )
+  let (translation_ctx, wasm_validation_context) = if promotion
+    is Some((_, nova)) &&
+    nova.frontend is Some(frontend) {
+    frontend
+  } else {
+    let ctx = @wasm_frontend.translation_context_from_module(
+      mod_,
+      wasm_frontend_embedding_environment(
+        cancellation_safepoints=enable_cancellation,
+        context_shape=manifest.context_shape,
+      ),
+      memory_max_override=actual_memory_max,
+    )
+    let frontend = (ctx, @wasm_frontend.wasm_validation_context(ctx))
+    if promotion is Some((_, nova)) {
+      nova.frontend = Some(frontend)
+    }
+    frontend
+  }
   let immutable_tables = if closed_table {
     private_tables(mod_)
   } else {
     Map([])
   }
-  let scalar_callees = if opt_level >= 2 || formbt {
+  let scalar_callees = if manifest.policy.call_binding is DirectBody &&
+    (opt_level >= 2 || formbt) {
     @wasm_frontend.scalar_callees(
       translation_ctx,
       mod_,
@@ -932,15 +947,24 @@ pub fn CompilationPlan::compile(
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
-  let native_compiler = NativeCompiler::for_manifest(manifest)
-  let mut import_func_idx = 0
-  for imp in mod_.imports {
-    if imp.desc is Func(type_idx) {
-      let func_type = mod_.validated_func_type_at(type_idx)
-      imports.push(
-        wasm_import_identity(import_func_idx, imp.mod_name, imp.name, func_type),
-      )
-      import_func_idx = import_func_idx + 1
+  let native_compiler = {
+    ..NativeCompiler::for_manifest(manifest),
+    mutable_callee,
+  }
+  // Nova collects only the imports referenced by the promoted body.
+  if promotion is None {
+    for imp in mod_.imports {
+      if imp.desc is Func(type_idx) {
+        let func_type = mod_.validated_func_type_at(type_idx)
+        imports.push(
+          wasm_import_identity(
+            imports.length(),
+            imp.mod_name,
+            imp.name,
+            func_type,
+          ),
+        )
+      }
     }
   }
   if module_preparation_tick is Some(tick) {
@@ -1251,20 +1275,25 @@ pub fn CompilationPlan::compile(
       )
     }
   }
-  compile_planned_functions(
-    mod_.codes.length(),
-    num_imports,
-    order,
-    compile_mask,
-    diagnostics,
-    compile_body,
-  )
+  if promotion is Some((body, _)) {
+    compile_body(body, num_imports + body, None)
+  } else {
+    compile_planned_functions(
+      mod_.codes.length(),
+      num_imports,
+      order,
+      compile_mask,
+      diagnostics,
+      compile_body,
+    )
+  }
   if order is Some(_) {
     functions.sort_by((a, b) => {
       a.identity.function_index.compare(b.identity.function_index)
     })
   }
-  if !link_module_functions(functions) {
+  if manifest.policy.call_binding is DirectBody &&
+    !link_module_functions(functions) {
     let message = "module code image exceeds the native size limit"
     emit_compile_progress(
       on_progress,

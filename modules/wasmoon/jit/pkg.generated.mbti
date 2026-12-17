@@ -112,7 +112,9 @@ pub fn JITModule::has_configured_native_fiber_stack_size(Self) -> Bool
 pub fn JITModule::init_indirect_table(Self, Int32, Array[(Int32, Int32, Int32)]) -> Unit
 pub fn JITModule::init_shared_tables(Self, Array[@ffi.JITTable?], Array[(Int32, Int32, Int32?, Int32)]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
-pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
+pub fn JITModule::load_nova(@wasmoon_compiler.NovaCompiler, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, function_names? : Array[String], resource_budget? : @runtime.ResourceBudget?, budget? : Int32?) -> Self raise
+pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, start? : Int32?, function_names? : Array[String], debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
+pub fn JITModule::nova_counts(Self) -> (Int32, Int32)
 pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFuncrefRegistration) -> Unit
 pub fn JITModule::prepare_continuations(Self, Array[@types.SubType], @execution.NativeExecutionState) -> Unit raise JITTrap
 pub fn JITModule::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> @wasmoon_jit.PreparedGCEnvironment raise @wasmoon_jit.GCSetupError
@@ -124,7 +126,7 @@ pub fn JITModule::set_cooperative_scheduling(Self, Bool, quantum? : Int32) -> Bo
 pub fn JITModule::set_exception_arena(Self, @ffi.NativeExceptionArena) -> Unit
 pub fn JITModule::set_execution_scope(Self, @runtime.ExecutionScope?) -> Bool
 pub fn JITModule::set_gc_heap(Self, @ffi.GCHeapHandle) -> Unit
-pub fn JITModule::set_hostcall_frame_callback(Self, (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome) -> Unit
+pub fn JITModule::set_hostcall_frame_callback(Self, (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome, on_nova_error? : (@runtime.RuntimeError) -> Bool) -> Unit
 pub fn JITModule::set_memory(Self, @ffi.MemoryDescriptor) -> Unit
 pub fn JITModule::set_memory_pointers(Self, Array[@ffi.MemoryInfo]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::setup_gc(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise @wasmoon_jit.GCSetupError

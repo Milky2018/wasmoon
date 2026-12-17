@@ -346,6 +346,8 @@ void free_context_internal(jit_context_t *ctx) {
     }
 
     if (ctx_func_table(ctx)) moonbit_decref(ctx_func_table(ctx));
+    if (ctx_runtime(ctx)->nova_cells) moonbit_decref(ctx_runtime(ctx)->nova_cells);
+    if (ctx_runtime(ctx)->nova_targets) moonbit_decref(ctx_runtime(ctx)->nova_targets);
     ctx_clear_table_bindings(ctx);
     if (!ctx_runtime(ctx)->layout) {
         free(ctx_tables(ctx));
@@ -1043,9 +1045,25 @@ static const int32_t native_layout_fields[] = {
     offsetof(jit_callable_registry_t, direct_span),
     offsetof(jit_callable_registry_t, function_positions),
     offsetof(jit_callable_registry_t, function_pointers),
+    (int32_t)offsetof(jit_runtime_state_t, nova_cells) - (int32_t)offsetof(jit_context_owner_t, abi),
+    (int32_t)offsetof(jit_runtime_state_t, nova_targets) - (int32_t)offsetof(jit_context_owner_t, abi),
 };
 
 // Managed callable binding shares the context lifecycle translation unit.
+
+MOONBIT_FFI_EXPORT int32_t wasmoon_jit_bind_nova(
+    void *managed_context, int64_t *cells, int64_t *targets
+) {
+    jit_context_t *ctx = (jit_context_t *)(uintptr_t)wasmoon_jit_context_ptr(managed_context);
+    if (!ctx || ctx_runtime(ctx)->nova_cells ||
+        Moonbit_array_length(targets) != ctx_func_count(ctx) ||
+        Moonbit_array_length(cells) != 2LL * ctx_func_count(ctx)) return 0;
+    moonbit_incref(cells);
+    moonbit_incref(targets);
+    ctx_runtime(ctx)->nova_cells = cells;
+    ctx_runtime(ctx)->nova_targets = targets;
+    return 1;
+}
 
 
 MOONBIT_FFI_EXPORT void wasmoon_jit_bind_callable_registry(

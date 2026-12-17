@@ -319,8 +319,9 @@ pub fn compare_jit_interp(
   source : String,
   func_name : String,
   args : Array[@types.Value],
+  nova~ : Bool = false,
 ) -> CompareResult {
-  compare_jit_interp_with_opt_level(source, func_name, args, 0)
+  compare_jit_interp_with_opt_level(source, func_name, args, 0, nova~)
 }
 
 ///|
@@ -330,6 +331,7 @@ pub fn compare_jit_interp_with_opt_level(
   func_name : String,
   args : Array[@types.Value],
   opt_level : Int32,
+  nova~ : Bool = false,
 ) -> CompareResult {
   // Parse the WAT source
   let mod_ = @wat.parse(source) catch {
@@ -354,7 +356,12 @@ pub fn compare_jit_interp_with_opt_level(
   }
 
   // Get function type
-  let func_type_idx = mod_.funcs[idx]
+  let body_index = idx - @types.count_func_imports(mod_.imports)
+  guard body_index >= 0 else {
+    let error = "Expected a defined function"
+    return { jit_result: Err(error), interp_result: Err(error), match_: false, }
+  }
+  let func_type_idx = mod_.funcs[body_index]
   let func_type = mod_.validated_func_type_at(func_type_idx)
   let param_types = func_type.params
   let result_types = func_type.results
@@ -372,7 +379,14 @@ pub fn compare_jit_interp_with_opt_level(
 
   // Run JIT
   let jit_result = run_jit_with_opt_level(
-    mod_, func_name, idx, args, param_types, result_types, opt_level,
+    mod_,
+    func_name,
+    idx,
+    args,
+    param_types,
+    result_types,
+    opt_level,
+    nova~,
   )
 
   // Compare results
@@ -435,12 +449,29 @@ fn run_jit_with_opt_level(
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
   opt_level : Int32,
+  nova~ : Bool = false,
 ) -> Result[Array[@types.Value], String] {
   func_name |> ignore
   try {
     let store = @runtime.Store::with_c_heap()
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
+    if nova {
+      let (instance, ctx) = @core_jit.instantiate_nova(
+        store,
+        @validator.ValidatedModule::new(mod_),
+        linker.build_imports(),
+      )
+      defer ctx.close()
+      let values = ctx.call_core_func(store, instance, func_idx, args) catch {
+        err => return Err(err.to_string())
+      }
+      let (baseline, optimized) = ctx.jit_module.nova_counts()
+      guard baseline > 0 && optimized == 0 else {
+        return Err("expected Nova baseline execution")
+      }
+      return Ok(values)
+    }
     let instance = @executor.instantiate_with_linker(linker, "test", mod_)
     let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
       mod_,

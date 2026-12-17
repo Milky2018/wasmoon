@@ -1,4 +1,5 @@
-This document describes the calling convention and ABI used by wasmoon’s JIT compiler on AArch64.
+This document describes Wasmoon's AArch64 calling convention, shared native
+context layout and selected x64 ABI rules.
 
 The current direction is to be faithful to Cranelift’s AppleAarch64 ABI, including a Cranelift-style “special VMContext parameter” and the `enable_pinned_reg()` behavior.
 
@@ -81,6 +82,11 @@ frame and argument area in the chain, independent of the number of calls.
 - Float returns: `V0-V7` (up to 8 values)
 - SRET: when return values exceed register capacity, `X8` points to the return buffer
 
+On x64 the hidden result pointer uses callee-saved `R12`. For a nested call
+with stack results, Nova saves the incoming `R12` above the result area and
+restores it after the callee pops its stack arguments. A tail call forwards
+the incoming result pointer.
+
 ## VMContext Structure
 
 The VMContext provides access to module instance data:
@@ -98,6 +104,11 @@ struct VMContext {
     size_t*   table_sizes;      // +64: Table sizes array
 };
 ```
+
+[Nova](nova.md) uses two pointers in the runtime prefix relative to VMContext.
+`NovaCells` at `-272` points to per-function pairs of body address and remaining
+budget. `NovaTargets` at `-264` points to local call targets. The native context
+retains both arrays until release. Both tiers load them through VMContext.
 
 ### Offset Constants
 

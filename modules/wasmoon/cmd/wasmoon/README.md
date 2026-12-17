@@ -43,6 +43,7 @@ Options:
   -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
+  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
   --invoke <invoke>                  Function to invoke
   --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
@@ -135,6 +136,7 @@ Options:
   -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
+  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
   --invoke <invoke>                  Function to invoke
   --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
@@ -650,6 +652,7 @@ Options:
   -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
+  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
   --invoke <invoke>                  Function to invoke
   --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
@@ -684,6 +687,7 @@ Options:
   -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
+  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
   --invoke <invoke>                  Function to invoke
   --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)

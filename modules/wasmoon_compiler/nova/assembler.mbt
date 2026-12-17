@@ -1,0 +1,249 @@
+///|
+/// Both targets reserve registers 0..2 for arithmetic (including x64 DIV
+/// and shifts). Cached operands live in caller-saved registers 8..10.
+priv struct Asm {
+  arm : Bool
+  mutable_callee : ((Int32) -> Bool)?
+  a : @a64.CodeBuffer
+  x : @x64.CodeBuffer
+  sp : Int32
+  fp : Int32
+  labels : Array[Int32]
+  branches : Array[(Int32, Int32)]
+  relocations : Array[@obj.Relocation]
+  traps : Array[@obj.TrapSite]
+  polls : Array[Int32]
+  sources : Array[@obj.SourceSite]
+  mut source : @native.SourceLocation?
+}
+
+///|
+fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
+  {
+    arm,
+    mutable_callee,
+    a: @a64.CodeBuffer::new(long_branches=true),
+    x: @x64.CodeBuffer::new(),
+    sp: if arm {
+      31
+    } else {
+      4
+    },
+    fp: if arm {
+      29
+    } else {
+      5
+    },
+    labels: [],
+    branches: [],
+    relocations: [],
+    traps: [],
+    polls: [],
+    sources: [],
+    source: None,
+  }
+}
+
+///|
+fn Asm::pc(self : Asm) -> Int32 {
+  if self.arm {
+    self.a.position()
+  } else {
+    self.x.position()
+  }
+}
+
+///|
+fn Asm::label(self : Asm) -> Int32 {
+  if self.arm {
+    return self.a.new_label()
+  }
+  self.labels.push(-1)
+  self.labels.length() - 1
+}
+
+///|
+fn Asm::bind(self : Asm, label : Int32) -> Unit {
+  if self.arm {
+    self.a.bind_label(label)
+  } else {
+    self.labels[label] = self.pc()
+  }
+}
+
+///|
+fn Asm::jump(
+  self : Asm,
+  label : Int32,
+  cond~ : @x64.RawCondition = RawAl,
+) -> Unit {
+  if self.arm {
+    if cond is RawAl {
+      self.a.emit_label_branch(label, 26, @a64.AARCH64_BRANCH)
+    } else {
+      self.a.emit_label_branch(label, 19, 0x54000000U | arm_condition(cond))
+    }
+  } else {
+    if cond is RawAl {
+      self.x.emit_byte(0xe9)
+    } else {
+      self.x.emit_byte(0x0f)
+      self.x.emit_byte(@x64.x86_cond_to_jcc_opcode(cond))
+    }
+    self.branches.push((self.pc(), label))
+    @x64.emit_u32_le(self.x, 0)
+  }
+}
+
+///|
+fn arm_condition(c : @x64.RawCondition) -> UInt32 {
+  match c {
+    RawEq => 0U
+    RawNe => 1U
+    RawHs => 2U
+    RawLo => 3U
+    RawHi => 8U
+    RawLs => 9U
+    RawGe => 10U
+    RawLt => 11U
+    RawGt => 12U
+    RawLe => 13U
+    _ => abort("invalid integer condition")
+  }
+}
+
+///|
+fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
+  if self.arm {
+    self.relocations.push(Relocation(self.pc(), AArch64Call26, target))
+    self.a.emit_word(0x94000000U)
+  } else {
+    self.x.emit_byte(0xe8)
+    self.relocations.push(Relocation(self.pc(), X64PcRelative32, target))
+    @x64.emit_u32_le(self.x, 0)
+  }
+}
+
+///|
+fn Asm::trap(self : Asm, reason : @native.TrapReason) -> Unit {
+  self.traps.push(TrapSite(self.pc(), reason, source?=self.source))
+  if self.arm {
+    self.a.emit_word(0xd4200000U | (reason.native_payload() << 5))
+  } else {
+    self.x.x86_emit_trap_imm16(reason.native_payload().reinterpret_as_int())
+  }
+}
+
+///|
+fn Asm::check(
+  self : Asm,
+  ok : @x64.RawCondition,
+  reason : @native.TrapReason,
+) -> Unit {
+  let resume_ = self.label()
+  self.jump(resume_, cond=ok)
+  self.trap(reason)
+  self.bind(resume_)
+}
+
+///|
+fn Asm::mov(self : Asm, dst : Int32, src : Int32, wide~ : Bool = true) -> Unit {
+  if self.arm {
+    self.a.emit_word(
+      (if wide { 0xaa0003e0U } else { 0x2a0003e0U }) |
+      (src.reinterpret_as_uint() << 16) |
+      dst.reinterpret_as_uint(),
+    )
+  } else {
+    self.x.x86_emit_gpr(Mov, if wide { R64 } else { R32 }, dst, src)
+  }
+}
+
+///|
+fn Asm::imm(self : Asm, dst : Int32, n : Int64) -> Unit {
+  if self.arm {
+    self.a.emit_word(
+      @a64.encode_move_wide(W64, Movz, dst, 0, n.to_int().reinterpret_as_uint()),
+    )
+    for i in 1..<4 {
+      let chunk = (n >> (i * 16)).to_int().reinterpret_as_uint() & 0xffffU
+      if chunk != 0U {
+        self.a.emit_word(@a64.encode_move_wide(W64, Movk, dst, i, chunk))
+      }
+    }
+  } else if n >= 0L && n <= 0xffffffffL {
+    self.x.x86_emit_mov_r32_imm32(dst, n.to_int())
+  } else {
+    self.x.x86_emit_mov_imm64(dst, n)
+  }
+}
+
+///|
+/// Unsigned scaled loads and stores. Frame slots are 8-byte aligned.
+fn Asm::arm_mem(
+  self : Asm,
+  opcode : UInt32,
+  reg : Int32,
+  base : Int32,
+  offset : Int32,
+) -> Unit {
+  self.a.emit_word(
+    opcode |
+    (offset.reinterpret_as_uint() << 10) |
+    (base.reinterpret_as_uint() << 5) |
+    reg.reinterpret_as_uint(),
+  )
+}
+
+///|
+fn Asm::load(self : Asm, dst : Int32, base : Int32, offset : Int32) -> Unit {
+  if self.arm {
+    self.arm_mem(0xf9400000U, dst, base, offset / 8)
+  } else {
+    self.x.x86_emit_mov_r64_m64(dst, base, offset)
+  }
+}
+
+///|
+fn Asm::store(self : Asm, src : Int32, offset : Int32) -> Unit {
+  if self.arm {
+    self.arm_mem(0xf9000000U, src, self.sp, offset / 8)
+  } else {
+    self.x.x86_emit_mov_m64_r64(self.sp, offset, src)
+  }
+}
+
+///|
+fn Asm::test_zero(self : Asm, reg : Int32, wide~ : Bool = false) -> Unit {
+  if self.arm {
+    self.a.emit_word(
+      (if wide { 0xf100001fU } else { 0x7100001fU }) |
+      (reg.reinterpret_as_uint() << 5),
+    )
+  } else {
+    self.x.x86_emit_gpr(Test, if wide { R64 } else { R32 }, reg, reg)
+  }
+}
+
+///|
+fn Asm::set(self : Asm, c : @x64.RawCondition) -> Unit {
+  if self.arm {
+    self.a.emit_word(0x1a9f07e0U | ((arm_condition(c) ^ 1U) << 12))
+  } else {
+    self.x.x86_emit_setcc_r8(c, 0)
+    self.x.x86_emit_movzx_r32_r8(0, 0)
+  }
+}
+
+///|
+fn Asm::cmp(self : Asm, lhs : Int32, rhs : Int32, wide~ : Bool = true) -> Unit {
+  if self.arm {
+    self.a.emit_word(
+      (if wide { 0xeb00001fU } else { 0x6b00001fU }) |
+      (lhs.reinterpret_as_uint() << 5) |
+      (rhs.reinterpret_as_uint() << 16),
+    )
+  } else {
+    self.x.x86_emit_gpr(Cmp, if wide { R64 } else { R32 }, lhs, rhs)
+  }
+}

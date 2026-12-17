@@ -24,6 +24,8 @@ import {
 // Values
 pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
+pub const NOVA_RESOLVE : Int32 = 0x7fffffff
+
 pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-89"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 9
@@ -415,6 +417,15 @@ pub fn NativeCallableBatch::entry_address(Self, Int32) -> Int64
 pub fn NativeCallableBatch::register_linked_code(Self, FixedArray[Int64], Array[Int64]) -> @ffi.NativeTrapCode
 pub fn NativeCallableBatch::release(Self) -> Unit
 
+pub struct NativeEntryTable {
+  // private fields
+}
+pub fn NativeEntryTable::has_body(Self, Int32) -> Bool?
+pub fn NativeEntryTable::install(Self, @wasmoon_compiler.NovaCompiler, Int32, budget~ : Int32?, optimize~ : Bool, code_quota~ : @ffi.Quota?) -> @installer.InstalledCode raise
+pub fn NativeEntryTable::new(Int32, Int32, code_quota~ : @ffi.Quota?) -> Self raise @installer.JitInstallError
+pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64) -> Unit
+pub fn NativeEntryTable::release(Self) -> Unit
+
 type NativeFiber
 pub fn NativeFiber::cancel(Self) -> Unit raise NativeFiberError
 pub fn NativeFiber::continue_with(Self, value? : Int64) -> NativeFiberEvent raise NativeFiberError
@@ -463,7 +474,7 @@ pub fn NativeJITContext::alloc_guarded_memory(Self, Int32, Int32?) -> @ffi.Memor
 pub fn NativeJITContext::alloc_indirect_table(Self, Int32) -> Bool
 pub fn NativeJITContext::bind_callable(Self, Int64) -> NativeCallable raise @installer.JitInstallError
 pub fn NativeJITContext::bind_callable_registry(Self, @ffi.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
-pub fn NativeJITContext::bind_callables(Self, Array[Int64], code_quota? : @ffi.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
+pub fn NativeJITContext::bind_callables(Self, Array[Int64], entries? : NativeEntryTable?, code_quota? : @ffi.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
 pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64], owners? : Array[FixedArray[Int64]]) -> Int64
 pub fn NativeJITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn NativeJITContext::call_trampoline(Self, Int64, Int64, FixedArray[Int64], Int32, Bool) -> Int32 raise NativeFiberError
@@ -722,6 +733,8 @@ pub using @ffi {type NativeTableHandle}
 pub using @wasmoon_compiler {type NativeTarget}
 
 pub using @ffi {type NativeTrapCode}
+
+pub using @wasmoon_compiler {type NovaCompiler}
 
 pub using @layout {type PollLayoutField}
 

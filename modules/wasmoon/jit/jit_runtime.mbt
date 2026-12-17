@@ -104,6 +104,7 @@ fn JITFunction::source_site(
 /// Address range for PC-to-function mapping (sorted by start address)
 #derive(Debug)
 struct AddressRange {
+  sources : Array[@artifact.SourceSite]?
   start : Int64 // Function start address
   end : Int64 // Function end address (start + code_size)
   func_idx : Int32 // Wasm function index
@@ -112,6 +113,7 @@ struct AddressRange {
 ///|
 /// Loaded precompiled module with executable functions
 struct JITModule {
+  mut nova : NovaState?
   functions : Map[Int32, JITFunction]
   mut callables : @wasmoon_jit.NativeCallableBatch?
   mut store_bindings : Array[@runtime.StoreJITBinding]
@@ -135,6 +137,7 @@ struct JITModule {
 ///|
 pub fn JITModule::JITModule() -> JITModule {
   {
+    nova: None,
     functions: Map([]),
     callables: None,
     callable_owners: 0,
@@ -262,10 +265,12 @@ pub fn JITModule::load_artifact(
 ///|
 /// Load a verified artifact with typed import resolution.
 /// Function bodies and host entries are shared. Imports belong to this instance.
+/// Pass the validated start index when this module will run its own start.
 pub fn JITModule::load_with_import_resolver(
   loaded : @wasmoon_jit.LoadedArtifact,
   func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
   resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  start~ : Int32? = None,
   function_names~ : Array[String] = [],
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -278,6 +283,7 @@ pub fn JITModule::load_with_import_resolver(
     function_names,
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
+    start~,
     resource_budget~,
     entry_cache~,
   )
@@ -291,6 +297,8 @@ fn load_with_import_resolver_using_registrar(
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
+  nova~ : (@compiler.NovaCompiler, Int32?)? = None,
+  start~ : Int32? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
@@ -363,6 +371,7 @@ fn load_with_import_resolver_using_registrar(
     )
     jit_module.by_name.set(name, function_index)
     jit_module.address_ranges.push({
+      sources: None,
       start: function.code_address(),
       end: function.code_address() + function.code_size().to_int64(),
       func_idx: function_index,
@@ -371,14 +380,53 @@ fn load_with_import_resolver_using_registrar(
   jit_module.address_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
   let ranges = jit_module.native_code_ranges()
   ctx.ctx.set_code_ranges(ranges)
+  if nova is Some((compiler, budget)) {
+    let entries = @wasmoon_jit.NativeEntryTable::new(
+      artifact.imports.length(),
+      total_funcs,
+      code_quota=resource_budget.map(b => b.native_quota(CodeBytes)),
+    ) catch {
+      cause => raise module_install_error(cause)
+    }
+    jit_module.nova = Some(
+      NovaState::new(compiler, entries, budget, resource_budget),
+    )
+  }
   let callables = ctx.ctx.bind_callables(
     Array::makei(ctx.ctx.func_count(), i => ctx.ctx.func_ptr(i)),
+    entries=jit_module.nova.map(n => n.entries),
     code_quota=resource_budget.map(budget => budget.native_quota(CodeBytes)),
   ) catch {
     cause => raise module_install_error(cause)
   }
   for index in 0..<ctx.ctx.func_count() {
-    ctx.ctx.set_func(index, callables.entry_address(index))
+    let entry = callables.entry_address(index)
+    ctx.ctx.set_func(index, entry)
+    // An imported start has a bound entry but no body in the installed image.
+    // Other imports stay with their defining module for owner-based dispatch.
+    if nova is Some(_) ||
+      (
+        start is Some(i) &&
+        i == index &&
+        entry != 0L &&
+        index < func_signatures.length() &&
+        !jit_module.functions.contains(index)
+      ) {
+      let (params, results) = func_signatures[index]
+      let name = artifact_function_name(index, function_names)
+      jit_module.functions[index] = JITFunction(
+        index,
+        name,
+        entry,
+        0,
+        ReadOnlyArray::from_array(params),
+        ReadOnlyArray::from_array(results),
+        [],
+      )
+      if nova is Some(_) {
+        jit_module.by_name[name] = index
+      }
+    }
   }
   jit_module.callables = Some(callables)
   jit_module.context = Some(ctx)
@@ -471,6 +519,10 @@ fn JITModule::release_code(self : JITModule) -> Unit {
     installed.release()
   }
   self.installed_code = None
+  if self.nova is Some(state) {
+    state.release()
+  }
+  self.nova = None
   self.functions.clear()
   self.by_name.clear()
   self.address_ranges.clear()
@@ -578,7 +630,14 @@ fn find_code_function(
   if pc < range.end {
     let offset = (pc - range.start).to_int()
     match functions.get(range.func_idx) {
-      Some(f) => Some((range.func_idx, f, offset))
+      Some(f) => {
+        let version = if range.sources is Some(sources) {
+          { ..f, source_ranges: sources, }
+        } else {
+          f
+        }
+        Some((range.func_idx, version, offset))
+      }
       None => None
     }
   } else {
@@ -637,6 +696,9 @@ pub fn JITModule::call_with_context(
   match self.context {
     Some(ctx) => {
       self.last_trap_report = None
+      if self.nova is Some(state) {
+        state.standalone_error = None
+      }
       // Calculate number of result slots (V128 needs 2 slots, others need 1)
       let mut num_result_slots = 0
       for result_type in func.result_types {
@@ -666,20 +728,8 @@ pub fn JITModule::call_with_context(
       self.gc_end_frame()
       self.gc_use_func_safepoints(-1)
       self.gc_set_root_scratch([]) |> ignore
-      match call_error {
-        Some(JITUncaughtException(exception)) =>
-          raise JITUncaughtException(exception)
-        Some(JITTrap(kind, msg)) => {
-          let report = self.build_trap_report(kind, msg)
-          self.last_trap_report = Some(report)
-          raise JITTrap(kind, @wasmoon_jit.format_trap_report_message(report))
-        }
-        Some(JITNativeFiberFailure(message)) =>
-          raise JITNativeFiberFailure(message)
-        Some(JITExit(code)) => raise JITExit(code)
-        Some(JITResourceLimit(kind)) => raise JITResourceLimit(kind)
-        Some(JITCancelled) => raise JITCancelled
-        None => ()
+      if call_error is Some(error) {
+        self.raise_call_error(error)
       }
       results
     }
@@ -734,16 +784,23 @@ fn JITCallContinuation::finish(
 }
 
 ///|
-fn JITCallContinuation::finish_error(
-  self : JITCallContinuation,
+fn JITModule::raise_call_error(
+  self : JITModule,
   error : JITTrap,
 ) -> Unit raise JITTrap {
-  self.finish(AttachedFrame)
   match error {
     JITUncaughtException(exception) => raise JITUncaughtException(exception)
+    JITTrap(BackendFailure, _) if self.nova is Some(state) &&
+      state.standalone_error is Some(cause) => {
+      state.standalone_error = None
+      match cause {
+        ResourceLimitExceeded(kind) => raise JITResourceLimit(kind)
+        _ => raise JITTrap(BackendFailure, cause.to_string())
+      }
+    }
     JITTrap(kind, msg) => {
-      let report = self.jit_module.build_trap_report(kind, msg)
-      self.jit_module.last_trap_report = Some(report)
+      let report = self.build_trap_report(kind, msg)
+      self.last_trap_report = Some(report)
       raise JITTrap(kind, @wasmoon_jit.format_trap_report_message(report))
     }
     JITNativeFiberFailure(message) => raise JITNativeFiberFailure(message)
@@ -767,6 +824,9 @@ fn JITCallContinuation::advance(
     self.first_entry[0] = false
   }
   let mut call_error : JITTrap? = None
+  if self.jit_module.nova is Some(state) {
+    state.standalone_error = None
+  }
   let event = self.call.advance(retry_hostcall) catch {
     error => {
       call_error = Some(error)
@@ -789,7 +849,8 @@ fn JITCallContinuation::advance(
     )
   }
   if call_error is Some(error) {
-    self.finish_error(error)
+    self.finish(AttachedFrame)
+    self.jit_module.raise_call_error(error)
   }
   match event {
     Suspended(reason) => JITSuspended(reason, self)
@@ -1488,15 +1549,28 @@ pub fn JITModule::has_configured_native_fiber_stack_size(
 pub fn JITModule::set_hostcall_frame_callback(
   self : JITModule,
   callback : (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome,
+  on_nova_error~ : (@runtime.RuntimeError) -> Bool = _ => false,
 ) -> Unit {
   if self.context is Some(context) {
-    context.ctx.set_hostcall_frame_callback(callback)
+    if self.nova is Some(state) {
+      context.ctx.set_hostcall_frame_callback(frame => {
+        if frame.function == @wasmoon_jit.NOVA_RESOLVE {
+          self.resolve_entry(state, frame.argument(0).to_int(), on_nova_error)
+        } else {
+          callback(frame)
+        }
+      })
+    } else {
+      context.ctx.set_hostcall_frame_callback(callback)
+    }
   }
 }
 
 ///|
 pub fn JITModule::clear_hostcall_callback(self : JITModule) -> Unit {
-  if self.context is Some(ctx) {
+  if self.nova is Some(_) {
+    self.set_hostcall_frame_callback(_ => HostcallTrap(3))
+  } else if self.context is Some(ctx) {
     ctx.clear_hostcall_callback()
   }
 }
@@ -1638,6 +1712,7 @@ fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
   if self.import_batch is Some(batch) {
     let start = batch.entry_address()
     code.push({
+      sources: None,
       start,
       end: start + batch.code_size().to_int64(),
       func_idx: -1,

@@ -1,0 +1,147 @@
+///|
+/// Keep start, native registration and Store allocation in one transaction.
+/// Closing the owner also releases its stable bindings on rollback.
+/// Enable cancellation for execution limits or cooperative scheduling in both tiers.
+pub fn instantiate_nova(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  imports : @runtime.Imports,
+  budget~ : Int32? = None,
+  enable_cancellation~ : Bool = false,
+  source_module~ : Bytes? = None,
+  instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError {
+  store.with_instantiation(fn() raise @runtime.RuntimeError {
+    let instance = @executor.instantiate_validated_module_with_imports_unstarted(
+      store, validated, imports,
+    )
+    let ctx = bind_nova(
+      store,
+      validated,
+      instance,
+      budget~,
+      enable_cancellation~,
+      source_module~,
+      instruction_sources~,
+    )
+    errdefer ctx.close()
+    ctx.run_start(store, instance, validated)
+    (instance, ctx)
+  })
+}
+
+///|
+/// Bind an unstarted instance after its imports have been resolved.
+pub fn bind_nova(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  instance : @runtime.ModuleInstance,
+  budget~ : Int32?,
+  enable_cancellation~ : Bool = false,
+  source_module~ : Bytes?,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
+) -> JITModuleContext raise @runtime.RuntimeError {
+  let mod_ = validated.snapshot()
+  let lowered = rewrite_module_alias_indices_for_jit(mod_, instance)
+  try {
+    let unchanged = physical_equal(mod_, lowered)
+    let evidence = if unchanged {
+      validated
+    } else {
+      @validator.ValidatedModule::new_with_context(
+        lowered,
+        features=validated.features(),
+      )
+    }
+    let compiler = @compiler.NovaCompiler::prepare(
+      evidence,
+      @compiler.host_native_target(),
+      source_module=if unchanged { source_module } else { None },
+      instruction_sources~,
+      enable_cancellation~,
+      nan_canonicalization=store.nan_canonicalization,
+    )
+    let resolve = jit_import_resolver(instance, store)
+    let jm = @compiled_jit.JITModule::load_nova(
+      compiler,
+      build_func_signatures(lowered),
+      imp => {
+        let binding = resolve(imp)
+        if binding is HostImportFunctionAddr(addr) &&
+          store.get_func_inst_opt(addr) is Some(WasmFunc(_)) {
+          UnsupportedImportFunction
+        } else {
+          binding
+        }
+      },
+      budget~,
+      function_names=@wasmoon_jit.build_jit_function_names(lowered),
+      resource_budget=store.resource_budget,
+    )
+    bind_owned_jit_module_context(
+      lowered,
+      jm,
+      instance,
+      store,
+      classify_suspension=_ => false,
+      require_fiber_stack=true,
+    ).0
+  } catch {
+    @compiled_jit.JITModuleLoadError::CodeQuotaExceeded =>
+      raise ResourceLimitExceeded(CodeBytes)
+    e if @runtime.RuntimeError::from_error(e) is Some(error) => raise error
+    e => raise LinkErrorDetail("Nova: \{e}")
+  }
+}
+
+///|
+/// Run the start function once, after binding the selected native engine.
+pub fn JITModuleContext::run_start(
+  self : JITModuleContext,
+  store : @runtime.Store,
+  instance : @runtime.ModuleInstance,
+  validated : @validator.ValidatedModule,
+) -> Unit raise @runtime.RuntimeError {
+  if validated.start() is Some(index) {
+    let _ = self.call_core_func(store, instance, index, []) catch {
+      Exit(status) => raise HostExit(status)
+      HostInvocation(error) => raise error
+      UncaughtException => raise UncaughtException
+      Cancelled => raise ExecutionCancelled
+      Trap(kind, message) => raise start_trap(kind, message)
+      e => raise HostCallbackError(e.to_string())
+    }
+  }
+}
+
+///|
+fn start_trap(
+  kind : @wasmoon_jit.JITTrapKind,
+  message : String,
+) -> @runtime.RuntimeError {
+  match kind {
+    MemoryOutOfBounds => OutOfBoundsMemoryAccess
+    StackExhaustion => CallStackExhausted
+    Unreachable => Unreachable
+    IndirectCallTypeMismatch => IndirectCallTypeMismatch
+    InvalidConversionToInteger => InvalidConversion
+    IntegerDivisionByZero => DivisionByZero
+    IntegerOverflow => IntegerOverflow
+    OutOfMemory => OutOfMemory
+    InvocationCancelled => ExecutionCancelled
+    UncaughtException => UncaughtException
+    TableOutOfBounds => OutOfBoundsTableAccess
+    NullReference => NullReference
+    UnalignedAtomic => UnalignedAtomic
+    CastFailure => CastFailure
+    ArrayOutOfBounds => OutOfBoundsArrayAccess
+    UninitializedElement => UninitializedElement
+    UndefinedElement => UndefinedElement
+    AllocationSizeTooLarge => AllocationTooLarge
+    AtomicWaitNonSharedMemory => AtomicWaitNonSharedMemory
+    AllocationFailed => TableAllocationFailed
+    ContinuationConsumed => ContinuationAlreadyConsumed
+    UnhandledSuspension => UnhandledSuspension
+    _ => HostCallbackError(message)
+  }
+}

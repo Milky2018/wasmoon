@@ -7,9 +7,10 @@ const GC_SLOT_BYTES : Int32 = 16
 ///|
 /// Embedding-owned identities required by WebAssembly semantic lowering.
 ///
-/// Symbols remain unresolved and target-neutral. Address resolution belongs to
-/// the embedding product after target emission.
+/// Symbolic callees are resolved after emission. An instance-local embedding
+/// can supply a mutable target slot for calls whose destination may change.
 struct Environment {
+  mutable_callee : ((Int32) -> Bool)?
   function_table_field : @native_types.EnvironmentField
   indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
@@ -38,6 +39,7 @@ struct Environment {
 }
 
 ///|
+/// Mutable callees use the current instance's native target table.
 /// An explicit heap field selects the word-sized explicit-heap helper ABI.
 /// It is mutable: each access must observe changes made by host callbacks.
 /// Helpers resolve the actual object layout once. Omitting the heap field
@@ -66,6 +68,7 @@ pub fn Environment::Environment(
   _table_base_field : (Int32) -> @native_types.EnvironmentField,
   _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
   gc_array_regions~ : Bool = false,
@@ -82,6 +85,7 @@ pub fn Environment::Environment(
   ordinary_view_publication~ : Bool = false,
 ) -> Environment {
   {
+    mutable_callee,
     function_table_field,
     indirect_targets,
     function_symbol,
@@ -129,10 +133,24 @@ fn direct_call_contract(
     ..context.operand_types(),
   ]
   let operands = context.environment()
+  let target : @native_types.Callee = if environment.mutable_callee
+    is Some(is_mutable) &&
+    is_mutable(function_index) {
+    let base = heap_load(
+      context,
+      operands[0],
+      @layout.NativeLayoutField::NovaTargets.offset(),
+      Ptr64,
+    )
+    operands.insert(0, heap_load(context, base, function_index * 8, Ptr64))
+    Indirect
+  } else {
+    Internal((environment.function_symbol)(function_index))
+  }
   operands.append(context.operands())
   (
     NativeCall(
-      Internal((environment.function_symbol)(function_index)),
+      target,
       Signature(parameter_types, result_types),
       Internal,
       if noncollecting {

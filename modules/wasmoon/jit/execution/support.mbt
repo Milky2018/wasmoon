@@ -988,7 +988,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
         }
         guard self.async_host_drivers.get(invocation_id) is Some(driver) else {
           let error = @runtime.RuntimeError::AsyncHostRequiresAsyncCall
-          self.async_host_errors.set(invocation_id, error)
+          store.record_native_error(invocation_id, error)
           raise error
         }
         let caller = @runtime.Caller(store, caller_instance)
@@ -1037,7 +1037,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
                     ImportedPending
                   }
                   ResumableHostFailed(error) => {
-                    self.async_host_errors.set(invocation_id, error)
+                    store.record_native_error(invocation_id, error)
                     raise error
                   }
                 }
@@ -1066,7 +1066,9 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
     }
   }
 
-  jit_module.set_hostcall_frame_callback(fn(frame) {
+  fn dispatch(
+    frame : @wasmoon_jit.HostcallFrame,
+  ) -> @wasmoon_jit.NativeHostcallOutcome {
     try {
       let func_addr = frame.function
       let arg_slots = frame.arguments
@@ -1101,7 +1103,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
             e is AsyncHostRequiresAsyncCall {
             if store.native_execution.current_invocation()
               is Some(invocation_id) {
-              self.async_host_errors.set(invocation_id, e)
+              store.record_native_error(invocation_id, e)
             }
           }
           if classify_suspension(e) {
@@ -1150,7 +1152,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
             return HostcallSuspended
           }
           if store.native_execution.current_invocation() is Some(id) {
-            self.async_host_errors.set(id, error)
+            store.record_native_error(id, error)
           }
           return host_error_outcome(error)
         }
@@ -1183,7 +1185,7 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
       ) catch {
         error => {
           if store.native_execution.current_invocation() is Some(id) {
-            self.async_host_errors.set(id, error)
+            store.record_native_error(id, error)
           }
           return host_error_outcome(error)
         }
@@ -1206,6 +1208,14 @@ pub fn JITModuleContext::install_hostcall_dispatcher(
       HostcallCompleted
     } catch {
       error => host_error_outcome(error)
+    }
+  }
+  jit_module.set_hostcall_frame_callback(dispatch, on_nova_error=fn(error) {
+    if store.native_execution.current_invocation() is Some(id) {
+      store.record_native_error(id, error)
+      true
+    } else {
+      false
     }
   })
 }

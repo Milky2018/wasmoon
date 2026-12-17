@@ -40,6 +40,23 @@ fn resolve_options(
       )
     }
   }
+  if command == "run" && args.values.get("engine") is Some([engine]) {
+    match engine {
+      "interp" => args.flags["no-jit"] = true
+      "jit" => ()
+      "tiered" | "nova" =>
+        if args.values.contains("explore-output") ||
+          switches.get("debug-info") is Some(true) ||
+          switches.get("dump-on-trap") is Some(true) ||
+          switches.get("formbt") is Some(true) {
+          raise OptionError("JIT diagnostics and formbt require --engine jit")
+        }
+      _ => raise OptionError("expected --engine jit, interp, nova or tiered")
+    }
+    if engine == "interp" && args.values.contains("explore-output") {
+      raise OptionError("--explore-output requires --engine jit")
+    }
+  }
   if args.flags.get("no-jit") is Some(true) {
     for key in ["debug-info", "dump-on-trap"] {
       if switches.get(key) is Some(true) {

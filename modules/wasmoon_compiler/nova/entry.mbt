@@ -1,0 +1,195 @@
+///|
+/// The fast path reads a target and a remaining budget from non-executable
+/// instance storage. Only the resolver can publish a nonzero budget.
+pub fn entry_stubs(
+  arm : Bool,
+  first : Int32,
+  offsets : FixedArray[Int32],
+) -> @obj.UnlinkedCodeObject raise Error {
+  let out = Asm::new(arm)
+  let shared = out.label()
+  out.bind(shared)
+  let tmp = if arm { 16 } else { 0 }
+  let context = if arm { 0 } else { 7 }
+  out.stub_address(context, "nova.context")
+  out.load_table(11, context, NovaCells)
+  if arm {
+    out.a.emit_word(0x8b0a116bU) // add x11, x11, x10, lsl #4
+  } else {
+    out.mov(0, 10)
+    out.x.x86_emit_gpr(Add, R64, 0, 0)
+    out.x.x86_emit_lea_indexed(R64, 11, 11, 0, 3, 0)
+  }
+  out.load(tmp, 11, 8)
+  out.test_zero(tmp, wide=true)
+  let cold = out.label()
+  out.jump(cold, cond=RawEq)
+  out.jump_to_body()
+  out.bind(cold)
+  out.stub_address(tmp, "nova.slow")
+  if arm {
+    out.a.emit_word(@a64.encode_register_branch(tmp))
+  } else {
+    out.x.x86_emit_jmp_r64(tmp)
+  }
+  for index in first..<offsets.length() {
+    offsets[index] = out.pc()
+    out.imm(10, index.to_int64())
+    out.jump(shared)
+  }
+  out.finish_stub()
+}
+
+///|
+/// Emit absolute relocations so the JIT can bind the template before
+/// placing it in a batch, regardless of the distance to the target.
+fn Asm::stub_address(self : Asm, reg : Int32, name : String) -> Unit {
+  if self.arm {
+    self.a.emit_word(0x58000040U | reg.reinterpret_as_uint()) // ldr xN, pc+8
+    self.a.emit_word(0x14000003U) // skip the literal
+    self.a.emit_word(0U)
+    self.a.emit_word(0U)
+  } else {
+    self.x.x86_emit_mov_imm64(reg, 0L)
+  }
+  self.relocations.push(
+    Relocation(self.pc() - 8, Absolute64, External(ExternalSymbol(name))),
+  )
+}
+
+///|
+fn Asm::finish_stub(self : Asm) -> @obj.UnlinkedCodeObject raise Error {
+  self.resolve()
+  @obj.build(
+    if self.arm {
+      AArch64
+    } else {
+      X64
+    },
+    if self.arm {
+      self.a.code()
+    } else {
+      self.x.code()
+    },
+    relocations=self.relocations,
+  )
+}
+
+///|
+fn Asm::jump_to_body(self : Asm) -> Unit {
+  self.load(11, 11, 0)
+  if self.arm {
+    self.a.emit_word(@a64.encode_register_branch(11))
+  } else {
+    self.x.x86_emit_jmp_r64(11)
+  }
+}
+
+///|
+/// Shared cold path. Leave caller stack arguments untouched, spill the
+/// internal ABI registers and call an ordinary (i32) -> () host bridge.
+/// The callback either publishes a target or unwinds through the bridge.
+pub fn resolver_stub(arm : Bool) -> @obj.UnlinkedCodeObject raise Error {
+  let out = Asm::new(arm)
+  let regs = if arm {
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 30]
+  } else {
+    [7, 6, 2, 1, 8, 9, 12, 11]
+  }
+  let bytes = if arm { 160 } else { 136 }
+  out.adjust(bytes, true)
+  for i, r in regs {
+    out.store(r, i * 8)
+  }
+  for i in 0..<8 {
+    out.fp_slot(i, bytes - 64 + i * 8, true)
+  }
+  out.mov(if arm { 1 } else { 6 }, 10)
+  if arm {
+    out.stub_address(16, "nova.bridge")
+    out.a.emit_word(@a64.encode_register_branch(16, link=true))
+  } else {
+    out.stub_address(0, "nova.bridge")
+    out.x.x86_emit_call_r64(0)
+  }
+  for i, r in regs {
+    out.load(r, out.sp, i * 8)
+  }
+  for i in 0..<8 {
+    out.fp_slot(i, bytes - 64 + i * 8, false)
+  }
+  out.adjust(bytes, false)
+  out.jump_to_body()
+  out.finish_stub()
+}
+
+///|
+/// Estimate work in emitted bytes, including Liftoff's allowances for
+/// a call (1000) and the budget check (20). Fold the cost at compile time.
+fn Compiler::debit(self : Compiler, loop_header? : Int32) -> Unit {
+  guard self.budget is Some(budget) else { return }
+  let out = self.cache.out
+  let distance = match loop_header {
+    Some(start) => out.pc() - start
+    None => out.pc() + 1000
+  }
+  let cost = (distance + 20).min((budget / 4).max(1))
+  out.debit(self.index, cost)
+}
+
+///|
+fn Asm::load_table(
+  self : Asm,
+  dst : Int32,
+  context : Int32,
+  field : @layout.NativeLayoutField,
+) -> Unit {
+  if self.arm {
+    // Both tables precede VMContext beyond the signed LDUR range.
+    self.a.emit_word(
+      0xd1000000U |
+      ((-field.offset()).reinterpret_as_uint() << 10) |
+      (context.reinterpret_as_uint() << 5) |
+      dst.reinterpret_as_uint(),
+    )
+    self.load(dst, dst, 0)
+  } else {
+    self.load(dst, context, field.offset())
+  }
+}
+
+///|
+/// Saturate at zero and preserve -1 if a nested call already promoted us.
+/// TODO(OSR): transfer live values to an optimized loop header.
+fn Asm::debit(self : Asm, index : Int32, cost : Int32) -> Unit {
+  self.load(11, self.sp, 0)
+  self.load_table(11, 11, NovaCells)
+  let offset = if self.arm && index >= 2048 {
+    self.imm(0, index.to_int64() * 16L)
+    self.binary(Add, true, dst=11, src=0)
+    8
+  } else {
+    index * 16 + 8
+  }
+  self.load(0, 11, offset)
+  self.test_zero(0, wide=true)
+  let skip = self.label()
+  self.jump(skip, cond=RawLe)
+  if self.arm && cost > 4095 {
+    self.imm(1, cost.to_int64())
+    self.binary(Sub, true)
+  } else {
+    self.add_immediate(-cost, true)
+  }
+  self.test_zero(0, wide=true)
+  let save = self.label()
+  self.jump(save, cond=RawGe)
+  self.imm(0, 0L)
+  self.bind(save)
+  if self.arm {
+    self.arm_mem(0xf9000000U, 0, 11, offset / 8)
+  } else {
+    self.x.x86_emit_mov_m64_r64(11, offset, 0)
+  }
+  self.bind(skip)
+}

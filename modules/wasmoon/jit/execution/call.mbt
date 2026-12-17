@@ -140,8 +140,8 @@ fn finish_jit_core_environment(
 }
 
 ///|
-fn JITModuleContext::map_jit_call_error(
-  self : JITModuleContext,
+fn map_jit_call_error(
+  store : @runtime.Store,
   error : @compiled_jit.JITTrap,
   invocation_id : Int64,
   scope : @runtime.ExecutionScope?,
@@ -152,11 +152,8 @@ fn JITModuleContext::map_jit_call_error(
       UncaughtException
     }
     JITTrap(kind, message) =>
-      match self.async_host_errors.get(invocation_id) {
-        Some(host_error) => {
-          self.async_host_errors.remove(invocation_id)
-          HostInvocation(host_error)
-        }
+      match store.take_native_error(invocation_id) {
+        Some(host_error) => HostInvocation(host_error)
         None if kind is UncaughtException => UncaughtException
         None => Trap(kind, message)
       }
@@ -175,6 +172,7 @@ fn JITModuleContext::map_jit_call_error(
 ///|
 fn JITModuleContext::clear_async_host_state(
   self : JITModuleContext,
+  store : @runtime.Store,
   invocation_id : Int64,
 ) -> Unit {
   match self.imported_wasm_continuations.get(invocation_id) {
@@ -185,7 +183,7 @@ fn JITModuleContext::clear_async_host_state(
     None => ()
   }
   self.async_host_drivers.remove(invocation_id)
-  self.async_host_errors.remove(invocation_id)
+  store.take_native_error(invocation_id) |> ignore
 }
 
 ///|
@@ -289,7 +287,7 @@ fn JITCoreContinuation::finish(
     JITSuspended(reason, _) => {
       self.invocation.park() catch {
         error => {
-          self.context.clear_async_host_state(self.invocation.id())
+          self.context.clear_async_host_state(self.store, self.invocation.id())
           self.invocation.release_if_live()
           self.active[0] = false
           raise ExecutionStateFailure(error)
@@ -299,7 +297,7 @@ fn JITCoreContinuation::finish(
     }
     JITReturned(raw_results) => {
       self.active[0] = false
-      self.context.clear_async_host_state(self.invocation.id())
+      self.context.clear_async_host_state(self.store, self.invocation.id())
       self.invocation.complete() catch {
         error => {
           self.invocation.release_if_live()
@@ -339,7 +337,7 @@ pub fn JITCoreContinuation::continue_execution_with_exception(
   }
   let gc_active = {
     errdefer {
-      self.context.clear_async_host_state(self.invocation.id())
+      self.context.clear_async_host_state(self.store, self.invocation.id())
       self.invocation.release_if_live()
       self.active[0] = false
     }
@@ -354,7 +352,7 @@ pub fn JITCoreContinuation::continue_execution_with_exception(
     JITUncaughtException(exception) => {
       defer {
         finish_jit_core_environment(self.context, self.store, gc_active)
-        self.context.clear_async_host_state(self.invocation.id())
+        self.context.clear_async_host_state(self.store, self.invocation.id())
         self.invocation.release_if_live()
         self.active[0] = false
       }
@@ -364,12 +362,13 @@ pub fn JITCoreContinuation::continue_execution_with_exception(
       finish_jit_core_environment(self.context, self.store, gc_active)
       self.invocation.release_if_live()
       self.active[0] = false
-      let mapped = self.context.map_jit_call_error(
+      let mapped = map_jit_call_error(
+        self.store,
         error,
         self.invocation.id(),
         self.scope,
       )
-      self.context.clear_async_host_state(self.invocation.id())
+      self.context.clear_async_host_state(self.store, self.invocation.id())
       raise mapped
     }
   }
@@ -385,7 +384,7 @@ pub fn JITCoreContinuation::cancel(self : JITCoreContinuation) -> Unit {
   self.call.cancel() catch {
     _ => ()
   }
-  self.context.clear_async_host_state(self.invocation.id())
+  self.context.clear_async_host_state(self.store, self.invocation.id())
   self.invocation.release_if_live()
   self.active[0] = false
 }
@@ -434,7 +433,7 @@ fn JITModuleContext::start_core_func_resumable(
   }
   let gc_active = {
     errdefer {
-      self.clear_async_host_state(invocation_id)
+      self.clear_async_host_state(store, invocation_id)
       invocation.release_if_live()
     }
     prepare_jit_core_environment(self, store, instance, scope)
@@ -447,7 +446,7 @@ fn JITModuleContext::start_core_func_resumable(
     JITUncaughtException(exception) => {
       defer {
         finish_jit_core_environment(self, store, gc_active)
-        self.clear_async_host_state(invocation_id)
+        self.clear_async_host_state(store, invocation_id)
         invocation.release_if_live()
       }
       return Thrown(root_uncaught_exception(store, exception))
@@ -455,8 +454,8 @@ fn JITModuleContext::start_core_func_resumable(
     error => {
       finish_jit_core_environment(self, store, gc_active)
       invocation.release_if_live()
-      let mapped = self.map_jit_call_error(error, invocation_id, scope)
-      self.clear_async_host_state(invocation_id)
+      let mapped = map_jit_call_error(store, error, invocation_id, scope)
+      self.clear_async_host_state(store, invocation_id)
       raise mapped
     }
   }
@@ -476,7 +475,7 @@ fn JITModuleContext::start_core_func_resumable(
       exception_outcome(continuation.finish(outcome))
     }
     JITReturned(raw_results) => {
-      self.clear_async_host_state(invocation_id)
+      self.clear_async_host_state(store, invocation_id)
       invocation.complete() catch {
         error => {
           invocation.release_if_live()
@@ -589,7 +588,7 @@ fn JITModuleContext::call_core_func_impl(
     error => raise ExecutionStateFailure(error)
   }
   let invocation_id = invocation.id()
-  defer self.clear_async_host_state(invocation_id)
+  defer self.clear_async_host_state(store, invocation_id)
   defer invocation.release_if_live()
   let raw_results = self.jit_module.call_with_context(
     func,
@@ -598,7 +597,7 @@ fn JITModuleContext::call_core_func_impl(
   ) catch {
     JITUncaughtException(exception) =>
       return Thrown(root_uncaught_exception(store, exception))
-    error => raise self.map_jit_call_error(error, invocation_id, scope)
+    error => raise map_jit_call_error(store, error, invocation_id, scope)
   }
   invocation.complete() catch {
     error => raise ExecutionStateFailure(error)

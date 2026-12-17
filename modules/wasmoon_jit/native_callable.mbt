@@ -97,6 +97,7 @@ pub fn NativeCallable::release(self : NativeCallable) -> Unit {
 /// finish every invocation before release, as with a standalone NativeCallable.
 struct NativeCallableBatch {
   context : NativeJITContext
+  entries : NativeEntryTable?
   entry : InstalledTrampoline?
   offsets : FixedArray[Int32]
 }
@@ -108,11 +109,15 @@ struct NativeCallableBatch {
 pub fn NativeJITContext::bind_callables(
   self : NativeJITContext,
   targets : Array[Int64],
+  entries~ : NativeEntryTable? = None,
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallableBatch raise JitInstallError {
   let offsets = FixedArray::make(targets.length(), -1)
   let context = self.handle.address()
-  let code : Array[Byte] = []
+  let code : Array[Byte] = match entries {
+    Some(table) => table.stubs(context, offsets)
+    None => []
+  }
   for index, target in targets {
     if target == 0L {
       continue
@@ -129,7 +134,15 @@ pub fn NativeJITContext::bind_callables(
       ),
     )
   }
-  { context: self, entry, offsets, }
+  let batch = NativeCallableBatch::{ context: self, entry, offsets, entries, }
+  if entries is Some(table) {
+    guard self.handle.bind_nova(table.cells, table.targets) else {
+      batch.release()
+      raise PublicationFailed(message="invalid or duplicate Nova binding")
+    }
+    table.bind(batch)
+  }
+  batch
 }
 
 ///|
@@ -139,6 +152,7 @@ pub fn NativeCallableBatch::entry_address(
   index : Int32,
 ) -> Int64 {
   self.context |> ignore
+  self.entries |> ignore
   guard index >= 0 &&
     index < self.offsets.length() &&
     self.offsets[index] >= 0 &&

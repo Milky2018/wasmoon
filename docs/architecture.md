@@ -45,7 +45,7 @@ The compiler emits symbolic relocations so these modules can work independently 
 
 | Module | Targets & internal dependencies | Responsibility |
 | --- | --- | --- |
-| `wasmoon_compiler` | All targets, depends on `wasm_core` and `milkir` | Wasm dialect, frontend, optimization, lowering, VMContext layout, module compilation, v14 `.cwasm` codec and offline Explorer. |
+| `wasmoon_compiler` | All targets, depends on `wasm_core`, `milkir`, `aarch64_target` and `x64_target` | Nova, Wasm dialect, frontend, optimization, lowering, VMContext layout, module compilation, v14 `.cwasm` codec and offline Explorer. |
 | `wasmoon_jit` | Native, depends on `wasmoon_compiler`, `wasm_core` and `milkir` | Artifact verification, cache, trampolines, transactional installation, JIT C runtime and managed descriptors. Reexports compiler APIs for native callers. |
 | `wasmoon` | `native+wasm`; depends on `wasm_core`, `wasm_component`, and on native only, `wasmoon_compiler` and `wasmoon_jit` | Universal WebAssembly runtime: portable Core `runtime` and `executor` on both `wasm` and `native`; Store-integrated `jit`/`jit/execution`, `host_io`, WASI Preview 1 (`wasi`), Component runtime facade (`component`), WASI Preview 2/0.3 (`wasi_component`, `wasi_http`), `wit_binding`, WAST runners, and CLIs (`wasmoon`, `wasmoon-tools`) on `native`. |
 
@@ -75,6 +75,10 @@ that validated model with product-owned execution.
 4. Execute through `wasmoon/executor` using runtime state from `wasmoon/runtime` (on either `native` or `wasm`).
 
 ### Compilation and native execution
+
+[Nova](nova.md) emits machine code directly from validated Wasm on first
+call. Tiered execution promotes hot functions through the optimizing
+compiler described below. Both paths share the native ABI and installer.
 
 The portable compiler performs steps 1–7. The offline
 [`wasmoon_compiler/explore`](../modules/wasmoon_compiler/README.mbt.md)

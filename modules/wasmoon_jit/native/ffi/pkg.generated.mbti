@@ -512,6 +512,7 @@ pub fn JITContext::bind_gc_function_addresses(Self, FixedArray[Int64]) -> Unit
 pub fn JITContext::bind_gc_metadata(Self, FixedArray[Int32], FixedArray[Int32], FixedArray[Int32]) -> Unit raise GCMetadataError
 pub fn JITContext::bind_gc_safepoints(Self, Int32, Bytes, FixedArray[Int32]) -> Bool
 pub fn JITContext::bind_globals(Self, FixedArray[Int64]) -> Int64
+pub fn JITContext::bind_nova(Self, FixedArray[Int64], FixedArray[Int64]) -> Bool
 pub fn JITContext::bind_owned_globals(Self, FixedArray[Int64], FixedArray[FixedArray[Int64]]) -> Int64
 pub fn JITContext::bind_prepared_safepoints(Self, PreparedSafepoints) -> Bool
 pub fn JITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
@@ -636,6 +637,7 @@ pub impl @debug.Debug for NativeTableHandle
 
 pub type NativeTrapCode
 pub fn NativeTrapCode::find_symbols(Self, Int64) -> TrapSymbols?
+pub fn NativeTrapCode::set_ranges(Self, FixedArray[Int64]) -> Unit
 pub fn NativeTrapCode::set_symbols(Self, TrapSymbols) -> Unit
 pub fn NativeTrapCode::unregister(Self) -> Unit
 

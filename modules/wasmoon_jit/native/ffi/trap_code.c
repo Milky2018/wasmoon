@@ -83,6 +83,14 @@ MOONBIT_FFI_EXPORT void wasmoon_set_trap_symbols(jit_trap_code_t *code, void *sy
     code->symbols = symbols;
 }
 
+// Publish a new immutable snapshot without replacing this registration's
+// identity. Importers retain that identity across lazy compilation.
+MOONBIT_FFI_EXPORT void wasmoon_set_trap_ranges(jit_trap_code_t *code, int64_t *ranges) {
+    int64_t *old = code->ranges;
+    code->ranges = ranges;
+    moonbit_decref(old);
+}
+
 static int contains_pc(const int64_t *ranges, uintptr_t pc) {
     if (!ranges) return 0;
     int32_t count = Moonbit_array_length(ranges) / 2;

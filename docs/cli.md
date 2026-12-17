@@ -47,7 +47,13 @@ Explicitly disabling either prerequisite conflicts with that request. See the
 Execute a WebAssembly module. Supports both binary (.wasm) and text (.wat) formats.
 
 Options:
-- `--no-jit` runs the interpreter.
+- `--engine jit` (default) uses the optimizing compiler.
+- `--engine interp` runs the interpreter. The equivalent `--no-jit` flag
+  conflicts with any explicit `--engine`.
+- `--engine nova` compiles functions on first call. `--engine tiered` uses
+  cached JIT code when available, otherwise it starts with [Nova](nova.md)
+  and promotes hot functions. Both reject `--explore-output` and enabled
+  `debug-info`, `dump-on-trap` and `formbt` switches.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
 
 ### Run WAST Tests

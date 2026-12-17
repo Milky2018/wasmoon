@@ -158,10 +158,17 @@ pub async fn run_wasm(
 }
 
 ///|
+pub(all) enum NovaMode {
+  Baseline
+  Tiered
+}
+
+///|
 /// Validate all inputs under the same policy before binding the shared Store.
 pub async fn run_with_options(
   wasm_path : String,
   options : RunOptions,
+  nova~ : NovaMode? = None,
 ) -> Int32 {
   let {
     invoke,
@@ -372,12 +379,67 @@ pub async fn run_with_options(
   defer (for i in 0..<preload_contexts.length() {
     preload_contexts[preload_contexts.length() - 1 - i].close()
   })
+  let func_name = invoke.unwrap_or("_start")
+  let entry = find_exported_func_idx(mod_, func_name)
+  async fn instantiate(
+    module_ : @types.Module,
+    evidence : @validator.ValidatedModule,
+    bytes : Bytes?,
+    sources : Array[Array[@types.InstructionSource]],
+    preload : Bool,
+  ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
+    let imports = linker.build_imports()
+    guard nova is Some(mode) else {
+      return @executor.instantiate_validated_module_with_imports(
+        store, evidence, imports,
+      )
+    }
+    store.with_async_instantiation(async fn() raise @runtime.RuntimeError {
+      let instance = @executor.instantiate_validated_module_with_imports_unstarted(
+        store, evidence, imports,
+      )
+      let cached = if mode is Tiered && (preload || entry is Some(_)) {
+        bind_cached_jit(
+          module_,
+          evidence,
+          instance,
+          store,
+          bytes,
+          options,
+          entry=if preload { None } else { entry },
+        )
+      } else {
+        None
+      }
+      let ctx = if cached is Some(ctx) {
+        ctx
+      } else {
+        @core_jit.bind_nova(
+          store,
+          evidence,
+          instance,
+          source_module=bytes,
+          instruction_sources=sources,
+          budget=if mode is Tiered { Some(32_000_000) } else { None },
+        )
+      }
+      errdefer ctx.close()
+      if !preload && mode is Tiered {
+        report_run_jit_cache(false, None, cache_hit=cached is Some(_))
+      }
+      ctx.run_start(store, instance, evidence)
+      preload_contexts.push(ctx)
+      instance
+    })
+  }
   for input in inputs {
     let name = input.name
-    let preload_instance = @executor.instantiate_validated_module_with_imports(
-      linker.get_store(),
+    let preload_instance = instantiate(
+      input.module_,
       input.validated,
-      linker.build_imports(),
+      input.bytes,
+      input.sources,
+      true,
     ) catch {
       HostExit(code) => return code
       e => {
@@ -392,7 +454,7 @@ pub async fn run_with_options(
         return 1
       }
     }
-    if use_jit {
+    if use_jit && nova is None {
       match
         compile_preload(
           input.module_,
@@ -419,9 +481,8 @@ pub async fn run_with_options(
     }
   }
   record_run_phase(run_metrics, "host_setup_and_preloads")
-  let imports = linker.build_imports()
-  let instance = @executor.instantiate_validated_module_with_imports(
-    store, validated, imports,
+  let instance = instantiate(
+    mod_, validated, wasm_binary, instruction_sources, false,
   ) catch {
     HostExit(code) => return code
     e => {
@@ -435,14 +496,9 @@ pub async fn run_with_options(
   }
   record_run_phase(run_metrics, "instantiate_including_start")
   @logger.debug("Module instantiated successfully")
-  // Determine which function to call
-  let func_name = match invoke {
-    Some(name) => name
-    None => "_start" // Default to WASI-style entry point
-  }
   @logger.debug("Calling function: \{func_name}")
   // Find the function type to parse arguments correctly
-  if find_exported_func_idx(mod_, func_name) is Some(func_idx) {
+  if entry is Some(func_idx) {
     let ft = instance.validated_func_type_at(
       instance.func_type_indices[func_idx],
     )
@@ -454,7 +510,28 @@ pub async fn run_with_options(
       }
     }
     // Call the function
-    if use_jit {
+    if nova is Some(_) {
+      let ctx = preload_contexts[preload_contexts.length() - 1]
+      let results = ctx.call_core_func(store, instance, func_idx, args) catch {
+        Exit(status) => return status
+        err => {
+          @logger.error(
+            match err {
+              HostInvocation(error) => error.to_string()
+              _ => err.to_string()
+            },
+          )
+          return 1
+        }
+      }
+      let (baseline, optimized) = ctx.jit_module.nova_counts()
+      if baseline > 0 {
+        @logger.debug("Nova: \{baseline} baseline, \{optimized} optimized")
+      }
+      if !results.is_empty() {
+        println(results.map(format_value).join(" "))
+      }
+    } else if use_jit {
       if !check_jit_import_support(mod_, instance, store) {
         @logger.error(
           "JIT mode is not supported for this module (unsupported imports). " +
@@ -606,6 +683,7 @@ async fn ensure_run_jit_cache_dir(
 async fn report_run_jit_cache(
   fresh : Bool,
   write_succeeded : Bool?,
+  cache_hit~ : Bool = !fresh,
 ) -> Unit noraise {
   guard @env.get_env_var("WASMOON_JIT_CACHE_REPORT") is Some(path) else {
     return
@@ -613,7 +691,7 @@ async fn report_run_jit_cache(
   let report : Json = {
     "schema_version": 1,
     "freshly_compiled": fresh,
-    "cache_hit": !fresh,
+    "cache_hit": cache_hit,
     "cache_write_succeeded": match write_succeeded {
       Some(value) => Json(value)
       None => null
@@ -691,34 +769,23 @@ async fn run_with_jit(
   explore~ : RunExploration? = None,
 ) -> Array[@types.Value] raise CommandFailure {
   @logger.debug("JIT: Compiling module...")
-  // Get actual memory max from the store (for imported memories)
-  // This is crucial for memory.grow to enforce the correct max limit
-  let actual_memory_max : Int32? = if instance.mem_addrs.length() > 0 {
-    let mem = store.get_mem(instance.mem_addrs[0]) catch {
-      _ => {
-        @logger.error("memory not found")
-        raise CommandFailure(1)
-      }
+  let input = match
+    prepare_native_module(
+      mod_,
+      instance,
+      store,
+      Some(validated),
+      validated.features(),
+      wasm_binary,
+      entry=Some(func_idx),
+    ) {
+    Ok(input) => input
+    Err(message) => {
+      @logger.error(message)
+      raise CommandFailure(1)
     }
-    let (_, max) = mem.get_limits()
-    max
-  } else {
-    None
   }
-  let original = mod_
-  let mod_ = @core_jit.rewrite_module_alias_indices_for_jit(original, instance)
-  let rewritten = !physical_equal(mod_, original)
-  let validated = if rewritten {
-    validate_module_for_execution(mod_, features=validated.features()) catch {
-      error => {
-        @logger.error("validating rewritten main module: \{error}")
-        raise CommandFailure(1)
-      }
-    }
-  } else {
-    validated
-  }
-  let local_compile_mask = build_compile_mask(mod_, [func_idx])
+  let mod_ = input.lowered
   let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
   let report = explore.map(request => {
     @explorer.Report(
@@ -730,7 +797,7 @@ async fn run_with_jit(
       opt_level~,
       formbt~,
       closed_table~,
-      memory_max=actual_memory_max,
+      memory_max=input.actual_memory_max,
       cancellation=false,
       canonicalize_nans=store.nan_canonicalization,
       sources=instruction_sources,
@@ -761,7 +828,7 @@ async fn run_with_jit(
     }
   }
   let result = @wasmoon_jit.load_or_compile_validated_jit(
-    validated,
+    input.validated,
     source_module=wasm_binary,
     cache_dir=if explore is None {
       run_cache_directory(wasm_binary, dump_on_trap)
@@ -770,9 +837,9 @@ async fn run_with_jit(
     },
     diagnostics=report.map(r => r.observer(None)),
     opt_level~,
-    actual_memory_max~,
-    local_compile_mask~,
-    instance_rewritten=rewritten,
+    actual_memory_max=input.actual_memory_max,
+    local_compile_mask=input.local_compile_mask,
+    instance_rewritten=input.instance_rewritten,
     nan_canonicalization=store.nan_canonicalization,
     formbt~,
     closed_table~,

@@ -1,0 +1,40 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Milky2018/wasmoon_compiler/nova"
+
+import {
+  "Milky2018/milkir/code_object",
+  "Milky2018/milkir/native_types",
+  "Milky2018/milkir/vcode",
+  "Milky2018/wasm_core/types",
+  "Milky2018/wasmoon_compiler/wasm_milkir",
+}
+
+// Values
+pub fn entry_stubs(Bool, Int32, FixedArray[Int32]) -> @code_object.UnlinkedCodeObject raise
+
+pub fn resolver_stub(Bool) -> @code_object.UnlinkedCodeObject raise
+
+// Errors
+
+// Types and methods
+pub struct Context {
+  module_ : @types.Module
+  signatures : Array[@native_types.Signature]
+  abi : @vcode.InternalAbi
+  arm : Bool
+  imports : Int32
+  poll : @native_types.ExternalSymbol?
+  memory32 : Int32?
+  globals : Array[@types.ValueType]
+  globals_offset : Int32
+  table64 : Array[Bool]
+  symbols : @wasm_milkir.RuntimeSymbols
+  signature : (@types.FuncType) -> @native_types.Signature
+  canonical : Bool
+}
+pub fn Context::compile_function(Self, Int32, budget? : Int32?, mutable_callee? : ((Int32) -> Bool)?, sources? : Array[@types.InstructionSource]) -> (@code_object.UnlinkedCodeObject, Int32) raise
+pub fn Context::new(@types.Module, Array[@native_types.Signature], @vcode.InternalAbi, arm~ : Bool, imports~ : Int32, poll~ : @native_types.ExternalSymbol?, memory32~ : Int32?, globals_offset~ : Int32, symbols~ : @wasm_milkir.RuntimeSymbols, signature~ : (@types.FuncType) -> @native_types.Signature, canonical~ : Bool) -> Self
+
+// Type aliases
+
+// Traits

@@ -349,8 +349,9 @@ fn JITContext::start_continuation(
   for i in 0..<num_arg_slots {
     values[i] = args[i]
   }
+  let trampoline = self.entry_trampoline(param_types, result_types)
   let raw = self.ctx.start_continuation(
-    self.entry_trampoline(param_types, result_types),
+    trampoline,
     func_ptr,
     values,
     values_len,
