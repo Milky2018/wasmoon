@@ -1,7 +1,7 @@
 # Nova
 
 Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
-Use `wasmoon run --engine baseline` for Nova alone or `--engine tiered` to
+Use `wasmoon run --engine nova` for Nova alone or `--engine tiered` to
 promote hot functions to the optimizing JIT.
 
 Before running the start function, Tiered looks for a compatible module
@@ -9,7 +9,7 @@ in the JIT cache. It checks each binary preload and the main module
 independently. A hit runs the cached JIT code directly. On a miss, Nova
 compiles on demand with an initial budget of 32,000,000 per function.
 Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
-Baseline always skips the cache.
+`--engine nova` always skips the cache.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
 integers, basic floating-point arithmetic, structured control flow, globals,

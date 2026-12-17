@@ -139,7 +139,7 @@ fn build_command() -> @argparse.Command {
           debug,
           OptionArg(
             "engine",
-            about="Core execution engine: jit (default), interp, baseline or tiered",
+            about="Core execution engine: jit (default), interp, nova or tiered",
             conflicts_with=["no-jit"],
           ),
           OptionArg("invoke", about="Function to invoke"),
@@ -518,7 +518,7 @@ async fn main {
           features,
         },
         nova=match sub.values.get("engine") {
-          Some(["baseline"]) => Some(Baseline)
+          Some(["nova"]) => Some(Baseline)
           Some(["tiered"]) => Some(Tiered)
           _ => None
         },

@@ -44,15 +44,14 @@ fn resolve_options(
     match engine {
       "interp" => args.flags["no-jit"] = true
       "jit" => ()
-      "tiered" | "baseline" =>
+      "tiered" | "nova" =>
         if args.values.contains("explore-output") ||
           switches.get("debug-info") is Some(true) ||
           switches.get("dump-on-trap") is Some(true) ||
           switches.get("formbt") is Some(true) {
           raise OptionError("JIT diagnostics and formbt require --engine jit")
         }
-      _ =>
-        raise OptionError("expected --engine jit, interp, baseline or tiered")
+      _ => raise OptionError("expected --engine jit, interp, nova or tiered")
     }
     if engine == "interp" && args.values.contains("explore-output") {
       raise OptionError("--explore-output requires --engine jit")

@@ -171,7 +171,7 @@ async fn main {
   ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   @fs.remove(report)
-  ignore(check(["run", "--engine", "baseline", tiered], 0, stdout="1\n", env=tiered_env))
+  ignore(check(["run", "--engine", "nova", tiered], 0, stdout="1\n", env=tiered_env))
   assert_false(@fs.exists(report))
   let wrapper = tmp + "/wrapper.wat"
   @fs.write_text(wrapper, (
