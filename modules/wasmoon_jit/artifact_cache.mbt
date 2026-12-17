@@ -67,9 +67,7 @@ fn jit_cache_filename(manifest : @artifact.CompatibilityManifest) -> String {
   let identity = "\{jit_cache_version_str}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{@hex.encode(source_digest)}-x\{@hex.encode(semantic_digest)}.cwasm"
   // Hash the complete existing identity, rather than truncating any digest or
   // revision. Filenames stay bounded even as codegen revision strings grow.
-  let key = @hex.encode(
-    Bytes::from_array(@crypto.sha256(@utf8.encode(identity))),
-  )
+  let key = @hex.encode(@sha256.sha256(@utf8.encode(identity)))
   "\{jit_cache_version_str}-\{key}.cwasm"
 }
 

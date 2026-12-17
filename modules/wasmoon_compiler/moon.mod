@@ -13,7 +13,7 @@ keywords = [ "wasm", "compiler", "x64", "aarch64" ]
 description = "Portable WebAssembly compiler and offline compilation explorer for x64 and AArch64"
 
 import {
-  "moonbitlang/x@0.5.9",
+  "Milky2018/sha256@0.1.0",
   "Milky2018/wasm_core@0.24.0",
   "Milky2018/milkir@0.24.0",
 }
