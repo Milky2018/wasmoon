@@ -165,7 +165,7 @@ fn optimize_gc_structures(
   let mut gc_changed = false
   if formbt_profile && fold_immutable_constructor_reads(function, context) {
     @generic.simplify_cfg(function) |> ignore
-    eliminate_dead_allocations(function) |> ignore
+    eliminate_dead_formbt_values(function) |> ignore
     gc_changed = true
   }
   if promote_local_structs(function) {
@@ -191,7 +191,7 @@ fn optimize_gc_structures(
     promote_local_structs(function) {
     gc_changed = true
   }
-  if formbt_profile && eliminate_dead_allocations(function) {
+  if formbt_profile && eliminate_dead_formbt_values(function) {
     gc_changed = true
   }
   if forward_loop_fields(function) {
@@ -205,7 +205,7 @@ fn optimize_gc_structures(
       @wasm_milkir.verify_function_with_context(function, context)
     }
     @generic.optimize_with_level(function, level) |> ignore
-    if formbt_profile && eliminate_dead_allocations(function) {
+    if formbt_profile && eliminate_dead_formbt_values(function) {
       @generic.optimize_with_level(function, O1) |> ignore
       if verify_ir {
         @wasm_milkir.verify_function_with_context(function, context)

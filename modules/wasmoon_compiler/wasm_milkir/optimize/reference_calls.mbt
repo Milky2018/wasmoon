@@ -84,6 +84,12 @@ fn reference_leaf_cost(
 }
 
 ///|
+priv struct ReferenceLeafCandidate {
+  cost : Int32
+  nested : (Int32, ScalarLeaf)?
+}
+
+///|
 fn reference_target_leaf(
   body : @milkir.Function,
   polling~ : Bool,
@@ -91,10 +97,10 @@ fn reference_target_leaf(
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
   verify_ir : Bool,
-) -> (Int32, (Int32, ScalarLeaf)?)? raise @milkir.VerifyError {
+) -> ReferenceLeafCandidate? raise @milkir.VerifyError {
   if reference_leaf_cost(body, polling~, allow_packed=expand_adapters)
     is Some(cost) {
-    return Some((cost, None))
+    return Some({ cost, nested: None, })
   }
   guard expand_adapters &&
     classify_leaf(body, false, reference_target=true, allow_direct_wrapper=true)
@@ -131,7 +137,7 @@ fn reference_target_leaf(
       _ => return None
     }
   }
-  nested.map(pair => (cost, Some(pair)))
+  nested.map(pair => { cost, nested: Some(pair), })
 }
 
 ///|
@@ -175,7 +181,7 @@ fn inline_guarded_reference_calls(
           context,
           verify_ir,
         )
-        is Some((cost, nested)) {
+        is Some({ cost, nested, }) {
         if verify_ir {
           @wasm_milkir.verify_function_with_context(callee, context)
         }
@@ -208,7 +214,7 @@ fn inline_guarded_reference_calls(
             context,
             verify_ir,
           )
-          is Some((cost, nested)) else {
+          is Some({ cost, nested, }) else {
           continue
         }
         if verify_ir {

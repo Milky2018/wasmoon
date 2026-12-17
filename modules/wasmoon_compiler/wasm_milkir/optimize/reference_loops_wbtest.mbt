@@ -361,3 +361,77 @@ test "multi-guard loop versioning specializes br_if latches despite post-loop ca
   inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
   inspect(function.print().split("ext.wasm.call [2]").count(), content="2")
 }
+
+///|
+test "multi-guard LC-SSA synthesis preserves live-out args on out-of-loop exit predecessors" {
+  let context = @wasm_milkir.WasmValidationContext::new(
+    {
+      function_contract: fn(_) { Some({ params: [I32], results: [I32], }) },
+      defined_type_contract: idx => {
+        match idx {
+          0 | 1 => Some(Function({ params: [I32], results: [I32], }))
+          _ => None
+        }
+      },
+      table_contract: fn(_) { None },
+      tag_contract: fn(_) { None },
+      memory_exists: fn(_) { false },
+      data_segment_exists: fn(_) { false },
+      element_segment_type: fn(_) { None },
+    },
+    function_types=Map([(0, 0), (1, 1), (2, 0)]),
+  )
+  let b = @milkir.FunctionBuilder("lcssa_out_of_loop_miss_exit")
+  b.add_param(I64) |> ignore
+  let f_ref = b.add_param(CallableRef)
+  let g_ref = b.add_param(CallableRef)
+  let count = b.add_param(I32)
+  b.add_result(I32)
+  let exp0 = @wasm_milkir.get_func_ref(b, 0)
+  let exp1 = @wasm_milkir.get_func_ref(b, 1)
+  let header = b.create_block()
+  let i = b.add_block_param(header, I32)
+  let acc = b.add_block_param(header, I32)
+  let guard2 = b.create_block()
+  let latch = b.create_block()
+  let miss_exit = b.create_block()
+  let exit = b.create_block()
+  b.jump(header, [b.iconst_i32(0), b.iconst_i32(10)])
+  b.switch_to_block(header)
+  let ok0 = b.emit_inst(
+    I32,
+    Ext(
+      @wasm_milkir.encode(ExecutableFuncRefEq(0)),
+      Signature([CallableRef, CallableRef], [I32]),
+    ),
+    [f_ref, exp0],
+  )
+  b.branch(ok0, guard2, [], miss_exit, [])
+  b.switch_to_block(guard2)
+  let ok1 = b.emit_inst(
+    I32,
+    Ext(
+      @wasm_milkir.encode(ExecutableFuncRefEq(1)),
+      Signature([CallableRef, CallableRef], [I32]),
+    ),
+    [g_ref, exp1],
+  )
+  b.branch(ok1, latch, [], miss_exit, [])
+  b.switch_to_block(latch)
+  let next_i = b.iadd(i, b.iconst_i32(1))
+  let next_acc = b.iadd(acc, b.iconst_i32(3))
+  b.branch(b.icmp_slt(next_i, count), header, [next_i, next_acc], exit, [])
+  b.switch_to_block(miss_exit)
+  let _fallback = @wasm_milkir.call_ref_multi(b, 0, [I32], f_ref, [count])[0]
+  b.jump(exit, [])
+  b.switch_to_block(exit)
+  let post = @wasm_milkir.call_multi(b, 2, [I32], [acc])[0]
+  b.return_([post])
+
+  let function = b.finalize()
+  inspect(specialize_reference_loops(function, context), content="true")
+  @wasm_milkir.verify_function_with_context(function, context)
+  inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
+  optimize_with_level(function, context, O2) |> ignore
+  @wasm_milkir.verify_function_with_context(function, context)
+}

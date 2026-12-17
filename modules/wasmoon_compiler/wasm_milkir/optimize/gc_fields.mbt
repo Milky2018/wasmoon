@@ -9,10 +9,10 @@ fn is_dead_formbt_allocation_or_scalar(op : @milkir.Opcode) -> Bool {
 }
 
 ///|
-/// Under `--formbt`, eliminate dead Wasm-GC struct allocations and function
-/// reference lookups whose results have no remaining uses after scalarization
-/// and guarded loop specialization.
-fn eliminate_dead_allocations(function : @milkir.Function) -> Bool {
+/// Under `--formbt`, eliminate dead Wasm-GC struct allocations, function
+/// reference lookups, and pure scalar copies/constants whose results have no
+/// remaining uses after scalarization and guarded loop specialization.
+fn eliminate_dead_formbt_values(function : @milkir.Function) -> Bool {
   let mut any_changed = false
   for _ in 0..<4 {
     let uses = @generic.compute_use_counts(function)

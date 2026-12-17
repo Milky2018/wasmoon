@@ -232,33 +232,8 @@ fn count_value_uses_in_block(
       }
     }
   }
-  match block.terminator {
-    Some(Jump(_, args) | Return(args)) =>
-      for arg in args {
-        if arg == value {
-          count += 1
-        }
-      }
-    Some(Branch(cond, _, left, _, right)) => {
-      if cond == value {
-        count += 1
-      }
-      for arg in left {
-        if arg == value {
-          count += 1
-        }
-      }
-      for arg in right {
-        if arg == value {
-          count += 1
-        }
-      }
-    }
-    Some(Brz(cond, _, _) | Brnz(cond, _, _) | BrTable(cond, _, _)) =>
-      if cond == value {
-        count += 1
-      }
-    Some(Trap(_, _) | TrapExit(_)) | None => ()
+  if block.terminator is Some(term) {
+    each_terminator_operand(term, operand => if operand == value { count += 1 })
   }
   count
 }

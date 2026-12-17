@@ -132,7 +132,7 @@ test "first_closure_call classifies pre-first slot gets across non-RPO wrapper b
   let slot_first_id = wrapper.defining_inst(slot_first).unwrap().id
   let slot_second_id = wrapper.defining_inst(slot_second).unwrap().id
   guard first_closure_call(wrapper, context, 2, allow_polls=true)
-    is Some((_, _, pre_first_gets)) else {
+    is Some({ pre_first_gets, .. }) else {
     fail("expected non-RPO wrapper to be admitted")
   }
   inspect(pre_first_gets.contains(slot_first_id), content="true")

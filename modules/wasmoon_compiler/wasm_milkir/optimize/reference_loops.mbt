@@ -123,8 +123,8 @@ fn specialize_reference_loop_at(
   guard_block : @milkir.Block,
 ) -> Bool {
   guard loop_.contains(guard_block.id) &&
-    guard_block.terminator
-    is Some(Branch(condition, hit, hit_args, miss, miss_args)) &&
+    branch_edges(guard_block)
+    is Some((condition, hit, hit_args, miss, miss_args)) &&
     producers.get(condition.id) is Some(check) &&
     @wasm_milkir.decode_opcode(check.opcode) is Some(ExecutableFuncRefEq(_)) &&
     check.args is [reference, raw_expected] else {
@@ -410,7 +410,7 @@ fn specialize_multi_guard_reference_loop(
     reached[id] = true
     let block = blocks_by_id[id]
     if active_guards.length() < 8 &&
-      block.terminator is Some(Branch(condition, hit, hit_args, miss, _)) &&
+      branch_edges(block) is Some((condition, hit, hit_args, miss, _)) &&
       hit != miss &&
       loop_.contains(hit) &&
       producers.get(condition.id) is Some(check) &&
@@ -598,7 +598,8 @@ fn specialize_multi_guard_reference_loop(
       }
     }
     for ext_block in sources {
-      if loop_.contains(ext_block.id) {
+      if loop_.contains(ext_block.id) ||
+        !dominance.dominates(exit_id, ext_block.id) {
         continue
       }
       for id in function.block_instruction_ids(ext_block) {
@@ -669,42 +670,21 @@ fn specialize_multi_guard_reference_loop(
       let pred = blocks_by_id[pred_id]
       let is_guard = active_guards.contains(pred_id)
       let pred_hit = hit_val.get(pred_id)
-      match pred.terminator.unwrap() {
-        Jump(t, _) =>
-          if t == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
-        Branch(_, yes, _, no, _) => {
-          if yes == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
-          if no == block_id {
-            incoming_vals.push(
-              if is_guard {
-                zero
-              } else {
-                pred_hit.unwrap_or(zero)
-              },
-            )
-          }
+      if branch_edges(pred) is Some((_, yes, _, no, _)) {
+        if yes == block_id {
+          incoming_vals.push(pred_hit.unwrap_or(zero))
         }
-        Brz(_, z_target, nz_target) => {
-          if z_target == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
-          if nz_target == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
+        if no == block_id {
+          incoming_vals.push(
+            if is_guard {
+              zero
+            } else {
+              pred_hit.unwrap_or(zero)
+            },
+          )
         }
-        Brnz(_, nz_target, z_target) => {
-          if nz_target == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
-          if z_target == block_id {
-            incoming_vals.push(pred_hit.unwrap_or(zero))
-          }
-        }
-        _ => ()
+      } else if pred.terminator is Some(Jump(t, _)) && t == block_id {
+        incoming_vals.push(pred_hit.unwrap_or(zero))
       }
     }
     if !incoming_vals.is_empty() &&

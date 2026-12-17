@@ -1,4 +1,24 @@
 ///|
+priv struct WrapperClosureSite {
+  first : Int32
+  has_poll : Bool
+  pre_first_gets : Set[Int32]
+}
+
+///|
+priv struct ClosureBodyCost {
+  cost : Int32
+  may_suspend : Bool
+}
+
+///|
+priv struct ClosureExpansionPlan {
+  cost : Int32
+  guard_subsequent : Bool
+  inline_body_now : Bool
+}
+
+///|
 /// A freshly constructed receiver cannot be mutated before the first call.
 /// Under `--formbt`, entry polls are admitted and force a slot re-check on any
 /// second call in the wrapper.
@@ -7,7 +27,7 @@ fn first_closure_call(
   context : @wasm_milkir.WasmValidationContext,
   target : Int32,
   allow_polls~ : Bool = false,
-) -> (Int32, Bool, Set[Int32])? {
+) -> WrapperClosureSite? {
   guard wrapper.params is [(_, I64), (receiver, Ref), ..] &&
     !wrapper.blocks.is_empty() &&
     wrapper.blocks.length() <= 5 &&
@@ -98,14 +118,14 @@ fn first_closure_call(
       }
     }
   }
-  Some((first_id, has_poll, pre_first_gets))
+  Some({ first: first_id, has_poll, pre_first_gets, })
 }
 
 ///|
 /// Admit small multi-block Wasm-GC closure bodies (such as those containing
 /// `ref.as_non_null` traps, entry polls, or one nested trait `call_ref`) when
 /// the closure receiver itself never escapes the body.
-fn checked_closure_body_cost(body : @milkir.Function) -> (Int32, Bool)? {
+fn checked_closure_body_cost(body : @milkir.Function) -> ClosureBodyCost? {
   guard body.params is [(env, I64), (self_param, Ref), ..] &&
     body.results.length() == 1 &&
     !body.blocks.is_empty() &&
@@ -206,7 +226,7 @@ fn checked_closure_body_cost(body : @milkir.Function) -> (Int32, Bool)? {
       _ => return None
     }
   }
-  Some((cost.max(1), may_suspend))
+  Some({ cost: cost.max(1), may_suspend, })
 }
 
 ///|
@@ -500,7 +520,7 @@ fn inline_fresh_closures(
           target,
           allow_polls=expand_checked_leaves,
         )
-        is Some((first, wrapper_has_poll, pre_first_gets)) &&
+        is Some({ first, has_poll: wrapper_has_poll, pre_first_gets, }) &&
         callees.get(target) is Some(body) &&
         context.admits_function_body(target, body) else {
         continue
@@ -515,17 +535,22 @@ fn inline_fresh_closures(
       } else {
         None
       }
-      let multi_plan = match leaf_cost {
-        Some(cost) => Some((cost, false, false))
+      let multi_plan : ClosureExpansionPlan? = match leaf_cost {
+        Some(cost) =>
+          Some({ cost, guard_subsequent: false, inline_body_now: false, })
         None if expand_checked_leaves =>
           match checked_closure_body_cost(body) {
-            Some((cost, body_may_suspend)) =>
-              Some((cost, wrapper_has_poll || body_may_suspend, true))
+            Some({ cost, may_suspend: body_may_suspend, }) =>
+              Some({
+                cost,
+                guard_subsequent: wrapper_has_poll || body_may_suspend,
+                inline_body_now: true,
+              })
             None => None
           }
         None => None
       }
-      guard multi_plan is Some((cost, guard_subsequent, inline_body_now)) else {
+      guard multi_plan is Some({ cost, guard_subsequent, inline_body_now, }) else {
         continue
       }
       if verify_ir {
@@ -597,7 +622,7 @@ fn inline_fresh_closures(
   }
   if inlined_multi_body {
     @generic.simplify_cfg(f) |> ignore
-    eliminate_dead_allocations(f) |> ignore
+    eliminate_dead_formbt_values(f) |> ignore
   }
   expanded > 0
 }

@@ -102,8 +102,8 @@ test "reference type metadata is disjoint from field values" {
     assert_true(effect.preserves_physical_addresses())
   }
   let funcref = @effects.analyze(wasm(GetFuncRef(0)))
-  assert_false(funcref.may_trap)
-  assert_eq(funcref.write, None)
-  assert_true(funcref.preserves_checked_references())
-  assert_true(funcref.preserves_physical_addresses())
+  inspect(funcref.may_trap, content="false")
+  debug_inspect(funcref.write, content="None")
+  inspect(funcref.preserves_checked_references(), content="true")
+  inspect(funcref.preserves_physical_addresses(), content="true")
 }
