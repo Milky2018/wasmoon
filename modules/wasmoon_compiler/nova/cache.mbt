@@ -2,7 +2,10 @@
 priv enum Location {
   Const(Int64)
   Reg(Int32)
+  FloatReg(Int32, Bool)
   Slot(Int32)
+  Vector(Int32)
+  Root(Int32)
 }
 
 ///|
@@ -11,26 +14,82 @@ priv enum Location {
 priv struct CacheState {
   out : Asm
   base : Int32
+  locals : Array[Location]
   stack : Array[Location]
+  // Prefix sum of operand widths, in words. The last item is the next home.
+  homes : Array[Int32]
   owners : FixedArray[Int32]
   mut peak : Int32
+  mut dirty : Int32
+  fp_owners : FixedArray[Int32]
 }
 
 ///|
-fn CacheState::new(out : Asm, locals : Int32) -> CacheState {
-  {
-    out,
-    base: locals + 1,
-    stack: [],
-    owners: FixedArray::make(3, -1),
-    peak: locals + 1,
+fn location(ty : @native.ValueType, slot : Int32) -> Location {
+  match ty {
+    V128 => Vector(slot)
+    GcRef64 => Root(slot)
+    _ => Slot(slot)
   }
 }
 
 ///|
+fn Location::slot(self : Location) -> Int32 {
+  match self {
+    Slot(i) | Vector(i) | Root(i) => i
+    _ => abort("expected a frame location")
+  }
+}
+
+///|
+fn CacheState::new(
+  out : Asm,
+  params : Array[@native.ValueType],
+  locals : ReadOnlyArray[@types.ValueType],
+  result_area : Bool,
+) -> CacheState {
+  let slots : Array[Location] = [Slot(0)]
+  let mut next = 1
+  for ty in params {
+    slots.push(location(ty, next))
+    next += if ty is V128 { 2 } else { 1 }
+  }
+  for ty in locals {
+    slots.push(location(value_kind(ty), next))
+    next += if ty is V128 { 2 } else { 1 }
+  }
+  if result_area {
+    next += 1
+  }
+  {
+    out,
+    base: next,
+    locals: slots,
+    stack: [],
+    homes: [next],
+    owners: FixedArray::make(if out.arm { 7 } else { 3 }, -1),
+    peak: next,
+    dirty: 0,
+    fp_owners: FixedArray::make(4, -1),
+  }
+}
+
+///|
+fn CacheState::next(self : CacheState) -> Int32 {
+  self.homes[self.stack.length()]
+}
+
+///|
 fn CacheState::push(self : CacheState, loc : Location) -> Unit {
+  let end = self.next() + (if loc is Vector(_) { 2 } else { 1 })
+  self.homes.push(end)
   self.stack.push(loc)
-  self.peak = self.peak.max(self.base + self.stack.length())
+  self.peak = self.peak.max(end)
+}
+
+///|
+fn CacheState::push_home(self : CacheState, ty : @native.ValueType) -> Unit {
+  self.push(location(ty, self.next()))
 }
 
 ///|
@@ -38,15 +97,32 @@ fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
   match loc {
     Reg(r) => if r != dst { self.out.mov(dst, r) }
     Const(n) => self.out.imm(dst, n)
-    Slot(i) => self.out.load(dst, self.out.sp, i * 8)
+    FloatReg(r, wide) =>
+      if self.out.arm {
+        self.out.a.emit_word(
+          (if wide { 0x9e660000U } else { 0x1e260000U }) |
+          (r * 32 + dst).reinterpret_as_uint(),
+        )
+      } else if wide {
+        self.out.x.x86_emit_movq_r64_xmm(dst, r)
+      } else {
+        self.out.x.x86_emit_movd_r32_xmm(dst, r)
+      }
+    Slot(i) if self.cached(i) => self.out.mov(dst, self.local_reg(i))
+    Slot(i) | Root(i) => self.out.load(dst, self.out.sp, i * 8)
+    Vector(i) => self.out.vector_slot(dst, i * 8, false)
   }
 }
 
 ///|
 fn CacheState::pop(self : CacheState) -> Location {
+  ignore(self.homes.pop())
   let v = self.stack.pop().unwrap()
+  if v is FloatReg(r, _) {
+    self.fp_owners[r - 4] = -1
+  }
   if v is Reg(r) {
-    self.owners[r - 8] = -1
+    self.owners[if r < 11 { r - 8 } else { r - 9 }] = -1
   }
   v
 }
@@ -58,12 +134,28 @@ fn CacheState::take(self : CacheState, dst : Int32) -> Unit {
 
 ///|
 fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
-  let home = self.base + i
+  let home = self.homes[i]
   match self.stack[i] {
-    Slot(j) if j == home => return
+    Slot(j) | Root(j) | Vector(j) if j == home => return
+    Vector(j) => {
+      self.out.vector_slot(15, j * 8, false)
+      self.out.vector_slot(15, home * 8, true)
+      self.stack[i] = Vector(home)
+      return
+    }
+    Root(j) => {
+      self.out.load(2, self.out.sp, j * 8)
+      self.out.store(2, home * 8)
+      self.stack[i] = Root(home)
+      return
+    }
+    FloatReg(r, _) => {
+      self.out.fp_slot(r, home * 8, true)
+      self.fp_owners[r - 4] = -1
+    }
     Reg(r) => {
       self.out.store(r, home * 8)
-      self.owners[r - 8] = -1
+      self.owners[if r < 11 { r - 8 } else { r - 9 }] = -1
     }
     loc => {
       self.read(loc, 2)
@@ -74,7 +166,45 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
 }
 
 ///|
-fn CacheState::sync(self : CacheState) -> Unit {
+fn CacheState::cached(self : CacheState, slot : Int32) -> Bool {
+  slot < 6 && (self.dirty & (1 << slot)) != 0
+}
+
+///|
+fn CacheState::can_cache(self : CacheState, slot : Int32) -> Bool {
+  slot <= (if self.out.arm { 5 } else { 2 })
+}
+
+///|
+fn CacheState::local_reg(self : CacheState, slot : Int32) -> Int32 {
+  slot + (if self.out.arm { 2 } else { 5 })
+}
+
+///|
+/// Each eligible scalar has a fixed register. Emit just the transfers
+/// needed by the destination, without changing the fallthrough state.
+fn CacheState::merge_locals(self : CacheState, target : Int32) -> Unit {
+  let changed = self.dirty ^ target
+  if changed == 0 {
+    return
+  }
+  for slot in 1..<6 {
+    if (changed & (1 << slot)) != 0 {
+      if self.cached(slot) {
+        self.out.store(self.local_reg(slot), slot * 8)
+      } else {
+        self.out.load(self.local_reg(slot), self.out.sp, slot * 8)
+      }
+    }
+  }
+}
+
+///|
+fn CacheState::sync(self : CacheState, keep_locals~ : Bool = false) -> Unit {
+  if !keep_locals {
+    self.merge_locals(0)
+    self.dirty = 0
+  }
   for i in 0..<self.stack.length() {
     self.spill(i)
   }
@@ -83,8 +213,8 @@ fn CacheState::sync(self : CacheState) -> Unit {
 ///|
 fn CacheState::reserve_result(self : CacheState) -> Int32 {
   let slot = self.stack.length()
-  let mut id = slot % 3
-  for i in 0..<3 {
+  let mut id = slot % self.owners.length()
+  for i in 0..<self.owners.length() {
     if self.owners[i] < 0 {
       id = i
       break
@@ -94,8 +224,9 @@ fn CacheState::reserve_result(self : CacheState) -> Int32 {
     self.spill(self.owners[id])
   }
   self.owners[id] = slot
-  self.push(Reg(8 + id))
-  8 + id
+  let r = if id < 3 { 8 + id } else { 9 + id }
+  self.push(Reg(r))
+  r
 }
 
 ///|
@@ -110,28 +241,30 @@ fn CacheState::write_local(
   keep : Bool,
 ) -> Unit {
   let value = self.pop()
-  // A preceding local.get can still name this home across a local.set.
-  for i, loc in self.stack {
-    if loc is Slot(j) && j == index + 1 {
-      self.spill(i)
-    }
-  }
-  let src = if value is Reg(r) {
-    r
+  let target = self.locals[index + 1]
+  let dst = target.slot()
+  self.spill_aliases(dst)
+  if target is Slot(_) && self.can_cache(dst) {
+    self.read(value, self.local_reg(dst))
+    self.dirty = self.dirty | (1 << dst)
+  } else if value is Vector(_) {
+    self.read(value, 0)
+    self.out.vector_slot(0, dst * 8, true)
+  } else if value is Reg(r) {
+    self.out.store(r, dst * 8)
   } else {
     self.read(value, 0)
-    0
+    self.out.store(0, dst * 8)
   }
-  self.out.store(src, 8 * (index + 1))
   if keep {
-    self.push(Slot(index + 1))
+    self.push(target)
   }
 }
 
 ///|
 fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
   let rhs = self.pop()
-  if op is Div(_, _) || op is Compare(_) {
+  if op is Div(_, _) {
     self.take(0)
     self.read(rhs, 1)
     self.out.binary(op, wide)
@@ -180,17 +313,41 @@ fn CacheState::transfer(self : CacheState, base : Int32, n : Int32) -> Unit {
   if first == base {
     return
   }
-  for i in 0..<n {
-    self.out.load(0, self.out.sp, (self.base + first + i) * 8)
-    self.out.store(0, (self.base + base + i) * 8)
+  let src = self.homes[first]
+  let dst = self.homes[base]
+  for i in 0..<(self.next() - src) {
+    self.out.load(0, self.out.sp, (src + i) * 8)
+    self.out.store(0, (dst + i) * 8)
   }
 }
 
 ///|
-fn CacheState::restore(self : CacheState, size : Int32) -> Unit {
-  self.owners.fill(-1)
-  self.stack.clear()
-  for i in 0..<size {
-    self.push(Slot(self.base + i))
+fn CacheState::restore(
+  self : CacheState,
+  base : Int32,
+  types : Array[@native.ValueType],
+) -> Unit {
+  self.dirty = 0
+  while self.stack.length() > base {
+    ignore(self.pop())
+  }
+  for ty in types {
+    self.push_home(ty)
+  }
+}
+
+///|
+fn CacheState::root_result(self : CacheState) -> Unit {
+  self.out.store(0, self.next() * 8)
+  self.push_home(GcRef64)
+}
+
+///|
+fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
+  // A preceding local.get can still name this home across a local.set.
+  for i, loc in self.stack {
+    if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {
+      self.spill(i)
+    }
   }
 }

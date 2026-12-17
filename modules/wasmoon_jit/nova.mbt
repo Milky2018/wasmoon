@@ -99,7 +99,13 @@ pub fn NativeEntryTable::install(
       self.cells[2 * i + 1] >= 0L
     }),
   )
-  let loaded = verify_compiled_jit_artifact(artifact)
+  // This image is owned by the installer and never escapes to an artifact
+  // client. Verify it in place. The publisher registers this body's safepoints
+  // directly, so a module-sized PreparedSafepoints table would be redundant.
+  let loaded = @artifact_loader.verify_artifact(
+    artifact,
+    jit_artifact_compatibility(artifact.manifest),
+  )
   // Only imports and final bodies have symbolic edges. Mutable callees
   // use slots, so no cached binding can go stale after a promotion.
   let runtime = self.runtime
@@ -115,7 +121,7 @@ pub fn NativeEntryTable::install(
     },
     code_quota~,
   )
-  installer.install(loaded.verified)
+  installer.install(loaded)
 }
 
 ///|

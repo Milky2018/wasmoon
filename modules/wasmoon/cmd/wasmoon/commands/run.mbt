@@ -525,8 +525,11 @@ pub async fn run_with_options(
         }
       }
       let (baseline, optimized) = ctx.jit_module.nova_counts()
-      if baseline > 0 {
-        @logger.debug("Nova: \{baseline} baseline, \{optimized} optimized")
+      let experimental = ctx.jit_module.nova_experimental_count()
+      if baseline > 0 || experimental > 0 {
+        @logger.debug(
+          "Nova: \{baseline} baseline, \{optimized} promoted, \{experimental} experimental",
+        )
       }
       if !results.is_empty() {
         println(results.map(format_value).join(" "))

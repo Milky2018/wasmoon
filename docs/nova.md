@@ -13,14 +13,14 @@ Nova with an initial budget of 32,000,000 per function.
 Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
 `--engine nova` always skips the cache.
 
-The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) supports scalar
-integers, floating-point arithmetic including min/max, structured control flow, globals,
-direct and indirect calls, tail calls and unshared memory32 at index zero.
-Floating-point conversions and rounding, SIMD, reference values, GC, exceptions,
-threads, memory64 and stack switching remain outside this subset. Unsupported
-operations in reachable code fail compilation with the function index and
-instruction ordinal. Dead code emits no instructions but counts toward source
-positions, including nested `try_table` bodies.
+The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) matches every
+decoded instruction. Only experimental stack switching (`cont.new`,
+`cont.bind`, `suspend`, `resume`, `resume_throw`, `resume_throw_ref` and
+`switch`) can bypass the baseline. On a reachable use, strict Nova reports
+the function index and instruction ordinal. Tiered compiles that function
+synchronously through MilkIR and publishes it as final. It counts these
+entries separately from promotions. Other compilation and installation
+errors propagate to the caller.
 
 ## Native execution
 
@@ -75,17 +75,25 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
 - [CacheState](../modules/wasmoon_compiler/nova/cache.mbt) tracks constants,
   registers and frame slots. Validated instructions supply operand widths.
   A write spills any live aliases of the old local. Integer arithmetic can
-  update the left operand in place in one of three caller-saved registers.
+  update the left operand in place using seven registers on AArch64 or
+  three on x64. Both targets cache four floating-point results. Adjacent
+  integer comparisons and branches share flags.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
   and forward branches once frame size and label positions are known.
+- [SIMD](../modules/wasmoon_compiler/nova/vector.mbt) uses two words per
+  vector and calls the target encoders with fixed physical registers.
+  Only the first vector operation initializes the encoder.
 
 ### Control flow
 
 Track stack height, arities, labels and destination slots on a control stack.
 Choose fixed frame slots at joins and establish loop headers before emitting
-their bodies. Backedges pass loop parameters. Block exits pass results.
+their bodies. Each loop records which scalar locals live in fixed registers.
+A taken backedge passes loop parameters and spills or reloads only locals
+whose locations differ from the header. A cancellation poll requires all
+locals in stack slots. Block exits pass results.
 
 Resolve branch depth at compile time. At a branch, operands already have
 canonical slots. Branch arguments move only towards lower slots, so copying
@@ -98,13 +106,15 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   arguments in parallel. On x64, save R12 before using it as the hidden
   result pointer for a nested call. Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
-  division traps, and record guest source locations. For memory32, zero-extend
-  addresses and check offset plus access width before touching memory.
-  Reload memory state after calls that can grow it.
+  division traps, and record guest source locations. Check the exclusive
+  end against the current memory descriptor, including carry for memory64.
+  Check atomic alignment first. Wait and notify use the runtime queues.
 - Cancellation polling is off by default. With `enable_cancellation=true`,
   both tiers poll at function entries and loop headers independently of heat.
-  Reference support requires stack maps for collecting calls and saved
-  resolver arguments, plus reloading relocated values on return.
+- [GC root frames](../modules/wasmoon_compiler/nova/roots.mbt) identify
+  live references in local and operand slots across collecting calls.
+  The resolver saves full vector arguments. Exception handlers restore the
+  root chain on unwind and read locals from canonical homes.
 
 ## Linking and lifetime
 
@@ -126,12 +136,13 @@ as do recursive calls inside a final body. Published code stays immutable.
 
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.
-2. Package [FunctionCode](../modules/wasmoon_compiler/artifact/pkg.generated.mbti)
-   with symbolic relocations in a transient image. `wasmoon_jit` must
+2. Keep [FunctionCode](../modules/wasmoon_compiler/artifact/pkg.generated.mbti)
+   and its relocations in a private image. `wasmoon_jit` must
    [verify](../modules/wasmoon_jit/artifact/loader/loader.mbt) and
    [install](../modules/wasmoon_jit/artifact/installer/install.mbt) the image,
    charge the [code budget](resource-budgets.md) and register traps, roots
-   and unwind data.
+   and unwind data. Single-body installation verifies the image in place
+   and registers only that function’s safepoints.
 3. Switch the target before entering guest code so recursive calls see a
    complete entry. Retain published bodies and metadata until all active
    and suspended invocations have finished.

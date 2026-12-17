@@ -85,12 +85,13 @@ pub impl Show for AArch64EmitError with fn output(self, logger) {
 
 ///|
 fn CodeBuffer::CodeBuffer(
+  code~ : Array[Byte] = [],
   long_branches~ : Bool = false,
   countdown_calls? : CountdownCalls,
   lse_atomic_add~ : Bool = false,
 ) -> CodeBuffer {
   {
-    code: [],
+    code,
     call_saves: None,
     transient_call_size: 0,
     fixups: [],

@@ -73,13 +73,13 @@ pub impl Show for X64EmitError with fn output(self, logger) {
 
 ///|
 fn CodeBuffer::CodeBuffer(
+  code~ : Array[Byte] = [],
   features~ : X64Features = X64Features::baseline(),
   use_constant_pool~ : Bool = false,
   block_offsets~ : Array[Int32] = [],
   block_layout_index~ : Array[Int32] = [],
   layout_max_prefix~ : Array[Int64] = [],
 ) -> CodeBuffer {
-  let code : Array[Byte] = []
   {
     code,
     encoder: CodeBuffer(code),

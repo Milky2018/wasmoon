@@ -1,8 +1,11 @@
 ///|
 /// Both targets reserve registers 0..2 for arithmetic (including x64 DIV
-/// and shifts). Cached operands live in caller-saved registers 8..10.
+/// and shifts). Integer operands use 8..10 and also 12..15 on AArch64.
+/// Registers 3..7 on AArch64 and 6..7 on x64 cache local writes.
 priv struct Asm {
   arm : Bool
+  code : Array[Byte]
+  mut encode_vector : ((@lowering.VectorOp) -> Unit raise Error)?
   mutable_callee : ((Int32) -> Bool)?
   a : @a64.CodeBuffer
   x : @x64.CodeBuffer
@@ -19,11 +22,14 @@ priv struct Asm {
 
 ///|
 fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
+  let code = []
   {
     arm,
+    code,
+    encode_vector: None,
     mutable_callee,
-    a: @a64.CodeBuffer::new(long_branches=true),
-    x: @x64.CodeBuffer::new(),
+    a: CodeBuffer(long_branches=true, code~),
+    x: CodeBuffer(code),
     sp: if arm {
       31
     } else {
@@ -102,6 +108,7 @@ fn arm_condition(c : @x64.RawCondition) -> UInt32 {
     RawNe => 1U
     RawHs => 2U
     RawLo => 3U
+    RawPs => 6U // VS after an unordered FCMP
     RawHi => 8U
     RawLs => 9U
     RawGe => 10U

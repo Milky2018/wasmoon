@@ -15,6 +15,9 @@ pub fn entry_stubs(Bool, Int32, FixedArray[Int32]) -> @code_object.UnlinkedCodeO
 pub fn resolver_stub(Bool) -> @code_object.UnlinkedCodeObject raise
 
 // Errors
+pub(all) suberror ExperimentalInstruction {
+  ExperimentalInstruction(Int32, @types.Instruction)
+}
 
 // Types and methods
 pub struct Context {
@@ -24,16 +27,21 @@ pub struct Context {
   arm : Bool
   imports : Int32
   poll : @native_types.ExternalSymbol?
-  memory32 : Int32?
+  memory64 : Array[Bool]
+  shared : Array[Bool]
+  memory0_offset : Int32
+  memories_offset : Int32
+  table_sizes_offset : Int32
   globals : Array[@types.ValueType]
   globals_offset : Int32
   table64 : Array[Bool]
+  tags : Array[Int32]
   symbols : @wasm_milkir.RuntimeSymbols
   signature : (@types.FuncType) -> @native_types.Signature
   canonical : Bool
 }
 pub fn Context::compile_function(Self, Int32, budget? : Int32?, mutable_callee? : ((Int32) -> Bool)?, sources? : Array[@types.InstructionSource]) -> (@code_object.UnlinkedCodeObject, Int32) raise
-pub fn Context::new(@types.Module, Array[@native_types.Signature], @vcode.InternalAbi, arm~ : Bool, imports~ : Int32, poll~ : @native_types.ExternalSymbol?, memory32~ : Int32?, globals_offset~ : Int32, symbols~ : @wasm_milkir.RuntimeSymbols, signature~ : (@types.FuncType) -> @native_types.Signature, canonical~ : Bool) -> Self
+pub fn Context::new(@types.Module, Array[@native_types.Signature], @vcode.InternalAbi, arm~ : Bool, imports~ : Int32, poll~ : @native_types.ExternalSymbol?, memory0_offset~ : Int32, memories_offset~ : Int32, table_sizes_offset~ : Int32, globals_offset~ : Int32, symbols~ : @wasm_milkir.RuntimeSymbols, signature~ : (@types.FuncType) -> @native_types.Signature, canonical~ : Bool) -> Self
 
 // Type aliases
 

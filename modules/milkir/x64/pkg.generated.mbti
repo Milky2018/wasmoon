@@ -33,6 +33,8 @@ pub fn relocate_rel32(Int64, Int32, Int64, Int32, (Int32, Int64, Int32) -> Unit)
 
 pub fn try_patch_rel32(Array[Byte], Int32, Int64) -> Bool
 
+pub fn vector_encoder(Array[Byte]) -> (@native_lowering.VectorOp) -> Unit raise
+
 pub fn verify_allocation(@vcode.Function[X64Inst], @vcode.Allocation) -> Unit raise X64AllocationError
 
 pub fn verify_frame(@vcode.Function[X64Inst], @vcode.Allocation, X64Frame) -> Unit raise X64FrameError

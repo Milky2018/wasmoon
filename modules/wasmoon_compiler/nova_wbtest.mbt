@@ -105,17 +105,20 @@ test "Nova updates cached integer results in place on both targets" {
 
 ///|
 test "Nova reports unsupported instructions without switching compilers" {
-  let source = "(module (func nop ref.null extern drop))"
+  let source = "(module (tag $t) (func nop suspend $t))"
   let c = NovaCompiler::prepare(
-    @validator.ValidatedModule::new(@core_wat.parse(source)),
+    @validator.ValidatedModule::new(
+      @core_wat.parse(source),
+      stack_switching=true,
+    ),
     X64,
   )
   guard (Ok(c.compile_function(0)) catch { e => Err(e) })
-    is Err(LoweringFailed(0, message)) else {
+    is Err(NovaExperimental(0, message)) else {
     fail("expected a Nova error")
   }
   assert_true(message.contains("instruction 2"))
-  assert_true(message.contains("RefNull"))
+  assert_true(message.contains("Suspend"))
 }
 
 ///|
@@ -124,10 +127,10 @@ test "Nova counts dead try_table bodies for live diagnostics and trap locations"
     let source =
       $|(module
       $| (func block br 0 \{dead} end unreachable)
-      $| (func block br 0 \{dead} end f64.const 1 i32.trunc_f64_s drop))
+      $| (tag $t) (func block br 0 \{dead} end nop suspend $t))
     let bytes = @encoder.encode_bytes(@core_wat.parse(source))
     let (mod_, sources) = @parser.parse_module_with_sources(bytes)
-    let validated = @validator.ValidatedModule::new(mod_)
+    let validated = @validator.ValidatedModule::new(mod_, stack_switching=true)
     for target in [NativeTarget::X64, AArch64] {
       let compiler = NovaCompiler::prepare(
         validated,
@@ -145,7 +148,7 @@ test "Nova counts dead try_table bodies for live diagnostics and trap locations"
       assert_eq(site.byte_offset, Some(offset))
       let unsupported = ordinal + 1
       try compiler.compile_function(1) catch {
-        LoweringFailed(1, message) =>
+        NovaExperimental(1, message) =>
           inspect(
             message.contains("instruction \{unsupported}: "),
             content="true",
@@ -175,4 +178,23 @@ test "Nova x64 saves R12 across calls with stack results" {
   let call = assembly.find("call ").unwrap()
   let restore = assembly.find("mov r12, qword ptr [rsp + 16]").unwrap()
   inspect(save < setup && setup < call && call < restore, content="true")
+}
+
+///|
+test "Nova keeps both loop locals in registers on the backedge" {
+  let source =
+    #|(module (func (param i32) (result i32) (local i32)
+    #|  i32.const 0 local.set 1
+    #|  loop
+    #|    local.get 0 local.get 1 i32.add local.set 1
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end local.get 1))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let edge = body.sources.iter().find_first(s => s.source.line == 12).unwrap()
+    // The decrement sets the flags. Only the conditional jump remains,
+    // including the reserved word for a possible long branch on AArch64.
+    assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
+  }
 }

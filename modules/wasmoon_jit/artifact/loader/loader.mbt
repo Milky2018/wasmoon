@@ -224,9 +224,9 @@ fn verify_artifact_identities(
   let code_symbols = @hashset.HashSet::from_iter(
     decoded.functions.iter().map(function => function.identity.symbol.name),
   )
-  let runtime_symbols = @hashset.HashSet::from_iter(
-    expected.runtime_symbols.iter().map(symbol => symbol.name),
-  )
+  // Single-function images often have no helper calls. Avoid constructing
+  // the full runtime symbol index until an external relocation needs it.
+  let mut runtime_symbols : @hashset.HashSet[String]? = None
   let data_symbols = @hashset.HashSet::from_iter(
     expected.data_symbols.iter().map(symbol => symbol.name),
   )
@@ -250,11 +250,24 @@ fn verify_artifact_identities(
             !import_symbols.contains(symbol.name) {
             raise UnknownSymbol(kind="code", name=symbol.name)
           }
-        External(symbol) =>
-          if !import_symbols.contains(symbol.name) &&
-            !runtime_symbols.contains(symbol.name) {
+        External(symbol) => {
+          if import_symbols.contains(symbol.name) {
+            continue
+          }
+          let symbols = match runtime_symbols {
+            Some(set) => set
+            None => {
+              let set = @hashset.HashSet::from_iter(
+                expected.runtime_symbols.iter().map(s => s.name),
+              )
+              runtime_symbols = Some(set)
+              set
+            }
+          }
+          if !symbols.contains(symbol.name) {
             raise UnknownSymbol(kind="external", name=symbol.name)
           }
+        }
         Data(symbol) =>
           if !data_symbols.contains(symbol.name) {
             raise UnknownSymbol(kind="data", name=symbol.name)

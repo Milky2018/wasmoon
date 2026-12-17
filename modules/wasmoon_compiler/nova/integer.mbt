@@ -12,11 +12,10 @@ priv enum Binary {
   Rol
   Ror
   Div(Bool, Bool)
-  Compare(@x64.RawCondition)
 }
 
 ///|
-/// Division and comparisons use fixed scratch registers. Other operations
+/// Division uses fixed scratch registers. Other operations
 /// overwrite the left operand. The right operand is dead after the operation.
 fn Asm::binary(
   self : Asm,
@@ -25,11 +24,6 @@ fn Asm::binary(
   dst~ : Int32 = 0,
   src~ : Int32 = 1,
 ) -> Unit {
-  if op is Compare(c) {
-    self.cmp(0, 1, wide~)
-    self.set(c)
-    return
-  }
   if op is Div(signed, rem) {
     self.divide(wide, signed, rem)
     return
@@ -139,11 +133,13 @@ fn Asm::add_immediate(
   n : Int32,
   wide : Bool,
   dst~ : Int32 = 0,
+  flags~ : Bool = false,
 ) -> Unit {
   if self.arm {
     let base = if n < 0 { 0x51000000U } else { 0x11000000U }
     self.a.emit_word(
       base |
+      (if flags { 0x20000000U } else { 0U }) |
       (if wide { 0x80000000U } else { 0U }) |
       (n.abs().reinterpret_as_uint() << 10) |
       (dst.reinterpret_as_uint() << 5) |
@@ -231,4 +227,135 @@ fn CacheState::count_bits(
     out.bind(done)
   }
   self.result()
+}
+
+///|
+/// Fold an in-place i32 counter update and its local.tee. The following
+/// br_if can use the arithmetic flags even if the counter wrapped to zero.
+fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
+  let frame = self.frames[self.frames.length() - 1]
+  let cache = self.cache
+  let n = cache.stack.length()
+  guard frame.cursor + 1 < frame.body.length() &&
+    frame.body[frame.cursor] is LocalTee(i) &&
+    frame.body[frame.cursor + 1] is BrIf(_) &&
+    cache.stack[n - 1] is Const(k) &&
+    k >= -4095L &&
+    k <= 4095L &&
+    cache.stack[n - 2] is Slot(slot) &&
+    cache.can_cache(slot) &&
+    cache.locals[i + 1] is Slot(dst) &&
+    slot == dst else {
+    return false
+  }
+  ignore(cache.pop())
+  let value = cache.pop()
+  cache.spill_aliases(slot)
+  let reg = cache.local_reg(slot)
+  if !cache.cached(slot) {
+    cache.read(value, reg)
+    cache.dirty = cache.dirty | (1 << slot)
+  }
+  cache.out.add_immediate(
+    if subtract {
+      -k.to_int()
+    } else {
+      k.to_int()
+    },
+    false,
+    dst=reg,
+    flags=true,
+  )
+  self.condition = Some(RawNe)
+  frame.cursor += 1
+  self.ordinal += 1
+  true
+}
+
+///|
+fn CacheState::compare_reg(
+  self : CacheState,
+  value : Location,
+  scratch : Int32,
+) -> Int32 {
+  match value {
+    Reg(r) => r
+    Slot(i) if self.cached(i) => self.local_reg(i)
+    _ => {
+      self.read(value, scratch)
+      scratch
+    }
+  }
+}
+
+///|
+fn Compiler::compare(
+  self : Compiler,
+  cond : @x64.RawCondition,
+  wide : Bool,
+) -> Unit {
+  let cache = self.cache
+  let out = cache.out
+  let rhs = cache.pop()
+  let lhs = cache.pop()
+  let left = cache.compare_reg(lhs, 0)
+  if rhs is Const(0L) {
+    out.test_zero(left, wide~)
+  } else if out.arm && rhs is Const(k) && k >= 0L && k <= 4095L {
+    out.a.emit_word(
+      (if wide { 0xf100001fU } else { 0x7100001fU }) |
+      (k.to_int().reinterpret_as_uint() << 10) |
+      (left.reinterpret_as_uint() << 5),
+    )
+  } else if !out.arm && rhs is Const(k) && k == k.to_int().to_int64() {
+    out.x.x86_emit_gpr_imm(Cmp, if wide { R64 } else { R32 }, left, k.to_int())
+  } else {
+    let right = cache.compare_reg(rhs, 1)
+    out.cmp(left, right, wide~)
+  }
+  self.condition_result(cond)
+}
+
+///|
+/// An adjacent branch consumes the flags directly. Synchronizing homes
+/// emits only loads, moves and stores, which preserve the condition flags.
+fn Compiler::condition_result(
+  self : Compiler,
+  cond : @x64.RawCondition,
+) -> Unit {
+  let f = self.frames[self.frames.length() - 1]
+  if f.cursor < f.body.length() && f.body[f.cursor] is (BrIf(_) | If(_, _, _)) {
+    self.condition = Some(cond)
+  } else {
+    self.cache.out.set(cond)
+    self.cache.result()
+  }
+}
+
+///|
+fn Compiler::false_condition(self : Compiler) -> @x64.RawCondition {
+  guard self.condition is Some(cond) else {
+    let reg = self.cache.compare_reg(self.cache.pop(), 0)
+    self.cache.out.test_zero(reg)
+    return RawEq
+  }
+  self.condition = None
+  invert_condition(cond)
+}
+
+///|
+fn invert_condition(cond : @x64.RawCondition) -> @x64.RawCondition {
+  match cond {
+    RawEq => RawNe
+    RawNe => RawEq
+    RawLo => RawHs
+    RawHs => RawLo
+    RawHi => RawLs
+    RawLs => RawHi
+    RawLt => RawGe
+    RawGe => RawLt
+    RawLe => RawGt
+    RawGt => RawLe
+    _ => abort("expected an integer comparison")
+  }
 }

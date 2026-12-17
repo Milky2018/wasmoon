@@ -96,13 +96,13 @@ pub fn resolver_stub(arm : Bool) -> @obj.UnlinkedCodeObject raise Error {
   } else {
     [7, 6, 2, 1, 8, 9, 12, 11]
   }
-  let bytes = if arm { 160 } else { 136 }
+  let bytes = if arm { 224 } else { 200 }
   out.adjust(bytes, true)
   for i, r in regs {
     out.store(r, i * 8)
   }
   for i in 0..<8 {
-    out.fp_slot(i, bytes - 64 + i * 8, true)
+    out.vector_slot(i, bytes - 128 + i * 16, true)
   }
   out.mov(if arm { 1 } else { 6 }, 10)
   if arm {
@@ -116,7 +116,7 @@ pub fn resolver_stub(arm : Bool) -> @obj.UnlinkedCodeObject raise Error {
     out.load(r, out.sp, i * 8)
   }
   for i in 0..<8 {
-    out.fp_slot(i, bytes - 64 + i * 8, false)
+    out.vector_slot(i, bytes - 128 + i * 16, false)
   }
   out.adjust(bytes, false)
   out.jump_to_body()

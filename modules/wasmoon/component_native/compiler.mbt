@@ -78,7 +78,7 @@ fn compile_component_artifact(
       raise NativeCompilationFailed(
         "core function \{func_idx} optimization failed: \{msg}",
       )
-    LoweringFailed(func_idx, msg) =>
+    LoweringFailed(func_idx, msg) | NovaExperimental(func_idx, msg) =>
       raise NativeCompilationFailed(
         "core function \{func_idx} compilation failed: \{msg}",
       )

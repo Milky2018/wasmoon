@@ -24,8 +24,6 @@ pub fn NovaCompiler::prepare(
   let mod_ = validated.snapshot()
   let imports = []
   let signatures = []
-  let mut memory = mod_.memories.get(0)
-  let mut imported_memory = false
   for imp in mod_.imports {
     match imp.desc {
       Func(t) => {
@@ -39,10 +37,6 @@ pub fn NovaCompiler::prepare(
         imports.push(id)
         signatures.push(id.signature)
       }
-      Memory(mt) if !imported_memory => {
-        memory = Some(mt)
-        imported_memory = true
-      }
       _ => ()
     }
   }
@@ -50,11 +44,7 @@ pub fn NovaCompiler::prepare(
     signatures.push(wasm_function_signature(mod_.validated_func_type_at(t)))
   }
   let shape = context_shape(mod_)
-  let memory32 = if memory is Some(mt) && !mt.is_memory64 && !mt.is_shared {
-    Some(shaped_vmcontext_layout(shape).memory0_offset)
-  } else {
-    None
-  }
+  let layout = shaped_vmcontext_layout(shape)
   let (abi, os) = (wasm_internal_abi(target), cross_compilation_abi()) catch {
     e => raise TargetFailed(e.to_string())
   }
@@ -70,8 +60,10 @@ pub fn NovaCompiler::prepare(
     arm=target is AArch64,
     imports=imports.length(),
     poll~,
-    memory32~,
-    globals_offset=shaped_vmcontext_layout(shape).globals_offset,
+    memory0_offset=layout.memory0_offset,
+    memories_offset=layout.memories_offset,
+    table_sizes_offset=layout.table_sizes_offset,
+    globals_offset=layout.globals_offset,
     symbols=wasm_runtime_symbols(),
     signature=wasm_function_signature,
     canonical=nan_canonicalization,
@@ -104,6 +96,11 @@ pub fn NovaCompiler::compile_function(
     mutable_callee~,
     sources~,
   ) catch {
+    @nova.ExperimentalInstruction(ordinal, op) =>
+      raise NovaExperimental(
+        index,
+        "Nova: instruction \{ordinal}: experimental instruction \{op}",
+      )
     e => raise LoweringFailed(index, "Nova: \{e}")
   }
   let code = artifact_function_from_code_object(

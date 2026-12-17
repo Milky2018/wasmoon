@@ -77,8 +77,8 @@ fn Asm::finish(
     left -= step
   }
   let delta = head.pc()
-  let code = if self.arm { head.a.code() } else { head.x.code() }
-  code.append(if self.arm { self.a.code() } else { self.x.code() })
+  let code = head.code
+  code.append(self.code)
   let relocations : Array[@obj.Relocation] = self.relocations.map(r => {
     Relocation(delta + r.offset, r.kind, r.target, addend=r.addend)
   })
