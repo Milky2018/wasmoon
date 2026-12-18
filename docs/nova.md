@@ -203,6 +203,15 @@ include the following tests.
    and table entries reach the new body without recompiling callers or
    changing function identity.
 
+Run the tiered Core WAST gate locally after building the CLI in the repository root.
+The test harness uses a budget of one and enables cooperative scheduling polls.
+The first eligible backedge triggers OSR, and a return exhausts the budget
+for the next call.
+
+```sh
+WASMOON_WAST_TIERED=1 VCODE_REGALLOC_VALIDATION=1 moonx scripts/run_all_wast.mbtx --rec --only-jit
+```
+
 ### Performance targets
 
 | Metric | Initial goal | Measurement |
