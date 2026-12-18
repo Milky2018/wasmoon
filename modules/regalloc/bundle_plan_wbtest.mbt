@@ -198,7 +198,7 @@ fn bundle_test_range(
 fn spill_test_homes(
   ranges : LiveRangeSet,
   kinds : Array[Int32],
-  group~ : Array[Int32] = [],
+  groups~ : Array[Array[Int32]] = [],
 ) -> (Array[Int32], Int32) {
   let count = kinds.length()
   let function : BundleTestFunction = {
@@ -211,13 +211,13 @@ fn spill_test_homes(
   }
   let (segments, by_value) = build_allocation_segments(ranges)
   let plan = AllocationPlan(count)
-  let segment_spill_set = segments.map(segment => {
-    if group.contains(segment.value.id) {
-      0
-    } else {
-      -1
+  let set_by_value = Array::make(count, -1)
+  for index, group in groups {
+    for id in group {
+      set_by_value[id] = index
     }
-  })
+  }
+  let segment_spill_set = segments.map(segment => set_by_value[segment.value.id])
   assign_value_homes(
     { sink: plan, edits: plan.edits, },
     function,
@@ -225,7 +225,11 @@ fn spill_test_homes(
     ranges,
     segments,
     by_value,
-    [{ hint: -1, spill_bundle: None, remaining_splits: 2, }],
+    Array::make(groups.length(), {
+      hint: -1,
+      spill_bundle: None,
+      remaining_splits: 2,
+    }),
     segment_spill_set,
   )
   let slots = [
@@ -305,8 +309,50 @@ test "a spill group reserves its global slot for every member" {
   ranges.add_range(bundle_test_range(2, Int, 8, 9, []))
   ranges.add_range(bundle_test_range(3, Int, 7, 10, []))
   // Value 2 overlaps only the later member of the group in the second pool.
-  let (slots, _) = spill_test_homes(ranges, [0, 1, 1, 1], group=[1, 3])
+  let (slots, _) = spill_test_homes(ranges, [0, 1, 1, 1], groups=[[1, 3]])
   debug_inspect(slots, content="[0, 1, 2, 1]")
+}
+
+///|
+test "spill groups skip conflicting slots and reuse holes between members" {
+  let width = 64
+  let ranges = LiveRangeSet([0])
+  let groups = [ for i in 0..<width => [i, width + i] ]
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(i, Int, 0, 1, []))
+  }
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(width + i, Int, 8, 9, []))
+  }
+  ranges.add_range(bundle_test_range(2 * width, Int, 3, 5, []))
+  ranges.add_range(bundle_test_range(2 * width + 1, Int, 9, 10, []))
+  let (slots, checks) = spill_test_homes(
+    ranges,
+    Array::make(2 * width + 2, 0),
+    groups~,
+  )
+  for i in 0..<(2 * width) {
+    assert_eq(slots[i], i % width)
+  }
+  assert_eq(slots[2 * width], 0)
+  assert_eq(slots[2 * width + 1], width)
+  assert_true(checks <= width * 8, msg="\{checks} compatibility checks")
+}
+
+///|
+test "a large spill group checks a single class representative" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    ranges.add_range(bundle_test_range(i, Int, i, i, []))
+  }
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n, 0), groups=[
+    [
+      for i in 0..<n => i
+    ],
+  ])
+  assert_true(slots.all(slot => slot == 0))
+  assert_true(checks <= 2 * n, msg="\{checks} compatibility checks")
 }
 
 ///|
