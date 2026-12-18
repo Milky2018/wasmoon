@@ -16,6 +16,7 @@ priv enum LabelKind {
 /// Validation context for a module
 priv struct ValidationContext {
   features : WasmFeatures
+  used_features : Ref[Int32]
   bulk_memory : Bool
   stack_switching : Bool
   types : Array[@types.SubType] // GC: now stores SubType
@@ -391,6 +392,7 @@ fn ValidationContext::ValidationContext(
     tags,
     elems,
     features,
+    used_features: Ref(0),
     bulk_memory: features.bulk_memory,
     stack_switching,
     data_count: mod.datas.length(),

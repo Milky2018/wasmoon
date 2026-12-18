@@ -78,10 +78,7 @@ pub fn Store::Store(
     tags,
     managed_heap,
     funcref_registry,
-    native_types,
-    func_type_indices,
-    func_owners,
-    instances,
+    { native_types, func_type_indices, func_owners, instances, },
     Empty,
   )
   {

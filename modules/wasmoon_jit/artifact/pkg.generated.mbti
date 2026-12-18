@@ -17,11 +17,13 @@ pub fn decode_cold_source_sites_only(Bytes, Int32, Array[String], limits? : @Mil
 
 pub fn decode_mapped(Int64, (Int32, Int32) -> Bytes, limits? : @Milky2018/wasmoon_compiler/artifact.DecodeLimits) -> (@Milky2018/wasmoon_compiler/artifact.Artifact, @Milky2018/wasmoon_compiler/artifact.ImageLayout) raise @Milky2018/wasmoon_compiler/artifact.ArtifactDecodeError
 
-pub fn encode(@Milky2018/wasmoon_compiler/artifact.Artifact) -> Bytes raise @Milky2018/wasmoon_compiler/artifact.ArtifactEncodeError
+pub fn encode(@Milky2018/wasmoon_compiler/artifact.Artifact, module_summary? : @Milky2018/wasmoon_compiler/artifact.ModuleCacheSummary) -> Bytes raise @Milky2018/wasmoon_compiler/artifact.ArtifactEncodeError
 
 pub fn image_layout(Array[@Milky2018/wasmoon_compiler/artifact.FunctionCode]) -> @Milky2018/wasmoon_compiler/artifact.ImageLayout?
 
 pub fn parse_default_wasm_func_symbol(String) -> Int32?
+
+pub fn verify_cold_sources_digest(@Milky2018/wasmoon_compiler/artifact.ImageLayout, (Int32, Int32) -> Bytes) -> Unit raise @Milky2018/wasmoon_compiler/artifact.ArtifactDecodeError
 
 // Errors
 
@@ -37,6 +39,8 @@ pub using @Milky2018/wasmoon_compiler/artifact {type ArtifactEncodeError}
 pub using @Milky2018/wasmoon_compiler/artifact {type CallBinding}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type CodeModel}
+
+pub using @Milky2018/wasmoon_compiler/artifact {type ColdFunctionSlice}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type CompatibilityManifest}
 
@@ -57,6 +61,8 @@ pub using @Milky2018/wasmoon_compiler/artifact {type FunctionIdentity}
 pub using @Milky2018/wasmoon_compiler/artifact {type ImageLayout}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type ImportIdentity}
+
+pub using @Milky2018/wasmoon_compiler/artifact {type ModuleCacheSummary}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type ModuleIdentity}
 

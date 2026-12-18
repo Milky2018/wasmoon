@@ -187,7 +187,6 @@ fn jit_semantic_feature_bytes(
   local_compile_mask : Array[Bool]?,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  wasm_features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> Bytes {
   let bytes : Array[Byte] = [1]
   match actual_memory_max {
@@ -213,13 +212,6 @@ fn jit_semantic_feature_bytes(
   }
   if closed_table {
     bytes.push(7)
-  }
-  if wasm_features != WasmFeatures() {
-    bytes.push(9)
-    let bits = wasm_features.to_bits()
-    for shift in 0..<4 {
-      bytes.push(((bits >> (shift * 8)) & 0xFF).to_byte())
-    }
   }
   Bytes::from_array(bytes)
 }
@@ -268,7 +260,6 @@ pub fn build_jit_artifact_manifest(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  wasm_features~ : @validator.WasmFeatures = WasmFeatures(),
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
@@ -285,7 +276,6 @@ pub fn build_jit_artifact_manifest(
     nan_canonicalization~,
     formbt~,
     closed_table~,
-    wasm_features~,
     target~,
     identity_namespace~,
   ).manifest
@@ -305,7 +295,6 @@ pub fn build_jit_lookup_manifest_from_declarations(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  wasm_features~ : @validator.WasmFeatures = WasmFeatures(),
   identity_namespace~ : String = "wasm-module",
 ) -> @artifact.CompatibilityManifest raise JitPipelineError {
   let subtype_reason = match force_subtype_indirect_check {
@@ -330,7 +319,6 @@ pub fn build_jit_lookup_manifest_from_declarations(
     effective_compile_mask,
     formbt~,
     closed_table~,
-    wasm_features~,
   )
   let identity = artifact_module_identity(
     identity_namespace, source_module, features,
@@ -408,7 +396,6 @@ pub fn CompilationPlan::prepare(
     nan_canonicalization~,
     formbt~,
     closed_table~,
-    wasm_features=validated.features(),
     target~,
     identity_namespace~,
   )
@@ -436,7 +423,6 @@ fn plan_jit_compilation(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  wasm_features~ : @validator.WasmFeatures = WasmFeatures(),
   target~ : NativeTarget? = None,
   identity_namespace~ : String = "wasm-module",
 ) -> CompilationPlan raise JitPipelineError {
@@ -463,7 +449,6 @@ fn plan_jit_compilation(
     effective_compile_mask,
     formbt~,
     closed_table~,
-    wasm_features~,
   )
   let semantic_features = if rewritten_binary is Some(binary) {
     features + b"\x03" + binary

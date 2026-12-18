@@ -1,6 +1,61 @@
 ///|
-/// Offsets from the start of the code section, plus optional mapped cold
-/// source diagnostic extents relative to `hot_metadata_size`.
+/// Byte extent and record counts for one function's cold diagnostic slice
+/// relative to `hot_metadata_size`.
+#derive(Eq, Debug)
+pub struct ColdFunctionSlice {
+  offset : Int32
+  length : Int32
+  source_count : Int32
+  trap_count : Int32
+  unwind_count : Int32
+}
+
+///|
+pub fn ColdFunctionSlice::ColdFunctionSlice(
+  offset~ : Int32,
+  length~ : Int32,
+  source_count~ : Int32,
+  trap_count~ : Int32,
+  unwind_count~ : Int32,
+) -> ColdFunctionSlice {
+  { offset, length, source_count, trap_count, unwind_count, }
+}
+
+///|
+/// Summary of validated module capabilities persisted in the v15 hot header so
+/// mapped cache hits can enforce feature policies and resource budgets without
+/// re-decoding Section-10 function bodies.
+#derive(Eq, Debug)
+pub struct ModuleCacheSummary {
+  required_wasm_features : Int32
+  compilation_units : Int64
+  max_compilation_depth : Int32
+  uses_continuation_gc_storage : Bool
+}
+
+///|
+pub fn ModuleCacheSummary::ModuleCacheSummary(
+  required_wasm_features~ : Int32 = 0,
+  compilation_units~ : Int64 = 0L,
+  max_compilation_depth~ : Int32 = 0,
+  uses_continuation_gc_storage~ : Bool = false,
+) -> ModuleCacheSummary {
+  {
+    required_wasm_features,
+    compilation_units,
+    max_compilation_depth,
+    uses_continuation_gc_storage,
+  }
+}
+
+///|
+pub fn ModuleCacheSummary::default() -> ModuleCacheSummary {
+  ModuleCacheSummary()
+}
+
+///|
+/// Offsets from the start of the code section, plus mapped cold diagnostic
+/// extents, SHA-256 integrity digest, and validated module summary.
 pub struct ImageLayout {
   offsets : Array[Int32]
   lengths : Array[Int32]
@@ -9,12 +64,11 @@ pub struct ImageLayout {
   size : Int32
   code_bytes : Int32
   hot_metadata_size : Int32
+  cold_sources_size : Int32
+  cold_sources_digest : Digest?
+  module_summary : ModuleCacheSummary
   source_files : Array[String]
-  cold_offsets : Array[Int32]
-  cold_lengths : Array[Int32]
-  cold_source_counts : Array[Int32]
-  cold_trap_counts : Array[Int32]
-  cold_unwind_counts : Array[Int32]
+  cold_slices : Array[ColdFunctionSlice]
 }
 
 ///|
@@ -30,12 +84,11 @@ fn image_layout_with_lengths(
   functions : Array[FunctionCode],
   sizes : Array[Int32]?,
   hot_metadata_size~ : Int32 = 0,
+  cold_sources_size~ : Int32 = 0,
+  cold_sources_digest~ : Digest? = None,
+  module_summary~ : ModuleCacheSummary = ModuleCacheSummary::default(),
   source_files~ : Array[String] = [],
-  cold_offsets~ : Array[Int32] = [],
-  cold_lengths~ : Array[Int32] = [],
-  cold_source_counts~ : Array[Int32] = [],
-  cold_trap_counts~ : Array[Int32] = [],
-  cold_unwind_counts~ : Array[Int32] = [],
+  cold_slices~ : Array[ColdFunctionSlice] = [],
 ) -> ImageLayout? {
   let offsets = Array(capacity=functions.length())
   let lengths = Array(capacity=functions.length())
@@ -120,12 +173,11 @@ fn image_layout_with_lengths(
     size: size.to_int(),
     code_bytes,
     hot_metadata_size,
+    cold_sources_size,
+    cold_sources_digest,
+    module_summary,
     source_files,
-    cold_offsets,
-    cold_lengths,
-    cold_source_counts,
-    cold_trap_counts,
-    cold_unwind_counts,
+    cold_slices,
   })
 }
 
@@ -139,10 +191,6 @@ pub fn ImageLayout::copy(self : ImageLayout) -> ImageLayout {
     body_lengths: self.body_lengths.copy(),
     veneer_offsets: self.veneer_offsets.map(offsets => offsets.copy()),
     source_files: self.source_files.copy(),
-    cold_offsets: self.cold_offsets.copy(),
-    cold_lengths: self.cold_lengths.copy(),
-    cold_source_counts: self.cold_source_counts.copy(),
-    cold_trap_counts: self.cold_trap_counts.copy(),
-    cold_unwind_counts: self.cold_unwind_counts.copy(),
+    cold_slices: self.cold_slices.copy(),
   }
 }

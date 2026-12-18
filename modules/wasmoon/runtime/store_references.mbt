@@ -1,15 +1,21 @@
 ///|
 #derive(Debug)
+priv struct StoreFuncTypeView {
+  native_types : StoreTypeRegistry
+  func_type_indices : Array[Int32]
+  func_owners : Array[FuncOwner]
+  instances : Array[ModuleInstance]
+}
+
+///|
+#derive(Debug)
 priv struct StoreReferences {
   resource_budget : ResourceBudget?
   closed : Ref[Bool]
   tags : Array[@types.FuncType]
   heap : MarkSweepHeap
   funcref_registry : StoreFuncrefRegistry
-  native_types : StoreTypeRegistry
-  func_type_indices : Array[Int32]
-  func_owners : Array[FuncOwner]
-  instances : Array[ModuleInstance]
+  type_view : StoreFuncTypeView
   native : NativeReferenceState
   mut instantiation : RollbackRegistrar?
   mut next_exception : Int32
@@ -26,10 +32,7 @@ fn StoreReferences::StoreReferences(
   tags : Array[@types.FuncType],
   heap : MarkSweepHeap,
   funcref_registry : StoreFuncrefRegistry,
-  native_types : StoreTypeRegistry,
-  func_type_indices : Array[Int32],
-  func_owners : Array[FuncOwner],
-  instances : Array[ModuleInstance],
+  type_view : StoreFuncTypeView,
   native : NativeReferenceState,
 ) -> StoreReferences {
   {
@@ -38,10 +41,7 @@ fn StoreReferences::StoreReferences(
     tags,
     heap,
     funcref_registry,
-    native_types,
-    func_type_indices,
-    func_owners,
-    instances,
+    type_view,
     native,
     instantiation: None,
     next_exception: 0,
@@ -61,10 +61,7 @@ fn StoreReferences::activate_funcref(
   ensure_native_funcref_registered_tables(
     self.closed,
     self.funcref_registry,
-    self.native_types,
-    self.func_type_indices,
-    self.func_owners,
-    self.instances,
+    self.type_view,
     address,
   )
 }

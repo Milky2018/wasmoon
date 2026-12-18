@@ -5,27 +5,7 @@
 pub fn validate_continuation_gc_storage(
   module_ : @types.Module,
 ) -> Unit raise @runtime.RuntimeError {
-  let mut has_cont_storage_type = false
-  for subtype in module_.types {
-    match subtype.composite {
-      Struct(struct_) =>
-        for field in struct_.fields {
-          if field.storage_type is Val(ty) && ty.is_continuation_ref() {
-            has_cont_storage_type = true
-            break
-          }
-        }
-      Array(array) =>
-        if array.element.storage_type is Val(ty) && ty.is_continuation_ref() {
-          has_cont_storage_type = true
-        }
-      Func(_) | Cont(_) => ()
-    }
-    if has_cont_storage_type {
-      break
-    }
-  }
-  if !has_cont_storage_type {
+  if !@validator.types_declare_continuation_gc_storage(module_.types[:]) {
     return
   }
   fn check(index : Int32) -> Unit raise @runtime.RuntimeError {

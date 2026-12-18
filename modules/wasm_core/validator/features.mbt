@@ -54,67 +54,163 @@ pub fn WasmFeatures::WasmFeatures(
 }
 
 ///|
+pub const FEATURE_BIT_BULK_MEMORY : Int32 = 1 << 0
+
+///|
+pub const FEATURE_BIT_STACK_SWITCHING : Int32 = 1 << 1
+
+///|
+pub const FEATURE_BIT_GC : Int32 = 1 << 2
+
+///|
+pub const FEATURE_BIT_FUNCTION_REFERENCES : Int32 = 1 << 3
+
+///|
+pub const FEATURE_BIT_REFERENCE_TYPES : Int32 = 1 << 4
+
+///|
+pub const FEATURE_BIT_SIMD : Int32 = 1 << 5
+
+///|
+pub const FEATURE_BIT_RELAXED_SIMD : Int32 = 1 << 6
+
+///|
+pub const FEATURE_BIT_MULTI_MEMORY : Int32 = 1 << 7
+
+///|
+pub const FEATURE_BIT_MEMORY64 : Int32 = 1 << 8
+
+///|
+pub const FEATURE_BIT_CUSTOM_PAGE_SIZES : Int32 = 1 << 9
+
+///|
+pub const FEATURE_BIT_THREADS : Int32 = 1 << 10
+
+///|
+pub const FEATURE_BIT_SHARED_MEMORY : Int32 = 1 << 11
+
+///|
+pub const FEATURE_BIT_EXCEPTIONS : Int32 = 1 << 12
+
+///|
+pub const FEATURE_BIT_TAIL_CALL : Int32 = 1 << 13
+
+///|
+pub const FEATURE_BIT_MULTI_VALUE : Int32 = 1 << 14
+
+///|
+pub const FEATURE_BIT_EXTENDED_CONST : Int32 = 1 << 15
+
+///|
+pub const FEATURE_BIT_MUTABLE_GLOBALS : Int32 = 1 << 16
+
+///|
+pub const FEATURE_BIT_SIGN_EXTENSION : Int32 = 1 << 17
+
+///|
+pub const FEATURE_BIT_SATURATING_FLOAT_TO_INT : Int32 = 1 << 18
+
+///|
 /// Deterministic 19-bit encoding of every proposal flag in `WasmFeatures`.
 pub fn WasmFeatures::to_bits(self : WasmFeatures) -> Int32 {
   let mut bits = 0
   if self.bulk_memory {
-    bits = bits | (1 << 0)
+    bits = bits | FEATURE_BIT_BULK_MEMORY
   }
   if self.stack_switching {
-    bits = bits | (1 << 1)
+    bits = bits | FEATURE_BIT_STACK_SWITCHING
   }
   if self.gc {
-    bits = bits | (1 << 2)
+    bits = bits | FEATURE_BIT_GC
   }
   if self.function_references {
-    bits = bits | (1 << 3)
+    bits = bits | FEATURE_BIT_FUNCTION_REFERENCES
   }
   if self.reference_types {
-    bits = bits | (1 << 4)
+    bits = bits | FEATURE_BIT_REFERENCE_TYPES
   }
   if self.simd {
-    bits = bits | (1 << 5)
+    bits = bits | FEATURE_BIT_SIMD
   }
   if self.relaxed_simd {
-    bits = bits | (1 << 6)
+    bits = bits | FEATURE_BIT_RELAXED_SIMD
   }
   if self.multi_memory {
-    bits = bits | (1 << 7)
+    bits = bits | FEATURE_BIT_MULTI_MEMORY
   }
   if self.memory64 {
-    bits = bits | (1 << 8)
+    bits = bits | FEATURE_BIT_MEMORY64
   }
   if self.custom_page_sizes {
-    bits = bits | (1 << 9)
+    bits = bits | FEATURE_BIT_CUSTOM_PAGE_SIZES
   }
   if self.threads {
-    bits = bits | (1 << 10)
+    bits = bits | FEATURE_BIT_THREADS
   }
   if self.shared_memory {
-    bits = bits | (1 << 11)
+    bits = bits | FEATURE_BIT_SHARED_MEMORY
   }
   if self.exceptions {
-    bits = bits | (1 << 12)
+    bits = bits | FEATURE_BIT_EXCEPTIONS
   }
   if self.tail_call {
-    bits = bits | (1 << 13)
+    bits = bits | FEATURE_BIT_TAIL_CALL
   }
   if self.multi_value {
-    bits = bits | (1 << 14)
+    bits = bits | FEATURE_BIT_MULTI_VALUE
   }
   if self.extended_const {
-    bits = bits | (1 << 15)
+    bits = bits | FEATURE_BIT_EXTENDED_CONST
   }
   if self.mutable_globals {
-    bits = bits | (1 << 16)
+    bits = bits | FEATURE_BIT_MUTABLE_GLOBALS
   }
   if self.sign_extension {
-    bits = bits | (1 << 17)
+    bits = bits | FEATURE_BIT_SIGN_EXTENSION
   }
   if self.saturating_float_to_int {
-    bits = bits | (1 << 18)
+    bits = bits | FEATURE_BIT_SATURATING_FLOAT_TO_INT
   }
   bits
+}
+
+///|
+/// Verify that every feature bit recorded in `required_bits` is enabled by this
+/// validation policy, raising `DisabledFeature` for the first missing proposal.
+pub fn WasmFeatures::check_required_bits(
+  self : WasmFeatures,
+  required_bits : Int32,
+) -> Unit raise ValidationError {
+  let missing = required_bits & (self.to_bits() ^ -1)
+  if missing == 0 {
+    return
+  }
+  for
+    pair in [
+      (FEATURE_BIT_BULK_MEMORY, "bulk-memory"),
+      (FEATURE_BIT_STACK_SWITCHING, "stack-switching"),
+      (FEATURE_BIT_GC, "gc"),
+      (FEATURE_BIT_FUNCTION_REFERENCES, "function-references"),
+      (FEATURE_BIT_REFERENCE_TYPES, "reference-types"),
+      (FEATURE_BIT_SIMD, "simd"),
+      (FEATURE_BIT_RELAXED_SIMD, "relaxed-simd"),
+      (FEATURE_BIT_MULTI_MEMORY, "multi-memory"),
+      (FEATURE_BIT_MEMORY64, "memory64"),
+      (FEATURE_BIT_CUSTOM_PAGE_SIZES, "custom-page-sizes"),
+      (FEATURE_BIT_THREADS, "threads"),
+      (FEATURE_BIT_SHARED_MEMORY, "shared-memory"),
+      (FEATURE_BIT_EXCEPTIONS, "exceptions"),
+      (FEATURE_BIT_TAIL_CALL, "tail-call"),
+      (FEATURE_BIT_MULTI_VALUE, "multi-value"),
+      (FEATURE_BIT_EXTENDED_CONST, "extended-const"),
+      (FEATURE_BIT_MUTABLE_GLOBALS, "mutable-globals"),
+      (FEATURE_BIT_SIGN_EXTENSION, "sign-extension"),
+      (FEATURE_BIT_SATURATING_FLOAT_TO_INT, "saturating-float-to-int"),
+    ] {
+    if (missing & pair.0) != 0 {
+      raise DisabledFeature(pair.1, None)
+    }
+  }
 }
 
 ///|
@@ -230,7 +326,15 @@ pub fn WasmFeatures::resolve(
 }
 
 ///|
-fn require_feature(enabled : Bool, name : String) -> Unit raise ValidationError {
+fn require_feature(
+  enabled : Bool,
+  name : String,
+  used~ : Ref[Int32]? = None,
+  bit~ : Int32 = 0,
+) -> Unit raise ValidationError {
+  if used is Some(recorded) {
+    recorded.val = recorded.val | bit
+  }
   if !enabled {
     raise DisabledFeature(name, None)
   }
@@ -240,22 +344,45 @@ fn require_feature(enabled : Bool, name : String) -> Unit raise ValidationError 
 fn WasmFeatures::check_type(
   self : WasmFeatures,
   ty : @types.ValueType,
+  used~ : Ref[Int32]? = None,
 ) -> Unit raise ValidationError {
   match ty {
     I32 | I64 | F32 | F64 => ()
-    V128 => require_feature(self.simd, "simd")
+    V128 => require_feature(self.simd, "simd", used~, bit=FEATURE_BIT_SIMD)
     FuncRef | ExternRef =>
-      require_feature(self.reference_types, "reference-types")
+      require_feature(
+        self.reference_types,
+        "reference-types",
+        used~,
+        bit=FEATURE_BIT_REFERENCE_TYPES,
+      )
     RefFunc | RefExtern | RefFuncTyped(_) | RefNullFuncTyped(_) =>
-      require_feature(self.function_references, "function-references")
-    ExnRef | NullExnRef => require_feature(self.exceptions, "exceptions")
+      require_feature(
+        self.function_references,
+        "function-references",
+        used~,
+        bit=FEATURE_BIT_FUNCTION_REFERENCES,
+      )
+    ExnRef | NullExnRef =>
+      require_feature(
+        self.exceptions,
+        "exceptions",
+        used~,
+        bit=FEATURE_BIT_EXCEPTIONS,
+      )
     ContRef
     | RefCont
     | RefContTyped(_)
     | RefNullContTyped(_)
     | NullContRef
-    | RefNoCont => require_feature(self.stack_switching, "stack-switching")
-    _ => require_feature(self.gc, "gc")
+    | RefNoCont =>
+      require_feature(
+        self.stack_switching,
+        "stack-switching",
+        used~,
+        bit=FEATURE_BIT_STACK_SWITCHING,
+      )
+    _ => require_feature(self.gc, "gc", used~, bit=FEATURE_BIT_GC)
   }
 }
 
@@ -263,6 +390,7 @@ fn WasmFeatures::check_type(
 fn WasmFeatures::check_instruction(
   self : WasmFeatures,
   op : @types.Instruction,
+  used~ : Ref[Int32]? = None,
 ) -> Unit raise ValidationError {
   match op {
     StructNew(_)
@@ -290,19 +418,25 @@ fn WasmFeatures::check_instruction(
     | I31GetS
     | I31GetU
     | AnyConvertExtern
-    | ExternConvertAny => require_feature(self.gc, "gc")
+    | ExternConvertAny =>
+      require_feature(self.gc, "gc", used~, bit=FEATURE_BIT_GC)
     RefTest(t) | RefTestNull(t) | RefCast(t) | RefCastNull(t) => {
-      require_feature(self.gc, "gc")
-      self.check_type(t)
+      require_feature(self.gc, "gc", used~, bit=FEATURE_BIT_GC)
+      self.check_type(t, used~)
     }
     BrOnCast(_, a, b) | BrOnCastFail(_, a, b) => {
-      require_feature(self.gc, "gc")
-      self.check_type(a)
-      self.check_type(b)
+      require_feature(self.gc, "gc", used~, bit=FEATURE_BIT_GC)
+      self.check_type(a, used~)
+      self.check_type(b, used~)
     }
     RefNull(t) => {
-      require_feature(self.reference_types, "reference-types")
-      self.check_type(t)
+      require_feature(
+        self.reference_types,
+        "reference-types",
+        used~,
+        bit=FEATURE_BIT_REFERENCE_TYPES,
+      )
+      self.check_type(t, used~)
     }
     RefIsNull
     | RefFunc(_)
@@ -310,29 +444,72 @@ fn WasmFeatures::check_instruction(
     | TableSet(_)
     | TableSize(_)
     | TableGrow(_)
-    | TableFill(_) => require_feature(self.reference_types, "reference-types")
+    | TableFill(_) =>
+      require_feature(
+        self.reference_types,
+        "reference-types",
+        used~,
+        bit=FEATURE_BIT_REFERENCE_TYPES,
+      )
     SelectTyped(types) => {
-      require_feature(self.reference_types, "reference-types")
+      require_feature(
+        self.reference_types,
+        "reference-types",
+        used~,
+        bit=FEATURE_BIT_REFERENCE_TYPES,
+      )
       for ty in types {
-        self.check_type(ty)
+        self.check_type(ty, used~)
       }
     }
     CallRef(_) | RefAsNonNull | BrOnNull(_) | BrOnNonNull(_) =>
-      require_feature(self.function_references, "function-references")
+      require_feature(
+        self.function_references,
+        "function-references",
+        used~,
+        bit=FEATURE_BIT_FUNCTION_REFERENCES,
+      )
     ReturnCallRef(_) => {
-      require_feature(self.function_references, "function-references")
-      require_feature(self.tail_call, "tail-call")
+      require_feature(
+        self.function_references,
+        "function-references",
+        used~,
+        bit=FEATURE_BIT_FUNCTION_REFERENCES,
+      )
+      require_feature(
+        self.tail_call,
+        "tail-call",
+        used~,
+        bit=FEATURE_BIT_TAIL_CALL,
+      )
     }
     ReturnCall(_) | ReturnCallIndirect(_, _) =>
-      require_feature(self.tail_call, "tail-call")
+      require_feature(
+        self.tail_call,
+        "tail-call",
+        used~,
+        bit=FEATURE_BIT_TAIL_CALL,
+      )
     Throw(_)
     | ThrowRef
     | TryTable(_, _, _)
     | ResumeThrow(_, _, _)
-    | ResumeThrowRef(_, _) => require_feature(self.exceptions, "exceptions")
-    Atomic(_, _, _, _) => require_feature(self.threads, "threads")
+    | ResumeThrowRef(_, _) =>
+      require_feature(
+        self.exceptions,
+        "exceptions",
+        used~,
+        bit=FEATURE_BIT_EXCEPTIONS,
+      )
+    Atomic(_, _, _, _) =>
+      require_feature(self.threads, "threads", used~, bit=FEATURE_BIT_THREADS)
     I32Extend8S | I32Extend16S | I64Extend8S | I64Extend16S | I64Extend32S =>
-      require_feature(self.sign_extension, "sign-extension")
+      require_feature(
+        self.sign_extension,
+        "sign-extension",
+        used~,
+        bit=FEATURE_BIT_SIGN_EXTENSION,
+      )
     I32TruncSatF32S
     | I32TruncSatF32U
     | I32TruncSatF64S
@@ -341,7 +518,12 @@ fn WasmFeatures::check_instruction(
     | I64TruncSatF32U
     | I64TruncSatF64S
     | I64TruncSatF64U =>
-      require_feature(self.saturating_float_to_int, "saturating-float-to-int")
+      require_feature(
+        self.saturating_float_to_int,
+        "saturating-float-to-int",
+        used~,
+        bit=FEATURE_BIT_SATURATING_FLOAT_TO_INT,
+      )
     _ => ()
   }
 }

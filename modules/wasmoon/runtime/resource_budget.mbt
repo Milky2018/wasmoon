@@ -292,7 +292,7 @@ pub fn Store::reserve_instance(
   let (compilation, accepted) = match
     (self.resource_budget, validated, module_) {
     (Some(budget), Some(validated), _) =>
-      (Some(budget.admit_module(validated.snapshot())), Some(validated))
+      (Some(budget.admit_validated_module(validated)), Some(validated))
     (Some(budget), None, Some(module_)) =>
       (Some(budget.admit_module(module_)), None)
     _ => (None, None)

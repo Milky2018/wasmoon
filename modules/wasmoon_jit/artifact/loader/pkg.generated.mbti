@@ -72,11 +72,14 @@ pub struct LoadedArtifact {
   layout : @artifact.ImageLayout
   context_layout : @layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]
+  // private fields
 }
 pub fn LoadedArtifact::artifact(Self) -> @artifact.Artifact
 pub fn LoadedArtifact::code_objects(Self) -> Array[@code_object.UnlinkedCodeObject]
+pub fn LoadedArtifact::load_cold_function_diagnostics(Self, Int32) -> (Array[@code_object.SourceSite], Array[@code_object.TrapSite], Array[@code_object.SafepointSite], Array[@code_object.UnwindDirective])
 pub fn LoadedArtifact::load_cold_function_sources(Self, Int32) -> Array[@code_object.SourceSite]
 pub fn LoadedArtifact::snapshot(Self) -> Self
+pub fn LoadedArtifact::verify_cold_diagnostics(Self) -> Unit raise @artifact.ArtifactDecodeError
 
 // Type aliases
 

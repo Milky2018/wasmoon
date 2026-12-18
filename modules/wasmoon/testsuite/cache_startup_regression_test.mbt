@@ -27,6 +27,7 @@ fn bind_cached_jit_instance(
     }),
     readonly_signatures=Some(readonly_signatures),
     callable_mask=if mask.is_empty() { None } else { Some(mask) },
+    resource_budget=store.resource_budget,
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
     decls,
@@ -41,7 +42,7 @@ fn bind_cached_jit_instance(
 }
 
 ///|
-test "parse_module_skeleton defers Section-10 decoding and still validates lazy bodies" {
+test "parse_module_skeleton detaches declarations, enforces ParseLimits, and rejects invalid lazy bodies" {
   let valid_mod = @wat.parse(
     (
       #|(module
@@ -57,13 +58,16 @@ test "parse_module_skeleton defers Section-10 decoding and still validates lazy 
   let valid_bytes = @encoder.encode_bytes(valid_mod)
   let skeleton = @parser.parse_module_skeleton(valid_bytes)
   inspect(skeleton.local_function_count(), content="2")
-  let validated = @validator.ValidatedModule::from_trusted_cache_declarations(
-    skeleton.declarations(),
-    index => Some(skeleton.decode_function_body(index)) catch { _ => None },
-    lookup_name=Some(index => skeleton.lookup_function_name(index)),
-    decode_all_names=Some(() => skeleton.decode_all_function_names()),
+
+  // Mutating a returned declaration snapshot must not alias internal skeleton state.
+  let mutated_decls = skeleton.declarations()
+  mutated_decls.funcs.clear()
+  mutated_decls.types.clear()
+  inspect(skeleton.declarations().funcs.length(), content="2")
+
+  let validated = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    skeleton,
   )
-  // Declaration snapshot deliberately leaves Section-10 bodies empty until needed.
   inspect(validated.declaration_snapshot().codes.length(), content="0")
   let store = @runtime.Store()
   defer store.close()
@@ -75,15 +79,52 @@ test "parse_module_skeleton defers Section-10 decoding and still validates lazy 
   let result = @executor.call_exported_func(store, instance, "calc", [I32(32)])
   inspect(result == [I32(42)], content="true")
 
-  // Craft a binary with valid declarations `(func (export "bad") (result i32))`
-  // whose Section-10 body pushes `i64.const 7` instead of `i32`.
+  // `ParseLimits` passed to `parse_module_skeleton` must remain active on lazy body decode.
+  let nested_bytes = @encoder.encode_bytes(
+    @wat.parse(
+      (
+        #|(module
+        #|  (func (export "nested") (result i32)
+        #|    block (result i32)
+        #|      block (result i32)
+        #|        block (result i32)
+        #|          i32.const 7
+        #|        end
+        #|      end
+        #|    end))
+      ),
+    ),
+  )
+  let depth_limited = @parser.parse_module_skeleton(nested_bytes, limits={
+    max_input_bytes: 65536L,
+    max_work: 65536L,
+    max_depth: 1,
+  })
+  let depth_rejected = try {
+    depth_limited.decode_function_body(0) |> ignore
+    false
+  } catch {
+    err => err.is_resource_exhaustion()
+  }
+  inspect(depth_rejected, content="true")
+
+  // Valid declarations `(func (export "bad") (result i32))` with an invalid
+  // Section-10 body (`i64.const 7`) must fail `function()`, `try_snapshot()`,
+  // and raise `InvalidModule` (never `abort` or `UndefinedElement`) in interpreter execution.
   let bad_body_bytes = b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03bad\x00\x00\x0a\x06\x01\x04\x00\x42\x07\x0b"
   let bad_skeleton = @parser.parse_module_skeleton(bad_body_bytes)
-  let lazy_bad = @validator.ValidatedModule::from_trusted_cache_declarations(
-    bad_skeleton.declarations(),
-    index => Some(bad_skeleton.decode_function_body(index)) catch { _ => None },
+  let lazy_bad = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    bad_skeleton,
   )
   inspect(lazy_bad.function(0) is None, content="true")
+  let try_snapshot_rejected = try {
+    lazy_bad.try_snapshot() |> ignore
+    false
+  } catch {
+    _ => true
+  }
+  inspect(try_snapshot_rejected, content="true")
+  inspect(lazy_bad.snapshot().codes.length(), content="0")
 
   let bad_store = @runtime.Store()
   defer bad_store.close()
@@ -94,16 +135,16 @@ test "parse_module_skeleton defers Section-10 decoding and still validates lazy 
   )
   let rejected_interp = try {
     @executor.call_exported_func(bad_store, bad_inst, "bad", []) |> ignore
-    false
+    "accepted"
   } catch {
-    InvalidModule(_) | UndefinedElement => true
-    _ => false
+    InvalidModule(_) => "invalid_module"
+    other => other.to_string()
   }
-  inspect(rejected_interp, content="true")
+  inspect(rejected_interp, content="invalid_module")
 }
 
 ///|
-async test "load_or_compile_binary_jit skips Section 10 on hits and enforces bytes and WasmFeatures" {
+async test "load_or_compile_binary_jit shares compatible feature policies and rejects disabled Section-10 features" {
   let root = @async_fs.tmpdir(prefix="wasmoon-binary-cache-policy-")
   defer @async_fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
@@ -123,36 +164,42 @@ async test "load_or_compile_binary_jit skips Section 10 on hits and enforces byt
   )
   let bulk_bytes = @encoder.encode_bytes(bulk_mod)
 
-  // Cold miss compiles and populates the v15 `.cwasm` entry.
-  let cold = @wasmoon_jit.load_or_compile_binary_jit(
+  // Cold miss compiles under default policy (`gc=true`, `bulk_memory=true`).
+  let cold = @wasmoon_jit.ValidatedJITInput::load_or_compile_bytes(
     bulk_bytes,
-    cache_dir=Some(cache_dir),
+    cache_dir~,
     opt_level=2,
   )
   inspect(cold.cache_hit, content="false")
 
-  // Warm hit skips Section-10 decoding (`declaration_snapshot().codes` is empty)
-  // and executes identically.
-  let warm = @wasmoon_jit.load_or_compile_binary_jit(
+  // Disabling an UNUSED proposal (`gc=false`) on this non-GC module must STILL
+  // hit the existing `.cwasm` cache entry without recompiling.
+  let no_gc = @validator.WasmFeatures::resolve(gc=false)
+  let compatible_hit = @wasmoon_jit.load_or_compile_binary_jit(
     bulk_bytes,
     cache_dir=Some(cache_dir),
     opt_level=2,
+    features=no_gc,
   )
-  inspect(warm.cache_hit, content="true")
-  inspect(warm.validated.declaration_snapshot().codes.length(), content="0")
+  inspect(compatible_hit.cache_hit, content="true")
+  inspect(
+    compatible_hit.validated.declaration_snapshot().codes.length(),
+    content="0",
+  )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let (inst, ctx) = bind_cached_jit_instance(
-    warm.validated,
-    warm.loaded,
+    compatible_hit.validated,
+    compatible_hit.loaded,
     store,
     Imports(store),
   )
   defer ctx.close()
-  assert_eq(ctx.call_core_func(store, inst, 0, []), [I32(33)])
+  inspect(ctx.call_core_func(store, inst, 0, []) == [I32(33)], content="true")
 
-  // Disabling bulk-memory on the exact same Wasm bytes and cache directory must
-  // miss the `bulk_memory=true` artifact and reject `memory.fill` during validation.
+  // Disabling a USED Section-10 proposal (`bulk_memory=false`) on the exact same
+  // bytes and cache directory must reject the cached summary, validate Section 10,
+  // raise the expected error, and leave the default `.cwasm` intact.
   let no_bulk = @validator.WasmFeatures(bulk_memory=false)
   let rejected_policy = try {
     @wasmoon_jit.load_or_compile_binary_jit(
@@ -167,13 +214,19 @@ async test "load_or_compile_binary_jit skips Section 10 on hits and enforces byt
     _ => true
   }
   inspect(rejected_policy, content="true")
+  let still_warm = @wasmoon_jit.load_or_compile_binary_jit(
+    bulk_bytes,
+    cache_dir=Some(cache_dir),
+    opt_level=2,
+  )
+  inspect(still_warm.cache_hit, content="true")
 
-  // Changing the Wasm input bytes must also miss the existing cache entry.
+  // Changing the Wasm input bytes must miss the existing cache entry.
   let updated_bytes = @encoder.encode_bytes(
     @wat.parse(
       (
         #|(module
-        #|  (func (export "lane") (result i32)
+        #|  (func (export "fill") (result i32)
         #|    i32.const 99))
       ),
     ),
@@ -187,13 +240,21 @@ async test "load_or_compile_binary_jit skips Section 10 on hits and enforces byt
 }
 
 ///|
-async test "load_or_compile_binary_jit recovers from corrupted v15 cache files" {
+async test "v15 cache verifies in-place cold diagnostic corruption and lazily materializes mapped traps and unwind" {
   let root = @async_fs.tmpdir(prefix="wasmoon-binary-cache-corrupt-")
   defer @async_fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
 
   let bytes = @encoder.encode_bytes(
-    @wat.parse("(module (func (export \"answer\") (result i32) i32.const 77))"),
+    @wat.parse(
+      (
+        #|(module
+        #|  (func (export "div") (param i32 i32) (result i32)
+        #|    local.get 0
+        #|    local.get 1
+        #|    i32.div_s))
+      ),
+    ),
   )
   let first = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
@@ -202,36 +263,88 @@ async test "load_or_compile_binary_jit recovers from corrupted v15 cache files" 
   )
   inspect(first.cache_hit, content="false")
 
+  // Warm mapped hit must still materialize non-empty `traps` and `code_objects()` on demand.
+  let warm = @wasmoon_jit.load_or_compile_binary_jit(
+    bytes,
+    cache_dir=Some(cache_dir),
+    opt_level=2,
+  )
+  inspect(warm.cache_hit, content="true")
+  let verified = warm.loaded.verified()
+  let valid_digest_check : Result[Unit, Error] = Ok(
+    verified.verify_cold_diagnostics(),
+  ) catch {
+    err => Err(err)
+  }
+  inspect(valid_digest_check is Ok(_), content="true")
+  inspect(verified.code_objects()[0].traps().length() > 0, content="true")
+  let installed = @wasmoon_jit.JitCodeInstaller(_ => None).install(verified)
+  defer installed.release()
+  inspect(installed.functions()[0].traps().length() > 0, content="true")
+  inspect(installed.functions()[0].sources().length() > 0, content="true")
+
   let entries = @async_fs.readdir(cache_dir)
   let cwasm_names = entries.filter(name => name.has_suffix(".cwasm"))
   inspect(cwasm_names.length(), content="1")
   let cwasm_path = cache_dir + "/" + cwasm_names[0]
-
-  // 1. Truncate right inside the cold diagnostic section (`hot_metadata_size + 1`).
   let valid_cwasm = @async_fs.read_binary(cwasm_path)
   let hot_size = valid_cwasm[8].to_int() |
     (valid_cwasm[9].to_int() << 8) |
     (valid_cwasm[10].to_int() << 16) |
     (valid_cwasm[11].to_int() << 24)
-  inspect(hot_size > 12 && hot_size + 1 < valid_cwasm.length(), content="true")
+  inspect(hot_size > 12 && hot_size + 4 < valid_cwasm.length(), content="true")
+
+  // 1. In-place single-byte bit flip inside the cold diagnostic section
+  //    (same file size, untouched hot header) keeps normal startup cold-free
+  //    but fails lazy SHA-256 cold digest verification before any cold slice
+  //    is decoded or trusted.
+  let flipped : Array[Byte] = valid_cwasm.to_array()
+  flipped[hot_size + 2] = (flipped[hot_size + 2].to_int() ^ 0xFF).to_byte()
+  @async_fs.remove(cwasm_path)
+  @async_fs.write_binary(cwasm_path, Bytes::from_array(flipped))
+  let mapped_flipped = @wasmoon_jit.load_or_compile_binary_jit(
+    bytes,
+    cache_dir=Some(cache_dir),
+    opt_level=2,
+  )
+  inspect(mapped_flipped.cache_hit, content="true")
+  let flipped_verified = mapped_flipped.loaded.verified()
+  let flipped_digest_check = try {
+    flipped_verified.verify_cold_diagnostics()
+    "ok"
+  } catch {
+    err => "\{Repr(err)}"
+  }
+  inspect(
+    flipped_digest_check.contains("cold diagnostic digest mismatch"),
+    content="true",
+  )
+  let flipped_installed = @wasmoon_jit.JitCodeInstaller(_ => None).install(
+    flipped_verified,
+  )
+  defer flipped_installed.release()
+  inspect(flipped_installed.functions()[0].traps().length(), content="0")
+  inspect(flipped_installed.functions()[0].sources().length(), content="0")
+
+  // 2. Truncate right inside the cold diagnostic section (`hot_size + 1`).
   @async_fs.remove(cwasm_path)
   @async_fs.write_binary(cwasm_path, valid_cwasm[:hot_size + 1].to_owned())
-  let recovered_cold = @wasmoon_jit.load_or_compile_binary_jit(
+  let recovered_truncated = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
     opt_level=2,
   )
-  inspect(recovered_cold.cache_hit, content="false")
+  inspect(recovered_truncated.cache_hit, content="false")
 
-  // 2. Corrupt the cached `.cwasm` header/hot metadata directly.
+  // 3. Corrupt the 12-byte header / hot metadata directly.
   @async_fs.remove(cwasm_path)
   @async_fs.write_binary(cwasm_path, b"cwas\x0f\x00\x00\x00\xff\xff")
-  let recovered = @wasmoon_jit.load_or_compile_binary_jit(
+  let recovered_hot = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
     opt_level=2,
   )
-  inspect(recovered.cache_hit, content="false")
+  inspect(recovered_hot.cache_hit, content="false")
   let warm_again = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
@@ -241,7 +354,7 @@ async test "load_or_compile_binary_jit recovers from corrupted v15 cache files" 
 }
 
 ///|
-async test "warm cached artifact isolates instances, activates private funcrefs, and preserves lazy cold trap offsets" {
+async test "warm cached artifact isolates instances, charges ResourceBudget on lazy private funcrefs, and preserves inlined trap offsets" {
   let root = @async_fs.tmpdir(prefix="wasmoon-binary-cache-multi-")
   defer @async_fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
@@ -288,8 +401,8 @@ async test "warm cached artifact isolates instances, activates private funcrefs,
   inspect(warm.cache_hit, content="true")
 
   let seed_sig : @types.FuncType = { params: [], results: [I32], }
-  let store1 = @runtime.Store::with_c_heap()
-  defer store1.close()
+  let budget1 = @runtime.ResourceBudget::new()
+  let store1 = @runtime.Store::with_c_heap(resource_budget=Some(budget1))
   let host1 = store1.alloc_host_func(
     fn(_args) { [I32(100)] },
     func_type=seed_sig,
@@ -302,7 +415,10 @@ async test "warm cached artifact isolates instances, activates private funcrefs,
     store1,
     imports1,
   )
-  defer ctx1.close()
+  // `ResourceBudget` admitted `CompilationUnits` from the persisted v15 summary
+  // without forcing eager Section-10 decoding on `warm.validated`.
+  inspect(budget1.used(CompilationUnits) > 0L, content="true")
+  inspect(warm.validated.declaration_snapshot().codes.length(), content="0")
 
   let store2 = @runtime.Store::with_c_heap()
   defer store2.close()
@@ -320,24 +436,46 @@ async test "warm cached artifact isolates instances, activates private funcrefs,
   )
   defer ctx2.close()
 
-  // Initial state uses each instance's own host import + initial global 5.
   // Function indices: 0=$seed, 1=$pub_one, 2=$priv_bonus, 3=$priv_bad, 4=mutate, 5=dispatch
-  assert_eq(ctx1.call_core_func(store1, inst1, 5, []), [I32(105)])
-  assert_eq(ctx2.call_core_func(store2, inst2, 5, []), [I32(205)])
+  inspect(
+    ctx1.call_core_func(store1, inst1, 5, []) == [I32(105)],
+    content="true",
+  )
+  inspect(
+    ctx2.call_core_func(store2, inst2, 5, []) == [I32(205)],
+    content="true",
+  )
 
   // Mutate global and linear memory in instance 1; instance 2 stays untouched.
-  assert_eq(ctx1.call_core_func(store1, inst1, 4, [I32(50), I32(77)]), [])
-  assert_eq(ctx1.call_core_func(store1, inst1, 5, []), [I32(150)])
-  assert_eq(ctx2.call_core_func(store2, inst2, 5, []), [I32(205)])
+  inspect(
+    ctx1.call_core_func(store1, inst1, 4, [I32(50), I32(77)]) == [],
+    content="true",
+  )
+  inspect(
+    ctx1.call_core_func(store1, inst1, 5, []) == [I32(150)],
+    content="true",
+  )
+  inspect(
+    ctx2.call_core_func(store2, inst2, 5, []) == [I32(205)],
+    content="true",
+  )
 
   // Dynamically write private unexported `$priv_bonus` (index 2) into instance 1's
-  // table; instance 2's table still dispatches `$pub_one`.
+  // table and verify lazy trampoline installation charges `CodeBytes` to `budget1`.
+  let code_before_lazy = budget1.used(CodeBytes)
   let table1 = store1.get_table(inst1.table_addrs[0])
   table1.set(0, FuncRef(inst1.func_addrs[2]))
-  assert_eq(ctx1.call_core_func(store1, inst1, 5, []), [I32(1077)])
-  assert_eq(ctx2.call_core_func(store2, inst2, 5, []), [I32(205)])
+  inspect(budget1.used(CodeBytes) > code_before_lazy, content="true")
+  inspect(
+    ctx1.call_core_func(store1, inst1, 5, []) == [I32(1077)],
+    content="true",
+  )
+  inspect(
+    ctx2.call_core_func(store2, inst2, 5, []) == [I32(205)],
+    content="true",
+  )
 
-  // Incompatible private `$priv_bad` (index 3) still traps with indirect type mismatch.
+  // Incompatible private `$priv_bad` (index 3) traps with indirect type mismatch.
   table1.set(0, FuncRef(inst1.func_addrs[3]))
   let mismatch = try {
     ctx1.call_core_func(store1, inst1, 5, []) |> ignore
@@ -347,6 +485,12 @@ async test "warm cached artifact isolates instances, activates private funcrefs,
     err => err.to_string()
   }
   inspect(mismatch, content="indirect call type mismatch")
+
+  // Closing `ctx1` and `store1` must release all `CodeBytes` reservations,
+  // including lazily bound private funcref trampolines.
+  ctx1.close()
+  store1.close()
+  inspect(budget1.used(CodeBytes), content="0")
 
   // Verify lazy cold `SourceSite` decoding on a mapped v15 `.cwasm` cache hit
   // preserves exact `wasm_offset` and `@O2` inlined caller stack frames.
@@ -378,8 +522,97 @@ async test "warm cached artifact isolates instances, activates private funcrefs,
     _ => fail("expected unreachable trap")
   }
   let report = trap_ctx.jit_module.get_last_trap_report().unwrap()
-  assert_eq(report.wasm_func_idx, Some(0))
-  assert_eq(report.wasm_offset, Some(46L))
-  assert_eq(report.wasm_frames.map(f => f.func_idx), [0, 1])
-  assert_eq(report.wasm_frames.map(f => f.wasm_offset), [Some(46L), Some(50L)])
+  debug_inspect(report.wasm_func_idx, content="Some(0)")
+  debug_inspect(report.wasm_offset, content="Some(46)")
+  debug_inspect(report.wasm_frames.map(f => f.func_idx), content="[0, 1]")
+  debug_inspect(
+    report.wasm_frames.map(f => f.wasm_offset),
+    content="[Some(46), Some(50)]",
+  )
+}
+
+///|
+async test "warm cached WasmGC module preserves safepoint GC survival and activates private CHeap funcrefs" {
+  let root = @async_fs.tmpdir(prefix="wasmoon-binary-cache-gc-")
+  defer @async_fs.remove(root, recursive=true)
+  let cache_dir = root + "/cache"
+
+  let gc_wat =
+    #|(module
+    #|  (type $fn (func (param i32) (result i32)))
+    #|  (type $box (struct (field i32) (field (ref null $fn))))
+    #|  (import "env" "force_gc" (func $force_gc))
+    #|  (func $priv_triple (type $fn)
+    #|    local.get 0
+    #|    i32.const 3
+    #|    i32.mul)
+    #|  (func (export "alloc_and_collect") (param i32) (result i32)
+    #|    (local $held (ref $box))
+    #|    local.get 0
+    #|    ref.null $fn
+    #|    struct.new $box
+    #|    local.set $held
+    #|    call $force_gc
+    #|    local.get $held
+    #|    struct.get $box 0)
+    #|  (func (export "invoke_box") (param (ref $box)) (result i32)
+    #|    local.get 0
+    #|    struct.get $box 0
+    #|    local.get 0
+    #|    struct.get $box 1
+    #|    ref.as_non_null
+    #|    call_ref $fn))
+  let gc_bytes = @encoder.encode_bytes(@wat.parse(gc_wat))
+  let _ = @wasmoon_jit.load_or_compile_binary_jit(
+    gc_bytes,
+    cache_dir=Some(cache_dir),
+    opt_level=2,
+  )
+  let warm = @wasmoon_jit.load_or_compile_binary_jit(
+    gc_bytes,
+    cache_dir=Some(cache_dir),
+    opt_level=2,
+  )
+  inspect(warm.cache_hit, content="true")
+  inspect(warm.validated.declares_gc_objects(), content="true")
+
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let gc_host = store.alloc_host_func(
+    fn(_args) {
+      store.collect_garbage() |> ignore
+      []
+    },
+    func_type={ params: [], results: [], },
+  )
+  let imports = @runtime.Imports(store)
+  imports.add_func("env", "force_gc", gc_host)
+  let (inst, ctx) = bind_cached_jit_instance(
+    warm.validated,
+    warm.loaded,
+    store,
+    imports,
+  )
+  defer ctx.close()
+
+  // Function indices: 0=$force_gc, 1=$priv_triple, 2=alloc_and_collect, 3=invoke_box
+  // 1. Live stack GC root `$held` survives host-triggered `collect_garbage()` at the call safepoint.
+  inspect(
+    ctx.call_core_func(store, inst, 2, [I32(91)]) == [I32(91)],
+    content="true",
+  )
+
+  // 2. Host allocates a native CHeap `$box` (type index 1) containing private
+  //    unexported `$priv_triple` (`inst.func_addrs[1]`), triggers GC with the
+  //    struct rooted, and invokes `$priv_triple` via `call_ref $fn`.
+  let box_ref = store.alloc_struct(
+    1,
+    [I32(14), FuncRef(inst.func_addrs[1])],
+    instance=inst,
+  )
+  store.collect_garbage(additional_roots=[StructRef(box_ref)]) |> ignore
+  inspect(
+    ctx.call_core_func(store, inst, 3, [StructRef(box_ref)]) == [I32(42)],
+    content="true",
+  )
 }

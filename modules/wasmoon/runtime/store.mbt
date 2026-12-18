@@ -231,10 +231,7 @@ fn new_native_store(
     tags,
     managed_heap,
     funcref_registry,
-    native_types,
-    func_type_indices,
-    func_owners,
-    instances,
+    { native_types, func_type_indices, func_owners, instances, },
     {
       native_execution,
       c_heap,
@@ -1049,10 +1046,7 @@ pub fn Store::get_func_inst(
   if idx < 0 || idx >= self.funcs.length() {
     raise UndefinedElement
   }
-  match self.funcs[idx].resolve() {
-    Some(inst) => inst
-    None => raise UndefinedElement
-  }
+  self.funcs[idx].resolve_checked()
 }
 
 ///|
@@ -1116,23 +1110,15 @@ pub fn Store::get_func_canonical_type_idx(
   self : Store,
   func_addr : Int32,
 ) -> Int32 {
-  get_func_canonical_type_idx_from_tables(
-    self.native_types,
-    self.func_type_indices,
-    self.func_owners,
-    self.instances,
-    func_addr,
-  )
+  get_func_canonical_type_idx_from_tables(self.references.type_view, func_addr)
 }
 
 ///|
 fn get_func_canonical_type_idx_from_tables(
-  native_types : StoreTypeRegistry,
-  func_type_indices : Array[Int32],
-  func_owners : Array[FuncOwner],
-  instances : Array[ModuleInstance],
+  view : StoreFuncTypeView,
   func_addr : Int32,
 ) -> Int32 {
+  let { native_types, func_type_indices, func_owners, instances, } = view
   if func_addr < 0 || func_addr >= func_owners.length() {
     return -1
   }

@@ -118,6 +118,23 @@ fn ResourceBudget::admit_module(
 }
 
 ///|
+fn ResourceBudget::admit_validated_module(
+  self : ResourceBudget,
+  validated : @validator.ValidatedModule,
+) -> ResourceLease raise RuntimeError {
+  if validated.cached_compilation_summary() is Some((units, max_depth)) {
+    guard max_depth <= self.compilation_depth else {
+      raise ResourceLimitExceeded(CompilationUnits)
+    }
+    return self.reserve(CompilationUnits, units)
+  }
+  let snapshot = validated.try_snapshot() catch {
+    err => raise InvalidModule(err.to_string())
+  }
+  self.admit_module(snapshot)
+}
+
+///|
 pub fn Store::check_instance_admission(
   self : Store,
   admission : InstanceAdmission,
@@ -137,7 +154,7 @@ pub fn Store::check_instance_admission(
       previous.release()
     }
     admission.compilation = None
-    admission.compilation = Some(budget.admit_module(validated.snapshot()))
+    admission.compilation = Some(budget.admit_validated_module(validated))
     admission.validated = Some(validated)
   }
 }

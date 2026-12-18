@@ -282,6 +282,7 @@ struct JITModule {
   mut callables : @wasmoon_jit.NativeCallableBatch?
   lazy_callables : Map[Int32, @wasmoon_jit.NativeCallable]
   mut callable_mask : ReadOnlyArray[Bool]?
+  mut resource_budget : @runtime.ResourceBudget?
   mut store_bindings : Array[@runtime.StoreJITBinding]
   mut callable_owners : Int32
   mut close_requested : Bool
@@ -308,6 +309,7 @@ pub fn JITModule::JITModule() -> JITModule {
     callables: None,
     lazy_callables: Map([]),
     callable_mask: None,
+    resource_budget: None,
     callable_owners: 0,
     store_bindings: [],
     close_requested: false,
@@ -590,6 +592,7 @@ fn load_with_import_resolver_using_registrar(
     cause => raise module_install_error(cause)
   }
   jit_module.callable_mask = callable_mask
+  jit_module.resource_budget = resource_budget
   jit_module.func_store.installed = Some(installed)
   jit_module.func_store.readonly_signatures = readonly_signatures
   jit_module.func_store.legacy_signatures = func_signatures
@@ -728,6 +731,7 @@ fn JITModule::release_code(self : JITModule) -> Unit {
   }
   self.nova = None
   self.callable_mask = None
+  self.resource_budget = None
   self.func_store.clear()
   self.address_ranges.clear()
   self.cached_code_ranges = None
@@ -820,7 +824,10 @@ pub fn JITModule::ensure_callable_ptr(
     lease.function_by_wasm_index(func_idx) is Some(function) else {
     return 0L
   }
-  let bound = ctx.ctx.bind_callable(function.entry_address()) catch {
+  let bound = ctx.ctx.bind_callable(
+    function.entry_address(),
+    code_quota=self.resource_budget.map(budget => budget.native_quota(CodeBytes)),
+  ) catch {
     _ => return 0L
   }
   let entry = bound.entry_address()

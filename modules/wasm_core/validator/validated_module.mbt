@@ -1,11 +1,9 @@
 ///|
 priv struct LazyValidatedBodies {
   validation_ctx : ValidationContext
-  decode_body : (Int32) -> @types.FunctionCode?
+  skeleton : @parser.ModuleSkeleton
   decoded_codes : FixedArray[@types.FunctionCode?]
   mut all_codes_materialized : Bool
-  lookup_name : ((Int32) -> String?)?
-  decode_all_names : (() -> Map[Int32, String])?
   mut names_materialized : Bool
 }
 
@@ -15,6 +13,7 @@ priv struct LazyValidatedBodies {
 struct ValidatedModule {
   module_ : @types.Module
   features : WasmFeatures
+  required_feature_bits : Int32
   types_view : ReadOnlyArray[@types.SubType]
   type_rec_groups_view : ReadOnlyArray[Int32]
   canonical_type_indices_view : ReadOnlyArray[Int32]
@@ -30,6 +29,7 @@ struct ValidatedModule {
   callable_mask_view : ReadOnlyArray[Bool]
   export_func_names : Map[Int32, String]
   mut uses_continuation_gc_storage : Bool
+  mut compilation_summary : (Int64, Int32)?
   lazy_bodies : LazyValidatedBodies?
 }
 
@@ -47,28 +47,32 @@ fn build_export_function_names(
 }
 
 ///|
-fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
-  let mut has_cont_storage_type = false
-  for subtype in module_.types {
+/// Return true when any declared GC struct or array type contains a
+/// continuation-reference field or element.
+pub fn types_declare_continuation_gc_storage(
+  types : ArrayView[@types.SubType],
+) -> Bool {
+  for subtype in types {
     match subtype.composite {
       Struct(struct_) =>
         for field in struct_.fields {
           if field.storage_type is Val(ty) && ty.is_continuation_ref() {
-            has_cont_storage_type = true
-            break
+            return true
           }
         }
       Array(array) =>
         if array.element.storage_type is Val(ty) && ty.is_continuation_ref() {
-          has_cont_storage_type = true
+          return true
         }
       Func(_) | Cont(_) => ()
     }
-    if has_cont_storage_type {
-      break
-    }
   }
-  if !has_cont_storage_type {
+  false
+}
+
+///|
+fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
+  if !types_declare_continuation_gc_storage(module_.types[:]) {
     return false
   }
   fn type_has_cont(index : Int32) -> Bool {
@@ -148,6 +152,115 @@ fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
 }
 
 ///|
+/// Compute `(compilation_units, max_nesting_depth)` matching `ResourceBudget`
+/// module admission accounting.
+pub fn measure_module_compilation_units(
+  module_ : @types.Module,
+) -> (Int64, Int32) {
+  let mut units = 0L
+  let mut max_depth = 0
+  fn charge(amount : Int32) -> Unit {
+    units += amount.to_int64()
+  }
+  fn expression(body : ReadOnlyArray[@types.Instruction]) -> Unit {
+    let stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Int32)] = [
+      (body, 0, 0),
+    ]
+    while stack.pop() is Some((seq, index, depth)) {
+      if index >= seq.length() {
+        continue
+      }
+      charge(1)
+      stack.push((seq, index + 1, depth))
+      fn child(sub : ReadOnlyArray[@types.Instruction]) -> Unit {
+        let next_depth = depth + 1
+        if next_depth > max_depth {
+          max_depth = next_depth
+        }
+        stack.push((sub, 0, next_depth))
+      }
+      match seq[index] {
+        Block(_, sub) | Loop(_, sub) => child(sub)
+        If(_, yes, no) => {
+          child(no)
+          child(yes)
+        }
+        TryTable(_, handlers, sub) => {
+          charge(handlers.length())
+          child(sub)
+        }
+        BrTable(labels, _) => charge(labels.length())
+        SelectTyped(types) => charge(types.length())
+        Resume(_, handlers)
+        | ResumeThrow(_, _, handlers)
+        | ResumeThrowRef(_, handlers) => charge(handlers.length())
+        _ => ()
+      }
+    }
+  }
+  charge(module_.types.length())
+  charge(module_.type_rec_groups.length())
+  charge(module_.imports.length())
+  charge(module_.funcs.length())
+  charge(module_.tables.length())
+  charge(module_.memories.length())
+  charge(module_.globals.length())
+  charge(module_.exports.length())
+  charge(module_.elems.length())
+  charge(module_.codes.length())
+  charge(module_.datas.length())
+  charge(module_.tags.length())
+  charge(module_.func_names.length())
+  for type_ in module_.types {
+    charge(type_.supertypes.length())
+    match type_.composite {
+      Func(ft) => {
+        charge(ft.params.length())
+        charge(ft.results.length())
+      }
+      Struct(st) => charge(st.fields.length())
+      Array(_) | Cont(_) => charge(1)
+    }
+  }
+  for import_ in module_.imports {
+    charge(import_.mod_name.length())
+    charge(import_.name.length())
+  }
+  for export_ in module_.exports {
+    charge(export_.name.length())
+  }
+  for _, name in module_.func_names {
+    charge(name.length())
+  }
+  for table in module_.tables {
+    if table.init is Some(body) {
+      expression(body)
+    }
+  }
+  for global in module_.globals {
+    expression(global.init)
+  }
+  for element in module_.elems {
+    if element.mode is Active(_, offset) {
+      expression(offset)
+    }
+    charge(element.init.length())
+    for body in element.init {
+      expression(body)
+    }
+  }
+  for data in module_.datas {
+    charge(data.init.length())
+    expression(data.offset)
+  }
+  for code in module_.codes {
+    charge(code.locals.length())
+    expression(code.body)
+  }
+  (units, max_depth)
+}
+
+///|
 fn build_callable_function_mask(module_ : @types.Module) -> ReadOnlyArray[Bool] {
   let num_imports = @types.count_func_imports(module_.imports)
   let total_funcs = num_imports + module_.funcs.length()
@@ -192,9 +305,12 @@ fn build_callable_function_mask(module_ : @types.Module) -> ReadOnlyArray[Bool] 
 fn make_validated_module(
   module_ : @types.Module,
   features : WasmFeatures,
+  required_feature_bits~ : Int32 = 0,
   canonical? : ReadOnlyArray[Int32],
+  compilation_summary~ : (Int64, Int32)? = None,
+  uses_continuation_gc_storage_hint~ : Bool? = None,
   lazy_bodies~ : LazyValidatedBodies? = None,
-) -> ValidatedModule {
+) -> ValidatedModule raise ValidationError {
   let canonical_type_indices_view = match canonical {
     Some(c) => c
     None =>
@@ -208,6 +324,7 @@ fn make_validated_module(
   let validated : ValidatedModule = {
     module_,
     features,
+    required_feature_bits,
     types_view: ReadOnlyArray::from_array(module_.types),
     type_rec_groups_view: ReadOnlyArray::from_array(module_.type_rec_groups),
     canonical_type_indices_view,
@@ -223,41 +340,24 @@ fn make_validated_module(
     callable_mask_view: build_callable_function_mask(module_),
     export_func_names: build_export_function_names(module_.exports),
     uses_continuation_gc_storage: false,
+    compilation_summary,
     lazy_bodies,
   }
-  if lazy_bodies is Some(_) {
-    // Only materialize lazy bodies eagerly when a GC struct/array declares a
-    // continuation-ref field; otherwise detect_continuation_gc_storage is O(types).
-    let mut has_cont_storage_type = false
-    for subtype in module_.types {
-      match subtype.composite {
-        Struct(struct_) =>
-          for field in struct_.fields {
-            if field.storage_type is Val(ty) && ty.is_continuation_ref() {
-              has_cont_storage_type = true
-              break
-            }
-          }
-        Array(array) =>
-          if array.element.storage_type is Val(ty) && ty.is_continuation_ref() {
-            has_cont_storage_type = true
-          }
-        Func(_) | Cont(_) => ()
+  match uses_continuation_gc_storage_hint {
+    Some(flag) => validated.uses_continuation_gc_storage = flag
+    None =>
+      if lazy_bodies is Some(_) {
+        if types_declare_continuation_gc_storage(module_.types[:]) {
+          validated.materialize_all_codes_checked()
+          validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
+            validated.module_,
+          )
+        }
+      } else {
+        validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
+          module_,
+        )
       }
-      if has_cont_storage_type {
-        break
-      }
-    }
-    if has_cont_storage_type {
-      validated.materialize_all_codes()
-      validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
-        validated.module_,
-      )
-    }
-  } else {
-    validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
-      module_,
-    )
   }
   validated
 }
@@ -266,6 +366,36 @@ fn make_validated_module(
 /// The policy used to validate this snapshot.
 pub fn ValidatedModule::features(self : ValidatedModule) -> WasmFeatures {
   self.features
+}
+
+///|
+/// Section-10 proposal bits required by this module's function bodies.
+pub fn ValidatedModule::required_feature_bits(self : ValidatedModule) -> Int32 {
+  self.required_feature_bits
+}
+
+///|
+/// Return or compute `(compilation_units, max_nesting_depth)` for budget admission.
+pub fn ValidatedModule::compilation_summary(
+  self : ValidatedModule,
+) -> (Int64, Int32) raise ValidationError {
+  if self.compilation_summary is Some(summary) {
+    return summary
+  }
+  self.materialize_all_codes_checked()
+  self.materialize_all_names_checked()
+  let summary = measure_module_compilation_units(self.module_)
+  self.compilation_summary = Some(summary)
+  summary
+}
+
+///|
+/// Return a precomputed `(compilation_units, max_nesting_depth)` summary when
+/// already available without forcing deferred Section-10 decoding.
+pub fn ValidatedModule::cached_compilation_summary(
+  self : ValidatedModule,
+) -> (Int64, Int32)? {
+  self.compilation_summary
 }
 
 ///|
@@ -283,8 +413,12 @@ pub fn ValidatedModule::new(
   features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module(module_, features~)
-  make_validated_module(module_, features)
+  let required_feature_bits = validate_module_core(
+    module_,
+    features,
+    with_context=false,
+  )
+  make_validated_module(module_, features, required_feature_bits~)
 }
 
 ///|
@@ -297,8 +431,12 @@ pub fn ValidatedModule::new_with_context(
   features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module_with_context(module_, features~)
-  make_validated_module(module_, features)
+  let required_feature_bits = validate_module_core(
+    module_,
+    features,
+    with_context=true,
+  )
+  make_validated_module(module_, features, required_feature_bits~)
 }
 
 ///|
@@ -311,74 +449,82 @@ pub fn validate_module_declarations_only(
 }
 
 ///|
-/// Construct `ValidatedModule` from declaration sections paired with a verified
-/// cache hit whose digest already attests full binary + feature validation.
-/// Any body subsequently requested through `function()` or `snapshot()` is
-/// decoded and validated on demand before escaping.
-pub fn ValidatedModule::from_trusted_cache_declarations(
-  declarations : @types.Module,
-  decode_body : (Int32) -> @types.FunctionCode?,
-  lookup_name~ : ((Int32) -> String?)? = None,
-  decode_all_names~ : (() -> Map[Int32, String])? = None,
+/// Trusted-cache capability: construct `ValidatedModule` from a bounded
+/// `@parser.ModuleSkeleton` paired with a verified `.cwasm` cache hit whose
+/// cryptographic source digest and recorded `required_feature_bits` match the
+/// binary and active `WasmFeatures` policy. Any body subsequently accessed
+/// through `function()`, `function_checked()`, or `try_snapshot()` still
+/// enforces `ParseLimits` and `validate_function` before escaping.
+pub fn ValidatedModule::from_trusted_cache_skeleton(
+  skeleton : @parser.ModuleSkeleton,
   features~ : WasmFeatures = WasmFeatures(),
+  required_feature_bits~ : Int32 = 0,
+  compilation_summary~ : (Int64, Int32)? = None,
+  uses_continuation_gc_storage~ : Bool? = None,
 ) -> ValidatedModule raise ValidationError {
-  let module_ = { ..declarations.snapshot(), codes: [], func_names: Map([]), }
+  features.check_required_bits(required_feature_bits)
+  let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
   let validation_ctx = validate_declarations_and_context(module_, features)
   let count = module_.funcs.length()
   let lazy_bodies : LazyValidatedBodies = {
     validation_ctx,
-    decode_body,
+    skeleton,
     decoded_codes: FixedArray::make(count, None),
     all_codes_materialized: count == 0,
-    lookup_name,
-    decode_all_names,
-    names_materialized: lookup_name is None && decode_all_names is None,
+    names_materialized: false,
   }
-  make_validated_module(module_, features, lazy_bodies=Some(lazy_bodies))
+  make_validated_module(
+    module_,
+    features,
+    required_feature_bits~,
+    compilation_summary~,
+    uses_continuation_gc_storage_hint=uses_continuation_gc_storage,
+    lazy_bodies=Some(lazy_bodies),
+  )
 }
 
 ///|
-fn ValidatedModule::materialize_one_code(
+fn ValidatedModule::materialize_one_code_checked(
   self : ValidatedModule,
   index : Int32,
-) -> @types.FunctionCode? {
+) -> @types.FunctionCode raise ValidationError {
   let count = self.funcs_view.length()
-  guard index >= 0 && index < count else { return None }
+  guard index >= 0 && index < count else { raise InvalidFunctionIndex(index) }
   match self.lazy_bodies {
     None =>
       if index < self.module_.codes.length() {
-        Some(self.module_.codes[index])
+        self.module_.codes[index]
       } else {
-        None
+        raise InvalidFunctionIndex(index)
       }
     Some(deferred) => {
       if deferred.decoded_codes[index] is Some(code) {
-        return Some(code)
+        return code
       }
-      guard (deferred.decode_body)(index) is Some(code) else { return None }
+      let code = deferred.skeleton.decode_function_body(index) catch {
+        err =>
+          raise TypeMismatch("malformed lazy function body \{index}: \{err}")
+      }
       let type_idx = self.funcs_view[index]
       let func_type = self.module_.validated_func_type_at(type_idx)
-      validate_function(deferred.validation_ctx, func_type, code) catch {
-        _ => return None
-      }
+      validate_function(deferred.validation_ctx, func_type, code)
       deferred.decoded_codes[index] = Some(code)
-      Some(code)
+      code
     }
   }
 }
 
 ///|
-fn ValidatedModule::materialize_all_codes(self : ValidatedModule) -> Unit {
+fn ValidatedModule::materialize_all_codes_checked(
+  self : ValidatedModule,
+) -> Unit raise ValidationError {
   guard self.lazy_bodies is Some(deferred) && !deferred.all_codes_materialized else {
     return
   }
   let count = self.funcs_view.length()
   let codes : Array[@types.FunctionCode] = Array(capacity=count)
   for i in 0..<count {
-    guard self.materialize_one_code(i) is Some(code) else {
-      abort("trusted cache function body \{i} failed lazy validation")
-    }
-    codes.push(code)
+    codes.push(self.materialize_one_code_checked(i))
   }
   self.module_.codes.clear()
   self.module_.codes.append(codes)
@@ -386,23 +532,38 @@ fn ValidatedModule::materialize_all_codes(self : ValidatedModule) -> Unit {
 }
 
 ///|
-fn ValidatedModule::materialize_all_names(self : ValidatedModule) -> Unit {
+fn ValidatedModule::materialize_all_names_checked(
+  self : ValidatedModule,
+) -> Unit raise ValidationError {
   guard self.lazy_bodies is Some(deferred) && !deferred.names_materialized else {
     return
   }
-  if deferred.decode_all_names is Some(decode) {
-    for index, name in decode() {
-      self.module_.func_names.set(index, name)
-    }
+  let names = deferred.skeleton.decode_all_function_names() catch {
+    err => raise TypeMismatch("function name decoding limit exceeded: \{err}")
+  }
+  for index, name in names {
+    self.module_.func_names.set(index, name)
   }
   deferred.names_materialized = true
 }
 
 ///|
-pub fn ValidatedModule::snapshot(self : ValidatedModule) -> @types.Module {
-  self.materialize_all_codes()
-  self.materialize_all_names()
+/// Materialize and return a complete detached `@types.Module` snapshot, raising
+/// `ValidationError` if any deferred function body or name slice violates
+/// `ParseLimits` or WebAssembly validation.
+pub fn ValidatedModule::try_snapshot(
+  self : ValidatedModule,
+) -> @types.Module raise ValidationError {
+  self.materialize_all_codes_checked()
+  self.materialize_all_names_checked()
   self.module_.snapshot()
+}
+
+///|
+pub fn ValidatedModule::snapshot(self : ValidatedModule) -> @types.Module {
+  self.try_snapshot() catch {
+    _ => self.declaration_snapshot()
+  }
 }
 
 ///|
@@ -437,14 +598,25 @@ pub fn ValidatedModule::uses_continuation_gc_storage(
 }
 
 ///|
+/// Checked lookup of a defined function's validated code and signature,
+/// propagating `ValidationError` when a deferred Section-10 body is invalid.
+pub fn ValidatedModule::function_checked(
+  self : ValidatedModule,
+  index : Int32,
+) -> (@types.FunctionCode, Int32, @types.FuncType) raise ValidationError {
+  let code = self.materialize_one_code_checked(index)
+  let type_index = self.funcs_view[index]
+  (code, type_index, self.module_.validated_func_type_at(type_index))
+}
+
+///|
 pub fn ValidatedModule::function(
   self : ValidatedModule,
   index : Int32,
 ) -> (@types.FunctionCode, Int32, @types.FuncType)? {
-  guard index >= 0 && index < self.funcs_view.length() else { return None }
-  guard self.materialize_one_code(index) is Some(code) else { return None }
-  let type_index = self.funcs_view[index]
-  Some((code, type_index, self.module_.validated_func_type_at(type_index)))
+  Some(self.function_checked(index)) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -554,7 +726,9 @@ pub fn ValidatedModule::callable_function_mask(
 pub fn ValidatedModule::copy_function_names(
   self : ValidatedModule,
 ) -> Map[Int32, String] {
-  self.materialize_all_names()
+  self.materialize_all_names_checked() catch {
+    _ => ()
+  }
   if self.module_.func_names.is_empty() {
     Map([])
   } else {
@@ -568,9 +742,7 @@ pub fn ValidatedModule::function_name(
   index : Int32,
 ) -> String? {
   if self.lazy_bodies is Some(deferred) && !deferred.names_materialized {
-    if deferred.lookup_name is Some(lookup) {
-      return lookup(index)
-    }
+    return deferred.skeleton.lookup_function_name(index)
   }
   self.module_.func_names.get(index)
 }

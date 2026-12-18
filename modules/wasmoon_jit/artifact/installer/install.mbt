@@ -49,9 +49,15 @@ struct InstalledFunction {
   frame_size : Int32
   mut sources : Array[@code_object.SourceSite]
   mut lazy_sources : (() -> Array[@code_object.SourceSite])?
-  traps : Array[@code_object.TrapSite]
-  safepoints : Array[@code_object.SafepointSite]
-  unwind : Array[@code_object.UnwindDirective]
+  mut lazy_diagnostics : (() -> (
+    Array[@code_object.SourceSite],
+    Array[@code_object.TrapSite],
+    Array[@code_object.SafepointSite],
+    Array[@code_object.UnwindDirective],
+  ))?
+  mut traps : Array[@code_object.TrapSite]
+  mut safepoints : Array[@code_object.SafepointSite]
+  mut unwind : Array[@code_object.UnwindDirective]
 }
 
 ///|
@@ -134,9 +140,23 @@ pub fn InstalledFunction::filtered_sources(
 }
 
 ///|
+fn InstalledFunction::ensure_diagnostics(self : InstalledFunction) -> Unit {
+  if self.lazy_diagnostics is Some(load) {
+    let (sources, traps, safepoints, unwind) = load()
+    self.sources = sources
+    self.lazy_sources = None
+    self.traps = traps
+    self.safepoints = safepoints
+    self.unwind = unwind
+    self.lazy_diagnostics = None
+  }
+}
+
+///|
 pub fn InstalledFunction::traps(
   self : InstalledFunction,
 ) -> Array[@code_object.TrapSite] {
+  self.ensure_diagnostics()
   self.traps.copy()
 }
 
@@ -144,6 +164,7 @@ pub fn InstalledFunction::traps(
 pub fn InstalledFunction::safepoints(
   self : InstalledFunction,
 ) -> Array[@code_object.SafepointSite] {
+  self.ensure_diagnostics()
   self.safepoints.copy()
 }
 
@@ -151,6 +172,7 @@ pub fn InstalledFunction::safepoints(
 pub fn InstalledFunction::unwind(
   self : InstalledFunction,
 ) -> Array[@code_object.UnwindDirective] {
+  self.ensure_diagnostics()
   self.unwind.copy()
 }
 
@@ -582,6 +604,12 @@ fn build_installed_function(
   code_address : Int64,
   code_size : Int32,
   lazy_sources~ : (() -> Array[@code_object.SourceSite])? = None,
+  lazy_diagnostics~ : (() -> (
+    Array[@code_object.SourceSite],
+    Array[@code_object.TrapSite],
+    Array[@code_object.SafepointSite],
+    Array[@code_object.UnwindDirective],
+  ))? = None,
 ) -> InstalledFunction raise JitInstallError {
   if source.entry_offset < 0 || source.entry_offset >= code_size {
     raise RegistrationFailed(
@@ -598,6 +626,7 @@ fn build_installed_function(
     frame_size: source.frame_size,
     sources: source.sources,
     lazy_sources,
+    lazy_diagnostics,
     traps: source.traps,
     safepoints: source.safepoints,
     unwind: source.unwind,
@@ -813,16 +842,23 @@ fn install_artifact_with_failure(
   )
   let mut max_func_index = -1
   let has_mapped_cold = loaded.file is Some(_) &&
-    !loaded.layout.cold_lengths.is_empty()
+    !loaded.layout.cold_slices.is_empty()
   for index, source in artifact.functions {
     if source.identity.function_index > max_func_index {
       max_func_index = source.identity.function_index
     }
-    let lazy_sources = if has_mapped_cold &&
-      index < loaded.layout.cold_lengths.length() &&
-      loaded.layout.cold_lengths[index] > 0 {
+    let has_cold_slice = has_mapped_cold &&
+      index < loaded.layout.cold_slices.length() &&
+      loaded.layout.cold_slices[index].length > 0
+    let lazy_sources = if has_cold_slice {
       let slot = index
       Some(() => loaded.load_cold_function_sources(slot))
+    } else {
+      None
+    }
+    let lazy_diagnostics = if has_cold_slice {
+      let slot = index
+      Some(() => loaded.load_cold_function_diagnostics(slot))
     } else {
       None
     }
@@ -832,6 +868,7 @@ fn install_artifact_with_failure(
         base + offsets[index].to_int64(),
         lengths[index],
         lazy_sources~,
+        lazy_diagnostics~,
       ),
     )
   }

@@ -4,6 +4,7 @@ import {
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/aarch64",
   "Milky2018/milkir/x64",
+  "Milky2018/sha256",
   "moonbitlang/core/encoding/hex",
   "moonbitlang/core/encoding/utf8",
 }

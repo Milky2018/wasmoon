@@ -491,43 +491,12 @@ pub fn init_bulk_segments(
 }
 
 ///|
-/// Build borrowed `FuncType` signatures for zero-copy `JITModule` loading.
-pub fn build_readonly_func_signatures(
-  mod_ : @types.Module,
+fn assemble_readonly_func_signatures(
+  imports : ArrayView[@types.Import],
+  funcs : ArrayView[Int32],
+  type_count : Int32,
+  type_at : (Int32) -> @types.FuncType,
 ) -> FixedArray[@types.FuncType] {
-  let num_imports = count_func_imports(mod_.imports)
-  let total_funcs = num_imports + mod_.funcs.length()
-  let empty = @types.FuncType([], [])
-  let signatures = FixedArray::make(total_funcs, empty)
-  let mut func_import_idx = 0
-  for imp in mod_.imports {
-    if imp.desc is Func(type_idx) {
-      if func_import_idx >= 0 &&
-        func_import_idx < total_funcs &&
-        type_idx >= 0 &&
-        type_idx < mod_.types.length() {
-        signatures[func_import_idx] = mod_.validated_func_type_at(type_idx)
-      }
-      func_import_idx += 1
-    }
-  }
-  for i, type_idx in mod_.funcs {
-    let func_idx = num_imports + i
-    if type_idx >= 0 && type_idx < mod_.types.length() {
-      signatures[func_idx] = mod_.validated_func_type_at(type_idx)
-    }
-  }
-  signatures
-}
-
-///|
-/// Build borrowed `FuncType` signatures directly from `ValidatedModule`.
-pub fn build_validated_readonly_func_signatures(
-  validated : @validator.ValidatedModule,
-) -> FixedArray[@types.FuncType] {
-  let imports = validated.imports()
-  let funcs = validated.funcs()
-  let types = validated.types()
   let mut num_imports = 0
   for imp in imports {
     if imp.desc is Func(_) {
@@ -535,26 +504,49 @@ pub fn build_validated_readonly_func_signatures(
     }
   }
   let total_funcs = num_imports + funcs.length()
-  let empty = @types.FuncType([], [])
-  let signatures = FixedArray::make(total_funcs, empty)
+  let signatures = FixedArray::make(total_funcs, @types.FuncType([], []))
   let mut func_import_idx = 0
   for imp in imports {
     if imp.desc is Func(type_idx) {
-      if func_import_idx < total_funcs &&
-        type_idx >= 0 &&
-        type_idx < types.length() {
-        signatures[func_import_idx] = validated.validated_func_type_at(type_idx)
+      if func_import_idx < total_funcs && type_idx >= 0 && type_idx < type_count {
+        signatures[func_import_idx] = type_at(type_idx)
       }
       func_import_idx += 1
     }
   }
   for i, type_idx in funcs {
     let func_idx = num_imports + i
-    if type_idx >= 0 && type_idx < types.length() {
-      signatures[func_idx] = validated.validated_func_type_at(type_idx)
+    if type_idx >= 0 && type_idx < type_count {
+      signatures[func_idx] = type_at(type_idx)
     }
   }
   signatures
+}
+
+///|
+/// Build borrowed `FuncType` signatures for zero-copy `JITModule` loading.
+pub fn build_readonly_func_signatures(
+  mod_ : @types.Module,
+) -> FixedArray[@types.FuncType] {
+  assemble_readonly_func_signatures(
+    mod_.imports[:],
+    mod_.funcs[:],
+    mod_.types.length(),
+    type_idx => mod_.validated_func_type_at(type_idx),
+  )
+}
+
+///|
+/// Build borrowed `FuncType` signatures directly from `ValidatedModule`.
+pub fn build_validated_readonly_func_signatures(
+  validated : @validator.ValidatedModule,
+) -> FixedArray[@types.FuncType] {
+  assemble_readonly_func_signatures(
+    validated.imports()[:],
+    validated.funcs()[:],
+    validated.types().length(),
+    type_idx => validated.validated_func_type_at(type_idx),
+  )
 }
 
 ///|

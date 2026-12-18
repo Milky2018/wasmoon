@@ -17,18 +17,26 @@ priv struct StoredFunction {
 }
 
 ///|
-fn StoredFunction::resolve(self : StoredFunction) -> FuncInst? {
+fn StoredFunction::resolve_checked(
+  self : StoredFunction,
+) -> FuncInst raise RuntimeError {
   match self.callable {
-    Eager(inst) => Some(inst)
-    LazyWasm(validated, index) =>
-      match validated.function(index) {
-        Some((code, _, _)) => {
-          let inst = FuncInst::WasmFunc(code)
-          self.callable = Eager(inst)
-          Some(inst)
-        }
-        None => None
+    Eager(inst) => inst
+    LazyWasm(validated, index) => {
+      let (code, _, _) = validated.function_checked(index) catch {
+        err => raise InvalidModule(err.to_string())
       }
+      let inst = FuncInst::WasmFunc(code)
+      self.callable = Eager(inst)
+      inst
+    }
+  }
+}
+
+///|
+fn StoredFunction::resolve(self : StoredFunction) -> FuncInst? {
+  Some(self.resolve_checked()) catch {
+    _ => None
   }
 }
 

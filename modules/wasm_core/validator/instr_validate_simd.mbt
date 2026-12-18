@@ -5,7 +5,12 @@ fn validate_instr_simd(
   stack : OperandStack,
   instr : @types.Instruction,
 ) -> Unit raise ValidationError {
-  require_feature(ctx.features.simd, "simd")
+  require_feature(
+    ctx.features.simd,
+    "simd",
+    used=Some(ctx.used_features),
+    bit=FEATURE_BIT_SIMD,
+  )
   match instr {
     // SIMD instructions
     V128Const(bytes) => {
@@ -363,7 +368,12 @@ fn validate_instr_simd(
     | I32x4RelaxedTruncF32x4U
     | I32x4RelaxedTruncF64x2SZero
     | I32x4RelaxedTruncF64x2UZero => {
-      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
+      require_feature(
+        ctx.features.relaxed_simd,
+        "relaxed-simd",
+        used=Some(ctx.used_features),
+        bit=FEATURE_BIT_RELAXED_SIMD,
+      )
       stack.pop(V128)
       stack.push(V128)
     }
@@ -465,7 +475,12 @@ fn validate_instr_simd(
     | F64x2RelaxedMax
     | I16x8RelaxedQ15mulrS
     | I16x8RelaxedDotI8x16I7x16S => {
-      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
+      require_feature(
+        ctx.features.relaxed_simd,
+        "relaxed-simd",
+        used=Some(ctx.used_features),
+        bit=FEATURE_BIT_RELAXED_SIMD,
+      )
       stack.pop(V128)
       stack.pop(V128)
       stack.push(V128)
@@ -505,7 +520,12 @@ fn validate_instr_simd(
     | I32x4RelaxedLaneselect
     | I64x2RelaxedLaneselect
     | I32x4RelaxedDotI8x16I7x16AddS => {
-      require_feature(ctx.features.relaxed_simd, "relaxed-simd")
+      require_feature(
+        ctx.features.relaxed_simd,
+        "relaxed-simd",
+        used=Some(ctx.used_features),
+        bit=FEATURE_BIT_RELAXED_SIMD,
+      )
       stack.pop(V128)
       stack.pop(V128)
       stack.pop(V128)

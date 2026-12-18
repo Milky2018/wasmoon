@@ -253,10 +253,7 @@ pub fn Store::ensure_native_funcref_registered(
   ensure_native_funcref_registered_tables(
     self.closed,
     self.funcref_registry,
-    self.native_types,
-    self.func_type_indices,
-    self.func_owners,
-    self.instances,
+    self.references.type_view,
     address,
   )
 }
@@ -266,12 +263,10 @@ pub fn Store::ensure_native_funcref_registered(
 fn ensure_native_funcref_registered_tables(
   closed : Ref[Bool],
   funcref_registry : StoreFuncrefRegistry,
-  native_types : StoreTypeRegistry,
-  func_type_indices : Array[Int32],
-  func_owners : Array[FuncOwner],
-  instances : Array[ModuleInstance],
+  view : StoreFuncTypeView,
   address : Int32,
 ) -> Unit {
+  let { native_types, func_owners, .. } = view
   guard !closed.val && address >= 0 && address < func_owners.length() else {
     return
   }
@@ -284,9 +279,7 @@ fn ensure_native_funcref_registered_tables(
     }
   }
   let ptr = funcref_registry.resolve_lazy_ptr(address)
-  let identity = get_func_canonical_type_idx_from_tables(
-    native_types, func_type_indices, func_owners, instances, address,
-  )
+  let identity = get_func_canonical_type_idx_from_tables(view, address)
   guard !closed.val else { return }
   let mut changed = native_types.set_funcref_type(address, identity)
   if ptr is Some(p) && p != 0L && native_types.entries.get(p) != Some(identity) {

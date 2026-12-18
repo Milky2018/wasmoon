@@ -209,8 +209,9 @@ async fn lookup_jit_cache(
 pub async fn save_jit_cache(
   cache_file : String,
   artifact : @artifact.Artifact,
+  module_summary~ : @artifact.ModuleCacheSummary = @artifact.ModuleCacheSummary::default(),
 ) -> Result[Unit, String] noraise {
-  let bytes = @artifact.encode(artifact) catch {
+  let bytes = @artifact.encode(artifact, module_summary~) catch {
     err => return Err("\{Repr(err)}")
   }
   // Publish a complete artifact in one rename so another process can read it
@@ -255,7 +256,7 @@ pub struct JITCacheResult {
 
 ///|
 /// Paired validation evidence and verified JIT artifact produced by
-/// `load_or_compile_binary_jit`.
+/// `load_or_compile_binary_jit` and `load_or_compile_skeleton_jit`.
 pub struct CachedValidatedJIT {
   validated : @validator.ValidatedModule
   loaded : LoadedArtifact
@@ -264,21 +265,12 @@ pub struct CachedValidatedJIT {
 }
 
 ///|
-fn infer_linear_memory_profile(decl_mod : @types.Module) -> Bool {
-  (
-    !decl_mod.memories.is_empty() ||
-    decl_mod.imports.any(i => i.desc is Memory(_))
-  ) &&
-  decl_mod.types.all(type_ => type_.composite is Func(_))
-}
-
-///|
-/// Probe a trusted `.cwasm` cache directory directly from raw `.wasm` bytes and
-/// declaration sections, skipping Section-10 instruction decoding and body
-/// validation on a verified cache hit while retaining lazy on-demand single-body
-/// decoding and validation on the returned `ValidatedModule`.
-pub async fn load_or_compile_binary_jit(
-  bytes : Bytes,
+/// Probe a trusted `.cwasm` cache directory from a pre-parsed
+/// `@parser.ModuleSkeleton`, skipping Section-10 instruction decoding and body
+/// validation on a verified cache hit whose persisted `ModuleCacheSummary`
+/// satisfies `features`.
+pub async fn load_or_compile_skeleton_jit(
+  skeleton : @parser.ModuleSkeleton,
   cache_dir~ : String?,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   opt_level~ : Int32 = 2,
@@ -288,19 +280,13 @@ pub async fn load_or_compile_binary_jit(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
-  auto_formbt~ : Bool = false,
   closed_table~ : Bool = false,
   on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> CachedValidatedJIT {
-  let skeleton = @parser.parse_module_skeleton(bytes)
+  let bytes = skeleton.bytes()
   let decl_mod = skeleton.declarations()
-  let effective_formbt = if auto_formbt {
-    infer_linear_memory_profile(decl_mod)
-  } else {
-    formbt
-  }
   @validator.validate_module_declarations_only(decl_mod, features~)
   if cache_dir is Some(dir) {
     let manifest = build_jit_lookup_manifest_from_declarations(
@@ -312,9 +298,8 @@ pub async fn load_or_compile_binary_jit(
       force_subtype_indirect_check~,
       enable_cancellation~,
       nan_canonicalization~,
-      formbt=effective_formbt,
+      formbt~,
       closed_table~,
-      wasm_features=features,
     ) catch {
       err => raise JITCompileError::ManifestFailed(err.to_string())
     }
@@ -328,19 +313,29 @@ pub async fn load_or_compile_binary_jit(
       @artifact.DecodeLimits::default(),
     )
     if cached is Some(loaded) {
-      let validated = @validator.ValidatedModule::from_trusted_cache_declarations(
-        decl_mod,
-        index => Some(skeleton.decode_function_body(index)) catch { _ => None },
-        lookup_name=Some(index => skeleton.lookup_function_name(index)),
-        decode_all_names=Some(() => skeleton.decode_all_function_names()),
-        features~,
-      )
-      if on_debug is Some(log) {
-        log("JIT: cache hit \{primary}")
+      let summary = loaded.verified().layout.module_summary
+      if (summary.required_wasm_features & (features.to_bits() ^ -1)) == 0 {
+        let compilation_summary = if summary.compilation_units > 0L {
+          Some((summary.compilation_units, summary.max_compilation_depth))
+        } else {
+          None
+        }
+        let validated = @validator.ValidatedModule::from_trusted_cache_skeleton(
+          skeleton,
+          features~,
+          required_feature_bits=summary.required_wasm_features,
+          compilation_summary~,
+          uses_continuation_gc_storage=Some(
+            summary.uses_continuation_gc_storage,
+          ),
+        )
+        if on_debug is Some(log) {
+          log("JIT: cache hit \{primary}")
+        }
+        on_stage(Lookup)
+        on_stage(Verify)
+        return { validated, loaded, cache_hit: true, write_result: None, }
       }
-      on_stage(Lookup)
-      on_stage(Verify)
-      return { validated, loaded, cache_hit: true, write_result: None, }
     }
   }
   let ensured_cache_dir = match cache_dir {
@@ -360,7 +355,7 @@ pub async fn load_or_compile_binary_jit(
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
-    formbt=effective_formbt,
+    formbt~,
     closed_table~,
     skip_lookup=true,
     on_progress~,
@@ -373,6 +368,52 @@ pub async fn load_or_compile_binary_jit(
     cache_hit: result.cache_hit,
     write_result: result.write_result,
   }
+}
+
+///|
+/// Probe a trusted `.cwasm` cache directory directly from raw `.wasm` bytes and
+/// declaration sections, skipping Section-10 instruction decoding and body
+/// validation on a verified cache hit while retaining bounded lazy single-body
+/// decoding and validation on the returned `ValidatedModule`.
+pub async fn load_or_compile_binary_jit(
+  bytes : Bytes,
+  cache_dir~ : String?,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+  parse_limits? : @parser.ParseLimits,
+  admit_parse_work~ : ((Int64) -> Bool)? = None,
+  opt_level~ : Int32 = 2,
+  actual_memory_max~ : Int32? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
+  on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
+  on_debug~ : ((String) -> Unit)? = None,
+) -> CachedValidatedJIT {
+  let skeleton = @parser.parse_module_skeleton(
+    bytes,
+    limits?=parse_limits,
+    admit_work=admit_parse_work,
+  )
+  load_or_compile_skeleton_jit(
+    skeleton,
+    cache_dir~,
+    features~,
+    opt_level~,
+    actual_memory_max~,
+    local_compile_mask~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+    on_progress~,
+    on_stage~,
+    on_debug~,
+  )
 }
 
 ///|
@@ -484,7 +525,16 @@ pub async fn load_or_compile_validated_jit(
   on_stage(Verify)
   let write_result = if path is Some(file) {
     // Publish the module before best-effort function writes consume descriptors.
-    let saved = save_jit_cache(file, artifact)
+    let (compilation_units, max_compilation_depth) = validated.compilation_summary() catch {
+      _ => (0L, 0)
+    }
+    let module_summary = @artifact.ModuleCacheSummary(
+      required_wasm_features=validated.required_feature_bits(),
+      compilation_units~,
+      max_compilation_depth~,
+      uses_continuation_gc_storage=validated.uses_continuation_gc_storage(),
+    )
+    let saved = save_jit_cache(file, artifact, module_summary~)
     if scalar_cache is Some(cache) {
       if cache.reused > 0 && on_debug is Some(log) {
         log("JIT: reused \{cache.reused} cached functions")

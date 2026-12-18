@@ -1539,11 +1539,7 @@ fn read_function_hot(
   symbol_target_cache : FixedArray[@code_object.RelocationTarget?],
   total_code_bytes : Ref[Int32],
   lengths : Array[Int32],
-  cold_offsets : Array[Int32],
-  cold_lengths : Array[Int32],
-  cold_source_counts : Array[Int32],
-  cold_trap_counts : Array[Int32],
-  cold_unwind_counts : Array[Int32],
+  cold_slices : Array[ColdFunctionSlice],
 ) -> FunctionCode raise ArtifactDecodeError {
   let function_index = reader.read_u32("function.identity.function_index")
   let symbol_name = match reader.read_u8("function.identity.symbol.kind") {
@@ -1587,8 +1583,6 @@ fn read_function_hot(
   }
   let cold_offset = reader.read_u32("function.sources.cold_offset")
   let cold_length = reader.read_u32("function.sources.cold_length")
-  cold_offsets.push(cold_offset)
-  cold_lengths.push(cold_length)
   let relocation_count = reader.read_count(
     "function.relocations.length",
     reader.limits.max_relocations_per_function,
@@ -1610,17 +1604,21 @@ fn read_function_hot(
     "function.sources.length",
     reader.limits.max_sources_per_function,
   )
-  cold_source_counts.push(source_count)
   let trap_count = reader.read_count(
     "function.traps.length",
     reader.limits.max_traps_per_function,
   )
-  cold_trap_counts.push(trap_count)
   let unwind_count = reader.read_count(
     "function.unwind.length",
     reader.limits.max_unwind_directives_per_function,
   )
-  cold_unwind_counts.push(unwind_count)
+  cold_slices.push({
+    offset: cold_offset,
+    length: cold_length,
+    source_count,
+    trap_count,
+    unwind_count,
+  })
   let safepoint_count = reader.read_count(
     "function.safepoints.length",
     reader.limits.max_safepoints_per_function,
@@ -1692,7 +1690,10 @@ fn image_start(position : Int32, target : TargetSpec) -> Int32 {
 ///|
 /// Encode a v15 Cwasm artifact with hot execution metadata separated from cold
 /// source diagnostics, followed by page-aligned machine code and veneers.
-pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
+pub fn encode(
+  artifact : Artifact,
+  module_summary~ : ModuleCacheSummary = ModuleCacheSummary::default(),
+) -> Bytes raise ArtifactEncodeError {
   let mut hot_estimated = 512 + artifact.imports.length() * 64
   let mut cold_estimated = 0
   for function in artifact.functions {
@@ -1804,6 +1805,30 @@ pub fn encode(artifact : Artifact) -> Bytes raise ArtifactEncodeError {
   writer.write_u32(0, "artifact.metadata_size")
   write_manifest(writer, artifact.manifest)
   writer.write_u32(cold_sources_size, "artifact.cold_sources_size")
+  if cold_sources_size > 0 {
+    let cold_digest = @sha256.sha256(Bytes::from_array(cold_writer.bytes))
+    write_digest(
+      writer,
+      { bytes: cold_digest, },
+      "artifact.cold_sources.digest",
+    )
+  }
+  writer.write_u32(
+    module_summary.required_wasm_features,
+    "artifact.summary.required_wasm_features",
+  )
+  if module_summary.compilation_units < 0L {
+    raise InvalidArtifactField(
+      field="artifact.summary.compilation_units",
+      message="expected non-negative compilation units",
+    )
+  }
+  writer.write_i64(module_summary.compilation_units)
+  writer.write_u32(
+    module_summary.max_compilation_depth,
+    "artifact.summary.max_compilation_depth",
+  )
+  writer.write_bool(module_summary.uses_continuation_gc_storage)
   writer.write_u32(artifact.imports.length(), "artifact.imports.length")
   for import_ in artifact.imports {
     write_import(writer, import_)
@@ -1905,6 +1930,31 @@ pub fn decode_mapped(
 }
 
 ///|
+/// Verify the SHA-256 integrity digest of a mapped artifact's cold diagnostic
+/// section before trusting lazy per-function diagnostic slices.
+pub fn verify_cold_sources_digest(
+  layout : ImageLayout,
+  read : (Int32, Int32) -> Bytes,
+) -> Unit raise ArtifactDecodeError {
+  if layout.cold_sources_size <= 0 {
+    return
+  }
+  guard layout.cold_sources_digest is Some(expected_digest) else {
+    raise InvalidValue(
+      field="artifact.cold_sources.digest",
+      message="missing cold diagnostic digest",
+    )
+  }
+  let cold_bytes = read(layout.hot_metadata_size, layout.cold_sources_size)
+  if @sha256.sha256(cold_bytes) != expected_digest.bytes {
+    raise InvalidValue(
+      field="artifact.cold_sources.digest",
+      message="cold diagnostic digest mismatch",
+    )
+  }
+}
+
+///|
 fn read_header(reader : ByteReader) -> Int32 raise ArtifactDecodeError {
   let magic = reader.read_raw(4, "magic")
   if magic != Bytes::from_array([b'c', b'w', b'a', b's']) {
@@ -1934,6 +1984,33 @@ fn decode_image(
   let hot_metadata_size = read_header(reader)
   let manifest = read_manifest(reader)
   let cold_sources_size = reader.read_u32("artifact.cold_sources_size")
+  let cold_sources_digest = if cold_sources_size > 0 {
+    Some(read_digest(reader, "artifact.cold_sources.digest"))
+  } else {
+    None
+  }
+  let required_wasm_features = reader.read_u32(
+    "artifact.summary.required_wasm_features",
+  )
+  let compilation_units = reader.read_i64("artifact.summary.compilation_units")
+  if compilation_units < 0L {
+    raise InvalidValue(
+      field="artifact.summary.compilation_units",
+      message="negative compilation units",
+    )
+  }
+  let max_compilation_depth = reader.read_u32(
+    "artifact.summary.max_compilation_depth",
+  )
+  let uses_continuation_gc_storage = reader.read_bool(
+    "artifact.summary.uses_continuation_gc_storage",
+  )
+  let module_summary : ModuleCacheSummary = {
+    required_wasm_features,
+    compilation_units,
+    max_compilation_depth,
+    uses_continuation_gc_storage,
+  }
   let import_count = reader.read_count(
     "artifact.imports.length",
     limits.max_imports,
@@ -1969,11 +2046,7 @@ fn decode_image(
   }
   let functions : Array[FunctionCode] = Array(capacity=function_count)
   let lengths : Array[Int32] = Array(capacity=function_count)
-  let cold_offsets : Array[Int32] = Array(capacity=function_count)
-  let cold_lengths : Array[Int32] = Array(capacity=function_count)
-  let cold_source_counts : Array[Int32] = Array(capacity=function_count)
-  let cold_trap_counts : Array[Int32] = Array(capacity=function_count)
-  let cold_unwind_counts : Array[Int32] = Array(capacity=function_count)
+  let cold_slices : Array[ColdFunctionSlice] = Array(capacity=function_count)
   let code_symbol_cache : Map[Int32, @code_object.RelocationTarget] = Map([])
   let symbol_target_cache : FixedArray[@code_object.RelocationTarget?] = FixedArray::make(
     sym_count * 3,
@@ -1991,11 +2064,7 @@ fn decode_image(
         symbol_target_cache,
         total_code_bytes,
         lengths,
-        cold_offsets,
-        cold_lengths,
-        cold_source_counts,
-        cold_trap_counts,
-        cold_unwind_counts,
+        cold_slices,
       ),
     )
   }
@@ -2022,13 +2091,12 @@ fn decode_image(
   // Verify cold slice bounds monotonically against cold_sources_size even when mapped.
   let mut cold_cursor = 0
   for i in 0..<function_count {
-    let off = cold_offsets[i]
-    let len = cold_lengths[i]
-    if len == 0 {
-      if off != 0 ||
-        cold_source_counts[i] != 0 ||
-        cold_trap_counts[i] != 0 ||
-        cold_unwind_counts[i] != 0 {
+    let slice = cold_slices[i]
+    if slice.length == 0 {
+      if slice.offset != 0 ||
+        slice.source_count != 0 ||
+        slice.trap_count != 0 ||
+        slice.unwind_count != 0 {
         raise InvalidValue(
           field="function.sources.cold_length",
           message="inconsistent empty cold diagnostic slice",
@@ -2036,13 +2104,15 @@ fn decode_image(
       }
       continue
     }
-    if off != cold_cursor || len < 0 || len > cold_sources_size - cold_cursor {
+    if slice.offset != cold_cursor ||
+      slice.length < 0 ||
+      slice.length > cold_sources_size - cold_cursor {
       raise InvalidValue(
         field="function.sources.cold_offset",
         message="cold diagnostic slice out of bounds",
       )
     }
-    cold_cursor += len
+    cold_cursor += slice.length
   }
   if cold_cursor != cold_sources_size {
     raise InvalidValue(
@@ -2061,12 +2131,11 @@ fn decode_image(
       functions,
       Some(lengths),
       hot_metadata_size~,
+      cold_sources_size~,
+      cold_sources_digest~,
+      module_summary~,
       source_files~,
-      cold_offsets~,
-      cold_lengths~,
-      cold_source_counts~,
-      cold_trap_counts~,
-      cold_unwind_counts~,
+      cold_slices~,
     )
     is Some(layout) else {
     raise InvalidValue(field="artifact.image", message="code image too large")
@@ -2085,15 +2154,15 @@ fn decode_image(
   if !mapped {
     for i, function in functions {
       let mut updated = function
-      let cold_len = cold_lengths[i]
-      if cold_len > 0 {
-        let cold_start = hot_metadata_size + cold_offsets[i]
-        let cold_raw = data[cold_start:cold_start + cold_len].to_owned()
+      let slice = cold_slices[i]
+      if slice.length > 0 {
+        let cold_start = hot_metadata_size + slice.offset
+        let cold_raw = data[cold_start:cold_start + slice.length].to_owned()
         let (sources, full_traps, full_safepoints, unwind) = decode_cold_function_diagnostics(
           cold_raw,
-          cold_source_counts[i],
-          cold_trap_counts[i],
-          cold_unwind_counts[i],
+          slice.source_count,
+          slice.trap_count,
+          slice.unwind_count,
           source_files,
           function.safepoints,
           limits~,
