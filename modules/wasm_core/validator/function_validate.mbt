@@ -9,7 +9,7 @@ fn validate_function(
 
   // Validate type indices in local types
   for i, local_type in code.locals {
-    ctx.features.check_type(local_type) catch {
+    ctx.features.check_type(local_type, used=Some(ctx.used_features)) catch {
       DisabledFeature(name, _) if func_idx is Some(index) =>
         raise DisabledFeature(
           name,
@@ -98,7 +98,7 @@ fn validate_expr(
             if record_offset {
               instr_offset = sequence_offset + index
             }
-            ctx.features.check_instruction(instr)
+            ctx.features.check_instruction(instr, used=Some(ctx.used_features))
             let (bt, body, alternative, kind, exit_name) = match instr {
               Block(bt, body) => (bt, body, None, BlockLabel, "block exit")
               Loop(bt, body) => (bt, body, None, LoopLabel, "loop exit")
@@ -116,13 +116,18 @@ fn validate_expr(
             let results = get_block_results(ctx, bt)[:]
             let params = get_block_params(ctx, bt)[:]
             if results.length() > 1 || !params.is_empty() {
-              require_feature(ctx.features.multi_value, "multi-value")
+              require_feature(
+                ctx.features.multi_value,
+                "multi-value",
+                used=Some(ctx.used_features),
+                bit=FEATURE_BIT_MULTI_VALUE,
+              )
             }
             for t in results {
-              ctx.features.check_type(t)
+              ctx.features.check_type(t, used=Some(ctx.used_features))
             }
             for t in params {
-              ctx.features.check_type(t)
+              ctx.features.check_type(t, used=Some(ctx.used_features))
             }
             for i = params.length() - 1; i >= 0; i = i - 1 {
               current.pop(params[i])

@@ -102,6 +102,23 @@ pub fn CompiledImageLease::functions(
 }
 
 ///|
+pub fn CompiledImageLease::functions_view(
+  self : CompiledImageLease,
+) -> ArrayView[InstalledFunction] {
+  guard self.image is Some(image) else { return [][:] }
+  image.functions_view()
+}
+
+///|
+pub fn CompiledImageLease::function_by_wasm_index(
+  self : CompiledImageLease,
+  function_index : Int32,
+) -> InstalledFunction? {
+  guard self.image is Some(image) else { return None }
+  image.function_by_wasm_index(function_index)
+}
+
+///|
 pub fn CompiledImageLease::release(self : CompiledImageLease) -> Unit {
   self.image = None
   if self.reservation is Some(lease) {

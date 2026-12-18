@@ -135,7 +135,7 @@ test "compile api: parse failure emits failed stage" {
 
 ///|
 test "run JIT cache version tracks the artifact format" {
-  inspect(@wasmoon_jit.jit_cache_version(), content="v14")
+  inspect(@wasmoon_jit.jit_cache_version(), content="v15")
 }
 
 ///|

@@ -150,3 +150,41 @@ pub async fn ValidatedJITInput::load_or_compile(
   }
   result.loaded
 }
+
+///|
+/// Load verified code and validation evidence directly from a Wasm binary and
+/// trusted cache directory, skipping Section-10 body decoding on a verified hit.
+pub async fn ValidatedJITInput::load_or_compile_bytes(
+  bytes : Bytes,
+  cache_dir~ : String,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+  parse_limits? : @parser.ParseLimits,
+  admit_parse_work~ : ((Int64) -> Bool)? = None,
+  opt_level~ : Int32 = 2,
+  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+) -> CachedValidatedJIT {
+  let result = load_or_compile_binary_jit(
+    bytes,
+    cache_dir=Some(cache_dir),
+    features~,
+    parse_limits?,
+    admit_parse_work~,
+    opt_level~,
+    on_progress~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+  )
+  if !result.cache_hit && @perf.enabled() {
+    let metrics_path = @env.get_env_var("WASMOON_PERF_METRICS_FILE").unwrap_or(
+      "wasmoon-perf-metrics.json",
+    )
+    @fs.write_text(metrics_path, @perf.export_json()) catch {
+      _ => ()
+    }
+  }
+  result
+}

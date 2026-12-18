@@ -9,6 +9,8 @@ import {
 // Values
 pub fn parse_module(Bytes, limits? : ParseLimits, admit_work? : ((Int64) -> Bool)?) -> @types.Module raise ParserError
 
+pub fn parse_module_skeleton(Bytes, limits? : ParseLimits, admit_work? : ((Int64) -> Bool)?) -> ModuleSkeleton raise ParserError
+
 pub fn parse_module_with_sources(Bytes, limits? : ParseLimits, admit_work? : ((Int64) -> Bool)?) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise ParserError
 
 // Errors
@@ -19,6 +21,17 @@ pub fn ParserError::to_string(Self) -> String
 pub impl Show for ParserError
 
 // Types and methods
+pub struct ModuleSkeleton {
+  // private fields
+}
+pub fn ModuleSkeleton::bytes(Self) -> Bytes
+pub fn ModuleSkeleton::declarations(Self) -> @types.Module
+pub fn ModuleSkeleton::decode_all_bodies_with_sources(Self, limits? : ParseLimits, admit_work? : (Int64) -> Bool) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise ParserError
+pub fn ModuleSkeleton::decode_all_function_names(Self) -> Map[Int32, String] raise ParserError
+pub fn ModuleSkeleton::decode_function_body(Self, Int32) -> @types.FunctionCode raise ParserError
+pub fn ModuleSkeleton::local_function_count(Self) -> Int32
+pub fn ModuleSkeleton::lookup_function_name(Self, Int32) -> String?
+
 #derive(@debug.Debug)
 pub(all) struct ParseLimits {
   max_input_bytes : Int64

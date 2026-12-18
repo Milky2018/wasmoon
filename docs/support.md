@@ -12,7 +12,7 @@ version `0.23.0`.
 | Mooncakes `Milky2018/wasmoon_jit@0.23.0` | Compiler and codec in `wasmoon_jit` | 14 | 8 | `direct-vcode-83` |
 | Checkout at 2f44d28c | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-85` |
 | Wasmoon 0.24.0 | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-88` |
-| Checkout on main | Separate `wasmoon_compiler` and `objdump` modules | 14 | 10 | `direct-vcode-90` |
+| Checkout on main | Separate `wasmoon_compiler` and `objdump` modules | 15 | 10 | `direct-vcode-90` |
 
 The [format](../modules/wasmoon_compiler/artifact/types.mbt) determines
 the [cache namespace](../modules/wasmoon_jit/artifact_cache.mbt).

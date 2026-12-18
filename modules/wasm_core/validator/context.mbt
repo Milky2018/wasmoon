@@ -16,6 +16,7 @@ priv enum LabelKind {
 /// Validation context for a module
 priv struct ValidationContext {
   features : WasmFeatures
+  used_features : Ref[Int32]
   bulk_memory : Bool
   stack_switching : Bool
   types : Array[@types.SubType] // GC: now stores SubType
@@ -163,9 +164,10 @@ fn WasmFeatures::check_declared_type(
 fn ValidationContext::ValidationContext(
   mod : @types.Module,
   features~ : WasmFeatures = WasmFeatures(),
+  skip_codes_check~ : Bool = false,
 ) -> ValidationContext raise ValidationError {
   let stack_switching = features.stack_switching
-  if mod.funcs.length() != mod.codes.length() {
+  if !skip_codes_check && mod.funcs.length() != mod.codes.length() {
     raise TypeMismatch("function and code section lengths differ")
   }
   if !mod.type_rec_groups.is_empty() &&
@@ -390,6 +392,7 @@ fn ValidationContext::ValidationContext(
     tags,
     elems,
     features,
+    used_features: Ref(0),
     bulk_memory: features.bulk_memory,
     stack_switching,
     data_count: mod.datas.length(),

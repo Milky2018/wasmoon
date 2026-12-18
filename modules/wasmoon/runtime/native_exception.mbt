@@ -208,6 +208,7 @@ fn StoreReferences::encode_exception_snapshot(
         words.push(self.native.store_exception_to_native.get(index).unwrap())
       FuncRef(address) => {
         guard address >= 0 else { raise UndefinedElement }
+        self.activate_funcref(address)
         words.push(@native_bridge.encode_store_funcref(address))
       }
       ExternRef(_) => {
@@ -251,6 +252,11 @@ fn Store::encode_heap_value(
   value : @types.Value,
 ) -> @types.Value raise RuntimeError {
   match value {
+    FuncRef(address) => {
+      guard address >= 0 else { raise UndefinedElement }
+      self.ensure_native_funcref_registered(address)
+      value
+    }
     ExnRef(index) => ExnRef((self.encode_native_exception(index) >> 1).to_int())
     ExternRef(index) if index < 0 => self.unwrap_extern(value)
     _ => value

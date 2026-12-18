@@ -33,7 +33,9 @@ pub fn JitInstallError::to_repr(Self) -> @debug.Repr
 // Types and methods
 type InstalledCode
 pub fn InstalledCode::entry_address(Self, Int32) -> Int64?
+pub fn InstalledCode::function_by_wasm_index(Self, Int32) -> InstalledFunction?
 pub fn InstalledCode::functions(Self) -> Array[InstalledFunction]
+pub fn InstalledCode::functions_view(Self) -> ArrayView[InstalledFunction]
 pub fn InstalledCode::imports(Self) -> Array[InstalledImport]
 pub fn InstalledCode::release(Self) -> Unit
 
@@ -42,6 +44,7 @@ pub fn InstalledFunction::code_address(Self) -> Int64
 pub fn InstalledFunction::code_size(Self) -> Int32
 pub fn InstalledFunction::entry_address(Self) -> Int64
 pub fn InstalledFunction::entry_offset(Self) -> Int32
+pub fn InstalledFunction::filtered_sources(Self) -> Array[@code_object.SourceSite]
 pub fn InstalledFunction::frame_size(Self) -> Int32
 pub fn InstalledFunction::function_index(Self) -> Int32
 pub fn InstalledFunction::identity(Self) -> @artifact.FunctionIdentity

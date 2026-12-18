@@ -3,10 +3,17 @@
 Target-portable ordinary data for Wasmoon Cwasm files and persistent JIT cache
 entries.
 
-Format 14 separates the manifest, identities, signatures and per-function
-metadata from a contiguous code section. The first 12 bytes contain the
-`cwas` magic, version and metadata extent including the header. The code
-section starts at the next target mapping boundary and extends to EOF.
+Format 15 separates hot execution metadata (manifest, imports, interned
+source-file/symbol/signature tables, per-function frames, compact relocations,
+and GC/cancellation safepoints) from a cold diagnostic section (`SourceSite`s,
+`TrapSite`s, optional `SafepointSite` source locations, and `UnwindDirective`s)
+and a contiguous page-aligned code section. The first 12 bytes contain the
+`cwas` magic, version, and hot metadata extent including the header. Mapped
+cache hits (`decode_mapped`) read only the hot metadata region; cold
+diagnostics remain in the mapped file and are decoded and bounds-verified
+lazily per function on trap symbolization or full `artifact()` /
+`code_objects()` inspection. The code section starts at the next target mapping
+boundary after the cold diagnostic section and extends to EOF.
 Each function starts at a 64-byte boundary. Gaps and space for the target
 linker's remaining veneers are zero-filled. Padding between functions is
 excluded from the executable code quota.

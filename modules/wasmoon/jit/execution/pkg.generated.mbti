@@ -21,6 +21,10 @@ pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.Mod
 
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
 
+pub fn build_readonly_func_signatures(@types.Module) -> FixedArray[@types.FuncType]
+
+pub fn build_validated_readonly_func_signatures(@validator.ValidatedModule) -> FixedArray[@types.FuncType]
+
 pub fn collect_registered_funcref_entries(@runtime.Store) -> Array[(Int64, Int32)]
 
 pub fn count_func_imports(Array[@types.Import]) -> Int32

@@ -282,6 +282,74 @@ pub fn build_jit_artifact_manifest(
 }
 
 ///|
+/// Build the lookup manifest for a binary input from its declaration sections
+/// alone without decoding Section-10 function bodies.
+pub fn build_jit_lookup_manifest_from_declarations(
+  decl_mod : @types.Module,
+  source_module : Bytes,
+  opt_level : Int32,
+  actual_memory_max~ : Int32? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  identity_namespace~ : String = "wasm-module",
+) -> @artifact.CompatibilityManifest raise JitPipelineError {
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("forced")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(decl_mod)
+  }
+  let selected = match local_compile_mask {
+    Some(mask) if mask.length() == decl_mod.funcs.length() =>
+      count_true_mask(mask)
+    _ => 0
+  }
+  let effective_compile_mask = if selected > 0 {
+    local_compile_mask.map(m => m.copy())
+  } else {
+    None
+  }
+  let opt_level = normalize_opt_level(opt_level)
+  let features = jit_semantic_feature_bytes(
+    actual_memory_max,
+    subtype_reason is Some(_),
+    effective_compile_mask,
+    formbt~,
+    closed_table~,
+  )
+  let identity = artifact_module_identity(
+    identity_namespace, source_module, features,
+  )
+  let policy = jit_artifact_policy(
+    opt_level,
+    enable_cancellation,
+    nan_canonicalization~,
+  )
+  let host_target = host_native_target()
+  let required_cpu_features = match host_target {
+    AArch64 => {
+      let shared = decl_mod.memories.any(memory => memory.is_shared) ||
+        decl_mod.imports.any(item => item.desc is Memory(m) && m.is_shared)
+      if shared {
+        host_cpu_features()
+      } else {
+        []
+      }
+    }
+    X64 => host_cpu_features()
+  }
+  build_host_artifact_manifest(
+    module_identity=identity,
+    context_shape=context_shape(decl_mod),
+    required_cpu_features~,
+    policy~,
+  )
+}
+
+///|
 /// A validated compilation owns the snapshot used for both cache identity
 /// and lowering. Callers can inspect the manifest before compiling.
 pub struct CompilationPlan {
@@ -489,6 +557,24 @@ fn indexed_function_names(mod_ : @types.Module) -> (Int32) -> String {
 }
 
 ///|
+pub fn build_explicit_jit_function_names(
+  mod_ : @types.Module,
+) -> Map[Int32, String] {
+  let names : Map[Int32, String] = Map([])
+  for index, name in mod_.func_names {
+    if !name.is_empty() {
+      names[index] = name
+    }
+  }
+  for exp in mod_.exports {
+    if exp.desc is Func(idx) && !exp.name.is_empty() && !names.contains(idx) {
+      names[idx] = exp.name
+    }
+  }
+  names
+}
+
+///|
 pub fn build_jit_function_names(mod_ : @types.Module) -> Array[String] {
   let total_funcs = @types.count_func_imports(mod_.imports) +
     mod_.funcs.length()
@@ -518,7 +604,7 @@ pub fn normalize_opt_level(opt_level : Int32) -> Int32 {
 }
 
 ///|
-/// Compile module bytes into a v14 JIT artifact and emit structured progress.
+/// Compile module bytes into a v15 JIT artifact and emit structured progress.
 /// Native builds default to the host. Other builds require an explicit
 /// architecture and use the Linux GNU ABI without optional host features.
 pub fn compile_module(
@@ -625,7 +711,7 @@ fn compile_validated_binary_to_jit(
 }
 
 ///|
-/// Compile a WASM module to a v14 JIT artifact in memory.
+/// Compile a WASM module to a v15 JIT artifact in memory.
 ///
 /// Decoded modules are untrusted at this public seam and are fully validated
 /// before frontend translation. `actual_memory_max` overrides the memory limit

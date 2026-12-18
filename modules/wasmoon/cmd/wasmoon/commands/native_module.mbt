@@ -231,14 +231,20 @@ fn bind_native_module_context(
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   use_subtype_indirect_check~ : Bool = true,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let func_signatures = @core_jit.build_func_signatures(lowered_mod)
+  let readonly_signatures = @core_jit.build_readonly_func_signatures(
+    lowered_mod,
+  )
+  let explicit_names = @compiler.build_explicit_jit_function_names(lowered_mod)
+  let mask = instance.callable_function_mask()
   let resolve_import = @core_jit.jit_import_resolver(instance, store)
   let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
-    func_signatures,
+    [],
     resolve_import,
     start=lowered_mod.start,
-    function_names=build_jit_function_names(lowered_mod),
+    name_resolver=Some(fn(idx) { explicit_names.get(idx) }),
+    readonly_signatures=Some(readonly_signatures),
+    callable_mask=if mask.is_empty() { None } else { Some(mask) },
     resource_budget=store.resource_budget,
   ) catch {
     err => return Err("JIT strict mode: failed to create JIT module: \{err}")
