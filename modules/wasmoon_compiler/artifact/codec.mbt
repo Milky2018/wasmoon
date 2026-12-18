@@ -199,11 +199,13 @@ priv struct ByteReader {
   data : Bytes
   mut position : Int32
   limits : DecodeLimits
+  mut last_file_bytes : BytesView
+  mut last_file : String
 }
 
 ///|
 fn ByteReader::ByteReader(data : Bytes, limits : DecodeLimits) -> ByteReader {
-  { data, position: 0, limits, }
+  { data, position: 0, limits, last_file_bytes: b""[:], last_file: "", }
 }
 
 ///|
@@ -215,9 +217,15 @@ fn ByteReader::remaining(self : ByteReader) -> Int32 {
 fn ByteReader::read_u8(
   self : ByteReader,
   field : String,
+  suffix~ : String = "",
 ) -> Int32 raise ArtifactDecodeError {
   if self.remaining() < 1 {
-    raise Truncated(field~, offset=self.position, needed=1, remaining=0)
+    raise Truncated(
+      field=field + suffix,
+      offset=self.position,
+      needed=1,
+      remaining=0,
+    )
   }
   let value = self.data[self.position].to_int()
   self.position += 1
@@ -228,10 +236,11 @@ fn ByteReader::read_u8(
 fn ByteReader::read_u32(
   self : ByteReader,
   field : String,
+  suffix~ : String = "",
 ) -> Int32 raise ArtifactDecodeError {
   if self.remaining() < 4 {
     raise Truncated(
-      field~,
+      field=field + suffix,
       offset=self.position,
       needed=4,
       remaining=self.remaining(),
@@ -245,7 +254,7 @@ fn ByteReader::read_u32(
   let value = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
   if value > 0x7FFF_FFFFU {
     raise InvalidValue(
-      field~,
+      field=field + suffix,
       message="unsigned 32-bit value exceeds the host Int range",
     )
   }
@@ -256,10 +265,11 @@ fn ByteReader::read_u32(
 fn ByteReader::read_i64(
   self : ByteReader,
   field : String,
+  suffix~ : String = "",
 ) -> Int64 raise ArtifactDecodeError {
   if self.remaining() < 8 {
     raise Truncated(
-      field~,
+      field=field + suffix,
       offset=self.position,
       needed=8,
       remaining=self.remaining(),
@@ -293,11 +303,12 @@ fn ByteReader::read_int_from_i64(
 fn ByteReader::read_bool(
   self : ByteReader,
   field : String,
+  suffix~ : String = "",
 ) -> Bool raise ArtifactDecodeError {
-  match self.read_u8(field) {
+  match self.read_u8(field, suffix~) {
     0 => false
     1 => true
-    tag => raise InvalidTag(field~, tag~)
+    tag => raise InvalidTag(field=field + suffix, tag~)
   }
 }
 
@@ -306,17 +317,23 @@ fn ByteReader::read_raw(
   self : ByteReader,
   count : Int32,
   field : String,
-) -> Bytes raise ArtifactDecodeError {
+  suffix~ : String = "",
+) -> BytesView raise ArtifactDecodeError {
   if count < 0 {
-    raise InvalidValue(field~, message="negative byte count")
+    raise InvalidValue(field=field + suffix, message="negative byte count")
   }
   let remaining = self.remaining()
   if count > remaining {
-    raise Truncated(field~, offset=self.position, needed=count, remaining~)
+    raise Truncated(
+      field=field + suffix,
+      offset=self.position,
+      needed=count,
+      remaining~,
+    )
   }
   let start = self.position
   self.position += count
-  self.data[start:self.position].to_owned()
+  self.data[start:self.position]
 }
 
 ///|
@@ -324,10 +341,11 @@ fn ByteReader::read_count(
   self : ByteReader,
   field : String,
   limit : Int32,
+  suffix~ : String = "",
 ) -> Int32 raise ArtifactDecodeError {
-  let count = self.read_u32(field)
+  let count = self.read_u32(field, suffix~)
   if count > limit {
-    raise LimitExceeded(field~, count~, limit~)
+    raise LimitExceeded(field=field + suffix, count~, limit~)
   }
   count
 }
@@ -337,9 +355,13 @@ fn ByteReader::read_string(
   self : ByteReader,
   field : String,
 ) -> String raise ArtifactDecodeError {
-  let count = self.read_count(field + ".length", self.limits.max_string_bytes)
+  let count = self.read_count(
+    field,
+    self.limits.max_string_bytes,
+    suffix=".length",
+  )
   let raw = self.read_raw(count, field)
-  @utf8.decode(raw[:]) catch {
+  @utf8.decode(raw) catch {
     _ => raise InvalidUtf8(field~)
   }
 }
@@ -518,8 +540,9 @@ fn write_value_type(writer : ByteWriter, value : @native.ValueType) -> Unit {
 fn read_value_type(
   reader : ByteReader,
   field : String,
+  suffix~ : String = "",
 ) -> @native.ValueType raise ArtifactDecodeError {
-  match reader.read_u8(field) {
+  match reader.read_u8(field, suffix~) {
     0 => I32
     1 => I64
     2 => F32
@@ -527,7 +550,7 @@ fn read_value_type(
     4 => V128
     5 => Ptr64
     6 => GcRef64
-    tag => raise InvalidTag(field~, tag~)
+    tag => raise InvalidTag(field=field + suffix, tag~)
   }
 }
 
@@ -553,20 +576,22 @@ fn read_signature(
   field : String,
 ) -> @native.Signature raise ArtifactDecodeError {
   let params_count = reader.read_count(
-    field + ".params.length",
+    field,
     reader.limits.max_signature_values,
+    suffix=".params.length",
   )
   let params : Array[@native.ValueType] = []
   for _ in 0..<params_count {
-    params.push(read_value_type(reader, field + ".params"))
+    params.push(read_value_type(reader, field, suffix=".params"))
   }
   let results_count = reader.read_count(
-    field + ".results.length",
+    field,
     reader.limits.max_signature_values,
+    suffix=".results.length",
   )
   let results : Array[@native.ValueType] = []
   for _ in 0..<results_count {
-    results.push(read_value_type(reader, field + ".results"))
+    results.push(read_value_type(reader, field, suffix=".results"))
   }
   Signature(params, results)
 }
@@ -622,28 +647,54 @@ fn write_source(
 }
 
 ///|
+// A run of source locations often shares one file, even across functions.
+// Cache only the last validated name and borrow its bytes from this image.
+fn ByteReader::read_source_file(
+  self : ByteReader,
+  field : String,
+) -> String raise ArtifactDecodeError {
+  let count = self.read_count(
+    field,
+    self.limits.max_string_bytes,
+    suffix=".file.length",
+  )
+  let raw = self.read_raw(count, field, suffix=".file")
+  if raw == self.last_file_bytes {
+    return self.last_file
+  }
+  let file = @utf8.decode(raw) catch {
+    _ => raise InvalidUtf8(field=field + ".file")
+  }
+  self.last_file_bytes = raw
+  self.last_file = file
+  file
+}
+
+///|
 fn read_source(
   reader : ByteReader,
   field : String,
 ) -> @native.SourceLocation raise ArtifactDecodeError {
-  let file = reader.read_string(field + ".file")
-  let line = reader.read_u32(field + ".line")
-  let column = reader.read_u32(field + ".column")
-  let flags = reader.read_u8(field + ".flags")
+  let file = reader.read_source_file(field)
+  let line = reader.read_u32(field, suffix=".line")
+  let column = reader.read_u32(field, suffix=".column")
+  let flags = reader.read_u8(field, suffix=".flags")
   let byte_offset = if (flags & 1) != 0 {
-    Some(reader.read_i64(field + ".byte_offset"))
+    Some(reader.read_i64(field, suffix=".byte_offset"))
   } else {
     None
   }
   let mut inline_origin = None
   for _ in 0..<(flags >> 1) {
     let function_index = reader.read_u32(
-      field + ".inline_origin.function_index",
+      field,
+      suffix=".inline_origin.function_index",
     )
     let byte_offset = if reader.read_bool(
-        field + ".inline_origin.byte_offset.present",
+        field,
+        suffix=".inline_origin.byte_offset.present",
       ) {
-      Some(reader.read_i64(field + ".inline_origin.byte_offset"))
+      Some(reader.read_i64(field, suffix=".inline_origin.byte_offset"))
     } else {
       None
     }
@@ -676,7 +727,7 @@ fn read_optional_source(
   reader : ByteReader,
   field : String,
 ) -> @native.SourceLocation? raise ArtifactDecodeError {
-  if reader.read_bool(field + ".present") {
+  if reader.read_bool(field, suffix=".present") {
     Some(read_source(reader, field))
   } else {
     None
@@ -952,7 +1003,7 @@ fn read_digest(
   reader : ByteReader,
   field : String,
 ) -> Digest raise ArtifactDecodeError {
-  { bytes: reader.read_raw(32, field), }
+  { bytes: reader.read_raw(32, field).to_owned(), }
 }
 
 ///|
@@ -1419,7 +1470,7 @@ pub fn decode_mapped(
 ///|
 fn read_header(reader : ByteReader) -> Int32 raise ArtifactDecodeError {
   let magic = reader.read_raw(4, "magic")
-  if magic != Bytes::from_array([b'c', b'w', b'a', b's']) {
+  if magic != b"cwas"[:] {
     raise BadMagic
   }
   let version = reader.read_u32("manifest.format_version")
