@@ -11,6 +11,7 @@ pub(open) trait FunctionView {
   fn value_spill_size(Self, Int32) -> Int32
   fn value_spill_alignment(Self, Int32) -> Int32
   fn values_share_spill_slot(Self, Int32, Int32) -> Bool
+  fn has_spill_slot_classes(Self) -> Bool = _
   fn entry_value_count(Self) -> Int32
   fn entry_value_at(Self, Int32) -> VirtualReg
   fn block_count(Self) -> Int32
@@ -27,6 +28,13 @@ pub(open) trait FunctionView {
   fn instruction_clobbers(Self, Int32) -> ArrayView[PhysicalReg]
   fn instruction_reads_value_homes(Self, Int32) -> Bool = _
   fn instruction_reusable_inputs(Self, Int32) -> Int32 = _
+}
+
+///|
+/// Opt in only when values_share_spill_slot is an equivalence relation.
+/// The allocator can then check compatibility against one representative.
+impl FunctionView with fn has_spill_slot_classes(_self) {
+  false
 }
 
 ///|

@@ -2,6 +2,7 @@
 priv struct BundleTestFunction {
   classes : Array[RegClass]
   spill_kinds : Array[Int32]
+  mut spill_checks : Int32
   successors : Array[Array[Int32]]
   parameters : Array[Array[VirtualReg]]
   edge_arguments : Array[Array[Array[VirtualReg]]]
@@ -55,7 +56,15 @@ impl FunctionView for BundleTestFunction with fn values_share_spill_slot(
   lhs,
   rhs,
 ) -> Bool {
+  self.spill_checks += 1
+  self.spill_kinds[lhs] == -1 ||
+  self.spill_kinds[rhs] == -1 ||
   self.spill_kinds[lhs] == self.spill_kinds[rhs]
+}
+
+///|
+impl FunctionView for BundleTestFunction with fn has_spill_slot_classes(self) -> Bool {
+  !self.spill_kinds.contains(-1)
 }
 
 ///|
@@ -186,6 +195,121 @@ fn bundle_test_range(
 }
 
 ///|
+fn spill_test_homes(
+  ranges : LiveRangeSet,
+  kinds : Array[Int32],
+  group~ : Array[Int32] = [],
+) -> (Array[Int32], Int32) {
+  let count = kinds.length()
+  let function : BundleTestFunction = {
+    classes: Array::make(count, Int),
+    spill_kinds: kinds,
+    spill_checks: 0,
+    successors: [[]],
+    parameters: [[]],
+    edge_arguments: [[]],
+  }
+  let (segments, by_value) = build_allocation_segments(ranges)
+  let plan = AllocationPlan(count)
+  let segment_spill_set = segments.map(segment => {
+    if group.contains(segment.value.id) {
+      0
+    } else {
+      -1
+    }
+  })
+  assign_value_homes(
+    { sink: plan, edits: plan.edits, },
+    function,
+    MachineEnv([], []),
+    ranges,
+    segments,
+    by_value,
+    [{ hint: -1, spill_bundle: None, remaining_splits: 2, }],
+    segment_spill_set,
+  )
+  let slots = [
+    for i in 0..<count => plan.value_location(i).unwrap().spill_index().unwrap()
+  ]
+  (slots, function.spill_checks)
+}
+
+///|
+test "spill homes skip consecutive reused slots only while all overlap" {
+  let width = 32
+  let count = 2 * width + 2
+  let ranges = LiveRangeSet([0])
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(i, Int, 0, 1, []))
+  }
+  // The second wave overlaps internally but misses every first occupant.
+  ranges.add_range(bundle_test_range(width, Int, 4, 8, []))
+  for i in 1..<width {
+    ranges.add_range(bundle_test_range(width + i, Int, 6, 10, []))
+  }
+  // Only slot 0 is free at 9. At 5 the first free slot is 1.
+  ranges.add_range(bundle_test_range(2 * width, Int, 9, 9, []))
+  ranges.add_range(bundle_test_range(2 * width + 1, Int, 5, 5, []))
+  let (slots, checks) = spill_test_homes(ranges, Array::make(count, 0))
+  for i in 0..<count {
+    assert_eq(slots[i], i % width)
+  }
+  assert_true(checks <= 4 * width, msg="\{checks} spill compatibility checks")
+}
+
+///|
+test "disjoint spill homes reuse each kind in both time directions" {
+  let count = 128
+  let ranges = LiveRangeSet([0])
+  let kinds = [ for i in 0..<count => i % 2 ]
+  for i in 0..<count {
+    let start = if kinds[i] == 0 { count + i } else { count - i }
+    ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
+  }
+  let (slots, checks) = spill_test_homes(ranges, kinds)
+  assert_eq(slots, kinds)
+  assert_true(checks <= 4 * count, msg="\{checks} spill compatibility checks")
+}
+
+///|
+test "spill homes preserve holes and inclusive fragment endpoints" {
+  let ranges = LiveRangeSet([0])
+  let first = bundle_test_range(0, Int, 0, 1, [])
+  first.add_range(ProgramRange(ProgramPoint(0, 8), ProgramPoint(0, 10)))
+  ranges.add_range(first)
+  ranges.add_range(bundle_test_range(1, Int, 3, 4, []))
+  ranges.add_range(bundle_test_range(2, Int, 10, 11, []))
+  let last = bundle_test_range(3, Int, 2, 2, [])
+  last.add_range(ProgramRange(ProgramPoint(0, 9), ProgramPoint(0, 9)))
+  ranges.add_range(last)
+  let (slots, _) = spill_test_homes(ranges, [0, 0, 0, 0])
+  debug_inspect(slots, content="[0, 0, 1, 1]")
+}
+
+///|
+test "non-transitive spill compatibility checks all occupants" {
+  let ranges = LiveRangeSet([0])
+  for i in 0..<3 {
+    ranges.add_range(bundle_test_range(i, Int, i, i, []))
+  }
+  // The wildcard shares with either kind, but 0 and 1 cannot share.
+  let (slots, _) = spill_test_homes(ranges, [-1, 0, 1])
+  debug_inspect(slots, content="[0, 0, 1]")
+}
+
+///|
+test "a spill group reserves its global slot for every member" {
+  let ranges = LiveRangeSet([0])
+  ranges.add_range(bundle_test_range(0, Int, 0, 1, []))
+  ranges.add_range(bundle_test_range(1, Int, 2, 3, []))
+  ranges.add_range(bundle_test_range(2, Int, 8, 9, []))
+  ranges.add_range(bundle_test_range(3, Int, 7, 10, []))
+  // Value 2 overlaps only the later member of the group in the second pool.
+  let (slots, _) = spill_test_homes(ranges, [0, 1, 1, 1], group=[1, 3])
+  debug_inspect(slots, content="[0, 1, 2, 1]")
+}
+
+///|
 test "segment metadata follows custom block order in one use pass" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
@@ -255,6 +379,7 @@ test "production bundle plan follows transitive SSA edge affinities" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 0],
+    spill_checks: 0,
     successors: [[1], [2], []],
     parameters: [[], [{ id: 1, class: Int, }], [{ id: 2, class: Int, }]],
     edge_arguments: [[[{ id: 0, class: Int, }]], [[{ id: 1, class: Int, }]], []],
@@ -292,6 +417,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
   let function : BundleTestFunction = {
     classes: [Int, Int, Int],
     spill_kinds: [0, 0, 1],
+    spill_checks: 0,
     successors: [[]],
     parameters: [[]],
     edge_arguments: [[]],

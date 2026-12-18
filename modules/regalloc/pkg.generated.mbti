@@ -172,6 +172,7 @@ pub(open) trait FunctionView {
   fn value_spill_size(Self, Int32) -> Int32
   fn value_spill_alignment(Self, Int32) -> Int32
   fn values_share_spill_slot(Self, Int32, Int32) -> Bool
+  fn has_spill_slot_classes(Self) -> Bool = _
   fn entry_value_count(Self) -> Int32
   fn entry_value_at(Self, Int32) -> @allocation_types.VirtualReg
   fn block_count(Self) -> Int32
