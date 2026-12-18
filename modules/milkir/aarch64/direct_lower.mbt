@@ -714,6 +714,7 @@ fn lower_direct_operation(
         None => None
       }
     }
+    IntMulLow32 => Some(IntMulLow32)
     IntHighMultiply(signedness) =>
       match optional_gpr_width(result_types.get(0)) {
         Some(width) => Some(IntHighMultiply(width, signedness))
@@ -1290,6 +1291,7 @@ pub fn DirectLoweringSession::sink(
     fn() { self.state.finish_construction(error => BuildFailure(cause=error)) },
     supports_xor_rotate=true,
     supports_multiply_accumulate=true,
+    supports_mul_low32=true,
     supports_bitfield_ops=true,
     supports_shifted_add=true,
     supports_unsigned_extend_add=true,

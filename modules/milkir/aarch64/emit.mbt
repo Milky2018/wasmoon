@@ -944,41 +944,19 @@ fn encode_shift_immediate(
   destination : @vcode.PhysicalReg,
   source : @vcode.PhysicalReg,
 ) -> UInt32 {
-  let bit_width = if width == W32 { 32 } else { 64 }
-  match operation {
-    Lsl => {
-      let immr = (bit_width - amount) % bit_width
-      let imms = bit_width - 1 - amount
-      let base = if width == W32 { 0x53000000U } else { 0xD3400000U }
-      base |
-      (immr.reinterpret_as_uint() << 16) |
-      (imms.reinterpret_as_uint() << 10) |
-      (reg_bits(source) << 5) |
-      reg_bits(destination)
-    }
-    Lsr | Asr => {
-      let base = match (width, operation) {
-        (W32, Lsr) => 0x53000000U
-        (W64, Lsr) => 0xD3400000U
-        (W32, Asr) => 0x13000000U
-        (W64, Asr) => 0x93400000U
-        _ => abort("unreachable immediate shift operation")
-      }
-      base |
-      (amount.reinterpret_as_uint() << 16) |
-      ((bit_width - 1).reinterpret_as_uint() << 10) |
-      (reg_bits(source) << 5) |
-      reg_bits(destination)
-    }
-    Ror => {
-      let base = if width == W32 { 0x13800000U } else { 0x93C00000U }
-      base |
-      (reg_bits(source) << 16) |
-      (amount.reinterpret_as_uint() << 10) |
-      (reg_bits(source) << 5) |
-      reg_bits(destination)
-    }
+  let op : @hw.AArch64Shift = match operation {
+    Lsl => Lsl
+    Lsr => Lsr
+    Asr => Asr
+    Ror => Ror
   }
+  @hw.encode_shift_immediate(
+    hw_width(width),
+    op,
+    amount,
+    destination.id,
+    source.id,
+  )
 }
 
 ///|
@@ -3097,6 +3075,10 @@ fn emit_instruction(
         0x1E260000U | (reg_bits(scratch) << 5) | reg_bits(reg(1)),
       )
     }
+    IntMulLow32 =>
+      buffer.emit_word(
+        encode_three_register(0x9BA07C00U, reg(2), reg(0), reg(1)),
+      )
     IntHighMultiply(width, signedness) =>
       if width == W64 {
         let base = if signedness == Signed { 0x9B407C00U } else { 0x9BC07C00U }

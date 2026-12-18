@@ -10,6 +10,8 @@ fn CacheState::enter_roots(
     !self.stack.iter().any(loc => loc is Root(_)) {
     return None
   }
+  // Publishing the frame calls the runtime and clobbers argument registers.
+  self.sync()
   let out = self.out
   let count = self.next()
   let frame = count.max(reserved)

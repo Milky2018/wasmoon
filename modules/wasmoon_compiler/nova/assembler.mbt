@@ -18,6 +18,8 @@ priv struct Asm {
   polls : Array[Int32]
   sources : Array[@obj.SourceSite]
   mut source : @native.SourceLocation?
+  // Last successful memory32 check (memory, local slot, exclusive end offset).
+  mut checked_local : (Int32, Int32, Int64)?
 }
 
 ///|
@@ -47,6 +49,7 @@ fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
     polls: [],
     sources: [],
     source: None,
+    checked_local: None,
   }
 }
 
@@ -70,6 +73,7 @@ fn Asm::label(self : Asm) -> Int32 {
 
 ///|
 fn Asm::bind(self : Asm, label : Int32) -> Unit {
+  self.checked_local = None
   if self.arm {
     self.a.bind_label(label)
   } else {
@@ -121,6 +125,7 @@ fn arm_condition(c : @x64.RawCondition) -> UInt32 {
 
 ///|
 fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
+  self.checked_local = None
   if self.arm {
     self.relocations.push(Relocation(self.pc(), AArch64Call26, target))
     self.a.emit_word(0x94000000U)

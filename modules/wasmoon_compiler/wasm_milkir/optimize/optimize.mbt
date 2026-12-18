@@ -343,6 +343,9 @@ fn inline_calls(
       expand_checked_leaves,
       scalar_budget,
       fresh_sites~,
+      // Unrolled arithmetic can contain hundreds of short products.
+      // Only the first direct-call pass may spend this allowance.
+      product_limit=512,
     )
   if expand_checked_leaves && scalar && scalar_budget.val > 0 {
     fold_immutable_constructor_reads(function, context) |> ignore

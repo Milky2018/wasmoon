@@ -20,7 +20,7 @@ import {
 }
 
 // Values
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-90"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-92"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 

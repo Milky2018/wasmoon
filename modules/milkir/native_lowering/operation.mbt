@@ -474,6 +474,8 @@ pub(all) enum Operation {
   IntBinaryImmediate(IntBinaryOp, UInt64)
   IntShiftImmediate(IntBinaryOp, Int32)
   IntMultiplyAdd
+  // Unsigned 64-bit product of the low 32 bits of two i64 operands.
+  IntMulLow32
   IntMultiplySubtract
   IntAddUnsignedI32
   IntXorRotateRight(Int32)
@@ -579,6 +581,7 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntBinaryImmediate(_, _)
     | IntShiftImmediate(_, _)
     | IntMultiplyAdd
+    | IntMulLow32
     | IntMultiplySubtract
     | IntAddUnsignedI32
     | IntXorRotateRight(_)
@@ -1458,6 +1461,14 @@ pub fn verify_operation_contract(
           "bit-test select needs matching integer operands and GPR selection pairs",
         )
       }
+    IntMulLow32 =>
+      if operands is [I64, I64] && results is [I64] {
+        None
+      } else {
+        operation_error(
+          "low-word multiply expects two i64 operands and an i64 result",
+        )
+      }
     IntMultiplyAdd | IntMultiplySubtract => {
       if operands.length() != 3 ||
         results.length() != 1 ||
@@ -1967,6 +1978,7 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntBinaryImmediate(_, _)
     | IntShiftImmediate(_, _)
     | IntMultiplyAdd
+    | IntMulLow32
     | IntMultiplySubtract
     | IntAddUnsignedI32
     | IntXorRotateRight(_)

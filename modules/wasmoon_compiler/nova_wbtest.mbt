@@ -1,4 +1,52 @@
 ///|
+test "promoted callers inline a folded limb product but not a changed carry" {
+  // A scalar helper larger than the raw leaf limit reduces to two stores.
+  let source =
+    #|(module (memory 1)
+    #| (func (param i32 i64 i64) local.get 0 local.get 1 local.get 2 call $product)
+    #| (func (param i32 i64 i64) local.get 0 local.get 2 local.get 1 call $product)
+    #| (func $product (param $p i32) (param $a i64) (param $b i64)
+    #|   (local $al i64) (local $bl i64) (local $ah i64) (local $bh i64)
+    #|   (local $low i64) (local $carry i64) (local $mid i64)
+    #|   (local.set $al (i64.and (local.get $a) (i64.const 4294967295)))
+    #|   (local.set $bl (i64.and (local.get $b) (i64.const 4294967295)))
+    #|   (local.set $ah (i64.shr_u (local.get $a) (i64.const 32)))
+    #|   (local.set $bh (i64.shr_u (local.get $b) (i64.const 32)))
+    #|   (local.set $low (i64.mul (local.get $al) (local.get $bl)))
+    #|   (local.set $carry (i64.add (i64.mul (local.get $bl) (local.get $ah))
+    #|     (i64.shr_u (local.get $low) (i64.const 32))))
+    #|   (local.set $mid (i64.add (i64.mul (local.get $bh) (local.get $al))
+    #|     (i64.and (local.get $carry) (i64.const 4294967295))))
+    #|   (i64.store offset=8 (local.get $p)
+    #|     (i64.add (i64.add (i64.mul (local.get $ah) (local.get $bh))
+    #|       (i64.shr_u (local.get $carry) (i64.const 32)))
+    #|       (i64.shr_u (local.get $mid) (i64.const 32))))
+    #|   (i64.store (local.get $p)
+    #|     (i64.or (i64.and (local.get $low) (i64.const 4294967295))
+    #|       (i64.shl (local.get $mid) (i64.const 32))))))
+  for exact in [true, false] {
+    let wat = if exact {
+      source
+    } else {
+      source.replace(
+        old="(local.get $carry) (i64.const 32)",
+        new="(local.get $carry) (i64.const 31)",
+      )
+    }
+    let validated = @validator.ValidatedModule::new(@core_wat.parse(wat))
+    for target in [NativeTarget::AArch64, X64] {
+      let compiler = NovaCompiler::prepare(validated, target)
+      let caller = compiler.compile_entry(0, optimize=true)
+      assert_eq(caller.imports.is_empty(), exact)
+      // Promoting the helper itself must not consume the shared template.
+      compiler.compile_entry(2, optimize=true) |> ignore
+      let second = compiler.compile_entry(1, optimize=true)
+      assert_eq(second.imports.is_empty(), exact)
+    }
+  }
+}
+
+///|
 test "Nova preserves absolute function indices and stable call targets on both architectures" {
   let source =
     #|(module
@@ -100,6 +148,63 @@ test "Nova updates cached integer results in place on both targets" {
     let add = body.sources.iter().find_first(s => s.source.line == 9).unwrap()
     assert_eq(xor.length, if target is AArch64 { 4 } else { 3 })
     assert_eq(add.length, 4)
+  }
+}
+
+///|
+test "Nova passes cached integers directly and uses single immediate instructions" {
+  let source =
+    #|(module
+    #| (func $id (param i64) (result i64) local.get 0)
+    #| (func (param i64) (result i64)
+    #|   local.get 0 i64.const 1 i64.add call $id
+    #|   i64.const 67 i64.rotl i64.const 63 i64.and
+    #|   i64.const 5 i64.shr_s))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(1)
+    let call = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
+    // Load VMContext, move argument, call, move result.
+    assert_eq(call.length, if target is AArch64 { 16 } else { 15 })
+    for line in [6, 8, 10] {
+      let op = body.sources
+        .iter()
+        .find_first(s => s.source.line == line)
+        .unwrap()
+      assert_eq(op.length, 4)
+    }
+  }
+}
+
+///|
+test "Nova skips only proven scalar memory checks on both targets" {
+  let source =
+    #|(module (memory 1) (memory 1 2 shared)
+    #| (func $barrier)
+    #| (func (param i32) (result i32)
+    #|   local.get 0 i32.load offset=4 drop
+    #|   local.get 0 i32.load8_s offset=7 drop
+    #|   local.get 0 i32.load offset=5 drop
+    #|   call $barrier
+    #|   local.get 0 i32.load drop
+    #|   i32.const 65532 i32.load drop
+    #|   i32.const 65533 i32.load drop
+    #|   local.get 0 i32.load 1 drop
+    #|   local.get 0 i32.load 1))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(1)
+    let checks = body.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(checks.map(t => t.source.unwrap().line), [2, 8, 12, 18, 21, 24])
+    let load = body.sources.iter().find_first(s => s.source.line == 5).unwrap()
+    let end = load.offset + load.length
+    // LDURSB X8, [X0, #-1] or MOVSX R8, byte ptr [RCX + RAX - 1].
+    let expected : Array[Byte] = if target is AArch64 {
+      [0x08, 0xf0, 0x9f, 0x38]
+    } else {
+      [0x4c, 0x0f, 0xbe, 0x44, 0x01, 0xff]
+    }
+    assert_eq(body.code[end - expected.length():end].to_owned(), expected)
   }
 }
 

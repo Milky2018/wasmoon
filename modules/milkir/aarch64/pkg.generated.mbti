@@ -221,6 +221,7 @@ pub(all) enum AArch64Inst {
   IntBinary(@vcode.RegisterWidth, AArch64IntBinary)
   IntBinaryImmediate(@vcode.RegisterWidth, AArch64IntBinary, UInt64)
   IntMultiplyAdd(@vcode.RegisterWidth)
+  IntMulLow32
   IntMultiplySubtract(@vcode.RegisterWidth)
   IntShiftRegister(@vcode.RegisterWidth, AArch64Shift)
   IntShiftImmediate(@vcode.RegisterWidth, AArch64Shift, Int32)

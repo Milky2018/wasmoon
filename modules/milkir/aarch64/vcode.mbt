@@ -119,6 +119,7 @@ pub(all) enum AArch64Inst {
   IntBinary(GprWidth, AArch64IntBinary)
   IntBinaryImmediate(GprWidth, AArch64IntBinary, UInt64)
   IntMultiplyAdd(GprWidth)
+  IntMulLow32
   IntMultiplySubtract(GprWidth)
   IntShiftRegister(GprWidth, AArch64Shift)
   IntShiftImmediate(GprWidth, AArch64Shift, Int32)
@@ -381,6 +382,7 @@ fn verify_target_vcode(
         }
         check.shape([ty], [ty])
       }
+      IntMulLow32 => check.shape([I64, I64], [I64])
       IntMultiplyAdd(width) | IntMultiplySubtract(width) =>
         check.shape(
           [integer_type(width), integer_type(width), integer_type(width)],

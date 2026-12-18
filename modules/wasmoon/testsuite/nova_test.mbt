@@ -52,6 +52,27 @@ test "Nova reuses integer operands across spills, shifts and local writes" {
 }
 
 ///|
+test "Nova masks constant shift counts and preserves logical immediate widths" {
+  for ty in ["i32", "i64"] {
+    for op in ["shl", "shr_s", "shr_u", "rotl", "rotr", "and", "or", "xor"] {
+      let large = if ty == "i32" { "0x81234567" } else { "0x12345678ffffffff" }
+      let wat =
+        $|(module (func (export "run") (result \{ty} \{ty} \{ty} \{ty} \{ty} \{ty} \{ty})
+        $|  (local \{ty}) \{ty}.const -1234567 local.set 0
+        $|  local.get 0 \{ty}.const 0 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const -1 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 32 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 65 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 0xff00ff00 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 0xffffffff \{ty}.\{op}
+        $|  local.get 0 \{ty}.const \{large} \{ty}.\{op}))
+      let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+      guard result.matched() else { fail("\{ty}.\{op}: \{result}") }
+    }
+  }
+}
+
+///|
 test "Nova distinguishes signed and unsigned division, remainder and comparisons" {
   for ty in ["i32", "i64"] {
     for op in ["div", "rem", "lt", "le", "gt", "ge"] {
@@ -79,6 +100,44 @@ test "Nova recursive call" {
     #|    end))
   inspect(
     @testsuite.compare_jit_interp(wat, "run", [I64(12L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova forwards call operands across overlapping ABI registers and stack arguments" {
+  // The fifth argument starts in R8 on x64, the fourth argument's destination.
+  let wat =
+    #|(module
+    #|  (func $mix (param i64 i64 i64 i64 i64 i64 i64 i64) (result i64)
+    #|    local.get 0 local.get 1 i64.sub local.get 2 i64.add
+    #|    local.get 3 i64.sub local.get 4 i64.add local.get 7 i64.sub)
+    #|  (func (export "run") (param i64) (result i64 i64)
+    #|    local.get 0
+    #|    local.get 0 i64.const 11 i64.add local.tee 0
+    #|    i64.const 2 local.get 0 i64.const 4
+    #|    local.get 0 i64.const 5 i64.mul
+    #|    i64.const 6 i64.const 7 local.get 0 call $mix
+    #|    i64.const 3 i64.rotl local.get 0 i64.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I64(47L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova publishes live roots while passing computed integers across a call" {
+  let wat =
+    #|(module
+    #|  (type $s (struct (field i32)))
+    #|  (func $make (param i32) (result i32)
+    #|    local.get 0 struct.new $s struct.get $s 0)
+    #|  (func (export "run") (result i32) (local i32)
+    #|    i32.const 17 struct.new $s
+    #|    i32.const 23 i32.const 4 i32.shl call $make
+    #|    local.set 0 struct.get $s 0 local.get 0 i32.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
     content="matched",
   )
 }
@@ -120,6 +179,77 @@ test "Nova memory32 checks the exclusive end across the immediate limit" {
     )
     assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
   }
+}
+
+///|
+test "Nova checks uncovered memory32 ranges after changes to address or control flow" {
+  for
+    body in [
+      "local.get 0 i32.load8_u drop local.get 0 i32.load16_u", "local.get 0 i32.load8_u drop local.get 0 i32.load8_u offset=1",
+      "local.get 0 i32.load8_u drop i32.const 65536 local.tee 0 i32.load8_u", "local.get 0 i32.load8_u drop local.get 0 i32.load8_u 1",
+      "i32.const 65536 local.set 0 i32.const 0 if local.get 0 i32.load8_u drop end local.get 0 i32.load8_u",
+      "local.get 0 i32.load8_u drop block local.get 0 i32.const 1 i32.add local.tee 0 br_if 0 end local.get 0 i32.load8_u",
+    ] {
+    let wat =
+      $|(module (memory 1) (memory 0)
+      $|  (func (export "run") (param i32) (result i32) \{body}))
+    let result = @testsuite.compare_jit_interp(
+      wat,
+      "run",
+      [I32(65535)],
+      nova=true,
+    )
+    assert_true(
+      @testsuite.compare_result_errors_contain(result, "out of bounds"),
+    )
+  }
+}
+
+///|
+test "Nova folds scalar displacements and signed loads at the memory boundary" {
+  let wat =
+    #|(module (memory 1)
+    #|  (func (export "run") (param i32) (result i64 i64 i64 i64 i64 i64 i64)
+    #|    local.get 0 i64.const -128 i64.store offset=1
+    #|    local.get 0 i64.load8_s offset=1
+    #|    local.get 0 i64.load8_u offset=1
+    #|    local.get 0 i64.load16_s offset=1
+    #|    local.get 0 i64.load16_u offset=1
+    #|    local.get 0 i64.load32_s offset=1
+    #|    local.get 0 i64.load32_u offset=1
+    #|    i32.const 65528 i64.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(65527)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova uses byte-sized pages for constant bounds proofs and reloads after growth" {
+  let wat =
+    #|(module (memory 4 8 (pagesize 1))
+    #|  (func (export "run") (result i32 i32)
+    #|    i32.const 0 i32.const 123 i32.store
+    #|    i32.const 4 memory.grow drop
+    #|    i32.const 4 i32.const 456 i32.store
+    #|    i32.const 0 i32.load i32.const 4 i32.load)
+    #|  (func (export "trap") (result i32) i32.const 1 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+  let result = @testsuite.compare_jit_interp(wat, "trap", [], nova=true)
+  assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
+}
+
+///|
+test "Nova traps when a memory64 offset plus the access width wraps to a positive end" {
+  let wat =
+    #|(module (memory i64 1)
+    #|  (func (export "run") (result i32)
+    #|    i64.const 1 i32.load offset=18446744073709551615))
+  let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+  assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
 }
 
 ///|
