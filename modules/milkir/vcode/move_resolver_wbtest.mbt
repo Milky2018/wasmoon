@@ -90,6 +90,32 @@ fn assert_plan_preserves_parallel_assignment(
 }
 
 ///|
+test "wide parallel copies drain fanout before breaking independent cycles" {
+  let owner = Ref(())
+  let int_scratch = PhysicalReg(16, Int)
+  let fp_scratch = PhysicalReg(16, FpVector)
+  fn slot(i : Int32) -> Location {
+    Stack(StackSlot(owner, i))
+  }
+  let moves = [ for i in 0..<128 => ParallelMove(I64, slot(i ^ 1), slot(i)) ]
+  moves.push(ParallelMove(I64, slot(0), slot(128)))
+  moves.push(ParallelMove(I64, slot(0), slot(129)))
+  moves.push(ParallelMove(I64, slot(128), slot(130)))
+  moves.push(moves[0])
+  moves.push(ParallelMove(I64, slot(131), slot(131)))
+  let plan = plan_parallel_moves(moves, int_scratch, fp_scratch)
+  assert_plan_preserves_parallel_assignment(
+    moves, plan, int_scratch, fp_scratch,
+  )
+  assert_eq(plan.steps.length(), 64 * 6 + 6)
+  assert_eq(linearize_single_bank(moves, int_scratch)[:3].to_owned(), [
+    moves[129],
+    moves[130],
+    moves[128],
+  ])
+}
+
+///|
 test "empty parallel move plan has no work" {
   let plan = plan_parallel_moves(
     [],
