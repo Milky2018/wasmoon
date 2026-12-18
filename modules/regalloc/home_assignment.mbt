@@ -141,11 +141,66 @@ fn[F : FunctionView] spill_home_candidates_can_share(
 priv struct SpillHomeSlot {
   id : Int32
   occupants : Array[VirtualReg]
+  mut fragments : @sorted_map.SortedMap[Int64, Int64]?
   // Unlike the index below, these bounds cover all fragments in this slot.
   mut min_start : Int64
   mut max_end : Int64
   mut latest_start : Int64
   mut earliest_end : Int64
+}
+
+///|
+/// Keep the union of occupied fragments. Members of the same affinity
+/// group can overlap, so a later start must not hide a longer interval.
+fn index_spill_fragments(
+  index : @sorted_map.SortedMap[Int64, Int64],
+  ranges : LiveRangeSet,
+  values : Array[VirtualReg],
+) -> Unit {
+  for value in values {
+    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+      let mut start = ordered_program_point_key(
+        fragment.start,
+        ranges.block_order,
+      )
+      let mut end = ordered_program_point_key(fragment.end, ranges.block_order)
+      while index.last_le(end) is Some((left, right)) && right >= start {
+        index.remove(left)
+        start = start.min(left)
+        end = end.max(right)
+      }
+      index[start] = end
+    }
+  }
+}
+
+///|
+fn SpillHomeSlot::fits_holes(
+  self : SpillHomeSlot,
+  ranges : LiveRangeSet,
+  candidates : Array[VirtualReg],
+) -> Bool {
+  let index = match self.fragments {
+    Some(index) => index
+    None => {
+      let index = @sorted_map.SortedMap([])
+      index_spill_fragments(index, ranges, self.occupants)
+      self.fragments = Some(index)
+      index
+    }
+  }
+  for value in candidates {
+    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+      let end = ordered_program_point_key(fragment.end, ranges.block_order)
+      // Disjoint intervals have ordered ends. Only the last start at or
+      // before the candidate's end can establish whether it fits.
+      if index.last_le(end) is Some((_, right)) &&
+        right >= ordered_program_point_key(fragment.start, ranges.block_order) {
+        return false
+      }
+    }
+  }
+  true
 }
 
 ///|
@@ -223,6 +278,7 @@ fn append_spill_home_slot(
   slots.push({
     id,
     occupants: [],
+    fragments: None,
     min_start: @int64.MAX_VALUE,
     max_end: @int64.MIN_VALUE,
     latest_start: start,
@@ -451,7 +507,16 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
       if classified && (min_start > node.max_end || max_end < node.min_start) {
         break
       }
-      if spill_home_candidates_can_share(
+      // Build the index only on an interior probe with enough history to
+      // amortize it. Missing ranges and pairwise-only views need exact checks.
+      if classified &&
+        min_start != @int64.MIN_VALUE &&
+        node.min_start != @int64.MIN_VALUE &&
+        node.occupants.length() >= 16 {
+        if node.fits_holes(ranges, candidates) {
+          break
+        }
+      } else if spill_home_candidates_can_share(
           function,
           ranges,
           group_by_value,
@@ -476,6 +541,9 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
       group_slots[group] = Some(node.id)
     }
     node.occupants.append(candidates)
+    if node.fragments is Some(index) && min_start != @int64.MIN_VALUE {
+      index_spill_fragments(index, ranges, candidates)
+    }
     if slot == pool.run_limit && overlaps_run {
       pool.run_latest_start = pool.run_latest_start.max(start)
       pool.run_earliest_end = pool.run_earliest_end.min(first_end)

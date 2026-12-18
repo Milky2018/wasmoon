@@ -291,6 +291,45 @@ test "spill homes preserve holes and inclusive fragment endpoints" {
 }
 
 ///|
+test "interior spill reuse indexes fragments and subsequent additions" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    let start = if i == 1 { n * 4 } else { 4 * i }
+    ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
+  }
+  let split = bundle_test_range(n, Int, 2, 3, [])
+  split.add_range(ProgramRange(ProgramPoint(0, 10), ProgramPoint(0, 11)))
+  ranges.add_range(split)
+  ranges.add_range(bundle_test_range(n + 1, Int, 11, 11, []))
+  ranges.add_range(bundle_test_range(n + 2, Int, 6, 7, []))
+  ranges.add_range(bundle_test_range(n + 3, Int, 7, 7, []))
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 4, 0))
+  for i in 0..<(n + 1) {
+    assert_eq(slots[i], 0)
+  }
+  debug_inspect(slots[n + 1:].to_owned(), content="[1, 0, 1]")
+  assert_true(checks < 8 * n, msg="\{checks} compatibility checks")
+}
+
+///|
+test "indexed spill groups retain the longer fragment and later additions" {
+  let ranges = LiveRangeSet([0])
+  for i in 0..<16 {
+    ranges.add_range(bundle_test_range(i, Int, 10 * i, 10 * i + 1, []))
+  }
+  ranges.add_range(bundle_test_range(16, Int, 2, 8, []))
+  ranges.add_range(bundle_test_range(17, Int, 4, 5, []))
+  ranges.add_range(bundle_test_range(18, Int, 7, 7, []))
+  ranges.add_range(bundle_test_range(19, Int, 160, 164, []))
+  ranges.add_range(bundle_test_range(20, Int, 162, 162, []))
+  let (slots, _) = spill_test_homes(ranges, Array::make(21, 0), groups=[
+    [16, 17],
+  ])
+  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 1]")
+}
+
+///|
 test "non-transitive spill compatibility checks all occupants" {
   let ranges = LiveRangeSet([0])
   for i in 0..<3 {
