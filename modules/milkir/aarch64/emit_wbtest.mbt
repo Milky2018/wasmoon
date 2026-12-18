@@ -12,6 +12,86 @@ test "AArch64 stack access encodings preserve width and scaled offset" {
 }
 
 ///|
+test "AArch64 pairs adjacent integer reloads in address order" {
+  let b : @vcode.Builder[AArch64Inst] = Builder("reloads", [])
+  ignore(
+    b.set_terminator(
+      b.entry_block(),
+      Return,
+      [],
+      [],
+      [],
+      @vcode.InstructionMetadata::empty(),
+    ),
+  )
+  let f = b.finish()
+  for ty in [@native.ValueType::I32, I64, Ptr64] {
+    let width = if ty is I32 { 4 } else { 8 }
+    let alloc = @vcode.Allocation::for_function(f)
+    let low = alloc.create_stack_slot(ty, width, width)
+    let high = alloc.create_stack_slot(ty, width, width)
+    let float_ty : @native.ValueType = if width == 4 { F32 } else { F64 }
+    let fp = alloc.create_stack_slot(float_ty, width, width)
+    let frame = plan_frame(f, alloc)
+    let first = @vcode.ParallelMove(ty, Stack(low), Register(int_physical(1)))
+    let second = @vcode.ParallelMove(ty, Stack(high), Register(int_physical(2)))
+    for moves in [[first, second], [second, first]] {
+      let plan = @vcode.plan_parallel_moves(
+        moves,
+        int_transfer_scratch(),
+        fp_transfer_scratch(),
+      )
+      let buffer = CodeBuffer()
+      emit_resolved_moves(buffer, frame, plan)
+      assert_eq(buffer.position(), 4)
+      assert_eq(
+        buffer.read_word(0),
+        if ty is I32 {
+          0x29400be1U
+        } else {
+          0xa9400be1U
+        },
+      )
+    }
+    // Adjacent slots with equal widths may belong to different register banks.
+    let mixed = @vcode.plan_parallel_moves(
+      [second, ParallelMove(float_ty, Stack(fp), Register(fp_physical(1)))],
+      int_transfer_scratch(),
+      fp_transfer_scratch(),
+    )
+    let buffer = CodeBuffer()
+    emit_resolved_moves(buffer, frame, mixed)
+    assert_eq(buffer.position(), 8)
+  }
+}
+
+///|
+test "AArch64 stack load pairs respect scaled offsets and register conflicts" {
+  let buffer = CodeBuffer()
+  let x = int_physical(1)
+  let y = int_physical(2)
+  assert_false(emit_stack_load_pair(buffer, I32, (x, 28), (y, 32)))
+  for ty in [@native.ValueType::I32, I64] {
+    let width = if ty is I32 { 4 } else { 8 }
+    for
+      (a, b) in [
+        (0, 0),
+        (0, width * 2),
+        (1, width + 1),
+        (64 * width, 65 * width),
+      ] {
+      assert_false(emit_stack_load_pair(buffer, ty, (x, a), (y, b)))
+    }
+    assert_false(emit_stack_load_pair(buffer, ty, (x, 0), (x, width)))
+    let last = if ty is I32 { 248 } else { 504 }
+    assert_true(emit_stack_load_pair(buffer, ty, (x, last), (y, last + width)))
+  }
+  assert_eq(buffer.position(), 8)
+  assert_eq(buffer.read_word(0), 0x295f0be1U)
+  assert_eq(buffer.read_word(4), 0xa95f8be1U)
+}
+
+///|
 test "AArch64 Spectre guard emits conditional select followed by CSDB" {
   let buffer = CodeBuffer()
   emit_spectre_guard(

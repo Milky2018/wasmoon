@@ -23,6 +23,21 @@ fn emit_resolved_moves(
   frame : AArch64Frame,
   plan : @vcode.ResolvedMovePlan,
 ) -> Unit raise AArch64EmitError {
+  if plan.steps is [Transfer(a), Transfer(b)] &&
+    a.ty == b.ty &&
+    a.ty is (I32 | I64 | Ptr64) &&
+    a.from is Stack(sa) &&
+    b.from is Stack(sb) &&
+    a.to is Register(ra) &&
+    b.to is Register(rb) &&
+    emit_stack_load_pair(
+      buffer,
+      a.ty,
+      (ra, frame.slot_offset(sa).unwrap()),
+      (rb, frame.slot_offset(sb).unwrap()),
+    ) {
+    return
+  }
   @vcode.emit_resolved_moves(
     plan,
     buffer,
@@ -34,6 +49,35 @@ fn emit_resolved_moves(
     UnresolvedStackMove,
     MissingEmergencyMoveArea,
   )
+}
+
+///|
+/// Two independent integer reloads at the same program point. LDP assigns
+/// the lower address to its first register, even for reversed move order.
+fn emit_stack_load_pair(
+  buffer : CodeBuffer,
+  ty : @native.ValueType,
+  a : (@vcode.PhysicalReg, Int32),
+  b : (@vcode.PhysicalReg, Int32),
+) -> Bool {
+  let (lo, hi) = if a.1 < b.1 { (a, b) } else { (b, a) }
+  let width = if ty is I32 { 4 } else { 8 }
+  // Keep a pair of 32-bit reloads within one aligned eight-byte word.
+  guard lo.0 != hi.0 &&
+    lo.1 >= 0 &&
+    lo.1 % 8 == 0 &&
+    lo.1 / width <= 63 &&
+    hi.1 == lo.1 + width else {
+    return false
+  }
+  let base = if ty is I32 { 0x294003e0U } else { 0xa94003e0U }
+  buffer.emit_word(
+    base |
+    ((lo.1 / width).reinterpret_as_uint() << 15) |
+    (reg_bits(hi.0) << 10) |
+    reg_bits(lo.0),
+  )
+  true
 }
 
 ///|
