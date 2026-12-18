@@ -12,6 +12,7 @@ fn trace_lowering(
   folds_unsigned_index_into_memory~ : Bool = false,
   supports_xor_rotate~ : Bool = false,
   supports_multiply_accumulate~ : Bool = true,
+  supports_mul_low32~ : Bool = false,
   supports_bitfield_ops~ : Bool = true,
   supports_shifted_add~ : Bool = true,
   supports_shifted_add_immediate~ : Bool = false,
@@ -67,6 +68,7 @@ fn trace_lowering(
     folds_unsigned_index_into_memory~,
     supports_xor_rotate~,
     supports_multiply_accumulate~,
+    supports_mul_low32~,
     supports_bitfield_ops~,
     supports_shifted_add~,
     supports_shifted_add_immediate~,
@@ -419,6 +421,37 @@ test "native demand selection retains shared zero extension for arithmetic" {
     .length(),
     content="1",
   )
+}
+
+///|
+test "scaled low-word products require exact masks and target support" {
+  for
+    (mask, shared, enabled) in [
+      (0x1fffffffeL, false, true),
+      (0x1fffffffcL, false, true),
+      (0x3fffffffeL, false, true),
+      (0x1fffffffeL, true, true),
+      (0x1fffffffeL, false, false),
+    ] {
+    let b = @milkir.FunctionBuilder("scaled_product")
+    let x = b.add_param(I64)
+    let y = b.add_param(I64)
+    let a = b.band(b.ishl(x, b.iconst_i64(1L)), b.iconst_i64(mask))
+    let c = b.band(y, b.iconst_i64(0xffffffffL))
+    let result = b.iadd(b.iadd(x, y), b.imul(c, a))
+    b.add_result(I64)
+    if shared {
+      b.add_result(I64)
+      b.return_([result, a])
+    } else {
+      b.return_([result])
+    }
+    let trace = trace_lowering(b.finalize(), supports_mul_low32=enabled)
+    let fuse = enabled && !shared && mask == 0x1fffffffeL
+    assert_eq(trace.operations.contains(IntMulLow32), fuse)
+    assert_eq(trace.operations.contains(IntAddShiftedLeft(1)), fuse)
+    assert_eq(trace.operations.contains(IntMultiplyAdd), !fuse)
+  }
 }
 
 ///|

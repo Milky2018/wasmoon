@@ -3075,6 +3075,10 @@ fn emit_instruction(
         0x1E260000U | (reg_bits(scratch) << 5) | reg_bits(reg(1)),
       )
     }
+    IntMulLow32 =>
+      buffer.emit_word(
+        encode_three_register(0x9BA07C00U, reg(2), reg(0), reg(1)),
+      )
     IntHighMultiply(width, signedness) =>
       if width == W64 {
         let base = if signedness == Signed { 0x9B407C00U } else { 0x9BC07C00U }
