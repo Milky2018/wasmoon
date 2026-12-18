@@ -4,6 +4,10 @@ Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64
 Use `wasmoon run --engine nova` for Nova alone or `--engine tiered` to
 promote hot functions to the optimizing JIT.
 
+The [Nova performance history](nova-performance-history.md) traces the
+startup measurements, the `randombytes` backedge fix and the AArch64 loop
+experiments that followed.
+
 Before running the start function, Tiered probes the JIT cache independently
 for each binary preload and for a binary main module with an entry export.
 A hit runs cached JIT code, including any local start function. An imported
