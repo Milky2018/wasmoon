@@ -320,8 +320,9 @@ pub fn compare_jit_interp(
   func_name : String,
   args : Array[@types.Value],
   nova~ : Bool = false,
+  osr~ : Bool = false,
 ) -> CompareResult {
-  compare_jit_interp_with_opt_level(source, func_name, args, 0, nova~)
+  compare_jit_interp_with_opt_level(source, func_name, args, 0, nova~, osr~)
 }
 
 ///|
@@ -332,6 +333,7 @@ pub fn compare_jit_interp_with_opt_level(
   args : Array[@types.Value],
   opt_level : Int32,
   nova~ : Bool = false,
+  osr~ : Bool = false,
 ) -> CompareResult {
   // Parse the WAT source
   let mod_ = @wat.parse(source) catch {
@@ -387,6 +389,7 @@ pub fn compare_jit_interp_with_opt_level(
     result_types,
     opt_level,
     nova~,
+    osr~,
   )
 
   // Compare results
@@ -450,24 +453,31 @@ fn run_jit_with_opt_level(
   result_types : ArrayView[@types.ValueType],
   opt_level : Int32,
   nova~ : Bool = false,
+  osr~ : Bool = false,
 ) -> Result[Array[@types.Value], String] {
   func_name |> ignore
   try {
     let store = @runtime.Store::with_c_heap()
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
-    if nova {
+    if nova || osr {
       let (instance, ctx) = @core_jit.instantiate_nova(
         store,
         @validator.ValidatedModule::new(mod_),
         linker.build_imports(),
+        budget=if osr { Some(1) } else { None },
       )
       defer ctx.close()
+      // Instantiation may have already tiered up a loop in the start function.
+      let osr_before = ctx.jit_module.nova_osr_count()
       let values = ctx.call_core_func(store, instance, func_idx, args) catch {
         err => return Err(err.to_string())
       }
       let (baseline, optimized) = ctx.jit_module.nova_counts()
-      guard baseline > 0 && optimized == 0 else {
+      if osr && ctx.jit_module.nova_osr_count() == osr_before {
+        return Err("expected an OSR continuation")
+      }
+      guard baseline > 0 && (osr || optimized == 0) else {
         return Err("expected Nova baseline execution")
       }
       return Ok(values)

@@ -197,7 +197,7 @@ test "Nova charges emitted bytes on returns and taken backedges with a quarter-b
 }
 
 ///|
-test "Nova backedges trigger promotion only on reentry" {
+test "Nova transfers the current invocation before promoting the ordinary entry" {
   let wat =
     #|(module (func (param i32) (result i32)
     #|  loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
@@ -206,6 +206,7 @@ test "Nova backedges trigger promotion only on reentry" {
   defer jm.close()
   let f = jm.get_func(0).unwrap()
   assert_eq(jm.call_with_context(f, [100L]), [0L])
+  assert_eq(jm.nova_osr_count(), 1)
   assert_eq(jm.nova_counts(), (1, 0))
   assert_eq(jm.call_with_context(f, [5L]), [0L])
   assert_eq(jm.nova_counts(), (1, 1))
@@ -379,5 +380,258 @@ test "Tiered bypasses Nova only for stack switching and publishes once" {
     inspect(jm.call_with_context(jm.get_func(1).unwrap(), [])[0], content="42")
     assert_eq(jm.nova_counts(), (1, 0))
     assert_eq(jm.nova_experimental_count(), 1)
+  }
+}
+
+///|
+test "OSR trap PC is in the continuation during the first invocation" {
+  let wat =
+    #|(module (func (param i32)
+    #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #| unreachable))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  try jm.call_with_context(jm.get_func(0).unwrap(), [20L]) catch {
+    JITTrap(Unreachable, _) => ()
+    e => fail("unexpected trap: \{e}")
+  } noraise {
+    _ => fail("expected unreachable")
+  }
+  let report = jm.get_last_trap_report().unwrap()
+  let state = jm.nova.unwrap()
+  let body = state.images[1].functions()[0]
+  assert_eq(state.osr[(0, 1)], body.entry_address())
+  assert_true(
+    report.pc >= body.code_address() &&
+    report.pc < body.code_address() + body.code_size().to_int64(),
+  )
+  assert_eq(report.wasm_func_idx, Some(0))
+}
+
+///|
+test "OSR quota failure releases staged code and leaves ordinary promotion usable" {
+  let wat =
+    #|(module (func (param i32) (result i32)
+    #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #| i32.const 42))
+  let limit = 1048576L
+  let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+  let jm = lazy_module(wat, budget=Some(12), resource_budget=Some(budget))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  let before = budget.used(CodeBytes)
+  let lease = budget.reserve(CodeBytes, limit - before)
+  try jm.call_with_context(f, [20L]) catch {
+    JITResourceLimit(CodeBytes) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected OSR code quota failure")
+  }
+  lease.release()
+  assert_eq(budget.used(CodeBytes), before)
+  assert_eq(jm.nova_osr_count(), 0)
+  assert_eq(jm.call_with_context(f, [20L]), [42L])
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "OSR forwards stack arguments, float locals and overflow results" {
+  let wat =
+    #|(module (func (param i32) (result i32 i32 i32 i32 i32 i32 i32 i32 i32)
+    #| (local i32 i32 i32 i32 i32 i32 i32 f64)
+    #| i32.const 99 local.set 7
+    #| f64.const 13.0 local.set 8
+    #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #| local.get 0 local.get 1 local.get 2 local.get 3 local.get 4
+    #| local.get 5 local.get 6 local.get 7 local.get 8 i32.trunc_f64_s))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  assert_eq(jm.call_with_context(jm.get_func(0).unwrap(), [20L]), [
+    0L, 0L, 0L, 0L, 0L, 0L, 0L, 99L, 13L,
+  ])
+  assert_eq(jm.nova_osr_count(), 1)
+}
+
+///|
+test "OSR carries loop operands from destination slots and both vector lanes" {
+  let wat =
+    #|(module (func (param i32) (result i64) (local v128)
+    #|   v128.const i64x2 12 23 local.set 1
+    #|   block (result i64)
+    #|     i64.const 7
+    #|     loop (param i64) (result i64)
+    #|       local.get 0 i64.extend_i32_u i64.add
+    #|       local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|     end
+    #|   end
+    #|   local.get 1 i64x2.extract_lane 0 i64.add
+    #|   local.get 1 i64x2.extract_lane 1 i64.add))
+  let jm = lazy_module(wat, budget=Some(4))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [20L]), [252L])
+  assert_eq(jm.nova_osr_count(), 1)
+}
+
+///|
+test "OSR preserves the operand prefix below a loop" {
+  let wat =
+    #|(module (func (param i32) (result i32)
+    #| i32.const 37
+    #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #| i32.const 5 i32.add))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [20L]), [42L])
+  assert_eq(jm.nova_osr_count(), 1)
+  assert_eq(jm.call_with_context(f, [20L]), [42L])
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "OSR reuses a continuation across nested Nova frames" {
+  let wat =
+    #|(module
+    #| (func $f (param i32) (result i32) (local i32)
+    #|   local.get 0 if call $reenter local.set 1 end
+    #|   i32.const 10 local.set 0
+    #|   loop
+    #|     local.get 1 i32.const 1 i32.add local.set 1
+    #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|   end local.get 1)
+    #| (func $reenter (result i32) i32.const 0 call $f))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  assert_eq(jm.call_with_context(jm.get_func(0).unwrap(), [1L]), [20L])
+  assert_eq(jm.nova_osr_count(), 1)
+  assert_eq(jm.nova_counts(), (2, 0))
+}
+
+///|
+test "OSR keeps cancellation polls active on the first invocation" {
+  let wat =
+    #|(module (func (param i32)
+    #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end))
+  let jm = lazy_module(wat, budget=Some(1), enable_cancellation=true)
+  defer jm.close()
+  let mut polls = 0
+  let result = jm.call_with_context_controlled(
+    jm.get_func(0).unwrap(),
+    [10000L],
+    cancel=Some(fn() {
+      polls += 1
+      polls >= 10
+    }),
+  )
+  assert_true(result is Cancelled)
+  assert_eq(jm.nova_osr_count(), 1)
+}
+
+///|
+test "OSR enters the inner loop in either arm and branches back to the outer header" {
+  let wat =
+    #|(module (func (param i32) (result i32) (local i32 i32)
+    #|  loop $outer
+    #|    local.get 1 i32.const 100 i32.add local.set 1
+    #|    i32.const 10 local.set 2
+    #|    local.get 0
+    #|    if
+    #|      loop
+    #|        local.get 1 i32.const 1 i32.add local.set 1
+    #|        local.get 2 i32.const 1 i32.sub local.tee 2 br_if 0
+    #|      end
+    #|      i32.const 0 local.set 0 br $outer
+    #|    else
+    #|      loop
+    #|        local.get 1 i32.const 2 i32.add local.set 1
+    #|        local.get 2 i32.const 1 i32.sub local.tee 2 br_if 0
+    #|      end
+    #|    end
+    #|  end local.get 1))
+  for flag in [0L, 1L] {
+    let jm = lazy_module(wat, budget=Some(1))
+    defer jm.close()
+    let f = jm.get_func(0).unwrap()
+    assert_eq(jm.call_with_context(f, [flag]), [
+      if flag == 0L {
+        120L
+      } else {
+        230L
+      },
+    ])
+    let state = jm.nova.unwrap()
+    assert_eq(jm.nova_osr_count(), 1)
+    assert_false(state.osr.contains((0, 1)))
+  }
+}
+
+///|
+test "OSR carries typed prefixes across nested loop parameters and sibling arms" {
+  let wat =
+    #|(module (func (param i32) (result i32) (local i32)
+    #|   f64.const 4.5
+    #|   i32.const 3
+    #|   loop $outer (param i32) (result i32)
+    #|     local.tee 1
+    #|     local.get 1 i32.const 1 i32.gt_s
+    #|     if (result i32)
+    #|       i32.const 0
+    #|       loop $inner (param i32) (result i32)
+    #|         i32.const 1 i32.add
+    #|         local.get 0 i32.const 1 i32.sub local.tee 0 br_if $inner
+    #|       end
+    #|       drop i32.const 10 local.set 0
+    #|       local.get 1 i32.const 1 i32.sub br $outer
+    #|     else
+    #|       i32.const 40
+    #|     end
+    #|     i32.add
+    #|   end
+    #|   local.set 1 i32.trunc_f64_s local.get 1 i32.add))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  assert_eq(jm.call_with_context(jm.get_func(0).unwrap(), [20L]), [45L])
+  assert_eq(jm.nova_osr_count(), 1)
+}
+
+///|
+test "Nested OSR calls its ordinary signature on recursive reentry" {
+  let wat =
+    #|(module (func $f (param i32) (result i32) (local i32)
+    #|  loop
+    #|    i32.const 4 local.set 1
+    #|    loop local.get 1 i32.const 1 i32.sub local.tee 1 br_if 0 end
+    #|  end
+    #|  local.get 0 if (result i32)
+    #|    local.get 0 i32.const 1 i32.sub call $f i32.const 1 i32.add
+    #|  else i32.const 42 end))
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  assert_eq(jm.call_with_context(jm.get_func(0).unwrap(), [3L]), [45L])
+  assert_eq(jm.nova_osr_count(), 1)
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "Tiered keeps reference prefixes out of numeric OSR signatures" {
+  for
+    (value, consume, expected) in [
+      ("ref.null extern", "ref.is_null", 1L),
+      ("i32.const 42 ref.i31", "i31.get_s", 42L),
+    ] {
+    let wat =
+      #|(module (func (param i32) (result i32)
+      $|  \{value}
+      #|  loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+      $|  \{consume}))
+    let jm = lazy_module(wat, budget=Some(1))
+    defer jm.close()
+    let f = jm.get_func(0).unwrap()
+    assert_eq(jm.call_with_context(f, [10L]), [expected])
+    assert_eq(jm.nova_osr_count(), 0)
+    assert_eq(jm.call_with_context(f, [10L]), [expected])
+    assert_eq(jm.nova_counts(), (1, 1))
   }
 }

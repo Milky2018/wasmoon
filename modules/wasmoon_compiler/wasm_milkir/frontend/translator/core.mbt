@@ -8,6 +8,7 @@ priv struct Translator {
   local_regions : Array[LocalRegion]
   mut region_cursor : Int32
   mut source_cursor : Int32
+  osr : OsrEntry?
   mut instruction_sources : Array[@types.InstructionSource]
   // Value stack - simulates WASM's operand stack
   value_stack : Array[Value]
@@ -280,6 +281,7 @@ fn Translator::Translator(
   module_types~ : Array[@types.SubType] = [],
   tags~ : Array[@types.TagType] = [],
   memory_mins~ : Array[Int64] = [],
+  osr_ordinal~ : Int32 = 0,
 ) -> Translator {
   type_rec_groups |> ignore // Reserved for future canonical type indices
   let builder = FunctionBuilder(name)
@@ -332,10 +334,21 @@ fn Translator::Translator(
     table_is_64.push(table.type_.is_table64)
     table_elem_types.push(type_from_wasm(table.type_.elem_type))
   }
+  let osr = if osr_ordinal == 0 {
+    None
+  } else {
+    Some(OsrEntry::{
+      ordinal: osr_ordinal,
+      region: 0,
+      block: builder.current_block(),
+      args: local_values.copy(),
+    })
+  }
   {
     builder,
     source_cursor: 0,
-    local_regions: plan_local_regions(body, local_values.length()),
+    osr,
+    local_regions: plan_local_regions(body, local_values.length(), osr),
     region_cursor: 1,
     instruction_sources: [],
     value_stack: [],
@@ -396,6 +409,7 @@ pub fn translate_function_body(
   locals : ArrayView[@types.ValueType],
   body : ArrayView[@types.Instruction],
   instruction_sources~ : Array[@types.InstructionSource] = [],
+  osr_ordinal~ : Int32 = 0,
 ) -> Function {
   let translator = Translator(
     name,
@@ -420,12 +434,23 @@ pub fn translate_function_body(
     module_types=ctx.module_types,
     tags=ctx.tags,
     memory_mins=ctx.memory_mins,
+    osr_ordinal~,
   )
   if !instruction_sources.is_empty() &&
     @types.validate_instruction_sources(body, instruction_sources) {
     translator.instruction_sources = instruction_sources
   }
-  translator.translate(body)
+  if translator.osr is Some(_) {
+    // Translate the ordinary path for its control labels and SSA edges.
+    // Only paths reachable from the selected header survive.
+    translator.builder.switch_to_block(translator.builder.create_block())
+  }
+  let func = translator.translate(body)
+  if translator.osr is Some(_) {
+    let reachable = Set(@milkir.CFG::build(func).postorder())
+    func.retain_blocks(b => reachable.contains(b.id))
+  }
+  func
 }
 
 ///|
@@ -1353,7 +1378,10 @@ fn Translator::translate_loop(
   }
 
   // Add the live loop-carried locals after the explicit Wasm parameters.
-  let local_params = self.region_local_params()
+  let region = self.region_cursor
+  let local_params = self.region_local_params(
+    prefix=self.value_stack.length() - param_types.length(),
+  )
   let local_param_start = param_types.length()
   self.add_local_block_params(loop_header, local_params)
 
@@ -1376,6 +1404,9 @@ fn Translator::translate_loop(
     self.builder.jump(loop_header, header_args)
   }
 
+  if self.osr is Some(entry) && entry.region == region {
+    self.enter_osr(entry, loop_header, param_types.length(), local_params)
+  }
   // Switch to loop header
   self.builder.switch_to_block(loop_header)
   if outer_is_unreachable {

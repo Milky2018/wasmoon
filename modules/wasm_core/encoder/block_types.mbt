@@ -1,6 +1,6 @@
 ///|
 /// Materialize text-only block signatures without mutating the input module.
-fn resolve_block_types(module_ : @types.Module) -> @types.Module {
+pub fn resolve_block_types(module_ : @types.Module) -> @types.Module {
   let types = module_.types.copy()
   let groups = module_.type_rec_groups.copy()
   while groups.length() < types.length() {

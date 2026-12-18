@@ -29,6 +29,20 @@ test "offline WAT reports use the selected backend and keep filters separate fro
 }
 
 ///|
+test "explore measures inline loop signatures like their binary encoding" {
+  // The loop's type index needs two bytes in signed LEB128.
+  let wat = "(module " +
+    "(type (func)) ".repeat(64) +
+    "(func (result i32) i32.const 42 loop (param i32) (result i32) end))"
+  let bytes = @encoder.encode_bytes(@wat.parse(wat))
+  for input in [@explore.Wat(wat), Wasm(bytes)] {
+    let report = @explore.explore(input, target=X64, html=true, stages=["mc"])
+    debug_inspect(report.errors, content="[]")
+    assert_true(report.contents.contains("\"wasm\":8"))
+  }
+}
+
+///|
 test "binary HTML reports map native instructions to source offsets" {
   let bytes = @encoder.encode_bytes(@wat.parse(module_text))
   let report = @explore.explore(

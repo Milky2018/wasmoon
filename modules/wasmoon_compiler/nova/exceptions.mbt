@@ -18,7 +18,7 @@ fn Compiler::try_table(
   t : @types.BlockType,
   handlers : ReadOnlyArray[@types.CatchHandler],
   body : ReadOnlyArray[@types.Instruction],
-) -> Unit {
+) -> Unit raise Error {
   let cache = self.cache
   let out = cache.out
   let id = self.ordinal

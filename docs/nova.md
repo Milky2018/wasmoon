@@ -41,7 +41,8 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
 | First call | Resolve the function, compile only its body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
-| First call after exhaustion | Compile through MilkIR and publish Tier 1 code. Active frames finish in their original tier. |
+| Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
+| First ordinary call after exhaustion | Compile the complete function through MilkIR and publish its Tier 1 entry. |
 
 Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte
@@ -53,7 +54,40 @@ wide multiplication helpers. On a direct call, the optimizer simplifies the
 candidate once and caches the resulting inline template for later promotions.
 Only the selected function gets a new native entry.
 
-<!-- TODO(OSR): Define live-value and frame transfer at loop headers. -->
+### On-stack replacement
+
+Tiered can switch a running loop to O2 without repeating earlier instructions.
+Nova records the loop's preorder instruction ordinal and entry signature.
+Taken backedges first move operands and merge cached locals into the header's
+expected locations. Only the [cold path](../modules/wasmoon_compiler/nova/osr.mbt)
+spills the header registers and calls the resolver. Ordinal zero selects
+ordinary entry resolution.
+
+The continuation receives current parameters, declared locals, the operand
+stack below the loop arguments, and the loop arguments in that order. It
+retains the original result signature. A native tail call replaces the Nova
+frame and forwards the caller's return address and result area.
+
+The frontend translates the original body to preserve branch targets and
+source offsets. A private entry jumps directly to the selected loop header.
+Live locals and stack values flow through the header and enclosing labels
+as block arguments. This allows the continuation to branch back to an outer
+loop and take a different arm on a later iteration. The compiler removes
+blocks unreachable from the private entry, so the initial path to the loop
+does not run again. Recursive calls use the ordinary function entry.
+
+Each instance caches continuations by function index and loop ordinal.
+They share the installation, code quota and lifetime of ordinary bodies.
+They never enter the function table or the persistent cache. An invocation
+that later calls the same function can pay for a second O2 compilation.
+`nova_osr_count()` counts installed continuations separately from
+`nova_counts()`.
+
+Loops can be nested at any depth inside loops, blocks and either arm of an
+`if`. Locals, stack values and loop arguments must be numeric or SIMD values
+and fit Nova's outgoing call layout. Functions with `try_table` or GC allocation
+instructions retain ordinary entry promotion. Allocation stack maps currently
+have one owner per function index.
 
 ## Compiler interface
 
@@ -185,6 +219,15 @@ include the following tests.
 4. Force a tier change. Verify that existing direct callers
    and table entries reach the new body without recompiling callers or
    changing function identity.
+
+Run the tiered Core WAST gate locally after building the CLI in the repository root.
+The test harness uses a budget of one and enables cooperative scheduling polls.
+The first eligible backedge triggers OSR, and a return exhausts the budget
+for the next call.
+
+```sh
+WASMOON_WAST_TIERED=1 VCODE_REGALLOC_VALIDATION=1 moonx scripts/run_all_wast.mbtx --rec --only-jit
+```
 
 ### Performance targets
 

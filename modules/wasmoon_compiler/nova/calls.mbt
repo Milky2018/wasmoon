@@ -206,6 +206,71 @@ fn CacheState::prepare_arguments(
 }
 
 ///|
+/// Ordinary calls can forward operands starting at first. OSR exits only
+/// use saved frame homes because the operand stack has changed by emission.
+fn CacheState::pass_arguments(
+  self : CacheState,
+  plan : @abi.InternalCallPlan,
+  sig : @native.Signature,
+  total : Int32,
+  homes : ArrayView[Int32],
+  tail~ : Bool,
+  first? : Int32,
+) -> Unit {
+  let out = self.out
+  // Probe large outgoing areas just like the entry frame.
+  for left = total; left > 0; left = left - 4096 {
+    out.adjust(left.min(4096), true)
+    if left >= 4096 {
+      out.store(11, 0)
+    }
+  }
+  for i, arg in plan.arguments {
+    let src = total + (if i == 0 { 0 } else { 8 * homes[i - 1] })
+    match arg {
+      CallRegister(r) =>
+        if r.class is Int && i > 0 && first is Some(first) {
+          match self.stack[first + i - 1] {
+            Slot(j) | Root(j) => out.load(r.id, out.sp, total + j * 8)
+            loc => self.read(loc, r.id)
+          }
+        } else if r.class is Int {
+          out.load(r.id, out.sp, src)
+        } else if sig.params[i - 1] is V128 {
+          out.vector_slot(r.id, src, false)
+        } else {
+          out.fp_slot(r.id, src, false)
+        }
+      CallStack(offset) => {
+        out.load(11, out.sp, src)
+        out.store(11, offset)
+        if sig.params[i - 1] is V128 {
+          out.load(11, out.sp, src + 8)
+          out.store(11, offset + 8)
+        }
+      }
+    }
+  }
+  if plan.result_area_register() is Some(r) {
+    if tail {
+      out.load(r.id, out.sp, total + (self.base - 1) * 8)
+    } else if out.arm {
+      out.a.emit_word(
+        0x910003e8U | ((plan.stack_size % 4096).reinterpret_as_uint() << 10),
+      )
+      if plan.stack_size >= 4096 {
+        out.a.emit_word(
+          0x91400108U | ((plan.stack_size / 4096).reinterpret_as_uint() << 10),
+        )
+      }
+    } else {
+      out.store(r.id, plan.stack_size + plan.result_area_size)
+      out.x.x86_emit_lea_disp(R64, r.id, 4, plan.stack_size)
+    }
+  }
+}
+
+///|
 fn CacheState::invoke(
   self : CacheState,
   index : Int32?,
@@ -240,56 +305,14 @@ fn CacheState::invoke(
   if roots is None {
     self.prepare_arguments(first, plan)
   }
-  // Probe large outgoing areas just like the entry frame.
-  for left = total; left > 0; left = left - 4096 {
-    out.adjust(left.min(4096), true)
-    if left >= 4096 {
-      out.store(11, 0)
-    }
-  }
-  for i, arg in plan.arguments {
-    let src = total + (if i == 0 { 0 } else { 8 * self.homes[first + i - 1] })
-    match arg {
-      CallRegister(r) =>
-        if r.class is Int && i > 0 {
-          match self.stack[first + i - 1] {
-            Slot(j) | Root(j) => out.load(r.id, out.sp, total + j * 8)
-            loc => self.read(loc, r.id)
-          }
-        } else if r.class is Int {
-          out.load(r.id, out.sp, src)
-        } else if sig.params[i - 1] is V128 {
-          out.vector_slot(r.id, src, false)
-        } else {
-          out.fp_slot(r.id, src, false)
-        }
-      CallStack(offset) => {
-        out.load(11, out.sp, src)
-        out.store(11, offset)
-        if sig.params[i - 1] is V128 {
-          out.load(11, out.sp, src + 8)
-          out.store(11, offset + 8)
-        }
-      }
-    }
-  }
-  if plan.result_area_register() is Some(r) {
-    if tail is Some(_) {
-      out.load(r.id, out.sp, total + (self.base - 1) * 8)
-    } else if out.arm {
-      out.a.emit_word(
-        0x910003e8U | ((plan.stack_size % 4096).reinterpret_as_uint() << 10),
-      )
-      if plan.stack_size >= 4096 {
-        out.a.emit_word(
-          0x91400108U | ((plan.stack_size / 4096).reinterpret_as_uint() << 10),
-        )
-      }
-    } else {
-      out.store(r.id, plan.stack_size + plan.result_area_size)
-      out.x.x86_emit_lea_disp(R64, r.id, 4, plan.stack_size)
-    }
-  }
+  self.pass_arguments(
+    plan,
+    sig,
+    total,
+    self.homes[first:],
+    tail=tail is Some(_),
+    first~,
+  )
   // Reuse the indirect-call register for a target that can still tier up.
   let direct = if index is Some(i) &&
     out.mutable_callee is Some(is_mutable) &&

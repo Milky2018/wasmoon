@@ -41,6 +41,7 @@ priv enum RegionWork {
 fn plan_local_regions(
   body : ArrayView[@types.Instruction],
   local_count : Int32,
+  osr : OsrEntry?,
 ) -> Array[LocalRegion] {
   if !body.any(instr => {
       instr is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
@@ -68,6 +69,7 @@ fn plan_local_regions(
     labels[labels.length() - 1 - depth]
   }
   let work : Array[RegionWork] = [Body(body)]
+  let mut ordinal = 0
   while work.pop() is Some(item) {
     match item {
       End(region, is_loop~, in_try~) => {
@@ -83,12 +85,16 @@ fn plan_local_regions(
       Else(region) => transfers.push(ElseStart(region))
       Body(instrs) =>
         for i, instr in instrs {
+          ordinal += 1
           match instr {
             Block(_, body)
             | Loop(_, body)
             | TryTable(_, _, body)
             | If(_, body, _) => {
               let region = regions.length()
+              if osr is Some(entry) && entry.ordinal == ordinal {
+                entry.region = region
+              }
               regions.push({
                 parent: labels.last().unwrap(),
                 subtree_end: 0,
@@ -164,8 +170,9 @@ fn plan_local_regions(
     }
   }
   for word, accesses in words {
-    if accesses.any(access => access.written_in is Some(region) && region != 0) {
-      solve_local_word(transfers, regions, word, accesses)
+    if osr is Some(_) ||
+      accesses.any(access => access.written_in is Some(region) && region != 0) {
+      solve_local_word(transfers, regions, word, accesses, osr)
     }
   }
   regions
@@ -180,8 +187,14 @@ fn solve_local_word(
   regions : Array[LocalRegion],
   word : Int32,
   accesses : Array[LocalAccess],
+  osr : OsrEntry?,
 ) -> Unit {
   let written = Array::make(regions.length(), 0UL)
+  // The OSR edge can supply a different value for every live local,
+  // including locals otherwise invariant across enclosing loops.
+  if osr is Some(entry) {
+    written[entry.region] = 0UL.lnot()
+  }
   for access in accesses {
     if access.written_in is Some(region) {
       written[region] = written[region] | access.bit

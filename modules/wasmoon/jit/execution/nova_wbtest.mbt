@@ -261,6 +261,200 @@ test "Nova keeps reference operands and locals live when a callee collects" {
 }
 
 ///|
+test "Nova parks both local and operand roots at cooperative loop polls" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func (result i32) (local $obj (ref $s))
+      #|   i32.const 19 struct.new $s local.set $obj
+      #|   i32.const 23 struct.new $s
+      #|   loop nop end
+      #|   struct.get $s 0 local.get $obj struct.get $s 0 i32.add))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    enable_cancellation=true,
+  )
+  defer ctx.close()
+  assert_true(ctx.jit_module.set_cooperative_scheduling(true, quantum=2))
+  let heap = store.native_heap().unwrap()
+  guard ctx.call_core_func_resumable(store, instance, 0, [])
+    is NativeCoreSuspended(CooperativeYield, parked) else {
+    fail("expected a loop poll to suspend")
+  }
+  defer parked.cancel()
+  assert_eq(store.collect_garbage(), 0)
+  guard parked.continue_execution() is NativeCoreReturned(values) else {
+    fail("unexpected second suspension")
+  }
+  assert_eq(values, [I32(42)])
+  assert_eq(store.collect_garbage(), 2)
+  assert_true(heap.verify())
+}
+
+///|
+test "Nova parks transferred references at a tail callee's entry poll" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func $get (param (ref $s)) (result i32) local.get 0 struct.get $s 0)
+      #| (func (result i32) i32.const 42 struct.new $s return_call $get))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    enable_cancellation=true,
+  )
+  defer ctx.close()
+  assert_true(ctx.jit_module.set_cooperative_scheduling(true, quantum=2))
+  guard ctx.call_core_func_resumable(store, instance, 1, [])
+    is NativeCoreSuspended(CooperativeYield, parked) else {
+    fail("expected to suspend on entry to the tail callee")
+  }
+  defer parked.cancel()
+  assert_eq(store.collect_garbage(), 0)
+  parked.cancel()
+  assert_eq(store.collect_garbage(), 1)
+  assert_eq(store.native_execution.live_count(), 0)
+}
+
+///|
+test "Tiered keeps caller roots and caught payloads live across all tier pairs" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (type $t (func (param i32)))
+      #| (import "h" "collect" (func $collect))
+      #| (tag $e (param (ref $s)))
+      #| (table 1 funcref) (elem (i32.const 0) $raise)
+      #| (func $raise (type $t)
+      #|   local.get 0 if
+      #|     i32.const 23 struct.new $s call $collect throw $e
+      #|   end)
+      #| (func (param i32) (result i32) (local $obj (ref $s))
+      #|   local.get 0 i32.eqz if i32.const 0 return end
+      #|   i32.const 19 struct.new $s local.set $obj
+      #|   (block $caught (result (ref $s))
+      #|     (try_table (catch $e $caught)
+      #|       i32.const 1 i32.const 0 call_indirect (type $t))
+      #|     unreachable)
+      #|   call $collect
+      #|   struct.get $s 0 local.get $obj struct.get $s 0 i32.add))
+    ),
+  )
+  for warm in [[], [1], [2], [1, 2]] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let imports = @runtime.Imports(store)
+    let collections = []
+    imports.add_func(
+      "h",
+      "collect",
+      store.alloc_host_func(fn(_) {
+        collections.push(store.collect_garbage())
+        []
+      }),
+    )
+    let (instance, ctx) = instantiate_nova(
+      store,
+      input,
+      imports,
+      budget=Some(1),
+    )
+    defer ctx.close()
+    // Each warm-up exhausts only the selected function's budget.
+    for index in warm {
+      ignore(ctx.call_core_func(store, instance, index, [I32(0)]))
+    }
+    assert_eq(ctx.call_core_func(store, instance, 2, [I32(1)]), [I32(42)])
+    assert_eq(ctx.jit_module.nova_counts(), (2, warm.length()))
+    assert_eq(collections, [0, 0])
+    assert_eq(store.collect_garbage(), 2)
+    assert_true(store.native_heap().unwrap().verify())
+  }
+}
+
+///|
+test "OSR releases parked caller roots after host resume, trap or cancellation" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (import "h" "wait" (func $wait))
+      #| (func $hot (param $trap i32) (local $n i32)
+      #|   i32.const 3 local.set $n
+      #|   loop local.get $n i32.const 1 i32.sub local.tee $n br_if 0 end
+      #|   call $wait local.get $trap if unreachable end)
+      #| (func (param i32) (result i32)
+      #|   i32.const 42 struct.new $s local.get 0 call $hot struct.get $s 0))
+    ),
+  )
+  for mode in ["return", "trap", "cancel"] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let mut ready = false
+    let imports = @runtime.Imports(store)
+    imports.add_func(
+      "h",
+      "wait",
+      store.alloc_host_func(fn(_) raise @runtime.RuntimeError {
+        if !ready {
+          raise HostCallbackError("park")
+        }
+        []
+      }),
+    )
+    let (instance, ctx) = instantiate_nova(
+      store,
+      input,
+      imports,
+      budget=Some(1),
+    )
+    defer ctx.close()
+    ctx.install_hostcall_dispatcher(store, instance, classify_suspension=e => {
+      e is HostCallbackError("park")
+    })
+    let trap = if mode == "trap" { 1 } else { 0 }
+    guard ctx.call_core_func_resumable(store, instance, 2, [I32(trap)])
+      is NativeCoreSuspended(HostCall, parked) else {
+      fail("expected suspension after OSR")
+    }
+    defer parked.cancel()
+    assert_eq(ctx.jit_module.nova_osr_count(), 1)
+    assert_eq(store.collect_garbage(), 0)
+    ready = true
+    if mode == "cancel" {
+      parked.cancel()
+    } else if mode == "trap" {
+      try parked.continue_execution() catch {
+        Trap(Unreachable, _) => ()
+        e => fail(e.to_string())
+      } noraise {
+        _ => fail("expected trap after resume")
+      }
+    } else {
+      guard parked.continue_execution() is NativeCoreReturned(values) else {
+        fail("unexpected second suspension")
+      }
+      assert_eq(values, [I32(42)])
+    }
+    assert_eq(store.native_execution.active_depth(), 0)
+    assert_eq(store.native_execution.live_count(), 0)
+    assert_eq(store.collect_garbage(), 1)
+    assert_eq(ctx.call_core_func(store, instance, 2, [I32(0)]), [I32(42)])
+    assert_true(store.native_heap().unwrap().verify())
+  }
+}
+
+///|
 test "Tiered never retries a Nova frame limit through the optimizing compiler" {
   let input = nova_input("(module (func (local \{"i32 ".repeat(4096)})))")
   let store = @runtime.Store::with_c_heap()
@@ -330,6 +524,39 @@ test "Tiered passes vectors and references through a promoted callee" {
     assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
     assert_eq(ctx.jit_module.nova_counts(), (2, promoted))
     assert_eq(ctx.jit_module.nova_experimental_count(), 0)
+  }
+}
+
+///|
+test "OSR preserves cached locals, loop exits and exactly-once side effects" {
+  let wat =
+    #|(module (global $g (mut i32) (i32.const 0))
+    #| (func (param i32) (result i32) (local i32)
+    #|   global.get $g i32.const 1 i32.add global.set $g
+    #|   i32.const 7 local.set 1
+    #|   block $done
+    #|     loop $again
+    #|       local.get 0 i32.eqz br_if $done
+    #|       local.get 0 local.get 1 i32.add local.set 1
+    #|       local.get 0 i32.const 1 i32.sub local.set 0
+    #|       br $again
+    #|     end
+    #|   end
+    #|   global.get $g i32.const 1000 i32.mul local.get 1 i32.add))
+  for enable_cancellation in [false, true] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let (instance, ctx) = instantiate_nova(
+      store,
+      nova_input(wat),
+      Imports(store),
+      budget=Some(10),
+      enable_cancellation~,
+    )
+    defer ctx.close()
+    assert_eq(ctx.call_core_func(store, instance, 0, [I32(20)]), [I32(1217)])
+    assert_eq(ctx.call_core_func(store, instance, 0, [I32(10)]), [I32(2062)])
+    assert_eq(ctx.jit_module.nova_counts(), (1, 1))
   }
 }
 

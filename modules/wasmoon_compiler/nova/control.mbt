@@ -7,6 +7,8 @@ priv struct Control {
   params : Array[@native.ValueType]
   results : Array[@native.ValueType]
   header : (Int32, Int32, Int32)?
+  ordinal : Int32
+  mut osr_label : Int32?
   handler : Int32?
   end_label : Int32
   mut incoming : Bool
@@ -20,6 +22,9 @@ priv struct Compiler {
   index : Int32
   budget : Int32?
   incoming : Int32
+  osr : Map[(Int32, Int32), @types.FuncType]?
+  slow_paths : Array[OsrExit]
+  mut osr_safe : Bool?
   mut condition : @x64.RawCondition?
   mut handlers : Int32
   mut live : Bool
@@ -69,7 +74,7 @@ fn Compiler::enter(
     out.bind(label)
     let start = out.pc()
     if self.ctx.poll is Some(poll) {
-      out.poll(poll)
+      cache.poll(poll)
     }
     Some((label, start, cache.dirty))
   } else {
@@ -86,6 +91,8 @@ fn Compiler::enter(
     params,
     results,
     header,
+    ordinal: self.ordinal,
+    osr_label: None,
     handler,
     end_label: out.label(),
     incoming: false,
@@ -146,14 +153,14 @@ fn Compiler::sync_branch(self : Compiler, depth : Int32) -> Unit {
 }
 
 ///|
-fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
+fn Compiler::branch(self : Compiler, depth : Int32) -> Unit raise Error {
   self.close_handlers(depth)
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
     Some((loop_, start, mask)) => {
       self.cache.merge_locals(mask)
       self.cache.transfer(dest.base, dest.params.length())
-      self.debit(loop_header=start)
+      self.debit(loop_header=start, osr=self.osr_label(depth, dest, mask))
       self.cache.out.jump(loop_)
     }
     None => {
@@ -197,6 +204,7 @@ pub fn Context::compile_function(
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   sources~ : Array[@types.InstructionSource] = [],
+  osr~ : Map[(Int32, Int32), @types.FuncType]? = None,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
     raise CompileError("expected a defined function")
@@ -213,7 +221,10 @@ pub fn Context::compile_function(
   guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
   if self.poll is Some(poll) {
-    out.poll(poll)
+    cache.poll(poll)
+    guard cache.peak <= 4096 else {
+      raise CompileError("entry frame too large")
+    }
   }
   let c : Compiler = {
     ctx: self,
@@ -226,6 +237,9 @@ pub fn Context::compile_function(
     index,
     budget,
     incoming: plan.stack_size,
+    osr,
+    slow_paths: [],
+    osr_safe: None,
   }
   c.enter(code.body, [], sig.results)
   let symbol = "wasm.func.\{index}"
@@ -268,6 +282,9 @@ pub fn Context::compile_function(
   if c.live {
     c.debit()
     cache.leave(plan)
+  }
+  for exit in c.slow_paths {
+    c.emit_osr(exit)
   }
   let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)
   (obj, bytes)

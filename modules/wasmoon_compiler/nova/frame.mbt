@@ -122,12 +122,17 @@ fn Asm::resolve(self : Asm) -> Unit raise Error {
 }
 
 ///|
-fn Asm::poll(self : Asm, symbol : @native.ExternalSymbol) -> Unit {
-  // Host helpers use the guest ABI (SysV on x64, including the Windows bridge).
-  let ctx = if self.arm { 0 } else { 7 }
-  self.load(ctx, self.sp, 0)
-  self.polls.push(self.pc())
-  self.call(External(symbol))
+fn CacheState::poll(self : CacheState, symbol : @native.ExternalSymbol) -> Unit {
+  // Entry and loop headers already have canonical homes. A cooperative
+  // yield snapshots the root chain before transferring control to the host.
+  let frame = self.enter_roots(self.next())
+  let out = self.out
+  out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
+  out.polls.push(out.pc())
+  out.call(External(symbol))
+  if frame is Some(slot) {
+    self.leave_roots(slot)
+  }
 }
 
 ///|
