@@ -10,8 +10,26 @@ fn Asm::indexed_load(self : Asm, base : Int32, index : Int32) -> Unit {
 }
 
 ///|
-/// Check the exclusive end, including carry for memory64.
-/// Read the descriptor on every access, including after calls to the host.
+/// Fold the memory32 zero extension into the move or frame load.
+fn CacheState::address32(self : CacheState, addr : Location) -> Unit {
+  let out = self.out
+  match addr {
+    Reg(r) => out.mov(0, r, wide=false)
+    Slot(i) if self.cached(i) => out.mov(0, self.local_reg(i), wide=false)
+    Slot(i) if !out.arm || i < 2048 =>
+      if out.arm {
+        out.arm_mem(0xb9400000U, 0, out.sp, i * 2)
+      } else {
+        out.x.x86_emit_mov_r32_m32(0, out.sp, i * 8)
+      }
+    _ => {
+      self.read(addr, 0)
+      out.mov(0, 0, wide=false)
+    }
+  }
+}
+
+///|
 fn CacheState::access(
   self : CacheState,
   ctx : Context,
@@ -25,15 +43,45 @@ fn CacheState::access(
   if store {
     self.take(11)
   }
-  self.take(0)
-  out.checked_address(ctx, index, offset, bytes)
-  out.scalar_memory(bytes, store)
-  if !store {
-    if signed {
-      out.sign_extend(bytes * 8, true)
+  let addr = self.pop()
+  let end = offset + bytes.to_int64()
+  if ctx.memory64[index] {
+    self.read(addr, 0)
+    out.compute_end(true, offset, end)
+    out.memory_base(ctx, index, check=true)
+  } else if addr is Const(n) {
+    let limit = (n & 0xffffffffL) + end
+    out.imm(0, limit)
+    // Only defined memories have a minimum established here by allocation.
+    let defined = index -
+      (ctx.memory64.length() - ctx.module_.memories.length())
+    let proven = if defined >= 0 && !ctx.shared[index] {
+      let mem = ctx.module_.memories[defined]
+      limit <= mem.limits.min << mem.page_size_log2
+    } else {
+      false
     }
-    self.result()
+    out.memory_base(ctx, index, check=!proven)
+  } else {
+    self.address32(addr)
+    out.compute_end(false, offset, end)
+    // Operand homes can be reused. Only an unchanged local identifies the
+    // same address, and a shared memory must still acquire its current length.
+    if addr is Slot(slot) && slot < self.base && !ctx.shared[index] {
+      let covered = out.checked_local is Some((m, s, bound)) &&
+        m == index &&
+        s == slot &&
+        end <= bound
+      out.memory_base(ctx, index, check=!covered)
+      if !covered {
+        out.checked_local = Some((index, slot, end))
+      }
+    } else {
+      out.memory_base(ctx, index, check=true)
+    }
   }
+  let reg = if store { 11 } else { self.reserve_result() }
+  out.scalar_end(bytes, store, signed, reg)
 }
 
 ///|
@@ -48,8 +96,20 @@ fn Asm::checked_address(
   if !wide {
     out.mov(0, 0, wide=false)
   }
-  let end_offset = offset + bytes.to_int64()
-  if end_offset <= 0L {
+  out.compute_end(wide, offset, offset + bytes.to_int64())
+  out.memory_base(ctx, index, check=true)
+  out.add_immediate(-bytes, true)
+  out.binary(Add, true)
+}
+
+///|
+fn Asm::compute_end(
+  out : Asm,
+  wide : Bool,
+  offset : Int64,
+  end_offset : Int64,
+) -> Unit {
+  if offset < 0L || end_offset <= 0L {
     // An unsigned offset beyond the native address space always traps.
     out.trap(MemoryOutOfBounds)
   } else if wide {
@@ -63,6 +123,17 @@ fn Asm::checked_address(
     out.imm(1, end_offset)
     out.binary(Add, true)
   }
+}
+
+///|
+/// Register 0 holds the exclusive end. Always reload the base into register 1
+/// from the current descriptor, even when the bounds check is redundant.
+fn Asm::memory_base(
+  out : Asm,
+  ctx : Context,
+  index : Int32,
+  check~ : Bool,
+) -> Unit {
   out.load(2, out.sp, 0)
   if index == 0 {
     out.load(2, 2, ctx.memory0_offset)
@@ -70,19 +141,68 @@ fn Asm::checked_address(
     out.load(2, 2, ctx.memories_offset)
     out.indexed_load(2, index)
   }
-  let length = @layout.NativeLayoutField::MemoryCurrentLength.offset()
-  if out.arm && ctx.shared[index] {
-    out.mov(1, 2)
-    out.add_immediate(length, true, dst=1)
-    out.a.emit_word(0xc8dffc21U) // ldar x1, [x1]
-  } else {
-    out.load(1, 2, length)
+  let base = @layout.NativeLayoutField::MemoryBase.offset()
+  if !check {
+    out.load(1, 2, base)
+    return
   }
-  out.cmp(0, 1)
+  let length = @layout.NativeLayoutField::MemoryCurrentLength.offset()
+  if out.arm && !ctx.shared[index] && base == 0 && length == 8 {
+    out.a.emit_word(0xa9400841U) // ldp x1, x2, [x2]
+    out.cmp(0, 2)
+  } else {
+    if out.arm && ctx.shared[index] {
+      out.mov(1, 2)
+      out.add_immediate(length, true, dst=1)
+      out.a.emit_word(0xc8dffc21U) // ldar x1, [x1]
+    } else {
+      out.load(1, 2, length)
+    }
+    out.cmp(0, 1)
+    out.load(1, 2, base)
+  }
   out.check(RawLs, MemoryOutOfBounds)
-  out.add_immediate(-bytes, true)
-  out.load(1, 2, @layout.NativeLayoutField::MemoryBase.offset())
-  out.binary(Add, true)
+}
+
+///|
+/// Address the scalar at base + end - width. The displacement undoes the
+/// bounds check's width increment without a separate subtraction.
+fn Asm::scalar_end(
+  out : Asm,
+  bytes : Int32,
+  store : Bool,
+  signed : Bool,
+  reg : Int32,
+) -> Unit {
+  if out.arm {
+    out.binary(Add, true)
+    let size = match bytes {
+      1 => 0x38000000U
+      2 => 0x78000000U
+      4 => 0xb8000000U
+      _ => 0xf8000000U
+    }
+    let op = if store { 0U } else if signed { 0x800000U } else { 0x400000U }
+    let disp = (-bytes & 511).reinterpret_as_uint()
+    out.a.emit_word(size | op | (disp << 12) | reg.reinterpret_as_uint())
+  } else if store {
+    match bytes {
+      1 => out.x.x86_emit_mov_m8_r8_indexed(1, 0, 0, -1, reg)
+      2 => out.x.x86_emit_mov_m16_r16_indexed(1, 0, 0, -2, reg)
+      4 => out.x.x86_emit_mov_m32_r32_indexed(1, 0, 0, -4, reg)
+      _ => out.x.x86_emit_mov_m64_r64_indexed(1, 0, 0, -8, reg)
+    }
+  } else {
+    match (bytes, signed) {
+      (1, true) => out.x.x86_emit_movsx_r64_m8_indexed(reg, 1, 0, 0, -1)
+      (2, true) => out.x.x86_emit_movsx_r64_m16_indexed(reg, 1, 0, 0, -2)
+      (4, true) => out.x.x86_emit_movsxd_r64_m32_indexed(reg, 1, 0, 0, -4)
+      (1, _) => out.x.x86_emit_movzx_r32_m8_indexed(reg, 1, 0, 0, -1)
+      (2, _) => out.x.x86_emit_movzx_r32_m16_indexed(reg, 1, 0, 0, -2)
+      (4, _) => out.x.x86_emit_mov_r32_m32_indexed(reg, 1, 0, 0, -4)
+      _ => out.x.x86_emit_mov_r64_m64_indexed(reg, 1, 0, 0, -8)
+    }
+  }
 }
 
 ///|

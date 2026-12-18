@@ -182,6 +182,77 @@ test "Nova memory32 checks the exclusive end across the immediate limit" {
 }
 
 ///|
+test "Nova checks uncovered memory32 ranges after changes to address or control flow" {
+  for
+    body in [
+      "local.get 0 i32.load8_u drop local.get 0 i32.load16_u", "local.get 0 i32.load8_u drop local.get 0 i32.load8_u offset=1",
+      "local.get 0 i32.load8_u drop i32.const 65536 local.tee 0 i32.load8_u", "local.get 0 i32.load8_u drop local.get 0 i32.load8_u 1",
+      "i32.const 65536 local.set 0 i32.const 0 if local.get 0 i32.load8_u drop end local.get 0 i32.load8_u",
+      "local.get 0 i32.load8_u drop block local.get 0 i32.const 1 i32.add local.tee 0 br_if 0 end local.get 0 i32.load8_u",
+    ] {
+    let wat =
+      $|(module (memory 1) (memory 0)
+      $|  (func (export "run") (param i32) (result i32) \{body}))
+    let result = @testsuite.compare_jit_interp(
+      wat,
+      "run",
+      [I32(65535)],
+      nova=true,
+    )
+    assert_true(
+      @testsuite.compare_result_errors_contain(result, "out of bounds"),
+    )
+  }
+}
+
+///|
+test "Nova folds scalar displacements and signed loads at the memory boundary" {
+  let wat =
+    #|(module (memory 1)
+    #|  (func (export "run") (param i32) (result i64 i64 i64 i64 i64 i64 i64)
+    #|    local.get 0 i64.const -128 i64.store offset=1
+    #|    local.get 0 i64.load8_s offset=1
+    #|    local.get 0 i64.load8_u offset=1
+    #|    local.get 0 i64.load16_s offset=1
+    #|    local.get 0 i64.load16_u offset=1
+    #|    local.get 0 i64.load32_s offset=1
+    #|    local.get 0 i64.load32_u offset=1
+    #|    i32.const 65528 i64.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(65527)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova uses byte-sized pages for constant bounds proofs and reloads after growth" {
+  let wat =
+    #|(module (memory 4 8 (pagesize 1))
+    #|  (func (export "run") (result i32 i32)
+    #|    i32.const 0 i32.const 123 i32.store
+    #|    i32.const 4 memory.grow drop
+    #|    i32.const 4 i32.const 456 i32.store
+    #|    i32.const 0 i32.load i32.const 4 i32.load)
+    #|  (func (export "trap") (result i32) i32.const 1 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+  let result = @testsuite.compare_jit_interp(wat, "trap", [], nova=true)
+  assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
+}
+
+///|
+test "Nova traps when a memory64 offset plus the access width wraps to a positive end" {
+  let wat =
+    #|(module (memory i64 1)
+    #|  (func (export "run") (result i32)
+    #|    i64.const 1 i32.load offset=18446744073709551615))
+  let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+  assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
+}
+
+///|
 test "Nova memory growth, globals, table calls and start use one instance" {
   let wat =
     #|(module (type $t (func (param i32) (result i32)))

@@ -115,9 +115,15 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   save R12 before using it as the hidden result pointer for a nested call.
   Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
-  division traps, and record guest source locations. Check the exclusive
-  end against the current memory descriptor, including carry for memory64.
-  Check atomic alignment first. Wait and notify use the runtime queues.
+  division traps, and record guest source locations.
+- [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) use the
+  exclusive end minus the access width as the effective address. Nova
+  reloads the base from the current descriptor. For unshared memory32,
+  a constant within a defined memory's minimum or a covering check on the
+  same local can prove the access safe. Local writes, calls and control
+  flow joins invalidate the proof. Memory64 checks both offset overflow
+  and address carry. Atomics check alignment first. Wait and notify use
+  the runtime queues.
 - Cancellation polling is off by default. With `enable_cancellation=true`,
   both tiers poll at function entries and loop headers independently of heat.
 - [GC root frames](../modules/wasmoon_compiler/nova/roots.mbt) identify

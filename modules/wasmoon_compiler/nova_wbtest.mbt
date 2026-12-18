@@ -129,6 +129,38 @@ test "Nova passes cached integers directly and uses single immediate instruction
 }
 
 ///|
+test "Nova skips only proven scalar memory checks on both targets" {
+  let source =
+    #|(module (memory 1) (memory 1 2 shared)
+    #| (func $barrier)
+    #| (func (param i32) (result i32)
+    #|   local.get 0 i32.load offset=4 drop
+    #|   local.get 0 i32.load8_s offset=7 drop
+    #|   local.get 0 i32.load offset=5 drop
+    #|   call $barrier
+    #|   local.get 0 i32.load drop
+    #|   i32.const 65532 i32.load drop
+    #|   i32.const 65533 i32.load drop
+    #|   local.get 0 i32.load 1 drop
+    #|   local.get 0 i32.load 1))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(1)
+    let checks = body.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(checks.map(t => t.source.unwrap().line), [2, 8, 12, 18, 21, 24])
+    let load = body.sources.iter().find_first(s => s.source.line == 5).unwrap()
+    let end = load.offset + load.length
+    // LDURSB X8, [X0, #-1] or MOVSX R8, byte ptr [RCX + RAX - 1].
+    let expected : Array[Byte] = if target is AArch64 {
+      [0x08, 0xf0, 0x9f, 0x38]
+    } else {
+      [0x4c, 0x0f, 0xbe, 0x44, 0x01, 0xff]
+    }
+    assert_eq(body.code[end - expected.length():end].to_owned(), expected)
+  }
+}
+
+///|
 test "Nova reports unsupported instructions without switching compilers" {
   let source = "(module (tag $t) (func nop suspend $t))"
   let c = NovaCompiler::prepare(

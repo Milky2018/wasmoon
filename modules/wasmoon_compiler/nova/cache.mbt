@@ -348,6 +348,9 @@ fn CacheState::root_result(self : CacheState) -> Unit {
 
 ///|
 fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
+  if self.out.checked_local is Some((_, slot, _)) && slot == dst {
+    self.out.checked_local = None
+  }
   // A preceding local.get can still name this home across a local.set.
   for i, loc in self.stack {
     if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {
