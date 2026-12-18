@@ -69,7 +69,7 @@ fn Compiler::enter(
     out.bind(label)
     let start = out.pc()
     if self.ctx.poll is Some(poll) {
-      out.poll(poll)
+      cache.poll(poll)
     }
     Some((label, start, cache.dirty))
   } else {
@@ -213,7 +213,10 @@ pub fn Context::compile_function(
   guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
   if self.poll is Some(poll) {
-    out.poll(poll)
+    cache.poll(poll)
+    guard cache.peak <= 4096 else {
+      raise CompileError("entry frame too large")
+    }
   }
   let c : Compiler = {
     ctx: self,

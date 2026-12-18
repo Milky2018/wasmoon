@@ -261,6 +261,73 @@ test "Nova keeps reference operands and locals live when a callee collects" {
 }
 
 ///|
+test "Nova parks both local and operand roots at cooperative loop polls" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func (result i32) (local $obj (ref $s))
+      #|   i32.const 19 struct.new $s local.set $obj
+      #|   i32.const 23 struct.new $s
+      #|   loop nop end
+      #|   struct.get $s 0 local.get $obj struct.get $s 0 i32.add))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    enable_cancellation=true,
+  )
+  defer ctx.close()
+  assert_true(ctx.jit_module.set_cooperative_scheduling(true, quantum=2))
+  let heap = store.native_heap().unwrap()
+  guard ctx.call_core_func_resumable(store, instance, 0, [])
+    is NativeCoreSuspended(CooperativeYield, parked) else {
+    fail("expected a loop poll to suspend")
+  }
+  defer parked.cancel()
+  assert_eq(store.collect_garbage(), 0)
+  guard parked.continue_execution() is NativeCoreReturned(values) else {
+    fail("unexpected second suspension")
+  }
+  assert_eq(values, [I32(42)])
+  assert_eq(store.collect_garbage(), 2)
+  assert_true(heap.verify())
+}
+
+///|
+test "Nova parks transferred references at a tail callee's entry poll" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func $get (param (ref $s)) (result i32) local.get 0 struct.get $s 0)
+      #| (func (result i32) i32.const 42 struct.new $s return_call $get))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    enable_cancellation=true,
+  )
+  defer ctx.close()
+  assert_true(ctx.jit_module.set_cooperative_scheduling(true, quantum=2))
+  guard ctx.call_core_func_resumable(store, instance, 1, [])
+    is NativeCoreSuspended(CooperativeYield, parked) else {
+    fail("expected to suspend on entry to the tail callee")
+  }
+  defer parked.cancel()
+  assert_eq(store.collect_garbage(), 0)
+  parked.cancel()
+  assert_eq(store.collect_garbage(), 1)
+  assert_eq(store.native_execution.live_count(), 0)
+}
+
+///|
 test "Tiered never retries a Nova frame limit through the optimizing compiler" {
   let input = nova_input("(module (func (local \{"i32 ".repeat(4096)})))")
   let store = @runtime.Store::with_c_heap()
