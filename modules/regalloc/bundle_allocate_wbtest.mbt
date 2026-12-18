@@ -1506,6 +1506,65 @@ test "overlapping Float and FpVector values use distinct physical registers" {
 }
 
 ///|
+test "consecutive borrows save a live register once until its next read" {
+  let reg : PhysicalReg = { id: 0, class: Int, }
+  let a : VirtualReg = { id: 0, class: Int, }
+  let read = Operand::use_reg(a).with_constraint(FixedReg(reg))
+  let def = id => Operand::def({ id, class: Int, })
+  let function : ClobberIndexTestFunction = {
+    classes: [Int, Int, Int, Int, Int, Int],
+    blocks: [[0, 3, 1, 2, 4], [5, 6]],
+    successors: [[1], []],
+    clobbers: [[], [], [], [], [], [], []],
+    operands: [
+      [Operand::def(a).with_constraint(FixedReg(reg))],
+      [def(1)],
+      [def(2)],
+      [def(3)],
+      [read, def(4)],
+      [def(5)],
+      [read],
+    ],
+  }
+  let env = MachineEnv([reg], [])
+  // Pin the live value and spill every result to force the same borrow
+  // independently of the allocator's eviction heuristics.
+  let plan = AllocationPlan(function.classes.length())
+  plan.assign_value(a, reg_location(reg))
+  for id in 1..<function.classes.length() {
+    plan.assign_value(
+      { id, class: Int, },
+      spill_location(plan.create_spill_slot(8, 8)),
+    )
+  }
+  let ranges = build_function_live_ranges(function)
+  let (segments, by_value) = build_allocation_segments(ranges)
+  for i, segment in segments {
+    let location : SegmentLocation = if segment.value == a {
+      SegmentReg(reg)
+    } else {
+      SegmentSpill
+    }
+    segments[i] = { ..segment, location, }
+  }
+  let work = { sink: plan, edits: [], }
+  assign_segment_operands(
+    work,
+    function,
+    env,
+    segments,
+    by_value,
+    block_order=ranges.block_order,
+  )
+  resolve_instruction_edits(work, env)
+  verify_function_allocation(function, env, plan)
+  debug_inspect(
+    plan.edits().filter(e => e.value == a).map(e => e.position),
+    content="[Before(3), After(2), Before(4), After(4), Before(5), After(5)]",
+  )
+}
+
+///|
 test "borrowing an aliased slot saves its resident in the resident's register class" {
   let b : VirtualReg = { id: 1, class: FpVector, }
   let v0 : PhysicalReg = { id: 0, class: FpVector, }
