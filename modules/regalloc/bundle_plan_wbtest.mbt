@@ -313,20 +313,39 @@ test "interior spill reuse indexes fragments and subsequent additions" {
 }
 
 ///|
+test "a single interior scan defers the spill index" {
+  let slots = []
+  append_spill_home_slot(slots, 0, 0L, 1L)
+  let slot = slots[0]
+  for i in 0..<17 {
+    slot.occupants.push({ id: i, class: Int, })
+  }
+  slot.scan_work = slot.occupants.length()
+  assert_false(slot.should_index())
+  slot.scan_work += slot.occupants.length()
+  assert_true(slot.should_index())
+}
+
+///|
 test "indexed spill groups retain the longer fragment and later additions" {
   let ranges = LiveRangeSet([0])
   for i in 0..<16 {
-    ranges.add_range(bundle_test_range(i, Int, 10 * i, 10 * i + 1, []))
+    // Repeated interior scans make the group probe build the index.
+    let start = if i == 1 { 154 } else { 10 * i }
+    ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
   }
   ranges.add_range(bundle_test_range(16, Int, 2, 8, []))
   ranges.add_range(bundle_test_range(17, Int, 4, 5, []))
   ranges.add_range(bundle_test_range(18, Int, 7, 7, []))
   ranges.add_range(bundle_test_range(19, Int, 160, 164, []))
-  ranges.add_range(bundle_test_range(20, Int, 162, 162, []))
-  let (slots, _) = spill_test_homes(ranges, Array::make(21, 0), groups=[
+  ranges.add_range(bundle_test_range(20, Int, 170, 174, []))
+  // The last addition misses 162. Only catching up on the full suffix
+  // finds the earlier overlapping interval.
+  ranges.add_range(bundle_test_range(21, Int, 162, 162, []))
+  let (slots, _) = spill_test_homes(ranges, Array::make(22, 0), groups=[
     [16, 17],
   ])
-  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 1]")
+  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 0, 1]")
 }
 
 ///|
@@ -554,6 +573,12 @@ test "bundle conflict search preserves holes and fixed early endpoints" {
     assert_eq(bundle_spans_conflict(point, true, run, false), fixed)
   }
   assert_false(bundle_spans_conflict([], true, run, true))
+  // Alternate short skips and long jumps, ending exactly on a fixed def.
+  let gaps = [ for i in 0..<6 => span(i * 20 + 17) ]
+  gaps.push(span(249))
+  assert_false(bundle_spans_conflict(run, false, gaps, false))
+  assert_true(bundle_spans_conflict(run, false, gaps, true))
+  assert_true(bundle_spans_conflict(gaps, true, run, false))
 }
 
 ///|

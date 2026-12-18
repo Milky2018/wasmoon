@@ -155,25 +155,45 @@ fn bundle_span_runs_for_root(
 }
 
 ///|
-/// The current span ends before the other run starts. Ends are ordered
-/// because a run contains disjoint spans. Equal endpoints still conflict.
+/// Ends are ordered within a run. Walk short gaps directly and search
+/// longer gaps in a window proportional to the distance skipped.
+#inline
 fn advance_bundle_spans(
   spans : Array[BundlePlanSpan],
   index : Int32,
   start : ProgramPoint,
 ) -> Int32 {
-  let limit = spans.length()
-  if index + 1 == limit ||
-    compare_bundle_span_point(spans[limit - 1].end, start) < 0 {
-    return limit
+  let mut probe = index + 1
+  let stop = (spans.length() - probe).min(8) + probe
+  while probe < stop {
+    if compare_bundle_span_point(spans[probe].end, start) >= 0 {
+      return probe
+    }
+    probe += 1
   }
-  // Keep the two-pointer walk cheap when the runs interleave.
-  if index + 4 >= limit ||
-    compare_bundle_span_point(spans[index + 4].end, start) >= 0 {
-    return index + 1
+  if probe == spans.length() {
+    return probe
   }
-  let mut lo = index + 5
-  let mut hi = limit - 1
+  search_bundle_spans(spans, probe, start)
+}
+
+///|
+fn search_bundle_spans(
+  spans : Array[BundlePlanSpan],
+  first : Int32,
+  start : ProgramPoint,
+) -> Int32 {
+  let last = spans.length() - 1
+  if compare_bundle_span_point(spans[last].end, start) < 0 {
+    return spans.length()
+  }
+  let mut lo = first
+  let mut hi = first
+  while compare_bundle_span_point(spans[hi].end, start) < 0 {
+    lo = hi + 1
+    hi += (lo - first).min(last - hi)
+  }
+  // Equal endpoints still conflict.
   while lo < hi {
     let mid = lo + (hi - lo) / 2
     if compare_bundle_span_point(spans[mid].end, start) < 0 {
