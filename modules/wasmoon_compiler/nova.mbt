@@ -6,6 +6,7 @@ pub struct NovaCompiler {
   priv imports : Array[@artifact.ImportIdentity]
   priv manifest : @artifact.CompatibilityManifest
   priv sources : Array[Array[@types.InstructionSource]]
+  priv osr : Map[(Int32, Int32), @types.FuncType]
   priv mut frontend : (
     @wasm_frontend.TranslationContext,
     @wasm_milkir.WasmValidationContext,
@@ -78,7 +79,14 @@ pub fn NovaCompiler::prepare(
     context_shape=shape,
     policy=jit_artifact_policy(0, enable_cancellation, nan_canonicalization~),
   )
-  { context, imports, manifest, sources: instruction_sources, frontend: None, }
+  {
+    context,
+    imports,
+    manifest,
+    sources: instruction_sources,
+    frontend: None,
+    osr: {},
+  }
 }
 
 ///|
@@ -95,6 +103,7 @@ pub fn NovaCompiler::compile_function(
     budget~,
     mutable_callee~,
     sources~,
+    osr=Some(self.osr),
   ) catch {
     @nova.ExperimentalInstruction(ordinal, op) =>
       raise NovaExperimental(
@@ -125,6 +134,7 @@ pub fn NovaCompiler::compile_entry(
   index : Int32,
   budget~ : Int32? = None,
   optimize~ : Bool = false,
+  osr_ordinal~ : Int32 = 0,
   mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> @artifact.Artifact raise JITCompileError {
   let body_index = index - self.imports.length()
@@ -133,6 +143,9 @@ pub fn NovaCompiler::compile_entry(
   }
   let policy = { ..self.manifest.policy, call_binding: StableEntry, }
   let manifest = { ..self.manifest, policy, }
+  if osr_ordinal != 0 && (!optimize || !self.osr.contains((index, osr_ordinal))) {
+    raise LoweringFailed(index, "invalid Nova OSR entry")
+  }
   let (code, manifest) = if optimize {
     let plan : CompilationPlan = {
       code: self.context.module_,
@@ -142,8 +155,14 @@ pub fn NovaCompiler::compile_entry(
       subtype_reason: Some("tiered"),
       formbt: false,
       closed_table: false,
-      mutable_callee,
-      promotion: Some((body_index, self)),
+      // The continuation has a private signature. Even when the ordinary
+      // body is final, recursion must use the instance's normal call slot.
+      mutable_callee: if osr_ordinal == 0 {
+        mutable_callee
+      } else {
+        Some(i => i == index || (mutable_callee is Some(check) && check(i)))
+      },
+      promotion: Some((body_index, self, osr_ordinal)),
       mask: None,
       count: 1,
     }

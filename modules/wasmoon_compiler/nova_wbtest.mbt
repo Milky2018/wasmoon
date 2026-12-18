@@ -218,3 +218,30 @@ test "Nova keeps both loop locals in registers on the backedge" {
     assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
   }
 }
+
+///|
+test "Nova OSR uses a private signature and original byte offsets on both targets" {
+  let wat =
+    #|(module (func (param i32) (local i64)
+    #|   nop loop nop
+    #|     loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|   end unreachable))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (mod_, sources) = @parser.parse_module_with_sources(bytes)
+  let input = @validator.ValidatedModule::new(mod_)
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target, instruction_sources=sources)
+    let baseline = c.compile_entry(0, budget=Some(1))
+    assert_true(
+      baseline.functions[0].relocations.any(r => {
+        r.target is External({ name: "nova.bridge", })
+      }),
+    )
+    let osr = c.compile_entry(0, optimize=true, osr_ordinal=4).functions[0]
+    assert_eq(osr.identity.signature.params, [I32, I64])
+    let offset = sources[0].last().unwrap().byte_offset.to_int64()
+    assert_true(osr.sources.any(s => s.source.byte_offset == Some(offset)))
+    let ordinary = c.compile_entry(0, optimize=true).functions[0]
+    assert_eq(ordinary.identity.signature.params, [I32])
+  }
+}

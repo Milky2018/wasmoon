@@ -1,9 +1,31 @@
 ///|
 /// Locals written in the region and live at its branch target, in index order.
-fn Translator::region_local_params(self : Translator) -> Array[Int32] {
-  let params = self.local_regions[self.region_cursor].params
+fn Translator::region_local_params(
+  self : Translator,
+  prefix? : Int32,
+) -> Array[Int32] {
+  let region = self.local_regions[self.region_cursor]
+  let params = region.params
+  // On the path to the OSR loop the stack below each label can also
+  // arrive from the new entry. Negative indices encode these stack slots.
+  if self.osr is Some(entry) &&
+    self.region_cursor <= entry.region &&
+    entry.region < region.subtree_end {
+    for i in 0..<prefix.unwrap_or(self.value_stack.length()) {
+      params.push(-1 - i)
+    }
+  }
   self.region_cursor += 1
   params
+}
+
+///|
+fn Translator::carried(self : Translator, idx : Int32) -> Value {
+  if idx < 0 {
+    self.value_stack[-1 - idx]
+  } else {
+    self.locals[idx]
+  }
 }
 
 ///|
@@ -15,7 +37,7 @@ fn Translator::add_local_block_params(
   local_params : Array[Int32],
 ) -> Unit {
   for idx in local_params {
-    self.builder.add_block_param(block, self.locals[idx].ty) |> ignore
+    self.builder.add_block_param(block, self.carried(idx).ty) |> ignore
   }
 }
 
@@ -28,7 +50,7 @@ fn Translator::push_local_args(
   local_params : Array[Int32],
 ) -> Unit {
   for idx in local_params {
-    args.push(self.locals[idx])
+    args.push(self.carried(idx))
   }
 }
 
@@ -42,6 +64,10 @@ fn Translator::adopt_local_params(
   start : Int32,
 ) -> Unit {
   for i, idx in local_params {
-    self.locals[idx] = block.params[start + i].0
+    if idx < 0 {
+      self.value_stack[-1 - idx] = block.params[start + i].0
+    } else {
+      self.locals[idx] = block.params[start + i].0
+    }
   }
 }

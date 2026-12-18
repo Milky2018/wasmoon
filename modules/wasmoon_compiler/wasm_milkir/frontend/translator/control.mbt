@@ -90,6 +90,12 @@ fn Translator::translate_if(
 
   // Save locals at entry for else branch
   let saved_locals = self.locals.copy()
+  // Only an OSR edge can replace the immutable prefix in the then arm.
+  let saved_stack = if self.osr is Some(_) && !self.value_stack.is_empty() {
+    Some(self.value_stack.copy())
+  } else {
+    None
+  }
 
   // Translate then body
   self.builder.switch_to_block(then_block)
@@ -124,6 +130,11 @@ fn Translator::translate_if(
   }
 
   // Restore locals to entry state for else branch
+  if saved_stack is Some(stack) {
+    for i, v in stack {
+      self.value_stack[i] = v
+    }
+  }
   for i, loc in saved_locals {
     self.locals[i] = loc
   }

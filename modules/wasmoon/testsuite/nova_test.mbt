@@ -513,3 +513,57 @@ test "Nova reloads the outer loop register after leaving a try" {
     content="matched",
   )
 }
+
+///|
+test "OSR comparison excludes continuations installed by the start function" {
+  let wat =
+    #|(module
+    #|  (func $start (local i32)
+    #|    i32.const 10 local.set 0
+    #|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end)
+    #|  (start $start)
+    #|  (func (export "run") (result i32) i32.const 42))
+  let result = @testsuite.compare_jit_interp(wat, "run", [], osr=true)
+  inspect(
+    result,
+    content=(
+      #|JIT: Error: expected an OSR continuation
+      #|Interpreter: I32(42)
+      #|Result: MISMATCH
+    ),
+  )
+}
+
+///|
+test "OSR preserves memory on a taken br_table" {
+  let wat =
+    #|(module (memory 1)
+    #| (func (export "run") (param i32) (result i32)
+    #|   i32.const 0 i32.const 7 i32.store
+    #|   block $done
+    #|     loop $again
+    #|       i32.const 0 i32.const 0 i32.load local.get 0 i32.add i32.store
+    #|       local.get 0 i32.const 1 i32.sub local.tee 0
+    #|       br_table $done $again
+    #|     end
+    #|   end
+    #|   i32.const 0 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(100)], osr=true),
+    content="matched",
+  )
+}
+
+///|
+test "OSR enters a deeply nested loop and exits to an enclosing block" {
+  let wat = "(module (func (export \"run\") (param i32) (result i32) " +
+    "i32.const 37 block $exit " +
+    "loop ".repeat(32) +
+    "local.get 0 i32.const 1 i32.sub local.tee 0 br_table $exit 0 " +
+    "end ".repeat(32) +
+    "end i32.const 5 i32.add))"
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(20)], osr=true),
+    content="matched",
+  )
+}

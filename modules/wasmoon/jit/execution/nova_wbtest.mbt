@@ -401,6 +401,39 @@ test "Tiered passes vectors and references through a promoted callee" {
 }
 
 ///|
+test "OSR preserves cached locals, loop exits and exactly-once side effects" {
+  let wat =
+    #|(module (global $g (mut i32) (i32.const 0))
+    #| (func (param i32) (result i32) (local i32)
+    #|   global.get $g i32.const 1 i32.add global.set $g
+    #|   i32.const 7 local.set 1
+    #|   block $done
+    #|     loop $again
+    #|       local.get 0 i32.eqz br_if $done
+    #|       local.get 0 local.get 1 i32.add local.set 1
+    #|       local.get 0 i32.const 1 i32.sub local.set 0
+    #|       br $again
+    #|     end
+    #|   end
+    #|   global.get $g i32.const 1000 i32.mul local.get 1 i32.add))
+  for enable_cancellation in [false, true] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let (instance, ctx) = instantiate_nova(
+      store,
+      nova_input(wat),
+      Imports(store),
+      budget=Some(10),
+      enable_cancellation~,
+    )
+    defer ctx.close()
+    assert_eq(ctx.call_core_func(store, instance, 0, [I32(20)]), [I32(1217)])
+    assert_eq(ctx.call_core_func(store, instance, 0, [I32(10)]), [I32(2062)])
+    assert_eq(ctx.jit_module.nova_counts(), (1, 1))
+  }
+}
+
+///|
 test "Tiered preserves loop locals through polls and charges taken backedges" {
   let input = nova_input(
     (

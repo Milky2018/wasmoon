@@ -172,7 +172,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         Word,
       ])
     ElemDrop(elem) => self.helper(ElemDrop, [Imm(elem)])
-    RefNull(_) => cache.push(Const(0L))
+    // Keep null and tagged i31 values visible as references to OSR.
+    RefNull(_) => {
+      out.imm(0, 0L)
+      cache.root_result()
+    }
     RefFunc(i) => {
       self.helper(FunctionReference, [Imm(i)])
       cache.root_result()
@@ -191,10 +195,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     RefEqInstr => self.compare(RawEq, true)
     RefI31 => {
-      cache.push(Const(1L))
-      cache.binary(Shl, false)
-      cache.push(Const(1L))
-      cache.binary(Or, false)
+      cache.take(0)
+      // The low bit is the tag. Doubling in i32 discards the high bit.
+      out.binary(Add, false, src=0)
+      out.add_immediate(1, false)
+      cache.root_result()
     }
     I31GetS | I31GetU => {
       cache.take(0)

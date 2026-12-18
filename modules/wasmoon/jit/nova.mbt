@@ -5,6 +5,7 @@ priv struct NovaState {
   budget : Int32?
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
+  osr : Map[(Int32, Int32), Int64]
   resolving : Set[Int32]
   mut standalone_error : @runtime.RuntimeError?
   mut promoted : Int32
@@ -24,6 +25,7 @@ fn NovaState::new(
     budget,
     resources,
     images: [],
+    osr: {},
     resolving: Set([]),
     standalone_error: None,
     promoted: 0,
@@ -38,6 +40,7 @@ fn NovaState::release(self : NovaState) -> Unit {
     image.release()
   }
   self.images.clear()
+  self.osr.clear()
 }
 
 ///|
@@ -73,7 +76,13 @@ pub fn JITModule::load_nova(
 ///|
 pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
   guard self.nova is Some(state) else { return (0, 0) }
-  (state.images.length() - state.promoted - state.experimental, state.promoted)
+  (
+    state.images.length() -
+    state.promoted -
+    state.experimental -
+    state.osr.length(),
+    state.promoted,
+  )
 }
 
 ///|
@@ -83,15 +92,28 @@ pub fn JITModule::nova_experimental_count(self : JITModule) -> Int32 {
 }
 
 ///|
+/// Count installed loop continuations separately from ordinary promotions.
+pub fn JITModule::nova_osr_count(self : JITModule) -> Int32 {
+  guard self.nova is Some(state) else { return 0 }
+  state.osr.length()
+}
+
+///|
 fn JITModule::resolve_entry(
   self : JITModule,
   state : NovaState,
-  index : Int32,
+  frame : @wasmoon_jit.HostcallFrame,
   on_error : (@runtime.RuntimeError) -> Bool,
 ) -> @wasmoon_jit.NativeHostcallOutcome {
+  let index = frame.argument(0).to_int()
+  let ordinal = frame.argument(1).to_int()
+  if ordinal != 0 && state.osr.get((index, ordinal)) is Some(entry) {
+    frame.set_result(0, entry)
+    return HostcallCompleted
+  }
   guard state.resolving.insert_and_check(index) else { return HostcallTrap(8) }
   defer state.resolving.remove(index) |> ignore
-  self.publish_entry(state, index) catch {
+  let entry = self.publish_entry(state, index, ordinal) catch {
     e => {
       let error : @runtime.RuntimeError = match e {
         @wasmoon_jit.JitInstallError::CodeQuotaExceeded =>
@@ -104,6 +126,7 @@ fn JITModule::resolve_entry(
       return HostcallTrap(8)
     }
   }
+  frame.set_result(0, entry)
   HostcallCompleted
 }
 
@@ -112,7 +135,8 @@ fn JITModule::publish_entry(
   self : JITModule,
   state : NovaState,
   index : Int32,
-) -> Unit raise Error {
+  ordinal : Int32,
+) -> Int64 raise Error {
   guard self.context is Some(context) &&
     state.entries.has_body(index) is Some(promote) else {
     fail("invalid Nova function index")
@@ -123,6 +147,7 @@ fn JITModule::publish_entry(
       index,
       budget=if optimize { None } else { state.budget },
       optimize~,
+      osr_ordinal=ordinal,
       code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
     )
   }
@@ -136,7 +161,10 @@ fn JITModule::publish_entry(
   errdefer image.release()
   let body = image.functions()[0]
   let sources = body.sources()
-  guard context.ctx.register_safepoints(index, body.safepoints()) else {
+  // OSR continuations cannot allocate guest objects. Their private code
+  // must not overwrite the ordinary entry's allocation stack maps.
+  guard ordinal != 0 ||
+    context.ctx.register_safepoints(index, body.safepoints()) else {
     fail("Nova safepoint registration failed")
   }
   // Keep earlier versions alive across nested calls and suspended invocations.
@@ -152,10 +180,12 @@ fn JITModule::publish_entry(
     end: body.code_address() + body.code_size().to_int64(),
     func_idx: index,
   })
-  self.functions[index] = {
-    ..self.functions[index],
-    code_size: body.code_size(),
-    source_ranges: sources,
+  if ordinal == 0 {
+    self.functions[index] = {
+      ..self.functions[index],
+      code_size: body.code_size(),
+      source_ranges: sources,
+    }
   }
   let ranges = self.native_code_ranges()
   context.ctx.set_code_ranges(ranges)
@@ -164,6 +194,10 @@ fn JITModule::publish_entry(
   }
   if self.trap_code is Some(code) {
     code.set_ranges(ranges)
+  }
+  if ordinal != 0 {
+    state.osr[(index, ordinal)] = body.entry_address()
+    return body.entry_address()
   }
   if promote {
     state.promoted += 1
@@ -179,4 +213,5 @@ fn JITModule::publish_entry(
       state.budget.unwrap_or(-1).to_int64()
     },
   )
+  body.entry_address()
 }

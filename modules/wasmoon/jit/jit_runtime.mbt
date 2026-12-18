@@ -1555,7 +1555,7 @@ pub fn JITModule::set_hostcall_frame_callback(
     if self.nova is Some(state) {
       context.ctx.set_hostcall_frame_callback(frame => {
         if frame.function == @wasmoon_jit.NOVA_RESOLVE {
-          self.resolve_entry(state, frame.argument(0).to_int(), on_nova_error)
+          self.resolve_entry(state, frame, on_nova_error)
         } else {
           callback(frame)
         }

@@ -295,7 +295,7 @@ pub struct CompilationPlan {
   priv formbt : Bool
   priv closed_table : Bool
   priv mutable_callee : ((Int32) -> Bool)?
-  priv promotion : (Int32, NovaCompiler)?
+  priv promotion : (Int32, NovaCompiler, Int32)?
 }
 
 ///|
@@ -940,7 +940,7 @@ pub fn CompilationPlan::compile(
     }
   }
   let (translation_ctx, wasm_validation_context) = if promotion
-    is Some((_, nova)) &&
+    is Some((_, nova, _)) &&
     nova.frontend is Some(frontend) {
     frontend
   } else {
@@ -953,7 +953,7 @@ pub fn CompilationPlan::compile(
       memory_max_override=actual_memory_max,
     )
     let frontend = (ctx, @wasm_frontend.wasm_validation_context(ctx))
-    if promotion is Some((_, nova)) {
+    if promotion is Some((_, nova, _)) {
       nova.frontend = Some(frontend)
     }
     frontend
@@ -1052,6 +1052,14 @@ pub fn CompilationPlan::compile(
       func_name=Some(func_name),
     )
     let code = mod_.codes[i]
+    let sources = instruction_sources.get(i).unwrap_or([])
+    let (func_type, locals, osr_ordinal) = if promotion
+      is Some((_, nova, ordinal)) &&
+      ordinal != 0 {
+      (nova.osr[(func_idx, ordinal)], ReadOnlyArray::from_array([]), ordinal)
+    } else {
+      (func_type, code.locals, 0)
+    }
     let translation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
     } else {
@@ -1071,13 +1079,10 @@ pub fn CompilationPlan::compile(
         translation_ctx,
         func_name,
         func_type,
-        code.locals,
+        locals,
         code.body,
-        instruction_sources=if i < instruction_sources.length() {
-          instruction_sources[i]
-        } else {
-          []
-        },
+        instruction_sources=sources,
+        osr_ordinal~,
       )
       if nan_canonicalization {
         @optimize.canonicalize_nans(translated)
@@ -1320,7 +1325,7 @@ pub fn CompilationPlan::compile(
       )
     }
   }
-  if promotion is Some((body, _)) {
+  if promotion is Some((body, _, _)) {
     compile_body(body, num_imports + body, None)
   } else {
     compile_planned_functions(
