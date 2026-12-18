@@ -313,24 +313,60 @@ test "interior spill reuse indexes fragments and subsequent additions" {
 }
 
 ///|
-test "a single interior scan defers the spill index" {
-  let slots = []
-  append_spill_home_slot(slots, 0, 0L, 1L)
-  let slot = slots[0]
-  for i in 0..<17 {
-    slot.occupants.push({ id: i, class: Int, })
+test "ordered spills and a single inversion need at most one history scan" {
+  let n = 128
+  for swap in [false, true] {
+    let ranges = LiveRangeSet([0])
+    for i in 0..<n {
+      let pos = if swap && (i == 16 || i == 17) { i ^ 1 } else { i }
+      ranges.add_range(bundle_test_range(i, Int, 2 * pos, 2 * pos + 1, []))
+    }
+    let (slots, checks) = spill_test_homes(ranges, Array::make(n, 0))
+    assert_true(slots.all(slot => slot == 0))
+    // One pool lookup per value after the first. Only the inversion
+    // needs a bidirectional check against the 17 previous occupants.
+    assert_eq(checks, n - 1 + (if swap { 2 * 17 } else { 0 }))
   }
-  slot.scan_work = slot.occupants.length()
-  assert_false(slot.should_index())
-  slot.scan_work += slot.occupants.length()
-  assert_true(slot.should_index())
+}
+
+///|
+test "interleaved spill groups bound work within the first interior probe" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<(2 * n) {
+    ranges.add_range(bundle_test_range(i, Int, 2 * i, 2 * i + 1, []))
+  }
+  let groups = [[ for i in 0..<n => 2 * i ], [ for i in 0..<n => 2 * i + 1 ]]
+  let (slots, checks) = spill_test_homes(ranges, Array::make(2 * n, 0), groups~)
+  assert_true(slots.all(slot => slot == 0))
+  assert_true(checks <= 8 * n, msg="\{checks} compatibility checks")
+}
+
+///|
+test "an interrupted fragment scan still catches a late conflict" {
+  let n = 32
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    ranges.add_range(bundle_test_range(i, Int, 256 + 2 * i, 257 + 2 * i, []))
+  }
+  // Exhaust the budget against the newest occupant, then conflict with
+  // the oldest one at the last fragment's inclusive endpoint.
+  let split = bundle_test_range(n, Int, 0, 0, [])
+  for i in 1..<=128 {
+    let point = ProgramPoint(0, 2 * i)
+    split.add_range(ProgramRange(point, point))
+  }
+  ranges.add_range(split)
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 1, 0))
+  assert_eq(slots[n], 1)
+  assert_true(checks < 2 * n, msg="\{checks} compatibility checks")
 }
 
 ///|
 test "indexed spill groups retain the longer fragment and later additions" {
   let ranges = LiveRangeSet([0])
   for i in 0..<16 {
-    // Repeated interior scans make the group probe build the index.
+    // Repeated interior scans trigger indexing before the late probes.
     let start = if i == 1 { 154 } else { 10 * i }
     ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
   }
@@ -342,10 +378,13 @@ test "indexed spill groups retain the longer fragment and later additions" {
   // The last addition misses 162. Only catching up on the full suffix
   // finds the earlier overlapping interval.
   ranges.add_range(bundle_test_range(21, Int, 162, 162, []))
-  let (slots, _) = spill_test_homes(ranges, Array::make(22, 0), groups=[
+  // The consecutive-slot shortcut no longer covers [2, 8]. The index
+  // must still see its tail beyond the nested interval [4, 5].
+  ranges.add_range(bundle_test_range(22, Int, 7, 7, []))
+  let (slots, _) = spill_test_homes(ranges, Array::make(23, 0), groups=[
     [16, 17],
   ])
-  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 0, 1]")
+  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 0, 1, 2]")
 }
 
 ///|
