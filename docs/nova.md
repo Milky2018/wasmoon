@@ -80,8 +80,10 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
   registers and frame slots. Validated instructions supply operand widths.
   A write spills any live aliases of the old local. Integer arithmetic can
   update the left operand in place using seven registers on AArch64 or
-  three on x64. Both targets cache four floating-point results. Adjacent
-  integer comparisons and branches share flags.
+  three on x64. Constant shifts and rotates use masked immediate counts.
+  Bitwise operations use immediate masks when the target can encode them.
+  Both targets cache four floating-point results. Adjacent integer
+  comparisons and branches share flags.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
@@ -106,9 +108,12 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 ### Runtime contracts
 
 - Both tiers use the [Wasm calling convention](jit-abi.md).
-  Preserve live caller-saved values, pass the callee's VMContext and move
-  arguments in parallel. On x64, save R12 before using it as the hidden
-  result pointer for a nested call. Host calls use the existing bridges.
+  Nova spills live values across calls and forwards integer arguments
+  directly to ABI registers, spilling sources that an earlier move would
+  overwrite. A single integer result stays in a register. Calls that
+  publish GC roots use frame slots across the runtime helpers. On x64,
+  save R12 before using it as the hidden result pointer for a nested call.
+  Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
   division traps, and record guest source locations. Check the exclusive
   end against the current memory descriptor, including carry for memory64.

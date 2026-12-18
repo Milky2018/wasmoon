@@ -179,6 +179,33 @@ fn Compiler::invoke_ref(
 }
 
 ///|
+/// Spill values live across the call. Integer arguments can be forwarded
+/// unless an earlier ABI destination would overwrite their source (x64).
+fn CacheState::prepare_arguments(
+  self : CacheState,
+  first : Int32,
+  plan : @abi.InternalCallPlan,
+) -> Unit {
+  self.sync(count=first)
+  let mut written = 0
+  for i, arg in plan.arguments {
+    let slot = first + i - 1
+    if arg is CallRegister(r) && r.class is Int {
+      if i > 0 {
+        match self.stack[slot] {
+          Reg(src) if (written & (1 << src)) == 0 => ()
+          Slot(_) | Const(_) => ()
+          _ => self.spill(slot)
+        }
+      }
+      written = written | (1 << r.id)
+    } else {
+      self.spill(slot)
+    }
+  }
+}
+
+///|
 fn CacheState::invoke(
   self : CacheState,
   index : Int32?,
@@ -204,11 +231,13 @@ fn CacheState::invoke(
   guard self.next() * 8 + total <= 32768 && result_end * 8 + area <= 32768 else {
     raise CompileError("outgoing frame too large")
   }
-  self.sync()
   let roots = if tail is None {
     self.enter_roots(result_end, indirect=index is None)
   } else {
     None
+  }
+  if roots is None {
+    self.prepare_arguments(first, plan)
   }
   // Probe large outgoing areas just like the entry frame.
   for left = total; left > 0; left = left - 4096 {
@@ -221,7 +250,12 @@ fn CacheState::invoke(
     let src = total + (if i == 0 { 0 } else { 8 * self.homes[first + i - 1] })
     match arg {
       CallRegister(r) =>
-        if r.class is Int {
+        if r.class is Int && i > 0 {
+          match self.stack[first + i - 1] {
+            Slot(j) | Root(j) => out.load(r.id, out.sp, total + j * 8)
+            loc => self.read(loc, r.id)
+          }
+        } else if r.class is Int {
           out.load(r.id, out.sp, src)
         } else if sig.params[i - 1] is V128 {
           out.vector_slot(r.id, src, false)
@@ -285,6 +319,15 @@ fn CacheState::invoke(
   }
   if save_r12 {
     out.load(12, out.sp, plan.result_area_size)
+  }
+  // A single integer needs no result area. Keep it out of the frame
+  // unless the root teardown below will call back into the runtime.
+  if roots is None &&
+    sig.results is [I32 | I64] &&
+    plan.results is [CallResultRegister(r)] {
+    self.truncate(first)
+    out.mov(self.reserve_result(), r.id)
+    return
   }
   self.restore(first, sig.results)
   for i, res in plan.results {
@@ -369,8 +412,10 @@ fn Compiler::helper(
   scratch_end~ : Int32 = 0,
 ) -> Unit {
   let cache = self.cache
-  cache.sync()
   let frame = if allocates { cache.enter_roots(scratch_end) } else { None }
+  if frame is None {
+    cache.sync()
+  }
   cache.runtime_call(self.ctx.symbols.symbol_name(helper), args, context~)
   if frame is Some(slot) {
     cache.out.store(0, slot * 8 + 32)

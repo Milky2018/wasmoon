@@ -52,6 +52,27 @@ test "Nova reuses integer operands across spills, shifts and local writes" {
 }
 
 ///|
+test "Nova masks constant shift counts and preserves logical immediate widths" {
+  for ty in ["i32", "i64"] {
+    for op in ["shl", "shr_s", "shr_u", "rotl", "rotr", "and", "or", "xor"] {
+      let large = if ty == "i32" { "0x81234567" } else { "0x12345678ffffffff" }
+      let wat =
+        $|(module (func (export "run") (result \{ty} \{ty} \{ty} \{ty} \{ty} \{ty} \{ty})
+        $|  (local \{ty}) \{ty}.const -1234567 local.set 0
+        $|  local.get 0 \{ty}.const 0 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const -1 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 32 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 65 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 0xff00ff00 \{ty}.\{op}
+        $|  local.get 0 \{ty}.const 0xffffffff \{ty}.\{op}
+        $|  local.get 0 \{ty}.const \{large} \{ty}.\{op}))
+      let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+      guard result.matched() else { fail("\{ty}.\{op}: \{result}") }
+    }
+  }
+}
+
+///|
 test "Nova distinguishes signed and unsigned division, remainder and comparisons" {
   for ty in ["i32", "i64"] {
     for op in ["div", "rem", "lt", "le", "gt", "ge"] {
@@ -79,6 +100,44 @@ test "Nova recursive call" {
     #|    end))
   inspect(
     @testsuite.compare_jit_interp(wat, "run", [I64(12L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova forwards call operands across overlapping ABI registers and stack arguments" {
+  // The fifth argument starts in R8 on x64, the fourth argument's destination.
+  let wat =
+    #|(module
+    #|  (func $mix (param i64 i64 i64 i64 i64 i64 i64 i64) (result i64)
+    #|    local.get 0 local.get 1 i64.sub local.get 2 i64.add
+    #|    local.get 3 i64.sub local.get 4 i64.add local.get 7 i64.sub)
+    #|  (func (export "run") (param i64) (result i64 i64)
+    #|    local.get 0
+    #|    local.get 0 i64.const 11 i64.add local.tee 0
+    #|    i64.const 2 local.get 0 i64.const 4
+    #|    local.get 0 i64.const 5 i64.mul
+    #|    i64.const 6 i64.const 7 local.get 0 call $mix
+    #|    i64.const 3 i64.rotl local.get 0 i64.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I64(47L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova publishes live roots while passing computed integers across a call" {
+  let wat =
+    #|(module
+    #|  (type $s (struct (field i32)))
+    #|  (func $make (param i32) (result i32)
+    #|    local.get 0 struct.new $s struct.get $s 0)
+    #|  (func (export "run") (result i32) (local i32)
+    #|    i32.const 17 struct.new $s
+    #|    i32.const 23 i32.const 4 i32.shl call $make
+    #|    local.set 0 struct.get $s 0 local.get 0 i32.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
     content="matched",
   )
 }

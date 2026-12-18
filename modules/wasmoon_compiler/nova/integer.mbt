@@ -76,6 +76,74 @@ fn Asm::binary(
 }
 
 ///|
+/// Return false without emitting if the constant needs a register.
+fn Asm::binary_immediate(
+  self : Asm,
+  op : Binary,
+  wide : Bool,
+  dst : Int32,
+  k : Int64,
+) -> Bool {
+  match op {
+    Shl | Shr | Sar | Rol | Ror => {
+      let mask = if wide { 63 } else { 31 }
+      let amount = k.to_int() & mask
+      if self.arm {
+        let width : @a64.GprWidth = if wide { W64 } else { W32 }
+        let shift : @a64.AArch64Shift = match op {
+          Shl => Lsl
+          Shr => Lsr
+          Sar => Asr
+          _ => Ror
+        }
+        let count = if op is Rol { -amount & mask } else { amount }
+        self.a.emit_word(
+          @a64.encode_shift_immediate(width, shift, count, dst, dst),
+        )
+      } else {
+        let width : @x64.GprEncodingWidth = if wide { R64 } else { R32 }
+        let shift : @x64.GprShiftOp = match op {
+          Shl => Shl
+          Shr => Shr
+          Sar => Sar
+          Rol => Rol
+          _ => Ror
+        }
+        self.x.x86_emit_gpr_shift_imm8(shift, width, dst, amount)
+      }
+    }
+    Add | Sub if k >= -4095L && k <= 4095L => {
+      let delta = if op is Add { k.to_int() } else { -k.to_int() }
+      self.add_immediate(delta, wide, dst~)
+    }
+    And | Or | Xor =>
+      if self.arm {
+        let width : @a64.GprWidth = if wide { W64 } else { W32 }
+        let logical : @a64.AArch64ImmOp = match op {
+          And => And
+          Or => Orr
+          _ => Eor
+        }
+        let bits = k.reinterpret_as_uint64()
+        guard @a64.valid_imm_binary(width, logical, bits) else { return false }
+        self.a.emit_word(@a64.encode_imm_binary(width, logical, bits, dst, dst))
+      } else {
+        // The 64-bit encoding sign-extends imm32.
+        guard !wide || k.to_int().to_int64() == k else { return false }
+        let width : @x64.GprEncodingWidth = if wide { R64 } else { R32 }
+        let logical : @x64.GprImmediateOp = match op {
+          And => And
+          Or => Or
+          _ => Xor
+        }
+        self.x.x86_emit_gpr_imm(logical, width, dst, k.to_int())
+      }
+    _ => return false
+  }
+  true
+}
+
+///|
 fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
   self.test_zero(1, wide~)
   self.check(RawNe, IntegerDivisionByZero)

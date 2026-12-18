@@ -104,6 +104,31 @@ test "Nova updates cached integer results in place on both targets" {
 }
 
 ///|
+test "Nova passes cached integers directly and uses single immediate instructions" {
+  let source =
+    #|(module
+    #| (func $id (param i64) (result i64) local.get 0)
+    #| (func (param i64) (result i64)
+    #|   local.get 0 i64.const 1 i64.add call $id
+    #|   i64.const 67 i64.rotl i64.const 63 i64.and
+    #|   i64.const 5 i64.shr_s))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(1)
+    let call = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
+    // Load VMContext, move argument, call, move result.
+    assert_eq(call.length, if target is AArch64 { 16 } else { 15 })
+    for line in [6, 8, 10] {
+      let op = body.sources
+        .iter()
+        .find_first(s => s.source.line == line)
+        .unwrap()
+      assert_eq(op.length, 4)
+    }
+  }
+}
+
+///|
 test "Nova reports unsupported instructions without switching compilers" {
   let source = "(module (tag $t) (func nop suspend $t))"
   let c = NovaCompiler::prepare(
