@@ -155,6 +155,37 @@ fn bundle_span_runs_for_root(
 }
 
 ///|
+/// The current span ends before the other run starts. Ends are ordered
+/// because a run contains disjoint spans. Equal endpoints still conflict.
+fn advance_bundle_spans(
+  spans : Array[BundlePlanSpan],
+  index : Int32,
+  start : ProgramPoint,
+) -> Int32 {
+  let limit = spans.length()
+  if index + 1 == limit ||
+    compare_bundle_span_point(spans[limit - 1].end, start) < 0 {
+    return limit
+  }
+  // Keep the two-pointer walk cheap when the runs interleave.
+  if index + 4 >= limit ||
+    compare_bundle_span_point(spans[index + 4].end, start) >= 0 {
+    return index + 1
+  }
+  let mut lo = index + 5
+  let mut hi = limit - 1
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if compare_bundle_span_point(spans[mid].end, start) < 0 {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
 fn bundle_spans_conflict(
   lhs : Array[BundlePlanSpan],
   lhs_has_fixed_def : Bool,
@@ -177,9 +208,9 @@ fn bundle_spans_conflict(
       right.start
     }
     if compare_bundle_span_point(left_start, right.end) > 0 {
-      rhs_index += 1
+      rhs_index = advance_bundle_spans(rhs, rhs_index, left_start)
     } else if compare_bundle_span_point(right_start, left.end) > 0 {
-      lhs_index += 1
+      lhs_index = advance_bundle_spans(lhs, lhs_index, right_start)
     } else {
       return true
     }

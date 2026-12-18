@@ -453,6 +453,25 @@ test "spill-home groups follow spillset lineage after layout sorting" {
 }
 
 ///|
+test "bundle conflict search preserves holes and fixed early endpoints" {
+  fn span(i : Int32) -> BundlePlanSpan {
+    bundle_span(ProgramRange(ProgramPoint(0, i), ProgramPoint(0, i)), [0])
+  }
+  let run = [ for i in 0..<64 => span(i * 4) ]
+  for i in 0..<260 {
+    let point = [span(i)]
+    assert_eq(
+      bundle_spans_conflict(run, false, point, false),
+      i <= 252 && i % 4 == 0,
+    )
+    let fixed = i <= 253 && i % 4 <= 1
+    assert_eq(bundle_spans_conflict(run, false, point, true), fixed)
+    assert_eq(bundle_spans_conflict(point, true, run, false), fixed)
+  }
+  assert_false(bundle_spans_conflict([], true, run, true))
+}
+
+///|
 test "production bundle plan rejects incompatible range contracts" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let r1 : PhysicalReg = { id: 1, class: Int, }
