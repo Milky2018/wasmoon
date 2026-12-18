@@ -1,16 +1,27 @@
 ///|
-fn spill_homes_can_share(
+/// None means the scan ran out of work budget before deciding this pair.
+fn SpillHomeSlot::scan_pair(
+  self : SpillHomeSlot,
   ranges : LiveRangeSet,
   lhs : VirtualReg,
   rhs : VirtualReg,
-) -> Bool {
+  can_index : Bool,
+) -> Bool? {
   guard ranges.get_by_vreg(lhs) is Some(left) &&
     ranges.get_by_vreg(rhs) is Some(right) else {
-    return false
+    return Some(false)
   }
   let mut i = 0
   let mut j = 0
   while i < left.ranges.length() && j < right.ranges.length() {
+    if can_index {
+      if self.scan_budget > 0 {
+        self.scan_budget -= 1
+      } else if self.fragment_count >= 16 {
+        // Tiny histories cost less to scan than to look up in a tree.
+        return None
+      }
+    }
     let a = left.ranges[i]
     let b = right.ranges[j]
     if a.end.compare_with_order(b.start, ranges.block_order) < 0 {
@@ -18,10 +29,10 @@ fn spill_homes_can_share(
     } else if b.end.compare_with_order(a.start, ranges.block_order) < 0 {
       j += 1
     } else {
-      return false
+      return Some(false)
     }
   }
-  true
+  Some(true)
 }
 
 ///|
@@ -47,6 +58,7 @@ fn[F : FunctionView] build_spill_home_groups(
   register_homes : FixedArray[PhysicalReg?],
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
+  let classified = function.has_spill_slot_classes()
   let groups : Array[Array[VirtualReg]] = []
   let values_by_spill_set : Array[Array[VirtualReg]?] = Array::make(
     spill_sets.length(),
@@ -57,26 +69,31 @@ fn[F : FunctionView] build_spill_home_groups(
       continue
     }
     let spill_set = segment_spill_set[segment_id]
-    if spill_set < 0 {
+    // A value starts in one bundle and split segments inherit its spill set.
+    // Reuse the output array as a visited mark during collection.
+    if spill_set < 0 || group_by_value[segment.value.id] >= 0 {
       continue
     }
+    group_by_value[segment.value.id] = spill_set
     match values_by_spill_set[spill_set] {
       None => values_by_spill_set[spill_set] = Some([segment.value])
-      Some(values) =>
-        if !values.contains(segment.value) {
-          values.push(segment.value)
-        }
+      Some(values) => values.push(segment.value)
     }
   }
+  group_by_value.fill(-1)
   for candidates in values_by_spill_set {
     guard candidates is Some(values) && values.length() > 1 else { continue }
     let compatible_groups : Array[Array[VirtualReg]] = []
     for value in values {
       let mut selected = -1
       for index, group in compatible_groups {
-        let compatible = group.all(grouped_value => {
-          spill_home_types_match(function, value, grouped_value)
-        })
+        let compatible = if classified {
+          spill_home_types_match(function, value, group[0], symmetric=true)
+        } else {
+          group.all(grouped_value => {
+            spill_home_types_match(function, value, grouped_value)
+          })
+        }
         if compatible {
           selected = index
           break
@@ -108,8 +125,13 @@ fn[F : FunctionView] spill_home_candidates_can_share(
   ranges : LiveRangeSet,
   group_by_value : Array[Int32],
   candidates : Array[VirtualReg],
-  occupants : Array[VirtualReg],
+  slot : SpillHomeSlot,
+  can_index : Bool,
 ) -> Bool {
+  if can_index && slot.fragments is Some(_) {
+    return slot.fits_holes(ranges, candidates)
+  }
+  let occupants = slot.occupants
   for candidate in candidates {
     // Recent occupants are more likely to overlap. Keep first-fit slot order
     // and check the entire history before accepting a slot.
@@ -120,9 +142,14 @@ fn[F : FunctionView] spill_home_candidates_can_share(
       }
       let same_affinity_group = group_by_value[candidate.id] >= 0 &&
         group_by_value[candidate.id] == group_by_value[occupant.id]
-      if !same_affinity_group &&
-        !spill_homes_can_share(ranges, candidate, occupant) {
-        return false
+      if !same_affinity_group {
+        match slot.scan_pair(ranges, candidate, occupant, can_index) {
+          Some(true) => ()
+          Some(false) => return false
+          // No candidate has been committed. Recheck the entire group
+          // against the index, including the partially scanned pair.
+          None => return slot.fits_holes(ranges, candidates)
+        }
       }
     }
   }
@@ -135,6 +162,10 @@ fn[F : FunctionView] spill_home_candidates_can_share(
 priv struct SpillHomeSlot {
   id : Int32
   occupants : Array[VirtualReg]
+  mut fragment_count : Int32
+  mut scan_budget : Int32
+  mut indexed_count : Int32
+  mut fragments : @sorted_map.SortedMap[Int64, Int64]?
   // Unlike the index below, these bounds cover all fragments in this slot.
   mut min_start : Int64
   mut max_end : Int64
@@ -143,16 +174,89 @@ priv struct SpillHomeSlot {
 }
 
 ///|
+/// The index holds disjoint closed intervals, so the last start at or
+/// before end also has the greatest end among possible overlaps.
+fn overlapping_spill_fragment(
+  index : @sorted_map.SortedMap[Int64, Int64],
+  start : Int64,
+  end : Int64,
+) -> (Int64, Int64)? {
+  match index.last_le(end) {
+    Some((_, right)) as hit if right >= start => hit
+    _ => None
+  }
+}
+
+///|
+/// Keep the union of occupied fragments. Members of the same affinity
+/// group can overlap, so a later start must not hide a longer interval.
+fn index_spill_fragments(
+  index : @sorted_map.SortedMap[Int64, Int64],
+  ranges : LiveRangeSet,
+  values : ArrayView[VirtualReg],
+) -> Unit {
+  for value in values {
+    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+      let mut start = ordered_program_point_key(
+        fragment.start,
+        ranges.block_order,
+      )
+      let mut end = ordered_program_point_key(fragment.end, ranges.block_order)
+      while overlapping_spill_fragment(index, start, end) is Some((left, right)) {
+        index.remove(left)
+        start = start.min(left)
+        end = end.max(right)
+      }
+      index[start] = end
+    }
+  }
+}
+
+///|
+fn SpillHomeSlot::fits_holes(
+  self : SpillHomeSlot,
+  ranges : LiveRangeSet,
+  candidates : Array[VirtualReg],
+) -> Bool {
+  let index = match self.fragments {
+    Some(index) => index
+    None => {
+      let index = @sorted_map.SortedMap([])
+      self.fragments = Some(index)
+      index
+    }
+  }
+  // Sequential appends only extend the slot bounds. Catch up on the
+  // unindexed suffix when another probe actually needs the holes.
+  if self.indexed_count < self.occupants.length() {
+    index_spill_fragments(index, ranges, self.occupants[self.indexed_count:])
+    self.indexed_count = self.occupants.length()
+  }
+  for value in candidates {
+    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+      let start = ordered_program_point_key(fragment.start, ranges.block_order)
+      let end = ordered_program_point_key(fragment.end, ranges.block_order)
+      if overlapping_spill_fragment(index, start, end) is Some(_) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
 /// Slots stay in creation order within each compatible class. Views without
 /// equivalence classes use a single pool and check every potential match.
 priv struct SpillHomePool {
   representative : VirtualReg
   slots : Array[SpillHomeSlot]
-  // One real fragment per slot in the last consecutive run of assignments.
+  // Summarize the first and last fragments separately across the run.
   mut run_first : Int32
   mut run_limit : Int32
   mut run_latest_start : Int64
   mut run_earliest_end : Int64
+  mut tail_latest_start : Int64
+  mut tail_earliest_end : Int64
 }
 
 ///|
@@ -180,30 +284,59 @@ fn[F : FunctionView] spill_home_pool(
     run_limit: 0,
     run_latest_start: @int64.MIN_VALUE,
     run_earliest_end: @int64.MAX_VALUE,
+    tail_latest_start: @int64.MIN_VALUE,
+    tail_earliest_end: @int64.MAX_VALUE,
   }
   pools.push(pool)
   pool
 }
 
 ///|
+#valtype
+priv struct SpillHomeBounds {
+  first_start : Int64
+  first_end : Int64
+  last_start : Int64
+  last_end : Int64
+  fragment_count : Int32
+}
+
+///|
 fn spill_home_bounds(
   ranges : LiveRangeSet,
   vreg : VirtualReg,
-) -> (Int64, Int64, Int64) {
+) -> SpillHomeBounds {
   // Overlap of any real fragment proves interference. Using the full span
   // of a fragmented lifetime would incorrectly skip slots in its holes.
   if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r, ..] {
-    (
-      ordered_program_point_key(r.start, ranges.block_order),
-      ordered_program_point_key(r.end, ranges.block_order),
-      ordered_program_point_key(
-        live.ranges[live.ranges.length() - 1].end,
-        ranges.block_order,
-      ),
-    )
+    let first_start = ordered_program_point_key(r.start, ranges.block_order)
+    let first_end = ordered_program_point_key(r.end, ranges.block_order)
+    if live.ranges.length() == 1 {
+      return {
+        first_start,
+        first_end,
+        last_start: first_start,
+        last_end: first_end,
+        fragment_count: 1,
+      }
+    }
+    let last = live.ranges[live.ranges.length() - 1]
+    {
+      first_start,
+      first_end,
+      last_start: ordered_program_point_key(last.start, ranges.block_order),
+      last_end: ordered_program_point_key(last.end, ranges.block_order),
+      fragment_count: live.ranges.length(),
+    }
   } else {
     // Missing bounds prove neither interference nor disjointness.
-    (@int64.MAX_VALUE, @int64.MIN_VALUE, @int64.MAX_VALUE)
+    {
+      first_start: @int64.MAX_VALUE,
+      first_end: @int64.MIN_VALUE,
+      last_start: @int64.MAX_VALUE,
+      last_end: @int64.MIN_VALUE,
+      fragment_count: 0,
+    }
   }
 }
 
@@ -217,6 +350,10 @@ fn append_spill_home_slot(
   slots.push({
     id,
     occupants: [],
+    fragment_count: 0,
+    scan_budget: 0,
+    indexed_count: 0,
+    fragments: None,
     min_start: @int64.MAX_VALUE,
     max_end: @int64.MIN_VALUE,
     latest_start: start,
@@ -403,40 +540,69 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     let pool = spill_home_pool(pools, function, vreg, classified)
     let slots = pool.slots
     let candidates = if group >= 0 { spill_home_groups[group] } else { [vreg] }
-    let (start, first_end, last_end) = spill_home_bounds(ranges, vreg)
-    // A hit proves an overlap even if the index jumps into the run.
-    let overlaps_run = start <= pool.run_earliest_end &&
-      pool.run_latest_start <= first_end
+    let bounds = spill_home_bounds(ranges, vreg)
+    let start = bounds.first_start
+    let first_end = bounds.first_end
+    // One member's real fragment proves a conflict for the whole group.
+    // Proving separation requires bounding every member instead.
+    let mut fragment_count = bounds.fragment_count
+    let mut min_start = if fragment_count == 0 {
+      @int64.MIN_VALUE
+    } else {
+      start
+    }
+    let mut max_end = if fragment_count == 0 {
+      @int64.MAX_VALUE
+    } else {
+      bounds.last_end
+    }
+    if group >= 0 {
+      for candidate in candidates {
+        if candidate.id == value {
+          continue
+        }
+        let other = spill_home_bounds(ranges, candidate)
+        if other.fragment_count == 0 {
+          min_start = @int64.MIN_VALUE
+          max_end = @int64.MAX_VALUE
+          break
+        }
+        min_start = min_start.min(other.first_start)
+        max_end = max_end.max(other.last_end)
+        fragment_count += other.fragment_count
+      }
+    }
+    // Either fragment must overlap its counterpart in every slot.
+    // Mixing the two tests could skip a reusable hole.
+    let overlaps_run = (
+        start <= pool.run_earliest_end && pool.run_latest_start <= first_end
+      ) ||
+      (
+        bounds.last_start <= pool.tail_earliest_end &&
+        pool.tail_latest_start <= bounds.last_end
+      )
     let mut slot = 0
     while slot < slots.length() {
-      if group < 0 &&
-        overlaps_run &&
-        pool.run_first <= slot &&
-        slot < pool.run_limit {
+      if overlaps_run && pool.run_first <= slot && slot < pool.run_limit {
         slot = pool.run_limit
         continue
       }
       let node = slots[slot]
-      if group < 0 &&
-        start <= node.earliest_end &&
-        node.latest_start <= first_end {
+      if start <= node.earliest_end && node.latest_start <= first_end {
         slot = slot | (slot + 1)
         continue
       }
       // Only strict separation proves that every fragment is disjoint.
       // Inside the span, check the actual fragments to preserve holes.
-      if classified &&
-        group < 0 &&
-        start != @int64.MAX_VALUE &&
-        (start > node.max_end || last_end < node.min_start) {
+      if classified && (min_start > node.max_end || max_end < node.min_start) {
         break
       }
+      // Missing bounds or pairwise compatibility require exact checks.
+      let can_index = classified &&
+        min_start != @int64.MIN_VALUE &&
+        node.min_start != @int64.MIN_VALUE
       if spill_home_candidates_can_share(
-          function,
-          ranges,
-          group_by_value,
-          candidates,
-          node.occupants,
+          function, ranges, group_by_value, candidates, node, can_index,
         ) {
         break
       }
@@ -454,29 +620,27 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     let node = slots[slot]
     if group >= 0 {
       group_slots[group] = Some(node.id)
-      for grouped_value in candidates {
-        node.occupants.push(grouped_value)
-      }
-    } else {
-      node.occupants.push(vreg)
-      if slot == pool.run_limit && overlaps_run {
-        pool.run_latest_start = pool.run_latest_start.max(start)
-        pool.run_earliest_end = pool.run_earliest_end.min(first_end)
-      } else {
-        pool.run_first = slot
-        pool.run_latest_start = start
-        pool.run_earliest_end = first_end
-      }
-      pool.run_limit = slot + 1
     }
-    if group >= 0 || start == @int64.MAX_VALUE {
-      // A single value cannot bound an entire affinity group.
-      node.min_start = @int64.MIN_VALUE
-      node.max_end = @int64.MAX_VALUE
+    node.occupants.append(candidates)
+    // Each stored fragment pays for two comparisons across all probes.
+    // A large group can exhaust the budget within a single probe.
+    node.fragment_count += fragment_count
+    node.scan_budget += 2 * fragment_count
+    if slot == pool.run_limit && overlaps_run {
+      pool.run_latest_start = pool.run_latest_start.max(start)
+      pool.run_earliest_end = pool.run_earliest_end.min(first_end)
+      pool.tail_latest_start = pool.tail_latest_start.max(bounds.last_start)
+      pool.tail_earliest_end = pool.tail_earliest_end.min(bounds.last_end)
     } else {
-      node.min_start = node.min_start.min(start)
-      node.max_end = node.max_end.max(last_end)
+      pool.run_first = slot
+      pool.run_latest_start = start
+      pool.run_earliest_end = first_end
+      pool.tail_latest_start = bounds.last_start
+      pool.tail_earliest_end = bounds.last_end
     }
+    pool.run_limit = slot + 1
+    node.min_start = node.min_start.min(min_start)
+    node.max_end = node.max_end.max(max_end)
     plan.sink.assign_value(vreg, spill_location(node.id))
   }
 }

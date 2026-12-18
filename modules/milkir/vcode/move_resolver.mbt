@@ -55,20 +55,117 @@ fn move_bank(ty : ValueType) -> RegClass {
 }
 
 ///|
+#derive(Eq)
+priv struct MoveDestination {
+  location : Location
+}
+
+///|
+impl Hash for MoveDestination with fn hash_combine(self, hasher) {
+  match self.location {
+    Register(reg) => hasher.combine(reg.id)
+    Stack(slot) => hasher.combine(slot.id.lnot())
+  }
+}
+
+///|
 fn linearize_single_bank(
   moves : Array[ParallelMove],
   scratch : PhysicalReg,
 ) -> Array[ParallelMove] raise MoveResolveError {
-  let pending : Array[ParallelMove] = Array(capacity=moves.length())
   let scratch_location : Location = Register(scratch)
   for transfer in moves {
+    if transfer.from == transfer.to {
+      continue
+    }
+    if move_bank(transfer.ty) != scratch.class {
+      raise InvalidScratch(reg=scratch, expected=move_bank(transfer.ty))
+    }
+    if transfer.from == scratch_location || transfer.to == scratch_location {
+      raise NoSafeCycleScratch(class=scratch.class)
+    }
+  }
+  // Small copies cost less to scan than to index.
+  if moves.length() <= 8 {
+    return linearize_by_scan(moves, scratch_location)
+  }
+  let writer : Map[MoveDestination, Int32] = Map([])
+  let pending : Array[ParallelMove] = Array(capacity=moves.length())
+  for transfer in moves {
+    if transfer.from == transfer.to {
+      continue
+    }
+    let key : MoveDestination = { location: transfer.to, }
+    if writer.get(key) is Some(index) {
+      // The dependency graph assumes one writer per destination.
+      if pending[index] != transfer {
+        return linearize_by_scan(moves, scratch_location)
+      }
+      continue
+    }
+    writer[key] = pending.length()
+    pending.push(transfer)
+  }
+  let readers = FixedArray::make(pending.length(), 0)
+  let next = FixedArray::make(pending.length(), -1)
+  for i, transfer in pending {
+    if writer.get({ location: transfer.from, }) is Some(j) {
+      readers[j] += 1
+      next[i] = j
+    }
+  }
+  // Preserve the first ready move in input order, including newly freed ones.
+  let ready : @priority_queue.PriorityQueue[Int32] = PriorityQueue([])
+  for i, count in readers {
+    if count == 0 {
+      ready.push(-i)
+    }
+  }
+  let result : Array[ParallelMove] = Array(capacity=pending.length())
+  while ready.pop() is Some(priority) {
+    let i = -priority
+    result.push(pending[i])
+    let j = next[i]
+    if j >= 0 {
+      readers[j] -= 1
+      if readers[j] == 0 {
+        ready.push(-j)
+      }
+    }
+  }
+  // Every remaining destination has a reader. Each move reads at most one
+  // destination, so the remaining components are disjoint cycles.
+  for first, count in readers {
+    if count == 0 {
+      continue
+    }
+    let mut last = first
+    while next[last] != first {
+      last = next[last]
+    }
+    result.push(
+      ParallelMove(pending[last].ty, pending[first].to, scratch_location),
+    )
+    let mut i = first
+    while i != last {
+      readers[i] = 0
+      result.push(pending[i])
+      i = next[i]
+    }
+    readers[last] = 0
+    result.push({ ..pending[last], from: scratch_location, })
+  }
+  result
+}
+
+///|
+fn linearize_by_scan(
+  moves : Array[ParallelMove],
+  scratch_location : Location,
+) -> Array[ParallelMove] raise MoveResolveError {
+  let pending : Array[ParallelMove] = Array(capacity=moves.length())
+  for transfer in moves {
     if transfer.from != transfer.to && !pending.contains(transfer) {
-      if move_bank(transfer.ty) != scratch.class {
-        raise InvalidScratch(reg=scratch, expected=move_bank(transfer.ty))
-      }
-      if transfer.from == scratch_location || transfer.to == scratch_location {
-        raise NoSafeCycleScratch(class=scratch.class)
-      }
       pending.push(transfer)
     }
   }

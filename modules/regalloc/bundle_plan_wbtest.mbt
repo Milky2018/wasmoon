@@ -198,7 +198,7 @@ fn bundle_test_range(
 fn spill_test_homes(
   ranges : LiveRangeSet,
   kinds : Array[Int32],
-  group~ : Array[Int32] = [],
+  groups~ : Array[Array[Int32]] = [],
 ) -> (Array[Int32], Int32) {
   let count = kinds.length()
   let function : BundleTestFunction = {
@@ -211,13 +211,13 @@ fn spill_test_homes(
   }
   let (segments, by_value) = build_allocation_segments(ranges)
   let plan = AllocationPlan(count)
-  let segment_spill_set = segments.map(segment => {
-    if group.contains(segment.value.id) {
-      0
-    } else {
-      -1
+  let set_by_value = Array::make(count, -1)
+  for index, group in groups {
+    for id in group {
+      set_by_value[id] = index
     }
-  })
+  }
+  let segment_spill_set = segments.map(segment => set_by_value[segment.value.id])
   assign_value_homes(
     { sink: plan, edits: plan.edits, },
     function,
@@ -225,7 +225,11 @@ fn spill_test_homes(
     ranges,
     segments,
     by_value,
-    [{ hint: -1, spill_bundle: None, remaining_splits: 2, }],
+    Array::make(groups.length(), {
+      hint: -1,
+      spill_bundle: None,
+      remaining_splits: 2,
+    }),
     segment_spill_set,
   )
   let slots = [
@@ -258,6 +262,28 @@ test "spill homes skip consecutive reused slots only while all overlap" {
 }
 
 ///|
+test "spill homes skip consecutive slots that conflict on the last fragment" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    let range = bundle_test_range(i, Int, 2 * i, 2 * i + 1, [])
+    let start = 4 * n + i % 2
+    range.add_range(
+      ProgramRange(ProgramPoint(0, start), ProgramPoint(0, start + 1)),
+    )
+    ranges.add_range(range)
+  }
+  // The gap before all the tails remains available in slot zero.
+  ranges.add_range(bundle_test_range(n, Int, 3 * n, 3 * n + 1, []))
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 1, 0))
+  for i in 0..<n {
+    assert_eq(slots[i], i)
+  }
+  assert_eq(slots[n], 0)
+  assert_true(checks < 4 * n, msg="\{checks} compatibility checks")
+}
+
+///|
 test "disjoint spill homes reuse each kind in both time directions" {
   let count = 128
   let ranges = LiveRangeSet([0])
@@ -287,6 +313,103 @@ test "spill homes preserve holes and inclusive fragment endpoints" {
 }
 
 ///|
+test "interior spill reuse indexes fragments and subsequent additions" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    let start = if i == 1 { n * 4 } else { 4 * i }
+    ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
+  }
+  let split = bundle_test_range(n, Int, 2, 3, [])
+  split.add_range(ProgramRange(ProgramPoint(0, 10), ProgramPoint(0, 11)))
+  ranges.add_range(split)
+  ranges.add_range(bundle_test_range(n + 1, Int, 11, 11, []))
+  ranges.add_range(bundle_test_range(n + 2, Int, 6, 7, []))
+  ranges.add_range(bundle_test_range(n + 3, Int, 7, 7, []))
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 4, 0))
+  for i in 0..<(n + 1) {
+    assert_eq(slots[i], 0)
+  }
+  debug_inspect(slots[n + 1:].to_owned(), content="[1, 0, 1]")
+  assert_true(checks < 8 * n, msg="\{checks} compatibility checks")
+}
+
+///|
+test "ordered spills and a single inversion need at most one history scan" {
+  let n = 128
+  for swap in [false, true] {
+    let ranges = LiveRangeSet([0])
+    for i in 0..<n {
+      let pos = if swap && (i == 16 || i == 17) { i ^ 1 } else { i }
+      ranges.add_range(bundle_test_range(i, Int, 2 * pos, 2 * pos + 1, []))
+    }
+    let (slots, checks) = spill_test_homes(ranges, Array::make(n, 0))
+    assert_true(slots.all(slot => slot == 0))
+    // One pool lookup per value after the first. Only the inversion
+    // needs a bidirectional check against the 17 previous occupants.
+    assert_eq(checks, n - 1 + (if swap { 2 * 17 } else { 0 }))
+  }
+}
+
+///|
+test "interleaved spill groups bound work within the first interior probe" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<(2 * n) {
+    ranges.add_range(bundle_test_range(i, Int, 2 * i, 2 * i + 1, []))
+  }
+  let groups = [[ for i in 0..<n => 2 * i ], [ for i in 0..<n => 2 * i + 1 ]]
+  let (slots, checks) = spill_test_homes(ranges, Array::make(2 * n, 0), groups~)
+  assert_true(slots.all(slot => slot == 0))
+  assert_true(checks <= 8 * n, msg="\{checks} compatibility checks")
+}
+
+///|
+test "an interrupted fragment scan still catches a late conflict" {
+  let n = 32
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    ranges.add_range(bundle_test_range(i, Int, 256 + 2 * i, 257 + 2 * i, []))
+  }
+  // Exhaust the budget against the newest occupant, then conflict with
+  // the oldest one at the last fragment's inclusive endpoint.
+  let split = bundle_test_range(n, Int, 0, 0, [])
+  for i in 1..<=128 {
+    let point = ProgramPoint(0, 2 * i)
+    split.add_range(ProgramRange(point, point))
+  }
+  ranges.add_range(split)
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 1, 0))
+  assert_eq(slots[n], 1)
+  assert_true(checks < 2 * n, msg="\{checks} compatibility checks")
+}
+
+///|
+test "indexed spill groups retain the longer fragment and later additions" {
+  let ranges = LiveRangeSet([0])
+  for i in 0..<16 {
+    // Repeated interior scans trigger indexing before the late probes.
+    let start = if i == 1 { 154 } else { 10 * i }
+    ranges.add_range(bundle_test_range(i, Int, start, start + 1, []))
+  }
+  ranges.add_range(bundle_test_range(16, Int, 2, 8, []))
+  ranges.add_range(bundle_test_range(17, Int, 4, 5, []))
+  ranges.add_range(bundle_test_range(18, Int, 7, 7, []))
+  ranges.add_range(bundle_test_range(19, Int, 160, 164, []))
+  ranges.add_range(bundle_test_range(20, Int, 170, 174, []))
+  // The last addition misses 162. Only catching up on the full suffix
+  // finds the earlier overlapping interval.
+  ranges.add_range(bundle_test_range(21, Int, 162, 162, []))
+  // The consecutive-slot shortcut no longer covers [2, 8]. The index
+  // must still see its tail beyond the nested interval [4, 5].
+  ranges.add_range(bundle_test_range(22, Int, 7, 7, []))
+  let (slots, _) = spill_test_homes(ranges, Array::make(23, 0), groups=[
+    [16, 17],
+  ])
+  debug_inspect(slots[16:].to_owned(), content="[0, 0, 1, 0, 0, 1, 2]")
+}
+
+///|
 test "non-transitive spill compatibility checks all occupants" {
   let ranges = LiveRangeSet([0])
   for i in 0..<3 {
@@ -305,8 +428,50 @@ test "a spill group reserves its global slot for every member" {
   ranges.add_range(bundle_test_range(2, Int, 8, 9, []))
   ranges.add_range(bundle_test_range(3, Int, 7, 10, []))
   // Value 2 overlaps only the later member of the group in the second pool.
-  let (slots, _) = spill_test_homes(ranges, [0, 1, 1, 1], group=[1, 3])
+  let (slots, _) = spill_test_homes(ranges, [0, 1, 1, 1], groups=[[1, 3]])
   debug_inspect(slots, content="[0, 1, 2, 1]")
+}
+
+///|
+test "spill groups skip conflicting slots and reuse holes between members" {
+  let width = 64
+  let ranges = LiveRangeSet([0])
+  let groups = [ for i in 0..<width => [i, width + i] ]
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(i, Int, 0, 1, []))
+  }
+  for i in 0..<width {
+    ranges.add_range(bundle_test_range(width + i, Int, 8, 9, []))
+  }
+  ranges.add_range(bundle_test_range(2 * width, Int, 3, 5, []))
+  ranges.add_range(bundle_test_range(2 * width + 1, Int, 9, 10, []))
+  let (slots, checks) = spill_test_homes(
+    ranges,
+    Array::make(2 * width + 2, 0),
+    groups~,
+  )
+  for i in 0..<(2 * width) {
+    assert_eq(slots[i], i % width)
+  }
+  assert_eq(slots[2 * width], 0)
+  assert_eq(slots[2 * width + 1], width)
+  assert_true(checks <= width * 8, msg="\{checks} compatibility checks")
+}
+
+///|
+test "a large spill group checks a single class representative" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    ranges.add_range(bundle_test_range(i, Int, i, i, []))
+  }
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n, 0), groups=[
+    [
+      for i in 0..<n => i
+    ],
+  ])
+  assert_true(slots.all(slot => slot == 0))
+  assert_true(checks <= 2 * n, msg="\{checks} compatibility checks")
 }
 
 ///|
@@ -450,6 +615,31 @@ test "spill-home groups follow spillset lineage after layout sorting" {
     ),
     content="([-1, -1, -1], [])",
   )
+}
+
+///|
+test "bundle conflict search preserves holes and fixed early endpoints" {
+  fn span(i : Int32) -> BundlePlanSpan {
+    bundle_span(ProgramRange(ProgramPoint(0, i), ProgramPoint(0, i)), [0])
+  }
+  let run = [ for i in 0..<64 => span(i * 4) ]
+  for i in 0..<260 {
+    let point = [span(i)]
+    assert_eq(
+      bundle_spans_conflict(run, false, point, false),
+      i <= 252 && i % 4 == 0,
+    )
+    let fixed = i <= 253 && i % 4 <= 1
+    assert_eq(bundle_spans_conflict(run, false, point, true), fixed)
+    assert_eq(bundle_spans_conflict(point, true, run, false), fixed)
+  }
+  assert_false(bundle_spans_conflict([], true, run, true))
+  // Alternate short skips and long jumps, ending exactly on a fixed def.
+  let gaps = [ for i in 0..<6 => span(i * 20 + 17) ]
+  gaps.push(span(249))
+  assert_false(bundle_spans_conflict(run, false, gaps, false))
+  assert_true(bundle_spans_conflict(run, false, gaps, true))
+  assert_true(bundle_spans_conflict(gaps, true, run, false))
 }
 
 ///|

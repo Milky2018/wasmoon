@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/int64",
+  "moonbitlang/core/sorted_map",
   "Milky2018/regalloc/allocation_types",
   "Milky2018/regalloc/unionfind",
 }
