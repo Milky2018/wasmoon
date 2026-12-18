@@ -250,11 +250,13 @@ fn SpillHomeSlot::fits_holes(
 priv struct SpillHomePool {
   representative : VirtualReg
   slots : Array[SpillHomeSlot]
-  // One real fragment per slot in the last consecutive run of assignments.
+  // Summarize the first and last fragments separately across the run.
   mut run_first : Int32
   mut run_limit : Int32
   mut run_latest_start : Int64
   mut run_earliest_end : Int64
+  mut tail_latest_start : Int64
+  mut tail_earliest_end : Int64
 }
 
 ///|
@@ -282,31 +284,59 @@ fn[F : FunctionView] spill_home_pool(
     run_limit: 0,
     run_latest_start: @int64.MIN_VALUE,
     run_earliest_end: @int64.MAX_VALUE,
+    tail_latest_start: @int64.MIN_VALUE,
+    tail_earliest_end: @int64.MAX_VALUE,
   }
   pools.push(pool)
   pool
 }
 
 ///|
+#valtype
+priv struct SpillHomeBounds {
+  first_start : Int64
+  first_end : Int64
+  last_start : Int64
+  last_end : Int64
+  fragment_count : Int32
+}
+
+///|
 fn spill_home_bounds(
   ranges : LiveRangeSet,
   vreg : VirtualReg,
-) -> (Int64, Int64, Int64, Int32) {
+) -> SpillHomeBounds {
   // Overlap of any real fragment proves interference. Using the full span
   // of a fragmented lifetime would incorrectly skip slots in its holes.
   if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r, ..] {
-    (
-      ordered_program_point_key(r.start, ranges.block_order),
-      ordered_program_point_key(r.end, ranges.block_order),
-      ordered_program_point_key(
-        live.ranges[live.ranges.length() - 1].end,
-        ranges.block_order,
-      ),
-      live.ranges.length(),
-    )
+    let first_start = ordered_program_point_key(r.start, ranges.block_order)
+    let first_end = ordered_program_point_key(r.end, ranges.block_order)
+    if live.ranges.length() == 1 {
+      return {
+        first_start,
+        first_end,
+        last_start: first_start,
+        last_end: first_end,
+        fragment_count: 1,
+      }
+    }
+    let last = live.ranges[live.ranges.length() - 1]
+    {
+      first_start,
+      first_end,
+      last_start: ordered_program_point_key(last.start, ranges.block_order),
+      last_end: ordered_program_point_key(last.end, ranges.block_order),
+      fragment_count: live.ranges.length(),
+    }
   } else {
     // Missing bounds prove neither interference nor disjointness.
-    (@int64.MAX_VALUE, @int64.MIN_VALUE, @int64.MAX_VALUE, 0)
+    {
+      first_start: @int64.MAX_VALUE,
+      first_end: @int64.MIN_VALUE,
+      last_start: @int64.MAX_VALUE,
+      last_end: @int64.MIN_VALUE,
+      fragment_count: 0,
+    }
   }
 }
 
@@ -510,34 +540,47 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     let pool = spill_home_pool(pools, function, vreg, classified)
     let slots = pool.slots
     let candidates = if group >= 0 { spill_home_groups[group] } else { [vreg] }
-    let (start, first_end, last_end, count) = spill_home_bounds(ranges, vreg)
+    let bounds = spill_home_bounds(ranges, vreg)
+    let start = bounds.first_start
+    let first_end = bounds.first_end
     // One member's real fragment proves a conflict for the whole group.
     // Proving separation requires bounding every member instead.
-    let mut min_start = if start == @int64.MAX_VALUE {
+    let mut fragment_count = bounds.fragment_count
+    let mut min_start = if fragment_count == 0 {
       @int64.MIN_VALUE
     } else {
       start
     }
-    let mut max_end = last_end
-    let mut fragment_count = count
+    let mut max_end = if fragment_count == 0 {
+      @int64.MAX_VALUE
+    } else {
+      bounds.last_end
+    }
     if group >= 0 {
       for candidate in candidates {
         if candidate.id == value {
           continue
         }
-        let (first, _, last, count) = spill_home_bounds(ranges, candidate)
-        if first == @int64.MAX_VALUE {
+        let other = spill_home_bounds(ranges, candidate)
+        if other.fragment_count == 0 {
           min_start = @int64.MIN_VALUE
           max_end = @int64.MAX_VALUE
           break
         }
-        min_start = min_start.min(first)
-        max_end = max_end.max(last)
-        fragment_count += count
+        min_start = min_start.min(other.first_start)
+        max_end = max_end.max(other.last_end)
+        fragment_count += other.fragment_count
       }
     }
-    let overlaps_run = start <= pool.run_earliest_end &&
-      pool.run_latest_start <= first_end
+    // Either fragment must overlap its counterpart in every slot.
+    // Mixing the two tests could skip a reusable hole.
+    let overlaps_run = (
+        start <= pool.run_earliest_end && pool.run_latest_start <= first_end
+      ) ||
+      (
+        bounds.last_start <= pool.tail_earliest_end &&
+        pool.tail_latest_start <= bounds.last_end
+      )
     let mut slot = 0
     while slot < slots.length() {
       if overlaps_run && pool.run_first <= slot && slot < pool.run_limit {
@@ -586,10 +629,14 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     if slot == pool.run_limit && overlaps_run {
       pool.run_latest_start = pool.run_latest_start.max(start)
       pool.run_earliest_end = pool.run_earliest_end.min(first_end)
+      pool.tail_latest_start = pool.tail_latest_start.max(bounds.last_start)
+      pool.tail_earliest_end = pool.tail_earliest_end.min(bounds.last_end)
     } else {
       pool.run_first = slot
       pool.run_latest_start = start
       pool.run_earliest_end = first_end
+      pool.tail_latest_start = bounds.last_start
+      pool.tail_earliest_end = bounds.last_end
     }
     pool.run_limit = slot + 1
     node.min_start = node.min_start.min(min_start)

@@ -262,6 +262,28 @@ test "spill homes skip consecutive reused slots only while all overlap" {
 }
 
 ///|
+test "spill homes skip consecutive slots that conflict on the last fragment" {
+  let n = 128
+  let ranges = LiveRangeSet([0])
+  for i in 0..<n {
+    let range = bundle_test_range(i, Int, 2 * i, 2 * i + 1, [])
+    let start = 4 * n + i % 2
+    range.add_range(
+      ProgramRange(ProgramPoint(0, start), ProgramPoint(0, start + 1)),
+    )
+    ranges.add_range(range)
+  }
+  // The gap before all the tails remains available in slot zero.
+  ranges.add_range(bundle_test_range(n, Int, 3 * n, 3 * n + 1, []))
+  let (slots, checks) = spill_test_homes(ranges, Array::make(n + 1, 0))
+  for i in 0..<n {
+    assert_eq(slots[i], i)
+  }
+  assert_eq(slots[n], 0)
+  assert_true(checks < 4 * n, msg="\{checks} compatibility checks")
+}
+
+///|
 test "disjoint spill homes reuse each kind in both time directions" {
   let count = 128
   let ranges = LiveRangeSet([0])
