@@ -85,6 +85,26 @@ test "Nova preserves absolute function indices and stable call targets on both a
 }
 
 ///|
+test "Nova AArch64 spills vector aliases without clobbering callee-saved lanes" {
+  let wat =
+    #|(module (func (param v128) (result i32)
+    #|  local.get 0 local.get 0 local.set 0
+    #|  i32x4.extract_lane 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  let code = NovaCompiler::prepare(input, AArch64).compile_function(0).code
+  // LDR Qt, [Xn, #imm] overwrites the whole vector, including its D lane.
+  let mut saw_load = false
+  for i = 0; i < code.length(); i = i + 4 {
+    if code[i + 3] == 0x3d && (code[i + 2].to_int() & 0xc0) == 0xc0 {
+      saw_load = true
+      let reg = code[i].to_int() & 31
+      assert_false(reg >= 8 && reg <= 15)
+    }
+  }
+  assert_true(saw_load)
+}
+
+///|
 test "Nova updates cached integer results in place on both targets" {
   let source =
     #|(module (func (param i64 i64) (result i64)
